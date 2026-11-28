@@ -42,6 +42,7 @@ import type {
 import { CredentialReentryNotice } from './CredentialReentryNotice';
 import { ExistingChannelReattachNotice } from './ExistingChannelReattachNotice';
 import { StreamReattachNotice } from './StreamReattachNotice';
+import { preflightRefusalReasons } from '../utils/restorePreview';
 import './RestoreCompleteSummary.css';
 
 /** Which framing the summary renders. `dry-run` reads would_* counts. */
@@ -281,6 +282,7 @@ export function RestoreCompleteSummary({ report, mode, bannerSlot }: RestoreComp
   // realized outcome (report.outcome is null), so no banner.
   const presentation = report.outcome ? OUTCOME_PRESENTATION[report.outcome] : null;
   const isResidueIncomplete = report.outcome === 'failed_rollback_incomplete';
+  const refusalReasons = preflightRefusalReasons(report);
 
   return (
     <div
@@ -335,6 +337,64 @@ export function RestoreCompleteSummary({ report, mode, bannerSlot }: RestoreComp
         </div>
       )}
 
+      {/*
+        Pre-flight refused the plan, so nothing ran and there is no outcome to
+        bannerize. Without this the empty report read as a run that found
+        nothing to do (bead lfv4g).
+      */}
+      {report.preflight_refused && (
+        <div
+          className="rcs-outcome-banner rcs-tone-error"
+          data-testid="rcs-preflight-refused"
+          role="alert"
+        >
+          <span className="material-icons rcs-outcome-icon">block</span>
+          <div className="rcs-outcome-text">
+            <span className="rcs-outcome-title">
+              {effectiveMode === 'dry-run' ? 'Preview not run' : 'Restore not run'}: pre-flight
+              refused this backup
+            </span>
+            <span className="rcs-outcome-detail">
+              Nothing was checked against your instance and nothing was changed.
+            </span>
+            <ul className="rcs-residue-list">
+              {refusalReasons.map((reason, i) => (
+                <li key={i}>{reason}</li>
+              ))}
+            </ul>
+          </div>
+        </div>
+      )}
+
+      {/*
+        The destination could not be read safely, so the predicted counts
+        describe the archive, not the instance, and Apply is withheld (bead
+        lfv4g; see canApplyRestorePreview). Say so instead of leaving Apply
+        silently missing. Wording mirrors the backend summary message.
+      */}
+      {!report.preflight_refused && report.destination_unreadable && (
+        <div
+          className="rcs-outcome-banner rcs-tone-error"
+          data-testid="rcs-destination-unreadable"
+          role="alert"
+        >
+          <span className="material-icons rcs-outcome-icon">block</span>
+          <div className="rcs-outcome-text">
+            <span className="rcs-outcome-title">
+              {effectiveMode === 'dry-run' ? 'Preview' : 'Restore'} incomplete: the destination
+              could not be read safely
+            </span>
+            <span className="rcs-outcome-detail">
+              The predicted counts can&apos;t be trusted, so Apply is unavailable. Try again when
+              the destination is reachable.
+            </span>
+            <ul className="rcs-residue-list">
+              <li>{report.destination_unreadable}</li>
+            </ul>
+          </div>
+        </div>
+      )}
+
       {isResidueIncomplete && report.notes.length > 0 && (
         <div className="rcs-residue-note" data-testid="rcs-residue-note" role="alert">
           <span className="rcs-residue-title">Manual cleanup required</span>
@@ -347,7 +407,7 @@ export function RestoreCompleteSummary({ report, mode, bannerSlot }: RestoreComp
       )}
 
       <div className="rcs-categories">
-        {report.categories.length === 0 ? (
+        {report.preflight_refused || report.destination_unreadable ? null : report.categories.length === 0 ? (
           <div className="rcs-empty" data-testid="rcs-empty">
             No entity categories were included in this {effectiveMode === 'dry-run' ? 'preview' : 'restore'}.
           </div>

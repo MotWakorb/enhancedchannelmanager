@@ -14,7 +14,9 @@ Beads `c7ll3`, `zcnl5`, `cruhd`; candidate based on protected `dev` `0bc12600`.
   A sync apply stopped at a destination-read gate records `aborted`, matching
   its journal row. Pre-flight refusal is a structured report field
   (`preflight_refused`) and maps to `SYNC_PREFLIGHT_REFUSED` or
-  `RESTORE_PREFLIGHT_REFUSED`.
+  `RESTORE_PREFLIGHT_REFUSED`. That holds for a dry run too (bead lfv4g): a
+  refused preview reports `success=False` with the same code, keeps
+  `outcome=dry_run`, and the restore modals offer no Apply after it.
 - Matched stream rows are reused, not updated. The stream category records a
   reasoned `existing_stream_reused` skip without asserting identical fields;
   placeholder creation, matching, fuzzy warnings and rollback ownership are
