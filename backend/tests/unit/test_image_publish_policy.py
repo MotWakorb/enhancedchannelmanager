@@ -42,9 +42,14 @@ def _run(name: str, *, run_number: int = 7, **overrides):
         "conclusion": "success",
         "run_number": run_number,
         "run_attempt": 1,
+        "head_repository": {"full_name": REPOSITORY},
     }
     value.update(overrides)
     return value
+
+
+REPOSITORY = "owner/repo"
+BUILD_WORKFLOW = "Build and Push Docker Image"
 
 
 def _inputs(**trigger_overrides):
@@ -53,8 +58,86 @@ def _inputs(**trigger_overrides):
     return {
         "trigger": trigger,
         "branch_sha": "abc123",
-        "runs": [_run("Tests"), _run("Build and Push Docker Image")],
+        "runs": [_run("Tests"), _run(BUILD_WORKFLOW)],
+        "repository": REPOSITORY,
     }
+
+
+# ─── Only this repository's push runs on the branch can be "the latest" ─────
+#
+# The runs API lists every run whose head_sha matches, including a fork PR's
+# `pull_request` run of the same commit. Choosing the latest before filtering
+# let such a run (for example one awaiting approval, `action_required`) shadow
+# the green push Build and refuse publication (security review of 3bcff444).
+
+
+@pytest.mark.parametrize(
+    "shadow",
+    [
+        pytest.param(
+            {"event": "pull_request", "conclusion": "action_required"},
+            id="newer-pull-request-run",
+        ),
+        pytest.param(
+            {"head_repository": {"full_name": "fork/repo"}, "conclusion": "failure"},
+            id="newer-run-from-another-repository",
+        ),
+        pytest.param(
+            {"head_branch": "feature/x", "conclusion": "failure"}, id="newer-run-on-another-branch"
+        ),
+        pytest.param(
+            {"head_repository": None, "conclusion": "failure"}, id="newer-run-without-repository"
+        ),
+    ],
+)
+@pytest.mark.parametrize("workflow", ["Tests", BUILD_WORKFLOW])
+def test_non_matching_newer_run_does_not_shadow_the_push_run(policy, workflow, shadow):
+    values = _inputs()
+    values["runs"].append(_run(workflow, run_number=8, **shadow))
+    assert policy.validate_publish_candidate(**values) == ("dev", "abc123")
+
+
+@pytest.mark.parametrize(
+    "only",
+    [
+        {"event": "pull_request"},
+        {"head_repository": {"full_name": "fork/repo"}},
+        {"head_branch": "feature/x"},
+        {"head_repository": None},
+    ],
+)
+def test_no_matching_push_build_still_denies(policy, only):
+    """Filtering must not turn 'no eligible Build' into a pass."""
+    values = _inputs()
+    values["runs"] = [_run("Tests"), _run(BUILD_WORKFLOW, **only)]
+    with pytest.raises(policy.PolicyError, match="missing 'Build and Push Docker Image'"):
+        policy.validate_publish_candidate(**values)
+
+
+def test_trigger_from_another_repository_denies(policy):
+    values = _inputs(head_repository={"full_name": "fork/repo"})
+    with pytest.raises(policy.PolicyError, match="another repository"):
+        policy.validate_publish_candidate(**values)
+
+
+def test_cli_requires_the_repository(policy, capsys):
+    values = _inputs()
+    with pytest.raises(SystemExit):
+        policy.main(
+            [
+                "--trigger", json.dumps(values["trigger"]),
+                "--branch-sha", "abc123",
+                "--runs", json.dumps(values["runs"]),
+            ]
+        )
+    assert policy.main(
+        [
+            "--trigger", json.dumps(values["trigger"]),
+            "--branch-sha", "abc123",
+            "--runs", json.dumps(values["runs"]),
+            "--repository", REPOSITORY,
+        ]
+    ) == 0
 
 
 def test_current_green_push_revision_is_publishable(policy):
@@ -117,10 +200,15 @@ def test_authorization_filters_large_irrelevant_run_sets_before_cli_serializatio
     policy, branch, tests_attested
 ):
     publish = PUBLISH.read_text(encoding="utf-8")
-    match = re.search(
-        r"runs=\$\(gh api --paginate .*?\| jq -sc '([^']+)'\)",
+    assert re.search(
+        r"pages=\$\(gh_read api --paginate \"repos/\$REPO/actions/runs\?head_sha=\$SHA"
+        r"&per_page=100\" \\\n\s+--jq '\.workflow_runs'\)",
         publish,
-        re.DOTALL,
+    ), "authorize must read every page of the exact SHA's runs"
+    match = re.search(
+        r"runs=\$\(jq -sc --arg branch \"\$BRANCH\" --arg repo \"\$REPO\" '([^']+)'"
+        r" <<<\"\$pages\"\)",
+        publish,
     )
     assert match, "authorize must filter paginated runs before assigning $runs"
 
@@ -140,11 +228,27 @@ def test_authorization_filters_large_irrelevant_run_sets_before_cli_serializatio
         )
         for index in range(1_000)
     ]
-    pages = [irrelevant_runs[:500], required_runs, irrelevant_runs[500:]]
+    # Same workflow names, but not this repository's push runs on the branch.
+    shadowing_runs = [
+        _run(BUILD_WORKFLOW, run_number=20_001, head_branch=branch, event="pull_request"),
+        _run(
+            BUILD_WORKFLOW,
+            run_number=20_002,
+            head_branch=branch,
+            head_repository={"full_name": "fork/repo"},
+        ),
+        _run("Tests", run_number=20_003, head_branch="feature/x"),
+        _run("Tests", run_number=20_004, head_branch=branch, head_repository=None),
+    ]
+    pages = [
+        irrelevant_runs[:500] + shadowing_runs[:2],
+        required_runs,
+        irrelevant_runs[500:] + shadowing_runs[2:],
+    ]
     api_output = "\n".join(json.dumps(page) for page in pages)
     assert len(api_output) > 131_072
     result = subprocess.run(
-        ["jq", "-sc", match.group(1)],
+        ["jq", "-sc", "--arg", "branch", branch, "--arg", "repo", REPOSITORY, match.group(1)],
         input=api_output,
         text=True,
         capture_output=True,
@@ -164,11 +268,11 @@ def test_authorization_filters_large_irrelevant_run_sets_before_cli_serializatio
         trigger = required_runs[1]
 
     assert policy.validate_publish_candidate(
-        trigger=trigger, branch_sha="abc123", runs=runs
+        trigger=trigger, branch_sha="abc123", runs=runs, repository=REPOSITORY
     ) == (branch, "abc123")
     with pytest.raises(policy.PolicyError, match="stale trigger SHA"):
         policy.validate_publish_candidate(
-            trigger=trigger, branch_sha="newer", runs=runs
+            trigger=trigger, branch_sha="newer", runs=runs, repository=REPOSITORY
         )
     latest_build = max(
         (run for run in runs if run["name"] == "Build and Push Docker Image"),
@@ -177,7 +281,7 @@ def test_authorization_filters_large_irrelevant_run_sets_before_cli_serializatio
     latest_build["head_sha"] = "wrong"
     with pytest.raises(policy.PolicyError, match="wrong revision"):
         policy.validate_publish_candidate(
-            trigger=trigger, branch_sha="abc123", runs=runs
+            trigger=trigger, branch_sha="abc123", runs=runs, repository=REPOSITORY
         )
 
 
@@ -278,6 +382,35 @@ SCAN_CANDIDATES = {
     "trivy-scan-mcp-arm64": ("build-mcp-arm64", "mcp-arm64"),
 }
 TRIVY_ACTION = "aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25"
+# The one Trivy release every scan installs. Bump it in every scan at once.
+TRIVY_VERSION = "v0.76.1"
+
+
+def _trivy_steps():
+    import yaml
+
+    for path in sorted((ROOT / ".github/workflows").glob("*.y*ml")):
+        workflow = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        for job_id, job in (workflow.get("jobs") or {}).items():
+            for index, step in enumerate((job or {}).get("steps") or []):
+                if str((step or {}).get("uses", "")).startswith(
+                    "aquasecurity/trivy-action@"
+                ):
+                    yield f"{path.name}:{job_id}:steps[{index}]", step
+
+
+def test_every_trivy_scan_pins_the_same_trivy_version():
+    """Every Trivy step, in any workflow, pins one explicit Trivy release."""
+    steps = dict(_trivy_steps())
+    # Four candidate jobs: two ECM scans each, one MCP scan each.
+    assert len(steps) == 6, sorted(steps)
+    unpinned = {
+        name: (step.get("with") or {}).get("version")
+        for name, step in steps.items()
+        if (step.get("with") or {}).get("version") != TRIVY_VERSION
+    }
+    assert unpinned == {}, f"Trivy steps not pinned to {TRIVY_VERSION}: {unpinned}"
+    assert {step["uses"] for step in steps.values()} == {TRIVY_ACTION}
 
 
 @pytest.fixture
@@ -331,6 +464,9 @@ def _assert_verified_candidate_scans(workflow):
         assert scans, f"{job_id}: missing scan"
         for index, scan in scans:
             assert scan["uses"] == TRIVY_ACTION, job_id
+            # An unpinned scan installs the action's default Trivy, which
+            # lagged the ECM pin and once failed to resolve (bead 2msyv).
+            assert scan["with"].get("version") == TRIVY_VERSION, job_id
             assert index > preparation_index, job_id
             assert "if" not in scan and not scan.get("continue-on-error"), job_id
             assert scan["with"]["input"] == scan_archive, job_id
@@ -359,6 +495,7 @@ def test_trivy_scans_converted_docker_archives_from_verified_oci_candidates(buil
         "wrong-scan-architecture",
         "scan-oci-archive",
         "convert-before-verify",
+        "unpinned-trivy",
     ],
 )
 def test_candidate_scan_contract_rejects_dangerous_mutants(build_workflow, job_id, mutation):
@@ -414,6 +551,9 @@ def test_candidate_scan_contract_rejects_dangerous_mutants(build_workflow, job_i
         lines.remove(conversion)
         lines.insert(0, conversion)
         preparation["run"] = "\n".join(lines)
+    elif mutation == "unpinned-trivy":
+        scan = next(step for step in steps if step.get("uses") == TRIVY_ACTION)
+        del scan["with"]["version"]
 
     with pytest.raises(AssertionError, match=job_id):
         _assert_verified_candidate_scans(build_workflow)
