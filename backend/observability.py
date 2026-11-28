@@ -790,9 +790,10 @@ def _build_metrics(registry: CollectorRegistry) -> Dict[str, Any]:
         #              (the staleness clock never resets). That is correct:
         #              target B is drifting either way.
         #   'failed'   the run raised, the freshness gate aborted (target
-        #              missing / disabled / revoked / rotated), or no
-        #              sync_target_id was configured — every non-clean,
-        #              non-partial terminal state. Freshness aborts are
+        #              missing / disabled / revoked / rotated), no
+        #              sync_target_id was configured, or a PREVIEW failed
+        #              (pre-flight refused / destination unreadable) — every
+        #              non-clean, non-partial terminal state. Freshness aborts are
         #              non-silent (WARN + journal + notification) independent of
         #              this counter.
         #
@@ -829,7 +830,8 @@ def _build_metrics(registry: CollectorRegistry) -> Dict[str, Any]:
             "an APPLY with a mixed/rolled-back outcome (target B drifting; "
             "tri-state discipline — never a clean success, and does NOT stamp "
             "the last-success gauge). 'failed' = the run raised, the credential-"
-            "freshness gate aborted, or no target was configured.",
+            "freshness gate aborted, no target was configured, or a preview "
+            "failed (pre-flight refused or destination unreadable).",
             ["result", "sync_target_id"],
             registry=registry,
         ),
