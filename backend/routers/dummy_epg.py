@@ -813,8 +813,10 @@ async def export_dummy_epg_profiles_yaml():
             headers={"Content-Disposition": "attachment; filename=dummy_epg_profiles.yaml"},
         )
     except Exception as e:
-        logger.warning("[DUMMY-EPG] Failed to export profiles as YAML: %s", e)
-        raise HTTPException(status_code=500, detail=str(e))
+        # Type only, and a fixed detail like the tag and normalization exports:
+        # str(e) can carry profile content (a RepresenterError embeds the value).
+        logger.error("[DUMMY-EPG] Failed to export profiles as YAML (%s)", type(e).__name__)
+        raise HTTPException(status_code=500, detail="Internal server error")
     finally:
         db.close()
 

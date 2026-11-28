@@ -511,3 +511,37 @@ async def test_tag_export_refuses_a_value_its_import_could_not_read(async_client
 
     assert response.status_code == 500
     assert "!!python" not in response.text
+
+
+@pytest.mark.asyncio
+async def test_dummy_epg_export_failure_detail_never_carries_profile_content(caplog):
+    # Called directly, because main.py masks every 500 detail on the HTTP path:
+    # this pins what the route itself raises and logs. A RepresenterError's
+    # text embeds the value's repr, which used to become the detail.
+    import logging
+
+    from fastapi import HTTPException
+
+    from routers.dummy_epg import export_dummy_epg_profiles_yaml
+
+    marker = Decimal("31337.4242")
+    profile = MagicMock()
+    profile.to_dict.return_value = {"name": "Events", "program_duration": marker}
+    session = MagicMock()
+    session.query.return_value.order_by.return_value.all.return_value = [profile]
+    client = MagicMock()
+    client.get_channel_groups = AsyncMock(return_value=[])
+    with (
+        patch("routers.dummy_epg.get_session", return_value=session),
+        patch("routers.dummy_epg.get_client", return_value=client),
+        caplog.at_level(logging.WARNING, logger="routers.dummy_epg"),
+        pytest.raises(HTTPException) as error,
+    ):
+        await export_dummy_epg_profiles_yaml()
+
+    assert error.value.status_code == 500
+    assert error.value.detail == "Internal server error"
+    assert repr(marker) not in error.value.detail
+    assert "31337" not in caplog.text
+    assert "RepresenterError" in caplog.text
+    session.close.assert_called_once()
