@@ -31,6 +31,7 @@ from auth.dependencies import require_authenticated_human_admin
 from concurrency import run_cpu_bound
 from database import get_session
 from dispatcharr_client import get_client
+from log_utils import redact_log_diagnostic
 from services.dedup_matcher import (
     NameCleanMode,
     is_admissible,
@@ -77,6 +78,12 @@ _BACKGROUND_TASKS: set[asyncio.Task] = set()
 _MCP_PLANNED_RUN_LOCK = asyncio.Lock()
 
 logger = logging.getLogger(__name__)
+
+# Fixed 500 details for the read-only preview fetches
+# (enhancedchannelmanager-bvv0m). httpx text names the internal Dispatcharr URL
+# and the query, so it is logged scrubbed and never returned.
+_CHANNEL_FETCH_FAILED = "Failed to fetch channels from Dispatcharr."
+_STREAM_FETCH_FAILED = "Failed to fetch streams from Dispatcharr."
 
 # NOTE (enhancedchannelmanager-dl0kk): route handler function names in this
 # module (get_auto_creation_rules, create_auto_creation_rule,
@@ -2692,7 +2699,11 @@ async def get_auto_creation_execution(
     """Get details of a specific execution."""
     logger.debug("[AUTO-CREATE] GET /executions/%s", execution_id)
     try:
-        from models import ChannelPipelineExecution, ChannelPipelineConflict
+        from models import (
+            ChannelPipelineConflict,
+            ChannelPipelineExecution,
+            scrub_execution_log_errors,
+        )
         session = get_session()
         try:
             execution = session.query(ChannelPipelineExecution).filter(
@@ -2727,9 +2738,11 @@ async def get_auto_creation_execution(
                     )
                     and (not categories or bool(entry_categories & categories))
                 ]
-                result["execution_log"] = filtered_log[
-                    log_offset:log_offset + log_limit
-                ]
+                # Scrubbed on read, page only (bvv0m): older rows hold raw
+                # upstream text. The stored row is not rewritten.
+                result["execution_log"] = scrub_execution_log_errors(
+                    filtered_log[log_offset:log_offset + log_limit]
+                )
                 result["execution_log_total"] = len(execution_log)
                 result["execution_log_filtered_total"] = len(filtered_log)
                 result["execution_log_filter_counts"] = filter_counts
@@ -3665,8 +3678,10 @@ async def preview_fuzzy_matches(
             if truncated:
                 break
     except Exception as e:
-        logger.warning("[AUTO-CREATE] fuzzy-preview channel fetch failed: %s", e)
-        raise HTTPException(status_code=500, detail=str(e))
+        logger.warning(
+            "[AUTO-CREATE] fuzzy-preview channel fetch failed: %s", redact_log_diagnostic(str(e))
+        )
+        raise HTTPException(status_code=500, detail=_CHANNEL_FETCH_FAILED)
 
     # --- Fetch streams in the scoped groups (capped) ---
     streams: list[dict] = []
@@ -3693,8 +3708,10 @@ async def preview_fuzzy_matches(
                     break
                 spage += 1
     except Exception as e:
-        logger.warning("[AUTO-CREATE] fuzzy-preview stream fetch failed: %s", e)
-        raise HTTPException(status_code=500, detail=str(e))
+        logger.warning(
+            "[AUTO-CREATE] fuzzy-preview stream fetch failed: %s", redact_log_diagnostic(str(e))
+        )
+        raise HTTPException(status_code=500, detail=_STREAM_FETCH_FAILED)
 
     # Build the candidate (channel) list scoped to the allowed groups and the
     # per-candidate tvg_id map for the override rung.
@@ -3908,8 +3925,10 @@ async def _fetch_and_resolve_event_sync(
                 break
             cpage += 1
     except Exception as e:
-        logger.warning("[EVENT-SYNC] master-channel fetch failed: %s", e)
-        raise HTTPException(status_code=500, detail=str(e))
+        logger.warning(
+            "[EVENT-SYNC] master-channel fetch failed: %s", redact_log_diagnostic(str(e))
+        )
+        raise HTTPException(status_code=500, detail="Failed to fetch master channels from Dispatcharr.")
 
     # Identity name -> current channel id, re-resolved on THIS call (stateless
     # recompute; the matcher never sees ids). bead parse-from-stream: identity
@@ -3920,8 +3939,10 @@ async def _fetch_and_resolve_event_sync(
             bool(config.get("parse_master_from_stream")),
         )
     except Exception as e:
-        logger.warning("[EVENT-SYNC] master identity build failed: %s", e)
-        raise HTTPException(status_code=500, detail=str(e))
+        logger.warning(
+            "[EVENT-SYNC] master identity build failed: %s", redact_log_diagnostic(str(e))
+        )
+        raise HTTPException(status_code=500, detail="Failed to resolve master channel identities.")
     master_names = sorted(name_to_id)
 
     # Master-group reality echo (bead at41p) — when master_group_id and the
@@ -4065,8 +4086,8 @@ async def _fetch_and_resolve_event_sync(
     except HTTPException:
         raise
     except Exception as e:
-        logger.warning("[EVENT-SYNC] stream fetch failed: %s", e)
-        raise HTTPException(status_code=500, detail=str(e))
+        logger.warning("[EVENT-SYNC] stream fetch failed: %s", redact_log_diagnostic(str(e)))
+        raise HTTPException(status_code=500, detail=_STREAM_FETCH_FAILED)
 
     # bead 6xxmp: stream ids already on a master channel — the resolver drops
     # the master group's own already-attached streams so preview's would-attach
@@ -4227,8 +4248,8 @@ async def preview_event_sync(
             other_master_rules=other_master_rules,
         )
     except Exception as e:
-        logger.warning("[EVENT-SYNC] preview pre-flight failed: %s", e)
-        raise HTTPException(status_code=500, detail=str(e))
+        logger.warning("[EVENT-SYNC] preview pre-flight failed: %s", redact_log_diagnostic(str(e)))
+        raise HTTPException(status_code=500, detail="Event Sync pre-flight failed.")
 
     # Follow a Channel Group Override: when the master group is an auto-synced
     # SOURCE, Dispatcharr places its channels in the override TARGET group, so

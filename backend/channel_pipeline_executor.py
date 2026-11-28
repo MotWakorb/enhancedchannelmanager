@@ -49,6 +49,56 @@ def _url_host_for_log(url: str) -> str:
         return "<unparseable>"
 
 
+def _action_error(
+    exc: BaseException,
+    failure: str,
+    *,
+    upstream_prefix: Optional[str] = None,
+    level: int = logging.WARNING,
+) -> str:
+    """Return the operator-safe ``ActionResult.error`` for a failed action.
+
+    ``str(exc)`` is never stored (enhancedchannelmanager-bvv0m). For a client
+    create it is ``"... failed: <status> - <raw Dispatcharr body>"``, and for
+    a ``raise_for_status`` call it is httpx text naming the internal
+    Dispatcharr URL. Both reach ``failed_actions``, the persisted execution
+    log and ``error_message``. The exception is logged here, scrubbed by
+    ``redact_log_diagnostic``.
+
+    Args:
+        exc: The caught exception.
+        failure: Fixed text naming what failed, e.g. ``"Failed to update
+            channel"``. Also the log message.
+        upstream_prefix: Text to put before a field-error detail instead of
+            ``"<failure>: Dispatcharr said"``, e.g. ``"Dispatcharr rejected
+            the channel"``.
+        level: Log level for the scrubbed diagnostic.
+
+    Returns:
+        When ``exc`` carries a Dispatcharr status, the ``upstream_error_detail``
+        mapping: ``"<failure>: <fixed status message>"`` for a body with
+        nothing safe in it, else ``"<upstream_prefix>: <field errors>"`` or
+        ``"<failure>: Dispatcharr said: <field errors>"``. Otherwise
+        ``"<failure>; see the server log for details."``.
+    """
+    from dispatcharr_client import upstream_error_detail
+    from log_utils import redact_log_diagnostic
+
+    logger.log(level, "[AUTO-CREATE-EXEC] %s: %s", failure, redact_log_diagnostic(str(exc)))
+    try:
+        detail = upstream_error_detail(exc) if isinstance(exc, Exception) else None
+    except Exception:  # noqa: BLE001 - the safe mapping must not mask the failure
+        detail = None
+    if not detail:
+        return f"{failure}; see the server log for details."
+    if detail.startswith("Dispatcharr "):
+        # A fixed per-status message already names its source.
+        return f"{failure}: {detail}"
+    if upstream_prefix:
+        return f"{upstream_prefix}: {detail}"
+    return f"{failure}: Dispatcharr said: {detail}"
+
+
 # A whole-number "min-max" channel-number range, the only range shape a rule's
 # channel-number spec honours. Kept shape-identical to
 # ``channel_pipeline_schema._CHANNEL_NUMBER_RANGE_RE``, which decides what an
@@ -1249,12 +1299,20 @@ class ActionExecutor:
                         self._logo_cache[logo_url] = logo_id
                         return logo_id
                 except Exception as search_err:
-                    logger.warning("[AUTO-CREATE-EXEC] Failed to find existing logo by URL: %s", search_err)
+                    from log_utils import redact_log_diagnostic
+
+                    logger.warning(
+                        "[AUTO-CREATE-EXEC] Failed to find existing logo by URL: %s",
+                        redact_log_diagnostic(str(search_err)),
+                    )
             else:
-                # Host only: a logo URL path or query can carry provider credentials.
+                from log_utils import redact_log_diagnostic
+
+                # Host only: a logo URL path or query can carry provider
+                # credentials, and the upstream error can echo that URL.
                 logger.warning(
                     "[AUTO-CREATE-EXEC] Failed to create logo from host '%s': %s",
-                    _url_host_for_log(logo_url), e,
+                    _url_host_for_log(logo_url), redact_log_diagnostic(str(e)),
                 )
         return None
 
@@ -1334,8 +1392,13 @@ class ActionExecutor:
                 else:
                     logger.debug("[AUTO-CREATE-EXEC] Normalization applied %d groups but no changes for '%s'",
                                 len(normalization_group_ids), channel_name)
-            except Exception as e:
-                logger.warning("[AUTO-CREATE-EXEC] Failed to normalize channel name '%s': %s", channel_name, e)
+            except Exception as normalize_error:
+                # ECM's own normalization engine failed (local rules, no
+                # upstream data), so its text is kept for the operator.
+                logger.warning(
+                    "[AUTO-CREATE-EXEC] Failed to normalize channel name '%s': %s",
+                    channel_name, normalize_error,
+                )
                 # The channel is still created, under the un-normalized name.
                 # Say so in the execution log: a warning in the container log
                 # is not a report, and without this line the operator cannot
@@ -1344,7 +1407,7 @@ class ActionExecutor:
                 # Same channel `_last_name_transform_error` uses above.
                 action_details.append(
                     f"Normalization did not run for '{channel_name}', so the name "
-                    f"was used as given: {e}"
+                    f"was used as given: {normalize_error}"
                 )
         elif self._normalization_engine:
             logger.debug("[AUTO-CREATE-EXEC] Normalization skipped for '%s' (no groups selected)", channel_name)
@@ -1481,8 +1544,10 @@ class ActionExecutor:
                                 self._add_candidate(
                                     self._fold_key_candidates, new_fold_key, existing)
                         except Exception as e:
-                            logger.warning("[AUTO-CREATE-EXEC] Failed to rename channel '%s' to '%s': %s", existing_name, new_name, e)
-                            action_details.append(f"Failed to rename channel: {e}")
+                            action_details.append(_action_error(
+                                e, f"Failed to rename channel '{existing_name}' to '{new_name}'",
+                                upstream_prefix="Failed to rename channel",
+                            ))
 
             if if_exists == "skip":
                 exec_ctx.current_channel_id = existing["id"]
@@ -1737,12 +1802,15 @@ class ActionExecutor:
             )
 
         except Exception as e:
-            logger.error("[AUTO-CREATE-EXEC] Failed to create channel '%s': %s", channel_name, e)
+            description = f"Failed to create channel '{channel_name}'"
             return ActionResult(
                 success=False,
                 action_type=action.type,
-                description=f"Failed to create channel '{channel_name}'",
-                error=str(e)
+                description=description,
+                error=_action_error(
+                    e, description, upstream_prefix="Dispatcharr rejected the channel",
+                    level=logging.ERROR,
+                ),
             )
 
     async def _ensure_channel_m3u_counts(self, channel_id: int) -> None:
@@ -1830,7 +1898,8 @@ class ActionExecutor:
                 )
             except Exception as error:
                 return ActionResult(success=False, action_type="merge_stream",
-                                    description="Event Sync attach failed", error=str(error))
+                                    description="Event Sync attach failed",
+                                    error=_action_error(error, "Event Sync attach failed"))
 
         new_count = stream_count + 1
 
@@ -1907,12 +1976,13 @@ class ActionExecutor:
             )
 
         except Exception as e:
-            logger.error("[AUTO-CREATE-EXEC] Failed to add stream to channel '%s': %s", channel_name, e)
             return ActionResult(
                 success=False,
                 action_type="merge_stream",
-                description=f"Failed to add stream to channel",
-                error=str(e)
+                description="Failed to add stream to channel",
+                error=_action_error(
+                    e, f"Failed to add stream to channel '{channel_name}'", level=logging.ERROR,
+                ),
             )
 
     def _journal_merge(self, channel_id: int, channel_name: str, stream_id: int,
@@ -2028,12 +2098,13 @@ class ActionExecutor:
             )
 
         except Exception as e:
-            logger.error("[AUTO-CREATE-EXEC] Failed to update channel '%s': %s", channel_name, e)
             return ActionResult(
                 success=False,
                 action_type="update_channel",
-                description=f"Failed to update channel",
-                error=str(e)
+                description="Failed to update channel",
+                error=_action_error(
+                    e, f"Failed to update channel '{channel_name}'", level=logging.ERROR,
+                ),
             )
 
     # =========================================================================
@@ -2131,12 +2202,15 @@ class ActionExecutor:
             )
 
         except Exception as e:
-            logger.error("[AUTO-CREATE-EXEC] Failed to create group '%s': %s", group_name, e)
+            description = f"Failed to create group '{group_name}'"
             return ActionResult(
                 success=False,
                 action_type=action.type,
-                description=f"Failed to create group '{group_name}'",
-                error=str(e),
+                description=description,
+                error=_action_error(
+                    e, description, upstream_prefix="Dispatcharr rejected the group",
+                    level=logging.ERROR,
+                ),
                 details=action_details
             )
 
@@ -2643,7 +2717,7 @@ class ActionExecutor:
                 success=False,
                 action_type=action.type,
                 description="Failed to assign logo",
-                error=str(e)
+                error=_action_error(e, "Failed to assign logo"),
             )
 
     async def _execute_assign_tvg_id(self, action: Action, stream_ctx: StreamContext,
@@ -2707,7 +2781,7 @@ class ActionExecutor:
                 success=False,
                 action_type=action.type,
                 description="Failed to assign tvg_id",
-                error=str(e)
+                error=_action_error(e, "Failed to assign tvg_id"),
             )
 
     @staticmethod
@@ -2989,12 +3063,11 @@ class ActionExecutor:
                 previous_state=previous_state
             )
         except Exception as e:
-            logger.error("[AUTO-CREATE-EXEC] Failed to assign EPG: %s", e)
             return ActionResult(
                 success=False,
                 action_type=action.type,
                 description="Failed to assign EPG",
-                error=str(e)
+                error=_action_error(e, "Failed to assign EPG", level=logging.ERROR),
             )
 
     async def verify_epg_assignments(self) -> tuple[int, int, int]:
@@ -3317,7 +3390,7 @@ class ActionExecutor:
                 success=False,
                 action_type=action.type,
                 description="Failed to assign profile",
-                error=str(e)
+                error=_action_error(e, "Failed to assign profile"),
             )
 
     async def _execute_unassign_profile(
@@ -3412,7 +3485,7 @@ class ActionExecutor:
                     description="Failed to refresh stream profile before removal",
                     entity_type="channel",
                     entity_id=channel_id,
-                    error=str(e),
+                    error=_action_error(e, "Failed to refresh stream profile before removal"),
                 )
             if not isinstance(fresh, dict):
                 return ActionResult(
@@ -3452,7 +3525,7 @@ class ActionExecutor:
                     success=False,
                     action_type=action.type,
                     description="Failed to remove stream profile",
-                    error=str(e),
+                    error=_action_error(e, "Failed to remove stream profile"),
                 )
             channel["stream_profile_id"] = None
             return ActionResult(
@@ -3771,7 +3844,11 @@ class ActionExecutor:
                     description="Channel profile removal deferred: membership refresh failed",
                     entity_type="channel",
                     entity_id=channel_id,
-                    error=str(e),
+                    error=_action_error(
+                        e,
+                        "Channel profile removal deferred: channel profiles unavailable "
+                        "(membership refresh failed)",
+                    ),
                 )
             fresh_ids = [
                 profile["id"] for profile in profiles
@@ -3965,7 +4042,7 @@ class ActionExecutor:
                 success=False,
                 action_type=action.type,
                 description="Failed to assign channel profile(s)",
-                error=str(e)
+                error=_action_error(e, "Failed to assign channel profile(s)"),
             )
 
     async def apply_channel_profile_to_channels(
@@ -4120,7 +4197,7 @@ class ActionExecutor:
                 success=False,
                 action_type=action.type,
                 description="Failed to set channel number",
-                error=str(e)
+                error=_action_error(e, "Failed to set channel number"),
             )
 
     @staticmethod
@@ -4290,12 +4367,14 @@ class ActionExecutor:
                 description=f"Set variable '{var_name}' = '{result_value}'"
             )
 
-        except re.error as e:
+        except re.error as regex_error:
+            # The operator's own pattern failed to compile: local text naming
+            # a position in that pattern, no upstream data, so it is kept.
             return ActionResult(
                 success=False,
                 action_type=action.type,
-                description=f"Regex error in set_variable: {e}",
-                error=str(e)
+                description=f"Regex error in set_variable: {regex_error}",
+                error=str(regex_error)
             )
 
     # =========================================================================
@@ -4323,7 +4402,7 @@ class ActionExecutor:
                     success=False,
                     action_type=action.type,
                     description=f"Failed to fetch channel {channel_id}",
-                    error=str(e)
+                    error=_action_error(e, f"Failed to fetch channel {channel_id}"),
                 )
 
         channel_name = channel.get("name", f"ID:{channel_id}")
@@ -4367,12 +4446,12 @@ class ActionExecutor:
                 previous_state=previous_state
             )
         except Exception as e:
-            logger.error("[AUTO-CREATE-EXEC] Failed to remove stream from channel '%s': %s", channel_name, e)
+            description = f"Failed to remove stream from channel '{channel_name}'"
             return ActionResult(
                 success=False,
                 action_type=action.type,
-                description=f"Failed to remove stream from channel '{channel_name}'",
-                error=str(e)
+                description=description,
+                error=_action_error(e, description, level=logging.ERROR),
             )
 
     async def _execute_set_stream_priority(self, action: Action, stream_ctx: StreamContext,
@@ -4397,7 +4476,7 @@ class ActionExecutor:
                     success=False,
                     action_type=action.type,
                     description=f"Failed to fetch channel {channel_id}",
-                    error=str(e)
+                    error=_action_error(e, f"Failed to fetch channel {channel_id}"),
                 )
 
         channel_name = channel.get("name", f"ID:{channel_id}")
@@ -4453,12 +4532,12 @@ class ActionExecutor:
                 previous_state=previous_state
             )
         except Exception as e:
-            logger.error("[AUTO-CREATE-EXEC] Failed to set stream priority in '%s': %s", channel_name, e)
+            description = f"Failed to set stream priority in channel '{channel_name}'"
             return ActionResult(
                 success=False,
                 action_type=action.type,
-                description=f"Failed to set stream priority in channel '{channel_name}'",
-                error=str(e)
+                description=description,
+                error=_action_error(e, description, level=logging.ERROR),
             )
 
     async def prune_merge_streams(self, results: dict, dry_run: bool) -> None:
@@ -4530,10 +4609,7 @@ class ActionExecutor:
                     }]
                 })
             except Exception as e:
-                logger.error(
-                    "[AUTO-CREATE-EXEC] Failed to prune merged streams in '%s': %s",
-                    channel_name, e,
-                )
+                description = f"Failed to remove non-matching streams from '{channel_name}'"
                 results["execution_log"].append({
                     "stream_id": None,
                     "stream_name": f"[AUTO-CREATE-EXEC] {channel_name}",
@@ -4541,10 +4617,10 @@ class ActionExecutor:
                     "rules_evaluated": [],
                     "actions_executed": [{
                         "type": "merge_streams_prune",
-                        "description": f"Failed to remove non-matching streams from '{channel_name}': {e}",
+                        "description": description,
                         "success": False,
                         "entity_id": channel_id,
-                        "error": str(e)
+                        "error": _action_error(e, description, level=logging.ERROR),
                     }]
                 })
 
@@ -4582,12 +4658,11 @@ class ActionExecutor:
                     entity_type="channel",
                     entity_id=channel_id,
                 )
-            logger.error("[AUTO-CREATE-EXEC] Failed to delete channel %s: %s", channel_id, e)
             return ActionResult(
                 success=False,
                 action_type="remove_channel",
                 description=f"Failed to delete channel {channel_id}",
-                error=error_str,
+                error=_action_error(e, f"Failed to delete channel {channel_id}", level=logging.ERROR),
             )
 
     async def move_channel_to_uncategorized(self, channel_id: int) -> ActionResult:
@@ -4620,12 +4695,11 @@ class ActionExecutor:
                     entity_type="channel",
                     entity_id=channel_id,
                 )
-            logger.error("[AUTO-CREATE-EXEC] Failed to move channel %s: %s", channel_id, e)
             return ActionResult(
                 success=False,
                 action_type="move_channel",
                 description=f"Failed to move channel {channel_id}",
-                error=error_str,
+                error=_action_error(e, f"Failed to move channel {channel_id}", level=logging.ERROR),
             )
 
     async def delete_group_if_empty(self, group_id: int) -> ActionResult:
@@ -4679,12 +4753,11 @@ class ActionExecutor:
                     entity_type="group",
                     entity_id=group_id,
                 )
-            logger.error("[AUTO-CREATE-EXEC] Failed to delete group %s: %s", group_id, e)
             return ActionResult(
                 success=False,
                 action_type="delete_empty_group",
                 description=f"Failed to delete group {group_id}",
-                error=error_str,
+                error=_action_error(e, f"Failed to delete group {group_id}", level=logging.ERROR),
             )
 
     # =========================================================================
@@ -5407,7 +5480,7 @@ class ActionExecutor:
                     row.update(decision="uncertain" if isinstance(error, UncertainMutationError) else "preserve",
                                reason="mutation_outcome_uncertain" if isinstance(error, UncertainMutationError)
                                else "cleanup_cancelled_before_mutation")
-                    cleanup["error"] = str(error)
+                    cleanup["error"] = _action_error(error, "Event Sync cleanup stopped")
                     summary["attach_errors"] += 1
                     break
             cleanup.pop("operations")

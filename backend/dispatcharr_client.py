@@ -93,11 +93,11 @@ def _cap(text: str, limit: int) -> str:
     return text[: limit - len(_DETAIL_ELLIPSIS)] + _DETAIL_ELLIPSIS
 
 
-def _sweep_registered_literals(text: str) -> str:
+def _sweep_registered_literals(text: str, scan_chars: int = _DETAIL_SCAN_CHARS) -> str:
     """Replace registered credential spellings in the head of ``text``.
 
     The same value sweep ``redact_log_diagnostic`` applies, with its minimum
-    length, over ``_DETAIL_SCAN_CHARS`` plus the longest registered spelling.
+    length, over ``scan_chars`` plus the longest registered spelling.
     Fails closed to an empty string.
     """
     try:
@@ -108,7 +108,7 @@ def _sweep_registered_literals(text: str) -> str:
             form for form in get_registered_sensitive_value_forms()
             if len(form) >= _MIN_LITERAL_SWEEP_LENGTH
         ]
-        window = text[: _DETAIL_SCAN_CHARS + max((len(f) for f in forms), default=0)]
+        window = text[: scan_chars + max((len(f) for f in forms), default=0)]
         for form in forms:
             window = window.replace(form, "***REDACTED***")
         return window
@@ -116,8 +116,18 @@ def _sweep_registered_literals(text: str) -> str:
         return ""
 
 
-def _scrub_upstream_text(text: str) -> str:
-    """Return ``text`` with URLs dropped, credentials masked and whitespace collapsed."""
+def _scrub_upstream_text(
+    text: str,
+    *,
+    scan_chars: int = _DETAIL_SCAN_CHARS,
+    max_chars: int = _DETAIL_MAX_MESSAGE_CHARS,
+    collapse_whitespace: bool = True,
+) -> str:
+    """Return ``text`` with URLs dropped, credentials masked and whitespace collapsed.
+
+    The keyword arguments exist for ``scrub_upstream_error_text``, which keeps
+    line breaks and allows a longer text; the defaults are the detail policy.
+    """
     from log_utils import redact_log_diagnostic
 
     # Cap before the regex passes so a huge body costs bounded work. A cut can
@@ -128,8 +138,8 @@ def _scrub_upstream_text(text: str) -> str:
     # (``a/b``, a passphrase with spaces) cannot leave a prefix behind. Then
     # everything after the last boundary before the cut is dropped, for the
     # unregistered tokens. A single token longer than the window leaves nothing.
-    if len(text) > _DETAIL_SCAN_CHARS:
-        text = _sweep_registered_literals(text)[:_DETAIL_SCAN_CHARS]
+    if len(text) > scan_chars:
+        text = _sweep_registered_literals(text, scan_chars)[:scan_chars]
         last = None
         for last in _DETAIL_TOKEN_BOUNDARY_RE.finditer(text):
             pass
@@ -143,7 +153,9 @@ def _scrub_upstream_text(text: str) -> str:
     text = _DETAIL_XC_PATH_RE.sub("[URL omitted]", text)
     text = _DETAIL_USERINFO_RE.sub("[URL omitted]", text)
     text = _DETAIL_QUERY_CREDENTIAL_RE.sub(r"\1=***REDACTED***", text)
-    return _cap(" ".join(text.split()), _DETAIL_MAX_MESSAGE_CHARS)
+    if collapse_whitespace:
+        text = " ".join(text.split())
+    return _cap(text, max_chars)
 
 
 def _safe_field_name(name: object) -> Optional[str]:
@@ -272,6 +284,68 @@ def upstream_error_detail(exc: Exception) -> Optional[str]:
     if status_code is None:
         return None
     return _format_upstream_detail(status_code, body)
+
+
+_STORED_ERROR_MAX_CHARS = 4000
+_EMBEDDED_UPSTREAM_FAILURE_RE = re.compile(r"failed:\s*(\d{3})\s*-\s*")
+# ``httpx.Response.raise_for_status`` text, which names the request URL.
+_HTTPX_STATUS_TEXT_RE = re.compile(
+    r"(?:Informational response|Redirect response|Client error|Server error|Invalid status code)"
+    r" '(\d{3})[^'\n]*' for url '[^'\n]*'"
+    r"(?:\s*For more information check: [^\s'\"<>]+)?"
+)
+
+
+def scrub_upstream_error_text(text):
+    """Scrub an error text that may embed raw Dispatcharr output.
+
+    For text stored before enhancedchannelmanager-bvv0m (pipeline execution
+    logs and ``error_message``), applied when the API returns it; nothing
+    stored is rewritten. Each embedded ``"... failed: <status> - <JSON body>"``
+    becomes the safe detail ``upstream_error_detail`` gives, and httpx
+    ``raise_for_status`` text (which names the internal request URL) becomes
+    the fixed message for its status. Then the whole text gets the detail scrub (URLs dropped, credentials masked), keeping its
+    line breaks, bounded to ``_STORED_ERROR_MAX_CHARS``. A body that is not
+    complete JSON (HTML, or JSON cut short by an earlier summary bound) is
+    left to that scrub. Already-safe text passes through unchanged.
+
+    Args:
+        text: The stored text. Anything that is not a non-empty string is
+            returned as is.
+
+    Returns:
+        The scrubbed text.
+    """
+    if not isinstance(text, str) or not text:
+        return text
+    # Bound the work; the final scrub cuts at the token boundary before
+    # ``_STORED_ERROR_MAX_CHARS`` anyway.
+    text = text[: _STORED_ERROR_MAX_CHARS * 4]
+    decoder = json.JSONDecoder()
+    parts: list[str] = []
+    pos = 0
+    for match in _EMBEDDED_UPSTREAM_FAILURE_RE.finditer(text):
+        if match.start() < pos:
+            continue
+        try:
+            value, end = decoder.raw_decode(text, match.end())
+        except (ValueError, RecursionError):
+            continue
+        if not isinstance(value, (dict, list)):
+            continue
+        detail = _format_upstream_detail(int(match.group(1)), text[match.end():end])
+        parts.append(f"{text[pos:match.start()]}failed: {detail}")
+        pos = end
+    parts.append(text[pos:])
+    text = _HTTPX_STATUS_TEXT_RE.sub(
+        lambda m: _generic_upstream_detail(int(m.group(1))), "".join(parts)
+    )
+    return _scrub_upstream_text(
+        text,
+        scan_chars=_STORED_ERROR_MAX_CHARS,
+        max_chars=_STORED_ERROR_MAX_CHARS,
+        collapse_whitespace=False,
+    )
 
 
 def upstream_http_exception(exc: Exception):

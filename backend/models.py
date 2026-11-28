@@ -2340,6 +2340,49 @@ class ChannelPipelineRule(Base):
         return f"<ChannelPipelineRule(id={self.id}, name={self.name}, enabled={self.enabled}, priority={self.priority})>"
 
 
+_WITHHELD_ERROR_TEXT = "Error detail withheld."
+
+
+def scrub_execution_error_text(text):
+    """Scrub one stored pipeline error text for an API response.
+
+    Rows written before enhancedchannelmanager-bvv0m hold raw upstream text
+    (a Dispatcharr body, httpx text naming the internal URL). The stored row
+    is not rewritten; ``dispatcharr_client.scrub_upstream_error_text`` is
+    applied on the way out, and a scrub failure withholds the text.
+    """
+    if not isinstance(text, str) or not text:
+        return text
+    try:
+        from dispatcharr_client import scrub_upstream_error_text
+
+        return scrub_upstream_error_text(text)
+    except Exception:  # noqa: BLE001 - fail closed, never return the raw text
+        return _WITHHELD_ERROR_TEXT
+
+
+def scrub_execution_log_errors(node):
+    """Return a copy of a stored execution log (or any part of one) with its
+    failure text scrubbed by :func:`scrub_execution_error_text`.
+
+    Scrubbed: every string ``error`` value, and the ``description`` of an
+    entry whose ``success`` is present and falsy (failed entries embedded the
+    exception text there too). Everything else is copied unchanged.
+    """
+    if isinstance(node, list):
+        return [scrub_execution_log_errors(item) for item in node]
+    if not isinstance(node, dict):
+        return node
+    failed = "success" in node and not node.get("success")
+    scrubbed = {}
+    for key, value in node.items():
+        if isinstance(value, str) and (key == "error" or (failed and key == "description")):
+            scrubbed[key] = scrub_execution_error_text(value)
+        else:
+            scrubbed[key] = scrub_execution_log_errors(value)
+    return scrubbed
+
+
 class ChannelPipelineExecution(Base):
     """
     Tracks each pipeline execution for audit and undo support.
@@ -2708,7 +2751,8 @@ class ChannelPipelineExecution(Base):
             "completed_at": self.completed_at.isoformat() + "Z" if self.completed_at else None,
             "duration_seconds": self.duration_seconds,
             "status": self.status,
-            "error_message": self.error_message,
+            # Scrubbed on read (bvv0m): older rows hold raw upstream text.
+            "error_message": scrub_execution_error_text(self.error_message),
             "streams_evaluated": self.streams_evaluated,
             "streams_matched": self.streams_matched,
             "channels_created": self.channels_created,
@@ -2732,7 +2776,7 @@ class ChannelPipelineExecution(Base):
             # bool() coerces the pre-flush None (Python default not yet applied)
             # and any legacy NULL row to a real boolean.
             "is_event_sync": bool(self.is_event_sync),
-            "event_sync_summary": self.get_event_sync_summary(),
+            "event_sync_summary": scrub_execution_log_errors(self.get_event_sync_summary()),
             "run_scope": (
                 "selected" if self.selected_rule_outcomes is not None or _selected_scope else
                 "single" if self.rule_id is not None or self.rule_name else "all"
@@ -2760,9 +2804,9 @@ class ChannelPipelineExecution(Base):
             result["created_entities"] = self.get_created_entities()
             result["modified_entities"] = self.get_modified_entities()
         if self.mode == "dry_run":
-            result["dry_run_results"] = self.get_dry_run_results()
+            result["dry_run_results"] = scrub_execution_log_errors(self.get_dry_run_results())
         if include_log:
-            result["execution_log"] = self.get_execution_log()
+            result["execution_log"] = scrub_execution_log_errors(self.get_execution_log())
         return result
 
     def __repr__(self):
