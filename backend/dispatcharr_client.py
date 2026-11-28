@@ -93,16 +93,43 @@ def _cap(text: str, limit: int) -> str:
     return text[: limit - len(_DETAIL_ELLIPSIS)] + _DETAIL_ELLIPSIS
 
 
+def _sweep_registered_literals(text: str) -> str:
+    """Replace registered credential spellings in the head of ``text``.
+
+    The same value sweep ``redact_log_diagnostic`` applies, with its minimum
+    length, over ``_DETAIL_SCAN_CHARS`` plus the longest registered spelling.
+    Fails closed to an empty string.
+    """
+    try:
+        from log_utils import get_registered_sensitive_value_forms
+        from obfuscate import _MIN_LITERAL_SWEEP_LENGTH
+
+        forms = [
+            form for form in get_registered_sensitive_value_forms()
+            if len(form) >= _MIN_LITERAL_SWEEP_LENGTH
+        ]
+        window = text[: _DETAIL_SCAN_CHARS + max((len(f) for f in forms), default=0)]
+        for form in forms:
+            window = window.replace(form, "***REDACTED***")
+        return window
+    except Exception:  # noqa: BLE001 - a scrub failure must drop the text, not leak it
+        return ""
+
+
 def _scrub_upstream_text(text: str) -> str:
     """Return ``text`` with URLs dropped, credentials masked and whitespace collapsed."""
     from log_utils import redact_log_diagnostic
 
     # Cap before the regex passes so a huge body costs bounded work. A cut can
     # split a token (a registered secret, a URL), and a partial secret matches
-    # no literal sweep, so everything after the last boundary before the cut
-    # is dropped too. A single token longer than the window leaves nothing.
+    # no literal sweep. Registered values are therefore swept first, over the
+    # window plus the longest registered spelling, so any value that starts
+    # before the cut is whole when swept; boundary characters inside a value
+    # (``a/b``, a passphrase with spaces) cannot leave a prefix behind. Then
+    # everything after the last boundary before the cut is dropped, for the
+    # unregistered tokens. A single token longer than the window leaves nothing.
     if len(text) > _DETAIL_SCAN_CHARS:
-        text = text[:_DETAIL_SCAN_CHARS]
+        text = _sweep_registered_literals(text)[:_DETAIL_SCAN_CHARS]
         last = None
         for last in _DETAIL_TOKEN_BOUNDARY_RE.finditer(text):
             pass

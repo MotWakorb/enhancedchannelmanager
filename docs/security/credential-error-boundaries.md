@@ -84,9 +84,12 @@ scheme-less and protocol-relative Xtream Codes stream paths (`/live/`,
 `/movie/`, `/series/`, `/timeshift/`) and `user:pass@host` userinfo become
 `[URL omitted]`, and provider query credentials (`username=`, `password=`,
 `token=`, `key=` and similar, quoted or not) are masked. Only the first 800
-characters of a message are scanned. When the cut falls inside a token,
-everything after the last separator before it is dropped, so a split secret
-cannot leave its prefix behind. Messages are capped at 200 characters and the
+characters of a message are scanned. Before that cut, registered credential
+values are swept over the first 800 characters plus the longest registered
+spelling, so a registered value containing separators (`a/b`, a passphrase with
+spaces) is replaced whole. Then, when the cut falls inside a token, everything
+after the last separator before it is dropped, so an unregistered split token
+cannot leave its prefix behind either. Messages are capped at 200 characters and the
 detail at 500. The walk examines at most 500 container children in total, and
 a body nested too deeply for the JSON parser becomes the generic message.
 

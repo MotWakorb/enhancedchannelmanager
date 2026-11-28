@@ -7,9 +7,13 @@ client. These tests pin the safe mapping: DRF-style field errors keep their
 field name and a scrubbed, bounded message; everything else is a fixed
 message per status.
 
-Synthetic sentinels only. None of them is registered with the process-lifetime
-scrubber, so every redaction asserted here comes from a structural rule (URL
-omission, credential key=value masking), not from a literal value sweep.
+Synthetic sentinels only. Most tests rely on no registration: their redactions
+come from a structural rule (URL omission, credential key=value masking), not
+from a literal value sweep. Three tests register unique sentinels with the
+process-lifetime scrubber, because the literal sweep is what they check: the
+two split-secret tests at the early scan cut and the rejected-warning log test.
+Those sentinels appear nowhere else, so registering them cannot change another
+test's result.
 """
 
 import json
@@ -282,6 +286,25 @@ class TestReviewGaps:
 
         assert secret[:6] not in detail
         assert detail == "[URL omitted]"
+
+    @pytest.mark.parametrize(
+        "secret", ["Hunter2-Long/SecretTail9", "alpha beta gamma delta"]
+    )
+    def test_registered_secret_with_boundaries_leaves_no_prefix_at_any_cut(self, secret):
+        from log_utils import register_sensitive_values
+
+        register_sensitive_values(secret)
+        url = f"http://{HOST}/"
+        for inside in range(1, len(secret)):
+            # The 800-character cut falls ``inside`` characters into the secret.
+            filler = url + "a" * (800 - inside - 1 - len(url))
+            message = f"{filler} {secret} trailing words here"
+            assert message[:800].endswith(" " + secret[:inside])
+
+            detail = _detail(400, {"detail": message})
+
+            for length in range(4, len(secret) + 1):
+                assert secret[:length] not in detail, (inside, detail)
 
     def test_deeply_nested_json_becomes_generic(self):
         body = "[" * 200000 + "]" * 200000
