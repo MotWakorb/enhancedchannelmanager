@@ -1014,7 +1014,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "51f899fdce82da6c9031dad677a167412160efa9a538c4ec455fdde5f35d1c3f",
+      "sha256": "be01ef8041a81bb2b034d68c63edc92398d0941bc3b30965d50f6e481ae28069",
       "type": "file"
     },
     {
@@ -1140,7 +1140,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "f30a2ab019d4805c1ed70c1bd13046f83b1b1838f7ed6ab2ed2dd6acd6a02aa4",
+      "sha256": "d71a4889ad50e6dcaaeeb485bbf503adbe998f4ff41027ba86e585538cd78c6d",
       "type": "file"
     },
     {
@@ -1608,13 +1608,13 @@
     {
       "executable": false,
       "path": "backend/tasks/dbas_restore.py",
-      "sha256": "cc8e80eb6d262f7f0bc6d674ecc41fc9d9857726a8981db0aee051fd12596c84",
+      "sha256": "42ff12e8db710577388b2e5292281d0d5a548bda2ee4255a2e7df0f647738aa6",
       "type": "file"
     },
     {
       "executable": false,
       "path": "backend/tasks/dbas_sync.py",
-      "sha256": "966f96cc9be79bcaa4ac5e44f214a82fedba6f703f8bf1f807e829a59eccf59c",
+      "sha256": "0416e9e305007a0539beb7ab2bc53e893ef16bce31d99f97f0a79fd99a4ead58",
       "type": "file"
     },
     {
@@ -1848,7 +1848,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "cb68adba3dd334482d3181722fcdf0a2fb5576fd470c67431d123406534dd5fd",
+      "sha256": "0c287c6284adedd1330973b7a8eb97298879d4753f2c71d165c97078c3afcab4",
       "type": "file"
     },
     {
@@ -2304,13 +2304,13 @@
     {
       "executable": false,
       "path": "frontend/src/components/DbasRestoreModal.test.tsx",
-      "sha256": "a404070a7b8fca7e204c5adf7db9297236c05bd4ec5f74251d5fa93af3b64fc7",
+      "sha256": "9316840940ecc0ae04baac664096925d91db321e11aa0c6b0a1b9f905fd42a4e",
       "type": "file"
     },
     {
       "executable": false,
       "path": "frontend/src/components/DbasRestoreModal.tsx",
-      "sha256": "c17622d3e1a9ee5b45d03a96a7206a43a3cad0d9f717edd2f90d720c40dc1ae8",
+      "sha256": "8c69026230aa4dbf736f6ca740d2e2c6aa37f401dbe5d3b602b646185fb1bc19",
       "type": "file"
     },
     {
@@ -2322,13 +2322,13 @@
     {
       "executable": false,
       "path": "frontend/src/components/DbasRestoreSavedModal.test.tsx",
-      "sha256": "370864e55f006716970014cd6a8f1c2cca9ab484bc0dbcd2166fd7fd997af754",
+      "sha256": "01e95edeb8976c1731a8f54459ab4b2ef2a8fe5a1231ddde6c805864dab7b367",
       "type": "file"
     },
     {
       "executable": false,
       "path": "frontend/src/components/DbasRestoreSavedModal.tsx",
-      "sha256": "03b5b83a05f5b2da146e750a12361954a71c425fd3a8ba510b2bdf053fc0fa02",
+      "sha256": "97c329336cd69ac374b2e1b057959878fa1a41a874b4db19579440d3ffc38c8a",
       "type": "file"
     },
     {
@@ -3060,13 +3060,13 @@
     {
       "executable": false,
       "path": "frontend/src/components/RestoreCompleteSummary.test.tsx",
-      "sha256": "473f2660372b43dee28967df0cc093a328ef9a0c1054c16cee9ff7a3dd67f4b5",
+      "sha256": "36a52749aa2ee7a37cf8cc727f74b681b8d4d9787d4999035aa8c4809761bc8f",
       "type": "file"
     },
     {
       "executable": false,
       "path": "frontend/src/components/RestoreCompleteSummary.tsx",
-      "sha256": "35fab87e08c46c53715babc087903bbd4bcde210f3700f791e162b3a0626d789",
+      "sha256": "12ec9828f4e8a4d08b91973c51c20db6cb08441d673296d469323171e2cfa2b1",
       "type": "file"
     },
     {
@@ -4488,7 +4488,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/settings/SyncTargetsCard.test.tsx",
-      "sha256": "6c63d1120e28aab91c6a63b8e7e672a681b8280a5824704bfa187eb4b6d749fd",
+      "sha256": "1e72fb2519be4f2ac435e2abd0d60590bc431971f521584c46d84f4e0ad6bfb4",
       "type": "file"
     },
     {
@@ -5945,6 +5945,18 @@
     },
     {
       "executable": false,
+      "path": "frontend/src/utils/restorePreview.test.ts",
+      "sha256": "914b063580e5e136176f6650412fab4fed91fde7c9e7858b1181ce1132b2d280",
+      "type": "file"
+    },
+    {
+      "executable": false,
+      "path": "frontend/src/utils/restorePreview.ts",
+      "sha256": "6cbcc45d8db67b9c4ef1e2e5bf8c1687cfeb70840aeddeab164543dde5de3252",
+      "type": "file"
+    },
+    {
+      "executable": false,
       "path": "frontend/src/utils/restoreStages.test.ts",
       "sha256": "0426ff3c5d28b01e9a384d372e1539ed4695aeecb7b47b2f647db3af841e9643",
       "type": "file"
@@ -7351,5 +7363,30 @@
     "previous_manifest_sha256": "6450ec40fa160ae17d0a3ce787cc8eadece6bd49fbf17dbeafcb0697f50c0786",
     "scope": "Escape provider-controlled group and stream names in the Discord M3U digest, bound their length and split oversized sections at row boundaries, and send allowed_mentions {\"parse\": []} on every Discord webhook payload through the new shared discord_markdown helper; version touchpoints.",
     "version": "0.18.2-0101"
+  },
+  "preview_preflight_refusal_update": {
+    "added_files": [
+      "frontend/src/utils/restorePreview.test.ts",
+      "frontend/src/utils/restorePreview.ts"
+    ],
+    "base_commit": "c337ce515b7a78ffe66153275070fa23f23e92e1",
+    "bead": "enhancedchannelmanager-lfv4g",
+    "changed_files": {
+      "backend/main.py": "51f899fdce82da6c9031dad677a167412160efa9a538c4ec455fdde5f35d1c3f",
+      "backend/routers/backup.py": "f30a2ab019d4805c1ed70c1bd13046f83b1b1838f7ed6ab2ed2dd6acd6a02aa4",
+      "backend/tasks/dbas_restore.py": "cc8e80eb6d262f7f0bc6d674ecc41fc9d9857726a8981db0aee051fd12596c84",
+      "backend/tasks/dbas_sync.py": "966f96cc9be79bcaa4ac5e44f214a82fedba6f703f8bf1f807e829a59eccf59c",
+      "frontend/package.json": "cb68adba3dd334482d3181722fcdf0a2fb5576fd470c67431d123406534dd5fd",
+      "frontend/src/components/DbasRestoreModal.test.tsx": "a404070a7b8fca7e204c5adf7db9297236c05bd4ec5f74251d5fa93af3b64fc7",
+      "frontend/src/components/DbasRestoreModal.tsx": "c17622d3e1a9ee5b45d03a96a7206a43a3cad0d9f717edd2f90d720c40dc1ae8",
+      "frontend/src/components/DbasRestoreSavedModal.test.tsx": "370864e55f006716970014cd6a8f1c2cca9ab484bc0dbcd2166fd7fd997af754",
+      "frontend/src/components/DbasRestoreSavedModal.tsx": "03b5b83a05f5b2da146e750a12361954a71c425fd3a8ba510b2bdf053fc0fa02",
+      "frontend/src/components/RestoreCompleteSummary.test.tsx": "473f2660372b43dee28967df0cc093a328ef9a0c1054c16cee9ff7a3dd67f4b5",
+      "frontend/src/components/RestoreCompleteSummary.tsx": "35fab87e08c46c53715babc087903bbd4bcde210f3700f791e162b3a0626d789",
+      "frontend/src/components/settings/SyncTargetsCard.test.tsx": "6c63d1120e28aab91c6a63b8e7e672a681b8280a5824704bfa187eb4b6d749fd"
+    },
+    "previous_manifest_sha256": "a04e3a13c5b56cce8673f283bb3626ce75de93a564be6a5ced18fc9c03c6aac7",
+    "scope": "Report a restore or sync dry run that pre-flight refused as a failure (RESTORE_PREFLIGHT_REFUSED / SYNC_PREFLIGHT_REFUSED) while keeping outcome dry_run, withhold Apply in the restore modals after a refused or destination-unreadable preview through the new restorePreview helper, and explain each case in the restore summary; version touchpoints.",
+    "version": "0.18.2-0102"
   }
 }

@@ -68,6 +68,9 @@ const dryRunReport = {
   categories: [], logo_misses: 0, notes: [],
 };
 
+const PREFLIGHT_NOTE =
+  'pre-flight refused: m3u_account count 1 exceeds the maximum of 0; refusing as a likely-malformed archive.';
+
 // A dry-run report that WOULD replace guide data on channels the operator
 // already has — the state whose remedy copy has to name a reachable control.
 const touchedDryRunReport = {
@@ -297,6 +300,38 @@ describe('DbasRestoreSavedModal', () => {
   // The component-level notice test hand-supplies `mode`, so it structurally
   // cannot see whether the control its copy names is reachable from the step it
   // renders on. These drive the real modal to the dry-run results step.
+
+  it.each([
+    ['pre-flight refused', { preflight_refused: true, notes: [PREFLIGHT_NOTE] }, 'RESTORE_PREFLIGHT_REFUSED'],
+    [
+      'could not read the destination',
+      { destination_unreadable: 'HTTP 401 from the destination' },
+      'Restore failed because the destination could not be read safely: HTTP 401 from the destination',
+    ],
+  ])('offers no Apply after a preview that %s', async (_label, over, error) => {
+    // Bead lfv4g, mirrored from DbasRestoreModal: this modal reads the same row.
+    (api.restoreDbasBackupSaved as ReturnType<typeof vi.fn>).mockResolvedValue({
+      status: 'started', task_id: 'dbas_restore', run_id: 'test-run', is_dry_run: true,
+    });
+    (api.getTaskHistory as ReturnType<typeof vi.fn>).mockResolvedValue({
+      history: [{
+        status: 'failed', success: false, error,
+        details: { run_id: 'test-run', restore_report: { ...dryRunReport, ...over } },
+      }],
+    });
+    mockView = view({ isComplete: true, status: 'completed' });
+
+    render(<DbasRestoreSavedModal filename={FILENAME} onClose={vi.fn()} />);
+    await waitFor(() => expect(api.getSettings).toHaveBeenCalled());
+    fireEvent.click(screen.getByRole('button', { name: /run preview/i }));
+
+    expect(await screen.findByRole('button', { name: /back to options/i })).toBeEnabled();
+    expect(screen.queryByRole('button', { name: /apply these changes/i })).not.toBeInTheDocument();
+    // ...and the page says why, rather than leaving Apply silently missing.
+    if ('destination_unreadable' in over) {
+      expect(screen.getByTestId('rcs-destination-unreadable')).toHaveTextContent(/could not be read safely/i);
+    }
+  });
 
   it('offers a way back to the options from a dry-run result', async () => {
     (api.restoreDbasBackupSaved as ReturnType<typeof vi.fn>).mockResolvedValue({

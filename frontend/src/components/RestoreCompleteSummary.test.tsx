@@ -277,7 +277,49 @@ describe('RestoreCompleteSummary — tri-state outcome banner', () => {
   it('renders no outcome banner on a dry-run (a plan has no realized outcome)', () => {
     render(<RestoreCompleteSummary report={dryRunReport()} mode="dry-run" />);
     expect(screen.queryByTestId('rcs-outcome-banner')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('rcs-preflight-refused')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('rcs-destination-unreadable')).not.toBeInTheDocument();
   });
+
+  it('explains an unreadable-destination preview and withholds the untrusted plan (bead lfv4g)', () => {
+    const report = dryRunReport({ destination_unreadable: 'HTTP 401 from the destination' });
+    render(<RestoreCompleteSummary report={report} mode="dry-run" />);
+
+    const banner = screen.getByTestId('rcs-destination-unreadable');
+    expect(banner).toHaveTextContent(/could not be read safely/i);
+    expect(banner).toHaveTextContent(/can.t be trusted/i);
+    expect(banner).toHaveTextContent(/Apply is unavailable/i);
+    expect(banner).toHaveTextContent(/reachable/i);
+    expect(banner).toHaveTextContent('HTTP 401 from the destination');
+    expect(screen.queryByTestId('rcs-preflight-refused')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('rcs-empty')).not.toBeInTheDocument();
+    expect(screen.queryByTestId(/^rcs-category-/)).not.toBeInTheDocument();
+  });
+
+  it.each(['dry-run', 'applied'] as const)(
+    'in %s mode, a pre-flight refusal says the run did not happen, and why (bead lfv4g)',
+    (mode) => {
+      // A refused report has no categories. Rendered like any other empty
+      // report, it reads as a preview that found nothing to change.
+      const refused = (mode === 'dry-run' ? dryRunReport : appliedReport)({
+        outcome: null,
+        categories: [],
+        preflight_refused: true,
+        notes: [
+          'apply not confirmed (confirm_apply=False) — produced a counts-only dry-run; no mutation performed.',
+          "pre-flight refused: Duplicate channel_group name in archive: 'News'. Names must be unique within this category.",
+        ],
+      });
+      render(<RestoreCompleteSummary report={refused} mode={mode} />);
+
+      const banner = screen.getByTestId('rcs-preflight-refused');
+      expect(banner).toHaveTextContent(/pre-flight refused/i);
+      expect(banner).toHaveTextContent("Duplicate channel_group name in archive: 'News'.");
+      // Only the refusal reasons are listed, not unrelated run notes.
+      expect(banner.textContent ?? '').not.toMatch(/apply not confirmed/i);
+      expect(screen.queryByTestId('rcs-empty')).not.toBeInTheDocument();
+    },
+  );
 });
 
 describe('RestoreCompleteSummary — dry-run vs applied framing (shared shape)', () => {
