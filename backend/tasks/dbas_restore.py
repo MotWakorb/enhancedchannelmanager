@@ -461,10 +461,9 @@ class DbasRestoreTask(TaskScheduler):
             success=self._report_succeeded(report, is_apply),
             completed_degraded=self._degraded_not_failed(report, is_apply),
             message=self._summary_message(report, is_apply),
-            error=(
-                "RESTORE_PREFLIGHT_REFUSED"
-                if is_apply and report.preflight_refused else None
-            ),
+            # Either mode: a preview pre-flight refused predicted nothing, so it
+            # is a failure with the same code as a refused apply (bead lfv4g).
+            error="RESTORE_PREFLIGHT_REFUSED" if report.preflight_refused else None,
             started_at=started_at,
             completed_at=datetime.now(timezone.utc),
             total_items=counts.total_items,
@@ -517,10 +516,17 @@ class DbasRestoreTask(TaskScheduler):
 
     @staticmethod
     def _report_succeeded(report, is_apply: bool) -> bool:
-        """A dry-run always 'succeeds' (it produced a plan); an apply succeeds
-        only on a clean SUCCESS outcome (never on a rolled-back/incomplete state)."""
+        """A dry-run 'succeeds' when it produced a plan; an apply succeeds only
+        on a clean SUCCESS outcome (never on a rolled-back/incomplete state).
+
+        A dry run that pre-flight refused produced no plan. Its empty counts
+        look like a preview that found nothing to change, and the restore
+        modals offer Apply after a dry run, so it fails (bead lfv4g).
+        """
         from dbas.restore_contracts import RestoreOutcome
         if report.destination_unreadable is not None:
+            return False
+        if report.preflight_refused:
             return False
 
         if not is_apply or report.is_dry_run:
@@ -587,6 +593,37 @@ class DbasRestoreTask(TaskScheduler):
             success_count=success_count,
             failed_count=failed_count,
             skipped_count=skipped_count,
+        )
+
+    @staticmethod
+    def preflight_refusal_message(report, run_label: str) -> str:
+        """Say that pre-flight refused the plan, and why, without any counts.
+
+        PUBLIC for the same reason as :meth:`stream_reattach_phrases`:
+        ``tasks.dbas_sync`` runs the same orchestrator and states the same
+        refusal. A refused run has an empty report, so the usual summary would
+        read "would create 0 ... across 0 categories", which is what a preview
+        that found nothing to change says (bead lfv4g). Only the first reason
+        is quoted; the report's ``notes`` carry every one.
+
+        Args:
+            report: The ``RestoreReport`` with ``preflight_refused`` set.
+            run_label: What was refused, e.g. ``"Restore preview"``.
+
+        Returns:
+            One operator-facing sentence.
+        """
+        prefix = "pre-flight refused: "
+        reasons = [n[len(prefix):] for n in report.notes if n.startswith(prefix)]
+        if not reasons:
+            because = ""
+        elif len(reasons) == 1:
+            because = ": %s" % reasons[0]
+        else:
+            because = ": %s (and %d more)" % (reasons[0], len(reasons) - 1)
+        return (
+            "%s was not run because pre-flight refused the plan%s. Nothing was "
+            "changed and no counts are reported." % (run_label, because)
         )
 
     @staticmethod
@@ -852,6 +889,11 @@ class DbasRestoreTask(TaskScheduler):
             return (
                 "Restore failed because the destination could not be read safely: %s"
                 % report.destination_unreadable
+            )
+        if report.preflight_refused:
+            return DbasRestoreTask.preflight_refusal_message(
+                report,
+                "Restore preview" if (report.is_dry_run or not is_apply) else "Restore",
             )
         if report.is_dry_run or not is_apply:
             total_create = sum(c.would_create for c in report.categories)

@@ -251,6 +251,31 @@ describe('SyncTargetsCard', () => {
     );
   });
 
+  it('a preview refused at pre-flight does NOT offer Apply', async () => {
+    // Bead lfv4g: the backend used to report this preview as success=true with
+    // "would create 0", so the card unlocked Apply for a plan nobody checked.
+    // It now fails with SYNC_PREFLIGHT_REFUSED; the card shows the sentence.
+    (api.runTask as Mock).mockResolvedValue({
+      success: false,
+      error: 'SYNC_PREFLIGHT_REFUSED',
+      message:
+        'Cross-instance sync preview was not run because pre-flight refused the plan: ' +
+        "Duplicate channel_group name in archive: 'News'. Nothing was changed and no counts are reported.",
+    });
+    await renderCard([TARGET]);
+    await waitFor(() => expect(screen.getByText('Living Room B')).toBeInTheDocument());
+
+    fireEvent.click(screen.getByTestId('sync-target-preview-7'));
+
+    await waitFor(() => expect(notify.error).toHaveBeenCalled());
+    expect(notify.success).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('sync-target-apply-7')).not.toBeInTheDocument();
+    expect(notify.error).toHaveBeenCalledWith(
+      expect.stringContaining('pre-flight refused the plan'),
+      'Sync Preview (dry run)',
+    );
+  });
+
   it('a failed preview revokes Apply from an earlier successful preview', async () => {
     (api.runTask as Mock)
       .mockResolvedValueOnce({ success: true, message: 'preview ok' })

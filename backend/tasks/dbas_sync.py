@@ -632,13 +632,17 @@ class DbasSyncTask(TaskScheduler):
         # records as aborted, or never computed one, which it records as
         # unknown. The report's own outcome stays null.
         unreadable = getattr(report, "destination_unreadable", None)
+        # A preview pre-flight refused never ran an importer, so its empty
+        # counts are not a prediction (bead lfv4g). An apply it refused already
+        # fails below, because it has no SUCCESS outcome.
+        preflight_refused = bool(getattr(report, "preflight_refused", False))
         if report.outcome:
             outcome = report.outcome.value
         elif is_dry_run:
             outcome = "dry_run"
         else:
             outcome = "aborted" if unreadable is not None else "unknown"
-        succeeded = unreadable is None and (
+        succeeded = unreadable is None and not preflight_refused and (
             is_dry_run or report.outcome == RestoreOutcome.SUCCESS
         )
 
@@ -679,6 +683,13 @@ class DbasSyncTask(TaskScheduler):
                     "preview" if is_dry_run else "run", unreadable,
                 )
             )
+        elif preflight_refused:
+            from tasks.dbas_restore import DbasRestoreTask
+
+            message = DbasRestoreTask.preflight_refusal_message(
+                report,
+                "Cross-instance sync preview" if is_dry_run else "Cross-instance sync",
+            )
         logger.info(
             "[DBAS_SYNC] Sync task complete (mode=%s, outcome=%s, %d categories)",
             "dry-run" if is_dry_run else "apply", outcome, len(report.categories),
@@ -698,7 +709,7 @@ class DbasSyncTask(TaskScheduler):
             error=(
                 None if succeeded
                 else "SYNC_DESTINATION_UNREADABLE" if unreadable is not None
-                else "SYNC_PREFLIGHT_REFUSED" if getattr(report, "preflight_refused", False)
+                else "SYNC_PREFLIGHT_REFUSED" if preflight_refused
                 else "SYNC_%s" % outcome.upper()
             ),
             started_at=started_at,

@@ -9,6 +9,7 @@ import { useRestoreProgress } from '../hooks/useRestoreProgress';
 import { useNavigateAwayGuard } from '../hooks/useNavigateAwayGuard';
 import * as api from '../services/api';
 import { isTerminalExecutionStatus } from '../utils/taskExecutionStatus';
+import { canApplyRestorePreview } from '../utils/restorePreview';
 import { invalidateServerData } from '../hooks/useServerDataInvalidation';
 import type { ChannelReattachMode, RestoreReport } from '../services/api';
 import './ModalBase.css';
@@ -307,13 +308,20 @@ export function DbasRestoreSavedModal({
                   >
                     Back to options
                   </button>
-                  <button
-                    className="modal-btn modal-btn-primary"
-                    disabled={busy}
-                    onClick={() => setShowApplyConfirm(true)}
-                  >
-                    Apply these changes
-                  </button>
+                  {/*
+                    Only a preview that produced a plan can be applied. A
+                    refused or unread preview still lands here, so the operator
+                    can go back, but it offers nothing to apply (bead lfv4g).
+                  */}
+                  {canApplyRestorePreview(restoreReport) && (
+                    <button
+                      className="modal-btn modal-btn-primary"
+                      disabled={busy}
+                      onClick={() => setShowApplyConfirm(true)}
+                    >
+                      Apply these changes
+                    </button>
+                  )}
                 </>
               )}
               <button className="modal-btn modal-btn-secondary" onClick={onClose}>Done</button>

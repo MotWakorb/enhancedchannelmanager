@@ -108,7 +108,7 @@ def test_real_recorded_application_map_retains_date_and_container_adaptations(
     manifest = verifier.load_manifest(
         ROOT / "docker/alpine-native/application-source.json"
     )
-    assert len(manifest["files"]) == 1108
+    assert len(manifest["files"]) == 1110
     assert (
         manifest["baseline_application_commit"]
         == "06cc4bf5a1b9eb1f6ef29f617513d237cda2f531"
@@ -210,7 +210,107 @@ DISCORD_DIGEST_MENTIONS_FILES = (
 DISCORD_DIGEST_MENTIONS_ADDED_FILES = ("backend/discord_markdown.py",)
 
 
+PREVIEW_PREFLIGHT_REFUSAL_FILES = (
+    "backend/tasks/dbas_restore.py",
+    "backend/tasks/dbas_sync.py",
+    "frontend/src/components/DbasRestoreModal.test.tsx",
+    "frontend/src/components/DbasRestoreModal.tsx",
+    "frontend/src/components/DbasRestoreSavedModal.test.tsx",
+    "frontend/src/components/DbasRestoreSavedModal.tsx",
+    "frontend/src/components/RestoreCompleteSummary.test.tsx",
+    "frontend/src/components/RestoreCompleteSummary.tsx",
+    "frontend/src/components/settings/SyncTargetsCard.test.tsx",
+)
+PREVIEW_PREFLIGHT_REFUSAL_ADDED_FILES = (
+    "frontend/src/utils/restorePreview.test.ts",
+    "frontend/src/utils/restorePreview.ts",
+)
+
+
+def _before_native_baseline_retirement(manifest):
+    key = "native_baseline_retirement_update"
+    update = manifest[key]
+    assert update["base_commit"] == "506ddc3f73d0e6efe246fa1b1777a7c48e9c3572"
+    assert update["bead"] == "enhancedchannelmanager-1bg2c"
+    assert update["version"] == "0.18.2-0103"
+    assert update["previous_manifest_sha256"] == (
+        "3377416ebf9d1d290b97dddc0c8804eb9accf08820664e46f5f2ed0a5fd575ee"
+    )
+    assert update["added_files"] == []
+    assert set(update["changed_files"]) == set(VERSION_TOUCHPOINTS)
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_native_baseline_retirement_update_preserves_exact_prior_manifest(verifier):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_native_baseline_retirement(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert (
+        result["native_baseline_retirement_update"]
+        == manifest["native_baseline_retirement_update"]
+    )
+
+
+def _before_preview_preflight_refusal(manifest):
+    manifest = _before_native_baseline_retirement(manifest)
+    key = "preview_preflight_refusal_update"
+    update = manifest[key]
+    assert update["base_commit"] == "c337ce515b7a78ffe66153275070fa23f23e92e1"
+    assert update["bead"] == "enhancedchannelmanager-lfv4g"
+    assert update["version"] == "0.18.2-0102"
+    assert update["previous_manifest_sha256"] == (
+        "a04e3a13c5b56cce8673f283bb3626ce75de93a564be6a5ced18fc9c03c6aac7"
+    )
+    assert set(update["added_files"]) == set(PREVIEW_PREFLIGHT_REFUSAL_ADDED_FILES)
+    assert set(update["changed_files"]) == (
+        set(VERSION_TOUCHPOINTS) | set(PREVIEW_PREFLIGHT_REFUSAL_FILES)
+    )
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        if row["path"] in update["added_files"]:
+            assert row["type"] == "file" and row["executable"] is False
+            continue
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_preview_preflight_refusal_update_preserves_exact_prior_manifest(verifier):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_preview_preflight_refusal(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert (
+        result["preview_preflight_refusal_update"]
+        == manifest["preview_preflight_refusal_update"]
+    )
+
+
 def _before_discord_digest_mentions(manifest):
+    manifest = _before_preview_preflight_refusal(manifest)
     key = "discord_digest_mentions_update"
     update = manifest[key]
     assert update["base_commit"] == "e36152e2b65cd622b8a5213435f49c0e4d85ff84"
