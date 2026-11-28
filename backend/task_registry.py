@@ -656,6 +656,13 @@ class TaskRegistry:
         # Validate/apply task-specific configuration before changing any other
         # task state. A rejected combined PATCH must not leave the task enabled.
         if task_config is not None:
+            # An operator config write may be narrower than the engine's own
+            # per-run overlay, which also goes through update_config (bead
+            # iuf0f: dbas_restore refuses a staged artifact_path or an armed
+            # confirm_apply here). ValueError maps to 422 in the PATCH route.
+            validate_task_config = getattr(instance, "validate_task_config", None)
+            if validate_task_config:
+                validate_task_config(task_config)
             instance.update_config(task_config)
 
         # Update enabled state

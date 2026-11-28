@@ -77,7 +77,7 @@ from dbas.importers.logos import MAX_LOGO_BYTES, remote_logo_url, safe_logo_base
 from dbas.restore_contracts import ChannelReattachMode
 from dbas.importers.settings_agents import is_safe_setting_key
 from database import close_db, get_engine, get_session, init_db, JOURNAL_DB_FILE
-from dispatcharr_client import get_client, reset_client
+from dispatcharr_client import get_client, reset_client, upstream_error_detail
 from yaml_safety import (
     BACKUP_MAX_NODES,
     LEGACY_MAX_NODES,
@@ -143,7 +143,7 @@ LEGACY_RESTORE_DIRS = ["uploads/logos", "tls", "m3u_uploads"]
 # scripts/check_version_consistency.py that used to fail the PR on divergence
 # were removed. Do NOT rename it, change its shape, or repurpose it. It is an INFORMATIONAL human-readable string ("which
 # ECM build produced this artifact") — it is NOT a compatibility gate.
-APP_VERSION = "0.18.2-0105"
+APP_VERSION = "0.18.2-0107"
 
 # DBAS backup-artifact schema version (ADR-008 D1 / ADR-012 D1). This is a
 # DEDICATED, MONOTONIC INTEGER that is DISTINCT from the human-readable
@@ -4779,6 +4779,17 @@ DBAS_RESTORE_TASK_ID = "dbas_restore"
 _DBAS_RESTORE_TMP_DIR = CONFIG_DIR / "dbas" / "restore_uploads"
 
 
+def dbas_restore_pool_dir() -> Path:
+    """The private restore pool both DBAS restore routes stage artifacts in.
+
+    Upload temps sit directly in it; saved-restore snapshots sit one level down
+    in a ``PrivateRestoreSnapshot`` directory. ``DbasRestoreTask`` cleanup
+    refuses to delete anything outside it (bead iuf0f). Read at call time so a
+    relocated pool (tests) is honoured.
+    """
+    return _DBAS_RESTORE_TMP_DIR
+
+
 # ---------------------------------------------------------------------------
 # bead 9kwzp.10 item 2 (PR #855 review) — the DBAS APPLY carve-out.
 # ---------------------------------------------------------------------------
@@ -7000,8 +7011,11 @@ async def _restore_channel_groups(items: list) -> dict:
             await client.create_channel_group(name)
             existing_names.add(name)
             created += 1
-        except Exception as e:
-            warnings.append("Failed to create channel group %s: %s" % (name, e))
+        except Exception as e:  # noqa: BLE001 - one group's failure is a warning, not an abort
+            # Never the raw exception: it carries Dispatcharr's response body
+            # (enhancedchannelmanager-0tdde).
+            reason = upstream_error_detail(e) or "check server logs for details"
+            warnings.append("Failed to create channel group %s: %s" % (name, reason))
     logger.info("[BACKUP] Channel groups restore: created %d new groups, kept %d existing", created, len(existing))
     return {"warnings": warnings}
 
@@ -7399,6 +7413,12 @@ async def restore_dbas_saved(
     try:
         source_info = os.fstat(descriptor)
         if not stat.S_ISREG(source_info.st_mode):
+            raise HTTPException(status_code=404, detail="Backup not found")
+        # A second name for the same inode (st_nlink != 1) means bytes from
+        # outside the backup directory reached a valid backup name. Refuse
+        # before snapshotting so they are neither copied nor parsed (iuf0f N-4).
+        if source_info.st_nlink != 1:
+            logger.warning("[BACKUP] Refusing saved restore: backup file is hard-linked")
             raise HTTPException(status_code=404, detail="Backup not found")
         source = os.fdopen(descriptor, "rb")
     except BaseException:

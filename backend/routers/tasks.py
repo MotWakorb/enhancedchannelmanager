@@ -656,8 +656,27 @@ def _validate_run_parameters(task_id: str, parameters: Optional[dict]) -> None:
         from task_registry import get_registry
         task_class = get_registry().get_task_class(task_id)
     except Exception as e:
+        # A privileged task's validator is a security boundary (dbas_restore
+        # refuses artifact_path, bead iuf0f), so an unavailable registry fails
+        # closed for it, as _validate_schedule_parameters does.
+        if is_privileged_task_id(task_id):
+            logger.error(
+                "[TASKS] Cannot validate privileged task run parameters for %s: %s",
+                task_id,
+                e,
+            )
+            raise HTTPException(
+                status_code=503,
+                detail=(
+                    f"Cannot validate privileged task run for {task_id}: "
+                    "task registry is unavailable"
+                ),
+            ) from e
         logger.debug("[TASKS] Could not validate run parameters for %s: %s", task_id, e)
         return
+    # An unregistered task (task_class None) is not refused here: the engine
+    # resolves its instance from the same registry and returns 404 without
+    # running anything, so no unvalidated parameters can reach a task.
 
     validator = getattr(task_class, "validate_run_parameters", None) if task_class else None
     if validator:

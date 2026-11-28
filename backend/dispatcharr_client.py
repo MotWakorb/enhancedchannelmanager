@@ -23,38 +23,255 @@ logger = logging.getLogger(__name__)
 # raising ``httpx.HTTPStatusError``:  "<thing> failed: <status> - <body>".
 _UPSTREAM_FAILURE_RE = re.compile(r"failed:\s*(\d{3})\s*-\s*(.*)", re.DOTALL)
 
+# Client-visible upstream detail (enhancedchannelmanager-0tdde). A Dispatcharr
+# error body can echo request fields, provider URLs carrying Xtream Codes
+# credentials, and tokens, so only a bounded field -> message mapping built from
+# string leaves is relayed. Whole URLs are dropped (the shape the group-delete
+# guidance in ``channel_group_delete`` uses), because a credential can sit in
+# any path or query form, not only the ones the URL obfuscator knows.
+_DETAIL_URL_RE = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*://[^\s\"'<>]+")
+# Scheme-less and protocol-relative Xtream Codes stream paths
+# (``host:8080/live/<user>/<pass>/1.ts``, ``//host/movie/...``): the whole token
+# goes, since the credentials are bare path segments.
+_DETAIL_XC_PATH_RE = re.compile(
+    r"[^\s\"'<>]*/(?:live|movie|series|timeshift)/[^/\s\"'<>]+/[^/\s\"'<>]+[^\s\"'<>]*",
+    re.IGNORECASE,
+)
+# ``user:pass@host`` userinfo, with or without a leading ``//``.
+_DETAIL_USERINFO_RE = re.compile(r"(?://)?[^\s/@:\"'<>]+:[^\s/@\"'<>]+@[^\s\"'<>]+")
+# Scheme-less provider URLs (``host/get.php?username=...``) escape the URL rule.
+# ``redact_log_diagnostic`` masks ``password=`` and ``token=`` but treats a
+# username as an identity, and has no bare ``key=``, so the provider query keys
+# are masked here too. The value may be quoted; an unclosed quote runs to the
+# end of the line so its contents cannot survive.
+_DETAIL_QUERY_CREDENTIAL_RE = re.compile(
+    r"(?i)\b(username|user|password|passwd|pass|pwd|token|api_key|apikey|auth|key|sig|signature)"
+    r"\s*=\s*(?:\"[^\"\n]*\"?|'[^'\n]*'?|[^&\s\"'<>]*)"
+)
+# Where a cut scan window may end without splitting a token.
+_DETAIL_TOKEN_BOUNDARY_RE = re.compile(r"[\s&=,;:/\"'<>()\[\]{}]")
+_DETAIL_FIELD_NAME_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.\-]{0,63}$")
+# Credential-like field names, matched after lower-casing and mapping ``-`` to
+# ``_``: anything containing one of these words, or naming a key.
+_DETAIL_CREDENTIAL_NAME_RE = re.compile(r"password|passwd|secret|token|(^|_)key$|^api_?key$")
+# DRF's own wording for a credential field carries no echoed value, so it is
+# the only text a credential-named field may relay.
+_DETAIL_CANONICAL_MESSAGE_RE = re.compile(
+    r"^(This field is required\.|This field may not be blank\.|This field may not be null\."
+    r"|Ensure this field has (no more than|at least) \d+ characters\.)$"
+)
+_DETAIL_WITHHELD_MESSAGE = "Dispatcharr rejected this value."
+_DETAIL_MAX_CHARS = 500
+_DETAIL_MAX_MESSAGE_CHARS = 200
+_DETAIL_MAX_MESSAGES_PER_FIELD = 5
+_DETAIL_MAX_FIELDS = 20
+_DETAIL_MAX_DEPTH = 3
+# Total container children examined across the whole walk, however wide or deep.
+_DETAIL_MAX_NODES = 500
+_DETAIL_SCAN_CHARS = _DETAIL_MAX_MESSAGE_CHARS * 4
+_DETAIL_ELLIPSIS = "..."
+_GENERIC_UPSTREAM_DETAIL = {
+    400: "Dispatcharr rejected the request (HTTP 400).",
+    401: "Dispatcharr refused the request (HTTP 401).",
+    403: "Dispatcharr refused the request (HTTP 403).",
+    404: "Dispatcharr could not find the requested item (HTTP 404).",
+    409: "Dispatcharr reported a conflict (HTTP 409).",
+}
+
+
+def _generic_upstream_detail(status_code: int) -> str:
+    if status_code in _GENERIC_UPSTREAM_DETAIL:
+        return _GENERIC_UPSTREAM_DETAIL[status_code]
+    if 400 <= status_code < 500:
+        return f"Dispatcharr rejected the request (HTTP {status_code})."
+    return f"Dispatcharr returned an error (HTTP {status_code})."
+
+
+def _cap(text: str, limit: int) -> str:
+    if len(text) <= limit:
+        return text
+    return text[: limit - len(_DETAIL_ELLIPSIS)] + _DETAIL_ELLIPSIS
+
+
+def _sweep_registered_literals(text: str) -> str:
+    """Replace registered credential spellings in the head of ``text``.
+
+    The same value sweep ``redact_log_diagnostic`` applies, with its minimum
+    length, over ``_DETAIL_SCAN_CHARS`` plus the longest registered spelling.
+    Fails closed to an empty string.
+    """
+    try:
+        from log_utils import get_registered_sensitive_value_forms
+        from obfuscate import _MIN_LITERAL_SWEEP_LENGTH
+
+        forms = [
+            form for form in get_registered_sensitive_value_forms()
+            if len(form) >= _MIN_LITERAL_SWEEP_LENGTH
+        ]
+        window = text[: _DETAIL_SCAN_CHARS + max((len(f) for f in forms), default=0)]
+        for form in forms:
+            window = window.replace(form, "***REDACTED***")
+        return window
+    except Exception:  # noqa: BLE001 - a scrub failure must drop the text, not leak it
+        return ""
+
+
+def _scrub_upstream_text(text: str) -> str:
+    """Return ``text`` with URLs dropped, credentials masked and whitespace collapsed."""
+    from log_utils import redact_log_diagnostic
+
+    # Cap before the regex passes so a huge body costs bounded work. A cut can
+    # split a token (a registered secret, a URL), and a partial secret matches
+    # no literal sweep. Registered values are therefore swept first, over the
+    # window plus the longest registered spelling, so any value that starts
+    # before the cut is whole when swept; boundary characters inside a value
+    # (``a/b``, a passphrase with spaces) cannot leave a prefix behind. Then
+    # everything after the last boundary before the cut is dropped, for the
+    # unregistered tokens. A single token longer than the window leaves nothing.
+    if len(text) > _DETAIL_SCAN_CHARS:
+        text = _sweep_registered_literals(text)[:_DETAIL_SCAN_CHARS]
+        last = None
+        for last in _DETAIL_TOKEN_BOUNDARY_RE.finditer(text):
+            pass
+        text = text[: last.start()] if last is not None else ""
+    # The project policy runs first, on text nothing has rewritten yet: its
+    # key=value rule handles quoted, escaped and list values, and an earlier
+    # local rewrite of a key would hide the value from it. The local passes
+    # below only remove more.
+    text = redact_log_diagnostic(text)
+    text = _DETAIL_URL_RE.sub("[URL omitted]", text)
+    text = _DETAIL_XC_PATH_RE.sub("[URL omitted]", text)
+    text = _DETAIL_USERINFO_RE.sub("[URL omitted]", text)
+    text = _DETAIL_QUERY_CREDENTIAL_RE.sub(r"\1=***REDACTED***", text)
+    return _cap(" ".join(text.split()), _DETAIL_MAX_MESSAGE_CHARS)
+
+
+def _safe_field_name(name: object) -> Optional[str]:
+    if not isinstance(name, str) or not _DETAIL_FIELD_NAME_RE.match(name):
+        return None
+    # A key that the scrubber would rewrite is upstream data, not a field name.
+    if _scrub_upstream_text(name) != name:
+        return None
+    return name
+
+
+def _is_credential_name(segment: str) -> bool:
+    from credential_sentinel import URL_CREDENTIAL_QUERY_KEYS
+
+    normalized = segment.lower().replace("-", "_")
+    return normalized in URL_CREDENTIAL_QUERY_KEYS or bool(
+        _DETAIL_CREDENTIAL_NAME_RE.search(normalized)
+    )
+
+
+def _is_credential_field(path: str) -> bool:
+    # Any segment: ``password.0`` and ``credentials.password`` are both a
+    # credential's messages.
+    return any(_is_credential_name(segment) for segment in path.split("."))
+
+
+def _collect_field_errors(
+    node: object, path: str, depth: int, out: list, budget: list
+) -> None:
+    """Append ``(path, [messages])`` for string leaves; drop every other leaf.
+
+    ``budget`` is a one-element list holding the container children still
+    allowed to be examined, shared by the whole walk.
+    """
+    if len(out) >= _DETAIL_MAX_FIELDS or depth > _DETAIL_MAX_DEPTH:
+        return
+    if isinstance(node, str):
+        node = [node]
+    if isinstance(node, (list, tuple)) and all(isinstance(m, str) for m in node):
+        messages = [m for m in node if m.strip()][:_DETAIL_MAX_MESSAGES_PER_FIELD]
+        if not messages:
+            return
+        if _is_credential_field(path):
+            messages = [
+                m if _DETAIL_CANONICAL_MESSAGE_RE.match(m.strip()) else _DETAIL_WITHHELD_MESSAGE
+                for m in messages
+            ]
+        scrubbed = [s for s in (_scrub_upstream_text(m) for m in messages) if s]
+        if scrubbed:
+            out.append((path, scrubbed))
+        return
+    if isinstance(node, dict):
+        children = node.items()
+    elif isinstance(node, (list, tuple)):
+        children = ((str(index), item) for index, item in enumerate(node))
+    else:
+        return
+    for key, value in children:
+        if len(out) >= _DETAIL_MAX_FIELDS or budget[0] <= 0:
+            return
+        budget[0] -= 1
+        name = _safe_field_name(key)
+        if name is None:
+            continue
+        _collect_field_errors(
+            value, f"{path}.{name}" if path else name, depth + 1, out, budget
+        )
+
 
 def _format_upstream_detail(status_code: int, body: str) -> str:
-    """Turn a raw upstream response body into a concise HTTPException detail.
+    """Turn an upstream error body into an operator-safe HTTPException detail.
 
     Dispatcharr returns DRF-style validation errors as JSON, e.g.
     ``{"channel_group_id": ["Invalid pk \"999\" - object does not exist."]}``.
-    We surface the actionable content rather than the whole envelope. If the
-    body is not JSON (HTML error page, plain text), it is passed through
-    trimmed.
+    Those keep their field names, with each message scrubbed and capped. A
+    lone ``{"detail": "..."}`` or a list of strings is relayed the same way.
+    Anything else (HTML, plain text, non-string leaves, a shape with nothing
+    safe left in it) becomes a fixed message for the status. The raw body is
+    never returned.
     """
-    body = (body or "").strip()
-    if not body:
-        return f"Dispatcharr returned HTTP {status_code}"
+    generic = _generic_upstream_detail(status_code)
     try:
-        parsed = json.loads(body)
-    except (ValueError, TypeError):
-        return body
-    # DRF errors are usually a dict of field -> [messages] or {"detail": "..."}.
-    if isinstance(parsed, dict):
-        if "detail" in parsed and len(parsed) == 1:
-            return str(parsed["detail"])
-        parts = []
-        for field, messages in parsed.items():
-            if isinstance(messages, (list, tuple)):
-                joined = "; ".join(str(m) for m in messages)
-            else:
-                joined = str(messages)
-            parts.append(f"{field}: {joined}")
-        return " ".join(parts) if parts else body
-    if isinstance(parsed, list):
-        return "; ".join(str(m) for m in parsed)
-    return str(parsed)
+        parsed = json.loads((body or "").strip())
+    except (ValueError, TypeError, RecursionError):
+        return generic
+
+    if isinstance(parsed, dict) and set(parsed) == {"detail"} and isinstance(parsed["detail"], str):
+        detail = _scrub_upstream_text(parsed["detail"])
+        return detail or generic
+    if isinstance(parsed, list) and parsed and all(isinstance(m, str) for m in parsed):
+        messages = [_scrub_upstream_text(m) for m in parsed[:_DETAIL_MAX_MESSAGES_PER_FIELD]]
+        return _cap("; ".join(m for m in messages if m), _DETAIL_MAX_CHARS) or generic
+    if not isinstance(parsed, (dict, list)):
+        return generic
+
+    fields: list = []
+    _collect_field_errors(parsed, "", 1, fields, [_DETAIL_MAX_NODES])
+    parts = [f"{path}: {'; '.join(messages)}" for path, messages in fields]
+    return _cap(" ".join(parts), _DETAIL_MAX_CHARS) if parts else generic
+
+
+def _upstream_status_and_body(exc: Exception) -> tuple[Optional[int], str]:
+    if isinstance(exc, httpx.HTTPStatusError):
+        return exc.response.status_code, exc.response.text
+    match = _UPSTREAM_FAILURE_RE.search(str(exc))
+    if match:
+        return int(match.group(1)), match.group(2)
+    return None, ""
+
+
+def upstream_error_detail(exc: Exception) -> Optional[str]:
+    """Return an operator-safe description of a Dispatcharr error, any status.
+
+    For surfaces other than ``HTTPException`` (restore warnings, per-item
+    results) that need the same safe mapping ``upstream_http_exception`` uses.
+
+    Args:
+        exc: An ``httpx.HTTPStatusError`` or a client ``"... failed: <status> -
+            <body>"`` exception.
+
+    Returns:
+        The safe detail, or ``None`` when ``exc`` carries no upstream status.
+        The caller then supplies its own fixed message.
+    """
+    status_code, body = _upstream_status_and_body(exc)
+    if status_code is None:
+        return None
+    return _format_upstream_detail(status_code, body)
 
 
 def upstream_http_exception(exc: Exception):
@@ -71,8 +288,9 @@ def upstream_http_exception(exc: Exception):
 
     For an upstream **4xx** this returns an ``HTTPException`` that preserves the
     actionable upstream status + detail (404 stays 404; every other 4xx maps to
-    400 with the upstream detail so the caller sees *why* the request was
-    rejected instead of an opaque 500). For anything else (5xx, connection
+    400 so the caller sees *why* the request was rejected instead of an opaque
+    500). The detail is the safe mapping from ``_format_upstream_detail``,
+    never the raw body (enhancedchannelmanager-0tdde). For anything else (5xx, connection
     errors, non-matching exceptions) it returns ``None`` so the caller falls
     through to its generic ``500 Internal server error`` handler. This keeps
     genuine server faults as 500 while exposing actionable client errors.
@@ -83,18 +301,7 @@ def upstream_http_exception(exc: Exception):
     """
     from fastapi import HTTPException
 
-    status_code: Optional[int] = None
-    body: str = ""
-
-    if isinstance(exc, httpx.HTTPStatusError):
-        status_code = exc.response.status_code
-        body = exc.response.text
-    else:
-        match = _UPSTREAM_FAILURE_RE.search(str(exc))
-        if match:
-            status_code = int(match.group(1))
-            body = match.group(2)
-
+    status_code, body = _upstream_status_and_body(exc)
     if status_code is None or not (400 <= status_code < 500):
         return None
 

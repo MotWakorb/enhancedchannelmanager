@@ -44,6 +44,9 @@ def _http_error(status: int) -> httpx.HTTPStatusError:
     )
 
 
+# DbasRestoreTask reads only in-pool artifacts (bead iuf0f).
+pytestmark = pytest.mark.usefixtures("restore_pool_is_tmp_path")
+
 _LOG_SECRET_CORPUS = (
     "destination.invalid",
     "token=do-not-disclose",

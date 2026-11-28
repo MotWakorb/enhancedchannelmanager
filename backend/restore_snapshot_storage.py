@@ -12,6 +12,7 @@ import tempfile
 import weakref
 from contextlib import AbstractContextManager
 from pathlib import Path
+from typing import Optional
 
 _DIRECTORY_RE = re.compile(r"ecm-saved-restore-[a-z0-9_]{8}\Z")
 # Both names match tempfile.mkstemp output (8 characters from its a-z0-9_
@@ -42,6 +43,89 @@ def prepare_private_parent(parent: Path) -> None:
             os.fchmod(descriptor, 0o700)
     finally:
         os.close(descriptor)
+
+
+def _pool_location(parent: Path, path: Path) -> Optional[tuple[str, str]]:
+    """``(resolved directory, final name)`` when ``path`` lies in the pool.
+
+    The directory is resolved with ``realpath`` (never lexically), so ``..``
+    segments and symlinked directories are judged by where the kernel would
+    actually land. The final component is returned unresolved so the caller
+    can refuse a symlink there. ``None`` means outside ``parent``.
+    """
+    candidate = Path(path)
+    name = candidate.name
+    if name in ("", ".", ".."):
+        return None
+    pool = os.path.realpath(parent)
+    directory = os.path.realpath(candidate.parent)
+    if os.path.commonpath([pool, directory]) != pool:
+        return None
+    return directory, name
+
+
+def _open_pool_file_directory(
+    parent: Path, path: Path
+) -> Optional[tuple[int, str, str]]:
+    """A no-follow descriptor of the in-pool directory, that directory, and the name.
+
+    ``None`` when the location is outside the pool or the final component is
+    a symlink or anything but a regular file. The caller closes the
+    descriptor. A missing file raises ``FileNotFoundError``.
+    """
+    location = _pool_location(parent, path)
+    if location is None:
+        return None
+    directory, name = location
+    directory_fd = os.open(directory, _DIRECTORY_FLAGS)
+    try:
+        info = os.stat(name, dir_fd=directory_fd, follow_symlinks=False)
+    except BaseException:
+        os.close(directory_fd)
+        raise
+    if not stat.S_ISREG(info.st_mode):
+        os.close(directory_fd)
+        return None
+    return directory_fd, directory, name
+
+
+def bind_pool_file(parent: Path, path: Path) -> Optional[Path]:
+    """The resolved path of a regular, non-symlink file inside the pool, or ``None``.
+
+    The restore task calls this before it opens its artifact, so whatever
+    channel configured the path, nothing outside the pool is read. The
+    returned path has its directory resolved; the caller opens that, not the
+    string it was given. A missing file raises ``FileNotFoundError``. Like
+    the sweeper, this trusts the pool's 0700 parent against same-UID writers
+    between this check and the open.
+    Regression coverage: tests/routers/test_iuf0f_restore_artifact_pool.py.
+    """
+    opened = _open_pool_file_directory(parent, path)
+    if opened is None:
+        return None
+    directory_fd, directory, name = opened
+    os.close(directory_fd)
+    return Path(directory) / name
+
+
+def unlink_pool_file(parent: Path, path: Path) -> bool:
+    """Unlink ``path`` only when it is a regular file inside the restore pool.
+
+    Returns ``False``, removing nothing, under exactly the conditions
+    :func:`bind_pool_file` refuses. The final component is checked and
+    unlinked relative to a no-follow descriptor of the resolved directory. A
+    missing file raises ``FileNotFoundError``.
+    Regression coverage: tests/routers/test_iuf0f_restore_artifact_pool.py.
+    """
+    opened = _open_pool_file_directory(parent, path)
+    if opened is None:
+        return False
+    directory_fd, _directory, name = opened
+    try:
+        os.unlink(name, dir_fd=directory_fd)
+    finally:
+        os.close(directory_fd)
+    return True
 
 
 class PrivateRestoreSnapshot(AbstractContextManager):

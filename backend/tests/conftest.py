@@ -184,6 +184,22 @@ def test_engine():
 
 
 @pytest.fixture
+def restore_pool_is_tmp_path(tmp_path, monkeypatch):
+    """Make ``tmp_path`` the private DBAS restore pool for this test.
+
+    ``DbasRestoreTask`` reads and cleans up only files inside the pool (bead
+    iuf0f). Task-level tests that write their artifact into ``tmp_path`` opt in
+    with ``pytest.mark.usefixtures("restore_pool_is_tmp_path")``, as a real
+    upload temp would sit in the pool. Out-of-pool refusal is covered in
+    tests/routers/test_iuf0f_restore_artifact_pool.py.
+    """
+    from routers import backup
+
+    monkeypatch.setattr(backup, "_DBAS_RESTORE_TMP_DIR", tmp_path)
+    return tmp_path
+
+
+@pytest.fixture
 def vlc_stream_user_agent(monkeypatch):
     """Legacy probe tests select VLC explicitly; UA resolution has its own coverage."""
     from config import get_settings

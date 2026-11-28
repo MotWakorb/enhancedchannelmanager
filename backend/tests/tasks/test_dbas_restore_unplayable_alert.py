@@ -59,6 +59,9 @@ from tasks.dbas_restore import DbasRestoreTask
 
 from tests.tasks.test_dbas_restore_task import _make_task, _write_artifact
 
+# DbasRestoreTask reads only in-pool artifacts (bead iuf0f).
+pytestmark = pytest.mark.usefixtures("restore_pool_is_tmp_path")
+
 
 def _logo_failure_report() -> RestoreReport:
     """Drill run9 round 3: one archived logo could not be written, nothing else.

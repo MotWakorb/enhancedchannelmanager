@@ -924,7 +924,7 @@
     {
       "executable": false,
       "path": "backend/dispatcharr_client.py",
-      "sha256": "4417f6192b3afdf4cc091f11b1175973bc7b10c1fb0cc72b93af783338cecac5",
+      "sha256": "ed61dfb349d523aa9cb956096508211c14defc608dfa5de856e42684f972005b",
       "type": "file"
     },
     {
@@ -1014,7 +1014,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "8fc3fb08def42a4c7f84e99a982214fb14f95b1376ebf61278d8a04cc6d90219",
+      "sha256": "b0f44e4335c2aa82b03490a993ba8efd0dff968c8ba5b18b28167ce54ac27c8b",
       "type": "file"
     },
     {
@@ -1122,7 +1122,7 @@
     {
       "executable": false,
       "path": "backend/restore_snapshot_storage.py",
-      "sha256": "9eb14dfc6fbab81b27b7cdaee61428816ad164707e35488f25ee0030cf1e1522",
+      "sha256": "5a04e83af9e0c89a09b14e3806d17bd8b54211f7b5daf5398ab4a7de12b9f6d4",
       "type": "file"
     },
     {
@@ -1140,13 +1140,13 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "4600888628a2df6b89b8b382615d95359e944c8a2e6a21e41ea72f2d0ade6678",
+      "sha256": "d82a1607e814bc0682c8dab81e7149839736e40072cb6beb4389ecc38753bbff",
       "type": "file"
     },
     {
       "executable": false,
       "path": "backend/routers/channel_groups.py",
-      "sha256": "6ae3ed162f6f9de78f686bcf7663eeb5969a26cad168180cfb046dec7a964932",
+      "sha256": "0665d87e3967f431ea9b7cf17442b27ad6fa07c662b978e9f765b6b4ba285ae5",
       "type": "file"
     },
     {
@@ -1164,7 +1164,7 @@
     {
       "executable": false,
       "path": "backend/routers/channels.py",
-      "sha256": "9a1c3612b015275d1ca9307a7a09a4cf95b08204852419fbce2f21e3cfdbaf0a",
+      "sha256": "352020e97f0529a976dc0afcb09ce6a5ed6b0465f353a5faeac9ad400dda88e5",
       "type": "file"
     },
     {
@@ -1194,7 +1194,7 @@
     {
       "executable": false,
       "path": "backend/routers/epg.py",
-      "sha256": "a1f75f4df1022a69266fb9cd89899dfc8944a21da27c12bd426e84a1d567e347",
+      "sha256": "31aa846327ed96ff071d204e6927f87f3ee6ec1155010c42edbc84a4633b66d4",
       "type": "file"
     },
     {
@@ -1260,7 +1260,7 @@
     {
       "executable": false,
       "path": "backend/routers/profiles.py",
-      "sha256": "35bacad0e8330aa50c6cdc6e71abab309f797137d38c6980856fcfff0f302aee",
+      "sha256": "a0f59700e377f4f73bda7b7162356e5e14a612a7a17447ecad7f704bc324f8fa",
       "type": "file"
     },
     {
@@ -1314,7 +1314,7 @@
     {
       "executable": false,
       "path": "backend/routers/tasks.py",
-      "sha256": "89fcd0257c0d19352b73032a503adc87289c61b9d517cf2ca394cf92f74a0f27",
+      "sha256": "791005f3b17af337c00f9bd6856ad28606070e1d76a5e9970c5c3dbbfbeebd7c",
       "type": "file"
     },
     {
@@ -1560,19 +1560,19 @@
     {
       "executable": false,
       "path": "backend/task_engine.py",
-      "sha256": "ecdc03882b60c64aa7cdc212fcc83f22d4173adc342902722999e62f55481a31",
+      "sha256": "d1c56025ecfd98607d612c475515adb04d3fc6150716bc177037557c70537e74",
       "type": "file"
     },
     {
       "executable": false,
       "path": "backend/task_registry.py",
-      "sha256": "93d604362b7259dfc3ff29ee2733035158da8658d0357a8d680b7af57b996461",
+      "sha256": "7236de4c5d747a1de37733845f2df4e4967613f7ee77fa11a83e47a3affd06c8",
       "type": "file"
     },
     {
       "executable": false,
       "path": "backend/task_scheduler.py",
-      "sha256": "0af0b7f48732c07913426ac670c9c7a9f53cd960821ba03cce06b1aaf1f3ba92",
+      "sha256": "718c7e5487bda0c13d848e51f34f75e9b940a8afde28cf9569e000088d0d62f7",
       "type": "file"
     },
     {
@@ -1608,7 +1608,7 @@
     {
       "executable": false,
       "path": "backend/tasks/dbas_restore.py",
-      "sha256": "42ff12e8db710577388b2e5292281d0d5a548bda2ee4255a2e7df0f647738aa6",
+      "sha256": "17a85ed6ec451a435b667f47f116224410a24c198c867e73b24f27da50158d49",
       "type": "file"
     },
     {
@@ -1848,7 +1848,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "21f36a6fae6fefb202314ec0a379ff89366f50a0d0de77cb178ba6442289603c",
+      "sha256": "00222fdb9a62a235e0d22308fc7b985fa02598cd4c99c5ece2a1bc0c609f6f8d",
       "type": "file"
     },
     {
@@ -7427,5 +7427,42 @@
     "previous_manifest_sha256": "91657ddd9ef7f074021e967d74a251782ce6fc8afcc0f51ef681a8ac69bbac61",
     "scope": "Make the dev publish authorization wait for the exact SHA's Tests and Build runs to finish (up to 120 minutes) instead of a fixed 30-minute poll, and pin the Trivy version in the MCP image scans; workflows, scripts, docs and backend tests are outside the inventoried trees, so only the version touchpoints move.",
     "version": "0.18.2-0105"
+  },
+  "upstream_error_detail_update": {
+    "added_files": [],
+    "base_commit": "ccbdaed5e132e4448f3971fc4ff07a371d63d7d0",
+    "bead": "enhancedchannelmanager-0tdde",
+    "changed_files": {
+      "backend/dispatcharr_client.py": "4417f6192b3afdf4cc091f11b1175973bc7b10c1fb0cc72b93af783338cecac5",
+      "backend/main.py": "8fc3fb08def42a4c7f84e99a982214fb14f95b1376ebf61278d8a04cc6d90219",
+      "backend/routers/backup.py": "4600888628a2df6b89b8b382615d95359e944c8a2e6a21e41ea72f2d0ade6678",
+      "backend/routers/channel_groups.py": "6ae3ed162f6f9de78f686bcf7663eeb5969a26cad168180cfb046dec7a964932",
+      "backend/routers/channels.py": "9a1c3612b015275d1ca9307a7a09a4cf95b08204852419fbce2f21e3cfdbaf0a",
+      "backend/routers/epg.py": "a1f75f4df1022a69266fb9cd89899dfc8944a21da27c12bd426e84a1d567e347",
+      "backend/routers/profiles.py": "35bacad0e8330aa50c6cdc6e71abab309f797137d38c6980856fcfff0f302aee",
+      "frontend/package.json": "21f36a6fae6fefb202314ec0a379ff89366f50a0d0de77cb178ba6442289603c"
+    },
+    "previous_manifest_sha256": "afea209a78fa9a8708645a5eb36e69b6800d738a5ac11e5b747f4da98b3dba05",
+    "scope": "Stop relaying raw Dispatcharr 4xx response bodies to API clients: upstream_http_exception builds the detail from a bounded, scrubbed field-to-message mapping, and the EPG grid error, backup-restore channel-group warnings and Dispatcharr-rejection warning logs are redacted too; docs and backend tests are outside the inventoried trees, so only the touched backend sources and the version touchpoints move.",
+    "version": "0.18.2-0106"
+  },
+  "restore_artifact_pool_binding_update": {
+    "added_files": [],
+    "base_commit": "6b57874b862f0de9d2de25dcc7980d421adad968",
+    "bead": "enhancedchannelmanager-iuf0f",
+    "changed_files": {
+      "backend/main.py": "bf14c3c16de7ab4770dbc696199ca570b86cd480e9c76b002efa195f4ae80b25",
+      "backend/restore_snapshot_storage.py": "9eb14dfc6fbab81b27b7cdaee61428816ad164707e35488f25ee0030cf1e1522",
+      "backend/routers/backup.py": "f21c660730d6da5cd9f69244b658ef05bd49345716de6e27fbcf119ead758ad8",
+      "backend/routers/tasks.py": "89fcd0257c0d19352b73032a503adc87289c61b9d517cf2ca394cf92f74a0f27",
+      "backend/task_engine.py": "ecdc03882b60c64aa7cdc212fcc83f22d4173adc342902722999e62f55481a31",
+      "backend/task_registry.py": "93d604362b7259dfc3ff29ee2733035158da8658d0357a8d680b7af57b996461",
+      "backend/task_scheduler.py": "0af0b7f48732c07913426ac670c9c7a9f53cd960821ba03cce06b1aaf1f3ba92",
+      "backend/tasks/dbas_restore.py": "42ff12e8db710577388b2e5292281d0d5a548bda2ee4255a2e7df0f647738aa6",
+      "frontend/package.json": "372a883e8d081906cb7fbcf247192064ac577c192e818ea11f48371f45396f2e"
+    },
+    "previous_manifest_sha256": "29712430fbf0bb3e01dd7ecb26eb63016e2ee7b26acf5624de40b80a6f40be64",
+    "scope": "Bind the DBAS restore artifact to the private restore pool: the run endpoint, stored schedules and config writes refuse artifact_path, the task only reads and deletes a regular non-symlink file inside the pool, a privileged-task registry failure returns 503, and restore-dbas-saved refuses hard-linked saved backups; docs and backend tests are outside the inventoried trees, so only the touched backend sources and the version touchpoints move.",
+    "version": "0.18.2-0107"
   }
 }
