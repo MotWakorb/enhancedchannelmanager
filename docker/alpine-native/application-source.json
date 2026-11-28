@@ -1014,7 +1014,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "be01ef8041a81bb2b034d68c63edc92398d0941bc3b30965d50f6e481ae28069",
+      "sha256": "d1be4c599bd24a1356d184405c7b90880a30aed489b45cdb616364702892d216",
       "type": "file"
     },
     {
@@ -1140,7 +1140,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "d71a4889ad50e6dcaaeeb485bbf503adbe998f4ff41027ba86e585538cd78c6d",
+      "sha256": "6a64a6af2cf989e5e9a93792ea7b0c20c995705131fc774894ff8bb13be6ffa9",
       "type": "file"
     },
     {
@@ -1848,7 +1848,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "0c287c6284adedd1330973b7a8eb97298879d4753f2c71d165c97078c3afcab4",
+      "sha256": "0a96a4f1ccd39cb9c517b82610704b365e34870b9cb112bcf23dfe8d09262132",
       "type": "file"
     },
     {
@@ -7388,5 +7388,18 @@
     "previous_manifest_sha256": "a04e3a13c5b56cce8673f283bb3626ce75de93a564be6a5ced18fc9c03c6aac7",
     "scope": "Report a restore or sync dry run that pre-flight refused as a failure (RESTORE_PREFLIGHT_REFUSED / SYNC_PREFLIGHT_REFUSED) while keeping outcome dry_run, withhold Apply in the restore modals after a refused or destination-unreadable preview through the new restorePreview helper, and explain each case in the restore summary; version touchpoints.",
     "version": "0.18.2-0102"
+  },
+  "native_baseline_retirement_update": {
+    "added_files": [],
+    "base_commit": "506ddc3f73d0e6efe246fa1b1777a7c48e9c3572",
+    "bead": "enhancedchannelmanager-1bg2c",
+    "changed_files": {
+      "backend/main.py": "be01ef8041a81bb2b034d68c63edc92398d0941bc3b30965d50f6e481ae28069",
+      "backend/routers/backup.py": "d71a4889ad50e6dcaaeeb485bbf503adbe998f4ff41027ba86e585538cd78c6d",
+      "frontend/package.json": "0c287c6284adedd1330973b7a8eb97298879d4753f2c71d165c97078c3afcab4"
+    },
+    "previous_manifest_sha256": "3377416ebf9d1d290b97dddc0c8804eb9accf08820664e46f5f2ed0a5fd575ee",
+    "scope": "Retire the expired Alpine original-baseline comparison and run Alpine native compilation on manual dispatch only; CI, scripts and docs outside the inventoried trees change, so only the version touchpoints move.",
+    "version": "0.18.2-0103"
   }
 }

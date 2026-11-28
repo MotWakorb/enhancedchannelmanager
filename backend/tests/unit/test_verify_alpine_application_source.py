@@ -227,7 +227,46 @@ PREVIEW_PREFLIGHT_REFUSAL_ADDED_FILES = (
 )
 
 
+def _before_native_baseline_retirement(manifest):
+    key = "native_baseline_retirement_update"
+    update = manifest[key]
+    assert update["base_commit"] == "506ddc3f73d0e6efe246fa1b1777a7c48e9c3572"
+    assert update["bead"] == "enhancedchannelmanager-1bg2c"
+    assert update["version"] == "0.18.2-0103"
+    assert update["previous_manifest_sha256"] == (
+        "3377416ebf9d1d290b97dddc0c8804eb9accf08820664e46f5f2ed0a5fd575ee"
+    )
+    assert update["added_files"] == []
+    assert set(update["changed_files"]) == set(VERSION_TOUCHPOINTS)
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_native_baseline_retirement_update_preserves_exact_prior_manifest(verifier):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_native_baseline_retirement(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert (
+        result["native_baseline_retirement_update"]
+        == manifest["native_baseline_retirement_update"]
+    )
+
+
 def _before_preview_preflight_refusal(manifest):
+    manifest = _before_native_baseline_retirement(manifest)
     key = "preview_preflight_refusal_update"
     update = manifest[key]
     assert update["base_commit"] == "c337ce515b7a78ffe66153275070fa23f23e92e1"
