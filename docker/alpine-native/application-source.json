@@ -924,7 +924,7 @@
     {
       "executable": false,
       "path": "backend/dispatcharr_client.py",
-      "sha256": "4417f6192b3afdf4cc091f11b1175973bc7b10c1fb0cc72b93af783338cecac5",
+      "sha256": "ed61dfb349d523aa9cb956096508211c14defc608dfa5de856e42684f972005b",
       "type": "file"
     },
     {
@@ -1014,7 +1014,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "8fc3fb08def42a4c7f84e99a982214fb14f95b1376ebf61278d8a04cc6d90219",
+      "sha256": "bf14c3c16de7ab4770dbc696199ca570b86cd480e9c76b002efa195f4ae80b25",
       "type": "file"
     },
     {
@@ -1140,13 +1140,13 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "4600888628a2df6b89b8b382615d95359e944c8a2e6a21e41ea72f2d0ade6678",
+      "sha256": "f21c660730d6da5cd9f69244b658ef05bd49345716de6e27fbcf119ead758ad8",
       "type": "file"
     },
     {
       "executable": false,
       "path": "backend/routers/channel_groups.py",
-      "sha256": "6ae3ed162f6f9de78f686bcf7663eeb5969a26cad168180cfb046dec7a964932",
+      "sha256": "0665d87e3967f431ea9b7cf17442b27ad6fa07c662b978e9f765b6b4ba285ae5",
       "type": "file"
     },
     {
@@ -1164,7 +1164,7 @@
     {
       "executable": false,
       "path": "backend/routers/channels.py",
-      "sha256": "9a1c3612b015275d1ca9307a7a09a4cf95b08204852419fbce2f21e3cfdbaf0a",
+      "sha256": "352020e97f0529a976dc0afcb09ce6a5ed6b0465f353a5faeac9ad400dda88e5",
       "type": "file"
     },
     {
@@ -1194,7 +1194,7 @@
     {
       "executable": false,
       "path": "backend/routers/epg.py",
-      "sha256": "a1f75f4df1022a69266fb9cd89899dfc8944a21da27c12bd426e84a1d567e347",
+      "sha256": "31aa846327ed96ff071d204e6927f87f3ee6ec1155010c42edbc84a4633b66d4",
       "type": "file"
     },
     {
@@ -1260,7 +1260,7 @@
     {
       "executable": false,
       "path": "backend/routers/profiles.py",
-      "sha256": "35bacad0e8330aa50c6cdc6e71abab309f797137d38c6980856fcfff0f302aee",
+      "sha256": "a0f59700e377f4f73bda7b7162356e5e14a612a7a17447ecad7f704bc324f8fa",
       "type": "file"
     },
     {
@@ -1848,7 +1848,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "21f36a6fae6fefb202314ec0a379ff89366f50a0d0de77cb178ba6442289603c",
+      "sha256": "372a883e8d081906cb7fbcf247192064ac577c192e818ea11f48371f45396f2e",
       "type": "file"
     },
     {
@@ -7427,5 +7427,23 @@
     "previous_manifest_sha256": "91657ddd9ef7f074021e967d74a251782ce6fc8afcc0f51ef681a8ac69bbac61",
     "scope": "Make the dev publish authorization wait for the exact SHA's Tests and Build runs to finish (up to 120 minutes) instead of a fixed 30-minute poll, and pin the Trivy version in the MCP image scans; workflows, scripts, docs and backend tests are outside the inventoried trees, so only the version touchpoints move.",
     "version": "0.18.2-0105"
+  },
+  "upstream_error_detail_update": {
+    "added_files": [],
+    "base_commit": "ccbdaed5e132e4448f3971fc4ff07a371d63d7d0",
+    "bead": "enhancedchannelmanager-0tdde",
+    "changed_files": {
+      "backend/dispatcharr_client.py": "4417f6192b3afdf4cc091f11b1175973bc7b10c1fb0cc72b93af783338cecac5",
+      "backend/main.py": "8fc3fb08def42a4c7f84e99a982214fb14f95b1376ebf61278d8a04cc6d90219",
+      "backend/routers/backup.py": "4600888628a2df6b89b8b382615d95359e944c8a2e6a21e41ea72f2d0ade6678",
+      "backend/routers/channel_groups.py": "6ae3ed162f6f9de78f686bcf7663eeb5969a26cad168180cfb046dec7a964932",
+      "backend/routers/channels.py": "9a1c3612b015275d1ca9307a7a09a4cf95b08204852419fbce2f21e3cfdbaf0a",
+      "backend/routers/epg.py": "a1f75f4df1022a69266fb9cd89899dfc8944a21da27c12bd426e84a1d567e347",
+      "backend/routers/profiles.py": "35bacad0e8330aa50c6cdc6e71abab309f797137d38c6980856fcfff0f302aee",
+      "frontend/package.json": "21f36a6fae6fefb202314ec0a379ff89366f50a0d0de77cb178ba6442289603c"
+    },
+    "previous_manifest_sha256": "afea209a78fa9a8708645a5eb36e69b6800d738a5ac11e5b747f4da98b3dba05",
+    "scope": "Stop relaying raw Dispatcharr 4xx response bodies to API clients: upstream_http_exception builds the detail from a bounded, scrubbed field-to-message mapping, and the EPG grid error, backup-restore channel-group warnings and Dispatcharr-rejection warning logs are redacted too; docs and backend tests are outside the inventoried trees, so only the touched backend sources and the version touchpoints move.",
+    "version": "0.18.2-0106"
   }
 }
