@@ -257,7 +257,15 @@ maximum 76 minutes) regularly outlasted (bead `enhancedchannelmanager-xw7xh`).
 The wait stays fail-closed: a Build or Tests run that ends in anything but
 `success` refuses at once, as do a missing Build run, mismatched evidence and
 a `dev` head that moves on. After a refusal for a failed Build, rerun the
-Build first, then `gh run rerun <tests-run-id> --failed` once it is green.
+Build first, then `gh run rerun <tests-run-id> --failed` once it is green,
+**but only while that SHA is still `dev`'s head** (`git ls-remote origin
+refs/heads/dev`). Rerunning Tests for a superseded SHA re-enters the
+`publish-images-dev:reusable` lane and, through `cancel-in-progress`, cancels
+the current head's in-flight authorization. The stale rerun then refuses too,
+so neither SHA publishes. Only this repository's `push` runs on the branch
+count as the latest Tests or Build run, so a fork PR's run of the same commit
+cannot block publication. Read-only API calls inside the wait are retried 3
+times, and a persistent error still refuses.
 The `dev` path is a reusable call, so it runs `dev`'s copy of the file and
 this applies as soon as it merges. The `main` path is a `workflow_run`, which
 runs the default branch's copy, so it applies there only after a release cut.

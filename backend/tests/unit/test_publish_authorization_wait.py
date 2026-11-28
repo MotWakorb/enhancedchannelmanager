@@ -37,17 +37,25 @@ SHA = "a" * 40
 OTHER_SHA = "b" * 40
 BUILD = "Build and Push Docker Image"
 BUILD_RUN_ID = 900
+REPOSITORY = "owner/repo"
 CLOCK_START = 1_000_000
 POLL_SECONDS = 30
 CEILING_SECONDS = 120 * 60
 # The longest dev Build observed when the wait was resized (bead xw7xh).
 OBSERVED_MAX_BUILD_SECONDS = 76 * 60
 
+# A stand-in for `gh` that returns what the REST API returns (raw response
+# bodies, one per page) and applies `--paginate` and `--jq` the way gh does:
+# without --paginate only the first page; --jq runs on each page separately,
+# printing raw strings. The filter runs in the real `jq` binary, so dropping
+# `--jq '.workflow_runs'` or the downstream slurp changes what the step sees.
 FAKE_GH = """#!{python}
-import json, os, pathlib, sys
+import json, os, pathlib, subprocess, sys
 
 state = pathlib.Path(os.environ["FAKE_GH_STATE"])
-polls = json.loads((state / "scenario.json").read_text())
+scenario = json.loads((state / "scenario.json").read_text())
+polls = scenario["polls"]
+failures = scenario.get("failures", {{}})
 counter = state / "polls"
 served = int(counter.read_text()) if counter.exists() else 0
 args = sys.argv[1:]
@@ -59,12 +67,47 @@ def poll(index):
     return polls[min(index, len(polls) - 1)]
 
 
+def maybe_fail(kind):
+    calls_file = state / (kind + ".calls")
+    calls = int(calls_file.read_text()) if calls_file.exists() else 0
+    calls_file.write_text(str(calls + 1))
+    planned = failures.get(kind, [])
+    if planned == "all" or calls in planned:
+        print("gh: HTTP 502: Bad Gateway (https://api.github.com/)", file=sys.stderr)
+        sys.exit(1)
+
+
+def emit(bodies):
+    if "--paginate" not in args:
+        bodies = bodies[:1]
+    jq_filter = args[args.index("--jq") + 1] if "--jq" in args else None
+    for body in bodies:
+        text = json.dumps(body)
+        if jq_filter is None:
+            print(text)
+            continue
+        result = subprocess.run(
+            ["jq", "-r", jq_filter], input=text, capture_output=True, text=True
+        )
+        if result.returncode:
+            sys.stderr.write(result.stderr)
+            sys.exit(1)
+        sys.stdout.write(result.stdout)
+
+
 if args[:1] == ["api"] and any("/git/ref/heads/" in a for a in args):
-    print(poll(served)["branch_sha"])
-elif args[:2] == ["api", "--paginate"] and any("actions/runs?head_sha=" in a for a in args):
+    maybe_fail("ref")
+    sha = poll(served)["branch_sha"]
+    emit([{{"ref": "refs/heads/x", "object": {{"sha": sha, "type": "commit"}}}}])
+elif args[:1] == ["api"] and any("actions/runs?head_sha=" in a for a in args):
+    maybe_fail("runs")
     current = poll(served)
     counter.write_text(str(served + 1))
-    print(json.dumps(current["runs"]))
+    if current.get("empty"):
+        sys.exit(0)
+    pages = current.get("pages") or [current["runs"]]
+    total = sum(len(page) for page in pages if isinstance(page, list))
+    emit([{{"total_count": total, "workflow_runs": page}} for page in pages])
 elif args[:2] == ["run", "download"]:
     current = poll(served - 1)
     attestation = current.get("attestation")
@@ -107,6 +150,7 @@ def _run(name, status="completed", conclusion="success", **overrides):
         "conclusion": conclusion if status == "completed" else None,
         "run_number": 7,
         "run_attempt": 1,
+        "head_repository": {"full_name": REPOSITORY},
     }
     value.update(overrides)
     return value
@@ -143,16 +187,24 @@ def _build_poll(status="completed", conclusion="success", *, branch="dev", **ext
 
 
 class Result:
-    def __init__(self, process, outputs, elapsed, polls):
+    def __init__(self, process, outputs, elapsed, polls, calls):
         self.process = process
         self.outputs = outputs
         self.elapsed = elapsed
         self.polls = polls
+        self.calls = calls
         self.log = process.stdout + process.stderr
 
+    def count(self, fragment: str) -> int:
+        return sum(1 for call in self.calls if any(fragment in a for a in call))
 
-def _authorize(tmp_path, polls, *, branch="dev", trigger=None) -> Result:
-    """Run the authorize step. ``trigger`` set means the main workflow_run path."""
+
+def _authorize(tmp_path, polls, *, branch="dev", trigger=None, failures=None) -> Result:
+    """Run the authorize step. ``trigger`` set means the main workflow_run path.
+
+    ``failures`` maps "ref" or "runs" to the 0-based call numbers that fail
+    with an HTTP 502, or to "all".
+    """
     bin_dir = tmp_path / "bin"
     state = tmp_path / "state"
     temp = tmp_path / "runner-temp"
@@ -167,7 +219,9 @@ def _authorize(tmp_path, polls, *, branch="dev", trigger=None) -> Result:
         path.write_text(body, encoding="utf-8")
         path.chmod(0o755)
     (bin_dir / "python").symlink_to(sys.executable)
-    (state / "scenario.json").write_text(json.dumps(polls), encoding="utf-8")
+    (state / "scenario.json").write_text(
+        json.dumps({"polls": polls, "failures": failures or {}}), encoding="utf-8"
+    )
     clock = state / "clock"
     clock.write_text(str(CLOCK_START), encoding="utf-8")
     script = tmp_path / "authorize.sh"
@@ -181,7 +235,7 @@ def _authorize(tmp_path, polls, *, branch="dev", trigger=None) -> Result:
         "FAKE_GH_STATE": str(state),
         "FAKE_CLOCK": str(clock),
         "GH_TOKEN": "fake-token",
-        "REPO": "owner/repo",
+        "REPO": REPOSITORY,
         "SHA": SHA,
         "BRANCH": branch,
         "TESTS_ATTESTED": "false" if trigger else "true",
@@ -206,7 +260,13 @@ def _authorize(tmp_path, polls, *, branch="dev", trigger=None) -> Result:
     served_file = state / "polls"
     served = int(served_file.read_text()) if served_file.exists() else 0
     elapsed = int(clock.read_text()) - CLOCK_START
-    return Result(process, outputs, elapsed, served)
+    calls_log = state / "calls.log"
+    calls = (
+        [json.loads(line) for line in calls_log.read_text().splitlines()]
+        if calls_log.exists()
+        else []
+    )
+    return Result(process, outputs, elapsed, served, calls)
 
 
 def _assert_published(result: Result, branch="dev"):
@@ -361,10 +421,6 @@ def test_missing_build_run_refuses_after_a_short_grace(tmp_path):
             id="build-for-another-revision",
         ),
         pytest.param(
-            _poll(_run(BUILD, event="pull_request"), attestation=_attestation()),
-            id="build-not-push-origin",
-        ),
-        pytest.param(
             _build_poll(attestation=_attestation(sha=OTHER_SHA)),
             id="attestation-for-another-revision",
         ),
@@ -383,6 +439,125 @@ def test_green_runs_with_wrong_evidence_refuse(tmp_path, poll):
     result = _authorize(tmp_path, [poll])
     _assert_refused(result, "evidence was denied 3 times")
     assert result.polls == 3
+
+
+def test_ineligible_runs_never_download_the_artifact(tmp_path):
+    """The policy check runs first: an untrusted artifact never reaches disk."""
+    poll = _poll(_run(BUILD, head_sha=OTHER_SHA), attestation=_attestation())
+    result = _authorize(tmp_path, [poll])
+    _assert_refused(result, "evidence was denied 3 times")
+    assert result.count("download") == 0
+    assert not any((tmp_path / "runner-temp").iterdir())
+
+
+# ─── Only this repository's push runs on the branch count ──────────────────
+
+
+@pytest.mark.parametrize(
+    "shadow",
+    [
+        pytest.param(
+            {"event": "pull_request", "conclusion": "action_required"},
+            id="newer-pull-request-build-awaiting-approval",
+        ),
+        pytest.param(
+            {"event": "pull_request", "status": "in_progress"}, id="newer-pull-request-build-running"
+        ),
+        pytest.param(
+            {"head_repository": {"full_name": "fork/repo"}, "conclusion": "failure"},
+            id="newer-build-from-another-repository",
+        ),
+        pytest.param(
+            {"head_branch": "feature/x", "conclusion": "failure"}, id="newer-build-on-another-branch"
+        ),
+    ],
+)
+def test_non_matching_newer_build_does_not_shadow_the_push_build(tmp_path, shadow):
+    status = shadow.pop("status", "completed")
+    newer = _run(BUILD, status, id=901, run_number=8, **shadow)
+    result = _authorize(tmp_path, [_build_poll(runs=[newer])])
+    _assert_published(result)
+    assert result.polls == 1
+
+
+@pytest.mark.parametrize(
+    "only",
+    [
+        {"event": "pull_request"},
+        {"head_repository": {"full_name": "fork/repo"}},
+        {"head_repository": None},
+        {"head_branch": "feature/x"},
+    ],
+)
+def test_no_matching_push_build_still_refuses(tmp_path, only):
+    poll = _poll(_run(BUILD, **only), attestation=_attestation())
+    result = _authorize(tmp_path, [poll])
+    _assert_refused(result, "no Build run exists for it")
+    assert result.count("download") == 0
+
+
+def test_dev_path_ignores_the_calling_tests_run_still_in_progress(tmp_path):
+    """On dev the real Tests run is listed and in progress: it is the caller."""
+    caller = _run("Tests", "in_progress")
+    result = _authorize(tmp_path, [_build_poll(runs=[caller])])
+    _assert_published(result)
+    assert result.polls == 1
+
+
+# ─── The API as gh really returns it ───────────────────────────────────────
+
+
+def test_newer_failed_build_on_a_later_page_refuses(tmp_path):
+    green = _run(BUILD)
+    newer_failed = _run(BUILD, conclusion="failure", id=901, run_number=8)
+    poll = _poll(attestation=_attestation())
+    poll["pages"] = [[green, _run("Tests", "in_progress")], [newer_failed]]
+    result = _authorize(tmp_path, [poll])
+    _assert_refused(result, "latest Build and Push Docker Image run 901 concluded failure")
+    assert result.polls == 1
+
+
+def test_runs_spread_across_pages_publish(tmp_path):
+    poll = _poll(attestation=_attestation())
+    poll["pages"] = [[_run("Tests", "in_progress")], [], [_run(BUILD)]]
+    result = _authorize(tmp_path, [poll])
+    _assert_published(result)
+
+
+def test_empty_runs_output_refuses(tmp_path):
+    poll = _build_poll()
+    poll["empty"] = True
+    result = _authorize(tmp_path, [poll])
+    _assert_refused(result, "no Build run exists for it")
+
+
+def test_malformed_runs_payload_refuses(tmp_path):
+    poll = _build_poll()
+    poll["runs"] = "garbage"
+    result = _authorize(tmp_path, [poll])
+    _assert_refused(result, "")
+    assert result.polls == 1
+
+
+# ─── Transient API errors are retried; persistent ones refuse ──────────────
+
+
+@pytest.mark.parametrize("kind", ["ref", "runs"])
+def test_a_transient_api_error_is_retried(tmp_path, kind):
+    # Call 0 of "ref" is the pre-loop check; call 1 is the first poll's.
+    # Two failures then success: within the 3 tries of one read.
+    planned = {"ref": [1, 2], "runs": [0, 1]}[kind]
+    result = _authorize(tmp_path, [_build_poll()], failures={kind: planned})
+    _assert_published(result)
+    assert "retrying" in result.log
+
+
+@pytest.mark.parametrize("kind", ["ref", "runs"])
+def test_a_persistent_api_error_refuses(tmp_path, kind):
+    result = _authorize(tmp_path, [_build_poll()], failures={kind: "all"})
+    _assert_refused(result, "failed 3 times")
+    assert result.count("/git/ref/heads/" if kind == "ref" else "actions/runs") == 3
+    assert result.count("download") == 0
 
 
 # ─── Fail-closed: the candidate is superseded ──────────────────────────────

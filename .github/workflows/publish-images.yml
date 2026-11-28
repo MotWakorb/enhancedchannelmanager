@@ -84,7 +84,25 @@ jobs:
           TRIGGER: ${{ toJSON(github.event.workflow_run) }}
         run: |
           set -euo pipefail
-          branch_sha=$(gh api "repos/$REPO/git/ref/heads/$BRANCH" --jq '.object.sha')
+          # Read-only API calls retry a transient failure, so one 5xx cannot
+          # end a two-hour wait. Three failures in a row still refuse: the
+          # failed assignment exits under `set -e`.
+          gh_read() {
+            local try output
+            for try in 1 2 3; do
+              if output=$(gh "$@"); then
+                printf '%s\n' "$output"
+                return 0
+              fi
+              if test "$try" -lt 3; then
+                echo "gh $* failed (try $try of 3); retrying" >&2
+                sleep 5
+              fi
+            done
+            echo "::error::Refusing publication of $SHA: gh $* failed 3 times" >&2
+            return 1
+          }
+          branch_sha=$(gh_read api "repos/$REPO/git/ref/heads/$BRANCH" --jq '.object.sha')
           if test "$branch_sha" != "$SHA"; then
             echo "::error::Candidate $SHA is stale; refs/heads/$BRANCH is $branch_sha"
             exit 1
@@ -116,20 +134,29 @@ jobs:
           attempt=0
           while true; do
             attempt=$((attempt + 1))
-            branch_sha=$(gh api "repos/$REPO/git/ref/heads/$BRANCH" --jq '.object.sha')
+            branch_sha=$(gh_read api "repos/$REPO/git/ref/heads/$BRANCH" --jq '.object.sha')
             if test "$branch_sha" != "$SHA"; then
               echo "::error::Candidate became stale while awaiting verification"
               exit 1
             fi
-            runs=$(gh api --paginate "repos/$REPO/actions/runs?head_sha=$SHA&per_page=100" \
-              --jq '.workflow_runs' | jq -sc 'add // []
-                | map(select(.name == "Tests"
-                  or .name == "Build and Push Docker Image"))')
+            pages=$(gh_read api --paginate "repos/$REPO/actions/runs?head_sha=$SHA&per_page=100" \
+              --jq '.workflow_runs')
+            # Keep only this repository's push runs on the branch before any
+            # "latest" is chosen: the API also lists a fork pull request's runs
+            # of the same commit, and one of those (say, awaiting approval)
+            # must not shadow the push Build. The policy script filters the
+            # same way; no eligible Build still refuses.
+            runs=$(jq -sc --arg branch "$BRANCH" --arg repo "$REPO" 'add // []
+                | map(select((.name == "Tests" or .name == "Build and Push Docker Image")
+                  and .event == "push" and .head_branch == $branch
+                  and (.head_repository | type) == "object"
+                  and .head_repository.full_name == $repo))' <<<"$pages")
             if test "$TESTS_ATTESTED" = true; then
-              test_run=$(jq -nc --arg sha "$SHA" --arg branch "$BRANCH" \
+              test_run=$(jq -nc --arg sha "$SHA" --arg branch "$BRANCH" --arg repo "$REPO" \
                 '{id: 0, name: "Tests", head_sha: $sha, head_branch: $branch,
                   event: "push", status: "completed", conclusion: "success",
-                  run_number: 2147483647, run_attempt: 1}')
+                  run_number: 2147483647, run_attempt: 1,
+                  head_repository: {full_name: $repo}}')
               runs=$(jq -nc --argjson runs "$runs" --argjson test "$test_run" \
                 '$runs + [$test]')
               trigger="$test_run"
@@ -161,14 +188,18 @@ jobs:
             elif test -n "$pending"; then
               echo "Waiting for terminal runs: $pending"
             else
-              # Every required run completed successfully: decide now.
-              if gh run download "$build_run_id" --repo "$REPO" \
-                --name verified-image-candidates --dir "$RUNNER_TEMP/candidate-attestation-$attempt" 2>/dev/null \
-                && decision=$(python scripts/image_publish_policy.py \
-                --trigger "$trigger" --branch-sha "$branch_sha" --runs "$runs"); then
+              # Every required run completed successfully: decide now. The run
+              # evidence is checked before the artifact is downloaded, so an
+              # ineligible run's artifact never reaches disk.
+              if decision=$(python scripts/image_publish_policy.py \
+                --trigger "$trigger" --branch-sha "$branch_sha" --runs "$runs" \
+                --repository "$REPO") \
+                && gh run download "$build_run_id" --repo "$REPO" \
+                --name verified-image-candidates --dir "$RUNNER_TEMP/candidate-attestation-$attempt" 2>/dev/null; then
                 attestation=$(cat "$RUNNER_TEMP/candidate-attestation-$attempt/candidate-attestation.json")
                 if decision=$(python scripts/image_publish_policy.py \
                   --trigger "$trigger" --branch-sha "$branch_sha" --runs "$runs" \
+                  --repository "$REPO" \
                   --build-run-id "$build_run_id" --attestation "$attestation"); then
                   break
                 fi
