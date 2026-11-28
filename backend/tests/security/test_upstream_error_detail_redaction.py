@@ -112,11 +112,17 @@ class TestSafeDetailMapping:
         assert _detail(409, "") == "Dispatcharr reported a conflict (HTTP 409)."
 
     def test_very_long_message_is_capped(self):
-        detail = _detail(400, {"name": ["x" * 20000]})
+        detail = _detail(400, {"name": ["word " * 4000]})
 
-        assert detail.startswith("name: xxx")
+        assert detail.startswith("name: word word")
         assert len(detail) <= 500
         assert detail.endswith("...")
+
+    def test_single_token_longer_than_the_scan_window_is_dropped(self):
+        # Cut mid-token, the token cannot be scrubbed reliably, so none of it is kept.
+        assert _detail(400, {"name": ["x" * 20000]}) == (
+            "Dispatcharr rejected the request (HTTP 400)."
+        )
 
     def test_many_fields_are_capped(self):
         body = {f"field_{index}": [f"bad value {index} " * 20] for index in range(200)}
@@ -200,6 +206,218 @@ class TestSafeDetailMapping:
 
     def test_upstream_error_detail_is_none_for_non_upstream_errors(self):
         assert dispatcharr_client.upstream_error_detail(RuntimeError(f"boom {XC_URL}")) is None
+
+
+VALUE = "S3CRET-0tdde-quoted-6d1e"
+
+
+class TestReviewGaps:
+    """Security review of 58557f41: quoted, nested and split-secret gaps."""
+
+    @pytest.mark.parametrize(
+        "fragment",
+        [
+            f'password="{VALUE}"',
+            f"password='{VALUE}'",
+            f'token="{VALUE}"',
+            f"token='{VALUE}'",
+            f'key="{VALUE}"',
+            f"key='{VALUE}'",
+            f"key={VALUE}",
+            f'username="{VALUE}"',
+            f'password = "{VALUE}"',
+        ],
+    )
+    def test_quoted_credential_values_are_masked(self, fragment):
+        detail = _detail(400, {"detail": f"Provider rejected {fragment} for this account"})
+
+        assert VALUE not in detail
+        assert "for this account" in detail
+
+    @pytest.mark.parametrize(
+        "body",
+        [
+            {"password": [[f"value {VALUE}"]]},
+            {"password": {"0": [f"value {VALUE}"]}},
+            {"credentials": {"password": [f"value {VALUE}"]}},
+        ],
+    )
+    def test_any_credential_segment_withholds_the_message(self, body):
+        detail = _detail(400, body)
+
+        assert VALUE not in detail
+        assert detail.endswith(": Dispatcharr rejected this value.")
+
+    @pytest.mark.parametrize(
+        "field",
+        ["x-api-key", "X_API_KEY", "m3u_password", "xc_password", "client-secret",
+         "refreshToken", "stream_key", "apikey", "api-key", "PASSWD"],
+    )
+    def test_credential_like_field_names_withhold_the_message(self, field):
+        detail = _detail(400, {field: [f"'{VALUE}' is invalid"]})
+
+        assert VALUE not in detail
+        assert detail == f"{field}: Dispatcharr rejected this value."
+
+    def test_credential_like_field_keeps_canonical_drf_wording(self):
+        assert _detail(400, {"m3u_password": ["This field is required."]}) == (
+            "m3u_password: This field is required."
+        )
+
+    def test_ordinary_field_names_are_not_treated_as_credentials(self):
+        assert _detail(400, {"keyword": ["Too long."], "monkey": ["Bad."]}) == (
+            "keyword: Too long. monkey: Bad."
+        )
+
+    def test_registered_secret_straddling_the_scan_window_leaves_no_prefix(self):
+        from log_utils import register_sensitive_values
+
+        secret = "ProviderPwSplit0tddeXyZ1234"  # 27 characters
+        register_sensitive_values(secret)
+        prefix = f"http://{HOST}/" + "a" * (790 - len(HOST) - 8)
+        message = f"{prefix} {secret} trailing words here"
+        assert len(prefix) < 800 < len(prefix) + 1 + len(secret)
+
+        detail = _detail(400, {"detail": message})
+
+        assert secret[:6] not in detail
+        assert detail == "[URL omitted]"
+
+    def test_deeply_nested_json_becomes_generic(self):
+        body = "[" * 200000 + "]" * 200000
+
+        assert _detail(400, body) == "Dispatcharr rejected the request (HTTP 400)."
+
+    def test_walk_has_a_total_node_budget(self):
+        import time
+
+        inner = "{" + ",".join(f'"c{i}":1' for i in range(100)) + "}"
+        middle = "{" + ",".join(f'"b{i}":{inner}' for i in range(100)) + "}"
+        body = "{" + ",".join(f'"a{i}":{middle}' for i in range(100)) + "}"
+        real = dispatcharr_client._safe_field_name
+        calls = []
+
+        def counting(name):
+            calls.append(name)
+            return real(name)
+
+        start = time.perf_counter()
+        with patch.object(dispatcharr_client, "_safe_field_name", side_effect=counting):
+            detail = _detail(400, body)
+        elapsed = time.perf_counter() - start
+
+        assert detail == "Dispatcharr rejected the request (HTTP 400)."
+        assert len(calls) <= 500
+        assert elapsed < 5
+
+    @pytest.mark.parametrize(
+        "path",
+        [
+            f"{HOST}:8080/live/{XC_USER}/{XC_PASS}/1.ts",
+            f"//{HOST}/live/{XC_USER}/{XC_PASS}/1.ts",
+            f"{HOST}/movie/{XC_USER}/{XC_PASS}/77.mkv",
+            f"//{HOST}:80/series/{XC_USER}/{XC_PASS}/9.mp4",
+            f"{XC_USER}:{XC_PASS}@{HOST}:8080/get.php",
+            f"//{XC_USER}:{XC_PASS}@{HOST}/xmltv.php",
+        ],
+    )
+    def test_scheme_less_xc_paths_and_userinfo_are_omitted(self, path):
+        detail = _detail(400, {"stream_url": [f"Cannot open {path} now"]})
+
+        assert XC_USER not in detail
+        assert XC_PASS not in detail
+        assert detail == "stream_url: Cannot open [URL omitted] now"
+
+
+LOG_SECRET = "synthetic-log-secret-0tdde-5b7c"
+
+
+def _log_error() -> Exception:
+    return Exception(
+        f"Request failed: 400 - Rejected {LOG_SECRET} at {XC_URL}"
+    )
+
+
+def _groups_client():
+    from tests.routers.test_channel_groups import _DEFAULT_GROUP, _channel_page
+
+    client = AsyncMock()
+    client.get_all_m3u_group_settings.return_value = {}
+    client.get_channels.return_value = _channel_page([])
+    client.get_channel_groups.return_value = [_DEFAULT_GROUP]
+    client.delete_channel_group.side_effect = _log_error()
+    return client
+
+
+def _channels_get_client():
+    client = AsyncMock()
+    client.get_channel.side_effect = _log_error()
+    return client
+
+
+def _channels_merge_streams_client():
+    client = AsyncMock()
+    client.get_channel.return_value = {"id": 1, "name": "Old", "streams": []}
+    client.update_channel.side_effect = _log_error()
+    return client
+
+
+def _profiles_client():
+    client = AsyncMock()
+    client.get_channel_profiles.side_effect = _log_error()
+    return client
+
+
+def _epg_create_client():
+    client = AsyncMock()
+    client.create_epg_source.side_effect = _log_error()
+    return client
+
+
+def _epg_delete_client():
+    client = AsyncMock()
+    client.delete_epg_source.side_effect = _log_error()
+    return client
+
+
+class TestRejectedWarningsAreScrubbed:
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("module", "factory", "method", "url", "body"),
+        [
+            ("channel_groups", _groups_client, "delete", "/api/channel-groups/1", None),
+            ("channels", _channels_get_client, "get", "/api/channels/1", None),
+            ("channels", _channels_merge_streams_client, "post", "/api/channels/1/add-stream", {"stream_id": 5}),
+            ("profiles", _profiles_client, "get", "/api/channel-profiles", None),
+            ("epg", _epg_create_client, "post", "/api/epg/sources", {"name": "X", "source_type": "xmltv"}),
+            ("epg", _epg_delete_client, "delete", "/api/epg/sources/1", None),
+        ],
+    )
+    async def test_rejected_warning_omits_secret_and_credentials(
+        self, async_client, caplog, module, factory, method, url, body
+    ):
+        from log_utils import register_sensitive_values
+
+        register_sensitive_values(LOG_SECRET)
+        client = factory()
+        kwargs = {"json": body} if body is not None else {}
+
+        with patch(f"routers.{module}.get_client", return_value=client), \
+             patch(f"routers.{module}.journal", create=True), \
+             caplog.at_level("WARNING", logger=f"routers.{module}"):
+            response = await getattr(async_client, method)(url, **kwargs)
+
+        assert response.status_code == 400
+        # Every warning the router emitted, not only the "rejected by
+        # Dispatcharr" line: the group delete logs its failure from inside.
+        messages = [
+            r.getMessage() for r in caplog.records
+            if r.name == f"routers.{module}" and r.levelname == "WARNING"
+        ]
+        assert any("Request failed: 400" in m for m in messages)
+        for message in messages:
+            for secret in (LOG_SECRET, XC_USER, XC_PASS):
+                assert secret not in message
 
 
 class TestRoutesNeverEchoRawBodies:

@@ -1046,12 +1046,13 @@ async def delete_channel_group(group_id: int):
                             "[GROUPS] Delete of channel group %s FAILED after "
                             "%s of its channel(s) had already been moved to "
                             "'%s'; they stay moved and the group still exists: %s",
-                            group_id, moved, UNGROUPED_TARGET_GROUP_NAME, delete_err,
+                            group_id, moved, UNGROUPED_TARGET_GROUP_NAME,
+                            redact_log_diagnostic(str(delete_err)),
                         )
                     else:
                         logger.warning(
                             "[GROUPS] Delete of channel group %s failed: %s",
-                            group_id, delete_err,
+                            group_id, redact_log_diagnostic(str(delete_err)),
                         )
                     raise HTTPException(
                         status_code=_delete_failure_status(delete_err),

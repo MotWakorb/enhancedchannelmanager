@@ -1,7 +1,6 @@
 import asyncio
 import hashlib
 import hmac
-import itertools
 import json
 import math
 import re
@@ -31,13 +30,30 @@ _UPSTREAM_FAILURE_RE = re.compile(r"failed:\s*(\d{3})\s*-\s*(.*)", re.DOTALL)
 # guidance in ``channel_group_delete`` uses), because a credential can sit in
 # any path or query form, not only the ones the URL obfuscator knows.
 _DETAIL_URL_RE = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*://[^\s\"'<>]+")
+# Scheme-less and protocol-relative Xtream Codes stream paths
+# (``host:8080/live/<user>/<pass>/1.ts``, ``//host/movie/...``): the whole token
+# goes, since the credentials are bare path segments.
+_DETAIL_XC_PATH_RE = re.compile(
+    r"[^\s\"'<>]*/(?:live|movie|series|timeshift)/[^/\s\"'<>]+/[^/\s\"'<>]+[^\s\"'<>]*",
+    re.IGNORECASE,
+)
+# ``user:pass@host`` userinfo, with or without a leading ``//``.
+_DETAIL_USERINFO_RE = re.compile(r"(?://)?[^\s/@:\"'<>]+:[^\s/@\"'<>]+@[^\s\"'<>]+")
 # Scheme-less provider URLs (``host/get.php?username=...``) escape the URL rule.
 # ``redact_log_diagnostic`` masks ``password=`` and ``token=`` but treats a
-# username as an identity, so the provider query keys are masked here too.
+# username as an identity, and has no bare ``key=``, so the provider query keys
+# are masked here too. The value may be quoted; an unclosed quote runs to the
+# end of the line so its contents cannot survive.
 _DETAIL_QUERY_CREDENTIAL_RE = re.compile(
-    r"(?i)\b(username|user|password|passwd|pass|pwd|token|api_key|apikey|auth|key|sig|signature)=[^&\s\"'<>]*"
+    r"(?i)\b(username|user|password|passwd|pass|pwd|token|api_key|apikey|auth|key|sig|signature)"
+    r"\s*=\s*(?:\"[^\"\n]*\"?|'[^'\n]*'?|[^&\s\"'<>]*)"
 )
+# Where a cut scan window may end without splitting a token.
+_DETAIL_TOKEN_BOUNDARY_RE = re.compile(r"[\s&=,;:/\"'<>()\[\]{}]")
 _DETAIL_FIELD_NAME_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.\-]{0,63}$")
+# Credential-like field names, matched after lower-casing and mapping ``-`` to
+# ``_``: anything containing one of these words, or naming a key.
+_DETAIL_CREDENTIAL_NAME_RE = re.compile(r"password|passwd|secret|token|(^|_)key$|^api_?key$")
 # DRF's own wording for a credential field carries no echoed value, so it is
 # the only text a credential-named field may relay.
 _DETAIL_CANONICAL_MESSAGE_RE = re.compile(
@@ -50,6 +66,9 @@ _DETAIL_MAX_MESSAGE_CHARS = 200
 _DETAIL_MAX_MESSAGES_PER_FIELD = 5
 _DETAIL_MAX_FIELDS = 20
 _DETAIL_MAX_DEPTH = 3
+# Total container children examined across the whole walk, however wide or deep.
+_DETAIL_MAX_NODES = 500
+_DETAIL_SCAN_CHARS = _DETAIL_MAX_MESSAGE_CHARS * 4
 _DETAIL_ELLIPSIS = "..."
 _GENERIC_UPSTREAM_DETAIL = {
     400: "Dispatcharr rejected the request (HTTP 400).",
@@ -78,11 +97,25 @@ def _scrub_upstream_text(text: str) -> str:
     """Return ``text`` with URLs dropped, credentials masked and whitespace collapsed."""
     from log_utils import redact_log_diagnostic
 
-    # Cap before the regex passes so a huge body costs bounded work.
-    text = text[: _DETAIL_MAX_MESSAGE_CHARS * 4]
-    text = _DETAIL_URL_RE.sub("[URL omitted]", text)
-    text = _DETAIL_QUERY_CREDENTIAL_RE.sub(r"\1=***REDACTED***", text)
+    # Cap before the regex passes so a huge body costs bounded work. A cut can
+    # split a token (a registered secret, a URL), and a partial secret matches
+    # no literal sweep, so everything after the last boundary before the cut
+    # is dropped too. A single token longer than the window leaves nothing.
+    if len(text) > _DETAIL_SCAN_CHARS:
+        text = text[:_DETAIL_SCAN_CHARS]
+        last = None
+        for last in _DETAIL_TOKEN_BOUNDARY_RE.finditer(text):
+            pass
+        text = text[: last.start()] if last is not None else ""
+    # The project policy runs first, on text nothing has rewritten yet: its
+    # key=value rule handles quoted, escaped and list values, and an earlier
+    # local rewrite of a key would hide the value from it. The local passes
+    # below only remove more.
     text = redact_log_diagnostic(text)
+    text = _DETAIL_URL_RE.sub("[URL omitted]", text)
+    text = _DETAIL_XC_PATH_RE.sub("[URL omitted]", text)
+    text = _DETAIL_USERINFO_RE.sub("[URL omitted]", text)
+    text = _DETAIL_QUERY_CREDENTIAL_RE.sub(r"\1=***REDACTED***", text)
     return _cap(" ".join(text.split()), _DETAIL_MAX_MESSAGE_CHARS)
 
 
@@ -95,14 +128,29 @@ def _safe_field_name(name: object) -> Optional[str]:
     return name
 
 
-def _is_credential_field(path: str) -> bool:
+def _is_credential_name(segment: str) -> bool:
     from credential_sentinel import URL_CREDENTIAL_QUERY_KEYS
 
-    return path.rsplit(".", 1)[-1].lower() in URL_CREDENTIAL_QUERY_KEYS
+    normalized = segment.lower().replace("-", "_")
+    return normalized in URL_CREDENTIAL_QUERY_KEYS or bool(
+        _DETAIL_CREDENTIAL_NAME_RE.search(normalized)
+    )
 
 
-def _collect_field_errors(node: object, path: str, depth: int, out: list) -> None:
-    """Append ``(path, [messages])`` for string leaves; drop every other leaf."""
+def _is_credential_field(path: str) -> bool:
+    # Any segment: ``password.0`` and ``credentials.password`` are both a
+    # credential's messages.
+    return any(_is_credential_name(segment) for segment in path.split("."))
+
+
+def _collect_field_errors(
+    node: object, path: str, depth: int, out: list, budget: list
+) -> None:
+    """Append ``(path, [messages])`` for string leaves; drop every other leaf.
+
+    ``budget`` is a one-element list holding the container children still
+    allowed to be examined, shared by the whole walk.
+    """
     if len(out) >= _DETAIL_MAX_FIELDS or depth > _DETAIL_MAX_DEPTH:
         return
     if isinstance(node, str):
@@ -116,7 +164,9 @@ def _collect_field_errors(node: object, path: str, depth: int, out: list) -> Non
                 m if _DETAIL_CANONICAL_MESSAGE_RE.match(m.strip()) else _DETAIL_WITHHELD_MESSAGE
                 for m in messages
             ]
-        out.append((path, [_scrub_upstream_text(m) for m in messages]))
+        scrubbed = [s for s in (_scrub_upstream_text(m) for m in messages) if s]
+        if scrubbed:
+            out.append((path, scrubbed))
         return
     if isinstance(node, dict):
         children = node.items()
@@ -124,14 +174,16 @@ def _collect_field_errors(node: object, path: str, depth: int, out: list) -> Non
         children = ((str(index), item) for index, item in enumerate(node))
     else:
         return
-    # Bounded so a body with a huge number of keys costs bounded scrubbing work.
-    for key, value in itertools.islice(children, _DETAIL_MAX_FIELDS * 5):
-        if len(out) >= _DETAIL_MAX_FIELDS:
+    for key, value in children:
+        if len(out) >= _DETAIL_MAX_FIELDS or budget[0] <= 0:
             return
+        budget[0] -= 1
         name = _safe_field_name(key)
         if name is None:
             continue
-        _collect_field_errors(value, f"{path}.{name}" if path else name, depth + 1, out)
+        _collect_field_errors(
+            value, f"{path}.{name}" if path else name, depth + 1, out, budget
+        )
 
 
 def _format_upstream_detail(status_code: int, body: str) -> str:
@@ -148,7 +200,7 @@ def _format_upstream_detail(status_code: int, body: str) -> str:
     generic = _generic_upstream_detail(status_code)
     try:
         parsed = json.loads((body or "").strip())
-    except (ValueError, TypeError):
+    except (ValueError, TypeError, RecursionError):
         return generic
 
     if isinstance(parsed, dict) and set(parsed) == {"detail"} and isinstance(parsed["detail"], str):
@@ -161,7 +213,7 @@ def _format_upstream_detail(status_code: int, body: str) -> str:
         return generic
 
     fields: list = []
-    _collect_field_errors(parsed, "", 1, fields)
+    _collect_field_errors(parsed, "", 1, fields, [_DETAIL_MAX_NODES])
     parts = [f"{path}: {'; '.join(messages)}" for path, messages in fields]
     return _cap(" ".join(parts), _DETAIL_MAX_CHARS) if parts else generic
 
