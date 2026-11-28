@@ -51,6 +51,53 @@ directory or process memory, nor prove transactional consistency against in-plac
 writes to the source during copying. The existing manifest/crypto checks still
 validate the snapshot before restore; authentication and apply controls remain.
 
+### Restore artifact path binding (`enhancedchannelmanager-iuf0f`)
+
+The saved route also refuses a source whose `fstat` reports `st_nlink != 1`,
+before any snapshot directory is created. A second hard link to the inode means
+bytes from outside `/config/backups/` sit under a valid backup name, so they
+are neither copied nor parsed. The refusal is the same fixed `404 Backup not
+found` as the other selection refusals.
+
+Both DBAS restore routes stage their artifact in the private restore pool,
+`/config/dbas/restore_uploads/`. An upload temp sits directly in it and a saved
+snapshot one level down. Both routes hand that path to the task engine
+in-process.
+
+**Invariant: the restore artifact is bound to the pool at execute time,
+whatever channel supplied the path.** At the top of each run, before any file
+is opened, `DbasRestoreTask` requires the configured path's
+`realpath`-resolved directory to be inside the pool and its final component to
+be a regular, non-symlink file. It then reads only that resolved path. Anything
+else fails the run with the fixed message "Restore artifact is not in the
+private restore pool". This holds for the restore routes, a schedule, a config
+write and a direct call alike, so a caller-chosen path is neither read nor
+deleted. Cleanup applies the same rule through the same helper
+(`restore_snapshot_storage`) and unlinks relative to a no-follow descriptor of
+the resolved directory. The residual is the one the snapshot section already
+names: an actor who can write ECM's private 0700 pool between the check and
+the open.
+
+The channels are also closed individually, each with a fixed, path-free
+refusal:
+
+- `POST /api/tasks/{id}/run`: neither the frontend nor the MCP sidecar sends
+  `artifact_path` here, so `DbasRestoreTask.validate_run_parameters` refuses
+  the key outright with `422`. For a privileged task the endpoint returns `503`
+  and does not start the task when the registry is unavailable to validate.
+- Schedules: the same validator guards schedule writes. `dbas_restore` also
+  opts in (`validate_manual_schedule_replay = True`) to having the engine apply
+  it, before any task-specific narrowing, to a manual run that names a
+  `schedule_id`, so a row stored before the validator existed cannot replay a
+  path. The check is opt-in per task, not applied to every task: other tasks
+  keep their own manual-replay semantics (`dbas_sync` replays as a preview).
+  Even without it, the execute-time binding above would refuse such a path.
+- `PATCH /api/tasks/dbas_restore`: `validate_task_config` refuses a non-null
+  `artifact_path` and `confirm_apply: true` with `422`. The editor's null/false
+  baseline is still accepted.
+
+Tests: `backend/tests/routers/test_iuf0f_restore_artifact_pool.py`.
+
 ---
 
 ## 2. Data Flow (Trust Boundaries)

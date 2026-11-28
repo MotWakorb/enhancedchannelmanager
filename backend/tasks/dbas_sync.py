@@ -653,12 +653,19 @@ class DbasSyncTask(TaskScheduler):
 
         # Tri-state metric (mirror ecm_backup_runs_total): a clean
         # success/dry-run is 'success'; a mixed/rolled-back apply is 'partial'
-        # (target B drifting — never reported as a clean success). Only the
+        # (target B drifting — never reported as a clean success). A PREVIEW
+        # that failed (pre-flight refused, destination unreadable) wrote and
+        # rolled back nothing, so it is 'failed', like the freshness abort —
+        # 'partial' stays an apply-only label (bead szwux). Only the
         # 'success' increment coincides with the task_engine stamping
         # ecm_task_schedule_last_success_timestamp.
-        _bump_sync_metric(
-            "success" if succeeded else "partial", self.sync_target_id
-        )
+        if succeeded:
+            sync_result = "success"
+        elif is_dry_run:
+            sync_result = "failed"
+        else:
+            sync_result = "partial"
+        _bump_sync_metric(sync_result, self.sync_target_id)
 
         # FULL-APPLY freshness (PR #752 review, Block 2). The task engine
         # stamps the GENERIC per-task success gauge on any success — and a

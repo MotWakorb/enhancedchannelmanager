@@ -1014,7 +1014,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "bf14c3c16de7ab4770dbc696199ca570b86cd480e9c76b002efa195f4ae80b25",
+      "sha256": "0a2c720cd4a1d2fbe76e9b0bf71212e40217f83abe8f4c978a431e50c41931e7",
       "type": "file"
     },
     {
@@ -1056,7 +1056,7 @@
     {
       "executable": false,
       "path": "backend/observability.py",
-      "sha256": "dcc1fa1ce91f890b0c24ae2317e06aa1105c4879876d9ec43f2e79277b2a61d8",
+      "sha256": "88de22719efda062e10cd5b2d66d10a7713c3f3b6c8e6635d7a9602b5583d287",
       "type": "file"
     },
     {
@@ -1122,7 +1122,7 @@
     {
       "executable": false,
       "path": "backend/restore_snapshot_storage.py",
-      "sha256": "9eb14dfc6fbab81b27b7cdaee61428816ad164707e35488f25ee0030cf1e1522",
+      "sha256": "5a04e83af9e0c89a09b14e3806d17bd8b54211f7b5daf5398ab4a7de12b9f6d4",
       "type": "file"
     },
     {
@@ -1140,7 +1140,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "f21c660730d6da5cd9f69244b658ef05bd49345716de6e27fbcf119ead758ad8",
+      "sha256": "98d5dbad01d51ad4f23d225d02998252726c640f1a3043d3b00600eae817ca25",
       "type": "file"
     },
     {
@@ -1314,7 +1314,7 @@
     {
       "executable": false,
       "path": "backend/routers/tasks.py",
-      "sha256": "89fcd0257c0d19352b73032a503adc87289c61b9d517cf2ca394cf92f74a0f27",
+      "sha256": "791005f3b17af337c00f9bd6856ad28606070e1d76a5e9970c5c3dbbfbeebd7c",
       "type": "file"
     },
     {
@@ -1560,19 +1560,19 @@
     {
       "executable": false,
       "path": "backend/task_engine.py",
-      "sha256": "ecdc03882b60c64aa7cdc212fcc83f22d4173adc342902722999e62f55481a31",
+      "sha256": "d1c56025ecfd98607d612c475515adb04d3fc6150716bc177037557c70537e74",
       "type": "file"
     },
     {
       "executable": false,
       "path": "backend/task_registry.py",
-      "sha256": "93d604362b7259dfc3ff29ee2733035158da8658d0357a8d680b7af57b996461",
+      "sha256": "7236de4c5d747a1de37733845f2df4e4967613f7ee77fa11a83e47a3affd06c8",
       "type": "file"
     },
     {
       "executable": false,
       "path": "backend/task_scheduler.py",
-      "sha256": "0af0b7f48732c07913426ac670c9c7a9f53cd960821ba03cce06b1aaf1f3ba92",
+      "sha256": "718c7e5487bda0c13d848e51f34f75e9b940a8afde28cf9569e000088d0d62f7",
       "type": "file"
     },
     {
@@ -1608,13 +1608,13 @@
     {
       "executable": false,
       "path": "backend/tasks/dbas_restore.py",
-      "sha256": "42ff12e8db710577388b2e5292281d0d5a548bda2ee4255a2e7df0f647738aa6",
+      "sha256": "17a85ed6ec451a435b667f47f116224410a24c198c867e73b24f27da50158d49",
       "type": "file"
     },
     {
       "executable": false,
       "path": "backend/tasks/dbas_sync.py",
-      "sha256": "0416e9e305007a0539beb7ab2bc53e893ef16bce31d99f97f0a79fd99a4ead58",
+      "sha256": "c086e6b52b3148e4743c02906e2360235af3f5d127fc26c0e142c944b1e7d78e",
       "type": "file"
     },
     {
@@ -1848,7 +1848,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "372a883e8d081906cb7fbcf247192064ac577c192e818ea11f48371f45396f2e",
+      "sha256": "56ddfedda4fda48da18d2f375309c2c9b6ba4f9441c60441ed64232e63f464fa",
       "type": "file"
     },
     {
@@ -7445,5 +7445,39 @@
     "previous_manifest_sha256": "afea209a78fa9a8708645a5eb36e69b6800d738a5ac11e5b747f4da98b3dba05",
     "scope": "Stop relaying raw Dispatcharr 4xx response bodies to API clients: upstream_http_exception builds the detail from a bounded, scrubbed field-to-message mapping, and the EPG grid error, backup-restore channel-group warnings and Dispatcharr-rejection warning logs are redacted too; docs and backend tests are outside the inventoried trees, so only the touched backend sources and the version touchpoints move.",
     "version": "0.18.2-0106"
+  },
+  "restore_artifact_pool_binding_update": {
+    "added_files": [],
+    "base_commit": "6b57874b862f0de9d2de25dcc7980d421adad968",
+    "bead": "enhancedchannelmanager-iuf0f",
+    "changed_files": {
+      "backend/main.py": "bf14c3c16de7ab4770dbc696199ca570b86cd480e9c76b002efa195f4ae80b25",
+      "backend/restore_snapshot_storage.py": "9eb14dfc6fbab81b27b7cdaee61428816ad164707e35488f25ee0030cf1e1522",
+      "backend/routers/backup.py": "f21c660730d6da5cd9f69244b658ef05bd49345716de6e27fbcf119ead758ad8",
+      "backend/routers/tasks.py": "89fcd0257c0d19352b73032a503adc87289c61b9d517cf2ca394cf92f74a0f27",
+      "backend/task_engine.py": "ecdc03882b60c64aa7cdc212fcc83f22d4173adc342902722999e62f55481a31",
+      "backend/task_registry.py": "93d604362b7259dfc3ff29ee2733035158da8658d0357a8d680b7af57b996461",
+      "backend/task_scheduler.py": "0af0b7f48732c07913426ac670c9c7a9f53cd960821ba03cce06b1aaf1f3ba92",
+      "backend/tasks/dbas_restore.py": "42ff12e8db710577388b2e5292281d0d5a548bda2ee4255a2e7df0f647738aa6",
+      "frontend/package.json": "372a883e8d081906cb7fbcf247192064ac577c192e818ea11f48371f45396f2e"
+    },
+    "previous_manifest_sha256": "29712430fbf0bb3e01dd7ecb26eb63016e2ee7b26acf5624de40b80a6f40be64",
+    "scope": "Bind the DBAS restore artifact to the private restore pool: the run endpoint, stored schedules and config writes refuse artifact_path, the task only reads and deletes a regular non-symlink file inside the pool, a privileged-task registry failure returns 503, and restore-dbas-saved refuses hard-linked saved backups; docs and backend tests are outside the inventoried trees, so only the touched backend sources and the version touchpoints move.",
+    "version": "0.18.2-0107"
+  },
+  "sync_preview_metric_busybox_route_update": {
+    "added_files": [],
+    "base_commit": "b7cf2e1070816e545acf6c7590af6503d4c85c5d",
+    "bead": "enhancedchannelmanager-szwux",
+    "changed_files": {
+      "backend/main.py": "b0f44e4335c2aa82b03490a993ba8efd0dff968c8ba5b18b28167ce54ac27c8b",
+      "backend/observability.py": "dcc1fa1ce91f890b0c24ae2317e06aa1105c4879876d9ec43f2e79277b2a61d8",
+      "backend/routers/backup.py": "d82a1607e814bc0682c8dab81e7149839736e40072cb6beb4389ecc38753bbff",
+      "backend/tasks/dbas_sync.py": "0416e9e305007a0539beb7ab2bc53e893ef16bce31d99f97f0a79fd99a4ead58",
+      "frontend/package.json": "00222fdb9a62a235e0d22308fc7b985fa02598cd4c99c5ece2a1bc0c609f6f8d"
+    },
+    "previous_manifest_sha256": "87c30bb97477b73d5f4797c624bbdeee079fa5a2d85fd8d57451924a96ebaab8",
+    "scope": "Count a sync preview that was refused at pre-flight or whose destination could not be read as failed in ecm_sync_runs_total instead of partial, which stays apply-only, and add a sha256- and size-pinned Alpine distfiles mirror as the fallback route for the BusyBox source tarball; scripts, docker files, docs and backend tests are outside the inventoried trees, so only the touched backend sources and the version touchpoints move.",
+    "version": "0.18.2-0108"
   }
 }

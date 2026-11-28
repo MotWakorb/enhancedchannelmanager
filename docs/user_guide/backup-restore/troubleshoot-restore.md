@@ -25,6 +25,16 @@
 
 ---
 
+## "Backup not found" for a saved backup that is listed
+
+**Symptom:** Restoring a saved backup fails with 404 "Backup not found", but the file is in `/config/backups/`.
+
+**Cause:** ECM refuses a saved backup file that has more than one hard link, for example one created by rsnapshot or `cp -al`. The server log explains the refusal with `Refusing saved restore: backup file is hard-linked`.
+
+**Fix:** Replace the file with an independent copy (`cp` without `-l`/`-al`), then retry the restore.
+
+---
+
 ## "Could not decrypt artifact: wrong passphrase or corrupted artifact"
 
 **Symptom:** After entering a passphrase for an encrypted backup, the restore is refused with this message.

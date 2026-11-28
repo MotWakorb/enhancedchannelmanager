@@ -17,6 +17,10 @@ from dbas.restore_contracts import (
 )
 from tasks.dbas_sync import DbasSyncTask
 
+# The restore cases run DbasRestoreTask, which reads only in-pool artifacts
+# (bead iuf0f).
+pytestmark = pytest.mark.usefixtures("restore_pool_is_tmp_path")
+
 
 @pytest.mark.parametrize("preview", [False, True])
 def test_missing_outcome_does_not_borrow_another_mode(preview, caplog):
