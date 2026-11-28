@@ -36,6 +36,9 @@ from dbas.restore_contracts import (
 from tasks.dbas_restore import _STAGE_KEYS, DbasRestoreTask
 from task_scheduler import ScheduleConfig, ScheduleType
 
+# The task reads and cleans up only in-pool artifacts (bead iuf0f); these tests
+# write theirs into tmp_path, so that is the pool here.
+pytestmark = pytest.mark.usefixtures("restore_pool_is_tmp_path")
 
 _PNG_BYTES = base64.b64decode(
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="

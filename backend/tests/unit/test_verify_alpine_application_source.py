@@ -227,6 +227,57 @@ PREVIEW_PREFLIGHT_REFUSAL_ADDED_FILES = (
 )
 
 
+RESTORE_ARTIFACT_POOL_BINDING_CHANGED_FILES = frozenset(
+    {
+        *VERSION_TOUCHPOINTS,
+        "backend/restore_snapshot_storage.py",
+        "backend/routers/tasks.py",
+        "backend/task_engine.py",
+        "backend/task_registry.py",
+        "backend/task_scheduler.py",
+        "backend/tasks/dbas_restore.py",
+    }
+)
+
+
+def _before_restore_artifact_pool_binding(manifest):
+    key = "restore_artifact_pool_binding_update"
+    update = manifest[key]
+    assert update["base_commit"] == "6b57874b862f0de9d2de25dcc7980d421adad968"
+    assert update["bead"] == "enhancedchannelmanager-iuf0f"
+    assert update["version"] == "0.18.2-0107"
+    assert update["previous_manifest_sha256"] == (
+        "29712430fbf0bb3e01dd7ecb26eb63016e2ee7b26acf5624de40b80a6f40be64"
+    )
+    assert update["added_files"] == []
+    assert set(update["changed_files"]) == RESTORE_ARTIFACT_POOL_BINDING_CHANGED_FILES
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_restore_artifact_pool_binding_update_preserves_exact_prior_manifest(verifier):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_restore_artifact_pool_binding(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert (
+        result["restore_artifact_pool_binding_update"]
+        == manifest["restore_artifact_pool_binding_update"]
+    )
+
+
 UPSTREAM_ERROR_DETAIL_CHANGED_FILES = frozenset(
     {
         *VERSION_TOUCHPOINTS,
@@ -240,6 +291,7 @@ UPSTREAM_ERROR_DETAIL_CHANGED_FILES = frozenset(
 
 
 def _before_upstream_error_detail(manifest):
+    manifest = _before_restore_artifact_pool_binding(manifest)
     key = "upstream_error_detail_update"
     update = manifest[key]
     assert update["base_commit"] == "ccbdaed5e132e4448f3971fc4ff07a371d63d7d0"
