@@ -36,6 +36,9 @@ from dbas.restore_contracts import (
 from tasks.dbas_restore import _STAGE_KEYS, DbasRestoreTask
 from task_scheduler import ScheduleConfig, ScheduleType
 
+# The task reads and cleans up only in-pool artifacts (bead iuf0f); these tests
+# write theirs into tmp_path, so that is the pool here.
+pytestmark = pytest.mark.usefixtures("restore_pool_is_tmp_path")
 
 _PNG_BYTES = base64.b64decode(
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="
@@ -328,21 +331,7 @@ class TestProgressStages:
         assert "m3u_account" in emitted
 
 
-@pytest.fixture
-def restore_pool_is_tmp_path(tmp_path, monkeypatch):
-    """Cleanup only removes files inside the private restore pool (bead iuf0f).
-
-    These artifacts are written straight into ``tmp_path``, so that is the pool
-    here, as it would be for a real upload temp. Out-of-pool refusal is covered
-    in tests/routers/test_iuf0f_restore_artifact_pool.py.
-    """
-    from routers import backup
-
-    monkeypatch.setattr(backup, "_DBAS_RESTORE_TMP_DIR", tmp_path)
-
-
 @pytest.mark.asyncio
-@pytest.mark.usefixtures("restore_pool_is_tmp_path")
 class TestTempCleanup:
     async def test_artifact_removed_on_success(self, tmp_path):
         art = _write_artifact(tmp_path)

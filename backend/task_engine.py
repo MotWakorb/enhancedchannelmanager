@@ -1136,22 +1136,39 @@ class TaskEngine:
             if prepare_invocation:
                 prepare_invocation(triggered_by)
 
+            async def validate_stored_schedule_parameters(candidate):
+                validator = getattr(instance, "validate_schedule_parameters", None)
+                if not validator:
+                    return None
+                try:
+                    validator(candidate)
+                except ValueError as error:
+                    handler = getattr(
+                        instance, "handle_schedule_validation_error", None
+                    )
+                    if handler is None:
+                        raise
+                    return await handler(candidate, error)
+                return None
+
+            # A manual "run now" with schedule_id replays a stored row, which may
+            # predate the task's validator, so it is validated too (bead iuf0f).
+            # It is checked as stored, BEFORE prepare_invocation_parameters: a
+            # task may narrow a manual replay there (dbas_sync drops apply
+            # authority), and the stored row is what must be valid.
+            if triggered_by != "scheduled" and schedule_id is not None:
+                validation_result = await validate_stored_schedule_parameters(
+                    parameters
+                )
+
             prepare_parameters = getattr(instance, "prepare_invocation_parameters", None)
             if prepare_parameters:
                 parameters = prepare_parameters(triggered_by, schedule_id, parameters)
 
             if triggered_by == "scheduled":
-                validator = getattr(instance, "validate_schedule_parameters", None)
-                if validator:
-                    try:
-                        validator(parameters)
-                    except ValueError as error:
-                        handler = getattr(
-                            instance, "handle_schedule_validation_error", None
-                        )
-                        if handler is None:
-                            raise
-                        validation_result = await handler(parameters, error)
+                validation_result = await validate_stored_schedule_parameters(
+                    parameters
+                )
 
             # Apply schedule parameters to the task instance
             if parameters and hasattr(instance, 'update_config'):

@@ -23,6 +23,10 @@ from dbas import restore_orchestrator
 from dbas.restore_contracts import EntityType, RestoreReport
 from tasks.dbas_sync import DbasSyncTask
 
+# The restore cases run DbasRestoreTask, which reads only in-pool artifacts
+# (bead iuf0f).
+pytestmark = pytest.mark.usefixtures("restore_pool_is_tmp_path")
+
 _real_run_restore = restore_orchestrator.run_restore
 
 

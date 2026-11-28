@@ -62,22 +62,38 @@ found` as the other selection refusals.
 Both DBAS restore routes stage their artifact in the private restore pool,
 `/config/dbas/restore_uploads/`. An upload temp sits directly in it and a saved
 snapshot one level down. Both routes hand that path to the task engine
-in-process. Neither the frontend nor the MCP sidecar sends `artifact_path` to
-`POST /api/tasks/{id}/run`, so `DbasRestoreTask.validate_run_parameters`
-refuses the key there outright with a fixed `422` that echoes no path. The same
-validator guards schedule writes, so a path cannot be persisted and replayed.
-For a privileged task, the run endpoint returns `503` and does not start the
-task when the registry is unavailable to validate.
+in-process.
 
-As defence in depth for every other way the task can be configured (a config
-`PATCH`, a pre-existing schedule, a direct call), the task's cleanup removes
-only a regular, non-symlink file whose `realpath`-resolved directory is inside
-the pool. It unlinks relative to a no-follow descriptor of that directory.
-Anything else is left in place and a path-free warning is logged. Tests:
-`backend/tests/routers/test_iuf0f_restore_artifact_pool.py`. The task still
-reads whatever path it was configured with. The pool binding limits deletion,
-not reads, and an admin-only `PATCH` of `artifact_path` remains a read
-surface.
+**Invariant: the restore artifact is bound to the pool at execute time,
+whatever channel supplied the path.** At the top of each run, before any file
+is opened, `DbasRestoreTask` requires the configured path's
+`realpath`-resolved directory to be inside the pool and its final component to
+be a regular, non-symlink file. It then reads only that resolved path. Anything
+else fails the run with the fixed message "Restore artifact is not in the
+private restore pool". This holds for the restore routes, a schedule, a config
+write and a direct call alike, so a caller-chosen path is neither read nor
+deleted. Cleanup applies the same rule through the same helper
+(`restore_snapshot_storage`) and unlinks relative to a no-follow descriptor of
+the resolved directory. The residual is the one the snapshot section already
+names: an actor who can write ECM's private 0700 pool between the check and
+the open.
+
+The channels are also closed individually, each with a fixed, path-free
+refusal:
+
+- `POST /api/tasks/{id}/run`: neither the frontend nor the MCP sidecar sends
+  `artifact_path` here, so `DbasRestoreTask.validate_run_parameters` refuses
+  the key outright with `422`. For a privileged task the endpoint returns `503`
+  and does not start the task when the registry is unavailable to validate.
+- Schedules: the same validator guards schedule writes. The engine also applies
+  it, before any task-specific narrowing, to a manual run that names a
+  `schedule_id`, so a row stored before the validator existed cannot replay a
+  path.
+- `PATCH /api/tasks/dbas_restore`: `validate_task_config` refuses a non-null
+  `artifact_path` and `confirm_apply: true` with `422`. The editor's null/false
+  baseline is still accepted.
+
+Tests: `backend/tests/routers/test_iuf0f_restore_artifact_pool.py`.
 
 ---
 

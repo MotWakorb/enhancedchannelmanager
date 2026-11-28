@@ -31,10 +31,12 @@ Temp-artifact cleanup
 ---------------------
 The task deletes the temp artifact on BOTH success and failure (the endpoint
 owns creation; the task owns teardown so the file does not outlive the run).
-``cleanup_artifact`` defaults to True; the restore endpoint sets it. Cleanup
-only ever removes a regular, non-symlink file inside the private restore pool
-(``routers.backup.dbas_restore_pool_dir``), and a manual run may not supply
-``artifact_path`` at all (``validate_run_parameters``, bead iuf0f).
+``cleanup_artifact`` defaults to True; the restore endpoint sets it. Each run
+first binds the artifact to the private restore pool
+(``routers.backup.dbas_restore_pool_dir``): only a regular, non-symlink file
+whose resolved directory is in the pool is read, and cleanup applies the same
+rule. A manual run, a schedule and a config write may not supply
+``artifact_path`` at all (bead iuf0f).
 
 Security (untrusted upload — security-review surface)
 -----------------------------------------------------
@@ -83,6 +85,26 @@ _STAGE_KEYS: tuple[str, ...] = (
     "finalize",
 )
 _TOTAL_STAGES = len(_STAGE_KEYS)
+
+# Sentinel from DbasRestoreTask._bind_to_pool: an in-pool path with no file.
+_MISSING = object()
+
+
+def _restore_pool() -> Optional[Path]:
+    """The private restore pool, or ``None`` (logged) when it cannot be resolved.
+
+    Every caller treats ``None`` as a refusal: nothing is read or deleted.
+    """
+    try:
+        from routers.backup import dbas_restore_pool_dir
+
+        return dbas_restore_pool_dir()
+    except Exception as exc:
+        logger.warning(
+            "[DBAS-RESTORE] Restore pool unavailable (%s); refusing the artifact",
+            type(exc).__name__,
+        )
+        return None
 
 
 class RestoreCounts(NamedTuple):
@@ -209,8 +231,33 @@ class DbasRestoreTask(TaskScheduler):
             )
 
     # A schedule replays its stored parameters, so the same refusal keeps a
-    # path from being persisted on one and run later.
+    # path from being persisted on one and run later. The engine also applies
+    # it to a manual run that names a schedule_id.
     validate_schedule_parameters = validate_run_parameters
+
+    @classmethod
+    def validate_task_config(cls, config: Optional[dict]) -> None:
+        """Refuse an operator config write that stages or arms a restore.
+
+        ``PATCH /api/tasks/dbas_restore`` goes through ``update_config``, as
+        the engine's per-run overlay does, so the refusal lives here rather
+        than in ``update_config`` (the upload and saved flows need that to
+        accept their pool path and ``confirm_apply``). A null ``artifact_path``
+        and a false ``confirm_apply`` are the baseline TaskEditorModal sends
+        back, and stay accepted. Messages are fixed.
+        """
+        if not config:
+            return
+        if config.get("artifact_path") is not None:
+            raise ValueError(
+                "artifact_path cannot be set in task configuration; start a "
+                "restore from an upload or a saved backup instead"
+            )
+        if config.get("confirm_apply"):
+            raise ValueError(
+                "confirm_apply cannot be set in task configuration; confirm "
+                "an apply when starting the restore"
+            )
 
     # -- progress helpers ----------------------------------------------------
 
@@ -274,7 +321,19 @@ class DbasRestoreTask(TaskScheduler):
         if not artifact:
             return self._fail(started_at, "No artifact_path configured for restore")
 
-        artifact_path = Path(artifact)
+        # --- Pool binding (bead iuf0f). --------------------------------------
+        # Whatever channel configured artifact_path (restore route, schedule,
+        # config write, direct call), only a regular, non-symlink file whose
+        # resolved directory is inside the private restore pool is ever opened.
+        # From here on the task uses the resolved path, never the given string.
+        bound = self._bind_to_pool(Path(artifact))
+        if bound is None:
+            return self._fail(
+                started_at, "Restore artifact is not in the private restore pool"
+            )
+        if bound is _MISSING:
+            return self._fail(started_at, "Restore artifact is missing")
+        artifact_path = bound
 
         # --- Decrypt-at-ingest gate (ADR-012 D12 / u81kh). -----------------
         # The SINGLE place an encrypted artifact is decrypted, BEFORE any ZIP is
@@ -959,6 +1018,30 @@ class DbasRestoreTask(TaskScheduler):
             failed_count=1,
         )
 
+    @staticmethod
+    def _bind_to_pool(artifact_path: Path):
+        """The resolved in-pool artifact, ``_MISSING``, or ``None`` when refused.
+
+        Shares ``restore_snapshot_storage``'s containment rule with
+        :meth:`_cleanup`, so the file the task reads is exactly the kind of
+        file it may delete.
+        """
+        from restore_snapshot_storage import bind_pool_file
+
+        pool = _restore_pool()
+        if pool is None:
+            return None
+        try:
+            return bind_pool_file(pool, artifact_path)
+        except FileNotFoundError:
+            return _MISSING
+        except OSError as exc:
+            logger.warning(
+                "[DBAS-RESTORE] Could not check the restore artifact (%s)",
+                type(exc).__name__,
+            )
+            return None
+
     def _cleanup(self, artifact_path: Path) -> None:
         """Delete the temp artifact on completion/failure (best-effort).
 
@@ -972,15 +1055,8 @@ class DbasRestoreTask(TaskScheduler):
             return
         from restore_snapshot_storage import unlink_pool_file
 
-        try:
-            from routers.backup import dbas_restore_pool_dir
-
-            pool = dbas_restore_pool_dir()
-        except Exception as exc:
-            logger.warning(
-                "[DBAS-RESTORE] Refusing to clean up artifact: restore pool "
-                "unavailable (%s)", type(exc).__name__,
-            )
+        pool = _restore_pool()
+        if pool is None:
             return
         try:
             removed = unlink_pool_file(pool, artifact_path)
@@ -1012,6 +1088,8 @@ class DbasRestoreTask(TaskScheduler):
                 decrypted_path.unlink()
                 logger.info("[DBAS-RESTORE] Cleaned up decrypted plaintext temp")
         except OSError as exc:
+            # The exception text carries the filename; log only its type.
             logger.warning(
-                "[DBAS-RESTORE] Failed to clean up decrypted temp: %s", exc
+                "[DBAS-RESTORE] Failed to clean up decrypted temp (%s)",
+                type(exc).__name__,
             )

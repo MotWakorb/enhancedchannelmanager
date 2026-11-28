@@ -27,6 +27,9 @@ from yaml_safety import (
     measure_object,
 )
 
+# DbasRestoreTask reads only in-pool artifacts (bead iuf0f).
+pytestmark = pytest.mark.usefixtures("restore_pool_is_tmp_path")
+
 STREAMS_PER_CHANNEL = 3
 
 

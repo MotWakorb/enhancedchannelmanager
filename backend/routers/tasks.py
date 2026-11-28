@@ -674,6 +674,9 @@ def _validate_run_parameters(task_id: str, parameters: Optional[dict]) -> None:
             ) from e
         logger.debug("[TASKS] Could not validate run parameters for %s: %s", task_id, e)
         return
+    # An unregistered task (task_class None) is not refused here: the engine
+    # resolves its instance from the same registry and returns 404 without
+    # running anything, so no unvalidated parameters can reach a task.
 
     validator = getattr(task_class, "validate_run_parameters", None) if task_class else None
     if validator:
