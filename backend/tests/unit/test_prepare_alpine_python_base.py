@@ -356,15 +356,18 @@ def no_proxy(monkeypatch):
         monkeypatch.delenv(name, raising=False)
 
 
-def _redirect_fetch(producer, monkeypatch, tmp_path, location):
+def _redirect_fetch(producer, monkeypatch, tmp_path, location, *later):
+    """Fetch through start -> location -> *later; the last hop serves bytes."""
     import urllib.request
 
     data = b"original registry blob"
     start = "https://registry-1.docker.io/v2/library/python/blobs/sha256:" + "a" * 64
+    hops = [start, location, *later]
     routes = {
-        start: (307, {"Location": location}, b""),
-        location: (200, {"Content-Length": str(len(data))}, data),
+        hop: (307, {"Location": following}, b"")
+        for hop, following in zip(hops, hops[1:])
     }
+    routes[hops[-1]] = (200, {"Content-Length": str(len(data))}, data)
     seen = []
     real = urllib.request.build_opener
     monkeypatch.setattr(
@@ -413,6 +416,20 @@ def test_other_origin_redirect_variants_drop_authorization(
 ):
     seen = _redirect_fetch(producer, monkeypatch, tmp_path, location)
     assert seen[1]["url"] == location and seen[1]["authorization"] is None
+
+
+def test_authorization_is_never_restored_on_a_later_hop_back_to_the_registry(
+    producer, tmp_path, monkeypatch, no_proxy
+):
+    # registry -> CDN -> registry: once the token is dropped for the CDN hop,
+    # returning to the original origin must not bring it back.
+    cdn = "https://production.cloudflare.docker.com/registry-v2/blob?X-Amz-Signature=f"
+    back = "https://registry-1.docker.io/v2/library/python/blobs/after-cdn"
+    seen = _redirect_fetch(producer, monkeypatch, tmp_path, cdn, back)
+    assert [hop["url"] for hop in seen][1:] == [cdn, back]
+    assert seen[0]["authorization"] == "Bearer secret-fixture"
+    assert seen[1]["authorization"] is None
+    assert seen[2]["authorization"] is None
 
 
 def test_same_origin_redirect_keeps_registry_authorization(

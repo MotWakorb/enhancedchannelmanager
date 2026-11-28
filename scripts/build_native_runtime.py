@@ -497,17 +497,20 @@ def retry_transport(
 
     ``on_retry(attempt, error)`` runs before each retry and must discard any
     partial output, so the next attempt downloads from scratch. A fatal error,
-    or the last transient one, is re-raised unchanged.
+    or the last transient one, is re-raised unchanged; every transient
+    HTTPError, including that last one, is closed first.
     """
     _require(attempts >= 1, "fetch attempts must be at least one")
     for attempt in range(1, attempts + 1):
         try:
             return operation(attempt)
         except Exception as exc:
-            if attempt == attempts or not is_transient_fetch_error(exc):
+            if not is_transient_fetch_error(exc):
                 raise
             if isinstance(exc, HTTPError):
                 exc.close()
+            if attempt == attempts:
+                raise
             if on_retry is not None:
                 on_retry(attempt, exc)
             delay = FETCH_BACKOFF_SECONDS * attempt + random.uniform(

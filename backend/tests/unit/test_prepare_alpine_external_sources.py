@@ -246,6 +246,65 @@ def test_download_retries_transport_failure_from_an_empty_file_and_records_it(
     assert "No route to host" in record["transport_retries"][0]["error"]
 
 
+def _three_failures(kind, url):
+    from urllib.error import HTTPError
+
+    if kind == "reset":
+        return [ConnectionResetError(f"reset {n}") for n in range(1, 4)]
+    return [HTTPError(url, 503, f"unavailable {n}", {}, None) for n in range(1, 4)]
+
+
+@pytest.mark.parametrize("kind", ["reset", "http-503"])
+def test_exhausted_retries_are_all_recorded_on_the_final_failure(
+    producer, tmp_path, monkeypatch, kind
+):
+    # Review of 2297b8bf: retry history used to reach only a successful
+    # receipt, so an exhausted run looked like one failed attempt.
+    primary = producer.DISTFILES + "source.tar.gz"
+    errors = _three_failures(kind, primary)
+    calls = []
+
+    def urlopen(request, **kwargs):
+        calls.append(request.full_url)
+        raise errors[len(calls) - 1]
+
+    monkeypatch.setattr(producer, "urlopen", urlopen)
+    monkeypatch.setattr("time.sleep", lambda _s: None)
+    with pytest.raises(producer.SourceFetchError) as failure:
+        producer.fetch_source(
+            "component", "source.tar.gz", "a" * 128, tmp_path / "source"
+        )
+    assert calls == [primary] * 3
+    [entry] = failure.value.attempts
+    assert entry["url"] == primary
+    assert [r["attempt"] for r in entry["transport_retries"]] == [1, 2]
+    recorded = [r["error"] for r in entry["transport_retries"]] + [entry["error"]]
+    assert recorded == [str(error) for error in errors]
+
+
+def test_exhausted_download_carries_its_retry_history_on_the_exception(
+    producer, tmp_path, monkeypatch
+):
+    # APKINDEX/APK downloads call download_url directly, not via fetch_source.
+    url = "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/APKINDEX.tar.gz"
+    errors = _three_failures("reset", url)
+    calls = []
+
+    def urlopen(request, **kwargs):
+        calls.append(request.full_url)
+        raise errors[len(calls) - 1]
+
+    monkeypatch.setattr(producer, "urlopen", urlopen)
+    monkeypatch.setattr("time.sleep", lambda _s: None)
+    with pytest.raises(ConnectionResetError) as failure:
+        producer.download_url(url, tmp_path / "APKINDEX.tar.gz")
+    assert failure.value is errors[2] and len(calls) == 3
+    assert failure.value.transport_retries == [
+        {"attempt": 1, "error": "reset 1"},
+        {"attempt": 2, "error": "reset 2"},
+    ]
+
+
 def test_download_without_transport_failure_records_no_retries(
     producer, tmp_path, monkeypatch
 ):

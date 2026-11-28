@@ -62,7 +62,8 @@ class SourceFetchError(InputError):
     """Acquisition failed; retain every attempted route without a silent retry.
 
     ``download_url`` retries transport interruptions only (shared
-    ``retry_transport`` policy) and records each one in its receipt. Route
+    ``retry_transport`` policy) and records each one in its receipt, or on
+    the raised error as ``transport_retries`` when they are exhausted. Route
     fallback and wrong bytes are unchanged: neither is ever retried.
     """
 
@@ -125,8 +126,23 @@ def download_url(url: str, path: Path) -> dict:
         retries.append({"attempt": attempt, "error": str(error)})
         path.unlink(missing_ok=True)
 
-    record = retry_transport(download, label=url, on_retry=discard_partial)
+    try:
+        record = retry_transport(download, label=url, on_retry=discard_partial)
+    except Exception as exc:
+        # Carry the history onto the failure too, so an exhausted run is not
+        # reported as a single failed attempt.
+        exc.transport_retries = retries
+        raise
     return {**record, "transport_retries": retries}
+
+
+def _failed_attempt(url: str, error: BaseException, **fields) -> dict:
+    return {
+        "url": url,
+        **fields,
+        "error": str(error),
+        "transport_retries": getattr(error, "transport_retries", []),
+    }
 
 
 def fetch_source(origin: str, filename: str, expected: str, target: Path) -> dict:
@@ -136,12 +152,9 @@ def fetch_source(origin: str, filename: str, expected: str, target: Path) -> dic
         attempts.append(download_url(primary, target))
     except HTTPError as exc:
         attempts.append(
-            {
-                "url": primary,
-                "status": exc.code,
-                "error": str(exc),
-                "headers": dict(exc.headers or {}),
-            }
+            _failed_attempt(
+                primary, exc, status=exc.code, headers=dict(exc.headers or {})
+            )
         )
         route = UPSTREAM_ROUTES.get((origin, filename))
         if exc.code != 404 or route is None or route["sha512"] != expected:
@@ -152,17 +165,15 @@ def fetch_source(origin: str, filename: str, expected: str, target: Path) -> dic
             attempts.append(download_url(route["url"], target))
         except (HTTPError, URLError, OSError) as failed:
             attempts.append(
-                {
-                    "url": route["url"],
-                    "status": getattr(failed, "code", None),
-                    "error": str(failed),
-                }
+                _failed_attempt(
+                    route["url"], failed, status=getattr(failed, "code", None)
+                )
             )
             raise SourceFetchError(
                 "exact official upstream source retrieval failed", attempts
             ) from failed
     except (URLError, OSError) as exc:
-        attempts.append({"url": primary, "error": str(exc)})
+        attempts.append(_failed_attempt(primary, exc))
         raise SourceFetchError(
             "source retrieval failed; no alternate on transport/authentication error",
             attempts,
@@ -492,6 +503,8 @@ def prepare(
             "error_type": type(exc).__name__,
             "acquisition": fetched,
             "source_attempts": getattr(exc, "attempts", []),
+            # Set when a direct APKINDEX/APK download exhausted its retries.
+            "transport_retries": getattr(exc, "transport_retries", []),
             "scope": "Failed preparation supplies no source acceptance. Partial files and failed attempts are retained.",
         }
         receipt_path.parent.mkdir(parents=True, exist_ok=True)

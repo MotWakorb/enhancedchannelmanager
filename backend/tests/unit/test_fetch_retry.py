@@ -294,3 +294,24 @@ def test_retried_http_error_is_closed_before_the_next_attempt(builder, no_wait):
 
     assert builder.retry_transport(operation, label=URL) == "ok"
     assert closed == [503]
+
+
+def test_last_transient_http_error_is_closed_before_it_is_re_raised(
+    builder, no_wait
+):
+    closed = []
+
+    class Recorded(HTTPError):
+        def close(self):
+            closed.append(self.code)
+
+    errors = [Recorded(URL, 503, "unavailable", {}, None) for _ in range(3)]
+
+    def operation(attempt):
+        raise errors[attempt - 1]
+
+    with pytest.raises(HTTPError) as failure:
+        builder.retry_transport(operation, label=URL)
+    assert failure.value is errors[2]
+    # Every attempt's response is closed, including the one re-raised.
+    assert closed == [503, 503, 503]
