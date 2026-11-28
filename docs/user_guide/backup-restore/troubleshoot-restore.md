@@ -44,6 +44,8 @@
 
 Pre-flight runs before any mutation. If it fails, nothing was changed.
 
+A preview refused this way is reported as failed, not as a preview that found nothing to change. It lists the problems and does not offer **Apply these changes**. The same applies to a cross-instance sync preview, which reports `SYNC_PREFLIGHT_REFUSED`.
+
 Common pre-flight failures:
 
 | Problem kind | Meaning | Fix |
