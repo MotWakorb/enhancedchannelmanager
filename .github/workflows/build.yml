@@ -664,7 +664,8 @@ jobs:
           if-no-files-found: error
 
   # ECM candidate scans, one per architecture. The two jobs are deliberate
-  # mirror images of each other: same Trivy action pin, same
+  # mirror images of each other: same Trivy action pin and Trivy `version`
+  # (the MCP scans pin the same one; bead 2msyv), same
   # `exit-code: '1'`, no unfixed/suppression exemptions, same
   # `severity: 'CRITICAL,HIGH'`, each reading only the OCI archive its own
   # build job produced. Change one and change the other, or one
@@ -842,6 +843,7 @@ jobs:
           docker run --rm --pull never --read-only --network none --cap-drop ALL --security-opt no-new-privileges --mount "type=bind,source=$PWD/scripts/check_bundled_openssl.py,target=/check_bundled_openssl.py,readonly" --mount "type=bind,source=$PWD/mcp-native-crypto,target=/mcp-native-crypto,readonly" --entrypoint /usr/local/bin/python "$image_id" -I -B /check_bundled_openssl.py --identity /mcp-native-crypto/identity.json --loaded-image /mcp-native-crypto/loaded-image.json --source-sha /mcp-native-crypto/source-sha.txt --expected-image-id "$image_id" --expected-source-sha '${{ github.sha }}' --architecture amd64 > mcp-native-crypto/receipt.json
       - uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
+          version: v0.76.1
           input: /tmp/trivy-mcp-amd64-scan.docker.tar
           format: table
           exit-code: '1'
@@ -882,6 +884,7 @@ jobs:
           docker run --rm --pull never --read-only --network none --cap-drop ALL --security-opt no-new-privileges --mount "type=bind,source=$PWD/scripts/check_bundled_openssl.py,target=/check_bundled_openssl.py,readonly" --mount "type=bind,source=$PWD/mcp-native-crypto,target=/mcp-native-crypto,readonly" --entrypoint /usr/local/bin/python "$image_id" -I -B /check_bundled_openssl.py --identity /mcp-native-crypto/identity.json --loaded-image /mcp-native-crypto/loaded-image.json --source-sha /mcp-native-crypto/source-sha.txt --expected-image-id "$image_id" --expected-source-sha '${{ github.sha }}' --architecture arm64 > mcp-native-crypto/receipt.json
       - uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
+          version: v0.76.1
           input: /tmp/trivy-mcp-arm64-scan.docker.tar
           format: table
           exit-code: '1'

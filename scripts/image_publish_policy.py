@@ -44,8 +44,29 @@ def validate_candidate_attestation(
     return {name: digests[name] for name in sorted(REQUIRED_DIGESTS)}
 
 
-def _latest_run(runs: list[dict[str, Any]], workflow: str) -> dict[str, Any]:
-    matches = [run for run in runs if run.get("name") == workflow]
+def _head_repository(run: dict[str, Any]) -> Any:
+    repository = run.get("head_repository")
+    return repository.get("full_name") if isinstance(repository, dict) else None
+
+
+def _latest_run(
+    runs: list[dict[str, Any]], workflow: str, *, branch: str, repository: str
+) -> dict[str, Any]:
+    """Latest of this repository's push runs of ``workflow`` on ``branch``.
+
+    The runs API lists every run of the commit, including a fork pull
+    request's. Filtering before choosing keeps such a run, for example one
+    awaiting approval, from shadowing the push run. No eligible run is still
+    a refusal.
+    """
+    matches = [
+        run
+        for run in runs
+        if run.get("name") == workflow
+        and run.get("event") == "push"
+        and run.get("head_branch") == branch
+        and _head_repository(run) == repository
+    ]
     if not matches:
         raise PolicyError(f"missing {workflow!r} workflow run")
     return max(
@@ -59,9 +80,15 @@ def _latest_run(runs: list[dict[str, Any]], workflow: str) -> dict[str, Any]:
 
 
 def validate_publish_candidate(
-    *, trigger: dict[str, Any], branch_sha: str, runs: list[dict[str, Any]]
+    *,
+    trigger: dict[str, Any],
+    branch_sha: str,
+    runs: list[dict[str, Any]],
+    repository: str,
 ) -> tuple[str, str]:
     """Return ``(branch, sha)`` only for the current fully-green push commit."""
+    if not isinstance(repository, str) or not repository:
+        raise PolicyError("repository is required")
     sha = trigger.get("head_sha")
     branch = trigger.get("head_branch")
     if not isinstance(sha, str) or not sha:
@@ -70,6 +97,8 @@ def validate_publish_candidate(
         raise PolicyError(f"branch {branch!r} is not publishable")
     if trigger.get("event") != "push":
         raise PolicyError("only push-origin workflow runs may publish")
+    if _head_repository(trigger) != repository:
+        raise PolicyError("trigger workflow ran for another repository")
     if trigger.get("status") != "completed":
         raise PolicyError("trigger workflow is not completed")
     if branch_sha != sha:
@@ -78,7 +107,7 @@ def validate_publish_candidate(
         )
 
     for workflow in REQUIRED_WORKFLOWS:
-        run = _latest_run(runs, workflow)
+        run = _latest_run(runs, workflow, branch=branch, repository=repository)
         if run.get("head_sha") != sha or run.get("head_branch") != branch:
             raise PolicyError(f"latest {workflow!r} run is for the wrong revision")
         if run.get("event") != "push":
@@ -97,6 +126,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--trigger", required=True)
     parser.add_argument("--branch-sha", required=True)
     parser.add_argument("--runs", required=True)
+    parser.add_argument("--repository", required=True)
     parser.add_argument("--attestation")
     parser.add_argument("--build-run-id", type=int)
     args = parser.parse_args(argv)
@@ -105,6 +135,7 @@ def main(argv: list[str] | None = None) -> int:
             trigger=json.loads(args.trigger),
             branch_sha=args.branch_sha,
             runs=json.loads(args.runs),
+            repository=args.repository,
         )
         output: dict[str, Any] = {"branch": branch, "sha": sha}
         if args.attestation is not None:

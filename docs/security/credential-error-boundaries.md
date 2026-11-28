@@ -70,6 +70,49 @@ normalization/apply exception-source work in PR #1047 remains separate. This is
 not a blanket credential-safety claim for every error in these routers or the
 entire application. No schema/dependency migration is required.
 
+## Upstream Dispatcharr error details
+
+Fixes: `enhancedchannelmanager-0tdde`.
+
+`dispatcharr_client.upstream_http_exception` maps a Dispatcharr 4xx to an ECM
+400 or 404. Its `detail` is never the raw response body. A DRF-style body keeps
+its field names (nested fields as dotted paths, at most three levels) with each
+string message scrubbed. Each message is first passed through
+`redact_log_diagnostic` on the untouched text, so its key=value rule sees
+quoted, escaped and list values before anything rewrites a key. Then whole URLs,
+scheme-less and protocol-relative Xtream Codes stream paths (`/live/`,
+`/movie/`, `/series/`, `/timeshift/`) and `user:pass@host` userinfo become
+`[URL omitted]`, and provider query credentials (`username=`, `password=`,
+`token=`, `key=` and similar, quoted or not) are masked. Only the first 800
+characters of a message are scanned. Before that cut, registered credential
+values are swept over the first 800 characters plus the longest registered
+spelling, so a registered value containing separators (`a/b`, a passphrase with
+spaces) is replaced whole. Then, when the cut falls inside a token, everything
+after the last separator before it is dropped, so an unregistered split token
+cannot leave its prefix behind either. Messages are capped at 200 characters and the
+detail at 500. The walk examines at most 500 container children in total, and
+a body nested too deeply for the JSON parser becomes the generic message.
+
+A field is treated as a credential when any segment of its dotted path, after
+lower-casing and mapping `-` to `_`, is a provider query key (`username`,
+`user`, `pass`, `pwd`, `auth`, `key`, `sig`, ...), contains `password`,
+`passwd`, `secret` or `token`, or ends in `_key` (`x-api-key`, `stream_key`) or
+is `apikey`/`api_key`. Such a field relays only DRF's canonical wording such as
+"This field is required."; any other message for it becomes "Dispatcharr
+rejected this value." Non-string leaves are dropped. HTML, plain text, empty
+bodies and shapes with nothing safe left become a fixed message per status, for
+example "Dispatcharr rejected the request (HTTP 400).". `upstream_error_detail`
+gives other surfaces (the channel-group restore warnings, the EPG grid
+passthrough) the same mapping. The "rejected by Dispatcharr" warnings at each
+caller, and the channel-group delete failure warnings, log the exception
+through `redact_log_diagnostic`.
+
+Known limits, not covered by the structural rules: percent-encoded or
+otherwise encoded credentials (`password%3D...`, a base64 blob), Unicode
+lookalike characters in keys or separators, the short Xtream Codes form
+`host/<user>/<pass>/<id>` with no `/live/`-style segment, and an unlabelled
+secret in free text that was never registered with the process scrubber.
+
 ## Verification
 
 `backend/tests/security/test_credential_error_boundaries.py` crosses ASGI save,

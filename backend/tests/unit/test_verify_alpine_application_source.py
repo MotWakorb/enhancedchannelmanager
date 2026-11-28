@@ -227,7 +227,97 @@ PREVIEW_PREFLIGHT_REFUSAL_ADDED_FILES = (
 )
 
 
+UPSTREAM_ERROR_DETAIL_CHANGED_FILES = frozenset(
+    {
+        *VERSION_TOUCHPOINTS,
+        "backend/dispatcharr_client.py",
+        "backend/routers/channel_groups.py",
+        "backend/routers/channels.py",
+        "backend/routers/epg.py",
+        "backend/routers/profiles.py",
+    }
+)
+
+
+def _before_upstream_error_detail(manifest):
+    key = "upstream_error_detail_update"
+    update = manifest[key]
+    assert update["base_commit"] == "ccbdaed5e132e4448f3971fc4ff07a371d63d7d0"
+    assert update["bead"] == "enhancedchannelmanager-0tdde"
+    assert update["version"] == "0.18.2-0106"
+    assert update["previous_manifest_sha256"] == (
+        "afea209a78fa9a8708645a5eb36e69b6800d738a5ac11e5b747f4da98b3dba05"
+    )
+    assert update["added_files"] == []
+    assert set(update["changed_files"]) == UPSTREAM_ERROR_DETAIL_CHANGED_FILES
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_upstream_error_detail_update_preserves_exact_prior_manifest(verifier):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_upstream_error_detail(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert (
+        result["upstream_error_detail_update"]
+        == manifest["upstream_error_detail_update"]
+    )
+
+
+def _before_publish_authorization_wait(manifest):
+    manifest = _before_upstream_error_detail(manifest)
+    key = "publish_authorization_wait_update"
+    update = manifest[key]
+    assert update["base_commit"] == "ac4aa8a21617fe32b0d98a138a25fe942cad475e"
+    assert update["bead"] == "enhancedchannelmanager-xw7xh"
+    assert update["version"] == "0.18.2-0105"
+    assert update["previous_manifest_sha256"] == (
+        "91657ddd9ef7f074021e967d74a251782ce6fc8afcc0f51ef681a8ac69bbac61"
+    )
+    assert update["added_files"] == []
+    assert set(update["changed_files"]) == set(VERSION_TOUCHPOINTS)
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_publish_authorization_wait_update_preserves_exact_prior_manifest(verifier):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_publish_authorization_wait(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert (
+        result["publish_authorization_wait_update"]
+        == manifest["publish_authorization_wait_update"]
+    )
+
+
 def _before_fetch_transport_retry(manifest):
+    manifest = _before_publish_authorization_wait(manifest)
     key = "fetch_transport_retry_update"
     update = manifest[key]
     assert update["base_commit"] == "0e0233696277afaf83cfa283a6f2eab68d050a40"
