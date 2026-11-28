@@ -278,6 +278,35 @@ SCAN_CANDIDATES = {
     "trivy-scan-mcp-arm64": ("build-mcp-arm64", "mcp-arm64"),
 }
 TRIVY_ACTION = "aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25"
+# The one Trivy release every scan installs. Bump it in every scan at once.
+TRIVY_VERSION = "v0.76.1"
+
+
+def _trivy_steps():
+    import yaml
+
+    for path in sorted((ROOT / ".github/workflows").glob("*.y*ml")):
+        workflow = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        for job_id, job in (workflow.get("jobs") or {}).items():
+            for index, step in enumerate((job or {}).get("steps") or []):
+                if str((step or {}).get("uses", "")).startswith(
+                    "aquasecurity/trivy-action@"
+                ):
+                    yield f"{path.name}:{job_id}:steps[{index}]", step
+
+
+def test_every_trivy_scan_pins_the_same_trivy_version():
+    """Every Trivy step, in any workflow, pins one explicit Trivy release."""
+    steps = dict(_trivy_steps())
+    # Four candidate jobs: two ECM scans each, one MCP scan each.
+    assert len(steps) == 6, sorted(steps)
+    unpinned = {
+        name: (step.get("with") or {}).get("version")
+        for name, step in steps.items()
+        if (step.get("with") or {}).get("version") != TRIVY_VERSION
+    }
+    assert unpinned == {}, f"Trivy steps not pinned to {TRIVY_VERSION}: {unpinned}"
+    assert {step["uses"] for step in steps.values()} == {TRIVY_ACTION}
 
 
 @pytest.fixture
@@ -331,6 +360,9 @@ def _assert_verified_candidate_scans(workflow):
         assert scans, f"{job_id}: missing scan"
         for index, scan in scans:
             assert scan["uses"] == TRIVY_ACTION, job_id
+            # An unpinned scan installs the action's default Trivy, which
+            # lagged the ECM pin and once failed to resolve (bead 2msyv).
+            assert scan["with"].get("version") == TRIVY_VERSION, job_id
             assert index > preparation_index, job_id
             assert "if" not in scan and not scan.get("continue-on-error"), job_id
             assert scan["with"]["input"] == scan_archive, job_id
@@ -359,6 +391,7 @@ def test_trivy_scans_converted_docker_archives_from_verified_oci_candidates(buil
         "wrong-scan-architecture",
         "scan-oci-archive",
         "convert-before-verify",
+        "unpinned-trivy",
     ],
 )
 def test_candidate_scan_contract_rejects_dangerous_mutants(build_workflow, job_id, mutation):
@@ -414,6 +447,9 @@ def test_candidate_scan_contract_rejects_dangerous_mutants(build_workflow, job_i
         lines.remove(conversion)
         lines.insert(0, conversion)
         preparation["run"] = "\n".join(lines)
+    elif mutation == "unpinned-trivy":
+        scan = next(step for step in steps if step.get("uses") == TRIVY_ACTION)
+        del scan["with"]["version"]
 
     with pytest.raises(AssertionError, match=job_id):
         _assert_verified_candidate_scans(build_workflow)

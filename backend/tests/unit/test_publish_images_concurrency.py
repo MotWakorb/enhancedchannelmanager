@@ -410,7 +410,10 @@ AUTHORIZE_IF = (
 # job graph, gates, steps or permissions must be reviewed against the
 # exact-SHA, attestation, scan and digest contracts before re-pinning these.
 TRIGGERS_SHA256 = "ef2ba0aca9d2b8589ea4d01812edbc8dc131b8f0f1b739a1f0f14ffdc1aeefd6"
-JOBS_SHA256 = "9a2be78b6654cc88f64f31dedf1a909492f2bb8c28f4567c9071265afa47aba2"
+# Re-pinned for bead xw7xh: only the authorize step's wait loop and the
+# authorize job's timeout-minutes changed (parsed-YAML diff); its behaviour
+# and fail-closed paths are pinned in test_publish_authorization_wait.py.
+JOBS_SHA256 = "296e37414e89f25bb2ec968bf5875b064eeeb9dad5546505b6e5556b6855fe1b"
 
 
 def _canonical_sha256(value) -> str:

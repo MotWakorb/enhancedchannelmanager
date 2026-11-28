@@ -316,6 +316,9 @@ def check_workflow(workflow):
         assert steps[3] == {
             "uses": TRIVY,
             "with": {
+                # The ECM scans' pin: the action default drifted (v0.70.0)
+                # and a failed installer lookup broke a Build (bead 2msyv).
+                "version": "v0.76.1",
                 "input": f"/tmp/trivy-mcp-{arch}-scan.docker.tar",
                 "format": "table",
                 "exit-code": "1",
@@ -369,6 +372,7 @@ def test_actual_workflow_checks_both_scanned_mcp_images(workflow):
         "ignore-failure",
         "conditional",
         "scan",
+        "unpinned-trivy",
     ],
 )
 def test_per_arch_gate_rejects_removed_or_weakened_steps(workflow, arch, mutation):
@@ -380,6 +384,8 @@ def test_per_arch_gate_rejects_removed_or_weakened_steps(workflow, arch, mutatio
         steps[2]["if"] = "false"
     elif mutation == "scan":
         steps[3]["with"]["exit-code"] = "0"
+    elif mutation == "unpinned-trivy":
+        del steps[3]["with"]["version"]
     elif mutation == "ignore-failure":
         steps[2]["run"] += " || true"
     else:

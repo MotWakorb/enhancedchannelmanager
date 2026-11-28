@@ -250,6 +250,18 @@ branch-derived group can match it (bead
 `enhancedchannelmanager-9iagf`). Until publication succeeds, mutable tags
 retain their last known-good image.
 
+**Authorize Exact-SHA Publication** waits until the exact SHA's Tests and
+Build runs reach a terminal state, up to a 120-minute ceiling (job timeout
+135 minutes). It replaced a fixed 30-minute poll that dev Builds (median 59,
+maximum 76 minutes) regularly outlasted (bead `enhancedchannelmanager-xw7xh`).
+The wait stays fail-closed: a Build or Tests run that ends in anything but
+`success` refuses at once, as do a missing Build run, mismatched evidence and
+a `dev` head that moves on. After a refusal for a failed Build, rerun the
+Build first, then `gh run rerun <tests-run-id> --failed` once it is green.
+The `dev` path is a reusable call, so it runs `dev`'s copy of the file and
+this applies as soon as it merges. The `main` path is a `workflow_run`, which
+runs the default branch's copy, so it applies there only after a release cut.
+
 The published `:dev` tag has silently lagged `dev` four times, from four unrelated causes:
 
 1. A Buildx flake that skipped the multi-arch manifest.

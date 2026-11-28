@@ -52,6 +52,9 @@ jobs:
       && github.event.workflow_run.event == 'push'
       && github.event.workflow_run.head_branch == 'main')
     runs-on: ubuntu-latest
+    # Above the 120-minute wait ceiling in the authorize step (bead xw7xh),
+    # with room for the final poll's API calls.
+    timeout-minutes: 135
     permissions:
       actions: read
       contents: read
@@ -91,7 +94,28 @@ jobs:
           # returns, so add that trusted caller attestation to the API evidence.
           # Build may still be finishing; wait here, after verification images
           # and scans have already run, rather than suppressing those jobs.
-          for attempt in $(seq 1 60); do
+          #
+          # The wait ends when every required run for this exact SHA reaches a
+          # terminal state, not after a fixed poll count. A fixed 30-minute
+          # budget expired before dev Builds did (median 59 min, max 76;
+          # bead enhancedchannelmanager-xw7xh). It stays fail-closed:
+          #   - a required run that completed without `success` (failure,
+          #     cancelled, timed_out, ...) refuses at once;
+          #   - no Build run for the SHA refuses after a short grace;
+          #   - completed, successful runs whose evidence the policy still
+          #     denies (wrong SHA, wrong attestation) refuse after 3 checks;
+          #   - a run still in progress past the ceiling refuses;
+          #   - the branch moving off the SHA refuses on the next poll.
+          # The job's timeout-minutes sits above the ceiling, so the ceiling's
+          # named error, not a job timeout, is what an overrun reports.
+          ceiling_minutes=120
+          deadline=$(( $(date +%s) + ceiling_minutes * 60 ))
+          missing_build_limit=10
+          missing_build=0
+          denials=0
+          attempt=0
+          while true; do
+            attempt=$((attempt + 1))
             branch_sha=$(gh api "repos/$REPO/git/ref/heads/$BRANCH" --jq '.object.sha')
             if test "$branch_sha" != "$SHA"; then
               echo "::error::Candidate became stale while awaiting verification"
@@ -114,21 +138,49 @@ jobs:
             fi
             build_run_id=$(jq '[.[] | select(.name == "Build and Push Docker Image")]
               | sort_by([.run_number, .run_attempt, .id]) | last | .id // empty' <<<"$runs")
+            # The latest run of each required workflow, selected exactly as
+            # build_run_id above and the policy script select it.
+            latest=$(jq -c 'group_by(.name)
+              | map(sort_by([.run_number, .run_attempt, .id]) | last)' <<<"$runs")
+            unsuccessful=$(jq -r 'map(select(.status == "completed"
+              and .conclusion != "success")
+              | "\(.name) run \(.id) concluded \(.conclusion)") | join("; ")' <<<"$latest")
+            pending=$(jq -r 'map(select(.status != "completed")
+              | "\(.name) run \(.id) is \(.status)") | join("; ")' <<<"$latest")
+            if test -n "$unsuccessful"; then
+              echo "::error::Refusing publication of $SHA: latest $unsuccessful"
+              exit 1
+            fi
             if test -z "$build_run_id"; then
-              decision=""
-            elif gh run download "$build_run_id" --repo "$REPO" \
-              --name verified-image-candidates --dir "/tmp/candidate-attestation-$attempt" 2>/dev/null \
-              && decision=$(python scripts/image_publish_policy.py \
-              --trigger "$trigger" --branch-sha "$branch_sha" --runs "$runs"); then
-              attestation=$(cat "/tmp/candidate-attestation-$attempt/candidate-attestation.json")
-              if decision=$(python scripts/image_publish_policy.py \
-                --trigger "$trigger" --branch-sha "$branch_sha" --runs "$runs" \
-                --build-run-id "$build_run_id" --attestation "$attestation"); then
-                break
+              missing_build=$((missing_build + 1))
+              if test "$missing_build" -ge "$missing_build_limit"; then
+                echo "::error::Refusing publication of $SHA: no Build run exists for it"
+                exit 1
+              fi
+              echo "No Build run for $SHA yet (check $missing_build/$missing_build_limit)"
+            elif test -n "$pending"; then
+              echo "Waiting for terminal runs: $pending"
+            else
+              # Every required run completed successfully: decide now.
+              if gh run download "$build_run_id" --repo "$REPO" \
+                --name verified-image-candidates --dir "$RUNNER_TEMP/candidate-attestation-$attempt" 2>/dev/null \
+                && decision=$(python scripts/image_publish_policy.py \
+                --trigger "$trigger" --branch-sha "$branch_sha" --runs "$runs"); then
+                attestation=$(cat "$RUNNER_TEMP/candidate-attestation-$attempt/candidate-attestation.json")
+                if decision=$(python scripts/image_publish_policy.py \
+                  --trigger "$trigger" --branch-sha "$branch_sha" --runs "$runs" \
+                  --build-run-id "$build_run_id" --attestation "$attestation"); then
+                  break
+                fi
+              fi
+              denials=$((denials + 1))
+              if test "$denials" -ge 3; then
+                echo "::error::Refusing publication of $SHA: the completed runs' evidence was denied $denials times"
+                exit 1
               fi
             fi
-            if test "$attempt" = 60; then
-              echo "::error::Exact-SHA publication authorization did not become green"
+            if test "$(date +%s)" -ge "$deadline"; then
+              echo "::error::Exact-SHA publication authorization did not become green within $ceiling_minutes minutes: ${pending:-no Build run}"
               exit 1
             fi
             sleep 30
