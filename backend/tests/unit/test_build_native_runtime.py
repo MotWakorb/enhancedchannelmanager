@@ -898,6 +898,8 @@ def test_fetch_reset_then_partial_timeout_then_exact_verified_bytes(
 
     monkeypatch.setattr(builder, "urlopen", open_url)
     monkeypatch.setattr("time.sleep", waits.append)
+    # Shared retry adds bounded jitter; pin it to zero for exact backoff.
+    monkeypatch.setattr("random.uniform", lambda _low, _high: 0.0)
     builder.fetch_input(item, destination, None)
     assert calls == [(item["url"], 120)] * 3
     assert waits == [1, 2]
@@ -932,6 +934,8 @@ def test_recorded_abrupt_speex_tls_eof_retries_same_https_until_exact_verified_b
 
     monkeypatch.setattr(builder, "urlopen", open_url)
     monkeypatch.setattr("time.sleep", waits.append)
+    # Shared retry adds bounded jitter; pin it to zero for exact backoff.
+    monkeypatch.setattr("random.uniform", lambda _low, _high: 0.0)
     builder.fetch_input(item, destination, None)
     assert calls == [(recorded["url"], 120)] * 3 and waits == [1, 2]
     assert destination.read_bytes() == data and sibling.read_bytes() == b"untouched"
@@ -970,6 +974,8 @@ def test_fetch_transient_exhaustion_is_exactly_three_attempts(
 
     monkeypatch.setattr(builder, "urlopen", open_url)
     monkeypatch.setattr("time.sleep", waits.append)
+    # Shared retry adds bounded jitter; pin it to zero for exact backoff.
+    monkeypatch.setattr("random.uniform", lambda _low, _high: 0.0)
     with pytest.raises(builder.BuildError, match="3/3") as failure:
         builder.fetch_input(item, tmp_path / "archive", None)
     assert item["url"] in str(failure.value)
@@ -994,6 +1000,8 @@ def test_fetch_exhausted_partial_reads_remove_only_owned_destination(
 
     monkeypatch.setattr(builder, "urlopen", open_url)
     monkeypatch.setattr("time.sleep", waits.append)
+    # Shared retry adds bounded jitter; pin it to zero for exact backoff.
+    monkeypatch.setattr("random.uniform", lambda _low, _high: 0.0)
     with pytest.raises(builder.BuildError, match="3/3"):
         builder.fetch_input(item, destination, None)
     assert calls == [item["url"]] * 3 and waits == [1, 2]
@@ -1115,6 +1123,51 @@ def test_fetch_does_not_truncate_or_remove_a_preexisting_destination(
         assert destination.is_symlink() and not target.exists()
     else:
         assert destination.read_bytes() == b"not owned by this fetch"
+
+
+def test_fetch_retries_recorded_network_unreachable_then_verifies_fresh_bytes(
+    builder, tmp_path, monkeypatch
+):
+    # enhancedchannelmanager-3t6n3: Errno 101 arrives as a plain OSError inside
+    # URLError and was previously classified fatal at attempt 1/3.
+    data, item = _transport_input()
+    destination = tmp_path / "archive"
+    calls, waits = [], []
+
+    def open_url(url, *, timeout):
+        calls.append(url)
+        assert not destination.exists(), "retry must start from an empty file"
+        if len(calls) == 1:
+            raise URLError(OSError(101, "Network unreachable"))
+        return _transport_response(data, url)
+
+    monkeypatch.setattr(builder, "urlopen", open_url)
+    monkeypatch.setattr("time.sleep", waits.append)
+    monkeypatch.setattr("random.uniform", lambda _low, _high: 0.0)
+    builder.fetch_input(item, destination, None)
+    assert calls == [item["url"]] * 2 and waits == [1]
+    assert destination.read_bytes() == data
+
+
+def test_fetch_truncated_body_that_fails_the_hash_is_never_retried(
+    builder, tmp_path, monkeypatch
+):
+    # A transfer that ends early without a transport exception is an identity
+    # failure (wrong bytes), not a transport interruption.
+    data, item = _transport_input()
+    calls = []
+
+    def open_url(url, *, timeout):
+        calls.append(url)
+        return _transport_response(data[:-7], url)
+
+    monkeypatch.setattr(builder, "urlopen", open_url)
+    monkeypatch.setattr(
+        "time.sleep", lambda *_a: pytest.fail("truncated bytes were retried")
+    )
+    with pytest.raises(builder.BuildError, match="checksum mismatch"):
+        builder.fetch_input(item, tmp_path / "archive", None)
+    assert calls == [item["url"]]
 
 
 @pytest.mark.parametrize("redirect", [False, True])

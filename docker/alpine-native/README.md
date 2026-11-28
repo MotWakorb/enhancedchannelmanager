@@ -15,6 +15,18 @@ PyPI wheel URLs and npm. Native compilation itself retains the component
 recipes' network-disabled steps. BusyBox's original network-dependent upstream
 checks are preserved rather than skipped.
 
+Every pinned source fetcher (`build_native_runtime.fetch_input` and the
+`prepare_alpine_*` and `prepare_musllinux_*` scripts) uses one shared retry
+policy, `retry_transport` in `scripts/build_native_runtime.py`. It retries
+transport interruptions only: HTTP 429/500/502/503/504, connection
+reset/refused/aborted, timeouts, unreachable network or host, temporary DNS
+failure, abrupt TLS EOF and incomplete reads. It makes three attempts with a
+short jittered backoff, and each retry downloads again from an empty file.
+Certificate and other TLS failures, every other HTTP status, and every
+hash/size mismatch fail at once. The registry bearer token used for the Python
+base is never forwarded to a redirect on another origin (such as a pre-signed
+blob storage URL).
+
 `scripts/compose_alpine_dockerfile.py` generates the root recipe from
 `Dockerfile.inputs`, the existing component builders, the signed-package builder
 and `Dockerfile.candidate`. After intentionally editing a component recipe, run:

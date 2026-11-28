@@ -122,3 +122,65 @@ def test_preexisting_keyring_cannot_supply_ambient_trust(producer, recorded, tmp
     home.mkdir()
     with pytest.raises(producer.InputError):
         producer.verify_releases(recorded, home)
+
+
+class _Crate:
+    status = 200
+
+    def __init__(self, chunks):
+        self.chunks = list(chunks)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        pass
+
+    def read(self, size):
+        return self.chunks.pop(0) if self.chunks else b""
+
+
+def test_crate_and_toolchain_fetches_use_the_shared_transport_retry(
+    producer, tmp_path, monkeypatch
+):
+    # enhancedchannelmanager-3t6n3: ~546 crates and the toolchain files go
+    # through prepare_alpine_python_base.fetch, which now retries transport
+    # failures and still treats a hash mismatch as fatal.
+    import hashlib
+    import urllib.request
+    from urllib.error import URLError
+
+    for handler, method in [
+        (urllib.request.HTTPSHandler, "https_open"),
+        (urllib.request.HTTPHandler, "http_open"),
+    ]:
+        monkeypatch.setattr(
+            handler, method, lambda *_a: pytest.fail("real network in unit test")
+        )
+    data = b"exact crate bytes"
+    calls, waits = [], []
+
+    def urlopen(request, **kwargs):
+        calls.append(request.full_url)
+        if len(calls) == 1:
+            raise URLError(TimeoutError("timed out"))
+        return _Crate([data])
+
+    monkeypatch.setitem(producer.fetch.__globals__, "safe_urlopen", urlopen)
+    monkeypatch.setattr("time.sleep", waits.append)
+    monkeypatch.setattr("random.uniform", lambda _low, _high: 0.0)
+    url = "https://static.crates.io/crates/x/x-1.0.0.crate"
+    producer.fetch(url, tmp_path / "ok.crate", hashlib.sha256(data).hexdigest())
+    assert calls == [url, url] and waits == [1]
+    assert (tmp_path / "ok.crate").read_bytes() == data
+
+    calls.clear()
+    monkeypatch.setattr("time.sleep", lambda *_a: pytest.fail("hash mismatch retried"))
+    monkeypatch.setitem(
+        producer.fetch.__globals__,
+        "safe_urlopen",
+        lambda request, **_k: calls.append(request.full_url) or _Crate([b"wrong"]),
+    )
+    with pytest.raises(producer.InputError, match="hash"):
+        producer.fetch(url, tmp_path / "bad.crate", hashlib.sha256(data).hexdigest())
+    assert calls == [url]

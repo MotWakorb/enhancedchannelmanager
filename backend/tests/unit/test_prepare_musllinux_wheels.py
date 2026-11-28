@@ -103,3 +103,108 @@ def test_corrupt_cache_cannot_fall_back_to_silent_network_replacement(
         preparer.acquire(
             {"filename": "sample.whl", "sha256": "0" * 64}, tmp_path / "output", cache
         )
+
+
+class _Wheel:
+    status = 200
+    headers = {"Content-Type": "application/octet-stream"}
+
+    def __init__(self, chunks):
+        self.chunks = list(chunks)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        pass
+
+    def read(self, size=-1):
+        if not self.chunks:
+            return b""
+        chunk = self.chunks.pop(0)
+        if isinstance(chunk, BaseException):
+            raise chunk
+        return chunk
+
+
+def _network_row(data):
+    return {
+        "filename": "sample-1.0-py3-none-any.whl",
+        "sha256": hashlib.sha256(data).hexdigest(),
+        "pypi_artifact": {
+            "url": "https://files.pythonhosted.org/packages/aa/sample-1.0-py3-none-any.whl"
+        },
+    }
+
+
+def test_recorded_pypi_tls_eof_retries_from_an_empty_file(
+    preparer, tmp_path, monkeypatch
+):
+    # enhancedchannelmanager-3t6n3: dev c337ce51 Build 46118707255 attempt 1
+    # failed on a PyPI SSL EOF with no retry at all.
+    import ssl
+    from urllib.error import URLError
+
+    data = b"exact wheel bytes"
+    row = _network_row(data)
+    target = tmp_path / row["filename"]
+    calls, waits = [], []
+    eof = ssl.SSLEOFError(
+        ssl.SSL_ERROR_EOF, "[SSL: UNEXPECTED_EOF_WHILE_READING] EOF occurred"
+    )
+
+    def urlopen(url, **kwargs):
+        calls.append(url)
+        if len(calls) == 1:
+            raise URLError(eof)
+        if len(calls) == 2:
+            return _Wheel([b"partial-", eof])
+        return _Wheel([data])
+
+    monkeypatch.setattr(preparer, "urlopen", urlopen)
+    monkeypatch.setattr("time.sleep", waits.append)
+    monkeypatch.setattr("random.uniform", lambda _low, _high: 0.0)
+    receipt = preparer.acquire(row, target, None)
+    assert len(calls) == 3 and waits == [1, 2]
+    assert target.read_bytes() == data
+    assert receipt["method"] == "HASH_VERIFIED_HTTPS_ARTIFACT"
+
+
+def test_truncated_wheel_failing_the_hash_is_not_retried(
+    preparer, tmp_path, monkeypatch
+):
+    data = b"exact wheel bytes"
+    row = _network_row(data)
+    calls = []
+
+    def urlopen(url, **kwargs):
+        calls.append(url)
+        return _Wheel([data[:-3]])
+
+    monkeypatch.setattr(preparer, "urlopen", urlopen)
+    monkeypatch.setattr(
+        "time.sleep", lambda *_a: pytest.fail("wheel hash mismatch was retried")
+    )
+    with pytest.raises(preparer.AttributionError, match="identity mismatch"):
+        preparer.acquire(row, tmp_path / row["filename"], None)
+    assert len(calls) == 1
+
+
+def test_wheel_certificate_failure_is_not_retried(preparer, tmp_path, monkeypatch):
+    import ssl
+    from urllib.error import URLError
+
+    row = _network_row(b"exact wheel bytes")
+    calls = []
+
+    def urlopen(url, **kwargs):
+        calls.append(url)
+        raise URLError(ssl.SSLCertVerificationError(1, "certificate verify failed"))
+
+    monkeypatch.setattr(preparer, "urlopen", urlopen)
+    monkeypatch.setattr(
+        "time.sleep", lambda *_a: pytest.fail("certificate failure was retried")
+    )
+    with pytest.raises(URLError):
+        preparer.acquire(row, tmp_path / row["filename"], None)
+    assert len(calls) == 1

@@ -38,8 +38,25 @@ def backups_dir(tmp_path):
 def _make_artifact_zip() -> bytes:
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w") as zf:
-        zf.writestr("manifest.json", json.dumps({"schema_version": 1, "files": []}))
+        # Fixed timestamp so repeated calls give identical bytes (oe9cl).
+        entry = zipfile.ZipInfo("manifest.json", date_time=(2026, 1, 1, 0, 0, 0))
+        zf.writestr(entry, json.dumps({"schema_version": 1, "files": []}))
     return buf.getvalue()
+
+
+def test_artifact_zip_bytes_do_not_depend_on_the_clock(monkeypatch):
+    # enhancedchannelmanager-oe9cl: two helper calls on either side of a
+    # 2-second DOS timestamp boundary must still produce identical bytes.
+    import time
+
+    stamps = iter(
+        [
+            time.struct_time((2026, 11, 28, 12, 0, 0, 4, 332, 0)),
+            time.struct_time((2026, 11, 28, 12, 0, 2, 4, 332, 0)),
+        ]
+    )
+    monkeypatch.setattr(time, "localtime", lambda *_a: next(stamps))
+    assert _make_artifact_zip() == _make_artifact_zip()
 
 
 def _capture_create_task():

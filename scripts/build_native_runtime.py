@@ -9,20 +9,24 @@ This installs builder RPMs: do not invoke it on a host or application runtime.
 from __future__ import annotations
 
 import argparse
+import errno
 import hashlib
 import json
 import os
 import platform
+import random
 import re
 import shlex
 import shutil
+import socket
 import ssl
 import subprocess
 import sys
 import tarfile
 import threading
 import time
-from http.client import IncompleteRead
+from collections.abc import Callable
+from http.client import IncompleteRead, RemoteDisconnected
 from pathlib import Path, PurePosixPath
 from urllib.error import HTTPError, URLError
 from urllib.request import urlopen
@@ -425,17 +429,100 @@ def run(command: list[str], *, cwd: Path, env: dict[str, str]) -> str:
         raise BuildError(f"native command unavailable: {command[0]}") from exc
 
 
-def _transient_fetch_error(error: Exception) -> bool:
+# Shared transport-retry policy for every pinned build-input fetcher
+# (enhancedchannelmanager-3t6n3). The prepare_* source fetchers import it from
+# here because this module is already copied into every Docker stage that
+# fetches, and it imports only the standard library.
+#
+# Only transport interruptions retry. Every identity decision is fatal: HTTP
+# 4xx (except 429), TLS certificate and handshake failures, redirect policy,
+# and every hash or size mismatch. Callers keep their integrity checks outside
+# the retried operation, so wrong or truncated bytes are never re-downloaded,
+# and each retry starts again from an empty destination (no resume or append).
+FETCH_ATTEMPTS = 3
+FETCH_BACKOFF_SECONDS = 1.0
+FETCH_JITTER_SECONDS = 0.5
+TRANSIENT_HTTP_STATUSES = frozenset({429, 500, 502, 503, 504})
+TRANSIENT_ERRNOS = frozenset(
+    {
+        errno.ENETUNREACH,
+        errno.EHOSTUNREACH,
+        errno.ETIMEDOUT,
+        errno.ECONNRESET,
+        errno.ECONNREFUSED,
+    }
+)
+TRANSIENT_TLS_REASONS = frozenset({"UNEXPECTED_EOF_WHILE_READING"})
+
+
+def is_transient_fetch_error(error: BaseException) -> bool:
+    """Return True only for a transport interruption worth one more attempt."""
     if isinstance(error, HTTPError):
-        return error.code in {429, 500, 502, 503, 504}
+        return error.code in TRANSIENT_HTTP_STATUSES
     if isinstance(error, URLError):
         error = error.reason
-    # Abrupt peer EOF is a transport interruption, not a certificate decision.
-    # Keep all other TLS/identity failures fail-fast; retries use the same HTTPS
-    # URL and still require the original pinned hash/size/publisher checks.
-    return isinstance(
-        error, (ConnectionResetError, TimeoutError, IncompleteRead, ssl.SSLEOFError)
-    )
+    if isinstance(error, ssl.SSLError):
+        # Abrupt peer EOF is a transport interruption, not a certificate
+        # decision. Every other TLS/identity failure stays fail-fast.
+        if isinstance(error, ssl.SSLCertVerificationError):
+            return False
+        return isinstance(error, ssl.SSLEOFError) or (
+            getattr(error, "reason", None) in TRANSIENT_TLS_REASONS
+        )
+    if isinstance(error, socket.gaierror):
+        return error.errno == socket.EAI_AGAIN
+    if isinstance(
+        error,
+        (
+            IncompleteRead,
+            RemoteDisconnected,
+            ConnectionResetError,
+            ConnectionRefusedError,
+            ConnectionAbortedError,
+            TimeoutError,
+        ),
+    ):
+        return True
+    return isinstance(error, OSError) and error.errno in TRANSIENT_ERRNOS
+
+
+def retry_transport(
+    operation: Callable[[int], object],
+    *,
+    label: str,
+    attempts: int = FETCH_ATTEMPTS,
+    on_retry: Callable[[int, BaseException], None] | None = None,
+):
+    """Run ``operation(attempt)``; retry it only on a transient transport error.
+
+    ``on_retry(attempt, error)`` runs before each retry and must discard any
+    partial output, so the next attempt downloads from scratch. A fatal error,
+    or the last transient one, is re-raised unchanged; every transient
+    HTTPError, including that last one, is closed first.
+    """
+    _require(attempts >= 1, "fetch attempts must be at least one")
+    for attempt in range(1, attempts + 1):
+        try:
+            return operation(attempt)
+        except Exception as exc:
+            if not is_transient_fetch_error(exc):
+                raise
+            if isinstance(exc, HTTPError):
+                exc.close()
+            if attempt == attempts:
+                raise
+            if on_retry is not None:
+                on_retry(attempt, exc)
+            delay = FETCH_BACKOFF_SECONDS * attempt + random.uniform(
+                0, FETCH_JITTER_SECONDS
+            )
+            print(
+                f"transient fetch failure: {label} (attempt {attempt}/{attempts}):"
+                f" {exc}; retry in {delay:.1f}s",
+                flush=True,
+            )
+            time.sleep(delay)
+    raise AssertionError("unreachable")  # pragma: no cover
 
 
 def fetch_input(item: dict, destination: Path, cache: Path | None) -> None:
@@ -451,8 +538,11 @@ def fetch_input(item: dict, destination: Path, cache: Path | None) -> None:
             not destination.exists() and not destination.is_symlink(),
             f"fetch destination already exists: {destination}",
         )
-        for attempt in range(1, 4):
-            context = f"{item['url']} (attempt {attempt}/3)"
+        context = item["url"]
+
+        def download(attempt: int) -> None:
+            nonlocal context
+            context = f"{item['url']} (attempt {attempt}/{FETCH_ATTEMPTS})"
             print(f"fetch {context}", flush=True)
             owned = False
             try:
@@ -474,18 +564,19 @@ def fetch_input(item: dict, destination: Path, cache: Path | None) -> None:
                     with destination.open("xb") as output:
                         owned = True
                         shutil.copyfileobj(response, output)
-                break
-            except (OSError, IncompleteRead, BuildError) as exc:
+            except Exception:
+                # Only bytes this attempt created are removed; a retry then
+                # starts from an empty destination via open("xb").
                 if owned:
                     destination.unlink()
-                if isinstance(exc, HTTPError):
-                    exc.close()
-                if not _transient_fetch_error(exc) or attempt == 3:
-                    raise BuildError(f"fetch failed: {context}: {exc}") from exc
-                print(
-                    f"fetch failed: {context}: {exc}; retry in {attempt}s", flush=True
-                )
-                time.sleep(attempt)
+                raise
+
+        try:
+            retry_transport(download, label=item["url"])
+        except (OSError, IncompleteRead, BuildError) as exc:
+            if isinstance(exc, HTTPError):
+                exc.close()
+            raise BuildError(f"fetch failed: {context}: {exc}") from exc
     _require(
         sha256(destination) == item["sha256"],
         f"source/RPM checksum mismatch: {context}",
