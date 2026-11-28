@@ -11,6 +11,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 from urllib.request import urlopen
 
+from build_native_runtime import retry_transport
 from inventory_musllinux_wheels import INVENTORY_SHA256, ROOT, normalized
 from verify_musllinux_gnu import AttributionError, require, sha256
 
@@ -79,14 +80,22 @@ def acquire(row: dict, target: Path, cache: Path | None = None) -> dict:
             and not parsed.password,
             "reviewed PyPI artifact endpoint required",
         )
-        with urlopen(url, timeout=90) as response, target.open("xb") as stream:
-            shutil.copyfileobj(response, stream)
-            receipt = {
-                "method": "HASH_VERIFIED_HTTPS_ARTIFACT",
-                "url": url,
-                "http_status": response.status,
-                "headers": dict(response.headers),
-            }
+
+        def download(_attempt: int) -> dict:
+            with urlopen(url, timeout=90) as response, target.open("xb") as stream:
+                shutil.copyfileobj(response, stream)
+                return {
+                    "method": "HASH_VERIFIED_HTTPS_ARTIFACT",
+                    "url": url,
+                    "http_status": response.status,
+                    "headers": dict(response.headers),
+                }
+
+        # Transport-only retries; each attempt starts from an empty file.
+        receipt = retry_transport(
+            download, label=url, on_retry=lambda *_a: target.unlink(missing_ok=True)
+        )
+    # Identity stays outside the retried operation: wrong bytes are fatal.
     require(sha256(target) == row["sha256"], "downloaded whole-wheel identity mismatch")
     return {**receipt, "filename": filename, "sha256": row["sha256"]}
 

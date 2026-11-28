@@ -1014,7 +1014,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "d1be4c599bd24a1356d184405c7b90880a30aed489b45cdb616364702892d216",
+      "sha256": "17e133e61633015f457bdf3c4f059073aa9d3ab08e3b68f96907334c5e6acb3f",
       "type": "file"
     },
     {
@@ -1140,7 +1140,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "6a64a6af2cf989e5e9a93792ea7b0c20c995705131fc774894ff8bb13be6ffa9",
+      "sha256": "c964dadbf589add172cb9cccf59ca5f4dacf10fa0eb5c64cfb3bc427b9645c96",
       "type": "file"
     },
     {
@@ -1848,7 +1848,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "0a96a4f1ccd39cb9c517b82610704b365e34870b9cb112bcf23dfe8d09262132",
+      "sha256": "3df9b4d816e37bffe1abba148d8ba30c48a5e41a2ae58796f431b785fdae78bf",
       "type": "file"
     },
     {
@@ -7401,5 +7401,18 @@
     "previous_manifest_sha256": "3377416ebf9d1d290b97dddc0c8804eb9accf08820664e46f5f2ed0a5fd575ee",
     "scope": "Retire the expired Alpine original-baseline comparison and run Alpine native compilation on manual dispatch only; CI, scripts and docs outside the inventoried trees change, so only the version touchpoints move.",
     "version": "0.18.2-0103"
+  },
+  "fetch_transport_retry_update": {
+    "added_files": [],
+    "base_commit": "0e0233696277afaf83cfa283a6f2eab68d050a40",
+    "bead": "enhancedchannelmanager-3t6n3",
+    "changed_files": {
+      "backend/main.py": "d1be4c599bd24a1356d184405c7b90880a30aed489b45cdb616364702892d216",
+      "backend/routers/backup.py": "6a64a6af2cf989e5e9a93792ea7b0c20c995705131fc774894ff8bb13be6ffa9",
+      "frontend/package.json": "0a96a4f1ccd39cb9c517b82610704b365e34870b9cb112bcf23dfe8d09262132"
+    },
+    "previous_manifest_sha256": "70437da568bd6e3c133cb049add3f5bf4eea5940cce2c48b247a03d1d3599e4d",
+    "scope": "Retry build source fetches on transport interruptions only through one shared policy, stop forwarding the registry Authorization header across cross-origin redirects, and make the 0wmeg restore-saved test zip deterministic; scripts, docker and backend tests are outside the inventoried trees, so only the version touchpoints move.",
+    "version": "0.18.2-0104"
   }
 }
