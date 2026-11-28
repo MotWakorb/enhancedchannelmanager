@@ -51,6 +51,34 @@ directory or process memory, nor prove transactional consistency against in-plac
 writes to the source during copying. The existing manifest/crypto checks still
 validate the snapshot before restore; authentication and apply controls remain.
 
+### Restore artifact path binding (`enhancedchannelmanager-iuf0f`)
+
+The saved route also refuses a source whose `fstat` reports `st_nlink != 1`,
+before any snapshot directory is created. A second hard link to the inode means
+bytes from outside `/config/backups/` sit under a valid backup name, so they
+are neither copied nor parsed. The refusal is the same fixed `404 Backup not
+found` as the other selection refusals.
+
+Both DBAS restore routes stage their artifact in the private restore pool,
+`/config/dbas/restore_uploads/`. An upload temp sits directly in it and a saved
+snapshot one level down. Both routes hand that path to the task engine
+in-process. Neither the frontend nor the MCP sidecar sends `artifact_path` to
+`POST /api/tasks/{id}/run`, so `DbasRestoreTask.validate_run_parameters`
+refuses the key there outright with a fixed `422` that echoes no path. The same
+validator guards schedule writes, so a path cannot be persisted and replayed.
+For a privileged task, the run endpoint returns `503` and does not start the
+task when the registry is unavailable to validate.
+
+As defence in depth for every other way the task can be configured (a config
+`PATCH`, a pre-existing schedule, a direct call), the task's cleanup removes
+only a regular, non-symlink file whose `realpath`-resolved directory is inside
+the pool. It unlinks relative to a no-follow descriptor of that directory.
+Anything else is left in place and a path-free warning is logged. Tests:
+`backend/tests/routers/test_iuf0f_restore_artifact_pool.py`. The task still
+reads whatever path it was configured with. The pool binding limits deletion,
+not reads, and an admin-only `PATCH` of `artifact_path` remains a read
+surface.
+
 ---
 
 ## 2. Data Flow (Trust Boundaries)

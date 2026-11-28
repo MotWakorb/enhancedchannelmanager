@@ -4779,6 +4779,17 @@ DBAS_RESTORE_TASK_ID = "dbas_restore"
 _DBAS_RESTORE_TMP_DIR = CONFIG_DIR / "dbas" / "restore_uploads"
 
 
+def dbas_restore_pool_dir() -> Path:
+    """The private restore pool both DBAS restore routes stage artifacts in.
+
+    Upload temps sit directly in it; saved-restore snapshots sit one level down
+    in a ``PrivateRestoreSnapshot`` directory. ``DbasRestoreTask`` cleanup
+    refuses to delete anything outside it (bead iuf0f). Read at call time so a
+    relocated pool (tests) is honoured.
+    """
+    return _DBAS_RESTORE_TMP_DIR
+
+
 # ---------------------------------------------------------------------------
 # bead 9kwzp.10 item 2 (PR #855 review) — the DBAS APPLY carve-out.
 # ---------------------------------------------------------------------------
@@ -7399,6 +7410,12 @@ async def restore_dbas_saved(
     try:
         source_info = os.fstat(descriptor)
         if not stat.S_ISREG(source_info.st_mode):
+            raise HTTPException(status_code=404, detail="Backup not found")
+        # A second name for the same inode (st_nlink != 1) means bytes from
+        # outside the backup directory reached a valid backup name. Refuse
+        # before snapshotting so they are neither copied nor parsed (iuf0f N-4).
+        if source_info.st_nlink != 1:
+            logger.warning("[BACKUP] Refusing saved restore: backup file is hard-linked")
             raise HTTPException(status_code=404, detail="Backup not found")
         source = os.fdopen(descriptor, "rb")
     except BaseException:

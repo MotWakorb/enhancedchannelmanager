@@ -1536,7 +1536,7 @@ For scheduled-task results, ntfy participates after the existing task `send_aler
 | `GET /api/tasks` | List all tasks with status |
 | `GET /api/tasks/{id}` | Get task details with schedules |
 | `PATCH /api/tasks/{id}` | Update task configuration |
-| `POST /api/tasks/{id}/run` | Run task immediately. Database Cleanup and DBAS backup/restore/sync tasks require a human admin; the MCP service principal cannot activate them. |
+| `POST /api/tasks/{id}/run` | Run task immediately. Database Cleanup and DBAS backup/restore/sync tasks require a human admin; the MCP service principal cannot activate them. `dbas_restore` refuses an `artifact_path` parameter with 422; start a restore through `POST /api/backup/restore-dbas` or `POST /api/backup/restore-dbas-saved`. |
 | `POST /api/tasks/{id}/cancel` | Cancel running task |
 | `GET /api/tasks/{id}/history` | Get task execution history |
 | `GET /api/tasks/engine/status` | Get task engine status |

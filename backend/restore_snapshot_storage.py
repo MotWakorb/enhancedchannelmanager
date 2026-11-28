@@ -44,6 +44,37 @@ def prepare_private_parent(parent: Path) -> None:
         os.close(descriptor)
 
 
+def unlink_pool_file(parent: Path, path: Path) -> bool:
+    """Unlink ``path`` only when it is a regular file inside the restore pool.
+
+    Returns ``False``, removing nothing, when the resolved directory holding
+    ``path`` is not ``parent`` or below it, or when the final component is a
+    symlink or anything other than a regular file. The directory is resolved
+    with ``realpath`` (never lexically), so ``..`` segments and symlinked
+    directories are judged by where the kernel would actually land. The final
+    component is then checked and unlinked relative to a no-follow descriptor
+    of that directory. A missing file raises ``FileNotFoundError``.
+    Regression coverage: tests/routers/test_iuf0f_restore_artifact_pool.py.
+    """
+    candidate = Path(path)
+    name = candidate.name
+    if name in ("", ".", ".."):
+        return False
+    pool = os.path.realpath(parent)
+    directory = os.path.realpath(candidate.parent)
+    if os.path.commonpath([pool, directory]) != pool:
+        return False
+    directory_fd = os.open(directory, _DIRECTORY_FLAGS)
+    try:
+        info = os.stat(name, dir_fd=directory_fd, follow_symlinks=False)
+        if not stat.S_ISREG(info.st_mode):
+            return False
+        os.unlink(name, dir_fd=directory_fd)
+    finally:
+        os.close(directory_fd)
+    return True
+
+
 class PrivateRestoreSnapshot(AbstractContextManager):
     """Keep an advisory directory lease until wrapper/callback cleanup finishes."""
 

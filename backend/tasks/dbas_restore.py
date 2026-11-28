@@ -31,7 +31,10 @@ Temp-artifact cleanup
 ---------------------
 The task deletes the temp artifact on BOTH success and failure (the endpoint
 owns creation; the task owns teardown so the file does not outlive the run).
-``cleanup_artifact`` defaults to True; the restore endpoint sets it.
+``cleanup_artifact`` defaults to True; the restore endpoint sets it. Cleanup
+only ever removes a regular, non-symlink file inside the private restore pool
+(``routers.backup.dbas_restore_pool_dir``), and a manual run may not supply
+``artifact_path`` at all (``validate_run_parameters``, bead iuf0f).
 
 Security (untrusted upload — security-review surface)
 -----------------------------------------------------
@@ -187,6 +190,27 @@ class DbasRestoreTask(TaskScheduler):
             self.channel_reattach_mode = ChannelReattachMode.coerce(
                 config["channel_reattach_mode"]
             )
+
+    @classmethod
+    def validate_run_parameters(cls, parameters: Optional[dict]) -> None:
+        """Refuse a caller-chosen ``artifact_path`` on a manual run (bead iuf0f).
+
+        Both HTTP restore routes stage their artifact in the private restore
+        pool and hand it to the engine in-process; neither the frontend nor the
+        MCP sidecar sends ``artifact_path`` to ``POST /api/tasks/{id}/run``. A
+        path arriving there would bypass the saved-restore snapshot binding and,
+        with ``cleanup_artifact`` defaulting to True, name a file to delete.
+        The message is fixed and never echoes the supplied path.
+        """
+        if parameters and "artifact_path" in parameters:
+            raise ValueError(
+                "artifact_path cannot be supplied to a manual run; start a "
+                "restore from an upload or a saved backup instead"
+            )
+
+    # A schedule replays its stored parameters, so the same refusal keeps a
+    # path from being persisted on one and run later.
+    validate_schedule_parameters = validate_run_parameters
 
     # -- progress helpers ----------------------------------------------------
 
@@ -936,15 +960,45 @@ class DbasRestoreTask(TaskScheduler):
         )
 
     def _cleanup(self, artifact_path: Path) -> None:
-        """Delete the temp artifact on completion/failure (best-effort)."""
+        """Delete the temp artifact on completion/failure (best-effort).
+
+        Only a regular, non-symlink file whose resolved directory is inside the
+        private restore pool is ever removed (bead iuf0f). Anything else is
+        left in place with a warning, however the task was driven: the run
+        endpoint, a schedule, a config PATCH, or a direct call. The warning
+        names no path.
+        """
         if not self.cleanup_artifact:
             return
+        from restore_snapshot_storage import unlink_pool_file
+
         try:
-            if artifact_path.exists():
-                artifact_path.unlink()
-                logger.info("[DBAS-RESTORE] Cleaned up temp artifact")
+            from routers.backup import dbas_restore_pool_dir
+
+            pool = dbas_restore_pool_dir()
+        except Exception as exc:
+            logger.warning(
+                "[DBAS-RESTORE] Refusing to clean up artifact: restore pool "
+                "unavailable (%s)", type(exc).__name__,
+            )
+            return
+        try:
+            removed = unlink_pool_file(pool, artifact_path)
+        except FileNotFoundError:
+            return
         except OSError as exc:
-            logger.warning("[DBAS-RESTORE] Failed to clean up temp artifact: %s", exc)
+            logger.warning(
+                "[DBAS-RESTORE] Failed to clean up temp artifact (%s)",
+                type(exc).__name__,
+            )
+            return
+        if removed:
+            logger.info("[DBAS-RESTORE] Cleaned up temp artifact")
+        else:
+            logger.warning(
+                "[DBAS-RESTORE] Refusing to clean up an artifact outside the "
+                "private restore pool (not a regular in-pool file)"
+            )
 
     def _cleanup_decrypted(self, decrypted_path: Path) -> None:
         """Delete the transient DECRYPTED plaintext temp (always, best-effort).
