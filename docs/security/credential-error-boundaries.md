@@ -70,6 +70,27 @@ normalization/apply exception-source work in PR #1047 remains separate. This is
 not a blanket credential-safety claim for every error in these routers or the
 entire application. No schema/dependency migration is required.
 
+## Upstream Dispatcharr error details
+
+Fixes: `enhancedchannelmanager-0tdde`.
+
+`dispatcharr_client.upstream_http_exception` maps a Dispatcharr 4xx to an ECM
+400 or 404. Its `detail` is never the raw response body. A DRF-style body keeps
+its field names (nested fields as dotted paths, at most three levels) with each
+string message scrubbed: whole URLs become `[URL omitted]`, provider query
+credentials (`username=`, `password=`, `token=` and similar, with or without a
+scheme) are masked, and the result passes through `redact_log_diagnostic`.
+Messages are capped at 200 characters and the detail at 500. A field named like
+a credential (`password`, `username`, `token`, ...) relays only DRF's canonical
+wording such as "This field is required."; any other message for it becomes
+"Dispatcharr rejected this value." Non-string leaves are dropped. HTML, plain
+text, empty bodies and shapes with nothing safe left become a fixed message per
+status, for example "Dispatcharr rejected the request (HTTP 400).".
+`upstream_error_detail` gives other surfaces (the channel-group restore
+warnings, the EPG grid passthrough) the same mapping. The "rejected by
+Dispatcharr" warnings at each caller log the exception through
+`redact_log_diagnostic`.
+
 ## Verification
 
 `backend/tests/security/test_credential_error_boundaries.py` crosses ASGI save,

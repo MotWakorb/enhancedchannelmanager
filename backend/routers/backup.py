@@ -77,7 +77,7 @@ from dbas.importers.logos import MAX_LOGO_BYTES, remote_logo_url, safe_logo_base
 from dbas.restore_contracts import ChannelReattachMode
 from dbas.importers.settings_agents import is_safe_setting_key
 from database import close_db, get_engine, get_session, init_db, JOURNAL_DB_FILE
-from dispatcharr_client import get_client, reset_client
+from dispatcharr_client import get_client, reset_client, upstream_error_detail
 from yaml_safety import (
     BACKUP_MAX_NODES,
     LEGACY_MAX_NODES,
@@ -7000,8 +7000,11 @@ async def _restore_channel_groups(items: list) -> dict:
             await client.create_channel_group(name)
             existing_names.add(name)
             created += 1
-        except Exception as e:
-            warnings.append("Failed to create channel group %s: %s" % (name, e))
+        except Exception as e:  # noqa: BLE001 - one group's failure is a warning, not an abort
+            # Never the raw exception: it carries Dispatcharr's response body
+            # (enhancedchannelmanager-0tdde).
+            reason = upstream_error_detail(e) or "check server logs for details"
+            warnings.append("Failed to create channel group %s: %s" % (name, reason))
     logger.info("[BACKUP] Channel groups restore: created %d new groups, kept %d existing", created, len(existing))
     return {"warnings": warnings}
 

@@ -166,9 +166,11 @@ class TestCreateChannel:
             })
 
         assert response.status_code == 400
-        detail = response.json()["detail"]
-        assert "channel_group_id" in detail
-        assert "does not exist" in detail
+        # Pinned exactly: the detail is the field -> message mapping, not the
+        # raw JSON envelope (enhancedchannelmanager-0tdde).
+        assert response.json()["detail"] == (
+            'channel_group_id: Invalid pk "999" - object does not exist.'
+        )
 
     @pytest.mark.asyncio
     async def test_genuine_server_error_still_500(self, async_client):
@@ -274,9 +276,11 @@ class TestUpdateChannel:
             response = await async_client.patch("/api/channels/1", json={"channel_group_id": 999})
 
         assert response.status_code == 400
-        detail = response.json()["detail"]
-        assert "channel_group_id" in detail
-        assert "does not exist" in detail
+        # Pinned exactly: the detail is the field -> message mapping, not the
+        # raw JSON envelope (enhancedchannelmanager-0tdde).
+        assert response.json()["detail"] == (
+            'channel_group_id: Invalid pk "999" - object does not exist.'
+        )
 
     @pytest.mark.asyncio
     async def test_genuine_server_error_still_500(self, async_client):
