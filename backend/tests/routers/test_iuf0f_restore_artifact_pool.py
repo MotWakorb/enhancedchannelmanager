@@ -134,6 +134,8 @@ class TestRunEndpointRefusesArtifactPath:
 
 class TestScheduleParametersRefuseArtifactPath:
     def test_task_validators_refuse_artifact_path(self):
+        # Opted in, so the engine also applies this to a manual schedule_id run.
+        assert DbasRestoreTask.validate_manual_schedule_replay is True
         for validator in (
             DbasRestoreTask.validate_run_parameters,
             DbasRestoreTask.validate_schedule_parameters,
@@ -195,12 +197,99 @@ async def test_manual_run_of_a_stored_schedule_with_artifact_path_is_refused(
         response = await async_client.post(_RUN_URL, json={"schedule_id": schedule.id})
 
     body = response.json()
-    assert response.status_code == 422 or body.get("success") is False
+    # The run endpoint returns the engine's TaskResult: a refused, failed run.
+    assert response.status_code == 200
+    assert body["success"] is False
+    assert "artifact_path cannot be supplied to a manual run" in body["message"]
     _no_path_in(json.dumps(body), outside)
     execute.assert_not_called()
     assert not any(cfg.get("artifact_path") for cfg in applied)
     assert instance.artifact_path is None
     assert outside.read_bytes() == _JUNK
+
+
+@pytest.mark.asyncio
+async def test_manual_replay_validation_is_opt_in_for_channel_pipeline():
+    """R1: auto_creation's stale-selection audit record keeps its manual origin.
+
+    Only tasks that opt in (``validate_manual_schedule_replay``) get their
+    stored row validated by the engine on a manual Run Now. ChannelPipelineTask
+    does not: its own boundary records the stale selection as a ``manual`` run
+    of schedule 22, which the engine-level check used to turn into a
+    ``scheduled_selected`` run with no schedule.
+    """
+    from selected_pipeline_rules import SelectedRuleValidationError
+    from task_engine import TaskEngine
+    from tasks.channel_pipeline import ChannelPipelineTask
+
+    assert ChannelPipelineTask.validate_manual_schedule_replay is False
+    error = SelectedRuleValidationError(
+        "selected_rules_not_runnable",
+        "Every selected rule must be runnable",
+        issues=[{"rule_id": 7, "rule_name": "D", "reason": "disabled"}],
+    )
+    pipeline = AsyncMock()
+    pipeline.start_selected_execution.return_value = 61
+    task = ChannelPipelineTask()
+    registry = MagicMock()
+    registry.get_task_instance.return_value = task
+    with patch("task_engine.get_registry", return_value=registry), patch(
+        "selected_pipeline_rules.load_selected_rule_snapshots", side_effect=error
+    ), patch(
+        "channel_pipeline_engine.get_channel_pipeline_engine", return_value=pipeline
+    ), patch("task_engine.log_entry"), patch.object(
+        TaskEngine, "_notify_task_result", AsyncMock()
+    ), patch("task_engine.get_session", MagicMock()):
+        result = await TaskEngine()._execute_task(
+            "auto_creation",
+            triggered_by="manual",
+            parameters={"rule_ids": [4, 7]},
+            schedule_id=22,
+        )
+
+    assert result.success is False
+    kwargs = pipeline.start_selected_execution.await_args.kwargs
+    assert kwargs["triggered_by"] == "manual"
+    assert kwargs["execution_origin"]["schedule_id"] == 22
+
+
+@pytest.mark.asyncio
+async def test_upload_restore_route_passes_the_pool_binding_end_to_end(
+    async_client, pool, monkeypatch
+):
+    """Route -> real engine -> real _execute_run, no task or engine mocks.
+
+    The upload route stages into the pool, so the run gets past the binding
+    and fails later, on the invalid zip, never with the pool refusal.
+    """
+    from task_engine import TaskEngine
+
+    scheduled = []
+    real_create_task = asyncio.create_task
+
+    def capture(coro, *args, **kwargs):
+        task = real_create_task(coro, *args, **kwargs)
+        scheduled.append(task)
+        return task
+
+    monkeypatch.setattr(backup.asyncio, "create_task", capture)
+    engine = TaskEngine()
+    with patch("task_engine.get_engine", return_value=engine), patch.object(
+        TaskEngine, "_notify_task_result", AsyncMock()
+    ):
+        response = await async_client.post(
+            "/api/backup/restore-dbas",
+            files={"file": ("artifact.zip", b"PK\x03\x04 not a zip", "application/zip")},
+        )
+        assert response.status_code == 200
+        assert len(scheduled) == 1
+        (result,) = await asyncio.gather(*scheduled)
+
+    assert result is not None
+    assert result.success is False
+    assert "private restore pool" not in result.message
+    assert "missing" not in result.message.lower()
+    assert list(pool.iterdir()) == []  # in-pool upload temp cleaned up
 
 
 # ---------------------------------------------------------------------------

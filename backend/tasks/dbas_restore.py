@@ -231,9 +231,10 @@ class DbasRestoreTask(TaskScheduler):
             )
 
     # A schedule replays its stored parameters, so the same refusal keeps a
-    # path from being persisted on one and run later. The engine also applies
-    # it to a manual run that names a schedule_id.
+    # path from being persisted on one and run later. Opting in below makes
+    # the engine also apply it to a manual run that names a schedule_id.
     validate_schedule_parameters = validate_run_parameters
+    validate_manual_schedule_replay = True
 
     @classmethod
     def validate_task_config(cls, config: Optional[dict]) -> None:

@@ -1152,11 +1152,18 @@ class TaskEngine:
                 return None
 
             # A manual "run now" with schedule_id replays a stored row, which may
-            # predate the task's validator, so it is validated too (bead iuf0f).
-            # It is checked as stored, BEFORE prepare_invocation_parameters: a
-            # task may narrow a manual replay there (dbas_sync drops apply
-            # authority), and the stored row is what must be valid.
-            if triggered_by != "scheduled" and schedule_id is not None:
+            # predate the task's validator. Tasks that opt in
+            # (validate_manual_schedule_replay; dbas_restore only, bead iuf0f)
+            # have that row validated as stored, BEFORE
+            # prepare_invocation_parameters. Other tasks keep their own
+            # manual-replay semantics: channel_pipeline audits a stale
+            # selection as a manual run of that schedule, and dbas_sync
+            # turns any replay into a preview.
+            if (
+                triggered_by != "scheduled"
+                and schedule_id is not None
+                and getattr(instance, "validate_manual_schedule_replay", False) is True
+            ):
                 validation_result = await validate_stored_schedule_parameters(
                     parameters
                 )

@@ -437,6 +437,14 @@ class TaskScheduler(ABC):
     # table) — those are neither persisted nor hydrated.
     persist_config: bool = True
 
+    # Whether the engine applies validate_schedule_parameters to a stored
+    # schedule row replayed by a MANUAL run (Run Now with schedule_id), not
+    # only to a scheduled run. Opt-in: tasks own their manual-replay
+    # semantics (channel_pipeline records stale selections at its own
+    # boundary; dbas_sync turns a replay into a preview). dbas_restore opts
+    # in so a pre-existing row cannot replay an artifact_path (bead iuf0f).
+    validate_manual_schedule_replay: bool = False
+
     def get_config(self) -> dict:
         """
         Get task-specific configuration.

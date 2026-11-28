@@ -1233,6 +1233,54 @@ async def test_schedule_apply_confirmation_cannot_authorize_manual_run_now(
 
 
 @pytest.mark.asyncio
+async def test_manual_run_now_of_an_unconfirmed_stored_schedule_still_previews(
+    _wire_db, _clean_registry, _fresh_semaphore
+):
+    """A stored row without confirm_apply is not re-validated on Run Now.
+
+    Manual schedule-replay validation is opt-in per task (bead iuf0f opts in
+    dbas_restore only). Sync keeps its existing behaviour: Run Now of any
+    stored row is a preview, never a refusal.
+    """
+    from task_engine import TaskEngine
+
+    assert dbas_sync.DbasSyncTask.validate_manual_schedule_replay is False
+    registry = _clean_registry
+    session = _wire_db()
+    target = _make_target(session, name="replica-1")
+    task_id = dbas_sync.sync_task_id_for(target.id)
+    schedule = TaskSchedule(
+        task_id=task_id,
+        name="legacy unconfirmed row",
+        enabled=True,
+        schedule_type="interval",
+        interval_seconds=3600,
+        parameters=json.dumps(
+            {"cloud_credential_version": target.credential_version}
+        ),
+    )
+    session.add(schedule)
+    session.commit()
+    schedule_id = schedule.id
+    session.close()
+    _startup(registry)
+
+    confirmations = []
+
+    async def _fake_run_sync(_target, *, confirm_apply=False, **_kwargs):
+        confirmations.append(confirm_apply)
+        return RestoreReport(is_dry_run=not confirm_apply)
+
+    engine = TaskEngine()
+    with patch.object(dbas_sync, "run_sync", side_effect=_fake_run_sync):
+        result = await engine.run_task(task_id, schedule_id=schedule_id)
+
+    assert result.success is True
+    assert result.details["is_dry_run"] is True
+    assert confirmations == [False]
+
+
+@pytest.mark.asyncio
 async def test_explicit_manual_apply_confirmation_still_authorizes_current_run(
     _wire_db, _clean_registry, _fresh_semaphore
 ):

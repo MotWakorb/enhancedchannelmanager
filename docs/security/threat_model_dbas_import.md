@@ -85,10 +85,13 @@ refusal:
   `artifact_path` here, so `DbasRestoreTask.validate_run_parameters` refuses
   the key outright with `422`. For a privileged task the endpoint returns `503`
   and does not start the task when the registry is unavailable to validate.
-- Schedules: the same validator guards schedule writes. The engine also applies
+- Schedules: the same validator guards schedule writes. `dbas_restore` also
+  opts in (`validate_manual_schedule_replay = True`) to having the engine apply
   it, before any task-specific narrowing, to a manual run that names a
   `schedule_id`, so a row stored before the validator existed cannot replay a
-  path.
+  path. The check is opt-in per task, not applied to every task: other tasks
+  keep their own manual-replay semantics (`dbas_sync` replays as a preview).
+  Even without it, the execute-time binding above would refuse such a path.
 - `PATCH /api/tasks/dbas_restore`: `validate_task_config` refuses a non-null
   `artifact_path` and `confirm_apply: true` with `422`. The editor's null/false
   baseline is still accepted.
