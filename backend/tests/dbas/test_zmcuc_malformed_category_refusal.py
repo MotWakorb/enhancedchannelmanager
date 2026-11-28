@@ -85,6 +85,7 @@ def test_an_absent_category_still_decodes_as_empty(tmp_path):
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("restore_pool_is_tmp_path")
 @pytest.mark.parametrize("confirm_apply", [False, True], ids=["preview", "apply"])
 async def test_a_malformed_category_fails_preview_and_apply_before_any_destination_call(
     tmp_path, confirm_apply
