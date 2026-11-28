@@ -327,6 +327,10 @@ describe('DbasRestoreSavedModal', () => {
 
     expect(await screen.findByRole('button', { name: /back to options/i })).toBeEnabled();
     expect(screen.queryByRole('button', { name: /apply these changes/i })).not.toBeInTheDocument();
+    // ...and the page says why, rather than leaving Apply silently missing.
+    if ('destination_unreadable' in over) {
+      expect(screen.getByTestId('rcs-destination-unreadable')).toHaveTextContent(/could not be read safely/i);
+    }
   });
 
   it('offers a way back to the options from a dry-run result', async () => {

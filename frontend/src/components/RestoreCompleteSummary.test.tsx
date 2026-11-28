@@ -278,6 +278,22 @@ describe('RestoreCompleteSummary — tri-state outcome banner', () => {
     render(<RestoreCompleteSummary report={dryRunReport()} mode="dry-run" />);
     expect(screen.queryByTestId('rcs-outcome-banner')).not.toBeInTheDocument();
     expect(screen.queryByTestId('rcs-preflight-refused')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('rcs-destination-unreadable')).not.toBeInTheDocument();
+  });
+
+  it('explains an unreadable-destination preview and withholds the untrusted plan (bead lfv4g)', () => {
+    const report = dryRunReport({ destination_unreadable: 'HTTP 401 from the destination' });
+    render(<RestoreCompleteSummary report={report} mode="dry-run" />);
+
+    const banner = screen.getByTestId('rcs-destination-unreadable');
+    expect(banner).toHaveTextContent(/could not be read safely/i);
+    expect(banner).toHaveTextContent(/can.t be trusted/i);
+    expect(banner).toHaveTextContent(/Apply is unavailable/i);
+    expect(banner).toHaveTextContent(/reachable/i);
+    expect(banner).toHaveTextContent('HTTP 401 from the destination');
+    expect(screen.queryByTestId('rcs-preflight-refused')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('rcs-empty')).not.toBeInTheDocument();
+    expect(screen.queryByTestId(/^rcs-category-/)).not.toBeInTheDocument();
   });
 
   it.each(['dry-run', 'applied'] as const)(
