@@ -227,6 +227,7 @@ def network(preparer, monkeypatch):
     fetch_globals = preparer.fetch_input.__globals__
     monkeypatch.setitem(fetch_globals, "urlopen", open_url)
     monkeypatch.setattr(fetch_globals["time"], "sleep", waits.append)
+    monkeypatch.setattr(fetch_globals["random"], "uniform", lambda _low, _high: 0.0)
     return calls, waits, routes
 
 
@@ -236,16 +237,18 @@ DATA = b"exact reviewed source bytes\n" * 64
 
 
 @pytest.mark.parametrize(
-    "failure",
+    ("failure", "primary_attempts"),
     [
-        URLError(OSError(101, "Network is unreachable")),
-        HTTPError(PRIMARY_URL, 404, "Not Found", {}, None),
-        HTTPError(PRIMARY_URL, 503, "Service Unavailable", {}, None),
+        # enhancedchannelmanager-3t6n3: Errno 101 is a transport interruption
+        # and now uses the shared 3 attempts before the next route.
+        (URLError(OSError(101, "Network is unreachable")), 3),
+        (HTTPError(PRIMARY_URL, 404, "Not Found", {}, None), 1),
+        (HTTPError(PRIMARY_URL, 503, "Service Unavailable", {}, None), 3),
     ],
     ids=["network-unreachable", "http-404", "http-503"],
 )
 def test_failed_primary_fetch_falls_back_to_the_next_pinned_mirror(
-    preparer, network, tmp_path, capsys, failure
+    preparer, network, tmp_path, capsys, failure, primary_attempts
 ):
     calls, waits, routes = network
     routes.update({PRIMARY_URL: failure, MIRROR_URL: DATA})
@@ -253,7 +256,6 @@ def test_failed_primary_fetch_falls_back_to_the_next_pinned_mirror(
     used = preparer.fetch_pinned(_row(DATA, PRIMARY_URL, MIRROR_URL), target)
     assert used == MIRROR_URL
     assert target.read_bytes() == DATA
-    primary_attempts = 3 if getattr(failure, "code", None) == 503 else 1
     assert calls == [PRIMARY_URL] * primary_attempts + [MIRROR_URL]
     assert waits == [1, 2][: primary_attempts - 1]
     out = capsys.readouterr().out
@@ -309,7 +311,8 @@ def test_mirror_identity_mismatch_after_primary_outage_is_fatal(
             _row(DATA, PRIMARY_URL, MIRROR_URL, third), tmp_path / "input"
         )
     assert MIRROR_URL in str(failure.value) and third not in str(failure.value)
-    assert calls == [PRIMARY_URL, MIRROR_URL]
+    # Primary: three transport attempts. Mirror: wrong bytes, once, fatal.
+    assert calls == [PRIMARY_URL] * 3 + [MIRROR_URL]
 
 
 def test_every_route_failing_reports_each_route(preparer, network, tmp_path):
@@ -326,7 +329,7 @@ def test_every_route_failing_reports_each_route(preparer, network, tmp_path):
     message = str(failure.value)
     assert message.startswith("fetch failed on all 2 pinned routes")
     assert PRIMARY_URL in message and MIRROR_URL in message
-    assert calls == [PRIMARY_URL, MIRROR_URL] and not target.exists()
+    assert calls == [PRIMARY_URL] * 3 + [MIRROR_URL] and not target.exists()
 
 
 def test_receipt_records_the_route_actually_used(

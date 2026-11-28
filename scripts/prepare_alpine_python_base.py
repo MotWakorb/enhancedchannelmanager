@@ -12,9 +12,11 @@ import os
 import re
 import subprocess
 from pathlib import Path
-from urllib.request import Request, urlopen
+from urllib.parse import urlsplit
+from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from alpine_source_inputs import InputError, require
+from build_native_runtime import retry_transport
 from prepare_alpine_external_sources import validate_destinations
 from verify_alpine_external_sources import read_json, sha256
 from verify_alpine_python_base import (
@@ -30,9 +32,56 @@ from verify_alpine_python_base import (
     verify,
 )
 
-__all__ = ["RELEASE_KEY", "InputError", "fetch", "prepare", "verify_release"]
+__all__ = [
+    "RELEASE_KEY",
+    "InputError",
+    "SameOriginAuthorizationRedirect",
+    "fetch",
+    "prepare",
+    "safe_urlopen",
+    "verify_release",
+]
 REGISTRY = "https://registry-1.docker.io/v2/library/python/"
+TOKEN_URL = "https://auth.docker.io/token?service=registry.docker.io&scope=repository:library/python:pull"
 MEDIA = "application/vnd.oci.image.index.v1+json, application/vnd.oci.image.manifest.v1+json"
+DEFAULT_PORTS = {"http": 80, "https": 443}
+
+
+def _origin(url: str) -> tuple:
+    parts = urlsplit(url)
+    scheme = parts.scheme.lower()
+    return scheme, (parts.hostname or "").lower(), parts.port or DEFAULT_PORTS.get(scheme)
+
+
+class SameOriginAuthorizationRedirect(HTTPRedirectHandler):
+    """Follow redirects, but never send Authorization to a different origin.
+
+    urllib copies every header passed to ``Request(headers=...)`` onto the
+    redirected request. Registries answer blob GETs with a redirect to a
+    pre-signed storage URL on another host, which must not receive the
+    registry bearer token: it leaks a credential to a third party, and
+    S3-style stores reject a request that carries both an Authorization header
+    and a URL signature with HTTP 400 (enhancedchannelmanager-wjeo2).
+
+    A redirect to the same scheme, host and port stays inside the registry's
+    own trust boundary and keeps the token. Any other origin (another host,
+    subdomain, port or scheme) loses it, and once dropped it is never restored
+    on a later hop.
+    """
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        redirected = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if redirected is not None and _origin(redirected.full_url) != _origin(
+            req.full_url
+        ):
+            redirected.remove_header("Authorization")
+        return redirected
+
+
+def safe_urlopen(request: Request, *, timeout: float):
+    return build_opener(SameOriginAuthorizationRedirect()).open(
+        request, timeout=timeout
+    )
 
 
 def fetch(
@@ -53,20 +102,35 @@ def fetch(
         "fresh original Python input path required",
     )
     target.parent.mkdir(parents=True, exist_ok=True)
-    request = Request(
-        url,
-        headers={"User-Agent": "ECM-pinned-Python-base-source/1.0", **(headers or {})},
-    )
-    with urlopen(request, timeout=120) as response:
-        require(
-            response.status == 200, "successful original Python input response required"
+
+    def download(_attempt: int) -> None:
+        request = Request(
+            url,
+            headers={
+                "User-Agent": "ECM-pinned-Python-base-source/1.0",
+                **(headers or {}),
+            },
         )
-        count = 0
-        with target.open("xb") as stream:
-            while data := response.read(1024 * 1024):
-                count += len(data)
-                require(count <= 512 * 1024**2, "oversized Python source/OCI input")
-                stream.write(data)
+        with safe_urlopen(request, timeout=120) as response:
+            require(
+                response.status == 200,
+                "successful original Python input response required",
+            )
+            count = 0
+            with target.open("xb") as stream:
+                while data := response.read(1024 * 1024):
+                    count += len(data)
+                    require(
+                        count <= 512 * 1024**2, "oversized Python source/OCI input"
+                    )
+                    stream.write(data)
+
+    # The fresh-path check above makes any bytes at target this call's own
+    # partial download; drop them so a retry never resumes or appends.
+    retry_transport(
+        download, label=url, on_retry=lambda *_a: target.unlink(missing_ok=True)
+    )
+    # Integrity stays outside the retried operation: wrong bytes are fatal.
     require(
         sha256(target) == expected and (size is None or target.stat().st_size == size),
         "original Python input hash/size mismatch",
@@ -183,14 +247,15 @@ def prepare(architecture: str, output: Path, work: Path, receipt: Path) -> dict:
     work.mkdir(parents=True)
     acquisitions = []
     try:
-        request = Request(
-            "https://auth.docker.io/token?service=registry.docker.io&scope=repository:library/python:pull"
-        )
-        with urlopen(request, timeout=60) as response:
-            require(
-                response.status == 200, "public Python registry authorization failed"
-            )
-            token = json.loads(response.read(1024 * 1024))["token"]
+        def pull_token(_attempt: int) -> str:
+            with safe_urlopen(Request(TOKEN_URL), timeout=60) as response:
+                require(
+                    response.status == 200,
+                    "public Python registry authorization failed",
+                )
+                return json.loads(response.read(1024 * 1024))["token"]
+
+        token = retry_transport(pull_token, label=TOKEN_URL)
         require(
             isinstance(token, str) and bool(token), "missing public registry pull token"
         )

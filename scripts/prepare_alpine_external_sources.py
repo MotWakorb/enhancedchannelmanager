@@ -28,6 +28,7 @@ from alpine_source_inputs import (
     require,
 )
 from alpine_source_inventory import source_plan
+from build_native_runtime import retry_transport
 from verify_alpine_external_sources import (
     KEYS,
     OWNED_PENDING,
@@ -58,7 +59,12 @@ UPSTREAM_ROUTES = {
 
 
 class SourceFetchError(InputError):
-    """Acquisition failed; retain every attempted route without a silent retry."""
+    """Acquisition failed; retain every attempted route without a silent retry.
+
+    ``download_url`` retries transport interruptions only (shared
+    ``retry_transport`` policy) and records each one in its receipt. Route
+    fallback and wrong bytes are unchanged: neither is ever retried.
+    """
 
     def __init__(self, message: str, attempts: list[dict]):
         super().__init__(message)
@@ -87,28 +93,40 @@ def download_url(url: str, path: Path) -> dict:
         url.startswith("https://") and not path.exists() and not path.is_symlink(),
         "HTTPS and fresh download destination required",
     )
-    request = Request(
-        url, headers={"User-Agent": "ECM-exact-Alpine-source-builder/1.0"}
-    )
-    with urlopen(request, timeout=120) as response:
-        require(
-            response.status == 200 and response.url.startswith("https://"),
-            "successful HTTPS source response required",
+    retries = []
+
+    def download(_attempt: int) -> dict:
+        request = Request(
+            url, headers={"User-Agent": "ECM-exact-Alpine-source-builder/1.0"}
         )
-        size = 0
-        with path.open("xb") as target:
-            while data := response.read(1024 * 1024):
-                size += len(data)
-                require(size <= 512 * 1024**2, "oversized source/APK download")
-                target.write(data)
-        return {
-            "url": url,
-            "final_url": response.url,
-            "status": response.status,
-            "headers": dict(response.headers),
-            "size": size,
-            "sha256": sha256(path),
-        }
+        with urlopen(request, timeout=120) as response:
+            require(
+                response.status == 200 and response.url.startswith("https://"),
+                "successful HTTPS source response required",
+            )
+            size = 0
+            with path.open("xb") as target:
+                while data := response.read(1024 * 1024):
+                    size += len(data)
+                    require(size <= 512 * 1024**2, "oversized source/APK download")
+                    target.write(data)
+            return {
+                "url": url,
+                "final_url": response.url,
+                "status": response.status,
+                "headers": dict(response.headers),
+                "size": size,
+                "sha256": sha256(path),
+            }
+
+    def discard_partial(attempt: int, error: BaseException) -> None:
+        # Transport retries are recorded in the receipt, never silent, and
+        # restart from an empty file. A final failure keeps its partial file.
+        retries.append({"attempt": attempt, "error": str(error)})
+        path.unlink(missing_ok=True)
+
+    record = retry_transport(download, label=url, on_retry=discard_partial)
+    return {**record, "transport_retries": retries}
 
 
 def fetch_source(origin: str, filename: str, expected: str, target: Path) -> dict:

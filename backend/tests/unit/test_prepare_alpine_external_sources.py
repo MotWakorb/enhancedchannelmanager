@@ -191,6 +191,113 @@ def test_even_an_authorized_upstream_route_cannot_hide_authentication_failure(
     assert len(calls) == 1
 
 
+class _Source:
+    status = 200
+    headers = {"Content-Type": "application/gzip"}
+
+    def __init__(self, url, chunks):
+        self.url = url
+        self.chunks = list(chunks)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        pass
+
+    def read(self, size=-1):
+        if not self.chunks:
+            return b""
+        chunk = self.chunks.pop(0)
+        if isinstance(chunk, BaseException):
+            raise chunk
+        return chunk
+
+
+def test_download_retries_transport_failure_from_an_empty_file_and_records_it(
+    producer, tmp_path, monkeypatch
+):
+    # enhancedchannelmanager-3t6n3: retries are transport-only and are recorded
+    # in the receipt, so they are never silent.
+    from urllib.error import URLError
+
+    data = b"exact source archive bytes"
+    url = "https://distfiles.alpinelinux.org/distfiles/v3.24/source.tar.gz"
+    path = tmp_path / "source.tar.gz"
+    calls, waits = [], []
+
+    def urlopen(request, **kwargs):
+        calls.append(request.full_url)
+        if len(calls) == 1:
+            raise URLError(OSError(113, "No route to host"))
+        if len(calls) == 2:
+            return _Source(url, [b"partial-", ConnectionResetError("reset")])
+        return _Source(url, [data])
+
+    monkeypatch.setattr(producer, "urlopen", urlopen)
+    monkeypatch.setattr("time.sleep", waits.append)
+    monkeypatch.setattr("random.uniform", lambda _low, _high: 0.0)
+    record = producer.download_url(url, path)
+    assert calls == [url] * 3 and waits == [1, 2]
+    assert path.read_bytes() == data
+    assert record["size"] == len(data)
+    assert record["sha256"] == hashlib.sha256(data).hexdigest()
+    assert [r["attempt"] for r in record["transport_retries"]] == [1, 2]
+    assert "No route to host" in record["transport_retries"][0]["error"]
+
+
+def test_download_without_transport_failure_records_no_retries(
+    producer, tmp_path, monkeypatch
+):
+    url = "https://distfiles.alpinelinux.org/distfiles/v3.24/source.tar.gz"
+    monkeypatch.setattr(
+        producer, "urlopen", lambda request, **_k: _Source(url, [b"bytes"])
+    )
+    monkeypatch.setattr("time.sleep", lambda *_a: pytest.fail("success retried"))
+    record = producer.download_url(url, tmp_path / "source.tar.gz")
+    assert record["transport_retries"] == []
+
+
+def test_truncated_source_failing_sha512_is_not_retried_or_rerouted(
+    producer, tmp_path, monkeypatch
+):
+    data = b"exact source archive bytes"
+    calls = []
+
+    def urlopen(request, **kwargs):
+        calls.append(request.full_url)
+        return _Source(request.full_url, [data[:-5]])
+
+    monkeypatch.setattr(producer, "urlopen", urlopen)
+    monkeypatch.setattr(
+        "time.sleep", lambda *_a: pytest.fail("SHA512 mismatch was retried")
+    )
+    with pytest.raises(producer.SourceFetchError, match="SHA512"):
+        producer.fetch_source(
+            "component",
+            "source.tar.gz",
+            hashlib.sha512(data).hexdigest(),
+            tmp_path / "source",
+        )
+    assert len(calls) == 1
+
+
+def test_download_http_404_is_not_retried(producer, tmp_path, monkeypatch):
+    from urllib.error import HTTPError
+
+    calls = []
+
+    def urlopen(request, **kwargs):
+        calls.append(request.full_url)
+        raise HTTPError(request.full_url, 404, "Not Found", {}, None)
+
+    monkeypatch.setattr(producer, "urlopen", urlopen)
+    monkeypatch.setattr("time.sleep", lambda *_a: pytest.fail("404 retried"))
+    with pytest.raises(HTTPError):
+        producer.download_url("https://official.example/s.tar.gz", tmp_path / "s")
+    assert len(calls) == 1
+
+
 @pytest.mark.parametrize(
     "which", ["output-exists", "work-exists", "overlap", "receipt-inside"]
 )
