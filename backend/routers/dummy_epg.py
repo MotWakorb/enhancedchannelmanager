@@ -804,7 +804,9 @@ async def export_dummy_epg_profiles_yaml():
             "profiles": export_profiles,
         }
 
-        yaml_str = yaml.dump(export_data, default_flow_style=False, sort_keys=False, allow_unicode=True)
+        # safe_dump: the import reads with the bounded safe loader, which refuses
+        # any !!python tag the full dumper could write (bead …-zmcuc).
+        yaml_str = yaml.safe_dump(export_data, default_flow_style=False, sort_keys=False, allow_unicode=True)
         return PlainTextResponse(
             content=yaml_str,
             media_type="text/yaml",

@@ -57,6 +57,16 @@ Common pre-flight failures:
 
 ---
 
+## "Backup category '...' could not be read as YAML"
+
+**Symptom:** The preview or restore fails with "Backup category '&lt;name&gt;' could not be read as YAML; the restore was refused rather than treating the category as empty."
+
+**Cause:** One of the archive's `categories/<name>.yaml` files is present but is not valid YAML, or is not UTF-8. Older ECM builds read such a file as an empty category, so the preview showed zero rows for it and the restore skipped it without saying so. ECM now refuses the whole restore instead. Nothing was changed, and **Apply these changes** is not offered.
+
+**Fix:** Restore from another backup. An artifact ECM produced and that passed its integrity check should never hit this; if one does, keep the artifact and report it.
+
+---
+
 ## A logo entry reports failed, not the whole restore
 
 **Symptom:** The restore-complete report shows a logo entry with

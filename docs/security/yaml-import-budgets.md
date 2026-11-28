@@ -119,8 +119,25 @@ measurable RSS growth.
   checked before any database session or upstream client call.
 - DBAS decode raises `ArtifactCategoryRefused`, naming the category. The restore
   task fails in preflight, before `get_client()`, any destination read or any
-  orchestrator call. It is never treated as a silently empty category. A
-  malformed category member still decodes as empty, as before.
+  orchestrator call. It is never treated as a silently empty category. Since
+  bead `zmcuc` the same refusal covers a category member that is present but
+  does not parse as safe YAML or is not UTF-8 ("could not be read as YAML; the
+  restore was refused rather than treating the category as empty"). It used to
+  decode as empty, so a preview showed zero rows and Apply skipped the
+  category. Preview and apply fail identically, so a refused preview offers no
+  Apply. An absent or empty member still decodes as an empty category.
+- Every YAML file ECM writes for a reader is dumped with `yaml.safe_dump`: the
+  DBAS categories, the legacy export, the tag, normalization, dummy EPG and
+  auto-creation exports, and the debug bundle's `rules.yaml` and
+  `normalization_rules.yaml`. Every reader is a safe loader, so the full
+  dumper's `!!python/...` tags could only ever be refused on the way back in.
+  A value SafeDumper cannot write (an Enum, Path, Decimal or UUID) fails the
+  backup or export when it is created with `BackupNotRestorableError`
+  (`reason="unrepresentable"`), naming the DBAS category or legacy section and
+  the value's type, and no file is written. `GET /api/backup/export` returns
+  500 for this case (its detail is masked; the message is in the server log),
+  413 for a size refusal. ECM's settings are gathered with
+  `model_dump(mode="json")`.
 - Backup creation is a restorability preflight. Before each DBAS category is
   dumped, `measure_object` walks the redacted object and applies the restore
   side's exact budgets. It counts one node per mapping, sequence and scalar
@@ -170,6 +187,17 @@ measurable RSS growth.
   and node refusals failing the restore task before any destination call.
 - `backend/tests/integration/test_pipeline_yaml_editor.py` preserves the
   stricter editor contract.
+- `backend/tests/routers/test_zmcuc_safe_yaml_export.py`: an Enum, Path,
+  Decimal or UUID failing the DBAS backup, the backup task, the legacy export,
+  the export route and the scheduled YAML backup with no file written; settings
+  gathered as JSON-native values; the settings field-type audit (every field set
+  to a non-default value, every leaf a type SafeDumper writes) with round trips
+  through the legacy and DBAS settings restores; a legacy export of every DB
+  section round-tripping through `/restore-yaml`.
+- `backend/tests/dbas/test_zmcuc_malformed_category_refusal.py`: unparseable,
+  non-UTF-8 and python-tagged members refused at every decode seam, empty and
+  absent members still empty, and a refused preview and apply failing before
+  any destination call.
 
 A valid backup exceeding these limits needs an explicitly reviewed limit
 increase and a regression fixture. Removing a limit is not a recovery path.

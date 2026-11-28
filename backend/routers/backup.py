@@ -1861,15 +1861,95 @@ def _count_unresolved_epg_links(channels) -> int:
 class BackupNotRestorableError(Exception):
     """ECM produced YAML that its own restore would refuse, so it is not written.
 
+    Two causes, told apart by ``reason``:
+
+    * ``"limit"``: the export exceeds a structure budget (a ``YamlSafetyError``).
+    * ``"unrepresentable"``: the export holds a value ``yaml.safe_dump`` cannot
+      write (a ``RepresenterError``), such as an Enum, Path, Decimal or UUID.
+      The full dumper would have written a ``!!python/...`` tag that the safe
+      loader every restore uses refuses (bead ``enhancedchannelmanager-zmcuc``).
+
+    The message is fixed text: the subject, the limit or the offending value's
+    TYPE name, never the value itself.
+
     Attributes:
         category: The DBAS category name, or ``None`` for a legacy YAML export.
+        reason: ``"limit"`` or ``"unrepresentable"``.
     """
 
-    def __init__(self, subject: str, exc: YamlSafetyError, category: Optional[str] = None):
+    def __init__(
+        self,
+        subject: str,
+        exc: YamlSafetyError | yaml.representer.RepresenterError,
+        category: Optional[str] = None,
+    ):
         self.category = category
-        super().__init__(
-            limit_message(subject, "backup", exc) + "; ECM would refuse to restore it"
-        )
+        if isinstance(exc, YamlSafetyError):
+            self.reason = "limit"
+            message = limit_message(subject, "backup", exc)
+        else:
+            self.reason = "unrepresentable"
+            message = "%s contains a %s value that YAML cannot write safely" % (
+                subject, _unrepresentable_type_name(exc),
+            )
+        super().__init__(message + "; ECM would refuse to restore it")
+
+
+def _unrepresentable_type_name(exc: yaml.representer.RepresenterError) -> str:
+    """The type name of the value a ``RepresenterError`` was raised for.
+
+    PyYAML raises ``RepresenterError("cannot represent an object", data)``.
+    """
+    if len(exc.args) > 1:
+        return type(exc.args[1]).__name__
+    return "unknown"
+
+
+def _unrepresentable_section(export_data) -> Optional[str]:
+    """Name the legacy export section holding a value SafeDumper cannot write.
+
+    Only called after a dump has already failed, so dumping each section again
+    costs nothing on the success path. Uses the dumper itself rather than a
+    copy of its type table, so the two cannot disagree.
+    """
+    if not isinstance(export_data, dict):
+        return None
+    candidates = []
+    if "settings" in export_data:
+        candidates.append(("settings", export_data["settings"]))
+    for container in ("database", "dispatcharr"):
+        block = export_data.get(container)
+        if isinstance(block, dict):
+            candidates.extend(block.items())
+    for name, value in candidates:
+        try:
+            yaml.safe_dump(value)
+        except yaml.representer.RepresenterError:
+            return str(name)
+    return None
+
+
+def _safe_dump_export(obj, subject: str, category: Optional[str] = None) -> str:
+    """Serialize an export with ``yaml.safe_dump``, refusing what restore cannot read.
+
+    Every reader of ECM's exports is a safe loader (``safe_load_bounded``), so
+    the full ``yaml.dump`` could only ever produce ``!!python/...`` tags that
+    restore refuses. ``safe_dump`` raises instead, and that becomes a loud
+    creation-time failure naming the category (DBAS) or section (legacy).
+
+    Raises:
+        BackupNotRestorableError: ``obj`` holds a value SafeDumper cannot write.
+    """
+    try:
+        return yaml.safe_dump(obj, default_flow_style=False, sort_keys=False, allow_unicode=True)
+    except yaml.representer.RepresenterError as exc:
+        if category is None:
+            section = _unrepresentable_section(obj)
+            if section is not None:
+                subject = "%s section '%s'" % (subject, section)
+        error = BackupNotRestorableError(subject, exc, category)
+        logger.error("[BACKUP] %s", error)
+        raise error from exc
 
 
 def _verify_restorable_export(
@@ -1983,6 +2063,7 @@ async def _gather_redacted_categories(
             include_credentials=include_credentials,
             exempt_identity_keys=exempt,
             verify_restorable=False,
+            category=key,
         )
         subject = "Backup category '%s'" % key
         # ECM's own output, parsed only to redact it. The credential path dumps
@@ -2029,9 +2110,7 @@ async def _gather_redacted_categories(
             if key == "channels":
                 unresolved_epg_links = _count_unresolved_epg_links(section_value)
         _verify_restorable_export(redacted, subject, key, max_nodes=BACKUP_MAX_NODES)
-        out["%s.yaml" % key] = yaml.dump(
-            redacted, default_flow_style=False, sort_keys=False, allow_unicode=True
-        )
+        out["%s.yaml" % key] = _safe_dump_export(redacted, subject, key)
     return out, sorted(degraded), unresolved_epg_links
 
 
@@ -5137,7 +5216,11 @@ def _gather_settings(include_credentials: bool = False) -> dict:
     test_a_restore_preserves_the_working_url_the_producer_redacted``.
     """
     settings = get_settings()
-    data = settings.model_dump()
+    # JSON mode (bead …-zmcuc): an Enum, Path, Decimal, UUID or datetime field
+    # becomes the plain string the settings file itself stores, so the export
+    # dumper never meets a Python-only type. Every current field is already
+    # JSON-native, which tests/routers/test_zmcuc_safe_yaml_export.py pins.
+    data = settings.model_dump(mode="json")
     if not include_credentials:
         # Redact credentials — the export is for review/portability, not secret storage
         for key in _SETTINGS_CREDENTIAL_FIELDS:
@@ -5885,12 +5968,19 @@ async def build_yaml_export(
     include_credentials: bool = False,
     exempt_identity_keys: frozenset = frozenset(),
     verify_restorable: bool = True,
+    category: Optional[str] = None,
 ) -> str:
     """Build a YAML export string, optionally limited to specific sections.
 
     ``verify_restorable`` refuses (:class:`BackupNotRestorableError`) an export
     the restore routes would refuse, so ECM never writes one. Only the DBAS
     gather turns it off, because it verifies each category's final bytes itself.
+
+    The document is written with ``yaml.safe_dump`` (bead …-zmcuc), so a value
+    the safe loader could not read back fails here with
+    :class:`BackupNotRestorableError` whatever ``verify_restorable`` says.
+    ``category`` names the DBAS category in that message; a legacy export names
+    the offending section instead.
 
     If sections is None, all sections are included. Otherwise only the
     specified section keys (from RESTORABLE_SECTIONS) are included.
@@ -5958,7 +6048,9 @@ async def build_yaml_export(
 
     if verify_restorable:
         _verify_restorable_export(export_data, "YAML export")
-    return yaml.dump(export_data, default_flow_style=False, sort_keys=False, allow_unicode=True)
+    if category is not None:
+        return _safe_dump_export(export_data, "Backup category '%s'" % category, category)
+    return _safe_dump_export(export_data, "YAML export")
 
 
 @router.get("/export-sections")
@@ -5999,7 +6091,10 @@ async def export_yaml(
         yaml_str = await build_yaml_export(selected)
     except BackupNotRestorableError as exc:
         logger.warning("[BACKUP] YAML export refused: %s", exc)
-        raise HTTPException(status_code=413, detail=str(exc))
+        # Too large is the caller's problem to narrow (413). A value ECM cannot
+        # serialize is ECM's own fault (500), with the same fixed message.
+        status = 413 if exc.reason == "limit" else 500
+        raise HTTPException(status_code=status, detail=str(exc))
     now = datetime.now(timezone.utc).strftime("%Y-%m-%d_%H%M%S")
     filename = f"ecm-export-{now}.yaml"
 
