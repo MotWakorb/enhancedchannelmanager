@@ -44,6 +44,15 @@ old RPM count with a smaller guessed Alpine count. Complete unsuppressed
 findings, HIGH/CRITICAL and reviewed-P1 checks remain required for promotion.
 Alpine package detection baselines are not RPM version-equivalence claims.
 
+The component-compilation workflow `.github/workflows/alpine-native.yml`
+("Alpine native compilation") runs only on manual `workflow_dispatch`; it no
+longer runs on pull requests. Its comparison of each signed APK against the
+pinned original CI image (`original-baselines.json`, `Dockerfile.baseline` and
+the fetch/prepare/compare baseline scripts) was retired on 2026-11-28 by PO
+decision because the pinned original artifacts expired. See the
+[design record](../../docs/design/stable-alpine-owned-native.md#independent-original-image-comparison-and-native-arm-numerical-correction)
+for what that comparison established historically.
+
 The PO has deferred further advisory remediation while the containers are
 finished. See [ADR-017](../../docs/adr/ADR-017-stable-alpine-runtime.md) and the
 [advisory assessment](../../docs/design/stable-alpine-advisory-feasibility.md).

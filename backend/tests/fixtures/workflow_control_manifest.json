@@ -26,40 +26,9 @@
       "file": "alpine-native.yml",
       "path": [
         "jobs",
-        "original-baseline",
-        "if"
-      ],
-      "value": "github.event_name == 'workflow_dispatch' && inputs.historical_package_diagnostic"
-    },
-    {
-      "file": "alpine-native.yml",
-      "path": [
-        "jobs",
-        "original-baseline",
-        "steps",
-        7,
-        "if"
-      ],
-      "value": "always()"
-    },
-    {
-      "file": "alpine-native.yml",
-      "path": [
-        "jobs",
-        "original-baseline",
-        "steps",
-        8,
-        "if"
-      ],
-      "value": "always() && steps.verified-inputs.outcome == 'success'"
-    },
-    {
-      "file": "alpine-native.yml",
-      "path": [
-        "jobs",
         "native-components",
         "steps",
-        20,
+        17,
         "if"
       ],
       "value": "always() && steps.application-candidate.outcome == 'success'"
@@ -70,18 +39,7 @@
         "jobs",
         "native-components",
         "steps",
-        21,
-        "if"
-      ],
-      "value": "always() && steps.current-original.outcome == 'success'"
-    },
-    {
-      "file": "alpine-native.yml",
-      "path": [
-        "jobs",
-        "native-components",
-        "steps",
-        22,
+        18,
         "if"
       ],
       "value": "always()"
@@ -92,7 +50,7 @@
         "jobs",
         "native-components",
         "steps",
-        23,
+        19,
         "if"
       ],
       "value": "always()"

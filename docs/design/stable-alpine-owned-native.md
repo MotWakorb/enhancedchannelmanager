@@ -640,6 +640,18 @@ or establish full ECM/MCP runtime/security approval.
 
 ### Independent original-image comparison and native ARM numerical correction
 
+> **Retired 2026-11-28.** The PO retired the original-baseline comparison
+> described below because its pinned original-image Actions artifacts (and their
+> retention mirrors) expired; every PR run of "Alpine native compilation" had
+> failed on the download since 2026-11-25. The artifacts were deliberately not
+> re-pinned. The `original-baseline` job, the four current-original pairing steps,
+> `original-baselines.json`, `Dockerfile.baseline`, `fetch_original_baseline.py`,
+> `prepare_alpine_baseline.py`, `compare_alpine_baseline.py` and their unit tests
+> were removed, and `.github/workflows/alpine-native.yml` now runs only on manual
+> `workflow_dispatch`, not on pull requests (bead `enhancedchannelmanager-1bg2c`).
+> The text below is the historical record of what that comparison proved; the
+> sealed evidence files it cites are unchanged.
+
 `docker/alpine-native/original-baselines.json` seals the retained CI images from
 run `42438805097`, including their OCI manifest, configuration and rootfs
 identities. Build-input paths in source `ceb96ba86c714b48bca28d4c945e7b741fa45cb7`
