@@ -19,6 +19,7 @@ from channel_group_reparent import (
 )
 from database import get_session
 from dispatcharr_client import get_client, upstream_http_exception
+from log_utils import redact_log_diagnostic
 # The ONE journal writer, which CHECKS both of `journal`'s return values (bead
 # …-kz089, fix round 5). Imported from the channels router rather than
 # reimplemented here for the same reason `reparent_group_channels` lives in its
@@ -1045,12 +1046,13 @@ async def delete_channel_group(group_id: int):
                             "[GROUPS] Delete of channel group %s FAILED after "
                             "%s of its channel(s) had already been moved to "
                             "'%s'; they stay moved and the group still exists: %s",
-                            group_id, moved, UNGROUPED_TARGET_GROUP_NAME, delete_err,
+                            group_id, moved, UNGROUPED_TARGET_GROUP_NAME,
+                            redact_log_diagnostic(str(delete_err)),
                         )
                     else:
                         logger.warning(
                             "[GROUPS] Delete of channel group %s failed: %s",
-                            group_id, delete_err,
+                            group_id, redact_log_diagnostic(str(delete_err)),
                         )
                     raise HTTPException(
                         status_code=_delete_failure_status(delete_err),
@@ -1104,7 +1106,7 @@ async def delete_channel_group(group_id: int):
         # protected) instead of masking it as a generic 500 (bd-1wq7z.22).
         mapped = upstream_http_exception(e)
         if mapped is not None:
-            logger.warning("[GROUPS] Delete channel group %s rejected by Dispatcharr: %s", group_id, e)
+            logger.warning("[GROUPS] Delete channel group %s rejected by Dispatcharr: %s", group_id, redact_log_diagnostic(str(e)))
             raise mapped
         logger.exception("[GROUPS] Failed to delete/hide channel group %s: %s", group_id, e)
         raise HTTPException(status_code=500, detail="Internal server error")

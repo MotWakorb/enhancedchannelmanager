@@ -5345,7 +5345,7 @@ async def get_channel(channel_id: int):
         # (bd-1wq7z.22).
         mapped = upstream_http_exception(e)
         if mapped is not None:
-            logger.warning("[CHANNELS] Fetch channel id=%s rejected by Dispatcharr: %s", channel_id, e)
+            logger.warning("[CHANNELS] Fetch channel id=%s rejected by Dispatcharr: %s", channel_id, redact_log_diagnostic(str(e)))
             raise mapped
         logger.exception("[CHANNELS] Failed to fetch channel id=%s", channel_id)
         raise HTTPException(status_code=500, detail="Internal server error")
@@ -5406,7 +5406,7 @@ async def get_channel_streams(channel_id: int):
         if mapped is not None:
             logger.warning(
                 "[CHANNELS] Upstream error fetching streams for channel id=%s: %s",
-                channel_id, e,
+                channel_id, redact_log_diagnostic(str(e)),
             )
             raise mapped
         logger.exception("[CHANNELS] Failed to fetch streams for channel id=%s", channel_id)
@@ -5638,7 +5638,7 @@ async def merge_channels(request: "MergeChannelsRequest", _admin=RequireAdminIfE
         # instead of an opaque 500 (bd-lq38l.4).
         mapped = upstream_http_exception(e)
         if mapped is not None:
-            logger.warning("[CHANNELS] Channel merge rejected by Dispatcharr: %s", e)
+            logger.warning("[CHANNELS] Channel merge rejected by Dispatcharr: %s", redact_log_diagnostic(str(e)))
             raise mapped
         logger.exception("[CHANNELS] Channel merge failed: %s", e)
         raise HTTPException(status_code=500, detail="Internal server error")
@@ -5678,7 +5678,7 @@ async def delete_channel(channel_id: int, _admin=RequireAdminIfEnabled):
         # (bd-lq38l.4).
         mapped = upstream_http_exception(e)
         if mapped is not None:
-            logger.warning("[CHANNELS] Delete channel %s rejected by Dispatcharr: %s", channel_id, e)
+            logger.warning("[CHANNELS] Delete channel %s rejected by Dispatcharr: %s", channel_id, redact_log_diagnostic(str(e)))
             raise mapped
         logger.exception("[CHANNELS] Failed to delete channel %s: %s", channel_id, e)
         raise HTTPException(status_code=500, detail="Internal server error")
@@ -5729,7 +5729,7 @@ async def add_stream_to_channel(channel_id: int, request: AddStreamRequest, _adm
         # clean 4xx instead of an opaque 500 (bd-lq38l.4).
         mapped = upstream_http_exception(e)
         if mapped is not None:
-            logger.warning("[CHANNELS] Add stream %s to channel %s rejected by Dispatcharr: %s", request.stream_id, channel_id, e)
+            logger.warning("[CHANNELS] Add stream %s to channel %s rejected by Dispatcharr: %s", request.stream_id, channel_id, redact_log_diagnostic(str(e)))
             raise mapped
         logger.exception("[CHANNELS] Failed to add stream %s to channel %s: %s", request.stream_id, channel_id, e)
         raise HTTPException(status_code=500, detail="Internal server error")
@@ -5802,7 +5802,7 @@ async def add_streams_to_channel(channel_id: int, request: AddStreamsRequest, _a
         # clean 4xx instead of an opaque 500 (bd-lq38l.4).
         mapped = upstream_http_exception(e)
         if mapped is not None:
-            logger.warning("[CHANNELS] Add streams to channel %s rejected by Dispatcharr: %s", channel_id, e)
+            logger.warning("[CHANNELS] Add streams to channel %s rejected by Dispatcharr: %s", channel_id, redact_log_diagnostic(str(e)))
             raise mapped
         logger.exception("[CHANNELS] Failed to add streams to channel %s: %s", channel_id, e)
         raise HTTPException(status_code=500, detail="Internal server error")
@@ -5852,7 +5852,7 @@ async def remove_stream_from_channel(channel_id: int, request: RemoveStreamReque
         # 4xx instead of an opaque 500 (bd-lq38l.4).
         mapped = upstream_http_exception(e)
         if mapped is not None:
-            logger.warning("[CHANNELS] Remove stream %s from channel %s rejected by Dispatcharr: %s", request.stream_id, channel_id, e)
+            logger.warning("[CHANNELS] Remove stream %s from channel %s rejected by Dispatcharr: %s", request.stream_id, channel_id, redact_log_diagnostic(str(e)))
             raise mapped
         logger.exception("[CHANNELS] Failed to remove stream %s from channel %s: %s", request.stream_id, channel_id, e)
         raise HTTPException(status_code=500, detail="Internal server error")
@@ -5942,7 +5942,7 @@ async def reorder_channel_streams(channel_id: int, request: ReorderStreamsReques
         # 4xx instead of an opaque 500 (bd-lq38l.4).
         mapped = upstream_http_exception(e)
         if mapped is not None:
-            logger.warning("[CHANNELS] Reorder streams for channel %s rejected by Dispatcharr: %s", channel_id, e)
+            logger.warning("[CHANNELS] Reorder streams for channel %s rejected by Dispatcharr: %s", channel_id, redact_log_diagnostic(str(e)))
             raise mapped
         logger.exception("[CHANNELS] Failed to reorder streams for channel %s: %s", channel_id, e)
         raise HTTPException(status_code=500, detail="Internal server error")

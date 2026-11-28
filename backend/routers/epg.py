@@ -25,7 +25,8 @@ from auth import RequireAdminIfEnabled
 from auth import get_jwt_secret_key
 from cache import get_cache
 from config import validate_url_scheme
-from dispatcharr_client import get_client, upstream_http_exception
+from dispatcharr_client import get_client, upstream_error_detail, upstream_http_exception
+from log_utils import redact_log_diagnostic
 from epg_matching import (
     _epg_source_id,
     batch_find_epg_matches,
@@ -167,7 +168,7 @@ async def create_epg_source(request: Request):
         # request body) instead of masking it as a generic 500 (bd-1wq7z.22).
         mapped = upstream_http_exception(e)
         if mapped is not None:
-            logger.warning("[EPG] Create EPG source rejected by Dispatcharr: %s", e)
+            logger.warning("[EPG] Create EPG source rejected by Dispatcharr: %s", redact_log_diagnostic(str(e)))
             raise mapped
         logger.exception("[EPG] Failed to create EPG source: %s", e)
         raise HTTPException(status_code=500, detail="Internal server error")
@@ -215,7 +216,7 @@ async def update_epg_source(source_id: int, request: Request):
         # to a clean 4xx instead of an opaque 500 (bd-lq38l.4).
         mapped = upstream_http_exception(e)
         if mapped is not None:
-            logger.warning("[EPG] Update EPG source %s rejected by Dispatcharr: %s", source_id, e)
+            logger.warning("[EPG] Update EPG source %s rejected by Dispatcharr: %s", source_id, redact_log_diagnostic(str(e)))
             raise mapped
         logger.exception("[EPG] Failed to update EPG source %s: %s", source_id, e)
         raise HTTPException(status_code=500, detail="Internal server error")
@@ -259,7 +260,7 @@ async def delete_epg_source(source_id: int):
         # (bd-lq38l.4).
         mapped = upstream_http_exception(e)
         if mapped is not None:
-            logger.warning("[EPG] Delete EPG source %s rejected by Dispatcharr: %s", source_id, e)
+            logger.warning("[EPG] Delete EPG source %s rejected by Dispatcharr: %s", source_id, redact_log_diagnostic(str(e)))
             raise mapped
         logger.exception("[EPG] Failed to delete EPG source %s: %s", source_id, e)
         raise HTTPException(status_code=500, detail="Internal server error")
@@ -294,7 +295,7 @@ async def get_sd_lineups(source_id: int):
     except Exception as e:
         mapped = upstream_http_exception(e)
         if mapped is not None:
-            logger.warning("[EPG] SD lineups list for %s rejected by Dispatcharr: %s", source_id, e)
+            logger.warning("[EPG] SD lineups list for %s rejected by Dispatcharr: %s", source_id, redact_log_diagnostic(str(e)))
             raise mapped
         logger.exception("[EPG] Failed to list SD lineups for %s: %s", source_id, e)
         raise HTTPException(status_code=500, detail="Internal server error")
@@ -320,7 +321,7 @@ async def add_sd_lineup(source_id: int, request: SDLineupRequest):
     except Exception as e:
         mapped = upstream_http_exception(e)
         if mapped is not None:
-            logger.warning("[EPG] SD lineup add for %s rejected by Dispatcharr: %s", source_id, e)
+            logger.warning("[EPG] SD lineup add for %s rejected by Dispatcharr: %s", source_id, redact_log_diagnostic(str(e)))
             raise mapped
         logger.exception("[EPG] Failed to add SD lineup for %s: %s", source_id, e)
         raise HTTPException(status_code=500, detail="Internal server error")
@@ -346,7 +347,7 @@ async def delete_sd_lineup(source_id: int, request: SDLineupRequest):
     except Exception as e:
         mapped = upstream_http_exception(e)
         if mapped is not None:
-            logger.warning("[EPG] SD lineup remove for %s rejected by Dispatcharr: %s", source_id, e)
+            logger.warning("[EPG] SD lineup remove for %s rejected by Dispatcharr: %s", source_id, redact_log_diagnostic(str(e)))
             raise mapped
         logger.exception("[EPG] Failed to remove SD lineup for %s: %s", source_id, e)
         raise HTTPException(status_code=500, detail="Internal server error")
@@ -364,7 +365,7 @@ async def search_sd_lineups(source_id: int, request: SDLineupSearchRequest):
     except Exception as e:
         mapped = upstream_http_exception(e)
         if mapped is not None:
-            logger.warning("[EPG] SD lineup search for %s rejected by Dispatcharr: %s", source_id, e)
+            logger.warning("[EPG] SD lineup search for %s rejected by Dispatcharr: %s", source_id, redact_log_diagnostic(str(e)))
             raise mapped
         logger.exception("[EPG] Failed to search SD lineups for %s: %s", source_id, e)
         raise HTTPException(status_code=500, detail="Internal server error")
@@ -382,7 +383,7 @@ async def get_program_poster(program_id: int):
     except Exception as e:
         mapped = upstream_http_exception(e)
         if mapped is not None:
-            logger.warning("[EPG] Program poster %s rejected by Dispatcharr: %s", program_id, e)
+            logger.warning("[EPG] Program poster %s rejected by Dispatcharr: %s", program_id, redact_log_diagnostic(str(e)))
             raise mapped
         logger.exception("[EPG] Failed to fetch program poster %s: %s", program_id, e)
         raise HTTPException(status_code=500, detail="Internal server error")
@@ -540,7 +541,7 @@ async def refresh_epg_source(source_id: int):
         # (bd-lq38l.4).
         mapped = upstream_http_exception(e)
         if mapped is not None:
-            logger.warning("[EPG-REFRESH] Refresh EPG source %s rejected by Dispatcharr: %s", source_id, e)
+            logger.warning("[EPG-REFRESH] Refresh EPG source %s rejected by Dispatcharr: %s", source_id, redact_log_diagnostic(str(e)))
             raise mapped
         logger.exception("[EPG-REFRESH] Failed to refresh EPG source %s: %s", source_id, e)
         raise HTTPException(status_code=500, detail="Internal server error")
@@ -639,7 +640,9 @@ async def get_epg_grid(start: Optional[str] = None, end: Optional[str] = None):
                 status_code=504,
                 detail="Dispatcharr EPG service timed out. This usually happens with very large channel counts (~2000+). The time range has been reduced to help, but you may need to optimize your EPG sources or reduce the number of channels."
             )
-        raise HTTPException(status_code=e.response.status_code, detail=str(e))
+        # str(e) quotes the request URL, so the detail is the safe mapping
+        # (enhancedchannelmanager-0tdde).
+        raise HTTPException(status_code=e.response.status_code, detail=upstream_error_detail(e))
     except Exception as e:
         logger.exception("[EPG] Error fetching EPG grid: %s", e)
         raise HTTPException(status_code=500, detail="Internal server error")
@@ -2132,7 +2135,7 @@ async def link_channel_to_epg(channel_id: int, request: EPGLinkRequest):
     except Exception as e:
         mapped = upstream_http_exception(e)
         if mapped is not None:
-            logger.warning("[EPG-LINK] Link rejected by Dispatcharr: %s", e)
+            logger.warning("[EPG-LINK] Link rejected by Dispatcharr: %s", redact_log_diagnostic(str(e)))
             raise mapped
         logger.exception("[EPG-LINK] Failed to link channel %s: %s", channel_id, e)
         raise HTTPException(status_code=500, detail="EPG link failed")
