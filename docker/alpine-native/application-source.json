@@ -1014,7 +1014,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "b0f44e4335c2aa82b03490a993ba8efd0dff968c8ba5b18b28167ce54ac27c8b",
+      "sha256": "0a2c720cd4a1d2fbe76e9b0bf71212e40217f83abe8f4c978a431e50c41931e7",
       "type": "file"
     },
     {
@@ -1056,7 +1056,7 @@
     {
       "executable": false,
       "path": "backend/observability.py",
-      "sha256": "dcc1fa1ce91f890b0c24ae2317e06aa1105c4879876d9ec43f2e79277b2a61d8",
+      "sha256": "88de22719efda062e10cd5b2d66d10a7713c3f3b6c8e6635d7a9602b5583d287",
       "type": "file"
     },
     {
@@ -1140,7 +1140,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "d82a1607e814bc0682c8dab81e7149839736e40072cb6beb4389ecc38753bbff",
+      "sha256": "98d5dbad01d51ad4f23d225d02998252726c640f1a3043d3b00600eae817ca25",
       "type": "file"
     },
     {
@@ -1614,7 +1614,7 @@
     {
       "executable": false,
       "path": "backend/tasks/dbas_sync.py",
-      "sha256": "0416e9e305007a0539beb7ab2bc53e893ef16bce31d99f97f0a79fd99a4ead58",
+      "sha256": "c086e6b52b3148e4743c02906e2360235af3f5d127fc26c0e142c944b1e7d78e",
       "type": "file"
     },
     {
@@ -1848,7 +1848,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "00222fdb9a62a235e0d22308fc7b985fa02598cd4c99c5ece2a1bc0c609f6f8d",
+      "sha256": "56ddfedda4fda48da18d2f375309c2c9b6ba4f9441c60441ed64232e63f464fa",
       "type": "file"
     },
     {
@@ -7464,5 +7464,20 @@
     "previous_manifest_sha256": "29712430fbf0bb3e01dd7ecb26eb63016e2ee7b26acf5624de40b80a6f40be64",
     "scope": "Bind the DBAS restore artifact to the private restore pool: the run endpoint, stored schedules and config writes refuse artifact_path, the task only reads and deletes a regular non-symlink file inside the pool, a privileged-task registry failure returns 503, and restore-dbas-saved refuses hard-linked saved backups; docs and backend tests are outside the inventoried trees, so only the touched backend sources and the version touchpoints move.",
     "version": "0.18.2-0107"
+  },
+  "sync_preview_metric_busybox_route_update": {
+    "added_files": [],
+    "base_commit": "b7cf2e1070816e545acf6c7590af6503d4c85c5d",
+    "bead": "enhancedchannelmanager-szwux",
+    "changed_files": {
+      "backend/main.py": "b0f44e4335c2aa82b03490a993ba8efd0dff968c8ba5b18b28167ce54ac27c8b",
+      "backend/observability.py": "dcc1fa1ce91f890b0c24ae2317e06aa1105c4879876d9ec43f2e79277b2a61d8",
+      "backend/routers/backup.py": "d82a1607e814bc0682c8dab81e7149839736e40072cb6beb4389ecc38753bbff",
+      "backend/tasks/dbas_sync.py": "0416e9e305007a0539beb7ab2bc53e893ef16bce31d99f97f0a79fd99a4ead58",
+      "frontend/package.json": "00222fdb9a62a235e0d22308fc7b985fa02598cd4c99c5ece2a1bc0c609f6f8d"
+    },
+    "previous_manifest_sha256": "87c30bb97477b73d5f4797c624bbdeee079fa5a2d85fd8d57451924a96ebaab8",
+    "scope": "Count a sync preview that was refused at pre-flight or whose destination could not be read as failed in ecm_sync_runs_total instead of partial, which stays apply-only, and add a sha256- and size-pinned Alpine distfiles mirror as the fallback route for the BusyBox source tarball; scripts, docker files, docs and backend tests are outside the inventoried trees, so only the touched backend sources and the version touchpoints move.",
+    "version": "0.18.2-0108"
   }
 }

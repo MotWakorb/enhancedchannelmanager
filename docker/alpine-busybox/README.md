@@ -45,6 +45,13 @@ docker buildx build --progress plain \
   --output type=local,dest=/absolute/new-installed-proof .
 ```
 
+`prepare_busybox_cache.py` fetches the source archive from the manifest's
+`source.url` (busybox.net) first. If that route fails after its transport
+retries, or answers 404, it falls back to the Alpine distfiles mirror
+(`distfiles.alpinelinux.org/distfiles/v3.24/`), which serves the byte-identical
+file. Both routes are held to the manifest's pinned sha256 and size; bytes that
+do not match on any route are fatal and never fall through to another route.
+
 Compilation and signing are offline. The original upstream checks declare
 `options=net` and include real HTTP retrievals, so the separate check stage has
 network access. No new exclusions are added; the original `SKIP_KNOWN_BUGS=1`
