@@ -160,20 +160,25 @@ def _add_rule(SessionLocal, actions: list[dict]) -> int:
         session.close()
 
 
-async def _run(client, SessionLocal) -> dict:
-    patches = [
-        patch.object(engine_module, "get_session", SessionLocal),
-        patch("database.get_session", SessionLocal),
-        patch("selected_pipeline_rules.get_session", SessionLocal),
-        patch("journal.log_entries"), patch("journal.log_entry"),
-    ]
-    for p in patches:
-        p.start()
-    try:
+async def _run(client, SessionLocal, monkeypatch) -> dict:
+    # Every target module is imported here, before ``database.get_session`` is
+    # replaced. A module first imported while it is replaced (for example by
+    # ``patch("selected_pipeline_rules.get_session")``, which imports its
+    # target) binds the replacement with ``from database import get_session``,
+    # and restoring the patch then puts that replacement back: later test
+    # files would query this test's disposed in-memory engine.
+    import database
+    import journal
+    import selected_pipeline_rules
+
+    # Scoped to the run itself, so nothing imported later in the test sees it.
+    with monkeypatch.context() as mp:
+        mp.setattr(engine_module, "get_session", SessionLocal)
+        mp.setattr(selected_pipeline_rules, "get_session", SessionLocal)
+        mp.setattr(database, "get_session", SessionLocal)
+        mp.setattr(journal, "log_entries", MagicMock())
+        mp.setattr(journal, "log_entry", MagicMock())
         return await ChannelPipelineEngine(client).run_pipeline(dry_run=False, triggered_by="manual")
-    finally:
-        for p in reversed(patches):
-            p.stop()
 
 
 def _latest(SessionLocal) -> ChannelPipelineExecution:
@@ -220,13 +225,19 @@ async def _api_views(async_client, SessionLocal, execution_id: int) -> str:
     ids=["create_channel", "create_group"],
 )
 async def test_create_rejection_is_scrubbed_everywhere_it_is_kept(
-    async_client, SessionLocal, action, method, args, prefix, client_kwarg,
+    async_client, SessionLocal, monkeypatch, action, method, args, prefix, client_kwarg,
 ):
     error = await _real_error(method, *args)
     client = _engine_client(**{client_kwarg: error})
     _add_rule(SessionLocal, [action])
 
-    result = await _run(client, SessionLocal)
+    result = await _run(client, SessionLocal, monkeypatch)
+
+    # Isolation: the run's session replacement did not outlive it.
+    import database
+    import selected_pipeline_rules
+    assert database.get_session is not SessionLocal
+    assert selected_pipeline_rules.get_session is database.get_session
 
     # Run-level aggregation the router and the notifier read.
     failed = result["failed_actions"]
