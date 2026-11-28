@@ -1014,7 +1014,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "17e133e61633015f457bdf3c4f059073aa9d3ab08e3b68f96907334c5e6acb3f",
+      "sha256": "8fc3fb08def42a4c7f84e99a982214fb14f95b1376ebf61278d8a04cc6d90219",
       "type": "file"
     },
     {
@@ -1140,7 +1140,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "c964dadbf589add172cb9cccf59ca5f4dacf10fa0eb5c64cfb3bc427b9645c96",
+      "sha256": "4600888628a2df6b89b8b382615d95359e944c8a2e6a21e41ea72f2d0ade6678",
       "type": "file"
     },
     {
@@ -1848,7 +1848,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "3df9b4d816e37bffe1abba148d8ba30c48a5e41a2ae58796f431b785fdae78bf",
+      "sha256": "21f36a6fae6fefb202314ec0a379ff89366f50a0d0de77cb178ba6442289603c",
       "type": "file"
     },
     {
@@ -7414,5 +7414,18 @@
     "previous_manifest_sha256": "70437da568bd6e3c133cb049add3f5bf4eea5940cce2c48b247a03d1d3599e4d",
     "scope": "Retry build source fetches on transport interruptions only through one shared policy, stop forwarding the registry Authorization header across cross-origin redirects, and make the 0wmeg restore-saved test zip deterministic; scripts, docker and backend tests are outside the inventoried trees, so only the version touchpoints move.",
     "version": "0.18.2-0104"
+  },
+  "publish_authorization_wait_update": {
+    "added_files": [],
+    "base_commit": "ac4aa8a21617fe32b0d98a138a25fe942cad475e",
+    "bead": "enhancedchannelmanager-xw7xh",
+    "changed_files": {
+      "backend/main.py": "17e133e61633015f457bdf3c4f059073aa9d3ab08e3b68f96907334c5e6acb3f",
+      "backend/routers/backup.py": "c964dadbf589add172cb9cccf59ca5f4dacf10fa0eb5c64cfb3bc427b9645c96",
+      "frontend/package.json": "3df9b4d816e37bffe1abba148d8ba30c48a5e41a2ae58796f431b785fdae78bf"
+    },
+    "previous_manifest_sha256": "91657ddd9ef7f074021e967d74a251782ce6fc8afcc0f51ef681a8ac69bbac61",
+    "scope": "Make the dev publish authorization wait for the exact SHA's Tests and Build runs to finish (up to 120 minutes) instead of a fixed 30-minute poll, and pin the Trivy version in the MCP image scans; workflows, scripts, docs and backend tests are outside the inventoried trees, so only the version touchpoints move.",
+    "version": "0.18.2-0105"
   }
 }
