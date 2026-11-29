@@ -288,36 +288,10 @@ def upstream_error_detail(exc: Exception) -> Optional[str]:
 
 _STORED_ERROR_MAX_CHARS = 4000
 _STORED_ERROR_PRE_CUT_CHARS = _STORED_ERROR_MAX_CHARS * 4
-# Anything any scrub layer can act on: an embedded upstream failure, a URL or
-# scheme-less path, ``key=value``, userinfo, or a credential word that the
-# ``key: value`` / header / JSON-key rules key off. Text with none of these
-# (and no registered value) has nothing to scrub. Over-matching only costs
-# time.
-_STORED_SCRUB_TRIGGER_RE = re.compile(
-    r"failed:|://|[=@/\\]"
-    r"|passw|passphrase|secret|token|bearer|apikey|api.key|username|authoriz|credential|cookie"
-    # Short words only when not inside a longer word ("assign" is not "sig");
-    # ``_`` and ``-`` still count as boundaries, so ``stream_key`` matches.
-    r"|(?<![A-Za-z])(?:sig|signature|pwd|pass|user|key|auth|session)(?![A-Za-z])",
-    re.IGNORECASE,
-)
-
-
-def _may_need_stored_scrub(text: str) -> bool:
-    """Cheap pre-filter for ``scrub_upstream_error_text``. Fails open (True)."""
-    if len(text) > _STORED_ERROR_MAX_CHARS or _STORED_SCRUB_TRIGGER_RE.search(text):
-        return True
-    try:
-        from log_utils import get_registered_sensitive_value_forms
-        from obfuscate import _MIN_LITERAL_SWEEP_LENGTH
-
-        return any(
-            form in text
-            for form in get_registered_sensitive_value_forms()
-            if len(form) >= _MIN_LITERAL_SWEEP_LENGTH
-        )
-    except Exception:  # noqa: BLE001 - when unsure, run the full scrub
-        return True
+# No pre-filter: every string takes the full scrub. A second, hand-kept list of
+# "could this need scrubbing" patterns drifts from the mask rules (it missed
+# bare IPv4 and AWS key ids); callers that need speed run the scrub through
+# ``run_cpu_bound`` instead.
 _EMBEDDED_UPSTREAM_FAILURE_RE = re.compile(r"failed:\s*(\d{3})\s*-\s*")
 # ``httpx.Response.raise_for_status`` text, which names the request URL.
 _HTTPX_STATUS_TEXT_RE = re.compile(
@@ -338,10 +312,9 @@ def scrub_upstream_error_text(text):
     the fixed message for its status. Then the whole text gets the detail scrub (URLs dropped, credentials masked), keeping its
     line breaks, bounded to ``_STORED_ERROR_MAX_CHARS``. A body that is not
     complete JSON (HTML, or JSON cut short by an earlier summary bound) is
-    left to that scrub. Already-safe text passes through unchanged, and text
-    with nothing any layer could act on (``_may_need_stored_scrub``) skips the
-    work. Input over 16,000 characters is cut first, after the registered
-    value sweep and at a token boundary.
+    left to that scrub. Every string takes the full scrub; already-safe text
+    comes back unchanged. Input over 16,000 characters is cut first, after the
+    registered value sweep and at a token boundary.
 
     Args:
         text: The stored text. Anything that is not a non-empty string is
@@ -351,8 +324,6 @@ def scrub_upstream_error_text(text):
         The scrubbed text.
     """
     if not isinstance(text, str) or not text:
-        return text
-    if not _may_need_stored_scrub(text):
         return text
     # Bound the work before anything parses the text. The replacements below
     # shorten it, which can pull whatever sits at this cut inside the final

@@ -138,9 +138,10 @@ list), every string in any entry's `details` list, and the `description` of
 each failed entry in the execution log, dry-run results and Event Sync
 summary, through `dispatcharr_client.scrub_upstream_error_text`. The API
 handlers run that scrub through `run_cpu_bound`: 500 entries holding 16,000
-characters of HTML each took about 0.7 s, and text with nothing any layer can
-act on (no `failed:`, URL, `=`, `@`, `/`, credential word or registered value)
-skips the scrub. Input over 16,000 characters is cut first, after the
+characters of HTML each took about 0.7 s. Every string takes the full scrub,
+on read and when a failed run's `error_message` is written; there is no
+pre-filter, because a second list of trigger patterns drifts from the mask
+rules (one missed bare IPv4 and AWS key ids). Input over 16,000 characters is cut first, after the
 registered-value sweep and at a token boundary, so a later shortening cannot
 pull a cut secret prefix into the output. That function replaces
 an embedded `"failed: <status> - <JSON body>"` with the safe detail and httpx

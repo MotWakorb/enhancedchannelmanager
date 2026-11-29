@@ -668,17 +668,82 @@ def test_unregistered_token_straddling_the_pre_cut_leaves_no_prefix(head):
     assert token[:6] not in out, out[-120:]
 
 
-def test_safe_text_skips_the_full_scrub():
+CONNECT_FAILURE = "[Errno 111] Connect call failed ('10.0.0.5', 9191)"
+AKIA_KEY = "AKIAIOSFODNN7BVV0MXQ"
+
+
+def test_every_string_goes_through_the_full_scrub():
+    """No pre-filter: even text with nothing to mask runs the full scrub, so a
+    second, drifting copy of the mask rules cannot decide to skip it."""
     import dispatcharr_client
 
     safe = "Failed to assign logo; see the server log for details."
-    with patch.object(dispatcharr_client, "_scrub_upstream_text",
-                      side_effect=AssertionError("full scrub ran")) as full:
+    real = dispatcharr_client._scrub_upstream_text
+    with patch.object(dispatcharr_client, "_scrub_upstream_text", side_effect=real) as full:
         assert dispatcharr_client.scrub_upstream_error_text(safe) == safe
-    full.assert_not_called()
+    full.assert_called_once()
 
 
-def test_prefilter_still_scrubs_a_registered_literal_without_trigger_characters():
+@pytest.mark.parametrize(
+    ("label", "text"),
+    [
+        ("url", f"fetch {XC_PLAYLIST_URL} broke"),
+        ("userinfo", "proxy someuser:somepass-bvv0m@proxy.invalid refused"),
+        ("ipv4", CONNECT_FAILURE),
+        ("akia", f"upload denied for {AKIA_KEY}"),
+        ("bearer", "Authorization: Bearer abcdefghijklmnop-bvv0m-token"),
+        ("key_value", "request had password=hunter2-bvv0m set"),
+        ("registered", f"boom {STRADDLE_SECRET} happened"),
+    ],
+)
+def test_each_mask_rule_changes_its_sample(label, text):
+    """Differential guard: every mask rule reaches stored error text."""
+    from log_utils import register_sensitive_values
+    from models import scrub_execution_error_text
+
+    register_sensitive_values(STRADDLE_SECRET)
+    assert scrub_execution_error_text(text) != text, label
+
+
+@pytest.mark.asyncio
+async def test_legacy_connect_failure_ip_and_akia_details_are_scrubbed(async_client, test_session):
+    execution = ChannelPipelineExecution(
+        rule_name="Legacy IP", mode="execute", triggered_by="api",
+        started_at=datetime.utcnow(), status="completed_with_errors",
+    )
+    execution.set_execution_log([
+        {"stream_id": 1, "stream_name": "One", "actions_executed": [
+            {"type": "update_channel", "description": "Failed to update channel", "success": False,
+             "entity_id": 9, "error": CONNECT_FAILURE},
+            {"type": "create_channel", "description": "Created channel 'One'", "success": True,
+             "entity_id": 9, "error": None, "details": [f"logo upload used {AKIA_KEY}"]},
+        ]},
+    ])
+    test_session.add(execution)
+    test_session.commit()
+
+    response = await async_client.get(
+        f"/api/auto-creation/executions/{execution.id}", params={"include_log": "true"},
+    )
+
+    assert response.status_code == 200, response.text
+    actions = response.json()["execution_log"][0]["actions_executed"]
+    assert "10.0.0.5" not in response.text
+    assert "[REDACTED_IP]" in actions[0]["error"]
+    assert AKIA_KEY not in response.text
+
+
+def test_safe_failure_message_drops_the_ip_of_a_connect_error():
+    import routers.channel_pipeline as router
+
+    error = httpx.ConnectError(CONNECT_FAILURE)
+    message = router._safe_failure_message(error)
+
+    assert message.startswith("ConnectError: ")
+    assert "10.0.0.5" not in message
+
+
+def test_registered_literal_without_trigger_characters_is_scrubbed():
     from dispatcharr_client import scrub_upstream_error_text
     from log_utils import register_sensitive_values
 
