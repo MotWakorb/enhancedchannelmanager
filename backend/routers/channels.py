@@ -2288,6 +2288,34 @@ def _consolidate_operations(
     """
     start = time.time()
     original_count = len(operations)
+
+    # AN OMITTED START MAKES THE WHOLE REQUEST UNCONSOLIDATABLE (bead
+    # enhancedchannelmanager-oypsc). A ``bulkAssignChannelNumbers`` without
+    # ``startingNumber`` asks DISPATCHARR to choose the numbers, from the lineup
+    # as it stands when the call lands; its choice is not documented and the
+    # assign endpoint returns none. Every rewrite below either merges that op
+    # into a numbered range — which used to materialise the absent start as 1,
+    # so consolidate=true asked Dispatcharr for a different outcome than
+    # consolidate=false did — or moves other writes across it by emitting
+    # updates and ranges in groups, which can change what Dispatcharr sees and
+    # so what it picks. Neither can be done without changing the outcome, so
+    # the operations go through exactly as submitted, which IS the
+    # consolidate=false plan. The absent start stays absent, and the executor
+    # finalises its journal rows from the read-back (PO decision on 0by9g,
+    # 2026-08-19). The ECM frontend always sends explicit starts, so only API
+    # and MCP callers that omit one give up the optimisation.
+    if any(
+        op.type == "bulkAssignChannelNumbers" and op.startingNumber is None
+        for op in operations
+    ):
+        if origins is not None:
+            origins.extend({index} for index in range(original_count))
+        logger.info(
+            "[CHANNELS-BULK] Not consolidating %d operations: a range assignment "
+            "without a starting number lets Dispatcharr choose", original_count,
+        )
+        return list(operations)
+
     # Optional retirement provenance: an input contributing to multiple
     # consolidated writes only settles when every one of those writes settles.
     original_indexes = {id(op): i for i, op in enumerate(operations)} if origins is not None else {}
@@ -2347,14 +2375,11 @@ def _consolidate_operations(
 
     for index, op in enumerate(operations):
         if op.type == "bulkAssignChannelNumbers":
-            # An omitted start is 1, which is what the frontend materialiser,
-            # the backend materialiser and the executor all already say. It was
-            # 0 here — via ``or``, which also collapsed an explicit 0 into the
-            # same branch — so an omitted start previewed as 1 in the browser
-            # and validated and applied as 0. An EXPLICIT 0 is a real request
-            # and is honoured: ic884.1 settled channel numbers as non-negative,
-            # so zero is in contract.
-            start_num = 1 if op.startingNumber is None else op.startingNumber
+            # Never None here: a request carrying an omitted start returned
+            # unconsolidated above. An EXPLICIT 0 is a real request and is
+            # honoured: ic884.1 settled channel numbers as non-negative, so
+            # zero is in contract.
+            start_num = op.startingNumber
             for i, cid in enumerate(op.channelIds):
                 if cid not in channels_to_delete:
                     channel_final_numbers[cid] = start_num + i
@@ -3035,6 +3060,10 @@ async def _run_bulk_commit(
     operations = request.operations
     origins: list[set[int]] = []
     settled: set[int] = set()
+    # Operation index -> the numbers read back after a range assignment that
+    # let Dispatcharr choose, keyed by resolved channel id. A channel missing
+    # from its entry was not read back, so its number is unknown.
+    chosen_numbers: dict[int, dict[int, Any]] = {}
     if request.consolidate:
         operations = _consolidate_operations(operations, origins if request.returnSettledOperationIndexes else None)
         _validate_bulk_channel_dependencies(operations)
@@ -3341,15 +3370,30 @@ async def _run_bulk_commit(
                 # An original mixed-field operation may remain pending even
                 # though its superseding placement settled. Report that
                 # component separately, after any numbering compensation.
+                #
+                # In submitted order, because a request carrying an omitted
+                # start is passed through unconsolidated and may place one
+                # channel more than once; the last settled write is the
+                # number it holds. An omitted start reports only what was
+                # READ BACK, and a channel nobody read back is left out rather
+                # than reported on an assumed 1 + offset or on the number an
+                # earlier write gave it (bead enhancedchannelmanager-oypsc).
                 numbers: dict[int, ChannelNumber | None] = {}
-                for index in settled:
+                for index in sorted(settled):
                     op = operations[index]
                     if op.type == "updateChannel" and "channel_number" in op.data:
                         numbers[resolve_id(op.channelId)] = op.data["channel_number"]
+                    elif op.type == "bulkAssignChannelNumbers" and op.startingNumber is None:
+                        observed = chosen_numbers.get(index, {})
+                        for channel_id in op.channelIds:
+                            resolved = resolve_id(channel_id)
+                            if resolved in observed:
+                                numbers[resolved] = observed[resolved]
+                            else:
+                                numbers.pop(resolved, None)
                     elif op.type == "bulkAssignChannelNumbers":
-                        start = op.startingNumber if op.startingNumber is not None else 1
                         for offset, channel_id in enumerate(op.channelIds):
-                            numbers[resolve_id(channel_id)] = start + offset
+                            numbers[resolve_id(channel_id)] = op.startingNumber + offset
                 result["settledChannelNumbers"] = numbers
         logger.info(
             "[CHANNELS-BULK] Completed (batch=%s): success=%s, applied=%s, failed=%s%s",
@@ -4384,6 +4428,7 @@ async def _run_bulk_commit(
                         ):
                             if isinstance(observed, dict) and "channel_number" in observed:
                                 observed_numbers[assigned_id] = observed["channel_number"]
+                        chosen_numbers[idx] = observed_numbers
                         for row in assigned_rows:
                             assigned_id = row["entity_id"]
                             if assigned_id not in observed_numbers:
