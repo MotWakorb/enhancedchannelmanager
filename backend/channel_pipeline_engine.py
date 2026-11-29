@@ -1318,7 +1318,40 @@ class ChannelPipelineEngine:
                 # snapshot win, leaving all-but-the-last merged stream behind.
                 # Reversing makes the earliest snapshot win — restoring the original
                 # — exactly as created-entity teardown is reversed above.
+                #
+                # A channel's number records chain: each earlier record's
+                # written number is what the next one's restore puts back. So
+                # once a channel's number restore is skipped, or its write
+                # fails, every earlier number record for that channel stops too
+                # (bead wbqlf confirmation review). Otherwise an earlier
+                # record could match a number somebody else moved the channel
+                # onto (say the run went 50 -> 120 -> 2001 and an operator then
+                # chose 120) and write 50 over it. The stopped records are
+                # reported with the blocking reason; _one_skip_per_channel
+                # folds them into one line.
+                blocked: dict = {}
                 for entity in reversed(modified):
+                    entity_id = entity.get("id")
+                    previous = entity.get("previous")
+                    has_number = (
+                        entity.get("type") == "channel"
+                        and isinstance(previous, dict)
+                        and "channel_number" in previous
+                        and entity_id not in deleted_channel_ids
+                    )
+                    if has_number and entity_id in blocked:
+                        rest = {k: v for k, v in previous.items() if k != "channel_number"}
+                        skipped_number_restores.append({
+                            **blocked[entity_id],
+                            "previousNumber": previous.get("channel_number"),
+                        })
+                        counted, _ = await self._rollback_modified_entity(
+                            {**entity, "previous": rest},
+                            deleted_channel_ids=deleted_channel_ids,
+                        )
+                        if counted:
+                            restored_count += 1
+                        continue
                     counted, skipped = await self._rollback_modified_entity(
                         entity, deleted_channel_ids=deleted_channel_ids,
                     )
@@ -1326,6 +1359,21 @@ class ChannelPipelineEngine:
                         restored_count += 1
                     if skipped is not None:
                         skipped_number_restores.append(skipped)
+                        if has_number:
+                            blocked[entity_id] = skipped
+                    elif has_number and not counted:
+                        # The number was in a restore write that raised.
+                        failed = {
+                            "channelId": entity_id,
+                            "channelName": entity.get("name"),
+                            "previousNumber": previous.get("channel_number"),
+                        }
+                        written = entity.get("written")
+                        if isinstance(written, dict) and "channel_number" in written:
+                            failed["baselineNumber"] = written["channel_number"]
+                        failed["reason"] = "restore_failed"
+                        skipped_number_restores.append(failed)
+                        blocked[entity_id] = failed
                 # Report in run order, the order the user reads the run in.
                 skipped_number_restores.reverse()
             skipped_number_restores = self._one_skip_per_channel(skipped_number_restores)

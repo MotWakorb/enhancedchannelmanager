@@ -36,6 +36,12 @@ def _describe_skipped_number_restore(skip: dict) -> str:
     previous = _rollback_number_text(skip.get("previousNumber"))
     if skip.get("reason") == "unreadable":
         return f"{label}: could not be read, so it was not put back to {previous}"
+    if skip.get("reason") == "restore_failed":
+        baseline = _rollback_number_text(skip.get("baselineNumber"))
+        return (
+            f"{label}: the write to put it back to {previous} failed, so it is "
+            f"still where the run left it ({baseline})"
+        )
     if skip.get("reason") == "not_restored_merge_rollback":
         return (
             f"{label}: not put back to {previous}; rolling back a run that "

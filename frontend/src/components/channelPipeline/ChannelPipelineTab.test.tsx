@@ -2052,6 +2052,38 @@ describe('ChannelPipelineTab', () => {
       ).toBeInTheDocument();
     });
 
+    // Confirmation review (wbqlf): a restore write that failed is named.
+    it('says when the write to put a number back failed', async () => {
+      const user = userEvent.setup();
+      server.use(
+        http.post('/api/channel-pipeline/executions/:id/rollback', () =>
+          HttpResponse.json({
+            success: true, entities_removed: 0, entities_restored: 0,
+            skipped_number_restores: [{
+              channelId: 3, channelName: 'CNN', previousNumber: 50,
+              baselineNumber: 2001, reason: 'restore_failed',
+            }],
+          }),
+        ),
+      );
+      mockDataStore.channelPipelineExecutions.push(
+        createMockChannelPipelineExecution({ status: 'completed', mode: 'execute' }),
+      );
+
+      renderWithProviders(<ChannelPipelineTab />);
+      await user.click(await screen.findByRole('button', { name: /rollback/i }));
+      await waitFor(() => {
+        expect(screen.getByText(/confirm.*rollback/i)).toBeInTheDocument();
+      });
+      await user.click(screen.getByRole('button', { name: /confirm/i }));
+
+      expect(
+        await screen.findByText(
+          /The write to put CNN back to 50 failed, so it is still where the run left it \(2001\)/i,
+        ),
+      ).toBeInTheDocument();
+    });
+
     it('shows no left-as-found notice when every number was restored', async () => {
       const user = userEvent.setup();
       server.use(

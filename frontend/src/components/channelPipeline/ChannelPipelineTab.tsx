@@ -58,6 +58,12 @@ const describeSkippedNumberRestores = (skipped: SkippedNumberRestore[]): string 
     if (s.reason === 'unreadable') {
       return `${name} could not be read, so it was not put back to ${numberText(s.previousNumber)}.`;
     }
+    if (s.reason === 'restore_failed') {
+      return (
+        `The write to put ${name} back to ${numberText(s.previousNumber)} failed, so it is ` +
+        `still where the run left it (${numberText(s.baselineNumber)}).`
+      );
+    }
     if (s.reason === 'not_restored_merge_rollback') {
       return (
         `${name} was not put back to ${numberText(s.previousNumber)}, because rolling back ` +

@@ -204,6 +204,32 @@ class TestRollbackSkippedNumberRestores:
         ) in text
 
     @pytest.mark.asyncio
+    async def test_a_failed_restore_write_is_named(self):
+        """Confirmation review (wbqlf): reason restore_failed."""
+        from tools.channel_pipeline import register
+        from mcp.server.fastmcp import FastMCP
+
+        mcp = FastMCP("test")
+        register(mcp)
+
+        mock_client = _make_ecm_client_mock(call_endpoint={
+            "success": True, "execution_id": 9,
+            "entities_removed": 0, "entities_restored": 0,
+            "skipped_number_restores": [
+                {"channelId": 3, "channelName": "CNN", "previousNumber": 50,
+                 "baselineNumber": 2001, "reason": "restore_failed"},
+            ],
+        })
+
+        with patch("tools.channel_pipeline.get_ecm_client", return_value=mock_client):
+            result = await mcp.call_tool("rollback_channel_pipeline", {"execution_id": 9})
+
+        assert (
+            "CNN (#3): the write to put it back to 50 failed, so it is still "
+            "where the run left it (2001)"
+        ) in result[0][0].text
+
+    @pytest.mark.asyncio
     async def test_no_skip_section_when_nothing_was_skipped(self):
         from tools.channel_pipeline import register
         from mcp.server.fastmcp import FastMCP

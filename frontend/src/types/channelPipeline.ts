@@ -876,7 +876,9 @@ export interface SkippedNumberRestore {
    * `not_restored_merge_rollback`: the run merged streams, so it rolled back
    * through the journal unmerge, which restores stream lists only (review S2).
    */
-  reason: 'changed_since_run' | 'unreadable' | 'not_restored_merge_rollback';
+  // `restore_failed`: the write that would have put the number back raised;
+  // the channel's earlier number records were then stopped too.
+  reason: 'changed_since_run' | 'unreadable' | 'not_restored_merge_rollback' | 'restore_failed';
 }
 
 /**
