@@ -81,6 +81,20 @@ print_detail() {
 # hands the operator back the same diagnostics that sent them here.
 VENV_BIN=/opt/venv/bin
 
+# Repair PATH before anything resolves through it (bead
+# enhancedchannelmanager-v7n0d). The Dockerfile's ENV PATH=/opt/venv/bin:...
+# is exactly what a Portainer/Unraid/Watchtower recreate overwrites with the
+# old container's value. The pins below rescue the interpreter and launcher,
+# but gosu, the uvicorn process and the app's own ffprobe/ffmpeg lookups all
+# inherit PATH, so put the virtualenv back in front for every later caller.
+# The container's own value is kept for the diagnostics and the stale-PATH
+# warning: that is the value the operator has to edit. Deliberately not done
+# with an ENV ECM_PYTHON in the Dockerfile, which a recreate would copy
+# forward stale in just the same way.
+_ecm_container_path=$PATH
+PATH="${VENV_BIN}:${PATH}"
+export PATH
+
 ECM_PYTHON_DISCARDED=""
 ECM_UVICORN_DISCARDED=""
 
@@ -117,7 +131,12 @@ print_python_diagnostics() {
         print_detail "  resolved uvicorn: ${ECM_UVICORN} (NOT EXECUTABLE: the app launch would fail here too)"
     fi
     print_detail "  sys.prefix      : $("$ECM_PYTHON" -c 'import sys; print(sys.prefix)' 2>/dev/null || echo '<interpreter did not run>') (ECM's own Python reports ${VENV_BIN%/bin}; anything else is the wrong one)"
-    print_detail "  PATH            : ${PATH}"
+    print_detail "  PATH            : ${_ecm_container_path}"
+    # A stale inherited PYTHONHOME breaks the venv interpreter whatever the
+    # pin says (bead v7n0d), so a clean-looking paste must show these too.
+    print_detail "  PYTHONHOME      : ${PYTHONHOME:-(not set)}"
+    print_detail "  PYTHONPATH      : ${PYTHONPATH:-(not set)}"
+    print_detail "  VIRTUAL_ENV     : ${VIRTUAL_ENV:-(not set)}"
     if [ -x "${VENV_BIN}/python" ]; then
         print_detail "  ${VENV_BIN}/python: present"
     else
@@ -128,6 +147,53 @@ print_python_diagnostics() {
     print_detail "from the container's environment variables (or from 'environment:' in compose), and remove any"
     print_detail "volume mounted over ${VENV_BIN%/bin}, then recreate the container. Custom image with the virtualenv"
     print_detail "somewhere else? Set ECM_PYTHON and ECM_UVICORN to its python and uvicorn instead."
+}
+
+# --- Stale inherited environment (bead enhancedchannelmanager-v7n0d) -------
+# Portainer, Unraid and Watchtower "update/recreate" copy the old container's
+# environment onto the new image, image-baked values included. ECM_VERSION is
+# read live by /api/health, /api/version and the build-info metric, so such a
+# container reports a version that is not the code it runs, and that string
+# lands in the next bug report. The code's own version is APP_VERSION in
+# routers/backup.py, a version touchpoint kept equal to frontend/package.json
+# (test_version_touchpoint_consistency.py), which CI passes as the ECM_VERSION
+# build arg. GIT_COMMIT and RELEASE_CHANNEL have no in-code copy to compare
+# against, but they are copied by the same mechanism, so the fix names them.
+#
+# Usage: ecm_code_version [app dir]   (prints nothing if it cannot tell)
+ecm_code_version() {
+    sed -n 's/^APP_VERSION = "\([^"]*\)"$/\1/p' "${1:-/app}/routers/backup.py" 2>/dev/null | head -n 1
+}
+
+# Advisory, never fatal: a stale value is wrong, not dangerous.
+#
+# Usage: check_inherited_environment [app dir]   (tests pass the source tree)
+check_inherited_environment() {
+    _code_version=$(ecm_code_version "${1:-/app}")
+    if [ -n "${ECM_VERSION:-}" ] && [ "$ECM_VERSION" != "unknown" ] \
+        && [ -n "$_code_version" ] && [ "$ECM_VERSION" != "$_code_version" ]; then
+        print_warning "This container's environment was carried over from an older ECM container."
+        print_detail "ECM_VERSION is ${ECM_VERSION}, but the ECM code in this image is ${_code_version}, so ECM reports the"
+        print_detail "wrong version (in /api/health, the logs and bug reports). Updates in Portainer, Unraid or Watchtower"
+        print_detail "can copy the old container's environment variables onto the new image. Fix: remove ECM_VERSION,"
+        print_detail "GIT_COMMIT and RELEASE_CHANNEL from the container's environment variables (or from 'environment:'"
+        print_detail "in compose), then recreate the container. The image supplies the right values."
+    fi
+
+    # Only meaningful when the virtualenv exists: an image without it is a
+    # supported configuration, not a stale one.
+    case ":${_ecm_container_path}:" in
+        *":${VENV_BIN}:"*) ;;
+        *)
+            if [ -d "$VENV_BIN" ]; then
+                print_warning "PATH in this container's environment does not include ${VENV_BIN}. ECM added it for this run."
+                print_detail "An old PATH value was probably copied in by a Portainer, Unraid or Watchtower update. Remove PATH"
+                print_detail "from the container's environment variables (or from 'environment:' in compose), then recreate"
+                print_detail "the container."
+            fi
+            ;;
+    esac
+    return 0
 }
 
 setup_user() {
@@ -619,6 +685,9 @@ run_preflight_checks() {
     FAILED=0
 
     setup_user || FAILED=1
+    # Advisory only (bead enhancedchannelmanager-v7n0d), like the persistence
+    # check below: a stale inherited value must warn, not block.
+    check_inherited_environment
     check_python || FAILED=1
     check_filesystem || FAILED=1
     # Advisory only (bead enhancedchannelmanager-ebl4n) — deliberately not

@@ -65,6 +65,9 @@ No alert fired. No journal entry surfaced the disease. The signal was "absence o
    docker exec ecm-ecm-1 grep -n "recompute.*next_run_at\|sync_from_database" /app/task_registry.py | head
    # Then check the image version:
    docker exec ecm-ecm-1 sh -c 'echo $ECM_VERSION'
+   # ECM_VERSION can be stale after a Portainer/Unraid/Watchtower recreate
+   # (preflight warns); the code's own version is:
+   docker exec ecm-ecm-1 grep '^APP_VERSION' /app/routers/backup.py
    ```
    If the running build pre-dates the heal: upgrading the image is the fix. Restart the container; on the next `init_db → TaskRegistry.sync_from_database` cycle, the heal runs and the count drops to 0.
 

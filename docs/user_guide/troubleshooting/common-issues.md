@@ -63,6 +63,24 @@ Portainer, Unraid or Watchtower update. Remove `PATH` from the container's
 environment variables (or from `environment:` in compose), and remove any
 volume mounted over `/opt/venv`, then recreate the container.
 
+### "Carried over from an older ECM container"
+
+These two warnings are advisory, and the container still starts:
+
+```
+! This container's environment was carried over from an older ECM container.
+! PATH in this container's environment does not include /opt/venv/bin. ECM added it for this run.
+```
+
+An update in Portainer, Unraid or Watchtower can copy the old container's
+environment variables, including values the old image set, onto the new
+image. The first warning means `ECM_VERSION` names a different version than
+the code that is running, so `/api/health` and the logs report the wrong
+version. The second means an old `PATH` was copied in. Remove `ECM_VERSION`,
+`GIT_COMMIT`, `RELEASE_CHANNEL` and `PATH` from the container's environment
+variables (or from `environment:` in compose), then recreate the container.
+The image supplies the right values.
+
 ## ECM can't reach Dispatcharr
 
 The fastest check is the readiness endpoint, which needs no credentials:
