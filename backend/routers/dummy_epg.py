@@ -13,6 +13,7 @@ from cache import get_cache
 from concurrency import run_cpu_bound
 from database import get_session
 from dispatcharr_client import get_client
+from log_utils import redact_log_diagnostic
 from regex_lint import (
     lint_pattern,
     lint_substitution_pairs,
@@ -31,6 +32,18 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/dummy-epg", tags=["Dummy EPG"])
 
 cache = get_cache()
+
+
+def _route_failure(detail: str, error: BaseException) -> HTTPException:
+    """Log ``error`` scrubbed and return a 500 with a fixed ``detail``.
+
+    ``str(error)`` is never the detail (enhancedchannelmanager-gkq8x): the
+    XMLTV routes' exception is httpx text naming the internal Dispatcharr URL,
+    and a database error quotes profile content. The app-level handler masks
+    a 500 for HTTP clients, but the detail is still consumed in process.
+    """
+    logger.warning("[DUMMY-EPG] %s %s", detail, redact_log_diagnostic(str(error)))
+    return HTTPException(status_code=500, detail=detail)
 
 
 # =============================================================================
@@ -200,8 +213,7 @@ async def list_profiles(db: Session = Depends(get_session)):
             result.append(d)
         return result
     except Exception as e:
-        logger.warning("[DUMMY-EPG] Failed to list profiles: %s", e)
-        raise HTTPException(status_code=500, detail=str(e))
+        raise _route_failure("Failed to list dummy EPG profiles.", e)
     finally:
         db.close()
 
@@ -315,8 +327,7 @@ async def create_profile(req: ProfileCreateRequest, db: Session = Depends(get_se
         raise
     except Exception as e:
         db.rollback()
-        logger.warning("[DUMMY-EPG] Failed to create profile: %s", e)
-        raise HTTPException(status_code=500, detail=str(e))
+        raise _route_failure("Failed to create the dummy EPG profile.", e)
     finally:
         db.close()
 
@@ -337,8 +348,7 @@ async def get_profile(profile_id: int, db: Session = Depends(get_session)):
     except HTTPException:
         raise
     except Exception as e:
-        logger.warning("[DUMMY-EPG] Failed to get profile %s: %s", profile_id, e)
-        raise HTTPException(status_code=500, detail=str(e))
+        raise _route_failure(f"Failed to read dummy EPG profile {profile_id}.", e)
     finally:
         db.close()
 
@@ -395,8 +405,7 @@ async def update_profile(profile_id: int, req: ProfileUpdateRequest, db: Session
         raise
     except Exception as e:
         db.rollback()
-        logger.warning("[DUMMY-EPG] Failed to update profile %s: %s", profile_id, e)
-        raise HTTPException(status_code=500, detail=str(e))
+        raise _route_failure(f"Failed to update dummy EPG profile {profile_id}.", e)
     finally:
         db.close()
 
@@ -424,7 +433,10 @@ async def delete_profile(profile_id: int, db: Session = Depends(get_session)):
                     await client.delete_epg_source(src["id"])
                     logger.info("[DUMMY-EPG] Deleted Dispatcharr EPG source id=%s for profile %s", src["id"], profile_id)
         except Exception as e:
-            logger.warning("[DUMMY-EPG] Could not clean up Dispatcharr EPG source for profile %s: %s", profile_id, e)
+            logger.warning(
+                "[DUMMY-EPG] Could not clean up Dispatcharr EPG source for profile %s: %s",
+                profile_id, redact_log_diagnostic(str(e)),
+            )
 
         db.delete(profile)
         db.commit()
@@ -435,8 +447,7 @@ async def delete_profile(profile_id: int, db: Session = Depends(get_session)):
         raise
     except Exception as e:
         db.rollback()
-        logger.warning("[DUMMY-EPG] Failed to delete profile %s: %s", profile_id, e)
-        raise HTTPException(status_code=500, detail=str(e))
+        raise _route_failure(f"Failed to delete dummy EPG profile {profile_id}.", e)
     finally:
         db.close()
 
@@ -464,8 +475,8 @@ async def preview_epg(req: PreviewRequest):
         )
         return result
     except Exception as e:
-        logger.warning("[DUMMY-EPG] Preview failed: %s", e)
-        raise HTTPException(status_code=500, detail=str(e))
+        _raise_for_unknown_timezone(e)
+        raise _route_failure("Dummy EPG preview failed.", e)
 
 
 @router.post("/preview/batch")
@@ -483,8 +494,24 @@ async def preview_epg_batch(req: BatchPreviewRequest):
         _annotate_event_sync_start_validity(results, config)
         return results
     except Exception as e:
-        logger.warning("[DUMMY-EPG] Batch preview failed: %s", e)
-        raise HTTPException(status_code=500, detail=str(e))
+        _raise_for_unknown_timezone(e)
+        raise _route_failure("Dummy EPG batch preview failed.", e)
+
+
+def _raise_for_unknown_timezone(error: BaseException) -> None:
+    """Answer an operator's unknown ``event_timezone`` with a 400 naming it.
+
+    The one local validation failure a preview raises: ``compute_event_times``
+    builds ``pytz.timezone(event_timezone)`` from the request. Its text is the
+    zone the operator typed, scrubbed like any diagnostic.
+    """
+    import pytz
+
+    if isinstance(error, pytz.UnknownTimeZoneError):
+        raise HTTPException(
+            status_code=400,
+            detail=f"Unknown timezone: {redact_log_diagnostic(str(error))}",
+        )
 
 
 def _annotate_event_sync_start_validity(results: list, config: dict) -> None:
@@ -604,7 +631,7 @@ async def _fetch_all_channels() -> dict:
                         for sid in raw
                     ]
         except Exception as e:
-            logger.warning("[DUMMY-EPG] Failed to resolve stream names: %s", e)
+            logger.warning("[DUMMY-EPG] Failed to resolve stream names: %s", redact_log_diagnostic(str(e)))
 
     return channel_map
 
@@ -646,8 +673,7 @@ async def get_xmltv_all(db: Session = Depends(get_session)):
         logger.info("[DUMMY-EPG] Generated XMLTV for %s enabled profiles", len(profiles))
         return Response(content=xml_string, media_type="application/xml")
     except Exception as e:
-        logger.warning("[DUMMY-EPG] Failed to generate XMLTV: %s", e)
-        raise HTTPException(status_code=500, detail=str(e))
+        raise _route_failure("Failed to generate the dummy EPG XMLTV.", e)
     finally:
         db.close()
 
@@ -691,8 +717,9 @@ async def get_xmltv_profile(profile_id: int, db: Session = Depends(get_session))
     except HTTPException:
         raise
     except Exception as e:
-        logger.warning("[DUMMY-EPG] Failed to generate XMLTV for profile %s: %s", profile_id, e)
-        raise HTTPException(status_code=500, detail=str(e))
+        raise _route_failure(
+            f"Failed to generate the dummy EPG XMLTV for profile {profile_id}.", e
+        )
     finally:
         db.close()
 
@@ -751,8 +778,7 @@ async def force_regenerate(
         logger.info("[DUMMY-EPG] Force-regenerated XMLTV for %s enabled profiles", len(profiles))
         return {"status": "ok", "profiles_generated": len(profiles)}
     except Exception as e:
-        logger.warning("[DUMMY-EPG] Failed to force-regenerate XMLTV: %s", e)
-        raise HTTPException(status_code=500, detail=str(e))
+        raise _route_failure("Failed to regenerate the dummy EPG XMLTV.", e)
     finally:
         db.close()
 
@@ -781,7 +807,10 @@ async def export_dummy_epg_profiles_yaml():
             groups = await client.get_channel_groups()
             group_id_to_name = {g["id"]: g["name"] for g in groups}
         except Exception as e:
-            logger.warning("[DUMMY-EPG] Could not fetch channel groups for YAML export: %s", e)
+            logger.warning(
+                "[DUMMY-EPG] Could not fetch channel groups for YAML export: %s",
+                redact_log_diagnostic(str(e)),
+            )
 
         # Fields to exclude from export (runtime/internal only)
         exclude_keys = {"id", "created_at", "updated_at", "last_generated_at"}
@@ -835,12 +864,16 @@ async def import_dummy_epg_profiles_yaml(request: ImportYAMLRequest):
         try:
             data = safe_load_bounded(request.yaml_content, max_nodes=IMPORT_MAX_NODES)
         except YamlSafetyError as e:
-            logger.warning("[DUMMY-EPG] Import refused: %s", e)
+            logger.warning("[DUMMY-EPG] Import refused: %s", redact_log_diagnostic(str(e)))
             raise HTTPException(
                 status_code=400, detail=limit_message("Dummy EPG import", "import", e)
             )
         except yaml.YAMLError as e:
-            raise HTTPException(status_code=400, detail=f"Invalid YAML: {e}")
+            # The operator's own parse error: its position and quoted
+            # snippet are actionable, but the snippet can hold a credential.
+            raise HTTPException(
+                status_code=400, detail=f"Invalid YAML: {redact_log_diagnostic(str(e))}"
+            )
 
         # Accept both {"profiles": [...]} and a bare list
         if isinstance(data, list):
@@ -860,7 +893,10 @@ async def import_dummy_epg_profiles_yaml(request: ImportYAMLRequest):
             groups = await client.get_channel_groups()
             group_name_to_id = {g["name"].lower(): g["id"] for g in groups}
         except Exception as e:
-            logger.warning("[DUMMY-EPG] Could not fetch channel groups for YAML import: %s", e)
+            logger.warning(
+                "[DUMMY-EPG] Could not fetch channel groups for YAML import: %s",
+                redact_log_diagnostic(str(e)),
+            )
 
         from models import DummyEPGProfile
 
@@ -930,8 +966,7 @@ async def import_dummy_epg_profiles_yaml(request: ImportYAMLRequest):
     except HTTPException:
         raise
     except Exception as e:
-        logger.warning("[DUMMY-EPG] Failed to import profiles from YAML: %s", e)
-        raise HTTPException(status_code=500, detail=str(e))
+        raise _route_failure("Failed to import dummy EPG profiles.", e)
 
 
 def _apply_profile_fields(profile, data: dict):
@@ -982,5 +1017,4 @@ async def get_dummy_epg_lint_findings(db: Session = Depends(get_session)):
         ).order_by(RuleLintFinding.rule_id, RuleLintFinding.id).all()
         return {"findings": [f.to_dict() for f in findings]}
     except Exception as e:
-        logger.warning("[DUMMY-EPG] Failed to get lint findings: %s", e)
-        raise HTTPException(status_code=500, detail=str(e))
+        raise _route_failure("Failed to read dummy EPG lint findings.", e)

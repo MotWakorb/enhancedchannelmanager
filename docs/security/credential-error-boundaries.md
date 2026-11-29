@@ -162,7 +162,29 @@ raised `HTTPException(500, detail=str(e))`. The app-level handler already
 answered HTTP clients with "Internal server error", but the detail was still
 consumed in process (the debug bundle records a failed Event Sync fetch as
 `"<type>: <exception>"`). Each now raises a fixed detail and logs the scrubbed
-exception. `routers/dummy_epg.py` is handled separately.
+exception. `routers/dummy_epg.py` is handled separately, below.
+
+## Dummy EPG route details
+
+Fixes: `enhancedchannelmanager-gkq8x`.
+
+Every `routers/dummy_epg.py` handler raised `HTTPException(500,
+detail=str(e))`. The XMLTV routes fetch channels from Dispatcharr, so that
+text was httpx output naming the internal Dispatcharr URL; a database error
+quotes profile content. Each of the twelve routes now raises a fixed detail
+such as "Failed to list dummy EPG profiles." or "Failed to generate the dummy
+EPG XMLTV for profile 3." and logs the exception through
+`redact_log_diagnostic` (the YAML export was already fixed by
+`enhancedchannelmanager-zmcuc`). The best-effort warnings (EPG source
+cleanup on delete, stream-name resolution, the group lookups for YAML export
+and import, an import refused by the YAML limits) log the same way.
+
+Two operator-caused local failures keep their text, scrubbed by
+`redact_log_diagnostic`: an import whose YAML does not parse answers 400
+"Invalid YAML: <parser message>", whose position and quoted snippet stay
+actionable while a credential in the snippet is masked, and a preview whose
+`event_timezone` is unknown now answers 400 "Unknown timezone: '<zone>'"
+instead of a masked 500.
 
 ## Engine-level pipeline errors, run warnings and rollback/restore
 
@@ -209,6 +231,9 @@ engine's group sort, XMLTV regeneration, Event Sync pre-refresh, rollback
 and restore with the same real-client exceptions, guards the engine source
 against `str(e)` in stored text, and reads raw run warnings back through
 `to_dict` and the executions API.
+`backend/tests/security/test_dummy_epg_error_details.py` reads each dummy EPG
+route's own detail from an app without the 500-masking handler, with a
+real-client httpx error for the XMLTV routes.
 
 `backend/tests/security/test_credential_error_boundaries.py` crosses ASGI save,
 real profile service, bulk POST/background/terminal GET, real console/ring/file
