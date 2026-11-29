@@ -595,6 +595,26 @@ from auth.mcp_capabilities import is_mcp_route_allowed
 from auth.mcp_service import load_mcp_service_credentials, verify_mcp_service_claim
 from models import User
 
+# Request body limits (bead enhancedchannelmanager-d5ck7). Two instances of one
+# pure-ASGI middleware bracket auth_middleware (add_middleware prepends, so a
+# registration BEFORE auth is INSIDE it and one AFTER auth is OUTSIDE it):
+#
+# * This inner instance is registered first. Auth runs before it, so an
+#   unauthenticated request gets auth's 401 without a body byte read. For an
+#   authenticated request it refuses an over-limit Content-Length with 413
+#   before any inner layer, the subprocess proxy, FastAPI's body parsing or a
+#   handler runs, and it cuts a streamed body off past the limit.
+# * The outer instance below auth never refuses on Content-Length up front; it
+#   only bounds the bytes auth itself reads (the MCP service-claim check reads
+#   the body to verify its signature), refusing at auth's first read.
+#
+# Limits live in request_body_limit.ROUTE_BODY_LIMITS, filled after the routers
+# are imported (search "ROUTE_BODY_LIMITS.update").
+from request_body_limit import RequestBodyLimitMiddleware  # noqa: E402
+import request_body_limit  # noqa: E402
+
+app.add_middleware(RequestBodyLimitMiddleware, refuse_declared_length=True)
+
 
 @app.middleware("http")
 # NOTE: this body runs OUTSIDE BaseExceptionContainmentMiddleware's task
@@ -717,6 +737,10 @@ async def auth_middleware(request: Request, call_next):
                     )
 
     return await call_next(request)
+
+
+# Outer body-limit instance (bead d5ck7): bounds auth_middleware's own body read.
+app.add_middleware(RequestBodyLimitMiddleware, refuse_declared_length=False)
 
 
 _DEPRECATED_ADMIN_ROUTER_PREFIX = "/api/admin"
@@ -870,6 +894,42 @@ app.include_router(
     tags=["Channel Pipeline (deprecated alias)"],
     include_in_schema=False,
 )
+
+
+def _request_body_route_limits() -> dict[str, int]:
+    """Per-route body limits, each derived from the handler cap it mirrors (d5ck7).
+
+    Upload routes get their in-handler file cap plus the multipart envelope, so
+    the handler's own, more specific refusal still decides a file at its cap.
+    Every other path gets ``request_body_limit.DEFAULT_BODY_LIMIT_BYTES``.
+    """
+    from dbas.importers.logos import MAX_LOGO_BYTES
+    from routers.backup import _LEGACY_YAML_MAX_UPLOAD_BYTES, _RESTORE_MAX_UPLOAD_BYTES
+    from routers.channel_pipeline import _BUNDLE_MAX_UPLOAD_BYTES
+
+    envelope = request_body_limit.MULTIPART_ENVELOPE_BYTES
+    restore = _RESTORE_MAX_UPLOAD_BYTES + envelope
+    legacy_yaml = _LEGACY_YAML_MAX_UPLOAD_BYTES + envelope
+    bundle = _BUNDLE_MAX_UPLOAD_BYTES + envelope
+    return {
+        "/api/backup/restore": restore,
+        "/api/backup/restore-initial": restore,
+        "/api/backup/restore-dbas": restore,
+        "/api/backup/validate": legacy_yaml,
+        "/api/backup/restore-yaml": legacy_yaml,
+        "/api/channel-pipeline/rules/analyze/from-bundle": bundle,
+        "/api/auto-creation/rules/analyze/from-bundle": bundle,
+        # The logo handler reads the whole file; MAX_LOGO_BYTES is the size
+        # ECM already accepts for one logo elsewhere (DBAS logo import).
+        "/api/channels/logos/upload": MAX_LOGO_BYTES + envelope,
+        # DEFAULTED (PO to review): the M3U upload handler has no cap of its
+        # own. Provider playlists with VOD run to hundreds of MiB, so this is
+        # well above the 32 MiB default while still bounding the spool.
+        "/api/m3u/upload": 512 * 1024 * 1024,
+    }
+
+
+request_body_limit.ROUTE_BODY_LIMITS.update(_request_body_route_limits())
 
 
 # Request Timing and Rate Tracking Middleware (for CPU diagnostics)
