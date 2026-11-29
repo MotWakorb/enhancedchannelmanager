@@ -230,6 +230,29 @@ describe('Settings section rail — complete from first paint (bead b32co)', () 
     expect(container.textContent).not.toContain('No probe runs yet.');
   });
 
+  it('keeps the stale Probe History rows and says so when a later reload fails (bead ue130)', async () => {
+    const run = {
+      timestamp: '2026-11-28T10:00:00Z', end_timestamp: '2026-11-28T10:05:00Z', duration_seconds: 300,
+      total: 12, success_count: 10, failed_count: 2, skipped_count: 0, status: 'completed',
+      success_streams: [], failed_streams: [],
+    } as unknown as Awaited<ReturnType<typeof api.getProbeHistory>>[number];
+    vi.mocked(api.getProbeHistory)
+      .mockResolvedValueOnce([run])
+      .mockRejectedValue(new Error('reload failed'));
+    // First poll sees a probe running (arms the poll); the next sees it done,
+    // which is what triggers the history reload.
+    vi.mocked(api.getProbeProgress)
+      .mockResolvedValueOnce({ ...idleProbe, in_progress: true, total: 12, status: 'running' })
+      .mockResolvedValue(idleProbe);
+
+    const { container } = renderPage('maintenance');
+
+    expect(await screen.findByText('Could not refresh probe history.', {}, { timeout: 4000 })).toBeInTheDocument();
+    const section = container.querySelector<HTMLElement>('#settings-maintenance-section-probe-history');
+    expect(section?.querySelectorAll('.probe-history-item')).toHaveLength(1);
+    expect(within(section as HTMLElement).queryByText('No probe runs yet.')).not.toBeInTheDocument();
+  });
+
   it('mounts the mapping manager with its own CRUD saves and a stable section anchor', async () => {
     const user = userEvent.setup();
     vi.mocked(mappings.getChannelNameMappings).mockResolvedValue({ mappings: [] });

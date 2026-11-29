@@ -296,6 +296,35 @@ describe('JournalTab', () => {
         expect(screen.getByText('No journal entries')).toBeInTheDocument();
       });
     });
+
+    describe('when a filter is active (bd-d2kdg)', () => {
+      const withEntries = makeEntry({ id: 9, batch_id: 'da27d02a', after_value: { name: 'ESPN' } });
+
+      it('says the batch is empty when the batch filter returns no rows', async () => {
+        vi.mocked(api.getJournalEntries).mockImplementation(async (params) =>
+          mockResponse(params?.batch_id ? [] : [withEntries]));
+        renderWithProviders(<JournalTab />);
+        await waitFor(() => expect(document.querySelector('.entry-row')).toBeInTheDocument());
+        fireEvent.keyDown(document.querySelector('.entry-row') as HTMLElement, { key: 'Enter' });
+        fireEvent.click(await screen.findByRole('button', { name: 'Filter journal to batch da27d02a' }));
+
+        expect(await screen.findByText('No entries in this batch.')).toBeInTheDocument();
+        expect(screen.queryByText('No journal entries')).not.toBeInTheDocument();
+      });
+
+      it('says no entries match when another filter is active and nothing comes back', async () => {
+        vi.mocked(api.getJournalEntries).mockImplementation(async (params) =>
+          mockResponse(params?.search ? [] : [withEntries]));
+        renderWithProviders(<JournalTab />);
+        await waitFor(() => expect(document.querySelector('.entry-row')).toBeInTheDocument());
+
+        fireEvent.change(screen.getByPlaceholderText('Search entries...'), { target: { value: 'zzz' } });
+
+        expect(await screen.findByText('No entries match these filters.')).toBeInTheDocument();
+        expect(screen.queryByText('No journal entries')).not.toBeInTheDocument();
+        expect(screen.queryByText('No entries in this batch.')).not.toBeInTheDocument();
+      });
+    });
   });
 
   /**

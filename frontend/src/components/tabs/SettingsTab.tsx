@@ -5853,6 +5853,11 @@ export function SettingsTab({ onSaved, onThemeChange, channelProfiles = [], onPr
                   ? 'Probe history could not be loaded.'
                   : 'No probe runs yet.'}
           </p>
+          {probeHistoryStatus === 'error' && probeHistory.length > 0 && (
+            <p className="form-hint" role="status" style={{ marginBottom: '1rem' }}>
+              Could not refresh probe history.
+            </p>
+          )}
 
           <div className="probe-history-list">
             {probeHistory.map((entry, index) => (

@@ -496,8 +496,16 @@ export function JournalTab() {
       {requestState === 'success' && entries.length === 0 ? (
         <div className="empty-state">
           <span className="material-icons">history</span>
-          <h3>No journal entries</h3>
-          <p>Changes to channels, EPG sources, and M3U accounts will appear here.</p>
+          {batchFilter ? (
+            <h3>No entries in this batch.</h3>
+          ) : category || actionType || mutationSource || search ? (
+            <h3>No entries match these filters.</h3>
+          ) : (
+            <>
+              <h3>No journal entries</h3>
+              <p>Changes to channels, EPG sources, and M3U accounts will appear here.</p>
+            </>
+          )}
         </div>
       ) : requestState === 'success' || entries.length > 0 ? (
         <>
