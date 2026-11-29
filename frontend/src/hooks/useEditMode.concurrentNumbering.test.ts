@@ -950,6 +950,40 @@ describe('a returned failure partway through a multi-request Apply with no creat
     expect(view.result.current.stagedOperationCount).toBe(0);
   });
 
+  // PO decision 2026-11-29 (hjtln.3 follow-up): the thrown path matches. The
+  // remainder was already staged; the result now says so, so the dialog
+  // shows the still-staged text and Close keeps the user in Edit Mode.
+  it('a thrown failure keeps editing the same way a returned one does', async () => {
+    const { view } = setup();
+    fakeServer({ 1: 5, 2: 6, 3: 7 });
+    stageThreeRequests(view);
+    const realImpl = bulkCommit.getMockImplementation()!;
+    let calls = 0;
+    bulkCommit.mockImplementation(async (request: api.BulkCommitRequest) => {
+      calls += 1;
+      if (calls === 3) throw new Error('Dispatcharr is unreachable');
+      return realImpl(request);
+    });
+
+    const first = await commit(view);
+    expect(first.success).toBe(false);
+    expect(first.keepEditing).toBe(true);
+    expect(view.result.current.isEditMode).toBe(true);
+    expect(view.result.current.stagedOperationCount).toBe(7);
+  });
+
+  it('a single-request Apply with no creates that throws is unchanged: no keepEditing', async () => {
+    const { view } = setup();
+    act(() => {
+      view.result.current.stageUpdateChannel(1, { channel_number: 10 }, 'ESPN to 10');
+    });
+    bulkCommit.mockRejectedValue(new Error('Dispatcharr is unreachable'));
+
+    const first = await commit(view);
+    expect(first.success).toBe(false);
+    expect(first.keepEditing).toBeUndefined();
+  });
+
   it('prunes what the failing request itself settled, keeping only the operation that failed', async () => {
     const { view } = setup();
     const server = fakeServer({ 1: 5, 2: 6, 3: 7 });

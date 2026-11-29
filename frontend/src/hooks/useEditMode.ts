@@ -2066,6 +2066,12 @@ export function useEditMode({
       summaryParts.push(`${opCounts.renameGroup} group rename${opCounts.renameGroup !== 1 ? 's' : ''}`);
     }
 
+    // Set once the Apply is known to prune its requests as they settle with
+    // no creates (multiBatch below). A throw after that point leaves the
+    // remainder staged, so it keeps editing like a returned failure (bead
+    // enhancedchannelmanager-hjtln.3, PO decision 2026-11-29).
+    let prunesSettledRequests = false;
+
     try {
       // Build bulk operations using helper
       const { bulkOperations, operationIds, groupsToCreate, unresolvedGroupRefs } =
@@ -2489,6 +2495,7 @@ export function useEditMode({
       // request settled keeps its session baseline, which is what lets the
       // server still catch somebody else moving it in between.
       const multiBatch = resolvedOps.length > BATCH_SIZE;
+      prunesSettledRequests = multiBatch;
       const settledThisApply = new Map<number, number | null>();
       const withSettledBaselines = (op: api.BulkOperation) => {
         if (settledThisApply.size === 0) return;
@@ -2711,6 +2718,10 @@ export function useEditMode({
       if (tempIdMap.size > 0 || continued) {
         result.keepEditing = true;
         result.errors.push({ operationId: 'commit-interrupted', error: `Apply stopped after confirmed channel creation: ${error}. Check Dispatcharr before retrying work whose result is unknown.` });
+      } else if (prunesSettledRequests) {
+        // The requests that settled were pruned as they landed; what is left
+        // is staged for a retry that sends only it (hjtln.3).
+        result.keepEditing = true;
       }
       onError?.('Commit failed: ' + error);
     } finally {
