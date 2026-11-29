@@ -41,6 +41,7 @@ import {
   CartesianGrid,
   ResponsiveContainer,
 } from 'recharts';
+import type { DotItemDotProps } from 'recharts';
 import { useAuth } from '../../hooks/useAuth';
 import * as api from '../../services/api';
 import { HttpError } from '../../services/httpClient';
@@ -353,13 +354,8 @@ export function UserStatsPanel() {
                 // Today's dot renders amber; complete days render teal.
                 // Recharts passes the row payload as `payload` to the dot
                 // renderer — we key off `isToday` to color the marker.
-                dot={(props: {
-                  cx?: number;
-                  cy?: number;
-                  payload?: { isToday?: boolean };
-                  key?: string | number;
-                }) => {
-                  const isToday = Boolean(props.payload?.isToday);
+                dot={(props: DotItemDotProps) => {
+                  const isToday = Boolean((props.payload as { isToday?: boolean } | undefined)?.isToday);
                   const fill = isToday ? IN_PROGRESS_COLOR : COMPLETE_COLOR;
                   const stroke = isToday ? IN_PROGRESS_COLOR : COMPLETE_COLOR;
                   return (

@@ -39,7 +39,8 @@ vi.mock('../../services/api');
 // on the SVG; the data-table fallback is the screen-reader contract.
 // bd-tknci (2026-05-13): the watch-time chart is now a BarChart instead
 // of a single-bucket AreaChart, so the mock surface includes BarChart /
-// Bar / Cell / Label.
+// Bar / Label. (Per-bar colour moved from <Cell> to Bar `shape` for
+// recharts 3.)
 vi.mock('recharts', () => ({
   ResponsiveContainer: ({ children }: { children: React.ReactNode }) => (
     <div data-testid="responsive-container">{children}</div>
@@ -53,11 +54,13 @@ vi.mock('recharts', () => ({
   Line: (props: { dataKey?: string }) => (
     <div data-testid={`line-${props.dataKey ?? 'unknown'}`} />
   ),
-  Bar: ({ children, dataKey }: { children?: React.ReactNode; dataKey?: string }) => (
-    <div data-testid={`bar-${dataKey ?? 'unknown'}`}>{children}</div>
-  ),
-  Cell: (props: { fill?: string }) => (
-    <div data-testid="bar-cell" data-fill={props.fill} />
+  Bar: ({ children, dataKey, shape }: { children?: React.ReactNode; dataKey?: string; shape?: unknown }) => (
+    <div
+      data-testid={`bar-${dataKey ?? 'unknown'}`}
+      data-has-shape={typeof shape === 'function' ? 'true' : 'false'}
+    >
+      {children}
+    </div>
   ),
   XAxis: ({ children }: { children?: React.ReactNode }) => (
     <div data-testid="x-axis">{children}</div>
@@ -275,15 +278,17 @@ describe('ProvidersPanel — admin posture', () => {
     });
   });
 
-  it('time-spent chart renders one Bar series with a Cell per provider (bd-tknci)', async () => {
+  it('time-spent chart renders one Bar series with a per-provider colour shape (bd-tknci)', async () => {
     render(<ProvidersPanel />);
     await waitFor(() => {
       // The Bar uses dataKey="watch_minutes" — exactly one Bar in the panel.
-      expect(screen.getByTestId('bar-watch_minutes')).toBeInTheDocument();
-      // mockWatchTimeResponse has 3 rows (provider 1, provider 2, NULL).
-      // The BarChart renders one Cell per row.
-      const cells = screen.getAllByTestId('bar-cell');
-      expect(cells.length).toBe(3);
+      const bar = screen.getByTestId('bar-watch_minutes');
+      expect(bar).toBeInTheDocument();
+      // Per-provider colours come from the Bar `shape` prop (recharts 3.7
+      // deprecated <Cell>). The rendered per-bar fills are asserted against
+      // real recharts in statsCharts.realRecharts.test.tsx; this mocked suite
+      // only pins that the shape callback is wired.
+      expect(bar).toHaveAttribute('data-has-shape', 'true');
     });
   });
 
