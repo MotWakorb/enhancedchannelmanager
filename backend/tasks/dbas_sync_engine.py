@@ -117,6 +117,7 @@ from pathlib import Path
 from typing import Optional
 
 import journal
+import journal_residue
 from dbas.destination_read import (
     ReadObservingClient as _ReadObservingClient,
     destination_read_reason,
@@ -2368,7 +2369,11 @@ def _journal_sync_run(
                     result, ran_categories, len(credential_records), tls_verified,
                 )
             )
-        journal.log_entry(
+        # A completed apply changed the sync target, so its lost row is an
+        # unrecorded mutation (bead ftidn, rule 2: the run's completion alert
+        # is amended). A dry run or an abort changed nothing (rule 1).
+        applied = confirm_apply and result not in ("dry_run", "aborted")
+        journal_residue.note(journal.log_entry(
             category="sync_outbound",
             action_type="sync_run",
             entity_name=getattr(target, "name", None) or ("sync target %s" % getattr(target, "id", "?")),
@@ -2387,6 +2392,10 @@ def _journal_sync_run(
                 "tls_verified": tls_verified,
             },
             user_initiated=False,
+        ),
+            kind=journal_residue.MUTATION if applied else journal_residue.LIFECYCLE,
+            context="sync_run target %s (result=%s)" % (getattr(target, "id", None), result),
+            log_tag="SYNC",
         )
     except Exception as exc:  # pragma: no cover — journal best-effort
         logger.warning("[SYNC] Failed to journal sync run: %s", exc)

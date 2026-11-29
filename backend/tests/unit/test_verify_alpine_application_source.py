@@ -108,7 +108,7 @@ def test_real_recorded_application_map_retains_date_and_container_adaptations(
     manifest = verifier.load_manifest(
         ROOT / "docker/alpine-native/application-source.json"
     )
-    assert len(manifest["files"]) == 1113
+    assert len(manifest["files"]) == 1117
     assert (
         manifest["baseline_application_commit"]
         == "06cc4bf5a1b9eb1f6ef29f617513d237cda2f531"
@@ -276,10 +276,98 @@ UNDO_HISTORY_CHANGED_FILES = frozenset(
 )
 
 
+EDITMODE_JOURNAL_CHANGED_FILES = frozenset(
+    {
+        "backend/channel_number_plan.py",
+        "backend/dbas/retention.py",
+        "backend/main.py",
+        "backend/models.py",
+        "backend/routers/backup.py",
+        "backend/routers/channel_groups.py",
+        "backend/routers/channel_pipeline.py",
+        "backend/routers/channels.py",
+        "backend/routers/cloud_targets.py",
+        "backend/routers/epg.py",
+        "backend/routers/event_sync_aliases.py",
+        "backend/routers/event_sync_exclusions.py",
+        "backend/routers/event_sync_reviews.py",
+        "backend/routers/m3u.py",
+        "backend/routers/m3u_digest.py",
+        "backend/routers/normalization.py",
+        "backend/routers/settings.py",
+        "backend/routers/sync_targets.py",
+        "backend/stream_prober.py",
+        "backend/task_engine.py",
+        "backend/tasks/channel_pipeline.py",
+        "backend/tasks/dbas_backup.py",
+        "backend/tasks/dbas_sync.py",
+        "backend/tasks/dbas_sync_client.py",
+        "backend/tasks/dbas_sync_engine.py",
+        "frontend/package.json",
+        "frontend/src/components/ChannelsPane.tsx",
+        "frontend/src/types/editMode.ts",
+        "frontend/src/utils/channelNumberPlan.test.ts",
+        "frontend/src/utils/channelNumberPlan.ts",
+    }
+)
+
+EDITMODE_JOURNAL_ADDED_FILES = frozenset(
+    {
+        "backend/journal_residue.py",
+        "frontend/src/components/ChannelsPane.renumberShift.test.tsx",
+        "frontend/src/utils/groupReorderRenumber.test.ts",
+        "frontend/src/utils/groupReorderRenumber.ts",
+    }
+)
+
+
+def _before_editmode_journal(manifest):
+    key = "editmode_journal_update"
+    update = manifest[key]
+    assert update["base_commit"] == "50214cb6eb51ab80808934801e6a4769eb7e0db4"
+    assert update["bead"] == "enhancedchannelmanager-ftidn"
+    assert update["version"] == "0.18.2-0118"
+    assert update["previous_manifest_sha256"] == (
+        "edc08ab5e729e94ff41dd9ff207244df3ade77d4f46db738168e42a58f539a73"
+    )
+    assert set(update["added_files"]) == EDITMODE_JOURNAL_ADDED_FILES
+    assert set(update["changed_files"]) == EDITMODE_JOURNAL_CHANGED_FILES
+    rows = {row["path"]: row for row in manifest["files"]}
+    for path in EDITMODE_JOURNAL_ADDED_FILES:
+        assert rows[path]["type"] == "file"
+        assert rows[path]["executable"] is False
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        if row["path"] in update["added_files"]:
+            continue
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1113
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_editmode_journal_update_preserves_exact_prior_manifest(verifier):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_editmode_journal(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert result["editmode_journal_update"] == manifest["editmode_journal_update"]
+
+
 CVE_GOSU_GO_CHANGED_FILES = frozenset(VERSION_TOUCHPOINTS)
 
 
 def _before_cve_gosu_go(manifest):
+    manifest = _before_editmode_journal(manifest)
     key = "cve_gosu_go_update"
     update = manifest[key]
     assert update["base_commit"] == "bc503514431c0d61e4e19063eedf70fdbd1ae70f"

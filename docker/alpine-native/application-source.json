@@ -621,7 +621,7 @@
     {
       "executable": false,
       "path": "backend/channel_number_plan.py",
-      "sha256": "dd4b508b9b40f35c9e7c2153319461166efd59047db46caf4080e9936f8a0d48",
+      "sha256": "9c1b3ea8043f23d9c0f7dfa8f61234fa97b9a12e68c3aaa9120c9e143c4a6637",
       "type": "file"
     },
     {
@@ -906,7 +906,7 @@
     {
       "executable": false,
       "path": "backend/dbas/retention.py",
-      "sha256": "4da5f905b4edc21b68973f9e6062be7c1e10b3a9430cd2929c9fca82bb8af09c",
+      "sha256": "866a29b00cb2710866895cff5b127dbb2f5a76dd162b51616ba03cef447a6cd4",
       "type": "file"
     },
     {
@@ -983,6 +983,12 @@
     },
     {
       "executable": false,
+      "path": "backend/journal_residue.py",
+      "sha256": "a24a9830ea6eeaf0bb7e77d2590b7fe8119466ae5aacadba4a15af62b8d2bb63",
+      "type": "file"
+    },
+    {
+      "executable": false,
       "path": "backend/log_throttle.py",
       "sha256": "2aaaa906fcce5a7abdf8c30ba5cc913603cae9d6ceb578e7d05d0c705ca90976",
       "type": "file"
@@ -1014,7 +1020,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "112f698f0ee0e72918561adad180a60bdef57d906915fefa7b1d3cc66d19409b",
+      "sha256": "6c32ecc437657643d391a5e8cbc47001055be44ddca0c42935823f923b278553",
       "type": "file"
     },
     {
@@ -1032,7 +1038,7 @@
     {
       "executable": false,
       "path": "backend/models.py",
-      "sha256": "30b2e39f0862e8500f65b097f3c889870e3524ccb838c6862f6c8f93c4ad3bb2",
+      "sha256": "895f1dab0c9cb66d4bc4549171af9268328c4ac96cf6b4eeaf9459ac46c25277",
       "type": "file"
     },
     {
@@ -1140,13 +1146,13 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "18f177a4d9297abb49f23d5ab9916c7de16129bbf961f9024486e9072c5f1691",
+      "sha256": "5bfea1039c91703df4a14a15c4f9d155f01dc557094d096ff4d420c70c1322d0",
       "type": "file"
     },
     {
       "executable": false,
       "path": "backend/routers/channel_groups.py",
-      "sha256": "0665d87e3967f431ea9b7cf17442b27ad6fa07c662b978e9f765b6b4ba285ae5",
+      "sha256": "1e9a619e18dc99952675e228c029622c609f07203eed70f769959c6e300cf9bf",
       "type": "file"
     },
     {
@@ -1158,13 +1164,13 @@
     {
       "executable": false,
       "path": "backend/routers/channel_pipeline.py",
-      "sha256": "f53511199404a462031183a48ff2923a3b2025b050b479d730ae075f382c62ef",
+      "sha256": "eb66d3d83d266e64828f12da99eb6f9f5238d772a41ef1fc04bed76220328911",
       "type": "file"
     },
     {
       "executable": false,
       "path": "backend/routers/channels.py",
-      "sha256": "4efc0a64eb47fa26879421d8d469ee3c531ef3e36456fd7e4471eda36fe9646f",
+      "sha256": "c2d8c10990b0a575ccf94b2f0bf844e9931b3c3046ada4a8d7c69e73bca85750",
       "type": "file"
     },
     {
@@ -1176,7 +1182,7 @@
     {
       "executable": false,
       "path": "backend/routers/cloud_targets.py",
-      "sha256": "dd91a5edbed33a6f994d9e5331ba877d4e0d10156d53511e78c1b21b27c91fb0",
+      "sha256": "e198ae113276c02db7049fd73e93baa5aa5c7063a97f98612636bc7a435d8771",
       "type": "file"
     },
     {
@@ -1194,25 +1200,25 @@
     {
       "executable": false,
       "path": "backend/routers/epg.py",
-      "sha256": "31aa846327ed96ff071d204e6927f87f3ee6ec1155010c42edbc84a4633b66d4",
+      "sha256": "28fcea84068b781520160d40278c243e6df0c3119b3798ad31860105bce104d1",
       "type": "file"
     },
     {
       "executable": false,
       "path": "backend/routers/event_sync_aliases.py",
-      "sha256": "65764a8612f5ceb0f198ce86331cceb3d100eb946d4b2a348895b55150f50680",
+      "sha256": "e8424075988a7bc93f5ee413bfd9227e456b59c5344ef62f852abf3007130c0e",
       "type": "file"
     },
     {
       "executable": false,
       "path": "backend/routers/event_sync_exclusions.py",
-      "sha256": "7e27b07acb70a0ac54c084f16dbf03cfcff5476968b0b520044a31c224dc3c30",
+      "sha256": "576da6a58122a7a3c75eceaac88ea65fe39b2f64ebac2a4ae6d78ddfc8e75499",
       "type": "file"
     },
     {
       "executable": false,
       "path": "backend/routers/event_sync_reviews.py",
-      "sha256": "4c558b75a715d22d151fa75e8dc224892c49b9ee2df0e3137f138f2c8b5c2754",
+      "sha256": "73ba48155494e454cbce30966cf4478a4c4033f3da664b01b056ea9dfeb77d6d",
       "type": "file"
     },
     {
@@ -1230,19 +1236,19 @@
     {
       "executable": false,
       "path": "backend/routers/m3u.py",
-      "sha256": "7b8880f063eb6323613270dd2726ee0314164b53fec092c196126a738d1811a6",
+      "sha256": "dc0ce442441d0aee487980745ae89bc32b1f427a16a620a6fe9ee3696782090a",
       "type": "file"
     },
     {
       "executable": false,
       "path": "backend/routers/m3u_digest.py",
-      "sha256": "094765d5b308539aa32139996bf428379268406310c33a9a951da6fd012f26b6",
+      "sha256": "8816bf22eff70d929adc82375276d127f130f6e8c91ed9e6904ed030cb0c6300",
       "type": "file"
     },
     {
       "executable": false,
       "path": "backend/routers/normalization.py",
-      "sha256": "d0629566a09343d8aabd64cbf4434eda816592afccb2e58c005703af9bc77f9d",
+      "sha256": "95159eb7af941aa8f4bbc08f1c2a512258691993d1f26bc178048536b0b6d2fe",
       "type": "file"
     },
     {
@@ -1272,7 +1278,7 @@
     {
       "executable": false,
       "path": "backend/routers/settings.py",
-      "sha256": "befcd9f261695082b4b5113416cd661ac704c3107479e4975cdc50e2c0eef3be",
+      "sha256": "0c6e3fa80cffb94024007947dbbee68cf93ba936787365b22bc973f4ac700efc",
       "type": "file"
     },
     {
@@ -1302,7 +1308,7 @@
     {
       "executable": false,
       "path": "backend/routers/sync_targets.py",
-      "sha256": "1a0b0c9e6682bce8bd49a658220f5a58fc6d8c3e3ed9161996e69f1f06536820",
+      "sha256": "4357296e31bc228a47c694c000915ced309a347869aa58058b972aa76a9ba66d",
       "type": "file"
     },
     {
@@ -1548,7 +1554,7 @@
     {
       "executable": false,
       "path": "backend/stream_prober.py",
-      "sha256": "3845b917f9b311c271f2c3d39c44b4d2ece6d9a7b4fe0bb26f217394d17ebfca",
+      "sha256": "27e595a1f13d43f960f7a32865cf28a8a1894d17c39f5717b585650cd6f550b3",
       "type": "file"
     },
     {
@@ -1560,7 +1566,7 @@
     {
       "executable": false,
       "path": "backend/task_engine.py",
-      "sha256": "d1c56025ecfd98607d612c475515adb04d3fc6150716bc177037557c70537e74",
+      "sha256": "3f018c3f3bf8ae77b88ecc867bdc7cddb6776798fdb58563d3fcdc93c57bfdcf",
       "type": "file"
     },
     {
@@ -1590,7 +1596,7 @@
     {
       "executable": false,
       "path": "backend/tasks/channel_pipeline.py",
-      "sha256": "6f974a5b1c2c9d0e1fef764f0877547e0ae397eee9cafc1b7fe9c187a60dab6d",
+      "sha256": "5c8fda9ee318482f808ffc868a22b1f04aa7304c6a61dc69761f8a8227850f06",
       "type": "file"
     },
     {
@@ -1602,7 +1608,7 @@
     {
       "executable": false,
       "path": "backend/tasks/dbas_backup.py",
-      "sha256": "182ba5127e49e8b185357989045d7a82d858c859193a67d755a868322cb577e0",
+      "sha256": "b28d331768c42ebb3a384eee88e9cb9ce5f86d5be71d6353f32c630d700f01a9",
       "type": "file"
     },
     {
@@ -1614,19 +1620,19 @@
     {
       "executable": false,
       "path": "backend/tasks/dbas_sync.py",
-      "sha256": "c086e6b52b3148e4743c02906e2360235af3f5d127fc26c0e142c944b1e7d78e",
+      "sha256": "c31e7664b5adde3b9c6e130a11ae614abc12c828253b0601cb8d88e71e86da5b",
       "type": "file"
     },
     {
       "executable": false,
       "path": "backend/tasks/dbas_sync_client.py",
-      "sha256": "2b65607e207b6ac3c5fe5077aa504b869c7fc5babb1641a875bc865b440fe446",
+      "sha256": "41cc949cc9324feab20677cf85abef3220020411ac285425e7f387893aac5204",
       "type": "file"
     },
     {
       "executable": false,
       "path": "backend/tasks/dbas_sync_engine.py",
-      "sha256": "99d9440c07eeff21e1093b2975a15ccfc4c6cebe3efa8e4091f29cf941ea681d",
+      "sha256": "aabd612272e4c77695929d7a9a6f3665d96259910ac68cea3ef819e3e6c7f43c",
       "type": "file"
     },
     {
@@ -1848,7 +1854,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "8af3abab397ffe2e3af07ed2c0066bc5e7eeb026ac59d78741587d05f3ff3297",
+      "sha256": "6d911c06b827f805c877997b447e039e419ab4ab65c2ca6fea45a771fbcdef39",
       "type": "file"
     },
     {
@@ -2219,6 +2225,12 @@
     },
     {
       "executable": false,
+      "path": "frontend/src/components/ChannelsPane.renumberShift.test.tsx",
+      "sha256": "845438cc4092ed5b7d48a0ca135cc434a7c95ccd36117cf2cda82b76d574c158",
+      "type": "file"
+    },
+    {
+      "executable": false,
       "path": "frontend/src/components/ChannelsPane.renumberStart.test.tsx",
       "sha256": "1ac9f03956350214f1abe79e2fe827423734e5435dd769d647052c651847ca72",
       "type": "file"
@@ -2244,7 +2256,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/ChannelsPane.tsx",
-      "sha256": "836ed2037e3b95bf42e8c7c9af7e4bdd47d740c1cd6a3f7e655b027e039a1c8a",
+      "sha256": "b877623fb219743749bd31867b6ade7ad4a272fb3c36d09cb4f46d300deae4e5",
       "type": "file"
     },
     {
@@ -5670,7 +5682,7 @@
     {
       "executable": false,
       "path": "frontend/src/types/editMode.ts",
-      "sha256": "e0cf48a42ed12d2666f7dc9a06ed649dd760c5828ec5356120e00e39a06fee17",
+      "sha256": "337bfdac1aae35216eb2b5844a600edf3b243bad15962478c433679c2f990f7e",
       "type": "file"
     },
     {
@@ -5742,13 +5754,13 @@
     {
       "executable": false,
       "path": "frontend/src/utils/channelNumberPlan.test.ts",
-      "sha256": "73db9a8a7d36fd8c0457fc2c07a84699cd367d5d689b8df89dbb695ddb226bb0",
+      "sha256": "1a9e724d0d51930b4f590ed045308019b31e2babecc57f9203142860b5e80969",
       "type": "file"
     },
     {
       "executable": false,
       "path": "frontend/src/utils/channelNumberPlan.ts",
-      "sha256": "b9a336b08351b7e7f480ea42e880aa25b74e3ba9bf1bc8d13288cd45a1ee2a20",
+      "sha256": "1a6261eb418bd59b03b8da5e4907b96d98713b3fb33c1fd4819987e0ecf601fa",
       "type": "file"
     },
     {
@@ -5899,6 +5911,18 @@
       "executable": false,
       "path": "frontend/src/utils/formatting.ts",
       "sha256": "16c24833118e554b3e80f949696462a8eea14f71c44efa5c577b10ed201c3e75",
+      "type": "file"
+    },
+    {
+      "executable": false,
+      "path": "frontend/src/utils/groupReorderRenumber.test.ts",
+      "sha256": "03c51c3718dd1f5ad2422dcda9962c59dc130f7e34e56c78d17d14de036d1d2b",
+      "type": "file"
+    },
+    {
+      "executable": false,
+      "path": "frontend/src/utils/groupReorderRenumber.ts",
+      "sha256": "0709ed2d9836fbd31060b476590cc9d532f6e9efded8d0e8dc995257bd4fe348",
       "type": "file"
     },
     {
@@ -7666,5 +7690,50 @@
     "previous_manifest_sha256": "daa3f91580551f0f8fd63840e2264239f38d66fff672b3a5220e7734ee49e161",
     "scope": "gosu is built with Go 1.26.11 (builder image golang:1.26.11-alpine3.24 pinned by digest, Go source tarball pinned by go.dev's sha256), fixing the Go standard-library CVE-2026-97054 / GO-2026-6859 in /usr/local/bin/gosu, with a builder/version/source coherence check and a check of the Go version embedded in the built binary (enhancedchannelmanager-udo2d); the CI Backend Tests timeout moves from 45 to 60 minutes (enhancedchannelmanager-4tckk); the CONFIG_DIR tests remove the symlinks they create and the Alpine Python results upload deletes symlinks (enhancedchannelmanager-nz8q4); only the version touchpoints move in the inventoried trees; scripts, Dockerfiles, workflows and tests are outside them.",
     "version": "0.18.2-0117"
+  },
+  "editmode_journal_update": {
+    "added_files": [
+      "backend/journal_residue.py",
+      "frontend/src/components/ChannelsPane.renumberShift.test.tsx",
+      "frontend/src/utils/groupReorderRenumber.test.ts",
+      "frontend/src/utils/groupReorderRenumber.ts"
+    ],
+    "base_commit": "50214cb6eb51ab80808934801e6a4769eb7e0db4",
+    "bead": "enhancedchannelmanager-ftidn",
+    "changed_files": {
+      "backend/channel_number_plan.py": "dd4b508b9b40f35c9e7c2153319461166efd59047db46caf4080e9936f8a0d48",
+      "backend/dbas/retention.py": "4da5f905b4edc21b68973f9e6062be7c1e10b3a9430cd2929c9fca82bb8af09c",
+      "backend/main.py": "112f698f0ee0e72918561adad180a60bdef57d906915fefa7b1d3cc66d19409b",
+      "backend/models.py": "30b2e39f0862e8500f65b097f3c889870e3524ccb838c6862f6c8f93c4ad3bb2",
+      "backend/routers/backup.py": "18f177a4d9297abb49f23d5ab9916c7de16129bbf961f9024486e9072c5f1691",
+      "backend/routers/channel_groups.py": "0665d87e3967f431ea9b7cf17442b27ad6fa07c662b978e9f765b6b4ba285ae5",
+      "backend/routers/channel_pipeline.py": "f53511199404a462031183a48ff2923a3b2025b050b479d730ae075f382c62ef",
+      "backend/routers/channels.py": "4efc0a64eb47fa26879421d8d469ee3c531ef3e36456fd7e4471eda36fe9646f",
+      "backend/routers/cloud_targets.py": "dd91a5edbed33a6f994d9e5331ba877d4e0d10156d53511e78c1b21b27c91fb0",
+      "backend/routers/epg.py": "31aa846327ed96ff071d204e6927f87f3ee6ec1155010c42edbc84a4633b66d4",
+      "backend/routers/event_sync_aliases.py": "65764a8612f5ceb0f198ce86331cceb3d100eb946d4b2a348895b55150f50680",
+      "backend/routers/event_sync_exclusions.py": "7e27b07acb70a0ac54c084f16dbf03cfcff5476968b0b520044a31c224dc3c30",
+      "backend/routers/event_sync_reviews.py": "4c558b75a715d22d151fa75e8dc224892c49b9ee2df0e3137f138f2c8b5c2754",
+      "backend/routers/m3u.py": "7b8880f063eb6323613270dd2726ee0314164b53fec092c196126a738d1811a6",
+      "backend/routers/m3u_digest.py": "094765d5b308539aa32139996bf428379268406310c33a9a951da6fd012f26b6",
+      "backend/routers/normalization.py": "d0629566a09343d8aabd64cbf4434eda816592afccb2e58c005703af9bc77f9d",
+      "backend/routers/settings.py": "befcd9f261695082b4b5113416cd661ac704c3107479e4975cdc50e2c0eef3be",
+      "backend/routers/sync_targets.py": "1a0b0c9e6682bce8bd49a658220f5a58fc6d8c3e3ed9161996e69f1f06536820",
+      "backend/stream_prober.py": "3845b917f9b311c271f2c3d39c44b4d2ece6d9a7b4fe0bb26f217394d17ebfca",
+      "backend/task_engine.py": "d1c56025ecfd98607d612c475515adb04d3fc6150716bc177037557c70537e74",
+      "backend/tasks/channel_pipeline.py": "6f974a5b1c2c9d0e1fef764f0877547e0ae397eee9cafc1b7fe9c187a60dab6d",
+      "backend/tasks/dbas_backup.py": "182ba5127e49e8b185357989045d7a82d858c859193a67d755a868322cb577e0",
+      "backend/tasks/dbas_sync.py": "c086e6b52b3148e4743c02906e2360235af3f5d127fc26c0e142c944b1e7d78e",
+      "backend/tasks/dbas_sync_client.py": "2b65607e207b6ac3c5fe5077aa504b869c7fc5babb1641a875bc865b440fe446",
+      "backend/tasks/dbas_sync_engine.py": "99d9440c07eeff21e1093b2975a15ccfc4c6cebe3efa8e4091f29cf941ea681d",
+      "frontend/package.json": "8af3abab397ffe2e3af07ed2c0066bc5e7eeb026ac59d78741587d05f3ff3297",
+      "frontend/src/components/ChannelsPane.tsx": "836ed2037e3b95bf42e8c7c9af7e4bdd47d740c1cd6a3f7e655b027e039a1c8a",
+      "frontend/src/types/editMode.ts": "e0cf48a42ed12d2666f7dc9a06ed649dd760c5828ec5356120e00e39a06fee17",
+      "frontend/src/utils/channelNumberPlan.test.ts": "73db9a8a7d36fd8c0457fc2c07a84699cd367d5d689b8df89dbb695ddb226bb0",
+      "frontend/src/utils/channelNumberPlan.ts": "b9a336b08351b7e7f480ea42e880aa25b74e3ba9bf1bc8d13288cd45a1ee2a20"
+    },
+    "previous_manifest_sha256": "edc08ab5e729e94ff41dd9ff207244df3ade77d4f46db738168e42a58f539a73",
+    "scope": "Shift & Renumber places displaced channels on the next numbers no other channel holds, compares numbers on the tenths grid and refuses an oversized range before staging, and Reorder Group applies the auto-rename (enhancedchannelmanager-v3wr1); with consolidate true an omitted startingNumber stays absent so Dispatcharr chooses, the preflight reports unverifiable_channel_number warnings instead of guessing 1, and settledChannelNumbers reports only read-back numbers (enhancedchannelmanager-oypsc); every journal write ECM depends on accounts for a lost row: task history journal_rows_unwritten, journalRowsUnwritten on the synchronous endpoints, an amended completion alert (a success becomes Completed with Warnings) and exactly one probe alert even when a notification callback fails, through the new backend/journal_residue.py (enhancedchannelmanager-ftidn); the API reference and user guides move with them, and the version touchpoints move; docs are outside the inventoried trees.",
+    "version": "0.18.2-0118"
   }
 }

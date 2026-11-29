@@ -540,6 +540,7 @@ class TaskExecution(Base):
 
     def to_dict(self) -> dict:
         """Convert to dictionary for API responses."""
+        details = json.loads(self.details) if self.details else None
         return {
             "id": self.id,
             "task_id": self.task_id,
@@ -554,8 +555,14 @@ class TaskExecution(Base):
             "success_count": self.success_count,
             "failed_count": self.failed_count,
             "skipped_count": self.skipped_count,
-            "details": json.loads(self.details) if self.details else None,
+            "details": details,
             "triggered_by": self.triggered_by,
+            # Journal rows this run could not write (bead ftidn, rule 1).
+            # Stored in ``details`` by task_engine._persist_journal_residue, so
+            # no schema change; always present here, 0 for a clean run.
+            "journal_rows_unwritten": (
+                details.get("journal_rows_unwritten", 0) if isinstance(details, dict) else 0
+            ),
         }
 
     def __repr__(self):

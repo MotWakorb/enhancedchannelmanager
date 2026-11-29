@@ -17,6 +17,7 @@ from m3u_change_exclusions import (
     M3UChangeExclusionsUpdate, list_exclusions, list_groups, update_exclusions, visible_changes,
 )
 import journal
+import journal_residue
 import safe_regex
 
 logger = logging.getLogger(__name__)
@@ -392,7 +393,7 @@ async def update_m3u_digest_settings(request: M3UDigestSettingsUpdate):
         db.refresh(settings)
 
         # Log to journal
-        journal.log_entry(
+        journaled = journal.log_entry(
             category="m3u",
             action_type="update",
             entity_id=settings.id,
@@ -401,7 +402,9 @@ async def update_m3u_digest_settings(request: M3UDigestSettingsUpdate):
             after_value=settings.to_dict(),
         )
 
-        return settings.to_dict()
+        return journal_residue.respond(
+            settings.to_dict(), [journaled], context="update m3u digest settings", log_tag="M3U-DIGEST",
+        )
     finally:
         db.close()
 

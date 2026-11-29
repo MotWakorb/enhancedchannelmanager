@@ -794,17 +794,29 @@ def test_a_mixture_of_kinds_over_real_and_temp_ids_writes_each_number_once(trail
     assert _final_numbers(consolidated) == _final_numbers(ops)
 
 
-# -- An omitted range start is 1 everywhere, and 0 means 0 -----------------
+# -- An omitted range start stays omitted, and 0 means 0 -------------------
 
-def test_an_omitted_range_start_consolidates_to_one():
-    """``or 0`` turned an omission into an explicit 0. The frontend
-    materialiser, the backend materialiser and the executor all default to 1,
-    so the browser previewed channel 7 on 1 and the server applied 0."""
-    ops = [BulkAssignNumbersOp(channelIds=[1])]
-    ranges = [o for o in _consolidate_operations(ops) if o.type == "bulkAssignChannelNumbers"]
-    assert len(ranges) == 1
-    assert ranges[0].startingNumber == 1
-    assert _final_numbers(_consolidate_operations(ops)) == _final_numbers(ops) == {1: 1, 2: 6}
+def test_an_omitted_range_start_stays_omitted():
+    """Consolidation never materialises an omitted start (bead oypsc).
+
+    This test used to pin ``startingNumber == 1``: consolidation turned the
+    omission into an explicit 1, so consolidate=true asked Dispatcharr to
+    number from 1 while consolidate=false let it choose. The PO decision on
+    0by9g (2026-08-19), carried into oypsc, keeps the absent start absent on
+    every path. Because Dispatcharr's choice depends on the lineup when the call
+    lands, no other write may be moved across it either, so the whole request
+    passes through exactly as submitted.
+    """
+    ops = [
+        BulkUpdateChannelOp(channelId=2, data={"channel_number": 9}),
+        BulkAssignNumbersOp(channelIds=[1]),
+        BulkUpdateChannelOp(channelId=2, data={"name": "Renamed"}),
+    ]
+    origins: list[set[int]] = []
+    consolidated = _consolidate_operations(ops, origins)
+    assert consolidated == ops
+    assert consolidated[1].startingNumber is None
+    assert origins == [{0}, {1}, {2}]
 
 
 def test_an_explicit_zero_range_start_is_honoured():

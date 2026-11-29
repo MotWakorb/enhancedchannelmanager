@@ -28,6 +28,7 @@ from log_utils import redact_log_diagnostic
 # cycle — `routers.channels` does not import this module.
 from routers.channels import write_journal_rows
 import journal
+import journal_residue
 
 logger = logging.getLogger(__name__)
 
@@ -601,8 +602,9 @@ async def delete_orphaned_channel_groups(request: DeleteOrphanedGroupsRequest | 
                 logger.error("[GROUPS-ORPHAN] Failed to delete orphaned channel group %s (%s): %s", group_id, group_name, group_err)
 
         # Log to journal
+        journaled: list = []
         if deleted_groups:
-            journal.log_entry(
+            journaled.append(journal.log_entry(
                 category="channel",
                 action_type="cleanup",
                 entity_id=None,
@@ -612,14 +614,16 @@ async def delete_orphaned_channel_groups(request: DeleteOrphanedGroupsRequest | 
                     "deleted_groups": deleted_groups,
                     "failed_groups": failed_groups,
                 },
-            )
+            ))
 
-        return {
+        # Same journalRowsUnwritten contract as this router's single-group
+        # delete (bead ftidn); the no-op exits above owe no row.
+        return journal_residue.respond({
             "status": "ok",
             "message": f"Deleted {len(deleted_groups)} orphaned channel groups",
             "deleted_groups": deleted_groups,
             "failed_groups": failed_groups,
-        }
+        }, journaled, context="delete orphaned channel groups", log_tag="GROUPS-ORPHAN")
     except Exception as e:
         logger.exception("[GROUPS-ORPHAN] Failed to delete orphaned channel groups: %s", e)
         raise HTTPException(status_code=500, detail="Internal server error")

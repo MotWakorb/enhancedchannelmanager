@@ -51,6 +51,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 import journal
+import journal_residue
 from auth import RequireAdminIfEnabled, RequireAuthIfEnabled
 from database import get_session
 from models import ChannelPipelineRule, EventSyncExclusion
@@ -104,6 +105,9 @@ class EventSyncExclusionRecord(BaseModel):
     # True on POST responses when the fingerprint already existed and the
     # stored row was returned instead of a duplicate being created.
     already_existed: bool = False
+    # Journal rows this request could not write (bead ftidn). Always 0 on a
+    # read, and on a POST that found an existing row (nothing was journaled).
+    journalRowsUnwritten: int = 0
 
 
 class EventSyncExclusionsListResponse(BaseModel):
@@ -150,7 +154,7 @@ def _actor_token_id(user) -> str:
 
 
 def _journal_exclusion(row: EventSyncExclusion, action_type: str,
-                       actor: str) -> None:
+                       actor: str) -> bool:
     """Write the exclusion audit entry (category event_sync).
 
     Best-effort by journal.log_entry's own contract — the DB row is the
@@ -168,22 +172,30 @@ def _journal_exclusion(row: EventSyncExclusion, action_type: str,
         "note": row.note,
         "actor_token_id": actor,
     }
-    journal.log_entry(
-        category="event_sync",
-        action_type=action_type,
-        entity_id=row.id,
-        entity_name=(
-            evidence.get("stream_name") or f"exclusion {row.id}"
+    # Whether the row was written (bead ftidn): the create response carries
+    # it as journalRowsUnwritten; the delete is a body-free 204, so there it
+    # is only logged.
+    return journal_residue.note(
+        journal.log_entry(
+            category="event_sync",
+            action_type=action_type,
+            entity_id=row.id,
+            entity_name=(
+                evidence.get("stream_name") or f"exclusion {row.id}"
+            ),
+            description=(
+                f"Never-attach exclusion {verb}: stream "
+                f"'{evidence.get('stream_name', '?')}' ↔ master "
+                f"'{evidence.get('master_channel_name', '?')}' "
+                f"(rule '{evidence.get('rule_name', row.rule_id)}')"
+            ),
+            before_value=None if action_type == "exclusion_create" else payload,
+            after_value=payload if action_type == "exclusion_create" else None,
+            user_initiated=True,
         ),
-        description=(
-            f"Never-attach exclusion {verb}: stream "
-            f"'{evidence.get('stream_name', '?')}' ↔ master "
-            f"'{evidence.get('master_channel_name', '?')}' "
-            f"(rule '{evidence.get('rule_name', row.rule_id)}')"
-        ),
-        before_value=None if action_type == "exclusion_create" else payload,
-        after_value=payload if action_type == "exclusion_create" else None,
-        user_initiated=True,
+        kind=journal_residue.MUTATION,
+        context=f"{action_type} exclusion {row.id}",
+        log_tag="EVENT-SYNC",
     )
 
 
@@ -311,12 +323,14 @@ async def create_event_sync_exclusion(
         )
     db.refresh(row)
 
-    _journal_exclusion(row, "exclusion_create", actor)
+    journaled = _journal_exclusion(row, "exclusion_create", actor)
     logger.info(
         "[EVENT-SYNC] exclusion created: id=%s rule=%s provider=%s actor=%s",
         row.id, row.rule_id, row.provider_id, actor,
     )
-    return EventSyncExclusionRecord(**_record_to_dict(row))
+    return EventSyncExclusionRecord(
+        **_record_to_dict(row), journalRowsUnwritten=0 if journaled else 1,
+    )
 
 
 # ---------------------------------------------------------------------------

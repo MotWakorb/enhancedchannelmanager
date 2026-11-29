@@ -23,6 +23,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy.pool import NullPool
 
 import journal
+import journal_residue
 from auth import RequireAdminIfEnabled, ResolveIsMcpServicePrincipalIfEnabled
 from auth.routes import limiter
 from concurrency import run_cpu_bound
@@ -1511,6 +1512,8 @@ async def apply_normalization_to_channels(
         merged: list[dict] = []
         skipped: list[dict] = []
         errors: list[dict] = []
+        # Every journal write's result, for journalRowsUnwritten (bead ftidn).
+        norm_journaled: list = []
 
         for channel_id, diff in diffs_by_id.items():
             requested = actions_by_id.get(channel_id)
@@ -1535,7 +1538,7 @@ async def apply_normalization_to_channels(
                 current_name = diff["current_name"]
                 try:
                     await client.update_channel(channel_id, {"name": new_name})
-                    journal.log_entry(
+                    norm_journaled.append(journal.log_entry(
                         category="channel",
                         action_type="rename",
                         entity_id=channel_id,
@@ -1544,7 +1547,7 @@ async def apply_normalization_to_channels(
                         before_value={"name": current_name},
                         after_value={"name": new_name},
                         user_initiated=True,
-                    )
+                    ))
                     renamed.append({
                         "channel_id": channel_id,
                         "old_name": current_name,
@@ -1598,7 +1601,7 @@ async def apply_normalization_to_channels(
                     errors.append({"channel_id": channel_id, "error": str(e)})
                     continue
 
-                journal.log_entry(
+                norm_journaled.append(journal.log_entry(
                     category="channel",
                     action_type="merge",
                     entity_id=target_id,
@@ -1625,7 +1628,7 @@ async def apply_normalization_to_channels(
                         "deleted_source_id": channel_id,
                     },
                     user_initiated=True,
-                )
+                ))
                 merged.append({
                     "channel_id": channel_id,
                     "target_id": target_id,
@@ -1651,7 +1654,7 @@ async def apply_normalization_to_channels(
             except AttributeError:
                 pass
 
-        journal.log_entry(
+        norm_journaled.append(journal.log_entry(
             category="channel",
             action_type="bulk_apply_normalization",
             entity_name=actor_name,
@@ -1672,9 +1675,9 @@ async def apply_normalization_to_channels(
                 "errors": len(errors),
             },
             user_initiated=True,
-        )
+        ))
 
-        return {
+        return journal_residue.respond({
             "dry_run": False,
             "status": "completed",
             "renamed": renamed,
@@ -1682,7 +1685,7 @@ async def apply_normalization_to_channels(
             "skipped": skipped,
             "errors": errors,
             "rule_set_hash": rule_set_hash,
-        }
+        }, norm_journaled, context="normalization apply-to-channels", log_tag="NORMALIZATION")
     finally:
         if not dry_run and acquired:
             _APPLY_TO_CHANNELS_EXECUTE_LOCK.release()

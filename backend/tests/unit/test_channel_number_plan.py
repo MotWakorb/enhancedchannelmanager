@@ -529,3 +529,57 @@ class TestLandingOnAnEmptyNumberConsentsToNothing:
                acknowledgedDuplicate=Ack(9, [2])),
         ])
         assert len(issues) == 1, messages(issues)
+
+
+class TestAnOmittedStartIsNotPreflighted:
+    """Review S1 (beads oypsc, 0by9g). A range assign with no
+    ``startingNumber`` asks Dispatcharr to choose, on every consolidation
+    setting, so ``1 + offset`` is a number nobody will send. Checking it
+    refused collisions that would not happen and passed ones that might."""
+
+    def test_no_duplicate_is_invented_from_an_assumed_1(self):
+        # Assumed 1 + offset would put ESPN on 1, where AMC already sits.
+        lineup = [channel(1, "ESPN", 5), channel(2, "TNT", 6), channel(3, "AMC", 1)]
+        issues = evaluate_final_numbering(lineup, [
+            Op("bulkAssignChannelNumbers", channelIds=[1, 2]),
+        ])
+        assert [i.type for i in issues] == ["unverifiable_channel_number"], messages(issues)
+        warning = issues[0]
+        assert warning.severity == "warning"
+        assert warning.channel_ids == [1, 2]
+        assert warning.operation_indexes == [0]
+        assert warning.channel_number is None
+        assert "Dispatcharr chooses" in warning.message
+        for assumed in ("number 1", "number 2", "on 1", "on 2"):
+            assert assumed not in warning.message, warning.message
+
+    def test_the_placements_carry_no_number(self):
+        state = build_final_numbering_state(LINEUP, [
+            Op("bulkAssignChannelNumbers", channelIds=[1, 2]),
+        ])
+        assert state.number_of(1) is None
+        assert state.number_of(2) is None
+        assert state.number_of(3) == 7
+
+    def test_a_later_explicit_number_is_checked_normally(self):
+        issues = evaluate_final_numbering(LINEUP, [
+            Op("bulkAssignChannelNumbers", channelIds=[1]),
+            Op("updateChannel", channelId=1, data={"channel_number": 7}),
+        ])
+        # The explicit 7 lands on AMC: a real, checkable collision. No warning
+        # either, because the number that survives is one ECM sends.
+        assert [i.type for i in issues] == ["duplicate_channel_number"], messages(issues)
+
+    def test_an_explicit_start_is_still_checked(self):
+        issues = evaluate_final_numbering(LINEUP, [
+            Op("bulkAssignChannelNumbers", channelIds=[1], startingNumber=7),
+        ])
+        assert [i.type for i in issues] == ["duplicate_channel_number"], messages(issues)
+
+    def test_the_vacated_number_is_free_for_others(self):
+        # ESPN leaves 5 for an unknown number; TNT can take 5.
+        issues = evaluate_final_numbering(LINEUP, [
+            Op("bulkAssignChannelNumbers", channelIds=[1]),
+            Op("updateChannel", channelId=2, data={"channel_number": 5}),
+        ])
+        assert [i.type for i in issues] == ["unverifiable_channel_number"], messages(issues)
