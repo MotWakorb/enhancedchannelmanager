@@ -872,6 +872,27 @@ captured at 1440x900 and `--diff` refuses any other viewport for that reason;
 blocks in the modal estate are deliberately unverified. None of them is active
 at either supported width.
 
+## Supported viewport floor
+
+ECM supports a desktop viewport of **1280×720 and larger**. That floor is a
+deliberate accessibility choice for a self-hosted operator tool, not an
+oversight, and it is the width every layout, screenshot and visual-regression
+baseline is checked against. Mobile is not a target.
+
+What that does and does not claim against WCAG 2.2:
+
+- **1.4.4 Resize Text (200% zoom)** is in scope. At 200% zoom a 1280px window
+  is a 640px CSS viewport, and the modal estate canonicalises on a 650px
+  breakpoint for that reason.
+- **1.4.10 Reflow (400% zoom, a 320px CSS viewport with no two-dimensional
+  scrolling) is not targeted.** ECM's operator workspace shell assumes a wide
+  viewport, nothing has been tested at 320px, and no work is planned to make it
+  so. A self-hosted tool run by the person who administers it has a different
+  obligation profile from a public consumer site.
+
+Decision recorded 2026-11-29 (bead `enhancedchannelmanager-3ie14`, no spike
+run). Do not add 320px reflow work to a bead without revisiting this decision.
+
 ## Custom property resolution contract
 
 Enforced by `frontend/src/cssAudits/cssTokenResolution.audit.test.ts` (runs in
