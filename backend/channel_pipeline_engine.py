@@ -2727,6 +2727,7 @@ class ChannelPipelineEngine:
                 # hjtln.6): ECM-owned same-run automation that plans and writes
                 # these numbers within one run. Rollback is not exempt (wbqlf).
                 await self.client.assign_channel_numbers(channel_ids, starting_number)
+                self._record_renumber_written(results, channel_ids, starting_number)
                 rename_count = await _auto_rename_after_renumber(
                     self.client, channel_ids, starting_number, settings
                 )
@@ -3976,6 +3977,7 @@ class ChannelPipelineEngine:
                         # plans and writes these numbers within one run.
                         # Rollback is not exempt (wbqlf).
                         await self.client.assign_channel_numbers(channel_ids, starting_number)
+                        self._record_renumber_written(results, channel_ids, starting_number)
                         # Auto-rename channel names after renumber
                         rename_count = await _auto_rename_after_renumber(
                             self.client, channel_ids, starting_number, settings
@@ -6608,6 +6610,9 @@ class ChannelPipelineEngine:
                             # automation that plans and writes these numbers
                             # within one run. Rollback is not exempt (wbqlf).
                             await self.client.assign_channel_numbers(remaining_channel_ids, starting_number)
+                            self._record_renumber_written(
+                                results, remaining_channel_ids, starting_number,
+                            )
                             # Auto-rename channel names after orphan renumber
                             rename_count = await _auto_rename_after_renumber(
                                 self.client, remaining_channel_ids, starting_number, settings
@@ -7090,6 +7095,44 @@ class ChannelPipelineEngine:
                 entity_type, entity_id, redact_log_diagnostic(str(e)),
             )
         return True, skipped
+
+    @staticmethod
+    def _record_renumber_written(
+        results: dict, channel_ids: list, starting_number,
+    ) -> None:
+        """Move the rollback baseline of channels a renumber pass just placed.
+
+        Review S1 on bead wbqlf. Rollback restores a saved number only if the
+        channel is still on the number the run left it on. A set-number action
+        records that as ``written``; a later renumber pass in the same run
+        (sort_group, rule sort_field, post-cleanup) then moves the channel to
+        ``starting_number + position``, the numbers ``assign_channel_numbers``
+        assigns. Without this the run's own pass would read as somebody else's
+        change and rollback would wrongly leave the number.
+
+        Only the LAST entity carrying a ``written`` number for each channel is
+        moved: earlier ones are matched by the reverse-order restores that
+        run before them. Called only after the pass's write succeeded.
+        """
+        entities = results.get("modified_entities")
+        if not entities:
+            return
+        assigned = {
+            channel_id: starting_number + position
+            for position, channel_id in enumerate(channel_ids)
+        }
+        last: dict = {}
+        for entity in entities:
+            written = entity.get("written")
+            if (
+                entity.get("type") == "channel"
+                and entity.get("id") in assigned
+                and isinstance(written, dict)
+                and "channel_number" in written
+            ):
+                last[entity["id"]] = entity
+        for channel_id, entity in last.items():
+            entity["written"] = {**entity["written"], "channel_number": assigned[channel_id]}
 
     async def _baseline_checked_number_restore(
         self, entity: dict, previous: dict,
