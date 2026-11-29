@@ -108,7 +108,7 @@ def test_real_recorded_application_map_retains_date_and_container_adaptations(
     manifest = verifier.load_manifest(
         ROOT / "docker/alpine-native/application-source.json"
     )
-    assert len(manifest["files"]) == 1110
+    assert len(manifest["files"]) == 1112
     assert (
         manifest["baseline_application_commit"]
         == "06cc4bf5a1b9eb1f6ef29f617513d237cda2f531"
@@ -227,6 +227,69 @@ PREVIEW_PREFLIGHT_REFUSAL_ADDED_FILES = (
 )
 
 
+NUMBERING_BASELINE_CHANGED_FILES = frozenset(
+    {
+        *VERSION_TOUCHPOINTS,
+        "backend/channel_number.py",
+        "backend/channel_number_apply.py",
+        "backend/channel_number_plan.py",
+        "backend/routers/channels.py",
+        "frontend/src/hooks/useChangeHistory.test.ts",
+        "frontend/src/services/api.ts",
+        "frontend/src/utils/channelNumber.ts",
+        "frontend/src/utils/channelNumberConcurrency.ts",
+        "frontend/src/utils/channelNumberPlan.ts",
+        "frontend/src/utils/channelNumberShift.test.ts",
+        "frontend/src/utils/channelNumberShift.ts",
+    }
+)
+
+NUMBERING_BASELINE_ADDED_FILES = (
+    "frontend/src/utils/channelNumberVectors.json",
+    "frontend/src/utils/channelNumberVectors.test.ts",
+)
+
+
+def _before_numbering_baseline(manifest):
+    key = "numbering_baseline_update"
+    update = manifest[key]
+    assert update["base_commit"] == "d6542b2e8a1d5b3f632645ced36051daf6f12e0f"
+    assert update["bead"] == "enhancedchannelmanager-dbfeq"
+    assert update["version"] == "0.18.2-0113"
+    assert update["previous_manifest_sha256"] == (
+        "cf88538613664fb9ff773c04e4506f71a29a51178622080c7c9c86f9ddc1e9e3"
+    )
+    assert tuple(update["added_files"]) == NUMBERING_BASELINE_ADDED_FILES
+    assert set(update["changed_files"]) == NUMBERING_BASELINE_CHANGED_FILES
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        if row["path"] in NUMBERING_BASELINE_ADDED_FILES:
+            continue
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_numbering_baseline_update_preserves_exact_prior_manifest(verifier):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_numbering_baseline(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert (
+        result["numbering_baseline_update"]
+        == manifest["numbering_baseline_update"]
+    )
+
+
 REDACTION_FOLLOWUPS_CHANGED_FILES = frozenset(
     {
         *VERSION_TOUCHPOINTS,
@@ -242,6 +305,7 @@ REDACTION_FOLLOWUPS_CHANGED_FILES = frozenset(
 
 
 def _before_redaction_followups(manifest):
+    manifest = _before_numbering_baseline(manifest)
     key = "redaction_followups_update"
     update = manifest[key]
     assert update["base_commit"] == "d260f766274d9d670e0866461fcfbbc12a7d70c6"

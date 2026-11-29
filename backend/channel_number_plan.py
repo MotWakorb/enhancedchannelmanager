@@ -55,7 +55,7 @@ from typing import Any, Iterable, Optional, Sequence
 
 from channel_number import (
     CHANNEL_NUMBER_RULE_MESSAGE,
-    CHANNEL_NUMBER_TICKS_PER_UNIT,
+    channel_number_ticks,
     is_valid_channel_number,
 )
 
@@ -88,7 +88,8 @@ def _slot_key(value: float) -> str:
         return f"n{number}"
     if abs(number) >= _EXACT_INTEGER_FLOOR:
         return f"x{number!r}"
-    return f"t{round(number * CHANNEL_NUMBER_TICKS_PER_UNIT)}"
+    # The one tick rule, half to even (bead enhancedchannelmanager-0l16v).
+    return f"t{channel_number_ticks(number)}"
 
 
 def _same_number(a: Any, b: Any) -> bool:

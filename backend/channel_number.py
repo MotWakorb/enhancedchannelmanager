@@ -61,6 +61,7 @@ __all__ = [
     "ChannelNumberBaseline",
     "channel_number_from_ticks",
     "channel_number_ticks",
+    "is_on_tenths_grid",
     "is_valid_channel_number",
     "validate_channel_number",
     "parse_channel_number_text",
@@ -166,7 +167,33 @@ def is_valid_channel_number(value: Any) -> bool:
         return False
     if number < 0:
         return False
-    if number >= _EXACT_INTEGER_FLOOR:
+    return _on_tenths_grid(number)
+
+
+def is_on_tenths_grid(value: Any) -> bool:
+    """Whether ``value`` is a finite number on the tenths grid, sign aside.
+
+    :func:`is_valid_channel_number` without the non-negative rule: ``-3`` and
+    ``-1.5`` are on the grid, ``8.25`` is not. Used where a number somebody
+    READ is compared rather than written (bead ``enhancedchannelmanager-caulm``):
+    on the grid, two readings of one channel number may differ by arithmetic
+    dust and still be the same number; off it, nothing ECM writes produces the
+    value, so the only honest comparison is exact.
+    """
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return False
+    try:
+        number = float(value)
+    except OverflowError:
+        return False
+    if not math.isfinite(number):
+        return False
+    return _on_tenths_grid(number)
+
+
+def _on_tenths_grid(number: float) -> bool:
+    """The grid test shared by the two predicates above, for a finite float."""
+    if abs(number) >= _EXACT_INTEGER_FLOOR:
         # An exact integer: no fractional part to check, and short-circuiting
         # here is what makes the scaling below overflow-proof.
         return True
@@ -208,9 +235,17 @@ def channel_number_ticks(value: Any) -> int:
     value collapses onto the nearest tenth, matching the deliberate collapse the
     frontend planner makes for the same reason. Collapsing is the conservative
     direction: the number is read as occupying the slot an operator sees it in,
-    never as leaving that slot free. Which way an exact half collapses is left
-    to :func:`round`, because nothing depends on it; the frontend's
-    ``Math.round`` breaks that one tie upward instead.
+    never as leaving that slot free.
+
+    THE ONE ROUNDING RULE (bead ``enhancedchannelmanager-0l16v``): an exact
+    half tick goes to the EVEN neighbour, which is what :func:`round` does to
+    the float product ``value * 10``. So ``8.25`` is tick 82 (``8.2``),
+    ``8.35`` is tick 84 and ``-0.15`` is tick -2. Something does depend on it:
+    a baseline pre-read in the browser and the check here must put a number on
+    the same slot. ``channelNumberTicks`` in
+    ``frontend/src/utils/channelNumber.ts`` implements the same rule, every
+    slot key on both sides goes through one of the two, and both are asserted
+    against ``frontend/src/utils/channelNumberVectors.json``.
 
     Args:
         value: A finite number. Negatives are permitted so that a lineup this
@@ -396,7 +431,12 @@ def _pydantic_channel_number_baseline(value: Any) -> Any:
         raise PydanticCustomError("channel_number_baseline", CHANNEL_NUMBER_BASELINE_MESSAGE)
     try:
         number = float(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
+        # OverflowError: a JSON integer has no size limit, so ``10**400``
+        # arrives as an ``int`` with no float representation. Pydantic does not
+        # convert OverflowError, so without this it escaped as a 500 (bead
+        # enhancedchannelmanager-f8izw). No channel can hold it, so it is a 422
+        # like any other unusable baseline.
         raise PydanticCustomError(
             "channel_number_baseline", CHANNEL_NUMBER_BASELINE_MESSAGE,
         ) from None
@@ -408,7 +448,9 @@ def _pydantic_channel_number_baseline(value: Any) -> Any:
 #: Field type for a channel-number BASELINE: the number a caller last read,
 #: sent so ECM can refuse a write over a change made since. Any finite float;
 #: use as ``Optional[ChannelNumberBaseline]`` so ``null`` means "no number".
-#: Compare it with ``same_channel_number``, never ``==``. Deliberately not
+#: Compare it with ``numbers_match_baseline`` (backend/channel_number_apply.py),
+#: never ``==`` and never ``same_channel_number``: off the tenths grid a
+#: baseline is compared exactly (bead enhancedchannelmanager-caulm). Deliberately not
 #: :data:`ChannelNumber`, whose contract binds the numbers ECM writes.
 ChannelNumberBaseline = Annotated[float, BeforeValidator(_pydantic_channel_number_baseline)]
 

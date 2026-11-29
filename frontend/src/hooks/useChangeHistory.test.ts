@@ -600,7 +600,22 @@ describe('useChangeHistory', () => {
       expect(onServerChanged).toHaveBeenCalledTimes(1);
     });
 
-    it('the pre-read compares on the tenths grid, as the server does', async () => {
+    it('the pre-read compares on-grid numbers on the tenths grid, as the server does', async () => {
+      const { updateChannel } = await import('../services/api');
+      // 500.0 is 500; 501 plus float dust is still the channel number 501.
+      server = new Map([[1, 500.0], [2, 501 + 1e-12]]);
+      const { result } = renderHistory();
+      act(() => result.current.recordChange(reorderRecord()));
+
+      await act(async () => { await result.current.undo(); });
+
+      expect(updateChannel).toHaveBeenCalledTimes(2);
+    });
+
+    it('the pre-read compares an off-grid server number exactly, as the server does', async () => {
+      // Bead caulm. This used to pass the pre-read (501.04 shares tick 5010
+      // with 501) while the server's own check, now exact off the grid, would
+      // refuse it. 501.04 is a real two-decimal number someone else set.
       const { updateChannel } = await import('../services/api');
       server = new Map([[1, 500.0], [2, 501.04]]);
       const { result } = renderHistory();
@@ -608,7 +623,8 @@ describe('useChangeHistory', () => {
 
       await act(async () => { await result.current.undo(); });
 
-      expect(updateChannel).toHaveBeenCalledTimes(2);
+      expect(updateChannel).not.toHaveBeenCalled();
+      expect(mockOnError).toHaveBeenCalledWith(expect.stringContaining('channel 2 is on channel number 501.04'));
     });
 
     it('a single-channel undo leaves the check to the server and makes no read', async () => {

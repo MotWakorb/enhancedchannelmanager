@@ -254,6 +254,24 @@ class TestMatchingBaseline:
         client.update_channel.assert_awaited_once_with(1, {"channel_number": 20})
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize(("server", "baseline"), [(8.2, 8.25), (8.25, 8.2)])
+    async def test_an_off_grid_rounding_neighbour_is_a_409(
+        self, async_client, server, baseline,
+    ):
+        """Bead enhancedchannelmanager-caulm: 8.25 and 8.2 share tick 82, so
+        only an exact comparison sees the move."""
+        client = make_client(channel_number=server)
+        response, _ = await patch_channel(
+            async_client, client,
+            {"channel_number": 20, "expectedNumber": {"number": baseline}},
+        )
+        assert response.status_code == 409, response.text
+        client.update_channel.assert_not_awaited()
+        assert response.json()["detail"]["concurrentNumberChanges"] == [
+            {"channelId": 1, "baselineNumber": baseline, "serverNumber": server},
+        ]
+
+    @pytest.mark.asyncio
     async def test_the_journal_row_does_not_record_the_baseline(self, async_client):
         client = make_client(channel_number=5)
         _, rows = await patch_channel(
@@ -290,6 +308,20 @@ class TestBaselineValueContract:
         )
         assert response.status_code == 422, response.text
         assert validation_types(response) == ["channel_number_baseline"]
+        client.update_channel.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("value", [10**400, -(10**400)], ids=["huge", "negative-huge"])
+    async def test_an_unrepresentable_integer_baseline_is_a_422(self, async_client, value):
+        """Bead enhancedchannelmanager-f8izw: OverflowError used to escape as a 500."""
+        client = make_client()
+        response, _ = await patch_channel(
+            async_client, client,
+            content=json.dumps({"channel_number": 20, "expectedNumber": {"number": value}}),
+        )
+        assert response.status_code == 422, response.text
+        assert validation_types(response) == ["channel_number_baseline"]
+        client.get_channel.assert_not_awaited()
         client.update_channel.assert_not_awaited()
 
     @pytest.mark.asyncio
