@@ -21,19 +21,6 @@ from channel_pipeline_executor import (
 from channel_pipeline_evaluator import ConditionEvaluator, StreamContext
 
 
-def _server_reads_back_lineup(client, executor):
-    """Answer ``get_channel`` from the executor's own lineup.
-
-    A server nobody else has touched since the run read it. The set-channel-
-    number action re-reads its channel before writing (bead
-    enhancedchannelmanager-wbqlf); tests whose subject is something else use
-    this so that check passes for the honest reason, not by being absent.
-    """
-    client.get_channel = AsyncMock(
-        side_effect=lambda channel_id: dict(executor._channel_by_id[channel_id])
-    )
-
-
 class TestActionResult:
     """Tests for ActionResult dataclass."""
 
@@ -111,7 +98,6 @@ class TestProviderChannelNumber:
                 {"id": 1, "name": "FloRacing", "channel_number": 7, "streams": [39491]}
             ],
         )
-        _server_reads_back_lineup(client, executor)
         return executor, client
 
     @pytest.mark.parametrize("dry_run", [True, False])
@@ -383,7 +369,6 @@ class TestProviderChannelNumber:
             "id": next(next_id),
         })
         executor = ActionExecutor(client, existing_channels=[])
-        _server_reads_back_lineup(client, executor)
         exec_ctx = ExecutionContext(dry_run=dry_run)
         first = StreamContext(
             stream_id=1, stream_name="First", m3u_account_id=1, stream_chno=2,
@@ -439,7 +424,6 @@ class TestProviderChannelNumber:
             "streams": [1],
         })
         executor = ActionExecutor(client, existing_channels=[])
-        _server_reads_back_lineup(client, executor)
         exec_ctx = ExecutionContext()
         stream = StreamContext(
             stream_id=1, stream_name="First", m3u_account_id=1, stream_chno=20174,
@@ -2209,9 +2193,6 @@ class TestActionExecutorPropertyActions:
         action = {"type": "set_channel_number", "value": 999}  # Params at top level
         exec_ctx = ExecutionContext()
         exec_ctx.current_channel_id = 1
-        # A lineup row from Dispatcharr always carries the key; this fixture's
-        # row omits it, and a number write needs a baseline (bead wbqlf).
-        self.channels[0]["channel_number"] = 50
 
         result = asyncio.get_event_loop().run_until_complete(
             self.executor.execute(action, self.stream_ctx, exec_ctx)
@@ -2391,7 +2372,6 @@ class TestSimulatedChannelStateAfterActions:
             self.client,
             existing_channels=self.channels,
         )
-        _server_reads_back_lineup(self.client, self.executor)
 
         self.stream_ctx = StreamContext(
             stream_id=201,
@@ -6881,9 +6861,7 @@ class TestChannelNumberTenths:
              "streams": [], "auto_created": True}
             for index, number in enumerate(numbers, start=1)
         ]
-        executor = ActionExecutor(client, existing_channels=channels, settings=settings)
-        _server_reads_back_lineup(client, executor)
-        return executor
+        return ActionExecutor(client, existing_channels=channels, settings=settings)
 
     def _stream_ctx(self):
         return StreamContext(
@@ -7222,98 +7200,3 @@ class TestChannelNumberOccupancy:
             assigned.append(number)
         assert assigned == [2, 3, 4, 5]
         assert all(is_valid_channel_number(number) for number in assigned)
-
-
-class TestSetChannelNumberBaseline:
-    """Bead enhancedchannelmanager-wbqlf.
-
-    The set-channel-number action writes only after a baseline check, the
-    jjjnh/dtv8p contract: the baseline is the number the run planned from (its
-    lineup read, moved only by its own writes), and the channel is re-read just
-    before the PATCH. A change made since the plan-time read is refused, not
-    overwritten, and a read that fails writes nothing.
-    """
-
-    @staticmethod
-    def _executor(server_number=100, *, lineup_number=100):
-        client = MagicMock()
-        client.update_channel = AsyncMock()
-        client.get_channel = AsyncMock(
-            return_value={"id": 1, "name": "ESPN", "channel_number": server_number}
-        )
-        executor = ActionExecutor(
-            client,
-            existing_channels=[
-                {"id": 1, "name": "ESPN", "channel_number": lineup_number, "streams": []},
-            ],
-        )
-        return executor, client
-
-    @staticmethod
-    def _run(executor, value=999):
-        exec_ctx = ExecutionContext()
-        exec_ctx.current_channel_id = 1
-        stream = StreamContext(stream_id=1, stream_name="ESPN")
-        return asyncio.get_event_loop().run_until_complete(
-            executor.execute({"type": "set_channel_number", "value": value}, stream, exec_ctx)
-        ), exec_ctx
-
-    def test_a_matching_server_number_is_written(self):
-        executor, client = self._executor(server_number=100.0)
-        result, exec_ctx = self._run(executor)
-        assert result.success is True
-        client.get_channel.assert_awaited_once_with(1)
-        client.update_channel.assert_awaited_once_with(1, {"channel_number": 999})
-        # The rollback entity carries the baseline its undo will need.
-        assert exec_ctx.modified_entities == [{
-            "type": "channel", "id": 1, "name": None,
-            "previous": {"channel_number": 100.0},
-            "written": {"channel_number": 999},
-        }]
-
-    def test_a_number_changed_since_the_plan_is_refused(self):
-        executor, client = self._executor(server_number=250)
-        result, exec_ctx = self._run(executor)
-        assert result.success is False
-        client.update_channel.assert_not_awaited()
-        assert "Somebody else changed it" in result.error
-        assert "250" in result.error and "100" in result.error
-        assert exec_ctx.modified_entities == []
-        # The run now knows the number is taken, and does not record 999.
-        assert executor._channel_by_id[1]["channel_number"] == 250
-        assert executor._is_channel_number_used(250)
-        assert 1 not in executor._channel_assigned_numbers
-
-    def test_an_off_grid_rounding_neighbour_is_refused(self):
-        executor, client = self._executor(server_number=8.2, lineup_number=8.25)
-        result, _ = self._run(executor)
-        assert result.success is False
-        client.update_channel.assert_not_awaited()
-
-    def test_a_channel_that_cannot_be_read_is_not_written(self):
-        executor, client = self._executor()
-        client.get_channel.side_effect = RuntimeError("upstream unreachable")
-        result, _ = self._run(executor)
-        assert result.success is False
-        client.update_channel.assert_not_awaited()
-        assert "could not be read" in result.error
-
-    def test_a_channel_with_no_plan_time_number_is_not_written(self):
-        """No baseline is refused, not assumed (the dtv8p rule)."""
-        executor, client = self._executor()
-        executor._channel_by_id.pop(1)
-        result, _ = self._run(executor)
-        assert result.success is False
-        client.get_channel.assert_not_awaited()
-        client.update_channel.assert_not_awaited()
-
-    def test_a_dry_run_reads_nothing(self):
-        executor, client = self._executor()
-        exec_ctx = ExecutionContext(dry_run=True)
-        exec_ctx.current_channel_id = 1
-        result = asyncio.get_event_loop().run_until_complete(executor.execute(
-            {"type": "set_channel_number", "value": 999},
-            StreamContext(stream_id=1, stream_name="ESPN"), exec_ctx,
-        ))
-        assert result.success is True
-        client.get_channel.assert_not_awaited()

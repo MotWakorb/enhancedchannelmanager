@@ -19,13 +19,10 @@ from channel_number import (
     InvalidChannelNumberError,
     channel_number_from_ticks,
     channel_number_ticks,
-    format_channel_number,
     is_valid_channel_number,
     parse_channel_number_text,
 )
-from channel_number_apply import numbers_match_baseline
 from epg_matching import detect_region
-from log_utils import redact_exception
 from match_fold import fold_match_key
 from channel_pipeline_schema import Action, ActionType, TemplateVariables
 
@@ -218,11 +215,6 @@ class ActionResult:
     modified: bool = False  # True if existing entity was modified
     skipped: bool = False  # True if action was skipped (e.g., channel exists)
     previous_state: Optional[dict] = None  # For rollback
-    #: What this action wrote, for fields whose undo must check that the value
-    #: is still the one written before restoring ``previous_state`` (bead
-    #: enhancedchannelmanager-wbqlf: ``channel_number``). Copied onto the
-    #: rollback entity as ``written``.
-    written_state: Optional[dict] = None
     error: Optional[str] = None
     details: list[str] = field(default_factory=list)  # Additional context (normalization, group, etc.)
     deferred: bool = False  # True if action will be retried after EPG refresh
@@ -412,15 +404,12 @@ class ExecutionContext:
             # a change it cannot. The channel's OTHER actions (merges, field
             # updates) still record their own rollback entities independently.
             if result.rollbackable:
-                entity = {
+                self.modified_entities.append({
                     "type": result.entity_type,
                     "id": result.entity_id,
                     "name": result.entity_name,
                     "previous": result.previous_state
-                }
-                if result.written_state is not None:
-                    entity["written"] = result.written_state
-                self.modified_entities.append(entity)
+                })
             elif result.entity_type == "channel" and result.entity_id is not None:
                 # y3m6o.1 review (Finding 3): a modified-but-non-rollbackable
                 # channel change (assign_channel_profile — profile membership
@@ -4190,14 +4179,8 @@ class ActionExecutor:
                 modified=True
             )
 
-        refused = await self._check_channel_number_baseline(
-            exec_ctx.current_channel_id, action.type,
-        )
-        if refused is not None:
-            return refused
-
         try:
-            channel = self._channel_by_id[exec_ctx.current_channel_id]
+            channel = self._channel_by_id.get(exec_ctx.current_channel_id, {})
             previous_state = {"channel_number": channel.get("channel_number")}
 
             await self.client.update_channel(exec_ctx.current_channel_id, {"channel_number": channel_number})
@@ -4212,9 +4195,7 @@ class ActionExecutor:
                 entity_type="channel",
                 entity_id=exec_ctx.current_channel_id,
                 modified=True,
-                previous_state=previous_state,
-                # The baseline the undo of this write checks against.
-                written_state={"channel_number": channel_number},
+                previous_state=previous_state
             )
         except Exception as e:
             return ActionResult(
@@ -4223,89 +4204,6 @@ class ActionExecutor:
                 description="Failed to set channel number",
                 error=_action_error(e, "Failed to set channel number"),
             )
-
-    async def _check_channel_number_baseline(
-        self, channel_id: int, action_type: str,
-    ) -> Optional[ActionResult]:
-        """Refuse a number write over a change made since this run planned it.
-
-        Bead ``enhancedchannelmanager-wbqlf``, the jjjnh/dtv8p contract applied
-        to ECM's own automation: no numbering write to an existing channel may
-        overwrite a server number that differs from the writer's baseline.
-
-        The baseline is the number the run planned from: the channel's entry
-        in this run's lineup, which only the run's own writes move. The channel
-        is read again just before the write and compared with
-        :func:`channel_number_apply.numbers_match_baseline`, the comparison the
-        HTTP routes use. Returns ``None`` when the write may go ahead, else the
-        failed result to report; nothing has been written in that case.
-
-        A channel with no plan-time number, or one that cannot be read, is
-        refused rather than assumed, as a missing baseline is on the routes.
-        This narrows the window; it does not close it. Dispatcharr has no
-        conditional write, so a change landing between this read and the PATCH
-        is still overwritten.
-        """
-        planned = self._channel_by_id.get(channel_id)
-        if planned is None or "channel_number" not in planned:
-            return ActionResult(
-                success=False,
-                action_type=action_type,
-                description="Channel number not set",
-                entity_type="channel",
-                entity_id=channel_id,
-                error=(
-                    f"Channel {channel_id} was not renumbered: this run has no record "
-                    "of its number to check against, so it could not tell whether "
-                    "anybody else changed it first."
-                ),
-            )
-        baseline = planned.get("channel_number")
-        try:
-            fresh = await self.client.get_channel(channel_id)
-            current = fresh.get("channel_number") if isinstance(fresh, dict) else None
-            if not isinstance(fresh, dict) or "channel_number" not in fresh:
-                raise ValueError("channel read carried no channel_number")
-        except Exception as exc:  # noqa: BLE001 - every read failure refuses the write
-            logger.warning(
-                "[AUTO-CREATE-EXEC] Not renumbering channel %s: re-read failed: %s",
-                channel_id, redact_exception(exc),
-            )
-            return ActionResult(
-                success=False,
-                action_type=action_type,
-                description="Channel number not set",
-                entity_type="channel",
-                entity_id=channel_id,
-                error=(
-                    f"Channel {channel_id} was not renumbered: it could not be read "
-                    "just before the write, so ECM could not check whether anybody "
-                    "else changed its number first. Nothing was changed."
-                ),
-            )
-        if numbers_match_baseline(current, baseline):
-            return None
-        # Somebody else moved it. Keep the run's picture true from here on: the
-        # channel is on `current`, and that number is now taken.
-        planned["channel_number"] = current
-        if current is not None:
-            self._mark_channel_number_used(current)
-
-        def phrase(number: Any) -> str:
-            return "no number" if number is None else format_channel_number(number)
-
-        return ActionResult(
-            success=False,
-            action_type=action_type,
-            description="Channel number not set",
-            entity_type="channel",
-            entity_id=channel_id,
-            error=(
-                f"Channel {channel_id} was not renumbered: it is on {phrase(current)}, "
-                f"and this run planned from {phrase(baseline)}. Somebody else changed "
-                "it. Nothing was changed."
-            ),
-        )
 
     @staticmethod
     def _resolve_provider_channel_number(
