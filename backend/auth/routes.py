@@ -140,6 +140,12 @@ def _cleanup_expired_sessions(session: Session, user_id: int) -> int:
     return count
 
 
+def is_sendable_reset_url(url: str) -> bool:
+    """True iff ``url`` has an http or https scheme and a host (bead aveo9)."""
+    parsed = urlsplit(url)
+    return parsed.scheme.lower() in ("http", "https") and bool(parsed.netloc)
+
+
 def send_password_reset_email(to_email: str, reset_token: str, base_url: str) -> bool:
     """
     Send a password reset email using the shared SMTP settings.
@@ -177,8 +183,9 @@ def send_password_reset_email(to_email: str, reset_token: str, base_url: str) ->
     # Refused rather than rewritten, because a rewritten link would still carry
     # a live token to an origin nobody chose. The URL is not logged (it carries
     # the token).
-    parsed_reset_url = urlsplit(reset_url)
-    if parsed_reset_url.scheme.lower() not in ("http", "https") or not parsed_reset_url.netloc:
+    # forgot_password checks the base before issuing a token; this repeat is
+    # defence in depth for any other caller.
+    if not is_sendable_reset_url(reset_url):
         logger.warning(
             "[AUTH] Password reset email not sent: the reset link is not an "
             "http(s) URL with a host; set public_base_url"
@@ -1796,6 +1803,39 @@ async def forgot_password(
     user = session.query(User).filter(User.email == forgot_request.email).first()
 
     if user and user.is_active and user.auth_provider == "local":
+        # Build the origin the emailed reset link points at.
+        #
+        # Bead ...-qsqfv (P1). When the operator has configured a public base
+        # URL it is used VERBATIM and the request is not consulted at all: the
+        # link goes into an email ECM sends to a third party, so nothing the
+        # caller supplies may influence where that link points. X-Forwarded-Host
+        # is caller-supplied, X-Forwarded-Proto is caller-supplied, and the old
+        # request.url.netloc fallback is just the Host header, so all three let
+        # an unauthenticated caller who knows a victim's email address have a
+        # genuine ECM email deliver a live reset token to a host they control.
+        #
+        # The unconfigured fallback below is that same unsafe construction,
+        # kept deliberately (PO decision 2026-08-15) so upgrading does not
+        # break the reset email on installs that never set the value.
+        # get_public_base_url() warns once per process while it is unset.
+        base_url = get_public_base_url()
+        if not base_url:
+            forwarded_proto = request.headers.get("X-Forwarded-Proto", request.url.scheme)
+            forwarded_host = request.headers.get("X-Forwarded-Host", request.url.netloc)
+            base_url = f"{forwarded_proto}://{forwarded_host}"
+
+        # Bead aveo9: refuse a non-http(s) or hostless link BEFORE touching
+        # tokens. A refusal issues no token, supersedes none and starts no
+        # account cooldown, so it cannot suppress the user's own real request
+        # moments later. The response stays the generic one.
+        if not is_sendable_reset_url(base_url):
+            logger.warning(
+                "[AUTH] Password reset refused for user_id=%s: the reset link "
+                "is not an http(s) URL with a host; set public_base_url",
+                user.id,
+            )
+            return ForgotPasswordResponse()
+
         now = datetime.utcnow()
         session.query(PasswordResetToken).filter(
             PasswordResetToken.user_id == user.id,
@@ -1857,27 +1897,6 @@ async def forgot_password(
             PasswordResetToken.id != reset_token.id,
         ).delete(synchronize_session=False)
         session.commit()
-
-        # Build the origin the emailed reset link points at.
-        #
-        # Bead ...-qsqfv (P1). When the operator has configured a public base
-        # URL it is used VERBATIM and the request is not consulted at all: the
-        # link goes into an email ECM sends to a third party, so nothing the
-        # caller supplies may influence where that link points. X-Forwarded-Host
-        # is caller-supplied, X-Forwarded-Proto is caller-supplied, and the old
-        # request.url.netloc fallback is just the Host header, so all three let
-        # an unauthenticated caller who knows a victim's email address have a
-        # genuine ECM email deliver a live reset token to a host they control.
-        #
-        # The unconfigured fallback below is that same unsafe construction,
-        # kept deliberately (PO decision 2026-08-15) so upgrading does not
-        # break the reset email on installs that never set the value.
-        # get_public_base_url() warns once per process while it is unset.
-        base_url = get_public_base_url()
-        if not base_url:
-            forwarded_proto = request.headers.get("X-Forwarded-Proto", request.url.scheme)
-            forwarded_host = request.headers.get("X-Forwarded-Host", request.url.netloc)
-            base_url = f"{forwarded_proto}://{forwarded_host}"
 
         # Send the password reset email
         email_sent = send_password_reset_email(user.email, raw_token, base_url)

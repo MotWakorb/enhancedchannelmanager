@@ -250,3 +250,42 @@ async def test_forwarded_javascript_proto_sends_no_email(
     # The endpoint's answer never reveals whether mail went out.
     assert response.status_code == 200
     assert "message" not in captured_email
+
+
+@pytest.mark.asyncio
+async def test_refused_link_issues_no_token_and_consumes_no_cooldown(
+    async_client, test_session, reset_user, stub_settings, captured_email
+):
+    """A refused link must be refused BEFORE a token is issued. Otherwise the
+    refused request starts the account's 5-minute cooldown and the user's own
+    real reset request right after it is silently suppressed."""
+    from models import PasswordResetToken
+
+    refused = await async_client.post(
+        "/api/auth/forgot-password",
+        json={"email": reset_user.email},
+        headers={"X-Forwarded-Host": "alert(1)", "X-Forwarded-Proto": "javascript"},
+    )
+    assert refused.status_code == 200
+    assert refused.json() == (
+        await async_client.post("/api/auth/forgot-password", json={"email": "nobody@example.com"})
+    ).json(), "the refusal changed the endpoint's generic response"
+    assert "message" not in captured_email
+    test_session.expire_all()
+    assert (
+        test_session.query(PasswordResetToken)
+        .filter(PasswordResetToken.user_id == reset_user.id)
+        .count()
+        == 0
+    ), "a token was issued for a link that was then refused"
+
+    valid = await async_client.post(
+        "/api/auth/forgot-password",
+        json={"email": reset_user.email},
+        headers={"X-Forwarded-Host": "ecm.aveo9.example.com", "X-Forwarded-Proto": "https"},
+    )
+    assert valid.status_code == 200
+    parsed = _parse(_parts(captured_email)["text/html"])
+    assert parsed.anchors[0]["href"].startswith(
+        "https://ecm.aveo9.example.com/reset-password?token="
+    )

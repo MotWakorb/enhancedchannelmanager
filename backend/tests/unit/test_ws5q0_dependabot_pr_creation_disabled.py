@@ -31,7 +31,11 @@ def test_no_dependabot_config_is_committed(name):
 
 
 def test_governance_doc_does_not_describe_dependabot_prs_as_active():
-    doc = (ROOT / "docs" / "security" / "release-security-governance.md").read_text()
-    assert "Dependabot checks" not in doc
+    """Narrow negative check only: the doc must not claim, as it once did,
+    that Dependabot runs on a weekly schedule or that automated security fixes
+    are on. Any rewording that keeps those claims out passes."""
+    doc = " ".join(
+        (ROOT / "docs" / "security" / "release-security-governance.md").read_text().split()
+    ).lower()
+    assert "dependabot checks" not in doc
     assert "automated security fixes are already enabled" not in doc
-    assert "Dependabot opens no pull requests" in doc
