@@ -206,7 +206,28 @@ describe('Settings section rail — complete from first paint (bead b32co)', () 
       ['Channel Groups With Streams', 'settings-maintenance-section-channel-groups-with-streams'],
     ]);
     const section = container.querySelector<HTMLElement>('#settings-maintenance-section-probe-history');
-    expect(within(section as HTMLElement).getByText('No probe runs yet.')).toBeInTheDocument();
+    // Still pending: the section must not claim there are no runs.
+    expect(within(section as HTMLElement).queryByText('No probe runs yet.')).not.toBeInTheDocument();
+    expect(within(section as HTMLElement).getByText('Loading…')).toBeInTheDocument();
+  });
+
+  it('says "No probe runs yet." only once the probe-history fetch resolves with zero rows (bead ue130)', async () => {
+    vi.mocked(api.getProbeHistory).mockResolvedValue([]);
+
+    const { container } = renderPage('maintenance');
+
+    expect(await screen.findByText('No probe runs yet.')).toBeInTheDocument();
+    const section = container.querySelector<HTMLElement>('#settings-maintenance-section-probe-history');
+    expect(within(section as HTMLElement).queryByText('Loading…')).not.toBeInTheDocument();
+  });
+
+  it('does not claim "No probe runs yet." when the probe-history fetch fails (bead ue130)', async () => {
+    vi.mocked(api.getProbeHistory).mockRejectedValue(new Error('boom'));
+
+    const { container } = renderPage('maintenance');
+
+    expect(await screen.findByText('Probe history could not be loaded.')).toBeInTheDocument();
+    expect(container.textContent).not.toContain('No probe runs yet.');
   });
 
   it('mounts the mapping manager with its own CRUD saves and a stable section anchor', async () => {

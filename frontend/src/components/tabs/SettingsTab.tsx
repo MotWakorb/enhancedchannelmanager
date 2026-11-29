@@ -864,6 +864,9 @@ export function SettingsTab({ onSaved, onThemeChange, channelProfiles = [], onPr
     low_bitrate_count?: number;
   } | null>(null);
   const [probeHistory, setProbeHistory] = useState<ProbeHistoryEntry[]>([]);
+  // Distinguishes "no runs" from "not fetched yet" / "fetch failed" so the
+  // empty text is never a false claim (bead enhancedchannelmanager-ue130).
+  const [probeHistoryStatus, setProbeHistoryStatus] = useState<'loading' | 'loaded' | 'error'>('loading');
   const [showReorderModal, setShowReorderModal] = useState(false);
   const [reorderData, setReorderData] = useState<ProbeHistoryEntry['reordered_channels'] | null>(null);
   const [reorderSortConfig, setReorderSortConfig] = useState<ProbeHistoryEntry['sort_config'] | null>(null);
@@ -1182,8 +1185,10 @@ export function SettingsTab({ onSaved, onThemeChange, channelProfiles = [], onPr
     try {
       const history = await api.getProbeHistory();
       setProbeHistory(history);
+      setProbeHistoryStatus('loaded');
     } catch (err) {
       logger.warn('Failed to load probe history', err);
+      setProbeHistoryStatus('error');
     }
   };
 
@@ -5842,7 +5847,11 @@ export function SettingsTab({ onSaved, onThemeChange, channelProfiles = [], onPr
           <p className="form-hint" style={{ marginBottom: '1rem' }}>
             {probeHistory.length > 0
               ? 'Recent probe runs. Click on success/failed counts to view stream details.'
-              : 'No probe runs yet.'}
+              : probeHistoryStatus === 'loading'
+                ? 'Loading…'
+                : probeHistoryStatus === 'error'
+                  ? 'Probe history could not be loaded.'
+                  : 'No probe runs yet.'}
           </p>
 
           <div className="probe-history-list">
