@@ -164,10 +164,38 @@ consumed in process (the debug bundle records a failed Event Sync fetch as
 `"<type>: <exception>"`). Each now raises a fixed detail and logs the scrubbed
 exception. `routers/dummy_epg.py` is handled separately.
 
-Not covered: engine-level log entries written outside the executor (group
-sort, renumber, XMLTV regeneration, M3U fetch warnings) still store exception
-text; their `error` and failed `description` values are scrubbed on read
-like any other, but run `warnings` are not.
+## Engine-level pipeline errors, run warnings and rollback/restore
+
+Fixes: `enhancedchannelmanager-xaydx`.
+
+The engine writes its own execution-log entries and failed actions outside
+the executor, and these stored `str(e)` until this fix. Each now goes through
+`channel_pipeline_engine._engine_error`, the executor's `_action_error`
+mapping logged through the engine's logger: a Dispatcharr status gives the
+`upstream_error_detail` text, anything else a fixed
+`"<what failed>; see the server log for details."`. The sites are the group
+sort, the rule renumber, the renumber after orphan cleanup, the dummy EPG
+profile-group update, XMLTV regeneration (whose log keeps the traceback,
+scrubbed by `redact_exception`), EPG source refresh, the EPG data reload,
+the per-account M3U stream fetch, and four Event Sync run warnings: the
+pre-run provider refresh, the pre-flight check, the secondary stream fetch
+and the review enqueue. A warning reads, for example, "event_sync rule 'X':
+pre-run provider refresh failed: Dispatcharr returned an error (HTTP 500).
+The run proceeded against current data (best-effort)."
+
+The rollback and restore responses no longer return `str(e)`. A failed
+rollback or restore answers "Rollback failed: ..." or "Restore failed: ..."
+with the same mapping; the router returns that as a 400 detail, which the
+global 500 handler does not mask. Each `failed_channels[].error` in a partial
+restore reads, for example, "Failed to restore channel 11: Dispatcharr could
+not find the requested item (HTTP 404)."
+
+Run `warnings` are scrubbed on read: `models.scrub_execution_log_errors`
+passes every string under a `warnings` value except a warning's `type`
+through the same read scrub, and `scrub_execution_payloads` applies it to the
+execution's top-level `warnings`. Two local failures still keep their text,
+as in the executor: ECM's own normalization engine failing to start or to
+normalize a required-provider cohort name.
 
 ## Verification
 
@@ -176,6 +204,11 @@ the real `DispatcharrClient` over `httpx.MockTransport` to produce the
 production exception shapes, runs the real engine and executor, and checks
 `failed_actions`, the persisted row and the executions API, plus each
 converted 500 site and a pre-existing raw row read through the API.
+`backend/tests/security/test_engine_execution_log_redaction.py` drives the
+engine's group sort, XMLTV regeneration, Event Sync pre-refresh, rollback
+and restore with the same real-client exceptions, guards the engine source
+against `str(e)` in stored text, and reads raw run warnings back through
+`to_dict` and the executions API.
 
 `backend/tests/security/test_credential_error_boundaries.py` crosses ASGI save,
 real profile service, bulk POST/background/terminal GET, real console/ring/file

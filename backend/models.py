@@ -2373,6 +2373,22 @@ def _scrub_every_string(node, scrub=scrub_execution_error_text):
     return node
 
 
+def _scrub_warning_strings(node, scrub=scrub_execution_error_text):
+    """Copy run ``warnings`` with ``scrub`` applied to every string leaf
+    except a ``type`` value, which is an ECM warning kind the UI branches on."""
+    if isinstance(node, list):
+        return [_scrub_warning_strings(item, scrub) for item in node]
+    if isinstance(node, dict):
+        return {
+            key: value if key == "type" and isinstance(value, str)
+            else _scrub_warning_strings(value, scrub)
+            for key, value in node.items()
+        }
+    if isinstance(node, str):
+        return scrub(node)
+    return node
+
+
 def scrub_execution_log_errors(node, scrub=scrub_execution_error_text):
     """Return a copy of a stored execution log (or any part of one) with its
     failure text scrubbed by :func:`scrub_execution_error_text`.
@@ -2380,9 +2396,12 @@ def scrub_execution_log_errors(node, scrub=scrub_execution_error_text):
     Scrubbed: every ``error`` value (a string, or every string leaf of a dict
     or list), every string in a ``details`` list on any entry (older rows put
     exception text there even on successful entries, e.g. a failed rename),
-    and the ``description`` of an entry whose ``success`` is present and
-    falsy. Everything else is copied unchanged. ``scrub`` exists so
-    :func:`execution_scrub_workload` can visit exactly the same strings.
+    the ``description`` of an entry whose ``success`` is present and falsy,
+    and every string under a ``warnings`` value except a warning's ``type``
+    (Event Sync run warnings written before enhancedchannelmanager-xaydx
+    quote exception text in their ``message``). Everything else is copied
+    unchanged. ``scrub`` exists so :func:`execution_scrub_workload` can visit
+    exactly the same strings.
     """
     if isinstance(node, list):
         return [scrub_execution_log_errors(item, scrub) for item in node]
@@ -2391,7 +2410,9 @@ def scrub_execution_log_errors(node, scrub=scrub_execution_error_text):
     failed = "success" in node and not node.get("success")
     scrubbed = {}
     for key, value in node.items():
-        if key in ("error", "details") or (failed and key == "description"):
+        if key == "warnings":
+            scrubbed[key] = _scrub_warning_strings(value, scrub)
+        elif key in ("error", "details") or (failed and key == "description"):
             scrubbed[key] = _scrub_every_string(value, scrub)
         else:
             scrubbed[key] = scrub_execution_log_errors(value, scrub)
@@ -2416,6 +2437,10 @@ def scrub_execution_payloads(payloads: list, scrub=scrub_execution_error_text) -
         for key in _SCRUBBED_EXECUTION_KEYS:
             if key in payload:
                 payload[key] = scrub_execution_log_errors(payload[key], scrub)
+        if "warnings" in payload:
+            payload["warnings"] = scrub_execution_log_errors(
+                {"warnings": payload["warnings"]}, scrub
+            )["warnings"]
     return payloads
 
 
@@ -2436,7 +2461,11 @@ def execution_scrub_workload(payloads: list) -> tuple[int, int]:
         return text
 
     for payload in payloads:
-        shadow = {key: payload[key] for key in ("error_message", *_SCRUBBED_EXECUTION_KEYS) if key in payload}
+        shadow = {
+            key: payload[key]
+            for key in ("error_message", "warnings", *_SCRUBBED_EXECUTION_KEYS)
+            if key in payload
+        }
         scrub_execution_payloads([shadow], count)
     return counts[0], counts[1]
 

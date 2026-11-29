@@ -260,6 +260,7 @@ async def test_standard_fetch_records_partial_and_total_source_failures():
         "rule_fetch_successes": {1: 1, 2: 0},
         "rule_fetch_failures": {
             1: [],
-            2: ["M3U account 20: source unavailable"],
+            # The exception text is only logged, scrubbed (xaydx).
+            2: ["Failed to fetch streams from M3U account 20; see the server log for details."],
         },
     }
