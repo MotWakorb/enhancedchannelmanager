@@ -478,6 +478,63 @@ class TestNumberingCompensator:
         assert entry["targetNumber"] is None
         assert "clear" in entry["step"].lower()
 
+    def test_a_number_ecm_never_read_gets_no_compensating_write(self):
+        """Bead enhancedchannelmanager-dbfeq.
+
+        ``before=None`` with ``before_known=False`` is "ECM does not know what
+        this channel held", not "it held no number". Writing ``None`` back
+        would clear a number the channel may well have had.
+        """
+        comp = NumberingCompensator()
+        comp.record_landed(
+            channel_id=1, name="A", before=None, after=6, before_known=False,
+        )
+        comp.record_landed(channel_id=2, name="B", before=7, after=8)
+        comp.record_failed(channel_id=3, name="C", intended=9)
+        assert [(s.channel_id, s.after) for s in comp.compensation_steps()] == [(2, 7)]
+        unrestorable = comp.unrestorable_steps()
+        assert [(s.channel_id, s.before, s.after_known) for s in unrestorable] == [
+            (1, 6, False),
+        ]
+
+    def test_an_unread_origin_is_unrestorable_even_after_a_later_known_write(self):
+        """The FIRST write's origin decides; a later write's ``before`` is this run's."""
+        comp = NumberingCompensator()
+        comp.record_landed(
+            channel_id=1, name="A", before=None, after=6, before_known=False,
+        )
+        comp.record_landed(channel_id=1, name="A", before=6, after=7)
+        comp.record_failed(channel_id=2, name="B", intended=9)
+        assert comp.compensation_steps() == []
+        assert [(s.channel_id, s.before) for s in comp.unrestorable_steps()] == [(1, 7)]
+
+    def test_nothing_is_unrestorable_unless_half_applied(self):
+        comp = NumberingCompensator()
+        comp.record_landed(
+            channel_id=1, name="A", before=None, after=6, before_known=False,
+        )
+        assert comp.unrestorable_steps() == []
+
+    def test_recovery_step_for_an_unread_origin_says_so_and_names_no_target(self):
+        comp = NumberingCompensator()
+        comp.record_landed(
+            channel_id=12, name="ESPN", before=None, after=6, before_known=False,
+        )
+        comp.record_failed(channel_id=13, name="TNT", intended=5)
+        step = comp.unrestorable_steps()[0]
+        entry = comp.recovery_steps([(step, "never read")])[0]
+        # Left out rather than null: null would say "it had no number".
+        assert "targetNumber" not in entry
+        assert entry["currentNumber"] == 6
+        assert entry["step"] == (
+            'ECM cannot put "ESPN" (channel 12) back: it never read the channel '
+            "number the channel held before this run, so it does not know what to "
+            "restore. This run left it on 6. Set it to the number it should have "
+            "by hand."
+        )
+        assert "had no number" not in entry["step"]
+        assert "clear" not in entry["step"].lower()
+
     def test_nothing_in_the_module_claims_a_guarantee_the_api_cannot_keep(self):
         """Invariant 4, pinned rather than trusted to review.
 

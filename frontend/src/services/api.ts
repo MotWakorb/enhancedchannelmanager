@@ -577,7 +577,11 @@ export interface BulkCommitResponse {
     channelName: string;
     /** Absent when the channel sits on a number Dispatcharr chose and ECM has not read back. */
     currentNumber?: number | null;
-    targetNumber: number | null;
+    /**
+     * Absent when ECM never read the channel's number before the batch
+     * changed it, so there is nothing known to restore (bead dbfeq).
+     */
+    targetNumber?: number | null;
     step: string;
     error: string;
   }[];

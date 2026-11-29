@@ -4175,6 +4175,9 @@ async def _run_bulk_commit(
                             name=channel_name_of(channel_id),
                             before=before_channel.get("channel_number"),
                             after=op.data["channel_number"],
+                            # No key: ECM never read this channel's number,
+                            # which is not the same as "it had none" (dbfeq).
+                            before_known="channel_number" in before_channel,
                         )
                         numbering_landed = True
                     ledger.record_persisted(journal_row=journal_row(
@@ -4386,6 +4389,7 @@ async def _run_bulk_commit(
                                 before=before_channel.get("channel_number"),
                                 after=observed_numbers.get(assigned_id),
                                 after_known=observed,
+                                before_known="channel_number" in before_channel,
                             )
                             if assigned_id not in existing_channels:
                                 continue
@@ -4400,11 +4404,13 @@ async def _run_bulk_commit(
                         # a separate fact to put back, exactly as each is a
                         # separate journal row.
                         for assigned_id, new_number in renumbered.items():
+                            before_channel = existing_channels.get(assigned_id, {})
                             compensator.record_landed(
                                 channel_id=assigned_id,
                                 name=channel_name_of(assigned_id),
-                                before=existing_channels.get(assigned_id, {}).get("channel_number"),
+                                before=before_channel.get("channel_number"),
                                 after=new_number,
+                                before_known="channel_number" in before_channel,
                             )
                         numbering_landed = True
                         ledger.record_persisted(journal_row=assigned_rows or nothing_to_journal(
@@ -4997,6 +5003,21 @@ async def _run_bulk_commit(
                         **existing_channels[step.channel_id],
                         "channel_number": step.after,
                     }
+            # A channel whose number before this batch ECM never read has
+            # nothing to be put back ON. Writing None would clear a number it
+            # may have had, so nothing is sent and the operator is told
+            # (bead enhancedchannelmanager-dbfeq).
+            for step in compensator.unrestorable_steps():
+                logger.warning(
+                    "[CHANNELS-BULK] Not putting channel %s back: its number before "
+                    "this batch was never read (batch=%s)",
+                    step.channel_id, batch_id,
+                )
+                unrepaired.append((
+                    step,
+                    "ECM never read this channel's number before the batch changed it, "
+                    "so no repair write was sent.",
+                ))
             if unrepaired:
                 result["numberingRecovery"] = compensator.recovery_steps(unrepaired)
                 result["errors"].append({

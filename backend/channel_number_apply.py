@@ -284,7 +284,7 @@ class NumberingCompensator:
     nothing to put back either.
     """
 
-    __slots__ = ("_landed", "_failed", "_first_before")
+    __slots__ = ("_landed", "_failed", "_first_before", "_first_before_unread")
 
     def __init__(self) -> None:
         #: Landed numbering writes in the order they landed.
@@ -295,6 +295,10 @@ class NumberingCompensator:
         #: once, because the second write's ``before`` is this run's own doing
         #: and restoring to it would leave the operator's lineup changed.
         self._first_before: dict[int, Optional[float]] = {}
+        #: Channels whose number before this run ECM never read (bead
+        #: ``enhancedchannelmanager-dbfeq``). Their ``_first_before`` is
+        #: ``None`` and means nothing: it is NOT "the channel had no number".
+        self._first_before_unread: set[int] = set()
 
     # -- recording ---------------------------------------------------------
 
@@ -306,14 +310,20 @@ class NumberingCompensator:
         before: Optional[float],
         after: Optional[float],
         after_known: bool = True,
+        before_known: bool = True,
     ) -> None:
         """An upstream numbering write returned. Note what it changed.
 
         ``after_known=False`` records a write whose resulting number
-        Dispatcharr chose and ECM has not read back.
+        Dispatcharr chose and ECM has not read back. ``before_known=False``
+        records a write to a channel whose previous number ECM never read, so
+        ``before`` is meaningless; such a channel is never written back, see
+        :meth:`unrestorable_steps`.
         """
         if channel_id not in self._first_before:
-            self._first_before[channel_id] = before
+            self._first_before[channel_id] = before if before_known else None
+            if not before_known:
+                self._first_before_unread.add(channel_id)
         self._landed.append(
             NumberingWrite(
                 channel_id=channel_id, name=name, before=before, after=after,
@@ -369,6 +379,11 @@ class NumberingCompensator:
         onto a number another compensating write has not yet vacated: the safe
         order, run in reverse, is a safe order. Restoring in landing order would
         put channels back on numbers their neighbours had not yet left.
+
+        A channel whose previous number ECM never read contributes no step
+        either: writing ``None`` there would clear a number it may well have
+        had (bead ``enhancedchannelmanager-dbfeq``). It is reported by
+        :meth:`unrestorable_steps` instead.
         """
         if not self.half_applied:
             return []
@@ -378,6 +393,8 @@ class NumberingCompensator:
             if write.channel_id in seen:
                 continue
             seen.add(write.channel_id)
+            if write.channel_id in self._first_before_unread:
+                continue
             restore = NumberingWrite(
                 channel_id=write.channel_id,
                 name=write.name,
@@ -390,20 +407,76 @@ class NumberingCompensator:
             steps.append(restore)
         return steps
 
+    def unrestorable_steps(self) -> list[NumberingWrite]:
+        """The landed changes that cannot be put back, newest first.
+
+        One per channel whose number before this run ECM never read. ``before``
+        is the number the run left it on (``before_known`` says whether ECM
+        knows even that), and ``after_known`` is False because there is no
+        target: ECM does not know what to restore. Nothing is written for these
+        channels; each goes into :meth:`recovery_steps` so the operator is told.
+
+        Empty unless :attr:`half_applied`, like :meth:`compensation_steps`.
+        """
+        if not self.half_applied:
+            return []
+        steps: list[NumberingWrite] = []
+        seen: set[int] = set()
+        for write in reversed(self._landed):
+            if write.channel_id in seen:
+                continue
+            seen.add(write.channel_id)
+            if write.channel_id not in self._first_before_unread:
+                continue
+            steps.append(NumberingWrite(
+                channel_id=write.channel_id,
+                name=write.name,
+                before=write.after,
+                after=None,
+                before_known=write.after_known,
+                after_known=False,
+            ))
+        return steps
+
     def recovery_steps(
         self, unrepaired: Iterable[tuple[NumberingWrite, Any]]
     ) -> list[dict]:
         """The exact remaining step per channel the repair could not finish.
 
-        ``unrepaired`` pairs a step from :meth:`compensation_steps` with why it
-        did not go through. The result is operator-facing and deliberately
-        prescriptive: it names the channel, the number it is sitting on now,
-        the number it should be on, and the one action that closes the gap. An
-        operator reading it has everything needed to finish the job by hand,
-        which is the whole substitute for the guarantee that does not exist.
+        ``unrepaired`` pairs a step from :meth:`compensation_steps` or
+        :meth:`unrestorable_steps` with why it did not go through. The result
+        is operator-facing and deliberately prescriptive: it names the channel,
+        the number it is sitting on now, the number it should be on, and the
+        one action that closes the gap. An operator reading it has everything
+        needed to finish the job by hand, which is the whole substitute for the
+        guarantee that does not exist.
+
+        A step with no known target (``after_known`` False) names none:
+        ``targetNumber`` is left out, because ``null`` would claim the channel
+        had no number, and the text says ECM does not know.
         """
         report: list[dict] = []
         for step, error in unrepaired:
+            if not step.after_known:
+                current = (
+                    f"This run left it on {format_channel_number(step.before)}."
+                    if step.before_known
+                    else "This run moved it to a number ECM has not read back."
+                )
+                entry = {"channelId": step.channel_id, "channelName": step.name}
+                if step.before_known:
+                    entry["currentNumber"] = step.before
+                entry.update(
+                    step=(
+                        f'ECM cannot put "{step.name}" (channel {step.channel_id}) '
+                        "back: it never read the channel number the channel held "
+                        "before this run, so it does not know what to restore. "
+                        f"{current} Set it to the number it should have by hand."
+                    ),
+                    error=str(error),
+                )
+                report.append(entry)
+                continue
             if step.before_known:
                 where = f"left on {format_channel_number(step.before)}"
                 left = f"this run left it on {format_channel_number(step.before)}"

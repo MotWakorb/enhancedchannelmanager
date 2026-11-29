@@ -524,7 +524,7 @@ The pass builds edges from each write's target slot to every write still leaving
 
 Cycles are logged and go nowhere else. They are not surfaced in the envelope or the UI, so nothing tells the operator a number was transiently shared.
 
-**3. Compensation.** When some numbering writes landed and others failed, a compensating write back to each channel's pre-run value is **attempted**, replayed newest-first (the landed set is a prefix of the safe order, so walking it backwards is itself a safe order). Where a compensating write also fails, the channel and the exact remedial step surface as `numberingRecovery` on the envelope, and the UI folds them into the existing "Some Changes Were Not Applied" dialog rather than inventing a new surface.
+**3. Compensation.** When some numbering writes landed and others failed, a compensating write back to each channel's pre-run value is **attempted**, replayed newest-first (the landed set is a prefix of the safe order, so walking it backwards is itself a safe order). A channel whose pre-run number ECM never read gets no compensating write (writing `null` would clear a number it may have had) and is reported instead. Where a compensating write also fails, the channel and the exact remedial step surface as `numberingRecovery` on the envelope, and the UI folds them into the existing "Some Changes Were Not Applied" dialog rather than inventing a new surface.
 
 **This is best effort, not a rollback**, and the boundary matters: a compensating write is attempted for every write that landed, but nothing guarantees it succeeds. It also does not run at all on the crash and cancellation paths, which sit outside the block that performs it.
 

@@ -259,7 +259,7 @@ Three properties worth knowing before you write a client against it:
 
 ### `numberingRecovery`: what to do by hand
 
-`numberingRecovery` (list, always present, empty normally) is populated only when a numbering plan was half-applied **and** at least one compensating write also failed. Each entry names one channel and the exact step that fixes it:
+`numberingRecovery` (list, always present, empty normally) is populated only when a numbering plan was half-applied **and** at least one channel could not be put back, either because its compensating write also failed or because ECM never read the number it held before the batch. Each entry names one channel and the exact step that fixes it:
 
 ```json
 {
@@ -276,9 +276,9 @@ Three properties worth knowing before you write a client against it:
 }
 ```
 
-`currentNumber` and `targetNumber` are `float | null`. `currentNumber` is left out when the channel sits on a number Dispatcharr chose and ECM did not read back (a range with no `startingNumber` under `consolidate: false`); the `step` then says so instead of naming a number. The `bulk-commit-numbering-recovery` entry in `errors` carries no per-channel detail of its own; it points here and says not to retry the batch until these are fixed.
+`currentNumber` and `targetNumber` are `float | null`. `currentNumber` is left out when the channel sits on a number Dispatcharr chose and ECM did not read back (a range with no `startingNumber` under `consolidate: false`); the `step` then says so instead of naming a number. `targetNumber` is left out (never `null`, which would mean "no number") when ECM never read the channel's number before the batch changed it, for example a lineup row with no `channel_number`, or a channel this batch created whose create response carried none. ECM sends **no** compensating write for such a channel, because writing `null` would clear a number it may have had; the `step` says ECM does not know what to restore and names where the run left it. The `bulk-commit-numbering-recovery` entry in `errors` carries no per-channel detail of its own; it points here and says not to retry the batch until these are fixed.
 
-**Be clear about the guarantee.** ECM guarantees a compensating write is *attempted* for every numbering write that landed, replayed newest-first. It does **not** guarantee the compensating write succeeds, and it cannot: Dispatcharr 0.28.x offers no conditional update, so this is a best-effort repair rather than a rollback. Where the repair fails, `numberingRecovery` is the operator's instruction list. Two further limits worth knowing: compensation runs only when the plan is genuinely half-applied, and it does not run at all on the crash or cancellation paths, which sit outside the block that performs it.
+**Be clear about the guarantee.** ECM guarantees a compensating write is *attempted* for every numbering write that landed on a channel whose previous number it read, replayed newest-first. It does **not** guarantee the compensating write succeeds, and it cannot: Dispatcharr 0.28.x offers no conditional update, so this is a best-effort repair rather than a rollback. Where the repair fails, `numberingRecovery` is the operator's instruction list. Two further limits worth knowing: compensation runs only when the plan is genuinely half-applied, and it does not run at all on the crash or cancellation paths, which sit outside the block that performs it.
 
 ### Validation issues
 
