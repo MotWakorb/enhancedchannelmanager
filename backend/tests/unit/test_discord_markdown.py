@@ -61,6 +61,33 @@ class TestEscapeMarkdown:
         assert escape_markdown(42) == "42"
 
 
+class TestOrderedListMarker:
+    """A leading ``digits.`` would render as an ordered list (bead 0ig8j)."""
+
+    @pytest.mark.parametrize("raw,expected", [
+        ("1. item", "1\\. item"),
+        ("12. item", "12\\. item"),
+        ("  3. indented", "  3\\. indented"),
+        ("7.", "7\\."),
+    ])
+    def test_leading_list_marker_is_escaped(self, raw, expected):
+        assert escape_markdown(raw) == expected
+
+    @pytest.mark.parametrize("raw", [
+        "1.5 GB",
+        "Version 1. beta",
+        "Ends with a period.",
+        "v2.0.1 build",
+    ])
+    def test_other_periods_are_left_alone(self, raw):
+        assert escape_markdown(raw) == raw
+
+    def test_each_line_of_a_multiline_value_is_checked(self):
+        from discord_markdown import escape_markdown_lines
+
+        assert escape_markdown_lines("intro\n2. second\n3.5 kept") == "intro\n2\\. second\n3.5 kept"
+
+
 class TestEscapeMarkdownMaxLen:
     def test_value_at_limit_is_not_truncated(self):
         assert escape_markdown("a" * 10, max_len=10) == "a" * 10

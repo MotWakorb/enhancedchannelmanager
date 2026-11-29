@@ -12,9 +12,14 @@ from typing import Optional
 
 from config import get_settings
 from database import get_session
-from discord_markdown import no_mentions
+from discord_markdown import escape_to_fit, no_mentions
 
 logger = logging.getLogger(__name__)
+
+# Discord rejects message content over 2000 characters. The title and task
+# name are capped at the embed-title size, which leaves the rest for the body.
+_DISCORD_CONTENT_LIMIT = 2000
+_DISCORD_TITLE_MAX = 256
 
 
 def task_start_alerts_enabled(task_id: str) -> bool:
@@ -229,6 +234,28 @@ async def delete_notifications_by_source_internal(source: str) -> int:
         session.close()
 
 
+def _render_discord_content(
+    title: str, message: str, type_emoji: str, metadata: Optional[dict],
+) -> str:
+    """Render a notification as shared-webhook message content.
+
+    The title, message and task name are plain text that can carry
+    provider-controlled values (account, stream and group names, upstream
+    error text), so each is escaped here, on the Discord path only. The bold
+    labels are ECM's own markdown and still render. The message is shortened
+    to keep the whole content inside Discord's message limit.
+    """
+    head = f"**{type_emoji} {escape_to_fit(title, _DISCORD_TITLE_MAX)}**\n\n"
+    tail = ""
+    if metadata:
+        if "task_name" in metadata:
+            tail += f"\n\n**Task:** {escape_to_fit(metadata['task_name'], _DISCORD_TITLE_MAX)}"
+        if "duration_seconds" in metadata:
+            tail += f"\n**Duration:** {metadata['duration_seconds']:.1f}s"
+    room = _DISCORD_CONTENT_LIMIT - len(head) - len(tail)
+    return head + escape_to_fit(message, max(room, 0), multiline=True) + tail
+
+
 async def _dispatch_to_alert_channels(
     title: Optional[str],
     message: str,
@@ -313,12 +340,7 @@ async def _dispatch_to_alert_channels(
     # Send to Discord if configured and enabled
     if send_discord and settings.is_discord_configured():
         try:
-            discord_message = f"**{type_emoji} {alert_title}**\n\n{message}"
-            if metadata:
-                if "task_name" in metadata:
-                    discord_message += f"\n\n**Task:** {metadata['task_name']}"
-                if "duration_seconds" in metadata:
-                    discord_message += f"\n**Duration:** {metadata['duration_seconds']:.1f}s"
+            discord_message = _render_discord_content(alert_title, message, type_emoji, metadata)
 
             # The alert body can carry provider-controlled values; a name such
             # as "@everyone" in content must not ping the channel.

@@ -227,6 +227,55 @@ PREVIEW_PREFLIGHT_REFUSAL_ADDED_FILES = (
 )
 
 
+DISCORD_ALERT_ESCAPE_CHANGED_FILES = frozenset(
+    {
+        *VERSION_TOUCHPOINTS,
+        "backend/alert_methods_discord.py",
+        "backend/discord_markdown.py",
+        "backend/services/notification_service.py",
+        "backend/tasks/m3u_digest.py",
+    }
+)
+
+
+def _before_discord_alert_escape(manifest):
+    key = "discord_alert_escape_update"
+    update = manifest[key]
+    assert update["base_commit"] == "f6cb2df0f07d9b7896d9111eb6691804a6c80d6d"
+    assert update["bead"] == "enhancedchannelmanager-0ig8j"
+    assert update["version"] == "0.18.2-0111"
+    assert update["previous_manifest_sha256"] == (
+        "139d683ee691d4e2d124488de4fab416f69e60e873f1c6adf0521b26a1373164"
+    )
+    assert update["added_files"] == []
+    assert set(update["changed_files"]) == DISCORD_ALERT_ESCAPE_CHANGED_FILES
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_discord_alert_escape_update_preserves_exact_prior_manifest(verifier):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_discord_alert_escape(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert (
+        result["discord_alert_escape_update"]
+        == manifest["discord_alert_escape_update"]
+    )
+
+
 PIPELINE_ERROR_REDACTION_CHANGED_FILES = frozenset(
     {
         *VERSION_TOUCHPOINTS,
@@ -240,6 +289,7 @@ PIPELINE_ERROR_REDACTION_CHANGED_FILES = frozenset(
 
 
 def _before_pipeline_error_redaction(manifest):
+    manifest = _before_discord_alert_escape(manifest)
     key = "pipeline_error_redaction_update"
     update = manifest[key]
     assert update["base_commit"] == "bb168f84b95ba747bdee5d1ac1723357344a2278"
