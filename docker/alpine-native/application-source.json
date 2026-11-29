@@ -483,7 +483,7 @@
     {
       "executable": false,
       "path": "backend/alert_methods_discord.py",
-      "sha256": "3851d83281e63bdf7a35a44c95e89d809422e3deda6460cc458b52d3f180cd04",
+      "sha256": "d1b52943db648c841671f6412171e2e9952220bd040f4e29b5f9c7647e72df69",
       "type": "file"
     },
     {
@@ -918,7 +918,7 @@
     {
       "executable": false,
       "path": "backend/discord_markdown.py",
-      "sha256": "2e3a42641e976a3b9f75c1a9a41194897586a9c6d4d38b5330d5598c0b41d71d",
+      "sha256": "58771cd0c93b47fa74c3b4cdbffe9f62dbbb9e16a9f448b6f459424a64ad7616",
       "type": "file"
     },
     {
@@ -1014,7 +1014,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "015c1f42470b658d25e6c4abb57a3dcf240fe766e9053e0f682893423936cbbc",
+      "sha256": "d6e70fa4d80ec6bbc48c6c3fbf3c5e9adb22ceb2285a5904912bb6a7e78bfd6d",
       "type": "file"
     },
     {
@@ -1140,7 +1140,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "9d35ba493f088ba0c14bc74162048271805dad733b0279497245bb00a4a6fc31",
+      "sha256": "a11ee65dd2ac0475619aba2ba51e6f5dd5f0c4ab53bfdf07f4866e1912805677",
       "type": "file"
     },
     {
@@ -1488,7 +1488,7 @@
     {
       "executable": false,
       "path": "backend/services/notification_service.py",
-      "sha256": "dc00cc33d7b22a4e011eea989f75c955da85a09901bcc001a8b0ad2876999f1d",
+      "sha256": "34ff952061d22e67624a6b08c2494337186bea5406ba71497aae11bf1ea9c544",
       "type": "file"
     },
     {
@@ -1668,7 +1668,7 @@
     {
       "executable": false,
       "path": "backend/tasks/m3u_digest.py",
-      "sha256": "1067323ba69dc110bacf3a43f75d5676ec5d8db32d579509045dc58600690133",
+      "sha256": "5a814437c93831264183d5fb4865bc90b21ceed8a3316c1473ebe7375ee72db2",
       "type": "file"
     },
     {
@@ -1848,7 +1848,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "3d78aa1f7f4311795ac8ba686ff2b4fb5dfd43c67f01c49d1ef9c8a4a0fe1be5",
+      "sha256": "27d925ad883ad88eb231ec4d94c6c414c4c10b4672816753000ab81416616ded",
       "type": "file"
     },
     {
@@ -7516,5 +7516,22 @@
     "previous_manifest_sha256": "4b6837ba471823267ae4b2b4a6c110745ed076ef8db003de2e68520445f51107",
     "scope": "Build every pipeline executor action error from the safe Dispatcharr mapping or a fixed message instead of str(e), scrub stored execution rows (error_message, execution_log, failed_actions, details, dry_run_results, event_sync_summary) when the API returns them off the event loop, sweep registered secrets before cutting a long stored error, and replace the ten detail=str(e) 500s in channel_merges and channel_pipeline with fixed details; docs and backend tests are outside the inventoried trees, so only the touched backend sources and the version touchpoints move.",
     "version": "0.18.2-0110"
+  },
+  "discord_alert_escape_update": {
+    "added_files": [],
+    "base_commit": "f6cb2df0f07d9b7896d9111eb6691804a6c80d6d",
+    "bead": "enhancedchannelmanager-0ig8j",
+    "changed_files": {
+      "backend/alert_methods_discord.py": "3851d83281e63bdf7a35a44c95e89d809422e3deda6460cc458b52d3f180cd04",
+      "backend/discord_markdown.py": "2e3a42641e976a3b9f75c1a9a41194897586a9c6d4d38b5330d5598c0b41d71d",
+      "backend/main.py": "015c1f42470b658d25e6c4abb57a3dcf240fe766e9053e0f682893423936cbbc",
+      "backend/routers/backup.py": "9d35ba493f088ba0c14bc74162048271805dad733b0279497245bb00a4a6fc31",
+      "backend/services/notification_service.py": "dc00cc33d7b22a4e011eea989f75c955da85a09901bcc001a8b0ad2876999f1d",
+      "backend/tasks/m3u_digest.py": "1067323ba69dc110bacf3a43f75d5676ec5d8db32d579509045dc58600690133",
+      "frontend/package.json": "3d78aa1f7f4311795ac8ba686ff2b4fb5dfd43c67f01c49d1ef9c8a4a0fe1be5"
+    },
+    "previous_manifest_sha256": "139d683ee691d4e2d124488de4fab416f69e60e873f1c6adf0521b26a1373164",
+    "scope": "Escape provider-controlled text in Discord alert embeds (title, description, field names and values) and in the shared-webhook content, per line including leading ordered-list markers, and cap every part to Discord's limits without splitting an escape (enhancedchannelmanager-0ig8j); bound the M3U digest to 10 messages plus a truncation notice, with 429 retries that honor Retry-After floored at 1 s, 3 retries per message, a per-run attempt cap and a 30 s wait budget (enhancedchannelmanager-tikjr); docs and backend tests are outside the inventoried trees, so only the touched backend sources and the version touchpoints move.",
+    "version": "0.18.2-0111"
   }
 }

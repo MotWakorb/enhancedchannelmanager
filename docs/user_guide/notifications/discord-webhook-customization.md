@@ -83,9 +83,27 @@ success, ⚠️ for warning, ❌ for error. The `Task` line appears whenever the
 alert carries a task name; the `Duration` line appears whenever it carries
 a run duration.
 
-Because the message is Discord markdown, the title renders bold. Nothing
-in it is escaped, so a task name containing markdown characters renders as
-markdown.
+The bold labels are ECM's own Discord markdown and render as bold. The
+alert title, the alert message and the task name are shown as plain text:
+they can contain names that come from your M3U or EPG provider, or error
+text from an upstream server, so ECM escapes them before posting. A stream
+called `**LIVE** [watch](http://example.com)` appears exactly as typed,
+with no bold and no link. In those values:
+
+- Discord markdown characters are backslash-escaped, so they show as
+  themselves.
+- `http://` and `https://` addresses are not turned into links.
+- `@everyone`, `@here` and `<@id>`-style mentions are broken so they
+  neither ping nor highlight. Pings are also blocked for the whole
+  message, whatever it contains.
+- The line breaks of the alert message are kept, but no line can start a
+  heading, quote or list, numbered lists (`1. `) included.
+
+A very long alert message is shortened with an ellipsis (…) so the post
+stays inside Discord's 2,000-character message limit; the task and
+duration lines are always kept. The same alert sent to email, Telegram or
+ntfy is not escaped this way, because those channels do not render
+Discord markdown.
 
 ## What you can and cannot change
 
@@ -122,6 +140,17 @@ title with severity emoji, description, severity color, ISO timestamp, a
 `Source:` footer, and up to 25 metadata fields. It has three optional
 settings, `username` (default `ECM Alerts`), `avatar_url`, and
 `include_timestamp` (default on).
+
+The embed title, description, metadata field names and field values are
+escaped the same way as the plain message above, so provider names show
+as typed. The severity emoji and the `Source:` footer are ECM's own. Each
+part is kept inside Discord's embed limits (title 256 characters,
+description 4,096, field name 256, field value 1,024, 6,000 for the whole
+embed): a value that is too
+long ends with an ellipsis, and if the whole embed is still too long the
+last metadata fields are left out and then the description is shortened.
+Before this, an oversized embed was rejected by Discord and the alert was
+lost.
 
 That renderer runs only for a Discord **Alert Method** row, and the
 Notification Settings page never creates one. The **Alert Methods** list at
