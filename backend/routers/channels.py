@@ -41,8 +41,8 @@ from channel_number import (
 from channel_number_apply import (
     NumberingCompensator,
     NumberingWrite,
+    numbers_match_baseline,
     order_numbering_writes,
-    same_channel_number,
 )
 from channel_number_plan import evaluate_final_numbering
 from channel_group_reparent import (
@@ -2536,11 +2536,11 @@ def _same_channel_number_or_both_unset(a, b) -> bool:
     Deliberately not :func:`same_channel_number`, which calls ``None``
     different from everything including itself — correct when asking "do these
     two channels collide?", wrong when asking "is this the value I recorded?".
-    Mirrors ``numbersAgree`` in ``frontend/src/utils/channelNumberConcurrency.ts``.
+    Delegates to :func:`numbers_match_baseline`, which also compares an
+    off-grid value exactly (bead enhancedchannelmanager-caulm) and mirrors
+    ``numbersAgree`` in ``frontend/src/utils/channelNumberConcurrency.ts``.
     """
-    if a is None or b is None:
-        return a is None and b is None
-    return same_channel_number(a, b)
+    return numbers_match_baseline(a, b)
 
 
 def _stale_number_baselines(

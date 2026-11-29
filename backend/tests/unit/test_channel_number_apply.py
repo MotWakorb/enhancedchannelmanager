@@ -15,7 +15,9 @@ from channel_number_apply import (
     NumberingCompensator,
     NumberingWrite,
     _slot_key,
+    numbers_match_baseline,
     order_numbering_writes,
+    same_channel_number,
 )
 
 
@@ -370,6 +372,35 @@ class TestTheCycleBrokenIsTheCycleFound:
                 for channel in range(4)
             ]
             assert_ordering_invariant(writes)
+
+
+class TestNumbersMatchBaseline:
+    """Bead enhancedchannelmanager-caulm: off-grid baselines compare exactly."""
+
+    @pytest.mark.parametrize(
+        ("current", "baseline"),
+        [(8.25, 8.25), (-0.05, -0.05), (7, 7.0), (0.7 + 0.1, 0.8), (None, None),
+         (1e300, 1e300), (-3, -3.0)],
+    )
+    def test_the_same_value_matches(self, current, baseline):
+        assert numbers_match_baseline(current, baseline) is True
+
+    @pytest.mark.parametrize(
+        ("current", "baseline"),
+        [
+            # The bead's case: a rounding neighbour of an off-grid baseline.
+            (8.2, 8.25), (8.3, 8.25),
+            # And the reverse: an off-grid server number over an on-grid baseline.
+            (8.25, 8.2), (8.25, 8.3),
+            (8.26, 8.25), (0.0, -0.05), (5, 6), (None, 5), (5, None), (None, 0),
+        ],
+    )
+    def test_a_different_value_does_not_match(self, current, baseline):
+        assert numbers_match_baseline(current, baseline) is False
+
+    def test_on_grid_semantics_are_same_channel_number(self):
+        for a, b in [(7, 7.0), (1.1, 1.1000000000000001), (5, 6), (12.3, 12.3)]:
+            assert numbers_match_baseline(a, b) is same_channel_number(a, b)
 
 
 class TestNumberingCompensator:

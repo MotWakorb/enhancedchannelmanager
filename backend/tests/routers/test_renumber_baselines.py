@@ -571,6 +571,66 @@ class TestBaselinesAcceptAnyFiniteNumber:
         client.assign_channel_numbers.assert_not_awaited()
 
 
+class TestOffGridBaselinesCompareExactly:
+    """Bead enhancedchannelmanager-caulm.
+
+    8.25 and 8.2 both collapse onto tick 82, so a tenths comparison called a
+    third party moving an off-grid channel to its rounding neighbour "no
+    change". A baseline is a number somebody READ, so off the grid it is
+    compared exactly. Both directions are pinned: an off-grid baseline over an
+    on-grid server number, and an on-grid baseline over an off-grid one.
+    """
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(("server", "baseline"), [(8.2, 8.25), (8.25, 8.2)])
+    async def test_bulk_update_to_a_rounding_neighbour_is_refused(self, server, baseline):
+        client = make_client([
+            {"id": 1, "name": "ESPN", "channel_number": server, "streams": []},
+        ])
+        result = await run_ops(client, [renumber(1, 20, expected=baseline)])
+        assert result["operationsFailed"] == 1
+        client.update_channel.assert_not_awaited()
+        assert result["errors"][0]["concurrentNumberChanges"] == [
+            {"channelId": 1, "baselineNumber": baseline, "serverNumber": server},
+        ]
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(("server", "baseline"), [(8.2, 8.25), (8.25, 8.2)])
+    async def test_bulk_range_to_a_rounding_neighbour_is_refused(self, server, baseline):
+        client = make_client([
+            {"id": 1, "name": "ESPN", "channel_number": server, "streams": []},
+        ])
+        result = await run_ops(client, [assign_range([1], 100, expected={"1": baseline})])
+        assert result["operationsFailed"] == 1
+        client.assign_channel_numbers.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(("server", "baseline"), [(8.2, 8.25), (8.25, 8.2)])
+    async def test_direct_assign_to_a_rounding_neighbour_is_a_409(
+        self, async_client, server, baseline,
+    ):
+        client = make_client([
+            {"id": 1, "name": "ESPN", "channel_number": server, "streams": []},
+        ])
+        response = await post_assign(async_client, client, {
+            "channel_ids": [1], "starting_number": 100,
+            "expected_numbers": {"1": baseline},
+        })
+        assert response.status_code == 409, response.text
+        client.assign_channel_numbers.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_on_grid_baselines_keep_the_tenths_comparison(self):
+        client = make_client([
+            {"id": 1, "name": "ESPN", "channel_number": 0.7 + 0.1, "streams": []},
+            {"id": 2, "name": "TNT", "channel_number": 7.0, "streams": []},
+        ])
+        result = await run_ops(client, [
+            renumber(1, 20, expected=0.8), renumber(2, 21, expected=7),
+        ])
+        assert result["success"] is True, result["errors"]
+
+
 class TestMissingBaselineWording:
     def test_the_422_asks_for_the_number_the_change_was_based_on(self):
         with pytest.raises(ValidationError) as excinfo:

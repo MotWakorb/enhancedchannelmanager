@@ -35,6 +35,7 @@
  * Tests: `channelNumberConcurrency.test.ts`.
  */
 
+import { isOnTenthsGrid } from './channelNumber';
 import { sameChannelNumber } from './channelNumberPlan';
 import { computeAutoRename } from './channelRename';
 import type { Channel, ChannelSnapshot } from '../types';
@@ -261,9 +262,18 @@ export function detectNumberingConflicts({
  *
  *  Deliberately NOT `sameChannelNumber`, which calls `null` different from
  *  everything including itself — correct when asking "do these two channels
- *  collide?", wrong when asking "is this the same value I recorded?". */
+ *  collide?", wrong when asking "is this the same value I recorded?".
+ *
+ *  Off the tenths grid the comparison is EXACT (bead
+ *  `enhancedchannelmanager-caulm`): on ticks, `8.25` sits with its rounding
+ *  neighbour, so a third party moving an off-grid channel next door would read
+ *  as no change. ECM never writes an off-grid number, so such a value was read
+ *  back verbatim and compares exactly. Mirrors `numbers_match_baseline` in
+ *  `backend/channel_number_apply.py`; both are asserted against
+ *  `channelNumberVectors.json`. */
 export function numbersAgree(a: number | null, b: number | null): boolean {
   if (a === null || b === null) return a === b;
+  if (!isOnTenthsGrid(a) || !isOnTenthsGrid(b)) return a === b;
   return sameChannelNumber(a, b);
 }
 

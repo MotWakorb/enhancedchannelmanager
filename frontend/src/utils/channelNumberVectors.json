@@ -1,0 +1,23 @@
+{
+  "_comment": "Shared channel-number test vectors. Asserted by BOTH frontend/src/utils/channelNumberVectors.test.ts and backend/tests/unit/test_channel_number_vectors.py, so the browser and the server cannot drift apart. Change a vector here and both suites must still pass. baselineComparisons: numbersAgree (frontend) and numbers_match_baseline (backend) give 'agree' for (current, baseline); null is no number.",
+  "baselineComparisons": [
+    { "current": 8.25, "baseline": 8.25, "agree": true },
+    { "current": 8.2, "baseline": 8.25, "agree": false },
+    { "current": 8.3, "baseline": 8.25, "agree": false },
+    { "current": 8.25, "baseline": 8.2, "agree": false },
+    { "current": 8.25, "baseline": 8.3, "agree": false },
+    { "current": 8.35, "baseline": 8.4, "agree": false },
+    { "current": -0.05, "baseline": -0.05, "agree": true },
+    { "current": -0.05, "baseline": 0, "agree": false },
+    { "current": 82.5, "baseline": 82.5, "agree": true },
+    { "current": 82.5, "baseline": 82.4, "agree": false },
+    { "current": 7, "baseline": 7.0, "agree": true },
+    { "current": 0.8, "baseline": 0.7999999999999999, "agree": true },
+    { "current": 12.3, "baseline": 12.3, "agree": true },
+    { "current": 5, "baseline": 6, "agree": false },
+    { "current": -3, "baseline": -3, "agree": true },
+    { "current": null, "baseline": null, "agree": true },
+    { "current": null, "baseline": 0, "agree": false },
+    { "current": 0, "baseline": null, "agree": false }
+  ]
+}

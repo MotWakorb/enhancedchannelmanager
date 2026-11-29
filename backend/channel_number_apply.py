@@ -62,12 +62,17 @@ import math
 from dataclasses import dataclass
 from typing import Any, Iterable, Optional, Sequence
 
-from channel_number import CHANNEL_NUMBER_TICKS_PER_UNIT, format_channel_number
+from channel_number import (
+    CHANNEL_NUMBER_TICKS_PER_UNIT,
+    format_channel_number,
+    is_on_tenths_grid,
+)
 
 __all__ = [
     "NumberingCompensator",
     "NumberingOrder",
     "NumberingWrite",
+    "numbers_match_baseline",
     "order_numbering_writes",
     "same_channel_number",
 ]
@@ -100,6 +105,39 @@ def same_channel_number(a: Any, b: Any) -> bool:
     """Whether two channel numbers are the same number, canonically."""
     slot_a = _slot_key(a)
     return slot_a is not None and slot_a == _slot_key(b)
+
+
+def numbers_match_baseline(current: Any, baseline: Any) -> bool:
+    """Is ``current`` still the number a caller recorded as ``baseline``?
+
+    The one comparison every numbering baseline check makes, in the bulk-commit
+    executor, ``POST /api/channels/assign-numbers``, ``PATCH
+    /api/channels/{id}`` and the channel pipeline's set-channel-number action
+    and its undo. Mirrors ``numbersAgree`` in
+    ``frontend/src/utils/channelNumberConcurrency.ts``, so the browser's
+    pre-read and ECM's own check reach the same answer.
+
+    * ``None`` is "no number", and here it is a recorded value like any other:
+      two unassigned readings match. That is deliberately NOT
+      :func:`same_channel_number`, which calls ``None`` different from
+      everything because two unnumbered channels do not collide.
+    * Both on the tenths grid: :func:`same_channel_number`, so ``7`` matches
+      ``7.0`` and arithmetic dust (``0.7 + 0.1``) matches ``0.8``.
+    * Either off the grid (bead ``enhancedchannelmanager-caulm``): exact
+      equality. A tenths comparison would put ``8.25`` and ``8.2`` on one tick
+      and miss a third party moving an off-grid channel to its rounding
+      neighbour. Nothing ECM writes is off the grid, so such a value is one
+      somebody read back verbatim, and JSON round-trips a float exactly.
+    """
+    if current is None or baseline is None:
+        return current is None and baseline is None
+    if not (is_on_tenths_grid(current) and is_on_tenths_grid(baseline)):
+        if isinstance(current, bool) or isinstance(baseline, bool):
+            return False
+        if not isinstance(current, (int, float)) or not isinstance(baseline, (int, float)):
+            return False
+        return current == baseline
+    return same_channel_number(current, baseline)
 
 
 @dataclass(frozen=True)

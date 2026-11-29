@@ -108,9 +108,22 @@ const CHANNEL_NUMBER_TEXT = /^\d+(?:\.\d+)?$/;
 /** Whether `value` is a channel number the contract can hold. `null` is not. */
 export function isValidChannelNumber(value: unknown): value is number {
   if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) return false;
+  return isOnTenthsGrid(value);
+}
+
+/**
+ * Whether `value` is a finite number on the tenths grid, sign aside.
+ *
+ * {@link isValidChannelNumber} without the non-negative rule: `-3` and `-1.5`
+ * are on the grid, `8.25` is not. Used where a number somebody READ is
+ * compared rather than written (bead `enhancedchannelmanager-caulm`). Mirrors
+ * `is_on_tenths_grid` in `backend/channel_number.py`.
+ */
+export function isOnTenthsGrid(value: unknown): value is number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return false;
   // An exact integer: no fractional part to check, and short-circuiting here is
   // what makes the scaling below overflow-proof.
-  if (value >= EXACT_INTEGER_FLOOR) return true;
+  if (Math.abs(value) >= EXACT_INTEGER_FLOOR) return true;
   // Scale the WHOLE value, not just its fractional part. Scaling only the
   // fraction looks like the safer way to dodge the overflow near
   // Number.MAX_VALUE, but it discards the precision that makes an ordinary
