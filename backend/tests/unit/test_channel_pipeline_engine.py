@@ -928,6 +928,27 @@ class TestChannelPipelineEngineRollback:
         assert result["entities_restored"] == 2
 
     @patch("channel_pipeline_engine.get_session")
+    def test_a_channel_the_run_created_is_not_number_checked_or_reported(self, mock_get_session):
+        """Review S3 (wbqlf): Create Channel then Set Channel Number with
+        {provider_channel_number}. Rollback deletes the channel, so there is no
+        number to restore and nothing to report; reading it would only fail
+        and be misreported as an unreadable skip."""
+        self.client.get_channel = AsyncMock(side_effect=RuntimeError("404 not found"))
+        result = _roll_back_entities(
+            self.engine, mock_get_session,
+            modified=[{
+                "type": "channel", "id": 3, "name": "CNN",
+                "previous": {"channel_number": None}, "written": {"channel_number": 702},
+            }],
+            created=[{"type": "channel", "id": 3, "name": "CNN"}],
+        )
+        assert result["success"] is True
+        self.client.delete_channel.assert_awaited_once_with(3)
+        self.client.get_channel.assert_not_awaited()
+        self.client.update_channel.assert_not_awaited()
+        assert result["skipped_number_restores"] == []
+
+    @patch("channel_pipeline_engine.get_session")
     def test_rollback_of_other_fields_needs_no_number_read(self, mock_get_session):
         self.client.get_channel = AsyncMock()
         result = self._rollback_numbered(mock_get_session, [{

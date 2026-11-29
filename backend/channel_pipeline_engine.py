@@ -1285,8 +1285,16 @@ class ChannelPipelineEngine:
                 # snapshot win, leaving all-but-the-last merged stream behind.
                 # Reversing makes the earliest snapshot win — restoring the original
                 # — exactly as created-entity teardown is reversed above.
+                # Channels this rollback just deleted (review S3): their numbers
+                # are neither checked nor reported.
+                deleted_channel_ids = {
+                    entity.get("id") for entity in created
+                    if entity.get("type") == "channel"
+                }
                 for entity in reversed(modified):
-                    counted, skipped = await self._rollback_modified_entity(entity)
+                    counted, skipped = await self._rollback_modified_entity(
+                        entity, deleted_channel_ids=deleted_channel_ids,
+                    )
                     if not counted:
                         restored_count -= 1
                     if skipped is not None:
@@ -7053,7 +7061,9 @@ class ChannelPipelineEngine:
                 entity_type, entity_id, redact_log_diagnostic(str(e)),
             )
 
-    async def _rollback_modified_entity(self, entity: dict) -> tuple[bool, Optional[dict]]:
+    async def _rollback_modified_entity(
+        self, entity: dict, deleted_channel_ids: frozenset | set = frozenset(),
+    ) -> tuple[bool, Optional[dict]]:
         """Rollback a modified entity by restoring its previous state.
 
         WARNING: this is the SNAPSHOT-restore path — it overwrites the channel's
@@ -7064,7 +7074,10 @@ class ChannelPipelineEngine:
 
         A saved ``channel_number`` is restored only if the channel is still on
         the number the run wrote (bead wbqlf; see
-        :meth:`_baseline_checked_number_restore`).
+        :meth:`_baseline_checked_number_restore`). A channel in
+        ``deleted_channel_ids`` was created by the run and has just been
+        deleted by this rollback, so its number is neither checked nor
+        reported (review S3).
 
         Returns ``(counted, skipped)``: ``counted`` is False only when the
         number check left nothing of the restore to write, so the caller does
@@ -7081,9 +7094,14 @@ class ChannelPipelineEngine:
             and isinstance(previous, dict)
             and "channel_number" in previous
         ):
-            previous, skipped = await self._baseline_checked_number_restore(entity, previous)
-            if skipped is not None and not previous:
-                return False, skipped
+            if entity_id in deleted_channel_ids:
+                previous = {k: v for k, v in previous.items() if k != "channel_number"}
+                if not previous:
+                    return False, None
+            else:
+                previous, skipped = await self._baseline_checked_number_restore(entity, previous)
+                if skipped is not None and not previous:
+                    return False, skipped
 
         try:
             if entity_type == "channel" and previous:
