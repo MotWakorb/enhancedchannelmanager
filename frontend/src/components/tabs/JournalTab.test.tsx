@@ -588,4 +588,76 @@ describe('JournalTab', () => {
       expect(api.purgeJournalEntries).not.toHaveBeenCalled();
     });
   });
+
+  /**
+   * Bead enhancedchannelmanager-d2kdg: the Batch id shown in an expanded row is
+   * the key that ties an Apply All together, and the backend already filters on
+   * it (`GET /api/journal?batch_id=`). The id was inert text, so the documented
+   * way to reconstruct a batch was a raw HTTP request.
+   */
+  describe('batch filter (bd-d2kdg)', () => {
+    const batchEntry = makeEntry({
+      id: 7,
+      batch_id: 'da27d02a',
+      after_value: { name: 'ESPN' },
+    });
+
+    const openBatchRow = async () => {
+      vi.mocked(api.getJournalEntries).mockResolvedValue(mockResponse([batchEntry]));
+      renderWithProviders(<JournalTab />);
+      await waitFor(() => {
+        expect(document.querySelector('.entry-row')).toBeInTheDocument();
+      });
+      fireEvent.keyDown(document.querySelector('.entry-row') as HTMLElement, { key: 'Enter' });
+    };
+
+    it('renders the Batch id as a button with an accessible name', async () => {
+      await openBatchRow();
+
+      const button = await screen.findByRole('button', { name: 'Filter journal to batch da27d02a' });
+      expect(button.tagName).toBe('BUTTON');
+      expect(button).toHaveTextContent('da27d02a');
+    });
+
+    it('clicking the Batch id re-queries with batch_id and shows a clearable chip', async () => {
+      await openBatchRow();
+
+      fireEvent.click(await screen.findByRole('button', { name: 'Filter journal to batch da27d02a' }));
+
+      await waitFor(() => {
+        expect(api.getJournalEntries).toHaveBeenLastCalledWith(
+          expect.objectContaining({ batch_id: 'da27d02a' }),
+        );
+      });
+      expect(await screen.findByText('Batch da27d02a')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Clear batch filter da27d02a' })).toBeInTheDocument();
+    });
+
+    it('clearing the chip drops batch_id from the query and removes the chip', async () => {
+      await openBatchRow();
+      fireEvent.click(await screen.findByRole('button', { name: 'Filter journal to batch da27d02a' }));
+      const clear = await screen.findByRole('button', { name: 'Clear batch filter da27d02a' });
+
+      fireEvent.click(clear);
+
+      await waitFor(() => {
+        expect(screen.queryByRole('button', { name: 'Clear batch filter da27d02a' })).not.toBeInTheDocument();
+      });
+      await waitFor(() => {
+        const calls = vi.mocked(api.getJournalEntries).mock.calls;
+        const lastCall = calls[calls.length - 1]?.[0];
+        expect(lastCall).not.toHaveProperty('batch_id');
+      });
+    });
+
+    it('does not collapse the row when the Batch id is activated', async () => {
+      await openBatchRow();
+      fireEvent.click(await screen.findByRole('button', { name: 'Filter journal to batch da27d02a' }));
+
+      await waitFor(() => {
+        expect(screen.getByText('Batch da27d02a')).toBeInTheDocument();
+      });
+      expect(document.querySelector('.entry-row')).toHaveAttribute('aria-expanded', 'true');
+    });
+  });
 });

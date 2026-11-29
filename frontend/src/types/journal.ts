@@ -65,6 +65,8 @@ export interface JournalQueryParams {
   search?: string;
   user_initiated?: boolean;
   mutation_source?: MutationSource;
+  /** Exact-match filter on the batch id shared by one batched operation. */
+  batch_id?: string;
 }
 
 export interface JournalResponse {

@@ -2371,6 +2371,7 @@ export async function getJournalEntries(params?: JournalQueryParams): Promise<Jo
     search: params?.search,
     user_initiated: params?.user_initiated,
     mutation_source: params?.mutation_source,
+    batch_id: params?.batch_id,
   });
   return fetchJson(`${API_BASE}/journal${query}`);
 }

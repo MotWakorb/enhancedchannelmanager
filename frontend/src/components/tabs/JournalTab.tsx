@@ -187,6 +187,7 @@ export function JournalTab() {
   const [category, setCategory] = useState<JournalCategory | ''>('');
   const [actionType, setActionType] = useState<JournalActionType | ''>('');
   const [mutationSource, setMutationSource] = useState<MutationSource | ''>('');
+  const [batchFilter, setBatchFilter] = useState('');
   const [search, setSearch] = useState('');
   const [searchInput, setSearchInput] = useState('');
 
@@ -213,6 +214,7 @@ export function JournalTab() {
       if (actionType) params.action_type = actionType;
       if (mutationSource) params.mutation_source = mutationSource;
       if (search) params.search = search;
+      if (batchFilter) params.batch_id = batchFilter;
 
       const result = await api.getJournalEntries(params);
       if (requestGeneration !== entriesRequestGenerationRef.current) return;
@@ -235,7 +237,7 @@ export function JournalTab() {
     } finally {
       if (requestGeneration === entriesRequestGenerationRef.current) setLoading(false);
     }
-  }, [page, pageSize, category, actionType, mutationSource, search, notifications]);
+  }, [page, pageSize, category, actionType, mutationSource, search, batchFilter, notifications]);
 
   // Load stats
   const loadStats = useCallback(async () => {
@@ -271,7 +273,7 @@ export function JournalTab() {
   // Reset page when filters or page size change
   useEffect(() => {
     setPage(1);
-  }, [category, actionType, mutationSource, pageSize]);
+  }, [category, actionType, mutationSource, batchFilter, pageSize]);
 
   const handlePageSizeChange = (newSize: number) => {
     setPageSize(newSize);
@@ -461,6 +463,24 @@ export function JournalTab() {
       </div> : undefined} />
       </RouteHeaderSlot>
 
+      {batchFilter && (
+        <div className="journal-batch-filter">
+          <span className="badge journal-batch-chip">
+            <span className="material-icons" aria-hidden="true">layers</span>
+            <span>Batch {batchFilter}</span>
+            <button
+              type="button"
+              className="journal-batch-chip-clear"
+              aria-label={`Clear batch filter ${batchFilter}`}
+              title="Clear batch filter"
+              onClick={() => setBatchFilter('')}
+            >
+              <span className="material-icons" aria-hidden="true">close</span>
+            </button>
+          </span>
+        </div>
+      )}
+
       {requestState === 'loading' && entries.length === 0 && <div className="tab-loading">Loading journal entries…</div>}
       {requestState === 'error' && <div className="tab-load-unavailable" role="alert">
         <p>{entries.length > 0
@@ -589,7 +609,16 @@ export function JournalTab() {
                       {entry.batch_id && (
                         <span>
                           <span className="material-icons">layers</span>
-                          Batch: {entry.batch_id}
+                          Batch:{' '}
+                          <button
+                            type="button"
+                            className="batch-id-link"
+                            aria-label={`Filter journal to batch ${entry.batch_id}`}
+                            title="Show only the entries in this batch"
+                            onClick={() => setBatchFilter(entry.batch_id ?? '')}
+                          >
+                            {entry.batch_id}
+                          </button>
                         </span>
                       )}
                     </div>
