@@ -75,6 +75,7 @@ __all__ = [
     "numbers_match_baseline",
     "order_numbering_writes",
     "same_channel_number",
+    "target_holder",
 ]
 
 
@@ -445,25 +446,23 @@ class NumberingCompensator:
         Empty unless :attr:`half_applied`. A run whose numbering all landed is
         the run the operator asked for.
 
-        NEWEST FIRST IS NOT ARBITRARY. What landed is a PREFIX of the order
-        :func:`order_numbering_writes` chose, in which no channel was moved onto
-        a number another write in the plan had not yet vacated. Walking that
-        prefix backwards is therefore an order in which no channel is moved back
-        onto a number another compensating write has not yet vacated: the safe
-        order, run in reverse, is a safe order. Restoring in landing order would
-        put channels back on numbers their neighbours had not yet left.
+        THE ORDER IS WHAT MAKES THE REPLAY SAFE. The steps start newest first,
+        then go through :func:`order_numbering_writes`, the same dependency
+        ordering the forward plan uses: a step that moves a channel onto a
+        number comes after the step that moves that number's current holder
+        off it (bead ``enhancedchannelmanager-hjtln.1``). Newest first alone is
+        not enough. The router reorders only an unbroken run of updateChannel
+        number edits, so what landed need not follow a planned order, and a
+        channel written twice gets one step, at its newest position, which can
+        come before the step that vacates its target. Where no step waits on
+        another, newest first is kept, though an independent step can move
+        earlier.
 
-        One case breaks that reasoning: a channel written twice gets one step,
-        at its NEWEST position, which can come before the step that vacates
-        its target. So the newest-first list is then put through
-        :func:`order_numbering_writes`, which leaves a safe order untouched
-        except that it may move an independent step earlier, and puts a
-        waiting step after the one it waits on (bead
-        ``enhancedchannelmanager-hjtln.1``). The executor relies on this: a
-        failed step is seen before any step targeting its number, which
-        :func:`target_holder` then refuses. A cycle still costs one transient
-        shared number, as on the way forward; if the write that would end it
-        fails, that channel's recovery step is what separates the two.
+        The executor relies on this order: a failed step is seen before any
+        step targeting its number, which :func:`target_holder` then refuses.
+        A cycle still costs one transient shared number, as on the way
+        forward; if the write that would end it fails, that channel's recovery
+        step is what separates the two.
 
         A channel whose previous number ECM never read contributes no step
         either: writing ``None`` there would clear a number it may well have

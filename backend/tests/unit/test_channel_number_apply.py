@@ -428,8 +428,8 @@ class TestNumberingCompensator:
 
     def test_compensation_replays_the_inverse_in_reverse_order(self):
         # Landed in the order the forward plan writes a chain: B leaves 6
-        # before A moves onto it (hjtln.1 made the replay dependency-aware,
-        # so an order the planner never produces is no longer replayed as is).
+        # before A moves onto it. The other landing order is pinned by
+        # test_a_landing_order_the_planner_did_not_choose_replays_safely.
         comp = NumberingCompensator()
         comp.record_landed(channel_id=2, name="B", before=6, after=7)
         comp.record_landed(channel_id=1, name="A", before=5, after=6)
@@ -439,6 +439,43 @@ class TestNumberingCompensator:
             (1, 6, 5),
             (2, 7, 6),
         ]
+
+    def test_a_landing_order_the_planner_did_not_choose_replays_safely(self):
+        """The original input of the test above (hjtln.1 review S2). The router
+        reorders only an unbroken run of updateChannel number edits, so A can
+        land on 6 before B leaves it. Newest first would put B back on 6
+        while A still sits there; the dependency order moves A off 6 first."""
+        comp = NumberingCompensator()
+        comp.record_landed(channel_id=1, name="A", before=5, after=6)
+        comp.record_landed(channel_id=2, name="B", before=6, after=7)
+        comp.record_failed(channel_id=3, name="C", intended=8)
+        steps = comp.compensation_steps()
+        assert [(s.channel_id, s.before, s.after) for s in steps] == [
+            (1, 6, 5),
+            (2, 7, 6),
+        ]
+
+    @pytest.mark.parametrize(
+        ("failure_position", "expected"),
+        [(0, [2, 3]), (1, [3, 1]), (2, [1, 2])],
+    )
+    def test_a_failure_in_a_non_planner_chain_compensates_in_dependency_order(
+        self, failure_position, expected
+    ):
+        """The original input of the parametrized test below (hjtln.1 review
+        S2): the chain landed nearest end first. Where one step targets the
+        number another step vacates, the vacating step goes first; the
+        independent pair keeps newest first."""
+        comp = NumberingCompensator()
+        plan = [(1, 5, 6), (2, 6, 7), (3, 7, 8)]
+        for position, (channel_id, before, after) in enumerate(plan):
+            if position == failure_position:
+                comp.record_failed(channel_id=channel_id, name=f"C{channel_id}", intended=after)
+                continue
+            comp.record_landed(
+                channel_id=channel_id, name=f"C{channel_id}", before=before, after=after
+            )
+        assert [s.channel_id for s in comp.compensation_steps()] == expected
 
     def test_a_channel_written_twice_is_restored_to_its_earliest_value(self):
         comp = NumberingCompensator()
@@ -468,7 +505,9 @@ class TestNumberingCompensator:
         self, failure_position
     ):
         comp = NumberingCompensator()
-        # A chain in the order the forward plan writes it, far end first.
+        # A chain in the order the forward plan writes it, far end first. The
+        # nearest-end-first landing is pinned by
+        # test_a_failure_in_a_non_planner_chain_compensates_in_dependency_order.
         plan = [(3, 7, 8), (2, 6, 7), (1, 5, 6)]
         for position, (channel_id, before, after) in enumerate(plan):
             if position == failure_position:

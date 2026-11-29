@@ -270,8 +270,14 @@ router test also runs against the engine
 (`backend/tests/security/test_engine_log_redaction.py`).
 
 `POST /api/auto-creation/import/yaml` answered 400 "Invalid YAML: <parser
-message>" with the parser's quoted snippet raw. It is now scrubbed by
-`redact_log_diagnostic`, as the dummy EPG import is; the position stays.
+message>" with the parser's quoted snippet raw. Scrubbing that text is not
+enough: PyYAML cuts the snippet with `" ... "`, which splits a URL so the URL
+rules no longer match, and the start of an Xtream Codes user or password
+survived. The detail is now "Invalid YAML: <problem> (line L, column C)",
+built only from the parser's `problem` (scrubbed by `redact_log_diagnostic`)
+and its 1-based `problem_mark`, with no snippet or context text. The dummy
+EPG import still returns the scrubbed snippet and has the same cut; it is not
+changed here.
 
 Not covered: the rest of `routers/channel_pipeline.py` still has raw-exception
 log calls, and three response details on the bundle import (`Failed to read

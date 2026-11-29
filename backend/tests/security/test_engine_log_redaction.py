@@ -15,6 +15,7 @@ required-provider ``normalization_error`` (covered in
 """
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 
@@ -93,17 +94,69 @@ def test_no_engine_log_passes_a_raw_exception():
 
 
 @pytest.mark.asyncio
-async def test_invalid_import_yaml_keeps_its_text_scrubbed(async_client):
-    # Short enough that the parser's quoted snippet holds the whole line.
-    yaml_content = "a: b\n  c: http://f8user:f8pw88y3@h.invalid/get.php?password=f8pw88y3\n"
-
+@pytest.mark.parametrize(
+    ("yaml_content", "expected", "secrets"),
+    [
+        (
+            "a: b\n  c: http://f8user:f8pw88y3@h.invalid/get.php?password=f8pw88y3\n",
+            "Invalid YAML: mapping values are not allowed here (line 2, column 4)",
+            ("f8pw88y3", "f8user", "h.invalid"),
+        ),
+        # The reviewer's shapes: PyYAML cuts its snippet with " ... ", which
+        # splits the URL so the URL rules no longer see a whole path.
+        (
+            'rules:\n - name: x\n   : "http://h.invalid/U/PWsecret9/12345.ts',
+            "Invalid YAML: expected <block end>, but found ':' (line 3, column 4)",
+            # Prefixes: the cut can keep only the start of a credential.
+            ("PWs", "/U/", "h.invalid"),
+        ),
+        (
+            'rules:\n - name: x\n   : "http://h.invalid:8080/live/XCuser77/XCpass88/12345.ts',
+            None,
+            ("XCu", "XCp", "h.invalid"),
+        ),
+    ],
+    ids=["userinfo", "xc-shape", "xc-live"],
+)
+async def test_invalid_import_yaml_detail_carries_no_snippet(async_client, yaml_content, expected, secrets):
+    """The detail is the parser's problem and position only
+    (enhancedchannelmanager-f88y3.2 review S1)."""
     response = await async_client.post(
         "/api/auto-creation/import/yaml", json={"yaml_content": yaml_content},
     )
 
     assert response.status_code == 400, response.text
     detail = response.json()["detail"]
-    assert detail.startswith("Invalid YAML: mapping values are not allowed here")
-    assert "line 2, column 4" in detail  # the parser's position survives
-    assert "f8pw88y3" not in detail
-    assert "f8user" not in detail
+    assert re.fullmatch(r"Invalid YAML: [^\n]+ \(line \d+, column \d+\)", detail), detail
+    if expected is not None:
+        assert detail == expected
+    for secret in secrets:
+        assert secret not in detail, f"{secret!r} leaked: {detail!r}"
+
+
+def test_yaml_error_detail_leaks_no_live_path_credential_in_generated_shapes():
+    """The reviewer's sweep: a ``/live/`` URL at varying offsets, so PyYAML's
+    ``" ... "`` cut lands at different points of the path."""
+    import yaml
+
+    from routers.channel_pipeline import _yaml_error_detail
+
+    leaked = []
+    for pad in range(60):
+        # The host length moves PyYAML's cut through the path. The cut can
+        # keep only the start of a credential, so the check is a marker at
+        # the start of each one ("Qz", "Wv" occur nowhere else).
+        content = (
+            "rules:\n - name: x\n   : "
+            f'"http://{"h" * (pad % 20 + 1)}.invalid{":8080" if pad >= 20 else ""}'
+            f'{"/live" if pad < 40 else ""}/Qzuser{pad}/Wvpass{pad}/12345.ts'
+        )
+        try:
+            yaml.safe_load(content)
+        except yaml.YAMLError as error:
+            detail = _yaml_error_detail(error)
+        else:  # pragma: no cover - every shape is invalid
+            raise AssertionError(content)
+        if "Qz" in detail or "Wv" in detail:
+            leaked.append(detail)
+    assert leaked == []
