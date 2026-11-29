@@ -14,6 +14,7 @@ needs no baseline and may not carry one.
 It is a check, not a guarantee: Dispatcharr 0.28.x has no conditional write, so
 a change landing between ECM's read and its write is still lost.
 """
+import json
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -629,6 +630,77 @@ class TestOffGridBaselinesCompareExactly:
             renumber(1, 20, expected=0.8), renumber(2, 21, expected=7),
         ])
         assert result["success"] is True, result["errors"]
+
+
+class TestUnrepresentableBaselinesAre422:
+    """Bead enhancedchannelmanager-f8izw.
+
+    A JSON integer has no size limit, so ``10**400`` parses to a Python ``int``
+    and ``float()`` raises ``OverflowError`` on it. The baseline hook caught
+    only ``TypeError`` and ``ValueError``, so the error escaped Pydantic and
+    FastAPI answered 500. It is a 422 like any other unusable baseline, and
+    nothing is read or written. A JSON bool is refused the same way.
+    """
+
+    HUGE = 10**400
+    BAD_IDS = ["huge-int", "negative-huge-int", "true", "false"]
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("bad", [HUGE, -HUGE, True, False], ids=BAD_IDS)
+    async def test_bulk_commit_range_baseline(self, async_client, bad):
+        client = make_client()
+        body = {"operations": [assign_range([1], 100, expected={"1": bad})]}
+        with patch("routers.channels.get_client", return_value=client):
+            response = await async_client.post(
+                "/api/channels/bulk-commit", content=json.dumps(body),
+                headers={"Content-Type": "application/json"},
+            )
+        assert response.status_code == 422, response.text
+        assert "channel_number_baseline" in response.text
+        client.get_channels.assert_not_awaited()
+        client.assign_channel_numbers.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("bad", [HUGE, -HUGE, True, False], ids=BAD_IDS)
+    async def test_bulk_commit_update_baseline(self, async_client, bad):
+        client = make_client()
+        body = {"operations": [renumber(1, 20, expected=bad)]}
+        with patch("routers.channels.get_client", return_value=client):
+            response = await async_client.post(
+                "/api/channels/bulk-commit", content=json.dumps(body),
+                headers={"Content-Type": "application/json"},
+            )
+        assert response.status_code == 422, response.text
+        client.update_channel.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("bad", [HUGE, -HUGE, True, False], ids=BAD_IDS)
+    async def test_assign_numbers_baseline(self, async_client, bad):
+        client = make_client()
+        with patch("routers.channels.get_client", return_value=client), \
+             patch("routers.channels.get_settings", return_value=_settings()):
+            response = await async_client.post(
+                "/api/channels/assign-numbers",
+                content=json.dumps({
+                    "channel_ids": [1], "starting_number": 100,
+                    "expected_numbers": {"1": bad},
+                }),
+                headers={"Content-Type": "application/json"},
+            )
+        assert response.status_code == 422, response.text
+        assert "channel_number_baseline" in response.text
+        client.get_channel.assert_not_awaited()
+        client.assign_channel_numbers.assert_not_awaited()
+
+    @pytest.mark.parametrize("bad", [HUGE, -HUGE], ids=BAD_IDS[:2])
+    def test_the_model_refuses_it_as_a_validation_error(self, bad):
+        with pytest.raises(ValidationError) as excinfo:
+            AssignNumbersRequest(channel_ids=[1], expected_numbers={1: bad})
+        assert excinfo.value.errors()[0]["type"] == "channel_number_baseline"
+
+    def test_a_large_but_representable_integer_is_still_a_baseline(self):
+        request = AssignNumbersRequest(channel_ids=[1], expected_numbers={1: 10**300})
+        assert request.expected_numbers == {1: float(10**300)}
 
 
 class TestMissingBaselineWording:

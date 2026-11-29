@@ -311,6 +311,20 @@ class TestBaselineValueContract:
         client.update_channel.assert_not_awaited()
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize("value", [10**400, -(10**400)], ids=["huge", "negative-huge"])
+    async def test_an_unrepresentable_integer_baseline_is_a_422(self, async_client, value):
+        """Bead enhancedchannelmanager-f8izw: OverflowError used to escape as a 500."""
+        client = make_client()
+        response, _ = await patch_channel(
+            async_client, client,
+            content=json.dumps({"channel_number": 20, "expectedNumber": {"number": value}}),
+        )
+        assert response.status_code == 422, response.text
+        assert validation_types(response) == ["channel_number_baseline"]
+        client.get_channel.assert_not_awaited()
+        client.update_channel.assert_not_awaited()
+
+    @pytest.mark.asyncio
     async def test_the_written_number_keeps_the_write_contract(self, async_client):
         client = make_client(channel_number=5)
         response, _ = await patch_channel(

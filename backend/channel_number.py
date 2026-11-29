@@ -431,7 +431,12 @@ def _pydantic_channel_number_baseline(value: Any) -> Any:
         raise PydanticCustomError("channel_number_baseline", CHANNEL_NUMBER_BASELINE_MESSAGE)
     try:
         number = float(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
+        # OverflowError: a JSON integer has no size limit, so ``10**400``
+        # arrives as an ``int`` with no float representation. Pydantic does not
+        # convert OverflowError, so without this it escaped as a 500 (bead
+        # enhancedchannelmanager-f8izw). No channel can hold it, so it is a 422
+        # like any other unusable baseline.
         raise PydanticCustomError(
             "channel_number_baseline", CHANNEL_NUMBER_BASELINE_MESSAGE,
         ) from None
