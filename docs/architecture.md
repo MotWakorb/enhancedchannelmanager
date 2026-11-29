@@ -325,6 +325,24 @@ The full persisted terminal set is therefore: `completed`, `completed_with_error
 
 **Non-rollbackable profile recovery.** `assign_channel_profile` mutates channel-profile membership, which has no reversible previous-state. It is therefore never recorded as a rollback/snapshot entity. A run that mutated membership persists a `non_reversible_profile_changes` warning; `to_dict` exposes `has_non_reversible_profile_changes`, and the executions UI's Rollback/Undo affordances disclose that membership will NOT be restored. Recovery is manual: re-run the rule (all profile-write paths are idempotent) or fix membership by hand.
 
+### Channel number writes and the numbering-baseline rule (hjtln.6 / wbqlf)
+
+The numbering-baseline rule (beads jjjnh and dtv8p; see [Numbering baselines](api.md#numbering-baselines-required-on-every-numbering-write-to-an-existing-channel)) says no numbering write to an existing channel may overwrite a number somebody else changed after the writer's baseline. The pipeline writes channel numbers to Dispatcharr directly, not through the routes that enforce it. PO decision 2026-11-29 settles which of those writes the rule covers:
+
+| Write | Where | Rule |
+|-|-|-|
+| Set Channel Number action | `ActionExecutor` set-number handler, `channel_pipeline_executor.py` | **Exempt** |
+| Sort-group renumber (Pass 3.6) | `ChannelPipelineEngine`, the `sort_group` request loop | **Exempt** |
+| Rule renumber pass (Pass 3) | `ChannelPipelineEngine`, the `sort_field` renumbering pass | **Exempt** |
+| Renumber after orphan cleanup | `ChannelPipelineEngine`, the post-cleanup gap close | **Exempt** |
+| Legacy rollback restoring a saved number | `ChannelPipelineEngine._rollback_modified_entity` | **Checked** |
+
+**Why the four are exempt.** They are ECM-owned same-run automation. Each plans its numbers from the run's own lineup and writes them within the same run, so there is no separate caller baseline to compare against, and a read before every write would add a GET per channel without closing Dispatcharr's check-to-write race. They read nothing before writing, and a comment at each write site says so.
+
+**Why rollback is checked.** A rollback can run long after the run, when somebody else may have renumbered the channel. The set-number action records the number it wrote as `written` on its rollback entity. Before restoring the saved number, rollback reads the channel and compares it with that recorded number using `numbers_match_baseline`, the comparison the routes use. If the channel moved, or cannot be read, the number is left as found, the rest of that channel's restore still applies, and the channel is listed in `skipped_number_restores` on the rollback result, in the UI and in the MCP `rollback_channel_pipeline` output. A run recorded before this change has no `written` record, so its rollback restores the number as it always has. The snapshot restore (`restore_snapshot`) does not write channel numbers.
+
+A new pipeline path that writes a channel number must either fit the same-run exemption, and say so at the write site, or check a baseline.
+
 ## Stream Deduplication Pipeline (v0.17.1)
 
 The interactive stream-to-channel deduplication feature (ADR-008) intercepts three trigger paths: drag-drop, "Add Stream" button, and bulk M3U refresh. It offers the operator a choice to **merge into an existing channel** rather than creating a duplicate.

@@ -4202,6 +4202,12 @@ class ActionExecutor:
             channel = self._channel_by_id.get(exec_ctx.current_channel_id, {})
             previous_state = {"channel_number": channel.get("channel_number")}
 
+            # Exempt from the jjjnh/dtv8p numbering-baseline rule (bead
+            # hjtln.6): ECM-owned same-run automation that plans this number
+            # from the run's own lineup and writes it in the same run, so it
+            # reads nothing first. Rollback of this write is not exempt
+            # (wbqlf): before restoring, it checks the channel is still on the
+            # number recorded below as written_state.
             await self.client.update_channel(exec_ctx.current_channel_id, {"channel_number": channel_number})
             channel["channel_number"] = channel_number
             self._mark_channel_number_used(channel_number)

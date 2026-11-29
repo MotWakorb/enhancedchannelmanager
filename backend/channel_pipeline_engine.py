@@ -2723,6 +2723,9 @@ class ChannelPipelineEngine:
                 continue
 
             try:
+                # Exempt from the jjjnh/dtv8p numbering-baseline rule (bead
+                # hjtln.6): ECM-owned same-run automation that plans and writes
+                # these numbers within one run. Rollback is not exempt (wbqlf).
                 await self.client.assign_channel_numbers(channel_ids, starting_number)
                 rename_count = await _auto_rename_after_renumber(
                     self.client, channel_ids, starting_number, settings
@@ -3968,6 +3971,10 @@ class ChannelPipelineEngine:
                     })
                 else:
                     try:
+                        # Exempt from the jjjnh/dtv8p numbering-baseline rule
+                        # (bead hjtln.6): ECM-owned same-run automation that
+                        # plans and writes these numbers within one run.
+                        # Rollback is not exempt (wbqlf).
                         await self.client.assign_channel_numbers(channel_ids, starting_number)
                         # Auto-rename channel names after renumber
                         rename_count = await _auto_rename_after_renumber(
@@ -6596,6 +6603,10 @@ class ChannelPipelineEngine:
                         })
                     else:
                         try:
+                            # Exempt from the jjjnh/dtv8p numbering-baseline
+                            # rule (bead hjtln.6): ECM-owned same-run
+                            # automation that plans and writes these numbers
+                            # within one run. Rollback is not exempt (wbqlf).
                             await self.client.assign_channel_numbers(remaining_channel_ids, starting_number)
                             # Auto-rename channel names after orphan renumber
                             rename_count = await _auto_rename_after_renumber(
