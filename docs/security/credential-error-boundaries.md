@@ -162,12 +162,116 @@ raised `HTTPException(500, detail=str(e))`. The app-level handler already
 answered HTTP clients with "Internal server error", but the detail was still
 consumed in process (the debug bundle records a failed Event Sync fetch as
 `"<type>: <exception>"`). Each now raises a fixed detail and logs the scrubbed
-exception. `routers/dummy_epg.py` is handled separately.
+exception. `routers/dummy_epg.py` is handled separately, below.
 
-Not covered: engine-level log entries written outside the executor (group
-sort, renumber, XMLTV regeneration, M3U fetch warnings) still store exception
-text; their `error` and failed `description` values are scrubbed on read
-like any other, but run `warnings` are not.
+## Dummy EPG route details
+
+Fixes: `enhancedchannelmanager-gkq8x`.
+
+Every `routers/dummy_epg.py` handler raised `HTTPException(500,
+detail=str(e))`. The XMLTV routes fetch channels from Dispatcharr, so that
+text was httpx output naming the internal Dispatcharr URL; a database error
+quotes profile content. Each of the twelve routes now raises a fixed detail
+such as "Failed to list dummy EPG profiles." or "Failed to generate the dummy
+EPG XMLTV for profile 3." and logs the exception through
+`redact_log_diagnostic` (the YAML export was already fixed by
+`enhancedchannelmanager-zmcuc`). The best-effort warnings (EPG source
+cleanup on delete, stream-name resolution, the group lookups for YAML export
+and import, an import refused by the YAML limits) log the same way.
+
+Two operator-caused local failures keep their text, scrubbed by
+`redact_log_diagnostic`: an import whose YAML does not parse answers 400
+"Invalid YAML: <parser message>", whose position and quoted snippet stay
+actionable while a credential in the snippet is masked, and a preview whose
+`event_timezone` is unknown now answers 400 "Unknown timezone: '<zone>'"
+instead of a masked 500.
+
+## Channels router logs
+
+Fixes: `enhancedchannelmanager-3hob5`.
+
+After #1050 and #1047, `routers/channels.py` still had 23 `logger.exception`
+calls and 16 log lines passing a bare exception, outside the normalization,
+single create, single PATCH and bulk-commit paths. Each `logger.exception`
+became `logger.error(..., redact_exception(e))`: the traceback and its cause
+chain stay in the log, scrubbed, and no raw `exc_info` is attached. Each bare
+exception became `redact_log_diagnostic(str(e))`. The sites are the journal
+flush on exit, the channel list, the logo routes (list, fetch, create,
+upload, update, delete, existing-logo search), CSV export, import and
+preview, number assignment and its renames, clearing `auto_created`, the
+single-channel fetch, streams and normalize-preview, merge and bulk merge,
+delete, the stream add, remove and reorder routes, and find-duplicates. No
+response text changed. An AST guard in the test fails on any
+`logger.exception`, `exc_info`, or bare or `str()`-wrapped exception variable
+passed to a `logger` call in that module.
+
+Not covered: the clear-`auto_created` response still returns each failed
+channel's `error` as `str(update_err)`.
+
+## Engine-level pipeline errors, run warnings and rollback/restore
+
+Fixes: `enhancedchannelmanager-xaydx`.
+
+The engine writes its own execution-log entries and failed actions outside
+the executor, and these stored `str(e)` until this fix. Each now goes through
+`channel_pipeline_engine._engine_error`, the executor's `_action_error`
+mapping logged through the engine's logger: a Dispatcharr status gives the
+`upstream_error_detail` text, anything else a fixed
+`"<what failed>; see the server log for details."`. The sites are the group
+sort, the rule renumber, the renumber after orphan cleanup, the dummy EPG
+profile-group update, XMLTV regeneration (whose log keeps the traceback,
+scrubbed by `redact_exception`), EPG source refresh, the EPG data reload,
+the per-account M3U stream fetch, and four Event Sync run warnings: the
+pre-run provider refresh, the pre-flight check, the secondary stream fetch
+and the review enqueue. A warning reads, for example, "event_sync rule 'X':
+pre-run provider refresh failed: Dispatcharr returned an error (HTTP 500).
+The run proceeded against current data (best-effort)."
+
+The rollback and restore responses no longer return `str(e)`. A failed
+rollback or restore answers "Rollback failed: ..." or "Restore failed: ..."
+with the same mapping; the router returns that as a 400 detail, which the
+global 500 handler does not mask. Each `failed_channels[].error` in a partial
+restore reads, for example, "Failed to restore channel 11: Dispatcharr could
+not find the requested item (HTTP 404)."
+
+Run `warnings` are scrubbed on read: `models.scrub_execution_log_errors`
+passes every string under a `warnings` value except a warning's `type`
+through the same read scrub, and `scrub_execution_payloads` applies it to the
+execution's top-level `warnings`. Two local failures still keep their text,
+as in the executor: ECM's own normalization engine failing to start or to
+normalize a required-provider cohort name.
+
+## Persistent log credential URLs
+
+Fixes: `enhancedchannelmanager-hbdsf`.
+
+A line that is not scrubbed at its own log site reaches `ecm.log` through
+`log_utils._redact_persistent_string` alone. That ran `redact_secrets` and
+the registered-value sweep, so an unregistered credential survived in an
+Xtream Codes path (`/live/<user>/<pass>/1.ts`, `/<user>/<pass>/123`,
+timeshift), in userinfo of any scheme (`redis://u:p@`, `ftp://u:p@`), under
+a query name `redact_secrets` does not know (`username=`, `user=`, `pass=`,
+`pwd=`, `u=`, `p=`), and behind a bracketed IPv6 host. Between those two
+steps it now runs `obfuscate.redact_text_url_credentials`, which applies the
+debug-bundle obfuscation's own credential rules to every URL `_URL_RE`
+matches: userinfo becomes `***REDACTED***@`, `_redact_xc_path_shape` blanks
+the path pair, and `_redact_query_credentials` masks credential-named
+values. The host, port, rest of the path and fragment are kept, so a log
+line still names the server, and a URL with no credential is written
+byte-identical. The rules are called, not copied: a test replaces them and
+sees the file output change.
+
+`u` and `p` are masked by name on this path only. In the shared
+`URL_CREDENTIAL_QUERY_KEYS` vocabulary they would mark every `?p=<page>` URL
+as credential-bearing for backup detection, so a logged pagination `p=` is
+masked in `ecm.log` but nowhere else. `redact_secrets` is unchanged:
+cloud-upload messages call it directly, and the Xtream Codes rule would
+rewrite an object path shaped like `<dir>/<dir>/<digits>.zip`. The same
+rule can blank two segments of any other logged URL ending in that shape.
+Because `redact_log_diagnostic` calls `_redact_persistent_string`, the
+diagnostic path gains the `u`/`p` masking too. Not covered: a scheme-less
+path (`host:8080/live/<user>/<pass>/1.ts` with no `http://`) and an encoded
+credential.
 
 ## Verification
 
@@ -176,6 +280,22 @@ the real `DispatcharrClient` over `httpx.MockTransport` to produce the
 production exception shapes, runs the real engine and executor, and checks
 `failed_actions`, the persisted row and the executions API, plus each
 converted 500 site and a pre-existing raw row read through the API.
+`backend/tests/security/test_engine_execution_log_redaction.py` drives the
+engine's group sort, XMLTV regeneration, Event Sync pre-refresh, rollback
+and restore with the same real-client exceptions, guards the engine source
+against `str(e)` in stored text, and reads raw run warnings back through
+`to_dict` and the executions API.
+`backend/tests/security/test_dummy_epg_error_details.py` reads each dummy EPG
+route's own detail from an app without the 500-masking handler, with a
+real-client httpx error for the XMLTV routes.
+`backend/tests/security/test_channels_router_log_redaction.py` drives a
+route per channels-router site family with an exception chain carrying a
+registered and an unregistered credential in the exception and its cause.
+`backend/tests/security/test_persistent_log_credential_urls.py` checks every
+credential shape above through the persistent record scrub and the real file
+handler, plain URLs (including a cloud object path) for byte identity, that
+the file path drops at least what the bundle obfuscation drops, and that
+`redact_secrets` leaves a cloud object path alone.
 
 `backend/tests/security/test_credential_error_boundaries.py` crosses ASGI save,
 real profile service, bulk POST/background/terminal GET, real console/ring/file

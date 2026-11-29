@@ -49,6 +49,7 @@ from channel_pipeline_evaluator import (
 from channel_pipeline_executor import (
     ActionExecutor,
     ExecutionContext,
+    _action_error,
 )
 from channel_pipeline_sort import sort_channels_by_name
 from smart_sort_evaluator import (
@@ -340,6 +341,30 @@ def _describe_predicted_pending_merge_deferral(
             f"row{'s' if new_rows != 1 else ''} would be queued"
         )
     return text
+
+
+def _engine_error(
+    exc: BaseException,
+    failure: str,
+    *,
+    log_tag: str = "[AUTO-CREATE-ENGINE]",
+    level: int = logging.ERROR,
+    with_traceback: bool = False,
+) -> str:
+    """Operator-safe text for an engine-level failure (enhancedchannelmanager-xaydx).
+
+    The executor's ``_action_error`` mapping, logged through this module's
+    logger: a Dispatcharr status gives the ``upstream_error_detail`` text,
+    anything else ``"<failure>; see the server log for details."``. The raw
+    exception is only logged, scrubbed. Never store ``str(e)`` in an
+    execution-log entry, a failed action, a run warning or a rollback or
+    restore response: it is httpx text naming the internal Dispatcharr URL or
+    a raw Dispatcharr body.
+    """
+    return _action_error(
+        exc, failure, level=level, log=logger, log_tag=log_tag,
+        with_traceback=with_traceback,
+    )
 
 
 # --- Operator-facing failure-reason hygiene (PR #1012 review item 7) ---------
@@ -1273,8 +1298,8 @@ class ChannelPipelineEngine:
 
         except Exception as e:
             session.rollback()
-            logger.error("[AUTO-CREATE-ENGINE] Rollback failed: %s", e)
-            return {"success": False, "error": str(e)}
+            # The router returns this error as a 400 detail.
+            return {"success": False, "error": _engine_error(e, "Rollback failed")}
         finally:
             session.close()
 
@@ -1439,14 +1464,13 @@ class ChannelPipelineEngine:
                     # deleted stream — ADR-010 negative consequence #2), or any
                     # write error is recorded and the loop proceeds. NEVER
                     # abort on the first failure; NEVER report blanket success.
-                    logger.warning(
-                        "[AUTO-CREATE-ENGINE] Restore failed for channel %s (%s): %s",
-                        channel_id, channel_name, e,
-                    )
                     failed_channels.append({
                         "id": channel_id,
                         "name": channel_name,
-                        "error": str(e),
+                        "error": _engine_error(
+                            e, f"Failed to restore channel {channel_id}",
+                            level=logging.WARNING,
+                        ),
                     })
 
             # --- Step 7: mark terminal state + return -------------------------
@@ -1483,8 +1507,8 @@ class ChannelPipelineEngine:
 
         except Exception as e:
             session.rollback()
-            logger.error("[AUTO-CREATE-ENGINE] Restore failed: %s", e)
-            return {"success": False, "error": str(e)}
+            # The router returns this error as a 400 detail.
+            return {"success": False, "error": _engine_error(e, "Restore failed")}
         finally:
             session.close()
 
@@ -1855,11 +1879,13 @@ class ChannelPipelineEngine:
                         self._stream_fetch_facts["rule_fetch_successes"][rule_id] += 1
             except Exception as e:
                 self._required_provider_unavailable_ids.add(account_id)
-                logger.error("[AUTO-CREATE-ENGINE] Failed to fetch streams from M3U account %s: %s", str(account_id).replace('\n', ''), str(e).replace('\n', ''))
+                fetch_error = _engine_error(
+                    e, f"Failed to fetch streams from M3U account {account_id}"
+                )
                 for rule_id, account_ids in scoped_accounts.items():
                     if account_id in account_ids:
                         self._stream_fetch_facts["rule_fetch_failures"][rule_id].append(
-                            f"M3U account {account_id}: {e}"
+                            fetch_error
                         )
 
         return all_streams
@@ -2694,9 +2720,7 @@ class ChannelPipelineEngine:
                 })
                 logger.info("[AUTO-CREATE-ENGINE] %s", desc)
             except Exception as e:
-                logger.error(
-                    "[AUTO-CREATE-ENGINE] Failed to sort group '%s': %s", group_name, e
-                )
+                sort_error = _engine_error(e, f"Failed to sort group '{group_name}'")
                 results["execution_log"].append({
                     "stream_id": None,
                     "stream_name": f"[AUTO-CREATE-ENGINE] {group_name}",
@@ -2704,10 +2728,10 @@ class ChannelPipelineEngine:
                     "rules_evaluated": [],
                     "actions_executed": [{
                         "type": "sort_group",
-                        "description": f"Failed to sort group: {e}",
+                        "description": sort_error,
                         "success": False,
                         "entity_id": group_id,
-                        "error": str(e)
+                        "error": sort_error,
                     }]
                 })
                 # y3m6o.1 review: the operator-visible execution_log entry above
@@ -2722,7 +2746,7 @@ class ChannelPipelineEngine:
                 self._record_failed_phase(
                     results, phase="sort_group",
                     entity_id=group_id,
-                    error=f"Failed to sort group '{group_name}': {e}",
+                    error=sort_error,
                 )
 
     # =========================================================================
@@ -3931,7 +3955,9 @@ class ChannelPipelineEngine:
                             rule.name, len(channel_ids), starting_number, rename_note
                         )
                     except Exception as e:
-                        logger.error("[AUTO-CREATE-ENGINE] Rule '%s': failed to renumber channels: %s", rule.name, e)
+                        renumber_error = _engine_error(
+                            e, f"Failed to renumber channels for rule '{rule.name}'"
+                        )
                         results["execution_log"].append({
                             "stream_id": None,
                             "stream_name": f"[AUTO-CREATE-ENGINE] Rule '{rule.name}'",
@@ -3939,10 +3965,10 @@ class ChannelPipelineEngine:
                             "rules_evaluated": [],
                             "actions_executed": [{
                                 "type": "renumber_channels",
-                                "description": f"Failed to renumber channels: {e}",
+                                "description": renumber_error,
                                 "success": False,
                                 "entity_id": None,
-                                "error": str(e)
+                                "error": renumber_error,
                             }]
                         })
                         # y3m6o.1 review: as with sort_group, the execution_log entry
@@ -3954,8 +3980,7 @@ class ChannelPipelineEngine:
                         self._record_failed_phase(
                             results, phase="renumber_channels",
                             rule_id=rule.id, rule_name=rule.name,
-                            error=f"Failed to renumber channels for rule "
-                                  f"'{rule.name}': {e}",
+                            error=renumber_error,
                         )
 
             # =================================================================
@@ -4409,19 +4434,18 @@ class ChannelPipelineEngine:
         try:
             task_result = await task.execute()
         except Exception as e:
-            logger.warning(
-                "[EVENT-SYNC] Rule '%s' (id=%s): pre-refresh FAILED wholesale "
-                "(%s) — best-effort, running against current data",
-                rule.name, rule.id, e,
+            refresh_error = _engine_error(
+                e, "pre-run provider refresh failed",
+                log_tag=f"[EVENT-SYNC] Rule '{rule.name}' (id={rule.id}):",
+                level=logging.WARNING,
             )
             results["event_sync_warnings"].append({
                 "type": "event_sync_prerefresh_failed",
                 "rule_id": rule.id,
                 "rule_name": rule.name,
                 "message": (
-                    f"event_sync rule '{rule.name}': pre-run provider refresh "
-                    f"failed ({e}) — the run proceeded against current data "
-                    f"(best-effort)."
+                    f"event_sync rule '{rule.name}': {refresh_error} The run "
+                    f"proceeded against current data (best-effort)."
                 ),
             })
             return
@@ -4739,12 +4763,16 @@ class ChannelPipelineEngine:
                     preflight = {
                         "ok": False,
                         "failures": [],
-                        "error": str(e),
+                        "error": _engine_error(
+                            e, "pre-flight check failed",
+                            log_tag=f"[EVENT-SYNC] Rule '{rule.name}' (id={rule.id}):",
+                            level=logging.WARNING,
+                        ),
                     }
                 if not preflight["ok"]:
                     failure_text = "; ".join(
                         f["message"] for f in preflight["failures"]
-                    ) or f"pre-flight check failed ({preflight.get('error')})"
+                    ) or preflight.get("error") or "pre-flight check failed."
                     logger.warning(
                         "[EVENT-SYNC] Rule '%s' (id=%s): unattended "
                         "pre-flight failed; rule skipped this run: %s",
@@ -4796,18 +4824,17 @@ class ChannelPipelineEngine:
                     )
                 )
             except Exception as e:
-                logger.warning(
-                    "[EVENT-SYNC] Rule '%s' (id=%s): secondary stream fetch "
-                    "failed; rule skipped this run: %s",
-                    rule.name, rule.id, e,
+                fetch_error = _engine_error(
+                    e, "secondary stream fetch failed",
+                    log_tag=f"[EVENT-SYNC] Rule '{rule.name}' (id={rule.id}) skipped:",
+                    level=logging.WARNING,
                 )
                 results["event_sync_warnings"].append({
                     "type": "event_sync_fetch_failed",
                     "rule_id": rule.id,
                     "rule_name": rule.name,
                     "message": (
-                        f"event_sync rule '{rule.name}' skipped: secondary "
-                        f"stream fetch failed ({e})"
+                        f"event_sync rule '{rule.name}' skipped: {fetch_error}"
                     ),
                 })
                 if execution_id is not None:
@@ -4921,19 +4948,19 @@ class ChannelPipelineEngine:
                     summary["review_enqueued"] = counts["enqueued"]
                     summary["review_refreshed"] = counts["refreshed"]
                 except Exception as e:
-                    logger.warning(
-                        "[EVENT-SYNC] Rule '%s' (id=%s): review enqueue "
-                        "failed (%s) — ambiguous matches were skipped as "
-                        "before but NOT queued this run",
-                        rule.name, rule.id, e,
+                    enqueue_error = _engine_error(
+                        e, "failed to enqueue ambiguous matches for review",
+                        log_tag=f"[EVENT-SYNC] Rule '{rule.name}' (id={rule.id}):",
+                        level=logging.WARNING,
                     )
                     results["event_sync_warnings"].append({
                         "type": "event_sync_review_enqueue_failed",
                         "rule_id": rule.id,
                         "rule_name": rule.name,
                         "message": (
-                            f"event_sync rule '{rule.name}': failed to "
-                            f"enqueue ambiguous matches for review ({e})"
+                            f"event_sync rule '{rule.name}': {enqueue_error} "
+                            f"The ambiguous matches were skipped and not "
+                            f"queued this run."
                         ),
                     })
 
@@ -5909,7 +5936,7 @@ class ChannelPipelineEngine:
                 db.commit()
         except Exception as e:
             db.rollback()
-            logger.error("[AUTO-CREATE-ENGINE] Pass 5: failed to update profile groups: %s", e)
+            profile_error = _engine_error(e, "Failed to update dummy EPG profile groups")
             # y3m6o.1 review (WARN #2): a failed profile-group update leaves the
             # dummy EPG profile without the run's target groups, so the deferred
             # guide-data assignments will not resolve — escalate so the run
@@ -5917,7 +5944,7 @@ class ChannelPipelineEngine:
             self._record_failed_phase(
                 results, phase="dummy_epg_refresh",
                 stream_name="[Pass 5] Update Profile Groups",
-                error=f"Failed to update dummy EPG profile groups: {e}",
+                error=profile_error,
             )
         finally:
             db.close()
@@ -5946,7 +5973,9 @@ class ChannelPipelineEngine:
                 step2_desc = f"Regenerated XMLTV cache for {profile_count} profiles"
                 logger.info("[AUTO-CREATE-ENGINE] Pass 5: %s", step2_desc)
             except Exception as e:
-                logger.exception("[AUTO-CREATE-ENGINE] Pass 5: failed to regenerate XMLTV: %s", e)
+                regen_error = _engine_error(
+                    e, "Failed to regenerate XMLTV", with_traceback=True,
+                )
                 results["execution_log"].append({
                     "stream_id": None,
                     "stream_name": "[Pass 5] Regenerate XMLTV",
@@ -5954,10 +5983,10 @@ class ChannelPipelineEngine:
                     "rules_evaluated": [],
                     "actions_executed": [{
                         "type": "regenerate_xmltv",
-                        "description": f"Failed to regenerate XMLTV: {e}",
+                        "description": regen_error,
                         "success": False,
                         "entity_id": None,
-                        "error": str(e)
+                        "error": regen_error,
                     }]
                 })
                 # y3m6o.1 review (Finding 1 audit): a regen failure ABORTS Pass 5
@@ -5966,8 +5995,7 @@ class ChannelPipelineEngine:
                 self._record_failed_phase(
                     results, phase="dummy_epg_refresh",
                     stream_name="[Pass 5] Regenerate XMLTV",
-                    error=f"Failed to regenerate XMLTV, deferred EPG "
-                          f"assignments not retried: {e}",
+                    error=f"{regen_error} Deferred EPG assignments were not retried.",
                 )
                 return
 
@@ -6010,21 +6038,16 @@ class ChannelPipelineEngine:
                         poll_interval=3, max_wait=120
                     )
                 except Exception as e:
-                    logger.error(
-                        "[AUTO-CREATE-ENGINE] Pass 5: failed to refresh source %s: %s",
-                        source_name, e
+                    refresh_error = _engine_error(
+                        e, f"Failed to refresh EPG source '{source_name}' (id={src_id})"
                     )
-                    refresh_error = str(e)
                     # y3m6o.1 review (WARN #3): a failed source refresh means the
                     # dummy guide data may not be current when the deferred
                     # assignments retry — escalate so the run is not green.
                     self._record_failed_phase(
                         results, phase="refresh_epg_source", entity_id=src_id,
                         stream_name="[Pass 5] Refresh EPG Source",
-                        error=(
-                            f"Failed to refresh EPG source '{source_name}' "
-                            f"(id={src_id}): {e}"
-                        ),
+                        error=refresh_error,
                     )
 
             # y3m6o.1 review (WARN #3): the execution-log entry must reflect the
@@ -6091,14 +6114,13 @@ class ChannelPipelineEngine:
                     }]
                 })
             except Exception as e:
-                logger.error("[AUTO-CREATE-ENGINE] Pass 5: failed to re-fetch EPG data: %s", e)
+                reload_error = _engine_error(e, "Failed to reload EPG data")
                 # y3m6o.1 review (Finding 1 audit): a reload failure ABORTS Pass
                 # 5 before the deferred retries — guide data left unassigned.
                 self._record_failed_phase(
                     results, phase="dummy_epg_refresh",
                     stream_name="[Pass 5] Reload EPG Data",
-                    error=f"Failed to reload EPG data, deferred EPG assignments "
-                          f"not retried: {e}",
+                    error=f"{reload_error} Deferred EPG assignments were not retried.",
                 )
                 return
 
@@ -6553,7 +6575,11 @@ class ChannelPipelineEngine:
                                 starting_number, rename_note
                             )
                         except Exception as e:
-                            logger.error("[AUTO-CREATE-ENGINE] Rule '%s': failed to renumber after cleanup: %s", rule.name, e)
+                            orphan_renumber_error = _engine_error(
+                                e,
+                                f"Failed to renumber channels after orphan "
+                                f"cleanup for rule '{rule.name}'",
+                            )
                             # y3m6o.1 review: this site previously ONLY logged —
                             # a renumber-after-orphan-cleanup failure was
                             # completely silent and finalized green with zero
@@ -6568,17 +6594,16 @@ class ChannelPipelineEngine:
                                 "rules_evaluated": [],
                                 "actions_executed": [{
                                     "type": "renumber_channels",
-                                    "description": f"Failed to renumber channels after orphan cleanup: {e}",
+                                    "description": orphan_renumber_error,
                                     "success": False,
                                     "entity_id": None,
-                                    "error": str(e)
+                                    "error": orphan_renumber_error,
                                 }]
                             })
                             self._record_failed_phase(
                                 results, phase="renumber_channels",
                                 rule_id=rule.id, rule_name=rule.name,
-                                error=f"Failed to renumber channels after orphan "
-                                      f"cleanup for rule '{rule.name}': {e}",
+                                error=orphan_renumber_error,
                             )
 
                 # Update managed_channel_ids (not during dry run).

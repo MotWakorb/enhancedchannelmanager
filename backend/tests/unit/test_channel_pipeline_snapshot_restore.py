@@ -27,6 +27,7 @@ import asyncio
 from datetime import datetime
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import httpx
 import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
@@ -262,7 +263,12 @@ class TestRestorePartialFailure:
 
         async def _update(channel_id, payload):
             if channel_id == 11:
-                raise Exception("404 channel not found")
+                # The shape the real client raises for a deleted channel.
+                request = httpx.Request("PATCH", "http://dispatcharr.invalid/api/channels/channels/11/")
+                raise httpx.HTTPStatusError(
+                    "Client error '404 Not Found'", request=request,
+                    response=httpx.Response(404, request=request, text="<html>gone</html>"),
+                )
             return {}
 
         client.update_channel = AsyncMock(side_effect=_update)
@@ -278,7 +284,10 @@ class TestRestorePartialFailure:
         failed = result["failed_channels"][0]
         assert failed["id"] == 11
         assert failed["name"] == "GONE"
-        assert "404" in failed["error"]
+        assert failed["error"] == (
+            "Failed to restore channel 11: Dispatcharr could not find the "
+            "requested item (HTTP 404)."
+        )
 
         # All three were ATTEMPTED.
         assert client.update_channel.await_count == 3
