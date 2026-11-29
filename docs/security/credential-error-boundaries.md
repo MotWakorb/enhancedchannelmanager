@@ -186,6 +186,28 @@ actionable while a credential in the snippet is masked, and a preview whose
 `event_timezone` is unknown now answers 400 "Unknown timezone: '<zone>'"
 instead of a masked 500.
 
+## Channels router logs
+
+Fixes: `enhancedchannelmanager-3hob5`.
+
+After #1050 and #1047, `routers/channels.py` still had 23 `logger.exception`
+calls and 16 log lines passing a bare exception, outside the normalization,
+single create, single PATCH and bulk-commit paths. Each `logger.exception`
+became `logger.error(..., redact_exception(e))`: the traceback and its cause
+chain stay in the log, scrubbed, and no raw `exc_info` is attached. Each bare
+exception became `redact_log_diagnostic(str(e))`. The sites are the journal
+flush on exit, the channel list, the logo routes (list, fetch, create,
+upload, update, delete, existing-logo search), CSV export, import and
+preview, number assignment and its renames, clearing `auto_created`, the
+single-channel fetch, streams and normalize-preview, merge and bulk merge,
+delete, the stream add, remove and reorder routes, and find-duplicates. No
+response text changed. An AST guard in the test fails on any
+`logger.exception`, `exc_info`, or bare or `str()`-wrapped exception variable
+passed to a `logger` call in that module.
+
+Not covered: the clear-`auto_created` response still returns each failed
+channel's `error` as `str(update_err)`.
+
 ## Engine-level pipeline errors, run warnings and rollback/restore
 
 Fixes: `enhancedchannelmanager-xaydx`.
@@ -234,6 +256,9 @@ against `str(e)` in stored text, and reads raw run warnings back through
 `backend/tests/security/test_dummy_epg_error_details.py` reads each dummy EPG
 route's own detail from an app without the 500-masking handler, with a
 real-client httpx error for the XMLTV routes.
+`backend/tests/security/test_channels_router_log_redaction.py` drives a
+route per channels-router site family with an exception chain carrying a
+registered and an unregistered credential in the exception and its cause.
 
 `backend/tests/security/test_credential_error_boundaries.py` crosses ASGI save,
 real profile service, bulk POST/background/terminal GET, real console/ring/file
