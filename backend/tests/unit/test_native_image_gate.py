@@ -19,6 +19,35 @@ GATE = ROOT / "scripts/native_image_gate.py"
 IMAGE = "sha256:" + "a" * 64
 
 
+def _gate_module():
+    spec = importlib.util.spec_from_file_location("native_image_gate_contract", GATE)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _expected_healthcheck():
+    return _gate_module().EXPECTED_HEALTHCHECK
+
+
+def _dockerfile_healthcheck():
+    text = (ROOT / "Dockerfile").read_text()
+    start = text.index("\nHEALTHCHECK ") + 1
+    lines = []
+    for line in text[start:].splitlines():
+        lines.append(line.rstrip("\\").strip())
+        if not line.endswith("\\"):
+            break
+    return " ".join(lines).split(" CMD ", 1)[1]
+
+
+def test_gate_expects_exactly_the_dockerfile_healthcheck():
+    # Security review S2: a prefix check accepted any command after the
+    # assignment. The gate now pins the whole command, so it and the
+    # Dockerfile must agree byte for byte.
+    assert _expected_healthcheck() == _dockerfile_healthcheck()
+
+
 def test_full_runtime_deadline_covers_measured_pinned_rust_source_audit(monkeypatch):
     spec = importlib.util.spec_from_file_location("runtime_budget_gate", GATE)
     module = importlib.util.module_from_spec(spec)
@@ -74,13 +103,18 @@ elif args[0] == "rm":
     resources["containers"].remove(args[-1])
 resource_path.write_text(json.dumps(resources))
 image = "sha256:" + "a" * 64
-health = ["CMD-SHELL", 'py="${ECM_PYTHON:-/opt/venv/bin/python}"; "$py" -c \'health()\' || exit 1']
+health = ["CMD-SHELL", os.environ["GATE_FIXTURE_HEALTH"]]
 if case == "bad_healthcheck":
     health = ["CMD", "python", "health"]
 elif case == "path_python_healthcheck":
     health = ["CMD-SHELL", "python3 -c 'health()' || exit 1"]
 elif case == "legacy_literal_healthcheck":
     health = ["CMD-SHELL", "/opt/venv/bin/python -c 'health()' || exit 1"]
+elif case == "prefix_only_healthcheck":
+    # Security review S2: the right opening assignment, then a PATH python.
+    health = ["CMD-SHELL", 'py="${ECM_PYTHON:-/opt/venv/bin/python}"; python3 -c \'health()\' || exit 1']
+elif case == "unisolated_healthcheck":
+    health = ["CMD-SHELL", os.environ["GATE_FIXTURE_HEALTH"].replace('"$py" -I -c', '"$py" -c')]
 if args[:2] == ["image", "inspect"]:
     if case == "image_blank":
         sys.exit(0)
@@ -148,6 +182,7 @@ else:
         "GATE_FIXTURE_CALLS": str(calls),
         "GATE_FIXTURE_CONTRACT": str(ROOT / "tests/native_image/checks.json"),
         "GATE_FIXTURE_RESOURCES": str(resources),
+        "GATE_FIXTURE_HEALTH": _expected_healthcheck(),
     }
 
     def invoke(case="pass", image=IMAGE, docker=None, report=None, gate=None):
@@ -271,10 +306,7 @@ def test_fixture_success_requires_runtime_and_both_bootstrap_lifecycles(docker_f
                 assert "-I" in call
     healthchecks = [call for call in calls if call[0] == "exec" and "/bin/sh" in call]
     assert len(healthchecks) == 6
-    assert all(
-        call[-1].startswith('py="${ECM_PYTHON:-/opt/venv/bin/python}"; ')
-        for call in healthchecks
-    )
+    assert all(call[-1] == _expected_healthcheck() for call in healthchecks)
     removals = [
         call for call in calls if call[0] == "rm" or call[:2] == ["volume", "rm"]
     ]
@@ -296,6 +328,8 @@ def test_fixture_success_requires_runtime_and_both_bootstrap_lifecycles(docker_f
         # the old literal that ignored ECM_PYTHON.
         "path_python_healthcheck",
         "legacy_literal_healthcheck",
+        "prefix_only_healthcheck",
+        "unisolated_healthcheck",
         "wrong_identity",
         "bootstrap_nonzero",
         "bootstrap_blank",

@@ -359,16 +359,19 @@ RUN --network=none mkdir -p /config /config/tls /config/uploads/logos /run/ecm \
     && chown appuser:appuser /run/ecm \
     && chmod 700 /config/tls /run/ecm \
     && sed -i 's/\r$//' /app/entrypoint.sh \
-    && chmod +x /app/entrypoint.sh \
+    && chown root:root /app/entrypoint.sh \
+    && chmod 0755 /app/entrypoint.sh \
     && /opt/venv/bin/python -m pip check \
     && resdet -V && ffmpeg -version && ffprobe -version
 ENV PUID=1000 PGID=1000 CONFIG_DIR=/config ECM_PORT=6100 ECM_HTTPS_PORT=6143
 EXPOSE 6100 6143
 # Same interpreter resolution as backend/entrypoint.sh (bead
 # enhancedchannelmanager-6gwju): ECM_PYTHON if set, else the image venv, and
-# python3 on PATH only when that is not executable.
+# python3 on PATH only when that is not executable. -I because this runs as
+# root with cwd /app, which appuser can write (bead
+# enhancedchannelmanager-f88y3.3); the probe needs only stdlib urllib and os.
 HEALTHCHECK --interval=30s --timeout=10s --start-period=120s --retries=3 \
-  CMD py="${ECM_PYTHON:-/opt/venv/bin/python}"; [ -x "$py" ] || py="$(command -v python3)" || exit 1; "$py" -c "import urllib.request, os; port = os.environ.get('ECM_PORT', '6100'); urllib.request.urlopen(f'http://localhost:{port}/api/health')" || exit 1
+  CMD py="${ECM_PYTHON:-/opt/venv/bin/python}"; [ -x "$py" ] || py="$(command -v python3)" || exit 1; "$py" -I -c "import urllib.request, os; port = os.environ.get('ECM_PORT', '6100'); urllib.request.urlopen(f'http://localhost:{port}/api/health')" || exit 1
 ENTRYPOINT ["/app/entrypoint.sh"]
 
 COPY Dockerfile /usr/share/ecm/sources/trust/Dockerfile

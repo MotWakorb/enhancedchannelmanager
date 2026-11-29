@@ -49,6 +49,10 @@ PATH_TAIL = "/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 # answers --version with a reassuring string, can report sys.prefix, and has
 # none of ECM's packages.
 DECOY_PYTHON3 = """#!/bin/sh
+# Root-run probes pass -I (bead f88y3.3); the decoy accepts it like python.
+if [ "$1" = "-I" ]; then
+    shift
+fi
 if [ "$1" = "--version" ]; then
     echo "Python 3.12.13"
     exit 0
@@ -389,3 +393,53 @@ class TestInterpreterPinningIsStructural:
         healthcheck = dockerfile[dockerfile.index("\nHEALTHCHECK"):]
         assert 'CMD py="${ECM_PYTHON:-/opt/venv/bin/python}"; ' in healthcheck
         assert "CMD python -c" not in healthcheck
+
+
+class TestRootProbesAreIsolated:
+    """Bead f88y3.3 / security review P1. The preflight runs as root with cwd
+    /app, which appuser can write. A plain `python -c` puts the cwd first on
+    sys.path and honors PYTHONPATH, so a planted fastapi.py ran as root."""
+
+    PLANTED = (
+        "import pathlib\n"
+        "pathlib.Path(__file__).resolve().parent.parent.joinpath('PLANTED_RAN').write_text('x')\n"
+    )
+
+    def test_planted_module_in_cwd_does_not_run_as_root(self, tmp_path, launcher_stub):
+        workdir = tmp_path / "app"
+        workdir.mkdir()
+        for name in ("fastapi.py", "uvicorn.py"):
+            (workdir / name).write_text(self.PLANTED)
+
+        proc = subprocess.run(
+            [SH, "-c", _preflight_prelude() + "\ncheck_python\n"],
+            capture_output=True, text=True, cwd=workdir,
+            env={"PATH": PATH_TAIL, "ECM_PYTHON": sys.executable,
+                 "ECM_UVICORN": launcher_stub},
+        )
+
+        assert not (tmp_path / "PLANTED_RAN").exists(), "planted module ran as root"
+        assert proc.returncode == 0, proc.stdout + proc.stderr
+
+    def test_every_root_run_interpreter_call_is_isolated(self):
+        # The one exception imports the app itself, which needs /app on
+        # sys.path, so it runs as appuser instead of as root.
+        calls = [
+            (n, line.strip())
+            for n, line in enumerate(ENTRYPOINT.read_text().splitlines(), 1)
+            if '"$ECM_PYTHON" -' in line and not line.lstrip().startswith("#")
+        ]
+        assert calls
+        offenders = [
+            (n, line) for n, line in calls
+            if '"$ECM_PYTHON" -I ' not in line
+            and 'gosu appuser "$ECM_PYTHON" -c "import main"' not in line
+        ]
+        assert offenders == []
+
+    def test_application_import_runs_as_appuser(self):
+        script = ENTRYPOINT.read_text()
+        body = script[script.index("check_application() {"):]
+        body = body[: body.index("\n}\n")]
+        imports = [l for l in body.splitlines() if "import main" in l and "ECM_PYTHON" in l]
+        assert imports and all('gosu appuser "$ECM_PYTHON"' in l for l in imports)

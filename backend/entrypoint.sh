@@ -130,7 +130,7 @@ print_python_diagnostics() {
     else
         print_detail "  resolved uvicorn: ${ECM_UVICORN} (NOT EXECUTABLE: the app launch would fail here too)"
     fi
-    print_detail "  sys.prefix      : $("$ECM_PYTHON" -c 'import sys; print(sys.prefix)' 2>/dev/null || echo '<interpreter did not run>') (ECM's own Python reports ${VENV_BIN%/bin}; anything else is the wrong one)"
+    print_detail "  sys.prefix      : $("$ECM_PYTHON" -I -c 'import sys; print(sys.prefix)' 2>/dev/null || echo '<interpreter did not run>') (ECM's own Python reports ${VENV_BIN%/bin}; anything else is the wrong one)"
     print_detail "  PATH            : ${_ecm_container_path}"
     # A stale inherited PYTHONHOME breaks the venv interpreter whatever the
     # pin says (bead v7n0d), so a clean-looking paste must show these too.
@@ -242,7 +242,13 @@ check_python() {
     # No pipe in the condition: piping to `cut` would mask the interpreter's
     # own exit status (the pipeline reports cut's), so a missing interpreter
     # would read as success.
-    if PYTHON_VERSION_RAW=$("$ECM_PYTHON" --version 2>&1); then
+    # Every interpreter call that runs as root passes -I (bead
+    # enhancedchannelmanager-f88y3.3): preflight runs with cwd /app, which
+    # appuser can write, and plain `python -c` puts the cwd first on sys.path
+    # and honors PYTHONPATH. -I drops both and the user site directory, so a
+    # planted fastapi.py or json.py cannot run as root. The venv's own
+    # site-packages are unaffected.
+    if PYTHON_VERSION_RAW=$("$ECM_PYTHON" -I --version 2>&1); then
         PYTHON_VERSION=$(echo "$PYTHON_VERSION_RAW" | cut -d' ' -f2)
         print_success "Python ${PYTHON_VERSION} found at ${ECM_PYTHON}"
     else
@@ -252,7 +258,7 @@ check_python() {
     fi
 
     # Check if we can import main modules
-    if "$ECM_PYTHON" -c "import fastapi, uvicorn" 2>/dev/null; then
+    if "$ECM_PYTHON" -I -c "import fastapi, uvicorn" 2>/dev/null; then
         print_success "FastAPI and Uvicorn available"
     else
         print_error "Required Python packages missing from ${ECM_PYTHON}"
@@ -360,7 +366,10 @@ config_dir_storage() {
 #
 # Usage: check_config_persistence [mountinfo]   (tests pass a recording)
 check_config_persistence() {
-    _storage=$(config_dir_storage "$CONFIG_DIR" "${1:-}")
+    # Compare the canonical path with mountinfo, which lists real mount
+    # points: "/config/" and a symlinked parent must not miss the mount.
+    _storage_dir=$(canonical_dir "$CONFIG_DIR" 2>/dev/null) || _storage_dir=$CONFIG_DIR
+    _storage=$(config_dir_storage "$_storage_dir" "${1:-}")
     case "$_storage" in
         volume)
             print_success "Config directory ${CONFIG_DIR} is on a mounted volume (data persists across recreates)"
@@ -396,20 +405,82 @@ check_config_persistence() {
     return 0
 }
 
+# Canonical form of an absolute directory that may not exist yet: trailing
+# slashes stripped and every symlink resolved. readlink -f (BusyBox and
+# coreutils) needs an existing path, so it resolves the deepest existing
+# ancestor and the missing tail is appended, which is what `mkdir -p` would
+# then create. A dangling symlink counts as existing, so it is resolved (or
+# refused), never walked past. Fails if resolution fails.
+#
+# Usage: canonical_dir <absolute dir>
+canonical_dir() {
+    _cd_path=$1
+    while [ "$_cd_path" != "/" ] && [ "${_cd_path%/}" != "$_cd_path" ]; do
+        _cd_path=${_cd_path%/}
+    done
+    _cd_head=$_cd_path
+    _cd_tail=""
+    while [ "$_cd_head" != "/" ] && [ ! -e "$_cd_head" ] && [ ! -L "$_cd_head" ]; do
+        _cd_tail="/${_cd_head##*/}${_cd_tail}"
+        _cd_head=${_cd_head%/*}
+        [ -n "$_cd_head" ] || _cd_head=/
+    done
+    _cd_real=$(readlink -f "$_cd_head" 2>/dev/null) || return 1
+    [ -n "$_cd_real" ] || return 1
+    # printf, not echo: dash's echo would interpret a backslash in the path.
+    if [ "$_cd_real" = "/" ]; then
+        printf '%s\n' "${_cd_tail:-/}"
+    else
+        printf '%s\n' "${_cd_real}${_cd_tail}"
+    fi
+}
+
+# Is <path> (canonical, no trailing slash) a location root must never hand to
+# appuser? Policies:
+#   mcp     one chown plus chmod 700 on a single directory (MCP_SECRETS_DIR)
+#   config  a recursive chown -R (CONFIG_DIR), so /run/... is refused as well
+# Both refuse the code and system TREES, not only their names: owning
+# /opt/venv, say, would give appuser the python root runs on every start and
+# in every healthcheck. /run/..., /var/lib/..., /srv/..., /data and
+# /config/... stay usable.
+#
+# Usage: is_refused_root_target <policy> <path>
+is_refused_root_target() {
+    case "$2" in
+        /|/bin|/bin/*|/sbin|/sbin/*|/lib*|/usr|/usr/*|/etc|/etc/*|/opt|/opt/*) return 0 ;;
+        /proc|/proc/*|/sys|/sys/*|/dev|/dev/*|/boot|/boot/*|/root|/root/*|/app|/app/*) return 0 ;;
+        /home|/mnt|/media|/run|/srv|/tmp|/var) return 0 ;;
+    esac
+    if [ "$1" = "config" ]; then
+        case "$2" in
+            /run/*) return 0 ;;
+        esac
+    fi
+    return 1
+}
+
 # Refuse the path shapes where a root-run "prepare this directory" becomes
 # "re-own something else". Shared by every operator-supplied directory the
 # preflight chowns as root: MCP_SECRETS_DIR (bead enhancedchannelmanager-04c0u.8)
 # and CONFIG_DIR, whose `chown -R` is recursive (bead
 # enhancedchannelmanager-nz8q4).
 #
-# Usage: refuse_unsafe_root_target <VARIABLE NAME> <dir> <example dir>
+# The security review of nz8q4 bypassed an exact-name list with //etc,
+# /./etc, /config/../etc, /etc/., /opt/venv, /dev/shm and an intermediate
+# symlink (/data -> / with CONFIG_DIR=/data/etc). So: no ".", ".." or "//"
+# components at all, and both the path as written and its resolved form must
+# pass the policy. On success the resolved form is left in
+# ROOT_TARGET_REAL for the caller to operate on.
+#
+# Usage: refuse_unsafe_root_target <VARIABLE NAME> <dir> <example dir> <policy>
 refuse_unsafe_root_target() {
     target_name="$1"
     target_dir="$2"
     target_example="$3"
+    target_policy="${4:-mcp}"
+    ROOT_TARGET_REAL=""
 
-    # An absolute path is the only shape a mount target can legitimately have,
-    # and it is what makes the exact-match refusal below meaningful.
+    # An absolute path is the only shape a mount target can legitimately have.
     case "$target_dir" in
         /*) ;;
         *)
@@ -418,20 +489,34 @@ refuse_unsafe_root_target() {
             ;;
     esac
 
-    # Exact matches only: /var/lib/ecm-mcp is a perfectly good target, /var
-    # is not.
+    case "$target_dir" in
+        *//*|*/./*|*/../*|*/.|*/..)
+            print_error "${target_name} must not contain '.', '..' or '//' path components, got ${target_dir}"
+            return 1
+            ;;
+    esac
+
     normalized_target_dir="$target_dir"
     while [ "$normalized_target_dir" != "/" ] \
         && [ "${normalized_target_dir%/}" != "$normalized_target_dir" ]; do
         normalized_target_dir="${normalized_target_dir%/}"
     done
-    case "$normalized_target_dir" in
-        /|/bin|/boot|/dev|/etc|/home|/lib|/lib64|/proc|/root|/run|/sbin|/srv|/sys|/tmp|/usr|/var)
-            print_error "${target_name} refuses the system directory ${target_dir}"
-            print_error "  Point it at a dedicated directory, e.g. ${target_example}."
-            return 1
-            ;;
-    esac
+    if is_refused_root_target "$target_policy" "$normalized_target_dir"; then
+        print_error "${target_name} refuses the system directory ${target_dir}"
+        print_error "  Point it at a dedicated directory, e.g. ${target_example}."
+        return 1
+    fi
+
+    if ! resolved_target_dir=$(canonical_dir "$normalized_target_dir"); then
+        print_error "${target_name} refuses ${target_dir}: its path could not be resolved (a broken symbolic link?)"
+        return 1
+    fi
+    if is_refused_root_target "$target_policy" "$resolved_target_dir"; then
+        print_error "${target_name} refuses ${target_dir}: it resolves to the system directory ${resolved_target_dir}"
+        print_error "  Point it at a dedicated directory, e.g. ${target_example}."
+        return 1
+    fi
+    ROOT_TARGET_REAL=$resolved_target_dir
     return 0
 }
 
@@ -480,7 +565,7 @@ prepare_mcp_projection_dir() {
     # this a privileged sink, so refuse the shapes where "prepare this
     # directory" becomes "re-own something else".
     refuse_unsafe_root_target MCP_SECRETS_DIR "$projection_dir" \
-        /run/secrets/ecm-mcp || return 1
+        /run/secrets/ecm-mcp mcp || return 1
 
     # A symlinked final component is the one real boundary crossing here.
     # `mkdir -p` returns 0 on a symlink that resolves to a directory, so the
@@ -533,10 +618,14 @@ check_filesystem() {
     # CONFIG_DIR points, so that is the directory that has to be created,
     # owned by appuser and probed. The recursive chown below runs as root on
     # an operator string, so refuse the unsafe shapes first.
-    refuse_unsafe_root_target CONFIG_DIR "$CONFIG_DIR" /config || return 1
+    refuse_unsafe_root_target CONFIG_DIR "$CONFIG_DIR" /config config || return 1
+    # Every privileged operation below acts on the resolved path the check
+    # above approved, not on the operator's text, so the path that is
+    # checked is the path that is chowned.
+    _config_real=$ROOT_TARGET_REAL
     # A symlinked CONFIG_DIR would hand the root chown/chmod below to the
     # link target, for example a link planted in a bind-mounted parent.
-    if [ -L "$CONFIG_DIR" ]; then
+    if [ -L "${CONFIG_DIR%/}" ]; then
         print_error "Config directory ${CONFIG_DIR} is a symbolic link"
         print_error "  Refusing to chown/chmod through it, because that would re-own the link target."
         print_error "  Replace it with a real directory, or point CONFIG_DIR at one."
@@ -544,11 +633,11 @@ check_filesystem() {
     fi
 
     # Check config directory
-    if [ -d "$CONFIG_DIR" ]; then
+    if [ -d "$_config_real" ]; then
         print_success "Config directory ${CONFIG_DIR} exists"
     else
         print_warning "Config directory ${CONFIG_DIR} missing, creating..."
-        mkdir -p "$CONFIG_DIR" || {
+        mkdir -p "$_config_real" || {
             print_error "Failed to create config directory ${CONFIG_DIR}"
             return 1
         }
@@ -556,7 +645,7 @@ check_filesystem() {
     fi
 
     # Ensure subdirectories exist (volume mounts lose Dockerfile-created dirs)
-    mkdir -p "${CONFIG_DIR}/tls" "${CONFIG_DIR}/uploads/logos"
+    mkdir -p "${_config_real}/tls" "${_config_real}/uploads/logos"
 
     # Shared runtime lock directory follows the final PUID/PGID selected above.
     mkdir -p /run/ecm
@@ -564,12 +653,12 @@ check_filesystem() {
     chmod 700 /run/ecm
 
     # Fix permissions
-    chown -R appuser:appuser "$CONFIG_DIR" 2>/dev/null || true
-    chmod 700 "${CONFIG_DIR}/tls"
+    chown -R appuser:appuser "$_config_real" 2>/dev/null || true
+    chmod 700 "${_config_real}/tls"
 
     # Check if writable
-    if gosu appuser touch "${CONFIG_DIR}/.write_test" 2>/dev/null; then
-        rm -f "${CONFIG_DIR}/.write_test"
+    if gosu appuser touch "${_config_real}/.write_test" 2>/dev/null; then
+        rm -f "${_config_real}/.write_test"
         print_success "Config directory is writable"
     else
         print_error "Config directory ${CONFIG_DIR} is not writable"
@@ -622,14 +711,18 @@ check_application() {
     fi
 
     # Try to import the app module
+    # This probe must import /app/main.py, so it needs /app on sys.path and
+    # cannot use -I. /app is appuser-writable, so it runs as appuser, the
+    # account the app itself runs as, never as root (bead
+    # enhancedchannelmanager-f88y3.3).
     cd /app
-    if "$ECM_PYTHON" -c "import main" 2>/dev/null; then
+    if gosu appuser "$ECM_PYTHON" -c "import main" 2>/dev/null; then
         print_success "Application module loads successfully"
     else
         print_error "Application module failed to load"
         echo ""
         echo "${RED}Full traceback:${NC}"
-        "$ECM_PYTHON" -c "import main" 2>&1
+        gosu appuser "$ECM_PYTHON" -c "import main" 2>&1
         echo ""
         print_python_diagnostics
         return 1
@@ -649,8 +742,8 @@ check_tls_config() {
     TLS_KEY="${CONFIG_DIR}/tls/key.pem"
 
     if [ -f "$TLS_CONFIG" ]; then
-        TLS_ENABLED=$("$ECM_PYTHON" -c "import json, sys; print(json.load(open(sys.argv[1])).get('enabled', False))" "$TLS_CONFIG" 2>/dev/null || echo "False")
-        HTTPS_PORT=$("$ECM_PYTHON" -c "import json, sys; print(json.load(open(sys.argv[1])).get('https_port', sys.argv[2]))" "$TLS_CONFIG" "$ECM_HTTPS_PORT" 2>/dev/null || echo "$ECM_HTTPS_PORT")
+        TLS_ENABLED=$("$ECM_PYTHON" -I -c "import json, sys; print(json.load(open(sys.argv[1])).get('enabled', False))" "$TLS_CONFIG" 2>/dev/null || echo "False")
+        HTTPS_PORT=$("$ECM_PYTHON" -I -c "import json, sys; print(json.load(open(sys.argv[1])).get('https_port', sys.argv[2]))" "$TLS_CONFIG" "$ECM_HTTPS_PORT" 2>/dev/null || echo "$ECM_HTTPS_PORT")
 
         if [ "$TLS_ENABLED" = "True" ] && [ -f "$TLS_CERT" ] && [ -f "$TLS_KEY" ]; then
             print_success "TLS enabled with valid certificates"

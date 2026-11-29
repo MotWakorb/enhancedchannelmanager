@@ -165,3 +165,24 @@ def test_rust_input_builder_uses_saved_subject_and_never_delivers_its_signing_ke
     )
     final = text.split("FROM runtime-base AS application-candidate\n", 1)[1]
     assert "gnupg" not in final and "rust-source-work" not in final
+
+
+def test_entrypoint_is_root_owned_after_the_app_tree_is_given_to_appuser():
+    """Bead f88y3.3 / security review P1: root executes /app/entrypoint.sh on
+    every start, so appuser must not own it. The RUN that hands /app to
+    appuser has to re-own the entrypoint afterwards, in the same layer."""
+    for path in ("docker/alpine-native/Dockerfile.candidate", "Dockerfile"):
+        text = (ROOT / path).read_text()
+        final = text.split("AS application-candidate\n", 1)[1]
+        run = next(
+            block for block in final.split("\nRUN ")
+            if "chown -R appuser:appuser /config /app" in block
+        )
+        give = run.index("chown -R appuser:appuser /config /app")
+        own = run.index("chown root:root /app/entrypoint.sh")
+        mode = run.index("chmod 0755 /app/entrypoint.sh")
+        assert give < own and give < mode, path
+        # Nothing later in the stage may hand it back.
+        rest = final[final.index("chmod 0755 /app/entrypoint.sh"):]
+        assert "chown -R appuser:appuser /app" not in rest, path
+        assert "chmod +x /app/entrypoint.sh" not in rest.split("\n", 1)[1], path

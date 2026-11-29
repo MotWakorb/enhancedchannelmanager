@@ -19,11 +19,19 @@ from pathlib import Path
 FIXTURES = Path(__file__).resolve().parents[1] / "tests/native_image"
 _IMAGE_ID_RE = re.compile(r"sha256:[0-9a-f]{64}")
 _CHECK_NAME_RE = re.compile(r"[a-z0-9_]+")
-# The image HEALTHCHECK must default to the absolute venv interpreter. It
-# honors ECM_PYTHON and falls back to python3 exactly like the entrypoint
-# (bead enhancedchannelmanager-6gwju), so the default is pinned as the
-# command's opening assignment rather than as its first word.
-HEALTHCHECK_INTERPRETER_PREFIX = 'py="${ECM_PYTHON:-/opt/venv/bin/python}"; '
+# The exact image HEALTHCHECK command. It defaults to the absolute venv
+# interpreter, honors ECM_PYTHON and falls back to python3 like the
+# entrypoint (bead enhancedchannelmanager-6gwju), and runs that interpreter
+# with -I because Docker runs it as root with cwd /app (bead
+# enhancedchannelmanager-f88y3.3). The whole string is pinned: a prefix check
+# accepted the right assignment followed by a PATH `python3 -c`.
+EXPECTED_HEALTHCHECK = (
+    'py="${ECM_PYTHON:-/opt/venv/bin/python}"; '
+    '[ -x "$py" ] || py="$(command -v python3)" || exit 1; '
+    '"$py" -I -c "import urllib.request, os; '
+    "port = os.environ.get('ECM_PORT', '6100'); "
+    "urllib.request.urlopen(f'http://localhost:{port}/api/health')\" || exit 1"
+)
 
 
 class GateError(RuntimeError):
@@ -110,10 +118,10 @@ class DockerGate:
         if (
             len(healthcheck) != 2
             or healthcheck[0] != "CMD-SHELL"
-            or not healthcheck[1].startswith(HEALTHCHECK_INTERPRETER_PREFIX)
+            or healthcheck[1] != EXPECTED_HEALTHCHECK
         ):
             raise GateError(
-                "image healthcheck must default to the absolute venv interpreter"
+                "image healthcheck must be the reviewed isolated venv-default command"
             )
         self.healthcheck = healthcheck[1]
         return image

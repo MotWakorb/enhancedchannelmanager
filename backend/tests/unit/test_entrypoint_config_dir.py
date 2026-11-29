@@ -56,7 +56,7 @@ def _definitions():
     return script[: script.index(marker)]
 
 
-def _run(call, config_dir, root, extra_env=None):
+def _run(call, config_dir, root, extra_env=None, shell=(SH,)):
     env = {
         "PATH": "/usr/local/bin:/usr/bin:/bin",
         "CONFIG_DIR": str(config_dir),
@@ -65,7 +65,7 @@ def _run(call, config_dir, root, extra_env=None):
     if extra_env:
         env.update(extra_env)
     proc = subprocess.run(
-        [SH, "-c", _definitions() + STUBS + "\n" + call + "\n"],
+        [*shell, "-c", _definitions() + STUBS + "\n" + call + "\n"],
         capture_output=True,
         text=True,
         env=env,
@@ -175,6 +175,25 @@ class TestTlsStatusReadsConfigDir:
         assert "TLS enabled with valid certificates" in out
         assert "HTTPS will start on port 7443" in out
 
+    def test_planted_json_module_in_cwd_does_not_run_as_root(self, tmp_path):
+        # Bead f88y3.3: check_tls_config runs as root with cwd /app.
+        data = tmp_path / "data"
+        self._tls_tree(data)
+        app = tmp_path / "app"
+        app.mkdir()
+        (app / "json.py").write_text(
+            "import pathlib\n"
+            "pathlib.Path(__file__).resolve().parent.parent.joinpath('PLANTED_RAN').write_text('x')\n"
+        )
+
+        rc, out = _run(
+            'cd "$ECM_TEST_ROOT/app" && check_tls_config', data, tmp_path,
+            extra_env={"ECM_PYTHON": sys.executable},
+        )
+
+        assert not (tmp_path / "PLANTED_RAN").exists(), "planted json ran as root"
+        assert "TLS enabled with valid certificates" in out, out
+
     def test_config_dir_with_a_quote_is_read_as_data_not_code(self, tmp_path):
         # The path used to be spliced into the Python source between single
         # quotes. Now that it is operator-controlled it travels as argv.
@@ -207,6 +226,152 @@ class TestNoHardcodedConfigPathRemains:
             and not line.lstrip().startswith("refuse_unsafe_root_target ")
         ]
         assert offenders == []
+
+
+BUSYBOX = shutil.which("busybox")
+
+
+@pytest.fixture(params=["sh", "busybox"])
+def shell(request, tmp_path):
+    """The host POSIX sh with coreutils, or BusyBox ash with BusyBox applets
+    first on PATH (the image's userland)."""
+    if request.param == "sh":
+        return {"shell": (SH,), "env": {}}
+    if BUSYBOX is None:
+        pytest.skip("busybox not installed on this host")
+    bin_dir = tmp_path / "busybox-bin"
+    bin_dir.mkdir()
+    for applet in ("readlink", "awk", "sed", "head", "touch", "rm", "cut", "id"):
+        (bin_dir / applet).symlink_to(BUSYBOX)
+    return {
+        "shell": (BUSYBOX, "sh"),
+        "env": {"PATH": f"{bin_dir}:/usr/local/bin:/usr/bin:/bin"},
+    }
+
+
+# Security review of bead nz8q4 (S1): every one of these got past the exact-name
+# refusal under BusyBox, and then received a root `chown -R` to appuser.
+# /opt/venv is the concrete escalation: appuser would own the python that root
+# runs on every start and in every healthcheck.
+BYPASSES = [
+    "//etc", "/./etc", "/config/../etc", "/etc/.", "/usr//bin", "/opt",
+    "/opt/venv", "/opt/venv/bin", "/usr/lib", "/usr/local", "/usr/bin",
+    "/proc/1", "/sys/fs", "/dev/shm", "/lib/apk", "/root/.",
+    "/app", "/app/routers", "/boot/efi", "/sbin/x", "/lib64",
+]
+ALLOWED = ["/data", "/config", "/config/sub", "/config/sub/", "/srv/ecm"]
+
+
+def _chowns(out):
+    return [c for c in _calls(out) if c.startswith(("chown", "chmod"))]
+
+
+class TestConfigDirIsNormalizedAndResolved:
+    @pytest.mark.parametrize("target", BYPASSES)
+    def test_bypass_forms_are_refused_before_any_chown(self, tmp_path, shell, target):
+        rc, out = _run(
+            "check_filesystem", target, tmp_path,
+            extra_env=shell["env"], shell=shell["shell"],
+        )
+        assert rc == 1, out
+        assert ("CONFIG_DIR refuses" in out) or ("CONFIG_DIR must not contain" in out), out
+        assert _chowns(out) == []
+
+    def test_intermediate_symlink_to_root_is_refused(self, tmp_path, shell):
+        # A bind-mounted /data that links to /, with CONFIG_DIR=/data/etc.
+        link = tmp_path / "data"
+        link.symlink_to("/", target_is_directory=True)
+
+        rc, out = _run(
+            "check_filesystem", f"{link}/etc", tmp_path,
+            extra_env=shell["env"], shell=shell["shell"],
+        )
+
+        assert rc == 1, out
+        assert "resolves to the system directory /etc" in out
+        assert _chowns(out) == []
+
+    def test_dangling_intermediate_symlink_is_not_followed(self, tmp_path, shell):
+        link = tmp_path / "data"
+        link.symlink_to("/etc/ecm-does-not-exist", target_is_directory=True)
+
+        rc, out = _run(
+            "check_filesystem", f"{link}/x", tmp_path,
+            extra_env=shell["env"], shell=shell["shell"],
+        )
+
+        assert rc == 1, out
+        assert _chowns(out) == []
+
+    @pytest.mark.parametrize("target", ALLOWED)
+    def test_ordinary_locations_stay_allowed(self, tmp_path, shell, target):
+        _rc, out = _run(
+            "check_filesystem", target, tmp_path,
+            extra_env=shell["env"], shell=shell["shell"],
+        )
+        assert "refuses" not in out and "must not contain" not in out, out
+        assert f"chown -R appuser:appuser {target.rstrip('/')}" in _calls(out)
+
+    def test_privileged_operations_use_the_resolved_path(self, tmp_path, shell):
+        # A safe intermediate link is allowed, and the root operations act
+        # on where it actually points, not on the link text.
+        real = tmp_path / "real"
+        real.mkdir()
+        (tmp_path / "data").symlink_to(real, target_is_directory=True)
+
+        rc, out = _run(
+            "check_filesystem", f"{tmp_path}/data/ecm", tmp_path,
+            extra_env=shell["env"], shell=shell["shell"],
+        )
+
+        assert rc == 0, out
+        assert f"chown -R appuser:appuser {real.resolve()}/ecm" in _calls(out)
+
+
+class TestMcpProjectionKeepsItsOwnList:
+    """MCP_SECRETS_DIR gets one chown and a chmod 700 on a single directory,
+    so it keeps accepting /run/... and /var/lib/..., but the code and system
+    trees are refused there too."""
+
+    def _prepare(self, target, root, shell):
+        return _run(
+            f'prepare_mcp_projection_dir "{target}" appuser appuser gosu appuser',
+            root / "cfg", root, extra_env=shell["env"], shell=shell["shell"],
+        )
+
+    @pytest.mark.parametrize(
+        "target", ["/run/secrets/ecm-mcp", "/var/lib/ecm-mcp"],
+    )
+    def test_dedicated_secret_locations_are_allowed(self, tmp_path, shell, target):
+        _rc, out = self._prepare(target, tmp_path, shell)
+        assert "refuses" not in out and "must not contain" not in out, out
+
+    @pytest.mark.parametrize(
+        "target", ["/opt/venv", "/usr/bin", "/run/../etc", "//etc", "/app"],
+    )
+    def test_code_and_system_trees_are_refused(self, tmp_path, shell, target):
+        rc, out = self._prepare(target, tmp_path, shell)
+        assert rc == 1, out
+        assert _chowns(out) == []
+
+
+def test_persistence_check_uses_the_normalized_path(tmp_path):
+    # N1: "/config/" must be compared with mountinfo as "/config".
+    mountinfo = tmp_path / "mountinfo"
+    mountinfo.write_text(
+        "1 0 0:1 / / rw - overlay overlay rw\n"
+        "2 1 8:1 / /config rw - ext4 /dev/sda1 rw\n"
+    )
+    rc, out = _run(
+        f'check_config_persistence "{mountinfo}"', "/config//", tmp_path,
+    )
+    assert rc == 0
+    assert "DATA IS NOT PERSISTENT" not in out
+    rc, out = _run(
+        f'echo "STORAGE=$(config_dir_storage "$(canonical_dir /config/)" "{mountinfo}")"',
+        "/config", tmp_path,
+    )
+    assert "STORAGE=volume" in out
 
 
 def test_harness_stub_records_privileged_calls(tmp_path):

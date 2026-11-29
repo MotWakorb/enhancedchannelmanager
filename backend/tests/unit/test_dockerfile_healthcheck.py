@@ -183,6 +183,53 @@ class TestParityWithEntrypointResolution:
         assert self._healthcheck_choice(env) == expected
 
 
+# os only: pathlib itself imports urllib, which would recurse into the plant.
+PLANTED_URLLIB = (
+    "import os\n"
+    "_d = os.path.dirname\n"
+    "open(os.path.join(_d(_d(_d(os.path.abspath(__file__)))), 'PLANTED_RAN'), 'w').write('x')\n"
+    "raise SystemExit(0)\n"
+)
+
+
+class TestHealthcheckIsIsolated:
+    """Bead f88y3.3 / security review P1. Docker runs the healthcheck as root
+    with cwd /app (WORKDIR), and appuser can write /app. Without -I, a planted
+    /app/urllib/__init__.py runs as root every 30 seconds."""
+
+    def test_command_runs_python_isolated(self):
+        assert '"$py" -I -c ' in HEALTHCHECK
+
+    def test_planted_module_in_the_working_directory_does_not_run(
+        self, tmp_path, health_server
+    ):
+        workdir = tmp_path / "app"
+        (workdir / "urllib").mkdir(parents=True)
+        (workdir / "urllib" / "__init__.py").write_text(PLANTED_URLLIB)
+
+        proc = subprocess.run(
+            [SH, "-c", HEALTHCHECK],
+            capture_output=True, text=True, timeout=30, cwd=workdir,
+            env={"PATH": "/usr/bin:/bin", "ECM_PORT": str(health_server),
+                 "ECM_PYTHON": sys.executable},
+        )
+
+        assert not (tmp_path / "PLANTED_RAN").exists(), "planted urllib ran"
+        assert proc.returncode == 0, proc.stdout + proc.stderr
+
+    def test_planted_module_via_pythonpath_does_not_run(self, tmp_path, health_server):
+        planted = tmp_path / "lib"
+        (planted / "urllib").mkdir(parents=True)
+        (planted / "urllib" / "__init__.py").write_text(PLANTED_URLLIB)
+
+        _run_healthcheck(
+            {"PATH": "/usr/bin:/bin", "ECM_PORT": str(health_server),
+             "ECM_PYTHON": sys.executable, "PYTHONPATH": str(planted)}
+        )
+
+        assert not (tmp_path / "PLANTED_RAN").exists()
+
+
 class TestHealthcheckStructure:
     def test_default_is_the_image_virtualenv(self):
         assert HEALTHCHECK.startswith('py="${ECM_PYTHON:-/opt/venv/bin/python}"; ')
