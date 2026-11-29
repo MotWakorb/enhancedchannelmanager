@@ -69,7 +69,10 @@ Watchtower, and `docker compose up --force-recreate`.
 1. Decide where `/config` should live on the host: a bind mount
    (`./config:/config`, as in the compose file above) or a named volume
    (`ecm-config:/config`, with a matching top-level `volumes:` entry). Either
-   is durable; a bind mount is easier to browse and back up directly.
+   is durable; a bind mount is easier to browse and back up directly. A
+   `tmpfs` mount (`--tmpfs /config`, or `tmpfs:` in compose, often added
+   alongside `read_only: true`) is **not** durable: it lives in memory and is
+   emptied every time the container stops or restarts.
 2. Start (or recreate) the container with that mount in place.
 3. If you're recreating a container that already holds data you care about,
    copy the whole `/config` directory out first (for example with

@@ -64,6 +64,15 @@ The line that matters most on a first run is the config-persistence check:
   treated as an error. But it means every recreate silently starts you over.
   See [Give ECM a place to keep its data](installation.md#give-ecm-a-place-to-keep-its-data)
   to fix it, then recreate the container.
+- **`! DATA IS NOT PERSISTENT: /config is an in-memory tmpfs mount.`**: the
+  same problem, sooner. `/config` is mounted, but on a `tmpfs` (or `ramfs`)
+  that lives in memory, so everything is gone the next time the container
+  stops or restarts. Replace the `tmpfs` entry with a bind mount or named
+  volume.
+- **`→ Could not tell whether /config is on a mounted volume (the mount table is unreadable)`**:
+  ECM could not read the container's mount table, so it makes no claim either
+  way. Check your compose file or `docker inspect` for a `/config` mount
+  yourself.
 
 **Result:** the container logs "All preflight checks passed!" and starts
 listening. If a check fails instead (not just the config-persistence

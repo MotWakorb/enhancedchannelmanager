@@ -22,6 +22,14 @@ inside the container. The fixtures under ``tests/fixtures/mountinfo/`` are
 volume, bind mount, and a volume mounted at a parent of CONFIG_DIR — rather
 than hand-written shapes.
 
+Bead enhancedchannelmanager-bvic4 added two recordings from throwaway
+``--rm`` containers: ``container_tmpfs_config`` (``--tmpfs /config``) and
+``container_bind_mount_with_space`` (a bind mount at ``/my config``, which the
+kernel writes as ``/my\\040config``). Two edits were made to those recordings:
+the bind source root (field 4) is replaced with ``/srv/ecm-bind``, and the
+recording image's own ``VOLUME /data`` line is dropped, because an ECM
+container has neither.
+
 Layer note: shell-level behavioral tests over the real ``entrypoint.sh``,
 driven by recorded real ``mountinfo`` files.
 """
@@ -115,6 +123,14 @@ class TestMountedConfigStaysQuiet:
         rc, out = _run_check("/config", tmp_path / "nope")
         assert rc == 0
         assert "DATA IS NOT PERSISTENT" not in out
+
+    def test_unreadable_mountinfo_does_not_claim_persistence_either(self, tmp_path):
+        # Bead bvic4: "cannot tell" used to print the reassuring
+        # "data persists" line. Unknown is unknown in both directions.
+        rc, out = _run_check("/config", tmp_path / "nope")
+        assert rc == 0
+        assert "persists" not in out
+        assert "Could not tell whether /config is on a mounted volume" in out
 
 
 class TestUnmountedConfigWarnsLoudly:
@@ -226,3 +242,137 @@ class TestMountinfoIsAParameterNotAnEnvSeam:
         )
         # No argument in production: the function defaults to the kernel's.
         assert line.strip() == "check_config_persistence"
+
+
+# The image's awk is BusyBox; developer hosts usually have gawk or mawk. The
+# escape handling and ENVIRON lookup must behave the same in all three.
+_AWKS = {
+    "gawk": shutil.which("gawk"),
+    "mawk": shutil.which("mawk"),
+    "busybox": shutil.which("busybox"),
+}
+
+
+@pytest.fixture(params=sorted(_AWKS))
+def awk_env(request, tmp_path):
+    """A PATH whose first ``awk`` is the parametrized implementation."""
+    binary = _AWKS[request.param]
+    if binary is None:
+        pytest.skip(f"{request.param} not installed on this host")
+    bin_dir = tmp_path / f"awk-{request.param}"
+    bin_dir.mkdir()
+    # BusyBox dispatches on argv[0], so a symlink named awk selects its applet.
+    (bin_dir / "awk").symlink_to(binary)
+    return {"PATH": f"{bin_dir}:/usr/local/bin:/usr/bin:/bin"}
+
+
+def _mountinfo(tmp_path, *lines):
+    path = tmp_path / "mountinfo"
+    path.write_text(
+        "1 0 0:1 / / rw - overlay overlay rw\n" + "".join(l + "\n" for l in lines)
+    )
+    return path
+
+
+class TestInMemoryMountsAreNotPersistence:
+    """Bead bvic4 (1): a tmpfs at CONFIG_DIR is a mount, but it is lost on
+    every restart, never mind a recreate. Reporting it as "data persists" is
+    the false reassurance the persistence check exists to prevent."""
+
+    def test_recorded_tmpfs_config_warns(self, awk_env):
+        rc, out = _run_check("/config", _fixture("container_tmpfs_config"), awk_env)
+        assert rc == 0, "the warning stays advisory"
+        assert "DATA IS NOT PERSISTENT" in out
+        assert "in-memory" in out and "tmpfs" in out
+        assert "persists across" not in out
+
+    def test_ramfs_warns(self, tmp_path, awk_env):
+        mi = _mountinfo(tmp_path, "2 1 0:2 / /config rw - ramfs ramfs rw")
+        _rc, out = _run_check("/config", mi, awk_env)
+        assert "DATA IS NOT PERSISTENT" in out and "ramfs" in out
+
+    def test_tmpfs_on_a_parent_warns(self, tmp_path, awk_env):
+        mi = _mountinfo(tmp_path, "2 1 0:2 / /srv rw - tmpfs tmpfs rw")
+        _rc, out = _run_check("/srv/ecm/config", mi, awk_env)
+        assert "DATA IS NOT PERSISTENT" in out
+
+    def test_volume_below_a_tmpfs_parent_counts(self, tmp_path, awk_env):
+        # The mount nearest CONFIG_DIR is the one that holds the data.
+        mi = _mountinfo(
+            tmp_path,
+            "2 1 0:2 / /srv rw - tmpfs tmpfs rw",
+            "3 2 8:1 / /srv/ecm rw - ext4 /dev/sda1 rw",
+        )
+        _rc, out = _run_check("/srv/ecm/config", mi, awk_env)
+        assert "DATA IS NOT PERSISTENT" not in out
+        assert "persists" in out
+
+    def test_tmpfs_below_a_volume_parent_warns(self, tmp_path, awk_env):
+        mi = _mountinfo(
+            tmp_path,
+            "2 1 8:1 / /srv rw - ext4 /dev/sda1 rw",
+            "3 2 0:2 / /srv/config rw - tmpfs tmpfs rw",
+        )
+        _rc, out = _run_check("/srv/config", mi, awk_env)
+        assert "DATA IS NOT PERSISTENT" in out
+
+    def test_a_tmpfs_stacked_over_a_volume_wins(self, tmp_path, awk_env):
+        # Same mount point twice: the later line is mounted on top.
+        mi = _mountinfo(
+            tmp_path,
+            "2 1 8:1 / /config rw - ext4 /dev/sda1 rw",
+            "3 2 0:2 / /config rw - tmpfs tmpfs rw",
+        )
+        _rc, out = _run_check("/config", mi, awk_env)
+        assert "DATA IS NOT PERSISTENT" in out
+
+    def test_optional_fields_do_not_shift_the_fstype(self, tmp_path, awk_env):
+        # Field 7 onward is a variable-length list of optional fields ended
+        # by "-"; the filesystem type is the field after the separator.
+        mi = _mountinfo(
+            tmp_path,
+            "2 1 0:2 / /config rw shared:1 master:2 - tmpfs tmpfs rw",
+        )
+        _rc, out = _run_check("/config", mi, awk_env)
+        assert "DATA IS NOT PERSISTENT" in out
+
+
+class TestKernelEscapedMountPoints:
+    """Bead bvic4 (2): the kernel octal-escapes space, tab, newline and
+    backslash in the mount point field; CONFIG_DIR is the raw path."""
+
+    def test_recorded_bind_mount_with_a_space_counts(self, awk_env):
+        rc, out = _run_check(
+            "/my config", _fixture("container_bind_mount_with_space"), awk_env,
+        )
+        assert rc == 0
+        assert "DATA IS NOT PERSISTENT" not in out
+        assert "persists" in out
+
+    def test_escaped_parent_with_a_tab_counts(self, tmp_path, awk_env):
+        mi = _mountinfo(tmp_path, "2 1 8:1 / /srv/a\\011b rw - ext4 /dev/sda1 rw")
+        _rc, out = _run_check("/srv/a\tb/config", mi, awk_env)
+        assert "DATA IS NOT PERSISTENT" not in out
+
+    def test_escaped_backslash_counts(self, tmp_path, awk_env):
+        mi = _mountinfo(tmp_path, "2 1 8:1 / /a\\134b rw - ext4 /dev/sda1 rw")
+        _rc, out = _run_check("/a\\b", mi, awk_env)
+        assert "DATA IS NOT PERSISTENT" not in out
+
+    def test_a_literal_backslash_sequence_is_not_unescaped_twice(
+        self, tmp_path, awk_env
+    ):
+        # A directory literally named "/a\040b" is written "/a\134040b". It
+        # must not be confused with "/a b".
+        mi = _mountinfo(tmp_path, "2 1 8:1 / /a\\134040b rw - ext4 /dev/sda1 rw")
+        _rc, out = _run_check("/a b", mi, awk_env)
+        assert "DATA IS NOT PERSISTENT" in out
+        _rc, out = _run_check("/a\\040b", mi, awk_env)
+        assert "DATA IS NOT PERSISTENT" not in out
+
+    def test_unescaped_neighbour_is_still_not_a_match(self, awk_env):
+        # The space fixture has /my\040config; plain /my is not under it.
+        _rc, out = _run_check(
+            "/my", _fixture("container_bind_mount_with_space"), awk_env,
+        )
+        assert "DATA IS NOT PERSISTENT" in out

@@ -201,30 +201,76 @@ check_python() {
 # counts too — the data is durable either way, and a false "your data is
 # ephemeral" would be worse than saying nothing.
 #
-# Mount points containing whitespace are octal-escaped by the kernel, so the
-# field-5 comparison below is exact rather than a substring match: a sibling
-# mount (/config-backup) must not satisfy the check for /config.
+# The field-5 comparison below is exact rather than a substring match: a
+# sibling mount (/config-backup) must not satisfy the check for /config. The
+# kernel octal-escapes space, tab, newline and backslash in that field (\040,
+# \011, \012, \134), so it is unescaped first and then compared with the raw
+# CONFIG_DIR (bead enhancedchannelmanager-bvic4). The directory reaches awk
+# through ENVIRON, not `-v`, because `-v` would process backslash escapes in
+# the path itself.
+#
+# A mount is not automatically durable (also bead bvic4). tmpfs and ramfs are
+# mounts that live in memory and vanish on every restart, so the filesystem
+# type (the field after the " - " separator) decides. The mount NEAREST to
+# CONFIG_DIR is the one that holds the data, and of two mounts on the same
+# point the later line is the one on top.
 #
 # The mountinfo path is the second ARGUMENT, defaulting to the kernel's, and
 # never an environment variable (bead enhancedchannelmanager-nz8q4 item 2). It
 # used to be ECM_MOUNTINFO, a test seam shipped as public surface: one stray or
 # inherited value silently disabled the check, because unreadable fails open.
 #
-# Usage: config_dir_is_persistent <dir> [mountinfo]
-config_dir_is_persistent() {
+# Prints one of:
+#   volume          a disk-backed mount (bind mount or named volume)
+#   memory <type>   a tmpfs or ramfs mount
+#   layer           no mount: the container's own writable layer
+#   unknown         the mount table could not be read
+#
+# Usage: config_dir_storage <dir> [mountinfo]
+config_dir_storage() {
     _dir=$1
     _mountinfo=${2:-/proc/self/mountinfo}
 
-    # Unreadable mountinfo => we cannot tell. Stay quiet rather than cry wolf.
-    [ -r "$_mountinfo" ] || return 0
+    if [ ! -r "$_mountinfo" ]; then
+        echo unknown
+        return 0
+    fi
 
-    awk -v dir="$_dir" '
-        { mp = $5 }
-        mp == "/"  { next }
-        mp == dir  { found = 1 }
-        substr(dir, 1, length(mp) + 1) == mp "/" { found = 1 }
-        END { exit !found }
-    ' "$_mountinfo"
+    _ecm_storage_dir="$_dir" awk '
+        function unescape(s,   out, i, c, code) {
+            out = ""
+            for (i = 1; i <= length(s); i++) {
+                c = substr(s, i, 1)
+                code = substr(s, i + 1, 3)
+                if (c == "\\" && code ~ /^[0-7][0-7][0-7]$/) {
+                    if (code == "040") c = " "
+                    else if (code == "011") c = "\t"
+                    else if (code == "012") c = "\n"
+                    else if (code == "134") c = "\\"
+                    else c = c code
+                    i += 3
+                }
+                out = out c
+            }
+            return out
+        }
+        BEGIN { dir = ENVIRON["_ecm_storage_dir"]; best = -1 }
+        {
+            mp = unescape($5)
+            if (mp == "/") next
+            if (mp != dir && substr(dir, 1, length(mp) + 1) != mp "/") next
+            fstype = ""
+            for (i = 7; i <= NF; i++) {
+                if ($i == "-") { fstype = $(i + 1); break }
+            }
+            if (length(mp) >= best) { best = length(mp); type = fstype }
+        }
+        END {
+            if (best < 0) print "layer"
+            else if (type == "tmpfs" || type == "ramfs") print "memory " type
+            else print "volume"
+        }
+    ' "$_mountinfo" || echo unknown
 }
 
 # Advisory, never fatal: a first-run or throwaway container legitimately has
@@ -233,17 +279,33 @@ config_dir_is_persistent() {
 #
 # Usage: check_config_persistence [mountinfo]   (tests pass a recording)
 check_config_persistence() {
-    if config_dir_is_persistent "$CONFIG_DIR" "${1:-}"; then
-        print_success "Config directory ${CONFIG_DIR} is on a mounted volume (data persists across recreates)"
-        return 0
-    fi
-
-    print_warning "DATA IS NOT PERSISTENT: ${CONFIG_DIR} is not a mounted volume."
-    print_warning "  Everything ECM stores — settings.json, channel data, journal.db,"
-    print_warning "  uploaded logos, TLS certificates — lives in this container's"
-    print_warning "  writable layer and is DESTROYED whenever the container is removed"
-    print_warning "  or recreated. That includes an 'update' in Portainer, Unraid or"
-    print_warning "  Watchtower, and any 'docker compose up --force-recreate'."
+    _storage=$(config_dir_storage "$CONFIG_DIR" "${1:-}")
+    case "$_storage" in
+        volume)
+            print_success "Config directory ${CONFIG_DIR} is on a mounted volume (data persists across recreates)"
+            return 0
+            ;;
+        unknown)
+            # Cannot tell: say so, in neither direction (bead bvic4). A false
+            # "your data is ephemeral" and a false "data persists" both cost.
+            print_info "Could not tell whether ${CONFIG_DIR} is on a mounted volume (the mount table is unreadable)"
+            return 0
+            ;;
+        memory\ *)
+            print_warning "DATA IS NOT PERSISTENT: ${CONFIG_DIR} is an in-memory ${_storage#memory } mount."
+            print_warning "  Everything ECM stores — settings.json, channel data, journal.db,"
+            print_warning "  uploaded logos, TLS certificates — lives in memory and is"
+            print_warning "  DESTROYED whenever the container stops, restarts or is recreated."
+            ;;
+        *)
+            print_warning "DATA IS NOT PERSISTENT: ${CONFIG_DIR} is not a mounted volume."
+            print_warning "  Everything ECM stores — settings.json, channel data, journal.db,"
+            print_warning "  uploaded logos, TLS certificates — lives in this container's"
+            print_warning "  writable layer and is DESTROYED whenever the container is removed"
+            print_warning "  or recreated. That includes an 'update' in Portainer, Unraid or"
+            print_warning "  Watchtower, and any 'docker compose up --force-recreate'."
+            ;;
+    esac
     print_warning "  Fix: add a mount for ${CONFIG_DIR} and recreate the container —"
     print_warning "  'volumes: [\"ecm-config:${CONFIG_DIR}\"]' in compose, or"
     print_warning "  '-v ecm-config:${CONFIG_DIR}' on docker run."
