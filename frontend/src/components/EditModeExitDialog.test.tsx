@@ -192,6 +192,27 @@ describe('EditModeExitDialog — a commit that did not fully apply (bd-udq1j)', 
       /The changes that did not apply are still staged, and Edit Mode stays open\. Apply again sends only those; the 11 that applied are not sent again\./,
     );
     expect(content).not.toMatch(/not retried/i);
+    expect(content).not.toMatch(/outcome .* is unknown/i);
+  });
+
+  // Review S4 (hjtln.3): when Apply ended on a thrown error, the last
+  // request's outcome is unknown, so the dialog must not promise that Apply
+  // again sends only what did not land.
+  it('says the last request\'s outcome is unknown when Apply stopped on an error', () => {
+    render(
+      <EditModeExitDialog
+        isOpen
+        summary={summaryOf()}
+        commitFailure={{ ...partial, keepEditing: true, outcomeUnknown: true }}
+        {...handlers}
+      />
+    );
+
+    const content = document.querySelector('.edit-mode-dialog-content')!.textContent!;
+    expect(content).toMatch(
+      /Apply stopped before ECM heard back about its last request, so the outcome of that request is unknown: some of the changes still staged may already have landed\. Edit Mode stays open with them staged\. Check the channel list and Dispatcharr before you Apply again\./,
+    );
+    expect(content).not.toMatch(/sends only those/i);
   });
 
   it('stays out of the way of a clean commit', () => {

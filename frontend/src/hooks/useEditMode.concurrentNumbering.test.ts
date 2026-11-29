@@ -928,6 +928,8 @@ describe('a returned failure partway through a multi-request Apply with no creat
     const first = await commit(view);
     expect(first.success).toBe(false);
     expect(first.keepEditing).toBe(true);
+    // A returned failure says what landed: nothing about it is unknown.
+    expect(first.outcomeUnknown).toBeUndefined();
     expect(bulkCommit).toHaveBeenCalledTimes(3);
     expect(server.get(1)).toBe(10);
     expect(view.result.current.isEditMode).toBe(true);
@@ -970,6 +972,13 @@ describe('a returned failure partway through a multi-request Apply with no creat
     expect(first.keepEditing).toBe(true);
     expect(view.result.current.isEditMode).toBe(true);
     expect(view.result.current.stagedOperationCount).toBe(7);
+    // Review S4: a throw leaves the last request's outcome unknown. Some of
+    // what is still staged may have landed, so the result says so.
+    expect(first.outcomeUnknown).toBe(true);
+    expect(first.errors).toContainEqual(expect.objectContaining({
+      operationId: 'commit-interrupted',
+      error: expect.stringContaining('Check Dispatcharr before retrying work whose result is unknown.'),
+    }));
   });
 
   it('a single-request Apply with no creates that throws is unchanged: no keepEditing', async () => {

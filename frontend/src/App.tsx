@@ -733,6 +733,7 @@ function App() {
       }
       setCommitFailure({
         keepEditing: result.keepEditing,
+        outcomeUnknown: result.outcomeUnknown,
         applied: result.operationsApplied,
         failed: result.operationsFailed,
         messages,

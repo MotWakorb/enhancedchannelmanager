@@ -2717,11 +2717,16 @@ export function useEditMode({
       const error = err instanceof Error ? err.message : 'Unknown error';
       if (tempIdMap.size > 0 || continued) {
         result.keepEditing = true;
+        result.outcomeUnknown = true;
         result.errors.push({ operationId: 'commit-interrupted', error: `Apply stopped after confirmed channel creation: ${error}. Check Dispatcharr before retrying work whose result is unknown.` });
       } else if (prunesSettledRequests) {
-        // The requests that settled were pruned as they landed; what is left
-        // is staged for a retry that sends only it (hjtln.3).
+        // The requests that settled were pruned as they landed and the rest
+        // stays staged (hjtln.3). But the request that threw may have been
+        // partly applied before the error (a 5xx or a timeout), so its
+        // operations' outcome is unknown, not "not applied" (review S4).
         result.keepEditing = true;
+        result.outcomeUnknown = true;
+        result.errors.push({ operationId: 'commit-interrupted', error: `Apply stopped partway: ${error}. Check Dispatcharr before retrying work whose result is unknown.` });
       }
       onError?.('Commit failed: ' + error);
     } finally {

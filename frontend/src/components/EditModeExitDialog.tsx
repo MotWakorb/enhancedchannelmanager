@@ -60,7 +60,11 @@ export function EditModeExitDialog({
             <p className="edit-mode-dialog-question">
               {/* Bead hjtln.3: a partial Apply that keeps Edit Mode open says
                   what is still staged and that a retry sends only that. */}
-              {commitFailure.keepEditing
+              {/* Review S4: after a thrown error the last request's outcome is
+                  unknown, so do not promise a retry sends only the remainder. */}
+              {commitFailure.keepEditing && commitFailure.outcomeUnknown
+                ? 'Apply stopped before ECM heard back about its last request, so the outcome of that request is unknown: some of the changes still staged may already have landed. Edit Mode stays open with them staged. Check the channel list and Dispatcharr before you Apply again.'
+                : commitFailure.keepEditing
                 ? commitFailure.applied > 0
                   ? `The changes that did not apply are still staged, and Edit Mode stays open. Apply again sends only those; the ${commitFailure.applied} that applied are not sent again. Check the channel list before you do.`
                   : 'The changes that did not apply are still staged, and Edit Mode stays open. Check the channel list before trying Apply again.'
