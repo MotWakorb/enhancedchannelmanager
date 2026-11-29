@@ -83,7 +83,7 @@ def build(
     }
     go = Path("/usr/local/go/bin/go")
     version = run([str(go), "version"], cwd=work, env=env)
-    validate_go_version(version, arch, go_version)
+    validate_go_version(version, arch, go_version=go_version)
     sources, root = output / "sources", output / "root"
     sources.mkdir()
     root.mkdir()

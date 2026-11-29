@@ -898,15 +898,25 @@ def validate_configuration(text: str, expected: list[str]) -> None:
     _require(flags == expected, "produced FFmpeg configuration mismatch")
 
 
-# The historical SUSE recipe's compiler. The Alpine gosu recipe passes its own
-# reviewed go_version (docker/alpine-native/gosu.json) instead.
+# The historical SUSE recipe's compiler, passed explicitly by that path only.
+# The Alpine gosu recipe passes its own reviewed go_version
+# (docker/alpine-native/gosu.json). There is deliberately no default: an
+# omitted version must raise, never fall back to an affected release.
 SUSE_GO_VERSION = "1.26.10"
 
 
-def validate_go_version(text: str, arch: str, go_version: str = SUSE_GO_VERSION) -> None:
+def validate_go_version(text: str, arch: str, *, go_version: str) -> None:
     _require(
         text.strip() == f"go version go{go_version} linux/{arch}",
         "Go compiler version/architecture mismatch",
+    )
+
+
+def validate_embedded_go_version(text: str, binary: Path, *, go_version: str) -> None:
+    """`go version -m` must name the reviewed release on the built binary itself."""
+    _require(
+        text.startswith(f"{binary}: go{go_version}\n"),
+        "embedded Go version of the built binary mismatch",
     )
 
 
@@ -1140,7 +1150,8 @@ def _gosu(
     arch: str,
     toolchain: dict | None = None,
     go_binary: Path | None = None,
-    go_version: str = SUSE_GO_VERSION,
+    *,
+    go_version: str,
 ) -> dict:
     go = str(go_binary) if go_binary is not None else "/usr/lib64/go/1.26/bin/go"
     origin = None
@@ -1148,7 +1159,7 @@ def _gosu(
         go, origin = prepare_arm_go(toolchain, work, sources, cache)
         env = {**env, "GOROOT": str(Path(go).parent.parent)}
     version = run([go, "version"], cwd=work, env=env)
-    validate_go_version(version, arch, go_version)
+    validate_go_version(version, arch, go_version=go_version)
     archive = sources / "gosu.tar.gz"
     fetch_input(recipe, archive, cache)
     source = work / "gosu"
@@ -1203,6 +1214,7 @@ def _gosu(
             "dynamic_section": dynamic,
         }
     )
+    validate_embedded_go_version(proof["go_version_m"], binary, go_version=go_version)
     if origin is not None:
         proof["toolchain_origin"] = origin
     retained = sources / "gosu"
@@ -1440,6 +1452,7 @@ def build(
         cache_dir,
         arch,
         selected.get("go_toolchain"),
+        go_version=SUSE_GO_VERSION,
     )
     ffmpeg = _ffmpeg(recipe, manifest.parent, work, sources, root, env, cache_dir, arch)
     providers, edges = _providers(root, work, env)

@@ -71,9 +71,13 @@ def test_alpine_gosu_is_built_with_the_go_release_that_fixes_cve_2026_97054(buil
 def test_alpine_gosu_compiler_must_be_the_recipe_go_release(builder, version):
     recipe = builder.load_recipe(ROOT / "docker/alpine-native/gosu.json")
     with pytest.raises(builder.BuildError, match="Go compiler version"):
-        builder.validate_go_version(version, "amd64", recipe["gosu"]["go_version"])
+        builder.validate_go_version(
+            version, "amd64", go_version=recipe["gosu"]["go_version"]
+        )
     builder.validate_go_version(
-        f"go version go{FIXED_GO} linux/amd64", "amd64", recipe["gosu"]["go_version"]
+        f"go version go{FIXED_GO} linux/amd64",
+        "amd64",
+        go_version=recipe["gosu"]["go_version"],
     )
 
 
