@@ -137,8 +137,12 @@ pass `error_message`, every string under an `error` value (string, dict or
 list), every string in any entry's `details` list, and the `description` of
 each failed entry in the execution log, dry-run results and Event Sync
 summary, through `dispatcharr_client.scrub_upstream_error_text`. The API
-handlers run that scrub through `run_cpu_bound`: 500 entries holding 16,000
-characters of HTML each took about 0.7 s. Every string takes the full scrub,
+handlers scrub inline when the response holds at most 2,000 such strings and
+200,000 characters (at most about 35 ms), and through `run_cpu_bound` above
+that: 500 entries holding 16,000 characters of HTML each took about 0.5 to
+0.7 s. Small responses stay inline because a thread hop lets other loop work
+finish first; an execution poll that hopped answered only after a short
+pipeline evaluation had completed. Every string takes the full scrub,
 on read and when a failed run's `error_message` is written; there is no
 pre-filter, because a second list of trigger patterns drifts from the mask
 rules (one missed bare IPv4 and AWS key ids). Input over 16,000 characters is cut first, after the

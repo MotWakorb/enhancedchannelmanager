@@ -85,6 +85,27 @@ logger = logging.getLogger(__name__)
 _CHANNEL_FETCH_FAILED = "Failed to fetch channels from Dispatcharr."
 _STREAM_FETCH_FAILED = "Failed to fetch streams from Dispatcharr."
 
+# Scrub-on-read budget for an executions response (bvv0m). Measured on the
+# dev box: about 11 us per string plus about 65 ns per character (500 short
+# failed entries, 1,001 strings: 11 ms; 20 entries of 16,000-character HTML,
+# 320 kB: 20 ms; the 500-entry 16k HTML worst case, 8 MB: 0.5 s). Under both
+# limits the scrub costs at most about 35 ms and runs inline. A thread hop
+# lets other loop work run first: an execution poll that hopped returned
+# after a short pipeline evaluation had already finished
+# (test_pipeline_responsiveness). Over either limit it goes to the CPU pool.
+_INLINE_SCRUB_MAX_STRINGS = 2_000
+_INLINE_SCRUB_MAX_CHARS = 200_000
+
+
+async def _scrub_execution_payloads(payloads: list) -> list:
+    """Scrub executions-API payloads, inline when small, else off the loop."""
+    from models import execution_scrub_workload, scrub_execution_payloads
+
+    strings, chars = execution_scrub_workload(payloads)
+    if strings > _INLINE_SCRUB_MAX_STRINGS or chars > _INLINE_SCRUB_MAX_CHARS:
+        return await run_cpu_bound(scrub_execution_payloads, payloads)
+    return scrub_execution_payloads(payloads)
+
 # NOTE (enhancedchannelmanager-dl0kk): route handler function names in this
 # module (get_auto_creation_rules, create_auto_creation_rule,
 # run_auto_creation_pipeline, _lint_auto_creation_rule_request, etc.)
@@ -2580,11 +2601,7 @@ async def get_auto_creation_executions(
     """Get auto-creation execution history."""
     logger.debug("[AUTO-CREATE] GET /executions - limit=%s offset=%s rule_id=%s status=%s", limit, offset, rule_id, status)
     try:
-        from models import (
-            ChannelPipelineExecution,
-            ChannelPipelineSnapshot,
-            scrub_execution_payloads,
-        )
+        from models import ChannelPipelineExecution, ChannelPipelineSnapshot
         session = get_session()
         try:
             query = session.query(ChannelPipelineExecution)
@@ -2623,9 +2640,8 @@ async def get_auto_creation_executions(
                 d = e.to_dict(scrub=False)
                 d["has_snapshot"] = e.id in snapshotted_ids
                 execution_dicts.append(d)
-            # Scrub on read (bvv0m), off the event loop: older rows can hold
-            # long raw upstream text.
-            execution_dicts = await run_cpu_bound(scrub_execution_payloads, execution_dicts)
+            # Scrub on read (bvv0m): older rows can hold long raw upstream text.
+            execution_dicts = await _scrub_execution_payloads(execution_dicts)
 
             return {
                 "executions": execution_dicts,
@@ -2725,11 +2741,7 @@ async def get_auto_creation_execution(
     """Get details of a specific execution."""
     logger.debug("[AUTO-CREATE] GET /executions/%s", execution_id)
     try:
-        from models import (
-            ChannelPipelineConflict,
-            ChannelPipelineExecution,
-            scrub_execution_payloads,
-        )
+        from models import ChannelPipelineConflict, ChannelPipelineExecution
         session = get_session()
         try:
             execution = session.query(ChannelPipelineExecution).filter(
@@ -2779,9 +2791,9 @@ async def get_auto_creation_execution(
             ).all()
             result["conflicts"] = [c.to_dict() for c in conflicts]
 
-            # Scrub on read (bvv0m), log page only, off the event loop: older
-            # rows hold raw upstream text, and the stored row is not rewritten.
-            (result,) = await run_cpu_bound(scrub_execution_payloads, [result])
+            # Scrub on read (bvv0m), log page only: older rows hold raw
+            # upstream text, and the stored row is not rewritten.
+            (result,) = await _scrub_execution_payloads([result])
             return result
         finally:
             session.close()

@@ -808,26 +808,96 @@ async def test_legacy_details_summary_and_dry_run_results_are_scrubbed(async_cli
 
 
 @pytest.mark.asyncio
-async def test_execution_api_scrubs_off_the_event_loop(async_client, test_session):
-    import routers.channel_pipeline as router
-
-    live, _ = _legacy_detail_rows(test_session)
-    calls = []
+def _recording_run_cpu_bound(router, calls):
     real = router.run_cpu_bound
 
     async def recording(func, *args, **kwargs):
         calls.append(getattr(func, "__name__", repr(func)))
         return await real(func, *args, **kwargs)
 
-    with patch.object(router, "run_cpu_bound", recording):
+    return recording
+
+
+@pytest.mark.asyncio
+async def test_small_execution_payloads_are_scrubbed_inline(async_client, test_session):
+    """A typical poll stays on the loop: a thread hop would let a running
+    pipeline evaluation finish before the poll answers (see
+    test_pipeline_responsiveness)."""
+    import routers.channel_pipeline as router
+
+    live, _ = _legacy_detail_rows(test_session)
+    calls = []
+    with patch.object(router, "run_cpu_bound", _recording_run_cpu_bound(router, calls)):
         detail = await async_client.get(
             f"/api/auto-creation/executions/{live.id}", params={"include_log": "true"},
         )
         listing = await async_client.get("/api/auto-creation/executions")
 
     assert detail.status_code == 200 and listing.status_code == 200
-    assert calls.count("scrub_execution_payloads") == 2, calls
+    assert "scrub_execution_payloads" not in calls, calls
     _assert_clean(detail.text + listing.text)
+
+
+LARGE_HTML_ERROR = (
+    "Channel creation failed: 500 - <html><body>"
+    + f"<p>{XC_PLAYLIST_URL}</p>" * 120
+    + "x" * 16_000
+)[:16_000]
+
+
+@pytest.mark.asyncio
+async def test_large_execution_payloads_are_scrubbed_off_the_loop(async_client, test_session):
+    """The worst case, 500 failed entries of 16,000-character HTML errors,
+    still goes through run_cpu_bound, for the detail and the list."""
+    import routers.channel_pipeline as router
+
+    execution = ChannelPipelineExecution(
+        rule_name="Huge", mode="execute", triggered_by="api", started_at=datetime.utcnow(),
+        status="completed_with_errors", error_message=LARGE_HTML_ERROR,
+    )
+    execution.set_execution_log([
+        {"stream_id": i, "stream_name": f"S{i}", "actions_executed": [
+            {"type": "create_channel", "description": "Failed to create channel", "success": False,
+             "error": LARGE_HTML_ERROR},
+        ]}
+        for i in range(500)
+    ])
+    test_session.add(execution)
+    for index in range(20):
+        test_session.add(ChannelPipelineExecution(
+            rule_name=f"Huge {index}", mode="execute", triggered_by="api",
+            started_at=datetime.utcnow(), status="failed", error_message=LARGE_HTML_ERROR,
+        ))
+    test_session.commit()
+
+    detail_calls, list_calls = [], []
+    with patch.object(router, "run_cpu_bound", _recording_run_cpu_bound(router, detail_calls)):
+        detail = await async_client.get(
+            f"/api/auto-creation/executions/{execution.id}", params={"include_log": "true"},
+        )
+    with patch.object(router, "run_cpu_bound", _recording_run_cpu_bound(router, list_calls)):
+        listing = await async_client.get("/api/auto-creation/executions")
+
+    assert detail.status_code == 200 and listing.status_code == 200
+    assert detail_calls.count("scrub_execution_payloads") == 1, detail_calls
+    assert list_calls.count("scrub_execution_payloads") == 1, list_calls
+    _assert_clean(detail.text + listing.text)
+
+
+def test_scrub_workload_counts_the_strings_the_scrub_visits():
+    from models import execution_scrub_workload
+
+    payload = {
+        "error_message": "abc",
+        "status": "failed",
+        "execution_log": [{"actions_executed": [
+            {"success": False, "description": "dd", "error": {"m": "eeee", "n": 3}},
+            {"success": True, "description": "not visited", "details": ["ff"]},
+        ]}],
+    }
+    # error_message, the failed description, the error leaf and the detail;
+    # not the successful entry's description or the status.
+    assert execution_scrub_workload([payload]) == (4, len("abc" "dd" "eeee" "ff"))
 
 
 @pytest.mark.asyncio

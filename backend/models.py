@@ -2361,18 +2361,19 @@ def scrub_execution_error_text(text):
         return _WITHHELD_ERROR_TEXT
 
 
-def _scrub_every_string(node):
-    """Copy ``node`` with every string leaf scrubbed (keys are left alone)."""
+def _scrub_every_string(node, scrub=scrub_execution_error_text):
+    """Copy ``node`` with ``scrub`` applied to every string leaf (keys are
+    left alone)."""
     if isinstance(node, str):
-        return scrub_execution_error_text(node)
+        return scrub(node)
     if isinstance(node, list):
-        return [_scrub_every_string(item) for item in node]
+        return [_scrub_every_string(item, scrub) for item in node]
     if isinstance(node, dict):
-        return {key: _scrub_every_string(value) for key, value in node.items()}
+        return {key: _scrub_every_string(value, scrub) for key, value in node.items()}
     return node
 
 
-def scrub_execution_log_errors(node):
+def scrub_execution_log_errors(node, scrub=scrub_execution_error_text):
     """Return a copy of a stored execution log (or any part of one) with its
     failure text scrubbed by :func:`scrub_execution_error_text`.
 
@@ -2380,40 +2381,64 @@ def scrub_execution_log_errors(node):
     or list), every string in a ``details`` list on any entry (older rows put
     exception text there even on successful entries, e.g. a failed rename),
     and the ``description`` of an entry whose ``success`` is present and
-    falsy. Everything else is copied unchanged.
+    falsy. Everything else is copied unchanged. ``scrub`` exists so
+    :func:`execution_scrub_workload` can visit exactly the same strings.
     """
     if isinstance(node, list):
-        return [scrub_execution_log_errors(item) for item in node]
+        return [scrub_execution_log_errors(item, scrub) for item in node]
     if not isinstance(node, dict):
         return node
     failed = "success" in node and not node.get("success")
     scrubbed = {}
     for key, value in node.items():
         if key in ("error", "details") or (failed and key == "description"):
-            scrubbed[key] = _scrub_every_string(value)
+            scrubbed[key] = _scrub_every_string(value, scrub)
         else:
-            scrubbed[key] = scrub_execution_log_errors(value)
+            scrubbed[key] = scrub_execution_log_errors(value, scrub)
     return scrubbed
 
 
 _SCRUBBED_EXECUTION_KEYS = ("event_sync_summary", "dry_run_results", "execution_log")
 
 
-def scrub_execution_payloads(payloads: list) -> list:
+def scrub_execution_payloads(payloads: list, scrub=scrub_execution_error_text) -> list:
     """Scrub ``ChannelPipelineExecution.to_dict(scrub=False)`` payloads in
     place for an API response, and return them.
 
     CPU-bound on large legacy rows (each scrub is a regex pass over up to
-    16,000 characters), so async handlers run it through
+    16,000 characters). Async handlers measure the work with
+    :func:`execution_scrub_workload` and run only a large one through
     ``concurrency.run_cpu_bound``.
     """
     for payload in payloads:
-        if "error_message" in payload:
-            payload["error_message"] = scrub_execution_error_text(payload["error_message"])
+        if "error_message" in payload and isinstance(payload["error_message"], str):
+            payload["error_message"] = scrub(payload["error_message"])
         for key in _SCRUBBED_EXECUTION_KEYS:
             if key in payload:
-                payload[key] = scrub_execution_log_errors(payload[key])
+                payload[key] = scrub_execution_log_errors(payload[key], scrub)
     return payloads
+
+
+def execution_scrub_workload(payloads: list) -> tuple[int, int]:
+    """Return ``(strings, characters)`` that :func:`scrub_execution_payloads`
+    would scrub, without scrubbing or changing anything.
+
+    Runs the same traversal with a counting function in place of the scrub,
+    so the measure cannot drift from what is scrubbed. No regex work; one
+    pass over the payload structure.
+    """
+    counts = [0, 0]
+
+    def count(text):
+        if isinstance(text, str) and text:
+            counts[0] += 1
+            counts[1] += len(text)
+        return text
+
+    for payload in payloads:
+        shadow = {key: payload[key] for key in ("error_message", *_SCRUBBED_EXECUTION_KEYS) if key in payload}
+        scrub_execution_payloads([shadow], count)
+    return counts[0], counts[1]
 
 
 class ChannelPipelineExecution(Base):
