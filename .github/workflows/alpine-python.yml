@@ -58,6 +58,11 @@ jobs:
             docker cp ecm-alpine-python-gate:/proof/installed-wheel-bindings.json "$RUNNER_TEMP/python-results/"
             docker cp ecm-alpine-python-gate:/proof/results/. "$RUNNER_TEMP/python-results/"
           fi
+          # The results hold pytest's tmp dirs (TMPDIR=/proof/results), and
+          # upload-artifact follows symlinks: a test's leftover `data -> /`
+          # walked into /boot/efi and failed the upload. Delete links, never
+          # follow them (bead enhancedchannelmanager-nz8q4).
+          find "$RUNNER_TEMP/python-results" -type l -print -delete
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:

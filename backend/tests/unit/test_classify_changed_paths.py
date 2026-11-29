@@ -623,16 +623,20 @@ def _expected_verdict_manifest():
         )
     )
     step_contracts = {
-        "backend": (1, 6, 9),
+        # (no-op index, first gated, last gated, last always()).
+        # Backend step 0 is an ungated runner-CPU log (nproc/lscpu) that runs
+        # on both verdicts, so the shape is shifted by one
+        # (enhancedchannelmanager-4tckk): 1 no-op, 2..7 gated, 8..10 always().
+        "backend": (1, 2, 7, 10),
         # 1..6 gated on the classifier, 7..9 additionally on always().
         # Step 5 is the image build for the MCP isolation gate, split out from
         # the assertion step so a transient registry failure does not report
         # under a security-sounding name (…-04c0u.8).
-        "mcp-server": (1, 6, 9),
-        "frontend": (1, 6, 9),
+        "mcp-server": (0, 1, 6, 9),
+        "frontend": (0, 1, 6, 9),
     }
-    for job, (first_true, last_true, last_always) in step_contracts.items():
-        expected.add(("test.yml", ("jobs", job, "steps", 0, "if"), code_false))
+    for job, (noop, first_true, last_true, last_always) in step_contracts.items():
+        expected.add(("test.yml", ("jobs", job, "steps", noop, "if"), code_false))
         for index in range(first_true, last_true + 1):
             expected.add(("test.yml", ("jobs", job, "steps", index, "if"), code_true))
         for index in range(last_true + 1, last_always + 1):

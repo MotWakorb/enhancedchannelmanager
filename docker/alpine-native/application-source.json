@@ -1014,7 +1014,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "97318c70a8217cde523af025d6e9f3d1a056ae049c1c636d7639bb22fe9ee260",
+      "sha256": "112f698f0ee0e72918561adad180a60bdef57d906915fefa7b1d3cc66d19409b",
       "type": "file"
     },
     {
@@ -1140,7 +1140,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "d65441de8508951f072aaad4e28147552d99c7abc76851bc0f938a493566c888",
+      "sha256": "18f177a4d9297abb49f23d5ab9916c7de16129bbf961f9024486e9072c5f1691",
       "type": "file"
     },
     {
@@ -1848,7 +1848,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "92ba0bcc77f954d88d4e7139935ebbee7c2830662e6463a1514d3071abe4a6f6",
+      "sha256": "8af3abab397ffe2e3af07ed2c0066bc5e7eeb026ac59d78741587d05f3ff3297",
       "type": "file"
     },
     {
@@ -7653,5 +7653,18 @@
     "previous_manifest_sha256": "07ff827424aae1a18af7201c7eee1dcf14ef1af628f3c6755de90f0f0019291f",
     "scope": "POST /api/channels/clear-auto-created returns an operator-safe failed_channels[].error instead of the raw exception (enhancedchannelmanager-f88y3.1); every channel pipeline engine log line that carried an exception logs scrubbed text, guarded by an AST test, the channel pipeline YAML import's Invalid YAML detail gives only the parser problem, line and column with no quoted snippet, and the required-provider normalization_error is scrubbed when stored (enhancedchannelmanager-f88y3.2); numbering compensation writes in dependency order and skips any later step whose target is held by a channel whose own write failed or was skipped, naming both in numberingRecovery, so a failed compensating write no longer leaves a duplicate number (enhancedchannelmanager-hjtln.1); the API reference and the credential error boundaries document move with them, and the version touchpoints move; docs are outside the inventoried trees.",
     "version": "0.18.2-0116"
+  },
+  "cve_gosu_go_update": {
+    "added_files": [],
+    "base_commit": "bc503514431c0d61e4e19063eedf70fdbd1ae70f",
+    "bead": "enhancedchannelmanager-udo2d",
+    "changed_files": {
+      "backend/main.py": "97318c70a8217cde523af025d6e9f3d1a056ae049c1c636d7639bb22fe9ee260",
+      "backend/routers/backup.py": "d65441de8508951f072aaad4e28147552d99c7abc76851bc0f938a493566c888",
+      "frontend/package.json": "92ba0bcc77f954d88d4e7139935ebbee7c2830662e6463a1514d3071abe4a6f6"
+    },
+    "previous_manifest_sha256": "daa3f91580551f0f8fd63840e2264239f38d66fff672b3a5220e7734ee49e161",
+    "scope": "gosu is built with Go 1.26.11 (builder image golang:1.26.11-alpine3.24 pinned by digest, Go source tarball pinned by go.dev's sha256), fixing the Go standard-library CVE-2026-97054 / GO-2026-6859 in /usr/local/bin/gosu, with a builder/version/source coherence check and a check of the Go version embedded in the built binary (enhancedchannelmanager-udo2d); the CI Backend Tests timeout moves from 45 to 60 minutes (enhancedchannelmanager-4tckk); the CONFIG_DIR tests remove the symlinks they create and the Alpine Python results upload deletes symlinks (enhancedchannelmanager-nz8q4); only the version touchpoints move in the inventoried trees; scripts, Dockerfiles, workflows and tests are outside them.",
+    "version": "0.18.2-0117"
   }
 }

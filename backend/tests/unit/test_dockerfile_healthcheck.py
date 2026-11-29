@@ -91,8 +91,15 @@ def python3_only_path(tmp_path):
     """A PATH whose only python3 is the test interpreter."""
     bin_dir = tmp_path / "py-bin"
     bin_dir.mkdir()
-    (bin_dir / "python3").symlink_to(sys.executable)
-    return f"{bin_dir}:/usr/bin:/bin"
+    link = bin_dir / "python3"
+    link.symlink_to(sys.executable)
+    try:
+        yield f"{bin_dir}:/usr/bin:/bin"
+    finally:
+        # The link points outside tmp_path; leave nothing for a results
+        # upload to follow (bead enhancedchannelmanager-nz8q4).
+        if link.is_symlink():
+            link.unlink()
 
 
 class TestHealthcheckHonorsTheEntrypointContract:
