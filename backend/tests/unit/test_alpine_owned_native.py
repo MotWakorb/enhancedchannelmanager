@@ -45,10 +45,40 @@ def original(request):
     )
 
 
-def test_all_original_raw_receipts_join_version_and_every_signed_artifact(
-    consumer, original
-):
+# The recorded receipts are real CI output built before bead
+# enhancedchannelmanager-udo2d moved gosu to Go 1.26.11. Their gosu receipt
+# binds the previous gosu recipe (Go 1.26.10, affected by CVE-2026-97054).
+# Tests that exercise the join logic against these real bytes bind that
+# historical recipe explicitly; production COMPONENTS is never relaxed, and
+# test_historical_go_1_26_10_gosu_receipt_no_longer_binds proves it rejects
+# them. Refresh the fixtures from the next native CI receipts to drop this.
+HISTORICAL_GOSU_RECIPE_SHA256 = (
+    "a7c8145518dc921cca773823709a016556d1663e884cd6eb52db7d04548acd37"
+)
+
+
+@pytest.fixture
+def historical(consumer, original, monkeypatch):
+    monkeypatch.setitem(
+        consumer.COMPONENTS, "gosu", (HISTORICAL_GOSU_RECIPE_SHA256, "BUILT_GOSU_ONLY")
+    )
+    return original
+
+
+def test_historical_go_1_26_10_gosu_receipt_no_longer_binds(consumer, original):
     receipt, components, arch = original
+    gosu = json.loads(components["gosu"])
+    assert gosu["recipe_sha256"] == HISTORICAL_GOSU_RECIPE_SHA256
+    assert gosu["gosu"]["compiler_version"].startswith("go version go1.26.10 ")
+    assert consumer.COMPONENTS["gosu"][0] != HISTORICAL_GOSU_RECIPE_SHA256
+    with pytest.raises(consumer.InputError, match="receipt identity/recipe"):
+        consumer.bind_components(receipt, components, arch)
+
+
+def test_all_original_raw_receipts_join_version_and_every_signed_artifact(
+    consumer, historical
+):
+    receipt, components, arch = historical
     result = consumer.bind_components(receipt, components, arch)
     assert set(result["components"]) == {
         "codecs",
@@ -65,9 +95,9 @@ def test_all_original_raw_receipts_join_version_and_every_signed_artifact(
 
 
 def test_legacy_receipts_require_exact_retained_packager_bytes(
-    consumer, original, monkeypatch, tmp_path
+    consumer, historical, monkeypatch, tmp_path
 ):
-    receipt, components, arch = original
+    receipt, components, arch = historical
     retained = tmp_path / "retained/package_alpine_native-v1.py.gz"
     retained.parent.mkdir()
     raw = gzip.decompress(
@@ -81,8 +111,8 @@ def test_legacy_receipts_require_exact_retained_packager_bytes(
         consumer.bind_components(receipt, components, arch)
 
 
-def test_current_producer_binds_numeric_version_and_exact_helper(consumer, original):
-    receipt, components, arch = original
+def test_current_producer_binds_numeric_version_and_exact_helper(consumer, historical):
+    receipt, components, arch = historical
     receipt = copy.deepcopy(receipt)
     helper = Path(consumer.package_alpine_native.__file__).read_bytes()
     receipt["helper_sha256"] = hashlib.sha256(helper).hexdigest()
@@ -122,9 +152,9 @@ def test_current_producer_binds_numeric_version_and_exact_helper(consumer, origi
     ],
 )
 def test_package_label_and_self_reported_status_never_clear_incomplete_components(
-    consumer, original, mutation
+    consumer, historical, mutation
 ):
-    receipt, raw, arch = original
+    receipt, raw, arch = historical
     receipt, raw = copy.deepcopy(receipt), dict(raw)
     if mutation == "receipt-bytes":
         raw["resdet"] += b" "

@@ -236,17 +236,52 @@ def shell(request, tmp_path):
     """The host POSIX sh with coreutils, or BusyBox ash with BusyBox applets
     first on PATH (the image's userland)."""
     if request.param == "sh":
-        return {"shell": (SH,), "env": {}}
+        yield {"shell": (SH,), "env": {}}
+        return
     if BUSYBOX is None:
         pytest.skip("busybox not installed on this host")
     bin_dir = tmp_path / "busybox-bin"
     bin_dir.mkdir()
-    for applet in ("readlink", "awk", "sed", "head", "touch", "rm", "cut", "id"):
-        (bin_dir / applet).symlink_to(BUSYBOX)
-    return {
-        "shell": (BUSYBOX, "sh"),
-        "env": {"PATH": f"{bin_dir}:/usr/local/bin:/usr/bin:/bin"},
-    }
+    applets = []
+    try:
+        for applet in ("readlink", "awk", "sed", "head", "touch", "rm", "cut", "id"):
+            link = bin_dir / applet
+            link.symlink_to(BUSYBOX)
+            applets.append(link)
+        yield {
+            "shell": (BUSYBOX, "sh"),
+            "env": {"PATH": f"{bin_dir}:/usr/local/bin:/usr/bin:/bin"},
+        }
+    finally:
+        # The applet links point at the host's busybox, outside tmp_path.
+        # Leave nothing behind for a results upload to follow.
+        for link in applets:
+            if link.is_symlink():
+                link.unlink()
+
+
+@pytest.fixture
+def outside_link(tmp_path):
+    """Create a directory symlink under tmp_path whose target is outside it.
+
+    The link is removed on teardown, even when the test fails. CI uploads
+    pytest's tmp dirs, and an upload that follows a leftover ``data -> /``
+    walks the whole host filesystem (bead enhancedchannelmanager-nz8q4).
+    """
+    made = []
+
+    def make(name, target):
+        link = tmp_path / name
+        link.symlink_to(target, target_is_directory=True)
+        made.append(link)
+        return link
+
+    try:
+        yield make
+    finally:
+        for link in made:
+            if link.is_symlink():
+                link.unlink()
 
 
 # Security review of bead nz8q4 (S1): every one of these got past the exact-name
@@ -277,10 +312,9 @@ class TestConfigDirIsNormalizedAndResolved:
         assert ("CONFIG_DIR refuses" in out) or ("CONFIG_DIR must not contain" in out), out
         assert _chowns(out) == []
 
-    def test_intermediate_symlink_to_root_is_refused(self, tmp_path, shell):
+    def test_intermediate_symlink_to_root_is_refused(self, tmp_path, shell, outside_link):
         # A bind-mounted /data that links to /, with CONFIG_DIR=/data/etc.
-        link = tmp_path / "data"
-        link.symlink_to("/", target_is_directory=True)
+        link = outside_link("data", "/")
 
         rc, out = _run(
             "check_filesystem", f"{link}/etc", tmp_path,
@@ -291,9 +325,10 @@ class TestConfigDirIsNormalizedAndResolved:
         assert "resolves to the system directory /etc" in out
         assert _chowns(out) == []
 
-    def test_dangling_intermediate_symlink_is_not_followed(self, tmp_path, shell):
-        link = tmp_path / "data"
-        link.symlink_to("/etc/ecm-does-not-exist", target_is_directory=True)
+    def test_dangling_intermediate_symlink_is_not_followed(
+        self, tmp_path, shell, outside_link
+    ):
+        link = outside_link("data", "/etc/ecm-does-not-exist")
 
         rc, out = _run(
             "check_filesystem", f"{link}/x", tmp_path,
@@ -381,3 +416,69 @@ def test_harness_stub_records_privileged_calls(tmp_path):
     assert rc == 0
     assert _calls(out) == ["chown -R x:y /somewhere"]
     assert os.path.isdir(tmp_path)
+
+
+def _links_leaving(root):
+    """Every symlink under ``root`` whose target resolves outside ``root``.
+
+    Walks without following links, so a link to ``/`` is reported rather
+    than traversed (traversing it is the failure this guards against).
+    """
+    root = Path(root).resolve()
+    found = []
+    for directory, dirs, files in os.walk(root, followlinks=False):
+        for name in dirs + files:
+            path = Path(directory) / name
+            if path.is_symlink():
+                target = Path(os.path.realpath(path))
+                if target != root and root not in target.parents:
+                    found.append(f"{path.relative_to(root)} -> {os.readlink(path)}")
+    return sorted(found)
+
+
+def test_links_leaving_reports_an_outside_link_and_ignores_an_inside_one(tmp_path):
+    # Instrument smoke test: a known-bad and a known-good input.
+    (tmp_path / "inner").mkdir()
+    (tmp_path / "ok").symlink_to(tmp_path / "inner", target_is_directory=True)
+    assert _links_leaving(tmp_path) == []
+    (tmp_path / "root").symlink_to("/", target_is_directory=True)
+    try:
+        assert _links_leaving(tmp_path) == ["root -> /"]
+    finally:
+        (tmp_path / "root").unlink()
+
+
+def test_no_link_out_of_the_test_tree_survives_teardown(tmp_path):
+    """Run the container tests for real and inspect what their tmp dirs keep.
+
+    CI's Alpine Python job uploads TMPDIR, which holds pytest's tmp dirs. A
+    leftover ``data -> /`` link made that upload walk into /boot/efi and fail
+    with EACCES on PRs #1111 and #1112 (bead enhancedchannelmanager-nz8q4).
+    """
+    basetemp = tmp_path / "basetemp"
+    env = {
+        k: v for k, v in os.environ.items()
+        if not k.startswith(("COV_CORE_", "PYTEST_"))
+    }
+    unit = Path(__file__).parent
+    container_tests = sorted(
+        str(path)
+        for path in [*unit.glob("test_entrypoint_*.py"), unit / "test_dockerfile_healthcheck.py"]
+    )
+    proc = subprocess.run(
+        [
+            sys.executable, "-m", "pytest", *container_tests,
+            # Every container test except the two guards themselves.
+            "-k", "not survives_teardown and not links_leaving",
+            "-p", "no:cacheprovider", "-o", "addopts=", "-v",
+            f"--basetemp={basetemp}",
+        ],
+        cwd=BACKEND_DIR, env=env, capture_output=True, text=True, timeout=300,
+    )
+    out = proc.stdout + proc.stderr
+    assert proc.returncode == 0, out
+    # The root-pointing case must actually have run, or this guard would
+    # pass vacuously.
+    assert "test_intermediate_symlink_to_root_is_refused[sh] PASSED" in out, out
+    assert basetemp.is_dir()
+    assert _links_leaving(basetemp) == []

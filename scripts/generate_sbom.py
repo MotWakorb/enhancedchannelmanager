@@ -787,7 +787,10 @@ def _validate_suse_stages(stages: list[dict[str, Any]], source: str) -> None:
 # fallback, run with -I) and the permissions RUN (entrypoint.sh re-owned
 # root:root 0755 after /app is given to appuser). Every other instruction is
 # byte-identical.
-ALPINE_GRAPH_SHA256 = "e64444808606ee4df2d445623fb25223b1fcaa9ef3c0d7199d05f2c68b8c7c68"
+# Re-pinned for bead enhancedchannelmanager-udo2d. Relative to e6444480...8c7c68
+# exactly one instruction changed: the gosu-builder base, golang 1.26.10 ->
+# 1.26.11-alpine3.24 (index ecb67f98...), the Go release fixing CVE-2026-97054.
+ALPINE_GRAPH_SHA256 = "7653cdc8a2ba83e0bdbcf428099661e75da29fb3a2a94d5788b6ff20bdef1f81"
 ALPINE_RESDET_DOCUMENT_SHA256 = "43b58514faeddd9bc81580c464a9d2097a5079fa7fca644e632b40536c66817e"
 
 

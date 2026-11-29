@@ -350,9 +350,9 @@ async def test_restore_failed_channel_error_is_the_safe_mapping(SessionLocal, st
 
 
 def test_no_engine_site_stores_raw_exception_text():
-    """ECM's own normalization engine failing is exempt (bvv0m's rule): it is
-    bound as ``normalization_failures`` / ``norm_initialization_error`` and
-    carries no upstream text."""
+    """ECM's own normalization engine failing keeps its text (bvv0m's rule),
+    scrubbed on write through ``redact_log_diagnostic`` since
+    enhancedchannelmanager-f88y3.2, so no site is exempt."""
     source = (Path(__file__).resolve().parents[2] / "channel_pipeline_engine.py").read_text()
     offenders = [
         line.strip() for line in source.splitlines()
@@ -360,7 +360,6 @@ def test_no_engine_site_stores_raw_exception_text():
             r"\"error\"\s*:\s*str\(|_error\s*=\s*str\((?:e|exc|err)\)|\{(?:e|exc|err)\}",
             line,
         )
-        and "norm_initialization_error = str(e)" not in line
     ]
     assert offenders == []
 

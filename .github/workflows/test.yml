@@ -81,12 +81,21 @@ jobs:
   backend:
     name: Backend Tests
     runs-on: ubuntu-latest
-    # A full combined run took 28m14s; another was still progressing at 30m.
-    # Include setup/runner variation while retaining a finite deadlock bound.
-    timeout-minutes: 45
+    # Hosted runner speed varies about 1.7x: identical trees ran 1569s and
+    # 2618s, and dev Tests run 46259012341 was cancelled at the old 45-minute
+    # bound (enhancedchannelmanager-4tckk). 60 is a stopgap that keeps a finite
+    # deadlock bound; the lasting fix (sharding) is tracked separately.
+    timeout-minutes: 60
     needs: [detect]
     if: ${{ !cancelled() }}
     steps:
+      # Ungated and cheap: every log records the runner's hardware class, so
+      # a slow run can be told apart from a slow change.
+      - name: Log runner CPUs
+        run: |
+          nproc
+          lscpu | head -20
+
       - name: Inert-only change, nothing for pytest to run
         if: needs.detect.outputs.code_paths_changed == 'false'
         run: |

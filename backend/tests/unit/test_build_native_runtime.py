@@ -80,8 +80,112 @@ def test_alpine_owned_go_path_is_version_checked_before_source_or_rpm_operations
             None,
             arch,
             go_binary=Path("/usr/local/go/bin/go"),
+            go_version=builder.SUSE_GO_VERSION,
         )
     assert len(commands) == 1
+
+
+# enhancedchannelmanager-udo2d hardening: no default compiler version. An
+# omitted go_version must fail loudly, never fall back to a vulnerable release.
+def test_validate_go_version_requires_an_explicit_keyword_go_version(builder):
+    with pytest.raises(TypeError):
+        builder.validate_go_version("go version go1.26.10 linux/amd64", "amd64")
+    with pytest.raises(TypeError):
+        builder.validate_go_version(
+            "go version go1.26.10 linux/amd64", "amd64", builder.SUSE_GO_VERSION
+        )
+    builder.validate_go_version(
+        "go version go1.26.10 linux/amd64", "amd64", go_version=builder.SUSE_GO_VERSION
+    )
+
+
+def test_gosu_requires_an_explicit_keyword_go_version(builder, tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        builder, "run", lambda *a, **k: pytest.fail("ran before argument binding")
+    )
+    with pytest.raises(TypeError):
+        builder._gosu(
+            {},
+            tmp_path,
+            tmp_path,
+            tmp_path,
+            {},
+            None,
+            "amd64",
+            go_binary=Path("/usr/local/go/bin/go"),
+        )
+
+
+def test_embedded_go_version_must_match_the_reviewed_release(builder):
+    binary = Path("/work/root/usr/local/bin/gosu")
+    builder.validate_embedded_go_version(
+        f"{binary}: go1.26.11\n\tpath\tgithub.com/tianon/gosu\n",
+        binary,
+        go_version="1.26.11",
+    )
+    for text in [
+        f"{binary}: go1.26.10\n\tpath\tgithub.com/tianon/gosu\n",
+        f"{binary}: go1.26.110\n",
+        f"{binary}: go1.26.11",
+        f"/other/gosu: go1.26.11\n",
+        "",
+    ]:
+        with pytest.raises(builder.BuildError, match="embedded Go version"):
+            builder.validate_embedded_go_version(text, binary, go_version="1.26.11")
+
+
+@pytest.mark.parametrize("embedded", ["go1.26.11", "go1.26.10"])
+def test_gosu_checks_the_binary_embedded_go_version(
+    builder, tmp_path, monkeypatch, embedded
+):
+    work, sources, root = tmp_path / "work", tmp_path / "sources", tmp_path / "root"
+    for path in (work, sources, root):
+        path.mkdir()
+    binary = root / "usr/local/bin/gosu"
+    modules = "".join(
+        json.dumps({"Path": name, "Version": version})
+        for name, version in builder.MODULES.items()
+    )
+
+    def fake_run(command, **kwargs):
+        if command[1:] == ["version"]:
+            return "go version go1.26.11 linux/amd64\n"
+        if command[1:4] == ["list", "-m", "-json"]:
+            return json.dumps({"Path": "github.com/tianon/gosu", "Main": True}) + modules
+        if command[1:3] == ["version", "-m"]:
+            assert command[3] == str(binary)
+            return f"{binary}: {embedded}\n\tpath\tgithub.com/tianon/gosu\n"
+        if command[0] == "/usr/bin/readelf":
+            return "There is no dynamic section in this file.\n"
+        if command[1:2] == ["env"]:
+            raise AssertionError("passed the embedded version check")
+        return ""
+
+    monkeypatch.setattr(builder, "run", fake_run)
+    monkeypatch.setattr(builder, "fetch_input", lambda *a: None)
+    monkeypatch.setattr(
+        builder, "safe_extract", lambda archive, target: target.mkdir()
+    )
+    monkeypatch.setattr(builder, "verify_program", lambda *a: {})
+    call = lambda: builder._gosu(  # noqa: E731
+        {},
+        work,
+        sources,
+        root,
+        {},
+        None,
+        "amd64",
+        go_binary=Path("/usr/local/go/bin/go"),
+        go_version="1.26.11",
+    )
+    if embedded == "go1.26.11":
+        # Past the check, the next step copies the extracted source tree.
+        with pytest.raises((AssertionError, FileNotFoundError, OSError)) as exc:
+            call()
+        assert "embedded Go version" not in str(exc.value)
+    else:
+        with pytest.raises(builder.BuildError, match="embedded Go version"):
+            call()
 
 
 @pytest.mark.parametrize("arch", ["amd64", "arm64"])
@@ -375,7 +479,9 @@ def test_environment_cannot_override_source_compiler_module_or_config_identity(
 )
 def test_wrong_or_vulnerable_compiler_never_passes(builder, version):
     with pytest.raises(builder.BuildError, match="Go.*version|architecture"):
-        builder.validate_go_version(version, "amd64")
+        builder.validate_go_version(
+            version, "amd64", go_version=builder.SUSE_GO_VERSION
+        )
 
 
 def test_native_program_version_and_arch_are_verified_before_pass(

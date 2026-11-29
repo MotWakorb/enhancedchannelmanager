@@ -292,8 +292,15 @@ def awk_env(request, tmp_path):
     bin_dir = tmp_path / f"awk-{request.param}"
     bin_dir.mkdir()
     # BusyBox dispatches on argv[0], so a symlink named awk selects its applet.
-    (bin_dir / "awk").symlink_to(binary)
-    return {"PATH": f"{bin_dir}:/usr/local/bin:/usr/bin:/bin"}
+    link = bin_dir / "awk"
+    link.symlink_to(binary)
+    try:
+        yield {"PATH": f"{bin_dir}:/usr/local/bin:/usr/bin:/bin"}
+    finally:
+        # The link points outside tmp_path; leave nothing for a results
+        # upload to follow (bead enhancedchannelmanager-nz8q4).
+        if link.is_symlink():
+            link.unlink()
 
 
 def _mountinfo(tmp_path, *lines):

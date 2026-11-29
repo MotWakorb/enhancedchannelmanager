@@ -52,6 +52,7 @@ from channel_pipeline_executor import (
     _action_error,
 )
 from channel_pipeline_sort import sort_channels_by_name
+from log_utils import redact_exception, redact_log_diagnostic
 from smart_sort_evaluator import (
     StreamFacts,
     health_deprioritization_category,
@@ -1539,7 +1540,7 @@ class ChannelPipelineEngine:
                 channel_names = [c.get("name", "<no name>") for c in self._existing_channels]
                 logger.debug("[AUTO-CREATE-ENGINE] Existing channel names: %s", channel_names)
         except Exception as e:
-            logger.exception("[AUTO-CREATE-ENGINE] Failed to load existing data: %s", e)
+            logger.error("[AUTO-CREATE-ENGINE] Failed to load existing data: %s", redact_exception(e))
             self._existing_channels = []
             self._existing_groups = []
 
@@ -1938,12 +1939,15 @@ class ChannelPipelineEngine:
                         stream.stream_name, group_ids=group_ids
                     ).normalized
                 except Exception as exc:
+                    # Local text, scrubbed on write: it is stored in
+                    # required_provider_blocks (enhancedchannelmanager-f88y3.2).
+                    normalization_error = redact_log_diagnostic(str(exc))
                     logger.warning(
                         "[AUTO-CREATE-ENGINE] Required-provider cohort normalization "
                         "failed for rule %s stream %s: %s",
-                        rule.id, stream.stream_id, exc,
+                        rule.id, stream.stream_id, normalization_error,
                     )
-                    normalization_failures.append((entry, str(exc)))
+                    normalization_failures.append((entry, normalization_error))
                     continue
             cohort_key = (rule.id, cohort_name)
             cohorts[cohort_key].append(entry)
@@ -2118,7 +2122,7 @@ class ChannelPipelineEngine:
                         auto_sync_group_ids.add(group_id)
                 logger.debug("[AUTO-CREATE-ENGINE] Found %s auto-sync group IDs", len(auto_sync_group_ids))
             except Exception as e:
-                logger.warning("[AUTO-CREATE-ENGINE] Failed to fetch auto-sync groups: %s", e)
+                logger.warning("[AUTO-CREATE-ENGINE] Failed to fetch auto-sync groups: %s", redact_log_diagnostic(str(e)))
 
         # Build word-boundary patterns for case-insensitive matching
         terms_lower = [t.lower() for t in excluded_terms if t]
@@ -2293,7 +2297,10 @@ class ChannelPipelineEngine:
                 else:
                     probed += 1
             except Exception as e:
-                logger.warning("[AUTO-CREATE-ENGINE] Failed to probe stream %s (%s): %s", stream_id, name, e)
+                logger.warning(
+                    "[AUTO-CREATE-ENGINE] Failed to probe stream %s (%s): %s",
+                    stream_id, name, redact_log_diagnostic(str(e)),
+                )
 
         tasks = [
             probe_one(sid, url, name)
@@ -2313,7 +2320,10 @@ class ChannelPipelineEngine:
                     if len(parts) == 2:
                         stream.resolution_height = int(parts[1])
                 except (ValueError, IndexError) as e:
-                    logger.debug("[AUTO-CREATE-ENGINE] Suppressed resolution parse error: %s", e)
+                    logger.debug(
+                        "[AUTO-CREATE-ENGINE] Suppressed resolution parse error: %s",
+                        redact_log_diagnostic(str(e)),
+                    )
 
         results["execution_log"].append({
             "stream_id": None,
@@ -2380,7 +2390,10 @@ class ChannelPipelineEngine:
                         if channel and "streams" not in channel:
                             channel["streams"] = await self.client.get_channel_streams(channel_id)
                     except Exception as e:
-                        logger.warning("[AUTO-CREATE-ENGINE] Failed to fetch channel %s for reorder: %s", channel_id, e)
+                        logger.warning(
+                            "[AUTO-CREATE-ENGINE] Failed to fetch channel %s for reorder: %s",
+                            channel_id, redact_log_diagnostic(str(e)),
+                        )
                 if not channel:
                     continue
 
@@ -2435,7 +2448,7 @@ class ChannelPipelineEngine:
                             logger.warning(
                                 "[AUTO-CREATE-ENGINE] Channel '%s': failed to "
                                 "fetch Smart Sort metadata for %s stream(s): %s",
-                                channel_name, len(missing_metadata), e,
+                                channel_name, len(missing_metadata), redact_log_diagnostic(str(e)),
                             )
 
                 # Some sort modes (e.g. stream_name) only need names, not probe stats.
@@ -2598,7 +2611,7 @@ class ChannelPipelineEngine:
                     except Exception as e:
                         logger.error(
                             "[AUTO-CREATE-ENGINE] Failed to reorder streams in '%s': %s",
-                            channel_name, e
+                            channel_name, redact_log_diagnostic(str(e)),
                         )
 
     async def _sort_channel_groups(
@@ -2994,15 +3007,24 @@ class ChannelPipelineEngine:
                 if has_enabled_group or has_name_mapping:
                     needs_norm = True
             except Exception as e:
-                logger.warning("[AUTO-CREATE-ENGINE] Failed to probe enabled normalization groups: %s", e)
+                logger.warning(
+                    "[AUTO-CREATE-ENGINE] Failed to probe enabled normalization groups: %s",
+                    redact_log_diagnostic(str(e)),
+                )
         if needs_norm:
             try:
                 from normalization_engine import get_normalization_engine
                 session = get_session()
                 norm_engine = get_normalization_engine(session)
             except Exception as e:
-                logger.warning("[AUTO-CREATE-ENGINE] Failed to initialize normalization engine: %s", e)
-                norm_initialization_error = str(e)
+                # Local text, but scrubbed on write: it is stored in
+                # required_provider_blocks and the execution log
+                # (enhancedchannelmanager-f88y3.2).
+                norm_initialization_error = redact_log_diagnostic(str(e))
+                logger.warning(
+                    "[AUTO-CREATE-ENGINE] Failed to initialize normalization engine: %s",
+                    norm_initialization_error,
+                )
 
         # Initialize evaluator (with normalization engine for normalized_name_in_group conditions)
         evaluator = ConditionEvaluator(self._existing_channels, self._existing_groups,
@@ -3054,7 +3076,7 @@ class ChannelPipelineEngine:
                     profiles
                 )
             except Exception as e:
-                logger.warning("[AUTO-CREATE-ENGINE] Failed to fetch channel profiles: %s", e)
+                logger.warning("[AUTO-CREATE-ENGINE] Failed to fetch channel profiles: %s", redact_log_diagnostic(str(e)))
                 all_profile_ids = None
                 channel_profile_membership = {}
 
@@ -3077,12 +3099,15 @@ class ChannelPipelineEngine:
                 epg_data = await self.client.get_epg_data()
                 logger.debug("[AUTO-CREATE-ENGINE] Fetched %s EPG data entries for assign_epg resolution", len(epg_data))
             except Exception as e:
-                logger.warning("[AUTO-CREATE-ENGINE] Failed to fetch EPG data for assign_epg: %s", e)
+                logger.warning(
+                    "[AUTO-CREATE-ENGINE] Failed to fetch EPG data for assign_epg: %s",
+                    redact_log_diagnostic(str(e)),
+                )
             try:
                 epg_sources = await self.client.get_epg_sources()
                 logger.debug("[AUTO-CREATE-ENGINE] Fetched %s EPG sources", len(epg_sources))
             except Exception as e:
-                logger.warning("[AUTO-CREATE-ENGINE] Failed to fetch EPG sources: %s", e)
+                logger.warning("[AUTO-CREATE-ENGINE] Failed to fetch EPG sources: %s", redact_log_diagnostic(str(e)))
 
         # Build stream_id -> m3u_account_id map for smart sort M3U priority lookups,
         # and a set of operator-added custom stream IDs (Dispatcharr is_custom) for
@@ -3447,7 +3472,7 @@ class ChannelPipelineEngine:
                             "[AUTO-CREATE-ENGINE] Rule '%s' sort_regex "
                             "failed to compile (%s); falling back to "
                             "unsorted order for stream_name_regex",
-                            rule.name, e,
+                            rule.name, redact_log_diagnostic(str(e)),
                         )
                 # Extract potentially regex-heavy keys cooperatively; list.sort
                 # itself cannot await. Keep its stable ordering for equal keys.
@@ -4096,7 +4121,7 @@ class ChannelPipelineEngine:
                     "[AUTO-CREATE] Run peak RSS: %.1f MiB", peak_rss_mib
                 )
             except Exception as e:  # pragma: no cover — getrusage is best-effort
-                logger.debug("[AUTO-CREATE] Could not read peak RSS: %s", e)
+                logger.debug("[AUTO-CREATE] Could not read peak RSS: %s", redact_log_diagnostic(str(e)))
             logger.info(
                 "[AUTO-CREATE] Run size summary: streams_evaluated=%s "
                 "streams_matched=%s channels_created=%s "
@@ -4122,8 +4147,11 @@ class ChannelPipelineEngine:
             # False returns are already logged by the existing flush helper.
             try:
                 executor._flush_journal_buffer()
-            except BaseException:  # Preserve the primary unwinding error, even cancellation.
-                logger.exception("[AUTO-CREATE-ENGINE] Failed to flush buffered merge journal during pipeline cleanup")
+            except BaseException as flush_err:  # Preserve the primary unwinding error, even cancellation.
+                logger.error(
+                    "[AUTO-CREATE-ENGINE] Failed to flush buffered merge journal during pipeline cleanup: %s",
+                    redact_exception(flush_err),
+                )
                 if not processing_failed:
                     raise
 
@@ -4164,7 +4192,7 @@ class ChannelPipelineEngine:
         except Exception as e:
             logger.warning(
                 "[EVENT-SYNC] staleness lookup failed (%s) — stream-name "
-                "freshness unknown for this run", e,
+                "freshness unknown for this run", redact_log_diagnostic(str(e)),
             )
 
         secondary_streams: list = []
@@ -4354,7 +4382,7 @@ class ChannelPipelineEngine:
                     logger.warning(
                         "[EVENT-SYNC] Pre-refresh: failed to resolve provider "
                         "accounts for whole-group scopes (%s) — those groups' "
-                        "providers will not be pre-refreshed", e,
+                        "providers will not be pre-refreshed", redact_log_diagnostic(str(e)),
                     )
                     by_provider = {}
                 provider_cache["by_provider"] = by_provider
@@ -4658,7 +4686,7 @@ class ChannelPipelineEngine:
                 logger.warning(
                     "[EVENT-SYNC] Failed to load rules for cross-rule "
                     "pre-flight context (%s) — pre-flight messages fall "
-                    "back to the generic advice", e,
+                    "back to the generic advice", redact_log_diagnostic(str(e)),
                 )
 
         # Provider display names, fetched once for the whole phase.
@@ -4667,7 +4695,8 @@ class ChannelPipelineEngine:
         except Exception as e:
             logger.warning(
                 "[EVENT-SYNC] Failed to fetch M3U accounts for provider "
-                "names (journal provenance will carry provider=None): %s", e,
+                "names (journal provenance will carry provider=None): %s",
+                redact_log_diagnostic(str(e)),
             )
             accounts = []
         account_names = {a.get("id"): a.get("name") for a in accounts}
@@ -4685,7 +4714,7 @@ class ChannelPipelineEngine:
             logger.warning(
                 "[EVENT-SYNC] Failed to fetch group settings for override "
                 "resolution (%s) — master fetch uses the configured group id "
-                "as-is", e,
+                "as-is", redact_log_diagnostic(str(e)),
             )
             all_group_settings = {}
 
@@ -4871,7 +4900,7 @@ class ChannelPipelineEngine:
                     "decisions/exclusions (%s) — running without them; "
                     "accepted pairings will not auto-attach and operator "
                     "exclusions will not suppress this run",
-                    rule.name, rule.id, e,
+                    rule.name, rule.id, redact_log_diagnostic(str(e)),
                 )
 
             effective_master_group_id = resolve_effective_master_group_id(
@@ -5209,7 +5238,8 @@ class ChannelPipelineEngine:
                                     "resolve M3U accounts for %s master "
                                     "stream(s) (%s) — they score priority 0 "
                                     "in this run's stream reorder",
-                                    rule.name, rule.id, len(uncovered), e,
+                                    rule.name, rule.id, len(uncovered),
+                                    redact_log_diagnostic(str(e)),
                                 )
 
             # Attach-cap overage: WARN surface on the execution record
@@ -5778,7 +5808,10 @@ class ChannelPipelineEngine:
                 else:
                     probed += 1
             except Exception as e:
-                logger.warning("[AUTO-CREATE-ENGINE] Pass 6: failed to probe stream %s (%s): %s", stream_id, name, e)
+                logger.warning(
+                    "[AUTO-CREATE-ENGINE] Pass 6: failed to probe stream %s (%s): %s",
+                    stream_id, name, redact_log_diagnostic(str(e)),
+                )
 
         tasks = [
             probe_one(sid, url, name)
@@ -6634,7 +6667,7 @@ class ChannelPipelineEngine:
                 session.commit()
         except Exception as e:
             session.rollback()
-            logger.exception("[AUTO-CREATE-ENGINE] Failed to sync managed channel IDs: %s", e)
+            logger.error("[AUTO-CREATE-ENGINE] Failed to sync managed channel IDs: %s", redact_exception(e))
         finally:
             session.close()
 
@@ -6916,7 +6949,7 @@ class ChannelPipelineEngine:
                 "[AUTO-CREATE-ENGINE] Failed to capture pre-run snapshot for "
                 "execution_id=%s; run proceeds WITHOUT a snapshot (legacy "
                 "rollback still available): %s",
-                execution_id, e,
+                execution_id, redact_log_diagnostic(str(e)),
             )
 
     async def _record_conflict(
@@ -6985,7 +7018,10 @@ class ChannelPipelineEngine:
                 await self.client.delete_channel_group(entity_id)
                 logger.info("[AUTO-CREATE-ENGINE] Deleted group %s (%s)", entity_id, entity.get('name'))
         except Exception as e:
-            logger.error("[AUTO-CREATE-ENGINE] Failed to rollback %s %s: %s", entity_type, entity_id, e)
+            logger.error(
+                "[AUTO-CREATE-ENGINE] Failed to rollback %s %s: %s",
+                entity_type, entity_id, redact_log_diagnostic(str(e)),
+            )
 
     async def _rollback_modified_entity(self, entity: dict):
         """Rollback a modified entity by restoring its previous state.
@@ -7005,7 +7041,10 @@ class ChannelPipelineEngine:
                 await self.client.update_channel(entity_id, previous)
                 logger.info("[AUTO-CREATE-ENGINE] Restored channel %s to previous state", entity_id)
         except Exception as e:
-            logger.error("[AUTO-CREATE-ENGINE] Failed to restore %s %s: %s", entity_type, entity_id, e)
+            logger.error(
+                "[AUTO-CREATE-ENGINE] Failed to restore %s %s: %s",
+                entity_type, entity_id, redact_log_diagnostic(str(e)),
+            )
 
     @staticmethod
     def _added_stream_ids(before_value: dict | None, after_value: dict | None) -> list[int]:
@@ -7069,7 +7108,7 @@ class ChannelPipelineEngine:
         except Exception as e:
             logger.warning(
                 "[AUTO-CREATE-ENGINE] Journal read failed for surgical-"
-                "coverage check of execution %s: %s", execution.id, e,
+                "coverage check of execution %s: %s", execution.id, redact_log_diagnostic(str(e)),
             )
             return False
 
@@ -7110,7 +7149,7 @@ class ChannelPipelineEngine:
         except Exception as e:
             logger.warning(
                 "[AUTO-CREATE-ENGINE] Journal read failed for surgical unmerge "
-                "of execution %s: %s", execution_id, e,
+                "of execution %s: %s", execution_id, redact_log_diagnostic(str(e)),
             )
             return False, 0
 
@@ -7159,7 +7198,7 @@ class ChannelPipelineEngine:
             except Exception as e:
                 logger.error(
                     "[AUTO-CREATE-ENGINE] Surgical unmerge failed for channel %s: %s",
-                    channel_id, e,
+                    channel_id, redact_log_diagnostic(str(e)),
                 )
 
         return True, channels_touched
@@ -7209,7 +7248,7 @@ def _pipeline_resolution_height(stats: dict | None) -> int | None:
         parts = resolution.split("x")
         return int(parts[1]) if len(parts) == 2 else None
     except (ValueError, IndexError) as exc:
-        logger.debug("[AUTO-CREATE-ENGINE] Suppressed resolution parse error: %s", exc)
+        logger.debug("[AUTO-CREATE-ENGINE] Suppressed resolution parse error: %s", redact_log_diagnostic(str(exc)))
         return None
 
 
@@ -7453,7 +7492,7 @@ def _resolution_height_from_stats(stats: dict | None) -> int:
         if len(parts) == 2:
             return int(parts[1])
     except (ValueError, IndexError) as e:
-        logger.debug("[AUTO-CREATE-ENGINE] Suppressed resolution parse error: %s", e)
+        logger.debug("[AUTO-CREATE-ENGINE] Suppressed resolution parse error: %s", redact_log_diagnostic(str(e)))
     return 0
 
 
@@ -7813,7 +7852,10 @@ async def _auto_rename_after_renumber(
         try:
             channel = await client.get_channel(channel_id)
         except Exception as e:
-            logger.warning("[AUTO-CREATE-ENGINE] Failed to fetch channel %s for renumbering: %s", channel_id, e)
+            logger.warning(
+                "[AUTO-CREATE-ENGINE] Failed to fetch channel %s for renumbering: %s",
+                channel_id, redact_log_diagnostic(str(e)),
+            )
             continue
 
         old_number = channel.get("channel_number")
@@ -7839,7 +7881,10 @@ async def _auto_rename_after_renumber(
                     )
                     renamed += 1
                 except Exception as e:
-                    logger.warning("[AUTO-CREATE-ENGINE] Failed to rename channel %s: %s", channel_id, e)
+                    logger.warning(
+                        "[AUTO-CREATE-ENGINE] Failed to rename channel %s: %s",
+                        channel_id, redact_log_diagnostic(str(e)),
+                    )
 
     return renamed
 

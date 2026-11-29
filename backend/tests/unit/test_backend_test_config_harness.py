@@ -61,9 +61,16 @@ def test_backend_ci_uses_harness_root_and_bounded_timeout():
         (REPO_ROOT / ".github/workflows/test.yml").read_text(encoding="utf-8")
     )
     backend = workflow["jobs"]["backend"]
-    # A recorded full run took 28m14s; another was still progressing at the
-    # old 30-minute deadline. Allow setup/runner variation, but remain bounded.
-    assert backend["timeout-minutes"] == 45
+    # Runner speed varies about 1.7x: identical trees ran 1569s and 2618s,
+    # and dev Tests run 46259012341 was cancelled at the old 45-minute bound
+    # (enhancedchannelmanager-4tckk). 60 is a stopgap that stays bounded; the
+    # lasting fix (sharding) is tracked separately.
+    assert backend["timeout-minutes"] == 60
+    # Every log records the runner's hardware class, on both verdicts, before
+    # any other step. It is cheap and ungated by design.
+    first = backend["steps"][0]
+    assert "if" not in first and "uses" not in first
+    assert "nproc" in first["run"] and "lscpu" in first["run"]
     pytest_step = next(step for step in backend["steps"] if step.get("id") == "pytest")
     assert pytest_step["env"]["ECM_TEST_CONFIG_ROOT"] == "${{ runner.temp }}"
     assert "CONFIG_DIR" not in pytest_step["env"]

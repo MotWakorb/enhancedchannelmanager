@@ -554,21 +554,10 @@
         "jobs",
         "backend",
         "steps",
-        0,
-        "if"
-      ],
-      "value": "needs.detect.outputs.code_paths_changed == 'false'"
-    },
-    {
-      "file": "test.yml",
-      "path": [
-        "jobs",
-        "backend",
-        "steps",
         1,
         "if"
       ],
-      "value": "needs.detect.outputs.code_paths_changed != 'false'"
+      "value": "needs.detect.outputs.code_paths_changed == 'false'"
     },
     {
       "file": "test.yml",
@@ -634,7 +623,7 @@
         7,
         "if"
       ],
-      "value": "always() && needs.detect.outputs.code_paths_changed != 'false'"
+      "value": "needs.detect.outputs.code_paths_changed != 'false'"
     },
     {
       "file": "test.yml",
@@ -654,6 +643,17 @@
         "backend",
         "steps",
         9,
+        "if"
+      ],
+      "value": "always() && needs.detect.outputs.code_paths_changed != 'false'"
+    },
+    {
+      "file": "test.yml",
+      "path": [
+        "jobs",
+        "backend",
+        "steps",
+        10,
         "if"
       ],
       "value": "always() && needs.detect.outputs.code_paths_changed != 'false'"
@@ -999,7 +999,7 @@
         "jobs",
         "backend",
         "steps",
-        7,
+        8,
         "continue-on-error"
       ],
       "value": true

@@ -20,6 +20,7 @@ from alpine_owned_apk_v3 import relative
 from alpine_source_inputs import InputError, require
 from build_alpine_codecs import load_recipe as codecs_recipe
 from build_alpine_ffmpeg import load_recipe as ffmpeg_recipe
+from build_alpine_gosu import go_source_name
 from build_alpine_gosu import load_recipe as gosu_recipe
 from build_alpine_jxl import load_recipe as jxl_recipe
 from build_alpine_resdet import source_input as resdet_input
@@ -355,7 +356,7 @@ def verify_sources(root: Path, records: dict) -> dict:
             (base / "ffmpeg/ffmpeg-8.1.3.tar.xz", ffmpeg["ffmpeg"]),
             (base / "ffmpeg/ffmpeg-8.1.3.tar.xz.asc", ffmpeg["ffmpeg"]["signature"]),
             (base / "gosu/gosu.tar.gz", gosu["gosu"]),
-            (base / "gosu/go1.26.10.src.tar.gz", gosu["go_source"]),
+            (base / "gosu" / go_source_name(gosu), gosu["go_source"]),
             (base / "resdet/resdet.tar.gz", resdet),
         ]
     )
