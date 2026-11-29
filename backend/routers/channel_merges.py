@@ -97,6 +97,7 @@ from auth import RequireAdminIfEnabled, RequireAuthIfEnabled
 from config import get_settings
 from database import get_session
 from dispatcharr_client import get_client
+from log_utils import redact_log_diagnostic
 from models import PendingMerge, PendingMergeJournal
 from observability import get_metric
 # The ONE journal writer, which CHECKS both of `journal`'s return values (bead
@@ -107,6 +108,11 @@ from services.dedup_matcher import CONFIDENCE_FLOOR, find_candidate, MatchResult
 from services.m3u_dedup_hook import enqueue_pending_merge
 
 logger = logging.getLogger(__name__)
+
+# Fixed 500 details (enhancedchannelmanager-bvv0m). The exception text is
+# logged scrubbed, never returned.
+_CHANNEL_FETCH_FAILED = "Failed to fetch channels from Dispatcharr."
+_MATCHER_FAILED = "Duplicate matching failed."
 
 router = APIRouter(prefix="/api/channel-merges", tags=["Channel Merges"])
 
@@ -775,8 +781,13 @@ async def get_dedup_candidates(
             channel_group=group_id,
         )
     except Exception as e:
-        logger.warning("[CHANNEL-MERGES] Failed to fetch channels from Dispatcharr: %s", e)
-        raise HTTPException(status_code=500, detail=str(e))
+        # The httpx text names the internal Dispatcharr URL and the query
+        # (enhancedchannelmanager-bvv0m): log it scrubbed, return fixed text.
+        logger.warning(
+            "[CHANNEL-MERGES] Failed to fetch channels from Dispatcharr: %s",
+            redact_log_diagnostic(str(e)),
+        )
+        raise HTTPException(status_code=500, detail=_CHANNEL_FETCH_FAILED)
 
     results = channels_data.get("results", [])
 
@@ -798,8 +809,10 @@ async def get_dedup_candidates(
     try:
         match: MatchResult | None = find_candidate(stream_name, candidates, threshold)
     except Exception as e:
-        logger.warning("[CHANNEL-MERGES] Matcher raised unexpectedly: %s", e)
-        raise HTTPException(status_code=500, detail=str(e))
+        logger.warning(
+            "[CHANNEL-MERGES] Matcher raised unexpectedly: %s", redact_log_diagnostic(str(e))
+        )
+        raise HTTPException(status_code=500, detail=_MATCHER_FAILED)
     finally:
         duration = time.perf_counter() - start
         try:
@@ -914,9 +927,9 @@ async def enqueue_pending_merge_endpoint(
     except Exception as e:
         logger.warning(
             "[CHANNEL-MERGES] enqueue: failed to fetch channels from "
-            "Dispatcharr: %s", e,
+            "Dispatcharr: %s", redact_log_diagnostic(str(e)),
         )
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail=_CHANNEL_FETCH_FAILED)
 
     results = channels_data.get("results", [])
     candidates: list[tuple[str, str]] = [
@@ -941,8 +954,10 @@ async def enqueue_pending_merge_endpoint(
             stream_name, candidates, CONFIDENCE_FLOOR
         )
     except Exception as e:
-        logger.warning("[CHANNEL-MERGES] enqueue: matcher raised: %s", e)
-        raise HTTPException(status_code=500, detail=str(e))
+        logger.warning(
+            "[CHANNEL-MERGES] enqueue: matcher raised: %s", redact_log_diagnostic(str(e))
+        )
+        raise HTTPException(status_code=500, detail=_MATCHER_FAILED)
 
     if match is None:
         # No candidate above the floor: nothing to queue. The caller proceeds

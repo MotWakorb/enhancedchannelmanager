@@ -31,6 +31,7 @@ from auth.dependencies import require_authenticated_human_admin
 from concurrency import run_cpu_bound
 from database import get_session
 from dispatcharr_client import get_client
+from log_utils import redact_log_diagnostic
 from services.dedup_matcher import (
     NameCleanMode,
     is_admissible,
@@ -77,6 +78,33 @@ _BACKGROUND_TASKS: set[asyncio.Task] = set()
 _MCP_PLANNED_RUN_LOCK = asyncio.Lock()
 
 logger = logging.getLogger(__name__)
+
+# Fixed 500 details for the read-only preview fetches
+# (enhancedchannelmanager-bvv0m). httpx text names the internal Dispatcharr URL
+# and the query, so it is logged scrubbed and never returned.
+_CHANNEL_FETCH_FAILED = "Failed to fetch channels from Dispatcharr."
+_STREAM_FETCH_FAILED = "Failed to fetch streams from Dispatcharr."
+
+# Scrub-on-read budget for an executions response (bvv0m). Measured on the
+# dev box: about 11 us per string plus about 65 ns per character (500 short
+# failed entries, 1,001 strings: 11 ms; 20 entries of 16,000-character HTML,
+# 320 kB: 20 ms; the 500-entry 16k HTML worst case, 8 MB: 0.5 s). Under both
+# limits the scrub costs at most about 35 ms and runs inline. A thread hop
+# lets other loop work run first: an execution poll that hopped returned
+# after a short pipeline evaluation had already finished
+# (test_pipeline_responsiveness). Over either limit it goes to the CPU pool.
+_INLINE_SCRUB_MAX_STRINGS = 2_000
+_INLINE_SCRUB_MAX_CHARS = 200_000
+
+
+async def _scrub_execution_payloads(payloads: list) -> list:
+    """Scrub executions-API payloads, inline when small, else off the loop."""
+    from models import execution_scrub_workload, scrub_execution_payloads
+
+    strings, chars = execution_scrub_workload(payloads)
+    if strings > _INLINE_SCRUB_MAX_STRINGS or chars > _INLINE_SCRUB_MAX_CHARS:
+        return await run_cpu_bound(scrub_execution_payloads, payloads)
+    return scrub_execution_payloads(payloads)
 
 # NOTE (enhancedchannelmanager-dl0kk): route handler function names in this
 # module (get_auto_creation_rules, create_auto_creation_rule,
@@ -1711,6 +1739,25 @@ def _create_pending_execution(
         session.close()
 
 
+def _safe_failure_message(error: BaseException) -> str:
+    """``"<ExceptionType>: <text>"`` for a failed run's ``error_message``,
+    built at write time without raw upstream text (bvv0m).
+
+    The text is the ``upstream_error_detail`` mapping when the exception
+    carries a Dispatcharr status, otherwise the exception text through
+    ``scrub_upstream_error_text`` (URLs dropped, credentials masked), so local
+    failures stay readable. A scrub failure gives a fixed message.
+    """
+    from dispatcharr_client import scrub_upstream_error_text, upstream_error_detail
+
+    try:
+        detail = upstream_error_detail(error) if isinstance(error, Exception) else None
+        text = detail or scrub_upstream_error_text(str(error))
+    except Exception:  # noqa: BLE001 - never fall back to the raw text
+        text = "see the server log for details."
+    return f"{type(error).__name__}: {text}"
+
+
 def _mark_execution_failed(
     execution_id: int, error: BaseException, *, partial_replay: dict | None = None,
 ) -> None:
@@ -1737,7 +1784,7 @@ def _mark_execution_failed(
                 if execution.started_at else 0.0
             )
             execution.status = "failed"
-            execution.error_message = f"{type(error).__name__}: {error}"
+            execution.error_message = _safe_failure_message(error)
             selected_state = execution.get_selected_rule_outcome_state()
             if selected_state["integrity"] == "valid":
                 terminal = {
@@ -2590,9 +2637,11 @@ async def get_auto_creation_executions(
 
             execution_dicts = []
             for e in executions:
-                d = e.to_dict()
+                d = e.to_dict(scrub=False)
                 d["has_snapshot"] = e.id in snapshotted_ids
                 execution_dicts.append(d)
+            # Scrub on read (bvv0m): older rows can hold long raw upstream text.
+            execution_dicts = await _scrub_execution_payloads(execution_dicts)
 
             return {
                 "executions": execution_dicts,
@@ -2692,7 +2741,7 @@ async def get_auto_creation_execution(
     """Get details of a specific execution."""
     logger.debug("[AUTO-CREATE] GET /executions/%s", execution_id)
     try:
-        from models import ChannelPipelineExecution, ChannelPipelineConflict
+        from models import ChannelPipelineConflict, ChannelPipelineExecution
         session = get_session()
         try:
             execution = session.query(ChannelPipelineExecution).filter(
@@ -2701,7 +2750,7 @@ async def get_auto_creation_execution(
             if not execution:
                 raise HTTPException(status_code=404, detail="Execution not found")
 
-            result = execution.to_dict(include_entities=include_entities)
+            result = execution.to_dict(include_entities=include_entities, scrub=False)
             if include_log:
                 execution_log = execution.get_execution_log()
                 categories = _parse_execution_log_categories(log_categories)
@@ -2742,6 +2791,9 @@ async def get_auto_creation_execution(
             ).all()
             result["conflicts"] = [c.to_dict() for c in conflicts]
 
+            # Scrub on read (bvv0m), log page only: older rows hold raw
+            # upstream text, and the stored row is not rewritten.
+            (result,) = await _scrub_execution_payloads([result])
             return result
         finally:
             session.close()
@@ -3667,8 +3719,10 @@ async def preview_fuzzy_matches(
             if truncated:
                 break
     except Exception as e:
-        logger.warning("[AUTO-CREATE] fuzzy-preview channel fetch failed: %s", e)
-        raise HTTPException(status_code=500, detail=str(e))
+        logger.warning(
+            "[AUTO-CREATE] fuzzy-preview channel fetch failed: %s", redact_log_diagnostic(str(e))
+        )
+        raise HTTPException(status_code=500, detail=_CHANNEL_FETCH_FAILED)
 
     # --- Fetch streams in the scoped groups (capped) ---
     streams: list[dict] = []
@@ -3695,8 +3749,10 @@ async def preview_fuzzy_matches(
                     break
                 spage += 1
     except Exception as e:
-        logger.warning("[AUTO-CREATE] fuzzy-preview stream fetch failed: %s", e)
-        raise HTTPException(status_code=500, detail=str(e))
+        logger.warning(
+            "[AUTO-CREATE] fuzzy-preview stream fetch failed: %s", redact_log_diagnostic(str(e))
+        )
+        raise HTTPException(status_code=500, detail=_STREAM_FETCH_FAILED)
 
     # Build the candidate (channel) list scoped to the allowed groups and the
     # per-candidate tvg_id map for the override rung.
@@ -3910,8 +3966,10 @@ async def _fetch_and_resolve_event_sync(
                 break
             cpage += 1
     except Exception as e:
-        logger.warning("[EVENT-SYNC] master-channel fetch failed: %s", e)
-        raise HTTPException(status_code=500, detail=str(e))
+        logger.warning(
+            "[EVENT-SYNC] master-channel fetch failed: %s", redact_log_diagnostic(str(e))
+        )
+        raise HTTPException(status_code=500, detail="Failed to fetch master channels from Dispatcharr.")
 
     # Identity name -> current channel id, re-resolved on THIS call (stateless
     # recompute; the matcher never sees ids). bead parse-from-stream: identity
@@ -3922,8 +3980,10 @@ async def _fetch_and_resolve_event_sync(
             bool(config.get("parse_master_from_stream")),
         )
     except Exception as e:
-        logger.warning("[EVENT-SYNC] master identity build failed: %s", e)
-        raise HTTPException(status_code=500, detail=str(e))
+        logger.warning(
+            "[EVENT-SYNC] master identity build failed: %s", redact_log_diagnostic(str(e))
+        )
+        raise HTTPException(status_code=500, detail="Failed to resolve master channel identities.")
     master_names = sorted(name_to_id)
 
     # Master-group reality echo (bead at41p) — when master_group_id and the
@@ -4067,8 +4127,8 @@ async def _fetch_and_resolve_event_sync(
     except HTTPException:
         raise
     except Exception as e:
-        logger.warning("[EVENT-SYNC] stream fetch failed: %s", e)
-        raise HTTPException(status_code=500, detail=str(e))
+        logger.warning("[EVENT-SYNC] stream fetch failed: %s", redact_log_diagnostic(str(e)))
+        raise HTTPException(status_code=500, detail=_STREAM_FETCH_FAILED)
 
     # bead 6xxmp: stream ids already on a master channel — the resolver drops
     # the master group's own already-attached streams so preview's would-attach
@@ -4229,8 +4289,8 @@ async def preview_event_sync(
             other_master_rules=other_master_rules,
         )
     except Exception as e:
-        logger.warning("[EVENT-SYNC] preview pre-flight failed: %s", e)
-        raise HTTPException(status_code=500, detail=str(e))
+        logger.warning("[EVENT-SYNC] preview pre-flight failed: %s", redact_log_diagnostic(str(e)))
+        raise HTTPException(status_code=500, detail="Event Sync pre-flight failed.")
 
     # Follow a Channel Group Override: when the master group is an auto-synced
     # SOURCE, Dispatcharr places its channels in the override TARGET group, so

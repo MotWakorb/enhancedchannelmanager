@@ -639,7 +639,7 @@
     {
       "executable": false,
       "path": "backend/channel_pipeline_executor.py",
-      "sha256": "75e4675b769fce50d90f6d51c39c4d83840f0e36b932fe84f6360c88fbf32842",
+      "sha256": "8ca663fee6228f1111be2f8a81eec2922c191627a9464dfb16316aa4e03fcdd9",
       "type": "file"
     },
     {
@@ -924,7 +924,7 @@
     {
       "executable": false,
       "path": "backend/dispatcharr_client.py",
-      "sha256": "ed61dfb349d523aa9cb956096508211c14defc608dfa5de856e42684f972005b",
+      "sha256": "36fa8bc1f73a82bb9a5f5473aee1f8f0420efe520fb821452e4f243167cb7103",
       "type": "file"
     },
     {
@@ -1014,7 +1014,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "9e24ada21806f51055054050c662ddd92df10cd7882652aa3f87bcfa7c894d5b",
+      "sha256": "015c1f42470b658d25e6c4abb57a3dcf240fe766e9053e0f682893423936cbbc",
       "type": "file"
     },
     {
@@ -1032,7 +1032,7 @@
     {
       "executable": false,
       "path": "backend/models.py",
-      "sha256": "ae80e66b12d4a86abe43e48a17aeada90649d10f1a03508fefc7117e44d38c56",
+      "sha256": "e0a4c72bd9c4700835350b577c09fe28d9751bbf40649a01e5b454866fae516f",
       "type": "file"
     },
     {
@@ -1140,7 +1140,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "fea79b1053c367d043950509f0cbfe528c85e112be3c0943239d2a37fb8b0350",
+      "sha256": "9d35ba493f088ba0c14bc74162048271805dad733b0279497245bb00a4a6fc31",
       "type": "file"
     },
     {
@@ -1152,13 +1152,13 @@
     {
       "executable": false,
       "path": "backend/routers/channel_merges.py",
-      "sha256": "2aac0cb2c96d27be5854f737593381ddb9f32a2745c968c14c5ec3391118e853",
+      "sha256": "33b60a90f83b720f94e484f450f1b588e686416b8035812cc5d1a2631e58debb",
       "type": "file"
     },
     {
       "executable": false,
       "path": "backend/routers/channel_pipeline.py",
-      "sha256": "d08437030deeaeef35ad4e9cdef0837fdfafa66e87b63889486bd4502c862163",
+      "sha256": "ca1e06fbdbc0f7a0caa14394ec06a0a0a92d57ab94c1dc549629ee8ceadb816a",
       "type": "file"
     },
     {
@@ -1848,7 +1848,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "f2cace383ce7752043ec4e0d73cb56b8bf9337190c33d6e79a026d60ae1ebc98",
+      "sha256": "3d78aa1f7f4311795ac8ba686ff2b4fb5dfd43c67f01c49d1ef9c8a4a0fe1be5",
       "type": "file"
     },
     {
@@ -7498,5 +7498,23 @@
     "previous_manifest_sha256": "9e752003cbf0d0e21a98258625b1cc38ac5a1e41cca7fa1da2bb84bef2f85844",
     "scope": "Write every export YAML dump with yaml.safe_dump (DBAS backup categories, the legacy YAML export, the scheduled YAML backup, and the auto-creation rules, debug bundle, dummy EPG, normalization and tags exports) and dump settings in JSON mode, so an Enum, Path, Decimal or UUID value fails the backup or export loudly instead of writing a !!python tag the restore refuses, and refuse a restore or preview whose category cannot be parsed as YAML instead of restoring it as empty; docs and backend tests are outside the inventoried trees, so only the touched backend sources and the version touchpoints move.",
     "version": "0.18.2-0109"
+  },
+  "pipeline_error_redaction_update": {
+    "added_files": [],
+    "base_commit": "bb168f84b95ba747bdee5d1ac1723357344a2278",
+    "bead": "enhancedchannelmanager-bvv0m",
+    "changed_files": {
+      "backend/channel_pipeline_executor.py": "75e4675b769fce50d90f6d51c39c4d83840f0e36b932fe84f6360c88fbf32842",
+      "backend/dispatcharr_client.py": "ed61dfb349d523aa9cb956096508211c14defc608dfa5de856e42684f972005b",
+      "backend/main.py": "9e24ada21806f51055054050c662ddd92df10cd7882652aa3f87bcfa7c894d5b",
+      "backend/models.py": "ae80e66b12d4a86abe43e48a17aeada90649d10f1a03508fefc7117e44d38c56",
+      "backend/routers/backup.py": "fea79b1053c367d043950509f0cbfe528c85e112be3c0943239d2a37fb8b0350",
+      "backend/routers/channel_merges.py": "2aac0cb2c96d27be5854f737593381ddb9f32a2745c968c14c5ec3391118e853",
+      "backend/routers/channel_pipeline.py": "d08437030deeaeef35ad4e9cdef0837fdfafa66e87b63889486bd4502c862163",
+      "frontend/package.json": "f2cace383ce7752043ec4e0d73cb56b8bf9337190c33d6e79a026d60ae1ebc98"
+    },
+    "previous_manifest_sha256": "4b6837ba471823267ae4b2b4a6c110745ed076ef8db003de2e68520445f51107",
+    "scope": "Build every pipeline executor action error from the safe Dispatcharr mapping or a fixed message instead of str(e), scrub stored execution rows (error_message, execution_log, failed_actions, details, dry_run_results, event_sync_summary) when the API returns them off the event loop, sweep registered secrets before cutting a long stored error, and replace the ten detail=str(e) 500s in channel_merges and channel_pipeline with fixed details; docs and backend tests are outside the inventoried trees, so only the touched backend sources and the version touchpoints move.",
+    "version": "0.18.2-0110"
   }
 }

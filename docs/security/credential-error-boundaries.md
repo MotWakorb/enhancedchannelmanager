@@ -113,7 +113,69 @@ lookalike characters in keys or separators, the short Xtream Codes form
 `host/<user>/<pass>/<id>` with no `/live/`-style segment, and an unlabelled
 secret in free text that was never registered with the process scrubber.
 
+## Pipeline execution errors and preview 500 details
+
+Fixes: `enhancedchannelmanager-bvv0m`.
+
+The pipeline executor no longer stores `str(e)` as a failed action's `error`.
+That text was `"Channel creation failed: 400 - <raw Dispatcharr body>"` for a
+create, or httpx `raise_for_status` text naming the internal Dispatcharr URL,
+and it flowed into `failed_actions`, the persisted `execution_log`, the
+`error_message` summary and the Event Sync cleanup `error`. Each failure now
+goes through `_action_error`: an exception carrying a Dispatcharr status gets
+the `upstream_error_detail` mapping above, for example "Dispatcharr rejected
+the channel: name: This field is required." or "Failed to delete channel 5:
+Dispatcharr returned an error (HTTP 500)."; anything else gets a fixed
+"<what failed>; see the server log for details.". The exception is logged
+through `redact_log_diagnostic`. Two local failures keep their text: an
+operator's `set_variable` regex that fails to compile, and ECM's own
+normalization engine failing.
+
+Rows written before this fix are scrubbed on read, not rewritten.
+`ChannelPipelineExecution.to_dict` and `GET /executions/{id}?include_log=true`
+pass `error_message`, every string under an `error` value (string, dict or
+list), every string in any entry's `details` list, and the `description` of
+each failed entry in the execution log, dry-run results and Event Sync
+summary, through `dispatcharr_client.scrub_upstream_error_text`. The API
+handlers scrub inline when the response holds at most 2,000 such strings and
+200,000 characters (at most about 35 ms), and through `run_cpu_bound` above
+that: 500 entries holding 16,000 characters of HTML each took about 0.5 to
+0.7 s. Small responses stay inline because a thread hop lets other loop work
+finish first; an execution poll that hopped answered only after a short
+pipeline evaluation had completed. Every string takes the full scrub,
+on read and when a failed run's `error_message` is written; there is no
+pre-filter, because a second list of trigger patterns drifts from the mask
+rules (one missed bare IPv4 and AWS key ids). Input over 16,000 characters is cut first, after the
+registered-value sweep and at a token boundary, so a later shortening cannot
+pull a cut secret prefix into the output. That function replaces
+an embedded `"failed: <status> - <JSON body>"` with the safe detail and httpx
+status text with the fixed per-status message, then applies the detail scrub
+(URLs dropped, credentials masked), keeping line breaks and bounding the text
+to 4000 characters. A body cut short by the old summary bound is left to that
+scrub. Already-safe text passes through unchanged. Direct database readers
+and the stored row still see the original text. A run that fails outright
+now stores `"<ExceptionType>: <text>"` built the same way at write time.
+
+The read-only preview endpoints (`GET /api/channel-merges/candidates`,
+`POST /api/channel-merges`, the fuzzy preview and the Event Sync preview)
+raised `HTTPException(500, detail=str(e))`. The app-level handler already
+answered HTTP clients with "Internal server error", but the detail was still
+consumed in process (the debug bundle records a failed Event Sync fetch as
+`"<type>: <exception>"`). Each now raises a fixed detail and logs the scrubbed
+exception. `routers/dummy_epg.py` is handled separately.
+
+Not covered: engine-level log entries written outside the executor (group
+sort, renumber, XMLTV regeneration, M3U fetch warnings) still store exception
+text; their `error` and failed `description` values are scrubbed on read
+like any other, but run `warnings` are not.
+
 ## Verification
+
+`backend/tests/security/test_pipeline_execution_error_redaction.py` drives
+the real `DispatcharrClient` over `httpx.MockTransport` to produce the
+production exception shapes, runs the real engine and executor, and checks
+`failed_actions`, the persisted row and the executions API, plus each
+converted 500 site and a pre-existing raw row read through the API.
 
 `backend/tests/security/test_credential_error_boundaries.py` crosses ASGI save,
 real profile service, bulk POST/background/terminal GET, real console/ring/file

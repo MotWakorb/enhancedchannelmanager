@@ -227,6 +227,56 @@ PREVIEW_PREFLIGHT_REFUSAL_ADDED_FILES = (
 )
 
 
+PIPELINE_ERROR_REDACTION_CHANGED_FILES = frozenset(
+    {
+        *VERSION_TOUCHPOINTS,
+        "backend/channel_pipeline_executor.py",
+        "backend/dispatcharr_client.py",
+        "backend/models.py",
+        "backend/routers/channel_merges.py",
+        "backend/routers/channel_pipeline.py",
+    }
+)
+
+
+def _before_pipeline_error_redaction(manifest):
+    key = "pipeline_error_redaction_update"
+    update = manifest[key]
+    assert update["base_commit"] == "bb168f84b95ba747bdee5d1ac1723357344a2278"
+    assert update["bead"] == "enhancedchannelmanager-bvv0m"
+    assert update["version"] == "0.18.2-0110"
+    assert update["previous_manifest_sha256"] == (
+        "4b6837ba471823267ae4b2b4a6c110745ed076ef8db003de2e68520445f51107"
+    )
+    assert update["added_files"] == []
+    assert set(update["changed_files"]) == PIPELINE_ERROR_REDACTION_CHANGED_FILES
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_pipeline_error_redaction_update_preserves_exact_prior_manifest(verifier):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_pipeline_error_redaction(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert (
+        result["pipeline_error_redaction_update"]
+        == manifest["pipeline_error_redaction_update"]
+    )
+
+
 SAFE_YAML_EXPORT_CHANGED_FILES = frozenset(
     {
         *VERSION_TOUCHPOINTS,
@@ -241,6 +291,7 @@ SAFE_YAML_EXPORT_CHANGED_FILES = frozenset(
 
 
 def _before_safe_yaml_export(manifest):
+    manifest = _before_pipeline_error_redaction(manifest)
     key = "safe_yaml_export_update"
     update = manifest[key]
     assert update["base_commit"] == "adc75c8e59afd631449bd26b4d02265f09cc696a"
