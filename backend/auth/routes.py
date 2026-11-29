@@ -7,6 +7,7 @@ import ipaddress
 import logging
 import os
 import fcntl
+import html
 import re
 import secrets
 import smtplib
@@ -17,6 +18,7 @@ from email.mime.text import MIMEText
 from email.mime.multipart import MIMEMultipart
 from pathlib import Path
 from typing import NamedTuple, Optional
+from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from pydantic import BaseModel, EmailStr
@@ -168,6 +170,24 @@ def send_password_reset_email(to_email: str, reset_token: str, base_url: str) ->
     # Build the reset URL
     reset_url = f"{base_url}/reset-password?token={reset_token}"
 
+    # bead aveo9: with public_base_url unset, base_url comes from the
+    # caller-supplied X-Forwarded-Proto / X-Forwarded-Host (accepted posture,
+    # bead qsqfv). Send only an http(s) link with a host: a javascript:, data:
+    # or other scheme would turn a genuine ECM email into a script link.
+    # Refused rather than rewritten, because a rewritten link would still carry
+    # a live token to an origin nobody chose. The URL is not logged (it carries
+    # the token).
+    parsed_reset_url = urlsplit(reset_url)
+    if parsed_reset_url.scheme.lower() not in ("http", "https") or not parsed_reset_url.netloc:
+        logger.warning(
+            "[AUTH] Password reset email not sent: the reset link is not an "
+            "http(s) URL with a host; set public_base_url"
+        )
+        return False
+    # The HTML alternative carries the URL in an attribute and a text node;
+    # quote=True escapes both quote characters as well as & < >.
+    reset_url_html = html.escape(reset_url, quote=True)
+
     # Build the email
     msg = MIMEMultipart("alternative")
     msg["Subject"] = "Password Reset Request"
@@ -217,14 +237,14 @@ Enhanced Channel Manager
                     <p>You requested to reset your password for Enhanced Channel Manager.</p>
                     <p>Click the button below to set a new password:</p>
                     <p style="text-align: center;">
-                        <a href="{reset_url}" style="display: inline-block; background-color: #4F46E5; color: #ffffff !important; padding: 12px 24px; text-decoration: none; border-radius: 6px; margin: 20px 0; font-weight: 600;">Reset Password</a>
+                        <a href="{reset_url_html}" style="display: inline-block; background-color: #4F46E5; color: #ffffff !important; padding: 12px 24px; text-decoration: none; border-radius: 6px; margin: 20px 0; font-weight: 600;">Reset Password</a>
                     </p>
                     <p class="warning">This link will expire in 1 hour.</p>
                     <p class="warning">If you didn't request this password reset, you can safely ignore this email.</p>
                 </div>
                 <div class="footer">
                     <p>If the button doesn't work, copy and paste this link into your browser:</p>
-                    <p style="word-break: break-all;">{reset_url}</p>
+                    <p style="word-break: break-all;">{reset_url_html}</p>
                 </div>
             </div>
         </div>
