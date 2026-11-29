@@ -2546,7 +2546,12 @@ export function useEditMode({
         if (!batchResponse.success) sawUncleanResponse = true;
         result.errors.push(...batchResponse.errors);
         collectRecoverySteps(batchResponse);
-        if (trackSettled) {
+        // A plan spread over several requests is pruned as each one settles,
+        // creates or not (bead enhancedchannelmanager-rhfvb). If a later one
+        // fails, the retry then sends only what has not landed, against the
+        // numbers that have, and the pre-Apply check does not mistake this
+        // Apply's own earlier writes for somebody else's.
+        if (trackSettled || multiBatch) {
           rememberSettled(batchResponse, batch);
           const confirmed = new Map<number, number | null | 'deleted'>();
           for (const [channel, number] of Object.entries(batchResponse.settledChannelNumbers ?? {})) {

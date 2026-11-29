@@ -835,3 +835,51 @@ describe('a later request of the same Apply takes the number an earlier one sett
     expect(server.get(1)).toBe(10);
   });
 });
+
+/**
+ * Bead rhfvb. An Apply with no creates that spans several requests used to
+ * keep every operation staged when a later request failed, so the retry sent
+ * the earlier requests again and the pre-Apply check read the operator's own
+ * earlier writes as somebody else's.
+ */
+describe('a retry after a multi-request Apply with no creates failed partway', () => {
+  it('sends only what had not settled, and raises no conflict over its own earlier writes', async () => {
+    const { view } = setup();
+    const server = fakeServer({ 1: 5, 2: 6, 3: 7 });
+    act(() => {
+      view.result.current.stageUpdateChannel(1, { channel_number: 10 }, 'ESPN to 10');
+    });
+    // 1 + 405 + 1 operations: requests of 200, 200 and 7.
+    stageFiller(view, 405);
+    act(() => {
+      view.result.current.stageUpdateChannel(2, { channel_number: 20 }, 'TNT to 20');
+    });
+    const realImpl = bulkCommit.getMockImplementation()!;
+    let calls = 0;
+    bulkCommit.mockImplementation(async (request: api.BulkCommitRequest) => {
+      calls += 1;
+      if (calls === 3) throw new Error('Dispatcharr is unreachable');
+      return realImpl(request);
+    });
+
+    const first = await commit(view);
+    expect(first.success).toBe(false);
+    expect(bulkCommit).toHaveBeenCalledTimes(3);
+    expect(server.get(1)).toBe(10);
+    expect(view.result.current.stagedOperationCount).toBe(7);
+
+    serverHolds([makeChannel(1, 'ESPN', 10), CHANNELS[1], CHANNELS[2]]);
+    bulkCommit.mockClear().mockImplementation(realImpl);
+    const retry = await commit(view);
+
+    expect(retry.numberingConflicts).toBeUndefined();
+    expect(bulkCommit).toHaveBeenCalledTimes(1);
+    const sent = sentOperations(0);
+    expect(sent).toHaveLength(7);
+    expect(sent.filter((op) => op.type === 'updateChannel')).toEqual([
+      expect.objectContaining({ channelId: 2, data: { channel_number: 20 }, expectedNumber: { number: 6 } }),
+    ]);
+    expect(retry.success).toBe(true);
+    expect(server.get(2)).toBe(20);
+  });
+});
