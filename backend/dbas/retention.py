@@ -62,6 +62,7 @@ from pathlib import Path
 from typing import Optional
 
 import journal
+import journal_residue
 from config import CONFIG_DIR
 # Reuse the SINGLE compiled artifact-filename allowlist (do NOT build a new
 # dynamic regex — Semgrep flags bare re.* on dynamic patterns, and a second
@@ -177,15 +178,25 @@ def _audit_deletion(filename: str, reason: str, destination: str) -> None:
     URL, credential, or SDK-exception body (the .8/.13 logging lesson).
     """
     try:
-        journal.log_entry(
-            category="backup_retention",
-            action_type="backup_pruned",
-            entity_name=filename,
-            description=(
-                "Pruned backup '%s' from destination '%s' (reason=%s)"
-                % (filename, destination, reason)
+        # The artifact is already deleted, so a lost row is an unrecorded
+        # deletion. PO 2026-09-14 (bead ftidn): a scheduled retention run
+        # carries it as a mutation warning on its EXISTING completion alert,
+        # which the task engine amends from this count; the deletion counts
+        # the alert already reports are untouched and no second alert is sent.
+        journal_residue.note(
+            journal.log_entry(
+                category="backup_retention",
+                action_type="backup_pruned",
+                entity_name=filename,
+                description=(
+                    "Pruned backup '%s' from destination '%s' (reason=%s)"
+                    % (filename, destination, reason)
+                ),
+                user_initiated=False,
             ),
-            user_initiated=False,
+            kind=journal_residue.MUTATION,
+            context="backup_pruned %s from %s" % (filename, destination),
+            log_tag="RETENTION",
         )
     except Exception as e:  # pragma: no cover — journal best-effort
         logger.warning("[RETENTION] Failed to journal prune audit: %s", e)

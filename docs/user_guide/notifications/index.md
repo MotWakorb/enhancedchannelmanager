@@ -187,6 +187,17 @@ alerts. They follow this task-level flow and the `probe_failures` source filter
 once, without duplicate delivery. Manual and other non-scheduled probe runs
 keep their direct completion-alert behavior.
 
+**A run whose changes could not be journaled completes as a warning.** When a
+task changes something (a smart-sort reorder after a probe, a pruned backup, a
+cloud upload, an applied sync) and the Journal cannot record it, the run's one
+completion alert is sent as *Completed with Warnings*, with a sentence saying
+how many Journal rows were lost. A run that was otherwise a success is
+therefore gated by `alert_on_warning`, not `alert_on_success`: a task with
+`alert_on_success` on and `alert_on_warning` off gets **no** external alert for
+that run. The in-app notification and the task's history (its
+`journal_rows_unwritten` count) still show it. If you rely on success alerts
+for a task, tick **Warning** under **Alert Types** in the task editor too.
+
 **Decision flow at fire time:**
 
 ```

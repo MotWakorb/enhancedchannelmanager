@@ -10,6 +10,7 @@ from datetime import datetime
 from typing import Optional
 
 import journal
+import journal_residue
 from sqlalchemy import or_
 from config import get_settings, save_settings
 from dispatcharr_client import get_client
@@ -682,12 +683,18 @@ class ChannelPipelineTask(TaskScheduler):
         except Exception as e:  # pragma: no cover — notification best-effort
             logger.warning("[%s] Failed to emit suppression notification: %s", self.task_id, e)
         try:
-            journal.log_entry(
-                category="auto_creation",
-                action_type="run_on_refresh_skipped",
-                entity_name="Auto-Creation",
-                description=msg,
-                user_initiated=False,
+            # A skipped run: ECM's own execution (bead ftidn, rule 1).
+            journal_residue.note(
+                journal.log_entry(
+                    category="auto_creation",
+                    action_type="run_on_refresh_skipped",
+                    entity_name="Auto-Creation",
+                    description=msg,
+                    user_initiated=False,
+                ),
+                kind=journal_residue.LIFECYCLE,
+                context="run_on_refresh_skipped (%s)" % reason,
+                log_tag=self.task_id,
             )
         except Exception as e:  # pragma: no cover — journal best-effort
             logger.warning("[%s] Failed to journal suppression: %s", self.task_id, e)

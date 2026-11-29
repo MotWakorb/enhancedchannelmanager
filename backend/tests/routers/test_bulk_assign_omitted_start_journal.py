@@ -316,17 +316,40 @@ class TestExplicitOrConsolidatedStart:
         assert rows[0]["after_value"] == {"channel_number": 10, "name": "Alpha"}
 
     @pytest.mark.asyncio
-    async def test_omitted_start_with_consolidation_is_materialised_and_journaled(self):
-        client = make_client(catalog())
+    async def test_omitted_start_with_consolidation_still_lets_dispatcharr_choose(self):
+        """Consolidation carries the omitted start as absent (bead oypsc).
+
+        This test used to pin ``call([1, 2], 1)`` and rows naming 1 and 2:
+        consolidation materialised the omitted start, so consolidate=true asked
+        Dispatcharr for a different outcome than consolidate=false did. The PO
+        decision on 0by9g (2026-08-19), carried into oypsc, is that the absent
+        start stays absent on every path and the rows are finalised from the
+        read-back. The expectation is now the same as the consolidate=false
+        case above.
+        """
+        client = make_client(catalog(), chosen={1: 7, 2: 8.5})
+        result, rows = await run(client, [NO_START], consolidate=True)
+
+        assert result["success"] is True
+        assert client.assign_channel_numbers.call_args_list == [call([1, 2], None)]
+        assert [r["description"] for r in rows] == [
+            "Changed channel number from 50 to 7",
+            "Changed channel number from 51 to 8.5",
+        ]
+        assert rows[1]["after_value"] == {"channel_number": 8.5, "name": "Bravo"}
+
+    @pytest.mark.asyncio
+    async def test_omitted_start_with_consolidation_and_a_failed_read_back_is_unobserved(self):
+        client = make_client(catalog(), chosen={1: 7, 2: 8}, read_back_fails=True)
         _result, rows = await run(client, [NO_START], consolidate=True)
 
-        assert client.assign_channel_numbers.call_args_list == [call([1, 2], 1)]
-        assert client.get_channel.await_count == 0
+        assert client.assign_channel_numbers.call_args_list == [call([1, 2], None)]
         assert [r["description"] for r in rows] == [
-            "Changed channel number from 50 to 1",
-            "Changed channel number from 51 to 2",
+            f"Changed channel number from 50; {UNREAD}",
+            f"Changed channel number from 51; {UNREAD}",
         ]
-        assert rows[1]["after_value"] == {"channel_number": 2, "name": "Bravo"}
+        for row in rows:
+            assert_names_no_unobserved_number(row, 1, 2)
 
     @pytest.mark.asyncio
     async def test_explicit_start_with_consolidation_journals_the_number_sent(self):
@@ -469,3 +492,146 @@ class TestReadBackInterrupted:
         assert rows[0]["after_value"] == {"name": "Alpha"}
         assert "channel_number" not in rows[0]["after_value"]
         assert None not in rows[0]["after_value"].values()
+
+
+def upstream_writes(client):
+    """Every mutating upstream call, in the order it was made."""
+    return [
+        c for c in client.mock_calls
+        if c[0] in ("assign_channel_numbers", "update_channel")
+    ]
+
+
+class TestConsolidationNeverChangesTheOutcome:
+    """Bead oypsc: consolidation never changes the outcome of a submitted
+    sequence, for any operation kind.
+
+    Dispatcharr chooses the numbers for an omitted start from the lineup as it
+    stands when the call lands, and its choice is not documented, so moving any
+    other write across that call can change what it picks. A sequence carrying
+    an omitted start therefore reaches Dispatcharr in submitted order whatever
+    the consolidation setting.
+    """
+
+    THREE = [
+        {"id": 1, "name": "Alpha", "channel_number": 50},
+        {"id": 2, "name": "Bravo", "channel_number": 51},
+        {"id": 3, "name": "Charlie", "channel_number": 52},
+    ]
+    SEQUENCE = [
+        {"type": "updateChannel", "channelId": 3, "data": {"channel_number": 70},
+         "expectedNumber": {"number": 52}},
+        {"type": "bulkAssignChannelNumbers", "channelIds": [1, 2],
+         "expectedNumbers": CATALOG_BASELINES},
+        {"type": "updateChannel", "channelId": 1, "data": {"name": "Alpha HD"}},
+    ]
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("consolidate", [False, True])
+    async def test_upstream_writes_follow_submitted_order(self, consolidate):
+        client = make_client(self.THREE, chosen={1: 7, 2: 8})
+        result, rows = await run(client, self.SEQUENCE, consolidate=consolidate)
+
+        assert result["success"] is True
+        assert upstream_writes(client) == [
+            call.update_channel(3, {"channel_number": 70}),
+            call.assign_channel_numbers([1, 2], None),
+            call.update_channel(1, {"name": "Alpha HD"}),
+        ]
+        assert [r["description"] for r in rows if r["action_type"] == "reorder"] == [
+            "Changed channel number from 50 to 7",
+            "Changed channel number from 51 to 8",
+        ]
+
+    @pytest.mark.asyncio
+    async def test_settled_numbers_are_the_ones_read_back(self):
+        client = make_client(catalog(), chosen={1: 7, 2: 8.5})
+        result, _rows = await run(
+            client, [NO_START], consolidate=True, returnSettledOperationIndexes=True,
+        )
+
+        assert result["settledOperationIndexes"] == [0]
+        assert result["settledChannelNumbers"] == {1: 7, 2: 8.5}
+
+    @pytest.mark.asyncio
+    async def test_settled_numbers_omit_a_channel_nobody_read_back(self):
+        client = make_client(self.THREE, chosen={1: 7, 2: 8}, read_back_fails=True)
+        result, _rows = await run(client, [
+            {"type": "updateChannel", "channelId": 1, "data": {"channel_number": 20},
+             "expectedNumber": {"number": 50}},
+            # Baselines are the lineup read at the start of the run.
+            NO_START,
+            {"type": "updateChannel", "channelId": 3, "data": {"channel_number": 80},
+             "expectedNumber": {"number": 52}},
+        ], consolidate=True, returnSettledOperationIndexes=True)
+
+        assert result["settledOperationIndexes"] == [0, 1, 2]
+        # Channel 1 was on 20 before the assign moved it somewhere unread: its
+        # settled number is unknown, so neither 20 nor an assumed 1 is reported.
+        assert result["settledChannelNumbers"] == {3: 80}
+
+
+class TestOmittedStartIsNotPreflighted:
+    """Review S1: the final-state preflight used to model an omitted start as
+    1 + offset, a number that is never sent on either consolidation setting."""
+
+    # Alpha and Bravo would "land" on 1 and 2, where Charlie and Delta sit.
+    LINEUP = [
+        {"id": 1, "name": "Alpha", "channel_number": 50},
+        {"id": 2, "name": "Bravo", "channel_number": 51},
+        {"id": 3, "name": "Charlie", "channel_number": 1},
+        {"id": 4, "name": "Delta", "channel_number": 2},
+    ]
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("consolidate", [False, True])
+    async def test_an_assumed_collision_does_not_refuse_the_request(self, consolidate):
+        client = make_client(self.LINEUP, chosen={1: 60, 2: 61})
+        result, rows = await run(client, [NO_START], consolidate=consolidate)
+
+        assert result["validationPassed"] is True
+        assert result["success"] is True
+        assert client.assign_channel_numbers.call_args_list == [call([1, 2], None)]
+        assert not [i for i in result["validationIssues"] if i["type"] == "duplicate_channel_number"]
+        warnings = [i for i in result["validationIssues"] if i["type"] == "unverifiable_channel_number"]
+        assert len(warnings) == 1
+        assert warnings[0]["severity"] == "warning"
+        assert warnings[0]["channelIds"] == [1, 2]
+        assert warnings[0]["channelNumber"] is None
+        assert [r["description"] for r in rows] == [
+            "Changed channel number from 50 to 60",
+            "Changed channel number from 51 to 61",
+        ]
+
+
+class _RecordingCompensator:
+    """Wraps the real NumberingCompensator and records ``record_failed``."""
+
+    failed: list = []
+
+    def __init__(self):
+        from channel_number_apply import NumberingCompensator
+        self._real = NumberingCompensator()
+
+    def record_failed(self, **kwargs):
+        type(self).failed.append(kwargs)
+        return self._real.record_failed(**kwargs)
+
+    def __getattr__(self, name):
+        return getattr(self._real, name)
+
+
+@pytest.mark.asyncio
+async def test_a_failed_omitted_start_assign_records_no_intended_number():
+    """Review S2: the intended number of a failed omitted-start assign is
+    unknown, so the compensator is told None, not 1 + offset."""
+    _RecordingCompensator.failed = []
+    client = make_client(catalog())
+    client.assign_channel_numbers.side_effect = RuntimeError("dispatcharr said no")
+    with patch("routers.channels.NumberingCompensator", _RecordingCompensator):
+        result, _rows = await run(client, [NO_START], consolidate=False, continueOnError=True)
+
+    assert result["operationsFailed"] == 1
+    assert [(f["channel_id"], f["intended"]) for f in _RecordingCompensator.failed] == [
+        (1, None), (2, None),
+    ]

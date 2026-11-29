@@ -98,6 +98,7 @@ from datetime import datetime, timezone
 from typing import NamedTuple, Optional, Type
 
 import journal
+import journal_residue
 import observability
 from services.notification_service import create_notification_internal
 from task_scheduler import ScheduleConfig, ScheduleType, TaskResult, TaskScheduler
@@ -561,13 +562,20 @@ class DbasSyncTask(TaskScheduler):
         WARN log + journal (``sync_outbound``) + NotificationCenter (best-effort)."""
         logger.warning("[DBAS_SYNC] %s", message)
         try:
-            journal.log_entry(
-                category="sync_outbound",
-                action_type="scheduled_sync_skipped",
-                entity_name="Cross-Instance Sync",
-                entity_id=self.sync_target_id,
-                description=message,
-                user_initiated=False,
+            # ECM's own execution, carried by the run's notification and
+            # TaskExecution row (bead ftidn, rule 1).
+            journal_residue.note(
+                journal.log_entry(
+                    category="sync_outbound",
+                    action_type="scheduled_sync_skipped",
+                    entity_name="Cross-Instance Sync",
+                    entity_id=self.sync_target_id,
+                    description=message,
+                    user_initiated=False,
+                ),
+                kind=journal_residue.LIFECYCLE,
+                context="scheduled_sync_skipped target %s" % self.sync_target_id,
+                log_tag="DBAS_SYNC",
             )
         except Exception as e:  # pragma: no cover — journal best-effort
             logger.warning("[DBAS_SYNC] Failed to journal skip: %s", e)

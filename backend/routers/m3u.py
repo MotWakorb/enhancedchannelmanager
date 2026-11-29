@@ -34,6 +34,7 @@ from services.m3u_group_state import (
     merge_group_settings_row,
 )
 import journal
+import journal_residue
 
 logger = logging.getLogger(__name__)
 
@@ -374,24 +375,37 @@ async def _poll_m3u_refresh_completion(account_id: int, account_name: str, initi
                 except Exception as e:
                     logger.warning("[M3U-REFRESH] Failed to send immediate digest for '%s': %s", account_name, redact_log_diagnostic(str(e)))
 
-                journal.log_entry(
-                    category="m3u",
-                    action_type="refresh",
-                    entity_id=account_id,
-                    entity_name=account_name,
-                    description=f"Refreshed M3U account '{account_name}' in {wait_duration:.1f}s",
+                # The refresh landed upstream and nobody is waiting on a
+                # response: a lost row amends this path's own alert below
+                # (bead ftidn, rule 2).
+                refresh_journaled = journal_residue.note(
+                    journal.log_entry(
+                        category="m3u",
+                        action_type="refresh",
+                        entity_id=account_id,
+                        entity_name=account_name,
+                        description=f"Refreshed M3U account '{account_name}' in {wait_duration:.1f}s",
+                    ),
+                    kind=journal_residue.MUTATION,
+                    context=f"m3u refresh account {account_id}",
+                    log_tag="M3U-REFRESH",
                 )
 
                 # B3: gate the success alert on the reconcile outcome — the helper
                 # returns a full, outcome-accurate message (queued / incomplete /
                 # failed) which must NOT read as an unqualified success.
+                alert_type, alert_message = journal_residue.amend_alert(
+                    refresh_journaled,
+                    "warning" if reconcile_incomplete else "success",
+                    (f"Refreshed M3U account '{account_name}' in {wait_duration:.1f}s, but "
+                     f"{reconcile_incomplete}.")
+                    if reconcile_incomplete
+                    else f"Successfully refreshed M3U account '{account_name}' in {wait_duration:.1f}s",
+                )
                 await send_alert(
                     title=f"M3U Refresh: {account_name}",
-                    message=(f"Refreshed M3U account '{account_name}' in {wait_duration:.1f}s, but "
-                             f"{reconcile_incomplete}.")
-                            if reconcile_incomplete
-                            else f"Successfully refreshed M3U account '{account_name}' in {wait_duration:.1f}s",
-                    notification_type="warning" if reconcile_incomplete else "success",
+                    message=alert_message,
+                    notification_type=alert_type,
                     source="M3U Refresh",
                     metadata={"account_id": account_id, "account_name": account_name, "duration": wait_duration},
                     alert_category="m3u_refresh",
@@ -431,23 +445,33 @@ async def _poll_m3u_refresh_completion(account_id: int, account_name: str, initi
                 except Exception as e:
                     logger.warning("[M3U-REFRESH] Failed to send immediate digest for '%s': %s", account_name, redact_log_diagnostic(str(e)))
 
-                journal.log_entry(
-                    category="m3u",
-                    action_type="refresh",
-                    entity_id=account_id,
-                    entity_name=account_name,
-                    description=f"Refreshed M3U account '{account_name}'",
+                refresh_journaled = journal_residue.note(
+                    journal.log_entry(
+                        category="m3u",
+                        action_type="refresh",
+                        entity_id=account_id,
+                        entity_name=account_name,
+                        description=f"Refreshed M3U account '{account_name}'",
+                    ),
+                    kind=journal_residue.MUTATION,
+                    context=f"m3u refresh account {account_id}",
+                    log_tag="M3U-REFRESH",
                 )
 
                 # B3: gate the success alert on the reconcile outcome (the helper
                 # returns a full, outcome-accurate message).
+                alert_type, alert_message = journal_residue.amend_alert(
+                    refresh_journaled,
+                    "warning" if reconcile_incomplete else "success",
+                    (f"M3U account '{account_name}' refresh completed, but "
+                     f"{reconcile_incomplete}.")
+                    if reconcile_incomplete
+                    else f"M3U account '{account_name}' refresh completed",
+                )
                 await send_alert(
                     title=f"M3U Refresh: {account_name}",
-                    message=(f"M3U account '{account_name}' refresh completed, but "
-                             f"{reconcile_incomplete}.")
-                            if reconcile_incomplete
-                            else f"M3U account '{account_name}' refresh completed",
-                    notification_type="warning" if reconcile_incomplete else "success",
+                    message=alert_message,
+                    notification_type=alert_type,
                     source="M3U Refresh",
                     metadata={"account_id": account_id, "account_name": account_name},
                     alert_category="m3u_refresh",
@@ -618,7 +642,7 @@ async def create_m3u_account(request: Request):
         elapsed_ms = (time.time() - start) * 1000
 
         # Log to journal
-        journal.log_entry(
+        journaled = journal.log_entry(
             category="m3u",
             action_type="create",
             entity_id=result.get("id"),
@@ -628,7 +652,9 @@ async def create_m3u_account(request: Request):
         )
 
         logger.info("[M3U] Created M3U account id=%s name='%s' in %.1fms", result.get("id"), result.get("name"), elapsed_ms)
-        return result
+        return journal_residue.respond(
+            result, [journaled], context=f"create m3u account {result.get('id')}", log_tag="M3U",
+        )
     except HTTPException:
         raise
     except Exception as e:
@@ -675,18 +701,18 @@ async def upload_m3u_file(file: UploadFile = File(...)):
         logger.info("[M3U] M3U file uploaded: %s (%s bytes)", file_path, len(content))
 
         # Log to journal
-        journal.log_entry(
+        journaled = journal.log_entry(
             category="m3u",
             action_type="upload",
             entity_name=original_name,
             description=f"Uploaded M3U file '{original_name}' ({len(content)} bytes)",
         )
 
-        return {
+        return journal_residue.respond({
             "file_path": str(file_path),
             "original_name": original_name,
             "size": len(content)
-        }
+        }, [journaled], context="upload m3u file", log_tag="M3U")
     except Exception as e:  # noqa: BLE001 - router boundary; log the scrubbed chain
         logger.error("[M3U] Failed to upload M3U file: %s", redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
@@ -706,7 +732,7 @@ async def update_m3u_account(account_id: int, request: Request):
         result = await client.update_m3u_account(account_id, data)
 
         # Log to journal
-        journal.log_entry(
+        journaled = journal.log_entry(
             category="m3u",
             action_type="update",
             entity_id=account_id,
@@ -718,7 +744,9 @@ async def update_m3u_account(account_id: int, request: Request):
 
         elapsed_ms = (time.time() - start) * 1000
         logger.info("[M3U] Updated M3U account id=%s name='%s' in %.1fms", account_id, result.get("name"), elapsed_ms)
-        return result
+        return journal_residue.respond(
+            result, [journaled], context=f"update m3u account {account_id}", log_tag="M3U",
+        )
     except HTTPException:
         raise
     except Exception as e:
@@ -754,8 +782,9 @@ async def patch_m3u_account(account_id: int, request: Request):
         if "name" in data:
             changes.append(f"renamed to '{data['name']}'")
 
+        journaled: list = []
         if changes:
-            journal.log_entry(
+            journaled.append(journal.log_entry(
                 category="m3u",
                 action_type="update",
                 entity_id=account_id,
@@ -763,9 +792,11 @@ async def patch_m3u_account(account_id: int, request: Request):
                 description=f"M3U account {', '.join(changes)}",
                 before_value={"is_active": before_account.get("is_active")},
                 after_value=data,
-            )
+            ))
 
-        return result
+        return journal_residue.respond(
+            result, journaled, context=f"patch m3u account {account_id}", log_tag="M3U",
+        )
     except HTTPException:
         raise
     except Exception as e:
@@ -892,7 +923,7 @@ async def delete_m3u_account(account_id: int, delete_groups: bool = True):
             )
 
         # Log to journal
-        journal.log_entry(
+        journaled = journal.log_entry(
             category="m3u",
             action_type="delete",
             entity_id=account_id,
@@ -938,7 +969,9 @@ async def delete_m3u_account(account_id: int, delete_groups: bool = True):
                     ),
                 }
             )
-        return result
+        return journal_residue.respond(
+            result, [journaled], context=f"delete m3u account {account_id}", log_tag="M3U",
+        )
     except (HTTPException, MCPApiKeyStorageError):
         raise
     except Exception as e:
@@ -1405,6 +1438,8 @@ async def update_m3u_group_settings(account_id: int, request: Request):
     """Update group settings for an M3U account."""
     logger.debug("[M3U] PATCH /api/m3u/accounts/%s/group-settings", account_id)
     client = get_client()
+    # Journal results for the 200 body's journalRowsUnwritten (bead ftidn).
+    settings_journaled: list = []
     try:
         # Get account info and current group settings before update
         start = time.time()
@@ -1535,8 +1570,9 @@ async def update_m3u_group_settings(account_id: int, request: Request):
                 # partial outcome + the re-save recovery action. When zero
                 # siblings changed (fail-closed before any write, finding 5),
                 # there is nothing to journal.
+                partial_clear_journaled = True
                 if clear_changed_siblings:
-                    journal.log_entry(
+                    partial_clear_journaled = journal_residue.note(journal.log_entry(
                         category="m3u",
                         action_type="update",
                         entity_id=account_id,
@@ -1548,12 +1584,21 @@ async def update_m3u_group_settings(account_id: int, request: Request):
                         ),
                         before_value={"aborted": True},
                         after_value={"cleared_siblings": clear_changed_siblings},
+                    ),
+                        kind=journal_residue.MUTATION,
+                        context=f"partial profile clear account {account_id}",
+                        log_tag="M3U",
                     )
+                # The detail is a string, so the lost breadcrumb is said in
+                # words rather than as a field (bead ftidn).
                 raise HTTPException(
                     status_code=503,
                     detail=(f"The channel-profile selection was NOT fully cleared "
                             f"({propagation_error}). The authoritative account keeps its "
-                            f"selection; please re-save to complete the change."),
+                            f"selection; please re-save to complete the change."
+                            + ("" if partial_clear_journaled else
+                               " The Journal row naming the accounts already cleared "
+                               "could not be written; see the ECM log.")),
                 )
             if propagation_error:
                 # Finding 3 (A) + B4: an INCOMPLETE propagation — including an
@@ -1734,7 +1779,7 @@ async def update_m3u_group_settings(account_id: int, request: Request):
                     if gid in before_groups
                 }
 
-                journal.log_entry(
+                settings_journaled.append(journal.log_entry(
                     category="m3u",
                     action_type="update",
                     entity_id=account_id,
@@ -1742,7 +1787,7 @@ async def update_m3u_group_settings(account_id: int, request: Request):
                     description=f"Updated group settings - {'; '.join(changes)}",
                     before_value=before_changed_only,
                     after_value=changed_groups,
-                )
+                ))
 
         # #9: surface the per-group profile-apply outcome in the 200 body so the
         # modal can warn on an incomplete apply (partial_failure/degraded or a
@@ -1752,7 +1797,10 @@ async def update_m3u_group_settings(account_id: int, request: Request):
             result = {**result, "ecm_profile_apply": profile_apply_summary}
         else:
             result = {"result": result, "ecm_profile_apply": profile_apply_summary}
-        return result
+        return journal_residue.respond(
+            result, settings_journaled,
+            context=f"update group settings account {account_id}", log_tag="M3U",
+        )
     except HTTPException:
         # Deliberate validation rejections (e.g. 422 non-integer
         # channel_profile_ids) must reach the client, not be masked as 500.
@@ -1887,7 +1935,7 @@ async def toggle_group_auto_sync(
             was, request.auto_channel_sync, group_name,
             channel_group_id, account_name, account_id,
         )
-        journal.log_entry(
+        journaled = journal.log_entry(
             category="m3u",
             action_type="update",
             entity_id=account_id,
@@ -1911,7 +1959,8 @@ async def toggle_group_auto_sync(
             },
         )
 
-        return {
+        # This row is the documented recovery breadcrumb, so its loss is said.
+        return journal_residue.respond({
             "changed": True,
             "channel_group_id": channel_group_id,
             "group_name": group_name,
@@ -1919,7 +1968,7 @@ async def toggle_group_auto_sync(
             "account_name": account_name,
             "auto_channel_sync": request.auto_channel_sync,
             "was": was,
-        }
+        }, [journaled], context=f"auto_channel_sync toggle group {channel_group_id}", log_tag="M3U")
     except HTTPException:
         raise
     except Exception as e:  # noqa: BLE001 - router boundary
@@ -1967,7 +2016,7 @@ async def create_server_group(request: Request):
         # Log to journal
         group_name = data.get("name", "Unknown")
         account_ids = data.get("account_ids", [])
-        journal.log_entry(
+        journaled = journal.log_entry(
             category="m3u",
             action_type="create",
             entity_id=result.get("id"),
@@ -1976,7 +2025,9 @@ async def create_server_group(request: Request):
             after_value={"name": group_name, "account_ids": account_ids},
         )
 
-        return result
+        return journal_residue.respond(
+            result, [journaled], context=f"create server group {result.get('id')}", log_tag="M3U",
+        )
     except Exception as e:
         raise HTTPException(status_code=500, detail="Internal server error")
 
@@ -2008,8 +2059,9 @@ async def update_server_group(group_id: int, request: Request):
         if "account_ids" in data:
             changes.append(f"updated to {len(account_ids)} M3U account(s)")
 
+        journaled: list = []
         if changes:
-            journal.log_entry(
+            journaled.append(journal.log_entry(
                 category="m3u",
                 action_type="update",
                 entity_id=group_id,
@@ -2017,9 +2069,11 @@ async def update_server_group(group_id: int, request: Request):
                 description=f"Updated server group: {', '.join(changes)}",
                 before_value={"name": before_name, "account_ids": before_group.get("account_ids", [])},
                 after_value=data,
-            )
+            ))
 
-        return result
+        return journal_residue.respond(
+            result, journaled, context=f"update server group {group_id}", log_tag="M3U",
+        )
     except Exception as e:
         raise HTTPException(status_code=500, detail="Internal server error")
 
@@ -2041,7 +2095,7 @@ async def delete_server_group(group_id: int):
         logger.debug("[M3U] Deleted server group %s in %.1fms", group_id, elapsed_ms)
 
         # Log to journal
-        journal.log_entry(
+        journaled = journal.log_entry(
             category="m3u",
             action_type="delete",
             entity_id=group_id,
@@ -2050,6 +2104,8 @@ async def delete_server_group(group_id: int):
             before_value={"name": group_name, "account_ids": group.get("account_ids", [])},
         )
 
-        return {"status": "deleted"}
+        return journal_residue.respond(
+            {"status": "deleted"}, [journaled], context=f"delete server group {group_id}", log_tag="M3U",
+        )
     except Exception as e:
         raise HTTPException(status_code=500, detail="Internal server error")

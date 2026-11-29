@@ -719,6 +719,8 @@ class TestCircuitBreakerCoversEventSync:
         data = resp.json()
         assert data == {
             "success": True, "was_disabled": True, "disabled": False,
+            # Always present since bead ftidn; the journal is healthy here.
+            "journalRowsUnwritten": 0,
         }
         assert settings.auto_creation_run_on_refresh_disabled is False
         mock_save.assert_called_once()

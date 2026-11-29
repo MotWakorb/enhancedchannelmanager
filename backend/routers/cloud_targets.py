@@ -23,6 +23,7 @@ from cloud_storage.onedrive_adapter import _validate_tenant_id, _validate_drive_
 from database import get_session
 from export_models import CloudStorageTarget
 import journal
+import journal_residue
 
 logger = logging.getLogger(__name__)
 
@@ -231,7 +232,7 @@ async def create_cloud_target(
         db.commit()
         db.refresh(target)
 
-        journal.log_entry(
+        journaled = journal.log_entry(
             category="backup",
             action_type="create",
             entity_name=target.name,
@@ -242,7 +243,9 @@ async def create_cloud_target(
         data = target.to_dict(mask_credentials=True)
         data["credentials"] = _mask_credentials(req.credentials)
         logger.info("[CLOUD-TARGETS] Created cloud target id=%s name=%s provider=%s", target.id, target.name, target.provider_type)
-        return data
+        return journal_residue.respond(
+            data, [journaled], context=f"create cloud target {target.id}", log_tag="CLOUD-TARGETS",
+        )
     except HTTPException:
         raise
     except Exception as e:
@@ -295,7 +298,7 @@ async def update_cloud_target(
         db.commit()
         db.refresh(target)
 
-        journal.log_entry(
+        journaled = journal.log_entry(
             category="backup",
             action_type="update",
             entity_name=target.name,
@@ -317,7 +320,9 @@ async def update_cloud_target(
                 decrypt_err,
             )
         logger.info("[CLOUD-TARGETS] Updated cloud target id=%s", target_id)
-        return data
+        return journal_residue.respond(
+            data, [journaled], context=f"update cloud target {target_id}", log_tag="CLOUD-TARGETS",
+        )
     except HTTPException:
         raise
     except Exception as e:
@@ -350,12 +355,20 @@ async def delete_cloud_target(
         db.delete(target)
         db.commit()
 
-        journal.log_entry(
-            category="backup",
-            action_type="delete",
-            entity_name=name,
-            description=f"Deleted cloud target '{name}'",
-            entity_id=target_id,
+        # A body-free 204 has nowhere to carry journalRowsUnwritten; how a
+        # 204 should advise is an open PO question (bead ftidn), so a lost row
+        # is logged by identifier only.
+        journal_residue.note(
+            journal.log_entry(
+                category="backup",
+                action_type="delete",
+                entity_name=name,
+                description=f"Deleted cloud target '{name}'",
+                entity_id=target_id,
+            ),
+            kind=journal_residue.MUTATION,
+            context=f"delete cloud target {target_id} (204, no body)",
+            log_tag="CLOUD-TARGETS",
         )
         logger.info("[CLOUD-TARGETS] Deleted cloud target id=%s name=%s", target_id, name)
     except HTTPException:
@@ -384,18 +397,26 @@ def _audit_insecure_test(
     the test call.
     """
     try:
-        journal.log_entry(
-            category="backup_outbound",
-            action_type="cloud_test_insecure_tls",
-            entity_name=target_name,
-            entity_id=target_id,
-            description=(
-                "TLS verification SKIPPED (insecure=true) for %s target "
-                "'%s' (id=%s) on a cloud-target connection test" % (
-                    provider_type, target_name, target_id,
-                )
+        # ECM's own connection behaviour on a test call, not a mutation (bead
+        # ftidn): logged by identifier when lost; the test response is not
+        # widened for it.
+        journal_residue.note(
+            journal.log_entry(
+                category="backup_outbound",
+                action_type="cloud_test_insecure_tls",
+                entity_name=target_name,
+                entity_id=target_id,
+                description=(
+                    "TLS verification SKIPPED (insecure=true) for %s target "
+                    "'%s' (id=%s) on a cloud-target connection test" % (
+                        provider_type, target_name, target_id,
+                    )
+                ),
+                user_initiated=True,
             ),
-            user_initiated=True,
+            kind=journal_residue.LIFECYCLE,
+            context=f"cloud_test_insecure_tls target {target_id}",
+            log_tag="CLOUD-TARGETS",
         )
     except Exception as e:  # pragma: no cover — journal best-effort
         logger.warning("[CLOUD-TARGETS] Failed to journal insecure-test audit: %s", e)

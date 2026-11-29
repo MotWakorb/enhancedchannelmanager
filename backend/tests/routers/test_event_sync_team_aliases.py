@@ -95,7 +95,8 @@ class TestPutTeamAliases:
                 "/api/event-sync/team-aliases", json={"groups": []}
             )
         assert response.status_code == 200
-        assert response.json() == {"groups": []}
+        # journalRowsUnwritten is always present on the PUT since bead ftidn.
+        assert response.json() == {"groups": [], "journalRowsUnwritten": 0}
 
     @pytest.mark.asyncio
     async def test_storage_failure_uses_sanitized_app_level_503(self):

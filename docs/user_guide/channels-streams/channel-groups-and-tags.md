@@ -68,6 +68,8 @@ The **Group actions** menu also holds **Probe Group**, **Sort Streams** and **So
 
 With Edit Mode on, each group header grows a drag handle. Dragging a group to a new position opens a **Reorder Group** dialog offering **Keep current numbers**, **Renumber sequentially** or **Custom starting number** for that group's channels.
 
+When **Auto-rename channel when number changes** is on (**Settings → Channel Defaults**), renumbering here also rewrites a number carried in a channel's name, exactly as every other renumber does, and the Apply dialog lists those renames.
+
 **Result:** The renumbering is a staged change like any other. The new *position* is not: group order is held in the page's own state and is not saved anywhere, so a page reload puts the panel back to ordering groups by lowest channel number. If you want an ordering that lasts, the renumber is what makes it stick, not the drag.
 
 ## Tags

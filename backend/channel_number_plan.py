@@ -142,6 +142,10 @@ class _Placement:
     #: Mirrors ``NumberPlacement.acknowledgement`` in
     #: ``frontend/src/utils/channelNumberPlan.ts``.
     acknowledgement: Optional[_Acknowledgement] = None
+    #: Index of the range assign with no ``startingNumber`` that made the
+    #: final placement, when one did. Its number is Dispatcharr's to choose,
+    #: so ``number`` is ``None`` and nothing about it can be checked here.
+    unverifiable_by: Optional[int] = None
 
     @property
     def moved(self) -> bool:
@@ -182,12 +186,14 @@ class FinalNumberingState:
 class NumberingIssue:
     """One thing wrong with the proposed final state."""
 
-    #: ``duplicate_channel_number`` or ``invalid_channel_number``.
+    #: ``duplicate_channel_number``, ``invalid_channel_number``, or the
+    #: warning ``unverifiable_channel_number`` (a range with no start).
     type: str
     severity: str
     #: Operator-facing sentence naming the number, the channels, and what to do.
     message: str
-    channel_number: float
+    #: ``None`` for ``unverifiable_channel_number``: there is no number.
+    channel_number: Optional[float]
     #: Every channel sitting on the number in the proposed final state.
     channel_ids: list[int]
     #: Positions in ``operations`` of the operations to change to resolve it.
@@ -262,6 +268,7 @@ def build_final_numbering_state(
 
     def set_number(placement: _Placement, value, index: int, op: Any) -> None:
         placement.number = value
+        placement.unverifiable_by = None
         placement.touched_by.append(index)
         # REPLACES, never accumulates -- see ``_Placement.acknowledgement``.
         acknowledged = _acknowledgement(op)
@@ -304,10 +311,21 @@ def build_final_numbering_state(
                 order = [cid for cid in order if cid != op.channelId]
         elif op_type == "bulkAssignChannelNumbers":
             start = getattr(op, "startingNumber", None)
-            start = 1 if start is None else start
             for offset, channel_id in enumerate(op.channelIds):
                 placement = by_id.get(channel_id)
                 if placement is None:
+                    continue
+                if start is None:
+                    # DISPATCHARR CHOOSES, on every consolidation setting
+                    # (beads oypsc, 0by9g), so there is no number to check.
+                    # This used to model 1 + offset: a number nobody sends,
+                    # which refused collisions that would not happen and
+                    # passed ones that might. The channel leaves its old
+                    # number for one this request cannot know; a later
+                    # explicit write in the same request makes it checkable
+                    # again.
+                    set_number(placement, None, index, op)
+                    placement.unverifiable_by = index
                     continue
                 set_number(placement, start + offset, index, op)
 
@@ -335,6 +353,31 @@ def evaluate_final_numbering(
 
     issues: list[NumberingIssue] = []
     by_slot: dict[str, list[_Placement]] = {}
+
+    # One WARNING per range assign whose numbers Dispatcharr chooses and no
+    # later operation overrides (review S1). A warning, not an error: the
+    # request is legitimate, only unverifiable, and the executor reads the
+    # chosen numbers back and journals them.
+    unverifiable: dict[int, list[_Placement]] = {}
+    for placement in state.placements:
+        if placement.unverifiable_by is not None:
+            unverifiable.setdefault(placement.unverifiable_by, []).append(placement)
+    for op_index, placements in sorted(unverifiable.items()):
+        issues.append(
+            NumberingIssue(
+                type="unverifiable_channel_number",
+                severity="warning",
+                message=(
+                    f"The channel numbers for {_describe(placements)} could not be "
+                    "checked for duplicates: no starting number was sent, so "
+                    "Dispatcharr chooses them. ECM reads them back after the "
+                    "assignment and records what it finds in the Journal."
+                ),
+                channel_number=None,
+                channel_ids=[p.channel_id for p in placements],
+                operation_indexes=[op_index],
+            )
+        )
 
     for placement in state.placements:
         if placement.number is None:

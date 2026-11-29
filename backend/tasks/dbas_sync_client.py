@@ -61,6 +61,7 @@ from typing import Optional
 import httpx  # ssrf-ok: only used to build the security.ssrf pinned transport (see _PinnedSSRFTransport)
 
 import journal
+import journal_residue
 from cloud_storage.crypto import decrypt_credentials
 from config import DispatcharrSettings
 from dispatcharr_client import DispatcharrClient
@@ -317,18 +318,25 @@ def audit_insecure_cycle(target_id, target_name) -> None:
     best-effort (a journal failure must not crash the sync).
     """
     try:
-        journal.log_entry(
-            category="sync_outbound",
-            action_type="sync_insecure_tls",
-            entity_name=target_name or ("sync target %s" % target_id),
-            entity_id=target_id,
-            description=(
-                "TLS verification SKIPPED (insecure=true, tls_verified=false) for "
-                "sync target '%s' (id=%s) on a cross-instance sync cycle" % (
-                    target_name, target_id,
-                )
+        # ECM's own connection behaviour (bead ftidn, rule 1); the sync_run
+        # row also states tls_verified for the cycle.
+        journal_residue.note(
+            journal.log_entry(
+                category="sync_outbound",
+                action_type="sync_insecure_tls",
+                entity_name=target_name or ("sync target %s" % target_id),
+                entity_id=target_id,
+                description=(
+                    "TLS verification SKIPPED (insecure=true, tls_verified=false) for "
+                    "sync target '%s' (id=%s) on a cross-instance sync cycle" % (
+                        target_name, target_id,
+                    )
+                ),
+                user_initiated=False,
             ),
-            user_initiated=False,
+            kind=journal_residue.LIFECYCLE,
+            context="sync_insecure_tls target %s" % target_id,
+            log_tag="SYNC",
         )
     except Exception as e:  # pragma: no cover — journal best-effort
         logger.warning("[SYNC] Failed to journal insecure audit: %s", e)

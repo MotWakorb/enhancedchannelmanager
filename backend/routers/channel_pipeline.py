@@ -20,6 +20,7 @@ from typing import List, Literal, Optional
 import httpx
 
 import journal
+import journal_residue
 from fastapi import APIRouter, Body, Depends, File, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from pydantic import BaseModel, Field, StrictInt, model_validator
@@ -1248,7 +1249,7 @@ async def create_auto_creation_rule(request: CreateChannelPipelineRuleRequest, _
             session.refresh(rule)
 
             # Log to journal
-            journal.log_entry(
+            journaled = journal.log_entry(
                 category="auto_creation",
                 action_type="create",
                 entity_id=rule.id,
@@ -1257,7 +1258,10 @@ async def create_auto_creation_rule(request: CreateChannelPipelineRuleRequest, _
             )
 
             logger.info("[AUTO-CREATE] Created rule id=%s name='%s'", rule.id, rule.name)
-            return rule.to_dict()
+            return journal_residue.respond(
+                rule.to_dict(), [journaled],
+                context=f"create rule {rule.id}", log_tag="AUTO-CREATE",
+            )
         finally:
             session.close()
     except HTTPException:
@@ -1346,7 +1350,7 @@ async def update_auto_creation_rule(rule_id: int, request: UpdateChannelPipeline
             session.refresh(rule)
 
             # Log to journal
-            journal.log_entry(
+            journaled = journal.log_entry(
                 category="auto_creation",
                 action_type="update",
                 entity_id=rule.id,
@@ -1355,7 +1359,10 @@ async def update_auto_creation_rule(rule_id: int, request: UpdateChannelPipeline
             )
 
             logger.info("[AUTO-CREATE] Updated rule id=%s name='%s'", rule.id, rule.name)
-            return rule.to_dict()
+            return journal_residue.respond(
+                rule.to_dict(), [journaled],
+                context=f"update rule {rule.id}", log_tag="AUTO-CREATE",
+            )
         finally:
             session.close()
     except HTTPException:
@@ -1475,6 +1482,7 @@ async def bulk_update_auto_creation_rules(request: BulkUpdateChannelPipelineRule
         # scalar column and no merge-streams action changed (bulk-toggle to
         # the existing value is a no-op).
         batch_id = str(uuid.uuid4())[:8]
+        journaled: list = []
         for rule, scalar_diff, merge_before, merge_after in rule_diffs:
             if not scalar_diff and merge_before is None:
                 continue
@@ -1502,7 +1510,7 @@ async def bulk_update_auto_creation_rules(request: BulkUpdateChannelPipelineRule
                 before_value["actions"] = merge_before
                 after_value["actions"] = merge_after
 
-            journal.log_entry(
+            journaled.append(journal.log_entry(
                 category="auto_creation",
                 action_type="bulk_update",
                 entity_id=rule.id,
@@ -1511,9 +1519,12 @@ async def bulk_update_auto_creation_rules(request: BulkUpdateChannelPipelineRule
                 before_value=before_value,
                 after_value=after_value,
                 batch_id=batch_id,
-            )
+            ))
 
-        return {"rules": [r.to_dict() for r in updated], "updated_count": len(updated)}
+        return journal_residue.respond(
+            {"rules": [r.to_dict() for r in updated], "updated_count": len(updated)},
+            journaled, context=f"bulk_update rules (batch={batch_id})", log_tag="AUTO-CREATE",
+        )
     except HTTPException:
         session.rollback()
         raise
@@ -1544,7 +1555,7 @@ async def delete_auto_creation_rule(rule_id: int, _admin=RequireAdminIfEnabled):
             session.commit()
 
             # Log to journal
-            journal.log_entry(
+            journaled = journal.log_entry(
                 category="auto_creation",
                 action_type="delete",
                 entity_id=rule_id,
@@ -1553,7 +1564,10 @@ async def delete_auto_creation_rule(rule_id: int, _admin=RequireAdminIfEnabled):
             )
 
             logger.info("[AUTO-CREATE] Deleted rule id=%s name='%s'", rule_id, rule_name)
-            return {"status": "deleted", "id": rule_id}
+            return journal_residue.respond(
+                {"status": "deleted", "id": rule_id}, [journaled],
+                context=f"delete rule {rule_id}", log_tag="AUTO-CREATE",
+            )
         finally:
             session.close()
     except HTTPException:
@@ -1671,7 +1685,7 @@ async def duplicate_auto_creation_rule(rule_id: int, _admin=RequireAdminIfEnable
             # rule, so it journals a create entry like POST /rules does —
             # previously a duplicated-then-deleted rule left a delete-only
             # pair in the journal.
-            journal.log_entry(
+            journaled = journal.log_entry(
                 category="auto_creation",
                 action_type="create",
                 entity_id=new_rule.id,
@@ -1686,7 +1700,10 @@ async def duplicate_auto_creation_rule(rule_id: int, _admin=RequireAdminIfEnable
                 "[AUTO-CREATE] Duplicated rule id=%s into id=%s name='%s'",
                 rule_id, new_rule.id, new_rule.name,
             )
-            return new_rule.to_dict()
+            return journal_residue.respond(
+                new_rule.to_dict(), [journaled],
+                context=f"duplicate rule {rule_id} as {new_rule.id}", log_tag="AUTO-CREATE",
+            )
         finally:
             session.close()
     except HTTPException:
@@ -2422,8 +2439,16 @@ async def commit_auto_creation_pipeline(request: CommitPipelinePlanRequest, _adm
         planned_journal = journal_entries_for_plan(
             write_plan, remap, execution_id, outcome=replay_outcome
         )
-        if planned_journal:
-            journal.log_entries(entries=planned_journal)
+        # One transaction for the whole plan; ``False`` means none of it was
+        # written (bead ftidn). The count rides on the 202 below.
+        journal_unwritten = 0
+        if planned_journal and not journal_residue.note(
+            journal.log_entries(entries=planned_journal),
+            kind=journal_residue.MUTATION,
+            context=f"pipeline commit execution {execution_id} ({len(planned_journal)} rows)",
+            log_tag="AUTO-CREATE",
+        ):
+            journal_unwritten = len(planned_journal)
         replay_skip_warnings = _replay_skip_warnings(write_plan, replay_outcome)
         result = remapped(plan.payload["result"])
         for summary in result.get("event_sync", []):
@@ -2498,7 +2523,10 @@ async def commit_auto_creation_pipeline(request: CommitPipelinePlanRequest, _adm
         finally:
             session.close()
         await engine._update_rule_stats(scoped_rules, result)
-    return JSONResponse(status_code=202, content={"execution_id": execution_id, "status": "completed"})
+    return JSONResponse(status_code=202, content={
+        "execution_id": execution_id, "status": "completed",
+        "journalRowsUnwritten": journal_unwritten,
+    })
 
 
 @router.post("/rules/{rule_id}/run", status_code=202)
@@ -2598,7 +2626,7 @@ async def reset_run_on_refresh_circuit_breaker(_admin=RequireAdminIfEnabled):
             "auto-creation will auto-fire after M3U refresh again."
         )
         try:
-            journal.log_entry(
+            journaled = journal.log_entry(
                 category="auto_creation",
                 action_type="circuit_breaker_reset",
                 entity_name="Auto-Creation",
@@ -2607,7 +2635,12 @@ async def reset_run_on_refresh_circuit_breaker(_admin=RequireAdminIfEnabled):
             )
         except Exception as e:  # pragma: no cover — journal best-effort
             logger.warning("[AUTO-CREATE] Failed to journal breaker reset: %s", e)
-    return {"success": True, "was_disabled": was_disabled, "disabled": False}
+            journaled = None
+        return journal_residue.respond(
+            {"success": True, "was_disabled": was_disabled, "disabled": False},
+            [journaled], context="circuit_breaker_reset", log_tag="AUTO-CREATE",
+        )
+    return {"success": True, "was_disabled": was_disabled, "disabled": False, "journalRowsUnwritten": 0}
 
 
 @router.get("/executions")
@@ -2960,7 +2993,7 @@ async def rollback_auto_creation_execution(
                     f"Rolled back '{rule_name}': removed {removed} channel(s), "
                     f"restored {restored} entit{'y' if restored == 1 else 'ies'}"
                 )
-            journal.log_entry(
+            journaled = journal.log_entry(
                 category="auto_creation",
                 action_type="rollback",
                 entity_id=execution_id,
@@ -2970,7 +3003,10 @@ async def rollback_auto_creation_execution(
         finally:
             session.close()
 
-        return result
+        return journal_residue.respond(
+            result, [journaled],
+            context=f"rollback execution {execution_id}", log_tag="AUTO-CREATE",
+        )
     except HTTPException:
         raise
     except Exception as e:
@@ -3063,7 +3099,7 @@ async def restore_auto_creation_snapshot(
         failed = len(result.get("failed_channels", []))
         session = get_session()
         try:
-            journal.log_entry(
+            journaled = journal.log_entry(
                 category="auto_creation",
                 action_type="restore_snapshot",
                 entity_id=execution_id,
@@ -3078,7 +3114,10 @@ async def restore_auto_creation_snapshot(
         finally:
             session.close()
 
-        return result
+        return journal_residue.respond(
+            result, [journaled],
+            context=f"restore_snapshot execution {execution_id}", log_tag="AUTO-CREATE",
+        )
     except HTTPException:
         raise
     except Exception as e:
@@ -3588,14 +3627,15 @@ async def import_auto_creation_rules_yaml(request: ImportYAMLRequest, _admin=Req
                 session.commit()
 
             # Log to journal
+            journaled: list = []
             if imported:
-                journal.log_entry(
+                journaled.append(journal.log_entry(
                     category="auto_creation",
                     action_type="import",
                     entity_id=None,
                     entity_name="YAML Import",
                     description=f"Imported {len(imported)} auto-creation rules from YAML"
-                )
+                ))
 
             result = {
                 "success": True,
@@ -3604,7 +3644,9 @@ async def import_auto_creation_rules_yaml(request: ImportYAMLRequest, _admin=Req
             }
             if warnings:
                 result["warnings"] = warnings
-            return result
+            return journal_residue.respond(
+                result, journaled, context="import rules yaml", log_tag="AUTO-CREATE-YAML",
+            )
         finally:
             session.close()
     except HTTPException:
