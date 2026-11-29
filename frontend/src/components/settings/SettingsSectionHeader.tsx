@@ -29,6 +29,12 @@ export type SettingsSectionMeta = {
    * `?section=` link to that section.
    */
   label: string;
+  /**
+   * Pinned anchor id (`data-section-id`), for a section whose real card pins
+   * its own id. The placeholder carries the same pin so the anchor is identical
+   * before and after the page settles (bead enhancedchannelmanager-ue130).
+   */
+  sectionId?: string;
 };
 
 export function SettingsSectionHeader({ section }: { section: SettingsSectionMeta }) {
@@ -51,7 +57,12 @@ export function SettingsSectionPlaceholders({ sections }: { sections: readonly S
   return (
     <>
       {sections.map((section) => (
-        <div className="settings-section" key={section.label} aria-busy="true">
+        <div
+          className="settings-section"
+          key={section.label}
+          aria-busy="true"
+          data-section-id={section.sectionId}
+        >
           <SettingsSectionHeader section={section} />
           {/* Visual filler only — `aria-busy` above is what a screen reader
               needs, and repeating "Loading…" once per card is noise. */}

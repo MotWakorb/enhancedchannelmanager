@@ -435,8 +435,9 @@ function SortableFailedCategoryItem({
  * is complete from first paint and its anchor ids never move (see
  * settings/SettingsSectionHeader.tsx; bead enhancedchannelmanager-b32co).
  *
- * "Last Digest" is absent on purpose: it is gated on there having been one,
- * which is data rather than a loading window.
+ * "Last Digest" is always listed (PO decision 2026-11-29, bead ue130): before
+ * any digest has been sent the section says so in words instead of vanishing
+ * from the rail.
  */
 const M3U_DIGEST_SECTIONS = {
   notifications: { icon: 'notifications', label: 'Digest Notifications' },
@@ -446,6 +447,7 @@ const M3U_DIGEST_SECTIONS = {
   excludePatterns: { icon: 'filter_alt', label: 'Exclude Patterns' },
   emailRecipients: { icon: 'mail', label: 'Email Recipients' },
   discord: { icon: 'forum', label: 'Discord Notification' },
+  lastDigest: { icon: 'history', label: 'Last Digest' },
 } as const satisfies Record<string, SettingsSectionMeta>;
 
 const M3U_DIGEST_ALWAYS_PRESENT: readonly SettingsSectionMeta[] = [
@@ -456,6 +458,7 @@ const M3U_DIGEST_ALWAYS_PRESENT: readonly SettingsSectionMeta[] = [
   M3U_DIGEST_SECTIONS.excludePatterns,
   M3U_DIGEST_SECTIONS.emailRecipients,
   M3U_DIGEST_SECTIONS.discord,
+  M3U_DIGEST_SECTIONS.lastDigest,
 ];
 
 interface SettingsTabProps {
@@ -5292,17 +5295,14 @@ export function SettingsTab({ onSaved, onThemeChange, channelProfiles = [], onPr
           </div>
 
           {/* Last Digest Info */}
-          {digestSettings.last_digest_at && (
-            <div className="settings-section">
-              <div className="settings-section-header">
-                <span className="material-icons">history</span>
-                <h3>Last Digest</h3>
-              </div>
-              <p className="form-hint">
-                Last digest sent: {new Date(digestSettings.last_digest_at).toLocaleString()}
-              </p>
-            </div>
-          )}
+          <div className="settings-section">
+            <SettingsSectionHeader section={M3U_DIGEST_SECTIONS.lastDigest} />
+            <p className="form-hint">
+              {digestSettings.last_digest_at
+                ? `Last digest sent: ${new Date(digestSettings.last_digest_at).toLocaleString()}`
+                : 'No digest sent yet.'}
+            </p>
+          </div>
 
           {/* Actions */}
           <div className="settings-actions">
@@ -5832,15 +5832,17 @@ export function SettingsTab({ onSaved, onThemeChange, channelProfiles = [], onPr
         </div>
       </div>
 
-      {/* Probe History Section */}
-      {probeHistory.length > 0 && (
+      {/* Probe History Section — always listed in the rail (PO decision
+          2026-11-29, bead ue130); an empty history says so in the section. */}
         <div className="settings-section">
           <div className="settings-section-header">
             <span className="material-icons">history</span>
             <h3>Probe History</h3>
           </div>
           <p className="form-hint" style={{ marginBottom: '1rem' }}>
-            Recent probe runs. Click on success/failed counts to view stream details.
+            {probeHistory.length > 0
+              ? 'Recent probe runs. Click on success/failed counts to view stream details.'
+              : 'No probe runs yet.'}
           </p>
 
           <div className="probe-history-list">
@@ -6015,7 +6017,6 @@ export function SettingsTab({ onSaved, onThemeChange, channelProfiles = [], onPr
             ))}
           </div>
         </div>
-      )}
 
       <div className="settings-section">
         <div className="settings-section-header">
