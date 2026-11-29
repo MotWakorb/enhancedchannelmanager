@@ -132,6 +132,87 @@ async def test_clear_auto_created_per_channel_failure_is_scrubbed(async_client, 
             assert secret not in record.getMessage()
 
 
+F88Y3_INTERNAL_HOST = "dispatcharr-f88y3.internal"
+F88Y3_XC_USER = "synthetic-xc-user-f88y3-77c1"
+F88Y3_XC_PASS = "synthetic-xc-pass-f88y3-0b9e"
+F88Y3_STREAM_URL = f"http://prov-f88y3.invalid:8080/live/{F88Y3_XC_USER}/{F88Y3_XC_PASS}/5.ts"
+F88Y3_SECRETS = SECRETS + (F88Y3_INTERNAL_HOST, F88Y3_XC_USER, F88Y3_XC_PASS, "prov-f88y3.invalid")
+
+
+async def _real_update_channel_error(status: int, body) -> Exception:
+    """The exception the real client's ``update_channel`` raises on ``status``."""
+    import httpx
+
+    from config import DispatcharrSettings
+    from dispatcharr_client import DispatcharrClient
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if isinstance(body, str):
+            return httpx.Response(status, text=body)
+        return httpx.Response(status, json=body)
+
+    client = DispatcharrClient(DispatcharrSettings(
+        url=f"http://{F88Y3_INTERNAL_HOST}:9191", auth_method="api_key",
+        api_key="test-only-f88y3-api-key-5e21",
+    ))
+    client._client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    try:
+        await client.update_channel(7, {"auto_created": False})
+    except Exception as exc:  # noqa: BLE001 - the exception is the fixture
+        return exc
+    finally:
+        await client._client.aclose()
+    raise AssertionError("update_channel did not raise")
+
+
+@pytest.mark.asyncio
+async def test_clear_auto_created_failed_channel_errors_are_safe(async_client, caplog):
+    """``failed_channels[].error`` never echoes ``str(e)``
+    (enhancedchannelmanager-f88y3.1).
+
+    It was httpx text naming the internal Dispatcharr URL, which can quote a
+    raw Dispatcharr body with provider credentials. A Dispatcharr status now
+    gets the ``upstream_error_detail`` mapping; anything else a fixed message.
+    """
+    rejected = await _real_update_channel_error(400, {
+        "name": ["This field is required."],
+        "streams": [f"Invalid stream {F88Y3_STREAM_URL}"],
+    })
+    server_error = await _real_update_channel_error(500, f"<html>{F88Y3_STREAM_URL}</html>")
+    assert F88Y3_INTERNAL_HOST in str(rejected) and F88Y3_INTERNAL_HOST in str(server_error)
+    client = MagicMock()
+    client.get_channels = AsyncMock(return_value={
+        "results": [
+            {"id": cid, "name": f"C{cid}", "channel_group_id": 1, "auto_created": True}
+            for cid in (7, 8, 9)
+        ],
+        "next": None,
+    })
+    client.update_channel = AsyncMock(side_effect=[rejected, server_error, _error()])
+    with patch("routers.channels.get_client", return_value=client), \
+            caplog.at_level("DEBUG", logger="routers.channels"):
+        response = await async_client.post("/api/channels/clear-auto-created", json={"group_ids": [1]})
+
+    assert response.status_code == 200, response.text
+    for secret in F88Y3_SECRETS:
+        assert secret not in response.text, f"{secret!r} leaked: {response.text[:400]!r}"
+    errors = {entry["id"]: entry["error"] for entry in response.json()["failed_channels"]}
+    assert errors == {
+        7: "Failed to clear auto_created flag: name: This field is required. "
+           "streams: Invalid stream [URL omitted]",
+        8: "Failed to clear auto_created flag: Dispatcharr returned an error (HTTP 500).",
+        9: "Failed to clear auto_created flag; see the server log for details.",
+    }
+    # The log keeps the diagnostic, scrubbed, with the cause chain.
+    records = _channels_records(caplog)
+    logged = [r.getMessage() for r in records if "Failed to clear auto_created flag from channel 9" in r.getMessage()]
+    assert len(logged) == 1
+    assert "Traceback" in logged[0] and "cause-marker" in logged[0]
+    for record in records:
+        for secret in F88Y3_SECRETS:
+            assert secret not in record.getMessage()
+
+
 def test_journal_flush_failure_logs_a_scrubbed_chain(caplog):
     from routers.channels import flush_journal_rows_on_exit
 

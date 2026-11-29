@@ -10,6 +10,7 @@ import os
 import re
 import time
 import uuid
+from dataclasses import replace
 from datetime import date
 from typing import Any, Callable, Optional, Literal, Sequence, Union
 from urllib.parse import parse_qs, quote, urlsplit
@@ -43,6 +44,7 @@ from channel_number_apply import (
     NumberingWrite,
     numbers_match_baseline,
     order_numbering_writes,
+    target_holder,
 )
 from channel_number_plan import evaluate_final_numbering
 from channel_group_reparent import (
@@ -53,7 +55,13 @@ from concurrency import run_cpu_bound
 from config import get_settings
 from csv_handler import parse_csv, generate_csv, generate_template, CSVParseError
 from database import get_session
-from dispatcharr_client import get_client, logo_was_reused, strip_logo_reuse_marker, upstream_http_exception
+from dispatcharr_client import (
+    get_client,
+    logo_was_reused,
+    strip_logo_reuse_marker,
+    upstream_error_detail,
+    upstream_http_exception,
+)
 from log_utils import redact_exception, redact_log_diagnostic
 from match_fold import fold_match_key
 from normalization_engine import get_normalization_engine
@@ -4974,7 +4982,31 @@ async def _run_bulk_commit(
                 batch_id, len(compensator.landed), len(compensator.failed), len(steps),
             )
             unrepaired: list[tuple[NumberingWrite, str]] = []
+            # Channels that stay where they are because their own step failed
+            # or was skipped. `blocked_steps` saw only what was known before
+            # any write; a step that fails here leaves its channel on its
+            # current number, so every later step is re-checked against these
+            # (bead enhancedchannelmanager-hjtln.1). `steps` comes in an order
+            # where the step vacating a number precedes any step targeting it,
+            # so the failure is always seen first.
+            stuck: list[NumberingWrite] = []
             for step in steps:
+                holder = target_holder(step, stuck)
+                if holder is not None:
+                    logger.warning(
+                        "[CHANNELS-BULK] Not putting channel %s back on %s: channel %s "
+                        "holds it and could not be moved back (batch=%s)",
+                        step.channel_id, format_channel_number(step.after),
+                        holder.channel_id, batch_id,
+                    )
+                    unrepaired.append((
+                        replace(step, held_by=holder),
+                        "Its earlier number is held by a channel ECM could not move back, "
+                        "so no repair write was sent.",
+                    ))
+                    if step.before_known:
+                        stuck.append(step)
+                    continue
                 try:
                     await client.update_channel(
                         step.channel_id, {"channel_number": step.after}
@@ -4990,6 +5022,8 @@ async def _run_bulk_commit(
                         step,
                         "Dispatcharr did not accept the repair write; check server logs.",
                     ))
+                    if step.before_known:
+                        stuck.append(step)
                     continue
                 # The write LANDED, so its row is queued now, exactly as every
                 # other landed write's is. `record_write` and not
@@ -5346,10 +5380,17 @@ async def clear_auto_created_flag(request: ClearAutoCreatedRequest, _admin=Requi
                 updated_channels.append(channel)
                 logger.debug("[CHANNELS] Cleared auto_created flag from channel %s (%s)", channel_id, channel['name'])
             except Exception as update_err:
-                failed_channels.append({**channel, "error": str(update_err)})
+                # Never str(update_err): it is httpx text naming the internal
+                # Dispatcharr URL, or a raw Dispatcharr body that can quote
+                # provider credentials (enhancedchannelmanager-f88y3.1).
+                detail = upstream_error_detail(update_err)
+                failed_channels.append({**channel, "error": (
+                    f"Failed to clear auto_created flag: {detail}" if detail is not None
+                    else "Failed to clear auto_created flag; see the server log for details."
+                )})
                 logger.error(
                     "[CHANNELS] Failed to clear auto_created flag from channel %s: %s",
-                    channel_id, redact_log_diagnostic(str(update_err)),
+                    channel_id, redact_exception(update_err),
                 )
 
         elapsed_ms = (time.time() - start) * 1000

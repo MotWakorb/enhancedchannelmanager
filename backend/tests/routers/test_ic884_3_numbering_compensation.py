@@ -256,6 +256,59 @@ class TestCompensationThatItselfFails:
         )
 
     @pytest.mark.asyncio
+    async def test_a_failed_compensating_write_keeps_others_off_its_number(self):
+        """Bead enhancedchannelmanager-hjtln.1.
+
+        ESPN 5 -> 21 lands, TNT 6 -> 5 lands onto the number ESPN left, AMC
+        fails. Compensation puts TNT back on 6 first (it vacates 5), then
+        ESPN back on 5. TNT's compensating write FAILS, so TNT stays on 5.
+        Sending ESPN back onto 5 would leave two channels on 5, so it is not
+        sent, and both channels are reported, each naming the other.
+        """
+        client = make_client()
+
+        async def update_channel(channel_id, data):
+            if channel_id == 3 or (channel_id == 2 and data.get("channel_number") == 6):
+                raise RuntimeError(f"upstream refused channel {channel_id}")
+            return {"id": channel_id, **data}
+
+        client.update_channel.side_effect = update_channel
+
+        result = await run_ops(
+            client,
+            [renumber(1, 21), renumber(2, 5), renumber(3, 22)],
+            continueOnError=True,
+        )
+
+        # The forward writes (TNT waits for ESPN to leave 5), TNT's refused
+        # repair, and nothing onto 5 after it.
+        assert numbering_patches(client) == [(1, 21), (3, 22), (2, 5), (2, 6)]
+        recovery = {entry["channelId"]: entry for entry in result["numberingRecovery"]}
+        assert sorted(recovery) == [1, 2]
+        assert recovery[2]["currentNumber"] == 5
+        assert recovery[2]["targetNumber"] == 6
+        assert recovery[2]["step"].startswith(
+            'Set "TNT" (channel 2) back to channel number 6; this run left it on 5.'
+        )
+        assert '"ESPN" (channel 1) was left on 21 rather than moved back onto 5' in (
+            recovery[2]["step"]
+        )
+        assert recovery[1]["currentNumber"] == 21
+        assert recovery[1]["targetNumber"] == 5
+        assert recovery[1]["step"] == (
+            'Set "ESPN" (channel 1) back to channel number 5 by hand once that '
+            "number is free; this run left it on 21. ECM did not move it back "
+            'because "TNT" (channel 2), which could not be moved back either, '
+            "is still on 5."
+        )
+        assert result["success"] is False
+        assert any(
+            error.get("operationId") == "bulk-commit-numbering-recovery"
+            and "2 channel(s)" in error["error"]
+            for error in result["errors"]
+        )
+
+    @pytest.mark.asyncio
     async def test_the_envelope_still_adds_up(self):
         """`finalize_bulk_commit_result` raises on a contradictory envelope, so
         reaching a result at all is the assertion; the counts pin the shape."""

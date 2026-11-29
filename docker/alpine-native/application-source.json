@@ -615,7 +615,7 @@
     {
       "executable": false,
       "path": "backend/channel_number_apply.py",
-      "sha256": "f8dc8e8ab3c7d93cb715bb352da6aaa6c3b26f8205380084841f4d92c17f2ded",
+      "sha256": "b45b6c858f2e159772f63d2e8fbc4177d11aeb24c9340d881ca846dadbba5616",
       "type": "file"
     },
     {
@@ -627,7 +627,7 @@
     {
       "executable": false,
       "path": "backend/channel_pipeline_engine.py",
-      "sha256": "a96840288585501aa69f7be60979d8208102a3bde93641d76c5f8aa00629f17d",
+      "sha256": "c231af8e4b480bf037fdbf4bc6c0312951d8fe781fc9044c7c5c0b04a4650b86",
       "type": "file"
     },
     {
@@ -1014,7 +1014,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "fde26b91c9c5bbabf370aec5b8b7db82977acdf9d0a74a311f78b6b6f9eb5fb2",
+      "sha256": "97318c70a8217cde523af025d6e9f3d1a056ae049c1c636d7639bb22fe9ee260",
       "type": "file"
     },
     {
@@ -1140,7 +1140,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "35ca98029d060e2b636d38258152e1c346a420e7d6894f068525720661fcb0b1",
+      "sha256": "d65441de8508951f072aaad4e28147552d99c7abc76851bc0f938a493566c888",
       "type": "file"
     },
     {
@@ -1158,13 +1158,13 @@
     {
       "executable": false,
       "path": "backend/routers/channel_pipeline.py",
-      "sha256": "ca1e06fbdbc0f7a0caa14394ec06a0a0a92d57ab94c1dc549629ee8ceadb816a",
+      "sha256": "f53511199404a462031183a48ff2923a3b2025b050b479d730ae075f382c62ef",
       "type": "file"
     },
     {
       "executable": false,
       "path": "backend/routers/channels.py",
-      "sha256": "af0277c9a09d7ee97bab8f12d39e5c52ee2d891c996d69e186102d168d658496",
+      "sha256": "4efc0a64eb47fa26879421d8d469ee3c531ef3e36456fd7e4471eda36fe9646f",
       "type": "file"
     },
     {
@@ -1848,7 +1848,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "a73197bdd433c249da16d552834ae29c1d8c6fd94e091db97c713bfa1593efc7",
+      "sha256": "92ba0bcc77f954d88d4e7139935ebbee7c2830662e6463a1514d3071abe4a6f6",
       "type": "file"
     },
     {
@@ -1890,7 +1890,13 @@
     {
       "executable": false,
       "path": "frontend/src/App.bulkCreateStaging.test.tsx",
-      "sha256": "1722097074130f7cc58c2be73b36c352498a4aa97dd662d0bd8e358da001fa4f",
+      "sha256": "9a4de5b95f4128e2a89f41d0289bbca2b06f703d48af5a5578d18c3ae8e5ffeb",
+      "type": "file"
+    },
+    {
+      "executable": false,
+      "path": "frontend/src/App.changeHistory.test.tsx",
+      "sha256": "6b697d0cef3e6862dcf32c5ab3f6c2615a0f07d482d4a6d4eeab10c0266b056b",
       "type": "file"
     },
     {
@@ -1920,7 +1926,7 @@
     {
       "executable": false,
       "path": "frontend/src/App.tsx",
-      "sha256": "807d367e0c35106e61bfa65cf7d2b596c526d442fec785301cf22c41470dddb9",
+      "sha256": "9ab402e518eb39bd19497802a4e3f7676724f40bd8c9159e28322892c98904ba",
       "type": "file"
     },
     {
@@ -2238,7 +2244,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/ChannelsPane.tsx",
-      "sha256": "2bda5dc5b173afeb43576c7bfec3b26208fa5ba5ba19730e35c7860aff1a720d",
+      "sha256": "836ed2037e3b95bf42e8c7c9af7e4bdd47d740c1cd6a3f7e655b027e039a1c8a",
       "type": "file"
     },
     {
@@ -5184,13 +5190,13 @@
     {
       "executable": false,
       "path": "frontend/src/hooks/useChangeHistory.test.ts",
-      "sha256": "aa1f127b2a5fc29eddef5ace3a6154cb31328ac32a615d782caecb6fbd71c49a",
+      "sha256": "222750bed0065e29567569f19a986541024396655872a82e54e58a536bd5dba4",
       "type": "file"
     },
     {
       "executable": false,
       "path": "frontend/src/hooks/useChangeHistory.ts",
-      "sha256": "7c38948f2d6a242cff3752c05f7cf426eda222db98065c6ce10cb9b63a845e49",
+      "sha256": "e419fb455332ff2e91902f567b76537c99194611662f010c925462ab29336e32",
       "type": "file"
     },
     {
@@ -5280,7 +5286,7 @@
     {
       "executable": false,
       "path": "frontend/src/hooks/useEditMode.concurrentNumbering.test.ts",
-      "sha256": "5473b3a221cd635877b34920438b12426837bdda8a8ae435a31b18f1c7a5c9e4",
+      "sha256": "f1cc9b182ee15688b1b9e2a53b68998da6a460a996ab51d0ec41b098f22252bc",
       "type": "file"
     },
     {
@@ -5322,7 +5328,7 @@
     {
       "executable": false,
       "path": "frontend/src/hooks/useEditMode.ts",
-      "sha256": "8b253e186b1dfac23c3171bbb88572e16e44a1f3562cca53543d52ae17af1675",
+      "sha256": "c0eb6842d92abd0feb88909dd0cc6d1ee54a364faa55011e283e81933929d9c1",
       "type": "file"
     },
     {
@@ -5676,7 +5682,7 @@
     {
       "executable": false,
       "path": "frontend/src/types/history.ts",
-      "sha256": "25bee75f166e9a622860a589792d8aa82aaa3b3825072bc49e71c9b31ab60ebd",
+      "sha256": "98b34e1c500366ce95f4c91594803c73d6ad54649edbae14da0b770e9368a959",
       "type": "file"
     },
     {
@@ -5784,7 +5790,7 @@
     {
       "executable": false,
       "path": "frontend/src/utils/channelSnapshot.ts",
-      "sha256": "0178ebb9d58e6d9ec81a8f2e821b516f10e0cfd9488cf8ed6cd3ca1b3e6edace",
+      "sha256": "a6289d1e91062401abb789a012028ec9bbdee8a563fe9ac35362b5ee564fcc56",
       "type": "file"
     },
     {
@@ -7606,5 +7612,46 @@
     "previous_manifest_sha256": "f5cc8a4193f7df5781d21bdcf23f920e265f75dac8512442e4ed177e757781aa",
     "scope": "Honour CONFIG_DIR everywhere and refuse a relative, system, code, dot-segment or symlinked CONFIG_DIR before the root chown, refuse code and system trees for MCP_SECRETS_DIR and stop reading ECM_MOUNTINFO from the environment (enhancedchannelmanager-nz8q4); report a tmpfs or ramfs CONFIG_DIR as not persistent, read mount points with escapes and give a neutral message for an unreadable mount table (enhancedchannelmanager-bvic4); resolve the healthcheck interpreter like the entrypoint (enhancedchannelmanager-6gwju); run root Python probes and the healthcheck with -I, run the application import check as appuser and root-own entrypoint.sh (enhancedchannelmanager-f88y3.3); repair PATH and warn on a stale inherited ECM_VERSION or PATH (enhancedchannelmanager-v7n0d); condense the persistence warning and reword the interpreter diagnostics (enhancedchannelmanager-4ysp0); the Dockerfile, the candidate Dockerfile, the SBOM graph pin, the native image gate, docs and backend tests are outside the inventoried trees or are not inventoried, so only backend/entrypoint.sh and the version touchpoints move.",
     "version": "0.18.2-0114"
+  },
+  "undo_history_update": {
+    "added_files": [
+      "frontend/src/App.changeHistory.test.tsx"
+    ],
+    "base_commit": "18b0141b65e7df628a760d43e341ae12945103df",
+    "bead": "enhancedchannelmanager-96o1z",
+    "changed_files": {
+      "backend/main.py": "fde26b91c9c5bbabf370aec5b8b7db82977acdf9d0a74a311f78b6b6f9eb5fb2",
+      "backend/routers/backup.py": "35ca98029d060e2b636d38258152e1c346a420e7d6894f068525720661fcb0b1",
+      "frontend/package.json": "a73197bdd433c249da16d552834ae29c1d8c6fd94e091db97c713bfa1593efc7",
+      "frontend/src/App.bulkCreateStaging.test.tsx": "1722097074130f7cc58c2be73b36c352498a4aa97dd662d0bd8e358da001fa4f",
+      "frontend/src/App.tsx": "807d367e0c35106e61bfa65cf7d2b596c526d442fec785301cf22c41470dddb9",
+      "frontend/src/components/ChannelsPane.tsx": "2bda5dc5b173afeb43576c7bfec3b26208fa5ba5ba19730e35c7860aff1a720d",
+      "frontend/src/hooks/useChangeHistory.test.ts": "aa1f127b2a5fc29eddef5ace3a6154cb31328ac32a615d782caecb6fbd71c49a",
+      "frontend/src/hooks/useChangeHistory.ts": "7c38948f2d6a242cff3752c05f7cf426eda222db98065c6ce10cb9b63a845e49",
+      "frontend/src/hooks/useEditMode.concurrentNumbering.test.ts": "5473b3a221cd635877b34920438b12426837bdda8a8ae435a31b18f1c7a5c9e4",
+      "frontend/src/hooks/useEditMode.ts": "8b253e186b1dfac23c3171bbb88572e16e44a1f3562cca53543d52ae17af1675",
+      "frontend/src/types/history.ts": "25bee75f166e9a622860a589792d8aa82aaa3b3825072bc49e71c9b31ab60ebd",
+      "frontend/src/utils/channelSnapshot.ts": "0178ebb9d58e6d9ec81a8f2e821b516f10e0cfd9488cf8ed6cd3ca1b3e6edace"
+    },
+    "previous_manifest_sha256": "972ccc7b9a1bc5e1665ad11e581043032e531fbbfaf2cff36eea5cda1b06b521",
+    "scope": "Undo and redo write Edit Channel modal changes back (logo, TVG-ID, Station ID, EPG entry, stream profile) and write only the fields the user submitted, so another caller's change is never reverted; non-number fields are last-writer-wins and the number keeps its baseline (enhancedchannelmanager-96o1z); a stale channel reload can no longer paint over a newer one, a reload dropped by an in-flight history write is re-run, revert shows only what it writes, a step whose channel, logo, EPG entry or stream profile no longer exists is dropped with a message and only a genuine API 404 drops a step (enhancedchannelmanager-1d7g0); channels a partial Apply created join the Edit Mode baseline (enhancedchannelmanager-8y20y); settled batches of a failed multi-batch Apply with no creates are pruned (enhancedchannelmanager-rhfvb); the frontend change-history sources and tests and the version touchpoints move, and the channels overview user-guide page is outside the inventoried trees.",
+    "version": "0.18.2-0115"
+  },
+  "backend_followups_update": {
+    "added_files": [],
+    "base_commit": "cba011184e0983e2b32a14a2c8c9a12d124e08e6",
+    "bead": "enhancedchannelmanager-hjtln.1",
+    "changed_files": {
+      "backend/channel_number_apply.py": "f8dc8e8ab3c7d93cb715bb352da6aaa6c3b26f8205380084841f4d92c17f2ded",
+      "backend/channel_pipeline_engine.py": "a96840288585501aa69f7be60979d8208102a3bde93641d76c5f8aa00629f17d",
+      "backend/main.py": "9c71f8f86938b2bf184193c08a1557ca0cf86ba42beb08330ec585491d3d9c4a",
+      "backend/routers/backup.py": "28ec8af61e4681aba1158e124352957afac4070dbc173a9aefc2abaae5836b15",
+      "backend/routers/channel_pipeline.py": "ca1e06fbdbc0f7a0caa14394ec06a0a0a92d57ab94c1dc549629ee8ceadb816a",
+      "backend/routers/channels.py": "af0277c9a09d7ee97bab8f12d39e5c52ee2d891c996d69e186102d168d658496",
+      "frontend/package.json": "c5621a3234ddccbcea798622234b434acf992e9d1e6698f38cfebbf92c164694"
+    },
+    "previous_manifest_sha256": "07ff827424aae1a18af7201c7eee1dcf14ef1af628f3c6755de90f0f0019291f",
+    "scope": "POST /api/channels/clear-auto-created returns an operator-safe failed_channels[].error instead of the raw exception (enhancedchannelmanager-f88y3.1); every channel pipeline engine log line that carried an exception logs scrubbed text, guarded by an AST test, the channel pipeline YAML import's Invalid YAML detail gives only the parser problem, line and column with no quoted snippet, and the required-provider normalization_error is scrubbed when stored (enhancedchannelmanager-f88y3.2); numbering compensation writes in dependency order and skips any later step whose target is held by a channel whose own write failed or was skipped, naming both in numberingRecovery, so a failed compensating write no longer leaves a duplicate number (enhancedchannelmanager-hjtln.1); the API reference and the credential error boundaries document move with them, and the version touchpoints move; docs are outside the inventoried trees.",
+    "version": "0.18.2-0116"
   }
 }
