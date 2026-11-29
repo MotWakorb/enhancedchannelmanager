@@ -23,7 +23,8 @@ from build_native_runtime import (
     validate_go_version,
 )
 
-RECIPE_SHA256 = "a7c8145518dc921cca773823709a016556d1663e884cd6eb52db7d04548acd37"
+# Go 1.26.11 (CVE-2026-97054 / GO-2026-6859, enhancedchannelmanager-udo2d).
+RECIPE_SHA256 = "0aa567bc0f49cf39fdc80ad5fd2196cbedef4408418b4f0a46e004efea780b96"
 
 
 def load_recipe(path: Path) -> dict:
@@ -34,11 +35,30 @@ def load_recipe(path: Path) -> dict:
     return json.loads(path.read_text())
 
 
+def go_source_name(recipe: dict) -> str:
+    return "go" + recipe["gosu"]["go_version"] + ".src.tar.gz"
+
+
+def validate_go_coherence(recipe: dict) -> None:
+    """The builder image, compiler version and retained source name one release."""
+    version = recipe["gosu"]["go_version"]
+    _require(
+        isinstance(recipe.get("builder_image"), str)
+        and recipe["builder_image"].startswith(f"golang:{version}-alpine3.24@sha256:")
+        and isinstance(recipe.get("go_source"), dict)
+        and recipe["go_source"].get("url")
+        == "https://go.dev/dl/" + go_source_name(recipe),
+        "Go toolchain/source release mismatch",
+    )
+
+
 def build(
     manifest: Path, arch: str, work: Path, output: Path, cache: Path | None
 ) -> dict:
     manifest, work, output = manifest.absolute(), work.absolute(), output.absolute()
     recipe = load_recipe(manifest)
+    validate_go_coherence(recipe)
+    go_version = recipe["gosu"]["go_version"]
     release = Path("/etc/alpine-release").read_text()
     validate_platform(release, platform.machine(), arch)
     validate_repositories(release, Path("/etc/apk/repositories").read_text())
@@ -63,12 +83,22 @@ def build(
     }
     go = Path("/usr/local/go/bin/go")
     version = run([str(go), "version"], cwd=work, env=env)
-    validate_go_version(version, arch)
+    validate_go_version(version, arch, go_version)
     sources, root = output / "sources", output / "root"
     sources.mkdir()
     root.mkdir()
-    fetch_input(recipe["go_source"], sources / "go1.26.10.src.tar.gz", cache)
-    proof = _gosu(recipe["gosu"], work, sources, root, env, cache, arch, go_binary=go)
+    fetch_input(recipe["go_source"], sources / go_source_name(recipe), cache)
+    proof = _gosu(
+        recipe["gosu"],
+        work,
+        sources,
+        root,
+        env,
+        cache,
+        arch,
+        go_binary=go,
+        go_version=go_version,
+    )
     proof["toolchain_origin"] = {
         "kind": "official-Alpine-Go-builder",
         "builder_image": recipe["builder_image"],

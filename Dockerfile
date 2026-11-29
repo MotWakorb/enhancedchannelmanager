@@ -132,7 +132,7 @@ RUN --network=none case "$(uname -m)" in x86_64) arch=amd64 ;; aarch64) arch=arm
 FROM scratch AS ffmpeg-evidence
 COPY --from=ffmpeg-builder /proof/output/ /
 
-FROM golang:1.26.10-alpine3.24@sha256:87c65a688975c0b1d4585d204874c45ca78354670e3a5f11368c5a492303d696 AS gosu-builder
+FROM golang:1.26.11-alpine3.24@sha256:ecb67f987aa1a57794c91d19ade7ae0209f2f0f5496aaef9e6ae85ddf92d02ab AS gosu-builder
 # Bootstrap only from the pinned official Go base's exact stable feed files.
 # The Python policy runs immediately after its verified stable APK bootstrap.
 RUN printf '%s\n' \

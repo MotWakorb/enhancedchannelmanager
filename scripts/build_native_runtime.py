@@ -898,9 +898,14 @@ def validate_configuration(text: str, expected: list[str]) -> None:
     _require(flags == expected, "produced FFmpeg configuration mismatch")
 
 
-def validate_go_version(text: str, arch: str) -> None:
+# The historical SUSE recipe's compiler. The Alpine gosu recipe passes its own
+# reviewed go_version (docker/alpine-native/gosu.json) instead.
+SUSE_GO_VERSION = "1.26.10"
+
+
+def validate_go_version(text: str, arch: str, go_version: str = SUSE_GO_VERSION) -> None:
     _require(
-        text.strip() == f"go version go1.26.10 linux/{arch}",
+        text.strip() == f"go version go{go_version} linux/{arch}",
         "Go compiler version/architecture mismatch",
     )
 
@@ -1135,6 +1140,7 @@ def _gosu(
     arch: str,
     toolchain: dict | None = None,
     go_binary: Path | None = None,
+    go_version: str = SUSE_GO_VERSION,
 ) -> dict:
     go = str(go_binary) if go_binary is not None else "/usr/lib64/go/1.26/bin/go"
     origin = None
@@ -1142,7 +1148,7 @@ def _gosu(
         go, origin = prepare_arm_go(toolchain, work, sources, cache)
         env = {**env, "GOROOT": str(Path(go).parent.parent)}
     version = run([go, "version"], cwd=work, env=env)
-    validate_go_version(version, arch)
+    validate_go_version(version, arch, go_version)
     archive = sources / "gosu.tar.gz"
     fetch_input(recipe, archive, cache)
     source = work / "gosu"
