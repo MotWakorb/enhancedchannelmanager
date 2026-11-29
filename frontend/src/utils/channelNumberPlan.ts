@@ -51,7 +51,7 @@
  * Tests: `channelNumberPlan.test.ts`.
  */
 
-import { isValidChannelNumber } from './channelNumber';
+import { channelNumberTicks, isValidChannelNumber } from './channelNumber';
 import { computeAutoRename } from './channelRename';
 import type {
   StagedOperation,
@@ -94,11 +94,16 @@ const TENTHS = 10;
  * A string rather than a number so the two regimes cannot collide: below the
  * floor a tick index, at or above it the float's own identity, and the `t`/`x`
  * prefixes keep one from ever being read as the other.
+ *
+ * The tick is {@link channelNumberTicks}, which rounds an exact half tick to
+ * even exactly as the server does (bead `enhancedchannelmanager-0l16v`), so
+ * `8.25` shares a slot with `8.2` here and in `backend/channel_number_apply.py`.
+ * The `+ 0` folds `-0` into `0`, so `-0.05` and `0` share a key.
  */
 function slotKey(value: number): string {
   if (!Number.isFinite(value)) return `n${String(value)}`;
   if (Math.abs(value) >= EXACT_INTEGER_FLOOR) return `x${value}`;
-  return `t${Math.round(value * TENTHS)}`;
+  return `t${channelNumberTicks(value) + 0}`;
 }
 
 /**
@@ -545,8 +550,8 @@ export function channelNumberRangeError(
 
   // Walk in ticks so the arithmetic is exact, then read the answer back once.
   if (start >= EXACT_INTEGER_FLOOR) return CHANNEL_NUMBER_RANGE_RULE_MESSAGE;
-  const startTicks = Math.round(start * TENTHS);
-  const stepTicks = Math.round(step * TENTHS);
+  const startTicks = channelNumberTicks(start);
+  const stepTicks = channelNumberTicks(step);
   const lastTicks = startTicks + (count - 1) * stepTicks;
   if (!Number.isSafeInteger(lastTicks)) return CHANNEL_NUMBER_RANGE_RULE_MESSAGE;
 

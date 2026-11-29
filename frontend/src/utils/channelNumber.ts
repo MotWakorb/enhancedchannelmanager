@@ -108,9 +108,22 @@ const CHANNEL_NUMBER_TEXT = /^\d+(?:\.\d+)?$/;
 /** Whether `value` is a channel number the contract can hold. `null` is not. */
 export function isValidChannelNumber(value: unknown): value is number {
   if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) return false;
+  return isOnTenthsGrid(value);
+}
+
+/**
+ * Whether `value` is a finite number on the tenths grid, sign aside.
+ *
+ * {@link isValidChannelNumber} without the non-negative rule: `-3` and `-1.5`
+ * are on the grid, `8.25` is not. Used where a number somebody READ is
+ * compared rather than written (bead `enhancedchannelmanager-caulm`). Mirrors
+ * `is_on_tenths_grid` in `backend/channel_number.py`.
+ */
+export function isOnTenthsGrid(value: unknown): value is number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return false;
   // An exact integer: no fractional part to check, and short-circuiting here is
   // what makes the scaling below overflow-proof.
-  if (value >= EXACT_INTEGER_FLOOR) return true;
+  if (Math.abs(value) >= EXACT_INTEGER_FLOOR) return true;
   // Scale the WHOLE value, not just its fractional part. Scaling only the
   // fraction looks like the safer way to dodge the overflow near
   // Number.MAX_VALUE, but it discards the precision that makes an ordinary
@@ -122,9 +135,55 @@ export function isValidChannelNumber(value: unknown): value is number {
   //
   // `Math.round` breaks ties upward while Python's `round` goes to even, so the
   // two halves pick different integers for an exact `.5` such as `1.05 * 10`.
-  // The distance is `0.5` either way, so the comparison agrees regardless.
+  // The distance is `0.5` either way, so this distance test agrees regardless;
+  // where the chosen tick itself matters, use `channelNumberTicks`.
   const scaled = value * TENTHS;
   return Math.abs(scaled - Math.round(scaled)) <= TENTH_TOLERANCE;
+}
+
+/**
+ * Where `value` sits on the tenths grid, as an integer tick (one per tenth).
+ *
+ * THE ONE ROUNDING RULE (bead `enhancedchannelmanager-0l16v`): the tick is the
+ * float product `value * 10` rounded half to EVEN. An exact half tick goes to
+ * the even neighbour, so `8.25` is tick 82 (`8.2`), `8.35` is tick 84 (`8.4`)
+ * and `-0.15` is tick -2. That is Python's `round`, which
+ * `channel_number_ticks` in `backend/channel_number.py` uses, so the browser
+ * and the server put every number on the same slot. `Math.round` breaks the
+ * tie upward instead, which is what let them disagree about `8.25`. Both sides
+ * are asserted against the same table, `channelNumberVectors.json`.
+ *
+ * Only values the contract cannot hold (more than one decimal place) ever land
+ * on a tie, and only ones read from a lineup ECM did not write. For in-contract
+ * values the product is already within dust of an integer.
+ *
+ * At or above `EXACT_INTEGER_FLOOR` the value is already an exact integer, so
+ * scaling is skipped rather than risk leaving the safe-integer range.
+ */
+export function channelNumberTicks(value: number): number {
+  if (Math.abs(value) >= EXACT_INTEGER_FLOOR) return value * TENTHS;
+  return roundHalfToEven(value * TENTHS);
+}
+
+/**
+ * Round to the nearest integer, an exact half to the even neighbour.
+ *
+ * For `|scaled| >= 1` (below `2**53`) and for `scaled` in `[0, 1)`,
+ * `scaled - floor` is exact (Sterbenz: the two operands are within a factor of
+ * two, or `floor` is 0), so the comparisons with `0.5` see the true fraction.
+ * For `scaled` in `(-1, 0)`, `floor` is -1 and `scaled + 1` CAN round, by at
+ * most half an ulp of 1. The answer is still right: an exact `-0.5` gives
+ * exactly `0.5` (a tie, sent to 0); a value just above `-0.5` may round to
+ * exactly `0.5`, and 0 is its nearest integer anyway; and a value below `-0.5`
+ * gives a fraction below `0.5`, because `scaled + 1` then lies in `(0, 0.5)`
+ * where the spacing of doubles is no coarser than at `scaled`.
+ */
+function roundHalfToEven(scaled: number): number {
+  const floor = Math.floor(scaled);
+  const fraction = scaled - floor;
+  if (fraction < 0.5) return floor;
+  if (fraction > 0.5) return floor + 1;
+  return floor % 2 === 0 ? floor : floor + 1;
 }
 
 /** Outcome of parsing operator-entered text. */

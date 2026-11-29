@@ -73,6 +73,8 @@
  * Tests: `channelNumberShift.test.ts`.
  */
 
+import { channelNumberTicks } from './channelNumber';
+
 /** Minimum shape the planner needs. `Channel` from `../types` satisfies it. */
 export interface ShiftableChannel {
   id: number;
@@ -165,8 +167,13 @@ export interface ChannelNumberShiftOptions<T extends ShiftableChannel> {
  */
 const TICK_SCALE = 10;
 
+/**
+ * The shared tick rule, half to even (bead `enhancedchannelmanager-0l16v`), so
+ * an off-grid number collapses onto the same tenth here as on the server. The
+ * `+ 0` folds `-0` into `0`.
+ */
 function toTicks(value: number): number {
-  return Math.round(value * TICK_SCALE);
+  return channelNumberTicks(value) + 0;
 }
 
 function fromTicks(ticks: number): number {
