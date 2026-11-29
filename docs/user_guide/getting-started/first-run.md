@@ -28,7 +28,7 @@ because it tells you whether your data will survive a container recreate.
 ✓ FastAPI and Uvicorn available
 ✓ Uvicorn launcher at /opt/venv/bin/uvicorn
 → Checking filesystem...
-✓ Config directory exists
+✓ Config directory /config exists
 ✓ Config directory is writable
 ✓ Frontend build found
 ✓ Config directory /config is on a mounted volume (data persists across recreates)

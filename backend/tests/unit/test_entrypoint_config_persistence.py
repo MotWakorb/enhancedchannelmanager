@@ -51,24 +51,36 @@ EXPECTED_COPY_OUT_ADVICE = (
 )
 
 
-def _run_check(config_dir, mountinfo=None, extra_env=None):
-    """Execute the real check_config_persistence() out of entrypoint.sh."""
+def _prelude():
     script = ENTRYPOINT.read_text()
     marker = "check_filesystem() {"
     assert marker in script, "entrypoint.sh check_filesystem moved — update test"
-    harness = script[: script.index(marker)] + "\ncheck_config_persistence\n"
+    return script[: script.index(marker)]
+
+
+def _run_shell(call, args, config_dir, extra_env=None):
+    """Run ``call`` after the real entrypoint.sh prelude, with ``args`` as "$@"."""
     env = {
         "PATH": "/usr/local/bin:/usr/bin:/bin",
         "CONFIG_DIR": config_dir,
     }
-    if mountinfo is not None:
-        env["ECM_MOUNTINFO"] = str(mountinfo)
     if extra_env:
         env.update(extra_env)
     proc = subprocess.run(
-        [SH, "-c", harness], capture_output=True, text=True, env=env,
+        [SH, "-c", _prelude() + "\n" + call + ' "$@"\n', "sh", *map(str, args)],
+        capture_output=True, text=True, env=env,
     )
     return proc.returncode, proc.stdout + proc.stderr
+
+
+def _run_check(config_dir, mountinfo=None, extra_env=None):
+    """Execute the real check_config_persistence() out of entrypoint.sh.
+
+    The mountinfo path is a function argument (bead nz8q4 item 2), not an
+    environment variable, so a test seam cannot become runtime surface.
+    """
+    args = [] if mountinfo is None else [mountinfo]
+    return _run_shell("check_config_persistence", args, config_dir, extra_env)
 
 
 def _fixture(name):
@@ -167,3 +179,50 @@ class TestPreflightWiring:
             "the mount warning is advisory — a container without a mount is "
             "legitimate and must still start"
         )
+
+
+class TestMountinfoIsAParameterNotAnEnvSeam:
+    """Bead enhancedchannelmanager-nz8q4 item 2.
+
+    ``ECM_MOUNTINFO`` was a test seam shipped as a public environment
+    variable on a rolling image. Setting it once, or inheriting it through a
+    copied container environment, silently disabled real mount detection,
+    because an unreadable path fails open.
+    """
+
+    def test_mountinfo_path_is_taken_from_the_argument(self):
+        rc, out = _run_shell(
+            "check_config_persistence", [_fixture("container_named_volume")], "/config",
+        )
+        assert rc == 0
+        assert "persists" in out
+        assert "DATA IS NOT PERSISTENT" not in out
+
+    def test_an_inherited_ecm_mountinfo_is_ignored(self):
+        # The env var points at a "mounted" recording, the argument at the
+        # real (unmounted) one. Only the argument may count.
+        rc, out = _run_check(
+            "/config",
+            _fixture("container_no_mount"),
+            extra_env={"ECM_MOUNTINFO": str(_fixture("container_named_volume"))},
+        )
+        assert rc == 0
+        assert "DATA IS NOT PERSISTENT" in out
+
+    def test_entrypoint_no_longer_reads_ecm_mountinfo(self):
+        code = [
+            line
+            for line in ENTRYPOINT.read_text().splitlines()
+            if not line.lstrip().startswith("#")
+        ]
+        assert [line for line in code if "ECM_MOUNTINFO" in line] == []
+
+    def test_production_call_reads_the_kernel_mountinfo(self):
+        script = ENTRYPOINT.read_text()
+        assert "/proc/self/mountinfo" in script
+        preflight = script[script.index("run_preflight_checks() {"):]
+        line = next(
+            l for l in preflight.splitlines() if "check_config_persistence" in l
+        )
+        # No argument in production: the function defaults to the kernel's.
+        assert line.strip() == "check_config_persistence"

@@ -204,13 +204,19 @@ check_python() {
 # Mount points containing whitespace are octal-escaped by the kernel, so the
 # field-5 comparison below is exact rather than a substring match: a sibling
 # mount (/config-backup) must not satisfy the check for /config.
-ECM_MOUNTINFO=${ECM_MOUNTINFO:-/proc/self/mountinfo}
-
+#
+# The mountinfo path is the second ARGUMENT, defaulting to the kernel's, and
+# never an environment variable (bead enhancedchannelmanager-nz8q4 item 2). It
+# used to be ECM_MOUNTINFO, a test seam shipped as public surface: one stray or
+# inherited value silently disabled the check, because unreadable fails open.
+#
+# Usage: config_dir_is_persistent <dir> [mountinfo]
 config_dir_is_persistent() {
     _dir=$1
+    _mountinfo=${2:-/proc/self/mountinfo}
 
     # Unreadable mountinfo => we cannot tell. Stay quiet rather than cry wolf.
-    [ -r "$ECM_MOUNTINFO" ] || return 0
+    [ -r "$_mountinfo" ] || return 0
 
     awk -v dir="$_dir" '
         { mp = $5 }
@@ -218,14 +224,16 @@ config_dir_is_persistent() {
         mp == dir  { found = 1 }
         substr(dir, 1, length(mp) + 1) == mp "/" { found = 1 }
         END { exit !found }
-    ' "$ECM_MOUNTINFO"
+    ' "$_mountinfo"
 }
 
 # Advisory, never fatal: a first-run or throwaway container legitimately has
 # no mount. But the operator has to be told, because every recreate — including
 # the Portainer/Unraid/Watchtower "update" flow — silently destroys the lot.
+#
+# Usage: check_config_persistence [mountinfo]   (tests pass a recording)
 check_config_persistence() {
-    if config_dir_is_persistent "$CONFIG_DIR"; then
+    if config_dir_is_persistent "$CONFIG_DIR" "${1:-}"; then
         print_success "Config directory ${CONFIG_DIR} is on a mounted volume (data persists across recreates)"
         return 0
     fi
@@ -246,6 +254,45 @@ check_config_persistence() {
     print_warning "  deleted when it stops, and its data goes with it. A backup from"
     print_warning "  Settings -> Backup & Restore is not enough on its own, because it does not"
     print_warning "  restore ECM accounts, rules or schedules."
+    return 0
+}
+
+# Refuse the path shapes where a root-run "prepare this directory" becomes
+# "re-own something else". Shared by every operator-supplied directory the
+# preflight chowns as root: MCP_SECRETS_DIR (bead enhancedchannelmanager-04c0u.8)
+# and CONFIG_DIR, whose `chown -R` is recursive (bead
+# enhancedchannelmanager-nz8q4).
+#
+# Usage: refuse_unsafe_root_target <VARIABLE NAME> <dir> <example dir>
+refuse_unsafe_root_target() {
+    target_name="$1"
+    target_dir="$2"
+    target_example="$3"
+
+    # An absolute path is the only shape a mount target can legitimately have,
+    # and it is what makes the exact-match refusal below meaningful.
+    case "$target_dir" in
+        /*) ;;
+        *)
+            print_error "${target_name} must be an absolute path, got ${target_dir}"
+            return 1
+            ;;
+    esac
+
+    # Exact matches only: /var/lib/ecm-mcp is a perfectly good target, /var
+    # is not.
+    normalized_target_dir="$target_dir"
+    while [ "$normalized_target_dir" != "/" ] \
+        && [ "${normalized_target_dir%/}" != "$normalized_target_dir" ]; do
+        normalized_target_dir="${normalized_target_dir%/}"
+    done
+    case "$normalized_target_dir" in
+        /|/bin|/boot|/dev|/etc|/home|/lib|/lib64|/proc|/root|/run|/sbin|/srv|/sys|/tmp|/usr|/var)
+            print_error "${target_name} refuses the system directory ${target_dir}"
+            print_error "  Point it at a dedicated directory, e.g. ${target_example}."
+            return 1
+            ;;
+    esac
     return 0
 }
 
@@ -270,7 +317,8 @@ check_config_persistence() {
 # Parameterised rather than hardcoded so backend/tests/unit/
 # test_entrypoint_mcp_projection.py can exercise the real function without
 # root or gosu, and so no new operator-settable environment seam is created
-# (contrast ECM_MOUNTINFO, bead enhancedchannelmanager-nz8q4 item 2).
+# (the mistake the former ECM_MOUNTINFO made, bead
+# enhancedchannelmanager-nz8q4 item 2).
 #
 # Usage: prepare_mcp_projection_dir <dir> <user> <group> <probe-runner...>
 prepare_mcp_projection_dir() {
@@ -292,32 +340,8 @@ prepare_mcp_projection_dir() {
     # `gosu appuser`, on a path taken verbatim from MCP_SECRETS_DIR. That makes
     # this a privileged sink, so refuse the shapes where "prepare this
     # directory" becomes "re-own something else".
-
-    # An absolute path is the only shape a mount target can legitimately have,
-    # and it is what makes the exact-match refusal below meaningful.
-    case "$projection_dir" in
-        /*) ;;
-        *)
-            print_error "MCP_SECRETS_DIR must be an absolute path, got ${projection_dir}"
-            return 1
-            ;;
-    esac
-
-    # Exact matches only — /var/lib/ecm-mcp is a perfectly good target, /var is
-    # not. Non-recursive, so pointing MCP_SECRETS_DIR at /etc is operator
-    # self-harm rather than a boundary crossing, but it is free to stop.
-    normalized_projection_dir="$projection_dir"
-    while [ "$normalized_projection_dir" != "/" ] \
-        && [ "${normalized_projection_dir%/}" != "$normalized_projection_dir" ]; do
-        normalized_projection_dir="${normalized_projection_dir%/}"
-    done
-    case "$normalized_projection_dir" in
-        /|/bin|/boot|/dev|/etc|/home|/lib|/lib64|/proc|/root|/run|/sbin|/srv|/sys|/tmp|/usr|/var)
-            print_error "MCP_SECRETS_DIR refuses the system directory ${projection_dir}"
-            print_error "  Point it at a dedicated directory, e.g. /run/secrets/ecm-mcp."
-            return 1
-            ;;
-    esac
+    refuse_unsafe_root_target MCP_SECRETS_DIR "$projection_dir" \
+        /run/secrets/ecm-mcp || return 1
 
     # A symlinked final component is the one real boundary crossing here.
     # `mkdir -p` returns 0 on a symlink that resolves to a directory, so the
@@ -365,20 +389,35 @@ prepare_mcp_projection_dir() {
 check_filesystem() {
     print_info "Checking filesystem..."
 
+    # CONFIG_DIR, not a literal /config, everywhere below (bead
+    # enhancedchannelmanager-nz8q4): the application writes wherever
+    # CONFIG_DIR points, so that is the directory that has to be created,
+    # owned by appuser and probed. The recursive chown below runs as root on
+    # an operator string, so refuse the unsafe shapes first.
+    refuse_unsafe_root_target CONFIG_DIR "$CONFIG_DIR" /config || return 1
+    # A symlinked CONFIG_DIR would hand the root chown/chmod below to the
+    # link target, for example a link planted in a bind-mounted parent.
+    if [ -L "$CONFIG_DIR" ]; then
+        print_error "Config directory ${CONFIG_DIR} is a symbolic link"
+        print_error "  Refusing to chown/chmod through it, because that would re-own the link target."
+        print_error "  Replace it with a real directory, or point CONFIG_DIR at one."
+        return 1
+    fi
+
     # Check config directory
-    if [ -d "/config" ]; then
-        print_success "Config directory exists"
+    if [ -d "$CONFIG_DIR" ]; then
+        print_success "Config directory ${CONFIG_DIR} exists"
     else
-        print_warning "Config directory missing, creating..."
-        mkdir -p /config || {
-            print_error "Failed to create config directory"
+        print_warning "Config directory ${CONFIG_DIR} missing, creating..."
+        mkdir -p "$CONFIG_DIR" || {
+            print_error "Failed to create config directory ${CONFIG_DIR}"
             return 1
         }
         print_success "Config directory created"
     fi
 
     # Ensure subdirectories exist (volume mounts lose Dockerfile-created dirs)
-    mkdir -p /config/tls /config/uploads/logos
+    mkdir -p "${CONFIG_DIR}/tls" "${CONFIG_DIR}/uploads/logos"
 
     # Shared runtime lock directory follows the final PUID/PGID selected above.
     mkdir -p /run/ecm
@@ -386,15 +425,15 @@ check_filesystem() {
     chmod 700 /run/ecm
 
     # Fix permissions
-    chown -R appuser:appuser /config 2>/dev/null || true
-    chmod 700 /config/tls
+    chown -R appuser:appuser "$CONFIG_DIR" 2>/dev/null || true
+    chmod 700 "${CONFIG_DIR}/tls"
 
     # Check if writable
-    if gosu appuser touch /config/.write_test 2>/dev/null; then
-        rm -f /config/.write_test
+    if gosu appuser touch "${CONFIG_DIR}/.write_test" 2>/dev/null; then
+        rm -f "${CONFIG_DIR}/.write_test"
         print_success "Config directory is writable"
     else
-        print_error "Config directory is not writable"
+        print_error "Config directory ${CONFIG_DIR} is not writable"
         return 1
     fi
 
@@ -461,14 +500,18 @@ check_application() {
 }
 
 check_tls_config() {
-    # Check if TLS is configured (informational only - app manages HTTPS)
-    TLS_CONFIG="/config/tls_settings.json"
-    TLS_CERT="/config/tls/cert.pem"
-    TLS_KEY="/config/tls/key.pem"
+    # Check if TLS is configured (informational only - app manages HTTPS).
+    # Same CONFIG_DIR as the application's tls/settings.py (bead
+    # enhancedchannelmanager-nz8q4). The path and the default port reach
+    # Python as argv, never spliced into the source: both are operator
+    # strings, and a quote in either used to be Python syntax.
+    TLS_CONFIG="${CONFIG_DIR}/tls_settings.json"
+    TLS_CERT="${CONFIG_DIR}/tls/cert.pem"
+    TLS_KEY="${CONFIG_DIR}/tls/key.pem"
 
     if [ -f "$TLS_CONFIG" ]; then
-        TLS_ENABLED=$("$ECM_PYTHON" -c "import json; print(json.load(open('$TLS_CONFIG')).get('enabled', False))" 2>/dev/null || echo "False")
-        HTTPS_PORT=$("$ECM_PYTHON" -c "import json; print(json.load(open('$TLS_CONFIG')).get('https_port', $ECM_HTTPS_PORT))" 2>/dev/null || echo "$ECM_HTTPS_PORT")
+        TLS_ENABLED=$("$ECM_PYTHON" -c "import json, sys; print(json.load(open(sys.argv[1])).get('enabled', False))" "$TLS_CONFIG" 2>/dev/null || echo "False")
+        HTTPS_PORT=$("$ECM_PYTHON" -c "import json, sys; print(json.load(open(sys.argv[1])).get('https_port', sys.argv[2]))" "$TLS_CONFIG" "$ECM_HTTPS_PORT" 2>/dev/null || echo "$ECM_HTTPS_PORT")
 
         if [ "$TLS_ENABLED" = "True" ] && [ -f "$TLS_CERT" ] && [ -f "$TLS_KEY" ]; then
             print_success "TLS enabled with valid certificates"
