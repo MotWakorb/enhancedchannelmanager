@@ -29,7 +29,13 @@ import { logger } from '../utils/logger';
 import { getStreamDragData, hasStreamDragData, clearStreamDragData } from '../utils/dragStore';
 import { computeAutoRename, nameCarriesChannelNumber } from '../utils/channelRename';
 import { planChannelNumberShift, channelNumberSlot } from '../utils/channelNumberShift';
-import { channelsHoldingNumber, channelNumberRangeError } from '../utils/channelNumberPlan';
+import {
+  CHANNEL_NUMBER_RANGE_RULE_MESSAGE,
+  channelsHoldingNumber,
+  channelNumberRangeError,
+  freeChannelNumbersFrom,
+} from '../utils/channelNumberPlan';
+import { groupRenumberUpdates } from '../utils/groupReorderRenumber';
 import {
   parseChannelNumberInput,
   parseWholeChannelNumberInput,
@@ -4911,24 +4917,16 @@ export function ChannelsPane({
         startingNumber = groupReorderData.suggestedStartingNumber ?? 1;
       }
 
-      // Sort channels by current channel number to maintain relative order
-      const sortedChannels = [...channels].sort((a, b) =>
-        (a.channel_number ?? 0) - (b.channel_number ?? 0)
-      );
-
       // Use batch operation for renumbering
       onStartBatch?.(`Renumber "${groupReorderData.groupName}" starting at ${startingNumber}`);
 
-      sortedChannels.forEach((channel, index) => {
-        const newNumber = startingNumber + index;
-        if (channel.channel_number !== newNumber) {
-          onStageUpdateChannel?.(
-            channel.id,
-            { channel_number: newNumber },
-            `Renumber "${channel.name}" to ${newNumber}`
-          );
-        }
-      });
+      // Same automatic rename as every other renumber path
+      // (bead enhancedchannelmanager-v3wr1).
+      for (const { channelId, updates, description } of groupRenumberUpdates(
+        channels, startingNumber, autoRenameChannelNumber,
+      )) {
+        onStageUpdateChannel?.(channelId, updates, description);
+      }
 
       onEndBatch?.();
     }
@@ -5616,17 +5614,32 @@ export function ChannelsPane({
     if (startNum === null) return;
 
     const { conflicts } = getMassRenumberConflicts;
+    const endNum = startNum + massRenumberChannels.length - 1;
 
-    // The run is the selection plus, when conflicts are shifted, the shifted
-    // channels stacked on its far end — so the last number this operation can
-    // reach is `startNum + selection + shifted - 1`.
-    if (
-      refuseUnnumberableRange(
-        startNum,
-        massRenumberChannels.length + (shiftConflicts ? conflicts.length : 0),
-        'Renumber',
-      )
-    ) {
+    // Where each displaced channel goes, decided before anything is staged.
+    // Only numbers no other channel holds (bead enhancedchannelmanager-v3wr1):
+    // `endNum + 1` and upward used to be taken blind, so a routine renumber
+    // could put a displaced channel on top of one nobody selected, and the
+    // operator met that duplicate at Apply as a refused commit. A number the
+    // selection or another displaced channel is vacating is free.
+    const shiftTargets = shiftConflicts && conflicts.length > 0
+      ? freeChannelNumbersFrom(
+          localChannels,
+          endNum + 1,
+          conflicts.length,
+          [...massRenumberChannels, ...conflicts].map(ch => ch.id),
+        )
+      : [];
+    if (shiftTargets === null) {
+      notifications.error(CHANNEL_NUMBER_RANGE_RULE_MESSAGE, 'Cannot Renumber');
+      return;
+    }
+
+    // The run is the selection plus, when conflicts are shifted, the numbers
+    // they land on past its far end — so the last number this operation can
+    // reach is the highest shift target, or the range's own end.
+    const lastNum = shiftTargets.length > 0 ? shiftTargets[shiftTargets.length - 1] : endNum;
+    if (refuseUnnumberableRange(startNum, lastNum - startNum + 1, 'Renumber')) {
       return;
     }
 
@@ -5637,14 +5650,12 @@ export function ChannelsPane({
 
     // If shifting conflicts, do that first (shift UP)
     if (shiftConflicts && conflicts.length > 0) {
-      const endNum = startNum + massRenumberChannels.length - 1;
-      // Shift conflicting channels to start after the renumbered range
-      // Process from highest to lowest number to avoid intermediate collisions
-      const sortedConflicts = [...conflicts].sort((a, b) => (b.channel_number ?? 0) - (a.channel_number ?? 0));
+      // `conflicts` is ascending and so is `shiftTargets`, so pairing them by
+      // position keeps the displaced channels in their existing order. Staged
+      // from highest to lowest number to avoid intermediate collisions.
+      const pairs = conflicts.map((channel, index) => ({ channel, newNumber: shiftTargets[index] }));
 
-      sortedConflicts.forEach((channel, index) => {
-        // New number = endNum + 1 + (position from the end of conflicts)
-        const newNumber = endNum + 1 + (sortedConflicts.length - 1 - index);
+      [...pairs].reverse().forEach(({ channel, newNumber }) => {
         const updates: Partial<Channel> = { channel_number: newNumber };
 
         // Apply auto-rename if enabled in the dialog

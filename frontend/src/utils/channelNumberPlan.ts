@@ -141,6 +141,49 @@ export function channelsHoldingNumber<T extends NumberedChannel>(
 }
 
 /**
+ * The first `count` whole numbers from `from` upward that no channel holds,
+ * ignoring the channels in `movingIds`, or `null` when they cannot all be
+ * valid, distinct channel numbers.
+ *
+ * Asked by a staging path that has to put channels SOMEWHERE rather than at a
+ * number the operator typed — Shift & Renumber's displaced channels (bead
+ * `enhancedchannelmanager-v3wr1`). That path used to take `from, from + 1, ...`
+ * blind, so a routine renumber could manufacture a duplicate that the final-
+ * state preflight then refused at Apply. `movingIds` names every channel the
+ * same action is moving: a number one of them holds now is vacated in the
+ * final state, so it is free.
+ *
+ * Occupancy is the canonical slot comparison {@link channelsHoldingNumber}
+ * uses, and the whole span the walk covers is held to
+ * {@link channelNumberRangeError}, so no magnitude can return a number that is
+ * not distinct from its neighbours.
+ */
+export function freeChannelNumbersFrom<T extends NumberedChannel>(
+  channels: readonly T[],
+  from: number,
+  count: number,
+  movingIds: Iterable<number> = [],
+): number[] | null {
+  if (count < 1) return [];
+  const moving = new Set(movingIds);
+  const held = new Set<string>();
+  for (const channel of channels) {
+    if (moving.has(channel.id)) continue;
+    const value = channel.channel_number;
+    if (typeof value !== 'number' || !Number.isFinite(value)) continue;
+    held.add(slotKey(value));
+  }
+  const free: number[] = [];
+  // Terminates: every step either takes a number or passes one of the
+  // finitely many held slots, and the range check keeps steps distinct.
+  for (let candidate = from; free.length < count; candidate += 1) {
+    if (channelNumberRangeError(from, candidate - from + 1) !== null) return null;
+    if (!held.has(slotKey(candidate))) free.push(candidate);
+  }
+  return free;
+}
+
+/**
  * The consent attached to the operation that produced a channel's final
  * placement — never to the channel, and never to its history.
  */

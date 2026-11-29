@@ -6,6 +6,7 @@ import {
   channelNumberRangeError,
   channelsHoldingNumber,
   deriveAutomaticRenames,
+  freeChannelNumbersFrom,
   sameChannelNumber,
   validateFinalNumberingPlan,
   type NumberedChannel,
@@ -61,6 +62,34 @@ describe('sameChannelNumber', () => {
     expect(sameChannelNumber(floor, floor)).toBe(true);
     expect(sameChannelNumber(floor, floor + 2)).toBe(false);
     expect(sameChannelNumber(1e308, 1e308)).toBe(true);
+  });
+});
+
+describe('freeChannelNumbersFrom (bead enhancedchannelmanager-v3wr1)', () => {
+  it('passes over held numbers, canonically', () => {
+    // 5.0 and 6 are taken; 5.0 is the channel number 5.
+    const channels = [channel(1, 5.0), channel(2, 6)];
+    expect(freeChannelNumbersFrom(channels, 5, 2)).toEqual([7, 8]);
+  });
+
+  it('treats a moving channel as having vacated its number', () => {
+    const channels = [channel(1, 5), channel(2, 6)];
+    expect(freeChannelNumbersFrom(channels, 5, 2, [1])).toEqual([5, 7]);
+  });
+
+  it('ignores unnumbered channels', () => {
+    expect(freeChannelNumbersFrom([channel(1, null)], 3, 1)).toEqual([3]);
+  });
+
+  it('refuses rather than returning numbers that stop being distinct', () => {
+    // The only free slot is past 2**53, where consecutive integers collapse.
+    const top = Number.MAX_SAFE_INTEGER;
+    expect(freeChannelNumbersFrom([channel(1, top)], top, 1)).toBeNull();
+    expect(freeChannelNumbersFrom([], top, 2)).toBeNull();
+  });
+
+  it('asks for nothing when no number is needed', () => {
+    expect(freeChannelNumbersFrom([channel(1, 1)], 1, 0)).toEqual([]);
   });
 });
 
