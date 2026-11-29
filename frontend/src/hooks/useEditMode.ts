@@ -2218,6 +2218,31 @@ export function useEditMode({
           if (id !== undefined) retired.add(id);
         }
       };
+      /**
+       * Each channel this Apply created, as it now stands on the server: the
+       * staged channel under its real id and group, with the streams the
+       * create phase assigned, on the number its create reported (bead
+       * enhancedchannelmanager-8y20y).
+       *
+       * Added to the session baseline, it is an existing channel like any
+       * other. A retry after a later request failed then numbers it against
+       * that number rather than none, which the server refuses, and the
+       * pre-Apply check can see somebody else moving it in between. It also
+       * stops reading as modified once nothing is left staged on it.
+       */
+      const createdBaselines = (): ChannelSnapshot[] => consolidatedOps.flatMap((op) => {
+        if (op.apiCall.type !== 'createChannel') return [];
+        const staged = op.afterSnapshot[0];
+        const realId = staged === undefined ? undefined : tempIdMap.get(staged.id);
+        if (staged === undefined || realId === undefined) return [];
+        return [{
+          ...staged,
+          id: realId,
+          channel_group_id: remapGroup(staged.channel_group_id) ?? null,
+          channel_number: createdChannelNumbers.get(realId) ?? null,
+          streams: [...(assignmentsByTempId.get(staged.id) ?? [])],
+        }];
+      });
       const persistSettled = () => {
         if (!retired.size && !newGroupIdMap.size && !numbersByOperation.size) return;
         const ids = new Set(retired);
@@ -2234,7 +2259,11 @@ export function useEditMode({
             const groupId = remapGroup(ch.channel_group_id) ?? null;
             return id === ch.id && groupId === ch.channel_group_id ? ch : { ...ch, id, channel_group_id: groupId };
           });
-          const baselineSnapshot = prev.baselineSnapshot.map(ch => confirmedNumbers.has(ch.id)
+          const known = new Set(prev.baselineSnapshot.map(ch => ch.id));
+          const baselineSnapshot = [
+            ...prev.baselineSnapshot,
+            ...createdBaselines().filter(ch => !known.has(ch.id)),
+          ].map(ch => confirmedNumbers.has(ch.id)
             ? { ...ch, channel_number: confirmedNumbers.get(ch.id)! } : ch);
           return {
             ...prev, workingCopy, baselineSnapshot, stagedOperations: prev.stagedOperations.filter(keep).flatMap(rewriteOperation),
@@ -2517,7 +2546,12 @@ export function useEditMode({
         if (!batchResponse.success) sawUncleanResponse = true;
         result.errors.push(...batchResponse.errors);
         collectRecoverySteps(batchResponse);
-        if (trackSettled) {
+        // A plan spread over several requests is pruned as each one settles,
+        // creates or not (bead enhancedchannelmanager-rhfvb). If a later one
+        // fails, the retry then sends only what has not landed, against the
+        // numbers that have, and the pre-Apply check does not mistake this
+        // Apply's own earlier writes for somebody else's.
+        if (trackSettled || multiBatch) {
           rememberSettled(batchResponse, batch);
           const confirmed = new Map<number, number | null | 'deleted'>();
           for (const [channel, number] of Object.entries(batchResponse.settledChannelNumbers ?? {})) {

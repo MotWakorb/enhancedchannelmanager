@@ -31,6 +31,7 @@ import { logger } from './utils/logger';
 import { setDateFormatLocale } from './utils/formatting';
 import { OPEN_TASK_EDITOR_EVENT, OPEN_TASK_EDITOR_STORAGE_KEY } from './utils/openTaskEditor';
 import { computeAutoRename } from './utils/channelRename';
+import { createHistorySnapshot } from './utils/channelSnapshot';
 import { planChannelNumberShift, type PlannedChannelShift } from './utils/channelNumberShift';
 import { NumberingConflictDialog } from './components/NumberingConflictDialog';
 import type { NumberingConflict, ReconcileDecision } from './utils/channelNumberConcurrency';
@@ -579,6 +580,17 @@ function App() {
     }
   }, [stagedOperationCount, rawExitEditMode]);
 
+  // Bumped whenever the history writes the channel view, and again when its
+  // step settles. A channel reload that started before either and lands after
+  // it read the lineup from before that write, so it must not repaint the
+  // channels (bead 1d7g0, review S3). Separate from the load ticket so the
+  // discarded load still clears the loading flags it set.
+  const historyWriteGenRef = useRef(0);
+  const restoreChannelsFromHistory = useCallback((restored: Channel[]) => {
+    historyWriteGenRef.current += 1;
+    setChannels(restored);
+  }, []);
+
   // Change history for undo/redo
   const {
     canUndo,
@@ -599,11 +611,35 @@ function App() {
     clearHistory,
   } = useChangeHistory({
     channels,
-    onChannelsRestore: setChannels,
+    onChannelsRestore: restoreChannelsFromHistory,
     onError: setError,
     // Called only after render, by which time `loadChannels` is initialised.
-    onServerChanged: () => { void loadChannels(); },
+    // The history waits on the reload before its next step (bead 1d7g0).
+    onServerChanged: () => loadChannels(),
   });
+
+  // A step settling is a write too: a reload started while its PATCH was in
+  // flight may have read the lineup from before it landed. The history's own
+  // reload has already been awaited by then, so it is not affected.
+  // Only on the change from pending to settled, so mounting drops nothing.
+  //
+  // A reload dropped while the step was pending is run again here, once per
+  // settle (review S3-a). Without it a dropped search reload never shows its
+  // results, because the search effect already counts the term as loaded.
+  // The re-run reads after the step landed, so only a later history write can
+  // drop it in turn: there is no loop.
+  const historyWasPendingRef = useRef(false);
+  const reloadAfterHistoryRef = useRef(false);
+  useEffect(() => {
+    if (historyWasPendingRef.current && !isOperationPending) {
+      historyWriteGenRef.current += 1;
+      if (reloadAfterHistoryRef.current) {
+        reloadAfterHistoryRef.current = false;
+        void loadChannelsRef.current();
+      }
+    }
+    historyWasPendingRef.current = isOperationPending;
+  }, [isOperationPending]);
 
   // Every "the operator chose to leave" path ends the same way: honour what
   // the exit dialog was holding back. Deliberately NOT a cancel path — none of
@@ -1325,7 +1361,17 @@ function App() {
     setNewlyCreatedGroupIds((prev) => new Set([...prev, groupId]));
   }, []);
 
+  // Every channel reload takes a ticket, and only the latest one may touch
+  // state (bead enhancedchannelmanager-1d7g0). The history's reloads, the 409
+  // reloads and the search reload all share this function; without the ticket
+  // an older read that finished last painted over a newer one.
+  const channelsLoadTicketRef = useRef(0);
+
   const loadChannels = async (signal?: AbortSignal) => {
+    channelsLoadTicketRef.current += 1;
+    const ticket = channelsLoadTicketRef.current;
+    const isLatest = () => ticket === channelsLoadTicketRef.current;
+    const historyWriteGen = historyWriteGenRef.current;
     const isUnfilteredInventory = channelFilters.search === '';
     if (isUnfilteredInventory) {
       setChannelInventoryState((current) => ({ ...current, state: 'loading' }));
@@ -1355,7 +1401,20 @@ function App() {
         page++;
       }
 
-      setChannels(allChannels);
+      if (!isLatest()) return;
+      // Read before the history last wrote: the history's view is newer.
+      if (historyWriteGen === historyWriteGenRef.current) {
+        setChannels(allChannels);
+      } else if (historyWasPendingRef.current) {
+        // Still the newest load, so nothing else will bring the list up to
+        // date. Run it again once the step settles (see that effect).
+        logger.debug('Dropped a channel reload an undo or redo overtook; reloading when it settles');
+        reloadAfterHistoryRef.current = true;
+      } else {
+        // The step has settled: it can no longer overtake a fresh read.
+        logger.debug('Dropped a channel reload an undo or redo overtook; reloading now');
+        void loadChannelsRef.current();
+      }
       if (isUnfilteredInventory) {
         setChannelInventoryTotal(responseTotal);
         setChannelInventoryState({ state: 'success', hasSnapshot: true });
@@ -1365,8 +1424,9 @@ function App() {
         channels: { state: 'success', hasSnapshot: true },
       }));
     } catch (err) {
-      // Don't log errors for aborted requests
-      if (err instanceof Error && err.name !== 'AbortError') {
+      // Don't log errors for aborted requests, nor let a superseded load
+      // report on the newer one's behalf.
+      if (err instanceof Error && err.name !== 'AbortError' && isLatest()) {
         logger.error('Failed to load channels:', err);
         setChannelSourceStates((current) => ({
           ...current,
@@ -1377,7 +1437,7 @@ function App() {
         }
       }
     } finally {
-      setLoadingStates(prev => ({ ...prev, channels: false }));
+      if (isLatest()) setLoadingStates(prev => ({ ...prev, channels: false }));
     }
   };
 
@@ -2026,28 +2086,14 @@ function App() {
 
       // Record change if change info provided and original channel exists
       if (changeInfo && originalChannel) {
+        // `changeInfo` carries the type and, for a field edit, what the
+        // operator submitted. `updatedChannel` is the server's response and
+        // may carry other callers' changes too (review B1).
         recordChange({
-          type: changeInfo.type,
-          description: changeInfo.description,
+          ...changeInfo,
           channelIds: [updatedChannel.id],
-          before: [
-            {
-              id: originalChannel.id,
-              channel_number: originalChannel.channel_number,
-              name: originalChannel.name,
-              channel_group_id: originalChannel.channel_group_id,
-              streams: [...originalChannel.streams],
-            },
-          ],
-          after: [
-            {
-              id: updatedChannel.id,
-              channel_number: updatedChannel.channel_number,
-              name: updatedChannel.name,
-              channel_group_id: updatedChannel.channel_group_id,
-              streams: [...updatedChannel.streams],
-            },
-          ],
+          before: [createHistorySnapshot(originalChannel)],
+          after: [createHistorySnapshot(updatedChannel)],
         });
       }
 

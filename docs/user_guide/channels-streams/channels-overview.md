@@ -70,6 +70,8 @@ unverified. If **Profile assignments unresolved** appears, use
 [Profile Assignment Recovery](profile-assignment-recovery.md) to retry membership
 only; do not create the channels again.
 
+**If Apply stops partway.** Apply sends its work to Dispatcharr in several requests, and channel creation goes first. If a later request fails, the changes that already landed leave your staged list, so a retry sends only what is left and does not mistake your own earlier changes for someone else's. A channel Apply has already created is treated as an existing channel when you retry, on the number it was created on. Your staged changes to it are applied against that number. If someone else moves it before you retry, you get the same **Channel Numbers Changed While You Were Editing** prompt as for any other channel.
+
 ![Exit Edit Mode dialog listing one pending change ("1 new channel created") with Keep Editing, Discard, and Apply All buttons](../../images/user_guide/channels-streams/3-exit-edit-mode-summary.png)
 
 ### Discard changes you don't want to keep
@@ -129,6 +131,14 @@ While Edit Mode is on:
 ![Create Checkpoint dialog with a pre-filled "Checkpoint 1" name field and Cancel/Create buttons](../../images/user_guide/channels-streams/4-create-checkpoint.png)
 
 **Result:** Undo, redo, and checkpoints all operate on the current staged batch only. Once you click **Apply All**, that batch is committed and there's nothing left in the undo stack to step through. A fresh Edit Mode session starts with a clean history.
+
+### Undo and redo outside Edit Mode
+
+With Edit Mode off, an edit you save is written to Dispatcharr straight away, and **Cmd+Z** / **Ctrl+Z** (redo: add **Shift**) writes it back. This covers inline name and number edits, range renumbers, stream changes, and saves from the **Edit Channel** dialog.
+
+Undo and redo write only the fields you changed in that edit: number, name, logo, TVG-ID, Station ID, EPG, or stream profile. A field you did not touch is left as it is now, even if someone or something else changed it in the meantime. For the fields you did change, the last write wins: if someone set a different logo on that channel since, undo puts yours back over it. Only the channel number is checked first.
+
+If a channel's number has moved on the server since the step was recorded, or the channel has been deleted, undo refuses rather than overwrite it. The same goes for a logo, EPG entry or stream profile that has since been deleted, which undo cannot put back. You are told why, the step is removed from the history, and the channel list reloads. Undo and redo stay unavailable until that reload has finished, so the list you see afterwards is never older than your next undo.
 
 ## Going deeper
 

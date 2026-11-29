@@ -383,7 +383,11 @@ describe('App bulk-create staging', () => {
       act(() => {
         testState.channelManagerProps!.onChannelUpdate(
           { ...shown, channel_number: 90 },
-          { type: 'channel_number_update', description: 'Changed channel number from 80 to 90' },
+          {
+            type: 'channel_number_update',
+            description: 'Changed channel number from 80 to 90',
+            changedFields: ['channel_number'],
+          },
         );
       });
       await waitFor(() => expect(testState.channelManagerProps!.canUndo).toBe(true));
@@ -392,8 +396,10 @@ describe('App bulk-create staging', () => {
 
       await act(async () => { await testState.channelManagerProps!.onUndo(); });
 
+      // A number-only edit is undone with the number alone: the name was not
+      // the operator's change, so it is not written back (review B1).
       expect(api.updateChannel).toHaveBeenCalledWith(
-        44, { channel_number: 80, name: 'Original' }, { expectedNumber: 90 },
+        44, { channel_number: 80 }, { expectedNumber: 90 },
       );
       await waitFor(() => {
         expect(container.querySelector('.service-status')?.getAttribute('title')).toContain('Somebody else changed it');

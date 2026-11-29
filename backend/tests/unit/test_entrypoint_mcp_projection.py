@@ -21,8 +21,8 @@ trace at import time.
 Layer note: shell-level behavioral tests over the real ``entrypoint.sh``. The
 function takes its owner and its probe runner as parameters precisely so these
 tests can drive it without root or ``gosu`` — no new operator-settable
-environment seam is introduced (contrast ``ECM_MOUNTINFO``, bead
-``enhancedchannelmanager-nz8q4`` item 2).
+environment seam is introduced (the mistake the former ``ECM_MOUNTINFO`` made,
+bead ``enhancedchannelmanager-nz8q4`` item 2).
 """
 import grp
 import os
