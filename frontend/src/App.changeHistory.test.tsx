@@ -104,6 +104,10 @@ async function mountApp() {
   window.history.replaceState({}, '', '#channel-manager');
   render(<App />);
   await waitFor(() => expect(shownChannel(ESPN.id)).toBeDefined());
+  // The history takes its baseline once the first load has finished, and
+  // taking it clears the stacks. Recording before then loses the entry.
+  await waitFor(() => expect(props().channelsLoading).toBe(false));
+  await act(async () => {});
 }
 
 describe('App undo of an Edit Channel modal change', () => {
@@ -232,5 +236,59 @@ describe('App undo of an Edit Channel modal change', () => {
 
     expect(shownChannel(ESPN.id)?.logo_id).toBe(40);
     expect(props().channelsLoading).toBe(false);
+  });
+
+  // Review S3-a. A search reload dropped because an undo wrote while it was
+  // in flight must be run again once the undo settles, or the search results
+  // never appear: the search effect already counts the term as loaded.
+  it('a search reload dropped by an undo runs again once the undo settles', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      await mountApp();
+      act(() => props().onChannelUpdate({ ...ESPN, logo_id: 41 }, {
+        type: 'channel_metadata_update',
+        description: 'Updated ESPN: logo',
+        changedFields: ['logo_id'],
+      }));
+      const HIT: Channel = { ...ESPN, id: 12, uuid: 'uuid-12', name: 'ESPN2', channel_number: 6 };
+      let finishSearch: (() => void) | undefined;
+      // Keyed to the search request, not to call order: App makes other
+      // channel reads (the inventory total) whose timing the test does not own.
+      vi.mocked(api.getChannels).mockImplementation((params) => {
+        if (params?.search === 'espn' && finishSearch === undefined) {
+          return new Promise((resolve) => {
+            // Read before the undo wrote.
+            finishSearch = () => resolve(page([{ ...ESPN, logo_id: 41 }, HIT]));
+          });
+        }
+        return Promise.resolve(page(params?.search === 'espn' ? [ESPN, HIT] : [ESPN]));
+      });
+      let finishWrite!: () => void;
+      vi.mocked(api.updateChannel).mockImplementationOnce(
+        () => new Promise((resolve) => { finishWrite = () => resolve({} as Channel); }),
+      );
+
+      act(() => props().onChannelSearchChange('espn'));
+      await act(async () => { await vi.advanceTimersByTimeAsync(600); });
+      const searches = () => vi.mocked(api.getChannels).mock.calls.filter(([params]) => params?.search === 'espn');
+      expect(searches()).toHaveLength(1);
+
+      let undoing!: Promise<void>;
+      act(() => { undoing = Promise.resolve(props().onUndo()); });
+      expect(finishSearch).toBeDefined();
+      await act(async () => { finishSearch!(); await vi.advanceTimersByTimeAsync(0); });
+      // Dropped while the undo is still writing, and not yet run again.
+      expect(shownChannel(HIT.id)).toBeUndefined();
+      expect(searches()).toHaveLength(1);
+
+      await act(async () => { finishWrite(); await undoing; await vi.advanceTimersByTimeAsync(0); });
+
+      expect(searches()).toHaveLength(2);
+      expect(shownChannel(HIT.id)).toBeDefined();
+      expect(shownChannel(ESPN.id)?.logo_id).toBe(40);
+      expect(props().channelsLoading).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

@@ -4,7 +4,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { renderHook, act } from '@testing-library/react';
 import { useChangeHistory } from './useChangeHistory';
-import type { Channel, ChangeRecord, ChangedField, ChannelSnapshot } from '../types';
+import type { Channel, ChangedField, ChannelSnapshot, NewChangeRecord } from '../types';
 import { HttpError } from '../services/httpClient';
 
 // Mock the API module
@@ -116,6 +116,7 @@ describe('useChangeHistory', () => {
       act(() => {
         result.current.recordChange({
           type: 'channel_name_update',
+          changedFields: ['channel_number', 'name'],
           description: 'Changed channel name',
           channelIds: [1],
           before: [{ id: 1, channel_number: 100, name: 'Old Name', channel_group_id: 1, streams: [1, 2, 3] }],
@@ -142,6 +143,7 @@ describe('useChangeHistory', () => {
       act(() => {
         result.current.recordChange({
           type: 'channel_name_update',
+          changedFields: ['channel_number', 'name'],
           description: 'First change',
           channelIds: [1],
           before: [{ id: 1, channel_number: 100, name: 'Old', channel_group_id: 1, streams: [] }],
@@ -169,6 +171,7 @@ describe('useChangeHistory', () => {
         for (let i = 0; i < 110; i++) {
           result.current.recordChange({
             type: 'channel_name_update',
+            changedFields: ['channel_number', 'name'],
             description: `Change ${i}`,
             channelIds: [1],
             before: [{ id: 1, channel_number: 100, name: `Name ${i}`, channel_group_id: 1, streams: [] }],
@@ -228,6 +231,7 @@ describe('useChangeHistory', () => {
       act(() => {
         result.current.recordChange({
           type: 'channel_name_update',
+          changedFields: ['channel_number', 'name'],
           description: 'Change',
           channelIds: [1],
           before: [{ id: 1, channel_number: 100, name: 'Old', channel_group_id: 1, streams: [] }],
@@ -284,6 +288,7 @@ describe('useChangeHistory', () => {
       act(() => {
         result.current.recordChange({
           type: 'channel_name_update',
+          changedFields: ['channel_number', 'name'],
           description: 'Change',
           channelIds: [1],
           before: [{ id: 1, channel_number: 100, name: 'Old', channel_group_id: 1, streams: [] }],
@@ -326,6 +331,7 @@ describe('useChangeHistory', () => {
       act(() => {
         result.current.recordChange({
           type: 'channel_name_update',
+          changedFields: ['channel_number', 'name'],
           description: 'Name change',
           channelIds: [1],
           before: [{ id: 1, channel_number: 100, name: 'Old', channel_group_id: 1, streams: [] }],
@@ -360,9 +366,10 @@ describe('useChangeHistory', () => {
       concurrentNumberChanges: [{ channelId: 1, baselineNumber: 300, serverNumber: 150 }],
     });
 
-    function renumberRecord(): Omit<ChangeRecord, 'id' | 'timestamp'> {
+    function renumberRecord(): NewChangeRecord {
       return {
         type: 'channel_number_update',
+        changedFields: ['channel_number', 'name'],
         description: 'Changed channel number from 100 to 300',
         channelIds: [1],
         before: [{ id: 1, channel_number: 100, name: 'Channel 1', channel_group_id: 1, streams: [] }],
@@ -370,7 +377,7 @@ describe('useChangeHistory', () => {
       };
     }
 
-    function reorderRecord(): Omit<ChangeRecord, 'id' | 'timestamp'> {
+    function reorderRecord(): NewChangeRecord {
       return {
         type: 'channel_reorder',
         description: 'Reordered 2 channels starting at 500',
@@ -439,9 +446,10 @@ describe('useChangeHistory', () => {
       );
     });
 
-    function renameRecord(beforeNumber: number, afterNumber: number): Omit<ChangeRecord, 'id' | 'timestamp'> {
+    function renameRecord(beforeNumber: number, afterNumber: number): NewChangeRecord {
       return {
         type: 'channel_name_update',
+        changedFields: ['channel_number', 'name'],
         description: 'Renamed',
         channelIds: [1],
         before: [{ id: 1, channel_number: beforeNumber, name: 'Old', channel_group_id: 1, streams: [] }],
@@ -545,7 +553,7 @@ describe('useChangeHistory', () => {
       expect(onServerChanged).toHaveBeenCalledTimes(1);
     });
 
-    function wideReorder(count: number): Omit<ChangeRecord, 'id' | 'timestamp'> {
+    function wideReorder(count: number): NewChangeRecord {
       const ids = Array.from({ length: count }, (_, index) => index + 1);
       return {
         type: 'channel_reorder',
@@ -765,9 +773,10 @@ describe('useChangeHistory', () => {
       expect(onServerChanged).toHaveBeenCalledTimes(1);
     });
 
-    function renumberOf(id: number, from: number, to: number): Omit<ChangeRecord, 'id' | 'timestamp'> {
+    function renumberOf(id: number, from: number, to: number): NewChangeRecord {
       return {
         type: 'channel_number_update',
+        changedFields: ['channel_number', 'name'],
         description: `Changed channel ${id} from ${from} to ${to}`,
         channelIds: [id],
         before: [{ id, channel_number: from, name: `Channel ${id}`, channel_group_id: 1, streams: [] }],
@@ -1013,7 +1022,7 @@ describe('useChangeHistory', () => {
     function modalRecord(
       after: Partial<ChannelSnapshot>,
       submitted: ChangedField[] = Object.keys(after) as ChangedField[],
-    ): Omit<ChangeRecord, 'id' | 'timestamp'> {
+    ): NewChangeRecord {
       return {
         type: 'channel_metadata_update',
         description: 'Updated Channel 1',
@@ -1132,9 +1141,11 @@ describe('useChangeHistory', () => {
     it('a modal entry that did not record what was submitted writes nothing and keeps the entry', async () => {
       const { updateChannel } = await import('../services/api');
       const { result } = renderHistory();
-      const record = modalRecord({ logo_id: 5 });
-      delete record.changedFields;
-      act(() => result.current.recordChange(record));
+      // The types require changedFields on a modal entry; this builds one
+      // without it anyway, to pin the runtime guard behind that rule.
+      const { changedFields: _submitted, ...record } = modalRecord({ logo_id: 5 });
+      expect(_submitted).toEqual(['logo_id']);
+      act(() => result.current.recordChange(record as unknown as NewChangeRecord));
 
       await act(async () => { await result.current.undo(); });
 
@@ -1206,7 +1217,7 @@ describe('useChangeHistory', () => {
       return { ...rendered, onServerChanged };
     }
 
-    const rename: Omit<ChangeRecord, 'id' | 'timestamp'> = {
+    const rename: NewChangeRecord = {
       type: 'channel_name_update',
       description: 'Renamed',
       channelIds: [1],

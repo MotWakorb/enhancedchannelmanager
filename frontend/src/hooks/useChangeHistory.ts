@@ -3,6 +3,7 @@ import type {
   Channel,
   ChangedField,
   ChangeRecord,
+  NewChangeRecord,
   SavePoint,
   HistoryState,
 } from '../types';
@@ -288,7 +289,7 @@ export interface UseChangeHistoryReturn {
   isOperationPending: boolean;
 
   // Actions
-  recordChange: (change: Omit<ChangeRecord, 'id' | 'timestamp'>) => void;
+  recordChange: (change: NewChangeRecord) => void;
   undo: () => Promise<void>;
   redo: () => Promise<void>;
 
@@ -352,7 +353,7 @@ export function useChangeHistory({
 
   // Record a change
   const recordChange = useCallback(
-    (change: Omit<ChangeRecord, 'id' | 'timestamp'>) => {
+    (change: NewChangeRecord) => {
       const record: ChangeRecord = {
         ...change,
         id: generateId(),

@@ -622,9 +622,22 @@ function App() {
   // flight may have read the lineup from before it landed. The history's own
   // reload has already been awaited by then, so it is not affected.
   // Only on the change from pending to settled, so mounting drops nothing.
+  //
+  // A reload dropped while the step was pending is run again here, once per
+  // settle (review S3-a). Without it a dropped search reload never shows its
+  // results, because the search effect already counts the term as loaded.
+  // The re-run reads after the step landed, so only a later history write can
+  // drop it in turn: there is no loop.
   const historyWasPendingRef = useRef(false);
+  const reloadAfterHistoryRef = useRef(false);
   useEffect(() => {
-    if (historyWasPendingRef.current && !isOperationPending) historyWriteGenRef.current += 1;
+    if (historyWasPendingRef.current && !isOperationPending) {
+      historyWriteGenRef.current += 1;
+      if (reloadAfterHistoryRef.current) {
+        reloadAfterHistoryRef.current = false;
+        void loadChannelsRef.current();
+      }
+    }
     historyWasPendingRef.current = isOperationPending;
   }, [isOperationPending]);
 
@@ -1392,8 +1405,15 @@ function App() {
       // Read before the history last wrote: the history's view is newer.
       if (historyWriteGen === historyWriteGenRef.current) {
         setChannels(allChannels);
+      } else if (historyWasPendingRef.current) {
+        // Still the newest load, so nothing else will bring the list up to
+        // date. Run it again once the step settles (see that effect).
+        logger.debug('Dropped a channel reload an undo or redo overtook; reloading when it settles');
+        reloadAfterHistoryRef.current = true;
       } else {
-        logger.debug('Dropped a channel reload that started before an undo or redo wrote');
+        // The step has settled: it can no longer overtake a fresh read.
+        logger.debug('Dropped a channel reload an undo or redo overtook; reloading now');
+        void loadChannelsRef.current();
       }
       if (isUnfilteredInventory) {
         setChannelInventoryTotal(responseTotal);
@@ -2066,13 +2086,12 @@ function App() {
 
       // Record change if change info provided and original channel exists
       if (changeInfo && originalChannel) {
+        // `changeInfo` carries the type and, for a field edit, what the
+        // operator submitted. `updatedChannel` is the server's response and
+        // may carry other callers' changes too (review B1).
         recordChange({
-          type: changeInfo.type,
-          description: changeInfo.description,
+          ...changeInfo,
           channelIds: [updatedChannel.id],
-          // What the operator submitted. `updatedChannel` is the server's
-          // response and may carry other callers' changes too (review B1).
-          ...(changeInfo.changedFields && { changedFields: [...changeInfo.changedFields] }),
           before: [createHistorySnapshot(originalChannel)],
           after: [createHistorySnapshot(updatedChannel)],
         });
