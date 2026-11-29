@@ -433,7 +433,9 @@ async def export_tags():
                 }
                 export_data["tags"]["groups"].append(group_data)
 
-            yaml_content = yaml.dump(export_data, default_flow_style=False, sort_keys=False, allow_unicode=True)
+            # safe_dump: the import reads with the bounded safe loader, which
+            # refuses any !!python tag the full dumper could write (…-zmcuc).
+            yaml_content = yaml.safe_dump(export_data, default_flow_style=False, sort_keys=False, allow_unicode=True)
             return Response(
                 content=yaml_content,
                 media_type="application/x-yaml",

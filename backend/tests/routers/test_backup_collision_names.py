@@ -50,7 +50,8 @@ def producer(tmp_path, monkeypatch, test_engine, test_session):
     monkeypatch.setattr(backup, "get_engine", lambda: test_engine)
     monkeypatch.setattr(backup, "get_session", lambda: test_session)
     monkeypatch.setattr(backup, "get_settings", lambda: SimpleNamespace(
-        model_dump=lambda: {"smtp_from_name": _source_label.get()},
+        # The producer dumps settings with mode="json" (bead zmcuc).
+        model_dump=lambda **_kwargs: {"smtp_from_name": _source_label.get()},
     ))
     client = MagicMock()
     for method in (

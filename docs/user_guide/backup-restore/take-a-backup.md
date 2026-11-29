@@ -129,6 +129,14 @@ If the database itself is damaged, restore the most recent good backup before ta
 
 ---
 
+## If a backup fails with "cannot write safely"
+
+A backup or YAML export can fail with "Backup category '&lt;name&gt;' contains a &lt;type&gt; value that YAML cannot write safely; ECM would refuse to restore it" (for a YAML export, "YAML export section '&lt;name&gt;' ..."). **No artifact or file is written.**
+
+ECM writes every category with a safe YAML writer. Earlier builds used a writer that could save such a value in a form ECM's own restore then rejected, so the backup looked successful and failed only when you needed it. The message names the category and the value's type, never the value. This is a defect in ECM, not in your data: report it with the message and the ECM version. The on-demand YAML export returns a generic server error for this case; the full message is in ECM's logs (`docker logs --since 30m ecm-ecm-1 2>&1 | grep BACKUP`).
+
+---
+
 ## Checking backup status
 
 - **Notifications panel**: a success or failure notification is emitted after each backup run.
