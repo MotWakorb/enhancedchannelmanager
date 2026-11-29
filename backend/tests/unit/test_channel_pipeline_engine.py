@@ -928,6 +928,51 @@ class TestChannelPipelineEngineRollback:
         assert result["entities_restored"] == 2
 
     @patch("channel_pipeline_engine.get_session")
+    def test_a_merge_rollback_reports_the_numbers_it_does_not_restore(self, mock_get_session):
+        """Review S2 (wbqlf), DEFAULTED. A run that merged streams rolls back
+        through the journal-driven unmerge, which restores stream lists only.
+        Its channel numbers are listed as not restored, and entities_restored
+        counts the unmerge's landed writes, not every recorded entity."""
+        self.engine._journal_driven_unmerge = AsyncMock(return_value=(True, 1))
+        self.client.get_channel = AsyncMock()
+        result = _roll_back_entities(self.engine, mock_get_session, [
+            {"type": "channel", "id": 3, "name": "CNN",
+             "previous": {"channel_number": 7}, "written": {"channel_number": 120}},
+            {"type": "channel", "id": 5, "name": "BBC", "previous": {"channel_number": 9}},
+            {"type": "channel", "id": 4, "name": "TNT", "previous": {"streams": [1]}},
+        ])
+        assert result["success"] is True
+        self.client.get_channel.assert_not_awaited()
+        self.client.update_channel.assert_not_awaited()
+        assert result["entities_restored"] == 1
+        assert result["skipped_number_restores"] == [
+            {"channelId": 3, "channelName": "CNN", "previousNumber": 7,
+             "baselineNumber": 120, "reason": "not_restored_merge_rollback"},
+            {"channelId": 5, "channelName": "BBC", "previousNumber": 9,
+             "reason": "not_restored_merge_rollback"},
+        ]
+
+    @patch("channel_pipeline_engine.get_session")
+    def test_a_restore_whose_write_failed_is_not_counted(self, mock_get_session):
+        """Review S2 (wbqlf), DEFAULTED: entities_restored counts restores whose
+        write landed. A failed write is logged, as before, and not counted."""
+        self.client.update_channel = AsyncMock(side_effect=[RuntimeError("502"), None])
+        result = _roll_back_entities(self.engine, mock_get_session, [
+            {"type": "channel", "id": 3, "name": "CNN", "previous": {"logo_url": "a.png"}},
+            {"type": "channel", "id": 4, "name": "TNT", "previous": {"logo_url": "b.png"}},
+        ])
+        assert self.client.update_channel.await_count == 2
+        assert result["entities_restored"] == 1
+
+    @patch("channel_pipeline_engine.get_session")
+    def test_an_entity_with_nothing_to_restore_is_not_counted(self, mock_get_session):
+        result = _roll_back_entities(self.engine, mock_get_session, [
+            {"type": "channel", "id": 3, "name": "CNN", "previous": {}},
+            {"type": "channel", "id": 4, "name": "TNT", "previous": {"logo_url": "b.png"}},
+        ])
+        assert result["entities_restored"] == 1
+
+    @patch("channel_pipeline_engine.get_session")
     def test_a_channel_the_run_created_is_not_number_checked_or_reported(self, mock_get_session):
         """Review S3 (wbqlf): Create Channel then Set Channel Number with
         {provider_channel_number}. Rollback deletes the channel, so there is no
@@ -947,6 +992,8 @@ class TestChannelPipelineEngineRollback:
         self.client.get_channel.assert_not_awaited()
         self.client.update_channel.assert_not_awaited()
         assert result["skipped_number_restores"] == []
+        # Deleted, not restored (review S2: only landed restore writes count).
+        assert result["entities_restored"] == 0
 
     @patch("channel_pipeline_engine.get_session")
     def test_rollback_of_other_fields_needs_no_number_read(self, mock_get_session):

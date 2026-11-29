@@ -177,6 +177,33 @@ class TestRollbackSkippedNumberRestores:
         assert "BBC (#4): could not be read, so it was not put back to 8" in text
 
     @pytest.mark.asyncio
+    async def test_a_merge_rollback_says_numbers_are_not_restored(self):
+        """Review S2 (wbqlf): the merge-unmerge path restores no numbers."""
+        from tools.channel_pipeline import register
+        from mcp.server.fastmcp import FastMCP
+
+        mcp = FastMCP("test")
+        register(mcp)
+
+        mock_client = _make_ecm_client_mock(call_endpoint={
+            "success": True, "execution_id": 9,
+            "entities_removed": 0, "entities_restored": 1,
+            "skipped_number_restores": [
+                {"channelId": 3, "channelName": "CNN", "previousNumber": 7,
+                 "baselineNumber": 120, "reason": "not_restored_merge_rollback"},
+            ],
+        })
+
+        with patch("tools.channel_pipeline.get_ecm_client", return_value=mock_client):
+            result = await mcp.call_tool("rollback_channel_pipeline", {"execution_id": 9})
+
+        text = result[0][0].text
+        assert (
+            "CNN (#3): not put back to 7; rolling back a run that merged "
+            "streams restores only the streams"
+        ) in text
+
+    @pytest.mark.asyncio
     async def test_no_skip_section_when_nothing_was_skipped(self):
         from tools.channel_pipeline import register
         from mcp.server.fastmcp import FastMCP

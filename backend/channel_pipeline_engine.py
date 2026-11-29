@@ -1271,11 +1271,44 @@ class ChannelPipelineEngine:
 
             # Channel numbers this undo left as found because the channel was
             # no longer on the number the run wrote, or could not be read
-            # (bead wbqlf). An entity whose whole restore was skipped is not
-            # counted as restored (review W2).
+            # (bead wbqlf). entities_restored counts only restore writes that
+            # landed (review W2 and S2).
+            # Channels this rollback just deleted (review S3): their numbers
+            # are neither checked nor reported.
+            deleted_channel_ids = {
+                entity.get("id") for entity in created
+                if entity.get("type") == "channel"
+            }
             skipped_number_restores: list[dict] = []
-            restored_count = len(modified)
-            if not handled:
+            restored_count = 0
+            if handled:
+                # Review S2, DEFAULTED (PO to review): the unmerge restores
+                # stream lists only, so a run that merged streams gets none of
+                # its channel numbers back. Count the unmerge's landed writes
+                # and list each number it left, rather than report every
+                # recorded entity as restored. Restoring numbers here is
+                # follow-up work, not this path's behaviour today.
+                restored_count = _surgical_touched
+                for entity in modified:
+                    previous = entity.get("previous")
+                    if (
+                        entity.get("type") != "channel"
+                        or not isinstance(previous, dict)
+                        or "channel_number" not in previous
+                        or entity.get("id") in deleted_channel_ids
+                    ):
+                        continue
+                    skip = {
+                        "channelId": entity.get("id"),
+                        "channelName": entity.get("name"),
+                        "previousNumber": previous.get("channel_number"),
+                    }
+                    written = entity.get("written")
+                    if isinstance(written, dict) and "channel_number" in written:
+                        skip["baselineNumber"] = written["channel_number"]
+                    skip["reason"] = "not_restored_merge_rollback"
+                    skipped_number_restores.append(skip)
+            else:
                 # Restore modified entities in REVERSE order (bd-a7okb). Restore is
                 # last-write-wins: _rollback_modified_entity overwrites the channel
                 # from each entry's pre-change `previous` snapshot. When a run merged
@@ -1285,18 +1318,12 @@ class ChannelPipelineEngine:
                 # snapshot win, leaving all-but-the-last merged stream behind.
                 # Reversing makes the earliest snapshot win — restoring the original
                 # — exactly as created-entity teardown is reversed above.
-                # Channels this rollback just deleted (review S3): their numbers
-                # are neither checked nor reported.
-                deleted_channel_ids = {
-                    entity.get("id") for entity in created
-                    if entity.get("type") == "channel"
-                }
                 for entity in reversed(modified):
                     counted, skipped = await self._rollback_modified_entity(
                         entity, deleted_channel_ids=deleted_channel_ids,
                     )
-                    if not counted:
-                        restored_count -= 1
+                    if counted:
+                        restored_count += 1
                     if skipped is not None:
                         skipped_number_restores.append(skipped)
                 # Report in run order, the order the user reads the run in.
@@ -7079,10 +7106,11 @@ class ChannelPipelineEngine:
         deleted by this rollback, so its number is neither checked nor
         reported (review S3).
 
-        Returns ``(counted, skipped)``: ``counted`` is False only when the
-        number check left nothing of the restore to write, so the caller does
-        not report it as restored (review W2); ``skipped`` is the record of a
-        number left as found, or ``None``.
+        Returns ``(counted, skipped)``: ``counted`` is True only when a restore
+        write was sent and landed, so the caller reports only those as
+        restored (review W2; review S2 also excludes nothing-to-write and a
+        write that raised). ``skipped`` is the record of a number left as
+        found, or ``None``.
         """
         entity_type = entity.get("type")
         entity_id = entity.get("id")
@@ -7103,16 +7131,18 @@ class ChannelPipelineEngine:
                 if skipped is not None and not previous:
                     return False, skipped
 
+        landed = False
         try:
             if entity_type == "channel" and previous:
                 await self.client.update_channel(entity_id, previous)
+                landed = True
                 logger.info("[AUTO-CREATE-ENGINE] Restored channel %s to previous state", entity_id)
         except Exception as e:
             logger.error(
                 "[AUTO-CREATE-ENGINE] Failed to restore %s %s: %s",
                 entity_type, entity_id, redact_log_diagnostic(str(e)),
             )
-        return True, skipped
+        return landed, skipped
 
     @staticmethod
     def _record_renumber_written(

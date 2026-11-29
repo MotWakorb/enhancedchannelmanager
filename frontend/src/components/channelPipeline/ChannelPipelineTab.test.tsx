@@ -2019,6 +2019,39 @@ describe('ChannelPipelineTab', () => {
       ).toBeInTheDocument();
     });
 
+    // Review S2 (wbqlf): a run that merged streams rolls back through the
+    // journal unmerge, which restores no numbers; the notice says why.
+    it('says a merge rollback restores only the streams', async () => {
+      const user = userEvent.setup();
+      server.use(
+        http.post('/api/channel-pipeline/executions/:id/rollback', () =>
+          HttpResponse.json({
+            success: true, entities_removed: 0, entities_restored: 1,
+            skipped_number_restores: [{
+              channelId: 3, channelName: 'CNN', previousNumber: 7,
+              baselineNumber: 120, reason: 'not_restored_merge_rollback',
+            }],
+          }),
+        ),
+      );
+      mockDataStore.channelPipelineExecutions.push(
+        createMockChannelPipelineExecution({ status: 'completed', mode: 'execute' }),
+      );
+
+      renderWithProviders(<ChannelPipelineTab />);
+      await user.click(await screen.findByRole('button', { name: /rollback/i }));
+      await waitFor(() => {
+        expect(screen.getByText(/confirm.*rollback/i)).toBeInTheDocument();
+      });
+      await user.click(screen.getByRole('button', { name: /confirm/i }));
+
+      expect(
+        await screen.findByText(
+          /CNN was not put back to 7, because rolling back a run that merged streams restores only the streams/i,
+        ),
+      ).toBeInTheDocument();
+    });
+
     it('shows no left-as-found notice when every number was restored', async () => {
       const user = userEvent.setup();
       server.use(

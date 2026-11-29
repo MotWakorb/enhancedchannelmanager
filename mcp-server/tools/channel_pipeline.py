@@ -36,6 +36,11 @@ def _describe_skipped_number_restore(skip: dict) -> str:
     previous = _rollback_number_text(skip.get("previousNumber"))
     if skip.get("reason") == "unreadable":
         return f"{label}: could not be read, so it was not put back to {previous}"
+    if skip.get("reason") == "not_restored_merge_rollback":
+        return (
+            f"{label}: not put back to {previous}; rolling back a run that "
+            f"merged streams restores only the streams"
+        )
     current = _rollback_number_text(skip.get("serverNumber"))
     baseline = _rollback_number_text(skip.get("baselineNumber"))
     return (
@@ -1301,11 +1306,18 @@ def register(mcp: FastMCP):
         and this tool surfaces the refusal. The execution's status is left
         unchanged.
 
-        Caveat — channel numbers: a number the run's set-channel-number action
-        wrote is put back only if the channel is still on that number. One that
-        somebody else changed since the run (or that cannot be read) is left as
-        found, and the output lists each such channel. Runs recorded before
-        this check restore the old number as before.
+        Caveat — channel numbers: only the rollback of a run with NO pre-run
+        snapshot that did not merge streams ever writes channel numbers; a run
+        with a snapshot is reverted by the snapshot restore
+        (restore_channel_pipeline_snapshot), which never changes channel
+        numbers. On the no-snapshot path a number
+        the run's set-channel-number action wrote is put back only if the
+        channel is still on the number the run finally left (after its own
+        renumber passes). One that somebody else changed since the run, or
+        that cannot be read, is left as found, and the output lists each such
+        channel. A run that merged streams rolls back its stream lists only,
+        so its numbers are left as found and listed too. Runs recorded before
+        this check restore the old number as before (off the merge path).
 
         Args:
             execution_id: The execution ID to rollback

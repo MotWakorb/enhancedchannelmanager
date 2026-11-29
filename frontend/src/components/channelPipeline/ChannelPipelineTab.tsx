@@ -58,14 +58,22 @@ const describeSkippedNumberRestores = (skipped: SkippedNumberRestore[]): string 
     if (s.reason === 'unreadable') {
       return `${name} could not be read, so it was not put back to ${numberText(s.previousNumber)}.`;
     }
+    if (s.reason === 'not_restored_merge_rollback') {
+      return (
+        `${name} was not put back to ${numberText(s.previousNumber)}, because rolling back ` +
+        'a run that merged streams restores only the streams.'
+      );
+    }
     return (
       `${name} is now on ${numberText(s.serverNumber)}, not ${numberText(s.baselineNumber)} ` +
-      `as the run left it, so it was not put back to ${numberText(s.previousNumber)}.`
+      `as the run left it, so it was not put back to ${numberText(s.previousNumber)}: ` +
+      'somebody else changed it.'
     );
   });
   return (
-    `Rolled back. ${count} channel number${count === 1 ? ' was' : 's were'} left as found, ` +
-    `because restoring ${count === 1 ? 'it' : 'them'} could overwrite somebody else's change: ` +
+    // Each line gives its own reason: a merge rollback skip is not about
+    // somebody else's change (review S2).
+    `Rolled back. ${count} channel number${count === 1 ? ' was' : 's were'} left as found: ` +
     lines.join(' ')
   );
 };
