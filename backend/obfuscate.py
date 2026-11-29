@@ -52,7 +52,9 @@ from urllib.parse import (
     unquote,
     urlencode,
     urlparse,
+    urlsplit,
     urlunparse,
+    urlunsplit,
 )
 
 from credential_sentinel import URL_CREDENTIAL_QUERY_KEYS
@@ -248,7 +250,10 @@ def _blank_pair(segments: list, user_idx: int, pass_idx: int) -> str:
 
 
 def _redact_query_credentials(
-    query: str, secrets: frozenset, identities: frozenset
+    query: str,
+    secrets: frozenset,
+    identities: frozenset,
+    extra_keys: frozenset = frozenset(),
 ) -> str:
     """Layer 3 — blank credential-bearing query parameters.
 
@@ -260,6 +265,10 @@ def _redact_query_credentials(
     The query is only re-encoded when something was actually redacted, so a
     clean URL keeps its query byte-identical rather than being normalized by a
     round trip through :func:`urlencode`.
+
+    ``extra_keys`` adds lower-case names to the vocabulary for one caller
+    only (the persistent log's ``u``/``p``); the shared vocabulary also
+    drives backup credential detection, so it is not widened here.
     """
     if not query:
         return query
@@ -272,6 +281,7 @@ def _redact_query_credentials(
     for key, value in pairs:
         if value and (
             key.lower() in URL_CREDENTIAL_QUERY_KEYS
+            or key.lower() in extra_keys
             or value in known
             or unquote(value) in known
         ):
@@ -342,6 +352,63 @@ def obfuscate_url(
     query = _redact_query_credentials(parsed.query, secrets, identities)
 
     return urlunparse((parsed.scheme, netloc, path, parsed.params, query, parsed.fragment))
+
+
+# Short query names a provider URL uses for its credential pair (``?u=…&p=…``).
+# Masked by name only on the persistent log path: in the shared vocabulary
+# they would mark every ``?p=<page>`` URL as credential-bearing for backups.
+_LOG_EXTRA_QUERY_KEYS = frozenset({"u", "p"})
+
+
+def redact_url_credentials(url: str, extra_query_keys: frozenset = frozenset()) -> str:
+    """Remove the credentials from one URL and keep where it points.
+
+    The credential rules of :func:`obfuscate_url` without its host
+    replacement: userinfo becomes :data:`REDACTED`, an Xtream Codes path
+    loses its pair (layer 2) and credential-named query values are masked
+    (layer 3). Scheme, host, port, the rest of the path and the fragment are
+    kept, so a log line still says which server failed. A URL with nothing
+    to redact comes back byte-identical.
+
+    Args:
+        url: One URL, as :data:`_URL_RE` matches it.
+        extra_query_keys: Extra lower-case query names to mask by name.
+
+    Returns:
+        The URL without credentials, or :data:`REDACTED` when it cannot be
+        parsed.
+    """
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        return REDACTED
+    if not parts.scheme:
+        return url
+    netloc = parts.netloc
+    if "@" in netloc:
+        netloc = REDACTED + "@" + netloc.rsplit("@", 1)[1]
+    path = _redact_xc_path_shape(parts.path)
+    query = _redact_query_credentials(
+        parts.query, frozenset(), frozenset(), extra_keys=extra_query_keys
+    )
+    if (netloc, path, query) == (parts.netloc, parts.path, parts.query):
+        return url
+    return urlunsplit((parts.scheme, netloc, path, query, parts.fragment))
+
+
+def redact_text_url_credentials(text: str, extra_query_keys: frozenset = _LOG_EXTRA_QUERY_KEYS) -> str:
+    """Apply :func:`redact_url_credentials` to every URL in ``text``.
+
+    The persistent log's URL layer (enhancedchannelmanager-hbdsf): any
+    scheme, bracketed IPv6 authorities, and the same :data:`_URL_RE` the
+    debug-bundle obfuscation matches with. Text outside URLs is untouched,
+    and so is a scheme-less path.
+    """
+    if not text or "://" not in text:
+        return text
+    return _URL_RE.sub(
+        lambda match: redact_url_credentials(match.group(0), extra_query_keys), text
+    )
 
 
 def obfuscate_text(

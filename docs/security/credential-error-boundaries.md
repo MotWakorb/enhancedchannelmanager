@@ -241,6 +241,38 @@ execution's top-level `warnings`. Two local failures still keep their text,
 as in the executor: ECM's own normalization engine failing to start or to
 normalize a required-provider cohort name.
 
+## Persistent log credential URLs
+
+Fixes: `enhancedchannelmanager-hbdsf`.
+
+A line that is not scrubbed at its own log site reaches `ecm.log` through
+`log_utils._redact_persistent_string` alone. That ran `redact_secrets` and
+the registered-value sweep, so an unregistered credential survived in an
+Xtream Codes path (`/live/<user>/<pass>/1.ts`, `/<user>/<pass>/123`,
+timeshift), in userinfo of any scheme (`redis://u:p@`, `ftp://u:p@`), under
+a query name `redact_secrets` does not know (`username=`, `user=`, `pass=`,
+`pwd=`, `u=`, `p=`), and behind a bracketed IPv6 host. Between those two
+steps it now runs `obfuscate.redact_text_url_credentials`, which applies the
+debug-bundle obfuscation's own credential rules to every URL `_URL_RE`
+matches: userinfo becomes `***REDACTED***@`, `_redact_xc_path_shape` blanks
+the path pair, and `_redact_query_credentials` masks credential-named
+values. The host, port, rest of the path and fragment are kept, so a log
+line still names the server, and a URL with no credential is written
+byte-identical. The rules are called, not copied: a test replaces them and
+sees the file output change.
+
+`u` and `p` are masked by name on this path only. In the shared
+`URL_CREDENTIAL_QUERY_KEYS` vocabulary they would mark every `?p=<page>` URL
+as credential-bearing for backup detection, so a logged pagination `p=` is
+masked in `ecm.log` but nowhere else. `redact_secrets` is unchanged:
+cloud-upload messages call it directly, and the Xtream Codes rule would
+rewrite an object path shaped like `<dir>/<dir>/<digits>.zip`. The same
+rule can blank two segments of any other logged URL ending in that shape.
+Because `redact_log_diagnostic` calls `_redact_persistent_string`, the
+diagnostic path gains the `u`/`p` masking too. Not covered: a scheme-less
+path (`host:8080/live/<user>/<pass>/1.ts` with no `http://`) and an encoded
+credential.
+
 ## Verification
 
 `backend/tests/security/test_pipeline_execution_error_redaction.py` drives
@@ -259,6 +291,11 @@ real-client httpx error for the XMLTV routes.
 `backend/tests/security/test_channels_router_log_redaction.py` drives a
 route per channels-router site family with an exception chain carrying a
 registered and an unregistered credential in the exception and its cause.
+`backend/tests/security/test_persistent_log_credential_urls.py` checks every
+credential shape above through the persistent record scrub and the real file
+handler, plain URLs (including a cloud object path) for byte identity, that
+the file path drops at least what the bundle obfuscation drops, and that
+`redact_secrets` leaves a cloud object path alone.
 
 `backend/tests/security/test_credential_error_boundaries.py` crosses ASGI save,
 real profile service, bulk POST/background/terminal GET, real console/ring/file
