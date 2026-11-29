@@ -3,6 +3,7 @@ M3U Digest Task.
 
 Scheduled task to send digest emails with M3U playlist changes.
 """
+import asyncio
 import logging
 import re
 from dataclasses import dataclass, field
@@ -29,6 +30,44 @@ logger = logging.getLogger(__name__)
 # its own stream-name JSON blob) drove RSS to ~18.5 GiB and corrupted the SQLite
 # DB on a large deployment (GH #473). 5000 is far above any sane digest size.
 MAX_DIGEST_CHANGES = 5000
+
+# Discord messages one digest may post before a truncation notice replaces
+# the rest (bead enhancedchannelmanager-tikjr). Since ga5r3 an oversized
+# section is split rather than rejected, so a provider with many long,
+# punctuation-heavy names could make one digest post dozens of messages. Ten
+# 1,900-character messages hold several accounts' worth of the 15-row lists
+# render_discord emits, and ten posts at the 0.5 s spacing stay well inside
+# Discord's per-channel rate limit. A constant rather than a digest setting:
+# it is a flood guard, not a preference, and the full change list is always
+# in ECM.
+DISCORD_DIGEST_MAX_MESSAGES = 10
+
+# Total seconds one digest run may spend waiting on Discord 429 Retry-After.
+DISCORD_RATE_LIMIT_BUDGET_SECONDS = 30
+
+# Used when a 429 has no usable Retry-After header.
+_DEFAULT_RETRY_AFTER_SECONDS = 1.0
+
+
+def _retry_after_seconds(header_value) -> float:
+    """Parse a Retry-After header as seconds, falling back to one second."""
+    try:
+        seconds = float(header_value)
+    except (TypeError, ValueError):
+        return _DEFAULT_RETRY_AFTER_SECONDS
+    if seconds != seconds or seconds < 0:  # NaN or negative
+        return _DEFAULT_RETRY_AFTER_SECONDS
+    return seconds
+
+
+def _discord_truncation_notice(remaining: int) -> str:
+    """Final message of a digest cut at DISCORD_DIGEST_MAX_MESSAGES."""
+    plural = "s" if remaining != 1 else ""
+    return (
+        "**M3U Changes (truncated)**\n"
+        f"_...digest truncated: {remaining} more message{plural} not sent. "
+        "See M3U Changes in ECM for the full digest._"
+    )
 
 
 @dataclass
@@ -805,7 +844,17 @@ This is a test email from Enhanced Channel Manager.
                     logger.warning("[%s] No Discord content to send", self.task_id)
                     return False
 
-                for i, chunk in enumerate(discord_content):
+                messages = list(discord_content[:DISCORD_DIGEST_MAX_MESSAGES])
+                dropped = len(discord_content) - len(messages)
+                if dropped > 0:
+                    logger.warning(
+                        "[%s] Discord digest has %s messages; sending the first %s and a truncation notice",
+                        self.task_id, len(discord_content), DISCORD_DIGEST_MAX_MESSAGES,
+                    )
+                    messages.append(_discord_truncation_notice(dropped))
+
+                rate_limit_waited = 0.0
+                for i, chunk in enumerate(messages):
                     # Chunks carry provider-controlled names: never let them ping.
                     payload = {
                         "content": chunk,
@@ -813,39 +862,41 @@ This is a test email from Enhanced Channel Manager.
                         "allowed_mentions": no_mentions(),
                     }
 
-                    async with session.post(
-                        webhook_url,
-                        json=payload,
-                        timeout=aiohttp.ClientTimeout(total=10),
-                    ) as response:
-                        if response.status == 204:
-                            logger.debug("[%s] Discord message %s/%s sent", self.task_id, i + 1, len(discord_content))
-                        elif response.status == 429:
-                            # Rate limited - wait and retry
-                            retry_after = int(response.headers.get("Retry-After", 1))
-                            logger.warning("[%s] Discord rate limited, waiting %ss", self.task_id, retry_after)
-                            import asyncio
-                            await asyncio.sleep(retry_after)
-                            # Retry this message
-                            async with session.post(
-                                webhook_url,
-                                json=payload,
-                                timeout=aiohttp.ClientTimeout(total=10),
-                            ) as retry_response:
-                                if retry_response.status != 204:
-                                    logger.error("[%s] Discord retry failed: %s", self.task_id, retry_response.status)
-                                    return False
-                        else:
-                            text = await response.text()
-                            logger.error("[%s] Discord webhook failed: %s - %s", self.task_id, response.status, text)
+                    while True:
+                        async with session.post(
+                            webhook_url,
+                            json=payload,
+                            timeout=aiohttp.ClientTimeout(total=10),
+                        ) as response:
+                            if response.status == 204:
+                                logger.debug("[%s] Discord message %s/%s sent", self.task_id, i + 1, len(messages))
+                                break
+                            if response.status != 429:
+                                text = await response.text()
+                                logger.error("[%s] Discord webhook failed: %s - %s", self.task_id, response.status, text)
+                                return False
+                            retry_after = _retry_after_seconds(response.headers.get("Retry-After"))
+
+                        # Every 429 is retried after Retry-After, so a long
+                        # digest survives repeated throttling, but the run as
+                        # a whole waits no longer than the budget.
+                        if rate_limit_waited + retry_after > DISCORD_RATE_LIMIT_BUDGET_SECONDS:
+                            logger.warning(
+                                "[%s] Discord rate-limit wait budget (%ss) exhausted: %s/%s messages sent, "
+                                "Retry-After %.1fs after %.1fs already waited; stopping the digest",
+                                self.task_id, DISCORD_RATE_LIMIT_BUDGET_SECONDS, i, len(messages),
+                                retry_after, rate_limit_waited,
+                            )
                             return False
+                        logger.warning("[%s] Discord rate limited, waiting %.1fs", self.task_id, retry_after)
+                        rate_limit_waited += retry_after
+                        await asyncio.sleep(retry_after)
 
                     # Small delay between messages to avoid rate limiting
-                    if i < len(discord_content) - 1:
-                        import asyncio
+                    if i < len(messages) - 1:
                         await asyncio.sleep(0.5)
 
-                logger.info("[%s] Sent %s Discord message(s)", self.task_id, len(discord_content))
+                logger.info("[%s] Sent %s Discord message(s)", self.task_id, len(messages))
                 return True
 
         except aiohttp.ClientError as e:
