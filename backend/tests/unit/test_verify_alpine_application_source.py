@@ -250,7 +250,54 @@ NUMBERING_BASELINE_ADDED_FILES = (
 )
 
 
+CONTAINER_PERSISTENCE_CHANGED_FILES = frozenset(
+    {
+        *VERSION_TOUCHPOINTS,
+        "backend/entrypoint.sh",
+    }
+)
+
+
+def _before_container_persistence(manifest):
+    key = "container_persistence_update"
+    update = manifest[key]
+    assert update["base_commit"] == "c0b655d142fc37952ee8c4a9049b52d918293552"
+    assert update["bead"] == "enhancedchannelmanager-nz8q4"
+    assert update["version"] == "0.18.2-0114"
+    assert update["previous_manifest_sha256"] == (
+        "f5cc8a4193f7df5781d21bdcf23f920e265f75dac8512442e4ed177e757781aa"
+    )
+    assert update["added_files"] == []
+    assert set(update["changed_files"]) == CONTAINER_PERSISTENCE_CHANGED_FILES
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_container_persistence_update_preserves_exact_prior_manifest(verifier):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_container_persistence(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert (
+        result["container_persistence_update"]
+        == manifest["container_persistence_update"]
+    )
+
+
 def _before_numbering_baseline(manifest):
+    manifest = _before_container_persistence(manifest)
     key = "numbering_baseline_update"
     update = manifest[key]
     assert update["base_commit"] == "d6542b2e8a1d5b3f632645ced36051daf6f12e0f"

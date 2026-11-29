@@ -26,7 +26,8 @@ def test_candidate_preserves_application_identity_healthcheck_and_entrypoint_con
         "ENV PUID=1000 PGID=1000 CONFIG_DIR=/config ECM_PORT=6100 ECM_HTTPS_PORT=6143"
         in text
     )
-    assert "CMD /opt/venv/bin/python -c" in text
+    # Bead 6gwju: ECM_PYTHON first, the absolute venv interpreter by default.
+    assert 'CMD py="${ECM_PYTHON:-/opt/venv/bin/python}"; ' in text
     assert 'ENTRYPOINT ["/app/entrypoint.sh"]' in text
     assert "EXPOSE 6100 6143" in text and "chmod 700 /config/tls /run/ecm" in text
     assert text in (ROOT / "Dockerfile").read_text()
@@ -164,3 +165,24 @@ def test_rust_input_builder_uses_saved_subject_and_never_delivers_its_signing_ke
     )
     final = text.split("FROM runtime-base AS application-candidate\n", 1)[1]
     assert "gnupg" not in final and "rust-source-work" not in final
+
+
+def test_entrypoint_is_root_owned_after_the_app_tree_is_given_to_appuser():
+    """Bead f88y3.3 / security review P1: root executes /app/entrypoint.sh on
+    every start, so appuser must not own it. The RUN that hands /app to
+    appuser has to re-own the entrypoint afterwards, in the same layer."""
+    for path in ("docker/alpine-native/Dockerfile.candidate", "Dockerfile"):
+        text = (ROOT / path).read_text()
+        final = text.split("AS application-candidate\n", 1)[1]
+        run = next(
+            block for block in final.split("\nRUN ")
+            if "chown -R appuser:appuser /config /app" in block
+        )
+        give = run.index("chown -R appuser:appuser /config /app")
+        own = run.index("chown root:root /app/entrypoint.sh")
+        mode = run.index("chmod 0755 /app/entrypoint.sh")
+        assert give < own and give < mode, path
+        # Nothing later in the stage may hand it back.
+        rest = final[final.index("chmod 0755 /app/entrypoint.sh"):]
+        assert "chown -R appuser:appuser /app" not in rest, path
+        assert "chmod +x /app/entrypoint.sh" not in rest.split("\n", 1)[1], path

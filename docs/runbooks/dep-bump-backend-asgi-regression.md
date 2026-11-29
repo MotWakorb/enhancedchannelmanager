@@ -212,6 +212,16 @@ docker inspect ecm-ecm-1 --format '{{.Config.Image}} @ {{.Image}}'
 docker exec ecm-ecm-1 env | grep -E 'ECM_VERSION|GIT_COMMIT|RELEASE_CHANNEL'
 ```
 
+These variables can be stale. A container recreated by Portainer, Unraid or
+Watchtower can carry the previous container's values onto a new image. When
+`ECM_VERSION` disagrees with the code, preflight logs
+`! This container's environment was carried over from an older ECM container.`
+The code's own version is the ground truth:
+
+```bash
+docker exec ecm-ecm-1 grep '^APP_VERSION' /app/routers/backup.py
+```
+
 If the `GIT_COMMIT` / `ECM_VERSION` does **not** match the PR1 merge commit, this
 runbook is the wrong runbook. Fall back to the symptom-specific runbook
 ([HTTP Error Rate](./http_error_rate.md), [HTTP Latency](./http_latency.md),

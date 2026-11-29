@@ -67,7 +67,11 @@ docker exec ecm-ecm-1 env | grep -E 'ECM_VERSION|GIT_COMMIT'
 ```
 
 If this does not match the frontend-bump merge commit, this runbook is the
-wrong one. Look elsewhere.
+wrong one. Look elsewhere. These values can be stale after a Portainer,
+Unraid or Watchtower recreate: preflight then logs
+`! This container's environment was carried over from an older ECM container.`,
+and `docker exec ecm-ecm-1 grep '^APP_VERSION' /app/routers/backup.py` shows
+the version of the code actually running.
 
 ### 2. Isolate which bump is responsible (decision tree)
 
