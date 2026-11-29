@@ -358,6 +358,33 @@ class TestBoundaries:
         )
 
     @pytest.mark.asyncio
+    async def test_compensation_never_puts_a_channel_onto_an_unrestorable_ones_number(self):
+        """dbfeq review S1, the reviewer's scenario. B is read at 5 and moved to
+        6, A is unread and moved onto 5, C fails. Putting B back on 5 would
+        leave A and B sharing 5, so no compensating write is sent and both are
+        reported, each naming the other."""
+        lineup = [
+            {"id": 1, "name": "A", "streams": []},
+            {"id": 2, "name": "B", "channel_number": 5, "streams": []},
+            {"id": 3, "name": "C", "channel_number": 7, "streams": []},
+        ]
+        client = make_client(lineup, fail_on={3})
+        result = await run_ops(
+            client,
+            [renumber(2, 6), renumber(1, 5), renumber(3, 22)],
+            continueOnError=True,
+        )
+        # Only the forward writes; in particular no (2, 5) back onto A's number.
+        assert sorted(numbering_patches(client)) == [(1, 5), (2, 6), (3, 22)]
+        recovery = {entry["channelId"]: entry for entry in result["numberingRecovery"]}
+        assert sorted(recovery) == [1, 2]
+        assert 'because "A" (channel 1)' in recovery[2]["step"]
+        assert recovery[2]["currentNumber"] == 6
+        assert recovery[2]["targetNumber"] == 5
+        assert '"B" (channel 2)' in recovery[1]["step"]
+        assert "targetNumber" not in recovery[1]
+
+    @pytest.mark.asyncio
     async def test_an_unread_number_after_a_failed_lineup_read_is_not_cleared(self):
         """The bead's own scenario: the lineup GET failed, so the only channels
         that can be numbered are ones this batch creates, and a create response

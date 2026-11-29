@@ -59,7 +59,7 @@ Tests: ``backend/tests/unit/test_channel_number_apply.py`` and
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from typing import Any, Iterable, Optional, Sequence
 
 from channel_number import (
@@ -112,9 +112,8 @@ def numbers_match_baseline(current: Any, baseline: Any) -> bool:
     """Is ``current`` still the number a caller recorded as ``baseline``?
 
     The one comparison every numbering baseline check makes, in the bulk-commit
-    executor, ``POST /api/channels/assign-numbers``, ``PATCH
-    /api/channels/{id}`` and the channel pipeline's set-channel-number action
-    and its undo. Mirrors ``numbersAgree`` in
+    executor, ``POST /api/channels/assign-numbers`` and ``PATCH
+    /api/channels/{id}``. Mirrors ``numbersAgree`` in
     ``frontend/src/utils/channelNumberConcurrency.ts``, so the browser's
     pre-read and ECM's own check reach the same answer.
 
@@ -161,6 +160,10 @@ class NumberingWrite:
     after: Optional[float]
     before_known: bool = True
     after_known: bool = True
+    #: On a compensation step that was NOT written: the channel whose current
+    #: number is this step's target, so writing it would have put two channels
+    #: on one number. See :meth:`NumberingCompensator.blocked_steps`.
+    held_by: Optional["NumberingWrite"] = field(default=None, compare=False, repr=False)
 
     @property
     def moves(self) -> bool:
@@ -423,7 +426,59 @@ class NumberingCompensator:
         either: writing ``None`` there would clear a number it may well have
         had (bead ``enhancedchannelmanager-dbfeq``). It is reported by
         :meth:`unrestorable_steps` instead.
+
+        Nor does a step whose target number is held by a channel that stays
+        where it is: writing it would put two channels on one number. Those are
+        :meth:`blocked_steps`.
         """
+        return self._partition()[0]
+
+    def blocked_steps(self) -> list[NumberingWrite]:
+        """Compensation steps NOT written, because their target is taken.
+
+        A channel ECM cannot put back (:meth:`unrestorable_steps`) stays on the
+        number this run gave it. A step that would move another channel back
+        onto that number would leave the two sharing it, so the step is not
+        written and that channel stays where it is too (dbfeq review S1). It
+        then holds ITS current number, which can block a further step, so this
+        is closed over: B blocked by A can block D. Each returned step carries
+        ``held_by``, the write of the channel holding its target. Newest first,
+        like :meth:`compensation_steps`.
+
+        Only a holder whose current number ECM knows can be detected. One left
+        on a number Dispatcharr chose and ECM has not read back blocks nothing,
+        because there is no number to compare.
+        """
+        return self._partition()[1]
+
+    def _partition(self) -> tuple[list[NumberingWrite], list[NumberingWrite]]:
+        """``(steps to write, steps blocked by a channel that stays put)``."""
+        candidates = self._restore_candidates()
+        holders = [step for step in self.unrestorable_steps() if step.before_known]
+        blocked: dict[int, NumberingWrite] = {}
+        changed = True
+        while changed:
+            changed = False
+            for step in candidates:
+                if step.channel_id in blocked or step.after is None:
+                    continue
+                holder = next(
+                    (h for h in holders
+                     if h.channel_id != step.channel_id
+                     and same_channel_number(h.before, step.after)),
+                    None,
+                )
+                if holder is None:
+                    continue
+                blocked[step.channel_id] = replace(step, held_by=holder)
+                if step.before_known:
+                    holders.append(step)
+                changed = True
+        writable = [step for step in candidates if step.channel_id not in blocked]
+        return writable, [blocked[s.channel_id] for s in candidates if s.channel_id in blocked]
+
+    def _restore_candidates(self) -> list[NumberingWrite]:
+        """Every restore that would put a known earlier number back."""
         if not self.half_applied:
             return []
         steps: list[NumberingWrite] = []
@@ -493,9 +548,57 @@ class NumberingCompensator:
         A step with no known target (``after_known`` False) names none:
         ``targetNumber`` is left out, because ``null`` would claim the channel
         had no number, and the text says ECM does not know.
+
+        A step from :meth:`blocked_steps` names the channel holding its target,
+        and that channel's own entry names the one it kept out, so neither
+        entry reads as complete on its own.
         """
+        unrepaired = list(unrepaired)
+        kept_out: dict[int, list[NumberingWrite]] = {}
+        for step, _ in unrepaired:
+            if step.held_by is not None:
+                kept_out.setdefault(step.held_by.channel_id, []).append(step)
+
+        def held_note(channel_id: int) -> str:
+            return "".join(
+                f' "{other.name}" (channel {other.channel_id}) was left on '
+                f"{format_channel_number(other.before)} rather than moved back onto "
+                f"{format_channel_number(other.after)}, so the two would not share "
+                "a number."
+                for other in kept_out.get(channel_id, ())
+            )
+
         report: list[dict] = []
         for step, error in unrepaired:
+            if step.held_by is not None:
+                holder = step.held_by
+                why = (
+                    "whose earlier number ECM never read, is now on"
+                    if not holder.after_known
+                    else "which could not be moved back either, is still on"
+                )
+                entry = {"channelId": step.channel_id, "channelName": step.name}
+                if step.before_known:
+                    entry["currentNumber"] = step.before
+                left = (
+                    f"this run left it on {format_channel_number(step.before)}"
+                    if step.before_known
+                    else "this run moved it to a number ECM has not read back"
+                )
+                entry.update(
+                    targetNumber=step.after,
+                    step=(
+                        f'Set "{step.name}" (channel {step.channel_id}) back to '
+                        f"channel number {format_channel_number(step.after)} by hand "
+                        f"once that number is free; {left}. ECM did not move it back "
+                        f'because "{holder.name}" (channel {holder.channel_id}), '
+                        f"{why} {format_channel_number(holder.before)}."
+                        + held_note(step.channel_id)
+                    ),
+                    error=str(error),
+                )
+                report.append(entry)
+                continue
             if not step.after_known:
                 current = (
                     f"This run left it on {format_channel_number(step.before)}."
@@ -511,6 +614,7 @@ class NumberingCompensator:
                         "back: it never read the channel number the channel held "
                         "before this run, so it does not know what to restore. "
                         f"{current} Set it to the number it should have by hand."
+                        + held_note(step.channel_id)
                     ),
                     error=str(error),
                 )

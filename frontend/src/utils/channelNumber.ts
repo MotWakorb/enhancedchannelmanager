@@ -168,9 +168,15 @@ export function channelNumberTicks(value: number): number {
 /**
  * Round to the nearest integer, an exact half to the even neighbour.
  *
- * `scaled - floor` is exact for any finite double below `2**53` (both share an
- * exponent range, so the subtraction loses no bits), so the `=== 0.5` test
- * sees a real tie and never a rounding artefact.
+ * For `|scaled| >= 1` (below `2**53`) and for `scaled` in `[0, 1)`,
+ * `scaled - floor` is exact (Sterbenz: the two operands are within a factor of
+ * two, or `floor` is 0), so the comparisons with `0.5` see the true fraction.
+ * For `scaled` in `(-1, 0)`, `floor` is -1 and `scaled + 1` CAN round, by at
+ * most half an ulp of 1. The answer is still right: an exact `-0.5` gives
+ * exactly `0.5` (a tie, sent to 0); a value just above `-0.5` may round to
+ * exactly `0.5`, and 0 is its nearest integer anyway; and a value below `-0.5`
+ * gives a fraction below `0.5`, because `scaled + 1` then lies in `(0, 0.5)`
+ * where the spacing of doubles is no coarser than at `scaled`.
  */
 function roundHalfToEven(scaled: number): number {
   const floor = Math.floor(scaled);

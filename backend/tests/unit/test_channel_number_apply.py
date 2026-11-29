@@ -566,6 +566,67 @@ class TestNumberingCompensator:
         assert "had no number" not in entry["step"]
         assert "clear" not in entry["step"].lower()
 
+    @staticmethod
+    def _reviewer_scenario():
+        """B read at 5 and moved to 6; A unread and moved onto 5; C fails."""
+        comp = NumberingCompensator()
+        comp.record_landed(channel_id=2, name="B", before=5, after=6)
+        comp.record_landed(
+            channel_id=1, name="A", before=None, after=5, before_known=False,
+        )
+        comp.record_failed(channel_id=3, name="C", intended=9)
+        return comp
+
+    def test_no_step_moves_a_channel_onto_a_number_an_unrestorable_one_holds(self):
+        """dbfeq review S1. Putting B back on 5 would leave it sharing 5 with A,
+        which cannot be moved back. B stays where it is instead."""
+        comp = self._reviewer_scenario()
+        assert comp.compensation_steps() == []
+        blocked = comp.blocked_steps()
+        assert [(s.channel_id, s.before, s.after) for s in blocked] == [(2, 6, 5)]
+        assert blocked[0].held_by.channel_id == 1
+        assert [s.channel_id for s in comp.unrestorable_steps()] == [1]
+
+    def test_a_blocked_channel_blocks_the_step_that_wanted_its_number(self):
+        """B staying on 6 means D cannot go back onto 6 either."""
+        comp = NumberingCompensator()
+        comp.record_landed(channel_id=4, name="D", before=6, after=7)
+        comp.record_landed(channel_id=2, name="B", before=5, after=6)
+        comp.record_landed(
+            channel_id=1, name="A", before=None, after=5, before_known=False,
+        )
+        comp.record_failed(channel_id=3, name="C", intended=9)
+        assert comp.compensation_steps() == []
+        held = {s.channel_id: s.held_by.channel_id for s in comp.blocked_steps()}
+        assert held == {2: 1, 4: 2}
+
+    def test_an_unrestorable_channel_elsewhere_blocks_nothing(self):
+        comp = NumberingCompensator()
+        comp.record_landed(channel_id=2, name="B", before=5, after=6)
+        comp.record_landed(
+            channel_id=1, name="A", before=None, after=9, before_known=False,
+        )
+        comp.record_failed(channel_id=3, name="C", intended=10)
+        assert [(s.channel_id, s.after) for s in comp.compensation_steps()] == [(2, 5)]
+        assert comp.blocked_steps() == []
+
+    def test_recovery_names_the_other_channel_on_both_entries(self):
+        comp = self._reviewer_scenario()
+        unrepaired = [(step, "x") for step in comp.unrestorable_steps()]
+        unrepaired += [(step, "y") for step in comp.blocked_steps()]
+        entries = {e["channelId"]: e for e in comp.recovery_steps(unrepaired)}
+        assert sorted(entries) == [1, 2]
+        assert entries[2]["step"] == (
+            'Set "B" (channel 2) back to channel number 5 by hand once that number '
+            'is free; this run left it on 6. ECM did not move it back because "A" '
+            "(channel 1), whose earlier number ECM never read, is now on 5."
+        )
+        assert entries[2]["currentNumber"] == 6
+        assert entries[2]["targetNumber"] == 5
+        assert '"B" (channel 2) was left on 6 rather than moved back onto 5' in (
+            entries[1]["step"]
+        )
+
     def test_nothing_in_the_module_claims_a_guarantee_the_api_cannot_keep(self):
         """Invariant 4, pinned rather than trusted to review.
 

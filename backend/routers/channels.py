@@ -5018,6 +5018,21 @@ async def _run_bulk_commit(
                     "ECM never read this channel's number before the batch changed it, "
                     "so no repair write was sent.",
                 ))
+            # A step whose target is held by a channel that stays put is not
+            # written either: it would leave two channels on one number
+            # (dbfeq review S1). `compensation_steps` already left these out.
+            for step in compensator.blocked_steps():
+                logger.warning(
+                    "[CHANNELS-BULK] Not putting channel %s back on %s: channel %s "
+                    "holds it and cannot be moved back (batch=%s)",
+                    step.channel_id, format_channel_number(step.after),
+                    step.held_by.channel_id, batch_id,
+                )
+                unrepaired.append((
+                    step,
+                    "Its earlier number is held by a channel ECM could not move back, "
+                    "so no repair write was sent.",
+                ))
             if unrepaired:
                 result["numberingRecovery"] = compensator.recovery_steps(unrepaired)
                 result["errors"].append({
