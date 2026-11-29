@@ -1020,7 +1020,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "6c32ecc437657643d391a5e8cbc47001055be44ddca0c42935823f923b278553",
+      "sha256": "db46e8600f0034c9e42213a13e5d164cc8648cb6d058c8e9f9fc06fd8a906eb0",
       "type": "file"
     },
     {
@@ -1146,7 +1146,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "5bfea1039c91703df4a14a15c4f9d155f01dc557094d096ff4d420c70c1322d0",
+      "sha256": "ede22c529771f7c9ccc9ef357b178a0d89eeaaa45466979a2f05c21bf7fbad47",
       "type": "file"
     },
     {
@@ -1848,13 +1848,13 @@
     {
       "executable": false,
       "path": "frontend/package-lock.json",
-      "sha256": "fc3a7b7b8db064e56d2bae376d20475b8c21cccc1d2b088514b0c20fdedbcd6d",
+      "sha256": "17c3738ac59de19e91ad1b6a93f93889523096168e23f960fcb416db8a6da306",
       "type": "file"
     },
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "6d911c06b827f805c877997b447e039e419ab4ab65c2ca6fea45a771fbcdef39",
+      "sha256": "10614ff37f72394e23c1334fa8992838e9b6d28fe5581361ab01038a21594246",
       "type": "file"
     },
     {
@@ -7735,5 +7735,19 @@
     "previous_manifest_sha256": "edc08ab5e729e94ff41dd9ff207244df3ade77d4f46db738168e42a58f539a73",
     "scope": "Shift & Renumber places displaced channels on the next numbers no other channel holds, compares numbers on the tenths grid and refuses an oversized range before staging, and Reorder Group applies the auto-rename (enhancedchannelmanager-v3wr1); with consolidate true an omitted startingNumber stays absent so Dispatcharr chooses, the preflight reports unverifiable_channel_number warnings instead of guessing 1, and settledChannelNumbers reports only read-back numbers (enhancedchannelmanager-oypsc); every journal write ECM depends on accounts for a lost row: task history journal_rows_unwritten, journalRowsUnwritten on the synchronous endpoints, an amended completion alert (a success becomes Completed with Warnings) and exactly one probe alert even when a notification callback fails, through the new backend/journal_residue.py (enhancedchannelmanager-ftidn); the API reference and user guides move with them, and the version touchpoints move; docs are outside the inventoried trees.",
     "version": "0.18.2-0118"
+  },
+  "eslint_minimatch_update": {
+    "added_files": [],
+    "base_commit": "259e856b33cbbd88dd130e7f7cbafdf32b737a15",
+    "bead": "enhancedchannelmanager-iyw47",
+    "changed_files": {
+      "backend/main.py": "6c32ecc437657643d391a5e8cbc47001055be44ddca0c42935823f923b278553",
+      "backend/routers/backup.py": "5bfea1039c91703df4a14a15c4f9d155f01dc557094d096ff4d420c70c1322d0",
+      "frontend/package-lock.json": "fc3a7b7b8db064e56d2bae376d20475b8c21cccc1d2b088514b0c20fdedbcd6d",
+      "frontend/package.json": "6d911c06b827f805c877997b447e039e419ab4ab65c2ca6fea45a771fbcdef39"
+    },
+    "previous_manifest_sha256": "b62ccb35919a4bd27d51fd18dea211c10eec2d8df22aae34b59b28476f7b6a30",
+    "scope": "The frontend lockfile resolves minimatch 11.0.9, which clears the npm advisory GHSA-g3hv-75wg-m249 (denial of service through globparts amplification, minimatch 7.0.0 up to 11.0.0): ESLint moves from 10.9.0 to 10.16.0 and typescript-eslint from 8.67.0 to 8.74.0 in frontend/package.json and frontend/package-lock.json; minimatch is a development-tooling dependency only (npm ls minimatch --omit=dev is empty) and is not part of the application bundle; the version touchpoints move; the CHANGELOG and SBOM are outside the inventoried trees.",
+    "version": "0.18.2-0119"
   }
 }
