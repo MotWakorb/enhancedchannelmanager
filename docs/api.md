@@ -132,6 +132,8 @@ Poll `GET /api/channels/bulk-commit/{job_id}` until the status is terminal:
 
 **The job is evicted the moment a terminal read succeeds**, so a second poll for the same id returns `404`. Read the result once and keep it. Abandoned jobs are pruned after 30 minutes.
 
+**The poll takes the POST's gate** (`RequireAdminIfEnabled`, bead `enhancedchannelmanager-04c0u.14`): when authentication is enabled, an anonymous caller gets `401` and an authenticated non-admin gets `403`, and a refused read leaves the job in place. The MCP service key is admitted, so the MCP bulk-commit tool keeps polling. With `require_auth` false the gate does not apply, as for the POST. `GET /api/emby/clear-logos/{job_id}`, which has the same single-read shape, takes the same gate as `POST /api/emby/clear-logos`.
+
 This shape exists because an Apply All over a large lineup does not fit inside the 30-second gateway budget. It predates the numbering work and is easy to miss, because everything below describes the **envelope**, which on the default path arrives under `result`, not as the POST body.
 
 #### The envelope
