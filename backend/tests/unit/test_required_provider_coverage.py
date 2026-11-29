@@ -310,6 +310,36 @@ def test_normalization_initialization_failure_blocks_every_affected_stream(
         assert block["normalization_error"] == "normalization database unavailable"
 
 
+@pytest.mark.parametrize("source", ["normalize", "initialization"])
+def test_normalization_error_is_scrubbed_on_write(source):
+    """The stored ``normalization_error`` and the log description keep the
+    local text but never a credential it quotes
+    (enhancedchannelmanager-f88y3.2)."""
+    error = RuntimeError(
+        "rule failed on http://f88y3u:f88y3pw@prov-f88y3.invalid/get.php?password=f88y3qpw"
+    )
+    if source == "normalize":
+        normalization = MagicMock()
+        normalization.normalize.side_effect = error
+        result, executed = _run([
+            _stream(10, "ESPN US", 1, "Primary"),
+            _stream(20, "ESPN UK", 2, "Backup"),
+        ], normalization=normalization)
+    else:
+        result, executed = _run([
+            _stream(10, "ESPN US", 1, "Primary"),
+            _stream(20, "ESPN UK", 2, "Backup"),
+        ], normalization_groups=True, normalization_init_error=error)
+
+    assert executed == []
+    assert len(result["required_provider_blocks"]) == 2
+    stored = json.dumps(result["required_provider_blocks"]) + json.dumps(result["execution_log"])
+    for secret in ("f88y3pw", "f88y3qpw", "f88y3u:"):
+        assert secret not in stored
+    for block in result["required_provider_blocks"]:
+        assert block["normalization_error"].startswith("rule failed on ")
+
+
 def test_normalization_initialization_failure_does_not_block_raw_name_coverage():
     result, executed = _run([
         _stream(10, "ESPN", 1, "Primary"),

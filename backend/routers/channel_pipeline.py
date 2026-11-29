@@ -497,6 +497,25 @@ def _validate_persisted_active_window(rule) -> None:
         })
 
 
+def _yaml_error_detail(error: Exception) -> str:
+    """``"Invalid YAML: <problem> (line L, column C)"``, with no snippet.
+
+    Only the parser's ``problem`` (scrubbed) and its 1-based position. The
+    quoted snippet and the context text are never used: PyYAML truncates the
+    snippet with ``" ... "``, so a credential URL in it is cut where the URL
+    rules cannot see it (enhancedchannelmanager-f88y3.2 review S1). An error
+    without a problem or a position gets a fixed message.
+    """
+    problem = getattr(error, "problem", None)
+    mark = getattr(error, "problem_mark", None)
+    if not isinstance(problem, str) or not problem or mark is None:
+        return "Invalid YAML: the content could not be parsed."
+    return (
+        f"Invalid YAML: {redact_log_diagnostic(problem)} "
+        f"(line {mark.line + 1}, column {mark.column + 1})"
+    )
+
+
 def _parse_yaml_active_date(value, field_name: str) -> Optional[date]:
     """Parse a YAML calendar date without depending on scalar quoting."""
     if value is None or value == "":
@@ -3241,7 +3260,12 @@ async def import_auto_creation_rules_yaml(request: ImportYAMLRequest, _admin=Req
                 status_code=400, detail=limit_message("Rule import", "import", e)
             )
         except yaml.YAMLError as e:
-            raise HTTPException(status_code=400, detail=f"Invalid YAML: {e}")
+            # The operator's own parse error: the problem and its position are
+            # actionable. The quoted snippet is left out: PyYAML cuts it with
+            # " ... ", which splits a URL so the URL rules no longer match and
+            # an Xtream Codes user or password survives the scrub
+            # (enhancedchannelmanager-f88y3.2 review S1).
+            raise HTTPException(status_code=400, detail=_yaml_error_detail(e))
 
         # Accept both {"rules": [...]} and a bare list of rules
         if isinstance(data, list):

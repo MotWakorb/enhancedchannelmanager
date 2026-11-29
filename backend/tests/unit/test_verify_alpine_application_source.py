@@ -276,7 +276,54 @@ UNDO_HISTORY_CHANGED_FILES = frozenset(
 )
 
 
+BACKEND_FOLLOWUPS_CHANGED_FILES = frozenset(
+    {
+        *VERSION_TOUCHPOINTS,
+        "backend/channel_number_apply.py",
+        "backend/channel_pipeline_engine.py",
+        "backend/routers/channel_pipeline.py",
+        "backend/routers/channels.py",
+    }
+)
+
+
+def _before_backend_followups(manifest):
+    key = "backend_followups_update"
+    update = manifest[key]
+    assert update["base_commit"] == "cba011184e0983e2b32a14a2c8c9a12d124e08e6"
+    assert update["bead"] == "enhancedchannelmanager-hjtln.1"
+    assert update["version"] == "0.18.2-0116"
+    assert update["previous_manifest_sha256"] == (
+        "07ff827424aae1a18af7201c7eee1dcf14ef1af628f3c6755de90f0f0019291f"
+    )
+    assert tuple(update["added_files"]) == ()
+    assert set(update["changed_files"]) == BACKEND_FOLLOWUPS_CHANGED_FILES
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_backend_followups_update_preserves_exact_prior_manifest(verifier):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_backend_followups(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert result["backend_followups_update"] == manifest["backend_followups_update"]
+
+
 def _before_undo_history(manifest):
+    manifest = _before_backend_followups(manifest)
     key = "undo_history_update"
     update = manifest[key]
     assert update["base_commit"] == "18b0141b65e7df628a760d43e341ae12945103df"
