@@ -133,15 +133,23 @@ normalization engine failing.
 
 Rows written before this fix are scrubbed on read, not rewritten.
 `ChannelPipelineExecution.to_dict` and `GET /executions/{id}?include_log=true`
-pass `error_message`, and every `error` string plus the `description` of each
-failed entry in the execution log, dry-run results and Event Sync summary,
-through `dispatcharr_client.scrub_upstream_error_text`. That function replaces
+pass `error_message`, every string under an `error` value (string, dict or
+list), every string in any entry's `details` list, and the `description` of
+each failed entry in the execution log, dry-run results and Event Sync
+summary, through `dispatcharr_client.scrub_upstream_error_text`. The API
+handlers run that scrub through `run_cpu_bound`: 500 entries holding 16,000
+characters of HTML each took about 0.7 s, and text with nothing any layer can
+act on (no `failed:`, URL, `=`, `@`, `/`, credential word or registered value)
+skips the scrub. Input over 16,000 characters is cut first, after the
+registered-value sweep and at a token boundary, so a later shortening cannot
+pull a cut secret prefix into the output. That function replaces
 an embedded `"failed: <status> - <JSON body>"` with the safe detail and httpx
 status text with the fixed per-status message, then applies the detail scrub
 (URLs dropped, credentials masked), keeping line breaks and bounding the text
 to 4000 characters. A body cut short by the old summary bound is left to that
 scrub. Already-safe text passes through unchanged. Direct database readers
-and the stored row still see the original text.
+and the stored row still see the original text. A run that fails outright
+now stores `"<ExceptionType>: <text>"` built the same way at write time.
 
 The read-only preview endpoints (`GET /api/channel-merges/candidates`,
 `POST /api/channel-merges`, the fuzzy preview and the Event Sync preview)

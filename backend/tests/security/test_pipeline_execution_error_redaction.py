@@ -610,3 +610,202 @@ def test_to_dict_scrubs_log_and_message(test_session):
     payload = _legacy_row(test_session).to_dict(include_log=True)
     _assert_clean(json.dumps(payload))
     assert "name: This field is required." in payload["execution_log"][0]["actions_executed"][0]["error"]
+
+
+# ---------------------------------------------------------------------------
+# Security review follow-ups (B1, S1, S3, N1, N5, N6)
+# ---------------------------------------------------------------------------
+
+# Registered with the process-lifetime scrubber by the tests that use them;
+# unique, so registering cannot change another test's result.
+STRADDLE_SECRET = "Zq9SecretPassphraseValue77-bvv0m"
+PLAIN_SECRET = "Plainsecretword-bvv0m-41c7"
+PRE_CUT = 16_000
+
+
+def _straddling(prefix: str, token: str, cut_inside: int = 9) -> str:
+    """``prefix`` padded with words so ``token`` starts ``cut_inside``
+    characters before the stored-error pre-cut."""
+    gap = PRE_CUT - cut_inside - len(prefix)
+    assert gap > 2
+    filler = "w " * (gap // 2) + (" " if gap % 2 else "")
+    text = prefix + filler + token + " trailing words"
+    assert text.index(token) == PRE_CUT - cut_inside
+    return text
+
+
+def _json_head() -> str:
+    body = json.dumps({"name": ["y" * 14_870]})
+    return f"Channel creation failed: 400 - {body} note "
+
+
+def _httpx_head() -> str:
+    return (
+        f"Server error '500 Internal Server Error' for url '{INTERNAL_URL}/api/{'a' * 14_800}'"
+        " then "
+    )
+
+
+@pytest.mark.parametrize("head", [_json_head, _httpx_head], ids=["json", "httpx"])
+def test_registered_secret_straddling_the_pre_cut_never_survives(head):
+    from dispatcharr_client import scrub_upstream_error_text
+    from log_utils import register_sensitive_values
+
+    register_sensitive_values(STRADDLE_SECRET)
+    out = scrub_upstream_error_text(_straddling(head(), STRADDLE_SECRET))
+
+    assert STRADDLE_SECRET[:6] not in out, out[-120:]
+    _assert_clean(out)
+
+
+@pytest.mark.parametrize("head", [_json_head, _httpx_head], ids=["json", "httpx"])
+def test_unregistered_token_straddling_the_pre_cut_leaves_no_prefix(head):
+    from dispatcharr_client import scrub_upstream_error_text
+
+    token = "UnregisteredTokenValue-bvv0m-93ab"
+    out = scrub_upstream_error_text(_straddling(head(), token))
+
+    assert token[:6] not in out, out[-120:]
+
+
+def test_safe_text_skips_the_full_scrub():
+    import dispatcharr_client
+
+    safe = "Failed to assign logo; see the server log for details."
+    with patch.object(dispatcharr_client, "_scrub_upstream_text",
+                      side_effect=AssertionError("full scrub ran")) as full:
+        assert dispatcharr_client.scrub_upstream_error_text(safe) == safe
+    full.assert_not_called()
+
+
+def test_prefilter_still_scrubs_a_registered_literal_without_trigger_characters():
+    from dispatcharr_client import scrub_upstream_error_text
+    from log_utils import register_sensitive_values
+
+    register_sensitive_values(PLAIN_SECRET)
+    assert PLAIN_SECRET not in scrub_upstream_error_text(f"boom {PLAIN_SECRET} happened")
+
+
+def _legacy_detail_rows(test_session) -> tuple[ChannelPipelineExecution, ChannelPipelineExecution]:
+    live = ChannelPipelineExecution(
+        rule_name="Legacy details", mode="execute", triggered_by="api",
+        started_at=datetime.utcnow(), status="completed",
+    )
+    live.set_execution_log([
+        {"stream_id": 1, "stream_name": "One", "actions_executed": [
+            {"type": "create_channel", "description": "Created channel 'One'", "success": True,
+             "entity_id": 9, "error": None,
+             "details": [f"Failed to rename channel: {RAW_HTTPX}", "tvg_id left empty (tvg_id_mode=none)"]},
+            {"type": "update_channel", "description": "Failed to update channel", "success": False,
+             "entity_id": 9, "error": {"message": RAW_HTTPX, "items": [RAW_CREATE, 3]}},
+        ]},
+    ])
+    live.set_event_sync_summary([
+        {"rule_id": 1, "rule_name": "ES", "attach_errors": 1,
+         "cleanup": {"error": RAW_CREATE, "decisions": []}},
+    ])
+    dry = ChannelPipelineExecution(
+        rule_name="Legacy dry run", mode="dry_run", triggered_by="api",
+        started_at=datetime.utcnow(), status="completed",
+    )
+    dry.set_dry_run_results([
+        {"stream_id": 2, "stream_name": "Two", "actions_executed": [
+            {"type": "create_channel", "description": f"Would fail: {RAW_HTTPX}", "success": False,
+             "error": RAW_CREATE, "details": [f"lookup said {XC_PLAYLIST_URL}"]},
+        ]},
+    ])
+    test_session.add_all([live, dry])
+    test_session.commit()
+    return live, dry
+
+
+@pytest.mark.asyncio
+async def test_legacy_details_summary_and_dry_run_results_are_scrubbed(async_client, test_session):
+    live, dry = _legacy_detail_rows(test_session)
+
+    live_detail = await async_client.get(
+        f"/api/auto-creation/executions/{live.id}", params={"include_log": "true"},
+    )
+    dry_detail = await async_client.get(f"/api/auto-creation/executions/{dry.id}")
+    listing = await async_client.get("/api/auto-creation/executions")
+
+    for response in (live_detail, dry_detail, listing):
+        assert response.status_code == 200, response.text
+        _assert_clean(response.text)
+    actions = live_detail.json()["execution_log"][0]["actions_executed"]
+    # Safe detail text is unchanged; the non-string error keeps its shape.
+    assert actions[0]["details"][1] == "tvg_id left empty (tvg_id_mode=none)"
+    assert "Dispatcharr" in actions[1]["error"]["message"]
+    assert actions[1]["error"]["items"][1] == 3
+    assert "name: This field is required." in actions[1]["error"]["items"][0]
+    summary = live_detail.json()["event_sync_summary"][0]
+    assert "name: This field is required." in summary["cleanup"]["error"]
+
+
+@pytest.mark.asyncio
+async def test_execution_api_scrubs_off_the_event_loop(async_client, test_session):
+    import routers.channel_pipeline as router
+
+    live, _ = _legacy_detail_rows(test_session)
+    calls = []
+    real = router.run_cpu_bound
+
+    async def recording(func, *args, **kwargs):
+        calls.append(getattr(func, "__name__", repr(func)))
+        return await real(func, *args, **kwargs)
+
+    with patch.object(router, "run_cpu_bound", recording):
+        detail = await async_client.get(
+            f"/api/auto-creation/executions/{live.id}", params={"include_log": "true"},
+        )
+        listing = await async_client.get("/api/auto-creation/executions")
+
+    assert detail.status_code == 200 and listing.status_code == 200
+    assert calls.count("scrub_execution_payloads") == 2, calls
+    _assert_clean(detail.text + listing.text)
+
+
+@pytest.mark.asyncio
+async def test_logo_lookup_failure_is_logged_redacted(caplog):
+    client = MagicMock()
+    client.find_logo_by_url = AsyncMock(side_effect=RuntimeError(f"lookup via {XC_PLAYLIST_URL}"))
+    client.create_logo = AsyncMock(return_value={"id": 77})
+    executor = ActionExecutor(client, existing_channels=[], existing_groups=[])
+
+    with caplog.at_level("WARNING", logger="channel_pipeline_executor"):
+        logo_id = await executor._resolve_logo_id("http://logos.invalid/a.png", "A")
+
+    assert logo_id == 77
+    logged = " ".join(r.getMessage() for r in caplog.records)
+    assert "Logo lookup by URL failed" in logged
+    assert XC_PASS not in logged and XC_USER not in logged
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kind", ["local", "upstream"])
+async def test_mark_execution_failed_writes_a_safe_error_message(test_engine, test_session, kind):
+    import routers.channel_pipeline as router
+
+    execution = ChannelPipelineExecution(
+        rule_name="Doomed", mode="execute", triggered_by="api",
+        started_at=datetime.utcnow(), status="running",
+    )
+    test_session.add(execution)
+    test_session.commit()
+    if kind == "local":
+        error = RuntimeError(f"engine exploded near {XC_PLAYLIST_URL} via {INTERNAL_URL}")
+    else:
+        error = await _real_error("create_channel", {"name": "x"})
+
+    factory = sessionmaker(bind=test_engine, expire_on_commit=False)
+    with patch.object(router, "get_session", factory):
+        router._mark_execution_failed(execution.id, error)
+
+    test_session.expire_all()
+    stored = test_session.get(ChannelPipelineExecution, execution.id).error_message
+    _assert_clean(stored)
+    if kind == "local":
+        assert stored.startswith("RuntimeError: engine exploded near ")
+    else:
+        assert stored.startswith("Exception: ")
+        assert "name: This field is required." in stored

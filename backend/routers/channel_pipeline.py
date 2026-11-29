@@ -1718,6 +1718,25 @@ def _create_pending_execution(
         session.close()
 
 
+def _safe_failure_message(error: BaseException) -> str:
+    """``"<ExceptionType>: <text>"`` for a failed run's ``error_message``,
+    built at write time without raw upstream text (bvv0m).
+
+    The text is the ``upstream_error_detail`` mapping when the exception
+    carries a Dispatcharr status, otherwise the exception text through
+    ``scrub_upstream_error_text`` (URLs dropped, credentials masked), so local
+    failures stay readable. A scrub failure gives a fixed message.
+    """
+    from dispatcharr_client import scrub_upstream_error_text, upstream_error_detail
+
+    try:
+        detail = upstream_error_detail(error) if isinstance(error, Exception) else None
+        text = detail or scrub_upstream_error_text(str(error))
+    except Exception:  # noqa: BLE001 - never fall back to the raw text
+        text = "see the server log for details."
+    return f"{type(error).__name__}: {text}"
+
+
 def _mark_execution_failed(
     execution_id: int, error: BaseException, *, partial_replay: dict | None = None,
 ) -> None:
@@ -1744,7 +1763,7 @@ def _mark_execution_failed(
                 if execution.started_at else 0.0
             )
             execution.status = "failed"
-            execution.error_message = f"{type(error).__name__}: {error}"
+            execution.error_message = _safe_failure_message(error)
             selected_state = execution.get_selected_rule_outcome_state()
             if selected_state["integrity"] == "valid":
                 terminal = {
@@ -2561,7 +2580,11 @@ async def get_auto_creation_executions(
     """Get auto-creation execution history."""
     logger.debug("[AUTO-CREATE] GET /executions - limit=%s offset=%s rule_id=%s status=%s", limit, offset, rule_id, status)
     try:
-        from models import ChannelPipelineExecution, ChannelPipelineSnapshot
+        from models import (
+            ChannelPipelineExecution,
+            ChannelPipelineSnapshot,
+            scrub_execution_payloads,
+        )
         session = get_session()
         try:
             query = session.query(ChannelPipelineExecution)
@@ -2597,9 +2620,12 @@ async def get_auto_creation_executions(
 
             execution_dicts = []
             for e in executions:
-                d = e.to_dict()
+                d = e.to_dict(scrub=False)
                 d["has_snapshot"] = e.id in snapshotted_ids
                 execution_dicts.append(d)
+            # Scrub on read (bvv0m), off the event loop: older rows can hold
+            # long raw upstream text.
+            execution_dicts = await run_cpu_bound(scrub_execution_payloads, execution_dicts)
 
             return {
                 "executions": execution_dicts,
@@ -2702,7 +2728,7 @@ async def get_auto_creation_execution(
         from models import (
             ChannelPipelineConflict,
             ChannelPipelineExecution,
-            scrub_execution_log_errors,
+            scrub_execution_payloads,
         )
         session = get_session()
         try:
@@ -2712,7 +2738,7 @@ async def get_auto_creation_execution(
             if not execution:
                 raise HTTPException(status_code=404, detail="Execution not found")
 
-            result = execution.to_dict(include_entities=include_entities)
+            result = execution.to_dict(include_entities=include_entities, scrub=False)
             if include_log:
                 execution_log = execution.get_execution_log()
                 categories = _parse_execution_log_categories(log_categories)
@@ -2738,11 +2764,9 @@ async def get_auto_creation_execution(
                     )
                     and (not categories or bool(entry_categories & categories))
                 ]
-                # Scrubbed on read, page only (bvv0m): older rows hold raw
-                # upstream text. The stored row is not rewritten.
-                result["execution_log"] = scrub_execution_log_errors(
-                    filtered_log[log_offset:log_offset + log_limit]
-                )
+                result["execution_log"] = filtered_log[
+                    log_offset:log_offset + log_limit
+                ]
                 result["execution_log_total"] = len(execution_log)
                 result["execution_log_filtered_total"] = len(filtered_log)
                 result["execution_log_filter_counts"] = filter_counts
@@ -2755,6 +2779,9 @@ async def get_auto_creation_execution(
             ).all()
             result["conflicts"] = [c.to_dict() for c in conflicts]
 
+            # Scrub on read (bvv0m), log page only, off the event loop: older
+            # rows hold raw upstream text, and the stored row is not rewritten.
+            (result,) = await run_cpu_bound(scrub_execution_payloads, [result])
             return result
         finally:
             session.close()

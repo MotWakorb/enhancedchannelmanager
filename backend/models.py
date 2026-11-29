@@ -2361,13 +2361,26 @@ def scrub_execution_error_text(text):
         return _WITHHELD_ERROR_TEXT
 
 
+def _scrub_every_string(node):
+    """Copy ``node`` with every string leaf scrubbed (keys are left alone)."""
+    if isinstance(node, str):
+        return scrub_execution_error_text(node)
+    if isinstance(node, list):
+        return [_scrub_every_string(item) for item in node]
+    if isinstance(node, dict):
+        return {key: _scrub_every_string(value) for key, value in node.items()}
+    return node
+
+
 def scrub_execution_log_errors(node):
     """Return a copy of a stored execution log (or any part of one) with its
     failure text scrubbed by :func:`scrub_execution_error_text`.
 
-    Scrubbed: every string ``error`` value, and the ``description`` of an
-    entry whose ``success`` is present and falsy (failed entries embedded the
-    exception text there too). Everything else is copied unchanged.
+    Scrubbed: every ``error`` value (a string, or every string leaf of a dict
+    or list), every string in a ``details`` list on any entry (older rows put
+    exception text there even on successful entries, e.g. a failed rename),
+    and the ``description`` of an entry whose ``success`` is present and
+    falsy. Everything else is copied unchanged.
     """
     if isinstance(node, list):
         return [scrub_execution_log_errors(item) for item in node]
@@ -2376,11 +2389,31 @@ def scrub_execution_log_errors(node):
     failed = "success" in node and not node.get("success")
     scrubbed = {}
     for key, value in node.items():
-        if isinstance(value, str) and (key == "error" or (failed and key == "description")):
-            scrubbed[key] = scrub_execution_error_text(value)
+        if key in ("error", "details") or (failed and key == "description"):
+            scrubbed[key] = _scrub_every_string(value)
         else:
             scrubbed[key] = scrub_execution_log_errors(value)
     return scrubbed
+
+
+_SCRUBBED_EXECUTION_KEYS = ("event_sync_summary", "dry_run_results", "execution_log")
+
+
+def scrub_execution_payloads(payloads: list) -> list:
+    """Scrub ``ChannelPipelineExecution.to_dict(scrub=False)`` payloads in
+    place for an API response, and return them.
+
+    CPU-bound on large legacy rows (each scrub is a regex pass over up to
+    16,000 characters), so async handlers run it through
+    ``concurrency.run_cpu_bound``.
+    """
+    for payload in payloads:
+        if "error_message" in payload:
+            payload["error_message"] = scrub_execution_error_text(payload["error_message"])
+        for key in _SCRUBBED_EXECUTION_KEYS:
+            if key in payload:
+                payload[key] = scrub_execution_log_errors(payload[key])
+    return payloads
 
 
 class ChannelPipelineExecution(Base):
@@ -2718,8 +2751,15 @@ class ChannelPipelineExecution(Base):
         """Persist selected-rule outcomes in canonical execution order."""
         self.selected_rule_outcomes = json.dumps(outcomes) if outcomes else None
 
-    def to_dict(self, include_entities: bool = False, include_log: bool = False) -> dict:
-        """Convert to dictionary for API responses."""
+    def to_dict(
+        self, include_entities: bool = False, include_log: bool = False, scrub: bool = True,
+    ) -> dict:
+        """Convert to dictionary for API responses.
+
+        ``scrub`` (default) applies :func:`scrub_execution_payloads`, because
+        older rows hold raw upstream text (bvv0m). An async handler passes
+        ``scrub=False`` and runs that scrub through ``run_cpu_bound`` itself.
+        """
         _warnings = self.get_warnings()
         _selected_rule_state = self.get_selected_rule_outcome_state()
         _selected_rule_outcomes = _selected_rule_state["outcomes"]
@@ -2751,8 +2791,7 @@ class ChannelPipelineExecution(Base):
             "completed_at": self.completed_at.isoformat() + "Z" if self.completed_at else None,
             "duration_seconds": self.duration_seconds,
             "status": self.status,
-            # Scrubbed on read (bvv0m): older rows hold raw upstream text.
-            "error_message": scrub_execution_error_text(self.error_message),
+            "error_message": self.error_message,
             "streams_evaluated": self.streams_evaluated,
             "streams_matched": self.streams_matched,
             "channels_created": self.channels_created,
@@ -2776,7 +2815,7 @@ class ChannelPipelineExecution(Base):
             # bool() coerces the pre-flush None (Python default not yet applied)
             # and any legacy NULL row to a real boolean.
             "is_event_sync": bool(self.is_event_sync),
-            "event_sync_summary": scrub_execution_log_errors(self.get_event_sync_summary()),
+            "event_sync_summary": self.get_event_sync_summary(),
             "run_scope": (
                 "selected" if self.selected_rule_outcomes is not None or _selected_scope else
                 "single" if self.rule_id is not None or self.rule_name else "all"
@@ -2804,9 +2843,11 @@ class ChannelPipelineExecution(Base):
             result["created_entities"] = self.get_created_entities()
             result["modified_entities"] = self.get_modified_entities()
         if self.mode == "dry_run":
-            result["dry_run_results"] = scrub_execution_log_errors(self.get_dry_run_results())
+            result["dry_run_results"] = self.get_dry_run_results()
         if include_log:
-            result["execution_log"] = scrub_execution_log_errors(self.get_execution_log())
+            result["execution_log"] = self.get_execution_log()
+        if scrub:
+            scrub_execution_payloads([result])
         return result
 
     def __repr__(self):

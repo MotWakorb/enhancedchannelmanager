@@ -1270,7 +1270,12 @@ class ActionExecutor:
         try:
             existing = await self.client.find_logo_by_url(logo_url)
         except Exception as lookup_err:  # noqa: BLE001 - fall through to create
-            logger.warning("[AUTO-CREATE-EXEC] Logo lookup by URL failed, will try to create: %s", lookup_err)
+            from log_utils import redact_log_diagnostic
+
+            logger.warning(
+                "[AUTO-CREATE-EXEC] Logo lookup by URL failed, will try to create: %s",
+                redact_log_diagnostic(str(lookup_err)),
+            )
             existing = None
         if existing and existing.get("id"):
             self._logo_cache[logo_url] = existing["id"]
