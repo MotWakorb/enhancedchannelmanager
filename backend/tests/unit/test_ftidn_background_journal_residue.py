@@ -142,6 +142,85 @@ class TestSmartSortAfterProbe:
         notify.assert_awaited_once()
         assert notify.await_args.kwargs["message"].startswith("2 Journal row(s)")
 
+    # Confirmation review: a locked DB is the usual reason journal writes fail,
+    # and the notification store shares it, so the callbacks fail together.
+
+    @pytest.mark.asyncio
+    async def test_a_cancelled_probe_whose_delete_raises_still_raises_one_warning(self):
+        prober, _client, session = _prober(channel_count=2)
+        prober._probe_notification_id = 77
+        prober._notification_update_callback = AsyncMock()
+        prober._notification_delete_by_source_callback = AsyncMock(
+            side_effect=RuntimeError("database is locked"),
+        )
+        notify = AsyncMock()
+        with patch("stream_prober.get_session", return_value=session), \
+             patch("stream_prober.journal", _failing_journal()), \
+             patch("services.notification_service.create_notification_internal", notify):
+            await prober._auto_reorder_channels_for_streams([20])
+            prober._probe_cancelled = True
+            await prober._finalize_probe_notification(send_alerts=True)
+
+        notify.assert_awaited_once()
+        assert notify.await_args.kwargs["message"].startswith("2 Journal row(s)")
+
+    @pytest.mark.asyncio
+    async def test_a_probe_whose_update_raises_still_raises_one_warning(self):
+        prober, _client, session = _prober(channel_count=3)
+        prober._probe_notification_id = 77
+        prober._notification_update_callback = AsyncMock(
+            side_effect=RuntimeError("database is locked"),
+        )
+        notify = AsyncMock()
+        send_alert = AsyncMock()
+        with patch("stream_prober.get_session", return_value=session), \
+             patch("stream_prober.journal", _failing_journal()), \
+             patch("services.notification_service.create_notification_internal", notify), \
+             patch("alert_methods.send_alert", send_alert):
+            await prober._auto_reorder_channels_for_streams([20])
+            await prober._finalize_probe_notification(send_alerts=True)
+
+        # The amended alert never went out, so exactly one fallback does.
+        send_alert.assert_not_awaited()
+        notify.assert_awaited_once()
+        assert notify.await_args.kwargs["message"].startswith("3 Journal row(s)")
+
+    @pytest.mark.asyncio
+    async def test_a_probe_whose_alert_dispatch_raises_still_raises_one_warning(self):
+        prober, _client, session = _prober(channel_count=2)
+        prober._probe_notification_id = 77
+        prober._notification_update_callback = AsyncMock()
+        notify = AsyncMock()
+        send_alert = AsyncMock(side_effect=RuntimeError("smtp down"))
+        with patch("stream_prober.get_session", return_value=session), \
+             patch("stream_prober.journal", _failing_journal()), \
+             patch("services.notification_service.create_notification_internal", notify), \
+             patch("alert_methods.send_alert", send_alert):
+            await prober._auto_reorder_channels_for_streams([20])
+            await prober._finalize_probe_notification(send_alerts=True)
+
+        notify.assert_awaited_once()
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("cancelled", [False, True])
+    async def test_no_callback_failure_means_no_second_alert(self, cancelled):
+        prober, _client, session = _prober(channel_count=2)
+        prober._probe_notification_id = 77
+        prober._notification_update_callback = AsyncMock()
+        prober._notification_delete_by_source_callback = AsyncMock()
+        notify = AsyncMock()
+        send_alert = AsyncMock()
+        with patch("stream_prober.get_session", return_value=session), \
+             patch("stream_prober.journal", _failing_journal()), \
+             patch("services.notification_service.create_notification_internal", notify), \
+             patch("alert_methods.send_alert", send_alert):
+            await prober._auto_reorder_channels_for_streams([20])
+            prober._probe_cancelled = cancelled
+            await prober._finalize_probe_notification(send_alerts=True)
+
+        alerts = notify.await_count + send_alert.await_count
+        assert alerts == 1, (notify.await_args_list, send_alert.await_args_list)
+
     @pytest.mark.asyncio
     async def test_a_written_row_raises_nothing(self, run):
         prober, _client, session = _prober()

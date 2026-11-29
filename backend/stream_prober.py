@@ -854,20 +854,33 @@ class StreamProber:
         # notification and its alert, or raised once if it cannot carry them.
         journal_unwritten = self._probe_journal_unwritten
         self._probe_journal_unwritten = 0
+        # EXACTLY ONE report per probe with residue, on every path. Set once
+        # the residue has reached the operator, either on the amended
+        # notification or as the fallback warning, so the fallback in the
+        # outer ``except`` never doubles one that already went out. The
+        # callbacks below share the database whose lock is the usual reason
+        # the journal rows were lost, so they can fail together.
+        residue_reported = not journal_unwritten
 
         async def raise_residue_once() -> None:
+            nonlocal residue_reported
+            if residue_reported:
+                return
+            residue_reported = True
             await journal_residue.alert_unwritten(
                 journal_unwritten, context="smart sort after probe",
                 log_tag="STREAM-PROBE-SORT", source="stream_probe",
             )
 
         try:
-            # If cancelled, delete the notification instead of updating it
+            # If cancelled, delete the notification instead of updating it.
+            # The residue is raised FIRST: the notification that could have
+            # carried it is going away, and the delete may itself fail.
             if self._probe_cancelled:
+                await raise_residue_once()
                 if self._notification_delete_by_source_callback:
                     await self._notification_delete_by_source_callback("stream_probe")
                     logger.info("[STREAM-PROBE] Deleted probe notification (probe was cancelled)")
-                await raise_residue_once()
                 return
 
             if not self._notification_update_callback:
@@ -886,6 +899,7 @@ class StreamProber:
                               "progress": {"status": "deferred", "current": self._probe_progress_current,
                                            "total": self._probe_progress_total, "skipped": self._probe_progress_skipped_count}},
                 )
+                residue_reported = True
                 return
 
             # Determine notification type based on results
@@ -953,6 +967,10 @@ class StreamProber:
                 metadata=metadata
             )
             logger.info("[STREAM-PROBE] Finalized probe notification: %s", message)
+            # Without an external alert to send (a scheduled probe: the task
+            # engine owns that alert), the amended notification IS the report.
+            if not send_alerts:
+                residue_reported = True
 
             if send_alerts:
                 # Manual/non-scheduled probes retain their direct completion alert.
@@ -979,10 +997,16 @@ class StreamProber:
                         metadata=alert_metadata,
                         alert_category="probe_failures",
                     )
+                    residue_reported = True
                 except Exception as alert_err:
                     logger.error("[STREAM-PROBE] Failed to dispatch probe alert: %s", alert_err)
+                    # The amended alert did not go out; say it once instead.
+                    await raise_residue_once()
         except Exception as e:
             logger.error("[STREAM-PROBE] Failed to finalize probe notification: %s", e)
+            # A callback failed before the residue reached anyone (the update
+            # or delete shares the locked database): report it exactly once.
+            await raise_residue_once()
         finally:
             self._probe_notification_id = None
 
