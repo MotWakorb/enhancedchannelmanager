@@ -3241,7 +3241,12 @@ async def import_auto_creation_rules_yaml(request: ImportYAMLRequest, _admin=Req
                 status_code=400, detail=limit_message("Rule import", "import", e)
             )
         except yaml.YAMLError as e:
-            raise HTTPException(status_code=400, detail=f"Invalid YAML: {e}")
+            # The operator's own parse error: its position and quoted snippet
+            # are actionable, but the snippet can hold a credential
+            # (enhancedchannelmanager-f88y3.2, as dummy EPG did in gkq8x).
+            raise HTTPException(
+                status_code=400, detail=f"Invalid YAML: {redact_log_diagnostic(str(e))}"
+            )
 
         # Accept both {"rules": [...]} and a bare list of rules
         if isinstance(data, list):

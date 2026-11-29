@@ -1603,7 +1603,7 @@ disabled, matching the existing run-now convention.
 | `POST /api/channel-pipeline/executions/{id}/rollback` | Rollback an execution. With a pre-run snapshot it requires `confirm=true` (409 otherwise); once confirmed, an event_sync attach run whose journal fully covers its attaches is reverted SURGICALLY (only the run-added stream ids removed, post-run Dispatcharr churn preserved; response carries `surgical_unmerge: true`), otherwise it delegates to the full snapshot restore |
 | `POST /api/channel-pipeline/validate` | Validate a rule definition |
 | `GET /api/channel-pipeline/export/yaml` | Export all rules as YAML |
-| `POST /api/channel-pipeline/import/yaml` | Import rules from YAML |
+| `POST /api/channel-pipeline/import/yaml` | Import rules from YAML. A body that does not parse answers 400 "Invalid YAML: <parser message>", with any credential in the quoted snippet masked |
 | `GET /api/channel-pipeline/schema/conditions` | Get available condition types |
 | `GET /api/channel-pipeline/schema/actions` | Get available action types |
 | `GET /api/channel-pipeline/schema/template-variables` | Get available template variables |

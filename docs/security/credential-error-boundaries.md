@@ -246,7 +246,38 @@ passes every string under a `warnings` value except a warning's `type`
 through the same read scrub, and `scrub_execution_payloads` applies it to the
 execution's top-level `warnings`. Two local failures still keep their text,
 as in the executor: ECM's own normalization engine failing to start or to
-normalize a required-provider cohort name.
+normalize a required-provider cohort name. Since
+`enhancedchannelmanager-f88y3.2` that text is passed through
+`redact_log_diagnostic` before it is stored as a required-provider block's
+`normalization_error` and in the matching execution-log description.
+
+## Engine logs and the pipeline YAML import
+
+Fixes: `enhancedchannelmanager-f88y3.2`.
+
+`channel_pipeline_engine.py` still logged raw exceptions to the console and
+ring buffer (the persistent file was already covered by hbdsf): two
+`logger.exception` calls passing `e` (loading existing channels and groups,
+syncing managed channel IDs), the rollback and restore of a created or
+modified entity, the merge-journal flush during cleanup, and thirty other
+log lines passing a bare exception (resolution parsing, stream probes, auto-sync groups, stream
+reorder, Smart Sort metadata, normalization setup, channel profiles, EPG
+data and sources, sort regex compile, Event Sync lookups, the pre-run
+snapshot, the surgical unmerge, renumber and rename). The 3hob5 pattern
+applies: `logger.error(..., redact_exception(e))` where a traceback was kept,
+`redact_log_diagnostic(str(e))` otherwise. The AST guard from the channels
+router test also runs against the engine
+(`backend/tests/security/test_engine_log_redaction.py`).
+
+`POST /api/auto-creation/import/yaml` answered 400 "Invalid YAML: <parser
+message>" with the parser's quoted snippet raw. It is now scrubbed by
+`redact_log_diagnostic`, as the dummy EPG import is; the position stays.
+
+Not covered: the rest of `routers/channel_pipeline.py` still has raw-exception
+log calls, and three response details on the bundle import (`Failed to read
+uploaded file: {e}`, `not a valid tar.gz archive: {e}`, `rules.yaml is not
+valid YAML: {e}`) plus the debug bundle's `"<type>: <exception>"` error
+fields keep the exception text.
 
 ## Persistent log credential URLs
 
