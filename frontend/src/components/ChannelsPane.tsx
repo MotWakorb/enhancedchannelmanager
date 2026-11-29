@@ -3532,7 +3532,9 @@ export function ChannelsPane({
           { expectedNumber: baselineNumber },
         );
         const changeType = nameChanged ? 'channel_name_update' : 'channel_number_update';
-        onChannelUpdate(updatedChannel, { type: changeType, description });
+        onChannelUpdate(updatedChannel, {
+          type: changeType, description, changedFields: nameChanged ? ['channel_number', 'name'] : ['channel_number'],
+        });
       } catch (err) {
         logger.error('Failed to update channel number:', err);
         if (err instanceof HttpError && err.status === 409) {
@@ -3719,7 +3721,7 @@ export function ChannelsPane({
       // Normal mode - call API directly
       try {
         const updatedChannel = await api.updateChannel(channelId, { name: newName });
-        onChannelUpdate(updatedChannel, { type: 'channel_name_update', description });
+        onChannelUpdate(updatedChannel, { type: 'channel_name_update', description, changedFields: ['name'] });
       } catch (err) {
         logger.error('Failed to update channel name:', err);
       }
@@ -4813,7 +4815,10 @@ export function ChannelsPane({
             const description = update.newName
               ? `Changed "${update.oldName}" to "${update.newName}"`
               : `Changed channel number from ${update.oldNumber} to ${update.newNumber}`;
-            onChannelUpdate({ ...ch, ...updateData }, { type: 'channel_number_update', description });
+            onChannelUpdate({ ...ch, ...updateData }, {
+              type: 'channel_number_update', description,
+              changedFields: update.newName ? ['channel_number', 'name'] : ['channel_number'],
+            });
           }
         }
       }
@@ -6877,6 +6882,9 @@ export function ChannelsPane({
                 onChannelUpdate(updated, {
                   type: 'channel_metadata_update',
                   description,
+                  // What the operator changed, not what the response holds:
+                  // undo puts back only these (review B1).
+                  changedFields: Object.keys(changes) as (keyof ChannelMetadataChanges)[],
                 });
               } catch (err) {
                 logger.error('Failed to update channel:', err);

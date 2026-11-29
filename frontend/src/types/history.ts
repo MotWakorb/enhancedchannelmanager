@@ -20,18 +20,59 @@ export interface ChannelSnapshot {
   name: string;
   channel_group_id: number | null;
   streams: number[]; // ordered array of stream IDs
+  // The Edit Channel modal's other fields. The history records them so undo
+  // and redo of a `channel_metadata_update` can write them back; Edit Mode's
+  // snapshots leave them out.
+  logo_id?: number | null;
+  tvg_id?: string | null;
+  tvc_guide_stationid?: string | null;
+  epg_data_id?: number | null;
+  stream_profile_id?: number | null;
 }
 
+// A channel field an operator can submit in an immediate (non-Edit-Mode) edit.
+export type ChangedField =
+  | 'channel_number'
+  | 'name'
+  | 'logo_id'
+  | 'tvg_id'
+  | 'tvc_guide_stationid'
+  | 'epg_data_id'
+  | 'stream_profile_id';
+
+/**
+ * The change types recorded from a PATCH the operator submitted. Their `after`
+ * is the server's response, which also holds whatever changed upstream since
+ * the list loaded, so they must say which fields were the operator's.
+ */
+export type FieldChangeType =
+  | 'channel_number_update'
+  | 'channel_name_update'
+  | 'channel_metadata_update';
+
+/**
+ * Which fields the operator submitted: required for a {@link FieldChangeType},
+ * so the compiler refuses a recording site that leaves it out. Undo and redo
+ * write only these. History is in memory only, so no stored record lacks it.
+ */
+export type ChangeFields =
+  | { type: FieldChangeType; changedFields: ChangedField[] }
+  | { type: Exclude<ChangeType, FieldChangeType>; changedFields?: undefined };
+
 // A single change record in the history
-export interface ChangeRecord {
+export type ChangeRecord = ChangeFields & {
   id: string; // Unique ID
-  type: ChangeType;
   timestamp: number; // Date.now()
   description: string; // Human-readable description
   channelIds: number[]; // Channel(s) affected
   before: ChannelSnapshot[]; // State before the change
   after: ChannelSnapshot[]; // State after the change
-}
+};
+
+/** What `recordChange` takes: a record before it is given an id and time. */
+export type NewChangeRecord = ChangeRecord extends infer R
+  ? R extends ChangeRecord ? Omit<R, 'id' | 'timestamp'> : never
+  : never;
 
 // A user-created save point (checkpoint)
 export interface SavePoint {
@@ -60,8 +101,8 @@ export interface HistoryState {
   hasUnsavedChanges: boolean;
 }
 
-// Optional change info passed when updating channels
-export interface ChangeInfo {
-  type: ChangeType;
+// Optional change info passed when updating channels. `changedFields` is the
+// keys of the PATCH body the operator submitted; see `ChangeFields`.
+export type ChangeInfo = ChangeFields & {
   description: string;
-}
+};

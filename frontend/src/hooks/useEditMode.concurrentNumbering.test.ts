@@ -610,6 +610,84 @@ describe('a range assignment carries a baseline for every existing channel', () 
 });
 
 /**
+ * Bead 8y20y. An Apply whose creates land and whose next request fails leaves
+ * the created channels as existing channels with work still staged on them.
+ * The retry must number them against the number they were created on, as it
+ * does any other existing channel.
+ */
+describe('a retry after an Apply that created channels and then failed', () => {
+  function createdThenFailed(view: ReturnType<typeof setup>['view']) {
+    let tempId = 0;
+    act(() => {
+      tempId = view.result.current.stageCreateChannel('Newcomer', 12);
+    });
+    act(() => {
+      view.result.current.stageUpdateChannel(tempId, { channel_number: 400 }, 'Newcomer to 400');
+    });
+    bulkCommit
+      .mockResolvedValueOnce({
+        success: true, operationsApplied: 1, operationsFailed: 0, errors: [],
+        tempIdMap: { [tempId]: 77 }, createdChannelNumbers: { 77: 12 }, groupIdMap: {},
+      } as unknown as Awaited<ReturnType<typeof api.bulkCommit>>)
+      .mockRejectedValueOnce(new Error('Dispatcharr is unreachable'));
+  }
+
+  it('numbers the created channel against the number it was created on when nothing moved', async () => {
+    const { view } = setup();
+    createdThenFailed(view);
+    const first = await commit(view);
+    expect(first.success).toBe(false);
+    expect(view.result.current.stagedOperationCount).toBe(1);
+
+    serverHolds([...CHANNELS, makeChannel(77, 'Newcomer', 12)]);
+    bulkCommit.mockClear().mockResolvedValue({
+      success: true, operationsApplied: 1, operationsFailed: 0, errors: [], tempIdMap: {}, groupIdMap: {},
+    } as unknown as Awaited<ReturnType<typeof api.bulkCommit>>);
+    const retry = await commit(view);
+
+    expect(retry.numberingConflicts).toBeUndefined();
+    expect(sentOperations(0)).toEqual([expect.objectContaining({
+      type: 'updateChannel', channelId: 77, data: { channel_number: 400 }, expectedNumber: { number: 12 },
+    })]);
+  });
+
+  it('raises the reconcile prompt when the created channel moved before the retry', async () => {
+    const { view } = setup();
+    createdThenFailed(view);
+    await commit(view);
+
+    serverHolds([...CHANNELS, makeChannel(77, 'Newcomer', 50)]);
+    bulkCommit.mockClear();
+    const retry = await commit(view);
+
+    expect(bulkCommit).not.toHaveBeenCalled();
+    expect(retry.numberingConflicts).toEqual([expect.objectContaining({
+      channelId: 77, baselineNumber: 12, serverNumber: 50, proposedNumber: 400,
+    })]);
+  });
+
+  it('shows a created channel as modified only while work is still staged on it', async () => {
+    const { view } = setup();
+    let quiet = 0;
+    act(() => {
+      quiet = view.result.current.stageCreateChannel('Quiet', 13);
+    });
+    createdThenFailed(view);
+    bulkCommit.mockReset()
+      .mockResolvedValueOnce({
+        success: true, operationsApplied: 2, operationsFailed: 0, errors: [],
+        tempIdMap: { [quiet]: 78, [quiet - 1]: 77 }, createdChannelNumbers: { 77: 12, 78: 13 }, groupIdMap: {},
+      } as unknown as Awaited<ReturnType<typeof api.bulkCommit>>)
+      .mockRejectedValueOnce(new Error('Dispatcharr is unreachable'));
+
+    await commit(view);
+
+    expect(view.result.current.modifiedChannelIds.has(77)).toBe(true);
+    expect(view.result.current.modifiedChannelIds.has(78)).toBe(false);
+  });
+});
+
+/**
  * A fake bulk-commit endpoint that checks baselines the way the executor does:
  * every numbering write to an existing channel is compared against the number
  * the "server" holds when that request arrives, and a stale range is refused
@@ -755,5 +833,53 @@ describe('a later request of the same Apply takes the number an earlier one sett
     })]);
     expect(server.get(2)).toBe(66);
     expect(server.get(1)).toBe(10);
+  });
+});
+
+/**
+ * Bead rhfvb. An Apply with no creates that spans several requests used to
+ * keep every operation staged when a later request failed, so the retry sent
+ * the earlier requests again and the pre-Apply check read the operator's own
+ * earlier writes as somebody else's.
+ */
+describe('a retry after a multi-request Apply with no creates failed partway', () => {
+  it('sends only what had not settled, and raises no conflict over its own earlier writes', async () => {
+    const { view } = setup();
+    const server = fakeServer({ 1: 5, 2: 6, 3: 7 });
+    act(() => {
+      view.result.current.stageUpdateChannel(1, { channel_number: 10 }, 'ESPN to 10');
+    });
+    // 1 + 405 + 1 operations: requests of 200, 200 and 7.
+    stageFiller(view, 405);
+    act(() => {
+      view.result.current.stageUpdateChannel(2, { channel_number: 20 }, 'TNT to 20');
+    });
+    const realImpl = bulkCommit.getMockImplementation()!;
+    let calls = 0;
+    bulkCommit.mockImplementation(async (request: api.BulkCommitRequest) => {
+      calls += 1;
+      if (calls === 3) throw new Error('Dispatcharr is unreachable');
+      return realImpl(request);
+    });
+
+    const first = await commit(view);
+    expect(first.success).toBe(false);
+    expect(bulkCommit).toHaveBeenCalledTimes(3);
+    expect(server.get(1)).toBe(10);
+    expect(view.result.current.stagedOperationCount).toBe(7);
+
+    serverHolds([makeChannel(1, 'ESPN', 10), CHANNELS[1], CHANNELS[2]]);
+    bulkCommit.mockClear().mockImplementation(realImpl);
+    const retry = await commit(view);
+
+    expect(retry.numberingConflicts).toBeUndefined();
+    expect(bulkCommit).toHaveBeenCalledTimes(1);
+    const sent = sentOperations(0);
+    expect(sent).toHaveLength(7);
+    expect(sent.filter((op) => op.type === 'updateChannel')).toEqual([
+      expect.objectContaining({ channelId: 2, data: { channel_number: 20 }, expectedNumber: { number: 6 } }),
+    ]);
+    expect(retry.success).toBe(true);
+    expect(server.get(2)).toBe(20);
   });
 });
