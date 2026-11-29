@@ -1,5 +1,36 @@
 {
-  "_comment": "Shared channel-number test vectors. Asserted by BOTH frontend/src/utils/channelNumberVectors.test.ts and backend/tests/unit/test_channel_number_vectors.py, so the browser and the server cannot drift apart. Change a vector here and both suites must still pass. baselineComparisons: numbersAgree (frontend) and numbers_match_baseline (backend) give 'agree' for (current, baseline); null is no number.",
+  "_comment": "Shared channel-number test vectors. Asserted by BOTH frontend/src/utils/channelNumberVectors.test.ts and backend/tests/unit/test_channel_number_vectors.py, so the browser and the server cannot drift apart. Change a vector here and both suites must still pass. baselineComparisons: numbersAgree (frontend) and numbers_match_baseline (backend) give 'agree' for (current, baseline); null is no number. tenthsTicks: channelNumberTicks (frontend) and channel_number_ticks (backend) put 'value' on tick 'tick'; the rule is round-half-to-even of the float product value * 10 (bead 0l16v), so an exact half tick goes to the even neighbour. sameSlot: sameChannelNumber (frontend) and same_channel_number (backend), which compare those ticks.",
+  "tenthsTicks": [
+    { "value": 8.25, "tick": 82 },
+    { "value": 8.35, "tick": 84 },
+    { "value": -0.05, "tick": 0 },
+    { "value": -0.15, "tick": -2 },
+    { "value": 0.05, "tick": 0 },
+    { "value": 0.15, "tick": 2 },
+    { "value": 0.25, "tick": 2 },
+    { "value": 0.45, "tick": 4 },
+    { "value": 1.05, "tick": 10 },
+    { "value": -1.25, "tick": -12 },
+    { "value": 82.5, "tick": 825 },
+    { "value": 8.2, "tick": 82 },
+    { "value": 8.3, "tick": 83 },
+    { "value": 7, "tick": 70 },
+    { "value": 0.7999999999999999, "tick": 8 },
+    { "value": 12.3, "tick": 123 },
+    { "value": 1.06, "tick": 11 }
+  ],
+  "sameSlot": [
+    { "a": 8.25, "b": 8.2, "same": true },
+    { "a": 8.25, "b": 8.3, "same": false },
+    { "a": 8.35, "b": 8.4, "same": true },
+    { "a": 8.35, "b": 8.3, "same": false },
+    { "a": -0.05, "b": 0, "same": true },
+    { "a": -0.05, "b": -0.1, "same": false },
+    { "a": 1.05, "b": 1.0, "same": true },
+    { "a": 1.05, "b": 1.1, "same": false },
+    { "a": 82.5, "b": 82.5, "same": true },
+    { "a": 7, "b": 7.0, "same": true }
+  ],
   "baselineComparisons": [
     { "current": 8.25, "baseline": 8.25, "agree": true },
     { "current": 8.2, "baseline": 8.25, "agree": false },

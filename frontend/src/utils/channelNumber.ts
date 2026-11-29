@@ -135,9 +135,49 @@ export function isOnTenthsGrid(value: unknown): value is number {
   //
   // `Math.round` breaks ties upward while Python's `round` goes to even, so the
   // two halves pick different integers for an exact `.5` such as `1.05 * 10`.
-  // The distance is `0.5` either way, so the comparison agrees regardless.
+  // The distance is `0.5` either way, so this distance test agrees regardless;
+  // where the chosen tick itself matters, use `channelNumberTicks`.
   const scaled = value * TENTHS;
   return Math.abs(scaled - Math.round(scaled)) <= TENTH_TOLERANCE;
+}
+
+/**
+ * Where `value` sits on the tenths grid, as an integer tick (one per tenth).
+ *
+ * THE ONE ROUNDING RULE (bead `enhancedchannelmanager-0l16v`): the tick is the
+ * float product `value * 10` rounded half to EVEN. An exact half tick goes to
+ * the even neighbour, so `8.25` is tick 82 (`8.2`), `8.35` is tick 84 (`8.4`)
+ * and `-0.15` is tick -2. That is Python's `round`, which
+ * `channel_number_ticks` in `backend/channel_number.py` uses, so the browser
+ * and the server put every number on the same slot. `Math.round` breaks the
+ * tie upward instead, which is what let them disagree about `8.25`. Both sides
+ * are asserted against the same table, `channelNumberVectors.json`.
+ *
+ * Only values the contract cannot hold (more than one decimal place) ever land
+ * on a tie, and only ones read from a lineup ECM did not write. For in-contract
+ * values the product is already within dust of an integer.
+ *
+ * At or above `EXACT_INTEGER_FLOOR` the value is already an exact integer, so
+ * scaling is skipped rather than risk leaving the safe-integer range.
+ */
+export function channelNumberTicks(value: number): number {
+  if (Math.abs(value) >= EXACT_INTEGER_FLOOR) return value * TENTHS;
+  return roundHalfToEven(value * TENTHS);
+}
+
+/**
+ * Round to the nearest integer, an exact half to the even neighbour.
+ *
+ * `scaled - floor` is exact for any finite double below `2**53` (both share an
+ * exponent range, so the subtraction loses no bits), so the `=== 0.5` test
+ * sees a real tie and never a rounding artefact.
+ */
+function roundHalfToEven(scaled: number): number {
+  const floor = Math.floor(scaled);
+  const fraction = scaled - floor;
+  if (fraction < 0.5) return floor;
+  if (fraction > 0.5) return floor + 1;
+  return floor % 2 === 0 ? floor : floor + 1;
 }
 
 /** Outcome of parsing operator-entered text. */

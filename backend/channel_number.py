@@ -235,9 +235,17 @@ def channel_number_ticks(value: Any) -> int:
     value collapses onto the nearest tenth, matching the deliberate collapse the
     frontend planner makes for the same reason. Collapsing is the conservative
     direction: the number is read as occupying the slot an operator sees it in,
-    never as leaving that slot free. Which way an exact half collapses is left
-    to :func:`round`, because nothing depends on it; the frontend's
-    ``Math.round`` breaks that one tie upward instead.
+    never as leaving that slot free.
+
+    THE ONE ROUNDING RULE (bead ``enhancedchannelmanager-0l16v``): an exact
+    half tick goes to the EVEN neighbour, which is what :func:`round` does to
+    the float product ``value * 10``. So ``8.25`` is tick 82 (``8.2``),
+    ``8.35`` is tick 84 and ``-0.15`` is tick -2. Something does depend on it:
+    a baseline pre-read in the browser and the check here must put a number on
+    the same slot. ``channelNumberTicks`` in
+    ``frontend/src/utils/channelNumber.ts`` implements the same rule, every
+    slot key on both sides goes through one of the two, and both are asserted
+    against ``frontend/src/utils/channelNumberVectors.json``.
 
     Args:
         value: A finite number. Negatives are permitted so that a lineup this

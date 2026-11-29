@@ -63,7 +63,7 @@ from dataclasses import dataclass
 from typing import Any, Iterable, Optional, Sequence
 
 from channel_number import (
-    CHANNEL_NUMBER_TICKS_PER_UNIT,
+    channel_number_ticks,
     format_channel_number,
     is_on_tenths_grid,
 )
@@ -98,7 +98,8 @@ def _slot_key(value: Any) -> Optional[str]:
         return None
     if abs(number) >= _EXACT_INTEGER_FLOOR:
         return f"x{number!r}"
-    return f"t{round(number * CHANNEL_NUMBER_TICKS_PER_UNIT)}"
+    # The one tick rule, half to even (bead enhancedchannelmanager-0l16v).
+    return f"t{channel_number_ticks(number)}"
 
 
 def same_channel_number(a: Any, b: Any) -> bool:
