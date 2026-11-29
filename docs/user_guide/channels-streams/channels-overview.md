@@ -70,6 +70,8 @@ unverified. If **Profile assignments unresolved** appears, use
 [Profile Assignment Recovery](profile-assignment-recovery.md) to retry membership
 only; do not create the channels again.
 
+**If Apply stops partway.** Apply sends its work to Dispatcharr in several requests, and channel creation goes first. If a later request fails, a channel Apply has already created is treated as an existing channel when you retry, on the number it was created on. Your staged changes to it are applied against that number. If someone else moves it before you retry, you get the same **Channel Numbers Changed While You Were Editing** prompt as for any other channel.
+
 ![Exit Edit Mode dialog listing one pending change ("1 new channel created") with Keep Editing, Discard, and Apply All buttons](../../images/user_guide/channels-streams/3-exit-edit-mode-summary.png)
 
 ### Discard changes you don't want to keep
