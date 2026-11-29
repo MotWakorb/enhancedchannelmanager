@@ -276,6 +276,44 @@ UNDO_HISTORY_CHANGED_FILES = frozenset(
 )
 
 
+CVE_GOSU_GO_CHANGED_FILES = frozenset(VERSION_TOUCHPOINTS)
+
+
+def _before_cve_gosu_go(manifest):
+    key = "cve_gosu_go_update"
+    update = manifest[key]
+    assert update["base_commit"] == "bc503514431c0d61e4e19063eedf70fdbd1ae70f"
+    assert update["bead"] == "enhancedchannelmanager-udo2d"
+    assert update["version"] == "0.18.2-0117"
+    assert update["previous_manifest_sha256"] == (
+        "daa3f91580551f0f8fd63840e2264239f38d66fff672b3a5220e7734ee49e161"
+    )
+    assert tuple(update["added_files"]) == ()
+    assert set(update["changed_files"]) == CVE_GOSU_GO_CHANGED_FILES
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_cve_gosu_go_update_preserves_exact_prior_manifest(verifier):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_cve_gosu_go(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert result["cve_gosu_go_update"] == manifest["cve_gosu_go_update"]
+
+
 BACKEND_FOLLOWUPS_CHANGED_FILES = frozenset(
     {
         *VERSION_TOUCHPOINTS,
@@ -288,6 +326,7 @@ BACKEND_FOLLOWUPS_CHANGED_FILES = frozenset(
 
 
 def _before_backend_followups(manifest):
+    manifest = _before_cve_gosu_go(manifest)
     key = "backend_followups_update"
     update = manifest[key]
     assert update["base_commit"] == "cba011184e0983e2b32a14a2c8c9a12d124e08e6"
