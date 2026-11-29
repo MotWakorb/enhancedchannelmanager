@@ -781,7 +781,13 @@ def _validate_suse_stages(stages: list[dict[str, Any]], source: str) -> None:
     ])
 
 
-ALPINE_GRAPH_SHA256 = "5b0e07bd5cd6fe94541838c01885a96f99331a60509f0ac890317de2e69f642b"
+# Re-pinned for beads enhancedchannelmanager-6gwju and -f88y3.3. Relative to
+# 5b0e07bd...f642b exactly two application-candidate instructions changed:
+# the HEALTHCHECK (ECM_PYTHON with the entrypoint's venv default and python3
+# fallback, run with -I) and the permissions RUN (entrypoint.sh re-owned
+# root:root 0755 after /app is given to appuser). Every other instruction is
+# byte-identical.
+ALPINE_GRAPH_SHA256 = "e64444808606ee4df2d445623fb25223b1fcaa9ef3c0d7199d05f2c68b8c7c68"
 ALPINE_RESDET_DOCUMENT_SHA256 = "43b58514faeddd9bc81580c464a9d2097a5079fa7fca644e632b40536c66817e"
 
 

@@ -948,7 +948,7 @@
     {
       "executable": true,
       "path": "backend/entrypoint.sh",
-      "sha256": "de4dfbadd44932a3e785c6f7cba944b5ac4726b0fa6277020f6ce35a4d2af787",
+      "sha256": "e62a5858644b2e72184bfaf6110f85c99cf873cc2425a26dbc60983c38a5b247",
       "type": "file"
     },
     {
@@ -1014,7 +1014,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "5890b8930ce4d2d0b8d73ac68e113d476ada222d6434afb130f373222adc6f25",
+      "sha256": "fde26b91c9c5bbabf370aec5b8b7db82977acdf9d0a74a311f78b6b6f9eb5fb2",
       "type": "file"
     },
     {
@@ -1140,7 +1140,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "bfbb336ff4464614c8f18f65242f9f5ac8565518fa10d529ad263635e4bf43f7",
+      "sha256": "35ca98029d060e2b636d38258152e1c346a420e7d6894f068525720661fcb0b1",
       "type": "file"
     },
     {
@@ -1848,7 +1848,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "dc5bd42bba8299b1ae9d7e86643ceffe32efbdd6bcfa15dbdac3b49a2cc4c934",
+      "sha256": "a73197bdd433c249da16d552834ae29c1d8c6fd94e091db97c713bfa1593efc7",
       "type": "file"
     },
     {
@@ -7592,5 +7592,19 @@
     "previous_manifest_sha256": "cf88538613664fb9ff773c04e4506f71a29a51178622080c7c9c86f9ddc1e9e3",
     "scope": "Stop a half-applied bulk numbering batch from writing a compensating number onto a channel whose earlier number ECM never read, or onto a number held by a channel that stays put, and list both in numberingRecovery naming each other (enhancedchannelmanager-dbfeq); compare off-grid numbering baselines exactly through one numbers_match_baseline shared by the bulk commit, assign-numbers and PATCH channel (enhancedchannelmanager-caulm); round half-tenths to even in the browser to match the server, with one shared channelNumberVectors.json table asserted by both sides (enhancedchannelmanager-0l16v); answer an oversized integer numbering baseline with a 422 instead of a 500 (enhancedchannelmanager-f8izw); docs and backend tests are outside the inventoried trees, so only the touched backend and frontend sources, the frontend test files and the version touchpoints move.",
     "version": "0.18.2-0113"
+  },
+  "container_persistence_update": {
+    "added_files": [],
+    "base_commit": "c0b655d142fc37952ee8c4a9049b52d918293552",
+    "bead": "enhancedchannelmanager-nz8q4",
+    "changed_files": {
+      "backend/entrypoint.sh": "de4dfbadd44932a3e785c6f7cba944b5ac4726b0fa6277020f6ce35a4d2af787",
+      "backend/main.py": "5890b8930ce4d2d0b8d73ac68e113d476ada222d6434afb130f373222adc6f25",
+      "backend/routers/backup.py": "bfbb336ff4464614c8f18f65242f9f5ac8565518fa10d529ad263635e4bf43f7",
+      "frontend/package.json": "dc5bd42bba8299b1ae9d7e86643ceffe32efbdd6bcfa15dbdac3b49a2cc4c934"
+    },
+    "previous_manifest_sha256": "f5cc8a4193f7df5781d21bdcf23f920e265f75dac8512442e4ed177e757781aa",
+    "scope": "Honour CONFIG_DIR everywhere and refuse a relative, system, code, dot-segment or symlinked CONFIG_DIR before the root chown, refuse code and system trees for MCP_SECRETS_DIR and stop reading ECM_MOUNTINFO from the environment (enhancedchannelmanager-nz8q4); report a tmpfs or ramfs CONFIG_DIR as not persistent, read mount points with escapes and give a neutral message for an unreadable mount table (enhancedchannelmanager-bvic4); resolve the healthcheck interpreter like the entrypoint (enhancedchannelmanager-6gwju); run root Python probes and the healthcheck with -I, run the application import check as appuser and root-own entrypoint.sh (enhancedchannelmanager-f88y3.3); repair PATH and warn on a stale inherited ECM_VERSION or PATH (enhancedchannelmanager-v7n0d); condense the persistence warning and reword the interpreter diagnostics (enhancedchannelmanager-4ysp0); the Dockerfile, the candidate Dockerfile, the SBOM graph pin, the native image gate, docs and backend tests are outside the inventoried trees or are not inventoried, so only backend/entrypoint.sh and the version touchpoints move.",
+    "version": "0.18.2-0114"
   }
 }
