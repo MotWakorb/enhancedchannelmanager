@@ -8,9 +8,19 @@ import logging
 from typing import Dict, Any
 
 from alert_methods import AlertMethod, AlertMessage, register_method
-from discord_markdown import no_mentions
+from discord_markdown import escape_to_fit, no_mentions
 
 logger = logging.getLogger(__name__)
+
+# Discord's embed limits (characters). A payload over any of them is rejected
+# outright with a 400, so the alert would be lost rather than shortened.
+EMBED_TITLE_LIMIT = 256
+EMBED_DESCRIPTION_LIMIT = 4096
+EMBED_FIELD_NAME_LIMIT = 256
+EMBED_FIELD_VALUE_LIMIT = 1024
+EMBED_FOOTER_LIMIT = 2048
+EMBED_MAX_FIELDS = 25
+EMBED_TOTAL_LIMIT = 6000
 
 
 @register_method
@@ -34,6 +44,59 @@ class DiscordWebhookMethod(AlertMethod):
         "error": 0xEF4444,    # Red
     }
 
+    def _build_embed(self, message: AlertMessage) -> Dict[str, Any]:
+        """Render an alert as a Discord embed with its text escaped and bounded.
+
+        The alert title, message and metadata values are plain text that can
+        carry provider-controlled values, so each is escaped here, on the
+        Discord path only (the same AlertMessage also goes to email, Telegram
+        and ntfy). The emoji prefix is ECM's own. The footer and field names
+        are ECM's own text, and Discord does not render markdown in footers.
+        """
+        embed: Dict[str, Any] = {
+            "color": self.EMBED_COLORS.get(message.notification_type, 0x808080),
+        }
+        if message.title:
+            prefix = f"{self.get_emoji(message.notification_type)} "
+            embed["title"] = prefix + escape_to_fit(message.title, EMBED_TITLE_LIMIT - len(prefix))
+        if message.message:
+            embed["description"] = escape_to_fit(message.message, EMBED_DESCRIPTION_LIMIT, multiline=True)
+
+        if self.config.get("include_timestamp", True):
+            embed["timestamp"] = message.timestamp.isoformat()
+
+        if message.source:
+            embed["footer"] = {"text": f"Source: {message.source}"[:EMBED_FOOTER_LIMIT]}
+
+        fields = []
+        for key, value in (message.metadata or {}).items():
+            if isinstance(value, (str, int, float, bool)):
+                fields.append({
+                    "name": key.replace("_", " ").title()[:EMBED_FIELD_NAME_LIMIT],
+                    "value": escape_to_fit(value, EMBED_FIELD_VALUE_LIMIT),
+                    "inline": True,
+                })
+        fields = fields[:EMBED_MAX_FIELDS]
+
+        # Discord rejects the whole embed past its total. Shed trailing fields
+        # first, then shorten the description, so the alert still arrives.
+        def total() -> int:
+            return (
+                len(embed.get("title", ""))
+                + len(embed.get("description", ""))
+                + len(embed.get("footer", {}).get("text", ""))
+                + sum(len(f["name"]) + len(f["value"]) for f in fields)
+            )
+
+        while fields and total() > EMBED_TOTAL_LIMIT:
+            fields.pop()
+        if "description" in embed and total() > EMBED_TOTAL_LIMIT:
+            room = EMBED_TOTAL_LIMIT - (total() - len(embed["description"]))
+            embed["description"] = escape_to_fit(message.message, max(room, 0), multiline=True)
+        if fields:
+            embed["fields"] = fields
+        return embed
+
     async def send(self, message: AlertMessage) -> bool:
         """Send a message to Discord via webhook."""
         webhook_url = self.config.get("webhook_url")
@@ -45,36 +108,7 @@ class DiscordWebhookMethod(AlertMethod):
             logger.error("[ALERTS-DISCORD] Discord method %s: No webhook URL configured", self.name)
             return False
 
-        # Build Discord embed
-        embed = {
-            "title": f"{self.get_emoji(message.notification_type)} {message.title}" if message.title else None,
-            "description": message.message,
-            "color": self.EMBED_COLORS.get(message.notification_type, 0x808080),
-        }
-
-        # Add timestamp if configured
-        if self.config.get("include_timestamp", True):
-            embed["timestamp"] = message.timestamp.isoformat()
-
-        # Add source as footer
-        if message.source:
-            embed["footer"] = {"text": f"Source: {message.source}"}
-
-        # Add metadata as fields if present
-        if message.metadata:
-            fields = []
-            for key, value in message.metadata.items():
-                if isinstance(value, (str, int, float, bool)):
-                    fields.append({
-                        "name": key.replace("_", " ").title(),
-                        "value": str(value),
-                        "inline": True,
-                    })
-            if fields:
-                embed["fields"] = fields[:25]  # Discord limit
-
-        # Clean up None values
-        embed = {k: v for k, v in embed.items() if v is not None}
+        embed = self._build_embed(message)
 
         # Alert text can carry provider-controlled values (stream, group and
         # account names), so the payload never allows a ping.
