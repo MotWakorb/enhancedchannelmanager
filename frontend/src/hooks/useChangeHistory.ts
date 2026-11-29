@@ -19,12 +19,16 @@ export interface UseChangeHistoryOptions {
   onChannelsRestore: (channels: Channel[]) => void;
   onError?: (message: string) => void;
   /**
-   * Called when the server refused a numbering write because a channel moved
-   * after this history recorded it. Some of a multi-channel change may already
-   * have been written by then, so the caller should re-read the lineup rather
-   * than trust the rolled-back view.
+   * Called when the server refused a step because a channel moved or was
+   * deleted after this history recorded it, and after a checkpoint revert.
+   * Some of a multi-channel change may already have been written by then, so
+   * the caller should re-read the lineup rather than trust the local view.
+   *
+   * Return the reload's promise: the history stays busy until it settles, so
+   * the next undo cannot write while a reload that began before that write
+   * is still on its way to the screen.
    */
-  onServerChanged?: () => void;
+  onServerChanged?: () => void | Promise<void>;
 }
 
 type ChannelSnapshot = ChangeRecord['before'][number];
@@ -36,15 +40,25 @@ const PRE_READ_CONCURRENCY = 8;
 class MovedSinceRecordedError extends Error {}
 
 /**
- * Whether `err` refuses a numbering write over a change made since the history
- * recorded it: the server's 409 with `concurrentNumberChanges`, or this hook's
- * own pre-read of a multi-channel step.
+ * Whether `err` means the step can never be replayed as recorded: the server's
+ * 409 with `concurrentNumberChanges`, this hook's own pre-read of a
+ * multi-channel step, or a 404 because a channel or stream in it was deleted
+ * upstream. Kept, such an entry would fail on every press.
  */
-function isNumberConflict(err: unknown): err is Error {
+function isUnreplayable(err: unknown): err is Error {
   if (err instanceof MovedSinceRecordedError) return true;
-  if (!(err instanceof HttpError) || err.status !== 409) return false;
+  if (!(err instanceof HttpError)) return false;
+  if (err.status === 404) return true;
+  if (err.status !== 409) return false;
   const detail = err.detail as { concurrentNumberChanges?: unknown } | null | undefined;
   return Array.isArray(detail?.concurrentNumberChanges);
+}
+
+/** Why an unreplayable step was refused, as one or more sentences. */
+function refusalReason(err: Error): string {
+  return err instanceof HttpError && err.status === 404
+    ? 'A channel or stream it changes no longer exists.'
+    : err.message;
 }
 
 /**
@@ -139,8 +153,11 @@ async function refuseIfMoved(
   // the number the step recorded.
   const problems: (string | null)[] = new Array(writes.length).fill(null);
   let next = 0;
+  // Set by the first read that fails outright. The step is lost from then on,
+  // so the other workers stop rather than keep reading for nothing.
+  let failed = false;
   const readNext = async (): Promise<void> => {
-    while (next < writes.length) {
+    while (!failed && next < writes.length) {
       const index = next;
       next += 1;
       const { channelId, expectedNumber } = writes[index];
@@ -155,6 +172,7 @@ async function refuseIfMoved(
           problems[index] = `channel ${channelId} no longer exists`;
           continue;
         }
+        failed = true;
         throw err;
       }
       if (!numbersAgree(current, expectedNumber)) {
@@ -247,6 +265,17 @@ export function useChangeHistory({
   useEffect(() => {
     channelMapRef.current = new Map(channels.map((ch) => [ch.id, ch]));
   }, [channels]);
+
+  // Ask the caller to re-read the lineup and wait for it, so a history step
+  // that writes next cannot be painted over by this older read. A failed
+  // reload is the caller's to report; the step it followed is already done.
+  const reloadFromServer = useCallback(async () => {
+    try {
+      await onServerChanged?.();
+    } catch (err) {
+      logger.error('Channel reload after a history step failed:', err);
+    }
+  }, [onServerChanged]);
 
   // Initialize baseline on first load
   const initializeBaseline = useCallback((initialChannels: Channel[]) => {
@@ -466,11 +495,12 @@ export function useChangeHistory({
       // Rollback UI to original state
       onChannelsRestore(originalChannels);
 
-      if (isNumberConflict(err)) {
-        // The entry's recorded numbers no longer describe the server, so it
-        // can never be replayed as recorded: kept, it would refuse on every
-        // press and block the entries behind it; moved to redo, it would claim
-        // an undo that did not happen. It is dropped, and the lineup re-read.
+      if (isUnreplayable(err)) {
+        // The entry no longer describes the server (a channel moved or was
+        // deleted), so it can never be replayed as recorded: kept, it would
+        // fail on every press and block the entries behind it; moved to redo,
+        // it would claim an undo that did not happen. It is dropped, and the
+        // lineup re-read.
         setHistory((prev) => {
           const dropped = prev.past.findIndex((entry) => entry.id === lastChange.id);
           return withStacks(
@@ -480,8 +510,8 @@ export function useChangeHistory({
             dropped === -1 ? Infinity : dropped,
           );
         });
-        onError?.(`Could not undo "${lastChange.description}": ${err.message} It was removed from the undo history.`);
-        onServerChanged?.();
+        onError?.(`Could not undo "${lastChange.description}": ${refusalReason(err)} It was removed from the undo history.`);
+        await reloadFromServer();
       } else {
         onError?.(`Failed to undo: ${lastChange.description}`);
       }
@@ -495,7 +525,7 @@ export function useChangeHistory({
     onChannelsRestore,
     executeReverseOperation,
     onError,
-    onServerChanged,
+    reloadFromServer,
   ]);
 
   // Redo previously undone change
@@ -527,13 +557,13 @@ export function useChangeHistory({
       // Rollback UI to original state
       onChannelsRestore(originalChannels);
 
-      if (isNumberConflict(err)) {
+      if (isUnreplayable(err)) {
         // Dropped for the reason a refused undo is: see `undo`.
         setHistory((prev) => withStacks(
           prev, prev.past, prev.future.filter((entry) => entry.id !== nextChange.id),
         ));
-        onError?.(`Could not redo "${nextChange.description}": ${err.message} It was removed from the redo history.`);
-        onServerChanged?.();
+        onError?.(`Could not redo "${nextChange.description}": ${refusalReason(err)} It was removed from the redo history.`);
+        await reloadFromServer();
       } else {
         onError?.(`Failed to redo: ${nextChange.description}`);
       }
@@ -547,7 +577,7 @@ export function useChangeHistory({
     onChannelsRestore,
     executeForwardOperation,
     onError,
-    onServerChanged,
+    reloadFromServer,
   ]);
 
   // Create save point
@@ -604,46 +634,27 @@ export function useChangeHistory({
           reverted += 1;
         }
 
-        // Restore, from the save point's snapshot, only the channels the
-        // reverted entries wrote. Any other channel may have changed outside
-        // this history (an entry dropped after a refusal, or an edit undo does
-        // not replay), so its snapshot is not what the server holds; the reload
-        // below shows the server's copy of every channel.
-        const touched = new Set(
-          changesToRevert.flatMap((change) => [...change.before, ...change.after].map((snap) => snap.id)),
-        );
-        const restoredChannels = channels.map((ch) => {
-          const snapshot = touched.has(ch.id)
-            ? savePoint.channelSnapshot.find((s) => s.id === ch.id)
-            : undefined;
-          if (snapshot) {
-            return {
-              ...ch,
-              channel_number: snapshot.channel_number,
-              name: snapshot.name,
-              channel_group_id: snapshot.channel_group_id,
-              streams: [...snapshot.streams],
-            };
-          }
-          return ch;
-        });
+        // Show only the fields the reverted entries wrote, each as the oldest
+        // of them recorded it: run newest first, every entry overwrites what a
+        // newer one put back. The save point's own snapshot is not used. A
+        // channel or field may have changed outside this history since it was
+        // taken, and the server holds that change, not the snapshot. The
+        // reload below shows the server's copy of everything.
+        onChannelsRestore(changesToRevert.reduce(
+          (shown, change) => showChange(shown, change, 'backward'),
+          channels,
+        ));
 
-        onChannelsRestore(restoredChannels);
-        onServerChanged?.();
-
-        setHistory((prev) => ({
-          ...prev,
-          past: prev.past.slice(0, savePoint.historyIndex),
-          future: [], // Clear redo stack on revert
-          hasUnsavedChanges: false,
-        }));
+        // Past the end of the trimmed history, every later save point is gone.
+        setHistory((prev) => withStacks(prev, prev.past.slice(0, savePoint.historyIndex), []));
+        await reloadFromServer();
       } catch (err) {
         logger.error('Failed to revert to save point:', err);
 
         // Rollback UI to original state
         onChannelsRestore(originalChannels);
 
-        if (isNumberConflict(err)) {
+        if (isUnreplayable(err)) {
           // The entries already reverted are undone on the server, and the
           // refused one can never be replayed as recorded, so all of them
           // leave the history. Older entries were never touched and stay.
@@ -657,8 +668,8 @@ export function useChangeHistory({
               indexes.length > 0 ? Math.min(...indexes) : Infinity,
             );
           });
-          onError?.(`Could not revert to checkpoint "${savePoint.name}": ${err.message}`);
-          onServerChanged?.();
+          onError?.(`Could not revert to checkpoint "${savePoint.name}": ${refusalReason(err)}`);
+          await reloadFromServer();
         } else {
           onError?.(`Failed to revert to checkpoint: ${savePoint.name}`);
         }
@@ -674,7 +685,7 @@ export function useChangeHistory({
       onChannelsRestore,
       executeReverseOperation,
       onError,
-      onServerChanged,
+      reloadFromServer,
     ]
   );
 

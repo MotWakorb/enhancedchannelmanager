@@ -845,6 +845,159 @@ describe('useChangeHistory', () => {
       expect(result.current.hasUnsavedChanges).toBe(true);
       expect(onServerChanged).toHaveBeenCalledTimes(1);
     });
+
+    // Bead 1d7g0, item 1: a reload this hook asked for must land before the
+    // next step's write, or it can paint the lineup from before that write.
+    it('a refused undo stays pending until the reload it asked for has finished', async () => {
+      const { updateChannel } = await import('../services/api');
+      let finishReload!: () => void;
+      const onServerChanged = vi.fn(() => new Promise<void>((resolve) => { finishReload = resolve; }));
+      const { result } = renderHistory(onServerChanged);
+      act(() => result.current.recordChange(renumberOf(1, 100, 110)));
+      act(() => result.current.recordChange(renumberOf(2, 200, 210)));
+      vi.mocked(updateChannel).mockRejectedValueOnce(conflict());
+
+      let refused!: Promise<void>;
+      act(() => { refused = result.current.undo(); });
+      await act(async () => { await vi.waitFor(() => expect(onServerChanged).toHaveBeenCalledTimes(1)); });
+
+      expect(result.current.isOperationPending).toBe(true);
+      await act(async () => { await result.current.undo(); });
+      expect(updateChannel).toHaveBeenCalledTimes(1);
+
+      await act(async () => { finishReload(); await refused; });
+      expect(result.current.isOperationPending).toBe(false);
+    });
+
+    it('a successful checkpoint revert stays pending until its reload has finished', async () => {
+      let finishReload!: () => void;
+      const onServerChanged = vi.fn(() => new Promise<void>((resolve) => { finishReload = resolve; }));
+      const { result } = renderHistory(onServerChanged);
+      act(() => result.current.createSavePoint('start'));
+      act(() => result.current.recordChange(renumberRecord()));
+
+      let reverting!: Promise<void>;
+      act(() => { reverting = result.current.revertToSavePoint(result.current.savePoints[0].id); });
+      await act(async () => { await vi.waitFor(() => expect(onServerChanged).toHaveBeenCalledTimes(1)); });
+      expect(result.current.isOperationPending).toBe(true);
+
+      await act(async () => { finishReload(); await reverting; });
+      expect(result.current.isOperationPending).toBe(false);
+    });
+
+    // Item 2: a successful revert shows only what the reverted entries wrote,
+    // as the oldest of them recorded it, and leaves every other field alone.
+    it('a successful revert shows each written field as the oldest reverted entry recorded it', async () => {
+      const onChannelsRestore = vi.fn();
+      // Channel 1 sat on 100 when the checkpoint was taken; something outside
+      // this history moved it to 105, renamed it and regrouped it before the
+      // entry below was recorded.
+      const { result, rerender } = renderHook(
+        ({ channels }) => useChangeHistory({ channels, onChannelsRestore, onError: mockOnError }),
+        { initialProps: { channels: mockChannels } },
+      );
+      act(() => result.current.createSavePoint('start'));
+      act(() => result.current.recordChange({
+        type: 'channel_reorder',
+        description: 'Reordered',
+        channelIds: [1],
+        before: [{ id: 1, channel_number: 105, name: 'Elsewhere', channel_group_id: 7, streams: [] }],
+        after: [{ id: 1, channel_number: 110, name: 'Elsewhere', channel_group_id: 7, streams: [] }],
+      }));
+      rerender({ channels: [
+        { ...mockChannels[0], channel_number: 110, name: 'Elsewhere', channel_group_id: 7 },
+        mockChannels[1],
+      ] });
+      server.set(1, 110);
+
+      await act(async () => {
+        await result.current.revertToSavePoint(result.current.savePoints[0].id);
+      });
+
+      const restored = onChannelsRestore.mock.calls[onChannelsRestore.mock.calls.length - 1][0] as Channel[];
+      expect(restored[0]).toMatchObject({
+        id: 1, channel_number: 105, name: 'Elsewhere', channel_group_id: 7, streams: [1, 2, 3],
+      });
+    });
+
+    // Item 3: once one read has failed the step is lost, so the rest of the
+    // pre-read is wasted traffic.
+    it('the pre-read stops issuing reads after one fails for a reason other than 404', async () => {
+      const { getChannel, updateChannel } = await import('../services/api');
+      const ids = Array.from({ length: 12 }, (_, index) => index + 1);
+      const pending: (() => void)[] = [];
+      vi.mocked(getChannel).mockImplementation((id) => {
+        if (id === 1) return Promise.reject(new HttpError('Internal server error', 500));
+        return new Promise((resolve) => {
+          pending.push(() => resolve({ id, channel_number: 1000 + id } as Channel));
+        });
+      });
+      const channels = ids.map((id) => ({ ...mockChannels[0], id, uuid: `uuid-${id}` }));
+      const { result } = renderHook(() => useChangeHistory({
+        channels, onChannelsRestore: mockOnChannelsRestore, onError: mockOnError,
+      }));
+      act(() => result.current.recordChange(wideReorder(12)));
+
+      await act(async () => { await result.current.undo(); });
+      // Let every read still in flight finish, and every worker run on.
+      await act(async () => {
+        pending.splice(0).forEach((resolve) => resolve());
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+
+      expect(getChannel).toHaveBeenCalledTimes(8);
+      expect(updateChannel).not.toHaveBeenCalled();
+      expect(result.current.undoCount).toBe(1);
+    });
+
+    // Item 4: a channel deleted upstream can never take the step, so the
+    // entry must not stay and fail on every press.
+    it('a single-channel undo whose channel was deleted upstream drops the entry and reloads', async () => {
+      const { updateChannel } = await import('../services/api');
+      const { result, onServerChanged } = renderHistory();
+      act(() => result.current.recordChange(renumberRecord()));
+      vi.mocked(updateChannel).mockRejectedValueOnce(new HttpError('Not found.', 404, 'Not found.'));
+
+      await act(async () => { await result.current.undo(); });
+
+      expect(mockOnError).toHaveBeenCalledWith(expect.stringContaining('no longer exists'));
+      expect(result.current.undoCount).toBe(0);
+      expect(result.current.redoCount).toBe(0);
+      expect(onServerChanged).toHaveBeenCalledTimes(1);
+    });
+
+    it('a single-channel redo whose channel was deleted upstream drops the entry from redo', async () => {
+      const { updateChannel } = await import('../services/api');
+      const { result } = renderHistory();
+      act(() => result.current.recordChange(renumberRecord()));
+      await act(async () => { await result.current.undo(); });
+      vi.mocked(updateChannel).mockRejectedValueOnce(new HttpError('Not found.', 404, 'Not found.'));
+
+      await act(async () => { await result.current.redo(); });
+
+      expect(result.current.redoCount).toBe(0);
+      expect(result.current.undoCount).toBe(0);
+    });
+
+    // Item 5: a save point above the revert target has nothing left to go
+    // back to, and must not look valid again once history grows past it.
+    it('a successful revert drops every save point above its target', async () => {
+      const { result } = renderHistory();
+      act(() => result.current.createSavePoint('start'));
+      act(() => result.current.recordChange(renumberOf(1, 300, 310)));
+      act(() => result.current.createSavePoint('above'));
+      act(() => result.current.recordChange(renumberOf(1, 310, 320)));
+      server.set(1, 320);
+
+      await act(async () => {
+        await result.current.revertToSavePoint(result.current.savePoints[0].id);
+      });
+      expect(result.current.savePoints.map((sp) => sp.name)).toEqual(['start']);
+      expect(result.current.hasUnsavedChanges).toBe(false);
+
+      act(() => result.current.recordChange(renumberOf(2, 200, 210)));
+      expect(result.current.savePoints.map((sp) => sp.name)).toEqual(['start']);
+    });
   });
 
   describe('Edit Channel modal changes (channel_metadata_update)', () => {

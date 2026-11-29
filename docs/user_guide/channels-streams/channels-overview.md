@@ -136,7 +136,7 @@ With Edit Mode off, an edit you save is written to Dispatcharr straight away, an
 
 Undoing an **Edit Channel** save puts back only the fields that save changed: number, name, logo, TVG-ID, Station ID, EPG, or stream profile. A field the save did not touch is left as it is now, even if someone has changed it since.
 
-If a channel's number has moved on the server since the step was recorded, undo refuses rather than overwrite it. You are told why, the step is removed from the history, and the channel list reloads.
+If a channel's number has moved on the server since the step was recorded, or the channel has been deleted, undo refuses rather than overwrite it. You are told why, the step is removed from the history, and the channel list reloads. Undo and redo stay unavailable until that reload has finished, so the list you see afterwards is never older than your next undo.
 
 ## Going deeper
 

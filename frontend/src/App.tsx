@@ -603,7 +603,8 @@ function App() {
     onChannelsRestore: setChannels,
     onError: setError,
     // Called only after render, by which time `loadChannels` is initialised.
-    onServerChanged: () => { void loadChannels(); },
+    // The history waits on the reload before its next step (bead 1d7g0).
+    onServerChanged: () => loadChannels(),
   });
 
   // Every "the operator chose to leave" path ends the same way: honour what
@@ -1326,7 +1327,16 @@ function App() {
     setNewlyCreatedGroupIds((prev) => new Set([...prev, groupId]));
   }, []);
 
+  // Every channel reload takes a ticket, and only the latest one may touch
+  // state (bead enhancedchannelmanager-1d7g0). The history's reloads, the 409
+  // reloads and the search reload all share this function; without the ticket
+  // an older read that finished last painted over a newer one.
+  const channelsLoadTicketRef = useRef(0);
+
   const loadChannels = async (signal?: AbortSignal) => {
+    channelsLoadTicketRef.current += 1;
+    const ticket = channelsLoadTicketRef.current;
+    const isLatest = () => ticket === channelsLoadTicketRef.current;
     const isUnfilteredInventory = channelFilters.search === '';
     if (isUnfilteredInventory) {
       setChannelInventoryState((current) => ({ ...current, state: 'loading' }));
@@ -1356,6 +1366,7 @@ function App() {
         page++;
       }
 
+      if (!isLatest()) return;
       setChannels(allChannels);
       if (isUnfilteredInventory) {
         setChannelInventoryTotal(responseTotal);
@@ -1366,8 +1377,9 @@ function App() {
         channels: { state: 'success', hasSnapshot: true },
       }));
     } catch (err) {
-      // Don't log errors for aborted requests
-      if (err instanceof Error && err.name !== 'AbortError') {
+      // Don't log errors for aborted requests, nor let a superseded load
+      // report on the newer one's behalf.
+      if (err instanceof Error && err.name !== 'AbortError' && isLatest()) {
         logger.error('Failed to load channels:', err);
         setChannelSourceStates((current) => ({
           ...current,
@@ -1378,7 +1390,7 @@ function App() {
         }
       }
     } finally {
-      setLoadingStates(prev => ({ ...prev, channels: false }));
+      if (isLatest()) setLoadingStates(prev => ({ ...prev, channels: false }));
     }
   };
 

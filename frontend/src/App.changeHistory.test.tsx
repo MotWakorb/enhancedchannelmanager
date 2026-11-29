@@ -139,6 +139,30 @@ describe('App undo of an Edit Channel modal change', () => {
     ]);
   });
 
+  it('a channel reload that started first but finishes last does not paint over the newer one', async () => {
+    // Bead 1d7g0, item 1. The 409 reloads, the history's reloads and every
+    // other caller share loadChannels; only the newest one may land.
+    await mountApp();
+    const finish: ((channels: Channel[]) => void)[] = [];
+    vi.mocked(api.getChannels).mockImplementation(() => new Promise((resolve) => {
+      finish.push((channels) => resolve(page(channels)));
+    }));
+
+    let older!: Promise<void>;
+    let newer!: Promise<void>;
+    act(() => {
+      older = props().onChannelsChange!();
+      newer = props().onChannelsChange!();
+    });
+    expect(finish).toHaveLength(2);
+
+    await act(async () => { finish[1]([{ ...ESPN, channel_number: 7 }]); await newer; });
+    await act(async () => { finish[0]([{ ...ESPN, channel_number: 5 }]); await older; });
+
+    expect(shownChannel(ESPN.id)?.channel_number).toBe(7);
+    expect(props().channelsLoading).toBe(false);
+  });
+
   it('a modal renumber is undone with the number it left the channel on as the baseline', async () => {
     await mountApp();
     act(() => props().onChannelUpdate({ ...ESPN, channel_number: 50 }, {
