@@ -143,12 +143,21 @@ def launcherless_path(tmp_path):
     """
     bin_dir = tmp_path / "launcherless-bin"
     bin_dir.mkdir()
-    for tool in ("cut",):
-        src = shutil.which(tool)
-        assert src, f"{tool} not found on the test host"
-        (bin_dir / tool).symlink_to(src)
-    assert shutil.which("uvicorn", path=str(bin_dir)) is None
-    return str(bin_dir)
+    links = []
+    try:
+        for tool in ("cut",):
+            src = shutil.which(tool)
+            assert src, f"{tool} not found on the test host"
+            (bin_dir / tool).symlink_to(src)
+            links.append(bin_dir / tool)
+        assert shutil.which("uvicorn", path=str(bin_dir)) is None
+        yield str(bin_dir)
+    finally:
+        # Host-tool links point outside tmp_path; leave none for a results
+        # upload to follow (bead enhancedchannelmanager-nz8q4).
+        for link in links:
+            if link.is_symlink():
+                link.unlink()
 
 
 class TestPreflightUnderStrippedPath:
