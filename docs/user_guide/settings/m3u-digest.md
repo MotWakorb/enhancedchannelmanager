@@ -67,6 +67,31 @@ digests.
 schedule as the email version (or instead of it, if you haven't configured
 email recipients).
 
+**How a long digest is posted.** Discord limits a message to 2,000
+characters, so a large digest is split across several messages, each
+after the first headed **M3U Changes (continued)**. Group and stream
+names from your provider are shown as plain text, never as formatting,
+links or mentions. One digest posts at most **10** messages. If there is
+more, the 10 are followed by one final message:
+
+```text
+**M3U Changes (truncated)**
+_...digest truncated: 4 more messages not sent. See M3U Changes in ECM for the full digest._
+```
+
+The full change list is always on the **M3U Changes** page. The limit is
+fixed in code, not a setting: it stops a provider with thousands of long
+names from flooding the channel.
+
+If Discord answers a post with "rate limited", ECM waits the time Discord
+asks for (at least 1 second) and tries the same message again. Retrying
+has three limits per digest: 3 retries of any one message, 3 posts in
+total for each message in the digest, and 30 seconds of waiting. When one
+is reached, ECM stops posting that digest, logs a warning naming the limit
+(`Discord retry cap`, `Discord attempt cap` or `Discord rate-limit wait
+budget`) with how many messages were sent, and reports the Discord
+delivery as failed.
+
 ## Going deeper
 
 - [Notifications & Alert Methods](../notifications/index.md): configuring SMTP, Discord, and Telegram; how scheduled-task alerts differ from this digest.

@@ -192,10 +192,21 @@ def get_registered_sensitive_value_forms() -> tuple[str, ...]:
 
 
 def _redact_persistent_string(value: str, min_form_length: int = 0) -> str:
+    """Scrub one string bound for the persistent log (and the diagnostic path).
+
+    ``redact_secrets`` masks headers, tokens, AWS keys and secret key=value
+    pairs; the URL credential rules of ``obfuscate`` then remove userinfo,
+    Xtream Codes path pairs and credential-named query values from any URL,
+    registered or not, keeping its host (enhancedchannelmanager-hbdsf). The
+    path rules stay out of ``redact_secrets`` itself: cloud-upload messages
+    call it directly, and the Xtream Codes rule would rewrite an object path
+    such as ``<dir>/<dir>/<digits>.zip``. Registered values are swept last.
+    """
     try:
+        import obfuscate
         from cloud_storage.upload_security import redact_secrets
 
-        redacted = redact_secrets(value)
+        redacted = obfuscate.redact_text_url_credentials(redact_secrets(value))
         for form in get_registered_sensitive_value_forms():
             if len(form) >= min_form_length:
                 redacted = redacted.replace(form, "***REDACTED***")

@@ -55,6 +55,9 @@ def _action_error(
     *,
     upstream_prefix: Optional[str] = None,
     level: int = logging.WARNING,
+    log: Optional[logging.Logger] = None,
+    log_tag: str = "[AUTO-CREATE-EXEC]",
+    with_traceback: bool = False,
 ) -> str:
     """Return the operator-safe ``ActionResult.error`` for a failed action.
 
@@ -73,6 +76,12 @@ def _action_error(
             ``"<failure>: Dispatcharr said"``, e.g. ``"Dispatcharr rejected
             the channel"``.
         level: Log level for the scrubbed diagnostic.
+        log: Logger for the diagnostic; this module's logger by default. The
+            engine passes its own (enhancedchannelmanager-xaydx).
+        log_tag: Bracketed subsystem prefix for the diagnostic.
+        with_traceback: Log the whole exception chain through
+            ``redact_exception`` instead of the exception text alone. Never
+            raw ``exc_info``, which would append the unscrubbed traceback.
 
     Returns:
         When ``exc`` carries a Dispatcharr status, the ``upstream_error_detail``
@@ -82,9 +91,10 @@ def _action_error(
         ``"<failure>; see the server log for details."``.
     """
     from dispatcharr_client import upstream_error_detail
-    from log_utils import redact_log_diagnostic
+    from log_utils import redact_exception, redact_log_diagnostic
 
-    logger.log(level, "[AUTO-CREATE-EXEC] %s: %s", failure, redact_log_diagnostic(str(exc)))
+    diagnostic = redact_exception(exc) if with_traceback else redact_log_diagnostic(str(exc))
+    (log or logger).log(level, "%s %s: %s", log_tag, failure, diagnostic)
     try:
         detail = upstream_error_detail(exc) if isinstance(exc, Exception) else None
     except Exception:  # noqa: BLE001 - the safe mapping must not mask the failure

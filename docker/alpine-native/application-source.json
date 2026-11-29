@@ -483,7 +483,7 @@
     {
       "executable": false,
       "path": "backend/alert_methods_discord.py",
-      "sha256": "3851d83281e63bdf7a35a44c95e89d809422e3deda6460cc458b52d3f180cd04",
+      "sha256": "d1b52943db648c841671f6412171e2e9952220bd040f4e29b5f9c7647e72df69",
       "type": "file"
     },
     {
@@ -627,7 +627,7 @@
     {
       "executable": false,
       "path": "backend/channel_pipeline_engine.py",
-      "sha256": "b3e5710dc5730c7ac4918aac190870e65a5660f67dab73aa9970d0fa89bc13f7",
+      "sha256": "a96840288585501aa69f7be60979d8208102a3bde93641d76c5f8aa00629f17d",
       "type": "file"
     },
     {
@@ -639,7 +639,7 @@
     {
       "executable": false,
       "path": "backend/channel_pipeline_executor.py",
-      "sha256": "8ca663fee6228f1111be2f8a81eec2922c191627a9464dfb16316aa4e03fcdd9",
+      "sha256": "29452e2c585e0e5c684b3d0878301d802f7d252fba97a22a94740c9fe7d3d69a",
       "type": "file"
     },
     {
@@ -918,7 +918,7 @@
     {
       "executable": false,
       "path": "backend/discord_markdown.py",
-      "sha256": "2e3a42641e976a3b9f75c1a9a41194897586a9c6d4d38b5330d5598c0b41d71d",
+      "sha256": "58771cd0c93b47fa74c3b4cdbffe9f62dbbb9e16a9f448b6f459424a64ad7616",
       "type": "file"
     },
     {
@@ -990,7 +990,7 @@
     {
       "executable": false,
       "path": "backend/log_utils.py",
-      "sha256": "532eb38ad1fc7202f0eb55410c4689407df4ae9bae7b72624a6379fbdcdeeeda",
+      "sha256": "5ff1ae9952fe1ad31717652ff8d6708ced40ddf9cd4e7e6bed37b9fc77bb6a1e",
       "type": "file"
     },
     {
@@ -1014,7 +1014,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "015c1f42470b658d25e6c4abb57a3dcf240fe766e9053e0f682893423936cbbc",
+      "sha256": "c8aab23455630f2c078a39bc4aae7ded710f8f544190052d18470440ea8d468d",
       "type": "file"
     },
     {
@@ -1032,7 +1032,7 @@
     {
       "executable": false,
       "path": "backend/models.py",
-      "sha256": "e0a4c72bd9c4700835350b577c09fe28d9751bbf40649a01e5b454866fae516f",
+      "sha256": "30b2e39f0862e8500f65b097f3c889870e3524ccb838c6862f6c8f93c4ad3bb2",
       "type": "file"
     },
     {
@@ -1050,7 +1050,7 @@
     {
       "executable": false,
       "path": "backend/obfuscate.py",
-      "sha256": "9b5e61ee468ceb2a44af30dff633a5a46d91447ea60634e270246f36b69aa398",
+      "sha256": "8dcdb950efe6464e00638efb59799009aaef89ab5921fdef3953ea4d40639267",
       "type": "file"
     },
     {
@@ -1140,7 +1140,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "9d35ba493f088ba0c14bc74162048271805dad733b0279497245bb00a4a6fc31",
+      "sha256": "245a94e9ca8bfd599b9f84fc3516ab427feb887187852c3cccfaa437d3ca9da6",
       "type": "file"
     },
     {
@@ -1164,7 +1164,7 @@
     {
       "executable": false,
       "path": "backend/routers/channels.py",
-      "sha256": "352020e97f0529a976dc0afcb09ce6a5ed6b0465f353a5faeac9ad400dda88e5",
+      "sha256": "cb07dcf5f14098fa6535db7bc42f8617d9a961abd36845e9edb7f5d71af0c764",
       "type": "file"
     },
     {
@@ -1182,7 +1182,7 @@
     {
       "executable": false,
       "path": "backend/routers/dummy_epg.py",
-      "sha256": "a16e574c465d36039087f4c2f1dd91a5e7dd873b537e80901ba4d959af35cda2",
+      "sha256": "202de1b1787fa5eb83db66cfb5d5be4db028b2077d84b72075258a4c65276e7c",
       "type": "file"
     },
     {
@@ -1488,7 +1488,7 @@
     {
       "executable": false,
       "path": "backend/services/notification_service.py",
-      "sha256": "dc00cc33d7b22a4e011eea989f75c955da85a09901bcc001a8b0ad2876999f1d",
+      "sha256": "34ff952061d22e67624a6b08c2494337186bea5406ba71497aae11bf1ea9c544",
       "type": "file"
     },
     {
@@ -1668,7 +1668,7 @@
     {
       "executable": false,
       "path": "backend/tasks/m3u_digest.py",
-      "sha256": "1067323ba69dc110bacf3a43f75d5676ec5d8db32d579509045dc58600690133",
+      "sha256": "5a814437c93831264183d5fb4865bc90b21ceed8a3316c1473ebe7375ee72db2",
       "type": "file"
     },
     {
@@ -1848,7 +1848,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "3d78aa1f7f4311795ac8ba686ff2b4fb5dfd43c67f01c49d1ef9c8a4a0fe1be5",
+      "sha256": "ea10179dd75bc9f1ed577aefecf21a6420879733081fd68902b8009b62f0e2fc",
       "type": "file"
     },
     {
@@ -7516,5 +7516,42 @@
     "previous_manifest_sha256": "4b6837ba471823267ae4b2b4a6c110745ed076ef8db003de2e68520445f51107",
     "scope": "Build every pipeline executor action error from the safe Dispatcharr mapping or a fixed message instead of str(e), scrub stored execution rows (error_message, execution_log, failed_actions, details, dry_run_results, event_sync_summary) when the API returns them off the event loop, sweep registered secrets before cutting a long stored error, and replace the ten detail=str(e) 500s in channel_merges and channel_pipeline with fixed details; docs and backend tests are outside the inventoried trees, so only the touched backend sources and the version touchpoints move.",
     "version": "0.18.2-0110"
+  },
+  "discord_alert_escape_update": {
+    "added_files": [],
+    "base_commit": "f6cb2df0f07d9b7896d9111eb6691804a6c80d6d",
+    "bead": "enhancedchannelmanager-0ig8j",
+    "changed_files": {
+      "backend/alert_methods_discord.py": "3851d83281e63bdf7a35a44c95e89d809422e3deda6460cc458b52d3f180cd04",
+      "backend/discord_markdown.py": "2e3a42641e976a3b9f75c1a9a41194897586a9c6d4d38b5330d5598c0b41d71d",
+      "backend/main.py": "015c1f42470b658d25e6c4abb57a3dcf240fe766e9053e0f682893423936cbbc",
+      "backend/routers/backup.py": "9d35ba493f088ba0c14bc74162048271805dad733b0279497245bb00a4a6fc31",
+      "backend/services/notification_service.py": "dc00cc33d7b22a4e011eea989f75c955da85a09901bcc001a8b0ad2876999f1d",
+      "backend/tasks/m3u_digest.py": "1067323ba69dc110bacf3a43f75d5676ec5d8db32d579509045dc58600690133",
+      "frontend/package.json": "3d78aa1f7f4311795ac8ba686ff2b4fb5dfd43c67f01c49d1ef9c8a4a0fe1be5"
+    },
+    "previous_manifest_sha256": "139d683ee691d4e2d124488de4fab416f69e60e873f1c6adf0521b26a1373164",
+    "scope": "Escape provider-controlled text in Discord alert embeds (title, description, field names and values) and in the shared-webhook content, per line including leading ordered-list markers, and cap every part to Discord's limits without splitting an escape (enhancedchannelmanager-0ig8j); bound the M3U digest to 10 messages plus a truncation notice, with 429 retries that honor Retry-After floored at 1 s, 3 retries per message, a per-run attempt cap and a 30 s wait budget (enhancedchannelmanager-tikjr); docs and backend tests are outside the inventoried trees, so only the touched backend sources and the version touchpoints move.",
+    "version": "0.18.2-0111"
+  },
+  "redaction_followups_update": {
+    "added_files": [],
+    "base_commit": "d260f766274d9d670e0866461fcfbbc12a7d70c6",
+    "bead": "enhancedchannelmanager-xaydx",
+    "changed_files": {
+      "backend/channel_pipeline_engine.py": "b3e5710dc5730c7ac4918aac190870e65a5660f67dab73aa9970d0fa89bc13f7",
+      "backend/channel_pipeline_executor.py": "8ca663fee6228f1111be2f8a81eec2922c191627a9464dfb16316aa4e03fcdd9",
+      "backend/log_utils.py": "532eb38ad1fc7202f0eb55410c4689407df4ae9bae7b72624a6379fbdcdeeeda",
+      "backend/main.py": "d6e70fa4d80ec6bbc48c6c3fbf3c5e9adb22ceb2285a5904912bb6a7e78bfd6d",
+      "backend/models.py": "e0a4c72bd9c4700835350b577c09fe28d9751bbf40649a01e5b454866fae516f",
+      "backend/obfuscate.py": "9b5e61ee468ceb2a44af30dff633a5a46d91447ea60634e270246f36b69aa398",
+      "backend/routers/backup.py": "a11ee65dd2ac0475619aba2ba51e6f5dd5f0c4ab53bfdf07f4866e1912805677",
+      "backend/routers/channels.py": "352020e97f0529a976dc0afcb09ce6a5ed6b0465f353a5faeac9ad400dda88e5",
+      "backend/routers/dummy_epg.py": "a16e574c465d36039087f4c2f1dd91a5e7dd873b537e80901ba4d959af35cda2",
+      "frontend/package.json": "27d925ad883ad88eb231ec4d94c6c414c4c10b4672816753000ab81416616ded"
+    },
+    "previous_manifest_sha256": "280e4b2d322392c5a6292135aa6220ef6d23c022cacb3b1d2185241a62a48ca1",
+    "scope": "Build engine-level pipeline execution-log entries, Event Sync warnings, run warnings and the rollback and restore responses (and failed_channels errors) from the safe Dispatcharr mapping or a fixed message, and scrub stored run warnings when the API returns them (enhancedchannelmanager-xaydx); return fixed dummy EPG route details, with an unknown preview timezone now a 400 that names the zone (enhancedchannelmanager-gkq8x); log scrubbed exception chains in the channels router (enhancedchannelmanager-3hob5); mask credentials in URLs in the persistent ecm.log, keeping hosts, with redact_secrets unchanged (enhancedchannelmanager-hbdsf); docs and backend tests are outside the inventoried trees, so only the touched backend sources and the version touchpoints move.",
+    "version": "0.18.2-0112"
   }
 }

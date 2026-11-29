@@ -315,14 +315,14 @@ def flush_journal_rows_on_exit(
     try:
         unwritten = flush()
     except Exception as flush_err:  # noqa: BLE001 — must not mask the unwind
-        logger.exception(
+        logger.error(
             "[%s] Journal flush failed while leaving %s: %s",
-            log_tag, context, flush_err,
+            log_tag, context, redact_exception(flush_err),
         )
     except BaseException as flush_base:
-        logger.exception(
+        logger.error(
             "[%s] Journal flush raised a BaseException while leaving %s: %s",
-            log_tag, context, flush_base,
+            log_tag, context, redact_exception(flush_base),
         )
         if not unwinding:
             raise
@@ -1111,7 +1111,7 @@ async def get_channels(
         )
         return result
     except Exception as e:
-        logger.exception("[CHANNELS] Failed to retrieve channels: %s", e)
+        logger.error("[CHANNELS] Failed to retrieve channels: %s", redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -1362,7 +1362,7 @@ async def get_logos(
         )
         return result
     except Exception as e:
-        logger.exception("[CHANNELS-LOGO] Failed to fetch logos: %s", e)
+        logger.error("[CHANNELS-LOGO] Failed to fetch logos: %s", redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -1379,7 +1379,7 @@ async def get_logo(logo_id: int, request: Request):
         logger.debug("[CHANNELS-LOGO] Fetched logo id=%s in %.1fms", logo_id, elapsed_ms)
         return result
     except Exception as e:
-        logger.exception("[CHANNELS-LOGO] Failed to fetch logo id=%s", logo_id)
+        logger.error("[CHANNELS-LOGO] Failed to fetch logo id=%s: %s", logo_id, redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -1490,8 +1490,11 @@ async def create_logo(
                 else:
                     logger.warning("[CHANNELS-LOGO] Logo exists but could not find it by URL: %s", request.url)
             except Exception as search_err:
-                logger.error("[CHANNELS-LOGO] Error searching for existing logo: %s", search_err)
-        logger.exception("[CHANNELS-LOGO] Logo creation failed: %s", e)
+                logger.error(
+                    "[CHANNELS-LOGO] Error searching for existing logo: %s",
+                    redact_log_diagnostic(str(search_err)),
+                )
+        logger.error("[CHANNELS-LOGO] Logo creation failed: %s", redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -1518,7 +1521,7 @@ async def upload_logo(request: Request, file: UploadFile = File(...), _admin=Req
         # Rewrite so a just-uploaded logo renders immediately (GH #662).
         return _rewrite_logo_cache_url(result, _ecm_origin(request))
     except Exception as e:
-        logger.exception("[CHANNELS-LOGO] Logo upload failed: %s", e)
+        logger.error("[CHANNELS-LOGO] Logo upload failed: %s", redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -1537,7 +1540,7 @@ async def update_logo(
         # Rewrite so the edited logo renders immediately (GH #662).
         return _rewrite_logo_cache_url(result, _ecm_origin(request))
     except Exception as e:
-        logger.exception("[CHANNELS-LOGO] Failed to update logo id=%s", logo_id)
+        logger.error("[CHANNELS-LOGO] Failed to update logo id=%s: %s", logo_id, redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -1553,7 +1556,7 @@ async def delete_logo(logo_id: int, _admin=RequireAdminIfEnabled):
         logger.info("[CHANNELS-LOGO] Deleted logo id=%s in %.1fms", logo_id, elapsed_ms)
         return {"success": True}
     except Exception as e:
-        logger.exception("[CHANNELS-LOGO] Failed to delete logo id=%s", logo_id)
+        logger.error("[CHANNELS-LOGO] Failed to delete logo id=%s: %s", logo_id, redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -1619,7 +1622,7 @@ async def export_channels_csv():
                     for s in streams:
                         stream_url_lookup[s.get("id")] = s.get("url", "")
                 except Exception as e:
-                    logger.warning("[CHANNELS-CSV] Failed to fetch stream batch: %s", e)
+                    logger.warning("[CHANNELS-CSV] Failed to fetch stream batch: %s", redact_log_diagnostic(str(e)))
 
         elapsed_ms = (time.time() - start) * 1000
         logger.debug("[CHANNELS-CSV] Fetched export data (%s channels, %s streams) in %.1fms", len(all_channels), len(stream_url_lookup), elapsed_ms)
@@ -1656,7 +1659,7 @@ async def export_channels_csv():
             }
         )
     except Exception as e:
-        logger.exception("[CHANNELS-CSV] CSV export failed: %s", e)
+        logger.error("[CHANNELS-CSV] CSV export failed: %s", redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -1671,7 +1674,7 @@ async def import_channels_csv(file: UploadFile = File(...), _admin=RequireAdminI
         content = await file.read()
         csv_content = content.decode("utf-8")
     except Exception as e:
-        logger.warning("[CHANNELS-CSV] Failed to read uploaded file: %s", e)
+        logger.warning("[CHANNELS-CSV] Failed to read uploaded file: %s", redact_log_diagnostic(str(e)))
         raise HTTPException(status_code=400, detail="Failed to read file")
 
     # Parse CSV
@@ -1698,7 +1701,7 @@ async def import_channels_csv(file: UploadFile = File(...), _admin=RequireAdminI
         logger.debug("[CHANNELS-CSV] Fetched channel groups in %.1fms", elapsed_ms)
         group_map = {g["name"].lower(): g for g in existing_groups}
     except Exception as e:
-        logger.error("[CHANNELS-CSV] Failed to fetch channel groups: %s", e)
+        logger.error("[CHANNELS-CSV] Failed to fetch channel groups: %s", redact_log_diagnostic(str(e)))
         raise HTTPException(status_code=500, detail="Failed to fetch channel groups")
 
     # Build URL -> stream ID lookup for stream linking
@@ -1720,7 +1723,7 @@ async def import_channels_csv(file: UploadFile = File(...), _admin=RequireAdminI
         elapsed_ms = (time.time() - start) * 1000
         logger.info("[CHANNELS-CSV] Built stream URL lookup with %s streams in %.1fms", len(stream_url_to_id), elapsed_ms)
     except Exception as e:
-        logger.warning("[CHANNELS-CSV] Failed to fetch streams for URL lookup: %s", e)
+        logger.warning("[CHANNELS-CSV] Failed to fetch streams for URL lookup: %s", redact_log_diagnostic(str(e)))
 
     # Build EPG tvg_id -> icon_url lookup for logo assignment
     epg_tvg_id_to_icon = {}
@@ -1744,7 +1747,7 @@ async def import_channels_csv(file: UploadFile = File(...), _admin=RequireAdminI
         elapsed_ms = (time.time() - start) * 1000
         logger.info("[CHANNELS-CSV] Built EPG logo lookup with %s tvg_id entries and %s name entries in %.1fms", len(epg_tvg_id_to_icon), len(epg_name_to_icon), elapsed_ms)
     except Exception as e:
-        logger.warning("[CHANNELS-CSV] Failed to fetch EPG data for logo lookup: %s", e)
+        logger.warning("[CHANNELS-CSV] Failed to fetch EPG data for logo lookup: %s", redact_log_diagnostic(str(e)))
 
     channels_created = 0
     groups_created = 0
@@ -1774,7 +1777,10 @@ async def import_channels_csv(file: UploadFile = File(...), _admin=RequireAdminI
                         groups_created += 1
                         logger.info("[CHANNELS-CSV] Created channel group: %s", group_name)
                     except Exception as ge:
-                        logger.warning("[CHANNELS-CSV] Row %s: Failed to create group '%s': %s", row_num, group_name, ge)
+                        logger.warning(
+                            "[CHANNELS-CSV] Row %s: Failed to create group '%s': %s",
+                            row_num, group_name, redact_log_diagnostic(str(ge)),
+                        )
                         warnings.append(f"Row {row_num}: Failed to create group '{group_name}'")
 
             # Build channel data
@@ -1849,7 +1855,10 @@ async def import_channels_csv(file: UploadFile = File(...), _admin=RequireAdminI
                         logos_from_epg += 1
                         logger.debug("[CHANNELS-CSV] Row %s: Assigned EPG logo to channel '%s'", row_num, row['name'])
                     except Exception as le:
-                        logger.warning("[CHANNELS-CSV] Row %s: Failed to assign EPG logo: %s", row_num, le)
+                        logger.warning(
+                            "[CHANNELS-CSV] Row %s: Failed to assign EPG logo: %s",
+                            row_num, redact_log_diagnostic(str(le)),
+                        )
                         warnings.append(f"Row {row_num}: Failed to assign EPG logo")
 
             # Handle stream linking if stream_urls provided
@@ -1870,11 +1879,14 @@ async def import_channels_csv(file: UploadFile = File(...), _admin=RequireAdminI
                         await client.update_channel(channel_id, {"streams": stream_ids})
                         streams_linked += len(stream_ids)
                     except Exception as se:
-                        logger.warning("[CHANNELS-CSV] Row %s: Failed to link streams: %s", row_num, se)
+                        logger.warning(
+                            "[CHANNELS-CSV] Row %s: Failed to link streams: %s",
+                            row_num, redact_log_diagnostic(str(se)),
+                        )
                         warnings.append(f"Row {row_num}: Failed to link streams")
 
         except Exception as e:
-            logger.warning("[CHANNELS-CSV] Row %s import error: %s", row_num, e)
+            logger.warning("[CHANNELS-CSV] Row %s import error: %s", row_num, redact_log_diagnostic(str(e)))
             errors.append({"row": row_num, "error": "Failed to import row"})
 
     # Log the import
@@ -1907,7 +1919,7 @@ async def preview_csv(data: dict):
             "errors": errors
         }
     except CSVParseError as e:
-        logger.warning("[CHANNELS-CSV] CSV parse error: %s", e)
+        logger.warning("[CHANNELS-CSV] CSV parse error: %s", redact_log_diagnostic(str(e)))
         return {
             "rows": [],
             "errors": [{"row": 1, "error": "Failed to parse CSV"}]
@@ -2155,7 +2167,10 @@ async def assign_channel_numbers(request: AssignNumbersRequest, _admin=RequireAd
             try:
                 await client.update_channel(channel_id, {"name": new_name})
             except Exception as e:
-                logger.warning("[CHANNELS] Failed to update name for channel %s: %s", channel_id, e)
+                logger.warning(
+                    "[CHANNELS] Failed to update name for channel %s: %s",
+                    channel_id, redact_log_diagnostic(str(e)),
+                )
                 continue
             renamed = row_for_channel.get(channel_id)
             if renamed is not None:
@@ -2182,7 +2197,7 @@ async def assign_channel_numbers(request: AssignNumbersRequest, _admin=RequireAd
         unwinding = True
         raise
     except Exception as e:
-        logger.exception("[CHANNELS] Failed to assign channel numbers: %s", e)
+        logger.error("[CHANNELS] Failed to assign channel numbers: %s", redact_exception(e))
         unwinding = True
         raise HTTPException(status_code=500, detail="Internal server error")
     except BaseException:
@@ -5242,7 +5257,10 @@ async def normalize_preview_batch(request: NormalizePreviewBatchRequest):
                 try:
                     channel = await client.get_channel(cid)
                 except Exception as exc:
-                    logger.debug("[CHANNELS] normalize-preview: skipped id=%s: %s", cid, exc)
+                    logger.debug(
+                        "[CHANNELS] normalize-preview: skipped id=%s: %s",
+                        cid, redact_log_diagnostic(str(exc)),
+                    )
                     continue
                 current_name = (channel or {}).get("name") or ""
                 preview = engine.normalize(current_name)
@@ -5329,7 +5347,10 @@ async def clear_auto_created_flag(request: ClearAutoCreatedRequest, _admin=Requi
                 logger.debug("[CHANNELS] Cleared auto_created flag from channel %s (%s)", channel_id, channel['name'])
             except Exception as update_err:
                 failed_channels.append({**channel, "error": str(update_err)})
-                logger.error("[CHANNELS] Failed to clear auto_created flag from channel %s: %s", channel_id, update_err)
+                logger.error(
+                    "[CHANNELS] Failed to clear auto_created flag from channel %s: %s",
+                    channel_id, redact_log_diagnostic(str(update_err)),
+                )
 
         elapsed_ms = (time.time() - start) * 1000
         logger.debug("[CHANNELS] Updated %s channels (cleared auto_created) in %.1fms", len(updated_channels), elapsed_ms)
@@ -5355,7 +5376,7 @@ async def clear_auto_created_flag(request: ClearAutoCreatedRequest, _admin=Requi
             "failed_channels": failed_channels,
         }, context=f"clearing auto_created in group(s) {sorted(group_ids)}")
     except Exception as e:
-        logger.exception("[CHANNELS] Failed to clear auto_created flags: %s", e)
+        logger.error("[CHANNELS] Failed to clear auto_created flags: %s", redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -5383,7 +5404,7 @@ async def get_channel(channel_id: int):
         if mapped is not None:
             logger.warning("[CHANNELS] Fetch channel id=%s rejected by Dispatcharr: %s", channel_id, redact_log_diagnostic(str(e)))
             raise mapped
-        logger.exception("[CHANNELS] Failed to fetch channel id=%s", channel_id)
+        logger.error("[CHANNELS] Failed to fetch channel id=%s: %s", channel_id, redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -5417,7 +5438,7 @@ async def normalize_preview_single(channel_id: int):
         )
         return _serialize_normalize_preview(channel_id, current_name, proposed, preview.transformations)
     except Exception as e:
-        logger.exception("[CHANNELS] Failed normalize-preview for id=%s: %s", channel_id, e)
+        logger.error("[CHANNELS] Failed normalize-preview for id=%s: %s", channel_id, redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -5445,7 +5466,10 @@ async def get_channel_streams(channel_id: int):
                 channel_id, redact_log_diagnostic(str(e)),
             )
             raise mapped
-        logger.exception("[CHANNELS] Failed to fetch streams for channel id=%s", channel_id)
+        logger.error(
+            "[CHANNELS] Failed to fetch streams for channel id=%s: %s",
+            channel_id, redact_exception(e),
+        )
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -5639,7 +5663,10 @@ async def merge_channels(request: "MergeChannelsRequest", _admin=RequireAdminIfE
                 deleted_ids.append(cid)
                 logger.debug("[CHANNELS] Deleted source channel %s during merge", cid)
             except Exception as del_err:
-                logger.warning("[CHANNELS] Failed to delete source channel %s during merge: %s", cid, del_err)
+                logger.warning(
+                    "[CHANNELS] Failed to delete source channel %s during merge: %s",
+                    cid, redact_log_diagnostic(str(del_err)),
+                )
 
         # 6. Fetch the final state of the merged channel
         result = await client.get_channel(new_channel_id)
@@ -5676,7 +5703,7 @@ async def merge_channels(request: "MergeChannelsRequest", _admin=RequireAdminIfE
         if mapped is not None:
             logger.warning("[CHANNELS] Channel merge rejected by Dispatcharr: %s", redact_log_diagnostic(str(e)))
             raise mapped
-        logger.exception("[CHANNELS] Channel merge failed: %s", e)
+        logger.error("[CHANNELS] Channel merge failed: %s", redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -5716,7 +5743,7 @@ async def delete_channel(channel_id: int, _admin=RequireAdminIfEnabled):
         if mapped is not None:
             logger.warning("[CHANNELS] Delete channel %s rejected by Dispatcharr: %s", channel_id, redact_log_diagnostic(str(e)))
             raise mapped
-        logger.exception("[CHANNELS] Failed to delete channel %s: %s", channel_id, e)
+        logger.error("[CHANNELS] Failed to delete channel %s: %s", channel_id, redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -5767,7 +5794,10 @@ async def add_stream_to_channel(channel_id: int, request: AddStreamRequest, _adm
         if mapped is not None:
             logger.warning("[CHANNELS] Add stream %s to channel %s rejected by Dispatcharr: %s", request.stream_id, channel_id, redact_log_diagnostic(str(e)))
             raise mapped
-        logger.exception("[CHANNELS] Failed to add stream %s to channel %s: %s", request.stream_id, channel_id, e)
+        logger.error(
+            "[CHANNELS] Failed to add stream %s to channel %s: %s",
+            request.stream_id, channel_id, redact_exception(e),
+        )
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -5840,7 +5870,7 @@ async def add_streams_to_channel(channel_id: int, request: AddStreamsRequest, _a
         if mapped is not None:
             logger.warning("[CHANNELS] Add streams to channel %s rejected by Dispatcharr: %s", channel_id, redact_log_diagnostic(str(e)))
             raise mapped
-        logger.exception("[CHANNELS] Failed to add streams to channel %s: %s", channel_id, e)
+        logger.error("[CHANNELS] Failed to add streams to channel %s: %s", channel_id, redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -5890,7 +5920,10 @@ async def remove_stream_from_channel(channel_id: int, request: RemoveStreamReque
         if mapped is not None:
             logger.warning("[CHANNELS] Remove stream %s from channel %s rejected by Dispatcharr: %s", request.stream_id, channel_id, redact_log_diagnostic(str(e)))
             raise mapped
-        logger.exception("[CHANNELS] Failed to remove stream %s from channel %s: %s", request.stream_id, channel_id, e)
+        logger.error(
+            "[CHANNELS] Failed to remove stream %s from channel %s: %s",
+            request.stream_id, channel_id, redact_exception(e),
+        )
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -5980,7 +6013,7 @@ async def reorder_channel_streams(channel_id: int, request: ReorderStreamsReques
         if mapped is not None:
             logger.warning("[CHANNELS] Reorder streams for channel %s rejected by Dispatcharr: %s", channel_id, redact_log_diagnostic(str(e)))
             raise mapped
-        logger.exception("[CHANNELS] Failed to reorder streams for channel %s: %s", channel_id, e)
+        logger.error("[CHANNELS] Failed to reorder streams for channel %s: %s", channel_id, redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -6108,7 +6141,7 @@ async def find_duplicate_channels(request: Optional[FindDuplicatesRequest] = Non
         }
 
     except Exception as e:
-        logger.exception("[CHANNELS] find-duplicates failed: %s", e)
+        logger.error("[CHANNELS] find-duplicates failed: %s", redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
     finally:
         session.close()
@@ -6292,7 +6325,10 @@ async def bulk_merge_channels(request: BulkMergeRequest, _admin=RequireAdminIfEn
                     try:
                         await client.delete_channel(src_id)
                     except Exception as e:
-                        logger.warning("[CHANNELS] bulk-merge: failed to delete source %s: %s", src_id, e)
+                        logger.warning(
+                            "[CHANNELS] bulk-merge: failed to delete source %s: %s",
+                            src_id, redact_log_diagnostic(str(e)),
+                        )
                         continue
                     deleted.append(src_id)
                     undeleted.remove(src_id)
@@ -6341,9 +6377,9 @@ async def bulk_merge_channels(request: BulkMergeRequest, _admin=RequireAdminIfEn
                 # of the bare exception type (bd-lq38l.4). For genuine server faults
                 # we keep CodeQL py/stack-trace-exposure (#1413) hygiene: log the
                 # full trace but only return the exception type name to the client.
-                logger.exception(
-                    "[CHANNELS] bulk-merge: group failed (target=%s)",
-                    item.target_channel_id,
+                logger.error(
+                    "[CHANNELS] bulk-merge: group failed (target=%s): %s",
+                    item.target_channel_id, redact_exception(e),
                 )
                 mapped = upstream_http_exception(e)
                 error_detail = mapped.detail if mapped is not None else type(e).__name__

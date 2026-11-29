@@ -16,6 +16,10 @@ from alert_methods_discord import DiscordWebhookMethod
 
 FAKE_WEBHOOK = "https://discord.com/api/webhooks/" + "0000/" + "x" * 12
 HOSTILE = "@everyone <@123> <@&456> [x](http://evil)"
+_ZWSP = "​"
+HOSTILE_ESC = (
+    f"@{_ZWSP}everyone \\<@{_ZWSP}123\\> \\<@{_ZWSP}&456\\> \\[x\\]\\(http\\://evil\\)"
+)
 
 
 def _mock_session(status=204):
@@ -50,7 +54,9 @@ class TestDiscordAlertMethod:
         assert session.post.call_args.args[0] == FAKE_WEBHOOK
         payload = session.post.call_args.kwargs["json"]
         assert payload["allowed_mentions"] == {"parse": []}
-        assert payload["embeds"][0]["description"] == f"Stream {HOSTILE} is down"
+        # The body is also markdown-escaped (bead 0ig8j); see
+        # test_discord_alert_escape.py for the escaping contract.
+        assert payload["embeds"][0]["description"] == f"Stream {HOSTILE_ESC} is down"
 
 
 class TestLegacyNotificationDiscord:
@@ -81,7 +87,7 @@ class TestLegacyNotificationDiscord:
         assert session.post.call_args.args[0] == FAKE_WEBHOOK
         payload = session.post.call_args.kwargs["json"]
         assert payload["allowed_mentions"] == {"parse": []}
-        assert f"Account {HOSTILE} returned an error" in payload["content"]
+        assert f"Account {HOSTILE_ESC} returned an error" in payload["content"]
 
 
 class TestSettingsTestDiscord:

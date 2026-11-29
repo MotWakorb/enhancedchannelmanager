@@ -1940,7 +1940,8 @@ class TestSortChannelGroupsPass:
         assert len(results["execution_log"]) == 1
         action = results["execution_log"][0]["actions_executed"][0]
         assert action["success"] is False
-        assert "boom" in action["error"]
+        # A non-upstream exception's text is only logged (xaydx).
+        assert action["error"] == "Failed to sort group 'Sports'; see the server log for details."
 
     def test_failure_reaches_run_level_failed_actions(self):
         """y3m6o.1 review (Blocker 1): a sort/renumber failure must funnel
@@ -1966,7 +1967,7 @@ class TestSortChannelGroupsPass:
         fa = results["failed_actions"][0]
         assert fa["action_type"] == "sort_group"
         assert fa["entity_id"] == 5
-        assert "boom" in fa["error"]
+        assert fa["error"] == "Failed to sort group 'Sports'; see the server log for details."
 
 
 class TestChannelPipelineEngineExecutionTracking:
@@ -3732,7 +3733,7 @@ class TestSortGroupFailureRunStatus:
         # (3) the failure carries the sort_group phase + underlying error.
         fa = [f for f in result["failed_actions"] if f["action_type"] == "sort_group"]
         assert len(fa) == 1
-        assert "renumber rejected" in fa[0]["error"]
+        assert fa[0]["error"] == "Failed to sort group 'Sports'; see the server log for details."
 
 
 class TestRuleRenumberFailureRunStatus:
@@ -3835,7 +3836,9 @@ class TestRuleRenumberFailureRunStatus:
         assert len(fa) == 1
         assert fa[0]["rule_id"] == 1
         assert fa[0]["rule_name"] == "Renumber Rule"
-        assert "renumber rejected" in fa[0]["error"]
+        assert fa[0]["error"] == (
+            "Failed to renumber channels for rule 'Renumber Rule'; see the server log for details."
+        )
 
 
 class TestOrphanCleanupRenumberFailureRunStatus:
@@ -3953,7 +3956,10 @@ class TestOrphanCleanupRenumberFailureRunStatus:
         ]
         assert len(fa) == 1
         assert fa[0]["rule_id"] == 1
-        assert "post-cleanup renumber rejected" in fa[0]["error"]
+        assert fa[0]["error"] == (
+            "Failed to renumber channels after orphan cleanup for rule "
+            "'Orphan Rule'; see the server log for details."
+        )
         # (4) parity with the other renumber sites: a success=False execution_log
         # entry is also present (previously this site logged NOTHING).
         renumber_log = [
