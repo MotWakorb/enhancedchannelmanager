@@ -84,10 +84,13 @@ fixed in code, not a setting: it stops a provider with thousands of long
 names from flooding the channel.
 
 If Discord answers a post with "rate limited", ECM waits the time Discord
-asks for and tries the same message again, as often as needed, for up to
-30 seconds of waiting per digest. If that budget runs out, ECM stops
-posting that digest, logs a `Discord rate-limit wait budget` warning with
-how many messages were sent, and reports the Discord delivery as failed.
+asks for (at least 1 second) and tries the same message again. Retrying
+has three limits per digest: 3 retries of any one message, 3 posts in
+total for each message in the digest, and 30 seconds of waiting. When one
+is reached, ECM stops posting that digest, logs a warning naming the limit
+(`Discord retry cap`, `Discord attempt cap` or `Discord rate-limit wait
+budget`) with how many messages were sent, and reports the Discord
+delivery as failed.
 
 ## Going deeper
 

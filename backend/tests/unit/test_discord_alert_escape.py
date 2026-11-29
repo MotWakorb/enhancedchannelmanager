@@ -13,6 +13,7 @@ get the text unescaped.
 Each source test drives the real message builder, then the real Discord
 renderer with the HTTP session mocked, and asserts on the JSON ECM posts.
 """
+import time
 from datetime import datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -155,6 +156,32 @@ class TestEscapeToFit:
         fitted = discord_markdown.escape_to_fit("# a\n# b", 100, multiline=True)
         assert fitted == "\\# a\n\\# b"
 
+    def test_long_value_result_matches_the_largest_fitting_cut(self):
+        # 50,000 "*" into 1000 chars: 499 escaped pairs plus the ellipsis.
+        assert discord_markdown.escape_to_fit("*" * 50_000, 1000) == "\\*" * 499 + "\u2026"
+
+    @pytest.mark.parametrize("multiline", [False, True])
+    def test_huge_value_is_cut_before_the_regex_scans(self, multiline, monkeypatch):
+        limit = 4096
+        scanned = []
+        real = discord_markdown._MARKDOWN_SPECIAL_RE
+
+        class Spy:
+            def sub(self, repl, text):
+                scanned.append(len(text))
+                return real.sub(repl, text)
+
+        monkeypatch.setattr(discord_markdown, "_MARKDOWN_SPECIAL_RE", Spy())
+        start = time.perf_counter()
+        fitted = discord_markdown.escape_to_fit("*" * 5_000_000, limit, multiline=multiline)
+        elapsed = time.perf_counter() - start
+
+        assert len(fitted) <= limit
+        assert fitted.endswith("\\*\u2026")
+        # No scan sees more than the 4 x limit cut, never the 5 MB value.
+        assert max(scanned) <= 4 * limit
+        assert elapsed < 1.0
+
 
 # ---------------------------------------------------------------------------
 # Discord renderers
@@ -177,6 +204,20 @@ class TestDiscordWebhookMethodRendering:
         assert fields == {"Account Name": PAYLOAD_ESC, "Account Id": "7"}
         assert embed["footer"] == {"text": "Source: M3U Refresh"}
         _assert_no_raw(embed["title"] + embed["description"] + fields["Account Name"])
+
+    async def test_field_names_from_metadata_keys_are_escaped(self):
+        # POST /api/notifications lets an authenticated caller pick the keys.
+        embed = await _send_via_method(
+            title="T", message="m",
+            metadata={"**x**": "v", "[a](http://evil)": "w", "n" * 400: "z"},
+        )
+        names = [f["name"] for f in embed["fields"]]
+        assert names[0] == "\\*\\*X\\*\\*"
+        assert names[1] == "\\[A\\]\\(Http\\://Evil\\)"
+        assert len(names[2]) <= 256
+        assert names[2].endswith("…")
+        _assert_no_raw("".join(names))
+        assert "[A](Http://Evil)" not in "".join(names)
 
     async def test_description_keeps_line_breaks_and_escapes_line_starts(self):
         embed = await _send_via_method(title="T", message=LINE_PAYLOAD)

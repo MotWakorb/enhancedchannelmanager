@@ -50,8 +50,10 @@ class DiscordWebhookMethod(AlertMethod):
         The alert title, message and metadata values are plain text that can
         carry provider-controlled values, so each is escaped here, on the
         Discord path only (the same AlertMessage also goes to email, Telegram
-        and ntfy). The emoji prefix is ECM's own. The footer and field names
-        are ECM's own text, and Discord does not render markdown in footers.
+        and ntfy). The emoji prefix is ECM's own. Field names come from
+        metadata keys, which an authenticated caller of POST /api/notifications
+        chooses, so they are escaped too. The footer is ECM's own source label,
+        and Discord does not render markdown in footers.
         """
         embed: Dict[str, Any] = {
             "color": self.EMBED_COLORS.get(message.notification_type, 0x808080),
@@ -72,7 +74,7 @@ class DiscordWebhookMethod(AlertMethod):
         for key, value in (message.metadata or {}).items():
             if isinstance(value, (str, int, float, bool)):
                 fields.append({
-                    "name": key.replace("_", " ").title()[:EMBED_FIELD_NAME_LIMIT],
+                    "name": escape_to_fit(key.replace("_", " ").title(), EMBED_FIELD_NAME_LIMIT),
                     "value": escape_to_fit(value, EMBED_FIELD_VALUE_LIMIT),
                     "inline": True,
                 })

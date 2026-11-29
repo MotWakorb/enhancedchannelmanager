@@ -111,6 +111,8 @@ class TestChunkCap:
     def test_cap_and_budget_constants(self):
         assert m3u_digest.DISCORD_DIGEST_MAX_MESSAGES == CAP
         assert m3u_digest.DISCORD_RATE_LIMIT_BUDGET_SECONDS == BUDGET_SECONDS
+        assert m3u_digest.DISCORD_MAX_RETRIES_PER_MESSAGE == 3
+        assert m3u_digest.DISCORD_MAX_POSTS_PER_MESSAGE_IN_RUN == 3
 
     async def test_hostile_digest_posts_cap_plus_one_notice(self):
         chunks = _hostile_chunks()
@@ -168,9 +170,45 @@ class TestRetryAfter:
 
     async def test_missing_or_bad_retry_after_waits_one_second(self):
         responses = [_response(429), _response(429, "soon"), _response(204)]
-        ok, _, waits = await _send(["only"], responses)
+        ok, payloads, waits = await _send(["only"], responses)
+        assert len(payloads) == 3
         assert ok is True
         assert _rate_limit_waits(waits) == [1.0, 1.0]
+
+    @pytest.mark.parametrize("header", ["0", "0.001", "-5"])
+    async def test_tiny_or_negative_retry_after_is_floored_at_one_second(self, header):
+        responses = [_response(429, header), _response(204)]
+        ok, payloads, waits = await _send(["only"], responses)
+        assert ok is True
+        assert len(payloads) == 2
+        assert _rate_limit_waits(waits) == [1.0]
+
+    @pytest.mark.parametrize("header", ["0", "0.001", "-5"])
+    async def test_endless_429_on_one_message_stops_at_the_run_attempt_cap(self, header, caplog):
+        # One message: the run may post at most 3 x 1 = 3 times in total.
+        responses = [_response(429, header) for _ in range(50)]
+        with caplog.at_level(logging.WARNING, logger="tasks.m3u_digest"):
+            ok, payloads, waits = await _send(["only"], responses)
+
+        assert ok is False
+        assert len(payloads) == 3
+        assert _rate_limit_waits(waits) == [1.0, 1.0]
+        messages = [r.getMessage() for r in caplog.records]
+        assert any("attempt cap" in m and "0/1" in m for m in messages), messages
+
+    @pytest.mark.parametrize("header", ["0", "0.001", "-5"])
+    async def test_endless_429_on_a_later_message_stops_at_the_retry_cap(self, header, caplog):
+        # Three messages allow 9 posts in the run, so the per-message cap of
+        # 3 retries binds first: 1 post for "first", then 1 + 3 for "second".
+        responses = [_response(204)] + [_response(429, header) for _ in range(50)]
+        with caplog.at_level(logging.WARNING, logger="tasks.m3u_digest"):
+            ok, payloads, waits = await _send(["first", "second", "third"], responses)
+
+        assert ok is False
+        assert [p["content"] for p in payloads] == ["first"] + ["second"] * 4
+        assert _rate_limit_waits(waits) == [1.0, 1.0, 1.0]
+        messages = [r.getMessage() for r in caplog.records]
+        assert any("retry cap" in m and "1/3" in m for m in messages), messages
 
     async def test_exhausted_budget_stops_cleanly_with_logged_reason(self, caplog):
         responses = [

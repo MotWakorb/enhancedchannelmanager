@@ -97,7 +97,7 @@ with no bold and no link. In those values:
   neither ping nor highlight. Pings are also blocked for the whole
   message, whatever it contains.
 - The line breaks of the alert message are kept, but no line can start a
-  heading, quote or list.
+  heading, quote or list, numbered lists (`1. `) included.
 
 A very long alert message is shortened with an ellipsis (…) so the post
 stays inside Discord's 2,000-character message limit; the task and
@@ -141,11 +141,12 @@ title with severity emoji, description, severity color, ISO timestamp, a
 settings, `username` (default `ECM Alerts`), `avatar_url`, and
 `include_timestamp` (default on).
 
-The embed title, description and metadata field values are escaped the
-same way as the plain message above, so provider names show as typed. The
-severity emoji and the footer and field labels are ECM's own. Each part is
-kept inside Discord's embed limits (title 256 characters, description
-4,096, field value 1,024, 6,000 for the whole embed): a value that is too
+The embed title, description, metadata field names and field values are
+escaped the same way as the plain message above, so provider names show
+as typed. The severity emoji and the `Source:` footer are ECM's own. Each
+part is kept inside Discord's embed limits (title 256 characters,
+description 4,096, field name 256, field value 1,024, 6,000 for the whole
+embed): a value that is too
 long ends with an ellipsis, and if the whole embed is still too long the
 last metadata fields are left out and then the description is shortened.
 Before this, an oversized embed was rejected by Discord and the alert was

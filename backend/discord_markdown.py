@@ -21,6 +21,9 @@ from typing import Optional
 
 # Backslash-escaped. "<" covers <@id>, <@&id>, <#id>, <t:..> and <url> forms.
 _MARKDOWN_SPECIAL_RE = re.compile(r"([\\*_~`|>#\-\[\]()<])")
+# A value starting "1. " renders as an ordered list item. Only that leading
+# "digits." is escaped; other periods are ordinary text.
+_ORDERED_LIST_RE = re.compile(r"^(\s*\d+)\.(?=\s|$)")
 # Breaking "scheme:" stops Discord auto-linking an http(s) URL. No word
 # boundary: a scheme glued to a word character ("xhttp://") still links.
 _URL_SCHEME_RE = re.compile(r"(https?):(?=//)", re.IGNORECASE)
@@ -56,6 +59,7 @@ def escape_markdown(value, max_len: Optional[int] = None) -> str:
         text = text[:max_len - 1] + _ELLIPSIS
     text = _MARKDOWN_SPECIAL_RE.sub(r"\\\1", text)
     text = _URL_SCHEME_RE.sub(r"\1\\:", text)
+    text = _ORDERED_LIST_RE.sub(r"\1\\.", text)
     return text.replace("@", "@" + _ZWSP)
 
 
@@ -99,18 +103,32 @@ def escape_to_fit(value, limit: int, multiline: bool = False) -> str:
         The escaped text, at most ``limit`` characters long. A value that has
         to be shortened ends with an ellipsis.
     """
-    escape = escape_markdown_lines if multiline else escape_markdown
-    escaped = escape(value)
-    if len(escaped) <= limit:
-        return escaped
     if limit < 1:
         return ""
+    escape = escape_markdown_lines if multiline else escape_markdown
+    text = str(value)
+    # Cut a huge value before any regex scan, so a multi-megabyte value is not
+    # scanned in full on every step of the search below. This is safe because
+    # escaping never makes text shorter, except where line breaks merge (a
+    # run of breaks becomes one space, or "\r\n" becomes "\n"). A result of at
+    # most ``limit`` characters therefore holds at most ``limit`` input
+    # characters that are not line breaks. The 4 x limit cut loses some of
+    # them only when more than 3 x limit of the kept characters are line
+    # breaks, and then the result is merely shorter than it could be: still
+    # escaped, still bounded, still never split. The ellipsis appended here
+    # marks the cut even if the shortened text then fits whole.
+    cut = 4 * limit
+    if len(text) > cut:
+        text = text[:cut - 1] + _ELLIPSIS
+    escaped = escape(text)
+    if len(escaped) <= limit:
+        return escaped
     # The escaped length grows with max_len, so binary search for the largest
     # max_len that still fits. max_len=1 is just the ellipsis, which always fits.
     low, high, best = 1, limit, _ELLIPSIS
     while low <= high:
         middle = (low + high) // 2
-        candidate = escape(value, max_len=middle)
+        candidate = escape(text, max_len=middle)
         if len(candidate) <= limit:
             best, low = candidate, middle + 1
         else:

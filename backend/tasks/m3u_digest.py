@@ -45,19 +45,27 @@ DISCORD_DIGEST_MAX_MESSAGES = 10
 # Total seconds one digest run may spend waiting on Discord 429 Retry-After.
 DISCORD_RATE_LIMIT_BUDGET_SECONDS = 30
 
-# Used when a 429 has no usable Retry-After header.
-_DEFAULT_RETRY_AFTER_SECONDS = 1.0
+# Retries of one message after a 429, and posts a whole run may make per
+# message it carries. With the 1 s floor below these bound the loop even if
+# Discord (or anything in front of it) keeps answering 429 with Retry-After 0:
+# the wait budget alone does not, because a zero wait never spends it.
+DISCORD_MAX_RETRIES_PER_MESSAGE = 3
+DISCORD_MAX_POSTS_PER_MESSAGE_IN_RUN = 3
+
+# The shortest wait after a 429, and the wait when Retry-After is missing or
+# invalid. A "0", tiny or negative header would otherwise retry immediately.
+_MIN_RETRY_AFTER_SECONDS = 1.0
 
 
 def _retry_after_seconds(header_value) -> float:
-    """Parse a Retry-After header as seconds, falling back to one second."""
+    """Parse a Retry-After header as seconds, floored at one second."""
     try:
         seconds = float(header_value)
     except (TypeError, ValueError):
-        return _DEFAULT_RETRY_AFTER_SECONDS
-    if seconds != seconds or seconds < 0:  # NaN or negative
-        return _DEFAULT_RETRY_AFTER_SECONDS
-    return seconds
+        return _MIN_RETRY_AFTER_SECONDS
+    if seconds != seconds:  # NaN
+        return _MIN_RETRY_AFTER_SECONDS
+    return max(seconds, _MIN_RETRY_AFTER_SECONDS)
 
 
 def _discord_truncation_notice(remaining: int) -> str:
@@ -854,6 +862,8 @@ This is a test email from Enhanced Channel Manager.
                     messages.append(_discord_truncation_notice(dropped))
 
                 rate_limit_waited = 0.0
+                posts = 0
+                max_posts = DISCORD_MAX_POSTS_PER_MESSAGE_IN_RUN * len(messages)
                 for i, chunk in enumerate(messages):
                     # Chunks carry provider-controlled names: never let them ping.
                     payload = {
@@ -862,7 +872,9 @@ This is a test email from Enhanced Channel Manager.
                         "allowed_mentions": no_mentions(),
                     }
 
+                    retries = 0
                     while True:
+                        posts += 1
                         async with session.post(
                             webhook_url,
                             json=payload,
@@ -877,9 +889,24 @@ This is a test email from Enhanced Channel Manager.
                                 return False
                             retry_after = _retry_after_seconds(response.headers.get("Retry-After"))
 
-                        # Every 429 is retried after Retry-After, so a long
-                        # digest survives repeated throttling, but the run as
-                        # a whole waits no longer than the budget.
+                        # A 429 is retried after Retry-After, so a long digest
+                        # survives repeated throttling, within three bounds:
+                        # retries per message, posts per run, and total wait.
+                        retries += 1
+                        if retries > DISCORD_MAX_RETRIES_PER_MESSAGE:
+                            logger.warning(
+                                "[%s] Discord retry cap (%s per message) reached: %s/%s messages sent; "
+                                "stopping the digest",
+                                self.task_id, DISCORD_MAX_RETRIES_PER_MESSAGE, i, len(messages),
+                            )
+                            return False
+                        if posts >= max_posts:
+                            logger.warning(
+                                "[%s] Discord attempt cap (%s posts for this run) reached: %s/%s messages sent; "
+                                "stopping the digest",
+                                self.task_id, max_posts, i, len(messages),
+                            )
+                            return False
                         if rate_limit_waited + retry_after > DISCORD_RATE_LIMIT_BUDGET_SECONDS:
                             logger.warning(
                                 "[%s] Discord rate-limit wait budget (%ss) exhausted: %s/%s messages sent, "
