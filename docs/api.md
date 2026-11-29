@@ -26,7 +26,7 @@ All API endpoints require JWT Bearer token authentication. To authenticate in th
 | `POST /api/channels/bulk-commit` | Batch multiple channel operations in one request |
 | `POST /api/channels/merge` | Merge duplicate channels |
 | `POST /api/channels/bulk-merge` | Merge several groups of duplicate channels in one request |
-| `POST /api/channels/clear-auto-created` | Clear auto-created flag from channels |
+| `POST /api/channels/clear-auto-created` | Clear auto-created flag from channels. Each `failed_channels[].error` is operator-safe text, never the raw exception: for example "Failed to clear auto_created flag: Dispatcharr returned an error (HTTP 500)." |
 | `GET /api/channels/csv-template` | Download CSV template for channel import |
 | `GET /api/channels/export-csv` | Export all channels to CSV |
 | `POST /api/channels/import-csv` | Import channels from CSV file |

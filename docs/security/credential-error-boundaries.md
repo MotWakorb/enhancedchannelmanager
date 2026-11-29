@@ -205,8 +205,15 @@ response text changed. An AST guard in the test fails on any
 `logger.exception`, `exc_info`, or bare or `str()`-wrapped exception variable
 passed to a `logger` call in that module.
 
-Not covered: the clear-`auto_created` response still returns each failed
-channel's `error` as `str(update_err)`.
+The clear-`auto_created` response no longer returns each failed channel's
+`error` as `str(update_err)` (`enhancedchannelmanager-f88y3.1`). A
+Dispatcharr status gets the `upstream_error_detail` mapping, for example
+"Failed to clear auto_created flag: Dispatcharr returned an error (HTTP
+500).", and anything else "Failed to clear auto_created flag; see the server
+log for details."; the log line keeps the scrubbed chain through
+`redact_exception`. The other `str(e)` uses left in the module are the CSV
+import's missing-column refusal and the PATCH channel-number refusal (both
+fixed ECM text) and substring checks that never reach a response.
 
 ## Engine-level pipeline errors, run warnings and rollback/restore
 

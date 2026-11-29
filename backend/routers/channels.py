@@ -53,7 +53,13 @@ from concurrency import run_cpu_bound
 from config import get_settings
 from csv_handler import parse_csv, generate_csv, generate_template, CSVParseError
 from database import get_session
-from dispatcharr_client import get_client, logo_was_reused, strip_logo_reuse_marker, upstream_http_exception
+from dispatcharr_client import (
+    get_client,
+    logo_was_reused,
+    strip_logo_reuse_marker,
+    upstream_error_detail,
+    upstream_http_exception,
+)
 from log_utils import redact_exception, redact_log_diagnostic
 from match_fold import fold_match_key
 from normalization_engine import get_normalization_engine
@@ -5346,10 +5352,17 @@ async def clear_auto_created_flag(request: ClearAutoCreatedRequest, _admin=Requi
                 updated_channels.append(channel)
                 logger.debug("[CHANNELS] Cleared auto_created flag from channel %s (%s)", channel_id, channel['name'])
             except Exception as update_err:
-                failed_channels.append({**channel, "error": str(update_err)})
+                # Never str(update_err): it is httpx text naming the internal
+                # Dispatcharr URL, or a raw Dispatcharr body that can quote
+                # provider credentials (enhancedchannelmanager-f88y3.1).
+                detail = upstream_error_detail(update_err)
+                failed_channels.append({**channel, "error": (
+                    f"Failed to clear auto_created flag: {detail}" if detail is not None
+                    else "Failed to clear auto_created flag; see the server log for details."
+                )})
                 logger.error(
                     "[CHANNELS] Failed to clear auto_created flag from channel %s: %s",
-                    channel_id, redact_log_diagnostic(str(update_err)),
+                    channel_id, redact_exception(update_err),
                 )
 
         elapsed_ms = (time.time() - start) * 1000
