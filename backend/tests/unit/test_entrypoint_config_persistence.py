@@ -33,6 +33,7 @@ container has neither.
 Layer note: shell-level behavioral tests over the real ``entrypoint.sh``,
 driven by recorded real ``mountinfo`` files.
 """
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -47,16 +48,23 @@ SH = shutil.which("sh") or "/bin/sh"
 
 # The exact operator guidance for an unmounted config directory. Pinned
 # verbatim: a --rm container is deleted on stop, so wording that says "stop"
-# or "back up" loses the operator's data.
+# or "back up" loses the operator's data. Condensed by bead
+# enhancedchannelmanager-4ysp0 with the meaning bead 0ichz set: copy the whole
+# directory out while running, do not stop a --rm container, and a Settings
+# backup alone is not enough.
 EXPECTED_COPY_OUT_ADVICE = (
-    "  Before recreating, if this container already holds data you care about:",
-    "  copy the whole /config directory out while the container is still running,",
-    "  for example 'docker cp <container>:/config ./ecm-config-copy'.",
-    "  Do NOT stop the container first: a container started with --rm is",
-    "  deleted when it stops, and its data goes with it. A backup from",
-    "  Settings -> Backup & Restore is not enough on its own, because it does not",
-    "  restore ECM accounts, rules or schedules.",
+    "  Already have data here? Copy the whole /config directory out while the container is still running:",
+    "  'docker cp <container>:/config ./ecm-config-copy'. Do NOT stop the container first: a container",
+    "  started with --rm is deleted when it stops, and its data goes with it. A Settings -> Backup & Restore",
+    "  backup is not enough on its own: it does not restore ECM accounts, rules or schedules.",
 )
+
+_ANSI = re.compile(r"(\x1b|\\033)\[[0-9;]*m")
+
+
+def _plain_lines(out):
+    """Output lines with colour codes removed, real or literal."""
+    return [_ANSI.sub("", line) for line in out.splitlines()]
 
 
 def _prelude():
@@ -159,6 +167,28 @@ class TestUnmountedConfigWarnsLoudly:
     def test_copy_out_advice_is_advisory_not_fatal(self):
         rc, _ = _run_check("/config", _fixture("container_no_mount"))
         assert rc == 0
+
+    @pytest.mark.parametrize(
+        "fixture", ["container_no_mount", "container_tmpfs_config"],
+    )
+    def test_warning_is_one_headline_not_a_wall_of_glyphs(self, fixture):
+        # Bead 4ysp0 (1): twelve stacked "!" lines on every startup earn a
+        # "yeah yeah" on day one. One glyph carries the severity; the rest
+        # are indented detail lines that belong to it.
+        _rc, out = _run_check("/config", _fixture(fixture))
+        lines = _plain_lines(out)
+        assert [l for l in lines if l.startswith("! ")] == [
+            next(l for l in lines if "DATA IS NOT PERSISTENT" in l)
+        ]
+        details = [l for l in lines if l.startswith("  ")]
+        assert len(details) <= 8
+        assert len(lines) == len(details) + 1
+
+    def test_in_memory_warning_keeps_the_same_copy_out_advice(self):
+        _rc, out = _run_check("/config", _fixture("container_tmpfs_config"))
+        assert "stops, restarts or is recreated" in out
+        for line in EXPECTED_COPY_OUT_ADVICE:
+            assert line in out
 
     def test_sibling_mounts_are_not_mistaken_for_config(self):
         # The no-mount fixture still contains /proc, /dev, /etc/hosts and

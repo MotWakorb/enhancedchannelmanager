@@ -41,6 +41,28 @@ for the fix. A healthy instance logs:
 ✓ Config directory /config is on a mounted volume (data persists across recreates)
 ```
 
+### "Required Python packages missing" or "Python 3 not found"
+
+These mean the container started a Python other than ECM's own. ECM's
+packages live in the image's virtualenv at `/opt/venv`. Under the `✗` line,
+preflight prints what it found, then one `! Fix:` line:
+
+```
+✗ Required Python packages missing from /usr/bin/python3
+  ECM started the wrong Python, or could not start one. What it found:
+    resolved python : /usr/bin/python3
+    resolved uvicorn: /opt/venv/bin/uvicorn
+    sys.prefix      : /usr (ECM's own Python reports /opt/venv; anything else is the wrong one)
+    PATH            : /usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+    /opt/venv/bin/python: present
+! Fix: ECM's packages live in the image virtualenv at /opt/venv, and this container's settings hide it.
+```
+
+The usual cause is a `PATH` value copied from an older container by a
+Portainer, Unraid or Watchtower update. Remove `PATH` from the container's
+environment variables (or from `environment:` in compose), and remove any
+volume mounted over `/opt/venv`, then recreate the container.
+
 ## ECM can't reach Dispatcharr
 
 The fastest check is the readiness endpoint, which needs no credentials:

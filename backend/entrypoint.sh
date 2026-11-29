@@ -51,6 +51,14 @@ print_info() {
     echo "${BLUE}${ARROW}${NC} $1"
 }
 
+# A continuation line of the message printed just before it: indented, with
+# no glyph and no colour, so a multi-line warning or error carries exactly one
+# severity marker (bead enhancedchannelmanager-4ysp0). Stacked glyphs on every
+# line survive colour-stripping in piped logs and read as noise.
+print_detail() {
+    echo "  $1"
+}
+
 # --- Interpreter resolution (bead enhancedchannelmanager-0oi96) ------------
 # ECM's dependencies live in the image virtualenv at /opt/venv, which the
 # Dockerfile puts on PATH. Resolving `python3`/`uvicorn` through PATH made
@@ -94,25 +102,32 @@ fi
 # that the first log paste an operator sends is enough to diagnose the
 # case — which interpreter we actually ran, what environment it came from,
 # and whether the image virtualenv is still where we expect it.
+#
+# Operator voice (bead enhancedchannelmanager-4ysp0): the dump is indented
+# detail under the red error that precedes it, each value says what a good one
+# looks like, and the fix is one yellow warning that names WHERE the override
+# lives. The field case was a stray PATH in the container's environment
+# variables, carried over by an update flow.
 print_python_diagnostics() {
-    print_info "Interpreter diagnostics:"
-    print_info "  resolved python : ${ECM_PYTHON}"
+    print_detail "ECM started the wrong Python, or could not start one. What it found:"
+    print_detail "  resolved python : ${ECM_PYTHON}"
     if [ -x "$ECM_UVICORN" ]; then
-        print_info "  resolved uvicorn: ${ECM_UVICORN}"
+        print_detail "  resolved uvicorn: ${ECM_UVICORN}"
     else
-        print_info "  resolved uvicorn: ${ECM_UVICORN} (NOT EXECUTABLE — the app launch would fail here too)"
+        print_detail "  resolved uvicorn: ${ECM_UVICORN} (NOT EXECUTABLE: the app launch would fail here too)"
     fi
-    print_info "  sys.prefix      : $("$ECM_PYTHON" -c 'import sys; print(sys.prefix)' 2>/dev/null || echo '<interpreter did not run>')"
-    print_info "  PATH            : ${PATH}"
+    print_detail "  sys.prefix      : $("$ECM_PYTHON" -c 'import sys; print(sys.prefix)' 2>/dev/null || echo '<interpreter did not run>') (ECM's own Python reports ${VENV_BIN%/bin}; anything else is the wrong one)"
+    print_detail "  PATH            : ${PATH}"
     if [ -x "${VENV_BIN}/python" ]; then
-        print_info "  ${VENV_BIN}/python: present"
+        print_detail "  ${VENV_BIN}/python: present"
     else
-        print_info "  ${VENV_BIN}/python: MISSING — the image virtualenv is not where ECM expects it"
+        print_detail "  ${VENV_BIN}/python: MISSING (the image virtualenv is not where ECM expects it)"
     fi
-    print_info "ECM installs its Python packages into the image virtualenv at"
-    print_info "/opt/venv. If you override PATH or bind-mount over /opt/venv,"
-    print_info "that virtualenv is bypassed. Remove the override, or point"
-    print_info "ECM_PYTHON/ECM_UVICORN at the interpreter that has ECM's deps."
+    print_warning "Fix: ECM's packages live in the image virtualenv at ${VENV_BIN%/bin}, and this container's settings hide it."
+    print_detail "Usually an old PATH value was copied in by a Portainer, Unraid or Watchtower update. Remove PATH"
+    print_detail "from the container's environment variables (or from 'environment:' in compose), and remove any"
+    print_detail "volume mounted over ${VENV_BIN%/bin}, then recreate the container. Custom image with the virtualenv"
+    print_detail "somewhere else? Set ECM_PYTHON and ECM_UVICORN to its python and uvicorn instead."
 }
 
 setup_user() {
@@ -291,31 +306,27 @@ check_config_persistence() {
             print_info "Could not tell whether ${CONFIG_DIR} is on a mounted volume (the mount table is unreadable)"
             return 0
             ;;
+        # One headline glyph, then detail lines (bead 4ysp0): this prints on
+        # every startup of an unmounted container, so cadence matters. The
+        # order is danger, stakes, fix, then the copy-out caveat, whose
+        # meaning bead 0ichz set: copy the directory out while running, never
+        # stop a --rm container first, and a Settings backup is not enough.
         memory\ *)
             print_warning "DATA IS NOT PERSISTENT: ${CONFIG_DIR} is an in-memory ${_storage#memory } mount."
-            print_warning "  Everything ECM stores — settings.json, channel data, journal.db,"
-            print_warning "  uploaded logos, TLS certificates — lives in memory and is"
-            print_warning "  DESTROYED whenever the container stops, restarts or is recreated."
+            print_detail "Everything ECM stores (settings.json, journal.db, logos, TLS certificates) lives in memory and"
+            print_detail "is deleted whenever the container stops, restarts or is recreated."
             ;;
         *)
             print_warning "DATA IS NOT PERSISTENT: ${CONFIG_DIR} is not a mounted volume."
-            print_warning "  Everything ECM stores — settings.json, channel data, journal.db,"
-            print_warning "  uploaded logos, TLS certificates — lives in this container's"
-            print_warning "  writable layer and is DESTROYED whenever the container is removed"
-            print_warning "  or recreated. That includes an 'update' in Portainer, Unraid or"
-            print_warning "  Watchtower, and any 'docker compose up --force-recreate'."
+            print_detail "Everything ECM stores (settings.json, journal.db, logos, TLS certificates) is deleted when this"
+            print_detail "container is removed or recreated, including an update in Portainer, Unraid or Watchtower."
             ;;
     esac
-    print_warning "  Fix: add a mount for ${CONFIG_DIR} and recreate the container —"
-    print_warning "  'volumes: [\"ecm-config:${CONFIG_DIR}\"]' in compose, or"
-    print_warning "  '-v ecm-config:${CONFIG_DIR}' on docker run."
-    print_warning "  Before recreating, if this container already holds data you care about:"
-    print_warning "  copy the whole ${CONFIG_DIR} directory out while the container is still running,"
-    print_warning "  for example 'docker cp <container>:${CONFIG_DIR} ./ecm-config-copy'."
-    print_warning "  Do NOT stop the container first: a container started with --rm is"
-    print_warning "  deleted when it stops, and its data goes with it. A backup from"
-    print_warning "  Settings -> Backup & Restore is not enough on its own, because it does not"
-    print_warning "  restore ECM accounts, rules or schedules."
+    print_detail "Fix: mount a volume at ${CONFIG_DIR} ('-v ecm-config:${CONFIG_DIR}', or 'volumes: [\"ecm-config:${CONFIG_DIR}\"]' in compose), then recreate."
+    print_detail "Already have data here? Copy the whole ${CONFIG_DIR} directory out while the container is still running:"
+    print_detail "'docker cp <container>:${CONFIG_DIR} ./ecm-config-copy'. Do NOT stop the container first: a container"
+    print_detail "started with --rm is deleted when it stops, and its data goes with it. A Settings -> Backup & Restore"
+    print_detail "backup is not enough on its own: it does not restore ECM accounts, rules or schedules."
     return 0
 }
 

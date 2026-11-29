@@ -63,6 +63,14 @@ exit 1
 """
 
 
+_ANSI = re.compile(r"(\x1b|\\033)\[[0-9;]*m")
+
+
+def _plain_lines(out):
+    """Output lines with colour codes removed, real or literal."""
+    return [_ANSI.sub("", line) for line in out.splitlines()]
+
+
 def _preflight_prelude():
     """Everything in entrypoint.sh up to (not including) check_filesystem:
     the print helpers, the interpreter-resolution block, the diagnostics
@@ -200,7 +208,36 @@ class TestFailureDiagnostics:
         # Whether the image virtualenv is still where ECM expects it
         assert "/opt/venv/bin/python: MISSING" in out
         # And what the operator should do about it
-        assert "bind-mount over /opt/venv" in out
+        assert "volume mounted over /opt/venv" in out
+
+    def test_dump_lines_are_detail_not_routine_status(self, decoy_path):
+        # Bead 4ysp0 (2): every diagnostic line used the blue "→" routine
+        # status glyph, a wall of FYI under the one red line that mattered.
+        # The dump is now indented detail belonging to the error above it.
+        _rc, out = _run_check_python({"PATH": decoy_path})
+        lines = _plain_lines(out)
+        dump = [l for l in lines if "resolved python :" in l or "sys.prefix" in l]
+        assert dump and all(l.startswith("  ") for l in dump)
+
+    def test_fix_is_a_warning_that_says_where_the_override_lives(self, decoy_path):
+        # "Remove the override" never said WHERE. The field case was a stray
+        # PATH in the container's Environment Variables, carried over by an
+        # update flow.
+        _rc, out = _run_check_python({"PATH": decoy_path})
+        lines = _plain_lines(out)
+        fix_start = next(i for i, l in enumerate(lines) if l.startswith("! Fix:"))
+        fix = " ".join(lines[fix_start:])
+        assert "environment variables" in fix
+        assert "Portainer" in fix and "Unraid" in fix
+        assert "'environment:' in compose" in fix
+        assert "recreate the container" in fix
+        assert "ECM_PYTHON and ECM_UVICORN" in fix
+
+    def test_sys_prefix_says_what_a_good_value_looks_like(self, decoy_path):
+        _rc, out = _run_check_python({"PATH": decoy_path})
+        line = next(l for l in _plain_lines(out) if "sys.prefix" in l)
+        assert "/usr" in line
+        assert "/opt/venv" in line
 
     def test_unrunnable_interpreter_is_reported_not_silently_skipped(self, tmp_path):
         empty = tmp_path / "empty-bin"
