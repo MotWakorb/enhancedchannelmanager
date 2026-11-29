@@ -124,6 +124,7 @@ describe('App undo of an Edit Channel modal change', () => {
     act(() => props().onChannelUpdate(saved, {
       type: 'channel_metadata_update',
       description: 'Updated ESPN: logo, removed EPG',
+      changedFields: ['logo_id', 'epg_data_id'],
     }));
 
     await act(async () => { await props().onUndo!(); });
@@ -168,6 +169,7 @@ describe('App undo of an Edit Channel modal change', () => {
     act(() => props().onChannelUpdate({ ...ESPN, channel_number: 50 }, {
       type: 'channel_metadata_update',
       description: 'Updated ESPN: number to 50',
+      changedFields: ['channel_number'],
     }));
 
     await act(async () => { await props().onUndo!(); });
@@ -175,5 +177,60 @@ describe('App undo of an Edit Channel modal change', () => {
     expect(vi.mocked(api.updateChannel).mock.calls).toEqual([
       [ESPN.id, { channel_number: 5 }, { expectedNumber: 50 }],
     ]);
+  });
+
+  // Review B1. The PATCH response is the server's whole channel, so it also
+  // carries changes made since the list loaded. Undo must not take those back.
+  it('undo of a logo edit leaves alone a number another caller moved after the list loaded', async () => {
+    await mountApp();
+    // MCP moved ESPN 5 -> 7; the list still shows 5. The operator sets a logo.
+    act(() => props().onChannelUpdate({ ...ESPN, channel_number: 7, logo_id: 41 }, {
+      type: 'channel_metadata_update',
+      description: 'Updated ESPN: logo',
+      changedFields: ['logo_id'],
+    }));
+
+    await act(async () => { await props().onUndo!(); });
+
+    expect(vi.mocked(api.updateChannel).mock.calls).toEqual([[ESPN.id, { logo_id: 40 }, undefined]]);
+  });
+
+  it('undo of a TVG-ID edit leaves alone an EPG entry a task set after the list loaded', async () => {
+    await mountApp();
+    act(() => props().onChannelUpdate({ ...ESPN, tvg_id: 'espn.hd', epg_data_id: 99 }, {
+      type: 'channel_metadata_update',
+      description: 'Updated ESPN: TVG-ID',
+      changedFields: ['tvg_id'],
+    }));
+
+    await act(async () => { await props().onUndo!(); });
+
+    expect(vi.mocked(api.updateChannel).mock.calls).toEqual([[ESPN.id, { tvg_id: 'espn.us' }, undefined]]);
+    expect(shownChannel(ESPN.id)).toMatchObject({ tvg_id: 'espn.us', epg_data_id: 99 });
+  });
+
+  // Review S3. A reload that read the lineup before an undo wrote must not
+  // land after it and show the channel as it was before the undo.
+  it('a reload in flight when an undo writes is not painted over the undo', async () => {
+    await mountApp();
+    act(() => props().onChannelUpdate({ ...ESPN, logo_id: 41 }, {
+      type: 'channel_metadata_update',
+      description: 'Updated ESPN: logo',
+      changedFields: ['logo_id'],
+    }));
+    let finishReload!: () => void;
+    vi.mocked(api.getChannels).mockImplementationOnce(() => new Promise((resolve) => {
+      // Read before the undo: the logo the operator set is still on.
+      finishReload = () => resolve(page([{ ...ESPN, logo_id: 41 }]));
+    }));
+    let reload!: Promise<void>;
+    act(() => { reload = props().onChannelsChange!(); });
+
+    await act(async () => { await props().onUndo!(); });
+    expect(shownChannel(ESPN.id)?.logo_id).toBe(40);
+    await act(async () => { finishReload(); await reload; });
+
+    expect(shownChannel(ESPN.id)?.logo_id).toBe(40);
+    expect(props().channelsLoading).toBe(false);
   });
 });

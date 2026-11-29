@@ -580,6 +580,17 @@ function App() {
     }
   }, [stagedOperationCount, rawExitEditMode]);
 
+  // Bumped whenever the history writes the channel view, and again when its
+  // step settles. A channel reload that started before either and lands after
+  // it read the lineup from before that write, so it must not repaint the
+  // channels (bead 1d7g0, review S3). Separate from the load ticket so the
+  // discarded load still clears the loading flags it set.
+  const historyWriteGenRef = useRef(0);
+  const restoreChannelsFromHistory = useCallback((restored: Channel[]) => {
+    historyWriteGenRef.current += 1;
+    setChannels(restored);
+  }, []);
+
   // Change history for undo/redo
   const {
     canUndo,
@@ -600,12 +611,22 @@ function App() {
     clearHistory,
   } = useChangeHistory({
     channels,
-    onChannelsRestore: setChannels,
+    onChannelsRestore: restoreChannelsFromHistory,
     onError: setError,
     // Called only after render, by which time `loadChannels` is initialised.
     // The history waits on the reload before its next step (bead 1d7g0).
     onServerChanged: () => loadChannels(),
   });
+
+  // A step settling is a write too: a reload started while its PATCH was in
+  // flight may have read the lineup from before it landed. The history's own
+  // reload has already been awaited by then, so it is not affected.
+  // Only on the change from pending to settled, so mounting drops nothing.
+  const historyWasPendingRef = useRef(false);
+  useEffect(() => {
+    if (historyWasPendingRef.current && !isOperationPending) historyWriteGenRef.current += 1;
+    historyWasPendingRef.current = isOperationPending;
+  }, [isOperationPending]);
 
   // Every "the operator chose to leave" path ends the same way: honour what
   // the exit dialog was holding back. Deliberately NOT a cancel path — none of
@@ -1337,6 +1358,7 @@ function App() {
     channelsLoadTicketRef.current += 1;
     const ticket = channelsLoadTicketRef.current;
     const isLatest = () => ticket === channelsLoadTicketRef.current;
+    const historyWriteGen = historyWriteGenRef.current;
     const isUnfilteredInventory = channelFilters.search === '';
     if (isUnfilteredInventory) {
       setChannelInventoryState((current) => ({ ...current, state: 'loading' }));
@@ -1367,7 +1389,12 @@ function App() {
       }
 
       if (!isLatest()) return;
-      setChannels(allChannels);
+      // Read before the history last wrote: the history's view is newer.
+      if (historyWriteGen === historyWriteGenRef.current) {
+        setChannels(allChannels);
+      } else {
+        logger.debug('Dropped a channel reload that started before an undo or redo wrote');
+      }
       if (isUnfilteredInventory) {
         setChannelInventoryTotal(responseTotal);
         setChannelInventoryState({ state: 'success', hasSnapshot: true });
@@ -2043,6 +2070,9 @@ function App() {
           type: changeInfo.type,
           description: changeInfo.description,
           channelIds: [updatedChannel.id],
+          // What the operator submitted. `updatedChannel` is the server's
+          // response and may carry other callers' changes too (review B1).
+          ...(changeInfo.changedFields && { changedFields: [...changeInfo.changedFields] }),
           before: [createHistorySnapshot(originalChannel)],
           after: [createHistorySnapshot(updatedChannel)],
         });

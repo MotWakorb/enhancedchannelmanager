@@ -1,6 +1,7 @@
 import { useState, useCallback, useRef, useEffect } from 'react';
 import type {
   Channel,
+  ChangedField,
   ChangeRecord,
   SavePoint,
   HistoryState,
@@ -33,71 +34,127 @@ export interface UseChangeHistoryOptions {
 
 type ChannelSnapshot = ChangeRecord['before'][number];
 
+/** One request of a history step, and the channel fields it sets. */
+interface StepWrite {
+  fields: readonly string[];
+  run: () => Promise<unknown>;
+}
+
 /** Channel reads in flight at once while checking a multi-channel step. */
 const PRE_READ_CONCURRENCY = 8;
 
 /** A history step found, before writing, to describe a channel that has moved. */
 class MovedSinceRecordedError extends Error {}
 
+/** A step the server refused for good. Its message says why, in sentences. */
+class UnreplayableStepError extends Error {}
+
 /**
- * Whether `err` means the step can never be replayed as recorded: the server's
- * 409 with `concurrentNumberChanges`, this hook's own pre-read of a
- * multi-channel step, or a 404 because a channel or stream in it was deleted
- * upstream. Kept, such an entry would fail on every press.
+ * Whether `err` means the step can never be replayed as recorded. Kept, such
+ * an entry would fail on every press and block the entries behind it.
  */
 function isUnreplayable(err: unknown): err is Error {
-  if (err instanceof MovedSinceRecordedError) return true;
-  if (!(err instanceof HttpError)) return false;
-  if (err.status === 404) return true;
-  if (err.status !== 409) return false;
-  const detail = err.detail as { concurrentNumberChanges?: unknown } | null | undefined;
-  return Array.isArray(detail?.concurrentNumberChanges);
+  return err instanceof MovedSinceRecordedError || err instanceof UnreplayableStepError;
 }
 
-/** Why an unreplayable step was refused, as one or more sentences. */
-function refusalReason(err: Error): string {
-  return err instanceof HttpError && err.status === 404
-    ? 'A channel or stream it changes no longer exists.'
-    : err.message;
-}
+/** Fields that point at another object, and what to call it when it is gone. */
+const REFERENCED_OBJECTS: Partial<Record<ChangedField, string>> = {
+  logo_id: 'logo',
+  epg_data_id: 'EPG entry',
+  stream_profile_id: 'stream profile',
+};
 
 /**
- * Fields of the Edit Channel modal that a `channel_metadata_update` entry puts
- * back besides the number. Each is written only when the entry changed it.
+ * `err`, from a write of a history step, as an {@link UnreplayableStepError}
+ * when the server refused the step for good, else unchanged:
+ *
+ * - a 409 with `concurrentNumberChanges`: a channel moved since;
+ * - a 404 from the API itself (it carries a JSON `detail`): a channel or
+ *   stream in the step was deleted. A bare 404, a proxy answering while ECM
+ *   restarts, is not a refusal and the entry stays;
+ * - a 400 whose detail names a reference field the failing write set: the
+ *   logo, EPG entry or profile it points back to was deleted upstream.
+ *
+ * `partly` is whether an earlier write of the same step already landed.
  */
-const MODAL_FIELDS = [
-  'name', 'logo_id', 'tvg_id', 'tvc_guide_stationid', 'epg_data_id', 'stream_profile_id',
-] as const;
+function asRefusal(
+  err: unknown,
+  failingWrite: readonly string[],
+  partly: boolean,
+  verb: 'restores' | 'applies',
+): unknown {
+  if (!(err instanceof HttpError)) return err;
+  let reason: string | null = null;
+  const detail = err.detail;
+  if (err.status === 409) {
+    const changes = (detail as { concurrentNumberChanges?: unknown } | null | undefined)?.concurrentNumberChanges;
+    if (Array.isArray(changes)) reason = err.message;
+  } else if (err.status === 404 && detail !== undefined) {
+    reason = 'A channel or stream it changes no longer exists.';
+  } else if (err.status === 400 && typeof detail === 'string') {
+    const field = failingWrite.find((key) => (
+      key in REFERENCED_OBJECTS && (detail.startsWith(`${key}:`) || detail.includes(` ${key}:`))
+    ));
+    if (field !== undefined) {
+      reason = `The ${REFERENCED_OBJECTS[field as ChangedField]} it ${verb} no longer exists.`;
+    }
+  }
+  if (reason === null) return err;
+  return new UnreplayableStepError(
+    partly ? `${reason} Part of it may already have been applied.` : reason,
+  );
+}
 
 /**
  * The PATCH that moves one channel of a channel-field step from `from` to `to`.
  *
+ * Only what the operator submitted (`change.changedFields`) is written. `to`
+ * may be the server's response to that submission, which also carries changes
+ * made upstream after the list loaded; those are not the operator's to undo.
+ *
+ * DECISION: every field but the number is last-writer-wins on undo and redo.
+ * These are immediate actions the operator starts by hand, and the only field
+ * the server can check against a baseline is the number. A logo somebody
+ * else set on the same field since is overwritten. The number always carries
+ * the number `from` recorded as its baseline, so a channel moved since is
+ * refused rather than moved back.
+ *
  * A rename that left the number alone sends only the name, so a renumber made
- * since cannot block undoing it; anything that writes the number carries the
- * number `from` recorded as its baseline. An Edit Channel modal step sends
- * only the fields it changed. `null` for a step that writes no channel field
- * (the stream steps), or a modal step that changed nothing undo can write.
+ * since cannot block undoing it. A recorded field that did not change is not
+ * sent. `null` for a step that writes no channel field (the stream steps), or
+ * one with nothing left to write; and for an Edit Channel modal step that did
+ * not record what was submitted, which the caller refuses rather than guess.
  */
 function channelPatch(
-  type: ChangeRecord['type'],
+  change: Pick<ChangeRecord, 'type' | 'changedFields'>,
   from: ChannelSnapshot,
   to: ChannelSnapshot,
 ): { data: Partial<Channel>; baseline?: api.ChannelNumberBaseline } | null {
+  const submitted = change.changedFields;
   const baseline = { expectedNumber: from.channel_number ?? null };
   const numberMoves = !numbersAgree(from.channel_number ?? null, to.channel_number ?? null);
-  if (type === 'channel_reorder') {
+  if (change.type === 'channel_reorder') {
     return { data: { channel_number: to.channel_number }, baseline };
   }
-  if (type === 'channel_number_update' || type === 'channel_name_update') {
-    if (!numberMoves) return { data: { name: to.name } };
-    return { data: { channel_number: to.channel_number, name: to.name }, baseline };
+  if (change.type === 'channel_number_update' || change.type === 'channel_name_update') {
+    const writesName = submitted === undefined || submitted.includes('name');
+    const writesNumber = numberMoves && (submitted === undefined || submitted.includes('channel_number'));
+    const data: Partial<Channel> = {
+      ...(writesNumber && { channel_number: to.channel_number }),
+      ...(writesName && { name: to.name }),
+    };
+    if (Object.keys(data).length === 0) return null;
+    return writesNumber ? { data, baseline } : { data };
   }
-  if (type === 'channel_metadata_update') {
-    const changed = MODAL_FIELDS.filter(
-      (field) => field in from && field in to && from[field] !== to[field],
-    );
+  if (change.type === 'channel_metadata_update') {
+    if (submitted === undefined) return null;
+    const changed = submitted.filter((field) => (
+      field !== 'channel_number' && field in from && field in to && from[field] !== to[field]
+    ));
     const data = Object.fromEntries(changed.map((field) => [field, to[field]])) as Partial<Channel>;
-    if (numberMoves) return { data: { channel_number: to.channel_number, ...data }, baseline };
+    if (numberMoves && submitted.includes('channel_number')) {
+      return { data: { channel_number: to.channel_number, ...data }, baseline };
+    }
     return changed.length > 0 ? { data } : null;
   }
   return null;
@@ -110,14 +167,15 @@ function channelPatch(
  */
 function showStep(
   channel: Channel,
-  type: ChangeRecord['type'],
+  change: ChangeRecord,
   from: ChannelSnapshot,
   to: ChannelSnapshot,
 ): Channel {
+  const { type } = change;
   if (type === 'stream_add' || type === 'stream_remove' || type === 'stream_reorder') {
     return { ...channel, streams: [...to.streams] };
   }
-  const patch = channelPatch(type, from, to);
+  const patch = channelPatch(change, from, to);
   return patch ? { ...channel, ...patch.data } : channel;
 }
 
@@ -128,8 +186,8 @@ function showChange(channels: Channel[], change: ChangeRecord, direction: 'forwa
     const after = change.after.find((snapshot) => snapshot.id === channel.id);
     if (!before || !after) return channel;
     return direction === 'forward'
-      ? showStep(channel, change.type, before, after)
-      : showStep(channel, change.type, after, before);
+      ? showStep(channel, change, before, after)
+      : showStep(channel, change, after, before);
   });
 }
 
@@ -167,8 +225,10 @@ async function refuseIfMoved(
       } catch (err) {
         // Deleted upstream since the step was recorded: there is nothing to
         // put a number back on, and writing the rest would leave the step
-        // half applied. Any other read failure is not a refusal.
-        if (err instanceof HttpError && err.status === 404) {
+        // half applied. Only the API's own 404 says so (it carries a JSON
+        // detail); a bare proxy 404, or any other read failure, is not a
+        // refusal.
+        if (err instanceof HttpError && err.status === 404 && err.detail !== undefined) {
           problems[index] = `channel ${channelId} no longer exists`;
           continue;
         }
@@ -332,138 +392,127 @@ export function useChangeHistory({
     []
   );
 
-  // Execute reverse operation for undo
-  const executeReverseOperation = useCallback(
-    async (change: ChangeRecord): Promise<void> => {
-      const numberWrites = change.before.flatMap((beforeSnapshot) => {
-        const afterSnapshot = change.after.find((a) => a.id === beforeSnapshot.id);
-        if (!afterSnapshot || !channelMapRef.current.has(beforeSnapshot.id)) return [];
-        const patch = channelPatch(change.type, afterSnapshot, beforeSnapshot);
-        return patch?.baseline ? [{ channelId: beforeSnapshot.id, ...patch.baseline }] : [];
-      });
-      // One write is checked by the server before it lands; see refuseIfMoved.
-      if (numberWrites.length > 1) await refuseIfMoved(numberWrites);
-      for (const beforeSnapshot of change.before) {
-        const afterSnapshot = change.after.find((a) => a.id === beforeSnapshot.id);
-        if (!afterSnapshot) continue;
-
-        // Check if channel still exists
-        const channelExists = channelMapRef.current.has(beforeSnapshot.id);
-        if (!channelExists) {
-          logger.warn(
-            `Channel ${beforeSnapshot.id} no longer exists, skipping undo for this channel`
-          );
-          continue;
+  /**
+   * Run a step's writes in order. A refusal is classified here, where it is
+   * known which fields the failing write set and whether an earlier write of
+   * the same step already landed (see `asRefusal`).
+   */
+  const runWrites = useCallback(
+    async (writes: StepWrite[], verb: 'restores' | 'applies'): Promise<void> => {
+      let landed = 0;
+      for (const write of writes) {
+        try {
+          await write.run();
+        } catch (err) {
+          throw asRefusal(err, write.fields, landed > 0, verb);
         }
-
-        switch (change.type) {
-          case 'channel_number_update':
-          case 'channel_name_update':
-          case 'channel_metadata_update':
-          case 'channel_reorder': {
-            // The number this change left the channel on is the baseline: a
-            // channel moved since then is refused rather than overwritten.
-            const patch = channelPatch(change.type, afterSnapshot, beforeSnapshot);
-            if (patch) await api.updateChannel(beforeSnapshot.id, patch.data, patch.baseline);
-            break;
-          }
-
-          case 'stream_add': {
-            // Find streams that were added and remove them
-            const addedStreamIds = afterSnapshot.streams.filter(
-              (id) => !beforeSnapshot.streams.includes(id)
-            );
-            for (const streamId of addedStreamIds) {
-              await api.removeStreamFromChannel(beforeSnapshot.id, streamId);
-            }
-            break;
-          }
-
-          case 'stream_remove': {
-            // Find streams that were removed and add them back
-            const removedStreamIds = beforeSnapshot.streams.filter(
-              (id) => !afterSnapshot.streams.includes(id)
-            );
-            for (const streamId of removedStreamIds) {
-              await api.addStreamToChannel(beforeSnapshot.id, streamId);
-            }
-            // Restore original order
-            if (beforeSnapshot.streams.length > 0) {
-              await api.reorderChannelStreams(beforeSnapshot.id, beforeSnapshot.streams);
-            }
-            break;
-          }
-
-          case 'stream_reorder':
-            await api.reorderChannelStreams(beforeSnapshot.id, beforeSnapshot.streams);
-            break;
-        }
+        landed += 1;
       }
     },
     []
   );
 
-  // Execute forward operation for redo
-  const executeForwardOperation = useCallback(
-    async (change: ChangeRecord): Promise<void> => {
-      const numberWrites = change.after.flatMap((afterSnapshot) => {
-        const beforeSnapshot = change.before.find((b) => b.id === afterSnapshot.id);
-        if (!beforeSnapshot || !channelMapRef.current.has(afterSnapshot.id)) return [];
-        const patch = channelPatch(change.type, beforeSnapshot, afterSnapshot);
-        return patch?.baseline ? [{ channelId: afterSnapshot.id, ...patch.baseline }] : [];
-      });
-      if (numberWrites.length > 1) await refuseIfMoved(numberWrites);
-      for (const afterSnapshot of change.after) {
-        const beforeSnapshot = change.before.find((b) => b.id === afterSnapshot.id);
-        if (!beforeSnapshot) continue;
-
-        // Check if channel still exists
-        const channelExists = channelMapRef.current.has(afterSnapshot.id);
-        if (!channelExists) {
+  /**
+   * The writes that move `change` from one end to the other, in order:
+   * `backward` (undo) from `after` to `before`, `forward` (redo) the other
+   * way. A channel that is no longer listed is skipped.
+   */
+  const stepWrites = useCallback(
+    (change: ChangeRecord, direction: 'forward' | 'backward'): StepWrite[] => {
+      const writes: StepWrite[] = [];
+      const targets = direction === 'backward' ? change.before : change.after;
+      const sources = direction === 'backward' ? change.after : change.before;
+      for (const target of targets) {
+        const source = sources.find((snapshot) => snapshot.id === target.id);
+        if (!source) continue;
+        if (!channelMapRef.current.has(target.id)) {
           logger.warn(
-            `Channel ${afterSnapshot.id} no longer exists, skipping redo for this channel`
+            `Channel ${target.id} no longer exists, skipping ${direction === 'backward' ? 'undo' : 'redo'} for this channel`
           );
           continue;
         }
-
+        const id = target.id;
         switch (change.type) {
           case 'channel_number_update':
           case 'channel_name_update':
           case 'channel_metadata_update':
           case 'channel_reorder': {
-            // Undo left the channel on the before number, so that is the baseline.
-            const patch = channelPatch(change.type, beforeSnapshot, afterSnapshot);
-            if (patch) await api.updateChannel(afterSnapshot.id, patch.data, patch.baseline);
-            break;
-          }
-
-          case 'stream_add': {
-            const addedStreamIds = afterSnapshot.streams.filter(
-              (id) => !beforeSnapshot.streams.includes(id)
-            );
-            for (const streamId of addedStreamIds) {
-              await api.addStreamToChannel(afterSnapshot.id, streamId);
+            // The number the other end left the channel on is the baseline: a
+            // channel moved since then is refused rather than overwritten.
+            const patch = channelPatch(change, source, target);
+            if (patch) {
+              writes.push({
+                fields: Object.keys(patch.data),
+                run: () => api.updateChannel(id, patch.data, patch.baseline),
+              });
             }
             break;
           }
-
+          case 'stream_add':
           case 'stream_remove': {
-            const removedStreamIds = beforeSnapshot.streams.filter(
-              (id) => !afterSnapshot.streams.includes(id)
-            );
-            for (const streamId of removedStreamIds) {
-              await api.removeStreamFromChannel(afterSnapshot.id, streamId);
+            // Streams on the source end and not on the target end come off;
+            // the reverse go on. Undoing a removal also puts the order back.
+            const adding = target.streams.filter((streamId) => !source.streams.includes(streamId));
+            const removing = source.streams.filter((streamId) => !target.streams.includes(streamId));
+            for (const streamId of removing) {
+              writes.push({ fields: [], run: () => api.removeStreamFromChannel(id, streamId) });
+            }
+            for (const streamId of adding) {
+              writes.push({ fields: [], run: () => api.addStreamToChannel(id, streamId) });
+            }
+            if (change.type === 'stream_remove' && direction === 'backward' && target.streams.length > 0) {
+              writes.push({ fields: [], run: () => api.reorderChannelStreams(id, target.streams) });
             }
             break;
           }
-
           case 'stream_reorder':
-            await api.reorderChannelStreams(afterSnapshot.id, afterSnapshot.streams);
+            writes.push({ fields: [], run: () => api.reorderChannelStreams(id, target.streams) });
             break;
         }
       }
+      return writes;
     },
     []
+  );
+
+  // Execute reverse operation for undo
+  const executeReverseOperation = useCallback(
+    async (change: ChangeRecord): Promise<void> => {
+      if (change.type === 'channel_metadata_update' && change.changedFields === undefined) {
+        // Without the submitted keys there is no telling the operator's edit
+        // from what changed upstream, and guessing is how undo overwrote
+        // other callers' changes (review B1).
+        throw new Error('This change did not record which fields were submitted.');
+      }
+      const numberWrites = change.before.flatMap((beforeSnapshot) => {
+        const afterSnapshot = change.after.find((a) => a.id === beforeSnapshot.id);
+        if (!afterSnapshot || !channelMapRef.current.has(beforeSnapshot.id)) return [];
+        const patch = channelPatch(change, afterSnapshot, beforeSnapshot);
+        return patch?.baseline ? [{ channelId: beforeSnapshot.id, ...patch.baseline }] : [];
+      });
+      // One write is checked by the server before it lands; see refuseIfMoved.
+      if (numberWrites.length > 1) await refuseIfMoved(numberWrites);
+      await runWrites(stepWrites(change, 'backward'), 'restores');
+    },
+    [runWrites, stepWrites]
+  );
+
+  // Execute forward operation for redo
+  const executeForwardOperation = useCallback(
+    async (change: ChangeRecord): Promise<void> => {
+      if (change.type === 'channel_metadata_update' && change.changedFields === undefined) {
+        throw new Error('This change did not record which fields were submitted.');
+      }
+      const numberWrites = change.after.flatMap((afterSnapshot) => {
+        const beforeSnapshot = change.before.find((b) => b.id === afterSnapshot.id);
+        if (!beforeSnapshot || !channelMapRef.current.has(afterSnapshot.id)) return [];
+        const patch = channelPatch(change, beforeSnapshot, afterSnapshot);
+        return patch?.baseline ? [{ channelId: afterSnapshot.id, ...patch.baseline }] : [];
+      });
+      if (numberWrites.length > 1) await refuseIfMoved(numberWrites);
+      await runWrites(stepWrites(change, 'forward'), 'applies');
+    },
+    [runWrites, stepWrites]
   );
 
   // Undo last change
@@ -482,13 +531,19 @@ export function useChangeHistory({
     try {
       await executeReverseOperation(lastChange);
 
-      // Success - update history
-      setHistory((prev) => ({
-        ...prev,
-        past: prev.past.slice(0, -1),
-        future: [...prev.future, lastChange],
-        hasUnsavedChanges: prev.past.length > 1,
-      }));
+      // Success. By id, not by position: the operator can record a change
+      // while this PATCH is in flight, and it is not the entry undone. Such a
+      // newer change ends the redo line, as recording one always does.
+      setHistory((prev) => {
+        const past = prev.past.filter((entry) => entry.id !== lastChange.id);
+        const stillNewest = prev.past[prev.past.length - 1]?.id === lastChange.id;
+        return {
+          ...prev,
+          past,
+          future: stillNewest ? [...prev.future, lastChange] : prev.future,
+          hasUnsavedChanges: past.length > 0,
+        };
+      });
     } catch (err) {
       logger.error('Failed to undo change:', err);
 
@@ -510,7 +565,7 @@ export function useChangeHistory({
             dropped === -1 ? Infinity : dropped,
           );
         });
-        onError?.(`Could not undo "${lastChange.description}": ${refusalReason(err)} It was removed from the undo history.`);
+        onError?.(`Could not undo "${lastChange.description}": ${err.message} It was removed from the undo history.`);
         await reloadFromServer();
       } else {
         onError?.(`Failed to undo: ${lastChange.description}`);
@@ -544,11 +599,12 @@ export function useChangeHistory({
     try {
       await executeForwardOperation(nextChange);
 
-      // Success - update history
+      // Success. Removed from redo by id, for the reason undo removes by id;
+      // its write landed last, so it is the newest entry.
       setHistory((prev) => ({
         ...prev,
         past: [...prev.past, nextChange],
-        future: prev.future.slice(0, -1),
+        future: prev.future.filter((entry) => entry.id !== nextChange.id),
         hasUnsavedChanges: true,
       }));
     } catch (err) {
@@ -562,7 +618,7 @@ export function useChangeHistory({
         setHistory((prev) => withStacks(
           prev, prev.past, prev.future.filter((entry) => entry.id !== nextChange.id),
         ));
-        onError?.(`Could not redo "${nextChange.description}": ${refusalReason(err)} It was removed from the redo history.`);
+        onError?.(`Could not redo "${nextChange.description}": ${err.message} It was removed from the redo history.`);
         await reloadFromServer();
       } else {
         onError?.(`Failed to redo: ${nextChange.description}`);
@@ -668,7 +724,7 @@ export function useChangeHistory({
               indexes.length > 0 ? Math.min(...indexes) : Infinity,
             );
           });
-          onError?.(`Could not revert to checkpoint "${savePoint.name}": ${refusalReason(err)}`);
+          onError?.(`Could not revert to checkpoint "${savePoint.name}": ${err.message}`);
           await reloadFromServer();
         } else {
           onError?.(`Failed to revert to checkpoint: ${savePoint.name}`);

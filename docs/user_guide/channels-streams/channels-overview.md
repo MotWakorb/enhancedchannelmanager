@@ -136,9 +136,9 @@ While Edit Mode is on:
 
 With Edit Mode off, an edit you save is written to Dispatcharr straight away, and **Cmd+Z** / **Ctrl+Z** (redo: add **Shift**) writes it back. This covers inline name and number edits, range renumbers, stream changes, and saves from the **Edit Channel** dialog.
 
-Undoing an **Edit Channel** save puts back only the fields that save changed: number, name, logo, TVG-ID, Station ID, EPG, or stream profile. A field the save did not touch is left as it is now, even if someone has changed it since.
+Undo and redo write only the fields you changed in that edit: number, name, logo, TVG-ID, Station ID, EPG, or stream profile. A field you did not touch is left as it is now, even if someone or something else changed it in the meantime. For the fields you did change, the last write wins: if someone set a different logo on that channel since, undo puts yours back over it. Only the channel number is checked first.
 
-If a channel's number has moved on the server since the step was recorded, or the channel has been deleted, undo refuses rather than overwrite it. You are told why, the step is removed from the history, and the channel list reloads. Undo and redo stay unavailable until that reload has finished, so the list you see afterwards is never older than your next undo.
+If a channel's number has moved on the server since the step was recorded, or the channel has been deleted, undo refuses rather than overwrite it. The same goes for a logo, EPG entry or stream profile that has since been deleted, which undo cannot put back. You are told why, the step is removed from the history, and the channel list reloads. Undo and redo stay unavailable until that reload has finished, so the list you see afterwards is never older than your next undo.
 
 ## Going deeper
 

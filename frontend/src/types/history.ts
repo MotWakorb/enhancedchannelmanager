@@ -30,6 +30,16 @@ export interface ChannelSnapshot {
   stream_profile_id?: number | null;
 }
 
+// A channel field an operator can submit in an immediate (non-Edit-Mode) edit.
+export type ChangedField =
+  | 'channel_number'
+  | 'name'
+  | 'logo_id'
+  | 'tvg_id'
+  | 'tvc_guide_stationid'
+  | 'epg_data_id'
+  | 'stream_profile_id';
+
 // A single change record in the history
 export interface ChangeRecord {
   id: string; // Unique ID
@@ -37,6 +47,10 @@ export interface ChangeRecord {
   timestamp: number; // Date.now()
   description: string; // Human-readable description
   channelIds: number[]; // Channel(s) affected
+  // The fields the operator submitted. `after` is the server's response and
+  // also holds whatever changed upstream since the list loaded, so undo and
+  // redo write only these. Required for `channel_metadata_update`.
+  changedFields?: ChangedField[];
   before: ChannelSnapshot[]; // State before the change
   after: ChannelSnapshot[]; // State after the change
 }
@@ -72,4 +86,6 @@ export interface HistoryState {
 export interface ChangeInfo {
   type: ChangeType;
   description: string;
+  /** The keys of the PATCH body the operator submitted. See `ChangeRecord`. */
+  changedFields?: ChangedField[];
 }

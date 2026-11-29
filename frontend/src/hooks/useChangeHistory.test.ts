@@ -4,7 +4,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { renderHook, act } from '@testing-library/react';
 import { useChangeHistory } from './useChangeHistory';
-import type { Channel, ChangeRecord, ChannelSnapshot } from '../types';
+import type { Channel, ChangeRecord, ChangedField, ChannelSnapshot } from '../types';
 import { HttpError } from '../services/httpClient';
 
 // Mock the API module
@@ -1006,13 +1006,19 @@ describe('useChangeHistory', () => {
       logo_id: 4, tvg_id: 'old.tvg', tvc_guide_stationid: null, epg_data_id: 9, stream_profile_id: null,
     };
 
+    /**
+     * A modal save. `after` is what the PATCH response holds; `submitted` is
+     * what the operator changed, and defaults to every field `after` sets.
+     */
     function modalRecord(
       after: Partial<ChannelSnapshot>,
+      submitted: ChangedField[] = Object.keys(after) as ChangedField[],
     ): Omit<ChangeRecord, 'id' | 'timestamp'> {
       return {
         type: 'channel_metadata_update',
         description: 'Updated Channel 1',
         channelIds: [1],
+        changedFields: submitted,
         before: [modalBefore],
         after: [{ ...modalBefore, ...after }],
       };
@@ -1094,6 +1100,225 @@ describe('useChangeHistory', () => {
 
       const shown = mockOnChannelsRestore.mock.calls[0][0] as Channel[];
       expect(shown[0]).toMatchObject({ id: 1, logo_id: 4 });
+    });
+
+    // Review B1. `after` is the PATCH response, so it also carries whatever
+    // changed on the server since the list loaded. Only what the operator
+    // submitted is theirs to undo.
+    it('undo leaves a number the server changed alone when the operator edited only the logo', async () => {
+      const { updateChannel } = await import('../services/api');
+      const { result } = renderHistory();
+      act(() => result.current.recordChange(modalRecord({ logo_id: 5, channel_number: 107 }, ['logo_id'])));
+
+      await act(async () => { await result.current.undo(); });
+
+      expect(vi.mocked(updateChannel).mock.calls).toEqual([[1, { logo_id: 4 }, undefined]]);
+      const shown = mockOnChannelsRestore.mock.calls[0][0] as Channel[];
+      expect(shown[0].channel_number).toBe(100);
+    });
+
+    it('redo writes only the submitted fields too', async () => {
+      const { updateChannel } = await import('../services/api');
+      const { result } = renderHistory();
+      act(() => result.current.recordChange(modalRecord({ tvg_id: 'new.tvg', epg_data_id: 31 }, ['tvg_id'])));
+      await act(async () => { await result.current.undo(); });
+      vi.mocked(updateChannel).mockClear();
+
+      await act(async () => { await result.current.redo(); });
+
+      expect(vi.mocked(updateChannel).mock.calls).toEqual([[1, { tvg_id: 'new.tvg' }, undefined]]);
+    });
+
+    it('a modal entry that did not record what was submitted writes nothing and keeps the entry', async () => {
+      const { updateChannel } = await import('../services/api');
+      const { result } = renderHistory();
+      const record = modalRecord({ logo_id: 5 });
+      delete record.changedFields;
+      act(() => result.current.recordChange(record));
+
+      await act(async () => { await result.current.undo(); });
+
+      expect(updateChannel).not.toHaveBeenCalled();
+      expect(mockOnError).toHaveBeenCalledWith('Failed to undo: Updated Channel 1');
+      expect(result.current.undoCount).toBe(1);
+    });
+
+    // Review S1. A logo, EPG entry or profile deleted since cannot be put
+    // back, and the entry must not fail on every press.
+    it('undo whose logo was deleted upstream drops the entry and names the logo', async () => {
+      const { updateChannel } = await import('../services/api');
+      const { result } = renderHistory();
+      act(() => result.current.recordChange(modalRecord({ logo_id: 5 })));
+      vi.mocked(updateChannel).mockRejectedValueOnce(new HttpError(
+        'logo_id: Invalid pk "4" - object does not exist.', 400,
+        'logo_id: Invalid pk "4" - object does not exist.',
+      ));
+
+      await act(async () => { await result.current.undo(); });
+
+      expect(mockOnError).toHaveBeenCalledWith(
+        'Could not undo "Updated Channel 1": The logo it restores no longer exists. It was removed from the undo history.',
+      );
+      expect(result.current.undoCount).toBe(0);
+      expect(result.current.redoCount).toBe(0);
+    });
+
+    it('redo whose EPG entry was deleted upstream drops the entry and names the EPG entry', async () => {
+      const { updateChannel } = await import('../services/api');
+      const { result } = renderHistory();
+      act(() => result.current.recordChange(modalRecord({ epg_data_id: 31 })));
+      await act(async () => { await result.current.undo(); });
+      vi.mocked(updateChannel).mockRejectedValueOnce(new HttpError(
+        'epg_data_id: Invalid pk "31" - object does not exist.', 400,
+        'epg_data_id: Invalid pk "31" - object does not exist.',
+      ));
+
+      await act(async () => { await result.current.redo(); });
+
+      expect(mockOnError).toHaveBeenCalledWith(expect.stringContaining('The EPG entry it applies no longer exists.'));
+      expect(result.current.redoCount).toBe(0);
+    });
+
+    it('a 400 that names a field this step did not write keeps the entry', async () => {
+      const { updateChannel } = await import('../services/api');
+      const { result } = renderHistory();
+      act(() => result.current.recordChange(modalRecord({ logo_id: 5 })));
+      vi.mocked(updateChannel).mockRejectedValueOnce(new HttpError(
+        'stream_profile_id: Invalid pk "2" - object does not exist.', 400,
+        'stream_profile_id: Invalid pk "2" - object does not exist.',
+      ));
+
+      await act(async () => { await result.current.undo(); });
+
+      expect(mockOnError).toHaveBeenCalledWith('Failed to undo: Updated Channel 1');
+      expect(result.current.undoCount).toBe(1);
+    });
+  });
+
+  describe('refusals and in-flight records (review S2, N1)', () => {
+    function renderHistory(onServerChanged = vi.fn()) {
+      const rendered = renderHook(() => useChangeHistory({
+        channels: mockChannels,
+        onChannelsRestore: mockOnChannelsRestore,
+        onError: mockOnError,
+        onServerChanged,
+      }));
+      return { ...rendered, onServerChanged };
+    }
+
+    const rename: Omit<ChangeRecord, 'id' | 'timestamp'> = {
+      type: 'channel_name_update',
+      description: 'Renamed',
+      channelIds: [1],
+      changedFields: ['name'],
+      before: [{ id: 1, channel_number: 100, name: 'Old', channel_group_id: 1, streams: [] }],
+      after: [{ id: 1, channel_number: 100, name: 'New', channel_group_id: 1, streams: [] }],
+    };
+
+    beforeEach(async () => {
+      const api = await import('../services/api');
+      vi.mocked(api.updateChannel).mockReset().mockResolvedValue({} as Channel);
+      vi.mocked(api.removeStreamFromChannel).mockReset().mockResolvedValue({} as Channel);
+    });
+
+    it('undo of an inline rename leaves a number the server moved since alone', async () => {
+      // Review B1 for the inline editor: the response carries a renumber
+      // somebody else made after the list loaded. The operator only renamed.
+      const { updateChannel } = await import('../services/api');
+      const { result } = renderHistory();
+      act(() => result.current.recordChange({
+        ...rename,
+        after: [{ ...rename.after[0], channel_number: 107 }],
+      }));
+
+      await act(async () => { await result.current.undo(); });
+
+      expect(vi.mocked(updateChannel).mock.calls).toEqual([[1, { name: 'Old' }, undefined]]);
+    });
+
+    it('a bare proxy 404 is an ordinary failure: the entry stays and nothing reloads', async () => {
+      const { updateChannel } = await import('../services/api');
+      const { result, onServerChanged } = renderHistory();
+      act(() => result.current.recordChange(rename));
+      // What `httpClient` builds from a non-JSON 404 body: no detail.
+      vi.mocked(updateChannel).mockRejectedValueOnce(new HttpError('Not Found', 404));
+
+      await act(async () => { await result.current.undo(); });
+
+      expect(mockOnError).toHaveBeenCalledWith('Failed to undo: Renamed');
+      expect(result.current.undoCount).toBe(1);
+      expect(onServerChanged).not.toHaveBeenCalled();
+    });
+
+    it('a stream step refused partway says part of it may already have been applied', async () => {
+      const { removeStreamFromChannel } = await import('../services/api');
+      const { result } = renderHistory();
+      act(() => result.current.recordChange({
+        type: 'stream_add',
+        description: 'Added streams to 2 channels',
+        channelIds: [1, 2],
+        before: [
+          { id: 1, channel_number: 100, name: 'Channel 1', channel_group_id: 1, streams: [] },
+          { id: 2, channel_number: 200, name: 'Channel 2', channel_group_id: 1, streams: [] },
+        ],
+        after: [
+          { id: 1, channel_number: 100, name: 'Channel 1', channel_group_id: 1, streams: [9] },
+          { id: 2, channel_number: 200, name: 'Channel 2', channel_group_id: 1, streams: [8] },
+        ],
+      }));
+      vi.mocked(removeStreamFromChannel)
+        .mockResolvedValueOnce({} as Channel)
+        .mockRejectedValueOnce(new HttpError('Not found.', 404, 'Not found.'));
+
+      await act(async () => { await result.current.undo(); });
+
+      expect(removeStreamFromChannel).toHaveBeenCalledTimes(2);
+      expect(mockOnError).toHaveBeenCalledWith(
+        'Could not undo "Added streams to 2 channels": A channel or stream it changes no longer exists. '
+        + 'Part of it may already have been applied. It was removed from the undo history.',
+      );
+      expect(result.current.undoCount).toBe(0);
+    });
+
+    it('a change recorded while an undo is in flight survives that undo', async () => {
+      const { updateChannel } = await import('../services/api');
+      const { result } = renderHistory();
+      act(() => result.current.recordChange(rename));
+      let finishWrite!: () => void;
+      vi.mocked(updateChannel).mockImplementationOnce(
+        () => new Promise((resolve) => { finishWrite = () => resolve({} as Channel); }),
+      );
+
+      let undoing!: Promise<void>;
+      act(() => { undoing = result.current.undo(); });
+      act(() => result.current.recordChange({ ...rename, description: 'Recorded meanwhile' }));
+      await act(async () => { finishWrite(); await undoing; });
+
+      expect(result.current.undoCount).toBe(1);
+      expect(result.current.lastChange?.description).toBe('Recorded meanwhile');
+      // A newer change ends the redo line, as recording one always does.
+      expect(result.current.redoCount).toBe(0);
+    });
+
+    it('a change recorded while a redo is in flight survives that redo', async () => {
+      const { updateChannel } = await import('../services/api');
+      const { result } = renderHistory();
+      act(() => result.current.recordChange(rename));
+      await act(async () => { await result.current.undo(); });
+      let finishWrite!: () => void;
+      vi.mocked(updateChannel).mockImplementationOnce(
+        () => new Promise((resolve) => { finishWrite = () => resolve({} as Channel); }),
+      );
+
+      let redoing!: Promise<void>;
+      act(() => { redoing = result.current.redo(); });
+      act(() => result.current.recordChange({ ...rename, description: 'Recorded meanwhile' }));
+      await act(async () => { finishWrite(); await redoing; });
+
+      expect(result.current.undoCount).toBe(2);
+      // The redo's write landed last, so it is the newest entry.
+      expect(result.current.lastChange?.description).toBe('Renamed');
+      expect(result.current.redoCount).toBe(0);
     });
   });
 });
