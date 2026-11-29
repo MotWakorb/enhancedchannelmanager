@@ -172,6 +172,7 @@ Severity is relative to *DBAS import endpoint*, not the whole product.
 | T5 | M3U/API-token restore | Secret field altered to attacker-controlled value | Admin trust: they chose the archive. Mitigation via manifest hash (T4 mechanism) | to-build | Med |
 | T6 | Endpoint authz | Path parameter tampering bypasses category gate | Accept only a whitelist of category keys (reuse `RESTORABLE_SECTIONS`-style registry); reject unknown keys with 400 | to-build | Med |
 | T7 | Audit logging | Post-hoc tampering of `journal.db` entries | Out of scope at this layer; journal tamper-evidence is a separate bead. Note for PO | accepted-risk | Low |
+| T8 | Category decode | A category member that does not parse (corrupt, hand-edited, or `!!python/...` tags from a full `yaml.dump`) is read as an EMPTY category, so a preview shows zero rows and the restore silently skips data the archive carried | Bead `zmcuc`: an unparseable or non-UTF-8 member raises `ArtifactCategoryRefused` (`reason="malformed"`), failing preview and apply in pre-flight before any destination call; only an absent or empty member decodes as empty. On the producer side every category and export is written with `yaml.safe_dump`, so ECM cannot write such tags: an unrepresentable value fails the backup at creation, naming the category. Detail in `docs/security/yaml-import-budgets.md` | built | Med |
 
 ### 3.3 Repudiation
 

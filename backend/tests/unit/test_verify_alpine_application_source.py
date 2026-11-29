@@ -227,6 +227,104 @@ PREVIEW_PREFLIGHT_REFUSAL_ADDED_FILES = (
 )
 
 
+SAFE_YAML_EXPORT_CHANGED_FILES = frozenset(
+    {
+        *VERSION_TOUCHPOINTS,
+        "backend/dbas/restore_artifact.py",
+        "backend/routers/channel_pipeline.py",
+        "backend/routers/dummy_epg.py",
+        "backend/routers/normalization.py",
+        "backend/routers/tags.py",
+        "backend/tasks/dbas_restore.py",
+    }
+)
+
+
+def _before_safe_yaml_export(manifest):
+    key = "safe_yaml_export_update"
+    update = manifest[key]
+    assert update["base_commit"] == "adc75c8e59afd631449bd26b4d02265f09cc696a"
+    assert update["bead"] == "enhancedchannelmanager-zmcuc"
+    assert update["version"] == "0.18.2-0109"
+    assert update["previous_manifest_sha256"] == (
+        "9e752003cbf0d0e21a98258625b1cc38ac5a1e41cca7fa1da2bb84bef2f85844"
+    )
+    assert update["added_files"] == []
+    assert set(update["changed_files"]) == SAFE_YAML_EXPORT_CHANGED_FILES
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_safe_yaml_export_update_preserves_exact_prior_manifest(verifier):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_safe_yaml_export(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert result["safe_yaml_export_update"] == manifest["safe_yaml_export_update"]
+
+
+SYNC_PREVIEW_METRIC_BUSYBOX_ROUTE_CHANGED_FILES = frozenset(
+    {
+        *VERSION_TOUCHPOINTS,
+        "backend/observability.py",
+        "backend/tasks/dbas_sync.py",
+    }
+)
+
+
+def _before_sync_preview_metric_busybox_route(manifest):
+    manifest = _before_safe_yaml_export(manifest)
+    key = "sync_preview_metric_busybox_route_update"
+    update = manifest[key]
+    assert update["base_commit"] == "b7cf2e1070816e545acf6c7590af6503d4c85c5d"
+    assert update["bead"] == "enhancedchannelmanager-szwux"
+    assert update["version"] == "0.18.2-0108"
+    assert update["previous_manifest_sha256"] == (
+        "87c30bb97477b73d5f4797c624bbdeee079fa5a2d85fd8d57451924a96ebaab8"
+    )
+    assert update["added_files"] == []
+    assert set(update["changed_files"]) == SYNC_PREVIEW_METRIC_BUSYBOX_ROUTE_CHANGED_FILES
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_sync_preview_metric_busybox_route_update_preserves_exact_prior_manifest(
+    verifier,
+):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_sync_preview_metric_busybox_route(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert (
+        result["sync_preview_metric_busybox_route_update"]
+        == manifest["sync_preview_metric_busybox_route_update"]
+    )
+
+
 RESTORE_ARTIFACT_POOL_BINDING_CHANGED_FILES = frozenset(
     {
         *VERSION_TOUCHPOINTS,
@@ -241,6 +339,7 @@ RESTORE_ARTIFACT_POOL_BINDING_CHANGED_FILES = frozenset(
 
 
 def _before_restore_artifact_pool_binding(manifest):
+    manifest = _before_sync_preview_metric_busybox_route(manifest)
     key = "restore_artifact_pool_binding_update"
     update = manifest[key]
     assert update["base_commit"] == "6b57874b862f0de9d2de25dcc7980d421adad968"

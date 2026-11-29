@@ -804,15 +804,19 @@ async def export_dummy_epg_profiles_yaml():
             "profiles": export_profiles,
         }
 
-        yaml_str = yaml.dump(export_data, default_flow_style=False, sort_keys=False, allow_unicode=True)
+        # safe_dump: the import reads with the bounded safe loader, which refuses
+        # any !!python tag the full dumper could write (bead …-zmcuc).
+        yaml_str = yaml.safe_dump(export_data, default_flow_style=False, sort_keys=False, allow_unicode=True)
         return PlainTextResponse(
             content=yaml_str,
             media_type="text/yaml",
             headers={"Content-Disposition": "attachment; filename=dummy_epg_profiles.yaml"},
         )
     except Exception as e:
-        logger.warning("[DUMMY-EPG] Failed to export profiles as YAML: %s", e)
-        raise HTTPException(status_code=500, detail=str(e))
+        # Type only, and a fixed detail like the tag and normalization exports:
+        # str(e) can carry profile content (a RepresenterError embeds the value).
+        logger.error("[DUMMY-EPG] Failed to export profiles as YAML (%s)", type(e).__name__)
+        raise HTTPException(status_code=500, detail="Internal server error")
     finally:
         db.close()
 

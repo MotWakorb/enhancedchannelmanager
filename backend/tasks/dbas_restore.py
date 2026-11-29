@@ -459,8 +459,10 @@ class DbasRestoreTask(TaskScheduler):
         except ArtifactCategoryRefused as exc:
             if zf is not None:
                 zf.close()
-            # A category over the structure budget. NO destination call or
-            # importer ran.
+            # A category over the structure budget, or one that does not
+            # parse (…-zmcuc: never read as empty). The same failed result for
+            # preview and apply, so a refused preview offers no Apply. NO
+            # destination call or importer ran.
             return self._fail(started_at, str(exc))
         except Exception:
             if zf is not None:

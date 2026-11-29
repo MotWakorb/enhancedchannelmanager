@@ -888,7 +888,7 @@
     {
       "executable": false,
       "path": "backend/dbas/restore_artifact.py",
-      "sha256": "c34f660cd84692baf9df4a3c086bab3630f4ab29ee8bef1f6a315f44c57dc066",
+      "sha256": "44c86c7de1ac376ecd99f577c2de438483cf2009991551bf6501a5cb91246503",
       "type": "file"
     },
     {
@@ -1014,7 +1014,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "b0f44e4335c2aa82b03490a993ba8efd0dff968c8ba5b18b28167ce54ac27c8b",
+      "sha256": "9e24ada21806f51055054050c662ddd92df10cd7882652aa3f87bcfa7c894d5b",
       "type": "file"
     },
     {
@@ -1056,7 +1056,7 @@
     {
       "executable": false,
       "path": "backend/observability.py",
-      "sha256": "dcc1fa1ce91f890b0c24ae2317e06aa1105c4879876d9ec43f2e79277b2a61d8",
+      "sha256": "88de22719efda062e10cd5b2d66d10a7713c3f3b6c8e6635d7a9602b5583d287",
       "type": "file"
     },
     {
@@ -1140,7 +1140,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "d82a1607e814bc0682c8dab81e7149839736e40072cb6beb4389ecc38753bbff",
+      "sha256": "fea79b1053c367d043950509f0cbfe528c85e112be3c0943239d2a37fb8b0350",
       "type": "file"
     },
     {
@@ -1158,7 +1158,7 @@
     {
       "executable": false,
       "path": "backend/routers/channel_pipeline.py",
-      "sha256": "3367f315f1dc62e95cfa76ee9b4ceab3d113f1c4ac484c395f07d4ad1251615f",
+      "sha256": "d08437030deeaeef35ad4e9cdef0837fdfafa66e87b63889486bd4502c862163",
       "type": "file"
     },
     {
@@ -1182,7 +1182,7 @@
     {
       "executable": false,
       "path": "backend/routers/dummy_epg.py",
-      "sha256": "0af36d89c3e30cb0d150f9fa99df48458cd555b5688aa6265a761a832f8f6c9c",
+      "sha256": "a16e574c465d36039087f4c2f1dd91a5e7dd873b537e80901ba4d959af35cda2",
       "type": "file"
     },
     {
@@ -1242,7 +1242,7 @@
     {
       "executable": false,
       "path": "backend/routers/normalization.py",
-      "sha256": "bdf112b6a185380d5c7f8b334e486e767f93e02a87cf71064be56bf8f40ed532",
+      "sha256": "d0629566a09343d8aabd64cbf4434eda816592afccb2e58c005703af9bc77f9d",
       "type": "file"
     },
     {
@@ -1308,7 +1308,7 @@
     {
       "executable": false,
       "path": "backend/routers/tags.py",
-      "sha256": "96f000a46bc6633fc039fdfd67c6df45746c0b81860052303458d8d7b11458c7",
+      "sha256": "ce634fd76396da3fa6ad2e8e7d2f9430717abb951757e97025797a881019c255",
       "type": "file"
     },
     {
@@ -1608,13 +1608,13 @@
     {
       "executable": false,
       "path": "backend/tasks/dbas_restore.py",
-      "sha256": "17a85ed6ec451a435b667f47f116224410a24c198c867e73b24f27da50158d49",
+      "sha256": "d001cef9e2814ffdb7c7e0688884f8aa450d2beb6b8f838bb23f2f3e7d4b0d38",
       "type": "file"
     },
     {
       "executable": false,
       "path": "backend/tasks/dbas_sync.py",
-      "sha256": "0416e9e305007a0539beb7ab2bc53e893ef16bce31d99f97f0a79fd99a4ead58",
+      "sha256": "c086e6b52b3148e4743c02906e2360235af3f5d127fc26c0e142c944b1e7d78e",
       "type": "file"
     },
     {
@@ -1848,7 +1848,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "00222fdb9a62a235e0d22308fc7b985fa02598cd4c99c5ece2a1bc0c609f6f8d",
+      "sha256": "f2cace383ce7752043ec4e0d73cb56b8bf9337190c33d6e79a026d60ae1ebc98",
       "type": "file"
     },
     {
@@ -7464,5 +7464,39 @@
     "previous_manifest_sha256": "29712430fbf0bb3e01dd7ecb26eb63016e2ee7b26acf5624de40b80a6f40be64",
     "scope": "Bind the DBAS restore artifact to the private restore pool: the run endpoint, stored schedules and config writes refuse artifact_path, the task only reads and deletes a regular non-symlink file inside the pool, a privileged-task registry failure returns 503, and restore-dbas-saved refuses hard-linked saved backups; docs and backend tests are outside the inventoried trees, so only the touched backend sources and the version touchpoints move.",
     "version": "0.18.2-0107"
+  },
+  "sync_preview_metric_busybox_route_update": {
+    "added_files": [],
+    "base_commit": "b7cf2e1070816e545acf6c7590af6503d4c85c5d",
+    "bead": "enhancedchannelmanager-szwux",
+    "changed_files": {
+      "backend/main.py": "b0f44e4335c2aa82b03490a993ba8efd0dff968c8ba5b18b28167ce54ac27c8b",
+      "backend/observability.py": "dcc1fa1ce91f890b0c24ae2317e06aa1105c4879876d9ec43f2e79277b2a61d8",
+      "backend/routers/backup.py": "d82a1607e814bc0682c8dab81e7149839736e40072cb6beb4389ecc38753bbff",
+      "backend/tasks/dbas_sync.py": "0416e9e305007a0539beb7ab2bc53e893ef16bce31d99f97f0a79fd99a4ead58",
+      "frontend/package.json": "00222fdb9a62a235e0d22308fc7b985fa02598cd4c99c5ece2a1bc0c609f6f8d"
+    },
+    "previous_manifest_sha256": "87c30bb97477b73d5f4797c624bbdeee079fa5a2d85fd8d57451924a96ebaab8",
+    "scope": "Count a sync preview that was refused at pre-flight or whose destination could not be read as failed in ecm_sync_runs_total instead of partial, which stays apply-only, and add a sha256- and size-pinned Alpine distfiles mirror as the fallback route for the BusyBox source tarball; scripts, docker files, docs and backend tests are outside the inventoried trees, so only the touched backend sources and the version touchpoints move.",
+    "version": "0.18.2-0108"
+  },
+  "safe_yaml_export_update": {
+    "added_files": [],
+    "base_commit": "adc75c8e59afd631449bd26b4d02265f09cc696a",
+    "bead": "enhancedchannelmanager-zmcuc",
+    "changed_files": {
+      "backend/dbas/restore_artifact.py": "c34f660cd84692baf9df4a3c086bab3630f4ab29ee8bef1f6a315f44c57dc066",
+      "backend/main.py": "0a2c720cd4a1d2fbe76e9b0bf71212e40217f83abe8f4c978a431e50c41931e7",
+      "backend/routers/backup.py": "98d5dbad01d51ad4f23d225d02998252726c640f1a3043d3b00600eae817ca25",
+      "backend/routers/channel_pipeline.py": "3367f315f1dc62e95cfa76ee9b4ceab3d113f1c4ac484c395f07d4ad1251615f",
+      "backend/routers/dummy_epg.py": "0af36d89c3e30cb0d150f9fa99df48458cd555b5688aa6265a761a832f8f6c9c",
+      "backend/routers/normalization.py": "bdf112b6a185380d5c7f8b334e486e767f93e02a87cf71064be56bf8f40ed532",
+      "backend/routers/tags.py": "96f000a46bc6633fc039fdfd67c6df45746c0b81860052303458d8d7b11458c7",
+      "backend/tasks/dbas_restore.py": "17a85ed6ec451a435b667f47f116224410a24c198c867e73b24f27da50158d49",
+      "frontend/package.json": "56ddfedda4fda48da18d2f375309c2c9b6ba4f9441c60441ed64232e63f464fa"
+    },
+    "previous_manifest_sha256": "9e752003cbf0d0e21a98258625b1cc38ac5a1e41cca7fa1da2bb84bef2f85844",
+    "scope": "Write every export YAML dump with yaml.safe_dump (DBAS backup categories, the legacy YAML export, the scheduled YAML backup, and the auto-creation rules, debug bundle, dummy EPG, normalization and tags exports) and dump settings in JSON mode, so an Enum, Path, Decimal or UUID value fails the backup or export loudly instead of writing a !!python tag the restore refuses, and refuse a restore or preview whose category cannot be parsed as YAML instead of restoring it as empty; docs and backend tests are outside the inventoried trees, so only the touched backend sources and the version touchpoints move.",
+    "version": "0.18.2-0109"
   }
 }

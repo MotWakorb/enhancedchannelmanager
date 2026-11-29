@@ -19,7 +19,9 @@ Decode pipeline (validate-before-decode, never the reverse)
 
 2. Per-category YAML (``categories/<section>.yaml``) is parsed and the entity
    list extracted from its ``dispatcharr.<section>`` / ``database.<section>``
-   slice. Each artifact section maps to exactly one :class:`EntityType`.
+   slice. Each artifact section maps to exactly one :class:`EntityType`. A
+   member that is present but does not parse, or exceeds the structure
+   budget, refuses the whole restore (:class:`ArtifactCategoryRefused`).
 
 3. The binary subtree (``binary/logos/<rel>`` + ``binary/metadata.json``) is
    decoded into metadata-only per-logo records. :func:`logo_content_provider`
@@ -58,32 +60,59 @@ logger = logging.getLogger(__name__)
 
 
 class ArtifactCategoryRefused(Exception):
-    """A well-formed category member exceeds the backup structure budget.
+    """A category member is present but cannot be decoded, so the restore stops.
 
-    Unlike a malformed member, which decodes as an empty category, this stops
-    the whole restore before any destination call: an operator must not get a
-    silently partial restore of a category that was really there.
+    Two causes, told apart by ``reason``:
+
+    * ``"limit"``: a well-formed member exceeds the backup structure budget.
+    * ``"malformed"``: the member does not parse as safe YAML, or is not UTF-8
+      (bead ``enhancedchannelmanager-zmcuc``). It used to decode as an EMPTY
+      category, so a preview reported zero rows for a category the archive
+      carried and Apply quietly skipped it.
+
+    Either way the whole restore stops before any destination call: an operator
+    must not get a silently partial restore of a category that was really
+    there. A member that is absent, or present and empty, is not refused.
+    The message is fixed text naming the category; parser detail, which can
+    quote archive content, goes only to the server log as an exception type.
 
     Attributes:
         category: The artifact section name, e.g. ``"channels"``.
+        reason: ``"limit"`` or ``"malformed"``.
     """
 
-    def __init__(self, category: str, exc: YamlSafetyError):
+    def __init__(self, category: str, exc: Exception):
         self.category = category
-        super().__init__(limit_message("Backup category '%s'" % category, "backup", exc))
+        subject = "Backup category '%s'" % category
+        if isinstance(exc, YamlSafetyError):
+            self.reason = "limit"
+            message = limit_message(subject, "backup", exc)
+        else:
+            self.reason = "malformed"
+            message = (
+                "%s could not be read as YAML; the restore was refused rather "
+                "than treating the category as empty" % subject
+            )
+        super().__init__(message)
 
 
 def _load_category_member(zf: zipfile.ZipFile, member: str, section_key: str) -> object:
     """Parse one category member within the backup structure budget.
 
     Raises:
-        ArtifactCategoryRefused: The member exceeds a structure budget.
-        yaml.YAMLError, UnicodeDecodeError: The member is malformed.
+        ArtifactCategoryRefused: The member exceeds a structure budget, or is
+            not valid UTF-8 safe YAML.
     """
     try:
         return safe_load_bounded(zf.read(member).decode("utf-8"), max_nodes=BACKUP_MAX_NODES)
     except YamlSafetyError as exc:
         logger.warning("[DBAS-RESTORE] Category %s refused: %s", section_key, exc)
+        raise ArtifactCategoryRefused(section_key, exc) from exc
+    except (yaml.YAMLError, UnicodeDecodeError) as exc:
+        logger.warning(
+            "[DBAS-RESTORE] Category %s refused: unreadable YAML (%s)",
+            section_key, type(exc).__name__,
+        )
         raise ArtifactCategoryRefused(section_key, exc) from exc
 
 # Artifact layout constants mirror routers.backup (the builder). Kept here as a
@@ -207,7 +236,9 @@ def _decode_categories(zf: zipfile.ZipFile) -> list[PlanCategory]:
 
     Only sections present in :data:`_SECTION_TO_ENTITY` produce a category; a
     section file that is missing, empty, or carries no rows yields an empty
-    category (still listed so the operator sees "0" rather than a gap).
+    category (still listed so the operator sees "0" rather than a gap). A
+    section file that does not parse refuses the restore
+    (:class:`ArtifactCategoryRefused`, raised by :func:`_load_category_member`).
     """
     categories: list[PlanCategory] = []
     names = set(zf.namelist())
@@ -215,16 +246,7 @@ def _decode_categories(zf: zipfile.ZipFile) -> list[PlanCategory]:
         member = "%s/%s.yaml" % (_CATEGORY_DIR, section_key)
         entities: list[dict] = []
         if member in names and _is_safe_member(member):
-            try:
-                parsed = _load_category_member(zf, member, section_key)
-            except (yaml.YAMLError, UnicodeDecodeError) as exc:
-                # A malformed category YAML is a per-category empty (logged), not
-                # a whole-restore crash. Pre-flight still sees a consistent plan.
-                logger.warning(
-                    "[DBAS-RESTORE] Category %s YAML unreadable; treating as empty: %s",
-                    section_key, exc,
-                )
-                parsed = None
+            parsed = _load_category_member(zf, member, section_key)
             entities = _extract_section_entities(parsed, section_key)
         categories.append(PlanCategory(entity_type=entity_type, entities=entities))
     return categories
@@ -263,14 +285,7 @@ def _decode_settings_category(zf: zipfile.ZipFile) -> PlanCategory:
         member = "%s/%s.yaml" % (_CATEGORY_DIR, section_key)
         if member not in names or not _is_safe_member(member):
             continue
-        try:
-            parsed = _load_category_member(zf, member, section_key)
-        except (yaml.YAMLError, UnicodeDecodeError) as exc:
-            logger.warning(
-                "[DBAS-RESTORE] Settings section %s YAML unreadable; treating as empty: %s",
-                section_key, exc,
-            )
-            continue
+        parsed = _load_category_member(zf, member, section_key)
         blob = _extract_section_blob(parsed, section_key)
         if blob:
             entities.append({"section": section_key, "values": blob})
@@ -278,22 +293,16 @@ def _decode_settings_category(zf: zipfile.ZipFile) -> PlanCategory:
 
 
 def _read_category_yaml(zf: zipfile.ZipFile, section_key: str) -> object:
-    """Parse ``categories/<section>.yaml``, or ``None`` when absent/unreadable.
+    """Parse ``categories/<section>.yaml``, or ``None`` when it is absent.
 
-    A malformed member is a logged empty, never a whole-restore crash — the same
-    containment :func:`_decode_categories` applies per category.
+    A member that is present but does not parse refuses the restore
+    (:class:`ArtifactCategoryRefused`), the same rule :func:`_decode_categories`
+    applies per category.
     """
     member = "%s/%s.yaml" % (_CATEGORY_DIR, section_key)
     if member not in set(zf.namelist()) or not _is_safe_member(member):
         return None
-    try:
-        return _load_category_member(zf, member, section_key)
-    except (yaml.YAMLError, UnicodeDecodeError) as exc:
-        logger.warning(
-            "[DBAS-RESTORE] Category %s YAML unreadable; treating as empty: %s",
-            section_key, exc,
-        )
-        return None
+    return _load_category_member(zf, member, section_key)
 
 
 def _decode_ecm_settings_category(zf: zipfile.ZipFile) -> PlanCategory:

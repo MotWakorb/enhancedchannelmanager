@@ -3188,7 +3188,9 @@ async def export_auto_creation_rules_yaml():
 
                 export_data["rules"].append(rule_dict)
 
-            yaml_content = yaml.dump(export_data, default_flow_style=False, sort_keys=False)
+            # safe_dump: the import reads with the bounded safe loader, which
+            # refuses any !!python tag the full dumper could write (…-zmcuc).
+            yaml_content = yaml.safe_dump(export_data, default_flow_style=False, sort_keys=False)
 
             return PlainTextResponse(
                 content=yaml_content,
@@ -5881,7 +5883,9 @@ async def _build_debug_bundle() -> tuple[str, bytes]:
             export_rules["rules"].append(rule_dict)
 
         rule_count = len(rules)
-        yaml_content = yaml.dump(export_rules, default_flow_style=False, sort_keys=False)
+        # safe_dump: /rules/analyze/from-bundle reads this member back with the
+        # bounded safe loader (…-zmcuc).
+        yaml_content = yaml.safe_dump(export_rules, default_flow_style=False, sort_keys=False)
     finally:
         session.close()
 
@@ -6025,7 +6029,7 @@ async def _build_debug_bundle() -> tuple[str, bytes]:
         norm_rule_count = sum(len(v) for v in rules_by_group.values())
     finally:
         norm_session.close()
-    norm_yaml_content = yaml.dump(norm_export, default_flow_style=False, sort_keys=False, allow_unicode=True)
+    norm_yaml_content = yaml.safe_dump(norm_export, default_flow_style=False, sort_keys=False, allow_unicode=True)
 
     # -- 7. channel_groups_diagnostic.json — Channel Manager mismatch diagnosis
     # Run BEFORE logs.txt is captured so [GROUPS-DIAG] lines land in the log dump too.
