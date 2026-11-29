@@ -765,6 +765,139 @@ class TestChannelPipelineEngineRollback:
         assert mock_execution.status == "rolled_back"
         assert mock_execution.rolled_back_at is not None
 
+    def _rollback_numbered(self, mock_get_session, modified):
+        mock_session = MagicMock()
+        mock_get_session.return_value = mock_session
+        mock_execution = MagicMock()
+        mock_execution.status = "completed"
+        mock_execution.mode = "execute"
+        mock_execution.get_created_entities.return_value = []
+        mock_execution.get_modified_entities.return_value = modified
+        _route_rollback_queries(mock_session, mock_execution)
+        return asyncio.get_event_loop().run_until_complete(
+            self.engine.rollback_execution(1)
+        )
+
+    @patch("channel_pipeline_engine.get_session")
+    def test_rollback_restores_a_number_still_where_the_run_left_it(self, mock_get_session):
+        """Bead enhancedchannelmanager-wbqlf: the baseline is the number the run
+        wrote. The channel is read first, and only a match is written back."""
+        self.client.get_channel = AsyncMock(return_value={"id": 3, "channel_number": 120})
+        result = self._rollback_numbered(mock_get_session, [{
+            "type": "channel", "id": 3, "name": "CNN",
+            "previous": {"channel_number": 7}, "written": {"channel_number": 120},
+        }])
+        assert result["success"] is True
+        self.client.get_channel.assert_awaited_once_with(3)
+        self.client.update_channel.assert_awaited_once_with(3, {"channel_number": 7})
+        assert result["skipped_number_restores"] == []
+        assert result["entities_restored"] == 1
+
+    @patch("channel_pipeline_engine.get_session")
+    def test_rollback_matches_the_same_number_read_back_as_a_float(self, mock_get_session):
+        """The comparison is the routes' numbers_match_baseline, so 120 and
+        120.0 are the same number."""
+        self.client.get_channel = AsyncMock(return_value={"id": 3, "channel_number": 120.0})
+        result = self._rollback_numbered(mock_get_session, [{
+            "type": "channel", "id": 3, "name": "CNN",
+            "previous": {"channel_number": 7}, "written": {"channel_number": 120},
+        }])
+        self.client.update_channel.assert_awaited_once_with(3, {"channel_number": 7})
+        assert result["skipped_number_restores"] == []
+
+    @patch("channel_pipeline_engine.get_session")
+    def test_rollback_does_not_overwrite_a_number_changed_since_the_run(self, mock_get_session):
+        self.client.get_channel = AsyncMock(return_value={"id": 3, "channel_number": 555})
+        result = self._rollback_numbered(mock_get_session, [{
+            "type": "channel", "id": 3, "name": "CNN",
+            "previous": {"channel_number": 7}, "written": {"channel_number": 120},
+        }])
+        assert result["success"] is True
+        self.client.update_channel.assert_not_awaited()
+        assert result["skipped_number_restores"] == [{
+            "channelId": 3, "channelName": "CNN", "baselineNumber": 120,
+            "serverNumber": 555, "previousNumber": 7,
+            "reason": "changed_since_run",
+        }]
+        # Review W2: a restore that was skipped is not counted as restored.
+        assert result["entities_restored"] == 0
+
+    @patch("channel_pipeline_engine.get_session")
+    def test_rollback_keeps_the_rest_of_a_restore_whose_number_is_skipped(
+        self, mock_get_session,
+    ):
+        """Only the number is left as found; every other field still restores,
+        and the entity counts as restored because something was written."""
+        self.client.get_channel = AsyncMock(return_value={"id": 3, "channel_number": 555})
+        result = self._rollback_numbered(mock_get_session, [{
+            "type": "channel", "id": 3, "name": "CNN",
+            "previous": {"channel_number": 7, "logo_url": "old.png"},
+            "written": {"channel_number": 120},
+        }])
+        self.client.update_channel.assert_awaited_once_with(3, {"logo_url": "old.png"})
+        assert [s["reason"] for s in result["skipped_number_restores"]] == ["changed_since_run"]
+        assert result["entities_restored"] == 1
+
+    @patch("channel_pipeline_engine.get_session")
+    def test_rollback_of_a_run_recorded_before_the_check_restores_the_number(
+        self, mock_get_session,
+    ):
+        """PO decision 2026-11-29: an execution recorded before the run kept the
+        number it wrote has no baseline, so rollback behaves as it always has:
+        the number is restored, with no read and no skip."""
+        self.client.get_channel = AsyncMock(return_value={"id": 3, "channel_number": 555})
+        result = self._rollback_numbered(mock_get_session, [{
+            "type": "channel", "id": 3, "name": "CNN", "previous": {"channel_number": 7},
+        }])
+        self.client.get_channel.assert_not_awaited()
+        self.client.update_channel.assert_awaited_once_with(3, {"channel_number": 7})
+        assert result["skipped_number_restores"] == []
+        assert result["entities_restored"] == 1
+
+    @patch("channel_pipeline_engine.get_session")
+    def test_rollback_does_not_restore_a_number_it_cannot_read(self, mock_get_session):
+        self.client.get_channel = AsyncMock(side_effect=RuntimeError("unreachable"))
+        result = self._rollback_numbered(mock_get_session, [{
+            "type": "channel", "id": 3, "name": "CNN",
+            "previous": {"channel_number": 7}, "written": {"channel_number": 120},
+        }])
+        self.client.update_channel.assert_not_awaited()
+        assert result["skipped_number_restores"] == [{
+            "channelId": 3, "channelName": "CNN", "baselineNumber": 120,
+            "previousNumber": 7, "reason": "unreadable",
+        }]
+        assert result["entities_restored"] == 0
+
+    @patch("channel_pipeline_engine.get_session")
+    def test_rollback_checks_each_number_write_in_reverse_order(self, mock_get_session):
+        """Two writes to one channel (7 -> 120 -> 130) undo in reverse: each
+        step reads the channel and finds the number the step after it put back."""
+        numbers = iter([130, 120])
+        self.client.get_channel = AsyncMock(
+            side_effect=lambda _id: {"id": 3, "channel_number": next(numbers)},
+        )
+        result = self._rollback_numbered(mock_get_session, [
+            {"type": "channel", "id": 3, "name": "CNN",
+             "previous": {"channel_number": 7}, "written": {"channel_number": 120}},
+            {"type": "channel", "id": 3, "name": "CNN",
+             "previous": {"channel_number": 120}, "written": {"channel_number": 130}},
+        ])
+        assert [c.args for c in self.client.update_channel.await_args_list] == [
+            (3, {"channel_number": 120}), (3, {"channel_number": 7}),
+        ]
+        assert result["skipped_number_restores"] == []
+        assert result["entities_restored"] == 2
+
+    @patch("channel_pipeline_engine.get_session")
+    def test_rollback_of_other_fields_needs_no_number_read(self, mock_get_session):
+        self.client.get_channel = AsyncMock()
+        result = self._rollback_numbered(mock_get_session, [{
+            "type": "channel", "id": 3, "name": "CNN", "previous": {"logo_url": "old.png"},
+        }])
+        self.client.get_channel.assert_not_awaited()
+        self.client.update_channel.assert_awaited_once_with(3, {"logo_url": "old.png"})
+        assert result["skipped_number_restores"] == []
+
     @patch("channel_pipeline_engine.get_session")
     def test_rollback_execution_api_error(self, mock_get_session):
         """Rollback handles API errors gracefully."""

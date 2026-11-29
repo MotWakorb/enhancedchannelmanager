@@ -52,6 +52,7 @@ from channel_pipeline_executor import (
     _action_error,
 )
 from channel_pipeline_sort import sort_channels_by_name
+from channel_number_apply import numbers_match_baseline
 from log_utils import redact_exception, redact_log_diagnostic
 from smart_sort_evaluator import (
     StreamFacts,
@@ -1268,6 +1269,12 @@ class ChannelPipelineEngine:
             # back to the snapshot restore.
             handled, _surgical_touched = await self._journal_driven_unmerge(execution_id)
 
+            # Channel numbers this undo left as found because the channel was
+            # no longer on the number the run wrote, or could not be read
+            # (bead wbqlf). An entity whose whole restore was skipped is not
+            # counted as restored (review W2).
+            skipped_number_restores: list[dict] = []
+            restored_count = len(modified)
             if not handled:
                 # Restore modified entities in REVERSE order (bd-a7okb). Restore is
                 # last-write-wins: _rollback_modified_entity overwrites the channel
@@ -1279,7 +1286,13 @@ class ChannelPipelineEngine:
                 # Reversing makes the earliest snapshot win — restoring the original
                 # — exactly as created-entity teardown is reversed above.
                 for entity in reversed(modified):
-                    await self._rollback_modified_entity(entity)
+                    counted, skipped = await self._rollback_modified_entity(entity)
+                    if not counted:
+                        restored_count -= 1
+                    if skipped is not None:
+                        skipped_number_restores.append(skipped)
+                # Report in run order, the order the user reads the run in.
+                skipped_number_restores.reverse()
 
             # Mark execution as rolled back
             execution.status = "rolled_back"
@@ -1287,14 +1300,15 @@ class ChannelPipelineEngine:
             execution.rolled_back_by = rolled_back_by
             session.commit()
 
-            logger.info("[AUTO-CREATE-ENGINE] Rollback complete: %s created entities removed, %s entities restored", len(created), len(modified))
+            logger.info("[AUTO-CREATE-ENGINE] Rollback complete: %s created entities removed, %s entities restored", len(created), restored_count)
 
             return {
                 "success": True,
                 "execution_id": execution_id,
                 "rule_name": execution.rule_name or f"Execution {execution_id}",
                 "entities_removed": len(created),
-                "entities_restored": len(modified)
+                "entities_restored": restored_count,
+                "skipped_number_restores": skipped_number_restores,
             }
 
         except Exception as e:
@@ -7023,7 +7037,7 @@ class ChannelPipelineEngine:
                 entity_type, entity_id, redact_log_diagnostic(str(e)),
             )
 
-    async def _rollback_modified_entity(self, entity: dict):
+    async def _rollback_modified_entity(self, entity: dict) -> tuple[bool, Optional[dict]]:
         """Rollback a modified entity by restoring its previous state.
 
         WARNING: this is the SNAPSHOT-restore path — it overwrites the channel's
@@ -7031,10 +7045,29 @@ class ChannelPipelineEngine:
         concurrent edit added after the merge. ``_journal_driven_unmerge``
         (jnzst Q4) is the surgical alternative and is preferred when journal
         provenance is available; this remains the fallback when it is not.
+
+        A saved ``channel_number`` is restored only if the channel is still on
+        the number the run wrote (bead wbqlf; see
+        :meth:`_baseline_checked_number_restore`).
+
+        Returns ``(counted, skipped)``: ``counted`` is False only when the
+        number check left nothing of the restore to write, so the caller does
+        not report it as restored (review W2); ``skipped`` is the record of a
+        number left as found, or ``None``.
         """
         entity_type = entity.get("type")
         entity_id = entity.get("id")
         previous = entity.get("previous", {})
+        skipped: Optional[dict] = None
+
+        if (
+            entity_type == "channel"
+            and isinstance(previous, dict)
+            and "channel_number" in previous
+        ):
+            previous, skipped = await self._baseline_checked_number_restore(entity, previous)
+            if skipped is not None and not previous:
+                return False, skipped
 
         try:
             if entity_type == "channel" and previous:
@@ -7045,6 +7078,68 @@ class ChannelPipelineEngine:
                 "[AUTO-CREATE-ENGINE] Failed to restore %s %s: %s",
                 entity_type, entity_id, redact_log_diagnostic(str(e)),
             )
+        return True, skipped
+
+    async def _baseline_checked_number_restore(
+        self, entity: dict, previous: dict,
+    ) -> tuple[dict, Optional[dict]]:
+        """Keep ``channel_number`` in a restore only if the channel is still on
+        the number the run wrote (bead ``enhancedchannelmanager-wbqlf``).
+
+        The jjjnh/dtv8p no-overwrite-after-baseline rule applied to undoing a
+        pipeline run. Rollback is NOT exempt from it the way the run's own
+        same-run number writes are (bead hjtln.6): it can run long after the
+        run, when somebody else may have renumbered the channel.
+
+        The baseline is the number the run's set-channel-number action wrote,
+        recorded on the entity as ``written``. The channel is read just before
+        the restore and compared with ``numbers_match_baseline``, the
+        comparison the HTTP routes use. On a match the number is restored.
+        Otherwise ``channel_number`` is dropped from the restore, the rest of
+        ``previous`` still applies, and a skip record is returned for the
+        result. A channel that cannot be read is treated the same way: the
+        check cannot be made, so the number is not written.
+
+        An entity with no ``written`` record was saved before this check
+        existed. PO decision 2026-11-29: such a run rolls back exactly as it
+        always has, so its number is restored with no read.
+
+        Dispatcharr has no conditional write, so a change landing between this
+        read and the write is still lost. The check narrows that window; it
+        does not close it.
+        """
+        written = entity.get("written")
+        if not isinstance(written, dict) or "channel_number" not in written:
+            return previous, None
+
+        entity_id = entity.get("id")
+        baseline = written["channel_number"]
+        rest = {key: value for key, value in previous.items() if key != "channel_number"}
+        skip = {
+            "channelId": entity_id,
+            "channelName": entity.get("name"),
+            "previousNumber": previous.get("channel_number"),
+            "baselineNumber": baseline,
+        }
+        try:
+            fresh = await self.client.get_channel(entity_id)
+            if not isinstance(fresh, dict) or "channel_number" not in fresh:
+                raise ValueError("channel read carried no channel_number")
+        except Exception as exc:  # noqa: BLE001 - every read failure refuses the number write
+            logger.warning(
+                "[AUTO-CREATE-ENGINE] Not restoring channel %s's number: re-read failed: %s",
+                entity_id, redact_exception(exc),
+            )
+            return rest, {**skip, "reason": "unreadable"}
+        current = fresh.get("channel_number")
+        if numbers_match_baseline(current, baseline):
+            return previous, None
+        logger.warning(
+            "[AUTO-CREATE-ENGINE] Not restoring channel %s's number: it is on %s, "
+            "and the run left it on %s",
+            entity_id, current, baseline,
+        )
+        return rest, {**skip, "serverNumber": current, "reason": "changed_since_run"}
 
     @staticmethod
     def _added_stream_ids(before_value: dict | None, after_value: dict | None) -> list[int]:

@@ -140,3 +140,57 @@ class TestRollbackSuccessWording:
         text = result[0][0].text
         assert "10" in text
         assert "delet" in text.lower()
+
+
+class TestRollbackSkippedNumberRestores:
+    """Bead wbqlf review W1: a channel number the rollback left as found is
+    named in the tool output, not only in the journal."""
+
+    @pytest.mark.asyncio
+    async def test_skipped_number_restores_are_listed(self):
+        from tools.channel_pipeline import register
+        from mcp.server.fastmcp import FastMCP
+
+        mcp = FastMCP("test")
+        register(mcp)
+
+        mock_client = _make_ecm_client_mock(call_endpoint={
+            "success": True,
+            "execution_id": 7,
+            "entities_removed": 0,
+            "entities_restored": 0,
+            "skipped_number_restores": [
+                {"channelId": 3, "channelName": "CNN", "previousNumber": 7,
+                 "baselineNumber": 120, "serverNumber": 555,
+                 "reason": "changed_since_run"},
+                {"channelId": 4, "channelName": "BBC", "previousNumber": 8,
+                 "baselineNumber": 121, "reason": "unreadable"},
+            ],
+        })
+
+        with patch("tools.channel_pipeline.get_ecm_client", return_value=mock_client):
+            result = await mcp.call_tool("rollback_channel_pipeline", {"execution_id": 7})
+
+        text = result[0][0].text
+        assert "2 channel number(s) were left as found" in text
+        assert "CNN (#3): now 555, the run set 120; not put back to 7" in text
+        assert "BBC (#4): could not be read, so it was not put back to 8" in text
+
+    @pytest.mark.asyncio
+    async def test_no_skip_section_when_nothing_was_skipped(self):
+        from tools.channel_pipeline import register
+        from mcp.server.fastmcp import FastMCP
+
+        mcp = FastMCP("test")
+        register(mcp)
+
+        mock_client = _make_ecm_client_mock(call_endpoint={
+            "success": True, "execution_id": 8,
+            "entities_removed": 1, "entities_restored": 0,
+            "skipped_number_restores": [],
+        })
+
+        with patch("tools.channel_pipeline.get_ecm_client", return_value=mock_client):
+            result = await mcp.call_tool("rollback_channel_pipeline", {"execution_id": 8})
+
+        assert "left as found" not in result[0][0].text

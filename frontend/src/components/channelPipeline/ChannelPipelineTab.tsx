@@ -13,6 +13,7 @@ import type {
   FailedChannel,
   EventSyncExecutionSummary,
   SelectedRuleOutcome,
+  SkippedNumberRestore,
 } from '../../types/channelPipeline';
 import {
   isNormalizationWarning,
@@ -43,6 +44,31 @@ import '../ModalBase.css';
 import './ChannelPipelineTab.css';
 
 type FilterMode = 'all' | 'enabled' | 'disabled';
+
+const numberText = (n: number | null | undefined) => (n == null ? 'no number' : String(n));
+
+/**
+ * The notice for channel numbers a rollback left as found (bead wbqlf): one
+ * sentence per channel, saying what it is on now and what was not put back.
+ */
+const describeSkippedNumberRestores = (skipped: SkippedNumberRestore[]): string => {
+  const count = skipped.length;
+  const lines = skipped.map((s) => {
+    const name = s.channelName || `Channel ${s.channelId}`;
+    if (s.reason === 'unreadable') {
+      return `${name} could not be read, so it was not put back to ${numberText(s.previousNumber)}.`;
+    }
+    return (
+      `${name} is now on ${numberText(s.serverNumber)}, not ${numberText(s.baselineNumber)} ` +
+      `as the run left it, so it was not put back to ${numberText(s.previousNumber)}.`
+    );
+  });
+  return (
+    `Rolled back. ${count} channel number${count === 1 ? ' was' : 's were'} left as found, ` +
+    `because restoring ${count === 1 ? 'it' : 'them'} could overwrite somebody else's change: ` +
+    lines.join(' ')
+  );
+};
 
 const getStatusBadgeClass = (status: string) => {
   const map: Record<string, string> = {
@@ -812,8 +838,14 @@ export function ChannelPipelineTab() {
   const handleConfirmRollback = useCallback(async () => {
     if (showRollbackConfirm) {
       try {
-        await rollback(showRollbackConfirm.id);
+        const response = await rollback(showRollbackConfirm.id);
         setShowRollbackConfirm(null);
+        // Bead wbqlf review W1: name every channel number the rollback left
+        // as found, so nobody assumes the old number came back.
+        const skipped = response?.skipped_number_restores ?? [];
+        if (skipped.length > 0) {
+          notifications.warning(describeSkippedNumberRestores(skipped), 'Channel Pipeline');
+        }
         await fetchExecutions();
       } catch (err) {
         notifications.error(err instanceof Error ? err.message : 'Failed to rollback', 'Channel Pipeline');

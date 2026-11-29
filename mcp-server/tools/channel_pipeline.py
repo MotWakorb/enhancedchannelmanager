@@ -19,6 +19,30 @@ from ecm_client import get_ecm_client
 
 logger = logging.getLogger(__name__)
 
+
+def _rollback_number_text(number) -> str:
+    """A channel number as a person writes it: 120.0 reads as 120."""
+    if number is None:
+        return "no number"
+    if isinstance(number, float) and number.is_integer():
+        return str(int(number))
+    return str(number)
+
+
+def _describe_skipped_number_restore(skip: dict) -> str:
+    """One line for a channel number a rollback left as found (bead wbqlf)."""
+    name = skip.get("channelName") or f"Channel {skip.get('channelId')}"
+    label = f"{name} (#{skip.get('channelId')})"
+    previous = _rollback_number_text(skip.get("previousNumber"))
+    if skip.get("reason") == "unreadable":
+        return f"{label}: could not be read, so it was not put back to {previous}"
+    current = _rollback_number_text(skip.get("serverNumber"))
+    baseline = _rollback_number_text(skip.get("baselineNumber"))
+    return (
+        f"{label}: now {current}, the run set {baseline}; not put back to {previous} "
+        f"because somebody else changed it"
+    )
+
 # ---------------------------------------------------------------------------
 # Polling constants for run_channel_pipeline (bd-1wq7z.8).
 # Extracted as module-level names so tests can patch them cheaply.
@@ -1277,6 +1301,12 @@ def register(mcp: FastMCP):
         and this tool surfaces the refusal. The execution's status is left
         unchanged.
 
+        Caveat — channel numbers: a number the run's set-channel-number action
+        wrote is put back only if the channel is still on that number. One that
+        somebody else changed since the run (or that cannot be read) is left as
+        found, and the output lists each such channel. Runs recorded before
+        this check restore the old number as before.
+
         Args:
             execution_id: The execution ID to rollback
         """
@@ -1309,6 +1339,20 @@ def register(mcp: FastMCP):
                     f"sets (streams un-merged)"
                 )
             msg += "."
+            # Bead wbqlf (review W1): a channel number somebody else changed
+            # since the run is left as found. Name each one, so the caller
+            # does not assume the old number came back.
+            skipped = (
+                result.get("skipped_number_restores") or []
+                if isinstance(result, dict) else []
+            )
+            if skipped:
+                msg += (
+                    f"\n{len(skipped)} channel number(s) were left as found, "
+                    f"not restored:"
+                )
+                for skip in skipped:
+                    msg += "\n  - " + _describe_skipped_number_restore(skip)
             return msg
         except Exception as e:
             # The backend converts the engine's no-restore-data refusal into an

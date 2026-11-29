@@ -225,6 +225,12 @@ class ActionResult:
     modified: bool = False  # True if existing entity was modified
     skipped: bool = False  # True if action was skipped (e.g., channel exists)
     previous_state: Optional[dict] = None  # For rollback
+    #: What this action wrote, for fields whose undo must check that the value
+    #: is still the one written before restoring ``previous_state`` (bead
+    #: enhancedchannelmanager-wbqlf: ``channel_number``). Copied onto the
+    #: rollback entity as ``written``. Recording only: the writing action
+    #: itself reads nothing extra and is unchanged.
+    written_state: Optional[dict] = None
     error: Optional[str] = None
     details: list[str] = field(default_factory=list)  # Additional context (normalization, group, etc.)
     deferred: bool = False  # True if action will be retried after EPG refresh
@@ -414,12 +420,15 @@ class ExecutionContext:
             # a change it cannot. The channel's OTHER actions (merges, field
             # updates) still record their own rollback entities independently.
             if result.rollbackable:
-                self.modified_entities.append({
+                entity = {
                     "type": result.entity_type,
                     "id": result.entity_id,
                     "name": result.entity_name,
                     "previous": result.previous_state
-                })
+                }
+                if result.written_state is not None:
+                    entity["written"] = result.written_state
+                self.modified_entities.append(entity)
             elif result.entity_type == "channel" and result.entity_id is not None:
                 # y3m6o.1 review (Finding 3): a modified-but-non-rollbackable
                 # channel change (assign_channel_profile — profile membership
@@ -4205,7 +4214,10 @@ class ActionExecutor:
                 entity_type="channel",
                 entity_id=exec_ctx.current_channel_id,
                 modified=True,
-                previous_state=previous_state
+                previous_state=previous_state,
+                # The baseline rollback checks before restoring the old number
+                # (bead wbqlf). Recording only; this write is unchanged.
+                written_state={"channel_number": channel_number},
             )
         except Exception as e:
             return ActionResult(

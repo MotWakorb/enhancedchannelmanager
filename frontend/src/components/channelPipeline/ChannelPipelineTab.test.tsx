@@ -1972,6 +1972,80 @@ describe('ChannelPipelineTab', () => {
       expect(screen.queryByRole('button', { name: /undo this run/i })).toBeNull();
     });
 
+    // Bead wbqlf review W1: a channel number the rollback left as found (it
+    // was changed since the run, or could not be read) is shown to the user,
+    // not only written to the journal.
+    it('names each channel number the rollback left as found', async () => {
+      const user = userEvent.setup();
+      server.use(
+        http.post('/api/channel-pipeline/executions/:id/rollback', () =>
+          HttpResponse.json({
+            success: true,
+            entities_removed: 0,
+            entities_restored: 0,
+            skipped_number_restores: [
+              {
+                channelId: 3, channelName: 'CNN', previousNumber: 7,
+                baselineNumber: 120, serverNumber: 555, reason: 'changed_since_run',
+              },
+              {
+                channelId: 4, channelName: 'BBC', previousNumber: 8,
+                baselineNumber: 121, reason: 'unreadable',
+              },
+            ],
+            journalRowsUnwritten: 0,
+          }),
+        ),
+      );
+      mockDataStore.channelPipelineExecutions.push(
+        createMockChannelPipelineExecution({ status: 'completed', mode: 'execute' }),
+      );
+
+      renderWithProviders(<ChannelPipelineTab />);
+      await user.click(await screen.findByRole('button', { name: /rollback/i }));
+      await waitFor(() => {
+        expect(screen.getByText(/confirm.*rollback/i)).toBeInTheDocument();
+      });
+      await user.click(screen.getByRole('button', { name: /confirm/i }));
+
+      expect(
+        await screen.findByText(/2 channel numbers were left as found/i),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByText(/CNN is now on 555, not 120 as the run left it, so it was not put back to 7/i),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByText(/BBC could not be read, so it was not put back to 8/i),
+      ).toBeInTheDocument();
+    });
+
+    it('shows no left-as-found notice when every number was restored', async () => {
+      const user = userEvent.setup();
+      server.use(
+        http.post('/api/channel-pipeline/executions/:id/rollback', () =>
+          HttpResponse.json({
+            success: true, entities_removed: 0, entities_restored: 1,
+            skipped_number_restores: [],
+          }),
+        ),
+      );
+      mockDataStore.channelPipelineExecutions.push(
+        createMockChannelPipelineExecution({ status: 'completed', mode: 'execute' }),
+      );
+
+      renderWithProviders(<ChannelPipelineTab />);
+      await user.click(await screen.findByRole('button', { name: /rollback/i }));
+      await waitFor(() => {
+        expect(screen.getByText(/confirm.*rollback/i)).toBeInTheDocument();
+      });
+      await user.click(screen.getByRole('button', { name: /confirm/i }));
+
+      await waitFor(() => {
+        expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+      });
+      expect(screen.queryByText(/left as found/i)).toBeNull();
+    });
+
     it('does not call the rollback API when the confirm dialog is cancelled', async () => {
       const user = userEvent.setup();
       let rollbackCalled = false;
