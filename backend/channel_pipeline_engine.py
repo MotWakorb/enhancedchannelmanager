@@ -1328,6 +1328,7 @@ class ChannelPipelineEngine:
                         skipped_number_restores.append(skipped)
                 # Report in run order, the order the user reads the run in.
                 skipped_number_restores.reverse()
+            skipped_number_restores = self._one_skip_per_channel(skipped_number_restores)
 
             # Mark execution as rolled back
             execution.status = "rolled_back"
@@ -7145,6 +7146,30 @@ class ChannelPipelineEngine:
         return landed, skipped
 
     @staticmethod
+    def _one_skip_per_channel(skips: list[dict]) -> list[dict]:
+        """One skip line per channel, from skips listed in run order.
+
+        A channel the run numbered twice (7 -> 120 -> 130) has two rollback
+        entities, and both are skipped once its number has moved. Reporting
+        both named the intermediate 120 (bead wbqlf confirmation review).
+        The line kept is the channel's LAST record (the run's final number
+        and the reason found for it) with the number from its FIRST record,
+        the one the channel had before the run.
+        """
+        first_previous: dict = {}
+        last: dict = {}
+        for skip in skips:
+            channel_id = skip.get("channelId")
+            first_previous.setdefault(channel_id, skip.get("previousNumber"))
+            last[channel_id] = skip
+        collapsed = []
+        for channel_id, skip in last.items():
+            line = dict(skip)
+            line["previousNumber"] = first_previous[channel_id]
+            collapsed.append(line)
+        return collapsed
+
+    @staticmethod
     def _record_renumber_written(
         results: dict, channel_ids: list, starting_number,
     ) -> None:
@@ -7247,12 +7272,26 @@ class ChannelPipelineEngine:
     def _added_stream_ids(before_value: dict | None, after_value: dict | None) -> list[int]:
         """The stream IDs a single journaled merge ADDED (after - before).
 
-        Reads the ``{"stream_ids": [...]}`` lists ``_journal_merge`` wrote.
+        Reads two shapes:
+
+        * ``{"stream_ids": [...]}`` lists, which ``_journal_merge`` writes for
+          direct runs and event_sync attaches;
+        * ``{"stream_id": n}``, one row per attached stream, which a
+          prepare/commit run writes
+          (``services.pipeline_write_plan.journal_entries_for_plan``). Before
+          this was read, the unmerge of a planned run removed nothing and
+          still marked the run rolled back (bead wbqlf confirmation review).
+
         Order-preserving set difference so a re-add of an already-present id is
         not double-counted. Returns [] when either side is missing/malformed.
         """
         try:
             before = set(before_value.get("stream_ids", []) if before_value else [])
+            if isinstance(after_value, dict) and "stream_ids" not in after_value:
+                single = after_value.get("stream_id")
+                if isinstance(single, int) and not isinstance(single, bool):
+                    return [] if single in before else [single]
+                return []
             after = list(after_value.get("stream_ids", []) if after_value else [])
         except (AttributeError, TypeError):
             return []

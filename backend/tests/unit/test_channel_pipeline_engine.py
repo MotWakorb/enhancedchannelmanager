@@ -996,6 +996,38 @@ class TestChannelPipelineEngineRollback:
         assert result["entities_restored"] == 0
 
     @patch("channel_pipeline_engine.get_session")
+    def test_a_channel_with_two_number_records_is_reported_once(self, mock_get_session):
+        """Confirmation-review nit (wbqlf): 7 -> 120 -> 130, then somebody
+        moved it to 555. One line, with the run's final number (130) and the
+        number before the run (7), not the intermediate 120."""
+        self.client.get_channel = AsyncMock(return_value={"id": 3, "channel_number": 555})
+        result = self._rollback_numbered(mock_get_session, [
+            {"type": "channel", "id": 3, "name": "CNN",
+             "previous": {"channel_number": 7}, "written": {"channel_number": 120}},
+            {"type": "channel", "id": 3, "name": "CNN",
+             "previous": {"channel_number": 120}, "written": {"channel_number": 130}},
+        ])
+        self.client.update_channel.assert_not_awaited()
+        assert result["skipped_number_restores"] == [{
+            "channelId": 3, "channelName": "CNN", "previousNumber": 7,
+            "baselineNumber": 130, "serverNumber": 555, "reason": "changed_since_run",
+        }]
+
+    @patch("channel_pipeline_engine.get_session")
+    def test_a_merge_rollback_reports_a_channel_once(self, mock_get_session):
+        self.engine._journal_driven_unmerge = AsyncMock(return_value=(True, 0))
+        result = _roll_back_entities(self.engine, mock_get_session, [
+            {"type": "channel", "id": 3, "name": "CNN",
+             "previous": {"channel_number": 7}, "written": {"channel_number": 120}},
+            {"type": "channel", "id": 3, "name": "CNN",
+             "previous": {"channel_number": 120}, "written": {"channel_number": 130}},
+        ])
+        assert result["skipped_number_restores"] == [{
+            "channelId": 3, "channelName": "CNN", "previousNumber": 7,
+            "baselineNumber": 130, "reason": "not_restored_merge_rollback",
+        }]
+
+    @patch("channel_pipeline_engine.get_session")
     def test_rollback_of_other_fields_needs_no_number_read(self, mock_get_session):
         self.client.get_channel = AsyncMock()
         result = self._rollback_numbered(mock_get_session, [{
