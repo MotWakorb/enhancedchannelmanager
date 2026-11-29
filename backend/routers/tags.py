@@ -3,6 +3,7 @@ Tags router — tag group and tag management endpoints.
 
 Extracted from main.py (Phase 2 of v0.13.0 backend refactor).
 """
+import asyncio
 import logging
 from typing import Optional
 
@@ -458,7 +459,11 @@ async def import_tags(request: ImportTagsRequest):
     """Import tag groups and tags from YAML."""
     logger.debug("[TAGS] POST /import - overwrite=%s", request.overwrite)
     try:
-        data = safe_load_bounded(request.yaml_content, max_nodes=IMPORT_MAX_NODES)
+        # Pure-Python parse: off the event loop so a large in-budget document
+        # does not stall every other request (bead yx2pn).
+        data = await asyncio.to_thread(
+            safe_load_bounded, request.yaml_content, max_nodes=IMPORT_MAX_NODES
+        )
     except YamlSafetyError as e:
         logger.warning("[TAGS] Import refused: %s", e)
         raise HTTPException(status_code=400, detail=limit_message("Tag import", "import", e))

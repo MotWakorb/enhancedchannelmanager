@@ -2073,8 +2073,13 @@ async def _gather_redacted_categories(
         # ceiling, refusing this parse implies the expanded, alias-free final
         # document is over the ceiling too, so no backup is refused for aliases
         # its written bytes lack.
+        #
+        # The parse, the deep redaction and the measure-and-dump below each walk
+        # a whole category (up to BACKUP_MAX_NODES) in pure Python, so they run
+        # off the event loop (bead yx2pn).
         try:
-            parsed = safe_load_bounded(
+            parsed = await asyncio.to_thread(
+                safe_load_bounded,
                 yaml_text,
                 max_nodes=BACKUP_MAX_NODES,
                 alias_expansion_budget=BACKUP_MAX_NODES,
@@ -2082,7 +2087,8 @@ async def _gather_redacted_categories(
         except YamlSafetyError as exc:
             logger.error("[BACKUP] %s is not restorable: %s", subject, exc)
             raise BackupNotRestorableError(subject, exc, key) from exc
-        redacted = _redact_credentials_deep(
+        redacted = await asyncio.to_thread(
+            _redact_credentials_deep,
             parsed,
             preserve_keys,
             exempt_identity_keys=exempt,
@@ -2109,9 +2115,19 @@ async def _gather_redacted_categories(
                 degraded.append(key)
             if key == "channels":
                 unresolved_epg_links = _count_unresolved_epg_links(section_value)
-        _verify_restorable_export(redacted, subject, key, max_nodes=BACKUP_MAX_NODES)
-        out["%s.yaml" % key] = _safe_dump_export(redacted, subject, key)
+        out["%s.yaml" % key] = await asyncio.to_thread(
+            _verified_category_dump, redacted, subject, key
+        )
     return out, sorted(degraded), unresolved_epg_links
+
+
+def _verified_category_dump(redacted, subject: str, key: str) -> str:
+    """Measure one DBAS category against the backup budget, then dump it.
+
+    Synchronous on purpose: callers run it in a worker thread (bead yx2pn).
+    """
+    _verify_restorable_export(redacted, subject, key, max_nodes=BACKUP_MAX_NODES)
+    return _safe_dump_export(redacted, subject, key)
 
 
 def _logo_basename_key(value) -> str | None:
@@ -6052,6 +6068,27 @@ async def build_yaml_export(
     if dispatcharr_data:
         export_data["dispatcharr"] = dispatcharr_data
 
+    # Redaction, the budget measure and the dump each walk the whole export in
+    # pure Python, so they run off the event loop (bead yx2pn).
+    return await asyncio.to_thread(
+        _finish_yaml_export,
+        export_data,
+        include_credentials=include_credentials,
+        exempt_identity_keys=exempt_identity_keys,
+        verify_restorable=verify_restorable,
+        category=category,
+    )
+
+
+def _finish_yaml_export(
+    export_data: dict,
+    *,
+    include_credentials: bool,
+    exempt_identity_keys: frozenset,
+    verify_restorable: bool,
+    category: Optional[str],
+) -> str:
+    """Redact, verify and dump a gathered export. Runs in a worker thread."""
     if not include_credentials:
         export_data = _redact_credentials_deep(
             export_data, exempt_identity_keys=exempt_identity_keys
@@ -6301,7 +6338,8 @@ async def validate_yaml_export(file: UploadFile = File(...), _admin=RequireAdmin
     logger.info("[BACKUP] YAML validate requested, filename=%s", file.filename)
 
     content = await _read_legacy_yaml_upload(file)
-    data = _parse_yaml_export(content)
+    # Off the event loop (bead yx2pn): up to LEGACY_MAX_NODES of pure Python.
+    data = await asyncio.to_thread(_parse_yaml_export, content)
 
     export_meta = data.get("ecm_export", {})
     sections = []
@@ -6380,7 +6418,8 @@ async def restore_from_yaml(
         )
 
     content = await _read_legacy_yaml_upload(file)
-    data = _parse_yaml_export(content)
+    # Off the event loop (bead yx2pn): up to LEGACY_MAX_NODES of pure Python.
+    data = await asyncio.to_thread(_parse_yaml_export, content)
 
     sections_restored = []
     sections_failed = []
