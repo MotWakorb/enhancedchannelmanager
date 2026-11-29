@@ -2615,7 +2615,15 @@ export function useEditMode({
         setState(createInitialState());
       };
       const hasKnownCreate = tempIdMap.size > 0 || continued !== undefined;
-      const keepPending = trackSettled && !result.success && consolidatedOps.some(op => rewriteOperation(op).length > 0);
+      // An Apply whose settled requests were pruned as they landed keeps its
+      // unsettled operations staged and Edit Mode open when it ends unclean,
+      // whether or not it created channels. A no-create Apply spread over
+      // several requests is pruned that way (rhfvb), so a request that RETURNS
+      // a failure is treated like one that throws: what landed is gone from
+      // the staged list, what did not stays for a retry that sends only it
+      // (bead enhancedchannelmanager-hjtln.3, PO decision 2026-11-29).
+      const keepPending = (trackSettled || multiBatch) && !result.success
+        && consolidatedOps.some(op => rewriteOperation(op).length > 0);
       result.keepEditing = keepPending;
       if (hasKnownCreate && !keepPending) retireCompletedApply();
 

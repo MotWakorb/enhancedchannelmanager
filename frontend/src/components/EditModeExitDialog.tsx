@@ -58,8 +58,12 @@ export function EditModeExitDialog({
               </ul>
             )}
             <p className="edit-mode-dialog-question">
+              {/* Bead hjtln.3: a partial Apply that keeps Edit Mode open says
+                  what is still staged and that a retry sends only that. */}
               {commitFailure.keepEditing
-                ? 'Unresolved changes are still staged. Check the channel list before trying Apply again.'
+                ? commitFailure.applied > 0
+                  ? `The changes that did not apply are still staged, and Edit Mode stays open. Apply again sends only those; the ${commitFailure.applied} that applied are not sent again. Check the channel list before you do.`
+                  : 'The changes that did not apply are still staged, and Edit Mode stays open. Check the channel list before trying Apply again.'
                 : 'Check the channel list before making further changes — the failed operations were not retried.'}
             </p>
           </div>
