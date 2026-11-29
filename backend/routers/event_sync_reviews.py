@@ -64,6 +64,7 @@ from sqlalchemy import delete
 from sqlalchemy.orm import Session
 
 import journal
+import journal_residue
 from auth import RequireAdminIfEnabled, RequireAuthIfEnabled
 from database import get_session
 from dispatcharr_client import get_client
@@ -140,12 +141,16 @@ class AcceptReviewOutcome(BaseModel):
     already_attached: bool = False
     attach_deferred_reason: Optional[str] = None
     superseded_siblings: int = 0
+    # Journal rows this request could not write: the decision row and, when
+    # the attach landed, its merge_stream row (bead ftidn).
+    journalRowsUnwritten: int = 0
 
 
 class RejectReviewOutcome(BaseModel):
     """Flat outcome for POST /{id}/reject."""
 
     status: Literal["rejected"] = "rejected"
+    journalRowsUnwritten: int = 0
 
 
 class BulkDiscardReviewsRequest(BaseModel):
@@ -213,11 +218,12 @@ def _actor_token_id(user) -> str:
 
 
 def _journal_decision(row: EventSyncReview, action_type: str, actor: str,
-                      extra_after: dict | None = None) -> None:
+                      extra_after: dict | None = None) -> bool:
     """Write the decision audit entry (category event_sync).
 
     Best-effort by journal.log_entry's own contract (it logs and returns
-    None on failure) — the DB status flip is the source of truth.
+    None on failure) — the DB status flip is the source of truth. Returns
+    whether the row was written, for the response's journalRowsUnwritten.
     """
     evidence = {}
     try:
@@ -236,22 +242,27 @@ def _journal_decision(row: EventSyncReview, action_type: str, actor: str,
     }
     if extra_after:
         after_value.update(extra_after)
-    journal.log_entry(
-        category="event_sync",
-        action_type=action_type,
-        entity_id=row.id,
-        entity_name=(
-            evidence.get("stream_name") or f"review {row.id}"
+    return journal_residue.note(
+        journal.log_entry(
+            category="event_sync",
+            action_type=action_type,
+            entity_id=row.id,
+            entity_name=(
+                evidence.get("stream_name") or f"review {row.id}"
+            ),
+            description=(
+                f"Review {action_type.replace('review_', '')}: stream "
+                f"'{evidence.get('stream_name', '?')}' ↔ master "
+                f"'{evidence.get('master_channel_name', '?')}' "
+                f"(rule '{evidence.get('rule_name', row.rule_id)}')"
+            ),
+            before_value={"status": REVIEW_STATUS_PENDING},
+            after_value=after_value,
+            user_initiated=True,
         ),
-        description=(
-            f"Review {action_type.replace('review_', '')}: stream "
-            f"'{evidence.get('stream_name', '?')}' ↔ master "
-            f"'{evidence.get('master_channel_name', '?')}' "
-            f"(rule '{evidence.get('rule_name', row.rule_id)}')"
-        ),
-        before_value={"status": REVIEW_STATUS_PENDING},
-        after_value=after_value,
-        user_initiated=True,
+        kind=journal_residue.MUTATION,
+        context=f"{action_type} review {row.id}",
+        log_tag="EVENT-SYNC",
     )
 
 
@@ -384,7 +395,7 @@ async def _verify_and_attach(row: EventSyncReview, evidence: dict) -> AcceptRevi
     # Standard merge_stream journal entry (same shape as the executor's) so
     # journal-driven surgical unmerge covers review-queue attaches, with
     # attach_source distinguishing it from threshold attaches (ti939.3.2).
-    journal.log_entry(
+    merge_row = journal.log_entry(
         category="event_sync",
         action_type="merge_stream",
         entity_id=channel_id,
@@ -414,6 +425,12 @@ async def _verify_and_attach(row: EventSyncReview, evidence: dict) -> AcceptRevi
         },
         user_initiated=True,
     )
+    # The attach landed upstream; this row is what surgical unmerge reads.
+    if not journal_residue.note(
+        merge_row, kind=journal_residue.MUTATION,
+        context=f"merge_stream channel {channel_id} (review {row.id})", log_tag="EVENT-SYNC",
+    ):
+        outcome.journalRowsUnwritten += 1
     outcome.attached = True
     return outcome
 
@@ -664,7 +681,7 @@ async def accept_event_sync_review(
             detail="Internal error persisting review decision",
         )
 
-    _journal_decision(
+    decision_journaled = _journal_decision(
         row, "review_accept", actor,
         extra_after={"superseded_sibling_ids": [s.id for s in siblings]},
     )
@@ -672,6 +689,8 @@ async def accept_event_sync_review(
     evidence = _record_to_dict(row)["evidence"]
     outcome = await _verify_and_attach(row, evidence)
     outcome.superseded_siblings = len(siblings)
+    if not decision_journaled:
+        outcome.journalRowsUnwritten += 1
     logger.info(
         "[EVENT-SYNC] review accept ok: id=%s attached=%s "
         "already_attached=%s deferred=%r superseded=%d actor=%s",
@@ -741,8 +760,8 @@ async def reject_event_sync_review(
             detail="Internal error persisting review decision",
         )
 
-    _journal_decision(row, "review_reject", actor)
+    journaled = _journal_decision(row, "review_reject", actor)
     logger.info(
         "[EVENT-SYNC] review reject ok: id=%s actor=%s", row.id, actor,
     )
-    return RejectReviewOutcome()
+    return RejectReviewOutcome(journalRowsUnwritten=0 if journaled else 1)

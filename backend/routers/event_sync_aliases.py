@@ -24,6 +24,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
 import journal
+import journal_residue
 from config import get_settings, save_settings
 from services.event_sync_matcher import normalize_alias_term
 
@@ -133,7 +134,7 @@ async def update_team_aliases(request: TeamAliasesUpdateRequest):
     updated = current.model_copy(update={"event_sync_team_aliases": stored})
     save_settings(updated)
 
-    journal.log_entry(
+    journaled = journal.log_entry(
         category="event_sync",
         action_type="update",
         entity_name="Event Sync Team Aliases",
@@ -148,4 +149,6 @@ async def update_team_aliases(request: TeamAliasesUpdateRequest):
         "[EVENT-SYNC] Team-alias dictionary updated: %d group(s), %d term(s)",
         len(stored), sum(len(g["terms"]) for g in stored),
     )
-    return {"groups": stored}
+    return journal_residue.respond(
+        {"groups": stored}, [journaled], context="update team aliases", log_tag="EVENT-SYNC",
+    )

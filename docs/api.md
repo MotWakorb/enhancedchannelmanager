@@ -255,7 +255,26 @@ Three properties worth knowing before you write a client against it:
 - **The advisory can be dropped when the response is not an object.** Seven of these endpoints return whatever Dispatcharr answered with. When that is not a JSON object there is nowhere to hang the field, so ECM **omits it** and logs the lost rows rather than inventing a wrapper. A caller cannot distinguish that case from an older build by inspecting the body. Dispatcharr answers with an object on every observed path, so this is a defensive branch rather than an expected one.
 - **The no-op branches report `0` rather than nothing.** `add-stream`, `add-streams` and `remove-stream` return early when the requested state already holds. No write happened, so no row was owed, and the field is still set to `0` so a caller does not have to know which exit it got.
 
-**Sixty-five other journal call sites across twenty-one modules still discard the return value.** That is the deliberate residue of bead `enhancedchannelmanager-ftidn`, not an oversight: the remainder sit on paths with no envelope to extend, paths returning bare lists, and fire-and-forget task-engine paths with no synchronous caller to tell, and each needs its own decision about where the advisory belongs. What has been fixed is the highest-traffic operator surface listed above plus the bulk-commit and group-delete paths. **Do not read a `journalRowsUnwritten: 0` from one of these endpoints as a statement about the journal's reliability generally.** On any endpoint not in the table above, a missing journal row is still silent.
+**The other request handlers that journal a change carry it too** (bead `enhancedchannelmanager-ftidn`, second pass). Same field, same rules, on the object the endpoint already returned; nothing else in the body changes:
+
+| Router | Endpoints |
+|-|-|
+| M3U | `POST /api/m3u/accounts`, `PUT` and `PATCH /api/m3u/accounts/{id}`, `DELETE /api/m3u/accounts/{id}`, `POST /api/m3u/upload`, `PATCH /api/m3u/accounts/{id}/group-settings`, `POST /api/m3u/accounts/{id}/group-auto-sync-toggle` (changed outcome), `POST`/`PATCH`/`DELETE /api/m3u/server-groups[/{id}]`, `PUT /api/m3u/digest/settings` |
+| EPG | `POST /api/epg/sources`, `PATCH` and `DELETE /api/epg/sources/{id}`, `POST` and `DELETE /api/epg/sources/{id}/sd-lineups`, `POST /api/epg/channels/{id}/link` |
+| Auto-creation | `POST /api/auto-creation/rules`, `PUT` and `DELETE /api/auto-creation/rules/{id}`, `POST /api/auto-creation/rules/bulk-update`, `POST /api/auto-creation/rules/{id}/duplicate`, `POST /api/auto-creation/run/commit` (on the `202`), `POST /api/auto-creation/reset-circuit-breaker`, `POST /api/auto-creation/executions/{id}/rollback`, `POST /api/auto-creation/executions/{id}/restore-snapshot`, `POST /api/auto-creation/import/yaml` |
+| Other | `DELETE /api/channel-groups/orphaned` (when something was deleted), `POST` and `PATCH /api/cloud-targets[/{id}]`, `POST` and `PUT /api/sync-targets[/{id}]`, `POST /api/settings`, `POST /api/normalization/apply-to-channels` (execute), `PUT /api/event-sync/team-aliases`, `POST /api/event-sync-exclusions`, `POST /api/event-sync-reviews/{id}/accept` and `/reject` |
+
+The partial channel-profile clear on `PATCH /api/m3u/accounts/{id}/group-settings` is a `503` with a string `detail`; when its breadcrumb row is lost the detail says so in a sentence instead.
+
+**Three deletes answer `204` with no body and cannot carry it:** `DELETE /api/cloud-targets/{id}`, `DELETE /api/sync-targets/{id}` and `DELETE /api/event-sync-exclusions/{id}`. A lost row there is logged at ERROR by identifier only. How a body-free response should advise is an open decision, not a settled one.
+
+**Paths with no caller follow the PO split of 2026-08-16** (`backend/journal_residue.py`):
+
+- **A task run's own lifecycle rows** (start, cancel, fail, complete, error) and other rows recording what ECM itself did (a skipped run, a failed upload, an insecure-TLS audit row) are counted on the run's `TaskExecution` row. `GET /api/tasks/{id}/history` entries carry `journal_rows_unwritten` (int, always present, `0` normally). The task is not failed and no alert is raised for them.
+- **A row recording a change the run made** (a smart-sort reorder after a probe, a pruned backup, a landed cloud upload, an applied cross-instance sync) also counts there, and **amends the run's one completion alert**: a success becomes "Completed with Warnings" and the message gains a sentence saying how many rows were lost. A task that suppressed its own completion alert gets one warning for this. The same change made outside any task run raises one warning notification of its own. The M3U and EPG refresh pollers amend their own completion alert the same way.
+- Viewer watch start/stop rows in `bandwidth_tracker.py` are observational and have no run to carry a count; a lost one is logged by `journal.py` at ERROR, and nothing else.
+
+**Do not read `journalRowsUnwritten: 0` as a statement about the journal's reliability generally.** It describes the one request it rode on.
 
 ### `numberingRecovery`: what to do by hand
 

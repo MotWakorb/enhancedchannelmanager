@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 from urllib.parse import urlparse, urlunparse
 
 import journal
+import journal_residue
 from auth import (
     RequireAdminIfEnabled,
     RequireHumanAdminForOutboundPolicy,
@@ -1457,13 +1458,14 @@ async def update_settings(
     # other field in this handler journals today, so this introduces the
     # "settings" journal category — category is a free-text String(20)
     # column (backend/models.py), not an enum, so a new value is safe.
+    settings_journaled: list = []
     if new_settings.allow_multi_provider_auto_sync != current_settings.allow_multi_provider_auto_sync:
         logger.info(
             "[SETTINGS] allow_multi_provider_auto_sync changed: %s -> %s",
             current_settings.allow_multi_provider_auto_sync,
             new_settings.allow_multi_provider_auto_sync,
         )
-        journal.log_entry(
+        settings_journaled.append(journal.log_entry(
             category="settings",
             action_type="update",
             entity_name="allow_multi_provider_auto_sync",
@@ -1474,7 +1476,7 @@ async def update_settings(
             ),
             before_value={"allow_multi_provider_auto_sync": current_settings.allow_multi_provider_auto_sync},
             after_value={"allow_multi_provider_auto_sync": new_settings.allow_multi_provider_auto_sync},
-        )
+        ))
 
     # Update prober's parallel probing settings without requiring restart
     if (new_settings.parallel_probing_enabled != current_settings.parallel_probing_enabled or
@@ -1584,12 +1586,12 @@ async def update_settings(
             logger.info("[SETTINGS] Updated prober settings: %s", ", ".join(changed))
 
     logger.info("[SETTINGS] Settings saved successfully - configured: %s, auth_changed: %s, server_changed: %s", new_settings.is_configured(), auth_changed, server_changed)
-    return {
+    return journal_residue.respond({
         "status": "saved",
         "configured": new_settings.is_configured(),
         "server_changed": server_changed,
         "restart_required": restart_required,
-    }
+    }, settings_journaled, context="update settings", log_tag="SETTINGS")
 
 
 @router.post("/test")

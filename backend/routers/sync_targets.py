@@ -43,6 +43,7 @@ from cloud_storage.crypto import encrypt_credentials, decrypt_credentials
 from database import get_session
 from export_models import SyncTarget
 import journal
+import journal_residue
 
 logger = logging.getLogger(__name__)
 
@@ -428,7 +429,7 @@ async def create_sync_target(
         db.commit()
         db.refresh(target)
 
-        journal.log_entry(
+        journaled = journal.log_entry(
             category="sync",
             action_type="create",
             entity_name=target.name,
@@ -437,7 +438,10 @@ async def create_sync_target(
         )
         logger.info("[SYNC] Created sync target id=%s name=%s", target.id, target.name)
         _ensure_sync_task_best_effort(target.id, target.name)
-        return _serialize(target, plaintext_creds=req.credentials)
+        return journal_residue.respond(
+            _serialize(target, plaintext_creds=req.credentials), [journaled],
+            context=f"create sync target {target.id}", log_tag="SYNC",
+        )
     except HTTPException:
         raise
     except Exception as e:
@@ -589,7 +593,7 @@ async def update_sync_target(
         db.commit()
         db.refresh(target)
 
-        journal.log_entry(
+        journaled = journal.log_entry(
             category="sync",
             action_type="update",
             entity_name=target.name,
@@ -601,7 +605,10 @@ async def update_sync_target(
         _ensure_sync_task_best_effort(target.id, target.name)
         # Mask the just-written plaintext when credentials were supplied; else
         # decrypt-and-mask the stored ciphertext.
-        return _serialize(target, plaintext_creds=req.credentials if req.credentials is not None else None)
+        return journal_residue.respond(
+            _serialize(target, plaintext_creds=req.credentials if req.credentials is not None else None),
+            [journaled], context=f"update sync target {target_id}", log_tag="SYNC",
+        )
     except HTTPException:
         raise
     except Exception as e:
@@ -633,12 +640,19 @@ async def delete_sync_target(
         db.delete(target)
         db.commit()
 
-        journal.log_entry(
-            category="sync",
-            action_type="delete",
-            entity_name=name,
-            description=f"Deleted sync target '{name}'",
-            entity_id=target_id,
+        # Body-free 204: logged by identifier only; how a 204 should advise
+        # is an open PO question (bead ftidn).
+        journal_residue.note(
+            journal.log_entry(
+                category="sync",
+                action_type="delete",
+                entity_name=name,
+                description=f"Deleted sync target '{name}'",
+                entity_id=target_id,
+            ),
+            kind=journal_residue.MUTATION,
+            context=f"delete sync target {target_id} (204, no body)",
+            log_tag="SYNC",
         )
         logger.info("[SYNC] Deleted sync target id=%s name=%s", target_id, name)
         _remove_sync_task_best_effort(target_id)

@@ -34,6 +34,7 @@ from epg_matching import (
     find_shared_epg_links,
 )
 import journal
+import journal_residue
 from concurrency import run_cpu_bound
 from services.epg_migration import (
     PREVIEW_ISSUER,
@@ -150,7 +151,7 @@ async def create_epg_source(request: Request):
         elapsed_ms = (time.time() - start) * 1000
 
         # Log to journal
-        journal.log_entry(
+        journaled = journal.log_entry(
             category="epg",
             action_type="create",
             entity_id=result.get("id"),
@@ -160,7 +161,9 @@ async def create_epg_source(request: Request):
         )
 
         logger.info("[EPG] Created EPG source id=%s name='%s' in %.1fms", result.get("id"), result.get("name"), elapsed_ms)
-        return result
+        return journal_residue.respond(
+            result, [journaled], context=f"create epg source {result.get('id')}", log_tag="EPG",
+        )
     except HTTPException:
         raise
     except Exception as e:
@@ -190,7 +193,7 @@ async def update_epg_source(source_id: int, request: Request):
         elapsed_ms = (time.time() - start) * 1000
 
         # Log to journal
-        journal.log_entry(
+        journaled = journal.log_entry(
             category="epg",
             action_type="update",
             entity_id=source_id,
@@ -208,7 +211,9 @@ async def update_epg_source(source_id: int, request: Request):
         cache.invalidate_prefix("epg_match:")
 
         logger.info("[EPG] Updated EPG source id=%s name='%s' in %.1fms", source_id, result.get("name"), elapsed_ms)
-        return result
+        return journal_residue.respond(
+            result, [journaled], context=f"update epg source {source_id}", log_tag="EPG",
+        )
     except HTTPException:
         raise
     except Exception as e:
@@ -237,7 +242,7 @@ async def delete_epg_source(source_id: int):
         elapsed_ms = (time.time() - start) * 1000
 
         # Log to journal
-        journal.log_entry(
+        journaled = journal.log_entry(
             category="epg",
             action_type="delete",
             entity_id=source_id,
@@ -252,7 +257,9 @@ async def delete_epg_source(source_id: int):
         cache.invalidate_prefix("epg_match:")
 
         logger.info("[EPG] Deleted EPG source id=%s name='%s' in %.1fms", source_id, source_name, elapsed_ms)
-        return {"status": "deleted"}
+        return journal_residue.respond(
+            {"status": "deleted"}, [journaled], context=f"delete epg source {source_id}", log_tag="EPG",
+        )
     except HTTPException:
         raise
     except Exception as e:
@@ -308,7 +315,7 @@ async def add_sd_lineup(source_id: int, request: SDLineupRequest):
     client = get_client()
     try:
         result = await client.add_sd_lineup(source_id, request.lineup)
-        journal.log_entry(
+        journaled = journal.log_entry(
             category="epg",
             action_type="update",
             entity_id=source_id,
@@ -317,7 +324,9 @@ async def add_sd_lineup(source_id: int, request: SDLineupRequest):
             after_value={"lineup": request.lineup},
         )
         logger.info("[EPG] Added SD lineup '%s' to source %s", request.lineup, source_id)
-        return result
+        return journal_residue.respond(
+            result, [journaled], context=f"add sd lineup to source {source_id}", log_tag="EPG",
+        )
     except Exception as e:
         mapped = upstream_http_exception(e)
         if mapped is not None:
@@ -334,7 +343,7 @@ async def delete_sd_lineup(source_id: int, request: SDLineupRequest):
     client = get_client()
     try:
         result = await client.delete_sd_lineup(source_id, request.lineup)
-        journal.log_entry(
+        journaled = journal.log_entry(
             category="epg",
             action_type="update",
             entity_id=source_id,
@@ -343,7 +352,9 @@ async def delete_sd_lineup(source_id: int, request: SDLineupRequest):
             before_value={"lineup": request.lineup},
         )
         logger.info("[EPG] Removed SD lineup '%s' from source %s", request.lineup, source_id)
-        return result
+        return journal_residue.respond(
+            result, [journaled], context=f"remove sd lineup from source {source_id}", log_tag="EPG",
+        )
     except Exception as e:
         mapped = upstream_http_exception(e)
         if mapped is not None:
@@ -437,12 +448,19 @@ async def _poll_epg_refresh_completion(source_id: int, source_name: str, initial
                 wait_duration = (datetime.utcnow() - wait_start).total_seconds()
                 logger.info("[EPG-REFRESH] '%s' refresh complete in %.1fs", source_name, wait_duration)
 
-                journal.log_entry(
-                    category="epg",
-                    action_type="refresh",
-                    entity_id=source_id,
-                    entity_name=source_name,
-                    description=f"Refreshed EPG source '{source_name}' in {wait_duration:.1f}s",
+                # The refresh landed and nobody is waiting on a response: a
+                # lost row amends this path's own alert (bead ftidn, rule 2).
+                refresh_journaled = journal_residue.note(
+                    journal.log_entry(
+                        category="epg",
+                        action_type="refresh",
+                        entity_id=source_id,
+                        entity_name=source_name,
+                        description=f"Refreshed EPG source '{source_name}' in {wait_duration:.1f}s",
+                    ),
+                    kind=journal_residue.MUTATION,
+                    context=f"epg refresh source {source_id}",
+                    log_tag="EPG-REFRESH",
                 )
 
                 # Bust cached /match responses (bd-41pcv): this is the point
@@ -452,10 +470,14 @@ async def _poll_epg_refresh_completion(source_id: int, source_name: str, initial
                 # pre-refresh cached response.
                 get_cache().invalidate_prefix("epg_match:")
 
+                alert_type, alert_message = journal_residue.amend_alert(
+                    refresh_journaled, "success",
+                    f"Successfully refreshed EPG source '{source_name}' in {wait_duration:.1f}s",
+                )
                 await send_alert(
                     title=f"EPG Refresh: {source_name}",
-                    message=f"Successfully refreshed EPG source '{source_name}' in {wait_duration:.1f}s",
-                    notification_type="success",
+                    message=alert_message,
+                    notification_type=alert_type,
                     source="EPG Refresh",
                     metadata={"source_id": source_id, "source_name": source_name, "duration": wait_duration},
                     alert_category="epg_refresh",
@@ -467,12 +489,17 @@ async def _poll_epg_refresh_completion(source_id: int, source_name: str, initial
                 wait_duration = (datetime.utcnow() - wait_start).total_seconds()
                 logger.info("[EPG-REFRESH] '%s' - assuming complete after %.0fs (no timestamp field)", source_name, wait_duration)
 
-                journal.log_entry(
-                    category="epg",
-                    action_type="refresh",
-                    entity_id=source_id,
-                    entity_name=source_name,
-                    description=f"Refreshed EPG source '{source_name}'",
+                refresh_journaled = journal_residue.note(
+                    journal.log_entry(
+                        category="epg",
+                        action_type="refresh",
+                        entity_id=source_id,
+                        entity_name=source_name,
+                        description=f"Refreshed EPG source '{source_name}'",
+                    ),
+                    kind=journal_residue.MUTATION,
+                    context=f"epg refresh source {source_id}",
+                    log_tag="EPG-REFRESH",
                 )
 
                 # Bust cached /match responses (bd-41pcv) — same reasoning as
@@ -480,10 +507,14 @@ async def _poll_epg_refresh_completion(source_id: int, source_name: str, initial
                 # the source has no updated_at field to compare.
                 get_cache().invalidate_prefix("epg_match:")
 
+                alert_type, alert_message = journal_residue.amend_alert(
+                    refresh_journaled, "success",
+                    f"EPG source '{source_name}' refresh completed",
+                )
                 await send_alert(
                     title=f"EPG Refresh: {source_name}",
-                    message=f"EPG source '{source_name}' refresh completed",
-                    notification_type="success",
+                    message=alert_message,
+                    notification_type=alert_type,
                     source="EPG Refresh",
                     metadata={"source_id": source_id, "source_name": source_name},
                     alert_category="epg_refresh",
@@ -2116,7 +2147,7 @@ async def link_channel_to_epg(channel_id: int, request: EPGLinkRequest):
         # uses: PATCH the channel's epg_data_id.
         result = await client.update_channel(channel_id, {"epg_data_id": epg_data_id})
 
-        journal.log_entry(
+        journaled = journal.log_entry(
             category="channel",
             action_type="update",
             entity_id=channel_id,
@@ -2128,7 +2159,9 @@ async def link_channel_to_epg(channel_id: int, request: EPGLinkRequest):
         logger.info(
             "[EPG-LINK] Linked channel=%s -> epg_data_id=%s", channel_id, epg_data_id,
         )
-        return result
+        return journal_residue.respond(
+            result, [journaled], context=f"link channel {channel_id} to epg", log_tag="EPG-LINK",
+        )
 
     except HTTPException:
         raise

@@ -18,6 +18,7 @@ import os
 import re
 
 import journal
+import journal_residue
 import safe_regex
 
 import httpx
@@ -3148,17 +3149,24 @@ class StreamProber:
                                     reason_strs.append(f"{len(names)} {label}")
                                 desc_parts.append(f"({', '.join(reason_strs)} deprioritized)")
 
-                            journal.log_entry(
-                                category="channel",
-                                action_type="smart_sort",
-                                entity_id=channel_id,
-                                entity_name=channel_name,
-                                description=" ".join(desc_parts),
-                                before_value={"streams": [s["name"] for s in streams_before]},
-                                after_value={
-                                    "streams": [s["name"] for s in streams_after],
-                                    "deprioritized": deprioritized,
-                                },
+                            # The reorder already landed upstream; a lost row is
+                            # an unrecorded change (bead ftidn, rule 2).
+                            await journal_residue.note_mutation(
+                                journal.log_entry(
+                                    category="channel",
+                                    action_type="smart_sort",
+                                    entity_id=channel_id,
+                                    entity_name=channel_name,
+                                    description=" ".join(desc_parts),
+                                    before_value={"streams": [s["name"] for s in streams_before]},
+                                    after_value={
+                                        "streams": [s["name"] for s in streams_after],
+                                        "deprioritized": deprioritized,
+                                    },
+                                ),
+                                context=f"smart_sort channel {channel_id}",
+                                log_tag="STREAM-PROBE-SORT",
+                                source="stream_probe",
                             )
 
                             reordered.append({
@@ -3303,13 +3311,18 @@ class StreamProber:
                     reason_strs.append(f"{len(names)} {label}")
                 desc_parts.append(f"({', '.join(reason_strs)} deprioritized)")
 
-            journal.log_entry(
-                category="channel",
-                action_type="smart_sort",
-                entity_id=channel_id,
-                entity_name=channel_name,
-                description=" ".join(desc_parts),
-                after_value={"deprioritized": deprioritized} if deprioritized else None,
+            await journal_residue.note_mutation(
+                journal.log_entry(
+                    category="channel",
+                    action_type="smart_sort",
+                    entity_id=channel_id,
+                    entity_name=channel_name,
+                    description=" ".join(desc_parts),
+                    after_value={"deprioritized": deprioritized} if deprioritized else None,
+                ),
+                context=f"smart_sort channel {channel_id}",
+                log_tag="STREAM-PROBE-SORT",
+                source="stream_probe",
             )
             reordered.append({
                 "channel_id": channel_id,

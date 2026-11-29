@@ -19,6 +19,7 @@ from typing import Optional
 from sqlalchemy import and_, or_
 
 import journal
+import journal_residue
 from database import get_session
 from log_throttle import should_log
 from models import TaskExecution
@@ -684,6 +685,40 @@ class TaskEngine:
         """Get list of currently running task IDs."""
         return list(self._active_tasks)
 
+    def _persist_journal_residue(
+        self,
+        task_id: str,
+        execution_id: Optional[int],
+        residue: "journal_residue.RunResidue",
+    ) -> None:
+        """Record the run's unwritten journal rows on its TaskExecution row.
+
+        RULE 1 of the ftidn split: the artifact that already exists for the
+        run carries the count, as ``details.journal_rows_unwritten`` (surfaced
+        by ``TaskExecution.to_dict`` as a top-level ``journal_rows_unwritten``,
+        ``0`` when absent). A clean run writes nothing extra. A failure here is
+        logged and swallowed: the run's outcome is already settled, and the
+        rows themselves were logged at ERROR when they were lost.
+        """
+        if not execution_id or not residue.total:
+            return
+        try:
+            session = get_session()
+            try:
+                execution = session.query(TaskExecution).get(execution_id)
+                if execution:
+                    details = json.loads(execution.details) if execution.details else {}
+                    details["journal_rows_unwritten"] = residue.total
+                    execution.details = json.dumps(details)
+                    session.commit()
+            finally:
+                session.close()
+        except Exception as e:  # noqa: BLE001 - the run is settled; report and move on
+            logger.error(
+                "[%s] Could not record %s unwritten journal row(s) on execution %s: %s",
+                task_id, residue.total, execution_id, type(e).__name__,
+            )
+
     async def _notify_task_result(
         self,
         task_name: str,
@@ -1125,6 +1160,50 @@ class TaskEngine:
         invocation_config = None
         validation_result = None
 
+        # Journal rows this run could not write (bead
+        # enhancedchannelmanager-ftidn, PO split of 2026-08-16). The five
+        # lifecycle rows below are RULE 1: counted here, persisted on the
+        # TaskExecution row as ``journal_rows_unwritten``, logged at ERROR, and
+        # never alerted on. A row recording an upstream MUTATION the run made
+        # is RULE 2: it is counted here too (``journal_residue.note_mutation``
+        # finds this run through a context variable) and amends the run's one
+        # completion alert below.
+        residue, residue_token = journal_residue.open_run()
+
+        def journal_lifecycle(action_type: str, **row) -> None:
+            journal_residue.note(
+                log_entry(action_type=action_type, **row),
+                kind=journal_residue.LIFECYCLE,
+                context=f"task {task_id} {action_type} (execution {execution_id})",
+                log_tag=task_id,
+            )
+
+        def amend_for_mutation_residue(
+            notification_type: str, title: str, message: str,
+        ) -> tuple[str, str, str]:
+            """The run's ONE completion alert, carrying any lost mutation rows."""
+            if not residue.mutation:
+                return notification_type, title, message
+            if notification_type not in ("warning", "error"):
+                notification_type = "warning"
+                title = f"Task Completed with Warnings: {instance.task_name}"
+            line = journal_residue.mutation_alert_line(residue.mutation)
+            return notification_type, title, f"{message}\n\n{line}"
+
+        async def notify(notification_type: str, title: str, message: str, result_) -> None:
+            notification_type, title, message = amend_for_mutation_residue(
+                notification_type, title, message,
+            )
+            await self._notify_task_result(
+                task_name=instance.task_name,
+                task_id=task_id,
+                notification_type=notification_type,
+                title=title,
+                message=message,
+                result=result_,
+                alert_category=alert_category,
+            )
+
         try:
             # Registry instances are long-lived singletons. Treat run parameters
             # as an overlay on their hydrated persisted/default configuration,
@@ -1228,9 +1307,9 @@ class TaskEngine:
                 )
 
             # Log task start to journal
-            log_entry(
+            journal_lifecycle(
+                "start",
                 category="task",
-                action_type="start",
                 entity_name=instance.task_name,
                 description=f"Started {instance.task_name} ({triggered_by})",
                 entity_id=execution_id,
@@ -1297,9 +1376,9 @@ class TaskEngine:
             # while its history row said ``failed``.
             outcome = task_outcome(result)
             if outcome is TaskOutcome.CANCELLED:
-                log_entry(
+                journal_lifecycle(
+                    "cancel",
                     category="task",
-                    action_type="cancel",
                     entity_name=instance.task_name,
                     description=f"Cancelled {instance.task_name}: {result.success_count} completed before cancellation",
                     entity_id=execution_id,
@@ -1331,20 +1410,18 @@ class TaskEngine:
                         + (f", {result.skipped_count} skipped" if result.skipped_count > 0 else "")
                         + f" (out of {result.total_items} total)"
                     )
-                await self._notify_task_result(
-                    task_name=instance.task_name,
-                    task_id=task_id,
-                    notification_type=completion_notification_type(result),
-                    title=f"Task Cancelled: {instance.task_name}",
-                    message=cancel_msg,
-                    result=result,
-                    alert_category=alert_category,
+                self._persist_journal_residue(task_id, execution_id, residue)
+                await notify(
+                    completion_notification_type(result),
+                    f"Task Cancelled: {instance.task_name}",
+                    cancel_msg,
+                    result,
                 )
             elif outcome is TaskOutcome.ERROR:
                 logger.error("[%s] Task failed: %s (error=%s)", task_id, result.message, result.error)
-                log_entry(
+                journal_lifecycle(
+                    "fail",
                     category="task",
-                    action_type="fail",
                     entity_name=instance.task_name,
                     description=f"Failed {instance.task_name}: {result.error or result.message}",
                     entity_id=execution_id,
@@ -1357,14 +1434,12 @@ class TaskEngine:
                     },
                     user_initiated=(triggered_by == "manual"),
                 )
-                await self._notify_task_result(
-                    task_name=instance.task_name,
-                    task_id=task_id,
-                    notification_type=completion_notification_type(result),
-                    title=f"Task Failed: {instance.task_name}",
-                    message=_error_task_completion_message(task_id, result),
-                    result=result,
-                    alert_category=alert_category,
+                self._persist_journal_residue(task_id, execution_id, residue)
+                await notify(
+                    completion_notification_type(result),
+                    f"Task Failed: {instance.task_name}",
+                    _error_task_completion_message(task_id, result),
+                    result,
                 )
             else:
                 # SUCCESS or WARNING — the run reached the end and left real,
@@ -1422,9 +1497,9 @@ class TaskEngine:
                 # an operator scanning the Journal rather than the notification.
                 # The severity now LEADS the line, and the row carries it
                 # explicitly instead of leaving it to be inferred from counts.
-                log_entry(
+                journal_lifecycle(
+                    "complete",
                     category="task",
-                    action_type="complete",
                     entity_name=instance.task_name,
                     description=(
                         f"Completed with warnings — {instance.task_name}: "
@@ -1452,38 +1527,46 @@ class TaskEngine:
                 # that was BOTH capped and had failed actions) sets
                 # suppress_completion_notification so we do NOT emit a second,
                 # competing warning here. Journal + gauge above still ran.
+                self._persist_journal_residue(task_id, execution_id, residue)
                 if result.suppress_completion_notification:
                     logger.debug(
                         "[%s] Completion notification suppressed by task "
                         "(single coherent notification already emitted)", task_id,
                     )
+                    # The task's own notification was sent before anything
+                    # here could know a mutation row was lost, so the lost
+                    # rows (RULE 2) need an alert of their own. Only then.
+                    if residue.mutation:
+                        await self._notify_task_result(
+                            task_name=instance.task_name,
+                            task_id=task_id,
+                            notification_type="warning",
+                            title=f"Task Completed with Warnings: {instance.task_name}",
+                            message=journal_residue.mutation_alert_line(residue.mutation),
+                            result=result,
+                            alert_category=alert_category,
+                        )
                 elif warned:
                     # Two shapes of warning message, both preserved exactly:
                     # a run with failed ITEMS gets the per-task count summary,
                     # and a degraded run with clean counts gets its own message,
                     # which is the only place the shortfall is named.
-                    await self._notify_task_result(
-                        task_name=instance.task_name,
-                        task_id=task_id,
-                        notification_type=completion_notification_type(result),
-                        title=f"Task Completed with Warnings: {instance.task_name}",
-                        message=(
+                    await notify(
+                        completion_notification_type(result),
+                        f"Task Completed with Warnings: {instance.task_name}",
+                        (
                             _warning_task_completion_message(task_id, result)
                             if result.failed_count > 0
                             else result.message or result.error or "Completed with warnings"
                         ),
-                        result=result,
-                        alert_category=alert_category,
+                        result,
                     )
                 else:
-                    await self._notify_task_result(
-                        task_name=instance.task_name,
-                        task_id=task_id,
-                        notification_type=completion_notification_type(result),
-                        title=f"Task Completed: {instance.task_name}",
-                        message=_success_task_completion_message(task_id, result),
-                        result=result,
-                        alert_category=alert_category,
+                    await notify(
+                        completion_notification_type(result),
+                        f"Task Completed: {instance.task_name}",
+                        _success_task_completion_message(task_id, result),
+                        result,
                     )
 
             return result
@@ -1500,9 +1583,9 @@ class TaskEngine:
             )
 
             # Log exception to journal
-            log_entry(
+            journal_lifecycle(
+                "error",
                 category="task",
-                action_type="error",
                 entity_name=instance.task_name,
                 description=f"Error in {instance.task_name}: {str(e)}",
                 entity_id=execution_id,
@@ -1515,14 +1598,11 @@ class TaskEngine:
             )
 
             # Send error notification for exception
-            await self._notify_task_result(
-                task_name=instance.task_name,
-                task_id=task_id,
-                notification_type="error",
-                title=f"Task Error: {instance.task_name}",
-                message=f"Task failed with exception: {str(e)}",
-                result=None,
-                alert_category=alert_category,
+            await notify(
+                "error",
+                f"Task Error: {instance.task_name}",
+                f"Task failed with exception: {str(e)}",
+                None,
             )
 
             # Update execution record with error
@@ -1541,6 +1621,7 @@ class TaskEngine:
                     session.close()
                 except Exception as db_err:
                     logger.exception("[%s] Failed to update execution record: %s", task_id, db_err)
+            self._persist_journal_residue(task_id, execution_id, residue)
 
             return TaskResult(
                 success=False,
@@ -1558,6 +1639,7 @@ class TaskEngine:
                 logger.exception("[%s] Failed to restore invocation config: %s", task_id, e)
             finally:
                 instance.set_run_trigger("manual")
+                journal_residue.close_run(residue_token)
                 if _scheduler_source_token is not None:
                     journal.reset_mutation_source(_scheduler_source_token)
                 async with self._lock:

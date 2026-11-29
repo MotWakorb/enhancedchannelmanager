@@ -128,6 +128,7 @@ from task_registry import register_task
 from task_scheduler import ScheduleConfig, ScheduleType, TaskResult, TaskScheduler
 
 import journal
+import journal_residue
 import observability
 from dbas import artifact_crypto, retention
 from routers.backup import (
@@ -745,12 +746,18 @@ class DbasBackupTask(TaskScheduler):
 
         # Journal entry (audit trail).
         try:
-            journal.log_entry(
-                category="backup",
-                action_type="scheduled_backup_skipped",
-                entity_name="DBAS Backup",
-                description=message,
-                user_initiated=False,
+            # A skipped run: ECM's own execution (bead ftidn, rule 1).
+            journal_residue.note(
+                journal.log_entry(
+                    category="backup",
+                    action_type="scheduled_backup_skipped",
+                    entity_name="DBAS Backup",
+                    description=message,
+                    user_initiated=False,
+                ),
+                kind=journal_residue.LIFECYCLE,
+                context="scheduled_backup_skipped",
+                log_tag="DBAS_BACKUP",
             )
         except Exception as e:  # pragma: no cover — journal best-effort
             logger.warning("[DBAS_BACKUP] Failed to journal skip: %s", e)
@@ -1010,20 +1017,28 @@ class DbasBackupTask(TaskScheduler):
     ) -> None:
         """Write a per-destination audit row for an upload attempt."""
         try:
-            journal.log_entry(
-                category="backup_outbound",
-                action_type="cloud_upload" if ok else "cloud_upload_failed",
-                entity_name=target_name or ("target %s" % target_id),
-                entity_id=target_id,
-                description=(
-                    "DBAS backup upload to %s target '%s' (id=%s): %s "
-                    "(zip=%s, sidecar=%s, tls_verified=%s)" % (
-                        provider, target_name, target_id,
-                        "success" if ok else "failed",
-                        zip_res.success, sidecar_res.success, not insecure,
-                    )
+            # A landed upload wrote to an external destination, so its lost
+            # row is an unrecorded change (bead ftidn, rule 2). A failed one
+            # changed nothing and is ECM's own execution (rule 1).
+            journal_residue.note(
+                journal.log_entry(
+                    category="backup_outbound",
+                    action_type="cloud_upload" if ok else "cloud_upload_failed",
+                    entity_name=target_name or ("target %s" % target_id),
+                    entity_id=target_id,
+                    description=(
+                        "DBAS backup upload to %s target '%s' (id=%s): %s "
+                        "(zip=%s, sidecar=%s, tls_verified=%s)" % (
+                            provider, target_name, target_id,
+                            "success" if ok else "failed",
+                            zip_res.success, sidecar_res.success, not insecure,
+                        )
+                    ),
+                    user_initiated=False,
                 ),
-                user_initiated=False,
+                kind=journal_residue.MUTATION if ok else journal_residue.LIFECYCLE,
+                context="cloud_upload target %s (ok=%s)" % (target_id, ok),
+                log_tag="DBAS_BACKUP",
             )
         except Exception as e:  # pragma: no cover — journal best-effort
             logger.warning("[DBAS_BACKUP] Failed to journal upload audit: %s", e)
@@ -1031,18 +1046,23 @@ class DbasBackupTask(TaskScheduler):
     def _audit_insecure(self, target_id, target_name, provider) -> None:
         """Explicit audit row recording that TLS verification was skipped."""
         try:
-            journal.log_entry(
-                category="backup_outbound",
-                action_type="cloud_upload_insecure_tls",
-                entity_name=target_name or ("target %s" % target_id),
-                entity_id=target_id,
-                description=(
-                    "TLS verification SKIPPED (insecure=true) for %s target "
-                    "'%s' (id=%s) on a DBAS backup upload" % (
-                        provider, target_name, target_id,
-                    )
+            journal_residue.note(
+                journal.log_entry(
+                    category="backup_outbound",
+                    action_type="cloud_upload_insecure_tls",
+                    entity_name=target_name or ("target %s" % target_id),
+                    entity_id=target_id,
+                    description=(
+                        "TLS verification SKIPPED (insecure=true) for %s target "
+                        "'%s' (id=%s) on a DBAS backup upload" % (
+                            provider, target_name, target_id,
+                        )
+                    ),
+                    user_initiated=False,
                 ),
-                user_initiated=False,
+                kind=journal_residue.LIFECYCLE,
+                context="cloud_upload_insecure_tls target %s" % target_id,
+                log_tag="DBAS_BACKUP",
             )
         except Exception as e:  # pragma: no cover — journal best-effort
             logger.warning("[DBAS_BACKUP] Failed to journal insecure audit: %s", e)
@@ -1068,13 +1088,20 @@ class DbasBackupTask(TaskScheduler):
         # log line stays a pointer to it rather than a second copy.
         logger.warning("[DBAS_BACKUP] Upload to target id=%s failed (see journal/notification for detail)", target_id)
         try:
-            journal.log_entry(
-                category="backup_outbound",
-                action_type="cloud_upload_failed",
-                entity_name=target_name or ("target %s" % target_id),
-                entity_id=target_id,
-                description=msg,
-                user_initiated=False,
+            # A failed upload changed nothing: rule 1. The notification below
+            # still carries the masked detail if this row is lost.
+            journal_residue.note(
+                journal.log_entry(
+                    category="backup_outbound",
+                    action_type="cloud_upload_failed",
+                    entity_name=target_name or ("target %s" % target_id),
+                    entity_id=target_id,
+                    description=msg,
+                    user_initiated=False,
+                ),
+                kind=journal_residue.LIFECYCLE,
+                context="cloud_upload_failed target %s" % target_id,
+                log_tag="DBAS_BACKUP",
             )
         except Exception as e:  # pragma: no cover
             logger.warning("[DBAS_BACKUP] Failed to journal target failure: %s", e)

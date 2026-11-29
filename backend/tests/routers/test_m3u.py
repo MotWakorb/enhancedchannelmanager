@@ -625,7 +625,10 @@ class TestUpdateGroupSettings:
         # GH #720 Part B (#9): the Dispatcharr result is passed through with an
         # additive per-group profile-apply summary (empty here — no
         # group_settings with a selection were edited).
-        assert response.json() == {"id": 1, "server_groups": [], "ecm_profile_apply": []}
+        assert response.json() == {
+            "id": 1, "server_groups": [], "ecm_profile_apply": [],
+            "journalRowsUnwritten": 0,  # always present since bead ftidn
+        }
         mock_client.update_m3u_group_settings.assert_called_once_with(1, {"auto_channel_sync": True})
 
 
@@ -673,7 +676,7 @@ class TestCreateServerGroup:
             })
 
         assert response.status_code == 200
-        assert response.json() == {"id": 2, "name": "News"}
+        assert response.json() == {"id": 2, "name": "News", "journalRowsUnwritten": 0}
         mock_client.create_server_group.assert_called_once_with({"name": "News"})
 
 
@@ -694,7 +697,7 @@ class TestUpdateServerGroup:
             })
 
         assert response.status_code == 200
-        assert response.json() == {"id": 1, "name": "New"}
+        assert response.json() == {"id": 1, "name": "New", "journalRowsUnwritten": 0}
         mock_client.update_server_group.assert_called_once_with(1, {"name": "New"})
 
 
