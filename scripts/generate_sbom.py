@@ -781,7 +781,11 @@ def _validate_suse_stages(stages: list[dict[str, Any]], source: str) -> None:
     ])
 
 
-ALPINE_GRAPH_SHA256 = "5b0e07bd5cd6fe94541838c01885a96f99331a60509f0ac890317de2e69f642b"
+# Re-pinned for bead enhancedchannelmanager-6gwju. The only graph change from
+# 5b0e07bd...f642b is the application-candidate HEALTHCHECK command, which now
+# resolves ECM_PYTHON with the same venv default and python3 fallback as
+# backend/entrypoint.sh. Every other instruction is byte-identical.
+ALPINE_GRAPH_SHA256 = "708d30eb8c081326944c7437380f8c8a52273574130072660f0c87e8e42e1114"
 ALPINE_RESDET_DOCUMENT_SHA256 = "43b58514faeddd9bc81580c464a9d2097a5079fa7fca644e632b40536c66817e"
 
 

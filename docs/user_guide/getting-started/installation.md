@@ -115,7 +115,10 @@ instead.
 This exact response (fields and shape) was captured from a running ECM
 instance. `/api/health` is intentionally public. It needs no credentials,
 which is what makes it usable for external health checks and the Docker
-`HEALTHCHECK` the image ships with.
+`HEALTHCHECK` the image ships with. That `HEALTHCHECK` runs every 30 seconds
+after a 120-second start period, and uses the same Python as the startup
+checks: `ECM_PYTHON` if you set it, otherwise the image's own
+`/opt/venv/bin/python`.
 
 ## Going deeper
 

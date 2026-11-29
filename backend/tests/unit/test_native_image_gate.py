@@ -74,14 +74,20 @@ elif args[0] == "rm":
     resources["containers"].remove(args[-1])
 resource_path.write_text(json.dumps(resources))
 image = "sha256:" + "a" * 64
-health = ["CMD-SHELL", "/opt/venv/bin/python -c 'health()' || exit 1"]
+health = ["CMD-SHELL", 'py="${ECM_PYTHON:-/opt/venv/bin/python}"; "$py" -c \'health()\' || exit 1']
+if case == "bad_healthcheck":
+    health = ["CMD", "python", "health"]
+elif case == "path_python_healthcheck":
+    health = ["CMD-SHELL", "python3 -c 'health()' || exit 1"]
+elif case == "legacy_literal_healthcheck":
+    health = ["CMD-SHELL", "/opt/venv/bin/python -c 'health()' || exit 1"]
 if args[:2] == ["image", "inspect"]:
     if case == "image_blank":
         sys.exit(0)
     print(json.dumps([{"Id": image if case != "wrong_image" else "sha256:" + "b" * 64,
                        "Architecture": "amd64", "Os": "linux",
                        "Config": {"Entrypoint": ["/app/entrypoint.sh"],
-                                  "Healthcheck": {"Test": health if case != "bad_healthcheck" else ["CMD", "python", "health"]}}}]))
+                                  "Healthcheck": {"Test": health}}}]))
 elif args[:2] == ["container", "inspect"]:
     print(json.dumps([{"Image": image, "State": {"Running": True}}]))
 elif args[:2] == ["volume", "create"]:
@@ -265,7 +271,10 @@ def test_fixture_success_requires_runtime_and_both_bootstrap_lifecycles(docker_f
                 assert "-I" in call
     healthchecks = [call for call in calls if call[0] == "exec" and "/bin/sh" in call]
     assert len(healthchecks) == 6
-    assert all(call[-1].startswith("/opt/venv/bin/python ") for call in healthchecks)
+    assert all(
+        call[-1].startswith('py="${ECM_PYTHON:-/opt/venv/bin/python}"; ')
+        for call in healthchecks
+    )
     removals = [
         call for call in calls if call[0] == "rm" or call[:2] == ["volume", "rm"]
     ]
@@ -283,6 +292,10 @@ def test_fixture_success_requires_runtime_and_both_bootstrap_lifecycles(docker_f
         "runtime_fail",
         "wrong_image",
         "bad_healthcheck",
+        # Bead 6gwju: a PATH-resolved interpreter stays refused, and so does
+        # the old literal that ignored ECM_PYTHON.
+        "path_python_healthcheck",
+        "legacy_literal_healthcheck",
         "wrong_identity",
         "bootstrap_nonzero",
         "bootstrap_blank",

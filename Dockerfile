@@ -364,8 +364,11 @@ RUN --network=none mkdir -p /config /config/tls /config/uploads/logos /run/ecm \
     && resdet -V && ffmpeg -version && ffprobe -version
 ENV PUID=1000 PGID=1000 CONFIG_DIR=/config ECM_PORT=6100 ECM_HTTPS_PORT=6143
 EXPOSE 6100 6143
+# Same interpreter resolution as backend/entrypoint.sh (bead
+# enhancedchannelmanager-6gwju): ECM_PYTHON if set, else the image venv, and
+# python3 on PATH only when that is not executable.
 HEALTHCHECK --interval=30s --timeout=10s --start-period=120s --retries=3 \
-  CMD /opt/venv/bin/python -c "import urllib.request, os; port = os.environ.get('ECM_PORT', '6100'); urllib.request.urlopen(f'http://localhost:{port}/api/health')" || exit 1
+  CMD py="${ECM_PYTHON:-/opt/venv/bin/python}"; [ -x "$py" ] || py="$(command -v python3)" || exit 1; "$py" -c "import urllib.request, os; port = os.environ.get('ECM_PORT', '6100'); urllib.request.urlopen(f'http://localhost:{port}/api/health')" || exit 1
 ENTRYPOINT ["/app/entrypoint.sh"]
 
 COPY Dockerfile /usr/share/ecm/sources/trust/Dockerfile

@@ -382,8 +382,10 @@ class TestInterpreterPinningIsStructural:
             f"interpreter (bead 0oi96). Offending lines: {offenders}"
         )
 
-    def test_dockerfile_healthcheck_pins_the_interpreter(self):
+    def test_dockerfile_healthcheck_defaults_to_the_venv_interpreter(self):
+        # Behavior, fallback and parity with this script are covered in
+        # test_dockerfile_healthcheck.py (bead enhancedchannelmanager-6gwju).
         dockerfile = (BACKEND_DIR.parent / "Dockerfile").read_text()
-        healthcheck = dockerfile[dockerfile.index("HEALTHCHECK"):]
-        assert "CMD /opt/venv/bin/python -c" in healthcheck
+        healthcheck = dockerfile[dockerfile.index("\nHEALTHCHECK"):]
+        assert 'CMD py="${ECM_PYTHON:-/opt/venv/bin/python}"; ' in healthcheck
         assert "CMD python -c" not in healthcheck

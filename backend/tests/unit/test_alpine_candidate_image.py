@@ -26,7 +26,8 @@ def test_candidate_preserves_application_identity_healthcheck_and_entrypoint_con
         "ENV PUID=1000 PGID=1000 CONFIG_DIR=/config ECM_PORT=6100 ECM_HTTPS_PORT=6143"
         in text
     )
-    assert "CMD /opt/venv/bin/python -c" in text
+    # Bead 6gwju: ECM_PYTHON first, the absolute venv interpreter by default.
+    assert 'CMD py="${ECM_PYTHON:-/opt/venv/bin/python}"; ' in text
     assert 'ENTRYPOINT ["/app/entrypoint.sh"]' in text
     assert "EXPOSE 6100 6143" in text and "chmod 700 /config/tls /run/ecm" in text
     assert text in (ROOT / "Dockerfile").read_text()

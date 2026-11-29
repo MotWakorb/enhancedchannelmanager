@@ -19,6 +19,11 @@ from pathlib import Path
 FIXTURES = Path(__file__).resolve().parents[1] / "tests/native_image"
 _IMAGE_ID_RE = re.compile(r"sha256:[0-9a-f]{64}")
 _CHECK_NAME_RE = re.compile(r"[a-z0-9_]+")
+# The image HEALTHCHECK must default to the absolute venv interpreter. It
+# honors ECM_PYTHON and falls back to python3 exactly like the entrypoint
+# (bead enhancedchannelmanager-6gwju), so the default is pinned as the
+# command's opening assignment rather than as its first word.
+HEALTHCHECK_INTERPRETER_PREFIX = 'py="${ECM_PYTHON:-/opt/venv/bin/python}"; '
 
 
 class GateError(RuntimeError):
@@ -105,10 +110,10 @@ class DockerGate:
         if (
             len(healthcheck) != 2
             or healthcheck[0] != "CMD-SHELL"
-            or not healthcheck[1].startswith("/opt/venv/bin/python ")
+            or not healthcheck[1].startswith(HEALTHCHECK_INTERPRETER_PREFIX)
         ):
             raise GateError(
-                "image healthcheck must invoke the absolute venv interpreter"
+                "image healthcheck must default to the absolute venv interpreter"
             )
         self.healthcheck = healthcheck[1]
         return image
