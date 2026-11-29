@@ -31,6 +31,7 @@ import { logger } from './utils/logger';
 import { setDateFormatLocale } from './utils/formatting';
 import { OPEN_TASK_EDITOR_EVENT, OPEN_TASK_EDITOR_STORAGE_KEY } from './utils/openTaskEditor';
 import { computeAutoRename } from './utils/channelRename';
+import { createHistorySnapshot } from './utils/channelSnapshot';
 import { planChannelNumberShift, type PlannedChannelShift } from './utils/channelNumberShift';
 import { NumberingConflictDialog } from './components/NumberingConflictDialog';
 import type { NumberingConflict, ReconcileDecision } from './utils/channelNumberConcurrency';
@@ -2030,24 +2031,8 @@ function App() {
           type: changeInfo.type,
           description: changeInfo.description,
           channelIds: [updatedChannel.id],
-          before: [
-            {
-              id: originalChannel.id,
-              channel_number: originalChannel.channel_number,
-              name: originalChannel.name,
-              channel_group_id: originalChannel.channel_group_id,
-              streams: [...originalChannel.streams],
-            },
-          ],
-          after: [
-            {
-              id: updatedChannel.id,
-              channel_number: updatedChannel.channel_number,
-              name: updatedChannel.name,
-              channel_group_id: updatedChannel.channel_group_id,
-              streams: [...updatedChannel.streams],
-            },
-          ],
+          before: [createHistorySnapshot(originalChannel)],
+          after: [createHistorySnapshot(updatedChannel)],
         });
       }
 

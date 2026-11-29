@@ -20,6 +20,14 @@ export interface ChannelSnapshot {
   name: string;
   channel_group_id: number | null;
   streams: number[]; // ordered array of stream IDs
+  // The Edit Channel modal's other fields. The history records them so undo
+  // and redo of a `channel_metadata_update` can write them back; Edit Mode's
+  // snapshots leave them out.
+  logo_id?: number | null;
+  tvg_id?: string | null;
+  tvc_guide_stationid?: string | null;
+  epg_data_id?: number | null;
+  stream_profile_id?: number | null;
 }
 
 // A single change record in the history

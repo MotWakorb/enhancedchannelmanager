@@ -130,6 +130,14 @@ While Edit Mode is on:
 
 **Result:** Undo, redo, and checkpoints all operate on the current staged batch only. Once you click **Apply All**, that batch is committed and there's nothing left in the undo stack to step through. A fresh Edit Mode session starts with a clean history.
 
+### Undo and redo outside Edit Mode
+
+With Edit Mode off, an edit you save is written to Dispatcharr straight away, and **Cmd+Z** / **Ctrl+Z** (redo: add **Shift**) writes it back. This covers inline name and number edits, range renumbers, stream changes, and saves from the **Edit Channel** dialog.
+
+Undoing an **Edit Channel** save puts back only the fields that save changed: number, name, logo, TVG-ID, Station ID, EPG, or stream profile. A field the save did not touch is left as it is now, even if someone has changed it since.
+
+If a channel's number has moved on the server since the step was recorded, undo refuses rather than overwrite it. You are told why, the step is removed from the history, and the channel list reloads.
+
 ## Going deeper
 
 - [Bulk Channel Operations](bulk-edit.md): CSV import, bulk EPG assignment, Gracenote IDs, Find Duplicates, and Merge Channels for working across many channels at once, and which of those are staged vs. immediate.

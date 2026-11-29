@@ -48,29 +48,75 @@ function isNumberConflict(err: unknown): err is Error {
 }
 
 /**
- * The PATCH that moves one channel of a numbering step from `from` to `to`.
+ * Fields of the Edit Channel modal that a `channel_metadata_update` entry puts
+ * back besides the number. Each is written only when the entry changed it.
+ */
+const MODAL_FIELDS = [
+  'name', 'logo_id', 'tvg_id', 'tvc_guide_stationid', 'epg_data_id', 'stream_profile_id',
+] as const;
+
+/**
+ * The PATCH that moves one channel of a channel-field step from `from` to `to`.
  *
  * A rename that left the number alone sends only the name, so a renumber made
  * since cannot block undoing it; anything that writes the number carries the
- * number `from` recorded as its baseline. `null` for a step that is not a
- * numbering step.
+ * number `from` recorded as its baseline. An Edit Channel modal step sends
+ * only the fields it changed. `null` for a step that writes no channel field
+ * (the stream steps), or a modal step that changed nothing undo can write.
  */
-function numberingPatch(
+function channelPatch(
   type: ChangeRecord['type'],
   from: ChannelSnapshot,
   to: ChannelSnapshot,
 ): { data: Partial<Channel>; baseline?: api.ChannelNumberBaseline } | null {
   const baseline = { expectedNumber: from.channel_number ?? null };
+  const numberMoves = !numbersAgree(from.channel_number ?? null, to.channel_number ?? null);
   if (type === 'channel_reorder') {
     return { data: { channel_number: to.channel_number }, baseline };
   }
   if (type === 'channel_number_update' || type === 'channel_name_update') {
-    if (numbersAgree(from.channel_number ?? null, to.channel_number ?? null)) {
-      return { data: { name: to.name } };
-    }
+    if (!numberMoves) return { data: { name: to.name } };
     return { data: { channel_number: to.channel_number, name: to.name }, baseline };
   }
+  if (type === 'channel_metadata_update') {
+    const changed = MODAL_FIELDS.filter(
+      (field) => field in from && field in to && from[field] !== to[field],
+    );
+    const data = Object.fromEntries(changed.map((field) => [field, to[field]])) as Partial<Channel>;
+    if (numberMoves) return { data: { channel_number: to.channel_number, ...data }, baseline };
+    return changed.length > 0 ? { data } : null;
+  }
   return null;
+}
+
+/**
+ * `channel` as a step leaves it when it moves the channel from `from` to `to`.
+ * Only the fields the step writes change, so the view never shows a value
+ * (a group, say) the step did not put on the server.
+ */
+function showStep(
+  channel: Channel,
+  type: ChangeRecord['type'],
+  from: ChannelSnapshot,
+  to: ChannelSnapshot,
+): Channel {
+  if (type === 'stream_add' || type === 'stream_remove' || type === 'stream_reorder') {
+    return { ...channel, streams: [...to.streams] };
+  }
+  const patch = channelPatch(type, from, to);
+  return patch ? { ...channel, ...patch.data } : channel;
+}
+
+/** `channels` as `change` leaves them, run forward (redo) or backward (undo). */
+function showChange(channels: Channel[], change: ChangeRecord, direction: 'forward' | 'backward'): Channel[] {
+  return channels.map((channel) => {
+    const before = change.before.find((snapshot) => snapshot.id === channel.id);
+    const after = change.after.find((snapshot) => snapshot.id === channel.id);
+    if (!before || !after) return channel;
+    return direction === 'forward'
+      ? showStep(channel, change.type, before, after)
+      : showStep(channel, change.type, after, before);
+  });
 }
 
 function formatNumber(value: number | null): string {
@@ -263,7 +309,7 @@ export function useChangeHistory({
       const numberWrites = change.before.flatMap((beforeSnapshot) => {
         const afterSnapshot = change.after.find((a) => a.id === beforeSnapshot.id);
         if (!afterSnapshot || !channelMapRef.current.has(beforeSnapshot.id)) return [];
-        const patch = numberingPatch(change.type, afterSnapshot, beforeSnapshot);
+        const patch = channelPatch(change.type, afterSnapshot, beforeSnapshot);
         return patch?.baseline ? [{ channelId: beforeSnapshot.id, ...patch.baseline }] : [];
       });
       // One write is checked by the server before it lands; see refuseIfMoved.
@@ -284,11 +330,12 @@ export function useChangeHistory({
         switch (change.type) {
           case 'channel_number_update':
           case 'channel_name_update':
+          case 'channel_metadata_update':
           case 'channel_reorder': {
             // The number this change left the channel on is the baseline: a
             // channel moved since then is refused rather than overwritten.
-            const patch = numberingPatch(change.type, afterSnapshot, beforeSnapshot)!;
-            await api.updateChannel(beforeSnapshot.id, patch.data, patch.baseline);
+            const patch = channelPatch(change.type, afterSnapshot, beforeSnapshot);
+            if (patch) await api.updateChannel(beforeSnapshot.id, patch.data, patch.baseline);
             break;
           }
 
@@ -333,7 +380,7 @@ export function useChangeHistory({
       const numberWrites = change.after.flatMap((afterSnapshot) => {
         const beforeSnapshot = change.before.find((b) => b.id === afterSnapshot.id);
         if (!beforeSnapshot || !channelMapRef.current.has(afterSnapshot.id)) return [];
-        const patch = numberingPatch(change.type, beforeSnapshot, afterSnapshot);
+        const patch = channelPatch(change.type, beforeSnapshot, afterSnapshot);
         return patch?.baseline ? [{ channelId: afterSnapshot.id, ...patch.baseline }] : [];
       });
       if (numberWrites.length > 1) await refuseIfMoved(numberWrites);
@@ -353,10 +400,11 @@ export function useChangeHistory({
         switch (change.type) {
           case 'channel_number_update':
           case 'channel_name_update':
+          case 'channel_metadata_update':
           case 'channel_reorder': {
             // Undo left the channel on the before number, so that is the baseline.
-            const patch = numberingPatch(change.type, beforeSnapshot, afterSnapshot)!;
-            await api.updateChannel(afterSnapshot.id, patch.data, patch.baseline);
+            const patch = channelPatch(change.type, beforeSnapshot, afterSnapshot);
+            if (patch) await api.updateChannel(afterSnapshot.id, patch.data, patch.baseline);
             break;
           }
 
@@ -400,21 +448,7 @@ export function useChangeHistory({
     // Store original channels for rollback
     const originalChannels = [...channels];
 
-    // Optimistically update UI from before snapshots
-    const updatedChannels = channels.map((ch) => {
-      const snapshot = lastChange.before.find((s) => s.id === ch.id);
-      if (snapshot) {
-        return {
-          ...ch,
-          channel_number: snapshot.channel_number,
-          name: snapshot.name,
-          channel_group_id: snapshot.channel_group_id,
-          streams: [...snapshot.streams],
-        };
-      }
-      return ch;
-    });
-    onChannelsRestore(updatedChannels);
+    onChannelsRestore(showChange(channels, lastChange, 'backward'));
 
     try {
       await executeReverseOperation(lastChange);
@@ -475,21 +509,7 @@ export function useChangeHistory({
     // Store original channels for rollback
     const originalChannels = [...channels];
 
-    // Optimistically update UI from after snapshots
-    const updatedChannels = channels.map((ch) => {
-      const snapshot = nextChange.after.find((s) => s.id === ch.id);
-      if (snapshot) {
-        return {
-          ...ch,
-          channel_number: snapshot.channel_number,
-          name: snapshot.name,
-          channel_group_id: snapshot.channel_group_id,
-          streams: [...snapshot.streams],
-        };
-      }
-      return ch;
-    });
-    onChannelsRestore(updatedChannels);
+    onChannelsRestore(showChange(channels, nextChange, 'forward'));
 
     try {
       await executeForwardOperation(nextChange);

@@ -4,7 +4,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { renderHook, act } from '@testing-library/react';
 import { useChangeHistory } from './useChangeHistory';
-import type { Channel, ChangeRecord } from '../types';
+import type { Channel, ChangeRecord, ChannelSnapshot } from '../types';
 import { HttpError } from '../services/httpClient';
 
 // Mock the API module
@@ -844,6 +844,103 @@ describe('useChangeHistory', () => {
       expect(result.current.savePoints.map((sp) => sp.name)).toEqual(['start']);
       expect(result.current.hasUnsavedChanges).toBe(true);
       expect(onServerChanged).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe('Edit Channel modal changes (channel_metadata_update)', () => {
+    const modalBefore: ChannelSnapshot = {
+      id: 1, channel_number: 100, name: 'Channel 1', channel_group_id: 1, streams: [1, 2, 3],
+      logo_id: 4, tvg_id: 'old.tvg', tvc_guide_stationid: null, epg_data_id: 9, stream_profile_id: null,
+    };
+
+    function modalRecord(
+      after: Partial<ChannelSnapshot>,
+    ): Omit<ChangeRecord, 'id' | 'timestamp'> {
+      return {
+        type: 'channel_metadata_update',
+        description: 'Updated Channel 1',
+        channelIds: [1],
+        before: [modalBefore],
+        after: [{ ...modalBefore, ...after }],
+      };
+    }
+
+    function renderHistory() {
+      return renderHook(() => useChangeHistory({
+        channels: mockChannels,
+        onChannelsRestore: mockOnChannelsRestore,
+        onError: mockOnError,
+      }));
+    }
+
+    beforeEach(async () => {
+      const { updateChannel } = await import('../services/api');
+      vi.mocked(updateChannel).mockReset().mockResolvedValue({} as Channel);
+    });
+
+    it('undo writes back only the fields the modal changed, with no baseline when the number stayed', async () => {
+      const { updateChannel } = await import('../services/api');
+      const { result } = renderHistory();
+      act(() => result.current.recordChange(modalRecord({ logo_id: 5, tvg_id: 'new.tvg' })));
+
+      await act(async () => { await result.current.undo(); });
+
+      expect(vi.mocked(updateChannel).mock.calls).toEqual([
+        [1, { logo_id: 4, tvg_id: 'old.tvg' }, undefined],
+      ]);
+      expect(result.current.undoCount).toBe(0);
+      expect(result.current.redoCount).toBe(1);
+    });
+
+    it('redo writes the changed fields forward again', async () => {
+      const { updateChannel } = await import('../services/api');
+      const { result } = renderHistory();
+      act(() => result.current.recordChange(modalRecord({ epg_data_id: null, stream_profile_id: 3 })));
+      await act(async () => { await result.current.undo(); });
+      vi.mocked(updateChannel).mockClear();
+
+      await act(async () => { await result.current.redo(); });
+
+      expect(vi.mocked(updateChannel).mock.calls).toEqual([
+        [1, { epg_data_id: null, stream_profile_id: 3 }, undefined],
+      ]);
+    });
+
+    it('undo of a modal change that moved the number carries the number the change left it on', async () => {
+      const { updateChannel } = await import('../services/api');
+      const { result } = renderHistory();
+      act(() => result.current.recordChange(modalRecord({ channel_number: 250, name: 'Renamed' })));
+
+      await act(async () => { await result.current.undo(); });
+
+      expect(updateChannel).toHaveBeenCalledWith(
+        1, { channel_number: 100, name: 'Channel 1' }, { expectedNumber: 250 },
+      );
+    });
+
+    it('a refused undo of a modal renumber drops the entry like any refused numbering undo', async () => {
+      const { updateChannel } = await import('../services/api');
+      const { result } = renderHistory();
+      act(() => result.current.recordChange(modalRecord({ channel_number: 250 })));
+      vi.mocked(updateChannel).mockRejectedValueOnce(new HttpError('moved', 409, {
+        message: 'moved',
+        concurrentNumberChanges: [{ channelId: 1, baselineNumber: 250, serverNumber: 7 }],
+      }));
+
+      await act(async () => { await result.current.undo(); });
+
+      expect(result.current.undoCount).toBe(0);
+      expect(result.current.redoCount).toBe(0);
+    });
+
+    it('the optimistic undo view shows the modal fields put back', async () => {
+      const { result } = renderHistory();
+      act(() => result.current.recordChange(modalRecord({ logo_id: 5 })));
+
+      await act(async () => { await result.current.undo(); });
+
+      const shown = mockOnChannelsRestore.mock.calls[0][0] as Channel[];
+      expect(shown[0]).toMatchObject({ id: 1, logo_id: 4 });
     });
   });
 });
