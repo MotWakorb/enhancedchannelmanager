@@ -41,12 +41,16 @@ def run():
 
 # -- Rule 2: smart sort after a probe ---------------------------------------
 
-def _prober():
+def _prober(channel_count: int = 1):
     from stream_prober import StreamProber
 
     client = AsyncMock()
     client.get_channels.return_value = {
-        "results": [{"id": 1, "name": "Channel", "streams": [20, 10]}], "next": None,
+        "results": [
+            {"id": cid, "name": f"Channel {cid}", "streams": [20, 10]}
+            for cid in range(1, channel_count + 1)
+        ],
+        "next": None,
     }
     prober = StreamProber(client=client, stream_sort_strategy="priority")
     prober._persist_probe_history = lambda: None
@@ -77,18 +81,66 @@ class TestSmartSortAfterProbe:
         notify.assert_not_awaited()
 
     @pytest.mark.asyncio
-    async def test_outside_a_run_it_raises_one_warning(self):
-        prober, _client, session = _prober()
+    async def test_outside_a_run_many_lost_rows_raise_exactly_one_warning(self):
+        """Review B1: a UI-started probe is not a task run. Five channels whose
+        rows are lost must produce ONE aggregated alert, not five."""
+        prober, client, session = _prober(channel_count=5)
+        notify = AsyncMock()
+        with patch("stream_prober.get_session", return_value=session), \
+             patch("stream_prober.journal", _failing_journal()), \
+             patch("services.notification_service.create_notification_internal", notify):
+            reordered = await prober._auto_reorder_channels_for_streams([20])
+
+        assert len(reordered) == 5
+        assert client.update_channel.await_count == 5
+        notify.assert_awaited_once()
+        kwargs = notify.await_args.kwargs
+        assert kwargs["notification_type"] == "warning"
+        assert kwargs["send_alerts"] is True
+        assert kwargs["message"].startswith("5 Journal row(s)")
+
+    @pytest.mark.asyncio
+    async def test_a_probe_with_a_notification_amends_it_and_sends_nothing_else(self):
+        """The probe's own completion notification carries the residue, the way
+        the M3U and EPG pollers amend theirs."""
+        prober, _client, session = _prober(channel_count=3)
+        prober._probe_notification_id = 77
+        prober._notification_update_callback = AsyncMock()
+        notify = AsyncMock()
+        send_alert = AsyncMock()
+        with patch("stream_prober.get_session", return_value=session), \
+             patch("stream_prober.journal", _failing_journal()), \
+             patch("services.notification_service.create_notification_internal", notify), \
+             patch("alert_methods.send_alert", send_alert):
+            await prober._auto_reorder_channels_for_streams([20])
+            await prober._finalize_probe_notification(send_alerts=True)
+
+        notify.assert_not_awaited()
+        update = prober._notification_update_callback.await_args.kwargs
+        assert update["notification_type"] == "warning"
+        assert "3 Journal row(s) recording changes this run made could not be written" in update["message"]
+        send_alert.assert_awaited_once()
+        assert send_alert.await_args.kwargs["notification_type"] == "warning"
+        assert "3 Journal row(s)" in send_alert.await_args.kwargs["message"]
+
+    @pytest.mark.asyncio
+    async def test_a_cancelled_probe_still_raises_one_warning(self):
+        """Cancellation deletes the probe notification, so the residue cannot
+        ride on it; it is raised once instead."""
+        prober, _client, session = _prober(channel_count=2)
+        prober._probe_notification_id = 77
+        prober._notification_update_callback = AsyncMock()
+        prober._notification_delete_by_source_callback = AsyncMock()
         notify = AsyncMock()
         with patch("stream_prober.get_session", return_value=session), \
              patch("stream_prober.journal", _failing_journal()), \
              patch("services.notification_service.create_notification_internal", notify):
             await prober._auto_reorder_channels_for_streams([20])
+            prober._probe_cancelled = True
+            await prober._finalize_probe_notification(send_alerts=True)
 
         notify.assert_awaited_once()
-        assert notify.await_args.kwargs["notification_type"] == "warning"
-        assert notify.await_args.kwargs["send_alerts"] is True
-        assert "smart_sort channel 1" in notify.await_args.kwargs["message"]
+        assert notify.await_args.kwargs["message"].startswith("2 Journal row(s)")
 
     @pytest.mark.asyncio
     async def test_a_written_row_raises_nothing(self, run):

@@ -561,6 +561,9 @@ class StreamProber:
         self._probe_progress_low_fps_count = 0
         self._probe_low_bitrate_streams = []
         self._probe_progress_low_bitrate_count = 0
+        # Smart-sort rows this probe's reorder could not journal (bead ftidn).
+        # Reported ONCE per probe, never per row: _report_reorder_residue.
+        self._probe_journal_unwritten = 0
         # Probe history - list of last 5 probe runs
         self._probe_history = []  # List of {timestamp, total, success_count, failed_count, status, success_streams, failed_streams}
         # Scope from the last successful scheduled probe (used to scope reprobes).
@@ -847,22 +850,38 @@ class StreamProber:
         if not self._probe_notification_id:
             return
 
+        # Smart-sort rows this probe lost (bead ftidn): carried on THIS one
+        # notification and its alert, or raised once if it cannot carry them.
+        journal_unwritten = self._probe_journal_unwritten
+        self._probe_journal_unwritten = 0
+
+        async def raise_residue_once() -> None:
+            await journal_residue.alert_unwritten(
+                journal_unwritten, context="smart sort after probe",
+                log_tag="STREAM-PROBE-SORT", source="stream_probe",
+            )
+
         try:
             # If cancelled, delete the notification instead of updating it
             if self._probe_cancelled:
                 if self._notification_delete_by_source_callback:
                     await self._notification_delete_by_source_callback("stream_probe")
                     logger.info("[STREAM-PROBE] Deleted probe notification (probe was cancelled)")
+                await raise_residue_once()
                 return
 
             if not self._notification_update_callback:
+                await raise_residue_once()
                 return
 
             if self._probe_progress_status == "deferred":
+                deferred_type, deferred_message = journal_residue.amend_alert_by(
+                    journal_unwritten, "warning", PROBE_DEFERRED_REASON,
+                )
                 await self._notification_update_callback(
                     notification_id=self._probe_notification_id,
-                    notification_type="warning",
-                    message=PROBE_DEFERRED_REASON,
+                    notification_type=deferred_type,
+                    message=deferred_message,
                     metadata={"deferred_reason": PROBE_DEFERRED_REASON,
                               "progress": {"status": "deferred", "current": self._probe_progress_current,
                                            "total": self._probe_progress_total, "skipped": self._probe_progress_skipped_count}},
@@ -905,6 +924,11 @@ class StreamProber:
             if failed and failure_breakdown:
                 top = failure_breakdown[0]
                 message += f" — most common failure: {top['reason']} ({top['count']})"
+
+            # One sentence for the whole batch; a success becomes a warning.
+            notification_type, message = journal_residue.amend_alert_by(
+                journal_unwritten, notification_type, message,
+            )
 
             metadata = {
                 "failure_breakdown": failure_breakdown,
@@ -3150,8 +3174,9 @@ class StreamProber:
                                 desc_parts.append(f"({', '.join(reason_strs)} deprioritized)")
 
                             # The reorder already landed upstream; a lost row is
-                            # an unrecorded change (bead ftidn, rule 2).
-                            await journal_residue.note_mutation(
+                            # an unrecorded change (bead ftidn, rule 2), counted
+                            # for the batch and reported once (_report_reorder_residue).
+                            self._note_reorder_journal(
                                 journal.log_entry(
                                     category="channel",
                                     action_type="smart_sort",
@@ -3165,8 +3190,6 @@ class StreamProber:
                                     },
                                 ),
                                 context=f"smart_sort channel {channel_id}",
-                                log_tag="STREAM-PROBE-SORT",
-                                source="stream_probe",
                             )
 
                             reordered.append({
@@ -3185,8 +3208,10 @@ class StreamProber:
 
         except Exception as e:
             logger.error("[STREAM-PROBE] Auto-reorder channels failed: %s", e)
+            await self._report_reorder_residue()
             raise
 
+        await self._report_reorder_residue()
         return reordered
 
     async def _auto_reorder_channels_for_streams(self, probed_stream_ids: list[int]) -> list[dict]:
@@ -3311,7 +3336,7 @@ class StreamProber:
                     reason_strs.append(f"{len(names)} {label}")
                 desc_parts.append(f"({', '.join(reason_strs)} deprioritized)")
 
-            await journal_residue.note_mutation(
+            self._note_reorder_journal(
                 journal.log_entry(
                     category="channel",
                     action_type="smart_sort",
@@ -3321,8 +3346,6 @@ class StreamProber:
                     after_value={"deprioritized": deprioritized} if deprioritized else None,
                 ),
                 context=f"smart_sort channel {channel_id}",
-                log_tag="STREAM-PROBE-SORT",
-                source="stream_probe",
             )
             reordered.append({
                 "channel_id": channel_id,
@@ -3330,7 +3353,41 @@ class StreamProber:
                 "stream_count": len(stream_ids),
             })
 
+        await self._report_reorder_residue()
         return reordered
+
+    def _note_reorder_journal(self, result, *, context: str) -> None:
+        """Count one smart-sort row this batch could not journal (bead ftidn).
+
+        Counted, never alerted per row: see :meth:`_report_reorder_residue`.
+        Inside a task run ``journal_residue.note`` also counts it on the run,
+        which amends the task's completion alert.
+        """
+        if not journal_residue.note(
+            result, kind=journal_residue.MUTATION, context=context,
+            log_tag="STREAM-PROBE-SORT",
+        ):
+            self._probe_journal_unwritten += 1
+
+    async def _report_reorder_residue(self) -> None:
+        """Say ONCE that this batch's reorders lost journal rows (review B1).
+
+        A probe with its own completion notification carries the count on it:
+        ``_finalize_probe_notification`` amends that one notification and its
+        alert, the way the M3U and EPG refresh pollers amend theirs. With no
+        notification to amend, one aggregated warning is raised here for the
+        whole batch. A UI-started probe is not a task run, so a locked journal
+        on a 200-channel probe used to raise 200 alerts.
+        """
+        if not self._probe_journal_unwritten or self._probe_notification_id:
+            return
+        await journal_residue.alert_unwritten(
+            self._probe_journal_unwritten,
+            context="smart sort after probe",
+            log_tag="STREAM-PROBE-SORT",
+            source="stream_probe",
+        )
+        self._probe_journal_unwritten = 0
 
     def _smart_sort_streams(
         self,
@@ -3422,6 +3479,7 @@ class StreamProber:
         self._probe_progress_low_fps_count = 0
         self._probe_low_bitrate_streams = []
         self._probe_progress_low_bitrate_count = 0
+        self._probe_journal_unwritten = 0
         self._account_ramp_state = {}  # Fresh ramp state for each probe run
 
         active_tasks = {}  # Retained until provider cleanup has been awaited.
@@ -3907,6 +3965,7 @@ class StreamProber:
         self._probe_progress_low_fps_count = 0
         self._probe_low_bitrate_streams = []
         self._probe_progress_low_bitrate_count = 0
+        self._probe_journal_unwritten = 0
         self._account_ramp_state = {}
 
         probed_count = 0

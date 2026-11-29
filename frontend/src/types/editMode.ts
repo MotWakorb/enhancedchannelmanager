@@ -358,6 +358,10 @@ export interface EditModeState {
  * per-operation checks, so they describe the COMBINED result of the staged
  * plan rather than any one operation. `numbering_preflight_unavailable` means
  * the server could not read the lineup, so that preflight did not run.
+ * `unverifiable_channel_number` is a WARNING: a range assignment sent with no
+ * starting number lets Dispatcharr choose, so its numbers could not be checked
+ * (bead `enhancedchannelmanager-oypsc`). The UI always sends a start, so only
+ * API callers see it.
  */
 export type ValidationIssueType =
   | 'missing_channel'
@@ -365,7 +369,8 @@ export type ValidationIssueType =
   | 'invalid_operation'
   | 'duplicate_channel_number'
   | 'invalid_channel_number'
-  | 'numbering_preflight_unavailable';
+  | 'numbering_preflight_unavailable'
+  | 'unverifiable_channel_number';
 
 /**
  * Validation issue found during pre-commit validation

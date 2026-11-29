@@ -4,6 +4,7 @@ import type { ChannelSnapshot } from '../types';
 import {
   buildFinalNumberingPlan,
   channelNumberRangeError,
+  channelsHoldingAnyNumber,
   channelsHoldingNumber,
   deriveAutomaticRenames,
   freeChannelNumbersFrom,
@@ -62,6 +63,18 @@ describe('sameChannelNumber', () => {
     expect(sameChannelNumber(floor, floor)).toBe(true);
     expect(sameChannelNumber(floor, floor + 2)).toBe(false);
     expect(sameChannelNumber(1e308, 1e308)).toBe(true);
+  });
+});
+
+describe('channelsHoldingAnyNumber (review N1, bead v3wr1)', () => {
+  it('matches off-grid values on their canonical slot, not their float range', () => {
+    const channels = [channel(1, 30.96), channel(2, 32.04), channel(3, 30.94), channel(4, 33)];
+    expect(channelsHoldingAnyNumber(channels, [31, 32]).map((c) => c.id)).toEqual([1, 2]);
+  });
+
+  it('ignores excluded and unnumbered channels', () => {
+    const channels = [channel(1, 31), channel(2, null), channel(3, 31.0)];
+    expect(channelsHoldingAnyNumber(channels, [31], [1]).map((c) => c.id)).toEqual([3]);
   });
 });
 

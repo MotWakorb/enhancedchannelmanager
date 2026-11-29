@@ -21,10 +21,11 @@ Harness modelled on ``test_task_run_notification_severity.py``.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 from datetime import datetime
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from sqlalchemy.orm import sessionmaker
@@ -103,8 +104,9 @@ class _MutatingTask(TaskScheduler):
     suppress = False
 
     async def execute(self) -> TaskResult:
-        await journal_residue.note_mutation(
-            None, context="smart_sort channel 7", log_tag="TEST", source="test",
+        journal_residue.note(
+            None, kind=journal_residue.MUTATION,
+            context="smart_sort channel 7", log_tag="TEST",
         )
         result = _result()
         result.suppress_completion_notification = self.suppress
@@ -246,6 +248,101 @@ class TestRuleOneLifecycleRows:
         assert stored["status"] == "failed"
         assert stored["journal_rows_unwritten"] == 2
         assert [n["notification_type"] for n in notes] == ["error"]
+
+
+class TestScheduledRetentionEndToEnd:
+    """Review S3: the path the PO's 2026-09-14 decision names. A real
+    ``DbasBackupTask`` run through ``TaskEngine`` prunes local backups while
+    the retention module's journal writes fail. The run's TaskExecution row
+    carries the count and its ONE completion alert is amended; the pruning
+    itself and the completion counts are untouched."""
+
+    @pytest.mark.asyncio
+    async def test_lost_prune_rows_reach_the_run_and_its_one_alert(
+        self, test_engine, monkeypatch, tmp_path,
+    ):
+        from dbas import retention
+        from routers.backup import BackupArtifact
+        from tasks import dbas_backup
+
+        SessionLocal = sessionmaker(
+            autocommit=False, autoflush=False, bind=test_engine, expire_on_commit=False
+        )
+        monkeypatch.setattr(database, "_SessionLocal", SessionLocal)
+        session = SessionLocal()
+        try:
+            session.query(ScheduledTask).filter(ScheduledTask.task_id == "dbas_backup").delete()
+            session.query(TaskExecution).filter(TaskExecution.task_id == "dbas_backup").delete()
+            session.add(ScheduledTask(
+                task_id="dbas_backup", task_name="DBAS Backup", description="test",
+                enabled=True, schedule_type="manual", send_alerts=True,
+                alert_on_success=True, alert_on_warning=True, alert_on_error=True,
+                show_notifications=True,
+            ))
+            session.commit()
+        finally:
+            session.close()
+
+        backups_dir = tmp_path / "backups"
+        backups_dir.mkdir()
+        # Three older artifacts for retention (last_n=1) to prune.
+        older = [f"ecm-backup-2026-08-0{day}_120000.zip" for day in (1, 2, 3)]
+        for name in older:
+            (backups_dir / name).write_bytes(b"PK\x03\x04old")
+
+        async def fake_build(dest_dir=None, **_kwargs):
+            zip_path = backups_dir / "ecm-backup-2026-08-06_120000.zip"
+            sidecar = backups_dir / "ecm-backup-2026-08-06_120000.zip.sha256"
+            payload = b"PK\x03\x04fake-sealed-zip"
+            digest = hashlib.sha256(payload).hexdigest()
+            zip_path.write_bytes(payload)
+            # A real digest: the task verifies it before retention may prune.
+            sidecar.write_text("%s  %s\n" % (digest, zip_path.name))
+            return BackupArtifact(
+                zip_path=zip_path, sidecar_path=sidecar, schema_version=1,
+                sha256=digest, file_count=41, gathered_categories=16,
+            )
+
+        failing = MagicMock()
+        failing.log_entry.return_value = None
+        engine = TaskEngine()
+        engine._create_notification_callback = AsyncMock(return_value={"id": 1})
+        engine._update_notification_callback = AsyncMock()
+        engine._delete_notification_callback = AsyncMock()
+        notify = AsyncMock(return_value={"id": 2})
+        with patch.object(dbas_backup, "BACKUPS_DIR", backups_dir), \
+             patch.object(dbas_backup, "build_backup_artifact", side_effect=fake_build), \
+             patch.object(retention, "journal", failing), \
+             patch("services.notification_service.create_notification_internal", new=notify):
+            result = await engine._execute_task(
+                task_id="dbas_backup", triggered_by="test",
+                parameters={"retention_enabled": True, "retention_last_n": 1},
+            )
+
+        # The deletions landed: only the new artifact (and its sidecar) remain.
+        assert sorted(p.name for p in backups_dir.glob("ecm-backup-*.zip")) == [
+            "ecm-backup-2026-08-06_120000.zip",
+        ]
+        assert failing.log_entry.call_count == 3
+        assert result.success is True
+
+        session = SessionLocal()
+        try:
+            stored = session.query(TaskExecution).filter(
+                TaskExecution.task_id == "dbas_backup"
+            ).one().to_dict()
+        finally:
+            session.close()
+        assert stored["journal_rows_unwritten"] == 3
+        assert stored["status"] == "completed"
+
+        completion = [c.kwargs for c in notify.await_args_list if c.kwargs.get("source") == "task"]
+        assert len(completion) == 1, notify.await_args_list
+        assert completion[0]["notification_type"] == "warning"
+        assert completion[0]["title"] == "Task Completed with Warnings: DBAS Backup"
+        assert "3 Journal row(s) recording changes this run made could not be written" in (
+            completion[0]["message"]
+        )
 
 
 class TestRuleTwoMutationRows:

@@ -1165,8 +1165,8 @@ class TaskEngine:
         # lifecycle rows below are RULE 1: counted here, persisted on the
         # TaskExecution row as ``journal_rows_unwritten``, logged at ERROR, and
         # never alerted on. A row recording an upstream MUTATION the run made
-        # is RULE 2: it is counted here too (``journal_residue.note_mutation``
-        # finds this run through a context variable) and amends the run's one
+        # is RULE 2: it is counted here too (``journal_residue.note`` finds
+        # this run through a context variable) and amends the run's one
         # completion alert below.
         residue, residue_token = journal_residue.open_run()
 

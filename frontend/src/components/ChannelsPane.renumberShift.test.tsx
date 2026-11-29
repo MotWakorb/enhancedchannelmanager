@@ -178,6 +178,32 @@ describe('Shift & Renumber occupancy', () => {
     expect(finals.get(3)).toBe(5);
   });
 
+  it.each([
+    ['just below the start', 30.96, '31'],
+    ['just above the end', 32.04, '31'],
+  ])(
+    'treats an off-grid channel %s as occupying its canonical number (review N1)',
+    async (_where, offGrid, start) => {
+      // Alpha+Bravo onto 31-32. The off-grid channel shares the tenths slot
+      // of 31 or 32, so it is a conflict to shift, not a bystander to land on.
+      const channels = [
+        makeChannel(1, 'Alpha', 1),
+        makeChannel(2, 'Bravo', 2),
+        makeChannel(3, 'Charlie', offGrid),
+      ];
+      const user = userEvent.setup();
+      const staged = renderPane(channels, [1, 2]);
+      await shiftAndRenumber(user, start);
+
+      const finals = finalNumbers(channels, staged);
+      const slots = [...finals.values()]
+        .filter((n): n is number => n !== null)
+        .map((n) => Math.round(n * 10));
+      expect(new Set(slots).size).toBe(slots.length);
+      expect(finals.get(3)).toBe(33);
+    },
+  );
+
   it('still shifts to end + 1 when nothing holds it', async () => {
     const channels = [
       makeChannel(1, 'Alpha', 1),

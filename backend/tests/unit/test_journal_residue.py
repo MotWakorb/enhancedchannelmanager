@@ -70,19 +70,34 @@ def test_amend_alert(written_, kind, expected_kind):
     assert message.startswith("Refreshed")
 
 
+def test_amend_alert_by_states_the_batch_count_once():
+    kind, message = jr.amend_alert_by(4, "success", "Done")
+    assert kind == "warning"
+    assert message.count("Journal row(s)") == 1
+    assert "4 Journal row(s)" in message
+    assert jr.amend_alert_by(0, "success", "Done") == ("success", "Done")
+
+
 @pytest.mark.asyncio
-async def test_note_mutation_alerts_once_outside_a_run_and_never_inside():
+async def test_alert_unwritten_raises_one_alert_for_a_batch_and_none_inside_a_run():
     notify = AsyncMock()
     with patch("services.notification_service.create_notification_internal", notify):
-        await jr.note_mutation(None, context="smart_sort channel 1", log_tag="T", source="s")
-        residue, token = jr.open_run()
+        assert await jr.alert_unwritten(7, context="c", log_tag="T", source="s") is True
+        assert await jr.alert_unwritten(0, context="c", log_tag="T", source="s") is False
+        _residue, token = jr.open_run()
         try:
-            await jr.note_mutation(None, context="smart_sort channel 2", log_tag="T", source="s")
+            assert await jr.alert_unwritten(3, context="c", log_tag="T", source="s") is False
         finally:
             jr.close_run(token)
     notify.assert_awaited_once()
     assert notify.await_args.kwargs["notification_type"] == "warning"
-    assert residue.mutation == 1
+    assert notify.await_args.kwargs["message"].startswith("7 Journal row(s)")
+
+
+def test_there_is_no_per_row_alerting_helper():
+    """Review B1: a helper that alerts per row is how a 200-channel probe
+    raised 200 alerts. Its removal is the guard."""
+    assert not hasattr(jr, "note_mutation")
 
 
 @pytest.mark.asyncio
@@ -90,5 +105,5 @@ async def test_a_failing_alert_is_logged_not_raised(caplog):
     notify = AsyncMock(side_effect=RuntimeError("store down"))
     with patch("services.notification_service.create_notification_internal", notify), \
          caplog.at_level(logging.ERROR):
-        assert await jr.note_mutation(None, context="c", log_tag="T", source="s") is False
+        assert await jr.alert_unwritten(1, context="c", log_tag="T", source="s") is False
     assert any("Could not raise" in r.getMessage() for r in caplog.records)

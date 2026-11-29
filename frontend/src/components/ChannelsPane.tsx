@@ -31,6 +31,7 @@ import { computeAutoRename, nameCarriesChannelNumber } from '../utils/channelRen
 import { planChannelNumberShift, channelNumberSlot } from '../utils/channelNumberShift';
 import {
   CHANNEL_NUMBER_RANGE_RULE_MESSAGE,
+  channelsHoldingAnyNumber,
   channelsHoldingNumber,
   channelNumberRangeError,
   freeChannelNumbersFrom,
@@ -5443,15 +5444,16 @@ export function ChannelsPane({
     }
 
     const endNum = startNum + massRenumberChannels.length - 1;
-    const renumberingIds = new Set(massRenumberChannels.map(ch => ch.id));
+    const renumberingIds = massRenumberChannels.map(ch => ch.id);
 
-    // Find all channels NOT being renumbered that have numbers in the target range
-    const conflicts = localChannels.filter(ch =>
-      !renumberingIds.has(ch.id) &&
-      ch.channel_number !== null &&
-      ch.channel_number >= startNum &&
-      ch.channel_number <= endNum
-    ).sort((a, b) => (a.channel_number ?? 0) - (b.channel_number ?? 0));
+    // Every channel NOT being renumbered that holds one of the numbers the run
+    // lands on, compared on canonical slots: a raw `>= start && <= end` missed
+    // an off-grid 31.04 or 30.96 sharing 31's slot (review N1, bead v3wr1).
+    // `runNumbers` is bounded: the start passed the whole-number rule and the
+    // run is the selection's length.
+    const runNumbers = massRenumberChannels.map((_, index) => startNum + index);
+    const conflicts = channelsHoldingAnyNumber(localChannels, runNumbers, renumberingIds)
+      .sort((a, b) => (a.channel_number ?? 0) - (b.channel_number ?? 0));
 
     // Calculate how much to shift: move conflicting channels past the end of renumbered range
     const shiftRequired = conflicts.length > 0 ? endNum - (conflicts[0].channel_number ?? 0) + 1 : 0;

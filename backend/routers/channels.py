@@ -3867,7 +3867,10 @@ async def _run_bulk_commit(
             existing_channels.values(), request.operations
         ):
             result["validationIssues"].append(numbering_issue.as_validation_issue())
-            result["validationPassed"] = False
+            # A warning (a range whose numbers Dispatcharr chooses, so nothing
+            # could be checked) is reported without refusing the request.
+            if numbering_issue.severity == "error":
+                result["validationPassed"] = False
 
         # Log validation summary
         logger.debug("[CHANNELS-BULK] Validation complete: passed=%s, issues=%s", result['validationPassed'], len(result['validationIssues']))
@@ -4916,16 +4919,20 @@ async def _run_bulk_commit(
                             intended=op.data["channel_number"],
                         )
                     elif op.type == "bulkAssignChannelNumbers":
-                        failed_start = (
-                            op.startingNumber if op.startingNumber is not None else 1
-                        )
+                        # An omitted start asked Dispatcharr to choose, so
+                        # the number this write meant to set is unknown, not
+                        # 1 + offset (review S2, bead oypsc).
+                        failed_start = op.startingNumber
                         for offset, failed_id in enumerate(
                             resolve_id(cid) for cid in op.channelIds
                         ):
                             compensator.record_failed(
                                 channel_id=failed_id,
                                 name=channel_name_of(failed_id),
-                                intended=failed_start + offset,
+                                intended=(
+                                    None if failed_start is None
+                                    else failed_start + offset
+                                ),
                             )
 
                 # Log with detailed context

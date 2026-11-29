@@ -21,9 +21,10 @@ THE PO SPLIT (2026-08-16), which this module implements and does not extend:
 * **Rule 2, an upstream mutation on a fire-and-forget path**
   (:data:`MUTATION`): the audit trail for a real change is gone and nobody is
   watching. Inside a task run the count rides on the run and the task engine
-  amends that run's ONE completion alert. Outside any run there is no
-  completion alert to amend, so :func:`note_mutation` raises a warning
-  notification through the same alert path itself. Log-only is not enough.
+  amends that run's ONE completion alert. Outside any run the path amends
+  its OWN completion alert when it has one (:func:`amend_alert_by`), or calls
+  :func:`alert_unwritten` once for the whole batch. Never once per row: that
+  is the alert-everything the split rejected. Log-only is not enough.
 
 Log lines carry identifiers only (bead ``enhancedchannelmanager-ej4um``): the
 row's description and values are row content and stay out of the log.
@@ -151,27 +152,35 @@ def amend_alert(
     M3U and EPG refresh pollers): rule 2 is met by amending that alert, so the
     operator gets one alert rather than two. A success becomes a warning.
     """
-    if written_:
+    return amend_alert_by(0 if written_ else 1, notification_type, message)
+
+
+def amend_alert_by(
+    unwritten: int, notification_type: str, message: str,
+) -> tuple[str, str]:
+    """:func:`amend_alert` for a batch: ``unwritten`` rows, one sentence."""
+    if not unwritten:
         return notification_type, message
     if notification_type not in ("warning", "error"):
         notification_type = "warning"
-    return notification_type, f"{message}\n\n{mutation_alert_line(1)}"
+    return notification_type, f"{message}\n\n{mutation_alert_line(unwritten)}"
 
 
-async def note_mutation(
-    result: Any, *, context: str, log_tag: str, source: str,
+async def alert_unwritten(
+    unwritten: int, *, context: str, log_tag: str, source: str,
 ) -> bool:
-    """:func:`note` for an upstream mutation, alerting when no run is open.
+    """Raise ONE warning for a batch's ``unwritten`` mutation rows, if needed.
 
-    Inside a task run the task engine amends that run's completion alert, so
-    nothing is sent from here: one run, one alert. Outside a run there is no
-    completion alert to amend, so a warning notification is raised through
-    the ordinary alert path. A failure to raise it is logged and swallowed,
-    because the mutation it reports has already landed.
+    For a batch with no completion alert of its own to amend and no task run
+    to amend it for it. Never called per row: the PO split rejected
+    alert-everything, and one probe over 200 channels against a locked
+    journal must be one alert, not 200 (review B1 on bead ftidn). Inside a
+    task run nothing is sent, because the task engine amends that run's
+    completion alert from the counts :func:`note` already recorded. Returns
+    whether an alert was raised. A failure to raise it is logged and
+    swallowed, because the changes it reports have already landed.
     """
-    if note(result, kind=MUTATION, context=context, log_tag=log_tag):
-        return True
-    if _active_run.get() is not None:
+    if not unwritten or _active_run.get() is not None:
         return False
     try:
         from services.notification_service import create_notification_internal
@@ -179,14 +188,15 @@ async def note_mutation(
         await create_notification_internal(
             notification_type="warning",
             title="Journal Rows Not Written",
-            message=f"{mutation_alert_line(1)} ({context})",
+            message=f"{mutation_alert_line(unwritten)} ({context})",
             source=source,
             source_id="journal_residue",
             send_alerts=True,
         )
-    except Exception as exc:  # noqa: BLE001 - the change already landed; say so in the log
+    except Exception as exc:  # noqa: BLE001 - the changes already landed; say so in the log
         logger.error(
             "[%s] Could not raise the unwritten-journal alert for %s: %s",
             log_tag, context, type(exc).__name__,
         )
-    return False
+        return False
+    return True

@@ -141,6 +141,35 @@ export function channelsHoldingNumber<T extends NumberedChannel>(
 }
 
 /**
+ * The channels effectively holding ANY of `values`, ignoring `excludeIds`.
+ *
+ * {@link channelsHoldingNumber} for a whole run at once, on the same canonical
+ * slots. A raw `>= start && <= end` range test is what this replaces in
+ * Renumber's conflict check (review N1 on bead `enhancedchannelmanager-v3wr1`):
+ * a lineup value set outside ECM such as `31.04` or `30.96` shares the slot of
+ * `31` but falls outside `[31, 32]` as a float, so it was never displaced and
+ * the renumbered channel landed on top of it.
+ */
+export function channelsHoldingAnyNumber<T extends NumberedChannel>(
+  channels: readonly T[],
+  values: Iterable<number>,
+  excludeIds: Iterable<number> = [],
+): T[] {
+  const slots = new Set<string>();
+  for (const value of values) {
+    if (Number.isFinite(value)) slots.add(slotKey(value));
+  }
+  const excluded = new Set(excludeIds);
+  return channels.filter((channel) => {
+    const value = channel.channel_number;
+    return !excluded.has(channel.id)
+      && typeof value === 'number'
+      && Number.isFinite(value)
+      && slots.has(slotKey(value));
+  });
+}
+
+/**
  * The first `count` whole numbers from `from` upward that no channel holds,
  * ignoring the channels in `movingIds`, or `null` when they cannot all be
  * valid, distinct channel numbers.

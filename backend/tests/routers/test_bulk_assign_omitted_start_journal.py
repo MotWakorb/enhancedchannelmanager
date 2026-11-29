@@ -569,3 +569,69 @@ class TestConsolidationNeverChangesTheOutcome:
         # Channel 1 was on 20 before the assign moved it somewhere unread: its
         # settled number is unknown, so neither 20 nor an assumed 1 is reported.
         assert result["settledChannelNumbers"] == {3: 80}
+
+
+class TestOmittedStartIsNotPreflighted:
+    """Review S1: the final-state preflight used to model an omitted start as
+    1 + offset, a number that is never sent on either consolidation setting."""
+
+    # Alpha and Bravo would "land" on 1 and 2, where Charlie and Delta sit.
+    LINEUP = [
+        {"id": 1, "name": "Alpha", "channel_number": 50},
+        {"id": 2, "name": "Bravo", "channel_number": 51},
+        {"id": 3, "name": "Charlie", "channel_number": 1},
+        {"id": 4, "name": "Delta", "channel_number": 2},
+    ]
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("consolidate", [False, True])
+    async def test_an_assumed_collision_does_not_refuse_the_request(self, consolidate):
+        client = make_client(self.LINEUP, chosen={1: 60, 2: 61})
+        result, rows = await run(client, [NO_START], consolidate=consolidate)
+
+        assert result["validationPassed"] is True
+        assert result["success"] is True
+        assert client.assign_channel_numbers.call_args_list == [call([1, 2], None)]
+        assert not [i for i in result["validationIssues"] if i["type"] == "duplicate_channel_number"]
+        warnings = [i for i in result["validationIssues"] if i["type"] == "unverifiable_channel_number"]
+        assert len(warnings) == 1
+        assert warnings[0]["severity"] == "warning"
+        assert warnings[0]["channelIds"] == [1, 2]
+        assert warnings[0]["channelNumber"] is None
+        assert [r["description"] for r in rows] == [
+            "Changed channel number from 50 to 60",
+            "Changed channel number from 51 to 61",
+        ]
+
+
+class _RecordingCompensator:
+    """Wraps the real NumberingCompensator and records ``record_failed``."""
+
+    failed: list = []
+
+    def __init__(self):
+        from channel_number_apply import NumberingCompensator
+        self._real = NumberingCompensator()
+
+    def record_failed(self, **kwargs):
+        type(self).failed.append(kwargs)
+        return self._real.record_failed(**kwargs)
+
+    def __getattr__(self, name):
+        return getattr(self._real, name)
+
+
+@pytest.mark.asyncio
+async def test_a_failed_omitted_start_assign_records_no_intended_number():
+    """Review S2: the intended number of a failed omitted-start assign is
+    unknown, so the compensator is told None, not 1 + offset."""
+    _RecordingCompensator.failed = []
+    client = make_client(catalog())
+    client.assign_channel_numbers.side_effect = RuntimeError("dispatcharr said no")
+    with patch("routers.channels.NumberingCompensator", _RecordingCompensator):
+        result, _rows = await run(client, [NO_START], consolidate=False, continueOnError=True)
+
+    assert result["operationsFailed"] == 1
+    assert [(f["channel_id"], f["intended"]) for f in _RecordingCompensator.failed] == [
+        (1, None), (2, None),
+    ]
