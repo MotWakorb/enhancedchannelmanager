@@ -308,6 +308,37 @@ def order_numbering_writes(
     return NumberingOrder(writes=tuple(ordered), cycles=tuple(cycles))
 
 
+def target_holder(
+    step: NumberingWrite, holders: Iterable[NumberingWrite]
+) -> Optional[NumberingWrite]:
+    """The channel that stays put on the number ``step`` would write.
+
+    Used up front by :meth:`NumberingCompensator.blocked_steps` and again by
+    the bulk-commit executor as compensating writes fail at runtime (bead
+    ``enhancedchannelmanager-hjtln.1``): a channel whose own compensating
+    write failed stays on the number it is on, and moving another channel
+    onto that number would put two channels on it.
+
+    Args:
+        step: A compensating write: ``after`` is the number it would write.
+        holders: Writes of channels that stay where they are; each one's
+            ``before`` is the number it is on now.
+
+    Returns:
+        The first holder, other than ``step``'s own channel, whose current
+        number is ``step``'s target, or ``None``. A ``None`` target is not a
+        number, so nothing holds it.
+    """
+    if step.after is None:
+        return None
+    return next(
+        (holder for holder in holders
+         if holder.channel_id != step.channel_id
+         and same_channel_number(holder.before, step.after)),
+        None,
+    )
+
+
 class NumberingCompensator:
     """Every channel number a run has actually changed, and how to put it back.
 
@@ -422,6 +453,18 @@ class NumberingCompensator:
         order, run in reverse, is a safe order. Restoring in landing order would
         put channels back on numbers their neighbours had not yet left.
 
+        One case breaks that reasoning: a channel written twice gets one step,
+        at its NEWEST position, which can come before the step that vacates
+        its target. So the newest-first list is then put through
+        :func:`order_numbering_writes`, which leaves a safe order untouched
+        except that it may move an independent step earlier, and puts a
+        waiting step after the one it waits on (bead
+        ``enhancedchannelmanager-hjtln.1``). The executor relies on this: a
+        failed step is seen before any step targeting its number, which
+        :func:`target_holder` then refuses. A cycle still costs one transient
+        shared number, as on the way forward; if the write that would end it
+        fails, that channel's recovery step is what separates the two.
+
         A channel whose previous number ECM never read contributes no step
         either: writing ``None`` there would clear a number it may well have
         had (bead ``enhancedchannelmanager-dbfeq``). It is reported by
@@ -460,21 +503,23 @@ class NumberingCompensator:
         while changed:
             changed = False
             for step in candidates:
-                if step.channel_id in blocked or step.after is None:
+                if step.channel_id in blocked:
                     continue
-                holder = next(
-                    (h for h in holders
-                     if h.channel_id != step.channel_id
-                     and same_channel_number(h.before, step.after)),
-                    None,
-                )
+                holder = target_holder(step, holders)
                 if holder is None:
                     continue
                 blocked[step.channel_id] = replace(step, held_by=holder)
                 if step.before_known:
                     holders.append(step)
                 changed = True
-        writable = [step for step in candidates if step.channel_id not in blocked]
+        # Newest first, then the same dependency order the forward plan uses,
+        # so the step vacating a number is written before any step targeting
+        # it. A channel written twice can otherwise come out ahead of the
+        # step it waits on (hjtln.1), and the executor would see that step
+        # fail only after the duplicate was written.
+        writable = list(order_numbering_writes(
+            [step for step in candidates if step.channel_id not in blocked]
+        ).writes)
         return writable, [blocked[s.channel_id] for s in candidates if s.channel_id in blocked]
 
     def _restore_candidates(self) -> list[NumberingWrite]:
@@ -637,6 +682,8 @@ class NumberingCompensator:
                 instruction = (
                     f'Set "{step.name}" (channel {step.channel_id}) back to '
                     f"channel number {target}; {left}."
+                    # A failed write can keep another channel out (hjtln.1).
+                    + held_note(step.channel_id)
                 )
             entry: dict = {"channelId": step.channel_id, "channelName": step.name}
             # Left out rather than null, which would say "no number".

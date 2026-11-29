@@ -10,6 +10,7 @@ import os
 import re
 import time
 import uuid
+from dataclasses import replace
 from datetime import date
 from typing import Any, Callable, Optional, Literal, Sequence, Union
 from urllib.parse import parse_qs, quote, urlsplit
@@ -43,6 +44,7 @@ from channel_number_apply import (
     NumberingWrite,
     numbers_match_baseline,
     order_numbering_writes,
+    target_holder,
 )
 from channel_number_plan import evaluate_final_numbering
 from channel_group_reparent import (
@@ -4980,7 +4982,31 @@ async def _run_bulk_commit(
                 batch_id, len(compensator.landed), len(compensator.failed), len(steps),
             )
             unrepaired: list[tuple[NumberingWrite, str]] = []
+            # Channels that stay where they are because their own step failed
+            # or was skipped. `blocked_steps` saw only what was known before
+            # any write; a step that fails here leaves its channel on its
+            # current number, so every later step is re-checked against these
+            # (bead enhancedchannelmanager-hjtln.1). `steps` comes in an order
+            # where the step vacating a number precedes any step targeting it,
+            # so the failure is always seen first.
+            stuck: list[NumberingWrite] = []
             for step in steps:
+                holder = target_holder(step, stuck)
+                if holder is not None:
+                    logger.warning(
+                        "[CHANNELS-BULK] Not putting channel %s back on %s: channel %s "
+                        "holds it and could not be moved back (batch=%s)",
+                        step.channel_id, format_channel_number(step.after),
+                        holder.channel_id, batch_id,
+                    )
+                    unrepaired.append((
+                        replace(step, held_by=holder),
+                        "Its earlier number is held by a channel ECM could not move back, "
+                        "so no repair write was sent.",
+                    ))
+                    if step.before_known:
+                        stuck.append(step)
+                    continue
                 try:
                     await client.update_channel(
                         step.channel_id, {"channel_number": step.after}
@@ -4996,6 +5022,8 @@ async def _run_bulk_commit(
                         step,
                         "Dispatcharr did not accept the repair write; check server logs.",
                     ))
+                    if step.before_known:
+                        stuck.append(step)
                     continue
                 # The write LANDED, so its row is queued now, exactly as every
                 # other landed write's is. `record_write` and not

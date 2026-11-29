@@ -18,6 +18,7 @@ from channel_number_apply import (
     numbers_match_baseline,
     order_numbering_writes,
     same_channel_number,
+    target_holder,
 )
 
 
@@ -426,14 +427,17 @@ class TestNumberingCompensator:
         assert comp.half_applied is True
 
     def test_compensation_replays_the_inverse_in_reverse_order(self):
+        # Landed in the order the forward plan writes a chain: B leaves 6
+        # before A moves onto it (hjtln.1 made the replay dependency-aware,
+        # so an order the planner never produces is no longer replayed as is).
         comp = NumberingCompensator()
-        comp.record_landed(channel_id=1, name="A", before=5, after=6)
         comp.record_landed(channel_id=2, name="B", before=6, after=7)
+        comp.record_landed(channel_id=1, name="A", before=5, after=6)
         comp.record_failed(channel_id=3, name="C", intended=8)
         steps = comp.compensation_steps()
         assert [(s.channel_id, s.before, s.after) for s in steps] == [
-            (2, 7, 6),
             (1, 6, 5),
+            (2, 7, 6),
         ]
 
     def test_a_channel_written_twice_is_restored_to_its_earliest_value(self):
@@ -464,7 +468,8 @@ class TestNumberingCompensator:
         self, failure_position
     ):
         comp = NumberingCompensator()
-        plan = [(1, 5, 6), (2, 6, 7), (3, 7, 8)]
+        # A chain in the order the forward plan writes it, far end first.
+        plan = [(3, 7, 8), (2, 6, 7), (1, 5, 6)]
         for position, (channel_id, before, after) in enumerate(plan):
             if position == failure_position:
                 comp.record_failed(
@@ -609,6 +614,31 @@ class TestNumberingCompensator:
         comp.record_failed(channel_id=3, name="C", intended=10)
         assert [(s.channel_id, s.after) for s in comp.compensation_steps()] == [(2, 5)]
         assert comp.blocked_steps() == []
+
+    def test_a_step_waits_for_the_channel_leaving_its_target(self):
+        """Bead enhancedchannelmanager-hjtln.1. A moved 1 -> 2, B moved onto 1,
+        then A moved again to 4. Newest first would put A back on 1 while B
+        still sits there; B's step, which vacates 1, has to go first, so that
+        if it fails the executor sees the failure before it reaches A."""
+        comp = NumberingCompensator()
+        comp.record_landed(channel_id=1, name="A", before=1, after=2)
+        comp.record_landed(channel_id=2, name="B", before=3, after=1)
+        comp.record_landed(channel_id=1, name="A", before=2, after=4)
+        comp.record_failed(channel_id=3, name="C", intended=9)
+        assert [(s.channel_id, s.before, s.after) for s in comp.compensation_steps()] == [
+            (2, 1, 3),
+            (1, 4, 1),
+        ]
+
+    def test_target_holder_finds_the_stuck_channel_on_the_target(self):
+        """The runtime re-check the executor makes before each compensating
+        write (hjtln.1), the same test ``blocked_steps`` makes up front."""
+        stuck = [w(2, 5, 6, "B")]  # B failed to leave 5
+        assert target_holder(w(1, 21, 5.0, "A"), stuck) is stuck[0]
+        assert target_holder(w(1, 21, 7, "A"), stuck) is None
+        # A channel never holds its own target, and None is not a number.
+        assert target_holder(w(2, 9, 5, "B"), stuck) is None
+        assert target_holder(w(1, 21, None, "A"), [w(2, None, 6, "B")]) is None
 
     def test_recovery_names_the_other_channel_on_both_entries(self):
         comp = self._reviewer_scenario()
