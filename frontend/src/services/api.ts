@@ -27,6 +27,7 @@ import type {
   JournalQueryParams,
   JournalResponse,
   JournalStats,
+  JournalRowsUnwrittenResponse,
   ChannelStatsResponse,
   SystemEventsResponse,
   NormalizationRuleGroup,
@@ -5551,14 +5552,16 @@ export async function createEventSyncExclusion(
 /**
  * Remove a never-attach exclusion — the pairing becomes matchable again on
  * the next run/preview (nothing is re-attached immediately; the idempotent
- * run is the applier).
+ * run is the applier). Answers 200 with `journalRowsUnwritten` (bead
+ * hjtln.7; it was a body-free 204).
  */
 export async function deleteEventSyncExclusion(
   exclusionId: number,
-): Promise<void> {
-  await fetchJson(`${API_BASE}/event-sync-exclusions/${exclusionId}`, {
-    method: 'DELETE',
-  });
+): Promise<JournalRowsUnwrittenResponse> {
+  return fetchJson<JournalRowsUnwrittenResponse>(
+    `${API_BASE}/event-sync-exclusions/${exclusionId}`,
+    { method: 'DELETE' },
+  );
 }
 
 // -------------------------------------------------------------------------
@@ -5727,6 +5730,9 @@ export async function updateSyncTarget(
   });
 }
 
-export async function deleteSyncTarget(id: number): Promise<void> {
-  await fetchJson(`${API_BASE}/sync-targets/${id}`, { method: 'DELETE' });
+/** Answers 200 with `journalRowsUnwritten` (bead hjtln.7; it was a body-free 204). */
+export async function deleteSyncTarget(id: number): Promise<JournalRowsUnwrittenResponse> {
+  return fetchJson<JournalRowsUnwrittenResponse>(`${API_BASE}/sync-targets/${id}`, {
+    method: 'DELETE',
+  });
 }

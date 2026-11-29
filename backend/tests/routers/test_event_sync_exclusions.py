@@ -235,7 +235,10 @@ class TestDeleteEventSyncExclusion:
         resp = await async_client.delete(
             f"/api/event-sync-exclusions/{row.id}"
         )
-        assert resp.status_code == 204
+        # Bead hjtln.7 (PO decision 2026-11-29): 200 with journalRowsUnwritten,
+        # replacing the body-free 204.
+        assert resp.status_code == 200
+        assert resp.json() == {"journalRowsUnwritten": 0}
         assert test_session.query(EventSyncExclusion).count() == 0
 
         entry = (
@@ -246,6 +249,32 @@ class TestDeleteEventSyncExclusion:
         assert entry.category == "event_sync"
         before = json.loads(entry.before_value)
         assert before["fingerprint"]["event_key"] == _event_key()
+
+    @pytest.mark.asyncio
+    async def test_a_lost_journal_row_is_counted_in_the_body(
+        self, async_client, test_session, caplog
+    ):
+        """Bead hjtln.7: a journal row the delete could not write is counted in
+        the body, and still logged at ERROR by identifier."""
+        from unittest.mock import patch
+
+        _make_rule(test_session)
+        row = _make_exclusion(test_session)
+        row_id = row.id
+
+        with patch("routers.event_sync_exclusions.journal") as mock_journal:
+            mock_journal.log_entry.return_value = None
+            resp = await async_client.delete(
+                f"/api/event-sync-exclusions/{row_id}"
+            )
+        assert resp.status_code == 200
+        assert resp.json() == {"journalRowsUnwritten": 1}
+        assert test_session.query(EventSyncExclusion).count() == 0
+        assert any(
+            r.levelname == "ERROR"
+            and f"exclusion_delete exclusion {row_id}" in r.getMessage()
+            for r in caplog.records
+        )
 
     @pytest.mark.asyncio
     async def test_unknown_id_returns_404(
