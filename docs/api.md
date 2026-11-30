@@ -1664,6 +1664,14 @@ A predicted deferral appears as:
 `preview_trigger` without `dry_run: true`, or with any value other than
 `m3u_refresh`, is rejected with 422.
 
+On `POST /run` a refresh preview without `rule_ids` is scoped to the rules the
+unattended refresh executes: enabled standard rules with `run_on_refresh`, and
+enabled Event Sync rules with `auto_run: true`, each inside its active date
+window (the same selector the refresh task uses). The `202` body then includes
+the resolved `rule_ids`. When no rule qualifies the request is refused with
+`409` and `detail.code = "no_refresh_rules"`; it never falls back to running
+every enabled rule. An explicit `rule_ids` list is honoured as given.
+
 On a dry run, `pending_merges_added`, `pending_merge_stream_count` and
 `pending_merge_deferred` are **predicted** counts, not applied work: nothing was
 queued or deferred. Treat them as live-run counters only when `mode` is not

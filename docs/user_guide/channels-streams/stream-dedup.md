@@ -103,7 +103,7 @@ After the bulk M3U refresh completes, ECM shows a toast notification indicating 
 
 ### Previewing what the next M3U refresh will defer
 
-A row already in the queue keeps blocking its stream: every later M3U refresh defers that stream again, and no channel is created for it until you resolve the row. To check this before a refresh runs, start a Channel Pipeline **dry run previewed as the M3U-refresh trigger**. Through the API, that is `POST /api/channel-pipeline/run` (or `/run-selected`) with `{"dry_run": true, "preview_trigger": "m3u_refresh"}`.
+A row already in the queue keeps blocking its stream: every later M3U refresh defers that stream again, and no channel is created for it until you resolve the row. To check this before a refresh runs, click **Dry Run as M3U Refresh** in the Channel Pipeline toolbar (on a narrow window it is in the **More Channel Pipeline actions** menu). Through the API, the same preview is `POST /api/channel-pipeline/run` (or `/run-selected`) with `{"dry_run": true, "preview_trigger": "m3u_refresh"}`.
 
 That preview makes the same create-or-defer decision the refresh makes, using the same matcher, the same threshold and the same queue lookup. For each stream the refresh would defer, it reports:
 
@@ -111,14 +111,14 @@ That preview makes the same create-or-defer decision the refresh makes, using th
 - the id of the pending row it would stay blocked behind, the same row the refresh would collide with;
 - a predicted **new** row (counted, with no id yet) when the refresh would queue a fresh one, because no pending row exists for that stream and channel yet.
 
-The counts use the live run's units: streams, deferred create actions, and distinct rows. Every line is labeled **PREDICTED**. The execution's details (open an execution in the Channel Pipeline history) show a **Predicted: N streams would be deferred by pending merges** banner that lists the blocking row ids. The banner is the only place the prediction appears in the UI; no toast is shown.
+The counts use the live run's units: streams, deferred create actions, and distinct rows. Every line is labeled **PREDICTED**. The execution's details (open an execution in the Channel Pipeline history) show a **Predicted: N streams would be deferred by pending merges** banner that lists the blocking row ids. The banner is where the full prediction appears in the UI. The toast shown when the preview finishes only says the result is a prediction and, if any streams would be deferred, how many.
 
 **The preview never touches the queue.** It does not insert, update, dismiss or resolve a pending merge, and it writes no journal row. A dismissed or merged row does not block, both in the preview and in a real refresh.
 
 Things to know:
 
-- **The toolbar Dry Run and the per-rule Test icon do not preview the refresh.** They run as API-triggered dry runs and never predict a deferral, which matches a live API run: a manual **Run** never defers to the queue (see the table above), so those previews correctly predict creation for these streams. The UI has no control that sends `preview_trigger`. Only a preview with `preview_trigger: "m3u_refresh"` predicts what the unattended refresh will do. Its execution history row shows the trigger as `m3u_refresh` with mode **Dry Run**.
-- **Pick the same rules the refresh runs.** The refresh runs only enabled rules with **Run on refresh** set (plus Event Sync rules opted into auto-run). Pass those rule ids for an exact prediction.
+- **The plain toolbar Dry Run and the per-rule Test icon do not preview the refresh.** They run as API-triggered dry runs and never predict a deferral, which matches a live API run: a manual **Run** never defers to the queue (see the table above), so those previews correctly predict creation for these streams. Only **Dry Run as M3U Refresh** (or an API preview with `preview_trigger: "m3u_refresh"`) predicts what the unattended refresh will do. Its execution history row shows the trigger as `m3u_refresh` with mode **Dry Run**.
+- **It runs only the rules the refresh runs.** The refresh runs only enabled rules with **Run on refresh** set (plus Event Sync rules opted into auto-run), each inside its active date window. The preview limits itself to those rules, so a rule that would not run on a refresh is not part of the prediction. If no rule qualifies, the preview is refused with an explanation instead of running every rule.
 - `preview_trigger` is refused (HTTP 422) without `dry_run: true`. It cannot change what a live run does.
 
 ### Navigating to the Pending Merges page

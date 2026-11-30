@@ -160,6 +160,16 @@ interface EventSyncTotals {
 }
 
 /**
+ * enhancedchannelmanager-dpwds: help text for the toolbar "Dry Run as M3U
+ * Refresh" control. States how it differs from the plain Dry Run.
+ */
+const DRY_RUN_REFRESH_HELP =
+  'Predicts what the automatic run after an M3U refresh would do. It runs only the rules ' +
+  'set to run on refresh (plus Event Sync auto-run rules), and shows streams that would be ' +
+  'held back by a pending merge instead of creating a channel. The plain Dry Run previews a ' +
+  'manual run of every enabled rule, which never waits on pending merges. A dry run never changes anything.';
+
+/**
  * enhancedchannelmanager-du3pj: result wording per run mode for the standard
  * (non-Event-Sync) history row and Execution Details. A dry run changes
  * nothing, so every outcome count reads as a prediction ("would create");
@@ -723,6 +733,7 @@ export function ChannelPipelineTab() {
     dryRun: boolean = false,
     ruleIds?: number[],
     selected: boolean = false,
+    previewTrigger?: 'm3u_refresh',
   ): Promise<boolean> => {
     try {
       // bd-enfsy: runPipelineApi now polls the backend until the execution
@@ -732,7 +743,7 @@ export function ChannelPipelineTab() {
       // so the success message only quotes the persisted channels_created
       // figure now. Detail-level orphan counts are still visible via the
       // Execution History pane (which fetches the full execution).
-      const response = await runPipelineApi({ dryRun, ruleIds, selected });
+      const response = await runPipelineApi({ dryRun, ruleIds, selected, previewTrigger });
 
       if (response) {
         const created = response.channels_created ?? 0;
@@ -756,8 +767,19 @@ export function ChannelPipelineTab() {
           ruleIds !== undefined &&
           targetedRules.length > 0 &&
           targetedRules.every(r => r.event_sync_config);
+        // dpwds: a refresh-trigger preview reports a PREDICTION of the
+        // unattended refresh, never a count of channels it would create.
+        const predictedDeferrals = (response.warnings ?? [])
+          .filter(isPendingMergeDeferralPredictedWarning)
+          .reduce((n, w) => n + w.stream_count, 0);
         const msg = succeeded
-          ? (isEventSyncRun
+          ? (previewTrigger === 'm3u_refresh'
+            ? `Dry run as M3U refresh complete - Predicted only, nothing was changed${
+              predictedDeferrals > 0
+                ? `; ${predictedDeferrals} stream${predictedDeferrals !== 1 ? 's' : ''} would be deferred by pending merges`
+                : ''
+            }. See Execution History for details`
+            : isEventSyncRun
             ? (dryRun
               ? 'Event Sync dry run complete — see Execution History for match details'
               : 'Event Sync run complete — streams attached where matched; see Execution History for attach details')
@@ -1130,6 +1152,18 @@ export function ChannelPipelineTab() {
           </button>
           <button
             className="btn-secondary channel-pipeline-secondary-action"
+            onClick={() => handleRun(true, undefined, false, 'm3u_refresh')}
+            disabled={!hasEnabledRules || runningPipeline}
+            aria-label="Dry Run as M3U Refresh"
+            aria-describedby="dry-run-refresh-help"
+            title={DRY_RUN_REFRESH_HELP}
+          >
+            <span className="material-icons">update</span>
+            Dry Run as M3U Refresh
+          </button>
+          <span id="dry-run-refresh-help" className="sr-only">{DRY_RUN_REFRESH_HELP}</span>
+          <button
+            className="btn-secondary channel-pipeline-secondary-action"
             onClick={() => setShowImportDialog(true)}
             aria-label="Import"
           >
@@ -1163,6 +1197,13 @@ export function ChannelPipelineTab() {
                   icon: 'visibility',
                   onClick: () => handleRun(true),
                   disabled: !hasEnabledRules || runningPipeline,
+                },
+                {
+                  label: 'Dry Run as M3U Refresh',
+                  icon: 'update',
+                  onClick: () => handleRun(true, undefined, false, 'm3u_refresh'),
+                  disabled: !hasEnabledRules || runningPipeline,
+                  title: DRY_RUN_REFRESH_HELP,
                 },
                 {
                   label: 'Import',

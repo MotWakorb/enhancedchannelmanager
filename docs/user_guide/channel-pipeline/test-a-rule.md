@@ -75,6 +75,25 @@ Export, and Pipeline Debug Bundle, always visible), which previews every
 enabled rule together in one pass. This is useful when rule order and
 interaction matter, not just one rule in isolation.
 
+### Dry Run as M3U Refresh
+
+The toolbar has a second preview button next to **Dry Run**: **Dry Run as M3U
+Refresh**. Both are dry runs and neither changes anything. They answer
+different questions:
+
+| | Dry Run | Dry Run as M3U Refresh |
+|-|-|-|
+| **Predicts** | A manual **Run** | The automatic run that follows an M3U refresh |
+| **Rules it runs** | Every enabled rule | Only rules with **Run on refresh** turned on, plus Event Sync rules opted into auto-run, each inside its active date window |
+| **Pending merges** | Never predicts a deferral, because a manual Run never waits on the Pending Merges queue | Predicts the streams the refresh would hold back behind a pending merge instead of creating a channel |
+| **History row shows** | Mode **Dry Run**, trigger manual | Mode **Dry Run**, trigger `m3u_refresh` |
+
+Use it when you want to know what the next refresh will do, especially
+whether streams will wait in Pending Merges (see [Previewing what the next
+M3U refresh will defer](../channels-streams/stream-dedup.md#previewing-what-the-next-m3u-refresh-will-defer)).
+Everything it reports is a prediction. If no enabled rule is set to run on
+refresh, the button explains that there is nothing to preview and starts no run.
+
 ## Going deeper
 
 - [Debugging rules](debugging-rules.md): the rule analyzer, its eight
