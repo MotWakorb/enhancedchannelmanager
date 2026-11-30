@@ -2833,8 +2833,10 @@ export function StreamsPane({
                   : isFromGroup
                     ? `Create Channels from "${bulkCreateGroup!.name}"`
                     : isFromMultipleGroups
-                      ? `Create Channels from ${bulkCreateGroups.length} Groups`
-                      : `Create Channels from ${streamsToCreate.length} Selected Streams`
+                      ? `Create Channels from ${bulkCreateGroups.length} Group${bulkCreateGroups.length !== 1 ? 's' : ''}`
+                      : streamsToCreate.length === 1
+                        ? 'Create Channel from 1 Selected Stream'
+                        : `Create Channels from ${streamsToCreate.length} Selected Streams`
                 }
               </h3>
               <button className="modal-close-btn" onClick={closeBulkCreateModal} aria-label="Close" title="Close">
@@ -2864,7 +2866,7 @@ export function StreamsPane({
                   <div className="multi-group-info">
                     <span className="material-icons">folder_copy</span>
                     <span>
-                      <strong>{bulkCreateGroups.length}</strong> groups selected: {bulkCreateGroups.map(g => g.name).join(', ')}
+                      <strong>{bulkCreateGroups.length}</strong> group{bulkCreateGroups.length !== 1 ? 's' : ''} selected:{bulkCreateGroups.map(g => g.name).join(', ')}
                     </span>
                   </div>
                   <label className="form-label">Channel Group Creation</label>
@@ -3013,6 +3015,8 @@ export function StreamsPane({
                         const endNum = startNum + (bulkCreateStats.channelCount - 1) * increment;
                         // Format end number to match decimal places of start
                         const endNumStr = hasDecimal ? endNum.toFixed(1) : Math.floor(endNum).toString();
+                        // One channel is one number, not a range (bead 9vyuc).
+                        if (bulkCreateStats.channelCount === 1) return `Channel ${bulkCreateStartingNumber}`;
                         return `Channels ${bulkCreateStartingNumber} - ${endNumStr}`;
                       })()}
                     </div>
@@ -3274,7 +3278,9 @@ export function StreamsPane({
                             />
                             <span>{profile.name}</span>
                             <span className="profile-channel-count">
-                              ({profile.channels.length > 0 ? profile.channels.length : 'all'} channels)
+                              ({profile.channels.length === 0
+                                ? 'all channels'
+                                : `${profile.channels.length} channel${profile.channels.length !== 1 ? 's' : ''}`})
                             </span>
                           </label>
                         ))}
@@ -3564,7 +3570,9 @@ export function StreamsPane({
                     <span className="material-icons">add</span>
                     {!bulkCreateStats.resolved
                       ? 'Resolving names...'
-                      : isManualEntry ? 'Create Channel' : `Create ${bulkCreateStats.channelCount} Channels`}
+                      : isManualEntry
+                        ? 'Create Channel'
+                        : `Create ${bulkCreateStats.channelCount} Channel${bulkCreateStats.channelCount !== 1 ? 's' : ''}`}
                   </>
                 )}
               </button>

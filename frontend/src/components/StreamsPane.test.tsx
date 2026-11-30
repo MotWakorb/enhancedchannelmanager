@@ -583,7 +583,7 @@ describe('StreamsPane create-in menu replaces the right-click context menu (bead
     // whole replacement flow completed without a single pointer event on
     // the selection surface.
     expect(
-      screen.getByRole('heading', { name: /Create Channels from 1 Selected Stream/i })
+      screen.getByRole('heading', { name: /Create Channel from 1 Selected Stream/i })
     ).toBeInTheDocument();
     expect(screen.getByRole('radio', { name: /Create new group/i })).toBeChecked();
   });
@@ -666,7 +666,7 @@ describe('StreamsPane create-in menu replaces the right-click context menu (bead
       expect(candidatesSpy).toHaveBeenCalledWith('US News Stream 1', '11');
       // Empty candidate list falls through to the bulk-create modal.
       expect(
-        await screen.findByRole('heading', { name: /Create Channels from 1 Selected Stream/i })
+        await screen.findByRole('heading', { name: /Create Channel from 1 Selected Stream/i })
       ).toBeInTheDocument();
     });
 
