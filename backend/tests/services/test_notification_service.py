@@ -6,10 +6,12 @@ Tests: create_notification_internal, update_notification_internal,
 Mocks: database sessions (via main.get_session), alert channel dispatch.
 """
 import json
+import re
 
 import pytest
 from unittest.mock import AsyncMock, MagicMock, patch
 
+from tests._alert_dispatch_harness import alert_dispatch  # noqa: F401 -- fixture
 from tests.conftest import closing_create_task_mock
 
 
@@ -688,82 +690,127 @@ class TestDispatchTelegramHtmlEscaping:
     """bead j28qs: the Telegram HTML payload must escape interpolated values.
 
     Unescaped <, > or & makes Telegram reject the sendMessage call, silently
-    losing the alert. Markup the code adds itself (<b>) must stay markup.
+    losing the alert. Markup the code adds itself (<b>, <i>) must stay markup.
+
+    Since GH #1026 the shared bot is a Telegram alert-method row and these
+    drive the real path: ``_dispatch_to_alert_channels`` -> alert manager ->
+    ``TelegramBotMethod``, with only aiohttp recorded
+    (tests/_alert_dispatch_harness.py). Before that they called the removed
+    direct-send branch with a mocked settings object.
     """
 
-    @staticmethod
-    def _telegram_session():
-        mock_response = AsyncMock()
-        mock_response.status = 200
-        mock_session_ctx = AsyncMock()
-        mock_session_ctx.__aenter__ = AsyncMock(return_value=mock_response)
-        mock_session_ctx.__aexit__ = AsyncMock(return_value=False)
-        session = MagicMock()
-        session.post.return_value = mock_session_ctx
-        session.__aenter__ = AsyncMock(return_value=session)
-        session.__aexit__ = AsyncMock(return_value=False)
-        return session
+    # The tags TelegramBotMethod writes itself. Anything else in the text is
+    # unescaped input, and Telegram rejects the whole sendMessage call.
+    _OWN_TAGS = {"<b>", "</b>", "<i>", "</i>"}
+
+    @classmethod
+    def _assert_only_own_markup(cls, text):
+        stray = [tag for tag in re.findall(r"<[^>]*>", text) if tag not in cls._OWN_TAGS]
+        assert stray == [], f"unescaped markup would make Telegram drop the message: {stray}"
 
     @staticmethod
-    def _settings():
-        s = MagicMock()
-        s.is_discord_configured.return_value = False
-        s.is_telegram_configured.return_value = True
-        s.is_smtp_configured.return_value = False
-        s.telegram_bot_token = "tok"
-        s.telegram_chat_id = "123"
-        return s
+    def _body(text):
+        """The text without its timestamp footer (the last paragraph)."""
+        body, footer = text.rsplit("\n\n", 1)
+        assert footer.startswith("<i>") and footer.endswith(" UTC</i>")
+        return body
 
     @pytest.mark.asyncio
-    async def test_title_message_and_metadata_are_escaped(self):
-        session = self._telegram_session()
-        with patch("services.notification_service.get_settings", return_value=self._settings()), \
-             patch("aiohttp.ClientSession", return_value=session):
-            from services.notification_service import _dispatch_to_alert_channels
+    async def test_title_message_and_metadata_are_escaped(self, alert_dispatch):
+        alert_dispatch.add_telegram()
 
-            results = await _dispatch_to_alert_channels(
-                title="Sports & Entertainment <down>",
-                message="Stream a<b & c>d failed",
-                notification_type="error",
-                source="test",
-                metadata={"task_name": "Probe <all> & more", "duration_seconds": 1.25},
-            )
-
-        assert results["telegram"] is True
-        payload = session.post.call_args.kwargs["json"]
-        assert payload["parse_mode"] == "HTML"
-        assert payload["text"] == (
-            "❌ <b>Sports &amp; Entertainment &lt;down&gt;</b>\n\n"
-            "Stream a&lt;b &amp; c&gt;d failed"
-            "\n\n<b>Task:</b> Probe &lt;all&gt; &amp; more"
-            "\n<b>Duration:</b> 1.2s"
+        results = await alert_dispatch.dispatch(
+            title="Sports & Entertainment <down>",
+            message="Stream a<b & c>d failed",
+            notification_type="error",
+            source="test",
+            metadata={"task_name": "Probe <all> & more", "duration_seconds": 1.25},
         )
 
-    @pytest.mark.asyncio
-    async def test_plain_text_is_unchanged(self):
-        session = self._telegram_session()
-        with patch("services.notification_service.get_settings", return_value=self._settings()), \
-             patch("aiohttp.ClientSession", return_value=session):
-            from services.notification_service import _dispatch_to_alert_channels
-
-            await _dispatch_to_alert_channels(
-                title="Hello", message="World", notification_type="info",
-                source="test", metadata=None,
-            )
-
-        assert session.post.call_args.kwargs["json"]["text"] == "ℹ️ <b>Hello</b>\n\nWorld"
+        assert results["telegram"] is True
+        [payload] = alert_dispatch.outbox.telegram_payloads()
+        assert payload["parse_mode"] == "HTML"
+        assert self._body(payload["text"]) == (
+            "❌ <b>Sports &amp; Entertainment &lt;down&gt;</b>\n\n"
+            "Stream a&lt;b &amp; c&gt;d failed"
+            "\n\n<b>Task Name:</b> Probe &lt;all&gt; &amp; more"
+            "\n<b>Duration Seconds:</b> 1.25"
+        )
+        self._assert_only_own_markup(payload["text"])
 
     @pytest.mark.asyncio
-    async def test_non_string_task_name_does_not_raise(self):
-        session = self._telegram_session()
-        with patch("services.notification_service.get_settings", return_value=self._settings()), \
-             patch("aiohttp.ClientSession", return_value=session):
-            from services.notification_service import _dispatch_to_alert_channels
+    async def test_plain_text_is_unchanged(self, alert_dispatch):
+        alert_dispatch.add_telegram()
 
-            results = await _dispatch_to_alert_channels(
-                title="T", message="M", notification_type="info",
-                source="test", metadata={"task_name": 42},
-            )
+        await alert_dispatch.dispatch(
+            title="Hello", message="World", notification_type="info", source="test",
+        )
+
+        [payload] = alert_dispatch.outbox.telegram_payloads()
+        assert self._body(payload["text"]) == "ℹ️ <b>Hello</b>\n\nWorld"
+
+    @pytest.mark.asyncio
+    async def test_non_string_task_name_does_not_raise(self, alert_dispatch):
+        alert_dispatch.add_telegram()
+
+        results = await alert_dispatch.dispatch(
+            title="T", message="M", notification_type="info",
+            source="test", metadata={"task_name": 42},
+        )
 
         assert results["telegram"] is True
-        assert session.post.call_args.kwargs["json"]["text"].endswith("<b>Task:</b> 42")
+        [payload] = alert_dispatch.outbox.telegram_payloads()
+        assert self._body(payload["text"]).endswith("<b>Task Name:</b> 42")
+
+    @pytest.mark.asyncio
+    async def test_metadata_label_is_escaped(self, alert_dispatch):
+        """#1027 review finding 5: the label comes from a metadata KEY, which
+        an authenticated caller of POST /api/notifications chooses. It went
+        into the HTML unescaped."""
+        alert_dispatch.add_telegram()
+
+        await alert_dispatch.notify(
+            notification_type="warning", title="T", message="M", source="api",
+            metadata={"K<I>Ey": "v<1>", "a&b": "c"},
+        )
+
+        [payload] = alert_dispatch.outbox.telegram_payloads()
+        self._assert_only_own_markup(payload["text"])
+        body = self._body(payload["text"])
+        assert "<b>K&lt;I&gt;Ey:</b> v&lt;1&gt;" in body
+        assert "<b>A&amp;B:</b> c" in body
+
+    @pytest.mark.asyncio
+    async def test_bad_metadata_key_does_not_drop_a_batched_digest(self, alert_dispatch):
+        """Three alerts in one digest window, one carrying the hostile key:
+        one sendMessage whose text Telegram can parse, naming all three."""
+        alert_dispatch.add_telegram()
+        from services.notification_service import _dispatch_to_alert_channels
+
+        for i, metadata in enumerate([None, {"K<I>Ey": "<x>"}, {"task_name": "ok"}]):
+            await _dispatch_to_alert_channels(
+                title=f"Alert {i}", message=f"body {i} <&>", notification_type="error",
+                source="test", metadata=metadata,
+            )
+        await alert_dispatch.flush()
+
+        [payload] = alert_dispatch.outbox.telegram_payloads()
+        self._assert_only_own_markup(payload["text"])
+        for i in range(3):
+            assert f"Alert {i}: body {i} &lt;&amp;&gt;" in payload["text"]
+
+    @pytest.mark.asyncio
+    async def test_markdown_mode_escapes_metadata_label(self, alert_dispatch):
+        alert_dispatch.add_method(
+            "telegram",
+            {"bot_token": "123456789:" + "AAEabcdefghijklmno" + "pqrstuvwxyz012345",
+             "chat_id": "-1001", "parse_mode": "MarkdownV2"},
+        )
+
+        await alert_dispatch.dispatch(
+            title="T", message="M", notification_type="error", source="test",
+            metadata={"a*b[c]": "v"},
+        )
+
+        [payload] = alert_dispatch.outbox.telegram_payloads()
+        assert "*A\\*B\\[C\\]:* v" in payload["text"]

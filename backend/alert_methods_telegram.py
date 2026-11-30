@@ -104,11 +104,13 @@ class TelegramBotMethod(AlertMethod):
         # Message body
         parts.append(self._escape_html(body))
 
-        # Metadata
+        # Metadata. The label is built from a metadata KEY, which a caller of
+        # POST /api/notifications chooses, so it is escaped like the value:
+        # one raw "<" anywhere makes Telegram reject the whole message.
         if metadata:
             parts.append("")
             for label, value in metadata:
-                parts.append(f"<b>{label}:</b> {self._escape_html(value)}")
+                parts.append(f"<b>{self._escape_html(label)}:</b> {self._escape_html(value)}")
 
         # Footer
         parts.append("")
@@ -138,7 +140,7 @@ class TelegramBotMethod(AlertMethod):
         if metadata:
             parts.append("")
             for label, value in metadata:
-                parts.append(f"*{label}:* {self._escape_markdown(value)}")
+                parts.append(f"*{self._escape_markdown(label)}:* {self._escape_markdown(value)}")
 
         # Footer
         parts.append("")
