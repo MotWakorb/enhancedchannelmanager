@@ -58,7 +58,7 @@ separate first refresh. Watch the **Status** column.
 | **Processing** | Parsing M3U content |
 | **Disabled** | Account turned off (the row's toggle) |
 
-Dispatcharr's own internal **custom** account is hidden from this list on purpose, so you may see one fewer account here than Dispatcharr itself reports.
+Dispatcharr's own internal **custom** account is hidden from this list on purpose, so you may see one fewer account here than Dispatcharr itself reports. ECM hides it from every other account list and picker too: the Streams pane provider filter, the Channel Pipeline **Provider** condition, the M3U Changes **Filter by Account** menu, the M3U Digest account filter, and the probe capacity guidance in Settings. Two consequences follow. Any real account you name "Custom" (in any capitalisation) is hidden the same way, and manually added streams in that bucket cannot be targeted by provider from those pickers.
 
 ### Refresh an account's playlist
 

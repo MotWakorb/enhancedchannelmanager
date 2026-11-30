@@ -42,7 +42,9 @@ router = APIRouter(prefix="/api/m3u", tags=["M3U"])
 
 # Polling configuration for manual refresh endpoints
 REFRESH_POLL_INTERVAL_SECONDS = 5
-M3U_REFRESH_MAX_WAIT_SECONDS = 300  # 5 minutes for M3U
+# 15 minutes. Completion waits for the status to leave fetching/parsing (bead
+# 3p7jg), so a large playlist's real import time has to fit inside this bound.
+M3U_REFRESH_MAX_WAIT_SECONDS = 900
 
 
 # -------------------------------------------------------------------------
@@ -309,12 +311,38 @@ async def _rebind_restore_placeholders(account_name: str) -> None:
         )
 
 
+# Dispatcharr account statuses that mean a refresh is still running. The
+# frontend's M3U Manager reads the same two values as "refreshing".
+_REFRESH_IN_PROGRESS_STATUSES = frozenset({"fetching", "parsing"})
+
+
+def _invalidate_refreshed_stream_caches() -> None:
+    """Drop every cache entry that holds pre-refresh stream data.
+
+    A refresh changes which streams exist and which groups they are in, so
+    the stream pages, the group counts and the channel-group list are all
+    stale at once. Invalidating only the group counts (as before bead 3p7jg)
+    left the other two served from cache for up to the default TTL.
+    """
+    cache = get_cache()
+    cache.invalidate_prefix("stream_groups_with_counts")
+    cache.invalidate_prefix("streams:")
+    cache.invalidate("channel_groups")
+
+
 async def _poll_m3u_refresh_completion(account_id: int, account_name: str, initial_updated):
     """
     Background task to poll Dispatcharr until M3U refresh completes.
 
     Polls every REFRESH_POLL_INTERVAL_SECONDS for up to M3U_REFRESH_MAX_WAIT_SECONDS.
-    Sends success notification when updated_at changes, warning on timeout.
+    Sends success notification when the refresh has finished, warning on timeout.
+
+    Finished means ``updated_at`` moved AND the status is no longer
+    ``fetching``/``parsing``. Dispatcharr saves the account when a refresh
+    starts, so a moved timestamp alone fired "complete" at the start: the
+    success alert went out early and caches were dropped before any new
+    stream data existed (bead enhancedchannelmanager-3p7jg). An account with
+    no ``status`` field still completes on the timestamp alone.
     """
     from datetime import datetime
 
@@ -326,6 +354,11 @@ async def _poll_m3u_refresh_completion(account_id: int, account_name: str, initi
             elapsed = (datetime.utcnow() - wait_start).total_seconds()
             if elapsed >= M3U_REFRESH_MAX_WAIT_SECONDS:
                 logger.warning("[M3U-REFRESH] Timeout waiting for '%s' refresh after %.0fs", account_name, elapsed)
+                # Whatever state the refresh is in, the cached pre-refresh
+                # data is no longer trustworthy, so drop it. Change capture
+                # and the watermark advance are skipped: the data may be
+                # mid-refresh (review S1 on bead 3p7jg).
+                _invalidate_refreshed_stream_caches()
                 await send_alert(
                     title=f"M3U Refresh: {account_name}",
                     message=f"M3U refresh for '{account_name}' timed out after {int(elapsed)}s - refresh may still be in progress",
@@ -347,14 +380,44 @@ async def _poll_m3u_refresh_completion(account_id: int, account_name: str, initi
                 return
 
             current_updated = current_account.get("updated_at") or current_account.get("last_refresh")
+            still_running = current_account.get("status") in _REFRESH_IN_PROGRESS_STATUSES
 
-            if current_updated and current_updated != initial_updated:
+            if current_updated and current_updated != initial_updated and still_running:
+                logger.debug(
+                    "[M3U-REFRESH] '%s' still %s; waiting for the refresh to finish",
+                    account_name, current_account.get("status"),
+                )
+            elif (
+                current_updated and current_updated != initial_updated
+                and current_account.get("status") == "error"
+            ):
+                # The refresh ended, but failed: not a completed refresh. Drop
+                # the caches (the import may have changed part of the data),
+                # say so, and skip change capture, reconcile and the
+                # watermark advance (review S2 on bead 3p7jg).
+                wait_duration = (datetime.utcnow() - wait_start).total_seconds()
+                logger.warning(
+                    "[M3U-REFRESH] '%s' refresh ended in error after %.1fs", account_name, wait_duration,
+                )
+                _invalidate_refreshed_stream_caches()
+                await send_alert(
+                    title=f"M3U Refresh: {account_name}",
+                    message=(f"M3U refresh for '{account_name}' failed after {wait_duration:.1f}s. "
+                             "Check the account in M3U Manager."),
+                    notification_type="error",
+                    source="M3U Refresh",
+                    metadata={"account_id": account_id, "account_name": account_name, "error": "refresh status error"},
+                    alert_category="m3u_refresh",
+                    entity_id=account_id,
+                )
+                return
+            elif current_updated and current_updated != initial_updated:
                 wait_duration = (datetime.utcnow() - wait_start).total_seconds()
                 logger.info("[M3U-REFRESH] '%s' refresh complete in %.1fs", account_name, wait_duration)
 
-                # Invalidate stream groups cache so UI picks up new/removed groups
-                cache = get_cache()
-                cache.invalidate_prefix("stream_groups_with_counts")
+                # Drop cached stream pages, group counts and channel groups so
+                # the UI picks up the refreshed inventory.
+                _invalidate_refreshed_stream_caches()
 
                 # Capture M3U changes after refresh
                 await _capture_m3u_changes_after_refresh(account_id, account_name)
@@ -417,14 +480,12 @@ async def _poll_m3u_refresh_completion(account_id: int, account_name: str, initi
                 _advance_refresh_watermark()
 
                 return
-            elif elapsed > 30 and not initial_updated:
+            elif elapsed > 30 and not initial_updated and not still_running:
                 # After 30 seconds, assume complete if no timestamp field available
                 wait_duration = (datetime.utcnow() - wait_start).total_seconds()
                 logger.info("[M3U-REFRESH] '%s' - assuming complete after %.0fs (no timestamp field)", account_name, wait_duration)
 
-                # Invalidate stream groups cache so UI picks up new/removed groups
-                cache = get_cache()
-                cache.invalidate_prefix("stream_groups_with_counts")
+                _invalidate_refreshed_stream_caches()
 
                 # Capture M3U changes after refresh
                 await _capture_m3u_changes_after_refresh(account_id, account_name)

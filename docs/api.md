@@ -524,13 +524,21 @@ Two consequences for a caller:
 
 Two outcomes, distinguished by `status`, and only one of them deletes anything.
 
-**A group with M3U sync settings is hidden, not deleted**, so that the sync keeps working:
+**A group with any M3U account association is hidden, not deleted.** The association does not need auto-sync on: an enabled or disabled association with `auto_channel_sync` off hides the group too, because Dispatcharr itself refuses to delete a group with M3U account associations. The answer names the association that blocked the delete (bead `enhancedchannelmanager-3ot61`; before it, the message said "M3U sync active" whatever the sync flag was):
 
 ```json
-{ "status": "hidden", "message": "Group hidden (M3U sync active)" }
+{
+  "status": "hidden",
+  "message": "Group hidden, not deleted: it is associated with M3U account 'HD Homerun'. Dispatcharr does not delete a group that an M3U account is associated with. It can be deleted once no M3U account is associated with it.",
+  "m3u_account_id": 11,
+  "m3u_account_name": "HD Homerun",
+  "auto_channel_sync": false
+}
 ```
 
-**A group without M3U sync is deleted.** Dispatcharr refuses to delete a group that still holds channels and refuses a null `channel_group_id`, so ECM first moves the members to the fallback group, `Default Group` (`UNGROUPED_TARGET_GROUP_NAME` in `backend/channel_group_reparent.py`), and then deletes the empty group:
+When several accounts are associated with the group, the fields name one of them, chosen as `get_all_m3u_group_settings` collapses the rows: an account with auto-sync on first, then one whose association has a non-empty `channel_profile_ids` selection, then the lowest account id. With auto-sync on, the message says `(auto-sync on)` after the account name.
+
+**A group with no M3U account association is deleted.** Dispatcharr refuses to delete a group that still holds channels and refuses a null `channel_group_id`, so ECM first moves the members to the fallback group, `Default Group` (`UNGROUPED_TARGET_GROUP_NAME` in `backend/channel_group_reparent.py`), and then deletes the empty group:
 
 ```json
 { "status": "deleted", "channels_moved": 3, "journalRowsUnwritten": 0 }
@@ -539,6 +547,10 @@ Two outcomes, distinguished by `status`, and only one of them deletes anything.
 | Field | Type | Meaning |
 |-|-|-|
 | `status` | str | `deleted` or `hidden` |
+| `message` | str | Why the group was hidden, naming the associated account. `hidden` outcome only |
+| `m3u_account_id` | int or null | The associated M3U account. `hidden` outcome only |
+| `m3u_account_name` | str | That account's name, empty when unknown. `hidden` outcome only |
+| `auto_channel_sync` | bool | Whether that association has auto-sync on. `hidden` outcome only |
 | `channels_moved` | int | Members reparented to the fallback group before the delete. `deleted` outcome only |
 | `journalRowsUnwritten` | int | Journal rows this request could not write. Always present on the `deleted` outcome, `0` normally. See [`journalRowsUnwritten`](#journalrowsunwritten-the-write-landed-the-audit-trail-did-not) |
 

@@ -59,6 +59,7 @@ import type { RouteChangeGuardDetail } from './hooks/useHashRoute';
 import type { SettingsPage } from './hooks/useHashRoute';
 import { useAdminNavVisible } from './hooks/useAuth';
 import { useCreatedChannelProfiles } from './hooks/useCreatedChannelProfiles';
+import { useM3URefreshWatch } from './hooks/useM3URefreshWatch';
 import { CreatedChannelProfilesNotice } from './components/CreatedChannelProfilesNotice';
 import { settingsSectionHeading } from './components/settingsSections';
 import { RouteHeaderTargetProvider } from './components/RouteHeaderSlots';
@@ -1504,14 +1505,14 @@ function App() {
     }
   };
 
-  const loadStreamGroups = async (m3uAccountId?: number | null) => {
-    streamRetryOperations.current.metadata = () => loadStreamGroups(m3uAccountId);
+  const loadStreamGroups = async (m3uAccountId?: number | null, bypassCache = false) => {
+    streamRetryOperations.current.metadata = () => loadStreamGroups(m3uAccountId, bypassCache);
     setStreamSourceStates((current) => ({
       ...current,
       metadata: { ...current.metadata, state: 'loading' },
     }));
     try {
-      const groups = await api.getStreamGroups(false, m3uAccountId);
+      const groups = await api.getStreamGroups(bypassCache, m3uAccountId);
       setStreamGroups(groups);
       setStreamSourceStates((current) => ({
         ...current,
@@ -1526,10 +1527,10 @@ function App() {
     }
   };
 
-  const loadStreamInventoryTotal = async () => {
+  const loadStreamInventoryTotal = async (bypassCache = false) => {
     setStreamInventoryState((current) => ({ ...current, state: 'loading' }));
     try {
-      const response = await api.getStreams({ page: 1, pageSize: 1 });
+      const response = await api.getStreams(bypassCache ? { page: 1, pageSize: 1, bypassCache } : { page: 1, pageSize: 1 });
       setStreamInventoryTotal(response.count);
       setStreamInventoryState({ state: 'success', hasSnapshot: true });
     } catch (err) {
@@ -1622,7 +1623,7 @@ function App() {
 
   // Lightweight reset: clear streams and refresh group metadata.
   // Actual stream data loads per-group on demand via loadStreamGroup().
-  const resetStreams = async (_bypassCache: boolean = false) => {
+  const resetStreams = async (bypassCache: boolean = false) => {
     setLoadingStates(prev => ({ ...prev, streams: true }));
     setStreamSourceStates((current) => ({ metadata: current.metadata }));
     try {
@@ -1630,10 +1631,13 @@ function App() {
       // makes transient metadata failures explicitly stale instead of blank.
       loadedStreamGroupsRef.current.clear();
 
-      // Refresh stream group metadata (lightweight — just names + counts)
+      // Refresh stream group metadata (lightweight — just names + counts).
+      // The refresh button asks to bypass the server cache; that flag used to
+      // be dropped here, so the button could return the cached counts it was
+      // meant to replace (bead enhancedchannelmanager-3p7jg).
       const m3uAccountId = streamFilters.selectedProviders?.length === 1
         ? streamFilters.selectedProviders[0] : null;
-      await loadStreamGroups(m3uAccountId);
+      await loadStreamGroups(m3uAccountId, bypassCache);
     } catch (err) {
       if (err instanceof Error && err.name !== 'AbortError') {
         logger.error('Failed to reset streams:', err);
@@ -1725,6 +1729,7 @@ function App() {
     provider = streamFilters.selectedProviders.length === 1
       ? streamFilters.selectedProviders[0]
       : streamFilters.providerFilter,
+    bypassCache = false,
   ) => {
     // Skip if this group's streams are already loaded
     if (!force && loadedStreamGroupsRef.current.has(groupName)) {
@@ -1763,6 +1768,7 @@ function App() {
           channelGroup: groupName,
           search: query.search || undefined,
           m3uAccount: query.provider ?? undefined,
+          ...(bypassCache ? { bypassCache } : {}),
         });
         allGroupStreams.push(...response.results);
         hasMore = response.next !== null;
@@ -1802,6 +1808,39 @@ function App() {
     streamFilters.selectedProviders,
     rememberSeenStreams,
   ]);
+
+  // Watch an M3U refresh that M3U Manager started (a group-settings Save &
+  // Refresh, an account save or delete), show it as in flight in the Channel
+  // Manager, and reload stream data once it ends (bead
+  // enhancedchannelmanager-3p7jg). The reload bypasses the server cache: the
+  // backend's own completion poll, which drops those caches, can land a few
+  // seconds after this one.
+  const reloadStreamsAfterM3URefresh = () => {
+    void loadProviders();
+    // Channel groups and provider group settings drive which groups the
+    // create dialogs offer; both change with the refresh.
+    void loadChannelGroups();
+    void loadProviderGroupSettings();
+    void loadStreamInventoryTotal(true);
+    const m3uAccountId = streamFilters.selectedProviders?.length === 1
+      ? streamFilters.selectedProviders[0] : null;
+    void loadStreamGroups(m3uAccountId, true);
+    // Rows loaded before the refresh can include streams it removed, and the
+    // per-group loader only ever adds rows, so drop them and refetch what was
+    // open.
+    if (streamFilters.search?.trim()) {
+      void searchStreams();
+      return;
+    }
+    const previouslyLoaded = [...loadedStreamGroupsRef.current];
+    loadedStreamGroupsRef.current.clear();
+    streamsSnapshotRef.current = [];
+    setStreams([]);
+    previouslyLoaded.forEach((groupName) => {
+      void loadStreamGroup(groupName, true, undefined, undefined, true);
+    });
+  };
+  const m3uRefreshWatch = useM3URefreshWatch(api.getM3UAccounts, reloadStreamsAfterM3URefresh);
 
   // Reload channels when the search changes.
   //
@@ -3388,6 +3427,7 @@ function App() {
               streamsLoading={loadingStates.streams}
               streamSources={streamWorkspaceSources}
               streamMatchingTotal={streamMatchingTotal}
+              pendingM3URefreshNames={m3uRefreshWatch.refreshingNames}
 
               // Stream Search & Filter (server-side search via useEffect debounce)
               streamSearch={streamFilters.search}
@@ -3461,7 +3501,7 @@ function App() {
               channelProfiles={channelProfiles}
               streamProfiles={streamProfiles}
               onChannelGroupsChange={loadChannelGroups}
-              onAccountsChange={() => { loadProviders(); loadStreamGroups(); }}
+              onAccountsChange={() => { loadProviders(); loadStreamGroups(); m3uRefreshWatch.expectRefresh(); }}
               onStreamProfilesChange={loadStreamProfiles}
               hideM3uUrls={hideM3uUrls}
               allowMultiProviderAutoSync={allowMultiProviderAutoSync}

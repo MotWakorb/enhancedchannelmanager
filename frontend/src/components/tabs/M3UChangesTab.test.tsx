@@ -296,6 +296,25 @@ describe('M3UChangesTab', () => {
       expect(screen.getAllByText('Test M3U 1').length).toBeGreaterThan(0);
       expect(screen.getAllByText('Test M3U 2').length).toBeGreaterThan(0);
     });
+
+    // PO decision 2026-08-19 (bead 6qvts): the internal "custom" account is
+    // filtered from every list/select surface.
+    it('omits the internal "custom" account from the Filter by Account options', async () => {
+      vi.mocked(api.getM3UAccounts).mockResolvedValue([
+        ...mockAccounts,
+        { id: 3, name: 'custom', server_url: '', is_active: true } as unknown as M3UAccount,
+      ]);
+      renderWithProviders(<M3UChangesTab />);
+
+      await waitFor(() => {
+        expect(screen.queryByText('Loading changes...')).not.toBeInTheDocument();
+      });
+      fireEvent.click(screen.getByRole('button', { name: /All Accounts/ }));
+
+      const listbox = await screen.findByRole('listbox');
+      const optionNames = Array.from(listbox.querySelectorAll('[role="option"]')).map(o => o.textContent?.trim());
+      expect(optionNames).toEqual(['All Accounts', 'Test M3U 1', 'Test M3U 2']);
+    });
   });
 
   describe('empty state', () => {

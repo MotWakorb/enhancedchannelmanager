@@ -415,3 +415,34 @@ async def test_concurrent_hide_unique_conflict_is_an_applied_noop(
         assert not [c for c in provider["calls"] if c[0] in ("PATCH", "DELETE")]
     finally:
         engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_hide_reason_names_the_account_and_does_not_claim_sync_when_off(
+    async_client, test_session, provider
+):
+    """Bead 3ot61, over the real client and aggregator: a non-sync
+    association still hides, and the answer names the account rather than
+    calling it "sync settings"."""
+    provider["accounts"][0]["channel_groups"][1]["auto_channel_sync"] = False
+
+    body = (await async_client.delete("/api/channel-groups/207")).json()
+
+    assert body["status"] == "hidden"
+    assert (body["m3u_account_id"], body["m3u_account_name"], body["auto_channel_sync"]) == (
+        11, "Recorded provider", False,
+    )
+    assert "'Recorded provider'" in body["message"]
+    assert "sync" not in body["message"].lower()
+    assert not [c for c in provider["calls"] if c[0] in ("PATCH", "DELETE")]
+
+
+@pytest.mark.asyncio
+async def test_bulk_hide_journal_row_names_the_account(async_client, test_session, provider):
+    """Bead 3ot61: the Edit Mode hide's Journal row names the association too."""
+    await _commit(async_client, [{"type": "deleteChannelGroup", "groupId": 207}])
+
+    row = test_session.query(JournalEntry).filter_by(action_type="group_hide", entity_id=207).one()
+    assert row.description == (
+        "Hid channel group 'USA | MLB Teams' (M3U account association: 'Recorded provider')"
+    )

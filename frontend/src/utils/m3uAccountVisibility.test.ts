@@ -6,7 +6,22 @@ import { describe, it, expect } from 'vitest';
 import {
   isActiveDisplayableM3UAccount,
   isDisplayableM3UAccount,
+  isOfferableM3UAccount,
+  m3uAccountOptionLabel,
 } from './m3uAccountVisibility';
+
+describe('saved selections of the hidden account (tradeoff 3)', () => {
+  it('offers the hidden account only when it is already selected', () => {
+    expect(isOfferableM3UAccount({ name: 'custom' }, false)).toBe(false);
+    expect(isOfferableM3UAccount({ name: 'custom' }, true)).toBe(true);
+    expect(isOfferableM3UAccount({ name: 'Real' }, false)).toBe(true);
+  });
+
+  it('labels the hidden account as internal and leaves others as they are', () => {
+    expect(m3uAccountOptionLabel({ name: 'custom' })).toBe('custom (internal)');
+    expect(m3uAccountOptionLabel({ name: 'Real' })).toBe('Real');
+  });
+});
 
 describe('isDisplayableM3UAccount', () => {
   it('hides the "custom" pseudo-account', () => {

@@ -27,6 +27,7 @@ import { copyToClipboard } from '../../utils/clipboard';
 import { setDateFormatLocale, formatDateCompact, type DateFormatPref } from '../../utils/formatting';
 import { normalizeSmtpRecipientsPaste, parseSmtpRecipients } from '../../utils/smtpRecipients';
 import { OPEN_TASK_EDITOR_STORAGE_KEY } from '../../utils/openTaskEditor';
+import { isActiveDisplayableM3UAccount, isOfferableM3UAccount, m3uAccountOptionLabel } from '../../utils/m3uAccountVisibility';
 import type { LogLevel as FrontendLogLevel } from '../../utils/logger';
 import { DeleteOrphanedGroupsModal } from '../DeleteOrphanedGroupsModal';
 import { ScheduledTasksSection } from '../ScheduledTasksSection';
@@ -1081,7 +1082,9 @@ export function SettingsTab({ onSaved, onThemeChange, channelProfiles = [], onPr
     try {
       const accounts = await api.getM3UAccounts();
       const maxStreamsList = accounts
-        .filter(a => a.is_active && a.max_streams > 0)
+        // The shared predicate, not max_streams, is what hides the internal
+        // "custom" account (bead 6qvts): its max_streams is 0 only by accident.
+        .filter(a => isActiveDisplayableM3UAccount(a) && a.max_streams > 0)
         .map(a => ({ name: a.name, max_streams: a.max_streams }));
       setM3uAccountsMaxStreams(maxStreamsList);
       setHasMultipleProfiles(accounts.some(a => a.is_active && a.profiles && a.profiles.length > 1));
@@ -1942,7 +1945,12 @@ export function SettingsTab({ onSaved, onThemeChange, channelProfiles = [], onPr
         api.getM3UAccounts(),
       ]);
       setDigestSettings(settings);
-      setDigestM3uAccounts(accounts.map(a => ({ id: a.id, name: a.name })));
+      // A saved selection of the hidden account stays listed, labelled, so
+      // it can be seen and removed (tradeoff 3 in m3uAccountVisibility.ts).
+      const savedIds = new Set(settings.account_ids ?? []);
+      setDigestM3uAccounts(accounts
+        .filter(a => isOfferableM3UAccount(a, savedIds.has(a.id)))
+        .map(a => ({ id: a.id, name: m3uAccountOptionLabel(a) })));
     } catch (err) {
       // Inline recoverable error state instead of a toast: the activation
       // effect stops retrying while digestError is set, so one failed

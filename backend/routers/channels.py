@@ -4728,7 +4728,11 @@ async def _run_bulk_commit(
                             action_type="group_hide",
                             entity_id=op.groupId,
                             entity_name=hidden.name,
-                            description=f"Hid channel group '{hidden.name}' (M3U account association)",
+                            description=(
+                                f"Hid channel group '{hidden.name}' (M3U account association"
+                                + (f": '{hidden.m3u_account_name}'" if hidden.m3u_account_name else "")
+                                + ")"
+                            ),
                             after_value={"group_id": op.groupId, "hidden": True},
                         ) if hidden.created else nothing_to_journal(
                             f"channel group {op.groupId} was already hidden"

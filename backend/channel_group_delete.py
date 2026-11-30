@@ -25,10 +25,48 @@ _GROUP_VALIDATION_CAUSES = (
 
 @dataclass(frozen=True)
 class HiddenGroupResult:
-    """The persisted hide outcome; repeated hides create no extra journal row."""
+    """The persisted hide outcome; repeated hides create no extra journal row.
+
+    Also carries the association that triggered the hide, so callers can name
+    it. The protection fires on ANY association, whatever its sync flag, and
+    a reason that says "sync settings" for a non-sync association sends the
+    operator looking for settings that do not exist (bead 3ot61).
+    """
 
     name: str
     created: bool
+    m3u_account_id: int | None = None
+    m3u_account_name: str = ""
+    auto_channel_sync: bool = False
+
+    @property
+    def reason(self) -> str:
+        """Operator-facing sentence naming the association that blocks deletion."""
+        account = (
+            f"M3U account '{self.m3u_account_name}'"
+            if self.m3u_account_name
+            else f"M3U account {self.m3u_account_id}"
+            if self.m3u_account_id is not None
+            else "an M3U account"
+        )
+        if self.auto_channel_sync:
+            account += " (auto-sync on)"
+        return (
+            f"Group hidden, not deleted: it is associated with {account}. "
+            "Dispatcharr does not delete a group that an M3U account is "
+            "associated with. It can be deleted once no M3U account is "
+            "associated with it."
+        )
+
+
+def _association_fields(setting: dict) -> dict:
+    """The identifying fields of one ``get_all_m3u_group_settings`` row."""
+    account_id = setting.get("m3u_account_id")
+    return {
+        "m3u_account_id": account_id if isinstance(account_id, int) else None,
+        "m3u_account_name": str(setting.get("m3u_account_name") or ""),
+        "auto_channel_sync": bool(setting.get("auto_channel_sync")),
+    }
 
 
 async def hide_associated_group(client, group_id: int) -> HiddenGroupResult | None:
@@ -49,6 +87,8 @@ async def hide_associated_group(client, group_id: int) -> HiddenGroupResult | No
     settings = await client.get_all_m3u_group_settings()
     if group_id not in settings:
         return None
+    setting = settings[group_id]
+    association = _association_fields(setting if isinstance(setting, dict) else {})
     groups = await client.get_channel_groups()
     name = next(
         (g.get("name") for g in groups if g.get("id") == group_id), f"Group {group_id}"
@@ -56,7 +96,7 @@ async def hide_associated_group(client, group_id: int) -> HiddenGroupResult | No
     with get_session() as db:
         existing = db.query(HiddenChannelGroup).filter_by(group_id=group_id).first()
         if existing is not None:
-            return HiddenGroupResult(name=existing.group_name, created=False)
+            return HiddenGroupResult(name=existing.group_name, created=False, **association)
         db.add(HiddenChannelGroup(group_id=group_id, group_name=name))
         try:
             db.commit()
@@ -67,8 +107,8 @@ async def hide_associated_group(client, group_id: int) -> HiddenGroupResult | No
             existing = db.query(HiddenChannelGroup).filter_by(group_id=group_id).first()
             if existing is None:
                 raise
-            return HiddenGroupResult(name=existing.group_name, created=False)
-    return HiddenGroupResult(name=name, created=True)
+            return HiddenGroupResult(name=existing.group_name, created=False, **association)
+    return HiddenGroupResult(name=name, created=True, **association)
 
 
 def _redact_detail(text: str) -> str:

@@ -7,6 +7,8 @@ import type { Condition, ConditionType } from '../../types/channelPipeline';
 import { CustomSelect } from '../CustomSelect';
 import type { SelectOption } from '../CustomSelect';
 import { getM3UAccounts, getChannelGroups, getStreamGroups } from '../../services/api';
+import { isOfferableM3UAccount, m3uAccountOptionLabel } from '../../utils/m3uAccountVisibility';
+import type { M3UAccount } from '../../types';
 import './ConditionEditor.css';
 
 // ============================================================================
@@ -479,11 +481,9 @@ export function ConditionEditor({
   const id = useId();
   const [showDateHelp, setShowDateHelp] = useState(false);
 
-  const [providerOptions, setProviderOptions] = useState<SelectOption[]>([]);
+  const [m3uAccounts, setM3uAccounts] = useState<M3UAccount[]>([]);
   useEffect(() => {
-    getM3UAccounts().then(accounts =>
-      setProviderOptions(accounts.map(a => ({ value: String(a.id), label: a.name })))
-    ).catch(() => setProviderOptions([]));
+    getM3UAccounts().then(setM3uAccounts).catch(() => setM3uAccounts([]));
   }, []);
 
   const [groupOptions, setGroupOptions] = useState<SelectOption[]>([]);
@@ -508,6 +508,13 @@ export function ConditionEditor({
 
   // Derive field, operator, display value from the condition data
   const { field: currentField, operator: currentOperator, displayValue } = parseCondition(condition);
+
+  // Provider options hide the internal "custom" account, except when a saved
+  // condition already targets it: then it stays, labelled, so the operator can
+  // see and change it (tradeoff 3 in utils/m3uAccountVisibility.ts).
+  const providerOptions: SelectOption[] = m3uAccounts
+    .filter(a => isOfferableM3UAccount(a, currentField === 'provider' && String(a.id) === String(displayValue)))
+    .map(a => ({ value: String(a.id), label: m3uAccountOptionLabel(a) }));
 
   const fieldDef = FIELDS.find(f => f.id === currentField);
   const operatorDef = fieldDef?.operators.find(o => o.id === currentOperator);

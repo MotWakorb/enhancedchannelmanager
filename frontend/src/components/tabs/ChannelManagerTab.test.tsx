@@ -303,6 +303,22 @@ describe('ChannelManagerTab — workspace source states', () => {
     });
   });
 
+  // Bead enhancedchannelmanager-3p7jg: while an M3U refresh ECM started is
+  // still running, the Streams pane says so instead of looking finished.
+  it('says an M3U refresh is in flight above the Streams pane, naming the accounts', () => {
+    render(<ChannelManagerTab {...makeMinimalProps()} pendingM3URefreshNames={['Infinity', 'Backup']} />);
+    const status = screen.getAllByRole('status').find((el) => /M3U refresh in progress/.test(el.textContent ?? ''));
+    expect(status).toHaveTextContent(
+      'M3U refresh in progress for Infinity and Backup. The stream list updates when it finishes.',
+    );
+    expect(screen.getByTestId('streams-pane')).toBeInTheDocument();
+  });
+
+  it('shows no refresh status when none is in flight', () => {
+    render(<ChannelManagerTab {...makeMinimalProps()} pendingM3URefreshNames={[]} />);
+    expect(screen.queryByText(/M3U refresh in progress/)).toBeNull();
+  });
+
   it('keeps both panes present for populated and true-empty settled data', () => {
     render(<ChannelManagerTab {...makeMinimalProps()} />);
     expect(screen.getByTestId('channels-pane')).toBeInTheDocument();
