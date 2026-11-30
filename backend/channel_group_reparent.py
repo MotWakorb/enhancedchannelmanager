@@ -27,6 +27,11 @@ logger = logging.getLogger(__name__)
 #: ``on_channel_moved`` parameter of :func:`reparent_group_channels`.
 ChannelMovedCallback = Callable[[int, str, dict], None]
 
+#: Called once per channel that has actually been deleted, immediately after
+#: its DELETE returns: ``(channel_id, channel_name, channel_number)``. See
+#: :func:`delete_group_channels`.
+ChannelDeletedCallback = Callable[[int, str, object], None]
+
 
 # Dispatcharr's baseline channel group — where a channel goes when it belongs to
 # nothing in particular.
@@ -83,44 +88,86 @@ async def resolve_ungrouped_target_group(client) -> Optional[dict]:
     return None
 
 
-async def _still_belongs_to_group(client, channel_id: int, group_id: int, log_prefix: str) -> bool:
+async def _still_belongs_to_group(
+    client,
+    channel_id: int,
+    group_id: int,
+    log_prefix: str,
+    *,
+    assume_member_without_evidence: bool = True,
+    verb: str = "move",
+) -> bool:
     """Is this channel STILL in the group we are emptying? Re-read and say.
 
-    Only ever withholds a write on positive evidence that the channel has
-    moved. A re-read that fails, or that comes back in a shape without a
-    readable ``channel_group_id``, answers ``True`` — refusing the write on no
-    evidence would leave the group non-empty and turn a working delete into
-    Dispatcharr's "Cannot delete group with associated channels", which is a
-    worse outcome than the race this guards. Same ``isinstance(..., dict)``
-    shape discipline as :func:`resolve_ungrouped_target_group`.
+    For a MOVE (the default), only ever withholds the write on positive
+    evidence that the channel has moved. A re-read that fails, or that comes
+    back in a shape without a readable ``channel_group_id``, answers ``True`` —
+    refusing the write on no evidence would leave the group non-empty and turn
+    a working delete into Dispatcharr's "Cannot delete group with associated
+    channels", which is a worse outcome than the race this guards. Same
+    ``isinstance(..., dict)`` shape discipline as
+    :func:`resolve_ungrouped_target_group`.
+
+    For a DELETE, ``assume_member_without_evidence=False`` inverts that: a
+    delete cannot be undone, so it runs only on positive evidence that the
+    channel is still a member (bead ``enhancedchannelmanager-hjtln.11``). A
+    channel skipped here is not lost; the reparent that follows moves it.
     """
+    gerund = f"{verb[:-1]}ing" if verb.endswith("e") else f"{verb}ing"
+    outcome = (
+        f"{gerund} it anyway" if assume_member_without_evidence else f"not {gerund} it"
+    )
     try:
         current = await client.get_channel(channel_id)
     except Exception as exc:  # noqa: BLE001 — any failure means "no evidence"
         logger.warning(
-            "%s Could not re-read channel %s before moving it out of group %s (%s); "
-            "moving it anyway",
-            log_prefix, channel_id, group_id, exc,
+            "%s Could not re-read channel %s before %s it out of group %s (%s); %s",
+            log_prefix, channel_id, gerund, group_id, exc, outcome,
         )
-        return True
+        return assume_member_without_evidence
 
     if not isinstance(current, dict) or "channel_group_id" not in current:
         logger.warning(
-            "%s Re-read of channel %s returned no channel_group_id; moving it anyway",
-            log_prefix, channel_id,
+            "%s Re-read of channel %s returned no channel_group_id; %s",
+            log_prefix, channel_id, outcome,
         )
-        return True
+        return assume_member_without_evidence
 
     live_group_id = current.get("channel_group_id")
     if live_group_id == group_id:
         return True
 
     logger.warning(
-        "%s Channel %s left group %s before it could be moved (it is in group %s now); "
+        "%s Channel %s left group %s before it could be %sd (it is in group %s now); "
         "leaving it where it is",
-        log_prefix, channel_id, group_id, live_group_id,
+        log_prefix, channel_id, group_id, verb, live_group_id,
     )
     return False
+
+
+async def _scan_group_members(client, group_id: int) -> list[dict]:
+    """Every channel row currently parented to ``group_id``, read live.
+
+    Each row is ``{"id", "name", "channel_number"}``. Names are read here
+    because this scan is the only place they are on hand, and the per-channel
+    callbacks need one for the journal's Entity column.
+    """
+    members: list[dict] = []
+    page = 1
+    while True:
+        response = await client.get_channels(page=page, page_size=500)
+        for ch in response.get("results", []):
+            if ch.get("channel_group_id") == group_id and ch.get("id") is not None:
+                name = ch.get("name")
+                members.append({
+                    "id": ch["id"],
+                    "name": name if isinstance(name, str) and name else f"Channel {ch['id']}",
+                    "channel_number": ch.get("channel_number"),
+                })
+        if not response.get("next"):
+            break
+        page += 1
+    return members
 
 
 async def reparent_group_channels(
@@ -186,23 +233,9 @@ async def reparent_group_channels(
     GET per member on a path that already issues one PATCH per member, and it
     changes the failure from a silent overwrite into a logged skip.
     """
-    member_ids: list[int] = []
-    # Names are read here because this scan is the only place they are on hand,
-    # and ``on_channel_moved`` needs one for the journal's Entity column.
-    member_names: dict[int, str] = {}
-    page = 1
-    while True:
-        response = await client.get_channels(page=page, page_size=500)
-        for ch in response.get("results", []):
-            if ch.get("channel_group_id") == group_id and ch.get("id") is not None:
-                member_ids.append(ch["id"])
-                name = ch.get("name")
-                member_names[ch["id"]] = (
-                    name if isinstance(name, str) and name else f"Channel {ch['id']}"
-                )
-        if not response.get("next"):
-            break
-        page += 1
+    members = await _scan_group_members(client, group_id)
+    member_ids = [m["id"] for m in members]
+    member_names = {m["id"]: m["name"] for m in members}
 
     # An already-empty group needs no destination, so it deletes cleanly even on
     # an instance that has no baseline group at all.
@@ -241,3 +274,50 @@ async def reparent_group_channels(
     # What actually moved, not what was read — the count is reported to the
     # operator as ``channels_moved``, and a skipped channel did not move.
     return moved
+
+
+async def delete_group_channels(
+    client,
+    group_id: int,
+    log_prefix: str = "[GROUPS]",
+    on_channel_deleted: Optional[ChannelDeletedCallback] = None,
+) -> int:
+    """Delete every channel in ``group_id`` as part of deleting it; return how many.
+
+    Bead ``enhancedchannelmanager-hjtln.11``. The caller MUST have already
+    established that the group itself is going to be deleted, which means the
+    association guard (``channel_group_delete.hide_associated_group``) has run
+    and answered "not associated". Deleting the channels first and asking
+    afterwards is the defect this exists to close: an associated group is only
+    hidden, so the channels were gone and the group stayed.
+
+    Same live member scan as :func:`reparent_group_channels`, and the same
+    per-channel re-read, but stricter: a channel is deleted only on POSITIVE
+    evidence that it is still in the group. Anything this skips is still a
+    member, so the reparent the caller runs next moves it rather than losing it.
+
+    ``on_channel_deleted`` is called once per channel immediately after its
+    DELETE returns, with ``(channel_id, channel_name, channel_number)``, so the
+    caller can journal each deletion as it lands. A DELETE that raises stops the
+    loop and propagates; the deletions before it have already been reported
+    through the callback.
+    """
+    members = await _scan_group_members(client, group_id)
+    if members:
+        logger.info(
+            "%s Deleting %s channel(s) of group %s before deleting it",
+            log_prefix, len(members), group_id,
+        )
+    deleted = 0
+    for member in members:
+        channel_id = member["id"]
+        if not await _still_belongs_to_group(
+            client, channel_id, group_id, log_prefix,
+            assume_member_without_evidence=False, verb="delete",
+        ):
+            continue
+        await client.delete_channel(channel_id)
+        deleted += 1
+        if on_channel_deleted is not None:
+            on_channel_deleted(channel_id, member["name"], member["channel_number"])
+    return deleted
