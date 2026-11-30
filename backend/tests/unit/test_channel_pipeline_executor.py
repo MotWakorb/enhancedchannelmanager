@@ -2201,6 +2201,44 @@ class TestActionExecutorPropertyActions:
         assert result.success is True
         self.client.update_channel.assert_called_with(1, {"channel_number": 999})
 
+    def test_set_channel_number_records_the_number_it_wrote_for_rollback(self):
+        """Bead wbqlf: the rollback entity carries the number the run wrote, the
+        baseline its undo checks. The action itself is exempt from the baseline
+        check (hjtln.6): it reads nothing before writing and its write is
+        unchanged."""
+        self.channels[0]["channel_number"] = 7
+        self.client.get_channel = AsyncMock()
+        action = {"type": "set_channel_number", "value": 999}
+        exec_ctx = ExecutionContext()
+        exec_ctx.current_channel_id = 1
+
+        result = asyncio.get_event_loop().run_until_complete(
+            self.executor.execute(action, self.stream_ctx, exec_ctx)
+        )
+        exec_ctx.add_result(result)
+
+        assert result.success is True
+        self.client.get_channel.assert_not_awaited()
+        self.client.update_channel.assert_awaited_once_with(1, {"channel_number": 999})
+        assert exec_ctx.modified_entities[-1] == {
+            "type": "channel", "id": 1, "name": None,
+            "previous": {"channel_number": 7},
+            "written": {"channel_number": 999},
+        }
+
+    def test_rollback_entities_without_a_written_state_are_unchanged(self):
+        """Only results that record what they wrote gain a ``written`` key; the
+        shape of every other rollback entity is untouched."""
+        exec_ctx = ExecutionContext()
+        exec_ctx.add_result(ActionResult(
+            success=True, action_type="assign_logo", description="x",
+            entity_type="channel", entity_id=1, modified=True,
+            previous_state={"logo_url": None},
+        ))
+        assert exec_ctx.modified_entities[-1] == {
+            "type": "channel", "id": 1, "name": None, "previous": {"logo_url": None},
+        }
+
 
 class TestSortGroupAction:
     """Tests for the sort_group action (enhancedchannelmanager-vy4fl).

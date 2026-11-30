@@ -60,8 +60,11 @@ What ties them together is the **Batch** identifier: every request in one **Appl
 ### Find the rest of a batch
 
 1. Expand a row that was part of a batch. The detail area shows **Batch:** followed by an identifier.
+2. Select the identifier. It is a button, so the keyboard works too: Tab to it and press Enter or Space.
 
-**Result:** Every change applied together shares that identifier, but the Journal page only displays it: it is not a link, and there is no batch filter in the filter row (Category, Action, Source, and free-text search only). From the UI, the closest you can get is searching for something the rows have in common, such as a shared description fragment or time window. Making the Batch id clickable, or adding a batch filter, is not available today, and there is currently no way to reconstruct a batch precisely by its id from the ECM web UI.
+**Result:** The Journal lists only the rows that share that batch id, and a **Batch** chip appears above the list. Select the **×** on the chip to clear the filter and go back to the full Journal. The batch filter combines with the Category, Action, Source and search controls, so if a combination shows nothing, clear those first.
+
+Only rows with a Before or After block can be expanded, so the Batch id is shown on those rows.
 
 ## Going deeper
 

@@ -17,6 +17,7 @@ import {
   ReferenceLine,
   ResponsiveContainer,
 } from 'recharts';
+import type { BarShapeProps } from 'recharts';
 import { CustomSelect } from '../CustomSelect';
 import { EnhancedStatsPanel } from './EnhancedStatsPanel';
 import { PopularityPanel } from './PopularityPanel';
@@ -1808,10 +1809,9 @@ export function StatsTab() {
               const maxBytes = Math.max(...chartData.map(d => d.bytes), 1024);
 
               // Custom bar shape to handle fill color
-              // eslint-disable-next-line @typescript-eslint/no-explicit-any
-              const CustomBar = (props: any) => {
+              const CustomBar = (props: BarShapeProps) => {
                 const { x = 0, y = 0, width = 0, height = 0, payload } = props;
-                const fill = payload?.isToday ? '#14b8a6' : '#3b82f6';
+                const fill = (payload as BandwidthChartPoint | undefined)?.isToday ? '#14b8a6' : '#3b82f6';
                 const radius = 4;
                 // Render empty rect if no height
                 if (height <= 0) {

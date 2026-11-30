@@ -514,6 +514,51 @@
   font-size: var(--icon-action);
 }
 
+/* bd-d2kdg: the Batch id is a button that filters the Journal to its batch.
+   It keeps the meta text colour and is marked as actionable by the underline
+   (not by colour alone), so it needs no new colour token. */
+.detail-meta .batch-id-link {
+  background: transparent;
+  border: none;
+  padding: 0;
+  font: inherit;
+  color: var(--text-primary);
+  text-decoration: underline;
+  cursor: pointer;
+  border-radius: var(--radius-sm);
+}
+
+.detail-meta .batch-id-link:hover {
+  background: var(--bg-hover);
+}
+
+.detail-meta .batch-id-link:focus-visible,
+.journal-batch-chip-clear:focus-visible {
+  outline: 2px solid var(--accent-primary);
+  outline-offset: 2px;
+}
+
+/* The active batch filter chip, built on the shared .badge. */
+.journal-batch-filter {
+  display: flex;
+  margin-bottom: var(--space-4, 0.5rem);
+}
+
+.journal-batch-chip .journal-batch-chip-clear {
+  display: flex;
+  align-items: center;
+  background: transparent;
+  border: none;
+  padding: 0;
+  cursor: pointer;
+  color: inherit;
+  border-radius: var(--radius-sm);
+}
+
+.journal-batch-chip .journal-batch-chip-clear:hover {
+  background: var(--bg-hover);
+}
+
 /* Pagination — the whole strip (`.pagination`, its three columns, the square
    paging buttons, `.page-info`, `.entries-count`, `.page-size-label` and the
    `.page-size-select` CustomSelect overrides) is owned by shared/common.css
