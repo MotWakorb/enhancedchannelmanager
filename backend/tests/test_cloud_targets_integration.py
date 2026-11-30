@@ -60,7 +60,9 @@ class TestCloudTargetIntegration:
 
         # Delete
         resp = await async_client.delete(f"/api/cloud-targets/{target_id}")
-        assert resp.status_code == 204
+        # Bead hjtln.7: 200 with journalRowsUnwritten, replacing the 204.
+        assert resp.status_code == 200
+        assert resp.json() == {"journalRowsUnwritten": 0}
 
     @pytest.mark.asyncio
     @patch("routers.cloud_targets.get_adapter")

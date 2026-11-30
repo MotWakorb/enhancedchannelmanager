@@ -2066,6 +2066,12 @@ export function useEditMode({
       summaryParts.push(`${opCounts.renameGroup} group rename${opCounts.renameGroup !== 1 ? 's' : ''}`);
     }
 
+    // Set once the Apply is known to prune its requests as they settle with
+    // no creates (multiBatch below). A throw after that point leaves the
+    // remainder staged, so it keeps editing like a returned failure (bead
+    // enhancedchannelmanager-hjtln.3, PO decision 2026-11-29).
+    let prunesSettledRequests = false;
+
     try {
       // Build bulk operations using helper
       const { bulkOperations, operationIds, groupsToCreate, unresolvedGroupRefs } =
@@ -2489,6 +2495,7 @@ export function useEditMode({
       // request settled keeps its session baseline, which is what lets the
       // server still catch somebody else moving it in between.
       const multiBatch = resolvedOps.length > BATCH_SIZE;
+      prunesSettledRequests = multiBatch;
       const settledThisApply = new Map<number, number | null>();
       const withSettledBaselines = (op: api.BulkOperation) => {
         if (settledThisApply.size === 0) return;
@@ -2615,7 +2622,15 @@ export function useEditMode({
         setState(createInitialState());
       };
       const hasKnownCreate = tempIdMap.size > 0 || continued !== undefined;
-      const keepPending = trackSettled && !result.success && consolidatedOps.some(op => rewriteOperation(op).length > 0);
+      // An Apply whose settled requests were pruned as they landed keeps its
+      // unsettled operations staged and Edit Mode open when it ends unclean,
+      // whether or not it created channels. A no-create Apply spread over
+      // several requests is pruned that way (rhfvb), so a request that RETURNS
+      // a failure is treated like one that throws: what landed is gone from
+      // the staged list, what did not stays for a retry that sends only it
+      // (bead enhancedchannelmanager-hjtln.3, PO decision 2026-11-29).
+      const keepPending = (trackSettled || multiBatch) && !result.success
+        && consolidatedOps.some(op => rewriteOperation(op).length > 0);
       result.keepEditing = keepPending;
       if (hasKnownCreate && !keepPending) retireCompletedApply();
 
@@ -2702,7 +2717,16 @@ export function useEditMode({
       const error = err instanceof Error ? err.message : 'Unknown error';
       if (tempIdMap.size > 0 || continued) {
         result.keepEditing = true;
+        result.outcomeUnknown = true;
         result.errors.push({ operationId: 'commit-interrupted', error: `Apply stopped after confirmed channel creation: ${error}. Check Dispatcharr before retrying work whose result is unknown.` });
+      } else if (prunesSettledRequests) {
+        // The requests that settled were pruned as they landed and the rest
+        // stays staged (hjtln.3). But the request that threw may have been
+        // partly applied before the error (a 5xx or a timeout), so its
+        // operations' outcome is unknown, not "not applied" (review S4).
+        result.keepEditing = true;
+        result.outcomeUnknown = true;
+        result.errors.push({ operationId: 'commit-interrupted', error: `Apply stopped partway: ${error}. Check Dispatcharr before retrying work whose result is unknown.` });
       }
       onError?.('Commit failed: ' + error);
     } finally {

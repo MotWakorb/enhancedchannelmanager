@@ -883,3 +883,157 @@ describe('a retry after a multi-request Apply with no creates failed partway', (
     expect(server.get(2)).toBe(20);
   });
 });
+
+/**
+ * Bead hjtln.3 (PO decision 2026-11-29: stay open). The same Apply as above,
+ * but the later request RETURNS a failure instead of throwing. Edit Mode used
+ * to close and drop every staged operation, landed or not. It now behaves
+ * like the thrown path: settled requests are pruned, the unsettled operations
+ * stay staged, and a retry sends only those.
+ */
+describe('a returned failure partway through a multi-request Apply with no creates', () => {
+  function stageThreeRequests(view: ReturnType<typeof setup>['view']) {
+    act(() => {
+      view.result.current.stageUpdateChannel(1, { channel_number: 10 }, 'ESPN to 10');
+    });
+    // 1 + 405 + 1 operations: requests of 200, 200 and 7.
+    stageFiller(view, 405);
+    act(() => {
+      view.result.current.stageUpdateChannel(2, { channel_number: 20 }, 'TNT to 20');
+    });
+  }
+
+  it('keeps Edit Mode open with exactly the unsettled operations staged, and the retry sends only those', async () => {
+    const { view } = setup();
+    const server = fakeServer({ 1: 5, 2: 6, 3: 7 });
+    stageThreeRequests(view);
+    const realImpl = bulkCommit.getMockImplementation()!;
+    let calls = 0;
+    bulkCommit.mockImplementation(async (request: api.BulkCommitRequest) => {
+      calls += 1;
+      if (calls !== 3) return realImpl(request);
+      // Nothing in the last request landed, and the server says so.
+      return {
+        success: false,
+        operationsApplied: 0,
+        operationsFailed: request.operations.length,
+        errors: [{ operationId: 'op-0-addStreamToChannel', operationType: 'addStreamToChannel', error: 'Dispatcharr refused the batch' }],
+        tempIdMap: {},
+        groupIdMap: {},
+        settledOperationIndexes: [],
+        settledChannelNumbers: {},
+      } as unknown as Awaited<ReturnType<typeof api.bulkCommit>>;
+    });
+
+    const first = await commit(view);
+    expect(first.success).toBe(false);
+    expect(first.keepEditing).toBe(true);
+    // A returned failure says what landed: nothing about it is unknown.
+    expect(first.outcomeUnknown).toBeUndefined();
+    expect(bulkCommit).toHaveBeenCalledTimes(3);
+    expect(server.get(1)).toBe(10);
+    expect(view.result.current.isEditMode).toBe(true);
+    expect(view.result.current.stagedOperationCount).toBe(7);
+
+    serverHolds([makeChannel(1, 'ESPN', 10), CHANNELS[1], CHANNELS[2]]);
+    bulkCommit.mockClear().mockImplementation(realImpl);
+    const retry = await commit(view);
+
+    expect(retry.numberingConflicts).toBeUndefined();
+    expect(bulkCommit).toHaveBeenCalledTimes(1);
+    const sent = sentOperations(0);
+    expect(sent).toHaveLength(7);
+    expect(sent.some((op) => op.type === 'updateChannel' && op.channelId === 1)).toBe(false);
+    expect(sent.filter((op) => op.type === 'updateChannel')).toEqual([
+      expect.objectContaining({ channelId: 2, data: { channel_number: 20 }, expectedNumber: { number: 6 } }),
+    ]);
+    expect(retry.success).toBe(true);
+    expect(server.get(2)).toBe(20);
+    expect(view.result.current.stagedOperationCount).toBe(0);
+  });
+
+  // PO decision 2026-11-29 (hjtln.3 follow-up): the thrown path matches. The
+  // remainder was already staged; the result now says so, so the dialog
+  // shows the still-staged text and Close keeps the user in Edit Mode.
+  it('a thrown failure keeps editing the same way a returned one does', async () => {
+    const { view } = setup();
+    fakeServer({ 1: 5, 2: 6, 3: 7 });
+    stageThreeRequests(view);
+    const realImpl = bulkCommit.getMockImplementation()!;
+    let calls = 0;
+    bulkCommit.mockImplementation(async (request: api.BulkCommitRequest) => {
+      calls += 1;
+      if (calls === 3) throw new Error('Dispatcharr is unreachable');
+      return realImpl(request);
+    });
+
+    const first = await commit(view);
+    expect(first.success).toBe(false);
+    expect(first.keepEditing).toBe(true);
+    expect(view.result.current.isEditMode).toBe(true);
+    expect(view.result.current.stagedOperationCount).toBe(7);
+    // Review S4: a throw leaves the last request's outcome unknown. Some of
+    // what is still staged may have landed, so the result says so.
+    expect(first.outcomeUnknown).toBe(true);
+    expect(first.errors).toContainEqual(expect.objectContaining({
+      operationId: 'commit-interrupted',
+      error: expect.stringContaining('Check Dispatcharr before retrying work whose result is unknown.'),
+    }));
+  });
+
+  it('a single-request Apply with no creates that throws is unchanged: no keepEditing', async () => {
+    const { view } = setup();
+    act(() => {
+      view.result.current.stageUpdateChannel(1, { channel_number: 10 }, 'ESPN to 10');
+    });
+    bulkCommit.mockRejectedValue(new Error('Dispatcharr is unreachable'));
+
+    const first = await commit(view);
+    expect(first.success).toBe(false);
+    expect(first.keepEditing).toBeUndefined();
+  });
+
+  it('prunes what the failing request itself settled, keeping only the operation that failed', async () => {
+    const { view } = setup();
+    const server = fakeServer({ 1: 5, 2: 6, 3: 7 });
+    stageThreeRequests(view);
+    const realImpl = bulkCommit.getMockImplementation()!;
+    let calls = 0;
+    bulkCommit.mockImplementation(async (request: api.BulkCommitRequest) => {
+      calls += 1;
+      if (calls !== 3) return realImpl(request);
+      // Every stream assignment in the last request landed; TNT's renumber
+      // did not.
+      const failed = request.operations.findIndex((op) => op.type === 'updateChannel' && op.channelId === 2);
+      return {
+        success: false,
+        operationsApplied: request.operations.length - 1,
+        operationsFailed: 1,
+        errors: [{ operationId: `op-${failed}-updateChannel`, operationType: 'updateChannel', error: 'Dispatcharr refused the number', channelId: 2, channelName: 'TNT' }],
+        tempIdMap: {},
+        groupIdMap: {},
+        settledOperationIndexes: request.operations.map((_, i) => i).filter((i) => i !== failed),
+        settledChannelNumbers: {},
+      } as unknown as Awaited<ReturnType<typeof api.bulkCommit>>;
+    });
+
+    const first = await commit(view);
+    expect(first.success).toBe(false);
+    expect(first.keepEditing).toBe(true);
+    expect(first.operationsApplied).toBe(406);
+    expect(first.operationsFailed).toBe(1);
+    expect(first.errors).toEqual([expect.objectContaining({ channelId: 2, error: 'Dispatcharr refused the number' })]);
+    expect(view.result.current.isEditMode).toBe(true);
+    expect(view.result.current.stagedOperationCount).toBe(1);
+
+    bulkCommit.mockClear().mockImplementation(realImpl);
+    const retry = await commit(view);
+
+    expect(bulkCommit).toHaveBeenCalledTimes(1);
+    expect(sentOperations(0)).toEqual([
+      expect.objectContaining({ type: 'updateChannel', channelId: 2, data: { channel_number: 20 }, expectedNumber: { number: 6 } }),
+    ]);
+    expect(retry.success).toBe(true);
+    expect(server.get(2)).toBe(20);
+  });
+});

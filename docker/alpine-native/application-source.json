@@ -561,7 +561,7 @@
     {
       "executable": false,
       "path": "backend/auth/routes.py",
-      "sha256": "71a8088e7b9791c755d4319fb17c13f46ea0e03fe1f97e66c54f3031d943724c",
+      "sha256": "5d13669bcdcb2037660e915324ae53c719383801420db1f67de383fb7a82dab1",
       "type": "file"
     },
     {
@@ -627,7 +627,7 @@
     {
       "executable": false,
       "path": "backend/channel_pipeline_engine.py",
-      "sha256": "c231af8e4b480bf037fdbf4bc6c0312951d8fe781fc9044c7c5c0b04a4650b86",
+      "sha256": "d782198a4692f5fce96ccb8c89467d530aecf406003d2a66b2948f14e1faaa8a",
       "type": "file"
     },
     {
@@ -639,7 +639,7 @@
     {
       "executable": false,
       "path": "backend/channel_pipeline_executor.py",
-      "sha256": "29452e2c585e0e5c684b3d0878301d802f7d252fba97a22a94740c9fe7d3d69a",
+      "sha256": "9805502e048b4494c3d9f1ab94c5192500b53c9fc39f293d72f31877e5015e28",
       "type": "file"
     },
     {
@@ -1020,7 +1020,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "6c32ecc437657643d391a5e8cbc47001055be44ddca0c42935823f923b278553",
+      "sha256": "acaf686f26b2d9c273ab6f5814dc5ce7aa2bddc29feaeae30d68ba5c2108bef6",
       "type": "file"
     },
     {
@@ -1146,7 +1146,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "5bfea1039c91703df4a14a15c4f9d155f01dc557094d096ff4d420c70c1322d0",
+      "sha256": "8ff5039ab27c2d86724864fd1fa3563b268aff79cff1cb22b6311a8c98d15715",
       "type": "file"
     },
     {
@@ -1164,13 +1164,13 @@
     {
       "executable": false,
       "path": "backend/routers/channel_pipeline.py",
-      "sha256": "eb66d3d83d266e64828f12da99eb6f9f5238d772a41ef1fc04bed76220328911",
+      "sha256": "c2e6cbc2cf6ae2a9de346cd5efba3f8091bfe854a4fff2d49be01f255dcab67f",
       "type": "file"
     },
     {
       "executable": false,
       "path": "backend/routers/channels.py",
-      "sha256": "c2d8c10990b0a575ccf94b2f0bf844e9931b3c3046ada4a8d7c69e73bca85750",
+      "sha256": "e044a57814df3be285736df0864966cb941addf8c1ec2bc35b87a392f3b9dc40",
       "type": "file"
     },
     {
@@ -1182,7 +1182,7 @@
     {
       "executable": false,
       "path": "backend/routers/cloud_targets.py",
-      "sha256": "e198ae113276c02db7049fd73e93baa5aa5c7063a97f98612636bc7a435d8771",
+      "sha256": "4a79b7eab0a2b65b3bad0790ea4f920048bccdfe84347ad448ead200b1392eba",
       "type": "file"
     },
     {
@@ -1194,7 +1194,7 @@
     {
       "executable": false,
       "path": "backend/routers/emby.py",
-      "sha256": "260f333d42e42135f71927284cf24824d986407bf05c350b7be5f0b5be84509a",
+      "sha256": "368cb4cf1ba5bb4643f57d9430ada21df55db22c2c1bf586709115a570a60723",
       "type": "file"
     },
     {
@@ -1212,7 +1212,7 @@
     {
       "executable": false,
       "path": "backend/routers/event_sync_exclusions.py",
-      "sha256": "576da6a58122a7a3c75eceaac88ea65fe39b2f64ebac2a4ae6d78ddfc8e75499",
+      "sha256": "56eb156461dc92939b4eaa1983ec30542aebcac5a8f3f829cfd43c47dabc6398",
       "type": "file"
     },
     {
@@ -1308,7 +1308,7 @@
     {
       "executable": false,
       "path": "backend/routers/sync_targets.py",
-      "sha256": "4357296e31bc228a47c694c000915ced309a347869aa58058b972aa76a9ba66d",
+      "sha256": "475520a136d8b5461985edcb56982974ddd28eba5583de9b9a70d6a1bebf1027",
       "type": "file"
     },
     {
@@ -1848,13 +1848,13 @@
     {
       "executable": false,
       "path": "frontend/package-lock.json",
-      "sha256": "fc3a7b7b8db064e56d2bae376d20475b8c21cccc1d2b088514b0c20fdedbcd6d",
+      "sha256": "17c3738ac59de19e91ad1b6a93f93889523096168e23f960fcb416db8a6da306",
       "type": "file"
     },
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "6d911c06b827f805c877997b447e039e419ab4ab65c2ca6fea45a771fbcdef39",
+      "sha256": "e36fcf58afd3d9068737388a38d351b3cca9768b14d4335c339d8226ebc3a8dc",
       "type": "file"
     },
     {
@@ -1932,7 +1932,7 @@
     {
       "executable": false,
       "path": "frontend/src/App.tsx",
-      "sha256": "9ab402e518eb39bd19497802a4e3f7676724f40bd8c9159e28322892c98904ba",
+      "sha256": "46a24eed4dc46e8e2b4894ddb3f84d60b788ec99d061269f1f425c3dd1c1cd7c",
       "type": "file"
     },
     {
@@ -2508,13 +2508,13 @@
     {
       "executable": false,
       "path": "frontend/src/components/EditModeExitDialog.test.tsx",
-      "sha256": "41178e1f601c898419703751bbc4a83f60c9ba61623cc38cbd5bdd0f7ca84a39",
+      "sha256": "c2eca9a69517e7bfd85cc0f851943b2be9b3ddb37bc7a1bbd5d2e2b0f1af9efa",
       "type": "file"
     },
     {
       "executable": false,
       "path": "frontend/src/components/EditModeExitDialog.tsx",
-      "sha256": "e647c606ab855047fe69ccf15c73d0763c2587546f853aacd1c5760439cc5b4e",
+      "sha256": "730ac5d00118de2bb814005ebb67a71cd9378941ebf144021b9b1a74bb4aed17",
       "type": "file"
     },
     {
@@ -3744,13 +3744,13 @@
     {
       "executable": false,
       "path": "frontend/src/components/channelPipeline/ChannelPipelineTab.test.tsx",
-      "sha256": "c6cd2bfa354c31fe1b7fb2ad318a2498a2001b167572738cfdc6be1feba1d5ab",
+      "sha256": "e761469c8b988a6a7a5623cb8f9d61cea52e17b358379bfd268770257602e326",
       "type": "file"
     },
     {
       "executable": false,
       "path": "frontend/src/components/channelPipeline/ChannelPipelineTab.tsx",
-      "sha256": "2782d308ff64be97f318067d912ea1bd4a502a8a207d860ee22e37e33984b183",
+      "sha256": "a7151f1ffe28f8b605dd783a8f8c26752ff654c7681c5013f592b3ec77d84c16",
       "type": "file"
     },
     {
@@ -3816,7 +3816,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/channelPipeline/EventSyncExclusionsPanel.test.tsx",
-      "sha256": "1c0d1c75cc5cd9d5799b714c2f204afa1fb2d98c11c28edfa008d671f87b5f01",
+      "sha256": "3c4a25cd4366fe6479af558e233ef952a133c3aa76ca204922d879a014dbb322",
       "type": "file"
     },
     {
@@ -4284,7 +4284,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/settings/CloudTargetsCard.backupPrompt.test.tsx",
-      "sha256": "eef89b14899dde125533202b30b180351ac8b3b8332e37f2fdc5557223001e34",
+      "sha256": "17593fa2abb98ff37fe78156a7aed7d3a2cd92369105b67e0a618727c0e88f6b",
       "type": "file"
     },
     {
@@ -4506,7 +4506,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/settings/SyncTargetsCard.test.tsx",
-      "sha256": "1e72fb2519be4f2ac435e2abd0d60590bc431971f521584c46d84f4e0ad6bfb4",
+      "sha256": "83bc057b6c19df5ff081603d41f44fb51c98f196c1ebab0a992a212cf6da7d06",
       "type": "file"
     },
     {
@@ -5298,7 +5298,7 @@
     {
       "executable": false,
       "path": "frontend/src/hooks/useEditMode.concurrentNumbering.test.ts",
-      "sha256": "f1cc9b182ee15688b1b9e2a53b68998da6a460a996ab51d0ec41b098f22252bc",
+      "sha256": "810933b425b90f80d94e1d25b2a72209df0bed8c4f8c4c9b1bc40ce23cfccb38",
       "type": "file"
     },
     {
@@ -5340,7 +5340,7 @@
     {
       "executable": false,
       "path": "frontend/src/hooks/useEditMode.ts",
-      "sha256": "c0eb6842d92abd0feb88909dd0cc6d1ee54a364faa55011e283e81933929d9c1",
+      "sha256": "55a2907d179239ab24845acc76f343fd8cd82dd4bf80b36fd3b0671f65616113",
       "type": "file"
     },
     {
@@ -5496,7 +5496,7 @@
     {
       "executable": false,
       "path": "frontend/src/services/api.ts",
-      "sha256": "bb9d4fce308e33e54a482aa90e930cd36452eb4c780eb023c8e9b87114036cf8",
+      "sha256": "464657c3d1984242c56d7ec8e7f49444ec8913996774691dab3049904ed3dbbb",
       "type": "file"
     },
     {
@@ -5538,7 +5538,7 @@
     {
       "executable": false,
       "path": "frontend/src/services/cloudTargetsApi.ts",
-      "sha256": "280571d42ff55a2ad02b4d8ab6a47e5d3cb75cd91eab2300a8d84f2ddbfa408f",
+      "sha256": "0ed3bf1fbb8a4b8e5446bc3ce50371a7f02d8ddec6aa5db5f439749d5842fa15",
       "type": "file"
     },
     {
@@ -5557,6 +5557,12 @@
       "executable": false,
       "path": "frontend/src/services/createdChannelProfiles.ts",
       "sha256": "5d01fd6b572b9129b4117108d0f587e4a1725094f1d7d229d703b3dcca2a27b9",
+      "type": "file"
+    },
+    {
+      "executable": false,
+      "path": "frontend/src/services/deleteJournalRows.test.ts",
+      "sha256": "910581f502352c420eb2e086eb0e77db0d892871fc058e8e20283c0e680bd98e",
       "type": "file"
     },
     {
@@ -5670,7 +5676,7 @@
     {
       "executable": false,
       "path": "frontend/src/types/channelPipeline.ts",
-      "sha256": "7ea609f0a95eb21655767ffb3984aceeeb00f74f220cdb2ec58f54ae93f8df1e",
+      "sha256": "f37fd3f7938ffcbf04a1f7e62263cd9bbfeea33d7516d43a02b8c69b83ff4193",
       "type": "file"
     },
     {
@@ -5682,7 +5688,7 @@
     {
       "executable": false,
       "path": "frontend/src/types/editMode.ts",
-      "sha256": "337bfdac1aae35216eb2b5844a600edf3b243bad15962478c433679c2f990f7e",
+      "sha256": "655a10fcf7c305da94abcc7e99b54b20add752180a3f236959258c0df0bf44b6",
       "type": "file"
     },
     {
@@ -5706,7 +5712,7 @@
     {
       "executable": false,
       "path": "frontend/src/types/journal.ts",
-      "sha256": "459bcdc16362277dcab41fd8dd79d1a4171b5d81db6ca42882fc0c80fd01fd42",
+      "sha256": "d8d6fabe8e546bbdf042429d723cad530a8aa763daa022eb942332886f7a08d0",
       "type": "file"
     },
     {
@@ -6320,7 +6326,7 @@
     {
       "executable": false,
       "path": "mcp-server/tests/test_0hjrk_rollback.py",
-      "sha256": "5ada70fe7a7a3330e04ab4d7b034a4bd6ee107e8587ea92171efbf61b88dc426",
+      "sha256": "01b0b26390b62da030a86695400d6a60a8f415bb7d7f7656f37499b2ff708e53",
       "type": "file"
     },
     {
@@ -6439,6 +6445,12 @@
     },
     {
       "executable": false,
+      "path": "mcp-server/tests/test_hjtln7_journal_residue_note.py",
+      "sha256": "40f6e5f582160ebe5bb3ddffb97ddb1b9638b429249421546fff8bd3ae638f96",
+      "type": "file"
+    },
+    {
+      "executable": false,
       "path": "mcp-server/tests/test_i5ic0_unapplied_merge_stays_queued.py",
       "sha256": "58b53f3af9dae14802bbd23a5f6f207d544db072621e256688308a783d78fa6e",
       "type": "file"
@@ -6452,7 +6464,7 @@
     {
       "executable": false,
       "path": "mcp-server/tests/test_jcj0f_cloud_sync_targets.py",
-      "sha256": "af9b1d57405561a139046985ddf275651709e59f8a01383402d7d374c63604f1",
+      "sha256": "67dc242eff1058962681f87ba43e71c39da182b59bb7e042d0801cb5e31360ee",
       "type": "file"
     },
     {
@@ -6596,7 +6608,7 @@
     {
       "executable": false,
       "path": "mcp-server/tests/test_ti939_35_exclusions.py",
-      "sha256": "82b64f3bf08273d102a4329309f5a317dc6ed31aa46fb90964ebb33b0a5bfa84",
+      "sha256": "eb65ec2452af352509c4503bbdb17511a90740149a4014af4e29d5970199e58e",
       "type": "file"
     },
     {
@@ -6673,6 +6685,12 @@
     },
     {
       "executable": false,
+      "path": "mcp-server/tools/_journal_residue.py",
+      "sha256": "7c14a93a5994002ace6ee1018026bfc534d4cfe111a142228047378042d6b34f",
+      "type": "file"
+    },
+    {
+      "executable": false,
       "path": "mcp-server/tools/_safety_policy.py",
       "sha256": "7a68bd6ce637bd902e804286d27925f27adb8de2a83c6dbb69cf16b7353c40bc",
       "type": "file"
@@ -6686,7 +6704,7 @@
     {
       "executable": false,
       "path": "mcp-server/tools/channel_pipeline.py",
-      "sha256": "cab3a515ecef2c2b75286437548cb32bbea81ba8388769d4adf6ca382ab566ba",
+      "sha256": "2d99c9d170e2c523299bf1b5bbe77804ba08a169179c6b1104bf7d4154c5f371",
       "type": "file"
     },
     {
@@ -6704,7 +6722,7 @@
     {
       "executable": false,
       "path": "mcp-server/tools/cloud_targets.py",
-      "sha256": "8ea198530becd4deed02ece7ce7f8d6c4a76869812e4e69758d49f85138df55a",
+      "sha256": "1c5a67071713804221fa2cdbd32820e878c2800893af768d72fb7ff4f9b3406f",
       "type": "file"
     },
     {
@@ -6734,7 +6752,7 @@
     {
       "executable": false,
       "path": "mcp-server/tools/event_sync_exclusions.py",
-      "sha256": "584e7bb1d5082315f1202d6ed9b2efb50aebbcaf851bacbf0d28bd171520b90a",
+      "sha256": "5283660fd967ef897a35ce132fea90face0cdcbdb2700ccc508f0a12a83755eb",
       "type": "file"
     },
     {
@@ -6782,7 +6800,7 @@
     {
       "executable": false,
       "path": "mcp-server/tools/sync_targets.py",
-      "sha256": "510f573f967f884b787695743b749897b63f15d9a5dc876537aa43a85fd25ed7",
+      "sha256": "2777023ff1222346a925fc186a6d60ab383f6d8895372b29466cbb329caf5113",
       "type": "file"
     },
     {
@@ -7735,5 +7753,80 @@
     "previous_manifest_sha256": "edc08ab5e729e94ff41dd9ff207244df3ade77d4f46db738168e42a58f539a73",
     "scope": "Shift & Renumber places displaced channels on the next numbers no other channel holds, compares numbers on the tenths grid and refuses an oversized range before staging, and Reorder Group applies the auto-rename (enhancedchannelmanager-v3wr1); with consolidate true an omitted startingNumber stays absent so Dispatcharr chooses, the preflight reports unverifiable_channel_number warnings instead of guessing 1, and settledChannelNumbers reports only read-back numbers (enhancedchannelmanager-oypsc); every journal write ECM depends on accounts for a lost row: task history journal_rows_unwritten, journalRowsUnwritten on the synchronous endpoints, an amended completion alert (a success becomes Completed with Warnings) and exactly one probe alert even when a notification callback fails, through the new backend/journal_residue.py (enhancedchannelmanager-ftidn); the API reference and user guides move with them, and the version touchpoints move; docs are outside the inventoried trees.",
     "version": "0.18.2-0118"
+  },
+  "eslint_minimatch_update": {
+    "added_files": [],
+    "base_commit": "259e856b33cbbd88dd130e7f7cbafdf32b737a15",
+    "bead": "enhancedchannelmanager-iyw47",
+    "changed_files": {
+      "backend/main.py": "6c32ecc437657643d391a5e8cbc47001055be44ddca0c42935823f923b278553",
+      "backend/routers/backup.py": "5bfea1039c91703df4a14a15c4f9d155f01dc557094d096ff4d420c70c1322d0",
+      "frontend/package-lock.json": "fc3a7b7b8db064e56d2bae376d20475b8c21cccc1d2b088514b0c20fdedbcd6d",
+      "frontend/package.json": "6d911c06b827f805c877997b447e039e419ab4ab65c2ca6fea45a771fbcdef39"
+    },
+    "previous_manifest_sha256": "b62ccb35919a4bd27d51fd18dea211c10eec2d8df22aae34b59b28476f7b6a30",
+    "scope": "The frontend lockfile resolves minimatch 11.0.9, which clears the npm advisory GHSA-g3hv-75wg-m249 (denial of service through globparts amplification, minimatch 7.0.0 up to 11.0.0): ESLint moves from 10.9.0 to 10.16.0 and typescript-eslint from 8.67.0 to 8.74.0 in frontend/package.json and frontend/package-lock.json; minimatch is a development-tooling dependency only (npm ls minimatch --omit=dev is empty) and is not part of the application bundle; the version touchpoints move; the CHANGELOG and SBOM are outside the inventoried trees.",
+    "version": "0.18.2-0119"
+  },
+  "security_small_batch_update": {
+    "added_files": [],
+    "base_commit": "b37b8e8f9528292b3499292b05c3c354cb5615a3",
+    "bead": "enhancedchannelmanager-04c0u.14",
+    "changed_files": {
+      "backend/auth/routes.py": "71a8088e7b9791c755d4319fb17c13f46ea0e03fe1f97e66c54f3031d943724c",
+      "backend/main.py": "db46e8600f0034c9e42213a13e5d164cc8648cb6d058c8e9f9fc06fd8a906eb0",
+      "backend/routers/backup.py": "ede22c529771f7c9ccc9ef357b178a0d89eeaaa45466979a2f05c21bf7fbad47",
+      "backend/routers/channels.py": "c2d8c10990b0a575ccf94b2f0bf844e9931b3c3046ada4a8d7c69e73bca85750",
+      "backend/routers/emby.py": "260f333d42e42135f71927284cf24824d986407bf05c350b7be5f0b5be84509a",
+      "frontend/package.json": "10614ff37f72394e23c1334fa8992838e9b6d28fe5581361ab01038a21594246"
+    },
+    "previous_manifest_sha256": "ba03344be832c8ed47ea8d01fcdfcec8d55986de13e35bea9a7a3d1e2150f77b",
+    "scope": "The bulk-commit and Emby clear-logos job polls take RequireAdminIfEnabled like the routes that start them (enhancedchannelmanager-04c0u.14, backend/routers/channels.py and backend/routers/emby.py); the password-reset email escapes its link and sends only an http or https link, and refuses a bad link before a token is issued (enhancedchannelmanager-aveo9, backend/auth/routes.py); the version touchpoints move; the deleted .github/dependabot.yml (enhancedchannelmanager-ws5q0), the docs, the tests, the CHANGELOG and the SBOM are outside the inventoried trees.",
+    "version": "0.18.2-0120"
+  },
+  "data_integrity_decisions_update": {
+    "added_files": [
+      "frontend/src/services/deleteJournalRows.test.ts",
+      "mcp-server/tests/test_hjtln7_journal_residue_note.py",
+      "mcp-server/tools/_journal_residue.py"
+    ],
+    "base_commit": "82a12b8bf90bdce2a25b7654ce1d25d3e7fcfdde",
+    "bead": "enhancedchannelmanager-wbqlf",
+    "changed_files": {
+      "backend/channel_pipeline_engine.py": "c231af8e4b480bf037fdbf4bc6c0312951d8fe781fc9044c7c5c0b04a4650b86",
+      "backend/channel_pipeline_executor.py": "29452e2c585e0e5c684b3d0878301d802f7d252fba97a22a94740c9fe7d3d69a",
+      "backend/main.py": "f232798cdbcf9211dd0bae12d51c5ae51ca1b69b6e5daee4a670fcefc65cefcd",
+      "backend/routers/backup.py": "a4ffe5d89997ba0da1e3b55723c5712d04c936c6bc14040b2ec9cb3a6a43a63e",
+      "backend/routers/channel_pipeline.py": "eb66d3d83d266e64828f12da99eb6f9f5238d772a41ef1fc04bed76220328911",
+      "backend/routers/cloud_targets.py": "e198ae113276c02db7049fd73e93baa5aa5c7063a97f98612636bc7a435d8771",
+      "backend/routers/event_sync_exclusions.py": "576da6a58122a7a3c75eceaac88ea65fe39b2f64ebac2a4ae6d78ddfc8e75499",
+      "backend/routers/sync_targets.py": "4357296e31bc228a47c694c000915ced309a347869aa58058b972aa76a9ba66d",
+      "frontend/package.json": "6013212257c30644445e8ce4795c145565b660e8de2a8fba190cc2a3dfa37e7a",
+      "frontend/src/App.tsx": "9ab402e518eb39bd19497802a4e3f7676724f40bd8c9159e28322892c98904ba",
+      "frontend/src/components/EditModeExitDialog.test.tsx": "41178e1f601c898419703751bbc4a83f60c9ba61623cc38cbd5bdd0f7ca84a39",
+      "frontend/src/components/EditModeExitDialog.tsx": "e647c606ab855047fe69ccf15c73d0763c2587546f853aacd1c5760439cc5b4e",
+      "frontend/src/components/channelPipeline/ChannelPipelineTab.test.tsx": "c6cd2bfa354c31fe1b7fb2ad318a2498a2001b167572738cfdc6be1feba1d5ab",
+      "frontend/src/components/channelPipeline/ChannelPipelineTab.tsx": "2782d308ff64be97f318067d912ea1bd4a502a8a207d860ee22e37e33984b183",
+      "frontend/src/components/channelPipeline/EventSyncExclusionsPanel.test.tsx": "1c0d1c75cc5cd9d5799b714c2f204afa1fb2d98c11c28edfa008d671f87b5f01",
+      "frontend/src/components/settings/CloudTargetsCard.backupPrompt.test.tsx": "eef89b14899dde125533202b30b180351ac8b3b8332e37f2fdc5557223001e34",
+      "frontend/src/components/settings/SyncTargetsCard.test.tsx": "1e72fb2519be4f2ac435e2abd0d60590bc431971f521584c46d84f4e0ad6bfb4",
+      "frontend/src/hooks/useEditMode.concurrentNumbering.test.ts": "f1cc9b182ee15688b1b9e2a53b68998da6a460a996ab51d0ec41b098f22252bc",
+      "frontend/src/hooks/useEditMode.ts": "c0eb6842d92abd0feb88909dd0cc6d1ee54a364faa55011e283e81933929d9c1",
+      "frontend/src/services/api.ts": "bb9d4fce308e33e54a482aa90e930cd36452eb4c780eb023c8e9b87114036cf8",
+      "frontend/src/services/cloudTargetsApi.ts": "280571d42ff55a2ad02b4d8ab6a47e5d3cb75cd91eab2300a8d84f2ddbfa408f",
+      "frontend/src/types/channelPipeline.ts": "7ea609f0a95eb21655767ffb3984aceeeb00f74f220cdb2ec58f54ae93f8df1e",
+      "frontend/src/types/editMode.ts": "337bfdac1aae35216eb2b5844a600edf3b243bad15962478c433679c2f990f7e",
+      "frontend/src/types/journal.ts": "459bcdc16362277dcab41fd8dd79d1a4171b5d81db6ca42882fc0c80fd01fd42",
+      "mcp-server/tests/test_0hjrk_rollback.py": "5ada70fe7a7a3330e04ab4d7b034a4bd6ee107e8587ea92171efbf61b88dc426",
+      "mcp-server/tests/test_jcj0f_cloud_sync_targets.py": "af9b1d57405561a139046985ddf275651709e59f8a01383402d7d374c63604f1",
+      "mcp-server/tests/test_ti939_35_exclusions.py": "82b64f3bf08273d102a4329309f5a317dc6ed31aa46fb90964ebb33b0a5bfa84",
+      "mcp-server/tools/channel_pipeline.py": "cab3a515ecef2c2b75286437548cb32bbea81ba8388769d4adf6ca382ab566ba",
+      "mcp-server/tools/cloud_targets.py": "8ea198530becd4deed02ece7ce7f8d6c4a76869812e4e69758d49f85138df55a",
+      "mcp-server/tools/event_sync_exclusions.py": "584e7bb1d5082315f1202d6ed9b2efb50aebbcaf851bacbf0d28bd171520b90a",
+      "mcp-server/tools/sync_targets.py": "510f573f967f884b787695743b749897b63f15d9a5dc876537aa43a85fd25ed7"
+    },
+    "previous_manifest_sha256": "ced1e54f0f326bcf12c57640b7d5e52d32fdd7cc79aebb3a99dabddfef255424",
+    "scope": "A legacy Channel Pipeline rollback leaves a channel number that someone else changed after the run and undoes prepare/commit merges, and the renumber passes record what they wrote (enhancedchannelmanager-wbqlf, backend/channel_pipeline_engine.py, backend/channel_pipeline_executor.py, backend/routers/channel_pipeline.py, mcp-server/tools/channel_pipeline.py); DELETE /api/cloud-targets/{id}, /api/sync-targets/{id} and /api/event-sync-exclusions/{id} answer 200 with journalRowsUnwritten instead of 204, with the matching API client, type and MCP tool changes and the new mcp-server/tools/_journal_residue.py (enhancedchannelmanager-hjtln.7); the documentation of which Channel Pipeline number writes are exempt from the numbering-baseline rule (enhancedchannelmanager-hjtln.6) is outside the inventoried trees; Edit Mode stays open with the unapplied changes staged when a later request of a large Apply fails (enhancedchannelmanager-hjtln.3, frontend/src/hooks/useEditMode.ts, frontend/src/components/EditModeExitDialog.tsx); the version touchpoints move; the docs, the backend tests, the CHANGELOG and the SBOM are outside the inventoried trees.",
+    "version": "0.18.2-0121"
   }
 }

@@ -255,6 +255,9 @@ _CHANNEL_AUTOMATION = {
     ("POST", "/api/channels"),
     ("POST", "/api/channels/assign-numbers"),
     ("POST", "/api/channels/bulk-commit"),
+    # 04c0u.14: the poll takes its POST's gate. A completed result is evicted
+    # on first read, and the MCP bulk-commit tool polls this route.
+    ("GET", "/api/channels/bulk-commit/{job_id}"),
     ("POST", "/api/channels/bulk-merge"),
     ("POST", "/api/channels/clear-auto-created"),
     ("POST", "/api/channels/import-csv"),
@@ -339,6 +342,8 @@ _REVIEW_QUEUES = {
 _EMBY_LOGO_MAINTENANCE = {
     ("POST", "/api/emby/clear-logos"),
     ("POST", "/api/emby/clear-logos/prepare"),
+    # 04c0u.14: the poll takes its POST's gate (single-shot result).
+    ("GET", "/api/emby/clear-logos/{job_id}"),
 }
 
 # bead 9kwzp.6, decided on its own merits: restart-services takes the PLAIN

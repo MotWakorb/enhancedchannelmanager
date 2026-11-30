@@ -392,8 +392,33 @@ class TestDeleteSyncTarget:
         )
         tid = created.json()["id"]
         resp = await async_client.delete(f"/api/sync-targets/{tid}")
-        assert resp.status_code == 204
+        # Bead hjtln.7 (PO decision 2026-11-29): 200 with journalRowsUnwritten,
+        # replacing the body-free 204.
+        assert resp.status_code == 200
+        assert resp.json() == {"journalRowsUnwritten": 0}
         assert test_session.query(SyncTarget).filter_by(id=tid).first() is None
+
+    @pytest.mark.asyncio
+    async def test_delete_reports_a_lost_journal_row(self, async_client, test_session, caplog):
+        """Bead hjtln.7: a journal row the delete could not write is counted in
+        the body, and still logged at ERROR by identifier."""
+        from unittest.mock import patch
+
+        created = await async_client.post(
+            "/api/sync-targets",
+            json={"name": "lose-row", "base_url": "https://l.example.com", "credentials": {}},
+        )
+        tid = created.json()["id"]
+        with patch("routers.sync_targets.journal") as mock_journal:
+            mock_journal.log_entry.return_value = None
+            resp = await async_client.delete(f"/api/sync-targets/{tid}")
+        assert resp.status_code == 200
+        assert resp.json() == {"journalRowsUnwritten": 1}
+        assert test_session.query(SyncTarget).filter_by(id=tid).first() is None
+        assert any(
+            r.levelname == "ERROR" and f"delete sync target {tid}" in r.getMessage()
+            for r in caplog.records
+        )
 
     @pytest.mark.asyncio
     async def test_delete_missing_returns_404(self, async_client):
