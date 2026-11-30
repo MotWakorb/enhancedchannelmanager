@@ -58,7 +58,23 @@ def test_selector_returns_exactly_the_refresh_executed_rules(test_session):
 
 
 @pytest.fixture
-def captured(monkeypatch, test_session):
+def refresh_task(monkeypatch):
+    """The registry's auto_creation task: enabled, no account scope, breaker clear."""
+    from types import SimpleNamespace
+    task = SimpleNamespace(is_enabled=True, m3u_account_ids=[])
+    registry = MagicMock()
+    registry.get_task_instance.return_value = task
+    monkeypatch.setattr("task_registry.get_registry", lambda: registry)
+    monkeypatch.setattr(
+        "tasks.channel_pipeline.get_settings",
+        lambda: SimpleNamespace(auto_creation_run_on_refresh_disabled=False),
+    )
+    monkeypatch.delenv("ECM_DISABLE_RUN_ON_REFRESH", raising=False)
+    return task
+
+
+@pytest.fixture
+def captured(monkeypatch, test_session, refresh_task):
     monkeypatch.setattr("database._SessionLocal", sessionmaker(
         bind=test_session.get_bind(), expire_on_commit=False,
     ))
@@ -130,4 +146,91 @@ async def test_explicit_rule_ids_are_respected_with_the_preview(captured, test_s
         ),
         _admin=None, caller_is_mcp=False,
     )
+    assert captured["run_pipeline"]["rule_ids"] == [2]
+
+
+async def _preview(**kw):
+    return await router_module.run_auto_creation_pipeline(
+        RunPipelinePreviewableRequest(dry_run=True, preview_trigger="m3u_refresh", **kw),
+        _admin=None, caller_is_mcp=False,
+    )
+
+
+@pytest.mark.asyncio
+async def test_empty_rule_ids_are_scoped_like_none(captured, test_session):
+    _seed(test_session)
+    await _preview(rule_ids=[])
+    assert sorted(captured["run_pipeline"]["rule_ids"]) == [1, 5, 6]
+
+
+@pytest.mark.asyncio
+async def test_409_wording_uses_the_ui_label(captured, test_session):
+    _rule(test_session, 1, run_on_refresh=False)
+    test_session.commit()
+    with pytest.raises(HTTPException) as caught:
+        await _preview()
+    assert "Run on M3U refresh" in caught.value.detail["message"]
+    assert "Run after M3U refresh" not in caught.value.detail["message"]
+
+
+@pytest.mark.asyncio
+async def test_disabled_refresh_task_refuses_the_preview(captured, refresh_task, test_session):
+    _seed(test_session)
+    refresh_task.is_enabled = False
+    with pytest.raises(HTTPException) as caught:
+        await _preview()
+    assert caught.value.status_code == 409
+    assert caught.value.detail["code"] == "refresh_suppressed"
+    assert "disabled" in caught.value.detail["message"].lower()
+    assert "run_pipeline" not in captured
+
+
+@pytest.mark.asyncio
+async def test_tripped_breaker_refuses_the_preview(captured, monkeypatch, test_session):
+    from types import SimpleNamespace
+    _seed(test_session)
+    monkeypatch.setattr(
+        "tasks.channel_pipeline.get_settings",
+        lambda: SimpleNamespace(auto_creation_run_on_refresh_disabled=True),
+    )
+    with pytest.raises(HTTPException) as caught:
+        await _preview()
+    assert caught.value.status_code == 409
+    assert caught.value.detail["code"] == "refresh_suppressed"
+    assert "circuit breaker" in caught.value.detail["message"].lower()
+    assert "run_pipeline" not in captured
+
+
+@pytest.mark.asyncio
+async def test_break_glass_env_refuses_the_preview(captured, monkeypatch, test_session):
+    _seed(test_session)
+    monkeypatch.setenv("ECM_DISABLE_RUN_ON_REFRESH", "1")
+    with pytest.raises(HTTPException) as caught:
+        await _preview()
+    assert caught.value.detail["code"] == "refresh_suppressed"
+    assert "ECM_DISABLE_RUN_ON_REFRESH" in caught.value.detail["message"]
+
+
+@pytest.mark.asyncio
+async def test_account_scoped_task_scopes_the_preview(captured, refresh_task, test_session):
+    _seed(test_session)
+    refresh_task.m3u_account_ids = [3, 4]
+    await _preview()
+    assert captured["run_pipeline"]["m3u_account_ids"] == [3, 4]
+
+
+@pytest.mark.asyncio
+async def test_unscoped_task_leaves_accounts_unrestricted(captured, test_session):
+    _seed(test_session)
+    await _preview()
+    assert captured["run_pipeline"]["m3u_account_ids"] is None
+    assert sorted(captured["run_pipeline"]["rule_ids"]) == [1, 5, 6]
+
+
+@pytest.mark.asyncio
+async def test_explicit_rule_ids_skip_the_task_gates(captured, refresh_task, test_session):
+    """Explicit ids are the caller's choice; only the implicit scoping is gated."""
+    _seed(test_session)
+    refresh_task.is_enabled = False
+    await _preview(rule_ids=[2])
     assert captured["run_pipeline"]["rule_ids"] == [2]

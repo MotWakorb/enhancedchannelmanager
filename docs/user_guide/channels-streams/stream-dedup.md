@@ -118,7 +118,7 @@ The counts use the live run's units: streams, deferred create actions, and disti
 Things to know:
 
 - **The plain toolbar Dry Run and the per-rule Test icon do not preview the refresh.** They run as API-triggered dry runs and never predict a deferral, which matches a live API run: a manual **Run** never defers to the queue (see the table above), so those previews correctly predict creation for these streams. Only **Dry Run as M3U Refresh** (or an API preview with `preview_trigger: "m3u_refresh"`) predicts what the unattended refresh will do. Its execution history row shows the trigger as `m3u_refresh` with mode **Dry Run**.
-- **It runs only the rules the refresh runs.** The refresh runs only enabled rules with **Run on refresh** set (plus Event Sync rules opted into auto-run), each inside its active date window. The preview limits itself to those rules, so a rule that would not run on a refresh is not part of the prediction. If no rule qualifies, the preview is refused with an explanation instead of running every rule.
+- **It runs only the rules the refresh runs.** The refresh runs only enabled rules with **Run on M3U refresh** set (plus Event Sync rules opted into auto-run), each inside its active date window. The preview limits itself to those rules, so a rule that would not run on a refresh is not part of the prediction. If no rule qualifies, or the refresh would not run right now (task disabled, circuit breaker tripped), the preview is refused with an explanation instead of running every rule. A task limited to certain M3U accounts limits the preview to them.
 - `preview_trigger` is refused (HTTP 422) without `dry_run: true`. It cannot change what a live run does.
 
 ### Navigating to the Pending Merges page

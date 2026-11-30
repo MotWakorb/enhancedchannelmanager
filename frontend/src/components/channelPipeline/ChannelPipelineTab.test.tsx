@@ -286,6 +286,22 @@ describe('ChannelPipelineTab', () => {
         });
       });
 
+      it('shows the server reason when the refresh is suppressed', async () => {
+        const user = userEvent.setup();
+        server.use(
+          http.post('/api/channel-pipeline/run', () => HttpResponse.json(
+            { detail: { code: 'refresh_suppressed', message: 'Rules do not run after an M3U refresh right now: the circuit breaker is tripped.' } },
+            { status: 409 },
+          )),
+        );
+        mockDataStore.channelPipelineRules.push(
+          createMockChannelPipelineRule({ name: 'Active Rule', enabled: true }),
+        );
+        renderWithProviders(<ChannelPipelineTab />);
+        await user.click(await screen.findByRole('button', { name: 'Dry Run as M3U Refresh' }));
+        expect(await screen.findByText(/circuit breaker is tripped/i)).toBeInTheDocument();
+      });
+
       it('shows the server explanation when no rule would run on a refresh', async () => {
         const user = userEvent.setup();
         server.use(

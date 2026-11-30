@@ -1954,13 +1954,46 @@ async def run_auto_creation_pipeline(
     )
     triggered_by = preview_trigger or "api"
     rule_ids = request.rule_ids
+    m3u_account_ids = request.m3u_account_ids
     scoped_to_refresh_rules = False
-    if preview_trigger == "m3u_refresh" and rule_ids is None:
+    # `not rule_ids` is deliberate: [] means EVERY rule to the engine, so an
+    # empty list is scoped exactly like an omitted one.
+    if preview_trigger == "m3u_refresh" and not rule_ids:
         # dpwds: the refresh only executes its eligible rules, so the preview
         # must too, or it predicts deferrals the refresh would never perform.
-        # The empty case is refused: an empty rule_ids would mean EVERY rule.
+        # It also honours the refresh task's own gates and account scope,
+        # through the task's own functions so the two cannot drift.
         from database import get_session
-        from tasks.channel_pipeline import select_refresh_eligible_rules
+        from task_registry import get_registry
+        from tasks.channel_pipeline import (
+            _run_on_refresh_suppressed,
+            select_refresh_eligible_rules,
+        )
+
+        task = get_registry().get_task_instance("auto_creation")
+        if task is not None and not task.is_enabled:
+            raise HTTPException(status_code=409, detail={
+                "code": "refresh_suppressed",
+                "message": (
+                    "The auto-creation task is disabled, so no rule runs after an "
+                    "M3U refresh. Enable the task to preview what a refresh would do."
+                ),
+            })
+        suppressed, why = _run_on_refresh_suppressed()
+        if suppressed:
+            reason = (
+                "the ECM_DISABLE_RUN_ON_REFRESH environment variable is set"
+                if why == "break_glass_env"
+                else "the circuit breaker is tripped (reset it on the Channel Pipeline page)"
+            )
+            raise HTTPException(status_code=409, detail={
+                "code": "refresh_suppressed",
+                "message": (
+                    f"Rules do not run after an M3U refresh right now: {reason}."
+                ),
+            })
+        if task is not None and not m3u_account_ids:
+            m3u_account_ids = list(getattr(task, "m3u_account_ids", None) or []) or None
 
         session = get_session()
         try:
@@ -1972,7 +2005,7 @@ async def run_auto_creation_pipeline(
                 "code": "no_refresh_rules",
                 "message": (
                     "No enabled rule would run on an M3U refresh (a rule needs "
-                    "Run after M3U refresh enabled, or Event Sync auto-run, and "
+                    "Run on M3U refresh enabled, or Event Sync auto-run, and "
                     "an active date window), so there is nothing to preview."
                 ),
             })
@@ -1987,7 +2020,7 @@ async def run_auto_creation_pipeline(
             engine.run_pipeline(
                 dry_run=request.dry_run,
                 triggered_by=triggered_by,
-                m3u_account_ids=request.m3u_account_ids,
+                m3u_account_ids=m3u_account_ids,
                 rule_ids=rule_ids,
                 execution_id=execution_id,
             ),

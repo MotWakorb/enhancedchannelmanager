@@ -1670,7 +1670,13 @@ enabled Event Sync rules with `auto_run: true`, each inside its active date
 window (the same selector the refresh task uses). The `202` body then includes
 the resolved `rule_ids`. When no rule qualifies the request is refused with
 `409` and `detail.code = "no_refresh_rules"`; it never falls back to running
-every enabled rule. An explicit `rule_ids` list is honoured as given.
+every enabled rule. An empty `rule_ids` list is scoped the same way as an
+omitted one. The preview also honours the refresh task's own gates: if the
+auto-creation task is disabled, or run-on-refresh is suppressed (tripped
+circuit breaker or `ECM_DISABLE_RUN_ON_REFRESH`), it is refused with `409` and
+`detail.code = "refresh_suppressed"` and a readable reason; and if the task is
+limited to specific M3U accounts, the preview is limited to the same accounts.
+A non-empty `rule_ids` list is honoured as given, without these gates.
 
 On a dry run, `pending_merges_added`, `pending_merge_stream_count` and
 `pending_merge_deferred` are **predicted** counts, not applied work: nothing was

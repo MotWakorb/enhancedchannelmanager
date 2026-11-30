@@ -137,7 +137,7 @@ export const selectors = {
   autoCreationRuleItem: '.auto-creation-rule-item, [data-testid="rule-row"]',
   autoCreationCreateRuleBtn: 'button:has-text("Create Rule"), .create-rule-btn',
   autoCreationRunBtn: 'button:has-text("Run"):not(:has-text("Dry")), .run-pipeline-btn',
-  autoCreationDryRunBtn: 'button:has-text("Dry Run"), .dry-run-btn',
+  autoCreationDryRunBtn: 'button[aria-label="Dry run" i], .dry-run-btn',
   autoCreationImportBtn: 'button:has-text("Import"), .import-btn',
   autoCreationExportBtn: 'button:has-text("Export"), .export-btn',
   autoCreationRuleBuilder: '.rule-builder, [data-testid="rule-builder"]',

@@ -504,8 +504,12 @@ describe('operator exclusions (bead ti939.3.5)', () => {
 // usable without a mouse if it can take focus, and only understandable by a
 // screen reader if it is named. This pins that the Best candidate column (the
 // one that explains WHY a stream did not match) is present and reachable.
-// Layer: component wiring (jsdom has no layout). The geometry itself is
-// proven in a real browser; see the bead notes.
+// Layer: component wiring (jsdom has no layout). The geometry was checked
+// separately, once, in a real browser: a Playwright static-HTML harness that
+// loads this panel's real CSS (EventSyncPreviewPanel.css) around the same table
+// markup, at a 1000px modal with a 355px right rail. There the Best candidate
+// cell widens from 152px to 285px and scrolls fully into view. That harness is
+// not part of the test suite and does not exercise the React component.
 describe('unmatched table is a reachable scroll region (bead 2vv9i)', () => {
   const withCandidate = () => buildPreview({
     unmatched_streams: [{

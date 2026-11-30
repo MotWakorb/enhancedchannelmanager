@@ -84,7 +84,7 @@ different questions:
 | | Dry Run | Dry Run as M3U Refresh |
 |-|-|-|
 | **Predicts** | A manual **Run** | The automatic run that follows an M3U refresh |
-| **Rules it runs** | Every enabled rule | Only rules with **Run on refresh** turned on, plus Event Sync rules opted into auto-run, each inside its active date window |
+| **Rules it runs** | Every enabled rule | Only rules with **Run on M3U refresh** turned on, plus Event Sync rules opted into auto-run, each inside its active date window |
 | **Pending merges** | Never predicts a deferral, because a manual Run never waits on the Pending Merges queue | Predicts the streams the refresh would hold back behind a pending merge instead of creating a channel |
 | **History row shows** | Mode **Dry Run**, trigger manual | Mode **Dry Run**, trigger `m3u_refresh` |
 
@@ -92,7 +92,9 @@ Use it when you want to know what the next refresh will do, especially
 whether streams will wait in Pending Merges (see [Previewing what the next
 M3U refresh will defer](../channels-streams/stream-dedup.md#previewing-what-the-next-m3u-refresh-will-defer)).
 Everything it reports is a prediction. If no enabled rule is set to run on
-refresh, the button explains that there is nothing to preview and starts no run.
+M3U refresh, or the refresh would not run right now (the auto-creation task is
+disabled, or the circuit breaker is tripped), the button shows the reason and
+starts no run. If the task is limited to certain M3U accounts, so is the preview.
 
 ## Going deeper
 
