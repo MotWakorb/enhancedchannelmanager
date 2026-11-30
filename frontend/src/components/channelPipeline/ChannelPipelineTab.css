@@ -63,9 +63,16 @@
    `:where()` keeps the selectors at (0,1,0) — identical to the bare rules —
    so nothing in this chunk's cascade moves and the band's geometry is
    unchanged, which is the point of this wave. */
+/* Metric role (20px/600/1.2), the same role Normalization Engine's
+   `.norm-engine-stat-value` takes. This said a private 24px, so the app's two
+   headline-metric strips disagreed by 4px (bead enhancedchannelmanager-gezpf).
+   Consumers measured first: only the three tiles in `.channel-pipeline-stats`
+   use `.stat-value` in this chunk; Stats, Bandwidth, Watch History and Enhanced
+   Stats each scope their own. cssAudits/statStripMetricRole.audit.test.ts pins it. */
 :where(.channel-pipeline-stats) .stat-value {
-  font-size: 24px;
-  font-weight: 600;
+  font-size: var(--type-metric-size);
+  font-weight: var(--type-metric-weight);
+  line-height: var(--type-metric-line-height);
   color: var(--text-primary);
 }
 

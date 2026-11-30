@@ -189,16 +189,10 @@ interface Exception {
 const ALLOWLIST: readonly Exception[] = [
   // ── PERMANENT: the route header status band ───────────────────────────
   // f4yc7's PO decision scoped the P1 scale to the CONTENT PANE only. These
-  // four render inside the frozen route-header band, which that decision
+  // render inside the frozen route-header band, which that decision
   // deliberately left alone. They are exceptions by design, not debt.
-  {
-    route: 'channel-pipeline',
-    selector: '.channel-pipeline-stats .stat-value',
-    sizesPx: [24],
-    bead: 'enhancedchannelmanager-f4yc7',
-    reason: 'Frozen route-header status band — outside the P1 content-pane scope by PO decision.',
-    dataDependent: true,
-  },
+  // (A fifth, `.channel-pipeline-stats .stat-value` at 24px, was retired by
+  // bead enhancedchannelmanager-gezpf: it now takes the 20px metric role.)
   {
     route: 'm3u-changes',
     selector: '.summary-card .summary-value',
