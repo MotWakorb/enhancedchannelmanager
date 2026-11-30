@@ -25,10 +25,12 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import time
 import uuid
 from typing import Optional
 
+import httpx
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
@@ -41,6 +43,8 @@ from services.notification_service import (
     update_notification_internal,
     delete_notifications_by_source_internal,
 )
+from log_utils import redact_exception
+from media_connection_errors import redact_media_diagnostic
 
 logger = logging.getLogger(__name__)
 
@@ -143,6 +147,42 @@ def _progress_meta(current, total, deleted, missing, errors, status, current_nam
     }
 
 
+# ``EmbyClient`` writes its status failures as "Emby <path> returned <status>…".
+# Only the digits are ever taken from the message.
+_EMBY_STATUS_MESSAGE_RE = re.compile(r"Emby \S+ returned (\d{3})\b")
+
+
+def _clear_logos_failure_detail(exc: BaseException) -> str:
+    """Operator-safe error for a failed clear-logos run (bead f88y3.7).
+
+    Never ``str(exc)``: ``EmbyClientError`` wraps raw httpx text ("Emby
+    request failed: <exc>"), which can carry a credential, the Emby URL or
+    bytes the upstream sent. Only the HTTP status survives, taken from the
+    ``httpx.HTTPStatusError`` cause or from ``EmbyClient``'s own status
+    message. ``dispatcharr_client.upstream_error_detail`` is not used: its
+    wording names Dispatcharr, and it relays scrubbed fields of a JSON error
+    body, where this detail relays none of the body.
+    """
+    status: Optional[int] = None
+    cause = exc.__cause__
+    if isinstance(cause, httpx.HTTPStatusError):
+        status = cause.response.status_code
+    elif isinstance(exc, EmbyClientError):
+        match = _EMBY_STATUS_MESSAGE_RE.match(str(exc))
+        if match:
+            status = int(match.group(1))
+    if status == 401:
+        return "Clear Emby logos failed: Emby rejected the API key (HTTP 401)."
+    if status is not None:
+        return f"Clear Emby logos failed: Emby returned HTTP {status}."
+    if isinstance(exc, EmbyClientError):
+        return (
+            "Clear Emby logos failed: the request to Emby did not complete; "
+            "see the server log for details."
+        )
+    return "Clear Emby logos failed; see the server log for details."
+
+
 async def _run_clear_logos(
     base_url: str,
     api_key: str,
@@ -179,7 +219,7 @@ async def _run_clear_logos(
             await create_notification_internal(
                 notification_type="error",
                 title="Clear Emby Logos",
-                message=f"Clear Emby logos failed: {exc}",
+                message=_clear_logos_failure_detail(exc),
                 source=_CLEAR_LOGOS_NOTIFY_SOURCE,
                 source_id=str(int(time.time())),
                 metadata=_progress_meta(0, 0, 0, 0, 0, "failed", ""),
@@ -217,7 +257,8 @@ async def _run_clear_logos(
                     errors += 1
                     logger.warning(
                         "[EMBY] clear-logos delete failed channel=%s type=%s: %s",
-                        ch.channel_id, logo_type, exc,
+                        ch.channel_id, logo_type,
+                        redact_media_diagnostic(redact_exception(exc), api_key),
                     )
 
             # Rate-limited progress update: every N channels, every few seconds,
@@ -380,9 +421,13 @@ async def clear_emby_logos(
             raise
         except Exception as e:  # noqa: BLE001 — supervisor must catch broadly
             job.status = "failed"
-            job.error = f"{type(e).__name__}: {e}"
+            job.error = _clear_logos_failure_detail(e)
             job.completed_at = time.time()
-            logger.exception("[EMBY] clear-logos job %s failed: %s", job_id, e)
+            # Not logger.exception: exc_info would append the raw traceback.
+            logger.error(
+                "[EMBY] clear-logos job %s failed: %s", job_id,
+                redact_media_diagnostic(redact_exception(e), api_key),
+            )
 
     task = asyncio.create_task(_runner(), name=f"clear-emby-logos-{job_id}")
     _CLEAR_LOGOS_BACKGROUND_TASKS.add(task)

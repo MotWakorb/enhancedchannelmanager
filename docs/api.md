@@ -8,6 +8,29 @@ All API endpoints require JWT Bearer token authentication. To authenticate in th
 2. Copy the `access_token` from the response
 3. Click the **Authorize** button in the Swagger UI and enter the token
 
+## Request body size limits
+
+Every request body has a size limit, enforced before ECM reads or parses the body. A request over its route's limit gets **413** with `Connection: close` and this body:
+
+```json
+{"detail": "Request body too large (limit 33554432 bytes)", "max_bytes": 33554432}
+```
+
+When the request declares a `Content-Length` above the limit, ECM refuses it without reading any of the body, and the route handler never runs. When the body has no `Content-Length` (chunked or streamed), ECM counts bytes as they arrive and refuses as soon as the count passes the limit, reading at most one transport chunk beyond it. On a non-exempt path with authentication enabled, an unauthenticated request still gets the auth middleware's **401** first.
+
+| Route | Limit |
+|-|-|
+| `POST /api/backup/restore`, `/api/backup/restore-initial`, `/api/backup/restore-dbas` | 2 GiB + 1 MiB |
+| `POST /api/backup/validate`, `/api/backup/restore-yaml` | 128 MiB + 1 MiB |
+| `POST /api/channel-pipeline/rules/analyze/from-bundle` (and the `/api/auto-creation` alias) | 128 MiB + 1 MiB |
+| `POST /api/channels/logos/upload` | 50 MiB + 1 MiB |
+| `POST /api/m3u/upload` | 512 MiB |
+| `POST /api/session-start` | 4 KiB |
+| Every other route that answers without authentication (`/api/auth/login`, `/api/auth/setup`, `/api/auth/forgot-password` and the rest of the auth-exempt set) | 64 KiB |
+| Every other route | 32 MiB |
+
+The extra 1 MiB on an upload route allows for multipart framing. The file inside the body is still held to the handler's own cap (for example, 128 MiB for a YAML export), which answers with its own 413 detail. Handlers with smaller caps of their own, such as `POST /api/client-errors` (8 KiB) and `POST /api/session-start` (256 bytes), keep them.
+
 ## Channels
 
 | Endpoint | Description |

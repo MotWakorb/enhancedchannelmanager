@@ -952,7 +952,10 @@ async def analyze_auto_creation_rules_from_bundle(
         )
 
     try:
-        data = safe_load_bounded(rules_yaml_text, max_nodes=IMPORT_MAX_NODES)
+        # Off the event loop (bead yx2pn): the bounded parser is pure Python.
+        data = await asyncio.to_thread(
+            safe_load_bounded, rules_yaml_text, max_nodes=IMPORT_MAX_NODES
+        )
     except YamlSafetyError as e:
         logger.warning("[AUTO-CREATE] Bundle rules.yaml refused: %s", e)
         raise HTTPException(
@@ -3296,7 +3299,10 @@ async def import_auto_creation_rules_yaml(request: ImportYAMLRequest, _admin=Req
 
         # Parse YAML
         try:
-            data = safe_load_bounded(request.yaml_content, max_nodes=IMPORT_MAX_NODES)
+            # Off the event loop (bead yx2pn): the bounded parser is pure Python.
+            data = await asyncio.to_thread(
+                safe_load_bounded, request.yaml_content, max_nodes=IMPORT_MAX_NODES
+            )
         except YamlSafetyError as e:
             logger.warning("[AUTO-CREATE-YAML] Import refused: %s", e)
             raise HTTPException(
