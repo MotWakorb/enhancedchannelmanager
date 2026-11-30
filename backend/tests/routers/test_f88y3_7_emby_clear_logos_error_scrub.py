@@ -122,6 +122,70 @@ async def test_unauthorized_names_the_api_key_without_echoing_it(async_client, n
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("shape", ["transport", "status"])
+async def test_per_channel_delete_failure_log_is_scrubbed(
+    async_client, notify_mocks, caplog, shape
+):
+    """A per-channel delete failure is counted and logged without raw text."""
+    from tests.routers.test_emby_clear_logos import _channels
+
+    register_sensitive_values(SECRET)
+    if shape == "transport":
+        exc = EmbyClientError(
+            "Emby image delete failed: refused http://emby.local:8096/Items/a?api_key=%s "
+            "token=%s" % (API_KEY, SECRET)
+        )
+    else:
+        request = httpx.Request("DELETE", "http://emby.local:8096/Items/a/Images/Primary")
+        response = httpx.Response(
+            502, request=request, text="<html>%s %s</html>" % (BODY_MARKER, SECRET)
+        )
+        exc = EmbyClientError("Emby image delete returned 502")
+        exc.__cause__ = httpx.HTTPStatusError(
+            "Emby upstream status", request=request, response=response
+        )
+    client = AsyncMock()
+    client.get_livetv_channels = AsyncMock(return_value=_channels("a"))
+    client.delete_item_image = AsyncMock(side_effect=exc)
+    client.close = AsyncMock()
+
+    with caplog.at_level(logging.DEBUG), \
+         patch("routers.emby.get_settings", return_value=_settings(api_key=API_KEY)), \
+         patch("routers.emby.EmbyClient", return_value=client):
+        response = await async_client.post(
+            "/api/emby/clear-logos", json={"logo_types": ["Primary"]}
+        )
+        body = await _poll_until_terminal(async_client, response.json()["job_id"])
+
+    assert body["status"] == "completed"
+    assert body["result"]["errors"] == 1
+    assert "clear-logos delete failed" in caplog.text
+    _assert_clean(_log_text(caplog))
+
+
+@pytest.mark.asyncio
+async def test_client_delete_transport_warning_is_scrubbed(caplog):
+    register_sensitive_values(SECRET)
+
+    def boom(request):
+        raise httpx.ConnectError(
+            "refused http://emby.local:8096/Items/a?api_key=%s token=%s" % (API_KEY, SECRET)
+        )
+
+    client = EmbyClient(base_url="http://emby.local:8096", api_key=API_KEY)
+    await client._client.aclose()
+    client._client = httpx.AsyncClient(transport=httpx.MockTransport(boom))
+    try:
+        with caplog.at_level(logging.DEBUG), pytest.raises(EmbyClientError):
+            await client.delete_item_image("a", "Primary")
+    finally:
+        await client.close()
+    assert "image delete failed" in caplog.text
+    assert SECRET not in caplog.text
+    assert API_KEY not in caplog.text
+
+
+@pytest.mark.asyncio
 async def test_client_transport_warning_is_scrubbed(caplog):
     """EmbyClient's own warning for the same failure scrubs the key too."""
     register_sensitive_values(SECRET)

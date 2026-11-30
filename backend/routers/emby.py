@@ -257,7 +257,8 @@ async def _run_clear_logos(
                     errors += 1
                     logger.warning(
                         "[EMBY] clear-logos delete failed channel=%s type=%s: %s",
-                        ch.channel_id, logo_type, exc,
+                        ch.channel_id, logo_type,
+                        redact_media_diagnostic(redact_exception(exc), api_key),
                     )
 
             # Rate-limited progress update: every N channels, every few seconds,

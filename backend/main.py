@@ -911,7 +911,15 @@ def _request_body_route_limits() -> dict[str, int]:
     restore = _RESTORE_MAX_UPLOAD_BYTES + envelope
     legacy_yaml = _LEGACY_YAML_MAX_UPLOAD_BYTES + envelope
     bundle = _BUNDLE_MAX_UPLOAD_BYTES + envelope
+    # Derived from AUTH_EXEMPT_PATHS itself, so a newly exempted path is
+    # tight by default (a test pins every entry).
+    unauthenticated = {
+        path: request_body_limit.UNAUTHENTICATED_BODY_LIMIT_BYTES
+        for path in AUTH_EXEMPT_PATHS
+    }
+    unauthenticated["/api/session-start"] = request_body_limit.SESSION_START_BODY_LIMIT_BYTES
     return {
+        **unauthenticated,
         "/api/backup/restore": restore,
         "/api/backup/restore-initial": restore,
         "/api/backup/restore-dbas": restore,

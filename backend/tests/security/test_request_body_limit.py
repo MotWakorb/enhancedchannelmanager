@@ -237,6 +237,59 @@ class TestRealApp:
         # only where a handler cap justifies it.
         assert request_body_limit.DEFAULT_BODY_LIMIT_BYTES == 32 * 1024 * 1024
 
+    def test_unauthenticated_exempt_routes_get_tight_limits(self):
+        """Every AUTH_EXEMPT_PATHS entry is pinned small; the list is derived."""
+        limits = request_body_limit.ROUTE_BODY_LIMITS
+        assert request_body_limit.UNAUTHENTICATED_BODY_LIMIT_BYTES == 64 * 1024
+        assert request_body_limit.SESSION_START_BODY_LIMIT_BYTES == 4 * 1024
+        for path in main.AUTH_EXEMPT_PATHS:
+            expected = (
+                request_body_limit.SESSION_START_BODY_LIMIT_BYTES
+                if path == "/api/session-start"
+                else request_body_limit.UNAUTHENTICATED_BODY_LIMIT_BYTES
+            )
+            assert limits[path] == expected, path
+        # restore-initial is reachable before setup but is not exempt; it
+        # keeps the restore cap.
+        assert "/api/backup/restore-initial" not in main.AUTH_EXEMPT_PATHS
+        assert limits["/api/backup/restore-initial"] > 1024 * 1024 * 1024
+
+    def test_derived_from_the_live_exempt_set(self, monkeypatch):
+        monkeypatch.setattr(main, "AUTH_EXEMPT_PATHS", main.AUTH_EXEMPT_PATHS | {"/api/new-public"})
+        assert main._request_body_route_limits()["/api/new-public"] == (
+            request_body_limit.UNAUTHENTICATED_BODY_LIMIT_BYTES
+        )
+
+    async def test_anonymous_one_mib_login_is_cut_off_at_the_tight_limit(
+        self, async_client, monkeypatch
+    ):
+        class _AuthOn:
+            require_auth = True
+            setup_complete = True
+
+        class _Settings:
+            mcp_api_key = None
+
+        monkeypatch.setattr(main, "get_auth_settings", lambda: _AuthOn())
+        monkeypatch.setattr(main, "get_settings", lambda: _Settings())
+        limit = request_body_limit.UNAUTHENTICATED_BODY_LIMIT_BYTES
+
+        receiver = _endless(chunk=CHUNK)
+        status, _ = await _post(
+            main.app, "/api/auth/login", receiver, content_type="application/json"
+        )
+        assert status == 413
+        assert receiver.bytes_served <= limit + CHUNK
+        assert receiver.bytes_served < 1024 * 1024
+
+        declared = _finite(b"x" * (1024 * 1024))
+        status, _ = await _post(
+            main.app, "/api/auth/login", declared,
+            content_length=1024 * 1024, content_type="application/json",
+        )
+        assert status == 413
+        assert declared.bytes_served == 0
+
     def test_instances_bracket_auth_middleware(self):
         """Outer lazy instance, then auth, then the inner eager instance."""
         stack = main.app.user_middleware  # outermost first
@@ -305,6 +358,21 @@ class TestMiddlewareContract:
         receiver = _endless(chunk=512)
         status, _ = await _post(_mini_app(), "/swallow", receiver, content_type="application/json")
         assert status == 413
+        assert receiver.bytes_served <= 1024 + 512
+
+    async def test_app_that_swallows_the_refusal_and_sends_nothing_still_answers_413(self):
+        async def swallow_silently(scope, receive, send):
+            try:
+                while True:
+                    await receive()
+            except Exception:
+                return  # no response at all
+
+        receiver = _endless(chunk=512)
+        app = RequestBodyLimitMiddleware(swallow_silently, default_limit=1024, route_limits={})
+        status, body = await _post(app, "/x", receiver, content_type="application/json")
+        assert status == 413
+        assert b"too large" in body.lower()
         assert receiver.bytes_served <= 1024 + 512
 
     async def test_lazy_instance_bounds_a_body_read_by_an_outer_layer(self):

@@ -23,6 +23,7 @@ from dataclasses import dataclass
 
 import httpx
 
+from log_utils import redact_exception
 from media_connection_errors import redact_media_diagnostic
 
 logger = logging.getLogger(__name__)
@@ -309,7 +310,8 @@ class EmbyClient:
         except httpx.HTTPError as exc:
             logger.warning(
                 "[EMBY] image delete failed item=%s type=%s: %s",
-                item_id, image_type, exc,
+                item_id, image_type,
+                redact_media_diagnostic(redact_exception(exc), self.api_key),
             )
             raise EmbyClientError(f"Emby image delete failed: {exc}") from exc
 

@@ -25,6 +25,8 @@ When the request declares a `Content-Length` above the limit, ECM refuses it wit
 | `POST /api/channel-pipeline/rules/analyze/from-bundle` (and the `/api/auto-creation` alias) | 128 MiB + 1 MiB |
 | `POST /api/channels/logos/upload` | 50 MiB + 1 MiB |
 | `POST /api/m3u/upload` | 512 MiB |
+| `POST /api/session-start` | 4 KiB |
+| Every other route that answers without authentication (`/api/auth/login`, `/api/auth/setup`, `/api/auth/forgot-password` and the rest of the auth-exempt set) | 64 KiB |
 | Every other route | 32 MiB |
 
 The extra 1 MiB on an upload route allows for multipart framing. The file inside the body is still held to the handler's own cap (for example, 128 MiB for a YAML export), which answers with its own 413 detail. Handlers with smaller caps of their own, such as `POST /api/client-errors` (8 KiB) and `POST /api/session-start` (256 bytes), keep them.

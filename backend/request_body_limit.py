@@ -46,6 +46,18 @@ logger = logging.getLogger(__name__)
 # other JSON and form body.
 DEFAULT_BODY_LIMIT_BYTES = 32 * 1024 * 1024
 
+# DEFAULTED (PO to review). Routes in main.AUTH_EXEMPT_PATHS answer anonymous
+# callers, so they must not buffer up to the 32 MiB default before their own
+# checks run. Their bodies are credentials, a setup form or a reset token:
+# 64 KiB is far above any of those.
+UNAUTHENTICATED_BODY_LIMIT_BYTES = 64 * 1024
+
+# DEFAULTED (PO to review). /api/session-start takes one UUID and enforces a
+# 256-byte cap itself, but only after reading the whole body. 4 KiB bounds that
+# read and still leaves the handler's own 413 (and its log line) to decide
+# anything between 256 bytes and 4 KiB.
+SESSION_START_BODY_LIMIT_BYTES = 4 * 1024
+
 # Multipart framing around an uploaded file: boundaries, part headers and any
 # small form fields sent beside it. Route limits are the handler's file cap
 # plus this, so a file exactly at the handler cap is still accepted here and
@@ -208,3 +220,9 @@ class RequestBodyLimitMiddleware:
             if not refusal_sent:
                 refusal_sent = True
                 await _send_refusal(send, limit)
+            return
+        # The application caught the refusal and returned without answering;
+        # without this the server would send its generic 500.
+        if exceeded and not refusal_sent and not app_started:
+            refusal_sent = True
+            await _send_refusal(send, limit)
