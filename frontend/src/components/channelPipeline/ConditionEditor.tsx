@@ -7,6 +7,7 @@ import type { Condition, ConditionType } from '../../types/channelPipeline';
 import { CustomSelect } from '../CustomSelect';
 import type { SelectOption } from '../CustomSelect';
 import { getM3UAccounts, getChannelGroups, getStreamGroups } from '../../services/api';
+import { isDisplayableM3UAccount } from '../../utils/m3uAccountVisibility';
 import './ConditionEditor.css';
 
 // ============================================================================
@@ -482,7 +483,11 @@ export function ConditionEditor({
   const [providerOptions, setProviderOptions] = useState<SelectOption[]>([]);
   useEffect(() => {
     getM3UAccounts().then(accounts =>
-      setProviderOptions(accounts.map(a => ({ value: String(a.id), label: a.name })))
+      setProviderOptions(
+        accounts
+          .filter(isDisplayableM3UAccount)
+          .map(a => ({ value: String(a.id), label: a.name }))
+      )
     ).catch(() => setProviderOptions([]));
   }, []);
 

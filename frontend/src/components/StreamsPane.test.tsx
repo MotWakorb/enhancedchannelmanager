@@ -892,3 +892,46 @@ describe('StreamsPane catch-up badge (bead enhancedchannelmanager-sy1sz)', () =>
     expect((plainRow as HTMLElement).querySelector('.catchup-badge')).not.toBeInTheDocument();
   });
 });
+
+// PO decision 2026-08-19: Dispatcharr's internal "custom" account is
+// filtered from every list/select surface (bead enhancedchannelmanager-6qvts).
+describe('StreamsPane provider filter hides the internal "custom" account (bead enhancedchannelmanager-6qvts)', () => {
+  const PROVIDERS_WITH_CUSTOM = [
+    { id: 1, name: 'custom', is_active: true },
+    { id: 2, name: 'Real Provider', is_active: true },
+    { id: 3, name: 'Second Provider', is_active: true },
+  ] as unknown as M3UAccount[];
+
+  it('omits it from the single-select provider options', async () => {
+    const user = userEvent.setup();
+    renderPane({ providers: PROVIDERS_WITH_CUSTOM });
+
+    await user.click(screen.getByRole('button', { name: /All Providers/ }));
+
+    const listbox = await screen.findByRole('listbox');
+    const optionNames = within(listbox).getAllByRole('option').map((o) => o.textContent?.trim());
+    expect(optionNames).toEqual(['All Providers', 'Real Provider', 'Second Provider']);
+  });
+
+  it('omits it from the multi-select checkbox list', async () => {
+    const user = userEvent.setup();
+    renderPane({ providers: PROVIDERS_WITH_CUSTOM, selectedProviders: [], onSelectedProvidersChange: vi.fn() });
+
+    await user.click(screen.getByRole('button', { name: /All Providers/ }));
+
+    expect(screen.getByRole('checkbox', { name: 'Real Provider' })).toBeInTheDocument();
+    expect(screen.getByRole('checkbox', { name: 'Second Provider' })).toBeInTheDocument();
+    expect(screen.queryByRole('checkbox', { name: 'custom' })).not.toBeInTheDocument();
+  });
+
+  it('does not include it in Select All', async () => {
+    const user = userEvent.setup();
+    const onSelectedProvidersChange = vi.fn();
+    renderPane({ providers: PROVIDERS_WITH_CUSTOM, selectedProviders: [], onSelectedProvidersChange });
+
+    await user.click(screen.getByRole('button', { name: /All Providers/ }));
+    await user.click(screen.getByRole('button', { name: 'Select All' }));
+
+    expect(onSelectedProvidersChange).toHaveBeenCalledWith([2, 3]);
+  });
+});

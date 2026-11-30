@@ -56,6 +56,22 @@ describe('capacity-aware probe feedback', () => {
     ));
   });
 
+  // PO decision 2026-08-19 (bead 6qvts): the "custom" account is filtered by
+  // the shared predicate, not incidentally by its max_streams being 0.
+  it('omits the internal "custom" account from the provider capacity guidance even when it has max_streams', async () => {
+    vi.mocked(api.getSettings).mockResolvedValue({
+      url: 'http://dispatcharr:8000', username: 'admin', parallel_probing_enabled: true,
+    } as Awaited<ReturnType<typeof api.getSettings>>);
+    vi.mocked(api.getM3UAccounts).mockResolvedValue([
+      { id: 1, name: 'custom', is_active: true, max_streams: 4, profiles: [] },
+      { id: 2, name: 'Real Provider', is_active: true, max_streams: 2, profiles: [] },
+    ] as unknown as Awaited<ReturnType<typeof api.getM3UAccounts>>);
+    render(<SettingsTab onSaved={vi.fn()} initialSettingsPage="maintenance" />);
+    const guidance = (await screen.findByText(/Based on your M3U providers/)).closest('.form-description') as HTMLElement;
+    expect(guidance).toHaveTextContent('Real Provider: 2 streams');
+    expect(guidance).not.toHaveTextContent(/custom/i);
+  });
+
   it('shows the deferred history reason and preserves skipped details', async () => {
     render(<SettingsTab onSaved={vi.fn()} initialSettingsPage="maintenance" />);
     expect(await screen.findByText(reason)).toBeVisible();

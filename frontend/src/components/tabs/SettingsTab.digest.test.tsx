@@ -285,6 +285,21 @@ describe('SettingsTab M3U Digest — account filter (GH #496)', () => {
     expect(screen.getByText('Backup Provider')).toBeInTheDocument();
   });
 
+  // PO decision 2026-08-19 (bead 6qvts): the internal "custom" account is
+  // filtered from every list/select surface, the digest filter included.
+  it('omits the internal "custom" account from the account multi-select', async () => {
+    vi.mocked(api.getM3UAccounts).mockResolvedValue([
+      { id: 9, name: 'Custom' } as unknown as M3UAccount,
+      ...mockAccounts,
+    ]);
+    renderOnM3UDigest();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'M3U Accounts' }));
+
+    expect(await screen.findByText('Standard Provider')).toBeInTheDocument();
+    expect(screen.queryByText('Custom')).not.toBeInTheDocument();
+  });
+
   it('shows "N selected" once a subset of accounts is chosen', async () => {
     renderOnM3UDigest();
 

@@ -6,6 +6,7 @@ import { detectRegionalVariants, filterStreamsByTimezone, resolveCreateChannelNa
 import { naturalCompare } from '../utils/naturalSort';
 import { channelNumberInputError, parseChannelNumberInput } from '../utils/channelNumber';
 import { categorizeStreamGroups } from '../utils/streamGroupCategories';
+import { isDisplayableM3UAccount } from '../utils/m3uAccountVisibility';
 import { openInVLC } from '../utils/vlc';
 import { useCopyFeedback } from '../hooks/useCopyFeedback';
 import { useDropdown } from '../hooks/useDropdown';
@@ -747,6 +748,10 @@ export function StreamsPane({
   // Determine if we're using multi-select mode
   const useMultiSelectProviders = !!onSelectedProvidersChange;
   const useMultiSelectGroups = !!onSelectedStreamGroupsChange;
+
+  // Provider filter options hide the internal "custom" account (bead 6qvts).
+  // Id-to-name lookups keep using the unfiltered `providers` list.
+  const filterableProviders = useMemo(() => providers.filter(isDisplayableM3UAccount), [providers]);
 
   // Enabled/visible channel groups offered by the "Create in…" menu — same
   // filter the deleted right-click submenu applied (bead zwhw4).
@@ -2330,7 +2335,7 @@ export function StreamsPane({
                   <div className="filter-dropdown-actions">
                     <button
                       className="filter-dropdown-action"
-                      onClick={() => onSelectedProvidersChange!(providers.map((p) => p.id))}
+                      onClick={() => onSelectedProvidersChange!(filterableProviders.map((p) => p.id))}
                     >
                       Select All
                     </button>
@@ -2342,7 +2347,7 @@ export function StreamsPane({
                     </button>
                   </div>
                   <div className="filter-dropdown-options">
-                    {providers.map((provider) => (
+                    {filterableProviders.map((provider) => (
                       <label key={provider.id} className="filter-dropdown-option">
                         <input
                           type="checkbox"
@@ -2371,7 +2376,7 @@ export function StreamsPane({
               className="streams-filter-select"
               options={[
                 { value: '', label: 'All Providers' },
-                ...providers.map((provider) => ({
+                ...filterableProviders.map((provider) => ({
                   value: String(provider.id),
                   label: provider.name,
                 })),

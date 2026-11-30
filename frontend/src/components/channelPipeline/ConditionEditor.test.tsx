@@ -193,6 +193,34 @@ describe('ConditionEditor', () => {
     });
   });
 
+  describe('provider_is (M3U account dropdown)', () => {
+    // PO decision 2026-08-19 (bead 6qvts): Dispatcharr's internal "custom"
+    // account is filtered from every list/select surface, including this one.
+    it('omits the internal "custom" account from the provider options', async () => {
+      const user = userEvent.setup();
+      server.use(
+        http.get('/api/providers', () =>
+          HttpResponse.json([
+            { id: 1, name: 'custom' },
+            { id: 2, name: 'Real Provider' },
+          ])
+        )
+      );
+
+      const { container } = render(
+        <ConditionEditor
+          condition={{ type: 'provider_is', value: '' }}
+          onChange={vi.fn()}
+          onRemove={vi.fn()}
+        />
+      );
+
+      await user.click(container.querySelector('.condition-value-select button')!);
+      expect(await screen.findByText('Real Provider')).toBeInTheDocument();
+      expect(screen.queryByText('custom')).not.toBeInTheDocument();
+    });
+  });
+
   describe('stream_group_is (provider group dropdown)', () => {
     it('parses a stream_group_is condition to the Stream Group Is field with Is operator', () => {
       render(
