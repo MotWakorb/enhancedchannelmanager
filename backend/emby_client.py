@@ -245,7 +245,10 @@ class EmbyClient:
         try:
             response = await self._client.request("GET", url, headers=headers)
         except httpx.HTTPError as exc:
-            logger.warning("[EMBY] /LiveTv/Channels request failed: %s", exc)
+            logger.warning(
+                "[EMBY] /LiveTv/Channels request failed: %s",
+                redact_media_diagnostic(str(exc), self.api_key),
+            )
             raise EmbyClientError(f"Emby request failed: {exc}") from exc
 
         if response.status_code == 401:
