@@ -19,7 +19,7 @@
 }
 
 .condition-editor.has-error {
-  border-color: var(--error-color, #dc3545);
+  border-color: var(--danger-border);
 }
 
 /* Reorder Controls */
@@ -146,7 +146,7 @@
 }
 
 .condition-value-input[aria-invalid="true"] {
-  border-color: var(--error-color, #dc3545);
+  border-color: var(--danger-border);
 }
 
 /* Meta role. 11px -> 11px. */
@@ -245,7 +245,7 @@
   font-size: var(--type-meta-size);
   line-height: var(--type-meta-line-height);
   font-weight: var(--type-meta-weight);
-  color: var(--error-color, #dc3545);
+  color: var(--danger-text);
 }
 
 /* Remove Button */
@@ -266,7 +266,7 @@
 
 .condition-remove-btn:hover {
   background: var(--bg-tertiary);
-  color: var(--error-color, #dc3545);
+  color: var(--danger-text);
 }
 
 /* Button/inline-action glyph -> --icon-action. 18px -> 16px. */

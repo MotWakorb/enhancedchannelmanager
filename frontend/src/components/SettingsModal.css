@@ -10,7 +10,7 @@
    opened (bead enhancedchannelmanager-6z299). */
 .settings-modal .btn-test {
   background-color: var(--bg-tertiary, #2a2a4a);
-  border: 1px solid var(--border-color, #3a3a5a);
+  border: 1px solid var(--border-primary);
   color: var(--text-primary, #fff);
   min-width: 120px;
   text-align: center;
@@ -18,7 +18,7 @@
 
 .settings-modal .btn-test:hover:not(:disabled) {
   background-color: var(--bg-secondary, #353555);
-  border-color: var(--border-color, #4a4a6a);
+  border-color: var(--border-secondary);
 }
 
 .btn-test.btn-test-success {

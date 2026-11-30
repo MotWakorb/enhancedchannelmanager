@@ -53,7 +53,7 @@
   padding: 0.75rem 1rem;
   margin-bottom: 1rem;
   background: var(--bg-secondary, #252540);
-  border: 1px solid var(--border-color, #3a3a5a);
+  border: 1px solid var(--border-primary);
   border-radius: var(--radius-lg);
 }
 
@@ -83,7 +83,7 @@
   padding: 0.75rem 1rem;
   color: var(--text-primary, #fff);
   background: var(--bg-secondary, #252540);
-  border: 1px solid var(--border-color, #3a3a5a);
+  border: 1px solid var(--border-primary);
   border-radius: var(--radius-lg);
 }
 
@@ -116,7 +116,7 @@
 
 .pending-merges-row {
   background: var(--bg-secondary, #252540);
-  border: 1px solid var(--border-color, #3a3a5a);
+  border: 1px solid var(--border-primary);
   border-radius: var(--radius-lg);
   padding: 0.875rem 1rem;
 }
@@ -169,7 +169,7 @@
    since bead enhancedchannelmanager-7lwe0. Removed rather than left as a
    literal waiting for someone to raise this selector's specificity. */
 .pending-merges-select {
-  accent-color: var(--accent-color, #6c63ff);
+  accent-color: var(--info-text);
   cursor: pointer;
 }
 

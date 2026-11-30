@@ -110,7 +110,7 @@
 }
 
 .provider-stream-usage-panel tbody tr.unknown-bucket td {
-  color: var(--accent-warning, #f59e0b);
+  color: var(--warning-text);
 }
 
 /* States ---------------------------------------------------------------- */

@@ -115,7 +115,7 @@
 }
 
 .lcn-item.selected {
-  background-color: rgba(var(--accent-primary-rgb, 59, 130, 246), 0.1);
+  background-color: var(--accent-10);
 }
 
 .lcn-item.disabled {

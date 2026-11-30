@@ -1026,7 +1026,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "d6ec6c89e14dcb245aa0a66787b919538d36bfcffb96026b453dc48e7ea214ee",
+      "sha256": "c033a62a169bb954844bbef4ab4d971f8328eede8aa54baacc450e1013ca31b1",
       "type": "file"
     },
     {
@@ -1158,7 +1158,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "6fdad760c5a9ed335b2099536b342a1d2d6246ebbf317d44724ca401f9fb3499",
+      "sha256": "b24a0582fce725b132840b1085cd673475f6756326a61b2fb17fd0be4b0c5a30",
       "type": "file"
     },
     {
@@ -1866,7 +1866,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "2ddbd7171bcfcbdf5c7df8b9ef9c51a9426e87749eae104124a0aca90cc4cc90",
+      "sha256": "9666273ec8e99c3621365a4231420283c584213f8255367705b6eae664e22a9c",
       "type": "file"
     },
     {
@@ -2004,7 +2004,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/AttributionBadge.css",
-      "sha256": "c1d3d74f84df5cdd64a0a0990dae686b82118ebdad64ac73e50e3b62216f54bf",
+      "sha256": "58adf5a62794d44ebc2caf7447253eebeb20facdc2f55b42f96b02bd98503837",
       "type": "file"
     },
     {
@@ -2040,7 +2040,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/BackupRestoreModal.css",
-      "sha256": "fbc629e68b53617a9f1dad84f1a563dd3b6c56be42b1c42530924b655b76789e",
+      "sha256": "eee1c66b8ef9db225efa94f85dd0adfc35abf83c8aa76a1158e3bf6872822ea3",
       "type": "file"
     },
     {
@@ -2100,7 +2100,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/BulkLCNFetchModal.css",
-      "sha256": "5391a0d3f164945478de22a15110ace9ed6fccad432e34558cc6a32c4ac2e2d2",
+      "sha256": "e8e74e0d21a41338eb80438529f1e9fcb742be4ba054d9041d9d1b65f40a8992",
       "type": "file"
     },
     {
@@ -2118,7 +2118,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/CSVImportModal.css",
-      "sha256": "5e1b82c1759f17e85190978cf2a8c5febfd45eb236377bc7c7bca9a632e83f49",
+      "sha256": "0eaf9f91caecf1cddfeaa78bc32245c9884696a2d2d59614e9684e0a3bde7134",
       "type": "file"
     },
     {
@@ -2130,7 +2130,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/CatchupBadge.css",
-      "sha256": "3f70a96a687584d69077a9ce888d31e5bac2fef90feefa4fb0da48dadd3aa81c",
+      "sha256": "48a6f296cd61f7fa7929283a413c069995424c1387cab054116f12ea3f636cee",
       "type": "file"
     },
     {
@@ -2196,7 +2196,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/ChannelStatsDetailModal.css",
-      "sha256": "b038e6efc8cfeeaec509d7f5050a1fbee05432b7473d57d0812cbd0a81fc7093",
+      "sha256": "77929089e2c19d500c13fb21e20e442482551645e21a4aa613689724892049f3",
       "type": "file"
     },
     {
@@ -2226,7 +2226,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/ChannelsPane.css",
-      "sha256": "f32685d759d77fc22ad24d71cc3b29dd5e8ce294b6b75c9620c6ca9e06b506e7",
+      "sha256": "eec9513ec825cacdb2ff2b33f47e296b896338f06c344fd3f5469cfcb2065e8b",
       "type": "file"
     },
     {
@@ -2316,7 +2316,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/CredentialReentryNotice.css",
-      "sha256": "73c316343f18681f7406d37c088841caff0bb513e8120ea371880c32c6d9fb6b",
+      "sha256": "f0f3695e68265cc958b0f695b996d4f951fb9e04ef2df0fb14f67465a69974a5",
       "type": "file"
     },
     {
@@ -2352,7 +2352,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/DbasRestoreModal.css",
-      "sha256": "40d35beacd889099b3a77fcc23e0e6138ca515224ecef460ce8591701af19e16",
+      "sha256": "53757f31dc2aecc3355a78a5b1def61195a3d4fabfa1332f94e0cf3f0ef55107",
       "type": "file"
     },
     {
@@ -2532,7 +2532,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/EditMode.css",
-      "sha256": "4b23701e1140c9d2f1acb7d3e710758f7fb2b71b4e50d7d1fd69bdb87f775850",
+      "sha256": "d34c0079580a1d768091ac61daacfddb7641badfc6d49a1cf9b1bbcd7e5226c8",
       "type": "file"
     },
     {
@@ -2610,7 +2610,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/ExistingChannelReattachNotice.css",
-      "sha256": "c1e41e16dcf576dba6c1dcaead42d077b6ceba0f51eaf8f3cdf6aeecbcf57bc8",
+      "sha256": "4a6605097ea3a59d3b11dec6e003c81ce641200fdf2e7b305913e3a6a88e9f94",
       "type": "file"
     },
     {
@@ -2748,7 +2748,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/LoginPage.css",
-      "sha256": "23e2f6091441d51ad57481105edca7f2e55685c7d487cc0f726ae4393e63d078",
+      "sha256": "a570b640f2ec08fdffe4c49b236ac3835145b143458e686b0f8190884e3a0b05",
       "type": "file"
     },
     {
@@ -2766,7 +2766,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/LogoMissBanner.css",
-      "sha256": "d76a85ab885491a25a0b4099f59cea4dcc5001e1703252ec15beda14987f078d",
+      "sha256": "f73b268e6042fddb1b3d2a19b202c4762873eae5c1751c3526ef478a067668fe",
       "type": "file"
     },
     {
@@ -2874,7 +2874,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/M3UProfileModal.css",
-      "sha256": "55d8baa7878b3c3c0b1d98c782989cf0c463dff1483bbb8e91d18e754770cc54",
+      "sha256": "5ce3997419d0d8e74b6368eeaabd6bcdbbff1ad97135db90b1fcb1ae3abb4703",
       "type": "file"
     },
     {
@@ -2910,7 +2910,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/MergeChannelsModal.css",
-      "sha256": "4da4d1bfffe6a288e3d272d92a6aad6a76d0a5e4f2a2fc512b7066b398e460c1",
+      "sha256": "184d5d5bdcdf3bbb691e8d1bd21d16f83dec420cc1dc702d328eae12d2f1fb4e",
       "type": "file"
     },
     {
@@ -2928,7 +2928,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/ModalBase.css",
-      "sha256": "6991242c8ad812e5decde1542043c0ad3353a8f1b67718c10fdf150d23939a9b",
+      "sha256": "94a2abf891b7e97fda095d0b7ef87f9b26cd1a4b239a33bdd9a4e629febfc0c7",
       "type": "file"
     },
     {
@@ -3048,7 +3048,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/PrintGuideModal.css",
-      "sha256": "f66a4b249b17b8558fde95795e46ff45a41e99d44784caa9ce650e6ad8e63617",
+      "sha256": "05b57725ca5bc0445b852cb288e550e725c02c0dd94ab9540ec2904c0cca8ce1",
       "type": "file"
     },
     {
@@ -3066,7 +3066,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/ProfileConflictReviewModal.css",
-      "sha256": "cadb46a0d844e2bf22e9075ff9eabd221e87dfbfe9897f697d8ffdfcd74e53c7",
+      "sha256": "c2a54c5d872fd41a18f9fde17357b8396cd07715260836d127a63f9eaead454d",
       "type": "file"
     },
     {
@@ -3084,7 +3084,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/ProtectedRoute.css",
-      "sha256": "b28cce5bcf9863423bdbf3e1f341c076ebfd711191eefd3abc1f9aef22a9f3d2",
+      "sha256": "2ee0a04acb4ac45ef04b78d6ac9bf42e487280c68fe57726dea44bf908b9636a",
       "type": "file"
     },
     {
@@ -3126,7 +3126,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/RestoreProgress.css",
-      "sha256": "ade74f8160f4c07e00a3e5e16b4873224a060b8f3bed7d7c1413e99a05f16fc8",
+      "sha256": "4d7572549ed01b1ac4f2cf3377a41bc6e9b732f8a8f7df14d6e5b2e925b6cecc",
       "type": "file"
     },
     {
@@ -3174,7 +3174,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/ScheduledTasksSection.css",
-      "sha256": "bb3ece0632364b88a216d601a5536b5d252dd75bb9e72b070b3c1e30cf57fdb1",
+      "sha256": "ee152581c7924159dcb5355d36f9827c4da810d7092c42036a882c630d5b1f3a",
       "type": "file"
     },
     {
@@ -3240,7 +3240,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/ServerGroupsModal.css",
-      "sha256": "36b459530392173b92646e43eca0570f77ea6b03a76c8c1b643fc9e34c13855c",
+      "sha256": "51194c467c02891265ae6e80eec3582079eb991dc29193d20cf080f3a6580bfe",
       "type": "file"
     },
     {
@@ -3258,7 +3258,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/SettingsModal.css",
-      "sha256": "03dc4471df4e87349c24d640116e7c04b33c00e82c55c7b6c35810588a7cb426",
+      "sha256": "7bb77246f9491ce9b70ae6dbba4d8e887ac9dc0703962cf829df59ce352e27a2",
       "type": "file"
     },
     {
@@ -3270,7 +3270,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/SetupPage.css",
-      "sha256": "2e01788586c4d64e1144299ac26237ad5461d6dcfc66511064b4823e25b4df4a",
+      "sha256": "91ae52ab300d76220afb78ce8898b0cc8f6fc9d081623873f795eda861d8b79d",
       "type": "file"
     },
     {
@@ -3378,7 +3378,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/StreamDedupModal.css",
-      "sha256": "2168e5d44c6bbdac11ad08d9ec6f5d294bec5f5b08aac37d712ce7903c0ce624",
+      "sha256": "29e049dcdcc80f10b459637490dd8e700ddf51a7762d5366d9fc32b634752cfa",
       "type": "file"
     },
     {
@@ -3408,7 +3408,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/StreamProfilesListModal.css",
-      "sha256": "a7c5a85b9cca0f19a3ea666b87d634a371d0bee8df4073c0c880a5f261ef85f5",
+      "sha256": "388628d6c8b2ec3272a5d2e6d7794660d67d12fcbf17999c1d417b2141ca42b5",
       "type": "file"
     },
     {
@@ -3426,7 +3426,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/StreamReattachNotice.css",
-      "sha256": "820cb4721bdd2b68b351a44cf591cfa5b6379e3816850216fb521cbad88f678d",
+      "sha256": "11520f0927bc3173261d8ad1bcb7ac7b21434d1e815b0b57f6d0bb5bcaa70603",
       "type": "file"
     },
     {
@@ -3648,7 +3648,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/TypeToConfirmDialog.css",
-      "sha256": "cb8446664b2c5bcd49d240904217dc5cd82e7b548b0eaf7b75de4838adfa7311",
+      "sha256": "22eb88a4cd0363bf9285e0c0aa852179412a32918148aa38adb120e9b7e35f38",
       "type": "file"
     },
     {
@@ -3732,7 +3732,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/channelPipeline/ActionEditor.css",
-      "sha256": "05a557a23f566a447005b8435b2a5f5f83d7e8cef7e36293fe7b4e550edb0909",
+      "sha256": "603af58ebda67f712ef069ccad2f859df5a13da946e97bb1c8202c3775262f68",
       "type": "file"
     },
     {
@@ -3774,7 +3774,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/channelPipeline/BulkRuleSettingsModal.css",
-      "sha256": "fb118c6c5a9ff7db366087e544194cf9d2d041261fe8e9a3ace692b45a3ce97b",
+      "sha256": "6f1c149fa0ce14b6ad77005b5eba6011cbc09e0a68461ef4de74a64a07e827eb",
       "type": "file"
     },
     {
@@ -3792,7 +3792,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/channelPipeline/ChannelPipelineTab.css",
-      "sha256": "10eabac7188b5ac9013563fdb2d3c3b4af329ae46a101fb8d12aa54e81452894",
+      "sha256": "230e59cae9fd6daca22edebe7bad6435599ea17467fc8a2f93cb7833d1429020",
       "type": "file"
     },
     {
@@ -3810,7 +3810,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/channelPipeline/CircuitBreakerBanner.css",
-      "sha256": "51ec6ac1a408657b9387c85c3d109226c71543d977e612abf7eca3305a00695f",
+      "sha256": "3a42e14f51f8c1ff8bb9a7dd3b251f151b8f6a5a5cf23586968ab08700f90603",
       "type": "file"
     },
     {
@@ -3828,7 +3828,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/channelPipeline/ConditionEditor.css",
-      "sha256": "c44abbb3134d1a89540b012f4daf3d12078f8a5378c03c5fd867a7d10d60bcdb",
+      "sha256": "0d72583ceb3e77663beabfacc77baca5b7d60e1f15644b3e1d0ae7614cb78bda",
       "type": "file"
     },
     {
@@ -3864,7 +3864,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/channelPipeline/EventSyncExclusionsPanel.css",
-      "sha256": "49b2a27e2dfa0fa1738893ce8041b28aa3e0d07d2f09efe5a5301b9758c65dcd",
+      "sha256": "894216d67d9b17f76ad97058321f861b4ec10676f4153b3c1d1d721fece6620f",
       "type": "file"
     },
     {
@@ -3900,7 +3900,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/channelPipeline/EventSyncReviewQueue.css",
-      "sha256": "7c20f7de2fe2dce1951eae65489a16e9ef1ed3c834b09ea35f331132b91bd86e",
+      "sha256": "1cfd810a30bad3d4b24c169d376adf141c4c623f70cbfcf6f10a565aed2bcf6d",
       "type": "file"
     },
     {
@@ -3972,7 +3972,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/channelPipeline/ProviderScopedGroupPicker.css",
-      "sha256": "a44e65d1abd9f07eaab7c58f31feac0f19bce7bbc230bb8e5ec19784a82ddbfb",
+      "sha256": "f24cc2fdce41caedd8a2c189574abd742e964c1a8171acdd49a5a2bca9c64224",
       "type": "file"
     },
     {
@@ -3990,7 +3990,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/channelPipeline/RuleBuilder.css",
-      "sha256": "693d1749be18c6369fa3b7fc2d961ee47998a9cbedaea21baff3730461c9662d",
+      "sha256": "48cf92267662f7403295e4481e66333bc008b8f1f3fd66f305779761dc3dff43",
       "type": "file"
     },
     {
@@ -4230,7 +4230,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/settings/AlertMethodsSection.css",
-      "sha256": "27546e782f38eac30e9878f22b90668098dd24c76ca8d63f8fbbf05fcc3f12b9",
+      "sha256": "b4e0c2c9d0c1ac65231cec0165669e9f7997cf6e5cdcb8671368fc1e815a4d38",
       "type": "file"
     },
     {
@@ -4248,7 +4248,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/settings/AuthSettingsSection.css",
-      "sha256": "376c3b974a05d656ffadb9f00cb919f0b8a9fa9d1b132e719c22a713ec81daeb",
+      "sha256": "6e8acd98376bfdf246f4be26d0542de01a0df3dcfc743d38c78e648052574e39",
       "type": "file"
     },
     {
@@ -4266,7 +4266,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/settings/BackupRestoreSection.css",
-      "sha256": "73f618fa835857df4a4d85ca83392e6b612fa31f6fb8835997f014638c1dd3ca",
+      "sha256": "fd3e836fd0b237bea718cf0acfc24eb6e8481b792f2429f3d722becdca9bad79",
       "type": "file"
     },
     {
@@ -4380,7 +4380,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/settings/EncryptedBackupCard.css",
-      "sha256": "4dbcd5fe2048ad4503010de808976508b5307da7c7abc0d0b4731946fb91569c",
+      "sha256": "46a3530d6698460f2175d91d98d63d15535539dd9d762d59acbfa28a1b45d699",
       "type": "file"
     },
     {
@@ -4398,7 +4398,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/settings/EventSyncTeamAliasesSection.css",
-      "sha256": "e2d7d1a3d61450af32bec3a23cdfa88de3d01933b13fa5fc5c3ef056910293f9",
+      "sha256": "80261609321d38c6b97907a6e705bf903f868572514ddec7c40757ea4ea1e4bd",
       "type": "file"
     },
     {
@@ -4422,7 +4422,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/settings/LinkedAccountsSection.css",
-      "sha256": "7377cb88910696b14a1d775ae800401ed4c791ae684ed1f1cbd1eb07cc230b6a",
+      "sha256": "9e082a22e00aa19fb0de29ef51aabf472d0457bbff318bfc9f5a856377fe2d47",
       "type": "file"
     },
     {
@@ -4440,7 +4440,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/settings/MCPSettingsSection.css",
-      "sha256": "0520ec66178594597dccf6ad434548d3436cb0e4614409598f8917094384e6f7",
+      "sha256": "3d33a9b6bc52852631375b16ae08a6aab9623023677ce334c589d468d763760e",
       "type": "file"
     },
     {
@@ -4452,7 +4452,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/settings/MCPSettingsSection.tsx",
-      "sha256": "de81265c34f32677e73368dd59e32c41d96eb1798bfc69b5451bc575853412f5",
+      "sha256": "a5b00800a839a833290633aed66c85ee3281438b3f0302119d1a6ebcdbae38e4",
       "type": "file"
     },
     {
@@ -4470,7 +4470,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/settings/NormalizationEngineSection.css",
-      "sha256": "eef76a327558b08800b4f09586cc93a8dfc0466d927e21a6497ab6aae2bec9a8",
+      "sha256": "141e1a5a3c4f4dcdece2a7d565d2994876638f8cf228b01948abd87cdc519e16",
       "type": "file"
     },
     {
@@ -4554,7 +4554,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/settings/SyncTargetsCard.css",
-      "sha256": "8a8f4dbad4d9e46aaf9f5ed4b4cbcddb8e60c0ac17d9d4e4e2c31f754416d74d",
+      "sha256": "99981bd42156e497617b52857a45ad8cd6d0522f1c7b63db17e3ec40def042fc",
       "type": "file"
     },
     {
@@ -4572,7 +4572,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/settings/TLSSettingsSection.css",
-      "sha256": "0b366a331b7e308dfc6c63283b54982672d6df88d55060221f4dbb7e0a4fa4ee",
+      "sha256": "e779ccf61d55303bbbd54cbc12a873b371bf9344574bfd0d522e040a2a6fc7bf",
       "type": "file"
     },
     {
@@ -4590,7 +4590,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/settings/TagEngineSection.css",
-      "sha256": "78c8f7fff46916fa97f9abbe74c1e0487262260e049ed3e959a5287f1c21322b",
+      "sha256": "d8470acef5bd99e4aa3a1f9d420640732481b377b98690c17e191bf5cbd6d3ed",
       "type": "file"
     },
     {
@@ -4608,7 +4608,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/settings/UserManagementSection.css",
-      "sha256": "0ebb7ae98fbe21b186b6c83ecddac7eeda0346a7cd69558d7fdb31296bc343ec",
+      "sha256": "44f075bff51c2bde2a20a43b40d37d34f3f6a8159b5cc62df7eb0a0d45da1ea5",
       "type": "file"
     },
     {
@@ -4656,7 +4656,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/tabs/ChannelManagerTab.css",
-      "sha256": "c33b57b1e325cab187b25cb0d844456a39d8b003cfa7e91a12fa4de9056c8cfa",
+      "sha256": "9f669cfd38afab4b84652e77b449d32247954357a709b1862a6927b2fe5f7b04",
       "type": "file"
     },
     {
@@ -4674,7 +4674,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/tabs/EPGManagerTab.css",
-      "sha256": "ccbe7fc350ac6f4ee18c4539905a61e5ed6d1eec3db7e902672d2c0250a30321",
+      "sha256": "d324980fa3f65fd43f6ee07a0960aabc8d5d567dd0ef41a1608781b560161bf7",
       "type": "file"
     },
     {
@@ -4740,7 +4740,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/tabs/JournalTab.css",
-      "sha256": "f281fa4069a3b1bf98325135740219a0bd661ffbf54445b0d6dba536b9a62ed7",
+      "sha256": "af2f897b9bfd2b12b20f7d9cc693d6cbde66c6fdf50365bf470026f07d148b25",
       "type": "file"
     },
     {
@@ -4842,7 +4842,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/tabs/PendingMergesPage.css",
-      "sha256": "6108775fccf93733dc989a52dc045a98375702bab0add430fd544bf30dbf4c12",
+      "sha256": "34fc4e433acf0555fc973bbbcdb2895ec75c4996c671ea3950360ec851aa1c87",
       "type": "file"
     },
     {
@@ -4884,7 +4884,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/tabs/ProviderStreamUsagePanel.css",
-      "sha256": "0fba5d0b7d29f871fc0523e8b8c77ce76ed5feb95ce5d6fb20c63a606a168b2c",
+      "sha256": "bda8ca0d6eb61528ec640d6a757e62c63a2364a707fa39fc7bdbe866cf4a5f53",
       "type": "file"
     },
     {
@@ -4932,7 +4932,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/tabs/SettingsTab.css",
-      "sha256": "d6d926ca97eadacd77441034f8682ed857c0cf78488a12a4691d44f4d682a618",
+      "sha256": "168277ceec9a3b4f7224cb44080ff34e88d2a2d536eb285df92c9e841b700484",
       "type": "file"
     },
     {
@@ -4998,7 +4998,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/tabs/StatsTab.css",
-      "sha256": "40fa2a2f947bab157ba7162c47f7b4c1751ddb94ef39f1744657cda12183d29a",
+      "sha256": "9b72b3db1131e1a0d2188bbd322e309b7d4070f468b034c98c56c7213a7b042d",
       "type": "file"
     },
     {
@@ -5124,13 +5124,13 @@
     {
       "executable": false,
       "path": "frontend/src/cssAudits/cssTokenFallbackBaseline.ts",
-      "sha256": "cbf5073d0937f5e0b73e832558910c000ba9ab23967b37d77078d63cf828dfb7",
+      "sha256": "fd9fe9fe23075db4d9901dbf9b85cfddc65d517c5d8ad4b27aca0a9ec759e748",
       "type": "file"
     },
     {
       "executable": false,
       "path": "frontend/src/cssAudits/cssTokenResolution.audit.test.ts",
-      "sha256": "32805e7648b382204d73b549d9ccd76bb6b9b675bb19a53c888f2fc64e27c4aa",
+      "sha256": "7234a8c647b67be096745b6ee7207d190c6355b376aac8767277742c8bae95d5",
       "type": "file"
     },
     {
@@ -5153,6 +5153,12 @@
     },
     {
       "executable": false,
+      "path": "frontend/src/cssAudits/materialIconsBase.audit.test.ts",
+      "sha256": "f70e1bad8d2949f2143a1aa0315a23b4256ce9b2b17ed35e053f8fb91b304fda",
+      "type": "file"
+    },
+    {
+      "executable": false,
       "path": "frontend/src/cssAudits/modalResponsiveBreakpoints.audit.test.ts",
       "sha256": "9cb69f091f972939699c5ae4dde12a759af17d319da9a84aa2a55f7149f1c277",
       "type": "file"
@@ -5161,6 +5167,12 @@
       "executable": false,
       "path": "frontend/src/cssAudits/sharedClassChunkLeak.audit.test.ts",
       "sha256": "bfd8b88988b3141d23f0d07c661663cb5f1be3638ff5c87dec66aa99ec226000",
+      "type": "file"
+    },
+    {
+      "executable": false,
+      "path": "frontend/src/cssAudits/statStripMetricRole.audit.test.ts",
+      "sha256": "b4eb03c2c118da6a30846f00c2b541836df564f376f3d4e267af057a85d6af4b",
       "type": "file"
     },
     {
@@ -5556,7 +5568,7 @@
     {
       "executable": false,
       "path": "frontend/src/index.css",
-      "sha256": "77930c4ed43a00b6b6d5549ec0537a4d830757dc0b21ddaa02b2fd74cb91d166",
+      "sha256": "6d4692e42b88ec918884ed3b62996c63082816b10251963c7138e700d8581440",
       "type": "file"
     },
     {
@@ -8123,5 +8135,81 @@
     "previous_manifest_sha256": "e672d39124c86094135f05b0ea6f62c8e06bbd8b464f36cf6ef49d476d509a00",
     "scope": "Build fix: scripts/prepare_alpine_external_sources.py authorizes the apk-tools 3.0.11 upstream route while the Alpine v3.24 distfiles mirror lacks the tarball; only the version touchpoints move in the inventoried trees (scripts, the CHANGELOG, the tests and the SBOM are outside them).",
     "version": "0.18.2-0127"
+  },
+  "css_system_update": {
+    "added_files": [
+      "frontend/src/cssAudits/materialIconsBase.audit.test.ts",
+      "frontend/src/cssAudits/statStripMetricRole.audit.test.ts"
+    ],
+    "base_commit": "f52b934554d590b8a56b0643177663392b6f87c2",
+    "bead": "enhancedchannelmanager-xx1cn",
+    "changed_files": {
+      "backend/main.py": "d6ec6c89e14dcb245aa0a66787b919538d36bfcffb96026b453dc48e7ea214ee",
+      "backend/routers/backup.py": "6fdad760c5a9ed335b2099536b342a1d2d6246ebbf317d44724ca401f9fb3499",
+      "frontend/package.json": "2ddbd7171bcfcbdf5c7df8b9ef9c51a9426e87749eae104124a0aca90cc4cc90",
+      "frontend/src/components/AttributionBadge.css": "c1d3d74f84df5cdd64a0a0990dae686b82118ebdad64ac73e50e3b62216f54bf",
+      "frontend/src/components/BackupRestoreModal.css": "fbc629e68b53617a9f1dad84f1a563dd3b6c56be42b1c42530924b655b76789e",
+      "frontend/src/components/BulkLCNFetchModal.css": "5391a0d3f164945478de22a15110ace9ed6fccad432e34558cc6a32c4ac2e2d2",
+      "frontend/src/components/CSVImportModal.css": "5e1b82c1759f17e85190978cf2a8c5febfd45eb236377bc7c7bca9a632e83f49",
+      "frontend/src/components/CatchupBadge.css": "3f70a96a687584d69077a9ce888d31e5bac2fef90feefa4fb0da48dadd3aa81c",
+      "frontend/src/components/ChannelStatsDetailModal.css": "b038e6efc8cfeeaec509d7f5050a1fbee05432b7473d57d0812cbd0a81fc7093",
+      "frontend/src/components/ChannelsPane.css": "f32685d759d77fc22ad24d71cc3b29dd5e8ce294b6b75c9620c6ca9e06b506e7",
+      "frontend/src/components/CredentialReentryNotice.css": "73c316343f18681f7406d37c088841caff0bb513e8120ea371880c32c6d9fb6b",
+      "frontend/src/components/DbasRestoreModal.css": "40d35beacd889099b3a77fcc23e0e6138ca515224ecef460ce8591701af19e16",
+      "frontend/src/components/EditMode.css": "4b23701e1140c9d2f1acb7d3e710758f7fb2b71b4e50d7d1fd69bdb87f775850",
+      "frontend/src/components/ExistingChannelReattachNotice.css": "c1e41e16dcf576dba6c1dcaead42d077b6ceba0f51eaf8f3cdf6aeecbcf57bc8",
+      "frontend/src/components/LoginPage.css": "23e2f6091441d51ad57481105edca7f2e55685c7d487cc0f726ae4393e63d078",
+      "frontend/src/components/LogoMissBanner.css": "d76a85ab885491a25a0b4099f59cea4dcc5001e1703252ec15beda14987f078d",
+      "frontend/src/components/M3UProfileModal.css": "55d8baa7878b3c3c0b1d98c782989cf0c463dff1483bbb8e91d18e754770cc54",
+      "frontend/src/components/MergeChannelsModal.css": "4da4d1bfffe6a288e3d272d92a6aad6a76d0a5e4f2a2fc512b7066b398e460c1",
+      "frontend/src/components/ModalBase.css": "6991242c8ad812e5decde1542043c0ad3353a8f1b67718c10fdf150d23939a9b",
+      "frontend/src/components/PrintGuideModal.css": "f66a4b249b17b8558fde95795e46ff45a41e99d44784caa9ce650e6ad8e63617",
+      "frontend/src/components/ProfileConflictReviewModal.css": "cadb46a0d844e2bf22e9075ff9eabd221e87dfbfe9897f697d8ffdfcd74e53c7",
+      "frontend/src/components/ProtectedRoute.css": "b28cce5bcf9863423bdbf3e1f341c076ebfd711191eefd3abc1f9aef22a9f3d2",
+      "frontend/src/components/RestoreProgress.css": "ade74f8160f4c07e00a3e5e16b4873224a060b8f3bed7d7c1413e99a05f16fc8",
+      "frontend/src/components/ScheduledTasksSection.css": "bb3ece0632364b88a216d601a5536b5d252dd75bb9e72b070b3c1e30cf57fdb1",
+      "frontend/src/components/ServerGroupsModal.css": "36b459530392173b92646e43eca0570f77ea6b03a76c8c1b643fc9e34c13855c",
+      "frontend/src/components/SettingsModal.css": "03dc4471df4e87349c24d640116e7c04b33c00e82c55c7b6c35810588a7cb426",
+      "frontend/src/components/SetupPage.css": "2e01788586c4d64e1144299ac26237ad5461d6dcfc66511064b4823e25b4df4a",
+      "frontend/src/components/StreamDedupModal.css": "2168e5d44c6bbdac11ad08d9ec6f5d294bec5f5b08aac37d712ce7903c0ce624",
+      "frontend/src/components/StreamProfilesListModal.css": "a7c5a85b9cca0f19a3ea666b87d634a371d0bee8df4073c0c880a5f261ef85f5",
+      "frontend/src/components/StreamReattachNotice.css": "820cb4721bdd2b68b351a44cf591cfa5b6379e3816850216fb521cbad88f678d",
+      "frontend/src/components/TypeToConfirmDialog.css": "cb8446664b2c5bcd49d240904217dc5cd82e7b548b0eaf7b75de4838adfa7311",
+      "frontend/src/components/channelPipeline/ActionEditor.css": "05a557a23f566a447005b8435b2a5f5f83d7e8cef7e36293fe7b4e550edb0909",
+      "frontend/src/components/channelPipeline/BulkRuleSettingsModal.css": "fb118c6c5a9ff7db366087e544194cf9d2d041261fe8e9a3ace692b45a3ce97b",
+      "frontend/src/components/channelPipeline/ChannelPipelineTab.css": "10eabac7188b5ac9013563fdb2d3c3b4af329ae46a101fb8d12aa54e81452894",
+      "frontend/src/components/channelPipeline/CircuitBreakerBanner.css": "51ec6ac1a408657b9387c85c3d109226c71543d977e612abf7eca3305a00695f",
+      "frontend/src/components/channelPipeline/ConditionEditor.css": "c44abbb3134d1a89540b012f4daf3d12078f8a5378c03c5fd867a7d10d60bcdb",
+      "frontend/src/components/channelPipeline/EventSyncExclusionsPanel.css": "49b2a27e2dfa0fa1738893ce8041b28aa3e0d07d2f09efe5a5301b9758c65dcd",
+      "frontend/src/components/channelPipeline/EventSyncReviewQueue.css": "7c20f7de2fe2dce1951eae65489a16e9ef1ed3c834b09ea35f331132b91bd86e",
+      "frontend/src/components/channelPipeline/ProviderScopedGroupPicker.css": "a44e65d1abd9f07eaab7c58f31feac0f19bce7bbc230bb8e5ec19784a82ddbfb",
+      "frontend/src/components/channelPipeline/RuleBuilder.css": "693d1749be18c6369fa3b7fc2d961ee47998a9cbedaea21baff3730461c9662d",
+      "frontend/src/components/settings/AlertMethodsSection.css": "27546e782f38eac30e9878f22b90668098dd24c76ca8d63f8fbbf05fcc3f12b9",
+      "frontend/src/components/settings/AuthSettingsSection.css": "376c3b974a05d656ffadb9f00cb919f0b8a9fa9d1b132e719c22a713ec81daeb",
+      "frontend/src/components/settings/BackupRestoreSection.css": "73f618fa835857df4a4d85ca83392e6b612fa31f6fb8835997f014638c1dd3ca",
+      "frontend/src/components/settings/EncryptedBackupCard.css": "4dbcd5fe2048ad4503010de808976508b5307da7c7abc0d0b4731946fb91569c",
+      "frontend/src/components/settings/EventSyncTeamAliasesSection.css": "e2d7d1a3d61450af32bec3a23cdfa88de3d01933b13fa5fc5c3ef056910293f9",
+      "frontend/src/components/settings/LinkedAccountsSection.css": "7377cb88910696b14a1d775ae800401ed4c791ae684ed1f1cbd1eb07cc230b6a",
+      "frontend/src/components/settings/MCPSettingsSection.css": "0520ec66178594597dccf6ad434548d3436cb0e4614409598f8917094384e6f7",
+      "frontend/src/components/settings/MCPSettingsSection.tsx": "de81265c34f32677e73368dd59e32c41d96eb1798bfc69b5451bc575853412f5",
+      "frontend/src/components/settings/NormalizationEngineSection.css": "eef76a327558b08800b4f09586cc93a8dfc0466d927e21a6497ab6aae2bec9a8",
+      "frontend/src/components/settings/SyncTargetsCard.css": "8a8f4dbad4d9e46aaf9f5ed4b4cbcddb8e60c0ac17d9d4e4e2c31f754416d74d",
+      "frontend/src/components/settings/TLSSettingsSection.css": "0b366a331b7e308dfc6c63283b54982672d6df88d55060221f4dbb7e0a4fa4ee",
+      "frontend/src/components/settings/TagEngineSection.css": "78c8f7fff46916fa97f9abbe74c1e0487262260e049ed3e959a5287f1c21322b",
+      "frontend/src/components/settings/UserManagementSection.css": "0ebb7ae98fbe21b186b6c83ecddac7eeda0346a7cd69558d7fdb31296bc343ec",
+      "frontend/src/components/tabs/ChannelManagerTab.css": "c33b57b1e325cab187b25cb0d844456a39d8b003cfa7e91a12fa4de9056c8cfa",
+      "frontend/src/components/tabs/EPGManagerTab.css": "ccbe7fc350ac6f4ee18c4539905a61e5ed6d1eec3db7e902672d2c0250a30321",
+      "frontend/src/components/tabs/JournalTab.css": "f281fa4069a3b1bf98325135740219a0bd661ffbf54445b0d6dba536b9a62ed7",
+      "frontend/src/components/tabs/PendingMergesPage.css": "6108775fccf93733dc989a52dc045a98375702bab0add430fd544bf30dbf4c12",
+      "frontend/src/components/tabs/ProviderStreamUsagePanel.css": "0fba5d0b7d29f871fc0523e8b8c77ce76ed5feb95ce5d6fb20c63a606a168b2c",
+      "frontend/src/components/tabs/SettingsTab.css": "d6d926ca97eadacd77441034f8682ed857c0cf78488a12a4691d44f4d682a618",
+      "frontend/src/components/tabs/StatsTab.css": "40fa2a2f947bab157ba7162c47f7b4c1751ddb94ef39f1744657cda12183d29a",
+      "frontend/src/cssAudits/cssTokenFallbackBaseline.ts": "cbf5073d0937f5e0b73e832558910c000ba9ab23967b37d77078d63cf828dfb7",
+      "frontend/src/cssAudits/cssTokenResolution.audit.test.ts": "32805e7648b382204d73b549d9ccd76bb6b9b675bb19a53c888f2fc64e27c4aa",
+      "frontend/src/index.css": "77930c4ed43a00b6b6d5549ec0537a4d830757dc0b21ddaa02b2fd74cb91d166"
+    },
+    "previous_manifest_sha256": "3df886a129a24ddf8b97a471d77c25b3c7ce72b0d58ca9c8aa91fb23a3cb8b6e",
+    "scope": "CSS system batch: custom-property references that resolved only through their literal fallback now name the token that means the same thing, with a semantic border family, --button-primary-hover-bg and --font-mono defined, and the token-resolution audit's fallback-masked baseline empty (enhancedchannelmanager-xx1cn); Channel Pipeline's header stat tiles take the 20px metric role, pinned by statStripMetricRole.audit.test.ts (enhancedchannelmanager-gezpf); the .material-icons 24px default moves to :where() so single-class size overrides win regardless of stylesheet order, pinned by materialIconsBase.audit.test.ts (enhancedchannelmanager-3vjk2); the contrast-aa e2e spec pins the account, source and server-group lists it measures (enhancedchannelmanager-wwhhl); the version touchpoints move; the docs, the e2e specs, the CHANGELOG and the SBOM are outside the inventoried trees.",
+    "version": "0.18.2-0128"
   }
 }

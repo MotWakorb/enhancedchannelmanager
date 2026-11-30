@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { analyze, collect, type Finding } from './cssTokenResolution';
+import { analyze, collect, stripComments, type Finding } from './cssTokenResolution';
 import { FALLBACK_MASKED_BASELINE } from './cssTokenFallbackBaseline';
 
 const SRC = path.resolve(__dirname, '..');
@@ -42,6 +42,52 @@ describe('CSS custom property resolution, per theme', () => {
     expect(
       grown.map((k) => `${k}: ${actual[k]} > baseline ${FALLBACK_MASKED_BASELINE[k] ?? 0}. Define the token in :root and every theme, or use a defined one.`),
     ).toEqual([]);
+  });
+
+  it('has an empty fallback-masked baseline (xx1cn: every site resolved, none grandfathered)', () => {
+    // Zero is the contract. A new fallback-only reference must be fixed at the
+    // site (use a token defined in :root and every theme), never baselined.
+    expect(Object.keys(FALLBACK_MASKED_BASELINE)).toEqual([]);
+    expect(findings.filter((f) => f.kind === 'fallback-masked').map(describeFinding)).toEqual([]);
+  });
+
+  it('keeps the tinted notices on --text-secondary, not --text-muted (AA on a warning/error tint in dark)', () => {
+    // `--text-tertiary` was undefined, so these rendered their `--text-secondary`
+    // fallback. --text-muted on those tints is 3.66-4.13:1 in dark, under AA.
+    for (const file of ['CredentialReentryNotice', 'LogoMissBanner', 'StreamReattachNotice']) {
+      const css = stripComments(fs.readFileSync(path.join(SRC, `components/${file}.css`), 'utf8'));
+      expect(css, file).not.toMatch(/var\(--text-muted\)/);
+      expect(css, file).toMatch(/color:\s*var\(--text-secondary\)/);
+    }
+  });
+
+  it('defines the semantic border family and the primary-hover token in every theme block', () => {
+    // Leading newline so the first rule of the file (`:root {` on line 1) matches.
+    const css = `\n${fs.readFileSync(path.join(SRC, 'index.css'), 'utf8')}`;
+    const block = (opener: string): string => {
+      const start = css.indexOf(`\n${opener} {`);
+      expect(start, `${opener} block exists`).toBeGreaterThan(-1);
+      return css.slice(start, css.indexOf('\n}', start));
+    };
+    const required = [
+      '--success-border',
+      '--warning-border',
+      '--danger-border',
+      '--info-border',
+      '--button-primary-hover-bg',
+    ];
+    const missing: string[] = [];
+    for (const [name, opener] of [
+      ['dark', ':root'],
+      ['light', '[data-theme="light"]'],
+      ['high-contrast', '[data-theme="high-contrast"]'],
+    ] as const) {
+      const text = block(opener);
+      for (const token of required) {
+        if (!new RegExp(`${token}\\s*:`).test(text)) missing.push(`${name}: ${token}`);
+      }
+    }
+    expect(missing).toEqual([]);
   });
 
   it('has no stale baseline entry (a fixed site must be deleted from the baseline)', () => {

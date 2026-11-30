@@ -105,7 +105,7 @@
 
 :where(.m3u-profile-modal) .profile-card.default {
   border-color: var(--accent-primary);
-  background-color: rgba(var(--accent-primary-rgb, 99, 102, 241), 0.05);
+  background-color: var(--accent-5);
 }
 
 .profile-info {
@@ -137,7 +137,7 @@
   align-items: center;
   gap: 0.25rem;
   padding: 0.125rem 0.5rem;
-  background-color: rgba(var(--accent-primary-rgb, 99, 102, 241), 0.2);
+  background-color: var(--accent-20);
   color: var(--accent-primary);
   border-radius: 12px;
   font-size: var(--type-micro-size);

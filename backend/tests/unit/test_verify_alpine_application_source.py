@@ -108,7 +108,7 @@ def test_real_recorded_application_map_retains_date_and_container_adaptations(
     manifest = verifier.load_manifest(
         ROOT / "docker/alpine-native/application-source.json"
     )
-    assert len(manifest["files"]) == 1139
+    assert len(manifest["files"]) == 1141
     assert (
         manifest["baseline_application_commit"]
         == "06cc4bf5a1b9eb1f6ef29f617513d237cda2f531"
@@ -321,10 +321,123 @@ EDITMODE_JOURNAL_ADDED_FILES = frozenset(
 )
 
 
+CSS_SYSTEM_CHANGED_FILES = frozenset(
+    {
+        *VERSION_TOUCHPOINTS,
+        "frontend/src/components/AttributionBadge.css",
+        "frontend/src/components/BackupRestoreModal.css",
+        "frontend/src/components/BulkLCNFetchModal.css",
+        "frontend/src/components/CSVImportModal.css",
+        "frontend/src/components/CatchupBadge.css",
+        "frontend/src/components/ChannelStatsDetailModal.css",
+        "frontend/src/components/ChannelsPane.css",
+        "frontend/src/components/CredentialReentryNotice.css",
+        "frontend/src/components/DbasRestoreModal.css",
+        "frontend/src/components/EditMode.css",
+        "frontend/src/components/ExistingChannelReattachNotice.css",
+        "frontend/src/components/LoginPage.css",
+        "frontend/src/components/LogoMissBanner.css",
+        "frontend/src/components/M3UProfileModal.css",
+        "frontend/src/components/MergeChannelsModal.css",
+        "frontend/src/components/ModalBase.css",
+        "frontend/src/components/PrintGuideModal.css",
+        "frontend/src/components/ProfileConflictReviewModal.css",
+        "frontend/src/components/ProtectedRoute.css",
+        "frontend/src/components/RestoreProgress.css",
+        "frontend/src/components/ScheduledTasksSection.css",
+        "frontend/src/components/ServerGroupsModal.css",
+        "frontend/src/components/SettingsModal.css",
+        "frontend/src/components/SetupPage.css",
+        "frontend/src/components/StreamDedupModal.css",
+        "frontend/src/components/StreamProfilesListModal.css",
+        "frontend/src/components/StreamReattachNotice.css",
+        "frontend/src/components/TypeToConfirmDialog.css",
+        "frontend/src/components/channelPipeline/ActionEditor.css",
+        "frontend/src/components/channelPipeline/BulkRuleSettingsModal.css",
+        "frontend/src/components/channelPipeline/ChannelPipelineTab.css",
+        "frontend/src/components/channelPipeline/CircuitBreakerBanner.css",
+        "frontend/src/components/channelPipeline/ConditionEditor.css",
+        "frontend/src/components/channelPipeline/EventSyncExclusionsPanel.css",
+        "frontend/src/components/channelPipeline/EventSyncReviewQueue.css",
+        "frontend/src/components/channelPipeline/ProviderScopedGroupPicker.css",
+        "frontend/src/components/channelPipeline/RuleBuilder.css",
+        "frontend/src/components/settings/AlertMethodsSection.css",
+        "frontend/src/components/settings/AuthSettingsSection.css",
+        "frontend/src/components/settings/BackupRestoreSection.css",
+        "frontend/src/components/settings/EncryptedBackupCard.css",
+        "frontend/src/components/settings/EventSyncTeamAliasesSection.css",
+        "frontend/src/components/settings/LinkedAccountsSection.css",
+        "frontend/src/components/settings/MCPSettingsSection.css",
+        "frontend/src/components/settings/MCPSettingsSection.tsx",
+        "frontend/src/components/settings/NormalizationEngineSection.css",
+        "frontend/src/components/settings/SyncTargetsCard.css",
+        "frontend/src/components/settings/TLSSettingsSection.css",
+        "frontend/src/components/settings/TagEngineSection.css",
+        "frontend/src/components/settings/UserManagementSection.css",
+        "frontend/src/components/tabs/ChannelManagerTab.css",
+        "frontend/src/components/tabs/EPGManagerTab.css",
+        "frontend/src/components/tabs/JournalTab.css",
+        "frontend/src/components/tabs/PendingMergesPage.css",
+        "frontend/src/components/tabs/ProviderStreamUsagePanel.css",
+        "frontend/src/components/tabs/SettingsTab.css",
+        "frontend/src/components/tabs/StatsTab.css",
+        "frontend/src/cssAudits/cssTokenFallbackBaseline.ts",
+        "frontend/src/cssAudits/cssTokenResolution.audit.test.ts",
+        "frontend/src/index.css",
+    }
+)
+
+CSS_SYSTEM_ADDED_FILES = frozenset(
+    {
+        "frontend/src/cssAudits/materialIconsBase.audit.test.ts",
+        "frontend/src/cssAudits/statStripMetricRole.audit.test.ts",
+    }
+)
+
+
+def _before_css_system(manifest):
+    key = "css_system_update"
+    update = manifest[key]
+    assert update["base_commit"] == "f52b934554d590b8a56b0643177663392b6f87c2"
+    assert update["bead"] == "enhancedchannelmanager-xx1cn"
+    assert update["version"] == "0.18.2-0128"
+    assert update["previous_manifest_sha256"] == (
+        "3df886a129a24ddf8b97a471d77c25b3c7ce72b0d58ca9c8aa91fb23a3cb8b6e"
+    )
+    assert set(update["added_files"]) == CSS_SYSTEM_ADDED_FILES
+    assert set(update["changed_files"]) == CSS_SYSTEM_CHANGED_FILES
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        if row["path"] in CSS_SYSTEM_ADDED_FILES:
+            continue
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1139
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_css_system_update_preserves_exact_prior_manifest(verifier):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_css_system(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert result["css_system_update"] == manifest["css_system_update"]
+
+
 APK_TOOLS_ROUTE_CHANGED_FILES = frozenset(VERSION_TOUCHPOINTS)
 
 
 def _before_apk_tools_route(manifest):
+    manifest = _before_css_system(manifest)
     key = "apk_tools_route_update"
     update = manifest[key]
     assert update["base_commit"] == "ca904dc60d5cfe238e721e98938adadc7ee926e5"

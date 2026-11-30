@@ -75,7 +75,7 @@
 .journal-purge-days-input {
   width: 3.5rem;
   padding: 0.35rem 0.4rem;
-  border: 1px solid var(--border-color, #3a3a5a);
+  border: 1px solid var(--border-primary);
   border-radius: var(--radius-sm, 4px);
   background: var(--bg-primary, #1a1a2e);
   color: var(--text-primary, #ffffff);
