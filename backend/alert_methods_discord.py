@@ -217,4 +217,12 @@ class DiscordWebhookMethod(AlertMethod):
             else:
                 return False, "Failed to send test message"
         except Exception as e:
-            return False, f"Error during test: {str(e)}"
+            # The exception text can carry the webhook URL, which is the
+            # secret (security review F3): fixed message out, scrubbed log.
+            from log_utils import redact_log_diagnostic
+
+            logger.warning(
+                "[ALERTS-DISCORD] Connection test for %s failed: %s: %s",
+                self.name, type(e).__name__, redact_log_diagnostic(str(e)),
+            )
+            return False, "Unexpected error while testing Discord; see the backend log"

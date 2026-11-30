@@ -55,7 +55,11 @@ def _find_identical_row(session, method_type: str, wanted: Dict[str, str]):
             config = json.loads(row.config) if row.config else {}
         except (json.JSONDecodeError, TypeError):
             continue
-        if isinstance(config, dict) and all(config.get(k) == v for k, v in wanted.items()):
+        # Compared as text (security review nit): a chat id written through
+        # the API can be stored as a number, while settings hold a string.
+        if isinstance(config, dict) and all(
+            config.get(k) is not None and str(config.get(k)) == str(v) for k, v in wanted.items()
+        ):
             return row
     return None
 

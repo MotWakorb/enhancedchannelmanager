@@ -1743,6 +1743,7 @@ def _importer_step_builders() -> dict[str, ImporterCallable]:
                 selected=selected,
                 report=ctx.report,
                 is_dry_run=ctx.is_dry_run,
+                archive_has_alert_methods=record.get("alert_methods_in_artifact", True),
             )
         return None
 

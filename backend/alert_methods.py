@@ -344,26 +344,50 @@ class AlertMethodManager:
         self._digest_window = digest_window_seconds
         # Buffer: method_id -> list of (AlertMessage, method_model_snapshot)
         self._alert_buffer: Dict[int, List[AlertMessage]] = {}
+        # method_id -> (method_type, config) as last loaded; see load_methods.
+        self._identities: Dict[int, tuple] = {}
         self._flush_task: Optional[asyncio.Task] = None
         self._buffer_lock = asyncio.Lock()
 
+    @staticmethod
+    def _identity(method_type: str, config: Any) -> tuple:
+        """What makes a loaded method the same destination across a reload."""
+        return (method_type, json.dumps(config, sort_keys=True, default=str))
+
     def load_methods(self) -> None:
-        """Load all enabled alert methods from database."""
+        """Load all enabled alert methods from database.
+
+        Disabled rows are not loaded, but their credentials are still
+        registered with the log scrubber (security review nit). Alerts already
+        buffered for a row id survive the reload only when that id still holds
+        the same destination: a restore can put a different row behind a
+        reused id, and a queued alert must not flush to it.
+        """
         from database import get_session
         from models import AlertMethod as AlertMethodModel
 
         logger.debug("[ALERTS] Loading alert methods from database")
+        previous_identities = dict(getattr(self, "_identities", {}))
         session = get_session()
         try:
-            methods = session.query(AlertMethodModel).filter(
-                AlertMethodModel.enabled == True
-            ).all()
+            all_rows = session.query(AlertMethodModel).all()
+            methods = [row for row in all_rows if row.enabled]
+            for row in all_rows:
+                if not row.enabled:
+                    try:
+                        register_alert_method_secrets(
+                            row.method_type, json.loads(row.config) if row.config else {},
+                        )
+                    except (json.JSONDecodeError, TypeError, ValueError):
+                        pass
             logger.debug("[ALERTS] Found %s enabled methods in database", len(methods))
 
             self._methods.clear()
+            self._identities = {}
             for method_model in methods:
                 try:
                     config = json.loads(method_model.config) if method_model.config else {}
+                    self._identities[method_model.id] = self._identity(method_model.method_type, config)
                     method = create_method(
                         method_model.method_type,
                         method_model.id,
@@ -379,6 +403,18 @@ class AlertMethodManager:
                     logger.exception("[ALERTS] Error loading method %s: %s", method_model.name, e)
 
             logger.info("[ALERTS] Loaded %s alert methods", len(self._methods))
+            stale = [
+                method_id for method_id in self._alert_buffer
+                if previous_identities.get(method_id) is None
+                or self._identities.get(method_id) != previous_identities.get(method_id)
+            ]
+            for method_id in stale:
+                dropped = self._alert_buffer.pop(method_id)
+                logger.warning(
+                    "[ALERTS] Dropped %d buffered alert(s) for alert method id %s: the row "
+                    "behind that id changed or went away on reload",
+                    len(dropped), method_id,
+                )
         except Exception as e:
             logger.exception("[ALERTS] Error loading alert methods: %s", e)
         finally:
@@ -409,6 +445,10 @@ class AlertMethodManager:
             )
             if method:
                 self._methods[method_id] = method
+                # An edit of the same row keeps its buffered alerts.
+                if not hasattr(self, "_identities"):
+                    self._identities = {}
+                self._identities[method_id] = self._identity(method_model.method_type, config)
         finally:
             session.close()
 
@@ -589,13 +629,26 @@ class AlertMethodManager:
                         logger.debug("[ALERTS] Method %s skipped: %s not enabled", method.name, notification_type)
                         continue
 
-                    # Check granular source filtering
-                    if not self._should_alert_for_source(
-                        method_model.alert_sources,
-                        alert_category,
-                        entity_id,
-                        failed_count,
-                    ):
+                    # Check granular source filtering. Isolated per destination
+                    # (security review F1): stored filters that make the check
+                    # raise skip THIS destination, never the ones after it.
+                    try:
+                        accepted = self._should_alert_for_source(
+                            method_model.alert_sources,
+                            alert_category,
+                            entity_id,
+                            failed_count,
+                        )
+                    except Exception as e:  # noqa: BLE001 - one bad row must not silence the rest
+                        from log_utils import redact_log_diagnostic
+
+                        logger.warning(
+                            "[ALERTS] Method %s skipped: its alert category filters could not be "
+                            "evaluated (%s: %s); fix them in its Edit dialog",
+                            method.name, type(e).__name__, redact_log_diagnostic(str(e)),
+                        )
+                        continue
+                    if not accepted:
                         logger.debug("[ALERTS] Method %s skipped: source filter (%s, entity_id=%s)", method.name, alert_category, entity_id)
                         continue
 
@@ -670,7 +723,14 @@ class AlertMethodManager:
                             logger.warning("[ALERTS] Failed to send digest via %s", method.name)
 
                     except Exception as e:
-                        logger.error("[ALERTS] Error sending digest via %s: %s", method.name, e)
+                        # Per-destination: the next method still sends. The
+                        # text can echo a URL with a secret in it, so scrubbed.
+                        from log_utils import redact_log_diagnostic
+
+                        logger.error(
+                            "[ALERTS] Error sending digest via %s: %s: %s",
+                            method.name, type(e).__name__, redact_log_diagnostic(str(e)),
+                        )
                         results[method_id] = False
 
                 # Clear the buffer

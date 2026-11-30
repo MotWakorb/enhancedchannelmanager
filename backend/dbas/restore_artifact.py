@@ -320,7 +320,15 @@ def _decode_ecm_settings_category(zf: zipfile.ZipFile) -> PlanCategory:
     """
     parsed = _read_category_yaml(zf, _ECM_SETTINGS_SECTION)
     values = parsed.get(_ECM_SETTINGS_SECTION) if isinstance(parsed, dict) else None
-    entities = [{"values": values}] if isinstance(values, dict) and values else []
+    # Whether this artifact was produced with the alert-methods category (its
+    # member is written even when the table is empty). Without it, a redacted
+    # shared Discord / Telegram setting is the backup's only trace of those
+    # destinations (security review F6).
+    has_alert_methods = "%s/%s.yaml" % (_CATEGORY_DIR, _ALERT_METHODS_SECTION) in set(zf.namelist())
+    entities = (
+        [{"values": values, "alert_methods_in_artifact": has_alert_methods}]
+        if isinstance(values, dict) and values else []
+    )
     return PlanCategory(entity_type=EntityType.ECM_SETTINGS, entities=entities)
 
 

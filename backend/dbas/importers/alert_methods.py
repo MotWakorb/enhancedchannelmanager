@@ -134,13 +134,46 @@ def _merge_config(method_type: str, archived: Any, local_row) -> dict:
     if method_type == "ntfy":
         return _merge_ntfy(config, local)
     for key, value in list(config.items()):
-        if is_redaction_sentinel(value) and credential_is_present(local.get(key)):
+        if not (is_redaction_sentinel(value) and credential_is_present(local.get(key))):
+            continue
+        # Security review F2: a secret is half of a destination. Fill it from
+        # the local row only when the other half the archive names is that
+        # same destination (redacted too, or equal), so a crafted artifact
+        # cannot pair this instance's bot token with another chat, or this
+        # instance's chat with another bot.
+        partners = _PAIRED_KEYS.get(method_type, {}).get(key, ())
+        if all(
+            is_redaction_sentinel(config.get(partner))
+            or _same_value(config.get(partner), local.get(partner))
+            for partner in partners
+        ):
             config[key] = local[key]
     return config
 
 
+# Config keys that only mean something together, per type: a key's sentinel is
+# filled from the local row only when each partner in the archive is redacted
+# or equal to the local one. Both directions, so neither half can be re-aimed.
+_PAIRED_KEYS: dict[str, dict[str, tuple[str, ...]]] = {
+    "telegram": {"bot_token": ("chat_id",), "chat_id": ("bot_token",)},
+    "smtp": {"password": ("username",), "username": ("password",)},
+}
+
+
+def _same_value(archived: Any, local: Any) -> bool:
+    """Equal as text: a chat id may be stored as a number on one side."""
+    return archived is not None and local is not None and str(archived) == str(local)
+
+
 def _as_bool(value: Any, default: bool) -> bool:
     return value if isinstance(value, bool) else default
+
+
+def _validate_alert_sources(sources: Optional[dict]) -> Optional[str]:
+    """The API's own alert_sources validator (routers.alert_methods)."""
+    from routers.alert_methods import validate_alert_sources
+
+    return validate_alert_sources(sources)
 
 
 def _parsed_sources(text: Optional[str]) -> Any:
@@ -203,6 +236,25 @@ async def import_alert_methods(
             method_class = classes.get(method_type) if isinstance(method_type, str) else None
             if method_class is None or not isinstance(name, str) or not name.strip():
                 _skip(cat, SkipReason.UNSUPPORTED_IN_THIS_VERSION, label, is_dry_run)
+                continue
+
+            # Security review F1: the same alert_sources check an API write
+            # gets. A malformed filter section made the dispatcher's category
+            # check raise for every alert.
+            sources = record.get("alert_sources")
+            sources_error = (
+                "alert_sources must be an object"
+                if sources is not None and not isinstance(sources, dict)
+                else _validate_alert_sources(sources)
+            )
+            if sources_error:
+                cat.failure_details.append(FailureDetail(
+                    reason=FailureReason.VALIDATION_ERROR,
+                    label=label,
+                    message="The archived alert categories failed this build's validation: %s" % sources_error,
+                ))
+                if not is_dry_run:
+                    cat.failed += 1
                 continue
 
             local = local_rows.get((method_type, name))
@@ -290,9 +342,9 @@ async def import_alert_methods(
 
     logger.info("[DBAS-ALERT-METHODS] Restored %d alert method(s).", applied)
     try:
-        from alert_methods import get_alert_manager
+        import alert_methods
 
-        get_alert_manager().load_methods()
+        alert_methods.get_alert_manager().load_methods()
     except Exception as e:  # noqa: BLE001 - the rows are written; the next start loads them
         logger.warning("[DBAS-ALERT-METHODS] Could not reload alert methods after restore: %s", type(e).__name__)
     return applied

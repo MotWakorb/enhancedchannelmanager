@@ -7,7 +7,7 @@ import aiohttp
 import logging
 from typing import Any, Dict, List, Tuple
 
-from alert_methods import AlertMethod, AlertMessage, register_method, truncate_text
+from alert_methods import AlertMethod, AlertMessage, register_method
 from notification_validation import TELEGRAM_BOT_TOKEN_ERROR, is_valid_telegram_bot_token
 
 logger = logging.getLogger(__name__)
@@ -25,6 +25,43 @@ _METADATA_VALUE_LIMIT = 200
 _METADATA_BUDGET = 1500
 # Room for the emoji, separators and the timestamp footer.
 _FIXED_OVERHEAD = 64
+
+
+def _log_test_failure(name: str, error: BaseException) -> None:
+    """Log a connection-test failure without the secret its text may carry."""
+    from log_utils import redact_log_diagnostic
+
+    logger.warning(
+        "[ALERTS-TELEGRAM] Connection test for %s failed: %s: %s",
+        name, type(error).__name__, redact_log_diagnostic(str(error)),
+    )
+
+
+def _utf16_len(text: str) -> int:
+    """Length in UTF-16 code units, the unit Telegram's message limit uses.
+
+    Security review F5 (DEFAULTED): a flag emoji is 2 code points but 4 UTF-16
+    units, so a code-point count let a digest of flags overrun 4096. Counting
+    UTF-16 units is safe whichever unit Telegram counts, since it is never
+    smaller than the code-point count.
+    """
+    return len(text.encode("utf-16-le")) // 2
+
+
+def _truncate_utf16(text: str, limit: int) -> str:
+    """``truncate_text`` measured in UTF-16 units; the "…" counts as one."""
+    if limit <= 0:
+        return ""
+    if _utf16_len(text) <= limit:
+        return text
+    budget = limit - 1
+    used = 0
+    for index, char in enumerate(text):
+        width = 2 if ord(char) > 0xFFFF else 1
+        if used + width > budget:
+            return text[:index] + "…"
+        used += width
+    return text
 
 
 @register_method
@@ -72,22 +109,22 @@ class TelegramBotMethod(AlertMethod):
         Lengths are measured before escaping because Telegram counts the text
         after it parses the markup, so escapes and tags do not use the budget.
         """
-        title = truncate_text(message.title or "Notification", _TITLE_LIMIT)
-        source = truncate_text(message.source or "", _SOURCE_LIMIT)
+        title = _truncate_utf16(message.title or "Notification", _TITLE_LIMIT)
+        source = _truncate_utf16(message.source or "", _SOURCE_LIMIT)
         metadata: List[Tuple[str, str]] = []
         metadata_used = 0
         for key, value in (message.metadata or {}).items():
             if not isinstance(value, (str, int, float, bool)):
                 continue
-            label = truncate_text(key.replace("_", " ").title(), _METADATA_VALUE_LIMIT)
-            text = truncate_text(str(value), _METADATA_VALUE_LIMIT)
-            line_length = len(label) + len(text) + 3  # "label: value\n"
+            label = _truncate_utf16(key.replace("_", " ").title(), _METADATA_VALUE_LIMIT)
+            text = _truncate_utf16(str(value), _METADATA_VALUE_LIMIT)
+            line_length = _utf16_len(label) + _utf16_len(text) + 3  # "label: value\n"
             if metadata_used + line_length > _METADATA_BUDGET:
                 break
             metadata.append((label, text))
             metadata_used += line_length
-        used = len(title) + len(source) + metadata_used + _FIXED_OVERHEAD
-        body = truncate_text(message.message, _TEXT_LIMIT - used)
+        used = _utf16_len(title) + _utf16_len(source) + metadata_used + _FIXED_OVERHEAD
+        body = _truncate_utf16(message.message, _TEXT_LIMIT - used)
         return title, body, metadata, source
 
     def _format_html_message(self, message: AlertMessage) -> str:
@@ -164,7 +201,10 @@ class TelegramBotMethod(AlertMethod):
     @staticmethod
     def _escape_markdown(text: str) -> str:
         """Escape Markdown special characters for Telegram."""
-        chars_to_escape = ['_', '*', '[', ']', '(', ')', '~', '`', '>', '#', '+', '-', '=', '|', '{', '}', '.', '!']
+        # The backslash goes FIRST (security review F4): MarkdownV2 reads "\\"
+        # as an escaped backslash, so an unescaped one in provider text turned
+        # the escape added for the next character back into live markup.
+        chars_to_escape = ['\\', '_', '*', '[', ']', '(', ')', '~', '`', '>', '#', '+', '-', '=', '|', '{', '}', '.', '!']
         for char in chars_to_escape:
             text = text.replace(char, f"\\{char}")
         return text
@@ -197,7 +237,7 @@ class TelegramBotMethod(AlertMethod):
         elif parse_mode == "Markdown" or parse_mode == "MarkdownV2":
             text = self._format_markdown_message(message)
         else:
-            text = truncate_text(self.format_message(message), _TEXT_LIMIT)
+            text = _truncate_utf16(self.format_message(message), _TEXT_LIMIT)
 
         # Build request payload
         payload = {
@@ -299,7 +339,12 @@ class TelegramBotMethod(AlertMethod):
                     "configured chat. Check the chat ID and that the bot is in that chat."
                 )
 
+        # Security review F3: the exception text can carry the request URL,
+        # and the Bot API URL holds the bot token. The caller gets a fixed
+        # message; the detail goes to the log, scrubbed.
         except aiohttp.ClientError as e:
-            return False, f"Connection error: {str(e)}"
+            _log_test_failure(self.name, e)
+            return False, "Connection error while contacting Telegram; see the backend log"
         except Exception as e:
-            return False, f"Error: {str(e)}"
+            _log_test_failure(self.name, e)
+            return False, "Unexpected error while testing Telegram; see the backend log"

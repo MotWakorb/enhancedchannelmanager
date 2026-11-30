@@ -4048,7 +4048,11 @@ def _alert_method_identity(method_type: str, raw_config) -> Optional[tuple]:
     if method_type == "discord":
         values = (config.get("webhook_url"),)
     elif method_type == "telegram":
-        values = (config.get("bot_token"), config.get("chat_id"))
+        # As text: a chat id can be stored as a number on one side.
+        values = tuple(
+            str(value) if value is not None else None
+            for value in (config.get("bot_token"), config.get("chat_id"))
+        )
     else:
         return None
     if not all(credential_is_present(value) for value in values):
