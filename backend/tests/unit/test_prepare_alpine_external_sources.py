@@ -87,6 +87,17 @@ def test_current_libffi_route_is_the_recipe_declared_release_not_a_version_subst
     }
 
 
+def test_current_apk_tools_route_is_alpine_edge_distfiles_not_a_version_substitution(producer):
+    # The URL is Alpine's own edge distfiles copy (the gitlab source= URL
+    # answers GitHub runners with HTTP 418) and the digest is the aports
+    # 3.24-stable 8d3917b6 sha512sums row.
+    route = producer.UPSTREAM_ROUTES[("apk-tools", "apk-tools-v3.0.11.tar.gz")]
+    assert route == {
+        "sha512": "2da8d8057f88363665732ec8091bb76fc4d6f032a1b9d8931e9c9cb18ea447da5ae9be88dfc2be1654639c897b3d5578d4eabdcf4e26baf72f3146798786b99b",
+        "url": "https://distfiles.alpinelinux.org/distfiles/edge/apk-tools-v3.0.11.tar.gz",
+    }
+
+
 def test_wrong_source_bytes_never_try_an_alternate_url(producer, tmp_path, monkeypatch):
     calls = []
 
