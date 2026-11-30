@@ -160,6 +160,8 @@ export interface ChannelManagerTabProps {
   onRetryStreams?: () => void;
   streamSources?: WorkspaceSource[];
   streamMatchingTotal?: number | null;
+  /** M3U accounts whose ECM-started refresh is still running (bead 3p7jg). */
+  pendingM3URefreshNames?: string[];
 
   // Stream Search & Filter
   streamSearch: string;
@@ -385,6 +387,7 @@ export function ChannelManagerTab({
   onRetryStreams,
   streamSources,
   streamMatchingTotal = null,
+  pendingM3URefreshNames = [],
 
   // Stream Search & Filter
   streamSearch,
@@ -708,6 +711,19 @@ export function ChannelManagerTab({
               sourceName="streams"
               onRetry={() => { void retryFailedSources(effectiveStreamSources); }}
             />
+          )}
+          {/* An ECM-started M3U refresh can leave the list showing the
+              pre-refresh inventory until it ends; say so rather than look
+              finished (bead enhancedchannelmanager-3p7jg). */}
+          {pendingM3URefreshNames.length > 0 && (
+            <p className="channel-workspace-empty empty-inline" role="status">
+              <span className="material-icons spinning" aria-hidden="true">sync</span>{' '}
+              M3U refresh in progress for {
+                pendingM3URefreshNames.length === 1
+                  ? pendingM3URefreshNames[0]
+                  : `${pendingM3URefreshNames.slice(0, -1).join(', ')} and ${pendingM3URefreshNames[pendingM3URefreshNames.length - 1]}`
+              }. The stream list updates when it finishes.
+            </p>
           )}
           {streamLoad.state === 'success' && streams.length === 0 && streamGroups.length === 0 && (
             <p className="channel-workspace-empty empty-inline" role="status">No source streams are available.</p>

@@ -94,10 +94,12 @@ Providers selected behave as before.
 
 ## Beyond the rule dialog
 
-The Channel Pipeline page's toolbar has four more always-visible buttons
-alongside **Run** (there is no hidden or overflow menu) that act on the
-whole rule set rather than one rule: **Dry Run** (preview every enabled rule
-against live streams, nothing written), **Import**, **Export**, and
+The Channel Pipeline page's toolbar has five more buttons alongside **Run**
+(on a narrow window they move into a **More Channel Pipeline actions** menu)
+that act on the whole rule set rather than one rule: **Dry Run** (preview
+every enabled rule against live streams, nothing written), **Dry Run as M3U
+Refresh** (preview what the automatic run after an M3U refresh would do; see
+[Test a rule](test-a-rule.md#dry-run-as-m3u-refresh)), **Import**, **Export**, and
 **Pipeline Debug Bundle** (a support bundle you can hand to someone helping
 you, or run through the rule analyzer; see [Debugging
 rules](debugging-rules.md#bundle-mode)).

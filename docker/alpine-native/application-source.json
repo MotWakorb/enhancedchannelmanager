@@ -597,7 +597,7 @@
     {
       "executable": false,
       "path": "backend/channel_group_delete.py",
-      "sha256": "8ec9b4cc83c75fccc2adc202358e32e2bbb102144944bb013f9ef58c31d07d60",
+      "sha256": "d2478c054b6536e5444bccab2a18bf0b0b1f2ea8b4e4bdd2b9ffc41b02f8e9d0",
       "type": "file"
     },
     {
@@ -742,6 +742,12 @@
       "executable": false,
       "path": "backend/config.py",
       "sha256": "9b1c43f28c10ddd37c252b035b162550e6abccf8361993216b5825cb14423324",
+      "type": "file"
+    },
+    {
+      "executable": false,
+      "path": "backend/container_diagnostics.py",
+      "sha256": "47406e61b5cc87b613be47f651c801e58e73aebbdc6fe03dd683664c20b130c1",
       "type": "file"
     },
     {
@@ -924,7 +930,7 @@
     {
       "executable": false,
       "path": "backend/dispatcharr_client.py",
-      "sha256": "36fa8bc1f73a82bb9a5f5473aee1f8f0420efe520fb821452e4f243167cb7103",
+      "sha256": "a36d93d099368c9150db9deef29ce93ac01bc394bce1a4f7e8221dce36fa117b",
       "type": "file"
     },
     {
@@ -954,7 +960,7 @@
     {
       "executable": false,
       "path": "backend/epg_matching.py",
-      "sha256": "0bea78af1e66d5626fe34c6c566d1c2b25ded5e1090e313493fd0d10e7e2a120",
+      "sha256": "e0f2fb234e661ba2d833de97676201568ddda4d9ce298b68e39fd14ec81980ee",
       "type": "file"
     },
     {
@@ -1020,7 +1026,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "7fa5d7a9bf32b8eb03255f9b96da048c4dc28956071db2e0660c21f6752b06c6",
+      "sha256": "5702f88c45ae8432018ac7922b0677249d607f3a1cc294482f4769b6b5435b9d",
       "type": "file"
     },
     {
@@ -1152,13 +1158,13 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "20404fdaf8c29eca5a07f1068d5895730320cc769c205913c6385941950df537",
+      "sha256": "8e9d8b59c3f5ce6c80613fe55532747ec31f67f83e974d3d81ee77b990a436c2",
       "type": "file"
     },
     {
       "executable": false,
       "path": "backend/routers/channel_groups.py",
-      "sha256": "1e9a619e18dc99952675e228c029622c609f07203eed70f769959c6e300cf9bf",
+      "sha256": "f56ac2808b52e36de69899760b882d078dfcdd11660454ac37bc786a58608bd1",
       "type": "file"
     },
     {
@@ -1170,13 +1176,13 @@
     {
       "executable": false,
       "path": "backend/routers/channel_pipeline.py",
-      "sha256": "3ce1702d1c2db11f2200d8856af3a0e273b0604b81f286b57d4bd37905ac0ae9",
+      "sha256": "8f83c0cb9da4b10c6bf7b5d3989ec9bc45b5b829ff8f5672931c81c0e067b043",
       "type": "file"
     },
     {
       "executable": false,
       "path": "backend/routers/channels.py",
-      "sha256": "e044a57814df3be285736df0864966cb941addf8c1ec2bc35b87a392f3b9dc40",
+      "sha256": "df0c1ec14531294f6b8a9fab928af69a28ec320b2f99bc8231f6a28774831512",
       "type": "file"
     },
     {
@@ -1206,7 +1212,7 @@
     {
       "executable": false,
       "path": "backend/routers/epg.py",
-      "sha256": "28fcea84068b781520160d40278c243e6df0c3119b3798ad31860105bce104d1",
+      "sha256": "5d5fe5317c2178fe8b37600200606d7402cfbfe5cf7a2a9db4dadccf51716c6c",
       "type": "file"
     },
     {
@@ -1230,7 +1236,7 @@
     {
       "executable": false,
       "path": "backend/routers/health.py",
-      "sha256": "8b2db89eddf31021a73dcd7c352d8c963fec965ba5421ec0f6060ef7065cb89c",
+      "sha256": "bbb20edc51116653738987052f0b5eecf553ba34e6a16ec0ec3b7a194b4b855d",
       "type": "file"
     },
     {
@@ -1242,7 +1248,7 @@
     {
       "executable": false,
       "path": "backend/routers/m3u.py",
-      "sha256": "dc0ce442441d0aee487980745ae89bc32b1f427a16a620a6fe9ee3696782090a",
+      "sha256": "88f5895c239a38e1130fbd4d5a216dcdae9da4d22f2f7be9d7af491a49ec41e6",
       "type": "file"
     },
     {
@@ -1602,7 +1608,7 @@
     {
       "executable": false,
       "path": "backend/tasks/channel_pipeline.py",
-      "sha256": "5c8fda9ee318482f808ffc868a22b1f04aa7304c6a61dc69761f8a8227850f06",
+      "sha256": "aaeb5c33a7b97ecab88fa67dba556eec1e6dea910edacc5a53e77fdb859839d9",
       "type": "file"
     },
     {
@@ -1614,7 +1620,7 @@
     {
       "executable": false,
       "path": "backend/tasks/dbas_backup.py",
-      "sha256": "b28d331768c42ebb3a384eee88e9cb9ce5f86d5be71d6353f32c630d700f01a9",
+      "sha256": "76f266ca53cbd2263fe8835b34ddacfc9b09a63d9b26a28bb54737b9ff372289",
       "type": "file"
     },
     {
@@ -1860,7 +1866,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "eab37f74571a051c86139d4826d4f593c2a8260f2a5c62c2eef74cc24026dad1",
+      "sha256": "60e96eaf953bac403c11b4f43f48b24b2f9707f991216d83b7e98f74411168e3",
       "type": "file"
     },
     {
@@ -1925,6 +1931,12 @@
     },
     {
       "executable": false,
+      "path": "frontend/src/App.m3uRefreshWatch.test.tsx",
+      "sha256": "befb3a548608dff600164dadcc186d21f145e78c1b70e6b44bb78f5ed9c88493",
+      "type": "file"
+    },
+    {
+      "executable": false,
       "path": "frontend/src/App.restoreProfileIntent.test.tsx",
       "sha256": "f79dcbc8859f66a8889685ec159244f921776dc847663bd93d2d8fedbedcf2a9",
       "type": "file"
@@ -1938,7 +1950,7 @@
     {
       "executable": false,
       "path": "frontend/src/App.tsx",
-      "sha256": "46a24eed4dc46e8e2b4894ddb3f84d60b788ec99d061269f1f425c3dd1c1cd7c",
+      "sha256": "ad2500e25be671331936fcf075a3d4e5b5fdc7f1f192a1f304943788f2a666f5",
       "type": "file"
     },
     {
@@ -2045,14 +2057,32 @@
     },
     {
       "executable": false,
+      "path": "frontend/src/components/BackupRetentionFields.tsx",
+      "sha256": "3312235e04984154e4390408cb6218ee8f7210f9943f88862eb5092ee796bd65",
+      "type": "file"
+    },
+    {
+      "executable": false,
       "path": "frontend/src/components/BulkEPGAssignModal.css",
-      "sha256": "44d7ad77892d3042daddf49e6ba10481e8981fcfe0fef40488951c40703a267a",
+      "sha256": "90d437a9bde38b4b53ca5f49e46290fdd35cc3248f6de4b602d16e76ba5ec050",
       "type": "file"
     },
     {
       "executable": false,
       "path": "frontend/src/components/BulkEPGAssignModal.priority.test.tsx",
       "sha256": "4f41fba8c1327e01112a2be417c986587387d803edad7aca1f69c96ebffd3610",
+      "type": "file"
+    },
+    {
+      "executable": false,
+      "path": "frontend/src/components/BulkEPGAssignModal.requiresReview.test.tsx",
+      "sha256": "0e4cdd4ebc3dd937f505f3d4eb8d06702cc34d65393bcde0ec2780f6df5d631c",
+      "type": "file"
+    },
+    {
+      "executable": false,
+      "path": "frontend/src/components/BulkEPGAssignModal.sharedLinks.test.tsx",
+      "sha256": "939de8312e622245726d5a4075ee4f4ea3b7d650c39d27a94594ff8c23d2edac",
       "type": "file"
     },
     {
@@ -2064,7 +2094,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/BulkEPGAssignModal.tsx",
-      "sha256": "8f8113734b54f79e2edb817865a581c30b15e76cb4b26fa5b9e3d8535384cda1",
+      "sha256": "9c57673baf7b4623d296f538404d4e4e2d5eefafe99cdc9d054e5485d6c73dee",
       "type": "file"
     },
     {
@@ -2274,13 +2304,13 @@
     {
       "executable": false,
       "path": "frontend/src/components/CreatedChannelProfilesNotice.test.tsx",
-      "sha256": "c4643a4624b6c12e9b89d0ab6b96af316c4fbbd211afade95f059919cccf00a2",
+      "sha256": "de27409a388063fb793586e20701c11375b83800a44019f827609092d04ac8e4",
       "type": "file"
     },
     {
       "executable": false,
       "path": "frontend/src/components/CreatedChannelProfilesNotice.tsx",
-      "sha256": "7e076bae8e86fa5bc02d24035d8cf5dafc135ed262a5552756ed5a7d2ba48a02",
+      "sha256": "2d9de65889f2ea76861dd8f0297ce2db0efe87bd25ffa7fadb744ef0a5f9db42",
       "type": "file"
     },
     {
@@ -3144,7 +3174,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/ScheduledTasksSection.css",
-      "sha256": "11f4937ab71b11349996985352df3875d3a097c14c4b644a8f4c621ce7c638f0",
+      "sha256": "bb3ece0632364b88a216d601a5536b5d252dd75bb9e72b070b3c1e30cf57fdb1",
       "type": "file"
     },
     {
@@ -3161,8 +3191,14 @@
     },
     {
       "executable": false,
+      "path": "frontend/src/components/ScheduledTasksSection.tokens.test.tsx",
+      "sha256": "ad75a7e32e37cf14e3ab650a725508023cc1da026e62c208a8ff6d217520c779",
+      "type": "file"
+    },
+    {
+      "executable": false,
       "path": "frontend/src/components/ScheduledTasksSection.tsx",
-      "sha256": "a56e72403d35dbd28250f4f77dc3cbcea17dffecdef638390f75cd3884b03eb3",
+      "sha256": "fb8adb67c6ec450add6205d406acf2be0e92636f4772eb12811879eb8d6d5741",
       "type": "file"
     },
     {
@@ -3305,6 +3341,12 @@
     },
     {
       "executable": false,
+      "path": "frontend/src/components/StickySectionNav.rename.test.tsx",
+      "sha256": "9a85a35da807c790e9051b7c721f5e4024e41cc84d2ece1ba367020cde4f5752",
+      "type": "file"
+    },
+    {
+      "executable": false,
       "path": "frontend/src/components/StickySectionNav.test.tsx",
       "sha256": "7c75d2d756a47c7bd30360d9d20140b32d35dfd1f8ea790c0e88e1444485e936",
       "type": "file"
@@ -3312,7 +3354,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/StickySectionNav.tsx",
-      "sha256": "a394b5384f2fae8d629fdcbd3f49ac2fec2cda3db510c2a2bba9de8d105923aa",
+      "sha256": "8a92b77f7d4546ffc1b0aed3ef895d930455a6d1beec388d090b3c9eb090ae0a",
       "type": "file"
     },
     {
@@ -3420,7 +3462,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/StreamsPane.normalization.test.tsx",
-      "sha256": "6efeb31e6742c9d49bb700f09f3d25a1a9d471063b1004333f90ddbc8f2bc133",
+      "sha256": "bdf45b1a359f11560d5b032e22d65ba1bcc87967febe42dc3fdc01d1c4f98a4e",
       "type": "file"
     },
     {
@@ -3432,13 +3474,13 @@
     {
       "executable": false,
       "path": "frontend/src/components/StreamsPane.test.tsx",
-      "sha256": "beefdd1300473afb4ab8b8d4f8401a460c7005a22695ba607ff345518bbf05ad",
+      "sha256": "18e89d6af5752feb2646e728712d1009cf9539e420f8f122fcb5d80baa50a36a",
       "type": "file"
     },
     {
       "executable": false,
       "path": "frontend/src/components/StreamsPane.tsx",
-      "sha256": "18652583d28bf22085e550cc85113cd9d7c064d1e40cff8cb76a300df2dbba9c",
+      "sha256": "8c827ff8f0619126ee9949d759775d3b58cf7f44e489e3ae00dc83af6194c855",
       "type": "file"
     },
     {
@@ -3479,6 +3521,12 @@
     },
     {
       "executable": false,
+      "path": "frontend/src/components/TaskEditorModal.backupRetention.test.tsx",
+      "sha256": "e6f9d448d05d1b960d638f2ae0a3698f9e2bd69c7bdba6849abd77df1b26cee7",
+      "type": "file"
+    },
+    {
+      "executable": false,
       "path": "frontend/src/components/TaskEditorModal.cancelButton.test.tsx",
       "sha256": "7b03816d9b89d4e1bfcebcc17601e4e871681fba7f1ebbfe188fdb5f5042f985",
       "type": "file"
@@ -3486,7 +3534,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/TaskEditorModal.css",
-      "sha256": "6604a681415a5a1c0cfde23cf199d5a499fd035730616bbb47930ebd89586e67",
+      "sha256": "6fc39e4c69a6fc2b7a7a50c4dfb5a00acd3197fa2a1ad10e316070bfa7663f6a",
       "type": "file"
     },
     {
@@ -3516,7 +3564,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/TaskEditorModal.tsx",
-      "sha256": "f58cb7feaae2255fa63f0b6c4df0ffb3c4a98dc7a4d02b5c2ec55e4b91d0e257",
+      "sha256": "92323a416df511a772679a2f18bf12a28695809b2c3d39bea2c37cf0a45ec3d8",
       "type": "file"
     },
     {
@@ -3750,13 +3798,13 @@
     {
       "executable": false,
       "path": "frontend/src/components/channelPipeline/ChannelPipelineTab.test.tsx",
-      "sha256": "e761469c8b988a6a7a5623cb8f9d61cea52e17b358379bfd268770257602e326",
+      "sha256": "55ba66753e296f548b8c9d75f2dfd06996cdd629a4706eb586e36b18087774a6",
       "type": "file"
     },
     {
       "executable": false,
       "path": "frontend/src/components/channelPipeline/ChannelPipelineTab.tsx",
-      "sha256": "a7151f1ffe28f8b605dd783a8f8c26752ff654c7681c5013f592b3ec77d84c16",
+      "sha256": "462e143e7098f1d7a360befc57503a7fee498dad13c15cfbd006ce843328ff94",
       "type": "file"
     },
     {
@@ -3786,13 +3834,13 @@
     {
       "executable": false,
       "path": "frontend/src/components/channelPipeline/ConditionEditor.test.tsx",
-      "sha256": "8783abfcf6c2e8c32e703b37e0a5916e4f7983873a6a5eb6257c6b50461036ff",
+      "sha256": "1d7c91e4409ae93419da3581949d00a602579c4204a6dde93050f74ce92870ba",
       "type": "file"
     },
     {
       "executable": false,
       "path": "frontend/src/components/channelPipeline/ConditionEditor.tsx",
-      "sha256": "a80b558d35598f4b9863f3d901de5ddfb7e506017637356110a57d3e6d73484c",
+      "sha256": "79b9e98d4c7700d715de65b93054df08f908046d35cdec7a0bd808e28bbda064",
       "type": "file"
     },
     {
@@ -3834,19 +3882,19 @@
     {
       "executable": false,
       "path": "frontend/src/components/channelPipeline/EventSyncPreviewPanel.css",
-      "sha256": "05ff12050bbacb8cdf8677e77372110c8897e79f61e84490d95b7b0d66b97f1a",
+      "sha256": "b449e8873fc3681760342fab456e5404cbfc0ff84f1ccf035b47852fccb9273a",
       "type": "file"
     },
     {
       "executable": false,
       "path": "frontend/src/components/channelPipeline/EventSyncPreviewPanel.test.tsx",
-      "sha256": "c92562b6aaca57fb387e5ce400edad1eb9fb21eb93f483b710e89e5407e83467",
+      "sha256": "e0bf659158151757c61100582bd9333124e8c6f6378dc50dab8b92f021355596",
       "type": "file"
     },
     {
       "executable": false,
       "path": "frontend/src/components/channelPipeline/EventSyncPreviewPanel.tsx",
-      "sha256": "8e7580a443baf1e5b76b2c0836a33ba1220f06cc1c6dd240c0e0f42dd3e76120",
+      "sha256": "f02a8656ba681bb158dc9309938db32d490f5f9bf38e507e226c785130495957",
       "type": "file"
     },
     {
@@ -3876,13 +3924,13 @@
     {
       "executable": false,
       "path": "frontend/src/components/channelPipeline/EventSyncRuleEditor.test.tsx",
-      "sha256": "fc3df5fad2bd0ed8e390b21b71d8e781b80691bf1057ad96112ce64067c876e5",
+      "sha256": "b95d33910e18b85cdf2fd1f9c149907cada1a0c20f58f4046d2ffd4f2d613896",
       "type": "file"
     },
     {
       "executable": false,
       "path": "frontend/src/components/channelPipeline/EventSyncRuleEditor.tsx",
-      "sha256": "3bfb71a2178cc5da021d396bbe073b18229b132b0553ea3b50b2a67d930aedc6",
+      "sha256": "9b4bd068baa7bf0901e6add7ce5219c030adedac999c3a753d06d2d59c4ecdaa",
       "type": "file"
     },
     {
@@ -4614,19 +4662,25 @@
     {
       "executable": false,
       "path": "frontend/src/components/tabs/ChannelManagerTab.test.tsx",
-      "sha256": "12091503dc1fb455c2567fe0065eeb77f4ccb6f1146f887bc2dae0325f5ac288",
+      "sha256": "be95c37849c8396771d9ecc9752fee160e807b66ef41ce91f4bfd631d8077f71",
       "type": "file"
     },
     {
       "executable": false,
       "path": "frontend/src/components/tabs/ChannelManagerTab.tsx",
-      "sha256": "90739abe0671ae7d24468aeff46ee84b116f35ebfaaba2fad5a4543c2c2cc4b6",
+      "sha256": "3c65baafabee55083bc8c1a9ea26079b3cc458042cc8399f078b2086f757d5ba",
       "type": "file"
     },
     {
       "executable": false,
       "path": "frontend/src/components/tabs/EPGManagerTab.css",
       "sha256": "ccbe7fc350ac6f4ee18c4539905a61e5ed6d1eec3db7e902672d2c0250a30321",
+      "type": "file"
+    },
+    {
+      "executable": false,
+      "path": "frontend/src/components/tabs/EPGManagerTab.refreshAllToast.test.tsx",
+      "sha256": "a4ebb8bb00b54c4729805e60ac2ae667a39a1c2075536e69cd4a39642883b119",
       "type": "file"
     },
     {
@@ -4638,7 +4692,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/tabs/EPGManagerTab.tsx",
-      "sha256": "909db84a979d89b0f55dd8a7ea450a269443148e2d0820bd59d236cc91df3b34",
+      "sha256": "ea026d0fd98c3afc97401a83e2fb8d8d2a26b3060506f4cf4e92a617eb5f9511",
       "type": "file"
     },
     {
@@ -4734,19 +4788,25 @@
     {
       "executable": false,
       "path": "frontend/src/components/tabs/M3UChangesTab.test.tsx",
-      "sha256": "3e3c9d16187362ed16f2ac3072c6865be5971d5e9c4f239661136fe0f8a886b6",
+      "sha256": "a580a3445dc689fe7b6bd44e6643bc4207aad90feee6ad5a03b9e2917e4dd047",
       "type": "file"
     },
     {
       "executable": false,
       "path": "frontend/src/components/tabs/M3UChangesTab.tsx",
-      "sha256": "c74ca804f0df40bac1c86f666229d979095105779fdc425944c0b10f4dfd0c69",
+      "sha256": "b44df961d3b399c7bd94347670fefb5eae3b1ff9322e39db459c9d134dcfb088",
       "type": "file"
     },
     {
       "executable": false,
       "path": "frontend/src/components/tabs/M3UManagerTab.css",
       "sha256": "21dcc0a37ab93a3dde1c7ffc4a872346d81a3a5488f95f7a78e094924d15b93b",
+      "type": "file"
+    },
+    {
+      "executable": false,
+      "path": "frontend/src/components/tabs/M3UManagerTab.refreshAllToast.test.tsx",
+      "sha256": "429c54c9f864033884f5f95188c6925357e335d084dca9469b38db6432d589cc",
       "type": "file"
     },
     {
@@ -4758,7 +4818,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/tabs/M3UManagerTab.tsx",
-      "sha256": "308f83afb21bb5ade922fd0a05e57bf02ad0db59f06a3e712ad9037153fe6023",
+      "sha256": "3245a81deb4a76460bb063f69c781f7bc9cdaa193700b1d3ac1b84cadd34b193",
       "type": "file"
     },
     {
@@ -4770,13 +4830,13 @@
     {
       "executable": false,
       "path": "frontend/src/components/tabs/OperatorDashboard.test.tsx",
-      "sha256": "437cc8d60283f0537347c7218c9d293735405c92f78d516ffa6f9bc7936d2f0f",
+      "sha256": "d475249872acaa3797368b47f0965398af881b4dfc112c20dfa1cea72cf4a205",
       "type": "file"
     },
     {
       "executable": false,
       "path": "frontend/src/components/tabs/OperatorDashboard.tsx",
-      "sha256": "7e7f7c9f91ce900b6589ba16627955b300882ba19a88e4ef51af9f0d4489550e",
+      "sha256": "6103a7b540ad85ad32a7d6ff688d43a9ad7e1ab633642a06f89b4b0f048b5e51",
       "type": "file"
     },
     {
@@ -4878,7 +4938,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/tabs/SettingsTab.digest.test.tsx",
-      "sha256": "050c45dee4a36da1a1ff669ea322c62ffabade7eca04c94b523d7816a23e6991",
+      "sha256": "1a20dab4d0bc5c9bff6e74f055ed4fc4ec8e972f74cc38f8f4a88989e30d081d",
       "type": "file"
     },
     {
@@ -4896,7 +4956,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/tabs/SettingsTab.probeDeferred.test.tsx",
-      "sha256": "649724fa93a0077795d9cdcaa8bf098293188a9768a717fca37d90a068e90c39",
+      "sha256": "1e1b0ba84185713863c5ee3dde2e6b4b9e15bf8134b46bb288974d40b12bf1e1",
       "type": "file"
     },
     {
@@ -4925,8 +4985,14 @@
     },
     {
       "executable": false,
+      "path": "frontend/src/components/tabs/SettingsTab.toastNotifications.test.tsx",
+      "sha256": "c8df91b9c7da61226b5fdcac7bca8184a2c49510a299a22e9c960b69e63d0f25",
+      "type": "file"
+    },
+    {
+      "executable": false,
       "path": "frontend/src/components/tabs/SettingsTab.tsx",
-      "sha256": "fd8a76030c4d7079fd1f3e33dc2ac28e834f2dc27bb3e74b81decf317ee7b748",
+      "sha256": "8a4cdc92716d650d29bf9555e5ec826ee3342ea52583bb1c1a75c4a94587a84a",
       "type": "file"
     },
     {
@@ -5232,7 +5298,7 @@
     {
       "executable": false,
       "path": "frontend/src/hooks/useChannelPipelineExecution.ts",
-      "sha256": "fb06ce33794823ffdba67ff00bf595f18f75a9832c498f2b45262615ce386b68",
+      "sha256": "247c9aadeb61566458a73804b3b02bdf19acb966c362f3ea59a6d40a834bf890",
       "type": "file"
     },
     {
@@ -5381,6 +5447,18 @@
     },
     {
       "executable": false,
+      "path": "frontend/src/hooks/useM3URefreshWatch.test.ts",
+      "sha256": "6e0b42c6b169bb4001d8ac3e29199c2508791e0415dcc7d835af9cac4c61ca70",
+      "type": "file"
+    },
+    {
+      "executable": false,
+      "path": "frontend/src/hooks/useM3URefreshWatch.ts",
+      "sha256": "88195fd098b28d7e73e57806a7c93a2cb9218258a8450d40009af1f013beec52",
+      "type": "file"
+    },
+    {
+      "executable": false,
       "path": "frontend/src/hooks/useModal.ts",
       "sha256": "5b67be9fcd370b857f76a4e3bf26d0c6b0fa86de0f52fc92c93cf06f55a33bfe",
       "type": "file"
@@ -5508,7 +5586,7 @@
     {
       "executable": false,
       "path": "frontend/src/services/api.ts",
-      "sha256": "455a70cf4272757fc8004ddc7198fc3ab91cf9597709bca3faeabdf4c3c3687b",
+      "sha256": "e4f30a85149bd828cd0a39648c76300884cda75ecb9f960c710bfb50dbc68533",
       "type": "file"
     },
     {
@@ -5526,7 +5604,7 @@
     {
       "executable": false,
       "path": "frontend/src/services/channelPipelineApi.ts",
-      "sha256": "fca0a0f44531f758963d6295534572f63e6ebba98fb1d387715b98024527d550",
+      "sha256": "d0deaaf1aea2f1a51893959c6379b3b320a7e9a3c892bf78bf222eb2e137f77b",
       "type": "file"
     },
     {
@@ -5988,13 +6066,13 @@
     {
       "executable": false,
       "path": "frontend/src/utils/m3uAccountVisibility.test.ts",
-      "sha256": "c7eefdc1de0d93a35b2be6bdee34ff30646e558a588f34e85f4fbe9436a04cc3",
+      "sha256": "a4d3697ad1ce7aaeeaf663e0dcaaa11bf6b07be8c6377774c9c194b3624c1831",
       "type": "file"
     },
     {
       "executable": false,
       "path": "frontend/src/utils/m3uAccountVisibility.ts",
-      "sha256": "25ab38cdaa7e410de5bf09fdf364a7111a3ff3ef1fea984066f33d9b500af36d",
+      "sha256": "372f481b0558ccd6a8d2e9f7b06f9dda9298f0c41dbc0dec6d0015e668eafd1b",
       "type": "file"
     },
     {
@@ -6013,6 +6091,18 @@
       "executable": false,
       "path": "frontend/src/utils/openTaskEditor.ts",
       "sha256": "abc3f235a81e4741c3ccd37175e22b181c9b0a8a9bf5205e588b49e995ce7c4d",
+      "type": "file"
+    },
+    {
+      "executable": false,
+      "path": "frontend/src/utils/refreshAllTracker.test.ts",
+      "sha256": "bab652c91f74f52277dfdc2d890d775e3bbe46cf241c6541594cf19f36eb424c",
+      "type": "file"
+    },
+    {
+      "executable": false,
+      "path": "frontend/src/utils/refreshAllTracker.ts",
+      "sha256": "066343cb62f797b9d8b1a069bdd1cf950993ba372d2e0188ea4dc693ce0129a2",
       "type": "file"
     },
     {
@@ -6560,7 +6650,7 @@
     {
       "executable": false,
       "path": "mcp-server/tests/test_p2_channel_groups.py",
-      "sha256": "145038a9d90fbac8da7c2f261cafbf8533a2f32149e82bdc23e95740b899a74b",
+      "sha256": "48c837c6c0991c8204782cb9ac37149a1d426484166d45cf740fc9d205f94c26",
       "type": "file"
     },
     {
@@ -6650,7 +6740,7 @@
     {
       "executable": false,
       "path": "mcp-server/tests/test_tools.py",
-      "sha256": "0b4cf1b62004182b94593df54538ab94ba700db7161f6db1e653ea8dc565fdcd",
+      "sha256": "7fb7aed94e1bf92135ca738302dd35bf98bf436eafc4494a03d7713777eac1b1",
       "type": "file"
     },
     {
@@ -6722,7 +6812,7 @@
     {
       "executable": false,
       "path": "mcp-server/tools/channel_groups.py",
-      "sha256": "314d38d0155e5b332117550021220a09097d8ef324753cbfd5eab5a28b944f99",
+      "sha256": "d5b728244f1487593c5ece1483637255f0580d033c87a1606d0762b155c68171",
       "type": "file"
     },
     {
@@ -6764,7 +6854,7 @@
     {
       "executable": false,
       "path": "mcp-server/tools/epg.py",
-      "sha256": "e0b7bb3ca60d4dc6264d91e4c7d871875d6de2b35428ae3d4de38ad979c58007",
+      "sha256": "e3ea1889e3da281f17a307874f9575eaf166ae913773f4e207ef034b680cb93b",
       "type": "file"
     },
     {
@@ -7938,5 +8028,87 @@
     "previous_manifest_sha256": "ee58128abf265cec11dfa981e28b4362973ebcb2c711236792dedefdf6e3f765",
     "scope": "The Docker frontend builder moves to Node 22 and the frontend tests run on jsdom 31.0.1 with @testing-library/jest-dom 7.0.1 (enhancedchannelmanager-4ba6m: frontend/package.json, frontend/package-lock.json, the frontend test files frontend/src/components/channelPipeline/EventSyncRuleEditor.test.tsx and frontend/src/services/api.test.ts, frontend/src/test/setup.ts, and the new frontend/src/test/jsdomBlobBridge.ts with its test); the version touchpoints move; the Dockerfiles, the docs, the backend tests, the CHANGELOG and the SBOM are outside the inventoried trees.",
     "version": "0.18.2-0125"
+  },
+  "ux_batches_update": {
+    "added_files": [
+      "backend/container_diagnostics.py",
+      "frontend/src/App.m3uRefreshWatch.test.tsx",
+      "frontend/src/components/BackupRetentionFields.tsx",
+      "frontend/src/components/BulkEPGAssignModal.requiresReview.test.tsx",
+      "frontend/src/components/BulkEPGAssignModal.sharedLinks.test.tsx",
+      "frontend/src/components/ScheduledTasksSection.tokens.test.tsx",
+      "frontend/src/components/StickySectionNav.rename.test.tsx",
+      "frontend/src/components/TaskEditorModal.backupRetention.test.tsx",
+      "frontend/src/components/tabs/EPGManagerTab.refreshAllToast.test.tsx",
+      "frontend/src/components/tabs/M3UManagerTab.refreshAllToast.test.tsx",
+      "frontend/src/components/tabs/SettingsTab.toastNotifications.test.tsx",
+      "frontend/src/hooks/useM3URefreshWatch.test.ts",
+      "frontend/src/hooks/useM3URefreshWatch.ts",
+      "frontend/src/utils/refreshAllTracker.test.ts",
+      "frontend/src/utils/refreshAllTracker.ts"
+    ],
+    "base_commit": "90de419ae4f3de4a3ed6cd4c09c31401fa05d7d0",
+    "bead": "enhancedchannelmanager-1vm5r",
+    "changed_files": {
+      "backend/channel_group_delete.py": "8ec9b4cc83c75fccc2adc202358e32e2bbb102144944bb013f9ef58c31d07d60",
+      "backend/dispatcharr_client.py": "36fa8bc1f73a82bb9a5f5473aee1f8f0420efe520fb821452e4f243167cb7103",
+      "backend/epg_matching.py": "0bea78af1e66d5626fe34c6c566d1c2b25ded5e1090e313493fd0d10e7e2a120",
+      "backend/main.py": "7fa5d7a9bf32b8eb03255f9b96da048c4dc28956071db2e0660c21f6752b06c6",
+      "backend/routers/backup.py": "20404fdaf8c29eca5a07f1068d5895730320cc769c205913c6385941950df537",
+      "backend/routers/channel_groups.py": "1e9a619e18dc99952675e228c029622c609f07203eed70f769959c6e300cf9bf",
+      "backend/routers/channel_pipeline.py": "3ce1702d1c2db11f2200d8856af3a0e273b0604b81f286b57d4bd37905ac0ae9",
+      "backend/routers/channels.py": "e044a57814df3be285736df0864966cb941addf8c1ec2bc35b87a392f3b9dc40",
+      "backend/routers/epg.py": "28fcea84068b781520160d40278c243e6df0c3119b3798ad31860105bce104d1",
+      "backend/routers/health.py": "8b2db89eddf31021a73dcd7c352d8c963fec965ba5421ec0f6060ef7065cb89c",
+      "backend/routers/m3u.py": "dc0ce442441d0aee487980745ae89bc32b1f427a16a620a6fe9ee3696782090a",
+      "backend/tasks/channel_pipeline.py": "5c8fda9ee318482f808ffc868a22b1f04aa7304c6a61dc69761f8a8227850f06",
+      "backend/tasks/dbas_backup.py": "b28d331768c42ebb3a384eee88e9cb9ce5f86d5be71d6353f32c630d700f01a9",
+      "frontend/package.json": "eab37f74571a051c86139d4826d4f593c2a8260f2a5c62c2eef74cc24026dad1",
+      "frontend/src/App.tsx": "46a24eed4dc46e8e2b4894ddb3f84d60b788ec99d061269f1f425c3dd1c1cd7c",
+      "frontend/src/components/BulkEPGAssignModal.css": "44d7ad77892d3042daddf49e6ba10481e8981fcfe0fef40488951c40703a267a",
+      "frontend/src/components/BulkEPGAssignModal.tsx": "8f8113734b54f79e2edb817865a581c30b15e76cb4b26fa5b9e3d8535384cda1",
+      "frontend/src/components/CreatedChannelProfilesNotice.test.tsx": "c4643a4624b6c12e9b89d0ab6b96af316c4fbbd211afade95f059919cccf00a2",
+      "frontend/src/components/CreatedChannelProfilesNotice.tsx": "7e076bae8e86fa5bc02d24035d8cf5dafc135ed262a5552756ed5a7d2ba48a02",
+      "frontend/src/components/ScheduledTasksSection.css": "11f4937ab71b11349996985352df3875d3a097c14c4b644a8f4c621ce7c638f0",
+      "frontend/src/components/ScheduledTasksSection.tsx": "a56e72403d35dbd28250f4f77dc3cbcea17dffecdef638390f75cd3884b03eb3",
+      "frontend/src/components/StickySectionNav.tsx": "a394b5384f2fae8d629fdcbd3f49ac2fec2cda3db510c2a2bba9de8d105923aa",
+      "frontend/src/components/StreamsPane.normalization.test.tsx": "6efeb31e6742c9d49bb700f09f3d25a1a9d471063b1004333f90ddbc8f2bc133",
+      "frontend/src/components/StreamsPane.test.tsx": "beefdd1300473afb4ab8b8d4f8401a460c7005a22695ba607ff345518bbf05ad",
+      "frontend/src/components/StreamsPane.tsx": "18652583d28bf22085e550cc85113cd9d7c064d1e40cff8cb76a300df2dbba9c",
+      "frontend/src/components/TaskEditorModal.css": "6604a681415a5a1c0cfde23cf199d5a499fd035730616bbb47930ebd89586e67",
+      "frontend/src/components/TaskEditorModal.tsx": "f58cb7feaae2255fa63f0b6c4df0ffb3c4a98dc7a4d02b5c2ec55e4b91d0e257",
+      "frontend/src/components/channelPipeline/ChannelPipelineTab.test.tsx": "e761469c8b988a6a7a5623cb8f9d61cea52e17b358379bfd268770257602e326",
+      "frontend/src/components/channelPipeline/ChannelPipelineTab.tsx": "a7151f1ffe28f8b605dd783a8f8c26752ff654c7681c5013f592b3ec77d84c16",
+      "frontend/src/components/channelPipeline/ConditionEditor.test.tsx": "8783abfcf6c2e8c32e703b37e0a5916e4f7983873a6a5eb6257c6b50461036ff",
+      "frontend/src/components/channelPipeline/ConditionEditor.tsx": "a80b558d35598f4b9863f3d901de5ddfb7e506017637356110a57d3e6d73484c",
+      "frontend/src/components/channelPipeline/EventSyncPreviewPanel.css": "05ff12050bbacb8cdf8677e77372110c8897e79f61e84490d95b7b0d66b97f1a",
+      "frontend/src/components/channelPipeline/EventSyncPreviewPanel.test.tsx": "c92562b6aaca57fb387e5ce400edad1eb9fb21eb93f483b710e89e5407e83467",
+      "frontend/src/components/channelPipeline/EventSyncPreviewPanel.tsx": "8e7580a443baf1e5b76b2c0836a33ba1220f06cc1c6dd240c0e0f42dd3e76120",
+      "frontend/src/components/channelPipeline/EventSyncRuleEditor.test.tsx": "fc3df5fad2bd0ed8e390b21b71d8e781b80691bf1057ad96112ce64067c876e5",
+      "frontend/src/components/channelPipeline/EventSyncRuleEditor.tsx": "3bfb71a2178cc5da021d396bbe073b18229b132b0553ea3b50b2a67d930aedc6",
+      "frontend/src/components/tabs/ChannelManagerTab.test.tsx": "12091503dc1fb455c2567fe0065eeb77f4ccb6f1146f887bc2dae0325f5ac288",
+      "frontend/src/components/tabs/ChannelManagerTab.tsx": "90739abe0671ae7d24468aeff46ee84b116f35ebfaaba2fad5a4543c2c2cc4b6",
+      "frontend/src/components/tabs/EPGManagerTab.tsx": "909db84a979d89b0f55dd8a7ea450a269443148e2d0820bd59d236cc91df3b34",
+      "frontend/src/components/tabs/M3UChangesTab.test.tsx": "3e3c9d16187362ed16f2ac3072c6865be5971d5e9c4f239661136fe0f8a886b6",
+      "frontend/src/components/tabs/M3UChangesTab.tsx": "c74ca804f0df40bac1c86f666229d979095105779fdc425944c0b10f4dfd0c69",
+      "frontend/src/components/tabs/M3UManagerTab.tsx": "308f83afb21bb5ade922fd0a05e57bf02ad0db59f06a3e712ad9037153fe6023",
+      "frontend/src/components/tabs/OperatorDashboard.test.tsx": "437cc8d60283f0537347c7218c9d293735405c92f78d516ffa6f9bc7936d2f0f",
+      "frontend/src/components/tabs/OperatorDashboard.tsx": "7e7f7c9f91ce900b6589ba16627955b300882ba19a88e4ef51af9f0d4489550e",
+      "frontend/src/components/tabs/SettingsTab.digest.test.tsx": "050c45dee4a36da1a1ff669ea322c62ffabade7eca04c94b523d7816a23e6991",
+      "frontend/src/components/tabs/SettingsTab.probeDeferred.test.tsx": "649724fa93a0077795d9cdcaa8bf098293188a9768a717fca37d90a068e90c39",
+      "frontend/src/components/tabs/SettingsTab.tsx": "fd8a76030c4d7079fd1f3e33dc2ac28e834f2dc27bb3e74b81decf317ee7b748",
+      "frontend/src/hooks/useChannelPipelineExecution.ts": "fb06ce33794823ffdba67ff00bf595f18f75a9832c498f2b45262615ce386b68",
+      "frontend/src/services/api.ts": "455a70cf4272757fc8004ddc7198fc3ab91cf9597709bca3faeabdf4c3c3687b",
+      "frontend/src/services/channelPipelineApi.ts": "fca0a0f44531f758963d6295534572f63e6ebba98fb1d387715b98024527d550",
+      "frontend/src/utils/m3uAccountVisibility.test.ts": "c7eefdc1de0d93a35b2be6bdee34ff30646e558a588f34e85f4fbe9436a04cc3",
+      "frontend/src/utils/m3uAccountVisibility.ts": "25ab38cdaa7e410de5bf09fdf364a7111a3ff3ef1fea984066f33d9b500af36d",
+      "mcp-server/tests/test_p2_channel_groups.py": "145038a9d90fbac8da7c2f261cafbf8533a2f32149e82bdc23e95740b899a74b",
+      "mcp-server/tests/test_tools.py": "0b4cf1b62004182b94593df54538ab94ba700db7161f6db1e653ea8dc565fdcd",
+      "mcp-server/tools/channel_groups.py": "314d38d0155e5b332117550021220a09097d8ef324753cbfd5eab5a28b944f99",
+      "mcp-server/tools/epg.py": "e0b7bb3ca60d4dc6264d91e4c7d871875d6de2b35428ae3d4de38ad979c58007"
+    },
+    "previous_manifest_sha256": "e4b1f01edc8dff808772ece1fed83918acee26d9e72c3a72c5e7a3a0458f765d",
+    "scope": "Four reviewed UX batches combined: settings and scheduled tasks (enhancedchannelmanager-1vm5r DBAS backup retention in the task editor with a server-side age floor, -jwtl2 Scheduled Tasks colour and icon tokens, -70u0r.5 Toast Notifications rename, -0y596 section rail follows renamed sections, -02w5y container persistence and interpreter state behind auth via the new backend/container_diagnostics.py); Channel Pipeline and Event Sync (-du3pj dry-run vocabulary, -dpwds Dry Run as M3U Refresh with the refresh task's gates and scope, -2vv9i Review step scroll region, -e0mbg date-window validation focus); EPG and refresh (-k9e4y and -0r0w7 shared EPG link warning, -h2noa stream call-sign leads that are review-only, -hmr0e Refresh All completion toasts via the new frontend/src/utils/refreshAllTracker.ts); M3U and channels (-6qvts internal custom account hidden from pickers, -9vyuc singular forms, -3ot61 hidden-group delete reason, -0m06f.6.6 Mapped hidden empties groups, -0m06f.3.4.4 profile recovery notice focus, -3p7jg M3U refresh watch and backend completion poller via the new frontend/src/hooks/useM3URefreshWatch.ts); the version touchpoints move; the docs, the e2e specs, the backend tests, the CHANGELOG and the SBOM are outside the inventoried trees.",
+    "version": "0.18.2-0126"
   }
 }

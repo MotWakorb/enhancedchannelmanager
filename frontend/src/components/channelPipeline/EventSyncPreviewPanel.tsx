@@ -12,7 +12,7 @@
  * (docs/event_sync.md). Bands and dispositions render as text label + icon,
  * never color alone.
  */
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import type {
   EventSyncPreviewResponse,
   EventSyncStreamRow,
@@ -310,6 +310,8 @@ export function EventSyncPreviewPanel({
   stale = false,
 }: EventSyncPreviewPanelProps) {
   const [visibleCards, setVisibleCards] = useState(CARDS_PER_PAGE);
+  // Ids for the scrollable table regions' accessible names (bead 2vv9i).
+  const regionId = useId();
 
   return (
     <div className="event-sync-preview" data-testid="event-sync-preview">
@@ -439,7 +441,7 @@ export function EventSyncPreviewPanel({
 
           {preview.unmatched_streams.length > 0 && (
             <section className="event-sync-section" data-testid="event-sync-unmatched">
-              <h4>
+              <h4 id={`${regionId}-unmatched`}>
                 Unmatched secondary streams ({preview.unmatched_streams.length})
               </h4>
               <p className="form-hint">
@@ -450,7 +452,16 @@ export function EventSyncPreviewPanel({
                   : 'No master channel within the time window — events only a ' +
                     'secondary provider carries get no channel in this model.'}
               </p>
-              <div className="event-sync-table-wrap">
+              {/* bead 2vv9i: the table keeps its natural column widths and
+                  scrolls horizontally inside this wrap (the Review rail is
+                  narrow). A scroll container must be focusable and named so
+                  keyboard and screen-reader users can reach every column. */}
+              <div
+                className="event-sync-table-wrap"
+                role="region"
+                tabIndex={0}
+                aria-labelledby={`${regionId}-unmatched`}
+              >
                 <table>
                   <thead>
                     <tr>
@@ -508,7 +519,7 @@ export function EventSyncPreviewPanel({
               className="event-sync-section"
               data-testid="event-sync-would-promote"
             >
-              <h4>Would promote ({preview.promotion.would_promote})</h4>
+              <h4 id={`${regionId}-promote`}>Would promote ({preview.promotion.would_promote})</h4>
               <p className="form-hint">
                 Each entry becomes ONE ECM-managed channel in the target
                 group ({preview.promotion.would_create} new,{' '}
@@ -534,7 +545,12 @@ export function EventSyncPreviewPanel({
                   parsed identity.
                 </p>
               ) : (
-                <div className="event-sync-table-wrap">
+                <div
+                  className="event-sync-table-wrap"
+                  role="region"
+                  tabIndex={0}
+                  aria-labelledby={`${regionId}-promote`}
+                >
                   <table>
                     <thead>
                       <tr>

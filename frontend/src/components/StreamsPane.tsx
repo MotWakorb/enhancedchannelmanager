@@ -6,6 +6,7 @@ import { detectRegionalVariants, filterStreamsByTimezone, resolveCreateChannelNa
 import { naturalCompare } from '../utils/naturalSort';
 import { channelNumberInputError, parseChannelNumberInput } from '../utils/channelNumber';
 import { categorizeStreamGroups } from '../utils/streamGroupCategories';
+import { isDisplayableM3UAccount } from '../utils/m3uAccountVisibility';
 import { openInVLC } from '../utils/vlc';
 import { useCopyFeedback } from '../hooks/useCopyFeedback';
 import { useDropdown } from '../hooks/useDropdown';
@@ -553,6 +554,25 @@ export function StreamsPane({
       }
     });
 
+    // "Mapped hidden" emptied groups (GH #1022, bead 0m06f.6.6). A group is
+    // only known to be empty once ALL of its streams are loaded: an unloaded
+    // or partly loaded placeholder may still hold unmapped streams, so it
+    // stays. Loaded means the unfiltered rows for the group reach the API
+    // count (`loadStreamGroup` in App.tsx fetches every page of a group).
+    const hidingMapped = filteredStreams !== streams;
+    const loadedCounts = new Map<string, number>();
+    if (hidingMapped && !isSearching) {
+      streams.forEach((stream) => {
+        const groupName = stream.channel_group_name || 'Ungrouped';
+        loadedCounts.set(groupName, (loadedCounts.get(groupName) ?? 0) + 1);
+      });
+    }
+    const isKnownEmptyAfterHidingMapped = (name: string, visible: Stream[]) => {
+      if (!hidingMapped || visible.length > 0) return false;
+      const total = streamGroupCounts.get(name);
+      return total !== undefined && (loadedCounts.get(name) ?? 0) >= total;
+    };
+
     // Convert to sorted array of [name, streams] tuples
     // Filter out Ungrouped if hideUngroupedStreams is true
     // When searching, also filter out empty groups (no matching streams)
@@ -560,6 +580,7 @@ export function StreamsPane({
       .filter(([name, streams]) => {
         if (hideUngroupedStreams && name === 'Ungrouped') return false;
         if (isSearching && streams.length === 0) return false;
+        if (isKnownEmptyAfterHidingMapped(name, streams)) return false;
         return true;
       })
       .sort(([a], [b]) => {
@@ -567,7 +588,7 @@ export function StreamsPane({
         if (b === 'Ungrouped') return -1;
         return naturalCompare(a, b);
       });
-  }, [filteredStreams, hideUngroupedStreams, streamGroups, isSearching, selectedStreamGroups]);
+  }, [filteredStreams, streams, streamGroupCounts, hideUngroupedStreams, streamGroups, isSearching, selectedStreamGroups]);
 
   // Compute streams in display order (flattened array for selection)
   // This must be computed before useSelection so shift-click works correctly
@@ -747,6 +768,10 @@ export function StreamsPane({
   // Determine if we're using multi-select mode
   const useMultiSelectProviders = !!onSelectedProvidersChange;
   const useMultiSelectGroups = !!onSelectedStreamGroupsChange;
+
+  // Provider filter options hide the internal "custom" account (bead 6qvts).
+  // Id-to-name lookups keep using the unfiltered `providers` list.
+  const filterableProviders = useMemo(() => providers.filter(isDisplayableM3UAccount), [providers]);
 
   // Enabled/visible channel groups offered by the "Create in…" menu — same
   // filter the deleted right-click submenu applied (bead zwhw4).
@@ -2330,7 +2355,7 @@ export function StreamsPane({
                   <div className="filter-dropdown-actions">
                     <button
                       className="filter-dropdown-action"
-                      onClick={() => onSelectedProvidersChange!(providers.map((p) => p.id))}
+                      onClick={() => onSelectedProvidersChange!(filterableProviders.map((p) => p.id))}
                     >
                       Select All
                     </button>
@@ -2342,7 +2367,7 @@ export function StreamsPane({
                     </button>
                   </div>
                   <div className="filter-dropdown-options">
-                    {providers.map((provider) => (
+                    {filterableProviders.map((provider) => (
                       <label key={provider.id} className="filter-dropdown-option">
                         <input
                           type="checkbox"
@@ -2371,7 +2396,7 @@ export function StreamsPane({
               className="streams-filter-select"
               options={[
                 { value: '', label: 'All Providers' },
-                ...providers.map((provider) => ({
+                ...filterableProviders.map((provider) => ({
                   value: String(provider.id),
                   label: provider.name,
                 })),
@@ -2828,8 +2853,10 @@ export function StreamsPane({
                   : isFromGroup
                     ? `Create Channels from "${bulkCreateGroup!.name}"`
                     : isFromMultipleGroups
-                      ? `Create Channels from ${bulkCreateGroups.length} Groups`
-                      : `Create Channels from ${streamsToCreate.length} Selected Streams`
+                      ? `Create Channels from ${bulkCreateGroups.length} Group${bulkCreateGroups.length !== 1 ? 's' : ''}`
+                      : streamsToCreate.length === 1
+                        ? 'Create Channel from 1 Selected Stream'
+                        : `Create Channels from ${streamsToCreate.length} Selected Streams`
                 }
               </h3>
               <button className="modal-close-btn" onClick={closeBulkCreateModal} aria-label="Close" title="Close">
@@ -2859,7 +2886,7 @@ export function StreamsPane({
                   <div className="multi-group-info">
                     <span className="material-icons">folder_copy</span>
                     <span>
-                      <strong>{bulkCreateGroups.length}</strong> groups selected: {bulkCreateGroups.map(g => g.name).join(', ')}
+                      <strong>{bulkCreateGroups.length}</strong> group{bulkCreateGroups.length !== 1 ? 's' : ''} selected: {bulkCreateGroups.map(g => g.name).join(', ')}
                     </span>
                   </div>
                   <label className="form-label">Channel Group Creation</label>
@@ -3008,6 +3035,8 @@ export function StreamsPane({
                         const endNum = startNum + (bulkCreateStats.channelCount - 1) * increment;
                         // Format end number to match decimal places of start
                         const endNumStr = hasDecimal ? endNum.toFixed(1) : Math.floor(endNum).toString();
+                        // One channel is one number, not a range (bead 9vyuc).
+                        if (bulkCreateStats.channelCount === 1) return `Channel ${bulkCreateStartingNumber}`;
                         return `Channels ${bulkCreateStartingNumber} - ${endNumStr}`;
                       })()}
                     </div>
@@ -3269,7 +3298,9 @@ export function StreamsPane({
                             />
                             <span>{profile.name}</span>
                             <span className="profile-channel-count">
-                              ({profile.channels.length > 0 ? profile.channels.length : 'all'} channels)
+                              ({profile.channels.length === 0
+                                ? 'all channels'
+                                : `${profile.channels.length} channel${profile.channels.length !== 1 ? 's' : ''}`})
                             </span>
                           </label>
                         ))}
@@ -3559,7 +3590,9 @@ export function StreamsPane({
                     <span className="material-icons">add</span>
                     {!bulkCreateStats.resolved
                       ? 'Resolving names...'
-                      : isManualEntry ? 'Create Channel' : `Create ${bulkCreateStats.channelCount} Channels`}
+                      : isManualEntry
+                        ? 'Create Channel'
+                        : `Create ${bulkCreateStats.channelCount} Channel${bulkCreateStats.channelCount !== 1 ? 's' : ''}`}
                   </>
                 )}
               </button>

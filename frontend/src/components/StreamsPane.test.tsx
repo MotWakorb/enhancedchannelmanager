@@ -583,7 +583,7 @@ describe('StreamsPane create-in menu replaces the right-click context menu (bead
     // whole replacement flow completed without a single pointer event on
     // the selection surface.
     expect(
-      screen.getByRole('heading', { name: /Create Channels from 1 Selected Stream/i })
+      screen.getByRole('heading', { name: /Create Channel from 1 Selected Stream/i })
     ).toBeInTheDocument();
     expect(screen.getByRole('radio', { name: /Create new group/i })).toBeChecked();
   });
@@ -666,7 +666,7 @@ describe('StreamsPane create-in menu replaces the right-click context menu (bead
       expect(candidatesSpy).toHaveBeenCalledWith('US News Stream 1', '11');
       // Empty candidate list falls through to the bulk-create modal.
       expect(
-        await screen.findByRole('heading', { name: /Create Channels from 1 Selected Stream/i })
+        await screen.findByRole('heading', { name: /Create Channel from 1 Selected Stream/i })
       ).toBeInTheDocument();
     });
 
@@ -890,5 +890,124 @@ describe('StreamsPane catch-up badge (bead enhancedchannelmanager-sy1sz)', () =>
     expect(badge).not.toBeInTheDocument();
     // Flag is authoritative — is_catchup:false wins even with catchup_days:5.
     expect((plainRow as HTMLElement).querySelector('.catchup-badge')).not.toBeInTheDocument();
+  });
+});
+
+// GH #1022 / bead enhancedchannelmanager-0m06f.6.6: with "Mapped hidden" on, a
+// group with zero visible streams is omitted, but only once its streams are
+// known. A group that is not loaded (or only partly loaded) is not empty.
+describe('StreamsPane hides groups emptied by "Mapped hidden" (GH #1022, bead enhancedchannelmanager-0m06f.6.6)', () => {
+  const HIDE_STREAMS: Stream[] = [
+    makeStream({ id: 1, name: 'CA Doc Mapped', channel_group_name: 'CA | Documentary' }),
+    makeStream({ id: 3, name: 'UK Sports Mapped', channel_group_name: 'UK | Sports' }),
+    makeStream({ id: 4, name: 'US News Unmapped', channel_group_name: 'US | News' }),
+  ];
+  const HIDE_GROUPS: StreamGroupInfo[] = [
+    { name: 'CA | Documentary', count: 3 }, // partly loaded: 1 of 3
+    { name: 'UK | Sports', count: 1 }, // fully loaded, all mapped
+    { name: 'US | News', count: 1 }, // fully loaded, unmapped
+    { name: 'Lazy Group', count: 5 }, // not loaded at all
+  ];
+  const MAPPED = new Set([1, 3]);
+
+  function renderHidePane(overrides: Partial<React.ComponentProps<typeof StreamsPane>> = {}) {
+    return renderPane({ streams: HIDE_STREAMS, streamGroups: HIDE_GROUPS, mappedStreamIds: MAPPED, ...overrides });
+  }
+
+  function groupHeaderNames() {
+    return Array.from(document.querySelectorAll('.stream-group-header .group-name')).map((el) => el.textContent?.trim());
+  }
+
+  it('omits a fully loaded group whose every stream is mapped', async () => {
+    const user = userEvent.setup();
+    renderHidePane();
+    await user.click(screen.getByRole('button', { name: /Hide mapped/ }));
+    await user.click(screen.getByRole('button', { name: /Expand all groups/i }));
+
+    expect(groupHeaderNames()).not.toContain('UK | Sports');
+    expect(groupHeaderNames()).toContain('US | News');
+  });
+
+  it('keeps a group that is not loaded yet, or only partly loaded, rather than treating it as empty', async () => {
+    const user = userEvent.setup();
+    renderHidePane();
+    await user.click(screen.getByRole('button', { name: /Hide mapped/ }));
+    await user.click(screen.getByRole('button', { name: /Expand all groups/i }));
+
+    expect(groupHeaderNames()).toContain('Lazy Group');
+    expect(groupHeaderNames()).toContain('CA | Documentary');
+  });
+
+  it('restores the group, still expanded, when Mapped hidden is turned off', async () => {
+    const user = userEvent.setup();
+    renderHidePane();
+    await user.click(screen.getByRole('button', { name: /Expand all groups/i }));
+    await user.click(screen.getByRole('button', { name: /Hide mapped/ }));
+    expect(groupHeaderNames()).not.toContain('UK | Sports');
+
+    await user.click(screen.getByRole('button', { name: /Mapped hidden/ }));
+
+    expect(groupHeaderNames()).toContain('UK | Sports');
+    expect(screen.getByText('UK Sports Mapped')).toBeInTheDocument();
+  });
+
+  it('shows every group when Mapped hidden is off', async () => {
+    const user = userEvent.setup();
+    renderHidePane();
+    await user.click(screen.getByRole('button', { name: /Expand all groups/i }));
+
+    // "Lazy Group" has no prefix, so it sits in the trailing "Other" category.
+    expect(groupHeaderNames()).toEqual(['CA | Documentary', 'UK | Sports', 'US | News', 'Lazy Group']);
+  });
+
+  it('combines with search: a group whose only matches are mapped is omitted', async () => {
+    const user = userEvent.setup();
+    renderHidePane({ searchTerm: 'Sports' });
+    await user.click(screen.getByRole('button', { name: /Hide mapped/ }));
+
+    expect(groupHeaderNames()).not.toContain('UK | Sports');
+  });
+});
+
+// PO decision 2026-08-19: Dispatcharr's internal "custom" account is
+// filtered from every list/select surface (bead enhancedchannelmanager-6qvts).
+describe('StreamsPane provider filter hides the internal "custom" account (bead enhancedchannelmanager-6qvts)', () => {
+  const PROVIDERS_WITH_CUSTOM = [
+    { id: 1, name: 'custom', is_active: true },
+    { id: 2, name: 'Real Provider', is_active: true },
+    { id: 3, name: 'Second Provider', is_active: true },
+  ] as unknown as M3UAccount[];
+
+  it('omits it from the single-select provider options', async () => {
+    const user = userEvent.setup();
+    renderPane({ providers: PROVIDERS_WITH_CUSTOM });
+
+    await user.click(screen.getByRole('button', { name: /All Providers/ }));
+
+    const listbox = await screen.findByRole('listbox');
+    const optionNames = within(listbox).getAllByRole('option').map((o) => o.textContent?.trim());
+    expect(optionNames).toEqual(['All Providers', 'Real Provider', 'Second Provider']);
+  });
+
+  it('omits it from the multi-select checkbox list', async () => {
+    const user = userEvent.setup();
+    renderPane({ providers: PROVIDERS_WITH_CUSTOM, selectedProviders: [], onSelectedProvidersChange: vi.fn() });
+
+    await user.click(screen.getByRole('button', { name: /All Providers/ }));
+
+    expect(screen.getByRole('checkbox', { name: 'Real Provider' })).toBeInTheDocument();
+    expect(screen.getByRole('checkbox', { name: 'Second Provider' })).toBeInTheDocument();
+    expect(screen.queryByRole('checkbox', { name: 'custom' })).not.toBeInTheDocument();
+  });
+
+  it('does not include it in Select All', async () => {
+    const user = userEvent.setup();
+    const onSelectedProvidersChange = vi.fn();
+    renderPane({ providers: PROVIDERS_WITH_CUSTOM, selectedProviders: [], onSelectedProvidersChange });
+
+    await user.click(screen.getByRole('button', { name: /All Providers/ }));
+    await user.click(screen.getByRole('button', { name: 'Select All' }));
+
+    expect(onSelectedProvidersChange).toHaveBeenCalledWith([2, 3]);
   });
 });

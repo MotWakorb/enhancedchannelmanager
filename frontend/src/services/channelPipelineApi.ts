@@ -247,12 +247,15 @@ export async function getTemplateVariables(): Promise<TemplateVariableSchema[]> 
 export async function runChannelPipeline(options?: {
   dryRun?: boolean;
   ruleIds?: number[];
+  /** Dry run only: predict AS the unattended M3U refresh (dpwds, GH #1018). */
+  previewTrigger?: 'm3u_refresh';
 }): Promise<RunPipelineEnqueuedResponse> {
   return fetchJson<RunPipelineEnqueuedResponse>(`${API_BASE}/channel-pipeline/run`, {
     method: 'POST',
     body: JSON.stringify({
       dry_run: options?.dryRun ?? false,
       rule_ids: options?.ruleIds,
+      preview_trigger: options?.previewTrigger,
     }),
   });
 }

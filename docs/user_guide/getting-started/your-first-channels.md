@@ -67,14 +67,19 @@ on). You rarely want every group synced.
 
 **Result:** The modal closes and ECM starts re-pulling streams for only the
 groups you enabled. You don't need a separate manual refresh right after
-this step, but convergence is not instant: on a large account it can take
-on the order of tens of minutes, with no progress indication beyond the
-account row staying **Ready**. Until it settles, the Streams panel can keep
-showing streams from groups you just disabled, and the Create Channel
-dialog's group dropdown can transiently list provider stream groups it will
-later exclude. Both resolve on their own once the cleanup finishes. This is
-expected, not a sign that group selection failed. Give it time before
-concluding something is stuck.
+this step, but convergence is not instant. While Dispatcharr is still
+importing the playlist, Channel Manager shows **M3U refresh in progress for**
+*your account* above the Streams panel. When the import finishes, ECM
+reloads the stream list, the group counts and the channel groups, bypassing
+its own cache. Until then the Streams panel can keep showing streams from
+groups you just disabled, and the Create Channel dialog's group dropdown can
+transiently list provider stream groups it will later exclude. This is
+expected, not a sign that group selection failed.
+
+If streams from disabled groups are still listed after the in-progress line
+has gone, Dispatcharr may still be removing them. Click **Refresh streams
+from Dispatcharr** (the circular arrow beside the **Streams** heading) to
+reload the group list and counts again.
 
 ### 4. Refresh the M3U account
 

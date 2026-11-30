@@ -524,13 +524,21 @@ Two consequences for a caller:
 
 Two outcomes, distinguished by `status`, and only one of them deletes anything.
 
-**A group with M3U sync settings is hidden, not deleted**, so that the sync keeps working:
+**A group with any M3U account association is hidden, not deleted.** The association does not need auto-sync on: an enabled or disabled association with `auto_channel_sync` off hides the group too, because Dispatcharr itself refuses to delete a group with M3U account associations. The answer names the association that blocked the delete (bead `enhancedchannelmanager-3ot61`; before it, the message said "M3U sync active" whatever the sync flag was):
 
 ```json
-{ "status": "hidden", "message": "Group hidden (M3U sync active)" }
+{
+  "status": "hidden",
+  "message": "Group hidden, not deleted: it is associated with M3U account 'HD Homerun'. Dispatcharr does not delete a group that an M3U account is associated with. It can be deleted once no M3U account is associated with it.",
+  "m3u_account_id": 11,
+  "m3u_account_name": "HD Homerun",
+  "auto_channel_sync": false
+}
 ```
 
-**A group without M3U sync is deleted.** Dispatcharr refuses to delete a group that still holds channels and refuses a null `channel_group_id`, so ECM first moves the members to the fallback group, `Default Group` (`UNGROUPED_TARGET_GROUP_NAME` in `backend/channel_group_reparent.py`), and then deletes the empty group:
+When several accounts are associated with the group, the fields name one of them, chosen as `get_all_m3u_group_settings` collapses the rows: an account with auto-sync on first, then one whose association has a non-empty `channel_profile_ids` selection, then the lowest account id. With auto-sync on, the message says `(auto-sync on)` after the account name.
+
+**A group with no M3U account association is deleted.** Dispatcharr refuses to delete a group that still holds channels and refuses a null `channel_group_id`, so ECM first moves the members to the fallback group, `Default Group` (`UNGROUPED_TARGET_GROUP_NAME` in `backend/channel_group_reparent.py`), and then deletes the empty group:
 
 ```json
 { "status": "deleted", "channels_moved": 3, "journalRowsUnwritten": 0 }
@@ -539,6 +547,10 @@ Two outcomes, distinguished by `status`, and only one of them deletes anything.
 | Field | Type | Meaning |
 |-|-|-|
 | `status` | str | `deleted` or `hidden` |
+| `message` | str | Why the group was hidden, naming the associated account. `hidden` outcome only |
+| `m3u_account_id` | int or null | The associated M3U account. `hidden` outcome only |
+| `m3u_account_name` | str | That account's name, empty when unknown. `hidden` outcome only |
+| `auto_channel_sync` | bool | Whether that association has auto-sync on. `hidden` outcome only |
 | `channels_moved` | int | Members reparented to the fallback group before the delete. `deleted` outcome only |
 | `journalRowsUnwritten` | int | Journal rows this request could not write. Always present on the `deleted` outcome, `0` normally. See [`journalRowsUnwritten`](#journalrowsunwritten-the-write-landed-the-audit-trail-did-not) |
 
@@ -1094,6 +1106,7 @@ or digest notifications.
 | `GET /api/epg/data` | Search EPG data (paginated) |
 | `GET /api/epg/data/{id}` | Get individual EPG data entry |
 | `GET /api/epg/grid` | Get EPG program grid for guide view |
+| `POST /api/epg/match` | Match channels to EPG rows (`{"channel_ids", "epg_source_ids"}`); returns `exact` / `multiple` / `none` buckets, a `summary`, and `shared_epg_links` (selected channels already sharing one `epg_data_id`). Each match carries `match_source`: `"name"`, or `"stream_call_sign"` for a lead seeded only by a call sign on the channel's streams. A channel whose best match is such a lead has `requires_review: true` and is always in `multiple`, never `exact`, even as the only candidate; clients must not auto-assign it. Responses are cached for 5 minutes; the cache is dropped on EPG source changes and on any channel write ECM makes that sets `epg_data_id` or deletes a channel. Writes made outside ECM (Dispatcharr's own UI or API) are not seen, so a match can show the old links for up to 5 minutes after one |
 | `GET /api/epg/lcn` | Get LCN (Logical Channel Number) for a TVG-ID |
 | `POST /api/epg/lcn/batch` | Batch LCN lookup for multiple TVG-IDs |
 | `POST /api/epg/migration/preview` | Build a signed, non-mutating XMLTV/Schedules Direct migration preview |
@@ -1687,6 +1700,20 @@ A predicted deferral appears as:
 `preview_trigger` without `dry_run: true`, or with any value other than
 `m3u_refresh`, is rejected with 422.
 
+On `POST /run` a refresh preview without `rule_ids` is scoped to the rules the
+unattended refresh executes: enabled standard rules with `run_on_refresh`, and
+enabled Event Sync rules with `auto_run: true`, each inside its active date
+window (the same selector the refresh task uses). The `202` body then includes
+the resolved `rule_ids`. When no rule qualifies the request is refused with
+`409` and `detail.code = "no_refresh_rules"`; it never falls back to running
+every enabled rule. An empty `rule_ids` list is scoped the same way as an
+omitted one. The preview also honours the refresh task's own gates: if the
+auto-creation task is disabled, or run-on-refresh is suppressed (tripped
+circuit breaker or `ECM_DISABLE_RUN_ON_REFRESH`), it is refused with `409` and
+`detail.code = "refresh_suppressed"` and a readable reason; and if the task is
+limited to specific M3U accounts, the preview is limited to the same accounts.
+A non-empty `rule_ids` list is honoured as given, without these gates.
+
 On a dry run, `pending_merges_added`, `pending_merge_stream_count` and
 `pending_merge_deferred` are **predicted** counts, not applied work: nothing was
 queued or deferred. Treat them as live-run counters only when `mode` is not
@@ -2249,5 +2276,6 @@ See the [user guide](user_guide/backup-restore/configure-cloud-destinations.md) 
 
 | Endpoint | Description |
 |-|-|
-| `GET /api/health` | Health check |
+| `GET /api/health` | Liveness check (public, no subsystem probing). Returns `status`, `service`, `version`, `release_channel` and `git_commit` only. |
+| `GET /api/health/container` | Container diagnostics for the Dashboard's ECM service card. **Authenticated** (any signed-in user, admin not required; deliberately not in `AUTH_EXEMPT_PATHS`, because `memory` or `layer` marks instances that reset to first-run on restart). Returns two classifications and nothing else, never a path, mount source, filesystem type or environment value: `config_storage` is `volume` (disk-backed mount, data persists), `memory` (`tmpfs` or `ramfs`, data is lost on restart), `layer` (no mount, data is lost when the container is recreated) or `unknown` (the mount table could not be read, or the diagnostic failed); `interpreter` is `image_venv` (running in the image's `/opt/venv`), `other` or `unknown` (the diagnostic failed). Computed from `/proc/self/mountinfo` and `sys.prefix` once per process, with the same rules as the entrypoint's `config_dir_storage`. |
 | `GET /api/debug/request-rates` | Request rate statistics (diagnostics) |

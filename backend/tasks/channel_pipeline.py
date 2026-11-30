@@ -54,6 +54,60 @@ def _run_on_refresh_suppressed() -> tuple[bool, str]:
     return False, ""
 
 
+def _query_refresh_rules(session):
+    """The rules the unattended M3U-refresh run executes (ADR-011).
+
+    Returns ``(standard_rules, event_sync_candidates, event_sync_rules)``.
+    Two DISJOINT sets ride the refresh path:
+
+    * Standard rules: enabled AND ``run_on_refresh=True`` (Q2). The query
+      excludes every event_sync rule, even one with ``run_on_refresh`` set,
+      because that flag is not the event_sync opt-in.
+    * event_sync rules (ti939.3.1): enabled AND the config carries the
+      EXPLICIT ``auto_run=true`` opt-in. The flag lives inside the JSON config
+      column, so candidates are selected by SQL (``event_sync_config IS NOT
+      NULL``) and the flag is read in Python; only the literal True opts in.
+
+    Both sets honor the rule's active UTC date window. The engine's per-rule
+    trigger gate (``event_sync_trigger_allowed``) is a second, independent
+    layer. Shared by the live refresh task and the ``preview_trigger:
+    m3u_refresh`` dry run (dpwds), so the preview scopes to exactly the rules
+    the refresh executes.
+    """
+    from models import ChannelPipelineRule
+
+    today = datetime.utcnow().date()
+    active_window = (
+        or_(ChannelPipelineRule.active_from.is_(None),
+            ChannelPipelineRule.active_from <= today),
+        or_(ChannelPipelineRule.active_until.is_(None),
+            ChannelPipelineRule.active_until >= today),
+    )
+    rules_to_run = session.query(ChannelPipelineRule).filter(
+        ChannelPipelineRule.enabled == True,
+        ChannelPipelineRule.run_on_refresh == True,
+        ChannelPipelineRule.event_sync_config.is_(None),
+        *active_window,
+    ).all()
+    event_sync_candidates = session.query(ChannelPipelineRule).filter(
+        ChannelPipelineRule.enabled == True,
+        ChannelPipelineRule.event_sync_config.isnot(None),
+        *active_window,
+    ).all()
+    event_sync_to_run = [
+        r for r in event_sync_candidates
+        if (r.get_event_sync_config() or {}).get("auto_run") is True
+    ]
+    return rules_to_run, event_sync_candidates, event_sync_to_run
+
+
+def select_refresh_eligible_rules(session) -> tuple[list[int], list[str]]:
+    """``(rule_ids, rule_names)`` an M3U refresh would execute right now."""
+    standard, _candidates, event_sync = _query_refresh_rules(session)
+    rules = list(standard) + list(event_sync)
+    return [r.id for r in rules], [r.name for r in rules]
+
+
 @register_task
 class ChannelPipelineTask(TaskScheduler):
     """
@@ -312,28 +366,9 @@ class ChannelPipelineTask(TaskScheduler):
         self._set_progress(status="loading_rules")
         session = get_session()
         try:
-            today = datetime.utcnow().date()
-            active_window = (
-                or_(ChannelPipelineRule.active_from.is_(None),
-                    ChannelPipelineRule.active_from <= today),
-                or_(ChannelPipelineRule.active_until.is_(None),
-                    ChannelPipelineRule.active_until >= today),
+            rules_to_run, event_sync_candidates, event_sync_to_run = (
+                _query_refresh_rules(session)
             )
-            rules_to_run = session.query(ChannelPipelineRule).filter(
-                ChannelPipelineRule.enabled == True,
-                ChannelPipelineRule.run_on_refresh == True,
-                ChannelPipelineRule.event_sync_config.is_(None),
-                *active_window,
-            ).all()
-            event_sync_candidates = session.query(ChannelPipelineRule).filter(
-                ChannelPipelineRule.enabled == True,
-                ChannelPipelineRule.event_sync_config.isnot(None),
-                *active_window,
-            ).all()
-            event_sync_to_run = [
-                r for r in event_sync_candidates
-                if (r.get_event_sync_config() or {}).get("auto_run") is True
-            ]
             rule_ids = (
                 [r.id for r in rules_to_run]
                 + [r.id for r in event_sync_to_run]

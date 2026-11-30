@@ -351,6 +351,20 @@
   border-color: var(--accent-primary);
 }
 
+.task-editor-modal .retention-item input[type="number"]:focus-visible {
+  outline: 2px solid var(--accent-primary);
+  outline-offset: 2px;
+}
+
+.task-editor-modal .retention-item input[aria-invalid="true"] {
+  border-color: var(--danger-text);
+}
+
+.task-editor-modal .form-hint.form-hint-error {
+  display: block;
+  color: var(--danger-text);
+}
+
 /* .spinning is defined in shared/common.css */
 
 /* Schedule editor nested modal */

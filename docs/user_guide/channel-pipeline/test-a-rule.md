@@ -32,10 +32,14 @@ changed. A dry run only ever reads streams and evaluates conditions.
 ![Rules table and Execution History showing a completed Dry Run entry reading "126 matched, 124 created, 2 skipped"](../../images/user_guide/channel-pipeline/2-execution-history-dry-run.png)
 
 - **A non-zero match count** means the rule's conditions found streams that
-  qualify. A completed dry run breaks this down further (e.g. *"126
-  matched, 124 created, 2 skipped"*), using the same wording a live run
-  would use for its real result.
-- **Read "created" as "would create," not "created."** A dry run performs
+  qualify. A completed dry run breaks this down further (e.g. *"126 would
+  match, 124 would create, 2 would skip"*). A live run reports the same
+  counts as actual outcomes (*"126 matched, 124 created, 2 skipped"*).
+  Execution Details uses the same split: a dry run labels each count as a
+  prediction (*"Channels That Would Be Created"*), a live run states what
+  happened (*"Channels Created"*). The screenshot above was captured before
+  this wording change and shows the older dry-run phrasing.
+- **"Would create" means nothing was created.** A dry run performs
   zero writes. This is enforced the same way for both the per-rule Test
   button and the pipeline-wide **Dry Run** toolbar button. The counts in a
   dry-run result describe what a live Run would do if you ran it right now
@@ -70,6 +74,27 @@ button (there is no menu to open it from; it sits alongside Run, Import,
 Export, and Pipeline Debug Bundle, always visible), which previews every
 enabled rule together in one pass. This is useful when rule order and
 interaction matter, not just one rule in isolation.
+
+### Dry Run as M3U Refresh
+
+The toolbar has a second preview button next to **Dry Run**: **Dry Run as M3U
+Refresh**. Both are dry runs and neither changes anything. They answer
+different questions:
+
+| | Dry Run | Dry Run as M3U Refresh |
+|-|-|-|
+| **Predicts** | A manual **Run** | The automatic run that follows an M3U refresh |
+| **Rules it runs** | Every enabled rule | Only rules with **Run on M3U refresh** turned on, plus Event Sync rules opted into auto-run, each inside its active date window |
+| **Pending merges** | Never predicts a deferral, because a manual Run never waits on the Pending Merges queue | Predicts the streams the refresh would hold back behind a pending merge instead of creating a channel |
+| **History row shows** | Mode **Dry Run**, trigger manual | Mode **Dry Run**, trigger `m3u_refresh` |
+
+Use it when you want to know what the next refresh will do, especially
+whether streams will wait in Pending Merges (see [Previewing what the next
+M3U refresh will defer](../channels-streams/stream-dedup.md#previewing-what-the-next-m3u-refresh-will-defer)).
+Everything it reports is a prediction. If no enabled rule is set to run on
+M3U refresh, or the refresh would not run right now (the auto-creation task is
+disabled, or the circuit breaker is tripped), the button shows the reason and
+starts no run. If the task is limited to certain M3U accounts, so is the preview.
 
 ## Going deeper
 

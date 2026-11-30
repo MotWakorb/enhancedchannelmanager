@@ -159,6 +159,45 @@ interface EventSyncTotals {
   capped: boolean;
 }
 
+/**
+ * enhancedchannelmanager-dpwds: help text for the toolbar "Dry Run as M3U
+ * Refresh" control. States how it differs from the plain Dry Run.
+ */
+const DRY_RUN_REFRESH_HELP =
+  'Predicts what the automatic run after an M3U refresh would do. It runs only the rules ' +
+  'set to run on refresh (plus Event Sync auto-run rules), and shows streams that would be ' +
+  'held back by a pending merge instead of creating a channel. The plain Dry Run previews a ' +
+  'manual run of every enabled rule, which never waits on pending merges. A dry run never changes anything.';
+
+/**
+ * enhancedchannelmanager-du3pj: result wording per run mode for the standard
+ * (non-Event-Sync) history row and Execution Details. A dry run changes
+ * nothing, so every outcome count reads as a prediction ("would create");
+ * a live run states what actually happened. "Streams Evaluated" is a real
+ * count in both modes and is not listed here. Mirrors the mode-keyed
+ * COUNT_LABELS pattern in RestoreCompleteSummary.tsx.
+ */
+type StandardResultMode = 'dry_run' | 'execute';
+const STANDARD_RESULT_WORDS: Record<StandardResultMode, {
+  matched: string; merged: string; created: string; skipped: string; excluded: string;
+}> = {
+  execute: { matched: 'matched', merged: 'merged', created: 'created', skipped: 'skipped', excluded: 'excluded' },
+  dry_run: { matched: 'would match', merged: 'would merge', created: 'would create', skipped: 'would skip', excluded: 'would exclude' },
+};
+const STANDARD_DETAIL_LABELS: Record<StandardResultMode, {
+  matched: string; created: string; updated: string; groups: string; skipped: string; excluded: string;
+}> = {
+  execute: {
+    matched: 'Streams Matched:', created: 'Channels Created:', updated: 'Channels Updated:',
+    groups: 'Groups Created:', skipped: 'Streams Skipped:', excluded: 'Streams Excluded:',
+  },
+  dry_run: {
+    matched: 'Streams That Would Match:', created: 'Channels That Would Be Created:',
+    updated: 'Channels That Would Be Updated:', groups: 'Groups That Would Be Created:',
+    skipped: 'Streams That Would Be Skipped:', excluded: 'Streams That Would Be Excluded:',
+  },
+};
+
 /** Sum the per-rule event_sync summaries; null when there is no event_sync activity. */
 function aggregateEventSyncSummary(
   summaries: EventSyncExecutionSummary[] | undefined | null,
@@ -694,6 +733,7 @@ export function ChannelPipelineTab() {
     dryRun: boolean = false,
     ruleIds?: number[],
     selected: boolean = false,
+    previewTrigger?: 'm3u_refresh',
   ): Promise<boolean> => {
     try {
       // bd-enfsy: runPipelineApi now polls the backend until the execution
@@ -703,7 +743,7 @@ export function ChannelPipelineTab() {
       // so the success message only quotes the persisted channels_created
       // figure now. Detail-level orphan counts are still visible via the
       // Execution History pane (which fetches the full execution).
-      const response = await runPipelineApi({ dryRun, ruleIds, selected });
+      const response = await runPipelineApi({ dryRun, ruleIds, selected, previewTrigger });
 
       if (response) {
         const created = response.channels_created ?? 0;
@@ -727,8 +767,19 @@ export function ChannelPipelineTab() {
           ruleIds !== undefined &&
           targetedRules.length > 0 &&
           targetedRules.every(r => r.event_sync_config);
+        // dpwds: a refresh-trigger preview reports a PREDICTION of the
+        // unattended refresh, never a count of channels it would create.
+        const predictedDeferrals = (response.warnings ?? [])
+          .filter(isPendingMergeDeferralPredictedWarning)
+          .reduce((n, w) => n + w.stream_count, 0);
         const msg = succeeded
-          ? (isEventSyncRun
+          ? (previewTrigger === 'm3u_refresh'
+            ? `Dry run as M3U refresh complete - Predicted only, nothing was changed${
+              predictedDeferrals > 0
+                ? `; ${predictedDeferrals} stream${predictedDeferrals !== 1 ? 's' : ''} would be deferred by pending merges`
+                : ''
+            }. See Execution History for details`
+            : isEventSyncRun
             ? (dryRun
               ? 'Event Sync dry run complete — see Execution History for match details'
               : 'Event Sync run complete — streams attached where matched; see Execution History for attach details')
@@ -1101,6 +1152,18 @@ export function ChannelPipelineTab() {
           </button>
           <button
             className="btn-secondary channel-pipeline-secondary-action"
+            onClick={() => handleRun(true, undefined, false, 'm3u_refresh')}
+            disabled={!hasEnabledRules || runningPipeline}
+            aria-label="Dry Run as M3U Refresh"
+            aria-describedby="dry-run-refresh-help"
+            title={DRY_RUN_REFRESH_HELP}
+          >
+            <span className="material-icons">update</span>
+            Dry Run as M3U Refresh
+          </button>
+          <span id="dry-run-refresh-help" className="sr-only">{DRY_RUN_REFRESH_HELP}</span>
+          <button
+            className="btn-secondary channel-pipeline-secondary-action"
             onClick={() => setShowImportDialog(true)}
             aria-label="Import"
           >
@@ -1134,6 +1197,13 @@ export function ChannelPipelineTab() {
                   icon: 'visibility',
                   onClick: () => handleRun(true),
                   disabled: !hasEnabledRules || runningPipeline,
+                },
+                {
+                  label: 'Dry Run as M3U Refresh',
+                  icon: 'update',
+                  onClick: () => handleRun(true, undefined, false, 'm3u_refresh'),
+                  disabled: !hasEnabledRules || runningPipeline,
+                  title: DRY_RUN_REFRESH_HELP,
                 },
                 {
                   label: 'Import',
@@ -1568,13 +1638,16 @@ export function ChannelPipelineTab() {
                           if (esTotals.parse_failed > 0) parts.push(`${esTotals.parse_failed} parse failed`);
                           return parts.join(', ');
                         }
+                        // enhancedchannelmanager-du3pj: a dry run performed none
+                        // of this work, so every count reads as a prediction.
+                        const w = STANDARD_RESULT_WORDS[execution.mode === 'dry_run' ? 'dry_run' : 'execute'];
                         return (
                           <>
-                            {execution.streams_matched} matched
-                            {execution.channels_updated > 0 && `, ${execution.channels_updated} merged`}
-                            {execution.channels_created > 0 && `, ${execution.channels_created} created`}
-                            {execution.streams_skipped > 0 && `, ${execution.streams_skipped} skipped`}
-                            {execution.streams_excluded > 0 && `, ${execution.streams_excluded} excluded`}
+                            {execution.streams_matched} {w.matched}
+                            {execution.channels_updated > 0 && `, ${execution.channels_updated} ${w.merged}`}
+                            {execution.channels_created > 0 && `, ${execution.channels_created} ${w.created}`}
+                            {execution.streams_skipped > 0 && `, ${execution.streams_skipped} ${w.skipped}`}
+                            {execution.streams_excluded > 0 && `, ${execution.streams_excluded} ${w.excluded}`}
                           </>
                         );
                       })()}
@@ -2129,6 +2202,7 @@ export function ChannelPipelineTab() {
         // enhancedchannelmanager-7wuhd: run-level event_sync totals drive the
         // event_sync-aware summary block (null for a standard-only run).
         const eventSyncTotals = aggregateEventSyncSummary(details.event_sync_summary);
+        const dl = STANDARD_DETAIL_LABELS[details.mode === 'dry_run' ? 'dry_run' : 'execute'];
 
         const logTotal = details.execution_log_total ?? log.length;
         const filteredLogTotal = details.execution_log_filtered_total ?? log.length;
@@ -2224,28 +2298,34 @@ export function ChannelPipelineTab() {
                     <span>{details.streams_evaluated}</span>
                   </div>
                   <div className="detail-row">
-                    <span className="detail-label">Streams Matched:</span>
+                    <span className="detail-label">{dl.matched}</span>
                     <span>{details.streams_matched}</span>
                   </div>
                   <div className="detail-row">
-                    <span className="detail-label">Channels Created:</span>
+                    <span className="detail-label">{dl.created}</span>
                     <span>{details.channels_created}</span>
                   </div>
                   {details.channels_updated > 0 && (
                     <div className="detail-row">
-                      <span className="detail-label">Channels Updated:</span>
+                      <span className="detail-label">{dl.updated}</span>
                       <span>{details.channels_updated}</span>
                     </div>
                   )}
                   {details.groups_created > 0 && (
                     <div className="detail-row">
-                      <span className="detail-label">Groups Created:</span>
+                      <span className="detail-label">{dl.groups}</span>
                       <span>{details.groups_created}</span>
+                    </div>
+                  )}
+                  {details.streams_skipped > 0 && (
+                    <div className="detail-row">
+                      <span className="detail-label">{dl.skipped}</span>
+                      <span>{details.streams_skipped}</span>
                     </div>
                   )}
                   {details.streams_excluded > 0 && (
                     <div className="detail-row">
-                      <span className="detail-label">Streams Excluded:</span>
+                      <span className="detail-label">{dl.excluded}</span>
                       <span>{details.streams_excluded}</span>
                     </div>
                   )}

@@ -15,7 +15,8 @@
 ## Going deeper
 
 - [Finding and fixing mis-linked channels](finding-mislinked-channels.md):
-  the read-only whole-fleet audit for shared EPG links.
+  the shared-EPG-link warning in Bulk EPG Assignment, and how to fix a
+  flagged channel.
 - [Matching channels to EPG data](channel-to-epg-matching.md): the full
   bulk-match walkthrough, including confidence-score guidance.
 - [Add and refresh EPG sources](epg-sources.md): reading a source's health

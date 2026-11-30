@@ -198,7 +198,125 @@ describe('ChannelPipelineTab', () => {
 
       expect(screen.getByRole('button', { name: /create rule/i })).toBeInTheDocument();
       expect(screen.getByRole('button', { name: /^run$/i })).toBeInTheDocument();
-      expect(screen.getByRole('button', { name: /dry run/i })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /^dry run$/i })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Dry Run as M3U Refresh' })).toBeInTheDocument();
+    });
+
+    // enhancedchannelmanager-dpwds: a toolbar control that previews the run as
+    // the unattended M3U refresh (preview_trigger=m3u_refresh), so the
+    // pending-merge deferral prediction is reachable from the UI.
+    describe('Dry Run as M3U Refresh (dpwds)', () => {
+      type RunBody = { dry_run?: boolean; rule_ids?: number[]; preview_trigger?: string };
+      const captureRuns = () => {
+        const bodies: RunBody[] = [];
+        server.use(
+          http.post('/api/channel-pipeline/run', async ({ request }) => {
+            const body = await request.json() as RunBody;
+            bodies.push(body);
+            const execution = createMockChannelPipelineExecution({
+              mode: 'dry_run', triggered_by: 'm3u_refresh', status: 'completed',
+              warnings: [{
+                type: 'pending_merge_deferral_predicted', predicted: true,
+                stream_count: 3, action_count: 3, pending_merge_ids: [7],
+                new_row_count: 0, message: 'PREDICTED: 3 streams would be deferred',
+              }] as never,
+            });
+            mockDataStore.channelPipelineExecutions.unshift(execution);
+            return HttpResponse.json(
+              { execution_id: execution.id, status: 'running', message: 'started' },
+              { status: 202 },
+            );
+          }),
+        );
+        return bodies;
+      };
+
+      it('has its own clearly named button that explains the difference', async () => {
+        mockDataStore.channelPipelineRules.push(
+          createMockChannelPipelineRule({ name: 'Active Rule', enabled: true }),
+        );
+        renderWithProviders(<ChannelPipelineTab />);
+        const button = await screen.findByRole('button', { name: 'Dry Run as M3U Refresh' });
+        // Existing buttons are unchanged and distinct.
+        expect(screen.getByRole('button', { name: /^dry run$/i })).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: /^run$/i })).toBeInTheDocument();
+        // Help text is exposed to assistive tech (aria-describedby) and on hover (title).
+        const describedBy = button.getAttribute('aria-describedby');
+        expect(describedBy).toBeTruthy();
+        const help = document.getElementById(describedBy!);
+        expect(help).toHaveTextContent(/run on refresh/i);
+        expect(help).toHaveTextContent(/pending merge/i);
+        expect(help).toHaveTextContent(/never changes anything/i);
+        expect(button).toHaveAttribute('title', help!.textContent!);
+      });
+
+      it('posts dry_run with preview_trigger=m3u_refresh and no rule_ids', async () => {
+        const user = userEvent.setup();
+        const bodies = captureRuns();
+        mockDataStore.channelPipelineRules.push(
+          createMockChannelPipelineRule({ name: 'Active Rule', enabled: true }),
+        );
+        renderWithProviders(<ChannelPipelineTab />);
+        await user.click(await screen.findByRole('button', { name: 'Dry Run as M3U Refresh' }));
+        await waitFor(() => expect(bodies).toHaveLength(1));
+        expect(bodies[0]).toEqual({ dry_run: true, preview_trigger: 'm3u_refresh' });
+        // Worded as a prediction, naming the predicted deferral.
+        expect(await screen.findByText(/dry run as m3u refresh complete/i)).toBeInTheDocument();
+        expect(screen.getByText(/3 streams.*deferred by pending merges/i)).toBeInTheDocument();
+      });
+
+      it('leaves the existing Dry Run and Run requests without preview_trigger', async () => {
+        const user = userEvent.setup();
+        const bodies = captureRuns();
+        mockDataStore.channelPipelineRules.push(
+          createMockChannelPipelineRule({ name: 'Active Rule', enabled: true }),
+        );
+        renderWithProviders(<ChannelPipelineTab />);
+        await user.click(await screen.findByRole('button', { name: /^dry run$/i }));
+        await waitFor(() => expect(bodies).toHaveLength(1));
+        expect(bodies[0]).toEqual({ dry_run: true });
+        expect(bodies[0]).not.toHaveProperty('preview_trigger');
+      });
+
+      it('is disabled when no rule is enabled, like the other run buttons', async () => {
+        mockDataStore.channelPipelineRules.push(createMockChannelPipelineRule({ enabled: false }));
+        renderWithProviders(<ChannelPipelineTab />);
+        await waitFor(() => {
+          expect(screen.getByRole('button', { name: 'Dry Run as M3U Refresh' })).toBeDisabled();
+        });
+      });
+
+      it('shows the server reason when the refresh is suppressed', async () => {
+        const user = userEvent.setup();
+        server.use(
+          http.post('/api/channel-pipeline/run', () => HttpResponse.json(
+            { detail: { code: 'refresh_suppressed', message: 'Rules do not run after an M3U refresh right now: the circuit breaker is tripped.' } },
+            { status: 409 },
+          )),
+        );
+        mockDataStore.channelPipelineRules.push(
+          createMockChannelPipelineRule({ name: 'Active Rule', enabled: true }),
+        );
+        renderWithProviders(<ChannelPipelineTab />);
+        await user.click(await screen.findByRole('button', { name: 'Dry Run as M3U Refresh' }));
+        expect(await screen.findByText(/circuit breaker is tripped/i)).toBeInTheDocument();
+      });
+
+      it('shows the server explanation when no rule would run on a refresh', async () => {
+        const user = userEvent.setup();
+        server.use(
+          http.post('/api/channel-pipeline/run', () => HttpResponse.json(
+            { detail: { code: 'no_refresh_rules', message: 'No enabled rule would run on an M3U refresh.' } },
+            { status: 409 },
+          )),
+        );
+        mockDataStore.channelPipelineRules.push(
+          createMockChannelPipelineRule({ name: 'Active Rule', enabled: true }),
+        );
+        renderWithProviders(<ChannelPipelineTab />);
+        await user.click(await screen.findByRole('button', { name: 'Dry Run as M3U Refresh' }));
+        expect(await screen.findByText(/no enabled rule would run on an m3u refresh/i)).toBeInTheDocument();
+      });
     });
 
     it('labels the header debug bundle action "Pipeline Debug Bundle" to disambiguate from the whole-app bundle in Settings (bead 09x38.15 item 4)', () => {
@@ -613,7 +731,7 @@ describe('ChannelPipelineTab', () => {
         expect(screen.getByText('Active Rule')).toBeInTheDocument();
       });
 
-      await user.click(screen.getByRole('button', { name: /dry.*run/i }));
+      await user.click(screen.getByRole('button', { name: /^dry run$/i }));
 
       await waitFor(() => {
         expect(screen.getByText(/dry.*run complete/i)).toBeInTheDocument();
@@ -673,7 +791,7 @@ describe('ChannelPipelineTab', () => {
 
       await waitFor(() => {
         expect(screen.getByRole('button', { name: /^run$/i })).toBeDisabled();
-        expect(screen.getByRole('button', { name: /dry.*run/i })).toBeDisabled();
+        expect(screen.getByRole('button', { name: /^dry run$/i })).toBeDisabled();
       });
     });
 
@@ -1193,6 +1311,81 @@ describe('ChannelPipelineTab', () => {
         expect(screen.getByText('25')).toBeInTheDocument();
         expect(screen.getByText(/channels created/i)).toBeInTheDocument();
         expect(screen.getByText('10')).toBeInTheDocument();
+      });
+    });
+
+    // enhancedchannelmanager-du3pj: dry-run runs use hypothetical vocabulary in
+    // the standard (non-Event-Sync) history row and Execution Details; live
+    // runs keep actual-outcome wording.
+    describe('dry-run vocabulary (du3pj)', () => {
+      const counts = {
+        streams_matched: 126, channels_created: 124, channels_updated: 4,
+        streams_skipped: 2, streams_excluded: 1, groups_created: 3,
+      };
+
+      it('history row: a dry run reads would-match/would-create, never "created"', async () => {
+        mockDataStore.channelPipelineExecutions.push(
+          createMockChannelPipelineExecution({ mode: 'dry_run', ...counts }),
+        );
+        const { container } = renderWithProviders(<ChannelPipelineTab />);
+        await waitFor(() => {
+          expect(container.querySelector('.execution-stats')).not.toBeNull();
+        });
+        const stats = container.querySelector('.execution-stats')!.textContent ?? '';
+        expect(stats).toBe(
+          '126 would match, 4 would merge, 124 would create, 2 would skip, 1 would exclude',
+        );
+        expect(stats).not.toMatch(/\b(matched|created|merged|skipped|excluded)\b/);
+      });
+
+      it('history row: a live run keeps actual-outcome wording', async () => {
+        mockDataStore.channelPipelineExecutions.push(
+          createMockChannelPipelineExecution({ mode: 'execute', ...counts }),
+        );
+        const { container } = renderWithProviders(<ChannelPipelineTab />);
+        await waitFor(() => {
+          expect(container.querySelector('.execution-stats')).not.toBeNull();
+        });
+        expect(container.querySelector('.execution-stats')!.textContent).toBe(
+          '126 matched, 4 merged, 124 created, 2 skipped, 1 excluded',
+        );
+      });
+
+      it('details: a dry run labels every result count as hypothetical', async () => {
+        const user = userEvent.setup();
+        mockDataStore.channelPipelineExecutions.push(
+          createMockChannelPipelineExecution({ mode: 'dry_run', ...counts }),
+        );
+        renderWithProviders(<ChannelPipelineTab />);
+        await user.click(await screen.findByRole('button', { name: /view details/i }));
+        const dialog = within(await screen.findByRole('dialog', { name: 'Execution Details' }));
+        expect(dialog.getByText('Streams That Would Match:')).toBeInTheDocument();
+        expect(dialog.getByText('Channels That Would Be Created:')).toBeInTheDocument();
+        expect(dialog.getByText('Channels That Would Be Updated:')).toBeInTheDocument();
+        expect(dialog.getByText('Groups That Would Be Created:')).toBeInTheDocument();
+        expect(dialog.getByText('Streams That Would Be Skipped:')).toBeInTheDocument();
+        expect(dialog.getByText('Streams That Would Be Excluded:')).toBeInTheDocument();
+        // Evaluated is a real count (streams were actually read), unchanged.
+        expect(dialog.getByText('Streams Evaluated:')).toBeInTheDocument();
+        expect(dialog.queryByText('Channels Created:')).toBeNull();
+        expect(dialog.queryByText('Streams Matched:')).toBeNull();
+      });
+
+      it('details: a live run keeps actual-outcome labels', async () => {
+        const user = userEvent.setup();
+        mockDataStore.channelPipelineExecutions.push(
+          createMockChannelPipelineExecution({ mode: 'execute', ...counts }),
+        );
+        renderWithProviders(<ChannelPipelineTab />);
+        await user.click(await screen.findByRole('button', { name: /view details/i }));
+        const dialog = within(await screen.findByRole('dialog', { name: 'Execution Details' }));
+        expect(dialog.getByText('Streams Matched:')).toBeInTheDocument();
+        expect(dialog.getByText('Channels Created:')).toBeInTheDocument();
+        expect(dialog.getByText('Channels Updated:')).toBeInTheDocument();
+        expect(dialog.getByText('Groups Created:')).toBeInTheDocument();
+        expect(dialog.getByText('Streams Skipped:')).toBeInTheDocument();
+        expect(dialog.getByText('Streams Excluded:')).toBeInTheDocument();
+        expect(dialog.queryByText(/would/i)).toBeNull();
       });
     });
 

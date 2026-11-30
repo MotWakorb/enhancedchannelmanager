@@ -190,7 +190,14 @@ def register(mcp: FastMCP):
                 for entry in multiple_entries:
                     ch_name = entry.get("channel_name", f"channel {entry.get('channel_id', '?')}")
                     candidates = entry.get("matches", [])
-                    lines.append(f"  {ch_name}:")
+                    # Bead h2noa: requires_review means the best candidate was
+                    # found only through a call sign in the channel's stream
+                    # names. Say so, so it is confirmed rather than linked.
+                    review_str = (
+                        " (requires review: best candidate is from a stream call sign; confirm before linking)"
+                        if entry.get("requires_review") else ""
+                    )
+                    lines.append(f"  {ch_name}:{review_str}")
                     if candidates:
                         for c in candidates:
                             tvg_id = c.get("tvg_id", "?")
@@ -198,7 +205,11 @@ def register(mcp: FastMCP):
                             confidence = c.get("confidence")
                             conf_str = f" ({confidence:.0f}%)" if confidence is not None else ""
                             name_str = f" — {epg_name}" if epg_name else ""
-                            lines.append(f"    • {tvg_id}{name_str}{conf_str}")
+                            source_str = (
+                                " [from stream call sign]"
+                                if c.get("match_source") == "stream_call_sign" else ""
+                            )
+                            lines.append(f"    • {tvg_id}{name_str}{conf_str}{source_str}")
                     else:
                         lines.append("    (no candidate details available)")
 

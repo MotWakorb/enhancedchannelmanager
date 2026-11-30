@@ -255,9 +255,15 @@ async def _wait_terminal(async_client, execution_id: int) -> dict:
 
 
 @pytest.mark.asyncio
-async def test_run_endpoint_refresh_preview_returns_the_predicted_deferral(wired_db, async_client):
+async def test_run_endpoint_refresh_preview_returns_the_predicted_deferral(wired_db, async_client, monkeypatch):
     """Persisted queue -> router -> engine -> executor -> persisted execution
     -> GET response, the surface the UI and API callers read."""
+    # dpwds: a refresh preview honours the refresh task's own gates, and the
+    # auto_creation task ships disabled; enable the real registry instance.
+    from task_registry import get_registry
+    monkeypatch.setattr(
+        get_registry().get_task_instance("auto_creation"), "_enabled", True,
+    )
     client = _near_duplicate_client()
     await _run(client, dry_run=False)
     before = _queue_snapshot(wired_db)

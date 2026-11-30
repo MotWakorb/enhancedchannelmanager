@@ -285,6 +285,44 @@ describe('SettingsTab M3U Digest — account filter (GH #496)', () => {
     expect(screen.getByText('Backup Provider')).toBeInTheDocument();
   });
 
+  // PO decision 2026-08-19 (bead 6qvts): the internal "custom" account is
+  // filtered from every list/select surface, the digest filter included.
+  it('omits the internal "custom" account from the account multi-select', async () => {
+    vi.mocked(api.getM3UAccounts).mockResolvedValue([
+      { id: 9, name: 'Custom' } as unknown as M3UAccount,
+      ...mockAccounts,
+    ]);
+    renderOnM3UDigest();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'M3U Accounts' }));
+
+    expect(await screen.findByText('Standard Provider')).toBeInTheDocument();
+    expect(screen.queryByText('Custom')).not.toBeInTheDocument();
+  });
+
+  // Review S5 (bead 6qvts): a SAVED selection of the hidden account must stay
+  // visible, or the picker reads "1 account selected" with nothing checked.
+  it('keeps a saved selection of the internal "custom" account visible and removable', async () => {
+    vi.mocked(api.getM3UAccounts).mockResolvedValue([
+      { id: 9, name: 'Custom' } as unknown as M3UAccount,
+      ...mockAccounts,
+    ]);
+    vi.mocked(api.getM3UDigestSettings).mockResolvedValue(makeDigestSettings({ account_ids: [9] }));
+    renderOnM3UDigest();
+
+    const picker = await screen.findByRole('button', { name: 'M3U Accounts' });
+    await waitFor(() => expect(picker).toHaveTextContent('1 account selected'));
+    fireEvent.click(picker);
+
+    const saved = await screen.findByRole('checkbox', { name: 'Custom (internal)' });
+    expect(saved).toBeChecked();
+    fireEvent.click(saved);
+    fireEvent.click(screen.getByRole('button', { name: /save digest settings/i }));
+    await waitFor(() => {
+      expect(api.updateM3UDigestSettings).toHaveBeenCalledWith(expect.objectContaining({ account_ids: [] }));
+    });
+  });
+
   it('shows "N selected" once a subset of accounts is chosen', async () => {
     renderOnM3UDigest();
 

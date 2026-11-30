@@ -6,6 +6,7 @@ import { CustomSelect } from '../CustomSelect';
 import './M3UChangesTab.css';
 import { useNotifications } from '../../contexts/NotificationContext';
 import { formatTimestamp, formatRelativeTime } from '../../utils/formatting';
+import { isDisplayableM3UAccount } from '../../utils/m3uAccountVisibility';
 import { RouteHeaderSlot } from '../RouteHeaderSlots';
 import { DenseToolbar } from '../DenseToolbar';
 import { HttpError } from '../../services/httpClient';
@@ -389,7 +390,7 @@ export function M3UChangesTab({ initialHours = 168 }: { initialHours?: number })
               onChange={(val) => setAccountFilter(val === '' ? '' : parseInt(val as string))}
               options={[
                 { value: '', label: 'All Accounts' },
-                ...accounts.map(a => ({ value: String(a.id), label: a.name })),
+                ...accounts.filter(isDisplayableM3UAccount).map(a => ({ value: String(a.id), label: a.name })),
               ]}
               placeholder="Filter by Account"
             />

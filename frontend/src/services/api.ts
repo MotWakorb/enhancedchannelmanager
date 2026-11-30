@@ -1169,6 +1169,20 @@ export interface HealthResponse {
   git_commit: string;
 }
 
+/**
+ * Container persistence and interpreter classifications (bead 02w5y). Labels
+ * only, never paths. Served by an AUTHENTICATED route, not the public
+ * /api/health, because `memory`/`layer` marks instances that reset on restart.
+ */
+export interface ContainerHealth {
+  config_storage: 'volume' | 'memory' | 'layer' | 'unknown';
+  interpreter: 'image_venv' | 'other' | 'unknown';
+}
+
+export async function getContainerHealth(): Promise<ContainerHealth> {
+  return fetchJson(`${API_BASE}/health/container`);
+}
+
 export async function getHealth(): Promise<HealthResponse> {
   return fetchJson(`${API_BASE}/health`);
 }
@@ -2185,6 +2199,12 @@ export interface EPGMatchEntry {
   epg_source: number;
   confidence: number;
   match_type: string;
+  /**
+   * "name" for candidates found from the channel name; "stream_call_sign"
+   * for a lead seeded only by a call sign on the channel's streams (bead
+   * h2noa). Absent from older backends and from manual-search entries.
+   */
+  match_source?: 'name' | 'stream_call_sign';
 }
 
 export interface EPGMatchChannelResult {
@@ -2193,19 +2213,52 @@ export interface EPGMatchChannelResult {
   detected_country: string | null;
   status: 'exact' | 'multiple' | 'none';
   best_score: number;
+  /** Best candidate is a stream-call-sign lead: never auto-match it. */
+  requires_review?: boolean;
   matches: EPGMatchEntry[];
+}
+
+/** One EPG row linked from two or more of the matched channels. */
+export interface EPGSharedLinkGroup {
+  epg_data_id: number;
+  /** Null when the shared row is not among the fetched EPG rows. */
+  epg_name: string | null;
+  tvg_id: string | null;
+  epg_source_id: number | null;
+  count: number;
+  channels: { channel_id: number; channel_name: string }[];
+}
+
+/**
+ * Read-only audit over the matched channels, from
+ * `backend/epg_matching.py::find_shared_epg_links`. Grouped by epg_data_id;
+ * unlinked channels are excluded and only groups of two or more appear.
+ */
+export interface EPGSharedLinks {
+  shared_links: EPGSharedLinkGroup[];
+  summary: {
+    shared_link_groups: number;
+    affected_channels: number;
+    total_channels: number;
+  };
 }
 
 export interface EPGMatchResponse {
   exact: EPGMatchChannelResult[];
   multiple: EPGMatchChannelResult[];
   none: EPGMatchChannelResult[];
+  /**
+   * Optional so that a response from a backend older than the consumer
+   * (mid-deploy skew) still renders; the current backend always sends it.
+   */
+  shared_epg_links?: EPGSharedLinks;
   summary: {
     total_channels: number;
     exact_count: number;
     multiple_count: number;
     none_count: number;
     match_time_ms: number;
+    shared_link_groups?: number;
   };
 }
 

@@ -210,10 +210,17 @@ Encrypted backups are manual-only, because a passphrase is never persisted in th
 
 ## Retention model
 
-ECM automatically prunes old local backups (and old off-host copies at each configured cloud destination) after each verified-successful backup run. The default policy is:
+Retention is **off by default**: ECM never deletes a backup until you turn it on. When it is on, ECM prunes old local backups (and old off-host copies at each configured cloud destination) after each verified-successful backup run.
 
-- **Keep the newest 7 backups**, regardless of age.
-- **Additionally prune** any backup beyond the newest 7 that is older than 30 days.
+To turn it on, open **Settings → Scheduled Tasks**, edit the **DBAS Backup** task, and find **Backup Retention**:
+
+| Field | Meaning | Default |
+|-|-|-|
+| **Prune old backups after each successful backup** | Master switch. Off means nothing is ever pruned. | Off |
+| **Keep the newest (backups)** | The floor. This many of the newest backups are always kept, regardless of age. Whole number, 1 or more. | 7 |
+| **Also prune older than (days)** | A backup beyond the newest set is deleted only when it is older than this. Whole number, 1 or more. | 30 |
+
+The editor spells out the rule it will apply (for example, "keeps the newest 7 backups and deletes older ones only when they are more than 30 days old"). An invalid number is flagged on the field and **Save Changes** stays disabled until it is fixed. With retention switched off the numbers are not checked.
 
 The newest-N floor is always respected: even if a backup is older than 30 days, it is kept if it is within the newest 7. A failed or partial backup run never prunes anything. Retention only runs when a verified-successful new backup has been written.
 

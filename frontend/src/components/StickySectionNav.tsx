@@ -68,6 +68,8 @@ export function StickySectionNav({
    * A ref, not state: it must survive every re-render without causing one.
    */
   const honouredSection = useRef<string | null>(null);
+  /** What the last discover() published, so an unchanged scan publishes nothing. */
+  const discovered = useRef<{ elements: HTMLElement[]; items: SectionItem[] } | null>(null);
 
   useEffect(() => {
     const container = containerRef.current;
@@ -91,6 +93,7 @@ export function StickySectionNav({
   const discover = useCallback(() => {
     const container = containerRef.current;
     if (!container) return;
+    const elements: HTMLElement[] = [];
     const next = [...container.querySelectorAll<HTMLElement>(selector)].flatMap((section, index) => {
       const heading = section.querySelector<HTMLElement>('h2, h3');
       const label = section.dataset.sectionLabel || heading?.textContent?.trim();
@@ -100,16 +103,49 @@ export function StickySectionNav({
         || (section.id && !section.id.startsWith('settings-') ? section.id : generatedId);
       section.id = id;
       section.classList.add('sticky-section-target');
+      elements.push(section);
       return [{ id, label }];
     });
+    // The observer below also watches text and attributes (bead 0y596), so it
+    // fires for every text change anywhere in the container, a live counter
+    // included. Publishing a fresh `items` array each time would re-run every
+    // effect keyed on it (scroll listener, ResizeObserver, deep-link logic).
+    // Publish only when what the rail shows, or which elements it tracks,
+    // actually changed.
+    const previous = discovered.current;
+    if (previous
+      && previous.elements.length === elements.length
+      && previous.elements.every((el, i) => el === elements[i]
+        && previous.items[i].id === next[i].id
+        && previous.items[i].label === next[i].label)) {
+      return;
+    }
+    discovered.current = { elements, items: next };
     setItems(next);
-    setActiveId((current) => current || next[0]?.id || '');
+    // A renamed section can carry a new id; keep the highlight on a real entry.
+    setActiveId((current) => (current && next.some((item) => item.id === current)
+      ? current
+      : next[0]?.id || ''));
   }, [containerRef, routeKey, selector]);
 
   useEffect(() => {
+    discovered.current = null;
     discover();
     const observer = new MutationObserver(discover);
-    if (containerRef.current) observer.observe(containerRef.current, { childList: true, subtree: true });
+    if (containerRef.current) {
+      // Text and attribute changes are how a rename reaches the DOM: React
+      // updates a lone text child through nodeValue, and `data-section-*` are
+      // attributes. The filter is deliberately narrow. discover() itself writes
+      // `id` and `class`, which are NOT in it, so its own writes cannot
+      // re-trigger the observer.
+      observer.observe(containerRef.current, {
+        childList: true,
+        subtree: true,
+        characterData: true,
+        attributes: true,
+        attributeFilter: ['data-section-label', 'data-section-id'],
+      });
+    }
     return () => observer.disconnect();
   }, [containerRef, discover]);
 

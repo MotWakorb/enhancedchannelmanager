@@ -39,7 +39,7 @@ export interface UseChannelPipelineExecutionResult {
   /** Get a single execution by ID */
   getExecution: (id: number) => Promise<ChannelPipelineExecution | undefined>;
   /** Run the pipeline */
-  runPipeline: (options?: { dryRun?: boolean; ruleIds?: number[]; selected?: boolean }) => Promise<RunPipelineResponse | undefined>;
+  runPipeline: (options?: { dryRun?: boolean; ruleIds?: number[]; selected?: boolean; previewTrigger?: 'm3u_refresh' }) => Promise<RunPipelineResponse | undefined>;
   /** Rollback an execution */
   rollback: (id: number) => Promise<RollbackResponse | undefined>;
   /** Get the most recent execution */
@@ -179,6 +179,7 @@ export function useChannelPipelineExecution(
     dryRun?: boolean;
     ruleIds?: number[];
     selected?: boolean;
+    previewTrigger?: 'm3u_refresh';
   }): Promise<RunPipelineResponse | undefined> => {
     setIsRunning(true);
     setError(null);
@@ -195,6 +196,7 @@ export function useChannelPipelineExecution(
         : await api.runChannelPipeline({
             dryRun: options?.dryRun,
             ruleIds: options?.ruleIds,
+            previewTrigger: options?.previewTrigger,
           });
       const terminal = await pollExecutionUntilTerminal(enqueued.execution_id);
       return terminal;
