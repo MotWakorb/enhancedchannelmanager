@@ -434,6 +434,12 @@ export interface CommitOptions {
 export interface CommitResult {
   success: boolean;
   keepEditing?: boolean;
+  /**
+   * Apply ended on a thrown error after work had landed, so the outcome of the
+   * last request is unknown: some operations still staged may already have
+   * been applied (bead hjtln.3, review S4).
+   */
+  outcomeUnknown?: boolean;
   operationsApplied: number;
   operationsFailed: number;
   errors: CommitError[];
@@ -648,6 +654,8 @@ export interface EditModeExitDialogProps {
  */
 export interface CommitFailure {
   keepEditing?: boolean;
+  /** See {@link CommitResult.outcomeUnknown}. */
+  outcomeUnknown?: boolean;
   applied: number;
   failed: number;
   /** Deduplicated error lines, most useful first. */

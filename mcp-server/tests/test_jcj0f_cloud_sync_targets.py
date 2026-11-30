@@ -146,14 +146,33 @@ class TestDeleteCloudTarget:
     async def test_confirm_true_deletes(self):
         mcp = _cloud_mcp()
         client = AsyncMock()
-        client.call_endpoint.return_value = None
+        # Bead hjtln.7: the delete answers 200 with journalRowsUnwritten.
+        client.call_endpoint.return_value = {"journalRowsUnwritten": 0}
 
         with patch("tools.cloud_targets.get_ecm_client", return_value=client):
             result = await mcp.call_tool("delete_cloud_target", {"target_id": 1, "confirm": True})
 
         assert "deleted" in _text(result).lower()
+        assert "Journal" not in _text(result)
         called = [c.args[0].name for c in client.call_endpoint.call_args_list]
         assert called == ["cloud_delete_target"]
+
+    @pytest.mark.asyncio
+    async def test_confirm_true_reports_a_lost_journal_row(self):
+        """Bead hjtln.7: journalRowsUnwritten > 0 reaches the caller."""
+        mcp = _cloud_mcp()
+        client = AsyncMock()
+        client.call_endpoint.return_value = {"journalRowsUnwritten": 1}
+
+        with patch("tools.cloud_targets.get_ecm_client", return_value=client):
+            result = await mcp.call_tool("delete_cloud_target", {"target_id": 1, "confirm": True})
+
+        text = _text(result)
+        assert text.startswith("Cloud target 1 deleted.")
+        assert (
+            "The Journal row recording this could not be written; "
+            "the change landed, so do not retry it."
+        ) in text
 
 
 class TestTestCloudTarget:
@@ -330,11 +349,30 @@ class TestDeleteSyncTarget:
     async def test_confirm_true_deletes(self):
         mcp = _sync_mcp()
         client = AsyncMock()
-        client.call_endpoint.return_value = None
+        # Bead hjtln.7: the delete answers 200 with journalRowsUnwritten.
+        client.call_endpoint.return_value = {"journalRowsUnwritten": 0}
 
         with patch("tools.sync_targets.get_ecm_client", return_value=client):
             result = await mcp.call_tool("delete_sync_target", {"target_id": 5, "confirm": True})
 
         assert "deleted" in _text(result).lower()
+        assert "Journal" not in _text(result)
         called = [c.args[0].name for c in client.call_endpoint.call_args_list]
         assert called == ["sync_delete_target"]
+
+    @pytest.mark.asyncio
+    async def test_confirm_true_reports_a_lost_journal_row(self):
+        """Bead hjtln.7: journalRowsUnwritten > 0 reaches the caller."""
+        mcp = _sync_mcp()
+        client = AsyncMock()
+        client.call_endpoint.return_value = {"journalRowsUnwritten": 1}
+
+        with patch("tools.sync_targets.get_ecm_client", return_value=client):
+            result = await mcp.call_tool("delete_sync_target", {"target_id": 5, "confirm": True})
+
+        text = _text(result)
+        assert text.startswith("Sync target 5 deleted.")
+        assert (
+            "The Journal row recording this could not be written; "
+            "the change landed, so do not retry it."
+        ) in text

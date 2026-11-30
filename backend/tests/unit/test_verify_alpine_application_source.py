@@ -108,7 +108,7 @@ def test_real_recorded_application_map_retains_date_and_container_adaptations(
     manifest = verifier.load_manifest(
         ROOT / "docker/alpine-native/application-source.json"
     )
-    assert len(manifest["files"]) == 1117
+    assert len(manifest["files"]) == 1120
     assert (
         manifest["baseline_application_commit"]
         == "06cc4bf5a1b9eb1f6ef29f617513d237cda2f531"
@@ -321,6 +321,94 @@ EDITMODE_JOURNAL_ADDED_FILES = frozenset(
 )
 
 
+DATA_INTEGRITY_DECISIONS_CHANGED_FILES = frozenset(
+    {
+        *VERSION_TOUCHPOINTS,
+        "backend/channel_pipeline_engine.py",
+        "backend/channel_pipeline_executor.py",
+        "backend/routers/channel_pipeline.py",
+        "backend/routers/cloud_targets.py",
+        "backend/routers/event_sync_exclusions.py",
+        "backend/routers/sync_targets.py",
+        "frontend/src/App.tsx",
+        "frontend/src/components/EditModeExitDialog.test.tsx",
+        "frontend/src/components/EditModeExitDialog.tsx",
+        "frontend/src/components/channelPipeline/ChannelPipelineTab.test.tsx",
+        "frontend/src/components/channelPipeline/ChannelPipelineTab.tsx",
+        "frontend/src/components/channelPipeline/EventSyncExclusionsPanel.test.tsx",
+        "frontend/src/components/settings/CloudTargetsCard.backupPrompt.test.tsx",
+        "frontend/src/components/settings/SyncTargetsCard.test.tsx",
+        "frontend/src/hooks/useEditMode.concurrentNumbering.test.ts",
+        "frontend/src/hooks/useEditMode.ts",
+        "frontend/src/services/api.ts",
+        "frontend/src/services/cloudTargetsApi.ts",
+        "frontend/src/types/channelPipeline.ts",
+        "frontend/src/types/editMode.ts",
+        "frontend/src/types/journal.ts",
+        "mcp-server/tests/test_0hjrk_rollback.py",
+        "mcp-server/tests/test_jcj0f_cloud_sync_targets.py",
+        "mcp-server/tests/test_ti939_35_exclusions.py",
+        "mcp-server/tools/channel_pipeline.py",
+        "mcp-server/tools/cloud_targets.py",
+        "mcp-server/tools/event_sync_exclusions.py",
+        "mcp-server/tools/sync_targets.py",
+    }
+)
+
+DATA_INTEGRITY_DECISIONS_ADDED_FILES = frozenset(
+    {
+        "frontend/src/services/deleteJournalRows.test.ts",
+        "mcp-server/tests/test_hjtln7_journal_residue_note.py",
+        "mcp-server/tools/_journal_residue.py",
+    }
+)
+
+
+def _before_data_integrity_decisions(manifest):
+    key = "data_integrity_decisions_update"
+    update = manifest[key]
+    assert update["base_commit"] == "82a12b8bf90bdce2a25b7654ce1d25d3e7fcfdde"
+    assert update["bead"] == "enhancedchannelmanager-wbqlf"
+    assert update["version"] == "0.18.2-0121"
+    assert update["previous_manifest_sha256"] == (
+        "ced1e54f0f326bcf12c57640b7d5e52d32fdd7cc79aebb3a99dabddfef255424"
+    )
+    assert set(update["added_files"]) == DATA_INTEGRITY_DECISIONS_ADDED_FILES
+    assert set(update["changed_files"]) == DATA_INTEGRITY_DECISIONS_CHANGED_FILES
+    rows = {row["path"]: row for row in manifest["files"]}
+    for path in DATA_INTEGRITY_DECISIONS_ADDED_FILES:
+        assert rows[path]["type"] == "file"
+        assert rows[path]["executable"] is False
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        if row["path"] in update["added_files"]:
+            continue
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1117
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_data_integrity_decisions_update_preserves_exact_prior_manifest(verifier):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_data_integrity_decisions(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert (
+        result["data_integrity_decisions_update"]
+        == manifest["data_integrity_decisions_update"]
+    )
+
+
 SECURITY_SMALL_BATCH_CHANGED_FILES = frozenset(
     {
         *VERSION_TOUCHPOINTS,
@@ -332,6 +420,7 @@ SECURITY_SMALL_BATCH_CHANGED_FILES = frozenset(
 
 
 def _before_security_small_batch(manifest):
+    manifest = _before_data_integrity_decisions(manifest)
     key = "security_small_batch_update"
     update = manifest[key]
     assert update["base_commit"] == "b37b8e8f9528292b3499292b05c3c354cb5615a3"

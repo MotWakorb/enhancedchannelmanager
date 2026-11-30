@@ -2989,9 +2989,13 @@ async def rollback_auto_creation_execution(
                 # Legacy delete-created-only path.
                 removed = result.get("entities_removed", 0)
                 restored = result.get("entities_restored", 0)
+                skipped_numbers = len(result.get("skipped_number_restores") or [])
                 description = (
                     f"Rolled back '{rule_name}': removed {removed} channel(s), "
                     f"restored {restored} entit{'y' if restored == 1 else 'ies'}"
+                    # Bead wbqlf: a number changed since the run is left alone.
+                    + (f", left {skipped_numbers} channel number(s) as found"
+                       if skipped_numbers else "")
                 )
             journaled = journal.log_entry(
                 category="auto_creation",

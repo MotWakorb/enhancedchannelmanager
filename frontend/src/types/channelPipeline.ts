@@ -851,7 +851,34 @@ export interface RollbackResponse {
    * legacy no-snapshot path and on snapshot full-restores.
    */
   surgical_unmerge?: boolean;
+  /**
+   * Channel numbers the legacy (no-snapshot) rollback did not put back (bead
+   * wbqlf): the channel was no longer on the number the run left, or could
+   * not be read, or the run merged streams and rolled back through the
+   * journal unmerge, which restores stream lists only. Absent on the
+   * snapshot paths, which never write channel numbers.
+   */
+  skipped_number_restores?: SkippedNumberRestore[];
   error?: string;
+}
+
+/** One channel number a rollback did not put back (bead wbqlf). */
+export interface SkippedNumberRestore {
+  channelId: number;
+  channelName?: string | null;
+  /** The number before the run, which was not restored. */
+  previousNumber: number | null;
+  /** The number the run finally left; absent for a run recorded before the check. */
+  baselineNumber?: number | null;
+  /** The channel's number when the rollback read it (changed_since_run only). */
+  serverNumber?: number | null;
+  /**
+   * `not_restored_merge_rollback`: the run merged streams, so it rolled back
+   * through the journal unmerge, which restores stream lists only (review S2).
+   */
+  // `restore_failed`: the write that would have put the number back raised;
+  // the channel's earlier number records were then stopped too.
+  reason: 'changed_since_run' | 'unreadable' | 'not_restored_merge_rollback' | 'restore_failed';
 }
 
 /**
