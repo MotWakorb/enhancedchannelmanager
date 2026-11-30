@@ -499,6 +499,81 @@ describe('operator exclusions (bead ti939.3.5)', () => {
   });
 });
 
+// enhancedchannelmanager-2vv9i: the Review step renders this table in a ~355px
+// rail, so it scrolls horizontally inside its wrap. A scroll container is only
+// usable without a mouse if it can take focus, and only understandable by a
+// screen reader if it is named. This pins that the Best candidate column (the
+// one that explains WHY a stream did not match) is present and reachable.
+// Layer: component wiring (jsdom has no layout). The geometry itself is
+// proven in a real browser; see the bead notes.
+describe('unmatched table is a reachable scroll region (bead 2vv9i)', () => {
+  const withCandidate = () => buildPreview({
+    unmatched_streams: [{
+      stream_id: 102,
+      stream_name: 'Provider B Exclusive Fight @ 11 Jul 09:00 PM ET',
+      group_id: 34,
+      provider: 'Provider B',
+      parsed_title: 'Provider B Exclusive Fight',
+      parsed_start: '2026-07-11T21:00:00-04:00',
+      best_candidate: {
+        master_channel_name: 'Peacock 14: Some Other Fight @ 12 Jul 09:00 PM ET',
+        master_channel_id: 9,
+        master_parsed_title: 'Some Other Fight',
+        master_parsed_start: '2026-07-12T21:00:00-04:00',
+        score: 0.41,
+        band: 'reject',
+        reject_reason: 'time_delta_exceeded',
+      } as never,
+    }],
+  });
+
+  it('exposes the Best candidate column header and its cell text', () => {
+    render(<EventSyncPreviewPanel preview={withCandidate()} loading={false} error={null} onRunPreview={vi.fn()} />);
+    const table = within(screen.getByTestId('event-sync-unmatched')).getByRole('table');
+    const headers = within(table).getAllByRole('columnheader').map(h => h.textContent);
+    expect(headers).toContain('Best candidate');
+    const cell = within(table).getByText(/Peacock 14: Some Other Fight/);
+    expect(cell).toHaveTextContent(/score 0\.41/);
+    expect(cell).toHaveTextContent(/time_delta_exceeded/);
+  });
+
+  it('wraps the table in a named, keyboard-focusable region', async () => {
+    const user = userEvent.setup();
+    render(<EventSyncPreviewPanel preview={withCandidate()} loading={false} error={null} onRunPreview={vi.fn()} />);
+    const region = within(screen.getByTestId('event-sync-unmatched')).getByRole('region', {
+      name: /unmatched secondary streams/i,
+    });
+    expect(region).toHaveAttribute('tabindex', '0');
+    expect(region).toContainElement(within(region).getByRole('table'));
+    // Reachable by Tab from the section's preceding content.
+    region.ownerDocument.body.focus();
+    let reached = false;
+    for (let i = 0; i < 40 && !reached; i += 1) {
+      await user.tab();
+      reached = region.ownerDocument.activeElement === region;
+    }
+    expect(reached).toBe(true);
+  });
+
+  it('names the promotion table region too', () => {
+    render(<EventSyncPreviewPanel preview={buildPreview({
+      promotion: {
+        enabled: true, target_group_id: 40, would_promote: 1, would_promote_streams: 1,
+        would_create: 1, would_attach_existing: 0, capped: false, cap: 50, cap_overage: 0,
+        units: [{
+          channel_name: 'Fight', action: 'create', event_key: 'k', dateless: false,
+          existing_channel_id: null,
+          streams: [{ stream_id: 1, stream_name: 's', provider: 'P', group_id: 1, disposition: 'unmatched' }],
+        }],
+      } as never,
+    })} loading={false} error={null} onRunPreview={vi.fn()} />);
+    const region = within(screen.getByTestId('event-sync-would-promote')).getByRole('region', {
+      name: /would promote/i,
+    });
+    expect(region).toHaveAttribute('tabindex', '0');
+  });
+});
+
 describe('unmatched-event promotion (bead ti939.4.1)', () => {
   const noop = vi.fn();
 
