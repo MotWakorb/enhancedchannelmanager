@@ -2600,3 +2600,42 @@ class TestMatchEmbedsSharedLinks:
         group = data["shared_epg_links"]["shared_links"][0]
         assert group["epg_data_id"] == 500
         assert [c["channel_id"] for c in group["channels"]] == [1, 2]
+
+
+class TestMatchNetworkCityChannels:
+    """Bead h2noa through the real /match route: a network + city channel
+    name finds its station via the call sign on its attached stream."""
+
+    @pytest.mark.asyncio
+    async def test_abc_new_york_needs_review_with_wabc(self, async_client):
+        from cache import get_cache
+        get_cache().clear()
+        mock_client = AsyncMock()
+        mock_client.get_epg_sources.return_value = [
+            {"id": 1, "name": "XMLTV", "priority": 0},
+        ]
+        mock_client.get_channels.return_value = {
+            "results": [
+                {"id": 100, "name": "ABC New York", "streams": [7], "epg_data_id": None},
+            ],
+        }
+        mock_client.get_streams.return_value = {
+            "results": [{"id": 7, "name": "NY | New York | ABC 7 WABC"}],
+            "next": None,
+        }
+        mock_client.get_epg_data.return_value = [
+            {"id": 1, "name": "WABC-DT (ABC)", "tvg_id": "WABC-DT.us",
+             "epg_source": {"id": 1, "name": "XMLTV"}},
+            {"id": 2, "name": "KABC-DT (ABC)", "tvg_id": "KABC-DT.us",
+             "epg_source": {"id": 1, "name": "XMLTV"}},
+        ]
+        with patch("routers.epg.get_client", return_value=mock_client):
+            response = await async_client.post(
+                "/api/epg/match", json={"channel_ids": [100]},
+            )
+        assert response.status_code == 200
+        data = response.json()
+        assert data["summary"]["none_count"] == 0
+        assert data["exact"][0]["channel_id"] == 100
+        assert [m["epg_name"] for m in data["exact"][0]["matches"]] == ["WABC-DT (ABC)"]
+        assert data["exact"][0]["best_score"] < 80

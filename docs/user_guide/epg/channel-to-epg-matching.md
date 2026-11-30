@@ -82,6 +82,15 @@ When you see a card like this:
 
 ## Fixing a channel with no match
 
+**Local stations.** Guides list US local stations by call sign (`WABC-DT
+(ABC)`), so a channel named for a network and a city (*ABC New York*) has
+nothing in its name to match on. When the channel's name carries no call
+sign, the matcher reads one from the channel's streams instead: a stream
+named `NY | New York | ABC 7 WABC` offers the WABC rows for review. Only an
+all-capitals call sign counts, and if the streams name more than one
+station, none is used. A call sign in the channel name (*ABC WABC New
+York*) is matched directly and takes precedence over the streams.
+
 Channels the matcher couldn't find anything for land in the **Unmatched**
 section of the review screen. Click the search icon next to a channel to
 open the same manual search used for conflicts. It starts pre-filled with

@@ -390,6 +390,42 @@ def extract_broadcast_call_sign(name: str) -> Optional[str]:
     return None
 
 
+def extract_stream_call_sign(streams: list[dict]) -> Optional[str]:
+    """Return the one broadcast call sign the channel's streams agree on.
+
+    Bead h2noa: a channel named network + city ("ABC New York") carries no
+    call sign, while US local guide rows are keyed by one ("WABC-DT (ABC)").
+    The station identity is often on the attached stream instead
+    ("NY | New York | ABC 7 WABC"). This reads it from there, for the caller
+    to use only when the channel name has no call sign of its own.
+
+    Stricter than :func:`extract_broadcast_call_sign`, because stream names
+    are provider text, not the operator's own naming:
+
+    - only an ALL-CAPS token counts, so ordinary words that fit the K/W
+      letter pattern ("Kids", "West", "World") are not read as stations;
+    - region words are never call signs, even in caps ("... WEST");
+    - across all the streams there must be exactly ONE distinct candidate.
+      Two different ones (in one stream or across several) give ``None``:
+      the signal is ambiguous, and guessing between stations is the
+      mis-link this matcher exists to avoid. Streams yielding none are
+      ignored.
+    """
+    found: set[str] = set()
+    for stream in streams:
+        name = stream.get("name") or ""
+        for match in _BROADCAST_CALL_SIGN_RE.finditer(name):
+            token = match.group(1)
+            if not token.isupper() or token.lower() in _REGION_WORDS:
+                continue
+            found.add(token)
+    if len(found) != 1:
+        return None
+    sign = found.pop()
+    logger.debug("[EPG-MATCH] Using stream call sign %s", sign)
+    return sign
+
+
 def detect_country_from_streams(streams: list[dict]) -> Optional[str]:
     """Detect the most common country prefix from a list of streams.
 
@@ -1214,6 +1250,13 @@ def find_epg_matches_with_lookup(
     channel_normalized = norm_info["normalized"]
     channel_league = norm_info["league"]
     channel_call_sign = extract_broadcast_call_sign(channel_name)
+    if channel_call_sign is None:
+        # Bead h2noa: a network + city name ("ABC New York") has no call
+        # sign, so no candidate generator below can reach a call-sign-keyed
+        # local row ("WABC-DT (ABC)"). Fall back to the one call sign the
+        # attached streams agree on. The channel name's own call sign, when
+        # present, always wins.
+        channel_call_sign = extract_stream_call_sign(streams)
     # Meaningful tokens for the overlap signal (a6445).
     channel_tokens = _extract_match_tokens(channel_name, engine=engine)
     # Timezone region of the channel (vznut.2): from the channel's tvg_id
