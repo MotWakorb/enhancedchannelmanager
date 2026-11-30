@@ -77,17 +77,17 @@ function TaskCard({ task, onRunNow, onCancel, /* onToggleEnabled - reserved for 
 
   const statusIcon = () => {
     if (isRunning || task.status === 'running') {
-      return <span className="material-icons task-status-icon" style={{ color: '#3498db', animation: 'spin 1s linear infinite reverse' }}>sync</span>;
+      return <span className="material-icons task-status-icon task-status-icon--running">sync</span>;
     }
     if (!task.enabled) {
-      return <span className="material-icons task-status-icon" style={{ color: 'var(--text-muted)' }}>pause_circle</span>;
+      return <span className="material-icons task-status-icon task-status-icon--muted">pause_circle</span>;
     }
     // vkktd.4: keep the card icon coherent with the status pill — an
     // enabled-but-won't-run task must not show a reassuring green check.
     if (getTaskPillState(task) === 'wontRun') {
-      return <span className="material-icons task-status-icon" style={{ color: 'var(--warning)' }}>warning</span>;
+      return <span className="material-icons task-status-icon task-status-icon--warning">warning</span>;
     }
-    return <span className="material-icons task-status-icon" style={{ color: '#2ecc71' }}>check_circle</span>;
+    return <span className="material-icons task-status-icon task-status-icon--ok">check_circle</span>;
   };
 
   return (
@@ -163,7 +163,7 @@ function TaskCard({ task, onRunNow, onCancel, /* onToggleEnabled - reserved for 
                   alignItems: 'center',
                   gap: '0.25rem',
                   padding: '0.5rem 0.75rem',
-                  backgroundColor: '#e74c3c',
+                  backgroundColor: 'var(--error)',
                   color: 'white',
                   border: 'none',
                   borderRadius: '4px',
@@ -171,7 +171,7 @@ function TaskCard({ task, onRunNow, onCancel, /* onToggleEnabled - reserved for 
                   fontSize: 'var(--type-body-size)',
                 }}
               >
-                <span className="material-icons" style={{ fontSize: '16px' }}>stop</span>
+                <span className="material-icons task-action-icon">stop</span>
                 Cancel
               </button>
             ) : (
@@ -190,7 +190,7 @@ function TaskCard({ task, onRunNow, onCancel, /* onToggleEnabled - reserved for 
                   fontSize: 'var(--type-body-size)',
                 }}
               >
-                <span className="material-icons" style={{ fontSize: '16px' }}>play_arrow</span>
+                <span className="material-icons task-action-icon">play_arrow</span>
                 Run Now
               </button>
             )
@@ -211,7 +211,7 @@ function TaskCard({ task, onRunNow, onCancel, /* onToggleEnabled - reserved for 
               fontSize: 'var(--type-body-size)',
             }}
           >
-            <span className="material-icons" style={{ fontSize: '16px' }}>edit</span>
+            <span className="material-icons task-action-icon">edit</span>
             Edit
           </button>
           {/* History toggle */}
@@ -230,7 +230,7 @@ function TaskCard({ task, onRunNow, onCancel, /* onToggleEnabled - reserved for 
               fontSize: 'var(--type-body-size)',
             }}
           >
-            <span className="material-icons" style={{ fontSize: '16px' }}>
+            <span className="material-icons task-action-icon">
               {showHistory ? 'expand_less' : 'expand_more'}
             </span>
             History
@@ -286,12 +286,11 @@ function TaskCard({ task, onRunNow, onCancel, /* onToggleEnabled - reserved for 
         </div>
         <div>
           <div style={{ color: 'var(--text-muted)', marginBottom: '0.25rem' }}>Status</div>
-          <div style={{
-            color: task.status === 'running' ? '#3498db' :
-                   task.status === 'failed' ? '#e74c3c' :
-                   task.status === 'completed' && task.enabled ? 'var(--success)' :
-                   task.enabled ? '#2ecc71' : 'var(--text-muted)',
-          }}>
+          <div className={`task-status-text ${
+            task.status === 'running' ? 'task-status-text--running' :
+            task.status === 'failed' ? 'task-status-text--failed' :
+            task.enabled ? 'task-status-text--ok' : 'task-status-text--muted'
+          }`}>
             {task.status.charAt(0).toUpperCase() + task.status.slice(1)}
           </div>
         </div>
@@ -696,7 +695,7 @@ export function ScheduledTasksSection({ userTimezone: _userTimezone }: Scheduled
           className="btn-secondary"
           onClick={() => { loadTasks(); }}
         >
-          <span className="material-icons" style={{ fontSize: '16px' }}>refresh</span>
+          <span className="material-icons task-action-icon">refresh</span>
           Refresh
         </button>
       </RouteHeaderSlot>
@@ -709,7 +708,7 @@ export function ScheduledTasksSection({ userTimezone: _userTimezone }: Scheduled
           backgroundColor: 'var(--bg-secondary)',
           borderRadius: '8px',
         }}>
-          <span className="material-icons" style={{ fontSize: '48px', marginBottom: '1rem', display: 'block' }}>
+          <span className="material-icons task-empty-icon">
             schedule
           </span>
           No scheduled tasks available

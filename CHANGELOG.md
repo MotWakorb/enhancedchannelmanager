@@ -202,6 +202,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- **Scheduled Tasks cards take their running, enabled and failed colours from theme tokens, and their icon sizes from classes (`enhancedchannelmanager-jwtl2`).** The hardcoded `#3498db`, `#2ecc71` and `#e74c3c` in `ScheduledTasksSection` are gone: running uses `--info-text`, enabled/completed uses `--success`, failed uses `--danger-text`, and the Cancel fill uses `--error`, so light, dark and high-contrast each get their own measured value. Inline icon sizes became `.task-action-icon` (`--icon-action`) and `.task-empty-icon` (`--icon-empty`). DEFAULTED (PO to review): the empty-state glyph is now 64px (the `--icon-empty` token) instead of 48px, and `#e74c3c` (not named in the bead's remaining list) was migrated with the others. Rendered-colour measurement at 1280x720 and 1920x1080 in the three themes has not been run.
+
 - **Docs: the M3U Manager guide explains the hidden internal account (build 0.18.2-0122; `enhancedchannelmanager-l5plc`).** Dispatcharr's internal "custom" account is hidden from the M3U Manager list on purpose (working as designed), so the list can show one fewer account than Dispatcharr reports.
 
 - **Docs: the supported viewport floor is recorded (build 0.18.2-0122; `enhancedchannelmanager-3ie14`).** 1280×720 is a deliberate accessibility choice for a self-hosted operator tool; WCAG 1.4.10 Reflow (320px) is not targeted. Recorded in `docs/css_guidelines.md` and the operator workspace user guide.
