@@ -5090,7 +5090,7 @@ export function SettingsTab({ onSaved, onThemeChange, channelProfiles = [], onPr
                 />
                 <div className="checkbox-content">
                   <label htmlFor="sendToDiscord">Send digest to Discord</label>
-                  <p>Post the M3U change digest to the first enabled Discord destination in Alert Methods. The digest is a scheduled report, so that destination's severity and category filters do not apply to it.</p>
+                  <p>Post the M3U change digest to every enabled Discord destination in Alert Methods that takes Info alerts in the M3U refreshes category. A destination limited to chosen M3U accounts gets a digest that includes at least one of them.</p>
                 </div>
               </div>
             </div>

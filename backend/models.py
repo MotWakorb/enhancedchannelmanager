@@ -1132,7 +1132,8 @@ class M3UDigestSettings(Base):
     show_detailed_list = Column(Boolean, default=True, nullable=False)
     # Only send digest if at least this many changes occurred
     min_changes_threshold = Column(Integer, default=1, nullable=False)
-    # Send digest to Discord (the first enabled Discord alert method)
+    # Send digest to Discord: every enabled Discord alert method whose filters
+    # take Info alerts in the M3U refreshes category (tasks/m3u_digest.py)
     send_to_discord = Column(Boolean, default=False, nullable=False)
     # JSON arrays of regex patterns for excluding groups/streams from digest
     exclude_group_patterns = Column(Text, nullable=True)

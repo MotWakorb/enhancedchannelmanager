@@ -644,18 +644,112 @@ class TestConsumersReadAlertMethods:
         assert (after["discord_configured"], after["telegram_configured"]) == (False, True)
         assert "telegram_bot_token" not in after
 
+    @staticmethod
+    def _digest_row(test_session, name, url, alert_sources=None, notify_info=True, enabled=True):
+        test_session.add(AlertMethod(
+            name=name, method_type="discord", enabled=enabled,
+            config=json.dumps({"webhook_url": url}),
+            notify_info=notify_info, notify_success=True, notify_warning=True, notify_error=True,
+            alert_sources=json.dumps(alert_sources) if alert_sources is not None else None,
+        ))
+        test_session.commit()
+
+    @staticmethod
+    def _account_change(account_id):
+        from models import M3UChangeLog
+
+        return M3UChangeLog(
+            m3u_account_id=account_id, change_type="group_added",
+            group_name="News", count=1, enabled=False,
+        )
+
     @pytest.mark.asyncio
-    async def test_m3u_digest_uses_first_enabled_discord_destination(self, async_client, outbox, manager):
+    async def test_m3u_digest_goes_to_every_discord_destination_that_accepts_it(
+        self, async_client, test_session, outbox, manager,
+    ):
+        """#1027 review finding 8 (DEFAULTED): the digest is an Info alert in
+        the M3U refreshes category, sent to every enabled Discord destination
+        whose filters accept that, not to "the lowest-id enabled row"."""
         from tasks.m3u_digest import M3UDigestTask
 
-        await _discord(async_client, "Off", WEBHOOK_B, enabled=False)
-        await _discord(async_client, "Canary", CANARY_WEBHOOK)
-        await _discord(async_client, "Later", WEBHOOK_A)
+        hook = "https://discord.com/api/webhooks/{}/digest".format
+        self._digest_row(test_session, "All", hook(1))
+        self._digest_row(test_session, "Info off", hook(2), notify_info=False)
+        self._digest_row(test_session, "No M3U", hook(3), alert_sources={"m3u_refresh": {"enabled": False}})
+        self._digest_row(test_session, "Disabled", hook(4), enabled=False)
+        self._digest_row(
+            test_session, "Only 7", hook(5),
+            alert_sources={"m3u_refresh": {"filter_mode": "only_selected", "account_ids": [7]}},
+        )
+        self._digest_row(
+            test_session, "Only 9", hook(6),
+            alert_sources={"m3u_refresh": {"filter_mode": "only_selected", "account_ids": [9]}},
+        )
+        self._digest_row(
+            test_session, "Not 7", hook(7),
+            alert_sources={"m3u_refresh": {"filter_mode": "all_except", "account_ids": [7]}},
+        )
+
+        sent = await M3UDigestTask()._send_digest_discord(
+            changes=[self._account_change(7)], discord_content=["**M3U Changes**"],
+        )
+
+        assert sent is True
+        assert outbox.urls() == [hook(1), hook(5)]
+        assert all(p["allowed_mentions"] == {"parse": []} for _, p in outbox.posts)
+
+    @pytest.mark.asyncio
+    async def test_m3u_digest_covering_several_accounts_reaches_a_destination_scoped_to_one(
+        self, async_client, test_session, outbox, manager,
+    ):
+        from tasks.m3u_digest import M3UDigestTask
+
+        self._digest_row(
+            test_session, "Only 9", WEBHOOK_A,
+            alert_sources={"m3u_refresh": {"filter_mode": "only_selected", "account_ids": [9]}},
+        )
+
+        sent = await M3UDigestTask()._send_digest_discord(
+            changes=[self._account_change(7), self._account_change(9)], discord_content=["c"],
+        )
+
+        assert sent is True
+        assert outbox.urls() == [WEBHOOK_A]
+
+    @pytest.mark.asyncio
+    async def test_m3u_digest_test_message_skips_account_scoped_destinations(
+        self, async_client, test_session, outbox, manager,
+    ):
+        from tasks.m3u_digest import M3UDigestTask
+
+        self._digest_row(test_session, "All", WEBHOOK_A)
+        self._digest_row(
+            test_session, "Only 9", WEBHOOK_B,
+            alert_sources={"m3u_refresh": {"filter_mode": "only_selected", "account_ids": [9]}},
+        )
 
         sent = await M3UDigestTask()._send_digest_discord(changes=[], discord_content=None, is_test=True)
 
         assert sent is True
-        assert outbox.urls() == [CANARY_WEBHOOK]
+        assert outbox.urls() == [WEBHOOK_A]
+
+    @pytest.mark.asyncio
+    async def test_m3u_digest_with_no_accepting_destination_sends_nothing(
+        self, async_client, test_session, outbox, manager, caplog,
+    ):
+        from tasks.m3u_digest import M3UDigestTask
+
+        # The UI's create default: info off.
+        await _discord(async_client, "New", WEBHOOK_A)
+
+        with caplog.at_level("WARNING", logger="tasks.m3u_digest"):
+            sent = await M3UDigestTask()._send_digest_discord(
+                changes=[self._account_change(7)], discord_content=["c"],
+            )
+
+        assert sent is False
+        assert outbox.posts == []
+        assert any("Info" in r.getMessage() and "M3U refreshes" in r.getMessage() for r in caplog.records)
 
     @pytest.mark.asyncio
     async def test_m3u_digest_refuses_a_stored_non_discord_url(self, async_client, test_session, outbox, manager):

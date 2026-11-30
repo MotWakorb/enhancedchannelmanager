@@ -376,8 +376,8 @@ class AlertMethodManager:
         finally:
             session.close()
 
+    @staticmethod
     def _should_alert_for_source(
-        self,
         alert_sources_json: Optional[str],
         alert_category: Optional[str],
         entity_id: Optional[int],
@@ -650,6 +650,42 @@ class AlertMethodManager:
         if self._flush_task and not self._flush_task.done():
             self._flush_task.cancel()
         return await self._flush_buffer()
+
+
+def method_accepts(
+    method_model,
+    notification_type: str,
+    alert_category: Optional[str],
+    entity_ids: Optional[List[int]] = None,
+) -> bool:
+    """Whether an alert-method row's own filters accept an alert.
+
+    Applies the same two per-destination checks as
+    :meth:`AlertMethodManager.send_alert`: the row's severity toggle for
+    ``notification_type``, then its ``alert_sources`` category filter. Used by
+    senders that deliver outside the manager (the M3U digest), so they route
+    by the operator's filters rather than by row order.
+
+    ``entity_ids`` covers an item that spans several sources or accounts: it
+    is accepted when the category filter accepts at least one of them. With
+    none, the filter sees no entity, so an ``only_selected`` list refuses it.
+    """
+    type_enabled = {
+        "info": method_model.notify_info,
+        "success": method_model.notify_success,
+        "warning": method_model.notify_warning,
+        "error": method_model.notify_error,
+    }.get(notification_type, False)
+    if not type_enabled:
+        return False
+    category = alert_category or DEFAULT_ALERT_CATEGORY
+    ids = list(entity_ids or [])
+    if not ids:
+        return AlertMethodManager._should_alert_for_source(method_model.alert_sources, category, None)
+    return any(
+        AlertMethodManager._should_alert_for_source(method_model.alert_sources, category, entity_id)
+        for entity_id in ids
+    )
 
 
 # Global manager instance

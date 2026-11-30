@@ -23,6 +23,13 @@ from m3u_digest_template import M3UDigestTemplate
 
 logger = logging.getLogger(__name__)
 
+# How the digest is routed to Discord alert methods (GH #1026, #1027 review
+# finding 8). It is a scheduled report about M3U changes, so it is filed under
+# the M3U refreshes category at Info severity, and each Discord destination's
+# own toggles decide whether it receives it.
+DIGEST_ALERT_CATEGORY = "m3u_refresh"
+DIGEST_ALERT_SEVERITY = "info"
+
 # Hard cap on how many change rows a single digest run will load into memory.
 # The email/Discord templates only render the 20 most-recent items per
 # account-and-type, so loading more than this never affects the rendered output —
@@ -771,50 +778,96 @@ This is a test email from Enhanced Channel Manager.
         is_test: bool = False,
     ) -> bool:
         """
-        Send digest to the first enabled Discord alert method.
+        Send the digest to every Discord destination whose filters accept it.
 
         Since GH #1026 every Discord destination is an Alert Methods row (the
-        shared settings webhook was migrated into one). The digest goes to the
-        lowest-id enabled Discord method, and bypasses that method's severity
-        and category filters: it is a scheduled report, not an alert.
+        shared settings webhook was migrated into one). The digest is routed
+        like an alert of severity :data:`DIGEST_ALERT_SEVERITY` (Info) in
+        category :data:`DIGEST_ALERT_CATEGORY` (M3U refreshes), by each row's
+        own toggles: an enabled Discord row receives it when its Info toggle is
+        on and its M3U refreshes filter accepts at least one account in the
+        digest. A test message names no account, so a row whose M3U refreshes
+        filter is limited to chosen accounts does not receive it.
+
+        Each destination gets its own retry caps and rate-limit budget.
 
         Args:
             changes: List of M3UChangeLog entries
             discord_content: List of message chunks (each under 2000 chars)
             is_test: If True, send a test message instead of content
 
-        Returns True if message was sent successfully.
+        Returns True only when at least one destination accepted the digest
+        and every one that did received all of it.
         """
-        import aiohttp
-        from notification_validation import is_valid_discord_webhook
+        destinations = self._digest_discord_destinations(changes)
+        if not destinations:
+            logger.warning(
+                "[%s] No enabled Discord alert method accepts the M3U digest "
+                "(Info severity, M3U refreshes category)",
+                self.task_id,
+            )
+            return False
 
-        webhook_url = None
+        delivered = 0
+        for name, webhook_url in destinations:
+            if await self._post_digest_to_webhook(name, webhook_url, discord_content, is_test):
+                delivered += 1
+            else:
+                logger.warning("[%s] M3U digest was not fully delivered to Discord method '%s'", self.task_id, name)
+        logger.info(
+            "[%s] M3U digest delivered to %s of %s Discord method(s)",
+            self.task_id, delivered, len(destinations),
+        )
+        return delivered == len(destinations)
+
+    def _digest_discord_destinations(self, changes: List) -> List[tuple]:
+        """``(name, webhook_url)`` of every enabled Discord row that accepts the digest."""
+        import json
+
+        from alert_methods import method_accepts
+        from models import AlertMethod
+
+        account_ids = sorted({
+            change.m3u_account_id for change in (changes or [])
+            if getattr(change, "m3u_account_id", None)
+        })
+        destinations = []
         try:
-            from database import get_session as get_db_session
-            from models import AlertMethod
-            import json
-            db = get_db_session()
+            db = get_session()
             try:
-                method = db.query(AlertMethod).filter(
+                rows = db.query(AlertMethod).filter(
                     AlertMethod.method_type == "discord",
-                    AlertMethod.enabled == True,
-                ).order_by(AlertMethod.id).first()
-                if method:
-                    config = json.loads(method.config) if isinstance(method.config, str) else method.config
-                    webhook_url = config.get("webhook_url")
-                    logger.info("[%s] Using Discord webhook from alert method '%s'", self.task_id, method.name)
+                    AlertMethod.enabled == True,  # noqa: E712 -- SQLAlchemy column comparison
+                ).order_by(AlertMethod.id).all()
+                for row in rows:
+                    if not method_accepts(row, DIGEST_ALERT_SEVERITY, DIGEST_ALERT_CATEGORY, account_ids):
+                        logger.debug("[%s] Discord method '%s' filters out the M3U digest", self.task_id, row.name)
+                        continue
+                    try:
+                        config = json.loads(row.config) if isinstance(row.config, str) else (row.config or {})
+                    except (json.JSONDecodeError, TypeError):
+                        config = {}
+                    destinations.append((row.name, config.get("webhook_url") if isinstance(config, dict) else None))
             finally:
                 db.close()
         except Exception as e:
-            logger.warning("[%s] Failed to look up Discord alert method: %s", self.task_id, e)
+            logger.warning("[%s] Failed to look up Discord alert methods: %s", self.task_id, e)
+        return destinations
 
-        if not webhook_url:
-            logger.warning("[%s] No enabled Discord alert method configured", self.task_id)
-            return False
+    async def _post_digest_to_webhook(
+        self,
+        name: str,
+        webhook_url: Optional[str],
+        discord_content: Optional[List[str]],
+        is_test: bool,
+    ) -> bool:
+        """Post the digest (or the test message) to one Discord webhook."""
+        import aiohttp
+        from notification_validation import is_valid_discord_webhook
 
-        # Validate webhook URL format (the shared Discord host allowlist)
+        # The shared Discord host allowlist: the URL is POSTed verbatim.
         if not is_valid_discord_webhook(webhook_url):
-            logger.error("[%s] Invalid Discord webhook URL format", self.task_id)
+            logger.error("[%s] Discord method '%s' has an invalid webhook URL; skipped", self.task_id, name)
             return False
 
         try:
