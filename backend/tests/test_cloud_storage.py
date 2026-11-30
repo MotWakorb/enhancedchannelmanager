@@ -766,7 +766,31 @@ class TestCloudTargetCRUD:
             })
         target_id = create_resp.json()["id"]
         response = await async_client.delete(f"/api/cloud-targets/{target_id}")
-        assert response.status_code == 204
+        # Bead hjtln.7 (PO decision 2026-11-29): 200 with journalRowsUnwritten,
+        # replacing the body-free 204.
+        assert response.status_code == 200
+        assert response.json() == {"journalRowsUnwritten": 0}
+
+    @pytest.mark.asyncio
+    async def test_delete_target_reports_a_lost_journal_row(self, async_client, caplog):
+        """Bead hjtln.7: a journal row the delete could not write is counted in
+        the body, and still logged at ERROR by identifier."""
+        with patch("routers.cloud_targets.encrypt_credentials", return_value="enc"), \
+             patch("routers.cloud_targets.journal"):
+            create_resp = await async_client.post("/api/cloud-targets", json={
+                "name": "Lose Row", "provider_type": "s3",
+                "credentials": {"bucket_name": "b", "access_key_id": "a", "secret_access_key": "s"},
+            })
+        target_id = create_resp.json()["id"]
+        with patch("routers.cloud_targets.journal") as mock_journal:
+            mock_journal.log_entry.return_value = None
+            response = await async_client.delete(f"/api/cloud-targets/{target_id}")
+        assert response.status_code == 200
+        assert response.json() == {"journalRowsUnwritten": 1}
+        assert any(
+            r.levelname == "ERROR" and f"delete cloud target {target_id}" in r.getMessage()
+            for r in caplog.records
+        )
 
     @pytest.mark.asyncio
     async def test_delete_not_found(self, async_client):

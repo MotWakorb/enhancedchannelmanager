@@ -2,10 +2,10 @@
   "spdxVersion": "SPDX-2.3",
   "dataLicense": "CC0-1.0",
   "SPDXID": "SPDXRef-DOCUMENT",
-  "name": "mcp-0.18.2-0119",
-  "documentNamespace": "https://github.com/motwakorb/enhancedchannelmanager/sbom/v0.18.2-0119/mcp-7a0bcda40c837b8b73ef820973035f3f945a8cf3ea4758c31f88be1ee7644974",
+  "name": "mcp-0.18.2-0124",
+  "documentNamespace": "https://github.com/motwakorb/enhancedchannelmanager/sbom/v0.18.2-0124/mcp-18f535dfa3aa4b521dd59be4d6c60c9fc2241f95f9a18dcd6af2afc1a4c7e3aa",
   "creationInfo": {
-    "created": "2026-11-30T02:50:09Z",
+    "created": "2026-11-18T20:52:32Z",
     "creators": [
       "Tool: scripts/generate_sbom.py-6"
     ],
@@ -18,7 +18,7 @@
     {
       "SPDXID": "SPDXRef-Package-mcp",
       "name": "enhanced-channel-manager-mcp",
-      "versionInfo": "0.18.2-0119",
+      "versionInfo": "0.18.2-0124",
       "downloadLocation": "NOASSERTION",
       "filesAnalyzed": false,
       "supplier": "NOASSERTION",

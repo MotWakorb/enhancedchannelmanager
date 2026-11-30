@@ -952,7 +952,10 @@ async def analyze_auto_creation_rules_from_bundle(
         )
 
     try:
-        data = safe_load_bounded(rules_yaml_text, max_nodes=IMPORT_MAX_NODES)
+        # Off the event loop (bead yx2pn): the bounded parser is pure Python.
+        data = await asyncio.to_thread(
+            safe_load_bounded, rules_yaml_text, max_nodes=IMPORT_MAX_NODES
+        )
     except YamlSafetyError as e:
         logger.warning("[AUTO-CREATE] Bundle rules.yaml refused: %s", e)
         raise HTTPException(
@@ -2989,9 +2992,13 @@ async def rollback_auto_creation_execution(
                 # Legacy delete-created-only path.
                 removed = result.get("entities_removed", 0)
                 restored = result.get("entities_restored", 0)
+                skipped_numbers = len(result.get("skipped_number_restores") or [])
                 description = (
                     f"Rolled back '{rule_name}': removed {removed} channel(s), "
                     f"restored {restored} entit{'y' if restored == 1 else 'ies'}"
+                    # Bead wbqlf: a number changed since the run is left alone.
+                    + (f", left {skipped_numbers} channel number(s) as found"
+                       if skipped_numbers else "")
                 )
             journaled = journal.log_entry(
                 category="auto_creation",
@@ -3292,7 +3299,10 @@ async def import_auto_creation_rules_yaml(request: ImportYAMLRequest, _admin=Req
 
         # Parse YAML
         try:
-            data = safe_load_bounded(request.yaml_content, max_nodes=IMPORT_MAX_NODES)
+            # Off the event loop (bead yx2pn): the bounded parser is pure Python.
+            data = await asyncio.to_thread(
+                safe_load_bounded, request.yaml_content, max_nodes=IMPORT_MAX_NODES
+            )
         except YamlSafetyError as e:
             logger.warning("[AUTO-CREATE-YAML] Import refused: %s", e)
             raise HTTPException(

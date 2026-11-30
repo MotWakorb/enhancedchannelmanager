@@ -190,7 +190,8 @@ describe('SyncTargetsCard', () => {
   });
 
   it('delete confirms then calls deleteSyncTarget', async () => {
-    (api.deleteSyncTarget as Mock).mockResolvedValue(undefined);
+    // Bead hjtln.7: the delete answers 200 with journalRowsUnwritten.
+    (api.deleteSyncTarget as Mock).mockResolvedValue({ journalRowsUnwritten: 0 });
     await renderCard([TARGET]);
     await waitFor(() => expect(screen.getByText('Living Room B')).toBeInTheDocument());
 

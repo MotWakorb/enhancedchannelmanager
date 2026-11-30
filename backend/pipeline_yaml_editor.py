@@ -1,5 +1,6 @@
 """Local-identity YAML editing, separate from portable rule import/export."""
 
+import asyncio
 import hashlib
 import json
 import logging
@@ -219,7 +220,8 @@ def _validate_entries(entries):
 async def save_collection(content: str, revision: str, confirm_deletions: bool = False) -> dict[str, str]:
     from routers.channel_pipeline import get_client, _validate_normalization_group_ids
 
-    entries = _validate_entries(_parse(content))
+    # Off the event loop (bead yx2pn): the bounded parser is pure Python.
+    entries = _validate_entries(await asyncio.to_thread(_parse, content))
     # All HTTP is completed before reserving the SQLite writer.
     try:
         client = get_client()

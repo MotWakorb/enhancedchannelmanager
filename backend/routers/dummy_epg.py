@@ -1,6 +1,7 @@
 """
 Dummy EPG router — profile CRUD, channel assignments, preview, and XMLTV output.
 """
+import asyncio
 import logging
 from typing import Optional
 
@@ -862,7 +863,10 @@ async def import_dummy_epg_profiles_yaml(request: ImportYAMLRequest):
     try:
         # Parse YAML
         try:
-            data = safe_load_bounded(request.yaml_content, max_nodes=IMPORT_MAX_NODES)
+            # Off the event loop (bead yx2pn): the bounded parser is pure Python.
+            data = await asyncio.to_thread(
+                safe_load_bounded, request.yaml_content, max_nodes=IMPORT_MAX_NODES
+            )
         except YamlSafetyError as e:
             logger.warning("[DUMMY-EPG] Import refused: %s", redact_log_diagnostic(str(e)))
             raise HTTPException(

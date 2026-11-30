@@ -18,7 +18,8 @@ vi.mock('../../services/cloudTargetsApi', () => ({
   getCloudTargets: vi.fn().mockResolvedValue([]),
   createCloudTarget: vi.fn().mockResolvedValue({ id: 1 }),
   updateCloudTarget: vi.fn().mockResolvedValue({ id: 1 }),
-  deleteCloudTarget: vi.fn().mockResolvedValue(undefined),
+  // Bead hjtln.7: the delete answers 200 with journalRowsUnwritten.
+  deleteCloudTarget: vi.fn().mockResolvedValue({ journalRowsUnwritten: 0 }),
   testCloudTarget: vi.fn().mockResolvedValue({ success: true }),
   testCloudConnectionInline: vi.fn().mockResolvedValue({ success: true }),
 }));

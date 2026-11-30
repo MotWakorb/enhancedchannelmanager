@@ -646,7 +646,7 @@ Step-by-step hotfix commands follow the same shell pattern as the release cut ab
 - **Required status checks** (strict, branch must be up-to-date): `Backend Tests`, `Frontend Tests` (both in `.github/workflows/test.yml`), `CodeQL Analysis (python)` and `CodeQL Analysis (javascript-typescript)` (matrix in `.github/workflows/build.yml`), and `Release Cut Gate` (mechanical G1a/G1b/G5/G6/G7/G8 verification in `.github/workflows/release-cut-gate.yml` per `bd-3d0tv` and `enhancedchannelmanager-3t0ht`).
 - **Force-pushes blocked** and **deletions blocked**.
 - **Required conversation resolution** on PRs.
-- **Admins are NOT enforced**: the PO can push hotfixes directly if a check outage would otherwise block a release. Use sparingly.
+- **Admins ARE enforced** (`enforce_admins=true`, per [ADR-005](adr/ADR-005-code-security-gating-strategy.md) §Decision item 4): no one, including the PO, can push directly or admin-merge past a failing required check. Read 2026-11-29 with `gh api repos/MotWakorb/enhancedchannelmanager/branches/main/protection -q .enforce_admins.enabled` (`true`). A check outage therefore blocks a release until it is fixed, unless the PO deliberately authorizes a change to the protection setting itself. Bead `enhancedchannelmanager-0m06f.2.2` records an admin merge being refused on 2026-08-30 for exactly this reason.
 - **PR reviews are NOT required**: solo-maintainer workaround; add a review requirement when contributor count grows.
 - **Linear history not required** and **signed commits not required**: matches current merge-commit-tolerant workflow.
 

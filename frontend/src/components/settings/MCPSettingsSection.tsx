@@ -25,15 +25,27 @@ import './MCPSettingsSection.css';
  * rail is complete from first paint and its anchor ids never move
  * (see SettingsSectionHeader.tsx; bead enhancedchannelmanager-b32co).
  *
- * "Connection" and "Available Tools" are absent on purpose: they are gated on
- * a key being configured, which is data rather than a loading window.
+ * "Connection" and "Available Tools" are listed even before a key exists (PO
+ * decision 2026-11-29, bead ue130): Connection says "Generate a key above."
+ * and Available Tools shows the static catalog.
  */
 const SECTIONS = {
   serverStatus: { icon: 'dns', label: 'Server Status' },
   apiKey: { icon: 'vpn_key', label: 'API Key' },
+  connection: { icon: 'link', label: 'Connection' },
+  availableTools: {
+    icon: 'build',
+    label: 'Available Tools',
+    sectionId: 'settings-mcp-settings-section-available-tools',
+  },
 } as const satisfies Record<string, SettingsSectionMeta>;
 
-const ALWAYS_PRESENT: readonly SettingsSectionMeta[] = [SECTIONS.serverStatus, SECTIONS.apiKey];
+const ALWAYS_PRESENT: readonly SettingsSectionMeta[] = [
+  SECTIONS.serverStatus,
+  SECTIONS.apiKey,
+  SECTIONS.connection,
+  SECTIONS.availableTools,
+];
 
 interface Props {
   isAdmin: boolean;
@@ -342,13 +354,12 @@ export function MCPSettingsSection({ isAdmin }: Props) {
       </div>
 
       {/* Connection Instructions */}
-      {keyConfigured && (
-        <div className="settings-section">
-          <div className="settings-section-header">
-            <span className="material-icons">link</span>
-            <h3>Connection</h3>
-          </div>
+      <div className="settings-section">
+        <SettingsSectionHeader section={SECTIONS.connection} />
 
+        {!keyConfigured ? (
+          <p className="form-hint">Generate a key above.</p>
+        ) : (
           <div className="form-group-vertical">
             <p className="form-description">
               The MCP server is published on host loopback by default at port <strong>{mcpPort}</strong>. Authentication uses an <code>Authorization: Bearer</code> header; credentials in URLs are rejected so they cannot leak through histories or access logs.
@@ -413,8 +424,8 @@ export function MCPSettingsSection({ isAdmin }: Props) {
               </button>
             </div>
           </div>
-        </div>
-      )}
+        )}
+      </div>
 
       {keyAction === 'rotate' && (
         <TypeToConfirmDialog
@@ -459,13 +470,10 @@ export function MCPSettingsSection({ isAdmin }: Props) {
         />
       )}
 
-      {/* Available Tools */}
-      {keyConfigured && (
-        <div className="settings-section" data-section-id="settings-mcp-settings-section-available-tools">
-          <div className="settings-section-header">
-            <span className="material-icons">build</span>
-            <h3>Available Tools</h3>
-          </div>
+      {/* Available Tools — the static catalog, shown whether or not a key is
+          configured (PO decision 2026-11-29, bead ue130). */}
+        <div className="settings-section" data-section-id={SECTIONS.availableTools.sectionId}>
+          <SettingsSectionHeader section={SECTIONS.availableTools} />
           <div className="mcp-tools-grid">
             {MCP_TOOL_CATEGORIES.map(t => (
               <div key={t.category} className="mcp-tool-card">
@@ -479,7 +487,6 @@ export function MCPSettingsSection({ isAdmin }: Props) {
             ))}
           </div>
         </div>
-      )}
     </div>
   );
 }

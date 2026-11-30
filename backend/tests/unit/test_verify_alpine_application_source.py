@@ -108,7 +108,7 @@ def test_real_recorded_application_map_retains_date_and_container_adaptations(
     manifest = verifier.load_manifest(
         ROOT / "docker/alpine-native/application-source.json"
     )
-    assert len(manifest["files"]) == 1117
+    assert len(manifest["files"]) == 1122
     assert (
         manifest["baseline_application_commit"]
         == "06cc4bf5a1b9eb1f6ef29f617513d237cda2f531"
@@ -321,6 +321,309 @@ EDITMODE_JOURNAL_ADDED_FILES = frozenset(
 )
 
 
+SECURITY_BATCH_3_CHANGED_FILES = frozenset(
+    {
+        *VERSION_TOUCHPOINTS,
+        "backend/emby_client.py",
+        "backend/pipeline_yaml_editor.py",
+        "backend/routers/channel_pipeline.py",
+        "backend/routers/dummy_epg.py",
+        "backend/routers/emby.py",
+        "backend/routers/normalization.py",
+        "backend/routers/tags.py",
+        "backend/tasks/dbas_restore.py",
+    }
+)
+
+SECURITY_BATCH_3_ADDED_FILES = frozenset({"backend/request_body_limit.py"})
+
+
+def _before_security_batch_3(manifest):
+    key = "security_batch_3_update"
+    update = manifest[key]
+    assert update["base_commit"] == "5ac6440e3b6ceaf1c9acac76e966d83d7aa99ea4"
+    assert update["bead"] == "enhancedchannelmanager-d5ck7"
+    assert update["version"] == "0.18.2-0124"
+    assert update["previous_manifest_sha256"] == (
+        "4c5fcccde9873143a78f0fa5ca6c957fe10adf9b474d5370c0fdbad135103e90"
+    )
+    assert set(update["added_files"]) == SECURITY_BATCH_3_ADDED_FILES
+    assert set(update["changed_files"]) == SECURITY_BATCH_3_CHANGED_FILES
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        if row["path"] in SECURITY_BATCH_3_ADDED_FILES:
+            continue
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1121
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_security_batch_3_update_preserves_exact_prior_manifest(verifier):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_security_batch_3(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert result["security_batch_3_update"] == manifest["security_batch_3_update"]
+
+
+RECHARTS_3_CHANGED_FILES = frozenset(
+    {
+        *VERSION_TOUCHPOINTS,
+        "frontend/package-lock.json",
+        "frontend/src/components/charts/Heatmap.tsx",
+        "frontend/src/components/tabs/ProvidersPanel.test.tsx",
+        "frontend/src/components/tabs/ProvidersPanel.tsx",
+        "frontend/src/components/tabs/StatsTab.tsx",
+        "frontend/src/components/tabs/UserStatsPanel.tsx",
+    }
+)
+
+RECHARTS_3_ADDED_FILES = frozenset(
+    {"frontend/src/components/tabs/statsCharts.realRecharts.test.tsx"}
+)
+
+
+def _before_recharts_3(manifest):
+    manifest = _before_security_batch_3(manifest)
+    key = "recharts_3_update"
+    update = manifest[key]
+    assert update["base_commit"] == "2320da0459931d98953274c45afa573d3cec1675"
+    assert update["bead"] == "enhancedchannelmanager-4ba6m"
+    assert update["version"] == "0.18.2-0123"
+    assert update["previous_manifest_sha256"] == (
+        "a668f28650c67d7dc7904309cff920943cdef21d2bbfc8c89223b28508699eda"
+    )
+    assert set(update["added_files"]) == RECHARTS_3_ADDED_FILES
+    assert set(update["changed_files"]) == RECHARTS_3_CHANGED_FILES
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        if row["path"] in RECHARTS_3_ADDED_FILES:
+            continue
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1120
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_recharts_3_update_preserves_exact_prior_manifest(verifier):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_recharts_3(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert result["recharts_3_update"] == manifest["recharts_3_update"]
+
+
+UX_DECISIONS_CHANGED_FILES = frozenset(
+    {
+        *VERSION_TOUCHPOINTS,
+        "frontend/src/components/settings/MCPSettingsSection.tsx",
+        "frontend/src/components/settings/SettingsSectionHeader.tsx",
+        "frontend/src/components/tabs/JournalTab.css",
+        "frontend/src/components/tabs/JournalTab.test.tsx",
+        "frontend/src/components/tabs/JournalTab.tsx",
+        "frontend/src/components/tabs/SettingsTab.sectionRail.test.tsx",
+        "frontend/src/components/tabs/SettingsTab.tsx",
+        "frontend/src/services/api.ts",
+        "frontend/src/types/journal.ts",
+    }
+)
+
+
+def _before_ux_decisions(manifest):
+    manifest = _before_recharts_3(manifest)
+    key = "ux_decisions_update"
+    update = manifest[key]
+    assert update["base_commit"] == "ccf0fd4065304ed3328ab6829082f6695c21a499"
+    assert update["bead"] == "enhancedchannelmanager-d2kdg"
+    assert update["version"] == "0.18.2-0122"
+    assert update["previous_manifest_sha256"] == (
+        "e5574fd15a8cef62a7074c55c118b4c4b283440bd366fc08ee248d2b14c859b0"
+    )
+    assert update["added_files"] == []
+    assert set(update["changed_files"]) == UX_DECISIONS_CHANGED_FILES
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1120
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_ux_decisions_update_preserves_exact_prior_manifest(verifier):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_ux_decisions(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert result["ux_decisions_update"] == manifest["ux_decisions_update"]
+
+
+DATA_INTEGRITY_DECISIONS_CHANGED_FILES = frozenset(
+    {
+        *VERSION_TOUCHPOINTS,
+        "backend/channel_pipeline_engine.py",
+        "backend/channel_pipeline_executor.py",
+        "backend/routers/channel_pipeline.py",
+        "backend/routers/cloud_targets.py",
+        "backend/routers/event_sync_exclusions.py",
+        "backend/routers/sync_targets.py",
+        "frontend/src/App.tsx",
+        "frontend/src/components/EditModeExitDialog.test.tsx",
+        "frontend/src/components/EditModeExitDialog.tsx",
+        "frontend/src/components/channelPipeline/ChannelPipelineTab.test.tsx",
+        "frontend/src/components/channelPipeline/ChannelPipelineTab.tsx",
+        "frontend/src/components/channelPipeline/EventSyncExclusionsPanel.test.tsx",
+        "frontend/src/components/settings/CloudTargetsCard.backupPrompt.test.tsx",
+        "frontend/src/components/settings/SyncTargetsCard.test.tsx",
+        "frontend/src/hooks/useEditMode.concurrentNumbering.test.ts",
+        "frontend/src/hooks/useEditMode.ts",
+        "frontend/src/services/api.ts",
+        "frontend/src/services/cloudTargetsApi.ts",
+        "frontend/src/types/channelPipeline.ts",
+        "frontend/src/types/editMode.ts",
+        "frontend/src/types/journal.ts",
+        "mcp-server/tests/test_0hjrk_rollback.py",
+        "mcp-server/tests/test_jcj0f_cloud_sync_targets.py",
+        "mcp-server/tests/test_ti939_35_exclusions.py",
+        "mcp-server/tools/channel_pipeline.py",
+        "mcp-server/tools/cloud_targets.py",
+        "mcp-server/tools/event_sync_exclusions.py",
+        "mcp-server/tools/sync_targets.py",
+    }
+)
+
+DATA_INTEGRITY_DECISIONS_ADDED_FILES = frozenset(
+    {
+        "frontend/src/services/deleteJournalRows.test.ts",
+        "mcp-server/tests/test_hjtln7_journal_residue_note.py",
+        "mcp-server/tools/_journal_residue.py",
+    }
+)
+
+
+def _before_data_integrity_decisions(manifest):
+    manifest = _before_ux_decisions(manifest)
+    key = "data_integrity_decisions_update"
+    update = manifest[key]
+    assert update["base_commit"] == "82a12b8bf90bdce2a25b7654ce1d25d3e7fcfdde"
+    assert update["bead"] == "enhancedchannelmanager-wbqlf"
+    assert update["version"] == "0.18.2-0121"
+    assert update["previous_manifest_sha256"] == (
+        "ced1e54f0f326bcf12c57640b7d5e52d32fdd7cc79aebb3a99dabddfef255424"
+    )
+    assert set(update["added_files"]) == DATA_INTEGRITY_DECISIONS_ADDED_FILES
+    assert set(update["changed_files"]) == DATA_INTEGRITY_DECISIONS_CHANGED_FILES
+    rows = {row["path"]: row for row in manifest["files"]}
+    for path in DATA_INTEGRITY_DECISIONS_ADDED_FILES:
+        assert rows[path]["type"] == "file"
+        assert rows[path]["executable"] is False
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        if row["path"] in update["added_files"]:
+            continue
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1117
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_data_integrity_decisions_update_preserves_exact_prior_manifest(verifier):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_data_integrity_decisions(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert (
+        result["data_integrity_decisions_update"]
+        == manifest["data_integrity_decisions_update"]
+    )
+
+
+SECURITY_SMALL_BATCH_CHANGED_FILES = frozenset(
+    {
+        *VERSION_TOUCHPOINTS,
+        "backend/auth/routes.py",
+        "backend/routers/channels.py",
+        "backend/routers/emby.py",
+    }
+)
+
+
+def _before_security_small_batch(manifest):
+    manifest = _before_data_integrity_decisions(manifest)
+    key = "security_small_batch_update"
+    update = manifest[key]
+    assert update["base_commit"] == "b37b8e8f9528292b3499292b05c3c354cb5615a3"
+    assert update["bead"] == "enhancedchannelmanager-04c0u.14"
+    assert update["version"] == "0.18.2-0120"
+    assert update["previous_manifest_sha256"] == (
+        "ba03344be832c8ed47ea8d01fcdfcec8d55986de13e35bea9a7a3d1e2150f77b"
+    )
+    assert tuple(update["added_files"]) == ()
+    assert set(update["changed_files"]) == SECURITY_SMALL_BATCH_CHANGED_FILES
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1117
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_security_small_batch_update_preserves_exact_prior_manifest(verifier):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_security_small_batch(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert (
+        result["security_small_batch_update"]
+        == manifest["security_small_batch_update"]
+    )
+
+
 ESLINT_MINIMATCH_CHANGED_FILES = frozenset(
     {
         *VERSION_TOUCHPOINTS,
@@ -330,6 +633,7 @@ ESLINT_MINIMATCH_CHANGED_FILES = frozenset(
 
 
 def _before_eslint_minimatch(manifest):
+    manifest = _before_security_small_batch(manifest)
     key = "eslint_minimatch_update"
     update = manifest[key]
     assert update["base_commit"] == "259e856b33cbbd88dd130e7f7cbafdf32b737a15"

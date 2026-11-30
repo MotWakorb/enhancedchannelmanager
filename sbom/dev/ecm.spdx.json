@@ -2,10 +2,10 @@
   "spdxVersion": "SPDX-2.3",
   "dataLicense": "CC0-1.0",
   "SPDXID": "SPDXRef-DOCUMENT",
-  "name": "ecm-0.18.2-0119",
-  "documentNamespace": "https://github.com/motwakorb/enhancedchannelmanager/sbom/v0.18.2-0119/ecm-e0e741dcdfc562532200dd8e71431a80c18b5c9a811c00b5d097077c62ff1e56",
+  "name": "ecm-0.18.2-0124",
+  "documentNamespace": "https://github.com/motwakorb/enhancedchannelmanager/sbom/v0.18.2-0124/ecm-70762fb25d7a9c7eca53dab87603f55a3efec084cd2eff6241faf9f348ec9629",
   "creationInfo": {
-    "created": "2026-11-30T02:50:09Z",
+    "created": "2026-11-18T20:52:32Z",
     "creators": [
       "Tool: scripts/generate_sbom.py-6"
     ],
@@ -18,7 +18,7 @@
     {
       "SPDXID": "SPDXRef-Package-ecm",
       "name": "enhanced-channel-manager",
-      "versionInfo": "0.18.2-0119",
+      "versionInfo": "0.18.2-0124",
       "downloadLocation": "NOASSERTION",
       "filesAnalyzed": false,
       "supplier": "NOASSERTION",
@@ -318,6 +318,82 @@
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
           "referenceLocator": "pkg:npm/%40adobe/css-tools@4.5.0"
+        }
+      ],
+      "comment": "Build-time only; not present in the published image."
+    },
+    {
+      "SPDXID": "SPDXRef-Package-npm-.asamuzakjp.css-color-5.1.11",
+      "name": "@asamuzakjp/css-color",
+      "versionInfo": "5.1.11",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "supplier": "NOASSERTION",
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "MIT",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:npm/%40asamuzakjp/css-color@5.1.11"
+        }
+      ],
+      "comment": "Build-time only; not present in the published image."
+    },
+    {
+      "SPDXID": "SPDXRef-Package-npm-.asamuzakjp.dom-selector-7.1.1",
+      "name": "@asamuzakjp/dom-selector",
+      "versionInfo": "7.1.1",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "supplier": "NOASSERTION",
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "MIT",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:npm/%40asamuzakjp/dom-selector@7.1.1"
+        }
+      ],
+      "comment": "Build-time only; not present in the published image."
+    },
+    {
+      "SPDXID": "SPDXRef-Package-npm-.asamuzakjp.generational-cache-1.0.1",
+      "name": "@asamuzakjp/generational-cache",
+      "versionInfo": "1.0.1",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "supplier": "NOASSERTION",
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "MIT",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:npm/%40asamuzakjp/generational-cache@1.0.1"
+        }
+      ],
+      "comment": "Build-time only; not present in the published image."
+    },
+    {
+      "SPDXID": "SPDXRef-Package-npm-.asamuzakjp.nwsapi-2.3.9",
+      "name": "@asamuzakjp/nwsapi",
+      "versionInfo": "2.3.9",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "supplier": "NOASSERTION",
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "MIT",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:npm/%40asamuzakjp/nwsapi@2.3.9"
         }
       ],
       "comment": "Build-time only; not present in the published image."
@@ -665,6 +741,25 @@
       "comment": "Build-time only; not present in the published image."
     },
     {
+      "SPDXID": "SPDXRef-Package-npm-.bramus.specificity-2.4.2",
+      "name": "@bramus/specificity",
+      "versionInfo": "2.4.2",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "supplier": "NOASSERTION",
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "MIT",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:npm/%40bramus/specificity@2.4.2"
+        }
+      ],
+      "comment": "Build-time only; not present in the published image."
+    },
+    {
       "SPDXID": "SPDXRef-Package-npm-.cacheable.memory-2.2.0",
       "name": "@cacheable/memory",
       "versionInfo": "2.2.0",
@@ -698,6 +793,120 @@
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
           "referenceLocator": "pkg:npm/%40cacheable/utils@2.5.0"
+        }
+      ],
+      "comment": "Build-time only; not present in the published image."
+    },
+    {
+      "SPDXID": "SPDXRef-Package-npm-.csstools.color-helpers-6.1.0",
+      "name": "@csstools/color-helpers",
+      "versionInfo": "6.1.0",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "supplier": "NOASSERTION",
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "MIT-0",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:npm/%40csstools/color-helpers@6.1.0"
+        }
+      ],
+      "comment": "Build-time only; not present in the published image."
+    },
+    {
+      "SPDXID": "SPDXRef-Package-npm-.csstools.css-calc-3.3.0",
+      "name": "@csstools/css-calc",
+      "versionInfo": "3.3.0",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "supplier": "NOASSERTION",
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "MIT",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:npm/%40csstools/css-calc@3.3.0"
+        }
+      ],
+      "comment": "Build-time only; not present in the published image."
+    },
+    {
+      "SPDXID": "SPDXRef-Package-npm-.csstools.css-color-parser-4.1.10",
+      "name": "@csstools/css-color-parser",
+      "versionInfo": "4.1.10",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "supplier": "NOASSERTION",
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "MIT",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:npm/%40csstools/css-color-parser@4.1.10"
+        }
+      ],
+      "comment": "Build-time only; not present in the published image."
+    },
+    {
+      "SPDXID": "SPDXRef-Package-npm-.csstools.css-parser-algorithms-4.0.0",
+      "name": "@csstools/css-parser-algorithms",
+      "versionInfo": "4.0.0",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "supplier": "NOASSERTION",
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "MIT",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:npm/%40csstools/css-parser-algorithms@4.0.0"
+        }
+      ],
+      "comment": "Build-time only; not present in the published image."
+    },
+    {
+      "SPDXID": "SPDXRef-Package-npm-.csstools.css-syntax-patches-for-csstree-1.1.7",
+      "name": "@csstools/css-syntax-patches-for-csstree",
+      "versionInfo": "1.1.7",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "supplier": "NOASSERTION",
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "MIT-0",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:npm/%40csstools/css-syntax-patches-for-csstree@1.1.7"
+        }
+      ],
+      "comment": "Build-time only; not present in the published image."
+    },
+    {
+      "SPDXID": "SPDXRef-Package-npm-.csstools.css-tokenizer-4.0.0",
+      "name": "@csstools/css-tokenizer",
+      "versionInfo": "4.0.0",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "supplier": "NOASSERTION",
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "MIT",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:npm/%40csstools/css-tokenizer@4.0.0"
         }
       ],
       "comment": "Build-time only; not present in the published image."
@@ -931,9 +1140,9 @@
       "comment": "Build-time only; not present in the published image."
     },
     {
-      "SPDXID": "SPDXRef-Package-npm-.exodus.bytes-1.16.0",
+      "SPDXID": "SPDXRef-Package-npm-.exodus.bytes-1.15.1",
       "name": "@exodus/bytes",
-      "versionInfo": "1.16.0",
+      "versionInfo": "1.15.1",
       "downloadLocation": "NOASSERTION",
       "filesAnalyzed": false,
       "supplier": "NOASSERTION",
@@ -944,7 +1153,7 @@
         {
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
-          "referenceLocator": "pkg:npm/%40exodus/bytes@1.16.0"
+          "referenceLocator": "pkg:npm/%40exodus/bytes@1.15.1"
         }
       ],
       "comment": "Build-time only; not present in the published image."
@@ -1805,9 +2014,9 @@
       "comment": "Build-time only; not present in the published image."
     },
     {
-      "SPDXID": "SPDXRef-Package-npm-.testing-library.jest-dom-7.0.1",
+      "SPDXID": "SPDXRef-Package-npm-.testing-library.jest-dom-6.9.1",
       "name": "@testing-library/jest-dom",
-      "versionInfo": "7.0.1",
+      "versionInfo": "6.9.1",
       "downloadLocation": "NOASSERTION",
       "filesAnalyzed": false,
       "supplier": "NOASSERTION",
@@ -1818,7 +2027,7 @@
         {
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
-          "referenceLocator": "pkg:npm/%40testing-library/jest-dom@7.0.1"
+          "referenceLocator": "pkg:npm/%40testing-library/jest-dom@6.9.1"
         }
       ],
       "comment": "Build-time only; not present in the published image."
@@ -2831,9 +3040,9 @@
       "comment": "Build-time only; not present in the published image."
     },
     {
-      "SPDXID": "SPDXRef-Package-npm-bcp-47-2.1.2",
-      "name": "bcp-47",
-      "versionInfo": "2.1.2",
+      "SPDXID": "SPDXRef-Package-npm-bidi-js-1.0.3",
+      "name": "bidi-js",
+      "versionInfo": "1.0.3",
       "downloadLocation": "NOASSERTION",
       "filesAnalyzed": false,
       "supplier": "NOASSERTION",
@@ -2844,26 +3053,7 @@
         {
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
-          "referenceLocator": "pkg:npm/bcp-47@2.1.2"
-        }
-      ],
-      "comment": "Build-time only; not present in the published image."
-    },
-    {
-      "SPDXID": "SPDXRef-Package-npm-bcp-47-match-2.0.3",
-      "name": "bcp-47-match",
-      "versionInfo": "2.0.3",
-      "downloadLocation": "NOASSERTION",
-      "filesAnalyzed": false,
-      "supplier": "NOASSERTION",
-      "licenseConcluded": "NOASSERTION",
-      "licenseDeclared": "MIT",
-      "copyrightText": "NOASSERTION",
-      "externalRefs": [
-        {
-          "referenceCategory": "PACKAGE-MANAGER",
-          "referenceType": "purl",
-          "referenceLocator": "pkg:npm/bcp-47-match@2.0.3"
+          "referenceLocator": "pkg:npm/bidi-js@1.0.3"
         }
       ],
       "comment": "Build-time only; not present in the published image."
@@ -3092,6 +3282,25 @@
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
           "referenceLocator": "pkg:npm/cross-spawn@7.0.6"
+        }
+      ],
+      "comment": "Build-time only; not present in the published image."
+    },
+    {
+      "SPDXID": "SPDXRef-Package-npm-css-tree-3.2.1",
+      "name": "css-tree",
+      "versionInfo": "3.2.1",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "supplier": "NOASSERTION",
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "MIT",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:npm/css-tree@3.2.1"
         }
       ],
       "comment": "Build-time only; not present in the published image."
@@ -3344,9 +3553,9 @@
       "comment": "node_modules is not copied into the published image; this package's code reaches the image only insofar as the bundler emitted it into /app/static."
     },
     {
-      "SPDXID": "SPDXRef-Package-npm-data-urls-8.0.0",
+      "SPDXID": "SPDXRef-Package-npm-data-urls-7.0.0",
       "name": "data-urls",
-      "versionInfo": "8.0.0",
+      "versionInfo": "7.0.0",
       "downloadLocation": "NOASSERTION",
       "filesAnalyzed": false,
       "supplier": "NOASSERTION",
@@ -3357,7 +3566,7 @@
         {
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
-          "referenceLocator": "pkg:npm/data-urls@8.0.0"
+          "referenceLocator": "pkg:npm/data-urls@7.0.0"
         }
       ],
       "comment": "Build-time only; not present in the published image."
@@ -3553,9 +3762,9 @@
       "comment": "Build-time only; not present in the published image."
     },
     {
-      "SPDXID": "SPDXRef-Package-npm-entities-9.0.0",
+      "SPDXID": "SPDXRef-Package-npm-entities-8.0.0",
       "name": "entities",
-      "versionInfo": "9.0.0",
+      "versionInfo": "8.0.0",
       "downloadLocation": "NOASSERTION",
       "filesAnalyzed": false,
       "supplier": "NOASSERTION",
@@ -3566,7 +3775,7 @@
         {
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
-          "referenceLocator": "pkg:npm/entities@9.0.0"
+          "referenceLocator": "pkg:npm/entities@8.0.0"
         }
       ],
       "comment": "Build-time only; not present in the published image."
@@ -4408,9 +4617,9 @@
       "comment": "Build-time only; not present in the published image."
     },
     {
-      "SPDXID": "SPDXRef-Package-npm-html-encoding-sniffer-7.0.0",
+      "SPDXID": "SPDXRef-Package-npm-html-encoding-sniffer-6.0.0",
       "name": "html-encoding-sniffer",
-      "versionInfo": "7.0.0",
+      "versionInfo": "6.0.0",
       "downloadLocation": "NOASSERTION",
       "filesAnalyzed": false,
       "supplier": "NOASSERTION",
@@ -4421,7 +4630,7 @@
         {
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
-          "referenceLocator": "pkg:npm/html-encoding-sniffer@7.0.0"
+          "referenceLocator": "pkg:npm/html-encoding-sniffer@6.0.0"
         }
       ],
       "comment": "Build-time only; not present in the published image."
@@ -4558,63 +4767,6 @@
         }
       ],
       "comment": "node_modules is not copied into the published image; this package's code reaches the image only insofar as the bundler emitted it into /app/static."
-    },
-    {
-      "SPDXID": "SPDXRef-Package-npm-is-alphabetical-2.0.1",
-      "name": "is-alphabetical",
-      "versionInfo": "2.0.1",
-      "downloadLocation": "NOASSERTION",
-      "filesAnalyzed": false,
-      "supplier": "NOASSERTION",
-      "licenseConcluded": "NOASSERTION",
-      "licenseDeclared": "MIT",
-      "copyrightText": "NOASSERTION",
-      "externalRefs": [
-        {
-          "referenceCategory": "PACKAGE-MANAGER",
-          "referenceType": "purl",
-          "referenceLocator": "pkg:npm/is-alphabetical@2.0.1"
-        }
-      ],
-      "comment": "Build-time only; not present in the published image."
-    },
-    {
-      "SPDXID": "SPDXRef-Package-npm-is-alphanumerical-2.0.1",
-      "name": "is-alphanumerical",
-      "versionInfo": "2.0.1",
-      "downloadLocation": "NOASSERTION",
-      "filesAnalyzed": false,
-      "supplier": "NOASSERTION",
-      "licenseConcluded": "NOASSERTION",
-      "licenseDeclared": "MIT",
-      "copyrightText": "NOASSERTION",
-      "externalRefs": [
-        {
-          "referenceCategory": "PACKAGE-MANAGER",
-          "referenceType": "purl",
-          "referenceLocator": "pkg:npm/is-alphanumerical@2.0.1"
-        }
-      ],
-      "comment": "Build-time only; not present in the published image."
-    },
-    {
-      "SPDXID": "SPDXRef-Package-npm-is-decimal-2.0.1",
-      "name": "is-decimal",
-      "versionInfo": "2.0.1",
-      "downloadLocation": "NOASSERTION",
-      "filesAnalyzed": false,
-      "supplier": "NOASSERTION",
-      "licenseConcluded": "NOASSERTION",
-      "licenseDeclared": "MIT",
-      "copyrightText": "NOASSERTION",
-      "externalRefs": [
-        {
-          "referenceCategory": "PACKAGE-MANAGER",
-          "referenceType": "purl",
-          "referenceLocator": "pkg:npm/is-decimal@2.0.1"
-        }
-      ],
-      "comment": "Build-time only; not present in the published image."
     },
     {
       "SPDXID": "SPDXRef-Package-npm-is-extglob-2.1.1",
@@ -4845,9 +4997,9 @@
       "comment": "Build-time only; not present in the published image."
     },
     {
-      "SPDXID": "SPDXRef-Package-npm-jsdom-31.0.1",
+      "SPDXID": "SPDXRef-Package-npm-jsdom-29.0.2",
       "name": "jsdom",
-      "versionInfo": "31.0.1",
+      "versionInfo": "29.0.2",
       "downloadLocation": "NOASSERTION",
       "filesAnalyzed": false,
       "supplier": "NOASSERTION",
@@ -4858,7 +5010,7 @@
         {
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
-          "referenceLocator": "pkg:npm/jsdom@31.0.1"
+          "referenceLocator": "pkg:npm/jsdom@29.0.2"
         }
       ],
       "comment": "Build-time only; not present in the published image."
@@ -5225,9 +5377,9 @@
       "comment": "Build-time only; not present in the published image."
     },
     {
-      "SPDXID": "SPDXRef-Package-npm-lru-cache-11.5.4",
+      "SPDXID": "SPDXRef-Package-npm-lru-cache-11.5.2",
       "name": "lru-cache",
-      "versionInfo": "11.5.4",
+      "versionInfo": "11.5.2",
       "downloadLocation": "NOASSERTION",
       "filesAnalyzed": false,
       "supplier": "NOASSERTION",
@@ -5238,7 +5390,7 @@
         {
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
-          "referenceLocator": "pkg:npm/lru-cache@11.5.4"
+          "referenceLocator": "pkg:npm/lru-cache@11.5.2"
         }
       ],
       "comment": "Build-time only; not present in the published image."
@@ -5334,6 +5486,25 @@
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
           "referenceLocator": "pkg:npm/make-dir@4.0.0"
+        }
+      ],
+      "comment": "Build-time only; not present in the published image."
+    },
+    {
+      "SPDXID": "SPDXRef-Package-npm-mdn-data-2.27.1",
+      "name": "mdn-data",
+      "versionInfo": "2.27.1",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "supplier": "NOASSERTION",
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "CC0-1.0",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:npm/mdn-data@2.27.1"
         }
       ],
       "comment": "Build-time only; not present in the published image."
@@ -5605,9 +5776,9 @@
       "comment": "Build-time only; not present in the published image."
     },
     {
-      "SPDXID": "SPDXRef-Package-npm-parse5-8.1.1",
+      "SPDXID": "SPDXRef-Package-npm-parse5-8.0.1",
       "name": "parse5",
-      "versionInfo": "8.1.1",
+      "versionInfo": "8.0.1",
       "downloadLocation": "NOASSERTION",
       "filesAnalyzed": false,
       "supplier": "NOASSERTION",
@@ -5618,26 +5789,7 @@
         {
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
-          "referenceLocator": "pkg:npm/parse5@8.1.1"
-        }
-      ],
-      "comment": "Build-time only; not present in the published image."
-    },
-    {
-      "SPDXID": "SPDXRef-Package-npm-parse5-parser-stream-8.1.1",
-      "name": "parse5-parser-stream",
-      "versionInfo": "8.1.1",
-      "downloadLocation": "NOASSERTION",
-      "filesAnalyzed": false,
-      "supplier": "NOASSERTION",
-      "licenseConcluded": "NOASSERTION",
-      "licenseDeclared": "MIT",
-      "copyrightText": "NOASSERTION",
-      "externalRefs": [
-        {
-          "referenceCategory": "PACKAGE-MANAGER",
-          "referenceType": "purl",
-          "referenceLocator": "pkg:npm/parse5-parser-stream@8.1.1"
+          "referenceLocator": "pkg:npm/parse5@8.0.1"
         }
       ],
       "comment": "Build-time only; not present in the published image."
@@ -6037,6 +6189,25 @@
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
           "referenceLocator": "pkg:npm/require-directory@2.1.1"
+        }
+      ],
+      "comment": "Build-time only; not present in the published image."
+    },
+    {
+      "SPDXID": "SPDXRef-Package-npm-require-from-string-2.0.2",
+      "name": "require-from-string",
+      "versionInfo": "2.0.2",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "supplier": "NOASSERTION",
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "MIT",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:npm/require-from-string@2.0.2"
         }
       ],
       "comment": "Build-time only; not present in the published image."
@@ -6460,6 +6631,25 @@
       "comment": "Build-time only; not present in the published image."
     },
     {
+      "SPDXID": "SPDXRef-Package-npm-symbol-tree-3.2.4",
+      "name": "symbol-tree",
+      "versionInfo": "3.2.4",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "supplier": "NOASSERTION",
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "MIT",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:npm/symbol-tree@3.2.4"
+        }
+      ],
+      "comment": "Build-time only; not present in the published image."
+    },
+    {
       "SPDXID": "SPDXRef-Package-npm-tagged-tag-1.0.0",
       "name": "tagged-tag",
       "versionInfo": "1.0.0",
@@ -6631,9 +6821,9 @@
       "comment": "Build-time only; not present in the published image."
     },
     {
-      "SPDXID": "SPDXRef-Package-npm-tr46-7.0.0",
+      "SPDXID": "SPDXRef-Package-npm-tr46-6.0.0",
       "name": "tr46",
-      "versionInfo": "7.0.0",
+      "versionInfo": "6.0.0",
       "downloadLocation": "NOASSERTION",
       "filesAnalyzed": false,
       "supplier": "NOASSERTION",
@@ -6644,7 +6834,7 @@
         {
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
-          "referenceLocator": "pkg:npm/tr46@7.0.0"
+          "referenceLocator": "pkg:npm/tr46@6.0.0"
         }
       ],
       "comment": "Build-time only; not present in the published image."
@@ -6764,9 +6954,9 @@
       "comment": "Build-time only; not present in the published image."
     },
     {
-      "SPDXID": "SPDXRef-Package-npm-undici-8.14.0",
+      "SPDXID": "SPDXRef-Package-npm-undici-7.30.1",
       "name": "undici",
-      "versionInfo": "8.14.0",
+      "versionInfo": "7.30.1",
       "downloadLocation": "NOASSERTION",
       "filesAnalyzed": false,
       "supplier": "NOASSERTION",
@@ -6777,7 +6967,7 @@
         {
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
-          "referenceLocator": "pkg:npm/undici@8.14.0"
+          "referenceLocator": "pkg:npm/undici@7.30.1"
         }
       ],
       "comment": "Build-time only; not present in the published image."
@@ -6935,9 +7125,9 @@
       "comment": "Build-time only; not present in the published image."
     },
     {
-      "SPDXID": "SPDXRef-Package-npm-w3c-xmlserializer-6.0.0",
+      "SPDXID": "SPDXRef-Package-npm-w3c-xmlserializer-5.0.0",
       "name": "w3c-xmlserializer",
-      "versionInfo": "6.0.0",
+      "versionInfo": "5.0.0",
       "downloadLocation": "NOASSERTION",
       "filesAnalyzed": false,
       "supplier": "NOASSERTION",
@@ -6948,7 +7138,7 @@
         {
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
-          "referenceLocator": "pkg:npm/w3c-xmlserializer@6.0.0"
+          "referenceLocator": "pkg:npm/w3c-xmlserializer@5.0.0"
         }
       ],
       "comment": "Build-time only; not present in the published image."
@@ -6992,9 +7182,9 @@
       "comment": "Build-time only; not present in the published image."
     },
     {
-      "SPDXID": "SPDXRef-Package-npm-whatwg-url-17.3.0",
+      "SPDXID": "SPDXRef-Package-npm-whatwg-url-16.0.1",
       "name": "whatwg-url",
-      "versionInfo": "17.3.0",
+      "versionInfo": "16.0.1",
       "downloadLocation": "NOASSERTION",
       "filesAnalyzed": false,
       "supplier": "NOASSERTION",
@@ -7005,7 +7195,7 @@
         {
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
-          "referenceLocator": "pkg:npm/whatwg-url@17.3.0"
+          "referenceLocator": "pkg:npm/whatwg-url@16.0.1"
         }
       ],
       "comment": "Build-time only; not present in the published image."
@@ -7283,9 +7473,9 @@
       ]
     },
     {
-      "SPDXID": "SPDXRef-Package-oci-node.22-alpine-1314fb30ec37",
-      "name": "node:22-alpine",
-      "versionInfo": "sha256:1314fb30ec37592d5845e5a160d522c0e680972aa534549940b8d73bde88481a",
+      "SPDXID": "SPDXRef-Package-oci-node.20-alpine-fb4cd12c85ee",
+      "name": "node:20-alpine",
+      "versionInfo": "sha256:fb4cd12c85ee03686f6af5362a0b0d56d50c58a04632e6c0fb8363f609372293",
       "downloadLocation": "NOASSERTION",
       "filesAnalyzed": false,
       "supplier": "NOASSERTION",
@@ -7295,7 +7485,7 @@
       "checksums": [
         {
           "algorithm": "SHA256",
-          "checksumValue": "1314fb30ec37592d5845e5a160d522c0e680972aa534549940b8d73bde88481a"
+          "checksumValue": "fb4cd12c85ee03686f6af5362a0b0d56d50c58a04632e6c0fb8363f609372293"
         }
       ],
       "comment": "Intermediate build-stage base image; not published. Its own OS package set is NOT enumerated by this document, and the Dockerfile applies OS security upgrades on top of it at build time.",
@@ -7303,7 +7493,7 @@
         {
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
-          "referenceLocator": "pkg:oci/node@sha256:1314fb30ec37592d5845e5a160d522c0e680972aa534549940b8d73bde88481a?repository_url=docker.io%2Flibrary%2Fnode&tag=22-alpine"
+          "referenceLocator": "pkg:oci/node@sha256:fb4cd12c85ee03686f6af5362a0b0d56d50c58a04632e6c0fb8363f609372293?repository_url=docker.io%2Flibrary%2Fnode&tag=20-alpine"
         }
       ]
     },
@@ -8937,7 +9127,7 @@
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
     {
-      "spdxElementId": "SPDXRef-Package-oci-node.22-alpine-1314fb30ec37",
+      "spdxElementId": "SPDXRef-Package-oci-node.20-alpine-fb4cd12c85ee",
       "relationshipType": "BUILD_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
@@ -9008,6 +9198,26 @@
     },
     {
       "spdxElementId": "SPDXRef-Package-npm-.adobe.css-tools-4.5.0",
+      "relationshipType": "DEV_DEPENDENCY_OF",
+      "relatedSpdxElement": "SPDXRef-Package-ecm"
+    },
+    {
+      "spdxElementId": "SPDXRef-Package-npm-.asamuzakjp.css-color-5.1.11",
+      "relationshipType": "DEV_DEPENDENCY_OF",
+      "relatedSpdxElement": "SPDXRef-Package-ecm"
+    },
+    {
+      "spdxElementId": "SPDXRef-Package-npm-.asamuzakjp.dom-selector-7.1.1",
+      "relationshipType": "DEV_DEPENDENCY_OF",
+      "relatedSpdxElement": "SPDXRef-Package-ecm"
+    },
+    {
+      "spdxElementId": "SPDXRef-Package-npm-.asamuzakjp.generational-cache-1.0.1",
+      "relationshipType": "DEV_DEPENDENCY_OF",
+      "relatedSpdxElement": "SPDXRef-Package-ecm"
+    },
+    {
+      "spdxElementId": "SPDXRef-Package-npm-.asamuzakjp.nwsapi-2.3.9",
       "relationshipType": "DEV_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
@@ -9102,12 +9312,47 @@
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
     {
+      "spdxElementId": "SPDXRef-Package-npm-.bramus.specificity-2.4.2",
+      "relationshipType": "DEV_DEPENDENCY_OF",
+      "relatedSpdxElement": "SPDXRef-Package-ecm"
+    },
+    {
       "spdxElementId": "SPDXRef-Package-npm-.cacheable.memory-2.2.0",
       "relationshipType": "DEV_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
     {
       "spdxElementId": "SPDXRef-Package-npm-.cacheable.utils-2.5.0",
+      "relationshipType": "DEV_DEPENDENCY_OF",
+      "relatedSpdxElement": "SPDXRef-Package-ecm"
+    },
+    {
+      "spdxElementId": "SPDXRef-Package-npm-.csstools.color-helpers-6.1.0",
+      "relationshipType": "DEV_DEPENDENCY_OF",
+      "relatedSpdxElement": "SPDXRef-Package-ecm"
+    },
+    {
+      "spdxElementId": "SPDXRef-Package-npm-.csstools.css-calc-3.3.0",
+      "relationshipType": "DEV_DEPENDENCY_OF",
+      "relatedSpdxElement": "SPDXRef-Package-ecm"
+    },
+    {
+      "spdxElementId": "SPDXRef-Package-npm-.csstools.css-color-parser-4.1.10",
+      "relationshipType": "DEV_DEPENDENCY_OF",
+      "relatedSpdxElement": "SPDXRef-Package-ecm"
+    },
+    {
+      "spdxElementId": "SPDXRef-Package-npm-.csstools.css-parser-algorithms-4.0.0",
+      "relationshipType": "DEV_DEPENDENCY_OF",
+      "relatedSpdxElement": "SPDXRef-Package-ecm"
+    },
+    {
+      "spdxElementId": "SPDXRef-Package-npm-.csstools.css-syntax-patches-for-csstree-1.1.7",
+      "relationshipType": "DEV_DEPENDENCY_OF",
+      "relatedSpdxElement": "SPDXRef-Package-ecm"
+    },
+    {
+      "spdxElementId": "SPDXRef-Package-npm-.csstools.css-tokenizer-4.0.0",
       "relationshipType": "DEV_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
@@ -9152,7 +9397,7 @@
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
     {
-      "spdxElementId": "SPDXRef-Package-npm-.exodus.bytes-1.16.0",
+      "spdxElementId": "SPDXRef-Package-npm-.exodus.bytes-1.15.1",
       "relationshipType": "DEV_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
@@ -9362,7 +9607,7 @@
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
     {
-      "spdxElementId": "SPDXRef-Package-npm-.testing-library.jest-dom-7.0.1",
+      "spdxElementId": "SPDXRef-Package-npm-.testing-library.jest-dom-6.9.1",
       "relationshipType": "DEV_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
@@ -9577,12 +9822,7 @@
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
     {
-      "spdxElementId": "SPDXRef-Package-npm-bcp-47-2.1.2",
-      "relationshipType": "DEV_DEPENDENCY_OF",
-      "relatedSpdxElement": "SPDXRef-Package-ecm"
-    },
-    {
-      "spdxElementId": "SPDXRef-Package-npm-bcp-47-match-2.0.3",
+      "spdxElementId": "SPDXRef-Package-npm-bidi-js-1.0.3",
       "relationshipType": "DEV_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
@@ -9647,12 +9887,17 @@
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
     {
+      "spdxElementId": "SPDXRef-Package-npm-css-tree-3.2.1",
+      "relationshipType": "DEV_DEPENDENCY_OF",
+      "relatedSpdxElement": "SPDXRef-Package-ecm"
+    },
+    {
       "spdxElementId": "SPDXRef-Package-npm-css.escape-1.5.1",
       "relationshipType": "DEV_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
     {
-      "spdxElementId": "SPDXRef-Package-npm-data-urls-8.0.0",
+      "spdxElementId": "SPDXRef-Package-npm-data-urls-7.0.0",
       "relationshipType": "DEV_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
@@ -9702,7 +9947,7 @@
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
     {
-      "spdxElementId": "SPDXRef-Package-npm-entities-9.0.0",
+      "spdxElementId": "SPDXRef-Package-npm-entities-8.0.0",
       "relationshipType": "DEV_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
@@ -9907,7 +10152,7 @@
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
     {
-      "spdxElementId": "SPDXRef-Package-npm-html-encoding-sniffer-7.0.0",
+      "spdxElementId": "SPDXRef-Package-npm-html-encoding-sniffer-6.0.0",
       "relationshipType": "DEV_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
@@ -9933,21 +10178,6 @@
     },
     {
       "spdxElementId": "SPDXRef-Package-npm-indent-string-4.0.0",
-      "relationshipType": "DEV_DEPENDENCY_OF",
-      "relatedSpdxElement": "SPDXRef-Package-ecm"
-    },
-    {
-      "spdxElementId": "SPDXRef-Package-npm-is-alphabetical-2.0.1",
-      "relationshipType": "DEV_DEPENDENCY_OF",
-      "relatedSpdxElement": "SPDXRef-Package-ecm"
-    },
-    {
-      "spdxElementId": "SPDXRef-Package-npm-is-alphanumerical-2.0.1",
-      "relationshipType": "DEV_DEPENDENCY_OF",
-      "relatedSpdxElement": "SPDXRef-Package-ecm"
-    },
-    {
-      "spdxElementId": "SPDXRef-Package-npm-is-decimal-2.0.1",
       "relationshipType": "DEV_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
@@ -10012,7 +10242,7 @@
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
     {
-      "spdxElementId": "SPDXRef-Package-npm-jsdom-31.0.1",
+      "spdxElementId": "SPDXRef-Package-npm-jsdom-29.0.2",
       "relationshipType": "DEV_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
@@ -10112,7 +10342,7 @@
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
     {
-      "spdxElementId": "SPDXRef-Package-npm-lru-cache-11.5.4",
+      "spdxElementId": "SPDXRef-Package-npm-lru-cache-11.5.2",
       "relationshipType": "DEV_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
@@ -10138,6 +10368,11 @@
     },
     {
       "spdxElementId": "SPDXRef-Package-npm-make-dir-4.0.0",
+      "relationshipType": "DEV_DEPENDENCY_OF",
+      "relatedSpdxElement": "SPDXRef-Package-ecm"
+    },
+    {
+      "spdxElementId": "SPDXRef-Package-npm-mdn-data-2.27.1",
       "relationshipType": "DEV_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
@@ -10207,12 +10442,7 @@
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
     {
-      "spdxElementId": "SPDXRef-Package-npm-parse5-8.1.1",
-      "relationshipType": "DEV_DEPENDENCY_OF",
-      "relatedSpdxElement": "SPDXRef-Package-ecm"
-    },
-    {
-      "spdxElementId": "SPDXRef-Package-npm-parse5-parser-stream-8.1.1",
+      "spdxElementId": "SPDXRef-Package-npm-parse5-8.0.1",
       "relationshipType": "DEV_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
@@ -10283,6 +10513,11 @@
     },
     {
       "spdxElementId": "SPDXRef-Package-npm-require-directory-2.1.1",
+      "relationshipType": "DEV_DEPENDENCY_OF",
+      "relatedSpdxElement": "SPDXRef-Package-ecm"
+    },
+    {
+      "spdxElementId": "SPDXRef-Package-npm-require-from-string-2.0.2",
       "relationshipType": "DEV_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
@@ -10387,6 +10622,11 @@
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
     {
+      "spdxElementId": "SPDXRef-Package-npm-symbol-tree-3.2.4",
+      "relationshipType": "DEV_DEPENDENCY_OF",
+      "relatedSpdxElement": "SPDXRef-Package-ecm"
+    },
+    {
       "spdxElementId": "SPDXRef-Package-npm-tagged-tag-1.0.0",
       "relationshipType": "DEV_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-ecm"
@@ -10427,7 +10667,7 @@
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
     {
-      "spdxElementId": "SPDXRef-Package-npm-tr46-7.0.0",
+      "spdxElementId": "SPDXRef-Package-npm-tr46-6.0.0",
       "relationshipType": "DEV_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
@@ -10457,7 +10697,7 @@
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
     {
-      "spdxElementId": "SPDXRef-Package-npm-undici-8.14.0",
+      "spdxElementId": "SPDXRef-Package-npm-undici-7.30.1",
       "relationshipType": "DEV_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
@@ -10492,7 +10732,7 @@
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
     {
-      "spdxElementId": "SPDXRef-Package-npm-w3c-xmlserializer-6.0.0",
+      "spdxElementId": "SPDXRef-Package-npm-w3c-xmlserializer-5.0.0",
       "relationshipType": "DEV_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
@@ -10507,7 +10747,7 @@
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
     {
-      "spdxElementId": "SPDXRef-Package-npm-whatwg-url-17.3.0",
+      "spdxElementId": "SPDXRef-Package-npm-whatwg-url-16.0.1",
       "relationshipType": "DEV_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },

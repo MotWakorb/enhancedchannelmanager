@@ -33,6 +33,7 @@ from mcp.server.fastmcp import FastMCP
 
 from _endpoint_contracts import ENDPOINTS
 from ecm_client import get_ecm_client
+from tools._journal_residue import unwritten_note
 
 logger = logging.getLogger(__name__)
 
@@ -190,10 +191,11 @@ def register(mcp: FastMCP):
                     f"Sync target {target_id} '{name}' ({url}) will be deleted. "
                     f"Re-invoke with confirm=True to delete."
                 )
-            await client.call_endpoint(
+            # Bead hjtln.7: 200 with journalRowsUnwritten (was a 204).
+            result = await client.call_endpoint(
                 ENDPOINTS["sync_delete_target"], path_args={"target_id": target_id}
             )
-            return f"Sync target {target_id} deleted."
+            return f"Sync target {target_id} deleted." + unwritten_note(result)
         except Exception as e:
             logger.error("[MCP] delete_sync_target failed: %s", e)
             return f"Error deleting sync target {target_id}: {e}"

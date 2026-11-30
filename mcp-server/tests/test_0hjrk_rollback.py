@@ -140,3 +140,110 @@ class TestRollbackSuccessWording:
         text = result[0][0].text
         assert "10" in text
         assert "delet" in text.lower()
+
+
+class TestRollbackSkippedNumberRestores:
+    """Bead wbqlf review W1: a channel number the rollback left as found is
+    named in the tool output, not only in the journal."""
+
+    @pytest.mark.asyncio
+    async def test_skipped_number_restores_are_listed(self):
+        from tools.channel_pipeline import register
+        from mcp.server.fastmcp import FastMCP
+
+        mcp = FastMCP("test")
+        register(mcp)
+
+        mock_client = _make_ecm_client_mock(call_endpoint={
+            "success": True,
+            "execution_id": 7,
+            "entities_removed": 0,
+            "entities_restored": 0,
+            "skipped_number_restores": [
+                {"channelId": 3, "channelName": "CNN", "previousNumber": 7,
+                 "baselineNumber": 120, "serverNumber": 555,
+                 "reason": "changed_since_run"},
+                {"channelId": 4, "channelName": "BBC", "previousNumber": 8,
+                 "baselineNumber": 121, "reason": "unreadable"},
+            ],
+        })
+
+        with patch("tools.channel_pipeline.get_ecm_client", return_value=mock_client):
+            result = await mcp.call_tool("rollback_channel_pipeline", {"execution_id": 7})
+
+        text = result[0][0].text
+        assert "2 channel number(s) were left as found" in text
+        assert "CNN (#3): now 555, the run set 120; not put back to 7" in text
+        assert "BBC (#4): could not be read, so it was not put back to 8" in text
+
+    @pytest.mark.asyncio
+    async def test_a_merge_rollback_says_numbers_are_not_restored(self):
+        """Review S2 (wbqlf): the merge-unmerge path restores no numbers."""
+        from tools.channel_pipeline import register
+        from mcp.server.fastmcp import FastMCP
+
+        mcp = FastMCP("test")
+        register(mcp)
+
+        mock_client = _make_ecm_client_mock(call_endpoint={
+            "success": True, "execution_id": 9,
+            "entities_removed": 0, "entities_restored": 1,
+            "skipped_number_restores": [
+                {"channelId": 3, "channelName": "CNN", "previousNumber": 7,
+                 "baselineNumber": 120, "reason": "not_restored_merge_rollback"},
+            ],
+        })
+
+        with patch("tools.channel_pipeline.get_ecm_client", return_value=mock_client):
+            result = await mcp.call_tool("rollback_channel_pipeline", {"execution_id": 9})
+
+        text = result[0][0].text
+        assert (
+            "CNN (#3): not put back to 7; rolling back a run that merged "
+            "streams restores only the streams"
+        ) in text
+
+    @pytest.mark.asyncio
+    async def test_a_failed_restore_write_is_named(self):
+        """Confirmation review (wbqlf): reason restore_failed."""
+        from tools.channel_pipeline import register
+        from mcp.server.fastmcp import FastMCP
+
+        mcp = FastMCP("test")
+        register(mcp)
+
+        mock_client = _make_ecm_client_mock(call_endpoint={
+            "success": True, "execution_id": 9,
+            "entities_removed": 0, "entities_restored": 0,
+            "skipped_number_restores": [
+                {"channelId": 3, "channelName": "CNN", "previousNumber": 50,
+                 "baselineNumber": 2001, "reason": "restore_failed"},
+            ],
+        })
+
+        with patch("tools.channel_pipeline.get_ecm_client", return_value=mock_client):
+            result = await mcp.call_tool("rollback_channel_pipeline", {"execution_id": 9})
+
+        assert (
+            "CNN (#3): the write to put it back to 50 failed, so it is still "
+            "where the run left it (2001)"
+        ) in result[0][0].text
+
+    @pytest.mark.asyncio
+    async def test_no_skip_section_when_nothing_was_skipped(self):
+        from tools.channel_pipeline import register
+        from mcp.server.fastmcp import FastMCP
+
+        mcp = FastMCP("test")
+        register(mcp)
+
+        mock_client = _make_ecm_client_mock(call_endpoint={
+            "success": True, "execution_id": 8,
+            "entities_removed": 1, "entities_restored": 0,
+            "skipped_number_restores": [],
+        })
+
+        with patch("tools.channel_pipeline.get_ecm_client", return_value=mock_client):
+            result = await mcp.call_tool("rollback_channel_pipeline", {"execution_id": 8})
+
+        assert "left as found" not in result[0][0].text

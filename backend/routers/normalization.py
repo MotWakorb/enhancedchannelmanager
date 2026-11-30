@@ -1052,7 +1052,10 @@ async def import_normalization_rules(request: ImportRulesRequest):
     """Import normalization rules and groups from YAML."""
     logger.debug("[NORMALIZE] POST /import - overwrite=%s", request.overwrite)
     try:
-        data = safe_load_bounded(request.yaml_content, max_nodes=IMPORT_MAX_NODES)
+        # Off the event loop (bead yx2pn): the bounded parser is pure Python.
+        data = await asyncio.to_thread(
+            safe_load_bounded, request.yaml_content, max_nodes=IMPORT_MAX_NODES
+        )
     except YamlSafetyError as e:
         logger.warning("[NORMALIZE] Import refused: %s", e)
         raise HTTPException(

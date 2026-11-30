@@ -445,7 +445,10 @@ class DbasRestoreTask(TaskScheduler):
         try:
             zf = zipfile.ZipFile(artifact_path, "r")
             manifest = validate_artifact_manifest(zf)  # .17 — raises HTTPException(400)
-            plan = decode_artifact_to_plan(zf, manifest=manifest)
+            # Decoding parses every category YAML with the pure-Python bounded
+            # loader; run it off the event loop (bead yx2pn). Nothing else
+            # touches ``zf`` until it returns.
+            plan = await asyncio.to_thread(decode_artifact_to_plan, zf, manifest=manifest)
         except zipfile.BadZipFile:
             if zf is not None:
                 zf.close()
