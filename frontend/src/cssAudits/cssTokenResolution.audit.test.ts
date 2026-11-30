@@ -44,6 +44,42 @@ describe('CSS custom property resolution, per theme', () => {
     ).toEqual([]);
   });
 
+  it('has an empty fallback-masked baseline (xx1cn: every site resolved, none grandfathered)', () => {
+    // Zero is the contract. A new fallback-only reference must be fixed at the
+    // site (use a token defined in :root and every theme), never baselined.
+    expect(Object.keys(FALLBACK_MASKED_BASELINE)).toEqual([]);
+    expect(findings.filter((f) => f.kind === 'fallback-masked').map(describeFinding)).toEqual([]);
+  });
+
+  it('defines the semantic border family and the primary-hover token in every theme block', () => {
+    // Leading newline so the first rule of the file (`:root {` on line 1) matches.
+    const css = `\n${fs.readFileSync(path.join(SRC, 'index.css'), 'utf8')}`;
+    const block = (opener: string): string => {
+      const start = css.indexOf(`\n${opener} {`);
+      expect(start, `${opener} block exists`).toBeGreaterThan(-1);
+      return css.slice(start, css.indexOf('\n}', start));
+    };
+    const required = [
+      '--success-border',
+      '--warning-border',
+      '--danger-border',
+      '--info-border',
+      '--button-primary-hover-bg',
+    ];
+    const missing: string[] = [];
+    for (const [name, opener] of [
+      ['dark', ':root'],
+      ['light', '[data-theme="light"]'],
+      ['high-contrast', '[data-theme="high-contrast"]'],
+    ] as const) {
+      const text = block(opener);
+      for (const token of required) {
+        if (!new RegExp(`${token}\\s*:`).test(text)) missing.push(`${name}: ${token}`);
+      }
+    }
+    expect(missing).toEqual([]);
+  });
+
   it('has no stale baseline entry (a fixed site must be deleted from the baseline)', () => {
     const actual: Record<string, number> = {};
     for (const f of findings.filter((x) => x.kind === 'fallback-masked')) {

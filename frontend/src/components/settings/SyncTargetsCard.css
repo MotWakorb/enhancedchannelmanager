@@ -64,7 +64,7 @@
   gap: 0.75rem;
   padding: 0.625rem 0.75rem;
   background: var(--bg-tertiary, #2a2a4a);
-  border: 1px solid var(--border-color, #3a3a5a);
+  border: 1px solid var(--border-primary);
   border-radius: var(--radius-lg, 8px);
   flex-wrap: wrap;
 }
@@ -171,7 +171,7 @@
    one credential the operator supplies, and its presence is a good state. */
 .sync-targets-card .stc-badge-sd {
   background: rgba(59, 130, 246, 0.12);
-  color: var(--info, #3b82f6);
+  color: var(--info-text);
   border-color: rgba(59, 130, 246, 0.3);
   gap: 0.25rem;
   text-transform: none;
@@ -219,7 +219,7 @@
   font-weight: 600;
   padding: 0.375rem 0.625rem;
   border-radius: var(--radius-lg, 8px);
-  border: 1px solid var(--border-color, #3a3a5a);
+  border: 1px solid var(--border-primary);
   background: var(--bg-secondary, #20203a);
   color: var(--text-secondary, #888);
   cursor: pointer;
@@ -262,7 +262,7 @@
   padding: 0.75rem;
   margin-top: 0.5rem;
   background: var(--bg-secondary, #20203a);
-  border: 1px solid var(--border-color, #3a3a5a);
+  border: 1px solid var(--border-primary);
   border-radius: var(--radius-lg, 8px);
 }
 
@@ -286,7 +286,7 @@
   padding: 0.5rem 0.625rem;
   background: var(--bg-tertiary, #2a2a4a);
   color: var(--text-primary, #fff);
-  border: 1px solid var(--border-color, #3a3a5a);
+  border: 1px solid var(--border-primary);
   border-radius: var(--radius-lg, 8px);
   font-size: var(--type-body-size);
 }

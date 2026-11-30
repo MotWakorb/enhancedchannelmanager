@@ -367,7 +367,7 @@ export function MCPSettingsSection({ isAdmin }: Props) {
 
             {/* mcp-remote bridge (Node) — Claude Desktop static-key path */}
             <label className="form-label" style={{ marginTop: '1.25rem' }}>Claude Desktop — mcp-remote bridge (Node required, private-network OK)</label>
-            <p className="form-description" style={{ color: 'var(--accent-green, #4caf50)' }}>
+            <p className="form-description" style={{ color: 'var(--success)' }}>
               ✅ Runs entirely on your machine — works on a LAN/VPN-only ECM with no public exposure.
             </p>
             <p className="form-description">
@@ -406,7 +406,7 @@ export function MCPSettingsSection({ isAdmin }: Props) {
             </div>
 
             <label className="form-label" style={{ marginTop: '1rem' }}>Claude Code Config (.mcp.json) — private-network OK, no Node</label>
-            <p className="form-description" style={{ color: 'var(--accent-green, #4caf50)' }}>
+            <p className="form-description" style={{ color: 'var(--success)' }}>
               ✅ Connects directly over HTTP from your machine — works on a LAN/VPN-only ECM with no public exposure and no Node.js.
             </p>
             <p className="form-description">

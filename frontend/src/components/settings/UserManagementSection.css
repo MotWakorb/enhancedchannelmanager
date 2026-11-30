@@ -171,8 +171,8 @@
 
 .user-status-inactive {
   background: var(--error-bg, rgba(239, 68, 68, 0.1));
-  border-color: var(--error-border, #ef4444);
-  color: var(--error-text, #ef4444);
+  border-color: var(--danger-border);
+  color: var(--danger-text);
 }
 
 /* Role badges */
@@ -187,7 +187,7 @@
 
 .user-role-admin {
   background: var(--warning-bg, rgba(245, 158, 11, 0.1));
-  border: 1px solid var(--warning-border, rgba(245, 158, 11, 0.3));
+  border: 1px solid var(--warning-border);
   color: var(--warning-text, #f59e0b);
 }
 
@@ -239,8 +239,8 @@
 }
 
 .user-action-delete {
-  color: var(--error-text, #ef4444);
-  border-color: var(--error-text, #ef4444);
+  color: var(--danger-text);
+  border-color: var(--danger-border);
 }
 
 .user-action-delete:hover:not(:disabled) {

@@ -16,7 +16,7 @@
 .server-groups-create-row input {
   flex: 1;
   padding: 0.5rem 0.75rem;
-  border: 1px solid var(--border-color, #3a3a5a);
+  border: 1px solid var(--border-primary);
   border-radius: var(--radius-sm, 4px);
   background: var(--bg-primary, #1a1a2e);
   color: var(--text-primary, #ffffff);
@@ -33,7 +33,7 @@
   align-items: center;
   justify-content: space-between;
   padding: 0.5rem 0.75rem;
-  border: 1px solid var(--border-color, #3a3a5a);
+  border: 1px solid var(--border-primary);
   border-radius: var(--radius-sm, 4px);
   background: var(--bg-secondary, #252540);
 }
@@ -49,7 +49,7 @@
   flex: 1;
   margin-right: 0.5rem;
   padding: 0.35rem 0.5rem;
-  border: 1px solid var(--border-color, #3a3a5a);
+  border: 1px solid var(--border-primary);
   border-radius: var(--radius-sm, 4px);
   background: var(--bg-primary, #1a1a2e);
   color: var(--text-primary, #ffffff);

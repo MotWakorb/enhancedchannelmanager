@@ -50,7 +50,7 @@
 
   /* Container */
   --modal-bg: var(--bg-primary, #1a1a2e);
-  --modal-border-color: var(--border-color, #3a3a5a);
+  --modal-border-color: var(--border-primary);
   --modal-border-radius: var(--radius-lg);
   --modal-shadow: 0 20px 60px rgba(0, 0, 0, 0.4);
 
@@ -366,7 +366,7 @@
 }
 
 .modal-body::-webkit-scrollbar-thumb {
-  background: var(--border-color, #3a3a5a);
+  background: var(--border-primary);
   border-radius: var(--radius-md);
 }
 
@@ -441,7 +441,7 @@
      weight it was authored with (§ "Adopting a role", rule 1). */
   font-size: var(--type-body-size);
   background: var(--bg-tertiary, #1a1a2e);
-  border: 1px solid var(--border-color, #3a3a5a);
+  border: 1px solid var(--border-primary);
   border-radius: var(--radius-lg);
   color: var(--text-primary, #fff);
   transition: border-color 0.15s, box-shadow 0.15s;
@@ -557,8 +557,8 @@
 }
 
 .modal-btn-primary:hover:not(:disabled) {
-  background: var(--button-primary-hover-bg, #5558e3);
-  border-color: var(--button-primary-hover-bg, #5558e3);
+  background: var(--button-primary-hover-bg);
+  border-color: var(--button-primary-hover-bg);
 }
 
 /* Secondary button. Also the target of ChannelsPane's former
@@ -1000,7 +1000,7 @@
 .dropdown-options[role="listbox"] { outline: none; }
 .dropdown-option.active {
   background-color: var(--input-bg, #1a1a2e);
-  outline: 2px solid var(--accent, #6c8cff);
+  outline: 2px solid var(--accent-primary);
   outline-offset: -2px;
 }
 
@@ -1294,7 +1294,7 @@
 }
 
 .modal-summary-item.info {
-  color: var(--info, #3b82f6);
+  color: var(--info-text);
 }
 
 /* Meta role. The authored `normal` weight is 400, which is the meta weight,
@@ -1349,7 +1349,7 @@
   background: var(--error-bg);
   border: 1px solid rgba(239, 68, 68, 0.3);
   border-radius: var(--radius-lg);
-  color: var(--error-color, #ef4444);
+  color: var(--danger-text);
   margin-bottom: 1rem;
   font-size: var(--type-body-size);
   line-height: var(--type-body-line-height);
@@ -1955,7 +1955,7 @@
 }
 
 .modal-required {
-  color: var(--error-color, #ef4444);
+  color: var(--danger-text);
 }
 
 

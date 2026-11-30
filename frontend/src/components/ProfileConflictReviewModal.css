@@ -82,7 +82,7 @@
 }
 
 .profile-conflict-message.is-error {
-  color: var(--error-text, var(--error));
+  color: var(--danger-text);
   background: var(--error-bg);
 }
 

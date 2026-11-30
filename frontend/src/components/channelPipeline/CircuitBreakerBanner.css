@@ -17,7 +17,7 @@
 }
 
 .circuit-breaker-banner--abandoned .circuit-breaker-icon {
-  color: var(--status-warning, #f59e0b);
+  color: var(--warning-text);
 }
 
 /* manual-disable variant — muted/info */

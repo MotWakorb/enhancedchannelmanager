@@ -35,7 +35,7 @@
 }
 
 .team-alias-remove-group {
-  color: var(--error-color, #e57373);
+  color: var(--danger-text);
 }
 
 .team-alias-note-input {

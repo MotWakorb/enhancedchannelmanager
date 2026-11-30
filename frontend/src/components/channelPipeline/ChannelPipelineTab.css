@@ -249,12 +249,12 @@
 
 .selected-run-ineligible {
   display: block;
-  color: var(--error-color, #dc3545);
+  color: var(--danger-text);
   font-size: var(--type-meta-size);
 }
 
 .selected-run-blocked {
-  color: var(--error-color, #dc3545);
+  color: var(--danger-text);
   font-weight: 600;
 }
 
@@ -463,7 +463,7 @@
 }
 
 .execution-item.execution-running {
-  border-left: 3px solid var(--color-info, #3b82f6);
+  border-left: 3px solid var(--info-text);
   background: var(--bg-secondary);
 }
 
@@ -575,13 +575,13 @@
 }
 
 :where(.channel-pipeline-tab) .detail-row.error {
-  color: var(--error-color, #dc3545);
+  color: var(--danger-text);
 }
 
 /* Warning-styled counter row (e.g. Parse Failures > 0, Capped) in the
    event_sync execution summary (enhancedchannelmanager-7wuhd). */
 :where(.channel-pipeline-tab) .detail-row.warning {
-  color: var(--status-warning, #f59e0b);
+  color: var(--warning-text);
 }
 
 /* "Fully in sync" success line in the event_sync execution summary
@@ -606,7 +606,7 @@
 
 /* Status/panel glyph -> --icon-status. 20px -> 18px. */
 .event-sync-sync-icon {
-  color: var(--status-success, #22c55e);
+  color: var(--success);
   font-size: var(--icon-status);
   flex-shrink: 0;
 }
@@ -644,7 +644,7 @@
   background: rgba(220, 53, 69, 0.1);
   border: 1px solid rgba(220, 53, 69, 0.3);
   border-radius: var(--radius-lg);
-  color: var(--error-color, #dc3545);
+  color: var(--danger-text);
   font-size: var(--type-body-size);
   line-height: var(--type-body-line-height);
   font-weight: var(--type-body-weight);
@@ -693,7 +693,7 @@
   background: rgba(40, 167, 69, 0.1);
   border: 1px solid rgba(40, 167, 69, 0.3);
   border-radius: var(--radius-lg);
-  color: var(--success-color, #28a745);
+  color: var(--success);
   font-size: var(--type-body-size);
   line-height: var(--type-body-line-height);
   font-weight: var(--type-body-weight);
@@ -906,8 +906,11 @@
 }
 
 .log-filter-chip.chip-errors.active {
-  background: var(--error-color, #ef4444);
-  border-color: var(--error-color, #ef4444);
+  background: var(--error);
+  border-color: var(--error);
+  /* White, not --button-primary-text: that is black in high-contrast, which
+     is only 4.2:1 on the high-contrast --error fill. White is 5.0:1 there. */
+  color: #fff;
 }
 
 /* Meta role. 11px -> 11px. */
@@ -1029,7 +1032,7 @@
 }
 
 .log-action-count.has-errors {
-  color: var(--status-error, #ef4444);
+  color: var(--danger-text);
 }
 
 /* Expanded body */
@@ -1099,11 +1102,11 @@
 }
 
 .condition-pass {
-  color: var(--status-success, #22c55e);
+  color: var(--success);
 }
 
 .condition-fail {
-  color: var(--status-error, #ef4444);
+  color: var(--danger-text);
 }
 
 /* Meta role. 11px -> 11px. */
@@ -1185,11 +1188,11 @@
 }
 
 .action-icon.action-success {
-  color: var(--status-success, #22c55e);
+  color: var(--success);
 }
 
 .action-icon.action-error {
-  color: var(--status-error, #ef4444);
+  color: var(--danger-text);
 }
 
 .action-icon.action-skipped {
@@ -1197,7 +1200,7 @@
 }
 
 .action-icon.action-stop {
-  color: var(--status-warning, #f59e0b);
+  color: var(--warning-text);
 }
 
 .log-action-desc {
@@ -1207,7 +1210,7 @@
 /* Meta role. 11px -> 11px. */
 .log-action-error-msg {
   display: block;
-  color: var(--status-error, #ef4444);
+  color: var(--danger-text);
   font-size: var(--type-meta-size);
   line-height: var(--type-meta-line-height);
   font-weight: var(--type-meta-weight);
@@ -1235,7 +1238,7 @@
   display: flex;
   align-items: flex-start;
   gap: 4px;
-  color: var(--status-warning, #f59e0b);
+  color: var(--warning-text);
   font-style: normal;
   margin-top: 4px;
   padding: 4px 6px;
@@ -1261,7 +1264,7 @@
 /* Revert button variant — same size as .action-btn, amber tint on hover
    to signal the destructive nature before the confirm dialog. */
 .action-btn-revert:hover {
-  color: var(--status-warning, #f59e0b);
+  color: var(--warning-text);
 }
 
 /* Legacy-run indicator: shown when has_snapshot=false and mode=execute.
@@ -1319,7 +1322,7 @@
    (bead enhancedchannelmanager-7bsxj). */
 .revert-warning-banner .revert-warning-icon,
 .revert-partial-failure .revert-warning-icon {
-  color: var(--status-warning, #f59e0b);
+  color: var(--warning-text);
   font-size: var(--icon-status);
   flex-shrink: 0;
   margin-top: 1px;
@@ -1374,7 +1377,7 @@
 }
 
 .revert-failed-count {
-  color: var(--status-error, #ef4444);
+  color: var(--danger-text);
   font-weight: 600;
 }
 
@@ -1423,7 +1426,7 @@
 }
 
 .revert-failed-error {
-  color: var(--status-error, #ef4444);
+  color: var(--danger-text);
   font-style: italic;
 }
 
@@ -1443,7 +1446,7 @@
 
 /* Status/panel glyph -> --icon-status. 20px -> 18px. */
 .norm-warning-icon {
-  color: var(--status-warning, #f59e0b);
+  color: var(--warning-text);
   font-size: var(--icon-status);
   flex-shrink: 0;
   margin-top: 1px;

@@ -913,10 +913,11 @@ Themes are `dark` (`:root`, also `[data-theme=""]`), `light` and
    silently dropped (a `border` shorthand loses its border entirely).
 3. **A fallback may not be what makes a reference resolve.** A reference to a
    token that is unresolved in a theme where it applies is `fallback-masked`
-   and fails, except for sites recorded in `cssTokenFallbackBaseline.ts`.
-   The baseline is a ratchet, per file and token: a count that grows fails, and
-   a count that shrinks without the entry being lowered also fails. A fallback
-   on a token that is defined everywhere is dead code and is not flagged.
+   and fails. `cssTokenFallbackBaseline.ts` is **empty** (bead xx1cn resolved
+   all 160 recorded references) and the audit asserts that it stays empty, so a
+   new fallback-only reference cannot be grandfathered: use a token defined in
+   `:root` and in every theme, or define it there. A fallback on a token that is
+   defined everywhere is dead code and is not flagged.
 4. **Element-local seams are accepted.** A token declared only on a component
    selector (`.modal { --modal-bg: ... }`) or inline (`style={{'--x': v}}`)
    is exempt, because ancestry is not decidable from CSS text. It must not
@@ -930,6 +931,43 @@ Themes are `dark` (`:root`, also `[data-theme=""]`), `light` and
 5. Comments are stripped before parsing; `var()` text in comments is ignored.
    `.tsx`/`.ts` string references (`'var(--x)'`) count as references in every
    theme.
+
+### Mistaken token names and what replaced them (bead xx1cn)
+
+These 33 names were never defined, so every site resolved through its literal
+fallback and light and high-contrast showed a dark-era colour. They are now
+replaced. Do not reintroduce the left-hand names; use the right-hand token.
+Text and 3px accent stripes use the `*-text` colour (solid, at least 4.5:1 on
+`--bg-secondary` in all three themes); the 1px outline of a status box or an
+invalid control uses the new semantic border family; fills use `--error` /
+`--success` / `--warning`.
+
+| Mistaken token | Replaced by |
+|-|-|
+| `--border-color`, `--border-subtle` | `--border-primary` (`--border-secondary` for the one hover border in `SettingsModal.css`) |
+| `--error-color`, `--error-text`, `--status-error` as text or stripe | `--danger-text` |
+| `--error-color` as `border-color` | `--danger-border` |
+| `--error-color` as a fill (`.btn-danger`, active errors chip) | `--error` |
+| `--error-border`, `--danger-border` (undefined spelling) | `--danger-border` (now defined) |
+| `--status-warning`, `--warning-color`, `--color-warning`, `--accent-warning`, `--text-warning` | `--warning-text` |
+| `--border-warning`, `--warning-border` (undefined spelling) | `--warning-border` (now defined) |
+| `--bg-warning-subtle` | `--warning-bg` |
+| `--status-success`, `--success-color`, `--accent-green`, `--text-success` | `--success` |
+| `--border-success`, `--success-border` (undefined spelling) | `--success-border` (now defined) |
+| `--info`, `--color-info` | `--info-text` |
+| `--info-border` | `--info-border` (now defined) |
+| `--accent`, `--accent-color` | `--accent-primary` for text, outlines, stripes and `accent-color` |
+| `--accent` as a fill (`.channel-manager-subnav-badge`) | `--button-primary-bg` with `--button-primary-text` (`--accent-primary` is white in dark) |
+| `--accent-primary-rgb` in `rgba(var(...), a)` | `--accent-5` / `--accent-10` / `--accent-20` (theme-aware tints) |
+| `--text-tertiary` | `--text-muted` |
+| `--bg-input` | `--input-bg` |
+| `--bg-subtle`, `--bg-elevated` | `--bg-tertiary` |
+| `--button-primary-hover-bg` | defined in all three themes |
+| `--font-mono` | defined in `:root` (not theme-dependent) |
+
+The semantic border family is `--success-border`, `--warning-border`,
+`--danger-border` and `--info-border`, defined in `:root`, `[data-theme="light"]`
+and `[data-theme="high-contrast"]` (the audit checks all three blocks).
 
 ## Theme Variables: Critical Rules
 

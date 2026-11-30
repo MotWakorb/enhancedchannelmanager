@@ -108,7 +108,7 @@
   align-items: center;
   gap: 0.5rem;
   background: var(--bg-primary);
-  border: 1px solid var(--border-color, rgba(255, 255, 255, 0.1));
+  border: 1px solid var(--border-primary);
   border-radius: 6px;
   padding: 0.5rem 0.75rem;
   margin-top: 0.5rem;
@@ -177,7 +177,7 @@
 .mcp-config-block {
   position: relative;
   background: var(--bg-primary);
-  border: 1px solid var(--border-color, rgba(255, 255, 255, 0.1));
+  border: 1px solid var(--border-primary);
   border-radius: 6px;
   padding: 0.75rem;
 }
@@ -204,8 +204,8 @@
   padding: 0.625rem 0.75rem;
   margin-top: 0.5rem;
   background: var(--bg-primary);
-  border: 1px solid var(--border-color, rgba(255, 255, 255, 0.1));
-  border-left: 3px solid var(--accent-color, #4a9eff);
+  border: 1px solid var(--border-primary);
+  border-left: 3px solid var(--accent-primary);
   border-radius: 4px;
   font-size: var(--type-body-size);
   font-weight: var(--type-body-weight);
@@ -213,14 +213,14 @@
 }
 
 .mcp-prereq-note .material-icons {
-  color: var(--accent-color, #4a9eff);
+  color: var(--accent-primary);
   font-size: var(--icon-status);
   flex-shrink: 0;
   margin-top: 0.1rem;
 }
 
 .mcp-prereq-note a {
-  color: var(--accent-color, #4a9eff);
+  color: var(--accent-primary);
 }
 
 /* Tools grid */
@@ -232,7 +232,7 @@
 
 .mcp-tool-card {
   background: var(--bg-primary);
-  border: 1px solid var(--border-color, rgba(255, 255, 255, 0.1));
+  border: 1px solid var(--border-primary);
   border-radius: 6px;
   padding: 0.75rem;
 }
@@ -246,7 +246,7 @@
 
 .mcp-tool-card-header .material-icons {
   font-size: var(--icon-action);
-  color: var(--accent, #646cff);
+  color: var(--accent-primary);
 }
 
 /* Item title — the name of one tool-group card. */

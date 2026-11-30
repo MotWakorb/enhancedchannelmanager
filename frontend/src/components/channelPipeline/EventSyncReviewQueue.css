@@ -92,9 +92,9 @@
   gap: 8px;
   margin: 0 0 10px;
   padding: 8px 12px;
-  border: 1px solid var(--border-warning, var(--border-primary));
+  border: 1px solid var(--warning-border);
   border-radius: 6px;
-  background: var(--bg-warning-subtle, var(--bg-secondary));
+  background: var(--warning-bg);
   color: var(--text-secondary);
   font-size: var(--type-body-size);
   font-weight: var(--type-body-weight);
@@ -104,7 +104,7 @@
 .event-sync-review-contested-note .material-icons {
   font-size: var(--icon-status);
   flex-shrink: 0;
-  color: var(--text-warning, var(--text-secondary));
+  color: var(--warning-text);
 }
 
 .event-sync-review-list {
@@ -211,7 +211,7 @@
    pattern-matching against, not UI chrome. Only the size is tokenized, and it
    was already 13px, so nothing moves. */
 .event-sync-review-raw-name {
-  font-family: var(--font-mono, monospace);
+  font-family: var(--font-mono);
   font-size: var(--type-body-size);
   color: var(--text-primary);
   overflow-wrap: anywhere;

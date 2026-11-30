@@ -19,7 +19,7 @@
 .bulk-section {
   margin-bottom: 1.25rem;
   padding-bottom: 1rem;
-  border-bottom: 1px solid var(--border-color, #333);
+  border-bottom: 1px solid var(--border-primary);
 }
 
 .bulk-section:last-of-type {
