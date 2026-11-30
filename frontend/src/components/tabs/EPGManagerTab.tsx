@@ -38,11 +38,16 @@ import {
   noteGuideDownloadRows,
   watchGuideDownload,
 } from '../../services/epgGuideWatch';
+import { createRefreshAllTracker, refreshAllToast } from '../../utils/refreshAllTracker';
 import { GuideMigrationModal } from '../GuideMigrationModal';
 import { useNotifications } from '../../contexts/NotificationContext';
 import { formatDateTime } from '../../utils/formatting';
 import '../ModalBase.css';
 import './EPGManagerTab.css';
+
+const EPG_REFRESH_NOUN = { one: 'EPG source', many: 'EPG sources' };
+/** How long one Refresh All request waits before reporting what is still running. */
+const EPG_REFRESH_TIMEOUT_MS = 600_000;
 
 // Priorities shared by two or more sources resolve ties by internal ID
 // (bead 09x38.15 item 1) — the header tooltip explains this, but the tie
@@ -1076,6 +1081,19 @@ export function EPGManagerTab({ onSourcesChange, hideEpgUrls = false }: EPGManag
   const handleRefreshAll = async () => {
     logger.debug('[EPGManagerTab] handleRefreshAll called!');
     setRefreshingAll(true);
+    // One completion toast per click (bead hmr0e), counting the sources this
+    // request refreshes, from what the polls below actually observe.
+    const tracker = createRefreshAllTracker(
+      sources.filter(s => s.is_active && s.source_type !== 'dummy'),
+      { timeoutMs: EPG_REFRESH_TIMEOUT_MS },
+    );
+    let announced = false;
+    const announce = (timedOutAfter?: string) => {
+      if (announced) return;
+      announced = true;
+      const toast = refreshAllToast(EPG_REFRESH_NOUN, tracker.summary(), timedOutAfter);
+      notifications[toast.type](toast.message, 'EPG Manager');
+    };
     try {
       logger.debug('[EPGManagerTab] Triggering EPG import...');
       await api.triggerEPGImport();
@@ -1094,22 +1112,32 @@ export function EPGManagerTab({ onSourcesChange, hideEpgUrls = false }: EPGManag
         noteGuideDownloadRows(updatedSources);
         const standardSources = updatedSources.filter(s => s.source_type !== 'dummy').sort((a, b) => b.priority - a.priority);
         setSources(standardSources);
+        const settled = tracker.observe(standardSources);
+        if (settled) announce();
         // Stop polling when every source is done. Outstanding watches count as
         // "not done": a source whose status still reads `success` from the
         // previous run has not started yet, and stopping here would strand it.
+        // The request's own tracker counts too: epgGuideWatch drops its
+        // watches after 5 minutes, and that must not end this request early
+        // (review of bead hmr0e). The tracker owns the 10-minute deadline.
         const stillRefreshing =
           standardSources.some(isDownloadingSource) ||
-          guideDownloadWatchCount() > 0;
-        if (!stillRefreshing) {
+          guideDownloadWatchCount() > 0 ||
+          !settled;
+        const now = Date.now();
+        if (!stillRefreshing || tracker.timedOut(now)) {
           clearInterval(pollInterval);
+          clearTimeout(pollDeadline);
           setRefreshingAll(false);
+          announce(settled ? undefined : tracker.elapsedLabel(now));
         }
       }, 2000);
-      // Stop polling after 10 minutes max
-      setTimeout(() => {
+      // Backstop if the polls themselves keep failing: stop at the deadline.
+      const pollDeadline = setTimeout(() => {
         clearInterval(pollInterval);
         setRefreshingAll(false);
-      }, 600000);
+        announce(tracker.elapsedLabel(Date.now()));
+      }, EPG_REFRESH_TIMEOUT_MS);
     } catch (err) {
       logger.error('[EPGManagerTab] Failed to trigger EPG import:', err);
       notifications.error('Failed to trigger EPG import', 'EPG Manager');

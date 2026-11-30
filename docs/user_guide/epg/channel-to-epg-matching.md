@@ -29,7 +29,10 @@ the auto-match threshold, 80% by default), **need review** (a candidate
 exists but confidence is below the threshold), and **unmatched** (nothing
 found). If there are channels needing review, you're prompted to **Review
 Changes** (pick per channel) or **Accept Best Guesses** (use the top
-candidate for every conflict) before you can finish.
+candidate for every conflict) before you can finish. If two or more of the
+selected channels are already linked to the same guide row, a warning
+above the results lists them; see
+[Checking your fleet](#checking-your-fleet) below.
 
 ### Make the match show up in Guide
 
@@ -78,6 +81,26 @@ When you see a card like this:
   spot-checked, risky for a batch you haven't looked at at all.
 
 ## Fixing a channel with no match
+
+**Local stations.** Guides list US local stations by call sign (`WABC-DT
+(ABC)`), so a channel named for a network and a city (*ABC New York*) has
+nothing in its name to match on. When the channel's name carries no call
+sign, the matcher reads one from the channel's streams instead: a stream
+named `NY | New York | ABC 7 WABC` offers WABC's rows. These are leads, not
+matches: they always land in **need review**, whatever their score and
+whatever your auto-match threshold, and are never picked for you by
+**Accept Best Guesses** or the **Assign** button: open **Review Changes**
+and pick one yourself. Each is marked **From stream call sign**. Only a
+row that also shares a word with the channel name, other than the call
+sign itself, is offered (`WABC-DT (ABC)` shares *ABC* with *ABC New York*;
+WABC's other subchannels share nothing). A city word such as *New* or
+*York* counts too, so check the station before you pick it. Only an
+all-capitals call sign of four letters, or three with a `-DT`/`-TV` style
+suffix (`WGN-TV`), counts; common words that look like call signs (`KIDS`,
+`WILD`, `WNBA`, `WEST`) never do; and if the streams name more than one
+station, none is used. A call sign in the channel name (*ABC WABC New
+York*) is matched directly, takes precedence over the streams, and can
+auto-match like any other name match.
 
 Channels the matcher couldn't find anything for land in the **Unmatched**
 section of the review screen. Click the search icon next to a channel to
@@ -152,11 +175,35 @@ non-regional networks) is unaffected.
   it above the plain `AMC` entry because West↔Pacific agree. `AMC West` now
   links to `AMC (Pacific)`.
 
-**Checking your fleet.** There is currently no UI surface for this audit, and
-no way to run the [duplicate-EPG-link audit](finding-mislinked-channels.md)
-from the ECM web UI. It finds channels still mis-linked: either left over
-from before this fix, or a region combination the matcher doesn't have
-enough signal to disambiguate automatically.
+### Checking your fleet
+
+The Bulk EPG Assignment dialog checks for mis-links every time you match. Channels still mis-linked are either left
+over from before this fix, or a region combination the matcher doesn't
+have enough signal to disambiguate automatically. To check them:
+
+1. In **Channel Manager** (Edit Mode), select the channels to check. The
+   check only compares the channels you selected with each other, so
+   select both halves of a pair (for example *USA Network* and *USA
+   Network West*), or a whole group, or every channel for a full sweep.
+2. Click **Assign EPG**, then **Match N Channels**.
+3. If two or more of the selected channels are already linked to the same
+   EPG entry, the review step shows a warning above the results headed
+   **N channels share one EPG entry**. It lists each shared entry (name and
+   `tvg_id`) and the channels linked to it.
+4. Fix it in the same dialog: find each listed channel in the matched,
+   review or unmatched list, pick the entry that is right for that feed
+   (for a West feed, its Pacific entry), and click **Assign N Channels**.
+   Assign only stages the change in Edit Mode; nothing reaches Dispatcharr
+   yet, and the warning does not change.
+5. Click **Done → Apply All** to commit the staged changes.
+6. Select the same channels again, then **Assign EPG** and **Match N
+   Channels**. The warning is gone once no two of them share an entry.
+   If you fixed a link in Dispatcharr's own interface instead of in ECM,
+   ECM can keep showing the old warning for up to 5 minutes.
+
+No warning means none of the selected channels share an entry. The
+[mis-linked channels guide](finding-mislinked-channels.md) covers reading
+the warning and fixing a single channel in more detail.
 
 ## Going deeper
 

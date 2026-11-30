@@ -35,6 +35,11 @@ pool you can match against; it is not a count of your own channels.
 Updated** advances to the refresh time. A source that fails to refresh shows
 an error status instead of **Ready**.
 
+After **Refresh All**, one notification appears once every active source
+has finished, saying how many refreshed, for example "Refreshed all 4 EPG
+sources." or "Refreshed 3 of 4 EPG sources. Failed: Gracenote." A source
+still refreshing after 10 minutes is named as still refreshing instead.
+
 ## Read a source's health
 
 The **EPG Sources** table is the at-a-glance view of every configured

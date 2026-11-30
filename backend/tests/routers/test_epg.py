@@ -2600,3 +2600,145 @@ class TestMatchEmbedsSharedLinks:
         group = data["shared_epg_links"]["shared_links"][0]
         assert group["epg_data_id"] == 500
         assert [c["channel_id"] for c in group["channels"]] == [1, 2]
+
+
+class TestMatchNetworkCityChannels:
+    """Bead h2noa through the real /match route: a network + city channel
+    name finds its station via the call sign on its attached stream."""
+
+    @pytest.mark.asyncio
+    async def test_name_matches_are_not_flagged(self, async_client):
+        from cache import get_cache
+        get_cache().clear()
+        mock_client = AsyncMock()
+        mock_client.get_epg_sources.return_value = [{"id": 1, "name": "XMLTV", "priority": 0}]
+        mock_client.get_channels.return_value = {
+            "results": [{"id": 5, "name": "ESPN", "streams": [], "epg_data_id": None}],
+        }
+        mock_client.get_streams.return_value = {"results": [], "next": None}
+        mock_client.get_epg_data.return_value = [
+            {"id": 1, "name": "ESPN", "tvg_id": "ESPN.us", "epg_source": {"id": 1, "name": "XMLTV"}},
+        ]
+        with patch("routers.epg.get_client", return_value=mock_client):
+            response = await async_client.post("/api/epg/match", json={"channel_ids": [5]})
+        entry = response.json()["exact"][0]
+        assert entry["requires_review"] is False
+        assert entry["matches"][0]["match_source"] == "name"
+
+    @pytest.mark.asyncio
+    async def test_abc_new_york_needs_review_with_wabc(self, async_client):
+        from cache import get_cache
+        get_cache().clear()
+        mock_client = AsyncMock()
+        mock_client.get_epg_sources.return_value = [
+            {"id": 1, "name": "XMLTV", "priority": 0},
+        ]
+        mock_client.get_channels.return_value = {
+            "results": [
+                {"id": 100, "name": "ABC New York", "streams": [7], "epg_data_id": None},
+            ],
+        }
+        mock_client.get_streams.return_value = {
+            "results": [{"id": 7, "name": "NY | New York | ABC 7 WABC"}],
+            "next": None,
+        }
+        mock_client.get_epg_data.return_value = [
+            {"id": 1, "name": "WABC-DT (ABC)", "tvg_id": "WABC-DT.us",
+             "epg_source": {"id": 1, "name": "XMLTV"}},
+            {"id": 2, "name": "KABC-DT (ABC)", "tvg_id": "KABC-DT.us",
+             "epg_source": {"id": 1, "name": "XMLTV"}},
+        ]
+        with patch("routers.epg.get_client", return_value=mock_client):
+            response = await async_client.post(
+                "/api/epg/match", json={"channel_ids": [100]},
+            )
+        assert response.status_code == 200
+        data = response.json()
+        assert data["summary"]["none_count"] == 0
+        # A stream-call-sign candidate is never "exact": it lands in the
+        # review bucket even as the only candidate, flagged for the frontend
+        # to keep out of auto-match whatever the configured threshold.
+        assert data["exact"] == []
+        entry = data["multiple"][0]
+        assert entry["channel_id"] == 100
+        assert entry["requires_review"] is True
+        assert [m["epg_name"] for m in entry["matches"]] == ["WABC-DT (ABC)"]
+        assert entry["matches"][0]["match_source"] == "stream_call_sign"
+
+
+def _real_dispatcharr_client():
+    """A real DispatcharrClient over an in-memory transport that accepts any
+    write, so the client's own post-write behaviour runs."""
+    from config import DispatcharrSettings
+    from dispatcharr_client import DispatcharrClient
+
+    client = DispatcharrClient(
+        DispatcharrSettings(url="http://dispatcharr", auth_method="api_key", api_key="k")
+    )
+    client._client = httpx.AsyncClient(
+        transport=httpx.MockTransport(lambda request: httpx.Response(200, json={"id": 1}))
+    )
+    return client
+
+
+class TestMatchCacheFollowsChannelEpgWrites:
+    """Review of k9e4y: /epg/match caches its response, shared_epg_links
+    included, for 5 minutes. Committing a channel's EPG link must drop those
+    entries, or re-matching the same channels right after fixing a mis-link
+    still shows the warning."""
+
+    @pytest.mark.asyncio
+    async def test_epg_link_write_drops_cached_match_results(self):
+        from cache import get_cache
+        cache = get_cache()
+        cache.set("epg_match:1:2:3", {"stale": True})
+        client = _real_dispatcharr_client()
+        try:
+            await client.update_channel(55, {"epg_data_id": 501})
+        finally:
+            await client._client.aclose()
+        assert cache.get("epg_match:1:2:3") is None
+
+    @pytest.mark.asyncio
+    async def test_unrelated_channel_write_keeps_cached_match_results(self):
+        from cache import get_cache
+        cache = get_cache()
+        cache.set("epg_match:1:2:3", {"kept": True})
+        client = _real_dispatcharr_client()
+        try:
+            await client.update_channel(55, {"name": "Renamed"})
+        finally:
+            await client._client.aclose()
+        assert cache.get("epg_match:1:2:3") == {"kept": True}
+
+    @pytest.mark.asyncio
+    async def test_rematch_after_committed_link_change_returns_fresh_shared_links(self, async_client):
+        from cache import get_cache
+        get_cache().clear()
+        rows = [
+            {"id": 10, "name": "USA Network", "streams": [], "epg_data_id": 500},
+            {"id": 55, "name": "USA Network West", "streams": [], "epg_data_id": 500},
+        ]
+        mock_client = AsyncMock()
+        mock_client.get_epg_sources.return_value = [{"id": 1, "name": "Primary", "priority": 0}]
+        mock_client.get_channels.side_effect = lambda *a, **k: {"results": [dict(r) for r in rows]}
+        mock_client.get_streams.return_value = {"results": [], "next": None}
+        mock_client.get_epg_data.return_value = [
+            {"id": 500, "name": "USA Network East", "tvg_id": "USANetwork.us",
+             "epg_source": {"id": 1, "name": "Primary"}},
+        ]
+        with patch("routers.epg.get_client", return_value=mock_client):
+            first = await async_client.post("/api/epg/match", json={"channel_ids": [10, 55]})
+            assert first.json()["summary"]["shared_link_groups"] == 1
+
+            # The operator re-links the West channel; Apply commits it.
+            rows[1]["epg_data_id"] = 501
+            writer = _real_dispatcharr_client()
+            try:
+                await writer.update_channel(55, {"epg_data_id": 501})
+            finally:
+                await writer._client.aclose()
+
+            second = await async_client.post("/api/epg/match", json={"channel_ids": [10, 55]})
+        assert second.json()["summary"]["shared_link_groups"] == 0
+        assert second.json()["shared_epg_links"]["shared_links"] == []

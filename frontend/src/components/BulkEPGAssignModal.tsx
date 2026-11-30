@@ -6,12 +6,13 @@
  */
 
 import { logger } from '../utils/logger';
-import { useState, useEffect, useMemo, useCallback, useRef, memo } from 'react';
+import { useState, useEffect, useMemo, useCallback, useRef, useId, memo } from 'react';
 import type { Channel, EPGData, EPGSource } from '../types';
 import {
   matchChannelsToEPG,
   type EPGMatchEntry,
   type EPGMatchChannelResult,
+  type EPGSharedLinkGroup,
 } from '../services/api';
 import { naturalCompare } from '../utils/naturalSort';
 import { ModalOverlay } from './ModalOverlay';
@@ -89,6 +90,9 @@ export const BulkEPGAssignModal = memo(function BulkEPGAssignModal({
   const { titleId, containerRef } = useOwnedDialog(isOpen);
   const [phase, setPhase] = useState<Phase>('configure');
   const [matchResults, setMatchResults] = useState<EPGMatchChannelResult[]>([]);
+  // Selected channels already sharing one epg_data_id, from the match
+  // response's shared_epg_links audit (beads k9e4y / 0r0w7).
+  const [sharedLinkGroups, setSharedLinkGroups] = useState<EPGSharedLinkGroup[]>([]);
   const [conflictResolutions, setConflictResolutions] = useState<Map<number, EPGMatchEntry | null>>(new Map());
   const [autoMatchedExpanded, setAutoMatchedExpanded] = useState(true);
   const [unmatchedExpanded, setUnmatchedExpanded] = useState(true);
@@ -179,6 +183,7 @@ export const BulkEPGAssignModal = memo(function BulkEPGAssignModal({
     setCurrentConflictIndex(0);
     setConflictResolutions(new Map());
     setMatchResults([]);
+    setSharedLinkGroups([]);
     setPhase('analyzing');
 
     try {
@@ -204,6 +209,7 @@ export const BulkEPGAssignModal = memo(function BulkEPGAssignModal({
       logger.debug('[BulkEPGAssign] Match results:', results);
       logger.debug(`[BulkEPGAssign] Summary: ${response.summary.exact_count} auto, ${response.summary.multiple_count} conflicts, ${response.summary.none_count} unmatched`);
       setMatchResults(results);
+      setSharedLinkGroups(response.shared_epg_links?.shared_links ?? []);
       setPhase('review');
     } catch (error) {
       logger.error('[BulkEPGAssign] Analysis failed:', error);
@@ -224,6 +230,7 @@ export const BulkEPGAssignModal = memo(function BulkEPGAssignModal({
     if (isOpen) return;
     setPhase('configure');
     setMatchResults([]);
+    setSharedLinkGroups([]);
     setConflictResolutions(new Map());
     setAutoMatchedExpanded(true);
     setUnmatchedExpanded(true);
@@ -251,7 +258,10 @@ export const BulkEPGAssignModal = memo(function BulkEPGAssignModal({
       if (result.status === 'none') {
         // No matches found
         none.push(result);
-      } else if (result.best_score >= epgAutoMatchThreshold) {
+      } else if (!result.requires_review && result.best_score >= epgAutoMatchThreshold) {
+        // A requires_review result (bead h2noa) always goes to review: its
+        // best candidate is a stream-call-sign lead, and the threshold is
+        // configurable, so no score may auto-match it.
         // High confidence match (single or multiple) - auto-match
         auto.push(result);
       } else {
@@ -281,6 +291,10 @@ export const BulkEPGAssignModal = memo(function BulkEPGAssignModal({
 
     const preselected = new Map<number, EPGMatchEntry | null>();
     for (const result of conflicts) {
+      // A requires_review result's best candidate is a stream-call-sign lead
+      // (bead h2noa): never pick it for the operator, or the primary Assign
+      // would stage it without review. It is assigned only on an explicit pick.
+      if (result.requires_review) continue;
       if (result.matches.length > 0) {
         // First match is the recommended one (already sorted by confidence/country priority)
         preselected.set(result.channel_id, result.matches[0]);
@@ -327,6 +341,8 @@ export const BulkEPGAssignModal = memo(function BulkEPGAssignModal({
     setConflictResolutions(prev => {
       const next = new Map(prev);
       for (const result of conflicts) {
+        // Stream-call-sign leads (bead h2noa) are never bulk-accepted.
+        if (result.requires_review) continue;
         // Only set if not already resolved
         if (!next.has(result.channel_id)) {
           const recommended = getRecommendedEpg(result);
@@ -686,6 +702,10 @@ export const BulkEPGAssignModal = memo(function BulkEPGAssignModal({
                 </div>
               )}
 
+              {sharedLinkGroups.length > 0 && (
+                <SharedEpgLinksWarning groups={sharedLinkGroups} />
+              )}
+
               {/* Choice prompt when there are conflicts and user hasn't chosen yet */}
               {conflicts.length > 0 && !showConflictReview && (
                 <div className="modal-choice-prompt">
@@ -958,6 +978,57 @@ export const BulkEPGAssignModal = memo(function BulkEPGAssignModal({
   );
 });
 
+/** Entries listed in the shared-link warning before "and N more". */
+const MAX_SHARED_LINK_GROUPS = 10;
+
+/**
+ * Warning for selected channels that already share one EPG entry (beads
+ * k9e4y / 0r0w7). Two channels on one epg_data_id show the same schedule:
+ * the West-shows-East mis-link. Rendered from the match response's
+ * shared_epg_links payload, so it covers only the channels in this match.
+ */
+function SharedEpgLinksWarning({ groups }: { groups: EPGSharedLinkGroup[] }) {
+  const headingId = useId();
+  const affected = groups.reduce((total, group) => total + group.channels.length, 0);
+  const heading = groups.length === 1
+    ? `${affected} channels share one EPG entry`
+    : `${affected} channels share ${groups.length} EPG entries`;
+
+  return (
+    <section
+      className="modal-warning-banner bulk-epg-shared-links"
+      aria-labelledby={headingId}
+    >
+      <span className="material-icons" aria-hidden="true">warning</span>
+      <div className="bulk-epg-shared-links-body">
+        <p id={headingId} className="bulk-epg-shared-links-title">{heading}</p>
+        <p>
+          Channels linked to the same entry show the same schedule, for example
+          a West feed showing the East times. Pick the right entry for each
+          channel below and assign. Assign stages the change in Edit Mode, so
+          this warning stays until you click Done → Apply All, then select
+          these channels and match again.
+        </p>
+        <ul className="bulk-epg-shared-links-list">
+          {groups.slice(0, MAX_SHARED_LINK_GROUPS).map(group => (
+            <li key={group.epg_data_id}>
+              <span className="bulk-epg-shared-links-entry">
+                {group.epg_name ?? `EPG entry #${group.epg_data_id}`}
+                {group.tvg_id ? ` (${group.tvg_id})` : ''}
+              </span>
+              {': '}
+              {group.channels.map(ch => ch.channel_name).join(', ')}
+            </li>
+          ))}
+          {groups.length > MAX_SHARED_LINK_GROUPS && (
+            <li>and {groups.length - MAX_SHARED_LINK_GROUPS} more shared entries</li>
+          )}
+        </ul>
+      </div>
+    </section>
+  );
+}
+
 // Conflict card component - shows a single conflict as a card
 interface ConflictCardProps {
   result: EPGMatchChannelResult;
@@ -1090,6 +1161,14 @@ const ConflictCard = memo(function ConflictCard({ result, epgSources, allEpgData
                     <span className="epg-name" title={entry.epg_name}>
                       {entry.epg_name}
                       {isRecommended && <span className="recommended-tag">Recommended</span>}
+                      {entry.match_source === 'stream_call_sign' && (
+                        <span
+                          className="badge badge-warning badge-sm stream-lead-badge"
+                          title="Found only through a call sign in this channel's stream names. Confirm it before assigning."
+                        >
+                          From stream call sign
+                        </span>
+                      )}
                     </span>
                     <span className="epg-tvgid" title={entry.tvg_id}>{entry.tvg_id}</span>
                     <span className="epg-source">{getEPGSourceName(entry.epg_source, epgSources)}</span>

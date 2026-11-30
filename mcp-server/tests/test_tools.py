@@ -1841,6 +1841,60 @@ class TestCreateEpgSource:
         assert "400" in text or "source_type" in text
 
 
+class TestMatchChannelsEpgStreamLeads:
+    """Bead h2noa: a candidate seeded only by a call sign on the channel's
+    streams (match_source "stream_call_sign", channel requires_review) must be
+    visibly marked in the tool output, so an assistant confirms it instead of
+    linking it as if it were a name match."""
+
+    @pytest.mark.asyncio
+    async def test_flags_stream_leads_and_leaves_name_matches_plain(self):
+        from tools.epg import register
+        from mcp.server.fastmcp import FastMCP
+
+        mcp = FastMCP("test")
+        register(mcp)
+
+        response = {
+            "exact": [],
+            "multiple": [
+                {
+                    "channel_id": 100, "channel_name": "ABC New York",
+                    "requires_review": True,
+                    "matches": [{
+                        "epg_name": "WABC-DT (ABC)", "tvg_id": "WABC-DT.us",
+                        "confidence": 48, "match_source": "stream_call_sign",
+                    }],
+                },
+                {
+                    "channel_id": 5, "channel_name": "ESPN",
+                    "requires_review": False,
+                    "matches": [
+                        {"epg_name": "ESPN", "tvg_id": "ESPN.us", "confidence": 77, "match_source": "name"},
+                        {"epg_name": "ESPN2", "tvg_id": "ESPN2.us", "confidence": 36, "match_source": "name"},
+                    ],
+                },
+            ],
+            "none": [],
+            "summary": {"total_channels": 2, "exact_count": 0, "multiple_count": 2, "none_count": 0},
+        }
+        mock_client = AsyncMock()
+        mock_client.call_endpoint.return_value = response
+
+        with patch("tools.epg.get_ecm_client", return_value=mock_client):
+            result = await mcp.call_tool("match_channels_epg", {})
+
+        lines = result[0][0].text.splitlines()
+        abc_header = next(line for line in lines if "ABC New York" in line)
+        wabc = next(line for line in lines if "WABC-DT.us" in line)
+        espn_header = next(line for line in lines if line.strip().startswith("ESPN"))
+        espn = next(line for line in lines if "ESPN.us" in line)
+        assert "requires review" in abc_header
+        assert "from stream call sign" in wabc
+        assert "requires review" not in espn_header
+        assert "stream call sign" not in espn
+
+
 # --- TestMatchChannelsEpg (A2) ---
 class TestMatchChannelsEpg:
     """Tests for match_channels_epg — bd-1wq7z.5 (no body + wrong result keys)."""
