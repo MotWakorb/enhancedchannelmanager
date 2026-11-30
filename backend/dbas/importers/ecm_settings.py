@@ -76,6 +76,7 @@ import logging
 
 from config import get_settings, save_settings
 from credential_sentinel import is_redaction_sentinel
+from notification_migration import LEGACY_NOTIFICATION_FIELDS
 from dbas.restore_contracts import (
     EntityType,
     RestoreReport,
@@ -169,8 +170,13 @@ async def import_ecm_settings(
             continue
         if is_redaction_sentinel(value):
             # Never overwrite a working secret with the placeholder — leave the
-            # current value and make it an operator action item instead.
-            redacted_fields.append(key)
+            # current value and make it an operator action item instead. The
+            # retired shared Discord / Telegram fields are not one: since
+            # GH #1026 they have no input anywhere (the destinations are alert
+            # methods, restored by their own category), so an item asking to
+            # re-enter them could never be cleared (bead posm1's rule).
+            if key not in LEGACY_NOTIFICATION_FIELDS:
+                redacted_fields.append(key)
             _skip(cat, SkipReason.ALREADY_EXISTS_IDENTICAL, key, is_dry_run)
             continue
         if getattr(settings, key, None) == value:

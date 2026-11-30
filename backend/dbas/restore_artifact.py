@@ -176,6 +176,10 @@ _SETTINGS_BLOB_SECTIONS: tuple[str, ...] = ("core_settings", "comskip")
 # ECM's settings silently reverted to defaults on every restore.
 _ECM_SETTINGS_SECTION = "settings"
 
+# ECM's own alert methods (#1027 review finding 3), ``database.alert_methods``
+# in ``categories/alert_methods.yaml``; decodes into EntityType.ALERT_METHOD.
+_ALERT_METHODS_SECTION = "alert_methods"
+
 # The Dispatcharr LOGO INVENTORY section (…-dfkbn item 1). Deliberately absent
 # from :data:`_SECTION_TO_ENTITY`: its rows are MERGED into the single
 # ``EntityType.LOGO`` category alongside the binary subtree's byte-bearing
@@ -318,6 +322,22 @@ def _decode_ecm_settings_category(zf: zipfile.ZipFile) -> PlanCategory:
     values = parsed.get(_ECM_SETTINGS_SECTION) if isinstance(parsed, dict) else None
     entities = [{"values": values}] if isinstance(values, dict) and values else []
     return PlanCategory(entity_type=EntityType.ECM_SETTINGS, entities=entities)
+
+
+def _decode_alert_methods_category(zf: zipfile.ZipFile) -> PlanCategory:
+    """Decode ``categories/alert_methods.yaml`` into the ALERT_METHOD category.
+
+    ECM's own rows (``database.alert_methods``), one record per alert method.
+    A dedicated seam rather than a :data:`_SECTION_TO_ENTITY` row, like the
+    ECM-settings decoder: that table is the Dispatcharr producer/importer
+    mapping. Always returned; empty for an artifact produced before the
+    category existed, so an old backup leaves alert methods untouched.
+    """
+    parsed = _read_category_yaml(zf, _ALERT_METHODS_SECTION)
+    return PlanCategory(
+        entity_type=EntityType.ALERT_METHOD,
+        entities=_extract_section_entities(parsed, _ALERT_METHODS_SECTION),
+    )
 
 
 def _decode_logo_inventory(zf: zipfile.ZipFile) -> list[dict]:
@@ -541,6 +561,9 @@ def decode_artifact_to_plan(zf: zipfile.ZipFile, *, manifest: dict) -> ImportPla
     # dfkbn item 4 — ECM's OWN settings.json blob, which had no decoder row at
     # all and so was silently dropped on every restore.
     categories.append(_decode_ecm_settings_category(zf))
+
+    # #1027 review finding 3 — ECM's own alert methods.
+    categories.append(_decode_alert_methods_category(zf))
 
     # dfkbn item 1 — ONE LOGO category built from BOTH sources: the binary
     # subtree (bytes, ECM's own uploads dir only) and the Dispatcharr logo

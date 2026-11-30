@@ -25,8 +25,9 @@ from tests.dbas.test_yaml_budget_roundtrip import _write_artifact
 from tests.tasks.test_dbas_restore_task import _make_task
 
 # Every read seam in the decoder: an entity category, a Dispatcharr settings
-# blob, ECM's own settings blob and the logo inventory.
-CATEGORY_MEMBERS = ["channels", "core_settings", "settings", "logos"]
+# blob, ECM's own settings blob, ECM's own alert methods (#1027 review finding
+# 3) and the logo inventory.
+CATEGORY_MEMBERS = ["channels", "core_settings", "settings", "alert_methods", "logos"]
 
 MALFORMED_MEMBERS = {
     # A flow sequence that never closes: a scanner/parser error.
@@ -72,6 +73,7 @@ def test_an_empty_category_member_still_decodes_as_empty(tmp_path, category):
     assert plan.category(EntityType.CHANNEL).entities == []
     assert plan.category(EntityType.SETTINGS).entities == []
     assert plan.category(EntityType.ECM_SETTINGS).entities == []
+    assert plan.category(EntityType.ALERT_METHOD).entities == []
     assert plan.category(EntityType.LOGO).entities == []
 
 

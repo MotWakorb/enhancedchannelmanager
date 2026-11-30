@@ -1237,6 +1237,31 @@ def _scrub_permitted_table_cells(cur, table: str) -> int:
     return changed_cells
 
 
+def _scrub_alert_method_config(method_type: Optional[str], cfg: dict) -> bool:
+    """Redact one alert method's parsed config IN PLACE; return whether it changed.
+
+    The single standard-artifact policy for ``alert_methods.config``, shared by
+    the journal.db scrub below and the DBAS ``alert_methods`` category
+    (#1027 review finding 3), so the two copies of the same rows cannot drift:
+    every :data:`_ALERT_METHOD_PROTECTED_KEYS` value (secrets and the
+    ``username`` / ``chat_id`` identities) becomes the sentinel, an ntfy topic
+    is redacted too, and the ntfy destination HMAC is dropped.
+    """
+    changed = False
+    if method_type == "ntfy":
+        if _NTFY_DESTINATION_HMAC_KEY in cfg:
+            cfg.pop(_NTFY_DESTINATION_HMAC_KEY)
+            changed = True
+        if cfg.get("topic"):
+            cfg["topic"] = REDACTED
+            changed = True
+    for key in _ALERT_METHOD_PROTECTED_KEYS:
+        if key in cfg and cfg[key]:
+            cfg[key] = REDACTED
+            changed = True
+    return changed
+
+
 def _scrub_journal_db_in_place(tmp_path: Path) -> None:
     """Scrub a temp COPY of journal.db in place, or raise :class:`BackupScrubError`.
 
@@ -1380,18 +1405,7 @@ def _scrub_journal_db_in_place(tmp_path: Path) -> None:
                         row_id,
                     )
                 else:
-                    changed = False
-                    if method_type == "ntfy":
-                        if _NTFY_DESTINATION_HMAC_KEY in cfg:
-                            cfg.pop(_NTFY_DESTINATION_HMAC_KEY)
-                            changed = True
-                        if cfg.get("topic"):
-                            cfg["topic"] = REDACTED
-                            changed = True
-                    for key in _ALERT_METHOD_PROTECTED_KEYS:
-                        if key in cfg and cfg[key]:
-                            cfg[key] = REDACTED
-                            changed = True
+                    changed = _scrub_alert_method_config(method_type, cfg)
                     new_config = json.dumps(cfg) if changed else None
                 if new_config is None:
                     continue
@@ -5480,6 +5494,60 @@ def _gather_settings(include_credentials: bool = False) -> dict:
     return data
 
 
+# Columns of an alert_methods row the DBAS ``alert_methods`` category carries
+# (#1027 review finding 3). Row ids, timestamps and last_sent_at are instance
+# bookkeeping: the importer matches rows by (method_type, name).
+_ALERT_METHOD_ARTIFACT_FIELDS = (
+    "name", "method_type", "enabled",
+    "notify_info", "notify_success", "notify_warning", "notify_error",
+)
+
+
+def _gather_alert_method_rows(include_credentials: bool) -> list[dict]:
+    """The DBAS ``alert_methods`` category: every alert method, one dict per row.
+
+    Standard (redacted) mode applies :func:`_scrub_alert_method_config`, the
+    same policy the journal.db copy of these rows gets, so the category never
+    carries a secret, a ``username`` / ``chat_id`` identity, an ntfy topic or
+    the ntfy destination HMAC; a config that is not a JSON object is replaced
+    whole by the sentinel (fail closed). ``include_credentials`` (the
+    passphrase-encrypted migration artifact) carries the config as stored, as
+    the settings category does. ``config`` and ``alert_sources`` are decoded
+    from their JSON text columns so the YAML dump holds plain mappings.
+    """
+    from models import AlertMethod
+
+    session = get_session()
+    try:
+        rows = session.query(AlertMethod).order_by(AlertMethod.id).all()
+        out: list[dict] = []
+        for row in rows:
+            record = {field: getattr(row, field) for field in _ALERT_METHOD_ARTIFACT_FIELDS}
+            try:
+                config = json.loads(row.config) if row.config else {}
+            except (json.JSONDecodeError, TypeError, ValueError):
+                config = None
+            if not isinstance(config, dict):
+                config = row.config if include_credentials else REDACTED
+                if not include_credentials:
+                    logger.warning(
+                        "[BACKUP] alert method %r has a config that is not a JSON "
+                        "object; the backup carries the redaction sentinel instead",
+                        row.name,
+                    )
+            elif not include_credentials:
+                _scrub_alert_method_config(row.method_type, config)
+            record["config"] = config
+            try:
+                record["alert_sources"] = json.loads(row.alert_sources) if row.alert_sources else None
+            except (json.JSONDecodeError, TypeError, ValueError):
+                record["alert_sources"] = None
+            out.append(record)
+        return out
+    finally:
+        session.close()
+
+
 def _gather_db_tables() -> dict:
     """Export key DB tables as lists of dicts."""
     session = get_session()
@@ -6279,6 +6347,8 @@ async def build_yaml_export(
     # ECM database sections
     db_sections = _gather_db_tables()
     filtered_db = {k: v for k, v in db_sections.items() if k in selected}
+    if "alert_methods" in selected:
+        filtered_db["alert_methods"] = _gather_alert_method_rows(include_credentials)
     if filtered_db:
         export_data["database"] = filtered_db
 
@@ -6388,6 +6458,14 @@ RESTORABLE_SECTIONS = {
     "auto_creation_rules": {"label": "Auto-Creation Rules", "db_key": "auto_creation_rules"},
     "ffmpeg_profiles": {"label": "FFmpeg Profiles", "db_key": "ffmpeg_profiles"},
     "dummy_epg_profiles": {"label": "Dummy EPG Profiles", "db_key": "dummy_epg_profiles"},
+    # #1027 review finding 3: ECM's alert methods (Discord, Telegram, email,
+    # ntfy destinations). Since GH #1026 the shared Discord webhook and Telegram
+    # bot live here rather than in settings, so without this category a DBAS
+    # backup / migration silently dropped them. ``artifact_only``: decoded into
+    # EntityType.ALERT_METHOD and applied by dbas/importers/alert_methods.py;
+    # the legacy per-section YAML restore has no restorer for it. Gathered by
+    # _gather_alert_method_rows, with the journal.db alert_methods redaction.
+    "alert_methods": {"label": "Alert Methods", "db_key": "alert_methods", "artifact_only": True},
     # Dispatcharr-managed sections (restored via Dispatcharr API)
     "m3u_accounts": {"label": "M3U Accounts", "dispatcharr": True},
     "epg_sources": {"label": "EPG Sources", "dispatcharr": True},

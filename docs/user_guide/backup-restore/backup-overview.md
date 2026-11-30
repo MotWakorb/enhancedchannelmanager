@@ -10,7 +10,7 @@ Backups are built by the `dbas_backup` task (scheduled or on-demand) and stored 
 
 ---
 
-## What a backup contains (13 categories)
+## What a backup contains (14 categories)
 
 A backup covers the following configuration categories. All are included by default; a selective restore can opt individual categories out.
 
@@ -23,6 +23,7 @@ A backup covers the following configuration categories. All are included by defa
 | **Stream profiles** | All stream profile definitions. |
 | **User agents** | Configured user-agent strings. |
 | **Core settings** | ECM settings (`settings.json`). |
+| **Alert methods** | ECM's notification destinations: every Discord, Telegram, email and ntfy destination, with its severities, alert categories and enabled state. A standard backup removes the secret and identity values inside them (webhook URL, bot token and chat ID, SMTP username and password, ntfy topic and access token, the Discord **Post as** name); an encrypted backup with **Include credentials** carries them. See [Alert methods on restore](#alert-methods-on-restore). |
 | **DVR rules** | Any configured recurring DVR recording rules. |
 | **Upcoming recordings** | Recordings that are scheduled but have not started yet, so a restored instance still records them. Two kinds of recording are deliberately left out — see [Which recordings are backed up](#which-recordings-are-backed-up) below. |
 | **Comskip config** | Comskip commercial-detection configuration. |
@@ -78,6 +79,17 @@ On top of that, the copy of ECM's own database (`journal.db`) inside the artifac
 - **Personal data belonging to other people.** M3U digest settings are dropped because they hold an email recipient list.
 
 Alert methods themselves are kept, because they are configuration you authored, but the credential and identity values inside them (SMTP username and password, Telegram bot token and chat ID, webhook URLs, and ntfy topic and access token) are removed.
+
+### Alert methods on restore
+
+A restore of this artifact applies the **Alert methods** category to ECM's own database. It merges rather than replaces:
+
+- A destination in the backup with the same type and name as one on this instance updates it (settings, severities, categories, enabled state). Others are created. Destinations on this instance that the backup does not name are left alone.
+- A value the backup carries as `***REDACTED***` is never written. It is taken from the matching destination on this instance when that one has it. For ntfy the topic and token are reused only when the server is the same and either the topic matches or the destination has no token, because a redacted backup cannot prove which ntfy topic it meant.
+- A destination the backup cannot complete is created switched off, with its severities and categories intact, and the restore result lists the fields to re-enter under **Settings > Notification Settings > Alert Methods**. If this instance already has a complete destination of that type and name, it is left exactly as it was instead.
+- A destination that fails the same checks an API write applies, for example a Discord webhook that is not on a Discord host, is not restored and is reported as a failure.
+
+An encrypted backup with **Include credentials** carries every value, so a migration to a new install brings each destination back working. A backup taken before this category existed has no alert methods in it, and its restore leaves this instance's destinations unchanged. Cross-instance sync does not carry alert methods: it writes to another Dispatcharr, which has none, the same as ECM's own settings.
 
 A standard backup exports no credential-verifiable marker for an ntfy
 destination. When a Full Backup restore replaces `journal.db`, an authenticated

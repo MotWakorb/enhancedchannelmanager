@@ -234,6 +234,8 @@ The same migration runs after restoring a backup (ZIP, YAML, or a DBAS ECM-setti
 
 **Restoring a standard ZIP backup taken before the upgrade.** A standard backup never carries secrets, so in a backup from before the upgrade the shared webhook and bot are only the `***REDACTED***` placeholder, and the backup's database has no Discord or Telegram destinations. ECM therefore keeps this instance's Discord and Telegram destinations through such a restore (with their names, severities and categories) instead of replacing them with the backup's, and the restore result says how many it kept. If this instance has none, the restore result says to add the shared webhook or bot again if the backed-up instance used one: nothing on either side holds its secret. A standard backup cannot tell whether the old instance had a webhook or bot configured at all, so the destinations are kept either way; delete any you do not want. A ZIP taken after the upgrade is marked as such in its manifest and restores its alert methods as it holds them, like any other table.
 
+**DBAS backups** carry alert methods as their own category and merge them into this instance on restore; see [Alert methods on restore](../backup-restore/backup-overview.md#alert-methods-on-restore).
+
 ## How scheduled tasks dispatch external alerts
 
 Each scheduled task has its own copy of the four notify-on-* gates and the three per-type channel toggles. They live on the task, not on the alert method. ntfy does not add a fourth task-level channel toggle.

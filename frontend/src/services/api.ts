@@ -4501,6 +4501,8 @@ export type RestoreEntityType =
   // ECM's OWN settings.json apply results (bead dfkbn) — a DIFFERENT namespace
   // from `settings` above, which is Dispatcharr's core-settings.
   | 'ecm_settings'
+  // ECM's OWN alert methods (Discord, Telegram, email, ntfy), #1027 review.
+  | 'alert_method'
   | 'user'
   | 'logo';
 
