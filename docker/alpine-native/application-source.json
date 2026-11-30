@@ -1026,7 +1026,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "5702f88c45ae8432018ac7922b0677249d607f3a1cc294482f4769b6b5435b9d",
+      "sha256": "d6ec6c89e14dcb245aa0a66787b919538d36bfcffb96026b453dc48e7ea214ee",
       "type": "file"
     },
     {
@@ -1158,7 +1158,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "8e9d8b59c3f5ce6c80613fe55532747ec31f67f83e974d3d81ee77b990a436c2",
+      "sha256": "6fdad760c5a9ed335b2099536b342a1d2d6246ebbf317d44724ca401f9fb3499",
       "type": "file"
     },
     {
@@ -1866,7 +1866,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "60e96eaf953bac403c11b4f43f48b24b2f9707f991216d83b7e98f74411168e3",
+      "sha256": "2ddbd7171bcfcbdf5c7df8b9ef9c51a9426e87749eae104124a0aca90cc4cc90",
       "type": "file"
     },
     {
@@ -8110,5 +8110,18 @@
     "previous_manifest_sha256": "e4b1f01edc8dff808772ece1fed83918acee26d9e72c3a72c5e7a3a0458f765d",
     "scope": "Four reviewed UX batches combined: settings and scheduled tasks (enhancedchannelmanager-1vm5r DBAS backup retention in the task editor with a server-side age floor, -jwtl2 Scheduled Tasks colour and icon tokens, -70u0r.5 Toast Notifications rename, -0y596 section rail follows renamed sections, -02w5y container persistence and interpreter state behind auth via the new backend/container_diagnostics.py); Channel Pipeline and Event Sync (-du3pj dry-run vocabulary, -dpwds Dry Run as M3U Refresh with the refresh task's gates and scope, -2vv9i Review step scroll region, -e0mbg date-window validation focus); EPG and refresh (-k9e4y and -0r0w7 shared EPG link warning, -h2noa stream call-sign leads that are review-only, -hmr0e Refresh All completion toasts via the new frontend/src/utils/refreshAllTracker.ts); M3U and channels (-6qvts internal custom account hidden from pickers, -9vyuc singular forms, -3ot61 hidden-group delete reason, -0m06f.6.6 Mapped hidden empties groups, -0m06f.3.4.4 profile recovery notice focus, -3p7jg M3U refresh watch and backend completion poller via the new frontend/src/hooks/useM3URefreshWatch.ts); the version touchpoints move; the docs, the e2e specs, the backend tests, the CHANGELOG and the SBOM are outside the inventoried trees.",
     "version": "0.18.2-0126"
+  },
+  "apk_tools_route_update": {
+    "added_files": [],
+    "base_commit": "ca904dc60d5cfe238e721e98938adadc7ee926e5",
+    "bead": "enhancedchannelmanager-9cmkx",
+    "changed_files": {
+      "backend/main.py": "5702f88c45ae8432018ac7922b0677249d607f3a1cc294482f4769b6b5435b9d",
+      "backend/routers/backup.py": "8e9d8b59c3f5ce6c80613fe55532747ec31f67f83e974d3d81ee77b990a436c2",
+      "frontend/package.json": "60e96eaf953bac403c11b4f43f48b24b2f9707f991216d83b7e98f74411168e3"
+    },
+    "previous_manifest_sha256": "e672d39124c86094135f05b0ea6f62c8e06bbd8b464f36cf6ef49d476d509a00",
+    "scope": "Build fix: scripts/prepare_alpine_external_sources.py authorizes the apk-tools 3.0.11 upstream route while the Alpine v3.24 distfiles mirror lacks the tarball; only the version touchpoints move in the inventoried trees (scripts, the CHANGELOG, the tests and the SBOM are outside them).",
+    "version": "0.18.2-0127"
   }
 }

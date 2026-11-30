@@ -321,6 +321,45 @@ EDITMODE_JOURNAL_ADDED_FILES = frozenset(
 )
 
 
+APK_TOOLS_ROUTE_CHANGED_FILES = frozenset(VERSION_TOUCHPOINTS)
+
+
+def _before_apk_tools_route(manifest):
+    key = "apk_tools_route_update"
+    update = manifest[key]
+    assert update["base_commit"] == "ca904dc60d5cfe238e721e98938adadc7ee926e5"
+    assert update["bead"] == "enhancedchannelmanager-9cmkx"
+    assert update["version"] == "0.18.2-0127"
+    assert update["previous_manifest_sha256"] == (
+        "e672d39124c86094135f05b0ea6f62c8e06bbd8b464f36cf6ef49d476d509a00"
+    )
+    assert update["added_files"] == []
+    assert set(update["changed_files"]) == APK_TOOLS_ROUTE_CHANGED_FILES
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1139
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_apk_tools_route_update_preserves_exact_prior_manifest(verifier):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_apk_tools_route(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert result["apk_tools_route_update"] == manifest["apk_tools_route_update"]
+
+
 UX_BATCHES_CHANGED_FILES = frozenset(
     {
         *VERSION_TOUCHPOINTS,
@@ -402,6 +441,7 @@ UX_BATCHES_ADDED_FILES = frozenset(
 
 
 def _before_ux_batches(manifest):
+    manifest = _before_apk_tools_route(manifest)
     key = "ux_batches_update"
     update = manifest[key]
     assert update["base_commit"] == "90de419ae4f3de4a3ed6cd4c09c31401fa05d7d0"
