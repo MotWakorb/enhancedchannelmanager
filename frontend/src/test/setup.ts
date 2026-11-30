@@ -10,6 +10,10 @@
 import '@testing-library/jest-dom'
 import { cleanup } from '@testing-library/react'
 import { afterEach, beforeEach, vi } from 'vitest'
+import { installJsdomBlobBridge } from './jsdomBlobBridge'
+
+// File/Blob/FormData request bodies under Vitest 4 + jsdom 31; see the module.
+installJsdomBlobBridge()
 
 // Cleanup after each test case (e.g. clearing jsdom)
 afterEach(() => {

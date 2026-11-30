@@ -3,9 +3,9 @@
   "dataLicense": "CC0-1.0",
   "SPDXID": "SPDXRef-DOCUMENT",
   "name": "ecm-0.18.2-0119",
-  "documentNamespace": "https://github.com/motwakorb/enhancedchannelmanager/sbom/v0.18.2-0119/ecm-7098f01d51bc4fd2d9b7da305ba86a9402042996cc05d9981af734eed568dc90",
+  "documentNamespace": "https://github.com/motwakorb/enhancedchannelmanager/sbom/v0.18.2-0119/ecm-e0e741dcdfc562532200dd8e71431a80c18b5c9a811c00b5d097077c62ff1e56",
   "creationInfo": {
-    "created": "2026-11-18T20:52:32Z",
+    "created": "2026-11-30T02:50:09Z",
     "creators": [
       "Tool: scripts/generate_sbom.py-6"
     ],
@@ -323,82 +323,6 @@
       "comment": "Build-time only; not present in the published image."
     },
     {
-      "SPDXID": "SPDXRef-Package-npm-.asamuzakjp.css-color-5.1.11",
-      "name": "@asamuzakjp/css-color",
-      "versionInfo": "5.1.11",
-      "downloadLocation": "NOASSERTION",
-      "filesAnalyzed": false,
-      "supplier": "NOASSERTION",
-      "licenseConcluded": "NOASSERTION",
-      "licenseDeclared": "MIT",
-      "copyrightText": "NOASSERTION",
-      "externalRefs": [
-        {
-          "referenceCategory": "PACKAGE-MANAGER",
-          "referenceType": "purl",
-          "referenceLocator": "pkg:npm/%40asamuzakjp/css-color@5.1.11"
-        }
-      ],
-      "comment": "Build-time only; not present in the published image."
-    },
-    {
-      "SPDXID": "SPDXRef-Package-npm-.asamuzakjp.dom-selector-7.1.1",
-      "name": "@asamuzakjp/dom-selector",
-      "versionInfo": "7.1.1",
-      "downloadLocation": "NOASSERTION",
-      "filesAnalyzed": false,
-      "supplier": "NOASSERTION",
-      "licenseConcluded": "NOASSERTION",
-      "licenseDeclared": "MIT",
-      "copyrightText": "NOASSERTION",
-      "externalRefs": [
-        {
-          "referenceCategory": "PACKAGE-MANAGER",
-          "referenceType": "purl",
-          "referenceLocator": "pkg:npm/%40asamuzakjp/dom-selector@7.1.1"
-        }
-      ],
-      "comment": "Build-time only; not present in the published image."
-    },
-    {
-      "SPDXID": "SPDXRef-Package-npm-.asamuzakjp.generational-cache-1.0.1",
-      "name": "@asamuzakjp/generational-cache",
-      "versionInfo": "1.0.1",
-      "downloadLocation": "NOASSERTION",
-      "filesAnalyzed": false,
-      "supplier": "NOASSERTION",
-      "licenseConcluded": "NOASSERTION",
-      "licenseDeclared": "MIT",
-      "copyrightText": "NOASSERTION",
-      "externalRefs": [
-        {
-          "referenceCategory": "PACKAGE-MANAGER",
-          "referenceType": "purl",
-          "referenceLocator": "pkg:npm/%40asamuzakjp/generational-cache@1.0.1"
-        }
-      ],
-      "comment": "Build-time only; not present in the published image."
-    },
-    {
-      "SPDXID": "SPDXRef-Package-npm-.asamuzakjp.nwsapi-2.3.9",
-      "name": "@asamuzakjp/nwsapi",
-      "versionInfo": "2.3.9",
-      "downloadLocation": "NOASSERTION",
-      "filesAnalyzed": false,
-      "supplier": "NOASSERTION",
-      "licenseConcluded": "NOASSERTION",
-      "licenseDeclared": "MIT",
-      "copyrightText": "NOASSERTION",
-      "externalRefs": [
-        {
-          "referenceCategory": "PACKAGE-MANAGER",
-          "referenceType": "purl",
-          "referenceLocator": "pkg:npm/%40asamuzakjp/nwsapi@2.3.9"
-        }
-      ],
-      "comment": "Build-time only; not present in the published image."
-    },
-    {
       "SPDXID": "SPDXRef-Package-npm-.babel.code-frame-7.29.7",
       "name": "@babel/code-frame",
       "versionInfo": "7.29.7",
@@ -662,7 +586,7 @@
           "referenceLocator": "pkg:npm/%40babel/runtime@7.29.7"
         }
       ],
-      "comment": "node_modules is not copied into the published image; this package's code reaches the image only insofar as the bundler emitted it into /app/static."
+      "comment": "Build-time only; not present in the published image."
     },
     {
       "SPDXID": "SPDXRef-Package-npm-.babel.template-7.29.7",
@@ -741,25 +665,6 @@
       "comment": "Build-time only; not present in the published image."
     },
     {
-      "SPDXID": "SPDXRef-Package-npm-.bramus.specificity-2.4.2",
-      "name": "@bramus/specificity",
-      "versionInfo": "2.4.2",
-      "downloadLocation": "NOASSERTION",
-      "filesAnalyzed": false,
-      "supplier": "NOASSERTION",
-      "licenseConcluded": "NOASSERTION",
-      "licenseDeclared": "MIT",
-      "copyrightText": "NOASSERTION",
-      "externalRefs": [
-        {
-          "referenceCategory": "PACKAGE-MANAGER",
-          "referenceType": "purl",
-          "referenceLocator": "pkg:npm/%40bramus/specificity@2.4.2"
-        }
-      ],
-      "comment": "Build-time only; not present in the published image."
-    },
-    {
       "SPDXID": "SPDXRef-Package-npm-.cacheable.memory-2.2.0",
       "name": "@cacheable/memory",
       "versionInfo": "2.2.0",
@@ -793,120 +698,6 @@
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
           "referenceLocator": "pkg:npm/%40cacheable/utils@2.5.0"
-        }
-      ],
-      "comment": "Build-time only; not present in the published image."
-    },
-    {
-      "SPDXID": "SPDXRef-Package-npm-.csstools.color-helpers-6.1.0",
-      "name": "@csstools/color-helpers",
-      "versionInfo": "6.1.0",
-      "downloadLocation": "NOASSERTION",
-      "filesAnalyzed": false,
-      "supplier": "NOASSERTION",
-      "licenseConcluded": "NOASSERTION",
-      "licenseDeclared": "MIT-0",
-      "copyrightText": "NOASSERTION",
-      "externalRefs": [
-        {
-          "referenceCategory": "PACKAGE-MANAGER",
-          "referenceType": "purl",
-          "referenceLocator": "pkg:npm/%40csstools/color-helpers@6.1.0"
-        }
-      ],
-      "comment": "Build-time only; not present in the published image."
-    },
-    {
-      "SPDXID": "SPDXRef-Package-npm-.csstools.css-calc-3.3.0",
-      "name": "@csstools/css-calc",
-      "versionInfo": "3.3.0",
-      "downloadLocation": "NOASSERTION",
-      "filesAnalyzed": false,
-      "supplier": "NOASSERTION",
-      "licenseConcluded": "NOASSERTION",
-      "licenseDeclared": "MIT",
-      "copyrightText": "NOASSERTION",
-      "externalRefs": [
-        {
-          "referenceCategory": "PACKAGE-MANAGER",
-          "referenceType": "purl",
-          "referenceLocator": "pkg:npm/%40csstools/css-calc@3.3.0"
-        }
-      ],
-      "comment": "Build-time only; not present in the published image."
-    },
-    {
-      "SPDXID": "SPDXRef-Package-npm-.csstools.css-color-parser-4.1.10",
-      "name": "@csstools/css-color-parser",
-      "versionInfo": "4.1.10",
-      "downloadLocation": "NOASSERTION",
-      "filesAnalyzed": false,
-      "supplier": "NOASSERTION",
-      "licenseConcluded": "NOASSERTION",
-      "licenseDeclared": "MIT",
-      "copyrightText": "NOASSERTION",
-      "externalRefs": [
-        {
-          "referenceCategory": "PACKAGE-MANAGER",
-          "referenceType": "purl",
-          "referenceLocator": "pkg:npm/%40csstools/css-color-parser@4.1.10"
-        }
-      ],
-      "comment": "Build-time only; not present in the published image."
-    },
-    {
-      "SPDXID": "SPDXRef-Package-npm-.csstools.css-parser-algorithms-4.0.0",
-      "name": "@csstools/css-parser-algorithms",
-      "versionInfo": "4.0.0",
-      "downloadLocation": "NOASSERTION",
-      "filesAnalyzed": false,
-      "supplier": "NOASSERTION",
-      "licenseConcluded": "NOASSERTION",
-      "licenseDeclared": "MIT",
-      "copyrightText": "NOASSERTION",
-      "externalRefs": [
-        {
-          "referenceCategory": "PACKAGE-MANAGER",
-          "referenceType": "purl",
-          "referenceLocator": "pkg:npm/%40csstools/css-parser-algorithms@4.0.0"
-        }
-      ],
-      "comment": "Build-time only; not present in the published image."
-    },
-    {
-      "SPDXID": "SPDXRef-Package-npm-.csstools.css-syntax-patches-for-csstree-1.1.7",
-      "name": "@csstools/css-syntax-patches-for-csstree",
-      "versionInfo": "1.1.7",
-      "downloadLocation": "NOASSERTION",
-      "filesAnalyzed": false,
-      "supplier": "NOASSERTION",
-      "licenseConcluded": "NOASSERTION",
-      "licenseDeclared": "MIT-0",
-      "copyrightText": "NOASSERTION",
-      "externalRefs": [
-        {
-          "referenceCategory": "PACKAGE-MANAGER",
-          "referenceType": "purl",
-          "referenceLocator": "pkg:npm/%40csstools/css-syntax-patches-for-csstree@1.1.7"
-        }
-      ],
-      "comment": "Build-time only; not present in the published image."
-    },
-    {
-      "SPDXID": "SPDXRef-Package-npm-.csstools.css-tokenizer-4.0.0",
-      "name": "@csstools/css-tokenizer",
-      "versionInfo": "4.0.0",
-      "downloadLocation": "NOASSERTION",
-      "filesAnalyzed": false,
-      "supplier": "NOASSERTION",
-      "licenseConcluded": "NOASSERTION",
-      "licenseDeclared": "MIT",
-      "copyrightText": "NOASSERTION",
-      "externalRefs": [
-        {
-          "referenceCategory": "PACKAGE-MANAGER",
-          "referenceType": "purl",
-          "referenceLocator": "pkg:npm/%40csstools/css-tokenizer@4.0.0"
         }
       ],
       "comment": "Build-time only; not present in the published image."
@@ -1140,9 +931,9 @@
       "comment": "Build-time only; not present in the published image."
     },
     {
-      "SPDXID": "SPDXRef-Package-npm-.exodus.bytes-1.15.1",
+      "SPDXID": "SPDXRef-Package-npm-.exodus.bytes-1.16.0",
       "name": "@exodus/bytes",
-      "versionInfo": "1.15.1",
+      "versionInfo": "1.16.0",
       "downloadLocation": "NOASSERTION",
       "filesAnalyzed": false,
       "supplier": "NOASSERTION",
@@ -1153,7 +944,7 @@
         {
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
-          "referenceLocator": "pkg:npm/%40exodus/bytes@1.15.1"
+          "referenceLocator": "pkg:npm/%40exodus/bytes@1.16.0"
         }
       ],
       "comment": "Build-time only; not present in the published image."
@@ -1634,6 +1425,25 @@
       "comment": "Build-time only; not present in the published image."
     },
     {
+      "SPDXID": "SPDXRef-Package-npm-.reduxjs.toolkit-2.16.0",
+      "name": "@reduxjs/toolkit",
+      "versionInfo": "2.16.0",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "supplier": "NOASSERTION",
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "MIT",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:npm/%40reduxjs/toolkit@2.16.0"
+        }
+      ],
+      "comment": "node_modules is not copied into the published image; this package's code reaches the image only insofar as the bundler emitted it into /app/static."
+    },
+    {
       "SPDXID": "SPDXRef-Package-npm-.rolldown.binding-android-arm-eabi-1.2.5",
       "name": "@rolldown/binding-android-arm-eabi",
       "versionInfo": "1.2.5",
@@ -1954,7 +1764,26 @@
           "referenceLocator": "pkg:npm/%40standard-schema/spec@1.1.0"
         }
       ],
-      "comment": "Build-time only; not present in the published image."
+      "comment": "node_modules is not copied into the published image; this package's code reaches the image only insofar as the bundler emitted it into /app/static."
+    },
+    {
+      "SPDXID": "SPDXRef-Package-npm-.standard-schema.utils-0.3.0",
+      "name": "@standard-schema/utils",
+      "versionInfo": "0.3.0",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "supplier": "NOASSERTION",
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "MIT",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:npm/%40standard-schema/utils@0.3.0"
+        }
+      ],
+      "comment": "node_modules is not copied into the published image; this package's code reaches the image only insofar as the bundler emitted it into /app/static."
     },
     {
       "SPDXID": "SPDXRef-Package-npm-.testing-library.dom-10.4.1",
@@ -1976,9 +1805,9 @@
       "comment": "Build-time only; not present in the published image."
     },
     {
-      "SPDXID": "SPDXRef-Package-npm-.testing-library.jest-dom-6.9.1",
+      "SPDXID": "SPDXRef-Package-npm-.testing-library.jest-dom-7.0.1",
       "name": "@testing-library/jest-dom",
-      "versionInfo": "6.9.1",
+      "versionInfo": "7.0.1",
       "downloadLocation": "NOASSERTION",
       "filesAnalyzed": false,
       "supplier": "NOASSERTION",
@@ -1989,7 +1818,7 @@
         {
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
-          "referenceLocator": "pkg:npm/%40testing-library/jest-dom@6.9.1"
+          "referenceLocator": "pkg:npm/%40testing-library/jest-dom@7.0.1"
         }
       ],
       "comment": "Build-time only; not present in the published image."
@@ -2185,9 +2014,9 @@
       "comment": "node_modules is not copied into the published image; this package's code reaches the image only insofar as the bundler emitted it into /app/static."
     },
     {
-      "SPDXID": "SPDXRef-Package-npm-.types.d3-shape-3.1.8",
+      "SPDXID": "SPDXRef-Package-npm-.types.d3-shape-3.2.0",
       "name": "@types/d3-shape",
-      "versionInfo": "3.1.8",
+      "versionInfo": "3.2.0",
       "downloadLocation": "NOASSERTION",
       "filesAnalyzed": false,
       "supplier": "NOASSERTION",
@@ -2198,7 +2027,7 @@
         {
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
-          "referenceLocator": "pkg:npm/%40types/d3-shape@3.1.8"
+          "referenceLocator": "pkg:npm/%40types/d3-shape@3.2.0"
         }
       ],
       "comment": "node_modules is not copied into the published image; this package's code reaches the image only insofar as the bundler emitted it into /app/static."
@@ -2353,7 +2182,7 @@
           "referenceLocator": "pkg:npm/%40types/react@19.2.18"
         }
       ],
-      "comment": "Build-time only; not present in the published image."
+      "comment": "node_modules is not copied into the published image; this package's code reaches the image only insofar as the bundler emitted it into /app/static."
     },
     {
       "SPDXID": "SPDXRef-Package-npm-.types.react-dom-19.2.5",
@@ -2411,6 +2240,25 @@
         }
       ],
       "comment": "Build-time only; not present in the published image."
+    },
+    {
+      "SPDXID": "SPDXRef-Package-npm-.types.use-sync-external-store-0.0.6",
+      "name": "@types/use-sync-external-store",
+      "versionInfo": "0.0.6",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "supplier": "NOASSERTION",
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "MIT",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:npm/%40types/use-sync-external-store@0.0.6"
+        }
+      ],
+      "comment": "node_modules is not copied into the published image; this package's code reaches the image only insofar as the bundler emitted it into /app/static."
     },
     {
       "SPDXID": "SPDXRef-Package-npm-.typescript-eslint.eslint-plugin-8.74.0",
@@ -2983,9 +2831,9 @@
       "comment": "Build-time only; not present in the published image."
     },
     {
-      "SPDXID": "SPDXRef-Package-npm-bidi-js-1.0.3",
-      "name": "bidi-js",
-      "versionInfo": "1.0.3",
+      "SPDXID": "SPDXRef-Package-npm-bcp-47-2.1.2",
+      "name": "bcp-47",
+      "versionInfo": "2.1.2",
       "downloadLocation": "NOASSERTION",
       "filesAnalyzed": false,
       "supplier": "NOASSERTION",
@@ -2996,7 +2844,26 @@
         {
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
-          "referenceLocator": "pkg:npm/bidi-js@1.0.3"
+          "referenceLocator": "pkg:npm/bcp-47@2.1.2"
+        }
+      ],
+      "comment": "Build-time only; not present in the published image."
+    },
+    {
+      "SPDXID": "SPDXRef-Package-npm-bcp-47-match-2.0.3",
+      "name": "bcp-47-match",
+      "versionInfo": "2.0.3",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "supplier": "NOASSERTION",
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "MIT",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:npm/bcp-47-match@2.0.3"
         }
       ],
       "comment": "Build-time only; not present in the published image."
@@ -3135,25 +3002,6 @@
       "comment": "Build-time only; not present in the published image."
     },
     {
-      "SPDXID": "SPDXRef-Package-npm-clsx-2.1.1",
-      "name": "clsx",
-      "versionInfo": "2.1.1",
-      "downloadLocation": "NOASSERTION",
-      "filesAnalyzed": false,
-      "supplier": "NOASSERTION",
-      "licenseConcluded": "NOASSERTION",
-      "licenseDeclared": "MIT",
-      "copyrightText": "NOASSERTION",
-      "externalRefs": [
-        {
-          "referenceCategory": "PACKAGE-MANAGER",
-          "referenceType": "purl",
-          "referenceLocator": "pkg:npm/clsx@2.1.1"
-        }
-      ],
-      "comment": "node_modules is not copied into the published image; this package's code reaches the image only insofar as the bundler emitted it into /app/static."
-    },
-    {
       "SPDXID": "SPDXRef-Package-npm-color-convert-2.0.1",
       "name": "color-convert",
       "versionInfo": "2.0.1",
@@ -3249,25 +3097,6 @@
       "comment": "Build-time only; not present in the published image."
     },
     {
-      "SPDXID": "SPDXRef-Package-npm-css-tree-3.2.1",
-      "name": "css-tree",
-      "versionInfo": "3.2.1",
-      "downloadLocation": "NOASSERTION",
-      "filesAnalyzed": false,
-      "supplier": "NOASSERTION",
-      "licenseConcluded": "NOASSERTION",
-      "licenseDeclared": "MIT",
-      "copyrightText": "NOASSERTION",
-      "externalRefs": [
-        {
-          "referenceCategory": "PACKAGE-MANAGER",
-          "referenceType": "purl",
-          "referenceLocator": "pkg:npm/css-tree@3.2.1"
-        }
-      ],
-      "comment": "Build-time only; not present in the published image."
-    },
-    {
       "SPDXID": "SPDXRef-Package-npm-css.escape-1.5.1",
       "name": "css.escape",
       "versionInfo": "1.5.1",
@@ -3306,9 +3135,9 @@
       "comment": "node_modules is not copied into the published image; this package's code reaches the image only insofar as the bundler emitted it into /app/static."
     },
     {
-      "SPDXID": "SPDXRef-Package-npm-d3-array-3.2.4",
+      "SPDXID": "SPDXRef-Package-npm-d3-array-3.2.5",
       "name": "d3-array",
-      "versionInfo": "3.2.4",
+      "versionInfo": "3.2.5",
       "downloadLocation": "NOASSERTION",
       "filesAnalyzed": false,
       "supplier": "NOASSERTION",
@@ -3319,15 +3148,15 @@
         {
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
-          "referenceLocator": "pkg:npm/d3-array@3.2.4"
+          "referenceLocator": "pkg:npm/d3-array@3.2.5"
         }
       ],
       "comment": "node_modules is not copied into the published image; this package's code reaches the image only insofar as the bundler emitted it into /app/static."
     },
     {
-      "SPDXID": "SPDXRef-Package-npm-d3-color-3.1.0",
+      "SPDXID": "SPDXRef-Package-npm-d3-color-3.1.1",
       "name": "d3-color",
-      "versionInfo": "3.1.0",
+      "versionInfo": "3.1.1",
       "downloadLocation": "NOASSERTION",
       "filesAnalyzed": false,
       "supplier": "NOASSERTION",
@@ -3338,15 +3167,15 @@
         {
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
-          "referenceLocator": "pkg:npm/d3-color@3.1.0"
+          "referenceLocator": "pkg:npm/d3-color@3.1.1"
         }
       ],
       "comment": "node_modules is not copied into the published image; this package's code reaches the image only insofar as the bundler emitted it into /app/static."
     },
     {
-      "SPDXID": "SPDXRef-Package-npm-d3-ease-3.0.1",
+      "SPDXID": "SPDXRef-Package-npm-d3-ease-3.0.2",
       "name": "d3-ease",
-      "versionInfo": "3.0.1",
+      "versionInfo": "3.0.2",
       "downloadLocation": "NOASSERTION",
       "filesAnalyzed": false,
       "supplier": "NOASSERTION",
@@ -3357,15 +3186,15 @@
         {
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
-          "referenceLocator": "pkg:npm/d3-ease@3.0.1"
+          "referenceLocator": "pkg:npm/d3-ease@3.0.2"
         }
       ],
       "comment": "node_modules is not copied into the published image; this package's code reaches the image only insofar as the bundler emitted it into /app/static."
     },
     {
-      "SPDXID": "SPDXRef-Package-npm-d3-format-3.1.2",
+      "SPDXID": "SPDXRef-Package-npm-d3-format-3.1.3",
       "name": "d3-format",
-      "versionInfo": "3.1.2",
+      "versionInfo": "3.1.3",
       "downloadLocation": "NOASSERTION",
       "filesAnalyzed": false,
       "supplier": "NOASSERTION",
@@ -3376,15 +3205,15 @@
         {
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
-          "referenceLocator": "pkg:npm/d3-format@3.1.2"
+          "referenceLocator": "pkg:npm/d3-format@3.1.3"
         }
       ],
       "comment": "node_modules is not copied into the published image; this package's code reaches the image only insofar as the bundler emitted it into /app/static."
     },
     {
-      "SPDXID": "SPDXRef-Package-npm-d3-interpolate-3.0.1",
+      "SPDXID": "SPDXRef-Package-npm-d3-interpolate-3.0.2",
       "name": "d3-interpolate",
-      "versionInfo": "3.0.1",
+      "versionInfo": "3.0.2",
       "downloadLocation": "NOASSERTION",
       "filesAnalyzed": false,
       "supplier": "NOASSERTION",
@@ -3395,15 +3224,15 @@
         {
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
-          "referenceLocator": "pkg:npm/d3-interpolate@3.0.1"
+          "referenceLocator": "pkg:npm/d3-interpolate@3.0.2"
         }
       ],
       "comment": "node_modules is not copied into the published image; this package's code reaches the image only insofar as the bundler emitted it into /app/static."
     },
     {
-      "SPDXID": "SPDXRef-Package-npm-d3-path-3.1.0",
+      "SPDXID": "SPDXRef-Package-npm-d3-path-3.1.1",
       "name": "d3-path",
-      "versionInfo": "3.1.0",
+      "versionInfo": "3.1.1",
       "downloadLocation": "NOASSERTION",
       "filesAnalyzed": false,
       "supplier": "NOASSERTION",
@@ -3414,15 +3243,15 @@
         {
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
-          "referenceLocator": "pkg:npm/d3-path@3.1.0"
+          "referenceLocator": "pkg:npm/d3-path@3.1.1"
         }
       ],
       "comment": "node_modules is not copied into the published image; this package's code reaches the image only insofar as the bundler emitted it into /app/static."
     },
     {
-      "SPDXID": "SPDXRef-Package-npm-d3-scale-4.0.2",
+      "SPDXID": "SPDXRef-Package-npm-d3-scale-4.0.3",
       "name": "d3-scale",
-      "versionInfo": "4.0.2",
+      "versionInfo": "4.0.3",
       "downloadLocation": "NOASSERTION",
       "filesAnalyzed": false,
       "supplier": "NOASSERTION",
@@ -3433,15 +3262,15 @@
         {
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
-          "referenceLocator": "pkg:npm/d3-scale@4.0.2"
+          "referenceLocator": "pkg:npm/d3-scale@4.0.3"
         }
       ],
       "comment": "node_modules is not copied into the published image; this package's code reaches the image only insofar as the bundler emitted it into /app/static."
     },
     {
-      "SPDXID": "SPDXRef-Package-npm-d3-shape-3.2.0",
+      "SPDXID": "SPDXRef-Package-npm-d3-shape-3.2.1",
       "name": "d3-shape",
-      "versionInfo": "3.2.0",
+      "versionInfo": "3.2.1",
       "downloadLocation": "NOASSERTION",
       "filesAnalyzed": false,
       "supplier": "NOASSERTION",
@@ -3452,15 +3281,15 @@
         {
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
-          "referenceLocator": "pkg:npm/d3-shape@3.2.0"
+          "referenceLocator": "pkg:npm/d3-shape@3.2.1"
         }
       ],
       "comment": "node_modules is not copied into the published image; this package's code reaches the image only insofar as the bundler emitted it into /app/static."
     },
     {
-      "SPDXID": "SPDXRef-Package-npm-d3-time-3.1.0",
+      "SPDXID": "SPDXRef-Package-npm-d3-time-3.1.1",
       "name": "d3-time",
-      "versionInfo": "3.1.0",
+      "versionInfo": "3.1.1",
       "downloadLocation": "NOASSERTION",
       "filesAnalyzed": false,
       "supplier": "NOASSERTION",
@@ -3471,15 +3300,15 @@
         {
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
-          "referenceLocator": "pkg:npm/d3-time@3.1.0"
+          "referenceLocator": "pkg:npm/d3-time@3.1.1"
         }
       ],
       "comment": "node_modules is not copied into the published image; this package's code reaches the image only insofar as the bundler emitted it into /app/static."
     },
     {
-      "SPDXID": "SPDXRef-Package-npm-d3-time-format-4.1.0",
+      "SPDXID": "SPDXRef-Package-npm-d3-time-format-4.1.1",
       "name": "d3-time-format",
-      "versionInfo": "4.1.0",
+      "versionInfo": "4.1.1",
       "downloadLocation": "NOASSERTION",
       "filesAnalyzed": false,
       "supplier": "NOASSERTION",
@@ -3490,15 +3319,15 @@
         {
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
-          "referenceLocator": "pkg:npm/d3-time-format@4.1.0"
+          "referenceLocator": "pkg:npm/d3-time-format@4.1.1"
         }
       ],
       "comment": "node_modules is not copied into the published image; this package's code reaches the image only insofar as the bundler emitted it into /app/static."
     },
     {
-      "SPDXID": "SPDXRef-Package-npm-d3-timer-3.0.1",
+      "SPDXID": "SPDXRef-Package-npm-d3-timer-3.0.2",
       "name": "d3-timer",
-      "versionInfo": "3.0.1",
+      "versionInfo": "3.0.2",
       "downloadLocation": "NOASSERTION",
       "filesAnalyzed": false,
       "supplier": "NOASSERTION",
@@ -3509,15 +3338,15 @@
         {
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
-          "referenceLocator": "pkg:npm/d3-timer@3.0.1"
+          "referenceLocator": "pkg:npm/d3-timer@3.0.2"
         }
       ],
       "comment": "node_modules is not copied into the published image; this package's code reaches the image only insofar as the bundler emitted it into /app/static."
     },
     {
-      "SPDXID": "SPDXRef-Package-npm-data-urls-7.0.0",
+      "SPDXID": "SPDXRef-Package-npm-data-urls-8.0.0",
       "name": "data-urls",
-      "versionInfo": "7.0.0",
+      "versionInfo": "8.0.0",
       "downloadLocation": "NOASSERTION",
       "filesAnalyzed": false,
       "supplier": "NOASSERTION",
@@ -3528,7 +3357,7 @@
         {
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
-          "referenceLocator": "pkg:npm/data-urls@7.0.0"
+          "referenceLocator": "pkg:npm/data-urls@8.0.0"
         }
       ],
       "comment": "Build-time only; not present in the published image."
@@ -3686,25 +3515,6 @@
       "comment": "Build-time only; not present in the published image."
     },
     {
-      "SPDXID": "SPDXRef-Package-npm-dom-helpers-5.2.1",
-      "name": "dom-helpers",
-      "versionInfo": "5.2.1",
-      "downloadLocation": "NOASSERTION",
-      "filesAnalyzed": false,
-      "supplier": "NOASSERTION",
-      "licenseConcluded": "NOASSERTION",
-      "licenseDeclared": "MIT",
-      "copyrightText": "NOASSERTION",
-      "externalRefs": [
-        {
-          "referenceCategory": "PACKAGE-MANAGER",
-          "referenceType": "purl",
-          "referenceLocator": "pkg:npm/dom-helpers@5.2.1"
-        }
-      ],
-      "comment": "node_modules is not copied into the published image; this package's code reaches the image only insofar as the bundler emitted it into /app/static."
-    },
-    {
       "SPDXID": "SPDXRef-Package-npm-electron-to-chromium-1.5.396",
       "name": "electron-to-chromium",
       "versionInfo": "1.5.396",
@@ -3743,9 +3553,9 @@
       "comment": "Build-time only; not present in the published image."
     },
     {
-      "SPDXID": "SPDXRef-Package-npm-entities-8.0.0",
+      "SPDXID": "SPDXRef-Package-npm-entities-9.0.0",
       "name": "entities",
-      "versionInfo": "8.0.0",
+      "versionInfo": "9.0.0",
       "downloadLocation": "NOASSERTION",
       "filesAnalyzed": false,
       "supplier": "NOASSERTION",
@@ -3756,7 +3566,7 @@
         {
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
-          "referenceLocator": "pkg:npm/entities@8.0.0"
+          "referenceLocator": "pkg:npm/entities@9.0.0"
         }
       ],
       "comment": "Build-time only; not present in the published image."
@@ -3779,6 +3589,25 @@
         }
       ],
       "comment": "Build-time only; not present in the published image."
+    },
+    {
+      "SPDXID": "SPDXRef-Package-npm-es-toolkit-1.53.2",
+      "name": "es-toolkit",
+      "versionInfo": "1.53.2",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "supplier": "NOASSERTION",
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "MIT",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:npm/es-toolkit@1.53.2"
+        }
+      ],
+      "comment": "node_modules is not copied into the published image; this package's code reaches the image only insofar as the bundler emitted it into /app/static."
     },
     {
       "SPDXID": "SPDXRef-Package-npm-es6-promise-4.2.8",
@@ -4066,9 +3895,9 @@
       "comment": "Build-time only; not present in the published image."
     },
     {
-      "SPDXID": "SPDXRef-Package-npm-eventemitter3-4.0.7",
+      "SPDXID": "SPDXRef-Package-npm-eventemitter3-5.0.4",
       "name": "eventemitter3",
-      "versionInfo": "4.0.7",
+      "versionInfo": "5.0.4",
       "downloadLocation": "NOASSERTION",
       "filesAnalyzed": false,
       "supplier": "NOASSERTION",
@@ -4079,7 +3908,7 @@
         {
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
-          "referenceLocator": "pkg:npm/eventemitter3@4.0.7"
+          "referenceLocator": "pkg:npm/eventemitter3@5.0.4"
         }
       ],
       "comment": "node_modules is not copied into the published image; this package's code reaches the image only insofar as the bundler emitted it into /app/static."
@@ -4140,25 +3969,6 @@
         }
       ],
       "comment": "Build-time only; not present in the published image."
-    },
-    {
-      "SPDXID": "SPDXRef-Package-npm-fast-equals-5.4.1",
-      "name": "fast-equals",
-      "versionInfo": "5.4.1",
-      "downloadLocation": "NOASSERTION",
-      "filesAnalyzed": false,
-      "supplier": "NOASSERTION",
-      "licenseConcluded": "NOASSERTION",
-      "licenseDeclared": "MIT",
-      "copyrightText": "NOASSERTION",
-      "externalRefs": [
-        {
-          "referenceCategory": "PACKAGE-MANAGER",
-          "referenceType": "purl",
-          "referenceLocator": "pkg:npm/fast-equals@5.4.1"
-        }
-      ],
-      "comment": "node_modules is not copied into the published image; this package's code reaches the image only insofar as the bundler emitted it into /app/static."
     },
     {
       "SPDXID": "SPDXRef-Package-npm-fast-json-stable-stringify-2.1.0",
@@ -4598,9 +4408,9 @@
       "comment": "Build-time only; not present in the published image."
     },
     {
-      "SPDXID": "SPDXRef-Package-npm-html-encoding-sniffer-6.0.0",
+      "SPDXID": "SPDXRef-Package-npm-html-encoding-sniffer-7.0.0",
       "name": "html-encoding-sniffer",
-      "versionInfo": "6.0.0",
+      "versionInfo": "7.0.0",
       "downloadLocation": "NOASSERTION",
       "filesAnalyzed": false,
       "supplier": "NOASSERTION",
@@ -4611,7 +4421,7 @@
         {
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
-          "referenceLocator": "pkg:npm/html-encoding-sniffer@6.0.0"
+          "referenceLocator": "pkg:npm/html-encoding-sniffer@7.0.0"
         }
       ],
       "comment": "Build-time only; not present in the published image."
@@ -4674,6 +4484,25 @@
       "comment": "Build-time only; not present in the published image."
     },
     {
+      "SPDXID": "SPDXRef-Package-npm-immer-11.2.14",
+      "name": "immer",
+      "versionInfo": "11.2.14",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "supplier": "NOASSERTION",
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "MIT",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:npm/immer@11.2.14"
+        }
+      ],
+      "comment": "node_modules is not copied into the published image; this package's code reaches the image only insofar as the bundler emitted it into /app/static."
+    },
+    {
       "SPDXID": "SPDXRef-Package-npm-imurmurhash-0.1.4",
       "name": "imurmurhash",
       "versionInfo": "0.1.4",
@@ -4729,6 +4558,63 @@
         }
       ],
       "comment": "node_modules is not copied into the published image; this package's code reaches the image only insofar as the bundler emitted it into /app/static."
+    },
+    {
+      "SPDXID": "SPDXRef-Package-npm-is-alphabetical-2.0.1",
+      "name": "is-alphabetical",
+      "versionInfo": "2.0.1",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "supplier": "NOASSERTION",
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "MIT",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:npm/is-alphabetical@2.0.1"
+        }
+      ],
+      "comment": "Build-time only; not present in the published image."
+    },
+    {
+      "SPDXID": "SPDXRef-Package-npm-is-alphanumerical-2.0.1",
+      "name": "is-alphanumerical",
+      "versionInfo": "2.0.1",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "supplier": "NOASSERTION",
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "MIT",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:npm/is-alphanumerical@2.0.1"
+        }
+      ],
+      "comment": "Build-time only; not present in the published image."
+    },
+    {
+      "SPDXID": "SPDXRef-Package-npm-is-decimal-2.0.1",
+      "name": "is-decimal",
+      "versionInfo": "2.0.1",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "supplier": "NOASSERTION",
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "MIT",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:npm/is-decimal@2.0.1"
+        }
+      ],
+      "comment": "Build-time only; not present in the published image."
     },
     {
       "SPDXID": "SPDXRef-Package-npm-is-extglob-2.1.1",
@@ -4956,12 +4842,12 @@
           "referenceLocator": "pkg:npm/js-tokens@4.0.0"
         }
       ],
-      "comment": "node_modules is not copied into the published image; this package's code reaches the image only insofar as the bundler emitted it into /app/static."
+      "comment": "Build-time only; not present in the published image."
     },
     {
-      "SPDXID": "SPDXRef-Package-npm-jsdom-29.0.2",
+      "SPDXID": "SPDXRef-Package-npm-jsdom-31.0.1",
       "name": "jsdom",
-      "versionInfo": "29.0.2",
+      "versionInfo": "31.0.1",
       "downloadLocation": "NOASSERTION",
       "filesAnalyzed": false,
       "supplier": "NOASSERTION",
@@ -4972,7 +4858,7 @@
         {
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
-          "referenceLocator": "pkg:npm/jsdom@29.0.2"
+          "referenceLocator": "pkg:npm/jsdom@31.0.1"
         }
       ],
       "comment": "Build-time only; not present in the published image."
@@ -5339,47 +5225,9 @@
       "comment": "Build-time only; not present in the published image."
     },
     {
-      "SPDXID": "SPDXRef-Package-npm-lodash-4.18.1",
-      "name": "lodash",
-      "versionInfo": "4.18.1",
-      "downloadLocation": "NOASSERTION",
-      "filesAnalyzed": false,
-      "supplier": "NOASSERTION",
-      "licenseConcluded": "NOASSERTION",
-      "licenseDeclared": "MIT",
-      "copyrightText": "NOASSERTION",
-      "externalRefs": [
-        {
-          "referenceCategory": "PACKAGE-MANAGER",
-          "referenceType": "purl",
-          "referenceLocator": "pkg:npm/lodash@4.18.1"
-        }
-      ],
-      "comment": "node_modules is not copied into the published image; this package's code reaches the image only insofar as the bundler emitted it into /app/static."
-    },
-    {
-      "SPDXID": "SPDXRef-Package-npm-loose-envify-1.4.0",
-      "name": "loose-envify",
-      "versionInfo": "1.4.0",
-      "downloadLocation": "NOASSERTION",
-      "filesAnalyzed": false,
-      "supplier": "NOASSERTION",
-      "licenseConcluded": "NOASSERTION",
-      "licenseDeclared": "MIT",
-      "copyrightText": "NOASSERTION",
-      "externalRefs": [
-        {
-          "referenceCategory": "PACKAGE-MANAGER",
-          "referenceType": "purl",
-          "referenceLocator": "pkg:npm/loose-envify@1.4.0"
-        }
-      ],
-      "comment": "node_modules is not copied into the published image; this package's code reaches the image only insofar as the bundler emitted it into /app/static."
-    },
-    {
-      "SPDXID": "SPDXRef-Package-npm-lru-cache-11.5.2",
+      "SPDXID": "SPDXRef-Package-npm-lru-cache-11.5.4",
       "name": "lru-cache",
-      "versionInfo": "11.5.2",
+      "versionInfo": "11.5.4",
       "downloadLocation": "NOASSERTION",
       "filesAnalyzed": false,
       "supplier": "NOASSERTION",
@@ -5390,7 +5238,7 @@
         {
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
-          "referenceLocator": "pkg:npm/lru-cache@11.5.2"
+          "referenceLocator": "pkg:npm/lru-cache@11.5.4"
         }
       ],
       "comment": "Build-time only; not present in the published image."
@@ -5486,25 +5334,6 @@
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
           "referenceLocator": "pkg:npm/make-dir@4.0.0"
-        }
-      ],
-      "comment": "Build-time only; not present in the published image."
-    },
-    {
-      "SPDXID": "SPDXRef-Package-npm-mdn-data-2.27.1",
-      "name": "mdn-data",
-      "versionInfo": "2.27.1",
-      "downloadLocation": "NOASSERTION",
-      "filesAnalyzed": false,
-      "supplier": "NOASSERTION",
-      "licenseConcluded": "NOASSERTION",
-      "licenseDeclared": "CC0-1.0",
-      "copyrightText": "NOASSERTION",
-      "externalRefs": [
-        {
-          "referenceCategory": "PACKAGE-MANAGER",
-          "referenceType": "purl",
-          "referenceLocator": "pkg:npm/mdn-data@2.27.1"
         }
       ],
       "comment": "Build-time only; not present in the published image."
@@ -5681,25 +5510,6 @@
       "comment": "Build-time only; not present in the published image."
     },
     {
-      "SPDXID": "SPDXRef-Package-npm-object-assign-4.1.1",
-      "name": "object-assign",
-      "versionInfo": "4.1.1",
-      "downloadLocation": "NOASSERTION",
-      "filesAnalyzed": false,
-      "supplier": "NOASSERTION",
-      "licenseConcluded": "NOASSERTION",
-      "licenseDeclared": "MIT",
-      "copyrightText": "NOASSERTION",
-      "externalRefs": [
-        {
-          "referenceCategory": "PACKAGE-MANAGER",
-          "referenceType": "purl",
-          "referenceLocator": "pkg:npm/object-assign@4.1.1"
-        }
-      ],
-      "comment": "node_modules is not copied into the published image; this package's code reaches the image only insofar as the bundler emitted it into /app/static."
-    },
-    {
       "SPDXID": "SPDXRef-Package-npm-obug-2.1.4",
       "name": "obug",
       "versionInfo": "2.1.4",
@@ -5795,9 +5605,9 @@
       "comment": "Build-time only; not present in the published image."
     },
     {
-      "SPDXID": "SPDXRef-Package-npm-parse5-8.0.1",
+      "SPDXID": "SPDXRef-Package-npm-parse5-8.1.1",
       "name": "parse5",
-      "versionInfo": "8.0.1",
+      "versionInfo": "8.1.1",
       "downloadLocation": "NOASSERTION",
       "filesAnalyzed": false,
       "supplier": "NOASSERTION",
@@ -5808,7 +5618,26 @@
         {
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
-          "referenceLocator": "pkg:npm/parse5@8.0.1"
+          "referenceLocator": "pkg:npm/parse5@8.1.1"
+        }
+      ],
+      "comment": "Build-time only; not present in the published image."
+    },
+    {
+      "SPDXID": "SPDXRef-Package-npm-parse5-parser-stream-8.1.1",
+      "name": "parse5-parser-stream",
+      "versionInfo": "8.1.1",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "supplier": "NOASSERTION",
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "MIT",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:npm/parse5-parser-stream@8.1.1"
         }
       ],
       "comment": "Build-time only; not present in the published image."
@@ -5985,25 +5814,6 @@
       "comment": "Build-time only; not present in the published image."
     },
     {
-      "SPDXID": "SPDXRef-Package-npm-prop-types-15.8.1",
-      "name": "prop-types",
-      "versionInfo": "15.8.1",
-      "downloadLocation": "NOASSERTION",
-      "filesAnalyzed": false,
-      "supplier": "NOASSERTION",
-      "licenseConcluded": "NOASSERTION",
-      "licenseDeclared": "MIT",
-      "copyrightText": "NOASSERTION",
-      "externalRefs": [
-        {
-          "referenceCategory": "PACKAGE-MANAGER",
-          "referenceType": "purl",
-          "referenceLocator": "pkg:npm/prop-types@15.8.1"
-        }
-      ],
-      "comment": "node_modules is not copied into the published image; this package's code reaches the image only insofar as the bundler emitted it into /app/static."
-    },
-    {
       "SPDXID": "SPDXRef-Package-npm-punycode-2.3.1",
       "name": "punycode",
       "versionInfo": "2.3.1",
@@ -6080,25 +5890,6 @@
       "comment": "node_modules is not copied into the published image; this package's code reaches the image only insofar as the bundler emitted it into /app/static."
     },
     {
-      "SPDXID": "SPDXRef-Package-npm-react-is-16.13.1",
-      "name": "react-is",
-      "versionInfo": "16.13.1",
-      "downloadLocation": "NOASSERTION",
-      "filesAnalyzed": false,
-      "supplier": "NOASSERTION",
-      "licenseConcluded": "NOASSERTION",
-      "licenseDeclared": "MIT",
-      "copyrightText": "NOASSERTION",
-      "externalRefs": [
-        {
-          "referenceCategory": "PACKAGE-MANAGER",
-          "referenceType": "purl",
-          "referenceLocator": "pkg:npm/react-is@16.13.1"
-        }
-      ],
-      "comment": "node_modules is not copied into the published image; this package's code reaches the image only insofar as the bundler emitted it into /app/static."
-    },
-    {
       "SPDXID": "SPDXRef-Package-npm-react-is-17.0.2",
       "name": "react-is",
       "versionInfo": "17.0.2",
@@ -6118,9 +5909,9 @@
       "comment": "Build-time only; not present in the published image."
     },
     {
-      "SPDXID": "SPDXRef-Package-npm-react-is-18.3.1",
+      "SPDXID": "SPDXRef-Package-npm-react-is-19.2.8",
       "name": "react-is",
-      "versionInfo": "18.3.1",
+      "versionInfo": "19.2.8",
       "downloadLocation": "NOASSERTION",
       "filesAnalyzed": false,
       "supplier": "NOASSERTION",
@@ -6131,15 +5922,15 @@
         {
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
-          "referenceLocator": "pkg:npm/react-is@18.3.1"
+          "referenceLocator": "pkg:npm/react-is@19.2.8"
         }
       ],
       "comment": "node_modules is not copied into the published image; this package's code reaches the image only insofar as the bundler emitted it into /app/static."
     },
     {
-      "SPDXID": "SPDXRef-Package-npm-react-smooth-4.0.4",
-      "name": "react-smooth",
-      "versionInfo": "4.0.4",
+      "SPDXID": "SPDXRef-Package-npm-react-redux-9.3.1",
+      "name": "react-redux",
+      "versionInfo": "9.3.1",
       "downloadLocation": "NOASSERTION",
       "filesAnalyzed": false,
       "supplier": "NOASSERTION",
@@ -6150,34 +5941,15 @@
         {
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
-          "referenceLocator": "pkg:npm/react-smooth@4.0.4"
+          "referenceLocator": "pkg:npm/react-redux@9.3.1"
         }
       ],
       "comment": "node_modules is not copied into the published image; this package's code reaches the image only insofar as the bundler emitted it into /app/static."
     },
     {
-      "SPDXID": "SPDXRef-Package-npm-react-transition-group-4.4.5",
-      "name": "react-transition-group",
-      "versionInfo": "4.4.5",
-      "downloadLocation": "NOASSERTION",
-      "filesAnalyzed": false,
-      "supplier": "NOASSERTION",
-      "licenseConcluded": "NOASSERTION",
-      "licenseDeclared": "BSD-3-Clause",
-      "copyrightText": "NOASSERTION",
-      "externalRefs": [
-        {
-          "referenceCategory": "PACKAGE-MANAGER",
-          "referenceType": "purl",
-          "referenceLocator": "pkg:npm/react-transition-group@4.4.5"
-        }
-      ],
-      "comment": "node_modules is not copied into the published image; this package's code reaches the image only insofar as the bundler emitted it into /app/static."
-    },
-    {
-      "SPDXID": "SPDXRef-Package-npm-recharts-2.15.4",
+      "SPDXID": "SPDXRef-Package-npm-recharts-3.11.3",
       "name": "recharts",
-      "versionInfo": "2.15.4",
+      "versionInfo": "3.11.3",
       "downloadLocation": "NOASSERTION",
       "filesAnalyzed": false,
       "supplier": "NOASSERTION",
@@ -6188,26 +5960,7 @@
         {
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
-          "referenceLocator": "pkg:npm/recharts@2.15.4"
-        }
-      ],
-      "comment": "node_modules is not copied into the published image; this package's code reaches the image only insofar as the bundler emitted it into /app/static."
-    },
-    {
-      "SPDXID": "SPDXRef-Package-npm-recharts-scale-0.4.5",
-      "name": "recharts-scale",
-      "versionInfo": "0.4.5",
-      "downloadLocation": "NOASSERTION",
-      "filesAnalyzed": false,
-      "supplier": "NOASSERTION",
-      "licenseConcluded": "NOASSERTION",
-      "licenseDeclared": "MIT",
-      "copyrightText": "NOASSERTION",
-      "externalRefs": [
-        {
-          "referenceCategory": "PACKAGE-MANAGER",
-          "referenceType": "purl",
-          "referenceLocator": "pkg:npm/recharts-scale@0.4.5"
+          "referenceLocator": "pkg:npm/recharts@3.11.3"
         }
       ],
       "comment": "node_modules is not copied into the published image; this package's code reaches the image only insofar as the bundler emitted it into /app/static."
@@ -6232,6 +5985,44 @@
       "comment": "Build-time only; not present in the published image."
     },
     {
+      "SPDXID": "SPDXRef-Package-npm-redux-5.0.1",
+      "name": "redux",
+      "versionInfo": "5.0.1",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "supplier": "NOASSERTION",
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "MIT",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:npm/redux@5.0.1"
+        }
+      ],
+      "comment": "node_modules is not copied into the published image; this package's code reaches the image only insofar as the bundler emitted it into /app/static."
+    },
+    {
+      "SPDXID": "SPDXRef-Package-npm-redux-thunk-3.1.0",
+      "name": "redux-thunk",
+      "versionInfo": "3.1.0",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "supplier": "NOASSERTION",
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "MIT",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:npm/redux-thunk@3.1.0"
+        }
+      ],
+      "comment": "node_modules is not copied into the published image; this package's code reaches the image only insofar as the bundler emitted it into /app/static."
+    },
+    {
       "SPDXID": "SPDXRef-Package-npm-require-directory-2.1.1",
       "name": "require-directory",
       "versionInfo": "2.1.1",
@@ -6251,9 +6042,9 @@
       "comment": "Build-time only; not present in the published image."
     },
     {
-      "SPDXID": "SPDXRef-Package-npm-require-from-string-2.0.2",
-      "name": "require-from-string",
-      "versionInfo": "2.0.2",
+      "SPDXID": "SPDXRef-Package-npm-reselect-5.2.0",
+      "name": "reselect",
+      "versionInfo": "5.2.0",
       "downloadLocation": "NOASSERTION",
       "filesAnalyzed": false,
       "supplier": "NOASSERTION",
@@ -6264,10 +6055,10 @@
         {
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
-          "referenceLocator": "pkg:npm/require-from-string@2.0.2"
+          "referenceLocator": "pkg:npm/reselect@5.2.0"
         }
       ],
-      "comment": "Build-time only; not present in the published image."
+      "comment": "node_modules is not copied into the published image; this package's code reaches the image only insofar as the bundler emitted it into /app/static."
     },
     {
       "SPDXID": "SPDXRef-Package-npm-rettime-0.11.11",
@@ -6669,25 +6460,6 @@
       "comment": "Build-time only; not present in the published image."
     },
     {
-      "SPDXID": "SPDXRef-Package-npm-symbol-tree-3.2.4",
-      "name": "symbol-tree",
-      "versionInfo": "3.2.4",
-      "downloadLocation": "NOASSERTION",
-      "filesAnalyzed": false,
-      "supplier": "NOASSERTION",
-      "licenseConcluded": "NOASSERTION",
-      "licenseDeclared": "MIT",
-      "copyrightText": "NOASSERTION",
-      "externalRefs": [
-        {
-          "referenceCategory": "PACKAGE-MANAGER",
-          "referenceType": "purl",
-          "referenceLocator": "pkg:npm/symbol-tree@3.2.4"
-        }
-      ],
-      "comment": "Build-time only; not present in the published image."
-    },
-    {
       "SPDXID": "SPDXRef-Package-npm-tagged-tag-1.0.0",
       "name": "tagged-tag",
       "versionInfo": "1.0.0",
@@ -6859,9 +6631,9 @@
       "comment": "Build-time only; not present in the published image."
     },
     {
-      "SPDXID": "SPDXRef-Package-npm-tr46-6.0.0",
+      "SPDXID": "SPDXRef-Package-npm-tr46-7.0.0",
       "name": "tr46",
-      "versionInfo": "6.0.0",
+      "versionInfo": "7.0.0",
       "downloadLocation": "NOASSERTION",
       "filesAnalyzed": false,
       "supplier": "NOASSERTION",
@@ -6872,7 +6644,7 @@
         {
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
-          "referenceLocator": "pkg:npm/tr46@6.0.0"
+          "referenceLocator": "pkg:npm/tr46@7.0.0"
         }
       ],
       "comment": "Build-time only; not present in the published image."
@@ -6992,9 +6764,9 @@
       "comment": "Build-time only; not present in the published image."
     },
     {
-      "SPDXID": "SPDXRef-Package-npm-undici-7.30.1",
+      "SPDXID": "SPDXRef-Package-npm-undici-8.14.0",
       "name": "undici",
-      "versionInfo": "7.30.1",
+      "versionInfo": "8.14.0",
       "downloadLocation": "NOASSERTION",
       "filesAnalyzed": false,
       "supplier": "NOASSERTION",
@@ -7005,7 +6777,7 @@
         {
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
-          "referenceLocator": "pkg:npm/undici@7.30.1"
+          "referenceLocator": "pkg:npm/undici@8.14.0"
         }
       ],
       "comment": "Build-time only; not present in the published image."
@@ -7087,20 +6859,39 @@
       "comment": "Build-time only; not present in the published image."
     },
     {
-      "SPDXID": "SPDXRef-Package-npm-victory-vendor-36.9.2",
-      "name": "victory-vendor",
-      "versionInfo": "36.9.2",
+      "SPDXID": "SPDXRef-Package-npm-use-sync-external-store-1.7.0",
+      "name": "use-sync-external-store",
+      "versionInfo": "1.7.0",
       "downloadLocation": "NOASSERTION",
       "filesAnalyzed": false,
       "supplier": "NOASSERTION",
       "licenseConcluded": "NOASSERTION",
-      "licenseDeclared": "MIT AND ISC",
+      "licenseDeclared": "MIT",
       "copyrightText": "NOASSERTION",
       "externalRefs": [
         {
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
-          "referenceLocator": "pkg:npm/victory-vendor@36.9.2"
+          "referenceLocator": "pkg:npm/use-sync-external-store@1.7.0"
+        }
+      ],
+      "comment": "node_modules is not copied into the published image; this package's code reaches the image only insofar as the bundler emitted it into /app/static."
+    },
+    {
+      "SPDXID": "SPDXRef-Package-npm-victory-vendor-38.1.1",
+      "name": "victory-vendor",
+      "versionInfo": "38.1.1",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "supplier": "NOASSERTION",
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "MIT AND ISC AND BSD-3-Clause",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:npm/victory-vendor@38.1.1"
         }
       ],
       "comment": "node_modules is not copied into the published image; this package's code reaches the image only insofar as the bundler emitted it into /app/static."
@@ -7144,9 +6935,9 @@
       "comment": "Build-time only; not present in the published image."
     },
     {
-      "SPDXID": "SPDXRef-Package-npm-w3c-xmlserializer-5.0.0",
+      "SPDXID": "SPDXRef-Package-npm-w3c-xmlserializer-6.0.0",
       "name": "w3c-xmlserializer",
-      "versionInfo": "5.0.0",
+      "versionInfo": "6.0.0",
       "downloadLocation": "NOASSERTION",
       "filesAnalyzed": false,
       "supplier": "NOASSERTION",
@@ -7157,7 +6948,7 @@
         {
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
-          "referenceLocator": "pkg:npm/w3c-xmlserializer@5.0.0"
+          "referenceLocator": "pkg:npm/w3c-xmlserializer@6.0.0"
         }
       ],
       "comment": "Build-time only; not present in the published image."
@@ -7201,9 +6992,9 @@
       "comment": "Build-time only; not present in the published image."
     },
     {
-      "SPDXID": "SPDXRef-Package-npm-whatwg-url-16.0.1",
+      "SPDXID": "SPDXRef-Package-npm-whatwg-url-17.3.0",
       "name": "whatwg-url",
-      "versionInfo": "16.0.1",
+      "versionInfo": "17.3.0",
       "downloadLocation": "NOASSERTION",
       "filesAnalyzed": false,
       "supplier": "NOASSERTION",
@@ -7214,7 +7005,7 @@
         {
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
-          "referenceLocator": "pkg:npm/whatwg-url@16.0.1"
+          "referenceLocator": "pkg:npm/whatwg-url@17.3.0"
         }
       ],
       "comment": "Build-time only; not present in the published image."
@@ -7492,9 +7283,9 @@
       ]
     },
     {
-      "SPDXID": "SPDXRef-Package-oci-node.20-alpine-fb4cd12c85ee",
-      "name": "node:20-alpine",
-      "versionInfo": "sha256:fb4cd12c85ee03686f6af5362a0b0d56d50c58a04632e6c0fb8363f609372293",
+      "SPDXID": "SPDXRef-Package-oci-node.22-alpine-1314fb30ec37",
+      "name": "node:22-alpine",
+      "versionInfo": "sha256:1314fb30ec37592d5845e5a160d522c0e680972aa534549940b8d73bde88481a",
       "downloadLocation": "NOASSERTION",
       "filesAnalyzed": false,
       "supplier": "NOASSERTION",
@@ -7504,7 +7295,7 @@
       "checksums": [
         {
           "algorithm": "SHA256",
-          "checksumValue": "fb4cd12c85ee03686f6af5362a0b0d56d50c58a04632e6c0fb8363f609372293"
+          "checksumValue": "1314fb30ec37592d5845e5a160d522c0e680972aa534549940b8d73bde88481a"
         }
       ],
       "comment": "Intermediate build-stage base image; not published. Its own OS package set is NOT enumerated by this document, and the Dockerfile applies OS security upgrades on top of it at build time.",
@@ -7512,7 +7303,7 @@
         {
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
-          "referenceLocator": "pkg:oci/node@sha256:fb4cd12c85ee03686f6af5362a0b0d56d50c58a04632e6c0fb8363f609372293?repository_url=docker.io%2Flibrary%2Fnode&tag=20-alpine"
+          "referenceLocator": "pkg:oci/node@sha256:1314fb30ec37592d5845e5a160d522c0e680972aa534549940b8d73bde88481a?repository_url=docker.io%2Flibrary%2Fnode&tag=22-alpine"
         }
       ]
     },
@@ -8881,11 +8672,6 @@
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
     {
-      "spdxElementId": "SPDXRef-Package-npm-.babel.runtime-7.29.7",
-      "relationshipType": "BUILD_DEPENDENCY_OF",
-      "relatedSpdxElement": "SPDXRef-Package-ecm"
-    },
-    {
       "spdxElementId": "SPDXRef-Package-npm-.dnd-kit.accessibility-3.1.1",
       "relationshipType": "BUILD_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-ecm"
@@ -8907,6 +8693,21 @@
     },
     {
       "spdxElementId": "SPDXRef-Package-npm-.fontsource.material-icons-5.3.0",
+      "relationshipType": "BUILD_DEPENDENCY_OF",
+      "relatedSpdxElement": "SPDXRef-Package-ecm"
+    },
+    {
+      "spdxElementId": "SPDXRef-Package-npm-.reduxjs.toolkit-2.16.0",
+      "relationshipType": "BUILD_DEPENDENCY_OF",
+      "relatedSpdxElement": "SPDXRef-Package-ecm"
+    },
+    {
+      "spdxElementId": "SPDXRef-Package-npm-.standard-schema.spec-1.1.0",
+      "relationshipType": "BUILD_DEPENDENCY_OF",
+      "relatedSpdxElement": "SPDXRef-Package-ecm"
+    },
+    {
+      "spdxElementId": "SPDXRef-Package-npm-.standard-schema.utils-0.3.0",
       "relationshipType": "BUILD_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
@@ -8941,7 +8742,7 @@
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
     {
-      "spdxElementId": "SPDXRef-Package-npm-.types.d3-shape-3.1.8",
+      "spdxElementId": "SPDXRef-Package-npm-.types.d3-shape-3.2.0",
       "relationshipType": "BUILD_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
@@ -8956,7 +8757,12 @@
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
     {
-      "spdxElementId": "SPDXRef-Package-npm-clsx-2.1.1",
+      "spdxElementId": "SPDXRef-Package-npm-.types.react-19.2.18",
+      "relationshipType": "BUILD_DEPENDENCY_OF",
+      "relatedSpdxElement": "SPDXRef-Package-ecm"
+    },
+    {
+      "spdxElementId": "SPDXRef-Package-npm-.types.use-sync-external-store-0.0.6",
       "relationshipType": "BUILD_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
@@ -8966,57 +8772,57 @@
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
     {
-      "spdxElementId": "SPDXRef-Package-npm-d3-array-3.2.4",
+      "spdxElementId": "SPDXRef-Package-npm-d3-array-3.2.5",
       "relationshipType": "BUILD_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
     {
-      "spdxElementId": "SPDXRef-Package-npm-d3-color-3.1.0",
+      "spdxElementId": "SPDXRef-Package-npm-d3-color-3.1.1",
       "relationshipType": "BUILD_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
     {
-      "spdxElementId": "SPDXRef-Package-npm-d3-ease-3.0.1",
+      "spdxElementId": "SPDXRef-Package-npm-d3-ease-3.0.2",
       "relationshipType": "BUILD_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
     {
-      "spdxElementId": "SPDXRef-Package-npm-d3-format-3.1.2",
+      "spdxElementId": "SPDXRef-Package-npm-d3-format-3.1.3",
       "relationshipType": "BUILD_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
     {
-      "spdxElementId": "SPDXRef-Package-npm-d3-interpolate-3.0.1",
+      "spdxElementId": "SPDXRef-Package-npm-d3-interpolate-3.0.2",
       "relationshipType": "BUILD_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
     {
-      "spdxElementId": "SPDXRef-Package-npm-d3-path-3.1.0",
+      "spdxElementId": "SPDXRef-Package-npm-d3-path-3.1.1",
       "relationshipType": "BUILD_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
     {
-      "spdxElementId": "SPDXRef-Package-npm-d3-scale-4.0.2",
+      "spdxElementId": "SPDXRef-Package-npm-d3-scale-4.0.3",
       "relationshipType": "BUILD_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
     {
-      "spdxElementId": "SPDXRef-Package-npm-d3-shape-3.2.0",
+      "spdxElementId": "SPDXRef-Package-npm-d3-shape-3.2.1",
       "relationshipType": "BUILD_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
     {
-      "spdxElementId": "SPDXRef-Package-npm-d3-time-3.1.0",
+      "spdxElementId": "SPDXRef-Package-npm-d3-time-3.1.1",
       "relationshipType": "BUILD_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
     {
-      "spdxElementId": "SPDXRef-Package-npm-d3-time-format-4.1.0",
+      "spdxElementId": "SPDXRef-Package-npm-d3-time-format-4.1.1",
       "relationshipType": "BUILD_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
     {
-      "spdxElementId": "SPDXRef-Package-npm-d3-timer-3.0.1",
+      "spdxElementId": "SPDXRef-Package-npm-d3-timer-3.0.2",
       "relationshipType": "BUILD_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
@@ -9026,7 +8832,7 @@
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
     {
-      "spdxElementId": "SPDXRef-Package-npm-dom-helpers-5.2.1",
+      "spdxElementId": "SPDXRef-Package-npm-es-toolkit-1.53.2",
       "relationshipType": "BUILD_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
@@ -9036,7 +8842,7 @@
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
     {
-      "spdxElementId": "SPDXRef-Package-npm-eventemitter3-4.0.7",
+      "spdxElementId": "SPDXRef-Package-npm-eventemitter3-5.0.4",
       "relationshipType": "BUILD_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
@@ -9046,7 +8852,7 @@
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
     {
-      "spdxElementId": "SPDXRef-Package-npm-fast-equals-5.4.1",
+      "spdxElementId": "SPDXRef-Package-npm-immer-11.2.14",
       "relationshipType": "BUILD_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
@@ -9056,32 +8862,7 @@
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
     {
-      "spdxElementId": "SPDXRef-Package-npm-js-tokens-4.0.0",
-      "relationshipType": "BUILD_DEPENDENCY_OF",
-      "relatedSpdxElement": "SPDXRef-Package-ecm"
-    },
-    {
-      "spdxElementId": "SPDXRef-Package-npm-lodash-4.18.1",
-      "relationshipType": "BUILD_DEPENDENCY_OF",
-      "relatedSpdxElement": "SPDXRef-Package-ecm"
-    },
-    {
-      "spdxElementId": "SPDXRef-Package-npm-loose-envify-1.4.0",
-      "relationshipType": "BUILD_DEPENDENCY_OF",
-      "relatedSpdxElement": "SPDXRef-Package-ecm"
-    },
-    {
       "spdxElementId": "SPDXRef-Package-npm-mpegts.js-1.8.2",
-      "relationshipType": "BUILD_DEPENDENCY_OF",
-      "relatedSpdxElement": "SPDXRef-Package-ecm"
-    },
-    {
-      "spdxElementId": "SPDXRef-Package-npm-object-assign-4.1.1",
-      "relationshipType": "BUILD_DEPENDENCY_OF",
-      "relatedSpdxElement": "SPDXRef-Package-ecm"
-    },
-    {
-      "spdxElementId": "SPDXRef-Package-npm-prop-types-15.8.1",
       "relationshipType": "BUILD_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
@@ -9096,32 +8877,32 @@
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
     {
-      "spdxElementId": "SPDXRef-Package-npm-react-is-16.13.1",
+      "spdxElementId": "SPDXRef-Package-npm-react-is-19.2.8",
       "relationshipType": "BUILD_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
     {
-      "spdxElementId": "SPDXRef-Package-npm-react-is-18.3.1",
+      "spdxElementId": "SPDXRef-Package-npm-react-redux-9.3.1",
       "relationshipType": "BUILD_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
     {
-      "spdxElementId": "SPDXRef-Package-npm-react-smooth-4.0.4",
+      "spdxElementId": "SPDXRef-Package-npm-recharts-3.11.3",
       "relationshipType": "BUILD_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
     {
-      "spdxElementId": "SPDXRef-Package-npm-react-transition-group-4.4.5",
+      "spdxElementId": "SPDXRef-Package-npm-redux-5.0.1",
       "relationshipType": "BUILD_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
     {
-      "spdxElementId": "SPDXRef-Package-npm-recharts-2.15.4",
+      "spdxElementId": "SPDXRef-Package-npm-redux-thunk-3.1.0",
       "relationshipType": "BUILD_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
     {
-      "spdxElementId": "SPDXRef-Package-npm-recharts-scale-0.4.5",
+      "spdxElementId": "SPDXRef-Package-npm-reselect-5.2.0",
       "relationshipType": "BUILD_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
@@ -9141,7 +8922,12 @@
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
     {
-      "spdxElementId": "SPDXRef-Package-npm-victory-vendor-36.9.2",
+      "spdxElementId": "SPDXRef-Package-npm-use-sync-external-store-1.7.0",
+      "relationshipType": "BUILD_DEPENDENCY_OF",
+      "relatedSpdxElement": "SPDXRef-Package-ecm"
+    },
+    {
+      "spdxElementId": "SPDXRef-Package-npm-victory-vendor-38.1.1",
       "relationshipType": "BUILD_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
@@ -9151,7 +8937,7 @@
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
     {
-      "spdxElementId": "SPDXRef-Package-oci-node.20-alpine-fb4cd12c85ee",
+      "spdxElementId": "SPDXRef-Package-oci-node.22-alpine-1314fb30ec37",
       "relationshipType": "BUILD_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
@@ -9226,26 +9012,6 @@
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
     {
-      "spdxElementId": "SPDXRef-Package-npm-.asamuzakjp.css-color-5.1.11",
-      "relationshipType": "DEV_DEPENDENCY_OF",
-      "relatedSpdxElement": "SPDXRef-Package-ecm"
-    },
-    {
-      "spdxElementId": "SPDXRef-Package-npm-.asamuzakjp.dom-selector-7.1.1",
-      "relationshipType": "DEV_DEPENDENCY_OF",
-      "relatedSpdxElement": "SPDXRef-Package-ecm"
-    },
-    {
-      "spdxElementId": "SPDXRef-Package-npm-.asamuzakjp.generational-cache-1.0.1",
-      "relationshipType": "DEV_DEPENDENCY_OF",
-      "relatedSpdxElement": "SPDXRef-Package-ecm"
-    },
-    {
-      "spdxElementId": "SPDXRef-Package-npm-.asamuzakjp.nwsapi-2.3.9",
-      "relationshipType": "DEV_DEPENDENCY_OF",
-      "relatedSpdxElement": "SPDXRef-Package-ecm"
-    },
-    {
       "spdxElementId": "SPDXRef-Package-npm-.babel.code-frame-7.29.7",
       "relationshipType": "DEV_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-ecm"
@@ -9311,6 +9077,11 @@
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
     {
+      "spdxElementId": "SPDXRef-Package-npm-.babel.runtime-7.29.7",
+      "relationshipType": "DEV_DEPENDENCY_OF",
+      "relatedSpdxElement": "SPDXRef-Package-ecm"
+    },
+    {
       "spdxElementId": "SPDXRef-Package-npm-.babel.template-7.29.7",
       "relationshipType": "DEV_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-ecm"
@@ -9331,47 +9102,12 @@
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
     {
-      "spdxElementId": "SPDXRef-Package-npm-.bramus.specificity-2.4.2",
-      "relationshipType": "DEV_DEPENDENCY_OF",
-      "relatedSpdxElement": "SPDXRef-Package-ecm"
-    },
-    {
       "spdxElementId": "SPDXRef-Package-npm-.cacheable.memory-2.2.0",
       "relationshipType": "DEV_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
     {
       "spdxElementId": "SPDXRef-Package-npm-.cacheable.utils-2.5.0",
-      "relationshipType": "DEV_DEPENDENCY_OF",
-      "relatedSpdxElement": "SPDXRef-Package-ecm"
-    },
-    {
-      "spdxElementId": "SPDXRef-Package-npm-.csstools.color-helpers-6.1.0",
-      "relationshipType": "DEV_DEPENDENCY_OF",
-      "relatedSpdxElement": "SPDXRef-Package-ecm"
-    },
-    {
-      "spdxElementId": "SPDXRef-Package-npm-.csstools.css-calc-3.3.0",
-      "relationshipType": "DEV_DEPENDENCY_OF",
-      "relatedSpdxElement": "SPDXRef-Package-ecm"
-    },
-    {
-      "spdxElementId": "SPDXRef-Package-npm-.csstools.css-color-parser-4.1.10",
-      "relationshipType": "DEV_DEPENDENCY_OF",
-      "relatedSpdxElement": "SPDXRef-Package-ecm"
-    },
-    {
-      "spdxElementId": "SPDXRef-Package-npm-.csstools.css-parser-algorithms-4.0.0",
-      "relationshipType": "DEV_DEPENDENCY_OF",
-      "relatedSpdxElement": "SPDXRef-Package-ecm"
-    },
-    {
-      "spdxElementId": "SPDXRef-Package-npm-.csstools.css-syntax-patches-for-csstree-1.1.7",
-      "relationshipType": "DEV_DEPENDENCY_OF",
-      "relatedSpdxElement": "SPDXRef-Package-ecm"
-    },
-    {
-      "spdxElementId": "SPDXRef-Package-npm-.csstools.css-tokenizer-4.0.0",
       "relationshipType": "DEV_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
@@ -9416,7 +9152,7 @@
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
     {
-      "spdxElementId": "SPDXRef-Package-npm-.exodus.bytes-1.15.1",
+      "spdxElementId": "SPDXRef-Package-npm-.exodus.bytes-1.16.0",
       "relationshipType": "DEV_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
@@ -9621,17 +9357,12 @@
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
     {
-      "spdxElementId": "SPDXRef-Package-npm-.standard-schema.spec-1.1.0",
-      "relationshipType": "DEV_DEPENDENCY_OF",
-      "relatedSpdxElement": "SPDXRef-Package-ecm"
-    },
-    {
       "spdxElementId": "SPDXRef-Package-npm-.testing-library.dom-10.4.1",
       "relationshipType": "DEV_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
     {
-      "spdxElementId": "SPDXRef-Package-npm-.testing-library.jest-dom-6.9.1",
+      "spdxElementId": "SPDXRef-Package-npm-.testing-library.jest-dom-7.0.1",
       "relationshipType": "DEV_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
@@ -9677,11 +9408,6 @@
     },
     {
       "spdxElementId": "SPDXRef-Package-npm-.types.node-26.1.1",
-      "relationshipType": "DEV_DEPENDENCY_OF",
-      "relatedSpdxElement": "SPDXRef-Package-ecm"
-    },
-    {
-      "spdxElementId": "SPDXRef-Package-npm-.types.react-19.2.18",
       "relationshipType": "DEV_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
@@ -9851,7 +9577,12 @@
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
     {
-      "spdxElementId": "SPDXRef-Package-npm-bidi-js-1.0.3",
+      "spdxElementId": "SPDXRef-Package-npm-bcp-47-2.1.2",
+      "relationshipType": "DEV_DEPENDENCY_OF",
+      "relatedSpdxElement": "SPDXRef-Package-ecm"
+    },
+    {
+      "spdxElementId": "SPDXRef-Package-npm-bcp-47-match-2.0.3",
       "relationshipType": "DEV_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
@@ -9916,17 +9647,12 @@
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
     {
-      "spdxElementId": "SPDXRef-Package-npm-css-tree-3.2.1",
-      "relationshipType": "DEV_DEPENDENCY_OF",
-      "relatedSpdxElement": "SPDXRef-Package-ecm"
-    },
-    {
       "spdxElementId": "SPDXRef-Package-npm-css.escape-1.5.1",
       "relationshipType": "DEV_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
     {
-      "spdxElementId": "SPDXRef-Package-npm-data-urls-7.0.0",
+      "spdxElementId": "SPDXRef-Package-npm-data-urls-8.0.0",
       "relationshipType": "DEV_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
@@ -9976,7 +9702,7 @@
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
     {
-      "spdxElementId": "SPDXRef-Package-npm-entities-8.0.0",
+      "spdxElementId": "SPDXRef-Package-npm-entities-9.0.0",
       "relationshipType": "DEV_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
@@ -10181,7 +9907,7 @@
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
     {
-      "spdxElementId": "SPDXRef-Package-npm-html-encoding-sniffer-6.0.0",
+      "spdxElementId": "SPDXRef-Package-npm-html-encoding-sniffer-7.0.0",
       "relationshipType": "DEV_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
@@ -10207,6 +9933,21 @@
     },
     {
       "spdxElementId": "SPDXRef-Package-npm-indent-string-4.0.0",
+      "relationshipType": "DEV_DEPENDENCY_OF",
+      "relatedSpdxElement": "SPDXRef-Package-ecm"
+    },
+    {
+      "spdxElementId": "SPDXRef-Package-npm-is-alphabetical-2.0.1",
+      "relationshipType": "DEV_DEPENDENCY_OF",
+      "relatedSpdxElement": "SPDXRef-Package-ecm"
+    },
+    {
+      "spdxElementId": "SPDXRef-Package-npm-is-alphanumerical-2.0.1",
+      "relationshipType": "DEV_DEPENDENCY_OF",
+      "relatedSpdxElement": "SPDXRef-Package-ecm"
+    },
+    {
+      "spdxElementId": "SPDXRef-Package-npm-is-decimal-2.0.1",
       "relationshipType": "DEV_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
@@ -10266,7 +10007,12 @@
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
     {
-      "spdxElementId": "SPDXRef-Package-npm-jsdom-29.0.2",
+      "spdxElementId": "SPDXRef-Package-npm-js-tokens-4.0.0",
+      "relationshipType": "DEV_DEPENDENCY_OF",
+      "relatedSpdxElement": "SPDXRef-Package-ecm"
+    },
+    {
+      "spdxElementId": "SPDXRef-Package-npm-jsdom-31.0.1",
       "relationshipType": "DEV_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
@@ -10366,7 +10112,7 @@
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
     {
-      "spdxElementId": "SPDXRef-Package-npm-lru-cache-11.5.2",
+      "spdxElementId": "SPDXRef-Package-npm-lru-cache-11.5.4",
       "relationshipType": "DEV_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
@@ -10392,11 +10138,6 @@
     },
     {
       "spdxElementId": "SPDXRef-Package-npm-make-dir-4.0.0",
-      "relationshipType": "DEV_DEPENDENCY_OF",
-      "relatedSpdxElement": "SPDXRef-Package-ecm"
-    },
-    {
-      "spdxElementId": "SPDXRef-Package-npm-mdn-data-2.27.1",
       "relationshipType": "DEV_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
@@ -10466,7 +10207,12 @@
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
     {
-      "spdxElementId": "SPDXRef-Package-npm-parse5-8.0.1",
+      "spdxElementId": "SPDXRef-Package-npm-parse5-8.1.1",
+      "relationshipType": "DEV_DEPENDENCY_OF",
+      "relatedSpdxElement": "SPDXRef-Package-ecm"
+    },
+    {
+      "spdxElementId": "SPDXRef-Package-npm-parse5-parser-stream-8.1.1",
       "relationshipType": "DEV_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
@@ -10537,11 +10283,6 @@
     },
     {
       "spdxElementId": "SPDXRef-Package-npm-require-directory-2.1.1",
-      "relationshipType": "DEV_DEPENDENCY_OF",
-      "relatedSpdxElement": "SPDXRef-Package-ecm"
-    },
-    {
-      "spdxElementId": "SPDXRef-Package-npm-require-from-string-2.0.2",
       "relationshipType": "DEV_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
@@ -10646,11 +10387,6 @@
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
     {
-      "spdxElementId": "SPDXRef-Package-npm-symbol-tree-3.2.4",
-      "relationshipType": "DEV_DEPENDENCY_OF",
-      "relatedSpdxElement": "SPDXRef-Package-ecm"
-    },
-    {
       "spdxElementId": "SPDXRef-Package-npm-tagged-tag-1.0.0",
       "relationshipType": "DEV_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-ecm"
@@ -10691,7 +10427,7 @@
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
     {
-      "spdxElementId": "SPDXRef-Package-npm-tr46-6.0.0",
+      "spdxElementId": "SPDXRef-Package-npm-tr46-7.0.0",
       "relationshipType": "DEV_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
@@ -10721,7 +10457,7 @@
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
     {
-      "spdxElementId": "SPDXRef-Package-npm-undici-7.30.1",
+      "spdxElementId": "SPDXRef-Package-npm-undici-8.14.0",
       "relationshipType": "DEV_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
@@ -10756,7 +10492,7 @@
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
     {
-      "spdxElementId": "SPDXRef-Package-npm-w3c-xmlserializer-5.0.0",
+      "spdxElementId": "SPDXRef-Package-npm-w3c-xmlserializer-6.0.0",
       "relationshipType": "DEV_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
@@ -10771,7 +10507,7 @@
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
     {
-      "spdxElementId": "SPDXRef-Package-npm-whatwg-url-16.0.1",
+      "spdxElementId": "SPDXRef-Package-npm-whatwg-url-17.3.0",
       "relationshipType": "DEV_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },

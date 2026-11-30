@@ -17,6 +17,8 @@
 | 5 | ESLint 9.39.2 → 10.x | **GO with one prerequisite bump bundled** | Must include `eslint-plugin-react-hooks` 7.0.1 → **7.1.0+** in the same PR | `7.0.1` peer is `^9.0.0` only and **fails** install against ESLint 10. Fix landed in `7.1.0` (peer expanded to include `^10.0.0`); `7.1.1` is the latest patch. `eslint-plugin-react-refresh@0.5.2` already peers `^9 \|\| ^10` ✓. `typescript-eslint@8.58.2` already peers `^10.0.0` ✓. |
 | 6 | @dnd-kit/sortable 8 → 10 | **GO** | None | v10 peer is `@dnd-kit/core ^6.3.0`; current `@dnd-kit/core@6.3.1` already satisfies. No `@dnd-kit/core` major bump exists yet. v9→v10 changelog is dependency-update-only; the genuine breaking change (CollisionDetection signature returning `Collision[]`) landed in earlier majors (≤v6). ECM uses default `closestCenter`/`closestCorners` strategies (verified in `ChannelsPane.tsx`, `SubstitutionPairsEditor.tsx`, `ChannelListItem.tsx`). There is no custom collision detection, so the historical breaking change does not apply. |
 
+> **Update 2026-11-29 (`enhancedchannelmanager-4ba6m`): the Docker frontend builder is now Node 22.** The `node:20-alpine` references in this spike describe the builder as it was on 2026-04-23. The builder is now `node:22-alpine` (Node 22.23.5), pinned by index digest `sha256:1314fb30ec37592d5845e5a160d522c0e680972aa534549940b8d73bde88481a` in `docker/alpine-native/Dockerfile.candidate` (and so the generated root `Dockerfile`) and in the historical `docker/native/Dockerfile.suse` fixture. See [Node 22 builder, jsdom 31 and jest-dom 7](#node-22-builder-jsdom-31-and-jest-dom-7-bd-4ba6m) below.
+
 **No required resequencing of the epic's child beads.** The epic's recommended order (`v28b8` → `in620` → `hlcgj` → `5x6n7` → `lx1gf` → `zqmv1`) is **almost** correct; one optimization detailed in §"Sequencing recommendations" below: run jsdom (`lx1gf`) FIRST as the canary per ADR-001 §"Open Questions, item 4". This contradicts the bd-6rrl5 epic order, but ADR-001 already overrides it.
 
 **No blocking gotchas where two bumps must land in the same PR**, with one exception: **ESLint 10 + react-hooks plugin 7.1+** must batch (covered in #5 above; small enough not to violate the "one major per PR" grouping rule from ADR-001).
@@ -119,6 +121,18 @@
 - ECM's dnd-kit usage (`ChannelsPane.tsx`, `SubstitutionPairsEditor.tsx`, `ChannelListItem.tsx`) uses default collision strategies, with no custom `CollisionDetection` functions to update.
 - **Source**: [@dnd-kit/sortable CHANGELOG](https://github.com/clauderic/dnd-kit/blob/master/packages/sortable/CHANGELOG.md), `npm view @dnd-kit/sortable@10.0.0 peerDependencies`.
 
+### Node 22 builder, jsdom 31 and jest-dom 7 (`bd-4ba6m`)
+
+Added 2026-11-29 by PO decision of that date. Builder first, then the two test-environment majors; vitest 5, TypeScript 7 and jest-dom 8 are not taken.
+
+- **Why the builder moves.** jsdom 31.0.1 declares engines `^22.22.2 || ^24.15.0 || >=26.0.0` and @testing-library/jest-dom 7.0.1 declares `node >=22`, so neither supports Node 20. CI (`test.yml`, `build.yml`) already ran `node-version: '22'`; only the Docker frontend builder was still on 20.
+- **Builder pin.** `node:22-alpine`, index `sha256:1314fb30ec37592d5845e5a160d522c0e680972aa534549940b8d73bde88481a` (linux/amd64 `sha256:12f54cafa58d0e96554ae05871e29663ff7241836377dc9a7916449b8adb062c`, linux/arm64 `sha256:286344ef340c151df65af44a8c8cf2996c1783073d49b88fabcf90a56ea82023`), Node 22.23.5 on Alpine 3.24. It is a build stage only: the runtime image copies `/app/frontend/dist` and nothing from Node. `ALPINE_GRAPH_SHA256` is re-pinned for exactly that one `FROM` change.
+- **Engines in the lock under Node 22.** The tightest are jsdom and `w3c-xmlserializer` 6 (`^22.22.2`), `undici` 8 (`>=22.19.0`) and `whatwg-url` 17, `tr46` 7 and `data-urls` 8 (`^22.14.0`). Node 22.23.5 (builder) and CI's latest 22.x satisfy all of them; `npm ci` under 22.22.2 prints no EBADENGINE warning. Node 24.13.0 warns for jsdom and `w3c-xmlserializer` (they want 24.15 or later) but installs, and the full suite passes on it.
+- **jest-dom 7.** Additive: new `toContainAnyBy*`/`toContainOneBy*` query matchers, `node >=22`, and a new peer dependency `@testing-library/dom >=10 <11`, which is why `@testing-library/dom` 10.4.1 is now a direct devDependency. No existing matcher changed (the 6.9.1 and 7.0.1 matcher bundles differ only by added code).
+- **jsdom 31, focusability.** An element with a `display: none` ancestor (for example a `hidden` wizard step) can no longer take focus, as in browsers. Six `EventSyncRuleEditor` tests typed into step-2 fields while step 1 was showing; they now go to step 2 first, as a user must.
+- **jsdom 31 with Vitest 4, request bodies.** Vitest 4's jsdom environment copies a jsdom Blob's bytes into Node's `Request` through an internal symbol jsdom 30.1 removed, so a `File` in a `FormData` body threw (and on jsdom 28-29 it was silently sent as the text `undefined`). `frontend/src/test/jsdomBlobBridge.ts`, installed by `src/test/setup.ts`, backports Vitest 5's byte access and serializes `FormData` bodies to one multipart Blob. Remove it with the move to Vitest 5.
+- **jsdom 31, CSS engine.** Every test using `toBeVisible`, `toHaveStyle` or `getComputedStyle` (55, 12 and 5 occurrences in `frontend/src/`) passes unchanged; the only failures jsdom 31 caused are the two above.
+
 ---
 
 ## Sequencing recommendations
@@ -182,4 +196,4 @@ These are advisory-only edits (description tightening); none invalidates the exi
 - [@testing-library/react releases](https://github.com/testing-library/react-testing-library/releases)
 - npm registry queries (verified 2026-04-23): `npm view <pkg>@<ver> peerDependencies engines` for `vite@8.0.x`, `@vitejs/plugin-react@6.0.x`, `eslint@10.x`, `jsdom@29.x`, `typescript@6.0.x`, `react@19.x`, `@dnd-kit/sortable@10.0.0`, `@testing-library/react@{16.0.x,16.3.0}`, `eslint-plugin-react-hooks@{7.0.1,7.1.1}`, `eslint-plugin-react-refresh@0.5.2`, `typescript-eslint@8.58.2`, `vitest@4.1.4`
 - [ADR-001: Dependency Upgrade Validation Gate](./adr/ADR-001-dependency-upgrade-validation-gate.md): companion validation contract
-- `Dockerfile`: frontend builder pinned at `node:20-alpine` (verified resolves to v20.20.2; ≥20.19 floor for all target bumps ✓)
+- `Dockerfile`: frontend builder pinned at `node:20-alpine` (verified resolves to v20.20.2; ≥20.19 floor for all target bumps ✓). Superseded 2026-11-29: now `node:22-alpine` (22.23.5); see the Node 22 section above.

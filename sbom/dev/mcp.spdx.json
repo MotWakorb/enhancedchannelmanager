@@ -3,9 +3,9 @@
   "dataLicense": "CC0-1.0",
   "SPDXID": "SPDXRef-DOCUMENT",
   "name": "mcp-0.18.2-0119",
-  "documentNamespace": "https://github.com/motwakorb/enhancedchannelmanager/sbom/v0.18.2-0119/mcp-2d1e5007535ea840cfefbdedbc33a3504d150b9ddf77f73603f669993eba3f93",
+  "documentNamespace": "https://github.com/motwakorb/enhancedchannelmanager/sbom/v0.18.2-0119/mcp-7a0bcda40c837b8b73ef820973035f3f945a8cf3ea4758c31f88be1ee7644974",
   "creationInfo": {
-    "created": "2026-11-18T20:52:32Z",
+    "created": "2026-11-30T02:50:09Z",
     "creators": [
       "Tool: scripts/generate_sbom.py-6"
     ],

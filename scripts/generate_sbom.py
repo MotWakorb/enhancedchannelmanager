@@ -701,7 +701,7 @@ def _validate_suse_stages(stages: list[dict[str, Any]], source: str) -> None:
         "native-builder", "runtime-base",
     ]:
         raise SbomError(f"{source} must use the reviewed SUSE seven-stage graph")
-    if re.fullmatch(r"node:20-alpine@sha256:[0-9a-f]{64}", stages[0]["base"]) is None:
+    if re.fullmatch(r"node:22-alpine@sha256:[0-9a-f]{64}", stages[0]["base"]) is None:
         raise SbomError(f"{source} frontend-builder requires its reviewed pinned Node base")
 
     def require(stage_index: int, expected: list[tuple[str, str]]) -> None:
@@ -790,7 +790,11 @@ def _validate_suse_stages(stages: list[dict[str, Any]], source: str) -> None:
 # Re-pinned for bead enhancedchannelmanager-udo2d. Relative to e6444480...8c7c68
 # exactly one instruction changed: the gosu-builder base, golang 1.26.10 ->
 # 1.26.11-alpine3.24 (index ecb67f98...), the Go release fixing CVE-2026-97054.
-ALPINE_GRAPH_SHA256 = "7653cdc8a2ba83e0bdbcf428099661e75da29fb3a2a94d5788b6ff20bdef1f81"
+# Re-pinned for bead enhancedchannelmanager-4ba6m. Relative to 7653cdc8...1f81
+# exactly one stage base changed: the frontend-builder, node:20-alpine
+# (index fb4cd12c...) -> node:22-alpine (index 1314fb30..., Node 22.23.5).
+# Every instruction is byte-identical.
+ALPINE_GRAPH_SHA256 = "df62fea81397d6728f0a5dddd8beb78bab16d8203c9d766f216f67c8bbc1d937"
 ALPINE_RESDET_DOCUMENT_SHA256 = "43b58514faeddd9bc81580c464a9d2097a5079fa7fca644e632b40536c66817e"
 
 

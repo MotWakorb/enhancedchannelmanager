@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "version": "0.18.2-0119",
-  "created": "2026-11-18T20:52:32Z",
+  "created": "2026-11-30T02:50:09Z",
   "kind": "source-manifest",
   "channel": "dev",
   "permanent": false,
@@ -25,7 +25,7 @@
     ]
   },
   "sources": {
-    "Dockerfile": "sha256:aac846ee4bfbdd599b4779eb7da97c7d3875d8bcc2d436a5f5ae9984b765021d",
+    "Dockerfile": "sha256:fe135f5dba782ee3c429301ed0c1ef973210d529ab78d8004f198a039e37a366",
     "backend/requirements.txt": "sha256:629b817e0dcf38d06462df958eb2aeb6e5b3af5e5d0144014631c23c2af24bd8",
     "docker/alpine-busybox/CVE-2025-60876.patch": "sha256:0506f13375c2425d2ff46a453616a9cb88de1a0c6878d26cd5fdc8ae9ebea51f",
     "docker/alpine-busybox/Dockerfile": "sha256:4ca93cce41123f0cc3a00e246d185fba9148cb0390506aa78949068514b92661",
@@ -64,7 +64,7 @@
     "docker/alpine-busybox/static-source-assets/e2212bd02fe17730424f7f5e30a4dde71d0862a52b23d8b729eed74420a349a2": "sha256:e2212bd02fe17730424f7f5e30a4dde71d0862a52b23d8b729eed74420a349a2",
     "docker/alpine-busybox/static-sources.json": "sha256:4b7bda7103059c19fad7d84a054a6b234eedb3db0d875976f969534af3b55887",
     "docker/alpine-native/Dockerfile.backend-test": "sha256:0e6327c6a0529982487c00c4803da5b81a8024362e24b27e2ade666eb123084b",
-    "docker/alpine-native/Dockerfile.candidate": "sha256:09a8a6f1b6676de446e63c838bb537dc5e61fdb40667ed411757ea779ed13f27",
+    "docker/alpine-native/Dockerfile.candidate": "sha256:9aadb57b17a1ed7911e4d78a580a3fdfffc92f18a7fde925d2ce027651387166",
     "docker/alpine-native/Dockerfile.codecs": "sha256:1f7627d9c2ffa38cc697ede448661e38c9fd08b7fbc11da449fdd535f2ad1fa8",
     "docker/alpine-native/Dockerfile.ffmpeg": "sha256:8e0ba12d2c655dc3b8ed860b45ea263d0ffc38a55f13ffd4d861d84aa0b93204",
     "docker/alpine-native/Dockerfile.gosu": "sha256:4400f0a10da1eba518959850fc9d9d683090f28d388318d9e634a9084e9bf584",
@@ -124,7 +124,7 @@
     "docker/alpine-native/security-libraries.json": "sha256:4940090f0dd959262a986933a43856279f5f33bda1c37980371939cf183f7bfa",
     "docker/alpine-native/security-smoke.c": "sha256:c30e55b7265151165d04e973e43be391b582dd6c30b2d20ff5b370ea8577b547",
     "docker/alpine-native/speex-capacity-smoke.c": "sha256:674c7db1311b57399e37bb7b5b65214d491c61cf6bc3c4aab3fc1cf430782ab4",
-    "docker/native/Dockerfile.suse": "sha256:b2f9e5079591b633c269a71ed4237bf5d15b324dced98b44993bae18f62fd8ee",
+    "docker/native/Dockerfile.suse": "sha256:fc8fd0dfa22ce658bb58edf8044649222d04aaae8725e03b1e0a62774fcf0226",
     "docker/native/README.md": "sha256:cea8488880bec7479c8ec448604809b40e534c39b8e16c34c46838cbe5446b07",
     "docker/native/base-recovery.json": "sha256:d9e516d050b43f102ebb87183472d253710ca1e087e1f2117aea7e9d0de766c9",
     "docker/native/ffmpeg-release.asc": "sha256:397b3becedcd5a98769967ff1ff8501ddc89f8368b8f766e4701377d7dbaabe5",
@@ -134,7 +134,7 @@
     "docker/native/patches/CVE-2026-107696.patch": "sha256:7518b281a719aa41c5cdd1f259eaf38f6b1e3fb28c09ec254c441abbaad69095",
     "docker/trust/README.md": "sha256:bac4f29677b1a02e25bd767881a4e9047ce0ff1e013aa23600c0766b594d42ad",
     "docker/trust/emsign-ecc-root-ca-g3.pem": "sha256:36e68e205b53c67c7a013894e0d5c8583063468118d1ce78ecbc2200d1dd185c",
-    "frontend/package-lock.json": "sha256:17c3738ac59de19e91ad1b6a93f93889523096168e23f960fcb416db8a6da306",
+    "frontend/package-lock.json": "sha256:18e4a2a34484844034aa5174fd3b96ddd95467aed8b224d194fb21be822faf7c",
     "mcp-server/Dockerfile": "sha256:c6df846d46c91cd5937956565c80044cd7a13392e5d47002305a80dc26f09efc",
     "mcp-server/requirements.txt": "sha256:de79f8bc7af6839295f4dfcb225e063fec46e841035468d17eaf84f48324833f",
     "sbom/native-dependencies.json": "sha256:530f7498262e5c38541513e01ca12b4f6964b61b80273f75ec8956ff5e17a82a",
@@ -176,7 +176,7 @@
     "scripts/dependency_change_policy.py": "sha256:20e495015a522c4133175ed5a31b973b416847c8e7125235dcbbd3b9de4c11d0",
     "scripts/diagnose_codec2_numeric.py": "sha256:ff4e4fc7989ed238d3b53fdb4db7bc687a004f741282689c773d97987ae3a112",
     "scripts/gate_runner.py": "sha256:0eefe6832956e227997b9a13f049203bd0db8d5d5da00663cf3d01ecc3d4b8e6",
-    "scripts/generate_sbom.py": "sha256:523a9de265ed7921708784a3190a9c76669b5cba628a78b5a36867ff7e285474",
+    "scripts/generate_sbom.py": "sha256:ae05d73875fed1cb1f7a1e40155090770c7733d3f49c438205b60e91b46c6b6f",
     "scripts/image_publish_policy.py": "sha256:fc379b5417966a8041931eae12304ab7d2fab45698aa8a3267cb834fc0bbec07",
     "scripts/install_alpine_native.py": "sha256:313a87a75125a38b863494f957d5f02ccd45bfbdf3ab8f1758cbd2347964c25a",
     "scripts/install_busybox_provider.py": "sha256:758e1a520e074b9bfb4acf74af44c911ff12e354a14ba1cee5c1cf463b4a174b",
@@ -213,8 +213,8 @@
     {
       "path": "ecm.spdx.json",
       "subject": "ecm",
-      "packages": 467,
-      "relationships": 468,
+      "packages": 456,
+      "relationships": 457,
       "nativeGraph": {
         "packages": [
           "SPDXRef-Package-native-busybox-1.37.0",
@@ -298,7 +298,7 @@
           ]
         ]
       },
-      "sha256": "a5919caa0eca56e98de53646f644192955d246fbdf2a6affa6719ce839e5cd35"
+      "sha256": "b50e573dc27085e11b8bc8a50373e16e6dcbaeea4f78411094731d6fb7f06845"
     },
     {
       "path": "mcp.spdx.json",
@@ -309,7 +309,7 @@
         "packages": [],
         "relationships": []
       },
-      "sha256": "e604a5c1aab017e4061c24ce040f236a4245cb54a590ae74e30b33c146336818"
+      "sha256": "fd58e4f46420cedf8deca905cbbc36edd3845302aadc30f6a7eff84be6bc04ec"
     }
   ]
 }
