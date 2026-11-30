@@ -4615,6 +4615,12 @@ def _restore_from_zip(zf: zipfile.ZipFile, manifest: dict) -> list[str]:
     except Exception as e:
         logger.warning("[BACKUP] Failed to reset Dispatcharr client (non-fatal): %s", e)
 
+    # GH #1026: the restored settings.json can carry the legacy shared
+    # Discord / Telegram fields, and journal.db was swapped under the alert
+    # manager. Move the fields into Alert Methods and reload the manager.
+    from notification_migration import migrate_after_settings_restore
+    migrate_after_settings_restore()
+
     return restored
 
 
@@ -6550,6 +6556,10 @@ def _restore_settings(settings_data: dict) -> dict:
     new_settings = DispatcharrSettings(**merged)
     save_settings(new_settings)
     clear_settings_cache()
+    # GH #1026: a YAML backup taken before Discord / Telegram moved to Alert
+    # Methods carries the legacy shared fields; move them now.
+    from notification_migration import migrate_after_settings_restore
+    migrate_after_settings_restore()
     return {"warnings": warnings}
 
 
