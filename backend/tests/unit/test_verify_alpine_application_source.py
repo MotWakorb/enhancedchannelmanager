@@ -108,7 +108,7 @@ def test_real_recorded_application_map_retains_date_and_container_adaptations(
     manifest = verifier.load_manifest(
         ROOT / "docker/alpine-native/application-source.json"
     )
-    assert len(manifest["files"]) == 1122
+    assert len(manifest["files"]) == 1124
     assert (
         manifest["baseline_application_commit"]
         == "06cc4bf5a1b9eb1f6ef29f617513d237cda2f531"
@@ -321,6 +321,62 @@ EDITMODE_JOURNAL_ADDED_FILES = frozenset(
 )
 
 
+NODE22_JSDOM31_CHANGED_FILES = frozenset(
+    {
+        *VERSION_TOUCHPOINTS,
+        "frontend/package-lock.json",
+        "frontend/src/components/channelPipeline/EventSyncRuleEditor.test.tsx",
+        "frontend/src/services/api.test.ts",
+        "frontend/src/test/setup.ts",
+    }
+)
+
+NODE22_JSDOM31_ADDED_FILES = frozenset(
+    {
+        "frontend/src/test/jsdomBlobBridge.test.ts",
+        "frontend/src/test/jsdomBlobBridge.ts",
+    }
+)
+
+
+def _before_node22_jsdom31(manifest):
+    key = "node22_jsdom31_update"
+    update = manifest[key]
+    assert update["base_commit"] == "fd481ba63c1079b6e5ad28a2ac99f590c73ae890"
+    assert update["bead"] == "enhancedchannelmanager-4ba6m"
+    assert update["version"] == "0.18.2-0125"
+    assert update["previous_manifest_sha256"] == (
+        "ee58128abf265cec11dfa981e28b4362973ebcb2c711236792dedefdf6e3f765"
+    )
+    assert set(update["added_files"]) == NODE22_JSDOM31_ADDED_FILES
+    assert set(update["changed_files"]) == NODE22_JSDOM31_CHANGED_FILES
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        if row["path"] in NODE22_JSDOM31_ADDED_FILES:
+            continue
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1122
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_node22_jsdom31_update_preserves_exact_prior_manifest(verifier):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_node22_jsdom31(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert result["node22_jsdom31_update"] == manifest["node22_jsdom31_update"]
+
+
 SECURITY_BATCH_3_CHANGED_FILES = frozenset(
     {
         *VERSION_TOUCHPOINTS,
@@ -339,6 +395,7 @@ SECURITY_BATCH_3_ADDED_FILES = frozenset({"backend/request_body_limit.py"})
 
 
 def _before_security_batch_3(manifest):
+    manifest = _before_node22_jsdom31(manifest)
     key = "security_batch_3_update"
     update = manifest[key]
     assert update["base_commit"] == "5ac6440e3b6ceaf1c9acac76e966d83d7aa99ea4"
