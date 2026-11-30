@@ -238,7 +238,10 @@ On the M3U Digest and notification screens:
 > No Discord destination is enabled. Add one under Alert Methods in Notification Settings before enabling Discord notifications.
 
 Both link straight to the settings page they are asking about. The M3U Digest
-posts to the first enabled Discord destination in **Alert Methods**. See
+posts to every enabled Discord destination in **Alert Methods** that takes
+**Info** alerts in the **M3U refreshes** category, so an enabled destination
+with Info off still receives nothing. See
+[M3U Digest](../settings/m3u-digest.md#post-the-digest-to-discord) and
 [Notifications & Alert Methods](../notifications/index.md).
 
 ## Banners that do not exist

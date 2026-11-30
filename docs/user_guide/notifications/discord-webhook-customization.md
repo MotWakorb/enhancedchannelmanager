@@ -164,10 +164,10 @@ that takes only errors and another that takes everything, or one that leaves
 out EPG refresh results. See
 [Alert routing patterns](alert-routing-patterns.md) for worked examples.
 
-The **M3U Digest** is the exception. It posts to the first enabled Discord
-destination (the one with the lowest id) and ignores that destination's
-severity and category filters, because it is a scheduled report rather than
-an alert. See [M3U Digest](../settings/m3u-digest.md).
+The **M3U Digest** follows the same filters: it is routed like an **Info**
+alert in the **M3U refreshes** category and posts to every enabled Discord
+destination that accepts that. See
+[M3U Digest](../settings/m3u-digest.md#post-the-digest-to-discord).
 
 ## If you used the old shared webhook
 

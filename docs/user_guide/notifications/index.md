@@ -230,7 +230,9 @@ Migrated destinations receive **every severity, including Info**, and every cate
 
 A shared webhook on a non-Discord host, or a half-filled Telegram pair (a token without a chat ID or the other way round, or a malformed token), is not migrated, because it could never have delivered anything. It is cleared, with a warning in the backend log.
 
-The same migration runs after restoring a backup (ZIP, YAML, or a DBAS ECM-settings restore) that still contains the old fields. Restoring a backup taken before the upgrade replaces the alert methods with the backup's, so destinations added after that backup was taken are not in it, as with any other alert method.
+The same migration runs after restoring a backup (ZIP, YAML, or a DBAS ECM-settings restore) that still contains the old fields with their real values, which is what a credential-carrying backup holds.
+
+**Restoring a standard ZIP backup taken before the upgrade.** A standard backup never carries secrets, so in a backup from before the upgrade the shared webhook and bot are only the `***REDACTED***` placeholder, and the backup's database has no Discord or Telegram destinations. ECM therefore keeps this instance's Discord and Telegram destinations through such a restore (with their names, severities and categories) instead of replacing them with the backup's, and the restore result says how many it kept. If this instance has none, the restore result says to add the shared webhook or bot again if the backed-up instance used one: nothing on either side holds its secret. A standard backup cannot tell whether the old instance had a webhook or bot configured at all, so the destinations are kept either way; delete any you do not want. A ZIP taken after the upgrade is marked as such in its manifest and restores its alert methods as it holds them, like any other table.
 
 ## How scheduled tasks dispatch external alerts
 
