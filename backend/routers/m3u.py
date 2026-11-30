@@ -28,6 +28,14 @@ from dispatcharr_client import get_client, upstream_http_exception
 from log_utils import redact_exception, redact_log_diagnostic
 from alert_methods import send_alert
 from tasks.m3u_digest import send_immediate_digest
+from tasks.m3u_refresh import (
+    M3U_REFRESH_MAX_WAIT_SECONDS as _SHARED_M3U_REFRESH_MAX_WAIT_SECONDS,
+    REFRESH_ASSUMED_COMPLETE,
+    REFRESH_COMPLETE,
+    REFRESH_FAILED,
+    classify_refresh_poll,
+    invalidate_refreshed_stream_caches,
+)
 from services.m3u_group_state import (
     acquire_effective_group_locks,
     coerce_profile_id,
@@ -40,11 +48,10 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/m3u", tags=["M3U"])
 
-# Polling configuration for manual refresh endpoints
+# Polling configuration for manual refresh endpoints. The completion rule and
+# its 900s bound are shared with the scheduled task (bead hjtln.12).
 REFRESH_POLL_INTERVAL_SECONDS = 5
-# 15 minutes. Completion waits for the status to leave fetching/parsing (bead
-# 3p7jg), so a large playlist's real import time has to fit inside this bound.
-M3U_REFRESH_MAX_WAIT_SECONDS = 900
+M3U_REFRESH_MAX_WAIT_SECONDS = _SHARED_M3U_REFRESH_MAX_WAIT_SECONDS
 
 
 # -------------------------------------------------------------------------
@@ -311,23 +318,16 @@ async def _rebind_restore_placeholders(account_name: str) -> None:
         )
 
 
-# Dispatcharr account statuses that mean a refresh is still running. The
-# frontend's M3U Manager reads the same two values as "refreshing".
-_REFRESH_IN_PROGRESS_STATUSES = frozenset({"fetching", "parsing"})
-
-
 def _invalidate_refreshed_stream_caches() -> None:
     """Drop every cache entry that holds pre-refresh stream data.
 
     A refresh changes which streams exist and which groups they are in, so
     the stream pages, the group counts and the channel-group list are all
     stale at once. Invalidating only the group counts (as before bead 3p7jg)
-    left the other two served from cache for up to the default TTL.
+    left the other two served from cache for up to the default TTL. The set
+    of entries is shared with the scheduled task (bead hjtln.12).
     """
-    cache = get_cache()
-    cache.invalidate_prefix("stream_groups_with_counts")
-    cache.invalidate_prefix("streams:")
-    cache.invalidate("channel_groups")
+    invalidate_refreshed_stream_caches(get_cache())
 
 
 async def _poll_m3u_refresh_completion(account_id: int, account_name: str, initial_updated):
@@ -379,18 +379,16 @@ async def _poll_m3u_refresh_completion(account_id: int, account_name: str, initi
                 logger.warning("[M3U-REFRESH] Could not fetch account %s during polling: %s", account_id, redact_log_diagnostic(str(e)))
                 return
 
-            current_updated = current_account.get("updated_at") or current_account.get("last_refresh")
-            still_running = current_account.get("status") in _REFRESH_IN_PROGRESS_STATUSES
+            # The completion rule is shared with the scheduled refresh task
+            # (bead hjtln.12), so the two cannot drift.
+            outcome = classify_refresh_poll(current_account, initial_updated, elapsed)
 
-            if current_updated and current_updated != initial_updated and still_running:
+            if outcome is None:
                 logger.debug(
                     "[M3U-REFRESH] '%s' still %s; waiting for the refresh to finish",
                     account_name, current_account.get("status"),
                 )
-            elif (
-                current_updated and current_updated != initial_updated
-                and current_account.get("status") == "error"
-            ):
+            elif outcome == REFRESH_FAILED:
                 # The refresh ended, but failed: not a completed refresh. Drop
                 # the caches (the import may have changed part of the data),
                 # say so, and skip change capture, reconcile and the
@@ -411,7 +409,7 @@ async def _poll_m3u_refresh_completion(account_id: int, account_name: str, initi
                     entity_id=account_id,
                 )
                 return
-            elif current_updated and current_updated != initial_updated:
+            elif outcome == REFRESH_COMPLETE:
                 wait_duration = (datetime.utcnow() - wait_start).total_seconds()
                 logger.info("[M3U-REFRESH] '%s' refresh complete in %.1fs", account_name, wait_duration)
 
@@ -480,7 +478,7 @@ async def _poll_m3u_refresh_completion(account_id: int, account_name: str, initi
                 _advance_refresh_watermark()
 
                 return
-            elif elapsed > 30 and not initial_updated and not still_running:
+            elif outcome == REFRESH_ASSUMED_COMPLETE:
                 # After 30 seconds, assume complete if no timestamp field available
                 wait_duration = (datetime.utcnow() - wait_start).total_seconds()
                 logger.info("[M3U-REFRESH] '%s' - assuming complete after %.0fs (no timestamp field)", account_name, wait_duration)

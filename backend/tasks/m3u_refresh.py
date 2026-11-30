@@ -5,19 +5,141 @@ Scheduled task to refresh M3U accounts (playlists) from providers.
 """
 import asyncio
 import logging
+import time
+from dataclasses import dataclass
 from datetime import datetime
-from typing import Optional, Dict
+from typing import Callable, Optional, Dict
 
+from cache import get_cache
 from config import get_settings, save_settings
 from dispatcharr_client import get_client
 from task_scheduler import TaskScheduler, TaskResult, ScheduleConfig, ScheduleType
 from task_registry import register_task
+from tasks.m3u_digest import send_immediate_digest
 
 logger = logging.getLogger(__name__)
 
-# Polling configuration for waiting for refresh completion
+# ---------------------------------------------------------------------------
+# Refresh completion: ONE rule for the scheduled task and the manual-refresh
+# poller in ``routers.m3u`` (beads 3p7jg, hjtln.12).
+#
+# Dispatcharr saves the account when a refresh STARTS (status ``fetching``), so
+# a moved ``updated_at`` alone is not completion. A refresh is finished when
+# the timestamp has moved AND the status has left ``fetching``/``parsing``. An
+# ``error`` status after the move is a refresh that ended and FAILED. An
+# account with no ``status`` field completes on the timestamp alone, and one
+# with no timestamp at all is assumed complete after a grace period, as long
+# as it does not report itself as still running.
+#
+# It lives here rather than in its own module so the router can share it
+# without a new application file; ``routers.m3u`` already imports from
+# ``tasks``.
+# ---------------------------------------------------------------------------
+
+#: Dispatcharr account statuses that mean a refresh is still running. The
+#: frontend's M3U Manager reads the same two values as "refreshing".
+REFRESH_IN_PROGRESS_STATUSES = frozenset({"fetching", "parsing"})
+
+#: 15 minutes. Completion waits for the status to leave fetching/parsing, so a
+#: large playlist's real import time has to fit inside this bound.
+M3U_REFRESH_MAX_WAIT_SECONDS = 900
+
+#: With no usable timestamp, how long to wait before assuming completion.
+NO_TIMESTAMP_GRACE_SECONDS = 30
+
+REFRESH_COMPLETE = "complete"
+REFRESH_ASSUMED_COMPLETE = "assumed_complete"
+REFRESH_FAILED = "failed"
+REFRESH_TIMED_OUT = "timed_out"
+REFRESH_CANCELLED = "cancelled"
+
+# Polling configuration for the scheduled task. Module-level so a test can
+# shorten them; the bound is the router's.
 POLL_INTERVAL_SECONDS = 5  # How often to check if refresh is complete
-MAX_WAIT_SECONDS = 300  # Maximum time to wait (5 minutes)
+MAX_WAIT_SECONDS = M3U_REFRESH_MAX_WAIT_SECONDS
+
+
+def _clock() -> float:
+    """Monotonic seconds; a seam so a test can move time without sleeping."""
+    return time.monotonic()
+
+
+def account_refresh_timestamp(account: dict):
+    """The account's last-saved timestamp, ``updated_at`` or ``last_refresh``."""
+    return account.get("updated_at") or account.get("last_refresh")
+
+
+def classify_refresh_poll(account: dict, initial_updated, elapsed: float) -> Optional[str]:
+    """One poll reading of an account under refresh: an outcome, or None to keep waiting."""
+    current_updated = account_refresh_timestamp(account)
+    status = account.get("status")
+    still_running = status in REFRESH_IN_PROGRESS_STATUSES
+    moved = bool(current_updated) and current_updated != initial_updated
+    if moved and still_running:
+        return None
+    if moved and status == "error":
+        return REFRESH_FAILED
+    if moved:
+        return REFRESH_COMPLETE
+    if elapsed > NO_TIMESTAMP_GRACE_SECONDS and not initial_updated and not still_running:
+        return REFRESH_ASSUMED_COMPLETE
+    return None
+
+
+@dataclass(frozen=True)
+class RefreshWait:
+    """How a wait for one account's refresh ended.
+
+    ``account`` is the reading that decided it (None on a timeout or cancel);
+    ``elapsed`` is seconds since the wait began.
+    """
+
+    outcome: str
+    account: Optional[dict]
+    elapsed: float
+
+
+async def wait_for_refresh_completion(
+    client,
+    account_id: int,
+    initial_updated,
+    *,
+    max_wait: float,
+    poll_interval: float,
+    should_stop: Optional[Callable[[], bool]] = None,
+) -> RefreshWait:
+    """Poll ``account_id`` until its refresh finishes, fails, or ``max_wait`` passes.
+
+    A failure to read the account propagates; the caller decides what that
+    means (the router stops quietly, the task counts the account as failed).
+    """
+    start = _clock()
+    while True:
+        elapsed = _clock() - start
+        if elapsed >= max_wait:
+            return RefreshWait(REFRESH_TIMED_OUT, None, elapsed)
+        if should_stop is not None and should_stop():
+            return RefreshWait(REFRESH_CANCELLED, None, elapsed)
+        await asyncio.sleep(poll_interval)
+        account = await client.get_m3u_account(account_id)
+        outcome = classify_refresh_poll(account, initial_updated, elapsed)
+        if outcome is not None:
+            return RefreshWait(outcome, account, _clock() - start)
+
+
+def invalidate_refreshed_stream_caches(cache=None) -> None:
+    """Drop every cache entry that holds pre-refresh stream data.
+
+    A refresh changes which streams exist and which groups they are in, so
+    the stream pages, the group counts and the channel-group list are all
+    stale at once. Run on completion AND on failure or timeout: whatever
+    state the refresh is in, the cached pre-refresh data is no longer
+    trustworthy.
+    """
+    cache = cache if cache is not None else get_cache()
+    cache.invalidate_prefix("stream_groups_with_counts")
+    cache.invalidate_prefix("streams:")
+    cache.invalidate("channel_groups")
 
 # Page size for the bulk stream pull used to build per-group counts/names.
 # Larger pages mean fewer round-trips and a lower burst RPM against Dispatcharr's
@@ -434,87 +556,81 @@ class M3URefreshTask(TaskScheduler):
                 try:
                     # Get initial state to detect when refresh completes
                     initial_account = await client.get_m3u_account(account_id)
-                    initial_updated = initial_account.get("updated_at") or initial_account.get("last_refresh")
+                    initial_updated = account_refresh_timestamp(initial_account)
 
                     logger.info("[%s] Triggering M3U refresh for: %s", self.task_id, account_name)
                     await client.refresh_m3u_account(account_id)
 
-                    # Poll until refresh completes or timeout.
-                    #
-                    # Track WHY we stopped polling so we can gate the expensive
-                    # capture sweep:
-                    #   - timestamp_moved=True  -> positive evidence of a content
-                    #     change; capture.
-                    #   - assumed_complete=True -> the 30s fallback fired because
-                    #     Dispatcharr exposed no usable timestamp; we have NO
-                    #     definitive "no change" signal, so we MUST still capture.
-                    #   - neither -> timestamp existed and never moved == definitive
-                    #     no-change; skip the sweep.
+                    # Wait for the refresh to FINISH, by the rule the manual
+                    # poller uses (bead hjtln.12). This used to stop at the
+                    # first moved ``updated_at``, which Dispatcharr writes when
+                    # the refresh starts: capture then diffed the pre-refresh
+                    # inventory, and the run ended and advanced the watermark
+                    # while the import was still running.
                     self._set_progress(current_item=f"Waiting for {account_name} to complete...")
-                    refresh_complete = False
-                    wait_start = datetime.utcnow()
-                    timestamp_moved = False
-                    assumed_complete = False
-                    latest_updated = initial_updated
-
-                    while not refresh_complete and not self._cancel_requested:
-                        elapsed = (datetime.utcnow() - wait_start).total_seconds()
-                        if elapsed >= MAX_WAIT_SECONDS:
-                            logger.warning("[%s] Timeout waiting for %s refresh", self.task_id, account_name)
-                            break
-
-                        await asyncio.sleep(POLL_INTERVAL_SECONDS)
-
-                        # Check if account has been updated
-                        current_account = await client.get_m3u_account(account_id)
-                        current_updated = current_account.get("updated_at") or current_account.get("last_refresh")
-                        latest_updated = current_updated
-
-                        if current_updated and current_updated != initial_updated:
-                            refresh_complete = True
-                            timestamp_moved = True
-                            wait_duration = (datetime.utcnow() - wait_start).total_seconds()
-                            logger.info("[%s] %s refresh complete in %.1fs", self.task_id, account_name, wait_duration)
-                        elif elapsed > 30:
-                            # After 30 seconds, assume refresh is complete if no timestamp field
-                            # (Dispatcharr might not have updated_at on M3U accounts).
-                            # This is the UNCERTAIN path: no usable timestamp means we
-                            # cannot prove "no change", so capture must still run.
-                            assumed_complete = True
-                            logger.info("[%s] %s - assuming complete after %.0fs", self.task_id, account_name, elapsed)
-                            break
-
-                    # Gate the expensive capture sweep on POSITIVE evidence of a
-                    # change. CRITICAL: never skip when uncertain. We only skip
-                    # when the timestamp existed and definitively did NOT move
-                    # (timestamp_moved is False AND we did not fall back to the
-                    # "assume complete" path AND we saw a real timestamp). Any
-                    # other case (moved, or no usable timestamp signal) captures.
-                    have_definitive_no_change = (
-                        not timestamp_moved
-                        and not assumed_complete
-                        and latest_updated is not None
+                    wait = await wait_for_refresh_completion(
+                        client, account_id, initial_updated,
+                        max_wait=MAX_WAIT_SECONDS,
+                        poll_interval=POLL_INTERVAL_SECONDS,
+                        should_stop=lambda: self._cancel_requested,
                     )
-                    if have_definitive_no_change:
+                    if wait.outcome == REFRESH_CANCELLED:
+                        break
+
+                    # Every exit other than a cancel leaves the cached
+                    # pre-refresh stream data untrustworthy.
+                    invalidate_refreshed_stream_caches()
+
+                    if wait.outcome == REFRESH_TIMED_OUT:
+                        # Change capture and the watermark are skipped: the data
+                        # may be mid-refresh (review S1 on bead 3p7jg).
+                        logger.warning(
+                            "[%s] Timeout waiting for %s refresh after %.0fs",
+                            self.task_id, account_name, wait.elapsed,
+                        )
+                        raise RuntimeError(
+                            f"refresh timed out after {int(wait.elapsed)}s; it may still be in progress"
+                        )
+                    if wait.outcome == REFRESH_FAILED:
+                        # The refresh ended, but failed: not a completed refresh
+                        # (review S2 on bead 3p7jg).
+                        raise RuntimeError("Dispatcharr reported the refresh status as error")
+
+                    if wait.outcome == REFRESH_ASSUMED_COMPLETE:
                         logger.info(
-                            "[%s] %s: updated_at unchanged (%s) - skipping capture sweep",
-                            self.task_id, account_name, latest_updated,
+                            "[%s] %s - assuming complete after %.0fs (no timestamp field)",
+                            self.task_id, account_name, wait.elapsed,
                         )
                     else:
-                        # Capture M3U changes after refresh. Pass the freshly
-                        # fetched account + the run-level channel-group list to
-                        # avoid redundant fetches inside capture_m3u_changes.
-                        self._set_progress(current_item=f"Capturing changes for {account_name}...")
-                        capture_account_data = (
-                            current_account if timestamp_moved or assumed_complete else None
+                        logger.info(
+                            "[%s] %s refresh complete in %.1fs",
+                            self.task_id, account_name, wait.elapsed,
                         )
-                        await capture_m3u_changes(
-                            account_id,
-                            account_name,
-                            dispatcharr_updated_at=latest_updated,
-                            account_data=capture_account_data,
-                            all_channel_groups=all_channel_groups,
-                        )
+
+                    # Capture M3U changes after refresh. Pass the finished
+                    # account + the run-level channel-group list to avoid
+                    # redundant fetches inside capture_m3u_changes.
+                    self._set_progress(current_item=f"Capturing changes for {account_name}...")
+                    change_set = await capture_m3u_changes(
+                        account_id,
+                        account_name,
+                        dispatcharr_updated_at=account_refresh_timestamp(wait.account),
+                        account_data=wait.account,
+                        all_channel_groups=all_channel_groups,
+                    )
+                    if change_set:
+                        # Capture now records the FINISHED account's timestamp,
+                        # which is what the change monitor compares against, so
+                        # the monitor no longer recaptures these changes and
+                        # sends their immediate digest. Send it here, as the
+                        # monitor does: only when changes were found.
+                        try:
+                            await send_immediate_digest(account_id)
+                        except Exception as e:
+                            logger.warning(
+                                "[%s] Failed to send immediate digest for %s: %s",
+                                self.task_id, account_name, e,
+                            )
 
                     success_count += 1
                     refreshed.append(account_name)
