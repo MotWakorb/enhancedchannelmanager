@@ -245,6 +245,20 @@
   font-weight: var(--type-body-weight);
 }
 
+/* bead 2vv9i: the Review step renders in a ~355px rail. width:100% alone made
+   the 5-6 column table squeeze to the rail and clip "Best candidate". The
+   min-width gives each column room, so the table overflows its wrap and the
+   wrap (overflow-x: auto above) scrolls instead. The wrap is a focusable named
+   region, so the scroll is reachable by keyboard. */
+.event-sync-table-wrap table {
+  min-width: 44rem;
+}
+
+.event-sync-table-wrap:focus-visible {
+  outline: 2px solid var(--button-primary-bg);
+  outline-offset: 2px;
+}
+
 /* Meta role. 12px -> 11px. */
 .event-sync-candidates caption {
   caption-side: top;

@@ -34,6 +34,13 @@ link for depth.
 
    ![Create Event Sync Rule wizard on the Scope step, showing Basic Information fields and the live "WHAT THIS RULE WILL DO" / Preview panel](../../images/user_guide/channel-pipeline/2-event-sync-scope-step.png)
 
+   The Scope step also has an optional **Active date window** (start and end
+   date, in UTC). Leave both blank for a rule that is always active. If the
+   end date is before the start date, both fields are flagged as invalid with
+   a message, and Save returns you to the **End date** field on this step from
+   any other step. The **Review** step lists the window as **Active window**,
+   with a back arrow that returns to it.
+
 4. Move through **Matching** (parse patterns, the shipped defaults cover
    most provider name shapes) and **Behavior** (leave auto-run off for your
    first rule), then click **Preview matches** on the **Review** step.
