@@ -477,19 +477,43 @@ Three shapes let a size hide even when someone has clearly thought about it:
   an `<h2>` had a 24px glyph beside an 18px title. When one rule enumerates two
   equivalent selectors, the rules that qualify it must enumerate both.
 
-**The base rule was deliberately not restructured.** Wrapping it as
-`:where(.material-icons)` would let every single-class override win as written
-and would permanently kill the trap. It is the honest fix and it should
-happen. It was rejected *for this pass* because the blast radius is measured
-and large: **33 single-class `font-size` rules on icon co-classes exist
-app-wide**, all currently dormant, and only 11 of them were in this pass's
-measured scope. The other 22 would have started rendering silently, at values
-authored blind and never once observed (`.drop-icon` 36px,
-`.error-boundary-icon` 40px, three banner icons at 1.625rem), on routes this
-pass does not measure. Turning a measured 146-element change into an
-unmeasured 22-rule change is the same "declared is not rendered" failure
-running the other way. Do it as its own pass, behind its own route-wide
-measurement.
+**The base rule is now restructured (bead `enhancedchannelmanager-3vjk2`).**
+The 7bsxj pass deliberately left it, because the blast radius was unmeasured.
+3vjk2 measured it and then moved *only* `font-size: 24px` into
+`:where(.material-icons)` (specificity 0), so an ordinary single-class override
+on an icon co-class wins as written and the trap above no longer exists for
+`font-size`. The glyph-rendering declarations (`font-family`, `display`,
+`width`, `line-height`, ...) stay in the plain `.material-icons` rule on
+purpose: a same-shaped override of those has never been measured.
+`cssAudits/materialIconsBase.audit.test.ts` pins this. `:where()` on the
+*consumer* side still does not help; the base is what is at zero.
+
+What the change did, measured on the real built CSS in Chromium (31
+single-class `font-size` rules sit on icon co-classes today: 27 plain, 4 with
+`!important` that never lost):
+
+- **Production page order** (`index.css` is linked first, lazy route chunks load
+  after it): the 23 rules that live in a lazy chunk (Settings, Channel Pipeline,
+  M3U Manager, EPG Manager, Logo Manager) already won on source order, so they do
+  not move. **Four rules in the entry chunk lose to the base** and now render:
+  `.drag-overlay-icon` 24 to 20px, `.auto-rename-arrow` 24 to 16px,
+  `.irreversible-action-notice-icon` 24 to 20px, `.immediate-action-note-icon`
+  (non-compact) 24 to 18px.
+- **Dev server and the modal harness** load `index.css` after component
+  stylesheets, so all 27 were dormant there. That order difference is why the
+  bead measured them as dormant and the production build mostly did not: the
+  rendered size of these icons depended on which stylesheet loaded last. After
+  the change both orders agree.
+- Three rules never take effect before or after, and are left alone:
+  `.drop-icon` 36px in `LogoModal.css` is shadowed by `.drop-zone .drop-icon`
+  (64px, `--icon-empty`); `.immediate-action-note-icon` in the compact variant
+  is shadowed by `.immediate-action-note--compact .immediate-action-note-icon`
+  (15px); `.rcs-outcome-icon` and `.restore-progress-icon` say `1.5rem`, which is
+  the 24px they already rendered.
+
+A banner hero glyph at `1.625rem` (26px) is deliberate and off the icon scale,
+per the comment on `.backup-schedule-banner-icon`; do not remap it to
+`--icon-status` without a PO decision.
 
 ### Rollout status
 

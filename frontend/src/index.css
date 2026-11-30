@@ -287,6 +287,20 @@ label:has(input[type="radio"]) {
   align-content: center;
 }
 
+/* The 24px default is the ONLY declaration here at specificity zero, so any
+   ordinary single-class override on an icon co-class
+   (`<span class="material-icons foo">` + `.foo { font-size }`) wins on
+   specificity instead of tying at (0,1,0) and losing on source order. It used
+   to sit in the rule below; 27 such rules were dormant (bead
+   enhancedchannelmanager-3vjk2, docs/css_guidelines.md "Icon sizes").
+   Only font-size moved: the other declarations below stay at (0,1,0), because
+   a same-shaped override of display, width or line-height has never been
+   measured and would otherwise start applying too. A `:where()` on the
+   CONSUMER side does not help; it is this base that has to be zero. */
+:where(.material-icons) {
+  font-size: 24px;
+}
+
 .material-icons {
   display: inline-block;
   width: 1em;
@@ -294,7 +308,6 @@ label:has(input[type="radio"]) {
   font-family: "Material Icons";
   font-weight: normal;
   font-style: normal;
-  font-size: 24px;
   line-height: 1;
   letter-spacing: normal;
   text-transform: none;
