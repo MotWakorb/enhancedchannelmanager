@@ -871,6 +871,7 @@ class StreamProber:
             await journal_residue.alert_unwritten(
                 journal_unwritten, context="smart sort after probe",
                 log_tag="STREAM-PROBE-SORT", source="stream_probe",
+                alert_category="probe_failures",
             )
 
         try:
@@ -3411,6 +3412,7 @@ class StreamProber:
             context="smart sort after probe",
             log_tag="STREAM-PROBE-SORT",
             source="stream_probe",
+            alert_category="probe_failures",
         )
         self._probe_journal_unwritten = 0
 

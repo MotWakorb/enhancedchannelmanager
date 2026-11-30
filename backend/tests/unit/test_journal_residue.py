@@ -11,6 +11,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 import journal_residue as jr
+from tests._alert_dispatch_harness import alert_dispatch  # noqa: F401 -- fixture
 
 
 @pytest.mark.parametrize(
@@ -81,17 +82,63 @@ def test_amend_alert_by_states_the_batch_count_once():
 @pytest.mark.asyncio
 async def test_alert_unwritten_raises_one_alert_for_a_batch_and_none_inside_a_run():
     notify = AsyncMock()
+    kwargs = {"context": "c", "log_tag": "T", "source": "s", "alert_category": "probe_failures"}
     with patch("services.notification_service.create_notification_internal", notify):
-        assert await jr.alert_unwritten(7, context="c", log_tag="T", source="s") is True
-        assert await jr.alert_unwritten(0, context="c", log_tag="T", source="s") is False
+        assert await jr.alert_unwritten(7, **kwargs) is True
+        assert await jr.alert_unwritten(0, **kwargs) is False
         _residue, token = jr.open_run()
         try:
-            assert await jr.alert_unwritten(3, context="c", log_tag="T", source="s") is False
+            assert await jr.alert_unwritten(3, **kwargs) is False
         finally:
             jr.close_run(token)
     notify.assert_awaited_once()
     assert notify.await_args.kwargs["notification_type"] == "warning"
     assert notify.await_args.kwargs["message"].startswith("7 Journal row(s)")
+    assert notify.await_args.kwargs["alert_category"] == "probe_failures"
+
+
+def test_alert_unwritten_requires_an_explicit_category():
+    """#1027 review finding 7: an alert raised with no category is filed under
+    "other", so per-destination routing could not place it. Every caller now
+    names one."""
+    import inspect
+
+    parameter = inspect.signature(jr.alert_unwritten).parameters["alert_category"]
+    assert parameter.kind is inspect.Parameter.KEYWORD_ONLY
+    assert parameter.default is inspect.Parameter.empty
+
+
+@pytest.mark.asyncio
+async def test_unwritten_alert_is_routed_by_its_category(alert_dispatch):
+    """Through the real dispatcher: a destination that opted out of probe
+    alerts does not get the probe batch's journal warning; one that did not,
+    does."""
+    probes_off = "https://discord.com/api/webhooks/1/off"
+    probes_on = "https://discord.com/api/webhooks/2/on"
+    alert_dispatch.add_discord(probes_off, alert_sources='{"probe_failures": {"enabled": false}}')
+    alert_dispatch.add_discord(probes_on)
+
+    from services import notification_service
+
+    dispatches = []
+
+    def _capture(coro):
+        import asyncio
+
+        task = asyncio.ensure_future(coro)
+        dispatches.append(task)
+        return task
+
+    with patch.object(notification_service.asyncio, "create_task", side_effect=_capture):
+        assert await jr.alert_unwritten(
+            2, context="smart sort after probe", log_tag="T",
+            source="stream_probe", alert_category="probe_failures",
+        ) is True
+    for task in dispatches:
+        await task
+    await alert_dispatch.flush()
+
+    assert alert_dispatch.outbox.urls() == [probes_on]
 
 
 def test_there_is_no_per_row_alerting_helper():
@@ -105,5 +152,7 @@ async def test_a_failing_alert_is_logged_not_raised(caplog):
     notify = AsyncMock(side_effect=RuntimeError("store down"))
     with patch("services.notification_service.create_notification_internal", notify), \
          caplog.at_level(logging.ERROR):
-        assert await jr.alert_unwritten(1, context="c", log_tag="T", source="s") is False
+        assert await jr.alert_unwritten(
+            1, context="c", log_tag="T", source="s", alert_category="other",
+        ) is False
     assert any("Could not raise" in r.getMessage() for r in caplog.records)
