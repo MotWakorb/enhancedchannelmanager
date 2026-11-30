@@ -321,6 +321,58 @@ EDITMODE_JOURNAL_ADDED_FILES = frozenset(
 )
 
 
+UX_DECISIONS_CHANGED_FILES = frozenset(
+    {
+        *VERSION_TOUCHPOINTS,
+        "frontend/src/components/settings/MCPSettingsSection.tsx",
+        "frontend/src/components/settings/SettingsSectionHeader.tsx",
+        "frontend/src/components/tabs/JournalTab.css",
+        "frontend/src/components/tabs/JournalTab.test.tsx",
+        "frontend/src/components/tabs/JournalTab.tsx",
+        "frontend/src/components/tabs/SettingsTab.sectionRail.test.tsx",
+        "frontend/src/components/tabs/SettingsTab.tsx",
+        "frontend/src/services/api.ts",
+        "frontend/src/types/journal.ts",
+    }
+)
+
+
+def _before_ux_decisions(manifest):
+    key = "ux_decisions_update"
+    update = manifest[key]
+    assert update["base_commit"] == "ccf0fd4065304ed3328ab6829082f6695c21a499"
+    assert update["bead"] == "enhancedchannelmanager-d2kdg"
+    assert update["version"] == "0.18.2-0122"
+    assert update["previous_manifest_sha256"] == (
+        "e5574fd15a8cef62a7074c55c118b4c4b283440bd366fc08ee248d2b14c859b0"
+    )
+    assert update["added_files"] == []
+    assert set(update["changed_files"]) == UX_DECISIONS_CHANGED_FILES
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1120
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_ux_decisions_update_preserves_exact_prior_manifest(verifier):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_ux_decisions(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert result["ux_decisions_update"] == manifest["ux_decisions_update"]
+
+
 DATA_INTEGRITY_DECISIONS_CHANGED_FILES = frozenset(
     {
         *VERSION_TOUCHPOINTS,
@@ -365,6 +417,7 @@ DATA_INTEGRITY_DECISIONS_ADDED_FILES = frozenset(
 
 
 def _before_data_integrity_decisions(manifest):
+    manifest = _before_ux_decisions(manifest)
     key = "data_integrity_decisions_update"
     update = manifest[key]
     assert update["base_commit"] == "82a12b8bf90bdce2a25b7654ce1d25d3e7fcfdde"
