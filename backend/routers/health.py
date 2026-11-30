@@ -30,6 +30,7 @@ from sqlalchemy import text
 
 from cache import get_cache
 from config import get_settings
+from container_diagnostics import container_metadata
 from database import get_session
 from dispatcharr_client import get_client
 from observability import get_metric
@@ -214,12 +215,21 @@ async def health_check():
     release_channel = os.environ.get("RELEASE_CHANNEL", "latest")
     git_commit = os.environ.get("GIT_COMMIT", "unknown")
 
+    # Classifications only (bead 02w5y): this endpoint is public. Computed once
+    # per process and cached, so the 30s HEALTHCHECK poll costs nothing.
+    try:
+        container = container_metadata()
+    except Exception as exc:  # a diagnostic must never fail the liveness probe
+        logger.warning("[HEALTH] Container diagnostics failed: %s", type(exc).__name__)
+        container = {"config_storage": "unknown", "interpreter": "unknown"}
+
     return {
         "status": "healthy",
         "service": "enhanced-channel-manager",
         "version": version,
         "release_channel": release_channel,
         "git_commit": git_commit,
+        "container": container,
     }
 
 

@@ -48,6 +48,41 @@ class TestHealthCheck:
             assert data["git_commit"] == "abc123"
 
 
+class TestHealthContainerMetadata:
+    """GET /api/health carries container diagnostics (bead 02w5y).
+
+    Classifications only: the endpoint is public, so no path, mount source or
+    environment value may appear in it.
+    """
+
+    @pytest.mark.asyncio
+    async def test_health_includes_container_classifications(self, async_client):
+        import container_diagnostics as cd
+
+        response = await async_client.get("/api/health")
+        container = response.json()["container"]
+        assert set(container) == {"config_storage", "interpreter"}
+        assert container["config_storage"] in cd.CONFIG_STORAGE_LABELS
+        assert container["interpreter"] in cd.INTERPRETER_LABELS
+
+    @pytest.mark.asyncio
+    async def test_health_reports_what_the_diagnostics_module_computed(self, async_client):
+        with patch(
+            "routers.health.container_metadata",
+            return_value={"config_storage": "memory", "interpreter": "other"},
+        ):
+            response = await async_client.get("/api/health")
+        assert response.status_code == 200
+        assert response.json()["container"] == {"config_storage": "memory", "interpreter": "other"}
+
+    @pytest.mark.asyncio
+    async def test_health_stays_200_when_the_diagnostics_module_raises(self, async_client):
+        with patch("routers.health.container_metadata", side_effect=RuntimeError("boom")):
+            response = await async_client.get("/api/health")
+        assert response.status_code == 200
+        assert response.json()["container"] == {"config_storage": "unknown", "interpreter": "unknown"}
+
+
 class TestVersionEndpoint:
     """Tests for GET /api/version (bd-h0wfu).
 

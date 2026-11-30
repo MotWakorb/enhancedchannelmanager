@@ -74,6 +74,56 @@ describe('OperatorDashboard', () => {
     expect(mocks.getM3UChangesSummary).toHaveBeenCalledTimes(1);
   });
 
+  // bead 02w5y: persistence and interpreter diagnostics reach the ECM service
+  // card from /api/health's `container` object, as classifications only.
+  describe('ECM service card container diagnostics', () => {
+    const withContainer = (container?: { config_storage: string; interpreter: string }) => {
+      const p = props();
+      p.health = { ...p.health, value: { ...p.health.value!, ...(container ? { container } : {}) } as never };
+      return p;
+    };
+    const serviceCard = () => screen.getByRole('heading', { name: 'ECM service' }).closest('article')!;
+
+    it.each([
+      ['memory', /config.*in memory.*lost.*restart/i],
+      ['layer', /not on a mounted volume.*lost.*recreated/i],
+    ])('warns when config storage is %s, keeping the version visible', (config_storage, message) => {
+      render(<OperatorDashboard {...withContainer({ config_storage, interpreter: 'image_venv' })} />);
+      const card = serviceCard();
+      expect(within(card).getByText(message)).toBeVisible();
+      expect(card.querySelector('.dashboard-card-status')).toHaveClass('tone-warn');
+      expect(within(card).getByText(/1\.2\.3/)).toBeVisible();
+    });
+
+    it('says persistence is fine on a mounted volume, with no warning', () => {
+      render(<OperatorDashboard {...withContainer({ config_storage: 'volume', interpreter: 'image_venv' })} />);
+      const card = serviceCard();
+      expect(within(card).getByText(/config on a mounted volume/i)).toBeVisible();
+      expect(card.querySelector('.dashboard-card-status')).toHaveClass('tone-ok');
+    });
+
+    it('says so, without alarm, when storage could not be checked', () => {
+      render(<OperatorDashboard {...withContainer({ config_storage: 'unknown', interpreter: 'image_venv' })} />);
+      const card = serviceCard();
+      expect(within(card).getByText(/could not be checked/i)).toBeVisible();
+      expect(card.querySelector('.dashboard-card-status')).not.toHaveClass('tone-warn');
+    });
+
+    it('flags an interpreter outside the image environment', () => {
+      render(<OperatorDashboard {...withContainer({ config_storage: 'volume', interpreter: 'other' })} />);
+      const card = serviceCard();
+      expect(within(card).getByText(/not running in the image.s python environment/i)).toBeVisible();
+      expect(card.querySelector('.dashboard-card-status')).toHaveClass('tone-warn');
+    });
+
+    it('renders as before when an older backend sends no container object', () => {
+      render(<OperatorDashboard {...withContainer()} />);
+      const card = serviceCard();
+      expect(within(card).getByText('Loaded this session')).toBeVisible();
+      expect(card.querySelector('.dashboard-card-status')).toHaveClass('tone-ok');
+    });
+  });
+
   it('retries only the failed half of the lineup snapshot', async () => {
     const user = userEvent.setup();
     const dashboardProps = props();

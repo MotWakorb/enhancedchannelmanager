@@ -110,18 +110,57 @@ const loadJournal = async (): Promise<CardData> => {
   };
 };
 
+/**
+ * Operator-voice reading of /api/health's `container` classifications (bead
+ * 02w5y). `warnings` need action; `note` is a neutral line. Absent data (an
+ * older backend) says nothing rather than guessing.
+ */
+function describeContainer(container: api.HealthResponse['container']): { warnings: string[]; note: string } {
+  const warnings: string[] = [];
+  let note = '';
+  if (!container) return { warnings, note };
+  switch (container.config_storage) {
+    case 'memory':
+      warnings.push('Config is in memory and is lost on every restart. Mount a volume at the config directory.');
+      break;
+    case 'layer':
+      warnings.push('Config is not on a mounted volume and is lost when the container is recreated. Mount a volume at the config directory.');
+      break;
+    case 'unknown':
+      note = 'Config storage could not be checked';
+      break;
+    case 'volume':
+      note = 'Config on a mounted volume';
+      break;
+  }
+  if (container.interpreter === 'other') {
+    warnings.push('ECM is not running in the image’s Python environment.');
+  }
+  return { warnings, note };
+}
+
 export function OperatorDashboard({ health, channels, streams, providers }: OperatorDashboardProps) {
   const changes = useRemoteCard(loadChanges, cardMeta.changes.label);
   const tasks = useRemoteCard(loadTasks, cardMeta.tasks.label);
   const journal = useRemoteCard(loadJournal, cardMeta.journal.label);
   const healthData = health.value;
+  const serviceCard = (data: api.HealthResponse): CardData => {
+    const base = `${data.service || 'ECM'} ${data.version || 'Version unavailable'}${data.release_channel ? ` · ${data.release_channel}` : ''}`;
+    const healthy = /^(ok|okay|healthy|up|running)$/i.test(data.status ?? '');
+    const { warnings, note } = describeContainer(data.container);
+    // A warning takes the status line, where the eye lands, and the version
+    // moves down to the freshness line: it is still on the card, not lost.
+    return {
+      value: data.status || 'Unknown',
+      status: warnings.length > 0 ? warnings.join(' ') : base,
+      freshness: warnings.length > 0 ? `${base} · Loaded this session`
+        : `Loaded this session${note ? ` · ${note}` : ''}`,
+      tone: !healthy || warnings.length > 0 ? 'warn' : 'ok',
+    };
+  };
   const states: Record<CardId, CardState> = {
-    service: health.state === 'success' && healthData ? { kind: 'success', data: {
-      value: healthData.status || 'Unknown',
-      status: `${healthData.service || 'ECM'} ${healthData.version || 'Version unavailable'}${healthData.release_channel ? ` · ${healthData.release_channel}` : ''}`,
-      freshness: 'Loaded this session',
-      tone: /^(ok|okay|healthy|up|running)$/i.test(healthData.status ?? '') ? 'ok' : 'warn',
-    } } : health.state === 'loading' ? { kind: 'loading' } : asError(health.state),
+    service: health.state === 'success' && healthData ? { kind: 'success', data: serviceCard(healthData) }
+      : health.state === 'loading' ? { kind: 'loading' } : asError(health.state),
     lineup: channels.state === 'loading' || streams.state === 'loading' ? { kind: 'loading' }
       : channels.state !== 'success' ? asError(channels.state)
       : streams.state !== 'success' ? asError(streams.state)

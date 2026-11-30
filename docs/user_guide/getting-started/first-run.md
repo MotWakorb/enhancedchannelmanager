@@ -74,6 +74,15 @@ The line that matters most on a first run is the config-persistence check:
   way. Check your compose file or `docker inspect` for a `/config` mount
   yourself.
 
+You do not have to read the container logs to find out. The **ECM service**
+card on the Dashboard shows the same facts once ECM is running: a warning
+("Config is in memory and is lost on every restart" or "Config is not on a
+mounted volume and is lost when the container is recreated") when the config
+directory is not persistent, "Config on a mounted volume" when it is, and
+"Config storage could not be checked" when the mount table is unreadable. It
+also warns when ECM is not running in the image's own Python environment. The
+card shows only these classifications, never a path or an environment value.
+
 **Result:** the container logs "All preflight checks passed!" and starts
 listening. If a check fails instead (not just the config-persistence
 warning, but an actual `✗` line), the container exits and does not start; see
