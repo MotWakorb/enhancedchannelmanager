@@ -2999,16 +2999,19 @@ export function SettingsTab({ onSaved, onThemeChange, channelProfiles = [], onPr
       </div>
 
       </fieldset>
-      <div className="settings-section">
+      {/* The id is pinned to its pre-rename value (bead 70u0r.5): the rail slugs
+          an unpinned id from the label, so renaming the heading would kill
+          every shared ?section= link to this section. */}
+      <div className="settings-section" data-section-id="settings-appearance-section-notifications">
         <div className="settings-section-header">
           <span className="material-icons">notifications</span>
-          <h3>Notifications</h3>
+          <h3>Toast Notifications</h3>
         </div>
 
         <p className="form-hint" style={{ marginBottom: '1rem' }}>
           ECM displays toast notifications for important events like task completions,
           errors, and system messages. Notification history is accessible via the bell
-          icon in the header. Configure alert methods in Settings → Alert Methods to
+          icon in the header. Configure alert methods in Settings → Notification Settings to
           receive notifications via Discord, Telegram, or email.
         </p>
 

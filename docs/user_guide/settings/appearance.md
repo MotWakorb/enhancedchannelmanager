@@ -115,7 +115,7 @@ URL logs stay suppressed even at DEBUG level to protect provider path/query toke
 ### Clear old toast notifications
 
 1. Go to **Settings → Appearance**.
-2. Under **Notifications**, click **Clear Read** to remove read
+2. Under **Toast Notifications**, click **Clear Read** to remove read
    notifications from the history, or **Clear All** to remove all of them.
 
 **Result:** The bell-icon notification history reflects the change
