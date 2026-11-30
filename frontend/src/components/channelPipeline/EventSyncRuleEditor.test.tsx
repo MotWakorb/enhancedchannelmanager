@@ -120,6 +120,9 @@ describe('EventSyncRuleEditor', () => {
       stubGroupSettings({ 1: true, 2: false });
       render(<EventSyncRuleEditor rule={EXISTING_RULE} onSave={vi.fn()} onCancel={vi.fn()} />);
 
+      // The threshold lives on step 2 (Matching); a `hidden` step cannot take
+      // focus (jsdom >= 30 enforces display:none ancestors, as browsers do).
+      await goToStep(user, 2);
       await user.click(screen.getByText('Score threshold'));
       const input = screen.getByLabelText(/attach threshold/i);
       await user.clear(input);
@@ -136,6 +139,9 @@ describe('EventSyncRuleEditor', () => {
       stubGroupSettings({ 1: true, 2: false });
       render(<EventSyncRuleEditor rule={EXISTING_RULE} onSave={vi.fn()} onCancel={vi.fn()} />);
 
+      // The threshold lives on step 2 (Matching); a `hidden` step cannot take
+      // focus (jsdom >= 30 enforces display:none ancestors, as browsers do).
+      await goToStep(user, 2);
       await user.click(screen.getByText('Score threshold'));
       const input = screen.getByLabelText(/attach threshold/i);
       await user.clear(input);
@@ -152,6 +158,9 @@ describe('EventSyncRuleEditor', () => {
       const onSave = vi.fn();
       render(<EventSyncRuleEditor rule={EXISTING_RULE} onSave={onSave} onCancel={vi.fn()} />);
 
+      // The threshold lives on step 2 (Matching); a `hidden` step cannot take
+      // focus (jsdom >= 30 enforces display:none ancestors, as browsers do).
+      await goToStep(user, 2);
       await user.click(screen.getByText('Score threshold'));
       const input = screen.getByLabelText(/attach threshold/i);
       await user.clear(input);
@@ -1055,7 +1064,9 @@ describe('EventSyncRuleEditor', () => {
       const onSave = vi.fn();
       render(<EventSyncRuleEditor rule={apiRule} onSave={onSave} onCancel={vi.fn()} />);
 
-      // Edit the first custom shared pattern's title regex.
+      // Edit the first custom shared pattern's title regex (step 2, Matching;
+      // a field on a `hidden` step cannot take focus).
+      await goToStep(user, 2);
       await user.click(screen.getByText('Custom shared pattern (regex fallback)'));
       const titleInput = screen.getAllByLabelText('Title pattern')
         .find(el => el.id.includes('-custom-title'))!;
@@ -1087,6 +1098,7 @@ describe('EventSyncRuleEditor', () => {
       const onSave = vi.fn();
       render(<EventSyncRuleEditor rule={apiRule} onSave={onSave} onCancel={vi.fn()} />);
 
+      await goToStep(user, 2);
       await user.click(screen.getByText('Per-group pattern overrides'));
       // Open the secondary group's override editor and change its title.
       await user.click(screen.getByText(/Secondary Events/, { selector: 'summary' }));
@@ -1112,6 +1124,7 @@ describe('EventSyncRuleEditor', () => {
       stubGroupSettings({ 1: true, 2: false });
       render(<EventSyncRuleEditor rule={apiRule} onSave={vi.fn()} onCancel={vi.fn()} />);
 
+      await goToStep(user, 2);
       await user.click(screen.getByText('Custom shared pattern (regex fallback)'));
       const sharedIndicator = screen.getByTestId('custom-shared-extras');
       expect(sharedIndicator).toHaveTextContent(/preserved as saved/i);
@@ -1130,6 +1143,7 @@ describe('EventSyncRuleEditor', () => {
       const onSave = vi.fn();
       render(<EventSyncRuleEditor rule={EXISTING_RULE} onSave={onSave} onCancel={vi.fn()} />);
 
+      await goToStep(user, 2);
       await user.click(screen.getByText('Custom shared pattern (regex fallback)'));
       const customTitle = screen.getAllByLabelText('Title pattern')
         .find(el => el.id.includes('-custom-title'))!;

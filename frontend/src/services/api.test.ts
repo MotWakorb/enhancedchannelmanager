@@ -1253,8 +1253,12 @@ describe('API Service', () => {
 
   describe('importChannelsFromCSV', () => {
     it('imports channels from CSV file', async () => {
+      // Read the raw multipart body: parsing it back with formData() hangs on
+      // Node 24 once jsdom's File/Blob shadow Node's (with jsdom 29 too).
+      let uploaded = '';
       server.use(
-        http.post('/api/channels/import-csv', () => {
+        http.post('/api/channels/import-csv', async ({ request }) => {
+          uploaded = await request.text();
           return HttpResponse.json({
             success: true,
             channels_created: 3,
@@ -1273,6 +1277,10 @@ describe('API Service', () => {
       );
       const result = await importChannelsFromCSV(csvFile);
 
+      // The multipart body carries the file itself, not a placeholder.
+      expect(uploaded).toContain('name="file"; filename="test.csv"');
+      expect(uploaded).toContain('Content-Type: text/csv');
+      expect(uploaded).toContain('\r\n\r\nchannel_number,name\n101,ESPN HD\r\n');
       expect(result.success).toBe(true);
       expect(result.channels_created).toBe(3);
       expect(result.groups_created).toBe(1);

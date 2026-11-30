@@ -1020,7 +1020,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "fddd634aed100989df20a3248169cc1b89e285ebe9f00a2cad138d5bd023002b",
+      "sha256": "7fa5d7a9bf32b8eb03255f9b96da048c4dc28956071db2e0660c21f6752b06c6",
       "type": "file"
     },
     {
@@ -1152,7 +1152,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "be1f8fb8534d684046c6f1debe8e442915fb89cbf5f69731e0b927c5f77cf93c",
+      "sha256": "20404fdaf8c29eca5a07f1068d5895730320cc769c205913c6385941950df537",
       "type": "file"
     },
     {
@@ -1854,13 +1854,13 @@
     {
       "executable": false,
       "path": "frontend/package-lock.json",
-      "sha256": "3da2778ee15e170b9f0f997cc6536acbd41f3dd7907318cbffebc946d7db67ee",
+      "sha256": "18e4a2a34484844034aa5174fd3b96ddd95467aed8b224d194fb21be822faf7c",
       "type": "file"
     },
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "2e89b7a6295ecf491072968d9243449212d593934f0a45683b70a28d2a2f7559",
+      "sha256": "eab37f74571a051c86139d4826d4f593c2a8260f2a5c62c2eef74cc24026dad1",
       "type": "file"
     },
     {
@@ -3876,7 +3876,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/channelPipeline/EventSyncRuleEditor.test.tsx",
-      "sha256": "4655f5a8ed998c577a78fab5817b56706ebb0908eedd4c36c975afdcace385a8",
+      "sha256": "fc3df5fad2bd0ed8e390b21b71d8e781b80691bf1057ad96112ce64067c876e5",
       "type": "file"
     },
     {
@@ -5502,7 +5502,7 @@
     {
       "executable": false,
       "path": "frontend/src/services/api.test.ts",
-      "sha256": "ee507b08fca93ec2e41278578630c03c3d80b7eef89592c843c4eee0988d8228",
+      "sha256": "a75ace53523dede1cb80f2cfeccad573c8905b73c92d958f9888d89f584b3243",
       "type": "file"
     },
     {
@@ -5645,6 +5645,18 @@
     },
     {
       "executable": false,
+      "path": "frontend/src/test/jsdomBlobBridge.test.ts",
+      "sha256": "c4d8ad772c9c0879325cf87f3e0108c29b934a3643c1fcf380050c8669109149",
+      "type": "file"
+    },
+    {
+      "executable": false,
+      "path": "frontend/src/test/jsdomBlobBridge.ts",
+      "sha256": "21bf99f59fbe3c64275f8ff2b49a91a315f61ace0cb666a1aa5983e3ffb28d42",
+      "type": "file"
+    },
+    {
+      "executable": false,
       "path": "frontend/src/test/mocks/ffmpegHandlers.ts",
       "sha256": "41dfcc0ffa2d78c18bba8aeeebb409fe729c148f8b0071f9275451c1ddf2b0f8",
       "type": "file"
@@ -5670,7 +5682,7 @@
     {
       "executable": false,
       "path": "frontend/src/test/setup.ts",
-      "sha256": "548d9f0fe1d79a65db73cf5289daed29e30d400b5803f1e0d295a9767a25c1b3",
+      "sha256": "e1d774a6f07b44ed7d3204f3c9e9a9532e475362da598b5661ed7f571bea1248",
       "type": "file"
     },
     {
@@ -7906,5 +7918,25 @@
     "previous_manifest_sha256": "4c5fcccde9873143a78f0fa5ca6c957fe10adf9b474d5370c0fdbad135103e90",
     "scope": "Request bodies are size-limited before parsing, YAML parses run off the event loop, and a failed Emby clear-logos job no longer returns raw exception text (enhancedchannelmanager-d5ck7, enhancedchannelmanager-yx2pn, enhancedchannelmanager-f88y3.7, the new backend/request_body_limit.py, backend/main.py, backend/emby_client.py, backend/pipeline_yaml_editor.py, backend/tasks/dbas_restore.py, and the routers backend/routers/backup.py, backend/routers/channel_pipeline.py, backend/routers/dummy_epg.py, backend/routers/emby.py, backend/routers/normalization.py and backend/routers/tags.py); the version touchpoints move; the docs, the backend tests, the CHANGELOG and the SBOM are outside the inventoried trees.",
     "version": "0.18.2-0124"
+  },
+  "node22_jsdom31_update": {
+    "added_files": [
+      "frontend/src/test/jsdomBlobBridge.test.ts",
+      "frontend/src/test/jsdomBlobBridge.ts"
+    ],
+    "base_commit": "fd481ba63c1079b6e5ad28a2ac99f590c73ae890",
+    "bead": "enhancedchannelmanager-4ba6m",
+    "changed_files": {
+      "backend/main.py": "fddd634aed100989df20a3248169cc1b89e285ebe9f00a2cad138d5bd023002b",
+      "backend/routers/backup.py": "be1f8fb8534d684046c6f1debe8e442915fb89cbf5f69731e0b927c5f77cf93c",
+      "frontend/package-lock.json": "3da2778ee15e170b9f0f997cc6536acbd41f3dd7907318cbffebc946d7db67ee",
+      "frontend/package.json": "2e89b7a6295ecf491072968d9243449212d593934f0a45683b70a28d2a2f7559",
+      "frontend/src/components/channelPipeline/EventSyncRuleEditor.test.tsx": "4655f5a8ed998c577a78fab5817b56706ebb0908eedd4c36c975afdcace385a8",
+      "frontend/src/services/api.test.ts": "ee507b08fca93ec2e41278578630c03c3d80b7eef89592c843c4eee0988d8228",
+      "frontend/src/test/setup.ts": "548d9f0fe1d79a65db73cf5289daed29e30d400b5803f1e0d295a9767a25c1b3"
+    },
+    "previous_manifest_sha256": "ee58128abf265cec11dfa981e28b4362973ebcb2c711236792dedefdf6e3f765",
+    "scope": "The Docker frontend builder moves to Node 22 and the frontend tests run on jsdom 31.0.1 with @testing-library/jest-dom 7.0.1 (enhancedchannelmanager-4ba6m: frontend/package.json, frontend/package-lock.json, the frontend test files frontend/src/components/channelPipeline/EventSyncRuleEditor.test.tsx and frontend/src/services/api.test.ts, frontend/src/test/setup.ts, and the new frontend/src/test/jsdomBlobBridge.ts with its test); the version touchpoints move; the Dockerfiles, the docs, the backend tests, the CHANGELOG and the SBOM are outside the inventoried trees.",
+    "version": "0.18.2-0125"
   }
 }
