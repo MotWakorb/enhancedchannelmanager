@@ -164,7 +164,7 @@ import {
   type StorageState,
   type Theme,
 } from './fixtures/css-guard'
-import type { Page } from '@playwright/test'
+import type { BrowserContext, Page } from '@playwright/test'
 
 /** WCAG 1.4.3 / 1.4.11 floors. */
 const FLOORS = { normal: 4.5, large: 3.0, glyph: 3.0 } as const
@@ -196,6 +196,23 @@ const EXCLUDED_ANCESTORS: readonly string[] = ['.sr-only', '.visually-hidden']
  */
 const DASHBOARD: RouteSpec = { id: 'dashboard', root: '.operator-dashboard' }
 const ROUTES: readonly RouteSpec[] = [DASHBOARD, ...PRIMARY_ROUTES]
+
+/**
+ * `CONTRAST_AA_ROUTES=dashboard,m3u-manager,epg-manager` walks only those
+ * routes. The full walk needs a live ECM (Channel Manager's `.channels-pane`
+ * never mounts on a backend-less preview build, bead `enhancedchannelmanager-2lw25`),
+ * so this is how the routes whose data is PINNED by `seedSources` can be run
+ * on `E2E_EXACT_BUILD=true` with no backend at all. It is partial evidence, not
+ * the gate: an allowlist entry for a route that was not walked is neither
+ * stale nor missing, so it is skipped rather than judged. Unset, every route is
+ * walked and nothing is skipped.
+ */
+const ROUTE_FILTER = (process.env.CONTRAST_AA_ROUTES ?? '')
+  .split(',')
+  .map((id) => id.trim())
+  .filter(Boolean)
+const WALKED_ROUTES: readonly RouteSpec[] =
+  ROUTE_FILTER.length > 0 ? ROUTES.filter((route) => ROUTE_FILTER.includes(route.id)) : ROUTES
 
 /** The PO's minimum supported viewport, then the common desktop size. */
 const VIEWPORTS = [
@@ -247,6 +264,118 @@ const FORCE_RENDER: ReadonlyArray<{ parent: string; html: string }> = [
   { parent: '.notification-bell', html: '<span class="notification-badge">7</span>' },
 ]
 
+/**
+ * SEEDED DATA STATE (bead `enhancedchannelmanager-wwhhl`, PO decision
+ * 2026-08-19: "ratify the exemption AND seed the guard").
+ *
+ * This spec used to measure whatever the served instance happened to hold. On
+ * an instance with zero M3U accounts and zero EPG sources the M3U Manager and
+ * EPG Manager render their empty states, and the 64px `add` glyph on the
+ * `.empty-state > .btn-primary` failed the glyph floor in all three themes
+ * (plus the Dashboard's warn-tone glyph in light). An instance WITH sources
+ * never rendered any of it, so the guard's verdict was a function of instance
+ * data, not of the code under test: green on one machine, red on another, and
+ * a real empty-state regression invisible behind a populated instance.
+ *
+ * Now the two source lists are PINNED, per context, before the first
+ * navigation. Nothing is written to the instance; the browser is simply told
+ * what `GET /api/providers` and `GET /api/epg/sources` return. Two states:
+ *
+ *   EMPTY      both lists `[]`. The empty states render DELIBERATELY, the
+ *              Dashboard's Sources card is `warn`, and the allowlist entries
+ *              for them are therefore NOT `dataDependent`: if the empty state
+ *              stops rendering, MISSING fires.
+ *   POPULATED  one account and one source. The data-bearing layout is measured
+ *              for NEW violations, which the empty walk cannot see.
+ *
+ * Only GET is answered; every other method falls through, so a write the app
+ * attempts still fails loudly instead of being swallowed. Everything else (the
+ * channel and stream counts, health, tasks) is still the instance's own, which
+ * is why the other routes are not pinned: nothing else in this allowlist
+ * depends on them.
+ */
+interface SeededSources {
+  providers: ReadonlyArray<Record<string, unknown>>
+  epgSources: ReadonlyArray<Record<string, unknown>>
+}
+
+const SEED_EMPTY: SeededSources = { providers: [], epgSources: [] }
+
+const SEED_POPULATED: SeededSources = {
+  providers: [
+    {
+      id: 1,
+      name: 'Seeded provider',
+      server_url: 'http://seed.invalid/playlist.m3u',
+      file_path: null,
+      server_group: null,
+      max_streams: 5,
+      is_active: true,
+      created_at: '2026-01-01T00:00:00Z',
+      updated_at: null,
+      user_agent: null,
+      profiles: [],
+      locked: false,
+      channel_groups: [],
+      refresh_interval: 24,
+      custom_properties: null,
+      account_type: 'STD',
+      username: null,
+      status: 'success',
+    },
+  ],
+  epgSources: [
+    {
+      id: 1,
+      name: 'Seeded guide',
+      source_type: 'xmltv',
+      url: 'http://seed.invalid/guide.xml',
+      api_key: null,
+      username: null,
+      is_active: true,
+      file_path: null,
+      refresh_interval: 12,
+      priority: 0,
+      status: 'success',
+      last_message: null,
+      created_at: '2026-01-01T00:00:00Z',
+      updated_at: null,
+      custom_properties: null,
+      epg_data_count: '0',
+    },
+  ],
+}
+
+const seedSources = (seed: SeededSources) => async (context: BrowserContext) => {
+  const answer = (body: unknown) => ({
+    status: 200,
+    contentType: 'application/json',
+    body: JSON.stringify(body),
+  })
+  const get = (pattern: RegExp, body: unknown) =>
+    context.route(pattern, (route) =>
+      route.request().method() === 'GET' ? route.fulfill(answer(body)) : route.fallback())
+  await get(/\/api\/providers(?:\?|$)/, seed.providers)
+  await get(/\/api\/epg\/sources(?:\?|$)/, seed.epgSources)
+  // The M3U Manager loads these with the accounts in ONE Promise.all, so a
+  // failure of either replaces the empty state with a load-error state.
+  await get(/\/api\/m3u\/server-groups(?:\?|$)/, [])
+  if (process.env.E2E_EXACT_BUILD === 'true') {
+    // Backend-less only (see fixtures/css-guard.ts): with no backend,
+    // `/api/settings` fails and the first-run Settings modal opens over every
+    // route. A live run keeps the instance's real settings.
+    await get(/\/api\/settings(?:\?|$)/, {
+      configured: true,
+      default_channel_profile_ids: [],
+      stream_sort_priority: [],
+      stream_sort_enabled: {},
+      m3u_account_priorities: {},
+      custom_network_prefixes: [],
+      hide_auto_sync_groups: false,
+    })
+  }
+}
+
 interface Exception {
   /** Route hash id, or omitted when the site renders on every route. */
   route?: string
@@ -268,6 +397,36 @@ interface Exception {
    * and only for these. A documented admission, not a hiding place.
    */
   dataDependent?: boolean
+  /**
+   * The ratified-decorative premise, made executable: every element this entry
+   * matches must sit in a `button`, `a` or `p` that also carries words besides
+   * the glyph's own ligature text. A decorative exemption is void the moment
+   * the glyph becomes the only affordance, so an icon-only variant FAILS the
+   * run instead of riding the exemption.
+   */
+  accompaniedByText?: boolean
+}
+
+/**
+ * Glyphs matched by an `accompaniedByText` entry that have no words beside
+ * them. Run once per route; the DOM does not change between themes.
+ */
+async function glyphsWithoutText(page: Page, selectors: readonly string[]): Promise<string[]> {
+  return page.evaluate((list) => {
+    const found: string[] = []
+    for (const selector of list) {
+      for (const glyph of Array.from(document.querySelectorAll(selector))) {
+        const holder = glyph.closest('button, a, p')
+        const own = (glyph.textContent || '').trim()
+        const all = (holder?.textContent || '').trim()
+        const words = all.replace(own, '').trim()
+        if (!holder || words.length === 0) {
+          found.push(`${selector} -> "${own}" has no text beside it in ${holder ? holder.tagName.toLowerCase() : 'any button, a or p'}`)
+        }
+      }
+    }
+    return found
+  }, [...selectors])
 }
 
 /**
@@ -320,6 +479,50 @@ interface Exception {
  *     shipped; nothing here is a reason to re-open a settled PO decision.
  */
 const ALLOWLIST: readonly Exception[] = [
+  // ── Dashboard status glyph in the `warn` tone ──────────────────────────
+  // `.dashboard-card-status.tone-warn .material-icons` paints `--warning`
+  // (#f59e0b, deliberately not darkened — it is a fill token, see index.css) on
+  // the light card surface: 1.97 against the 3:1 glyph floor. Dark and
+  // high-contrast pass. With the sources seeded EMPTY the Sources card is `warn`
+  // ("No M3U accounts configured") on every run, which is why this entry is not
+  // `dataDependent`.
+  //
+  // RATIFIED DECORATIVE by the PO on bead enhancedchannelmanager-wwhhl
+  // (2026-08-19), by the SAME rule as `.dashboard-card-icon` below and the
+  // probe-button case above (re-toned, not exempted, because icon-only): the
+  // glyph sits in `p.dashboard-card-status` directly before the status words
+  // ("No M3U accounts configured"), which carry the meaning, so 1.4.11 does not
+  // govern it. CEILING, not a blank cheque: 1.97 is the worst permitted, and
+  // exceeding it is a new violation. VOID CONDITION, enforced by
+  // `accompaniedByText`: if the glyph is ever rendered without words beside it,
+  // or becomes the only difference between two card states, the exemption lapses
+  // and the run fails.
+  //
+  // THE FOURTEEN IN THAT DECISION, as measured on the current tree. The bead
+  // counted 14: twelve were the `add` glyph on `.empty-state > .btn-primary` in
+  // M3U Manager and EPG Manager (2 routes x 3 themes x 2 viewports), the other
+  // two this glyph at both viewports. The twelve NO LONGER REPRODUCE: that glyph
+  // now renders at 16px (`.empty-state button .material-icons`, common.css) in
+  // the button's own text colour — white on #4a4a55 dark, white on #4f46e5 light,
+  // black on #ffff00 high-contrast — so it clears even the 4.5 text floor, and the
+  // 64px illustration above it is `--text-muted` and passes. An exemption entry
+  // for a site that passes would be rejected by the STALE arm on the next run, so
+  // none is added; the ratification is recorded here and nothing about it needs
+  // re-toning. If that glyph ever fails again it is a NEW violation, and the PO's
+  // ruling is the precedent for adding it with a ceiling and `accompaniedByText`.
+  {
+    route: 'dashboard',
+    selector: '.dashboard-card-status.tone-warn .material-icons',
+    worst: { light: 1.97 },
+    bead: 'enhancedchannelmanager-wwhhl',
+    reason:
+      'Status glyph in the warn tone: --warning #f59e0b on the light card, 1.97 vs the 3:1 glyph ' +
+      'floor (dark and high-contrast pass). RATIFIED DECORATIVE by the PO on this bead: it sits ' +
+      'directly before the status words, which carry the meaning. Ceiling 1.97; void if the glyph ' +
+      'ever stands without text (accompaniedByText).',
+    accompaniedByText: true,
+  },
+
   // ── Dashboard per-card identity glyphs ─────────────────────────────────
   // `.dashboard-card-icon` paints `color: var(--dashboard-accent)` on
   // `color-mix(in srgb, var(--dashboard-accent) 16%, transparent)` — again a
@@ -733,20 +936,29 @@ test.describe('every route clears WCAG AA contrast in every theme at both viewpo
     const thinRoutes: string[] = []
     const unresolvable: string[] = []
     const regressions: string[] = []
+    const unaccompanied: string[] = []
     const tallies: EntryTally[] = ALLOWLIST.map(() => ({ matched: 0, failing: {} }))
 
     for (const viewport of VIEWPORTS) {
-      const page = await openApp(browser, storageState, viewport)
+      // EMPTY seed: the empty states render deliberately, whatever the instance holds.
+      const page = await openApp(browser, storageState, viewport, seedSources(SEED_EMPTY))
       // Once per context: hash navigation never reloads, so this survives every
       // route change and keeps applying as later chunks append their own CSS.
       await page.addStyleTag({ content: FREEZE_ANIMATION })
       try {
-        for (const route of ROUTES) {
+        for (const route of WALKED_ROUTES) {
           // Navigate ONCE per route and switch themes in place: a theme is an
           // attribute on <html>, so re-navigating per theme would triple the
           // chunk loads to measure exactly the same DOM.
           await goToRoute(page, route)
           const entries = ALLOWLIST.filter((entry) => !entry.route || entry.route === route.id)
+
+          const labelled = entries.filter((entry) => entry.accompaniedByText).map((entry) => entry.selector)
+          if (labelled.length > 0) {
+            for (const message of await glyphsWithoutText(page, labelled)) {
+              unaccompanied.push(`  ${route.id} / ${viewport.width}x${viewport.height}: ${message}`)
+            }
+          }
 
           for (const theme of THEMES) {
             await setTheme(page, theme)
@@ -814,6 +1026,8 @@ test.describe('every route clears WCAG AA contrast in every theme at both viewpo
 
     const staleEntries: string[] = []
     ALLOWLIST.forEach((entry, index) => {
+      // A filtered run (CONTRAST_AA_ROUTES) cannot judge an entry for a route it skipped.
+      if (entry.route && !WALKED_ROUTES.some((route) => route.id === entry.route)) return
       const tally = tallies[index]
       if (tally.matched === 0) {
         // Nothing matched anywhere. Expected for a data-dependent site on a
@@ -885,6 +1099,17 @@ test.describe('every route clears WCAG AA contrast in every theme at both viewpo
     ).toEqual([])
 
     expect.soft(
+      unaccompanied,
+      unaccompanied.length === 0
+        ? ''
+        : `${unaccompanied.length} exempted glyph(s) lost the words beside them. The decorative ` +
+            `exemption (WCAG 1.4.11 governs graphics that convey information) rests on the glyph ` +
+            `being accompanied by text that carries the meaning; an icon-only glyph is the ` +
+            `affordance itself and the exemption is void. Re-tone it to clear its floor.\n` +
+            `${unaccompanied.join('\n')}`
+    ).toEqual([])
+
+    expect.soft(
       newViolations,
       newViolations.length === 0
         ? ''
@@ -897,6 +1122,52 @@ test.describe('every route clears WCAG AA contrast in every theme at both viewpo
             `remediation notes in frontend/src/index.css, bead enhancedchannelmanager-dlavh). If it is ` +
             `a deliberate, owned exception, add it to ALLOWLIST with the OPEN bead that owns it and the ` +
             `measured ratio.\n${newViolations.join('\n')}`
+    ).toEqual([])
+  })
+
+  // The empty walk above cannot see the data-bearing layout of the three routes
+  // whose empty states are pinned. This is the other half of the seed: the same
+  // routes with one account and one source, where the empty-state exceptions do
+  // not apply and any failure is NEW. No stale or missing arm here — the
+  // allowlist is accounted for by the walk above.
+  test('populated sources: the M3U Manager, EPG Manager and Dashboard layouts clear AA', async ({ browser }) => {
+    test.setTimeout(10 * 60 * 1000)
+    const routes = ROUTES.filter((route) => ['dashboard', 'm3u-manager', 'epg-manager'].includes(route.id))
+    const violations: string[] = []
+    const thin: string[] = []
+    for (const viewport of VIEWPORTS) {
+      const page = await openApp(browser, storageState, viewport, seedSources(SEED_POPULATED))
+      await page.addStyleTag({ content: FREEZE_ANIMATION })
+      try {
+        for (const route of routes) {
+          await goToRoute(page, route)
+          const entries = ALLOWLIST.filter((entry) => !entry.route || entry.route === route.id)
+          for (const theme of THEMES) {
+            await setTheme(page, theme)
+            const scan = await scanRoute(page, entries)
+            const where = `${route.id} / ${theme} / ${viewport.width}x${viewport.height}`
+            if (scan.measured < MIN_TEXT_ELEMENTS) {
+              thin.push(`  ${where}: only ${scan.measured} measurable text element(s)`)
+            }
+            for (const site of scan.sites) {
+              if (site.pass) continue
+              const permitted = site.claimedBy.some(
+                (localIndex) => entries[localIndex].worst[theme] !== undefined
+              )
+              if (!permitted) {
+                violations.push(`  ${where}  ${site.ratio.toFixed(2)} vs ${site.floor}: ${site.signature} "${site.sample}"`)
+              }
+            }
+          }
+        }
+      } finally {
+        await page.context().close()
+      }
+    }
+    expect.soft(thin, `A populated route rendered too little to audit.\n${thin.join('\n')}`).toEqual([])
+    expect.soft(
+      violations,
+      `${violations.length} NEW contrast violation(s) with sources configured.\n${violations.join('\n')}`
     ).toEqual([])
   })
 })

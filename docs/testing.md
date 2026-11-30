@@ -407,6 +407,19 @@ npm run test:css-guard:edit-mode-numbering        # builds + serves the source; 
 npm run test:css-guard:edit-mode-session-restore  # builds + serves the source; NO backend
 ```
 
+**`contrast-aa.spec.ts` pins its data (bead `-wwhhl`).** It no longer measures
+whatever the served instance holds. The M3U account and EPG source lists (and
+`/api/m3u/server-groups`) are answered by the spec itself, per browser context and
+before the first navigation, in two states: EMPTY (the empty states render
+deliberately and the Dashboard Sources card is `warn`) and POPULATED (one account,
+one source). GETs only, nothing is written to the instance. A route subset can be
+run with no backend: `E2E_START_SERVER=true E2E_EXACT_BUILD=true
+CONTRAST_AA_ROUTES=dashboard,m3u-manager,epg-manager npx playwright test
+e2e/contrast-aa.spec.ts --project=chromium`. That is partial evidence; the gate is
+still the full walk against a live ECM, because on a backend-less build the other
+routes render error states (for example Stats' hard-coded `#f87171` "Bad Gateway"
+text, 2.54 in light) that a live instance never shows.
+
 The three Edit Mode guards do not merely *tolerate* the absence of a backend,
 they **refuse** to run with one. Each requires `E2E_EXACT_BUILD=true` and
 `E2E_START_SERVER=true`, which build the checked-out source and serve it on the
