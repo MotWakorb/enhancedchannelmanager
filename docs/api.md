@@ -1039,7 +1039,7 @@ MCP mirror: `list_event_sync_exclusions` / `create_event_sync_exclusion` / `dele
 | `PUT /api/m3u/accounts/{id}` | Update M3U account (full) |
 | `PATCH /api/m3u/accounts/{id}` | Partially update M3U account |
 | `DELETE /api/m3u/accounts/{id}` | Delete M3U account |
-| `POST /api/m3u/upload` | Upload M3U file |
+| `POST /api/m3u/upload` | Upload M3U file. Admin-only when auth is enabled (bead f88y3.8); request body bounded at 512 MiB |
 | `POST /api/m3u/refresh` | Refresh all active M3U accounts |
 | `POST /api/m3u/refresh/{id}` | Refresh a single M3U account |
 | `POST /api/m3u/accounts/{id}/refresh-vod` | Refresh VOD content (XtreamCodes) |
@@ -1443,6 +1443,8 @@ Operator setup: see [`docs/user_guide/integrations/index.md`](user_guide/integra
 | `GET /api/normalization/migration/status` | Get migration status |
 | `POST /api/normalization/migration/run` | Run demo rules migration |
 
+**Authorization (bead `enhancedchannelmanager-f88y3.8`):** every route above that writes (create, update, delete, both reorders, `/import`, `/migration/run`, and the mapping and apply-to-channels routes) requires an admin when authentication is enabled: an anonymous caller gets `401` and an authenticated non-admin gets `403` `Admin access required`. Reads, `/export`, and the compute-only POSTs (`/test`, `/test-batch`, `/normalize`, `/mappings/resolve`) stay open to any authenticated caller. The MCP service principal passes the gate; which routes it can reach is still decided by its capability matrix. With `require_auth` false nothing changes.
+
 `POST /api/normalization/apply-to-channels` computes a diff of "what would change if we applied the current rule set to every existing channel" and, in execute mode, renames or merges per-row according to the caller-supplied `actions[]` array. Guarantees:
 
 - **Admin-gated**: protected by `RequireAdminIfEnabled`; non-admin callers see HTTP 403 when auth is enabled.
@@ -1468,6 +1470,8 @@ See [`docs/normalization.md` §Re-normalize existing channels](normalization.md#
 | `POST /api/tags/test` | Test text against a tag group |
 | `GET /api/tags/export` | Export all tag groups and tags |
 | `POST /api/tags/import` | Import tag groups and tags |
+
+**Authorization (bead `enhancedchannelmanager-f88y3.8`):** the create, update, delete and `/import` routes require an admin when authentication is enabled (`401` anonymous, `403` non-admin). The reads, `/export` and `POST /api/tags/test` stay open to any authenticated caller. The MCP service principal passes the gate, subject to its capability matrix. With `require_auth` false nothing changes.
 
 ## Stream Preview
 
@@ -2071,6 +2075,8 @@ different port or be unavailable during recovery.
 | `GET /api/dummy-epg/profiles/export/yaml` | Export profiles as YAML |
 | `POST /api/dummy-epg/profiles/import/yaml` | Import profiles from YAML |
 | `GET /api/dummy-epg/lint-findings` | Read-only view of saved dummy-EPG templates that fail the current write-time linter (bd-eio04.7) |
+
+**Authorization (bead `enhancedchannelmanager-f88y3.8`):** profile create, update and delete, `/profiles/import/yaml` and `/generate` require an admin when authentication is enabled (`401` anonymous, `403` non-admin). The reads, the XMLTV feeds, the YAML export and both `/preview` routes stay open. The MCP service principal passes the gate, subject to its capability matrix. With `require_auth` false nothing changes.
 
 `POST /api/dummy-epg/preview` accepts the full profile config plus:
 

@@ -723,10 +723,17 @@ async def create_m3u_account(request: Request):
 
 
 @router.post("/upload")
-async def upload_m3u_file(file: UploadFile = File(...)):
+async def upload_m3u_file(
+    file: UploadFile = File(...),
+    _admin=RequireAdminIfEnabled,
+):
     """Upload an M3U file and return the path for use with M3U accounts.
 
     The file is saved to /config/m3u_uploads/ directory.
+
+    Admin-gated (bead enhancedchannelmanager-f88y3.8): the upload writes to the
+    config partition and is read into memory whole, bounded at 512 MiB by the
+    request-body limit (bead d5ck7).
     Returns the full path that can be used as file_path when creating/updating M3U accounts.
     """
     logger.debug("[M3U] POST /api/m3u/upload - filename=%s", file.filename)

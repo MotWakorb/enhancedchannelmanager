@@ -12,6 +12,7 @@ from fastapi import APIRouter, HTTPException
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
+from auth import RequireAdminIfEnabled
 from database import get_session
 from yaml_safety import (
     IMPORT_MAX_CHARS,
@@ -24,6 +25,12 @@ from yaml_safety import (
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/tags", tags=["Tags"])
+
+# Every route that writes takes ``RequireAdminIfEnabled`` (bead
+# enhancedchannelmanager-f88y3.8): tag vocabularies feed the normalization
+# rules that rename channels, so they are admin configuration, not a per-user
+# preference. Reads, the export and ``POST /test`` (which writes nothing) stay
+# open to any authenticated caller. The MCP service principal is admitted.
 
 
 # Request models
@@ -82,7 +89,7 @@ async def list_tag_groups():
 
 
 @router.post("/groups")
-async def create_tag_group(request: CreateTagGroupRequest):
+async def create_tag_group(request: CreateTagGroupRequest, _admin=RequireAdminIfEnabled):
     """Create a new tag group."""
     logger.debug("[TAGS] POST /groups - name=%s", request.name)
     try:
@@ -136,7 +143,9 @@ async def get_tag_group(group_id: int):
 
 
 @router.patch("/groups/{group_id}")
-async def update_tag_group(group_id: int, request: UpdateTagGroupRequest):
+async def update_tag_group(
+    group_id: int, request: UpdateTagGroupRequest, _admin=RequireAdminIfEnabled,
+):
     """Update a tag group name/description."""
     logger.debug("[TAGS] PATCH /groups/%s", group_id)
     try:
@@ -178,7 +187,7 @@ async def update_tag_group(group_id: int, request: UpdateTagGroupRequest):
 
 
 @router.delete("/groups/{group_id}")
-async def delete_tag_group(group_id: int):
+async def delete_tag_group(group_id: int, _admin=RequireAdminIfEnabled):
     """Delete a tag group and all its tags."""
     logger.debug("[TAGS] DELETE /groups/%s", group_id)
     try:
@@ -211,7 +220,9 @@ async def delete_tag_group(group_id: int):
 
 
 @router.post("/groups/{group_id}/tags")
-async def add_tags_to_group(group_id: int, request: CreateTagsRequest):
+async def add_tags_to_group(
+    group_id: int, request: CreateTagsRequest, _admin=RequireAdminIfEnabled,
+):
     """Add one or more tags to a group."""
     logger.debug("[TAGS] POST /groups/%s/tags - count=%s", group_id, len(request.tags))
     try:
@@ -272,7 +283,9 @@ async def add_tags_to_group(group_id: int, request: CreateTagsRequest):
 
 
 @router.patch("/groups/{group_id}/tags/{tag_id}")
-async def update_tag(group_id: int, tag_id: int, request: UpdateTagRequest):
+async def update_tag(
+    group_id: int, tag_id: int, request: UpdateTagRequest, _admin=RequireAdminIfEnabled,
+):
     """Update a tag's enabled or case_sensitive status."""
     logger.debug("[TAGS] PATCH /groups/%s/tags/%s", group_id, tag_id)
     try:
@@ -309,7 +322,7 @@ async def update_tag(group_id: int, tag_id: int, request: UpdateTagRequest):
 
 
 @router.delete("/groups/{group_id}/tags/{tag_id}")
-async def delete_tag(group_id: int, tag_id: int):
+async def delete_tag(group_id: int, tag_id: int, _admin=RequireAdminIfEnabled):
     """Delete a tag from a group."""
     logger.debug("[TAGS] DELETE /groups/%s/tags/%s", group_id, tag_id)
     try:
@@ -455,7 +468,7 @@ class ImportTagsRequest(BaseModel):
 
 
 @router.post("/import")
-async def import_tags(request: ImportTagsRequest):
+async def import_tags(request: ImportTagsRequest, _admin=RequireAdminIfEnabled):
     """Import tag groups and tags from YAML."""
     logger.debug("[TAGS] POST /import - overwrite=%s", request.overwrite)
     try:
