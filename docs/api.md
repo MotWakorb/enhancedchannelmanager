@@ -132,6 +132,8 @@ Poll `GET /api/channels/bulk-commit/{job_id}` until the status is terminal:
 
 **The job is evicted the moment a terminal read succeeds**, so a second poll for the same id returns `404`. Read the result once and keep it. Abandoned jobs are pruned after 30 minutes.
 
+**The poll takes the POST's gate** (`RequireAdminIfEnabled`, bead `enhancedchannelmanager-04c0u.14`): when authentication is enabled, an anonymous caller gets `401` and an authenticated non-admin gets `403`, and a refused read leaves the job in place. The MCP service key is admitted, so the MCP bulk-commit tool keeps polling. With `require_auth` false the gate does not apply, as for the POST. `GET /api/emby/clear-logos/{job_id}`, which has the same single-read shape, takes the same gate as `POST /api/emby/clear-logos`.
+
 This shape exists because an Apply All over a large lineup does not fit inside the 30-second gateway budget. It predates the numbering work and is easy to miss, because everything below describes the **envelope**, which on the default path arrives under `result`, not as the POST body.
 
 #### The envelope
@@ -2194,7 +2196,7 @@ See the [user guide](user_guide/backup-restore/configure-cloud-destinations.md) 
 | `GET /api/auth/me` | Get current user info |
 | `PUT /api/auth/me` | Update current user profile |
 | `POST /api/auth/change-password` | Change current user's password |
-| `POST /api/auth/forgot-password` | Request a password reset email. Always returns the same success response for known and unknown addresses. Limited to 5 requests/minute per client; one unused link is retained per local account and repeat email for that account is suppressed for 5 minutes. The link's origin comes from the `public_base_url` setting when it is set; otherwise it falls back to the caller-supplied `X-Forwarded-Host` / `Host` headers, which is why the setting exists (beads qsqfv, 04c0u.2). |
+| `POST /api/auth/forgot-password` | Request a password reset email. Always returns the same success response for known and unknown addresses. Limited to 5 requests/minute per client; one unused link is retained per local account and repeat email for that account is suppressed for 5 minutes. The link's origin comes from the `public_base_url` setting when it is set; otherwise it falls back to the caller-supplied `X-Forwarded-Host` / `Host` headers, which is why the setting exists (beads qsqfv, 04c0u.2). Only an `http` or `https` link with a host is emailed: any other scheme sends no email, with the same response. The link is HTML-escaped in the HTML part (bead aveo9). |
 | `POST /api/auth/reset-password` | Reset a password with a one-hour, single-use token. Limited to 10 requests/minute per client and 10 password-validation attempts per token. Success revokes the account's existing sessions (bead 04c0u.2). |
 | `GET /api/auth/providers` | List available auth providers |
 | `POST /api/auth/dispatcharr/login` | Login via Dispatcharr credentials |

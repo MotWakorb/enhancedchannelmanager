@@ -561,7 +561,7 @@
     {
       "executable": false,
       "path": "backend/auth/routes.py",
-      "sha256": "71a8088e7b9791c755d4319fb17c13f46ea0e03fe1f97e66c54f3031d943724c",
+      "sha256": "5d13669bcdcb2037660e915324ae53c719383801420db1f67de383fb7a82dab1",
       "type": "file"
     },
     {
@@ -1020,7 +1020,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "db46e8600f0034c9e42213a13e5d164cc8648cb6d058c8e9f9fc06fd8a906eb0",
+      "sha256": "f232798cdbcf9211dd0bae12d51c5ae51ca1b69b6e5daee4a670fcefc65cefcd",
       "type": "file"
     },
     {
@@ -1146,7 +1146,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "ede22c529771f7c9ccc9ef357b178a0d89eeaaa45466979a2f05c21bf7fbad47",
+      "sha256": "a4ffe5d89997ba0da1e3b55723c5712d04c936c6bc14040b2ec9cb3a6a43a63e",
       "type": "file"
     },
     {
@@ -1170,7 +1170,7 @@
     {
       "executable": false,
       "path": "backend/routers/channels.py",
-      "sha256": "c2d8c10990b0a575ccf94b2f0bf844e9931b3c3046ada4a8d7c69e73bca85750",
+      "sha256": "e044a57814df3be285736df0864966cb941addf8c1ec2bc35b87a392f3b9dc40",
       "type": "file"
     },
     {
@@ -1194,7 +1194,7 @@
     {
       "executable": false,
       "path": "backend/routers/emby.py",
-      "sha256": "260f333d42e42135f71927284cf24824d986407bf05c350b7be5f0b5be84509a",
+      "sha256": "368cb4cf1ba5bb4643f57d9430ada21df55db22c2c1bf586709115a570a60723",
       "type": "file"
     },
     {
@@ -1854,7 +1854,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "10614ff37f72394e23c1334fa8992838e9b6d28fe5581361ab01038a21594246",
+      "sha256": "6013212257c30644445e8ce4795c145565b660e8de2a8fba190cc2a3dfa37e7a",
       "type": "file"
     },
     {
@@ -7749,5 +7749,21 @@
     "previous_manifest_sha256": "b62ccb35919a4bd27d51fd18dea211c10eec2d8df22aae34b59b28476f7b6a30",
     "scope": "The frontend lockfile resolves minimatch 11.0.9, which clears the npm advisory GHSA-g3hv-75wg-m249 (denial of service through globparts amplification, minimatch 7.0.0 up to 11.0.0): ESLint moves from 10.9.0 to 10.16.0 and typescript-eslint from 8.67.0 to 8.74.0 in frontend/package.json and frontend/package-lock.json; minimatch is a development-tooling dependency only (npm ls minimatch --omit=dev is empty) and is not part of the application bundle; the version touchpoints move; the CHANGELOG and SBOM are outside the inventoried trees.",
     "version": "0.18.2-0119"
+  },
+  "security_small_batch_update": {
+    "added_files": [],
+    "base_commit": "b37b8e8f9528292b3499292b05c3c354cb5615a3",
+    "bead": "enhancedchannelmanager-04c0u.14",
+    "changed_files": {
+      "backend/auth/routes.py": "71a8088e7b9791c755d4319fb17c13f46ea0e03fe1f97e66c54f3031d943724c",
+      "backend/main.py": "db46e8600f0034c9e42213a13e5d164cc8648cb6d058c8e9f9fc06fd8a906eb0",
+      "backend/routers/backup.py": "ede22c529771f7c9ccc9ef357b178a0d89eeaaa45466979a2f05c21bf7fbad47",
+      "backend/routers/channels.py": "c2d8c10990b0a575ccf94b2f0bf844e9931b3c3046ada4a8d7c69e73bca85750",
+      "backend/routers/emby.py": "260f333d42e42135f71927284cf24824d986407bf05c350b7be5f0b5be84509a",
+      "frontend/package.json": "10614ff37f72394e23c1334fa8992838e9b6d28fe5581361ab01038a21594246"
+    },
+    "previous_manifest_sha256": "ba03344be832c8ed47ea8d01fcdfcec8d55986de13e35bea9a7a3d1e2150f77b",
+    "scope": "The bulk-commit and Emby clear-logos job polls take RequireAdminIfEnabled like the routes that start them (enhancedchannelmanager-04c0u.14, backend/routers/channels.py and backend/routers/emby.py); the password-reset email escapes its link and sends only an http or https link, and refuses a bad link before a token is issued (enhancedchannelmanager-aveo9, backend/auth/routes.py); the version touchpoints move; the deleted .github/dependabot.yml (enhancedchannelmanager-ws5q0), the docs, the tests, the CHANGELOG and the SBOM are outside the inventoried trees.",
+    "version": "0.18.2-0120"
   }
 }

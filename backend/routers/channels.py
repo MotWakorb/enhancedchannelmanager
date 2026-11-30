@@ -2944,8 +2944,13 @@ async def bulk_commit_operations(request: BulkCommitRequest, http_request: Reque
 
 
 @router.get("/bulk-commit/{job_id}")
-async def get_bulk_commit_status(job_id: str):
+async def get_bulk_commit_status(job_id: str, _admin=RequireAdminIfEnabled):
     """Poll a bulk-commit job (bd-ggxks).
+
+    Admin only, the same gate as ``POST /bulk-commit`` (bead 04c0u.14): a
+    completed result is evicted on its first read, so a non-admin reader would
+    otherwise take it away from the admin or MCP client that started the job.
+    The MCP service principal is admitted; auth-disabled posture is unchanged.
 
     - ``running``   → ``{job_id, status: "running"}``
     - ``failed``    → ``{job_id, status: "failed", error}`` (job stays in the
