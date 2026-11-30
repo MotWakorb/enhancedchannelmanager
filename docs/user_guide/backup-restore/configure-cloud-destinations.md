@@ -149,7 +149,7 @@ Do not configure a Dropbox cloud destination in v0.18.0. If you have one configu
 
 ## Retention at cloud destinations
 
-After a verified-successful upload to a cloud destination, ECM applies the same retention policy used for local backups:
+When retention is turned on (**Settings → Scheduled Tasks → DBAS Backup → Backup Retention**, off by default; see [Retention model](backup-overview.md#retention-model)), ECM applies the same policy to each cloud destination after a verified-successful upload to it:
 
 - Keep the newest N backups (default: 7).
 - Additionally prune any backup beyond the newest N that is older than the maximum age (default: 30 days).
