@@ -1987,15 +1987,19 @@ async def match_channels_to_epg(request: EPGMatchRequest):
                     "epg_source": ms.epg_source,
                     "confidence": ms.confidence,
                     "match_type": ms.match_type,
+                    "match_source": ms.match_source,
                 }
                 for ms in r.matches[:10]  # Limit to top 10
             ]
             best_score = r.matches[0].confidence if r.matches else 0
 
-            # Determine status
+            # Determine status. A best candidate seeded only by a stream call
+            # sign (bead h2noa) is a lead the operator must confirm, so it is
+            # never "exact", even as the only candidate.
+            requires_review = r.requires_review
             if len(r.matches) == 0:
                 status = "none"
-            elif len(r.matches) == 1:
+            elif len(r.matches) == 1 and not requires_review:
                 status = "exact"
             else:
                 status = "multiple"
@@ -2006,6 +2010,7 @@ async def match_channels_to_epg(request: EPGMatchRequest):
                 "detected_country": r.detected_country,
                 "status": status,
                 "best_score": best_score,
+                "requires_review": requires_review,
                 "matches": matches_list,
             }
             if status == "exact":

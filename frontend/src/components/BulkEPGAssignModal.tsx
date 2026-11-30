@@ -258,7 +258,10 @@ export const BulkEPGAssignModal = memo(function BulkEPGAssignModal({
       if (result.status === 'none') {
         // No matches found
         none.push(result);
-      } else if (result.best_score >= epgAutoMatchThreshold) {
+      } else if (!result.requires_review && result.best_score >= epgAutoMatchThreshold) {
+        // A requires_review result (bead h2noa) always goes to review: its
+        // best candidate is a stream-call-sign lead, and the threshold is
+        // configurable, so no score may auto-match it.
         // High confidence match (single or multiple) - auto-match
         auto.push(result);
       } else {
@@ -975,6 +978,9 @@ export const BulkEPGAssignModal = memo(function BulkEPGAssignModal({
  * the West-shows-East mis-link. Rendered from the match response's
  * shared_epg_links payload, so it covers only the channels in this match.
  */
+/** Entries listed in the shared-link warning before "and N more". */
+const MAX_SHARED_LINK_GROUPS = 10;
+
 function SharedEpgLinksWarning({ groups }: { groups: EPGSharedLinkGroup[] }) {
   const headingId = useId();
   const affected = groups.reduce((total, group) => total + group.channels.length, 0);
@@ -993,10 +999,12 @@ function SharedEpgLinksWarning({ groups }: { groups: EPGSharedLinkGroup[] }) {
         <p>
           Channels linked to the same entry show the same schedule, for example
           a West feed showing the East times. Pick the right entry for each
-          channel below, then assign.
+          channel below and assign. Assign stages the change in Edit Mode, so
+          this warning stays until you click Done → Apply All, then select
+          these channels and match again.
         </p>
         <ul className="bulk-epg-shared-links-list">
-          {groups.map(group => (
+          {groups.slice(0, MAX_SHARED_LINK_GROUPS).map(group => (
             <li key={group.epg_data_id}>
               <span className="bulk-epg-shared-links-entry">
                 {group.epg_name ?? `EPG entry #${group.epg_data_id}`}
@@ -1006,6 +1014,9 @@ function SharedEpgLinksWarning({ groups }: { groups: EPGSharedLinkGroup[] }) {
               {group.channels.map(ch => ch.channel_name).join(', ')}
             </li>
           ))}
+          {groups.length > MAX_SHARED_LINK_GROUPS && (
+            <li>and {groups.length - MAX_SHARED_LINK_GROUPS} more shared entries</li>
+          )}
         </ul>
       </div>
     </section>

@@ -143,6 +143,39 @@ describe('M3UManagerTab Refresh All completion toast', () => {
     expect(screen.getByRole('button', { name: /Refresh All/ })).not.toBeDisabled();
   });
 
+  it('ignores a second click while the first request is still being sent', async () => {
+    rows = [makeAccount({ id: 1, name: 'Provider A' })];
+    let release!: () => void;
+    vi.mocked(api.refreshM3UAccount).mockReturnValue(
+      new Promise(resolve => { release = () => resolve(undefined as never); }),
+    );
+    render(
+      <NotificationProvider>
+        <M3UManagerTab />
+      </NotificationProvider>,
+    );
+    await screen.findByText('Provider A');
+    const button = screen.getByRole('button', { name: /Refresh All/ });
+    fireEvent.click(button);
+    fireEvent.click(button);
+    await advance(0);
+
+    expect(api.refreshM3UAccount).toHaveBeenCalledTimes(1);
+    release();
+    await advance(0);
+  });
+
+  it('says so when every account being refreshed was deleted', async () => {
+    rows = [makeAccount({ id: 1, name: 'Provider A' })];
+    await renderAndRefreshAll();
+    rows = [];
+    await advance(2000);
+
+    expect(completionToasts()[0]).toHaveTextContent(
+      'The M3U account being refreshed was deleted before it finished.',
+    );
+  });
+
   it('reports accounts still running after the 5-minute wait', async () => {
     rows = [
       makeAccount({ id: 1, name: 'Provider A' }),

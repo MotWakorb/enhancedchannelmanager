@@ -187,6 +187,28 @@ describe('EPGManagerTab Refresh All completion toast', () => {
     await poll();
   });
 
+  it('keeps waiting past the guide watch giving up, and times out with the real wording', async () => {
+    // Review of hmr0e: epgGuideWatch drops its watches after 5 minutes. A
+    // source that never moves off the stale reading used to end the poll
+    // there with "Still refreshing: Guru." and no timeout wording.
+    rows = [makeSource({ id: 1, name: 'Guru' })];
+    render(<EPGManagerTab />);
+    await screen.findByText('Guru');
+
+    await clickRefreshAll();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(330_000);
+    });
+    expect(toastCalls()).toEqual([]);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(280_000);
+    });
+    expect(toastCalls()).toEqual([
+      ['warning', 'Refreshed 0 of 1 EPG source. Still refreshing after 10 minutes: Guru.', 'EPG Manager'],
+    ]);
+  });
+
   it('announces nothing when the import could not be triggered, beyond the error', async () => {
     rows = [makeSource({ id: 1, name: 'Guru' })];
     vi.mocked(api.triggerEPGImport).mockRejectedValue(new Error('down'));

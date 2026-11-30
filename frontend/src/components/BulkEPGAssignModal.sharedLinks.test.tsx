@@ -173,6 +173,52 @@ describe('BulkEPGAssignModal shared EPG link warning', () => {
     expect(items[1]).toHaveTextContent('AMC, AMC West, AMC HD');
   });
 
+  it('caps the list at ten entries and counts the rest', async () => {
+    const response = baseResponse();
+    const groups = Array.from({ length: 13 }, (_, i) => ({
+      epg_data_id: 1000 + i,
+      epg_name: `Entry ${i + 1}`,
+      tvg_id: null,
+      epg_source_id: 1,
+      count: 2,
+      channels: [
+        { channel_id: 2 * i + 1, channel_name: `A${i + 1}` },
+        { channel_id: 2 * i + 2, channel_name: `B${i + 1}` },
+      ],
+    }));
+    response.shared_epg_links = {
+      shared_links: groups,
+      summary: { shared_link_groups: 13, affected_channels: 26, total_channels: 26 },
+    };
+
+    await runMatch(response);
+
+    const warning = screen.getByRole('region', { name: /channels share/i });
+    expect(warning).toHaveTextContent('26 channels share 13 EPG entries');
+    const items = within(warning).getAllByRole('listitem');
+    expect(items).toHaveLength(11);
+    expect(items[9]).toHaveTextContent('Entry 10');
+    expect(items[10]).toHaveTextContent('and 3 more shared entries');
+  });
+
+  it('says the warning clears only after the fix is applied and the channels are matched again', async () => {
+    const response = baseResponse();
+    response.shared_epg_links = {
+      shared_links: [{
+        epg_data_id: 500, epg_name: 'USA Network East', tvg_id: 'USANetwork.us', epg_source_id: 1, count: 2,
+        channels: [{ channel_id: 10, channel_name: 'USA Network' }, { channel_id: 55, channel_name: 'USA Network West' }],
+      }],
+      summary: { shared_link_groups: 1, affected_channels: 2, total_channels: 3 },
+    };
+
+    await runMatch(response);
+
+    const warning = screen.getByRole('region', { name: /channels share/i });
+    expect(warning).toHaveTextContent(/Assign stages the change in Edit Mode/);
+    expect(warning).toHaveTextContent(/Done → Apply All/);
+    expect(warning).toHaveTextContent(/select these channels and match again/);
+  });
+
   it('shows no warning when no selected channels share an EPG entry', async () => {
     await runMatch(baseResponse());
 

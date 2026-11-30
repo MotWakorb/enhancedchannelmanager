@@ -79,6 +79,23 @@ _GENERIC_UPSTREAM_DETAIL = {
 }
 
 
+def _invalidate_epg_match_cache() -> None:
+    """Drop cached ``POST /api/epg/match`` responses after a channel EPG write.
+
+    The match response embeds ``shared_epg_links``, computed from each
+    channel's ``epg_data_id``, and is cached for 5 minutes (routers/epg.py).
+    Every channel write ECM makes goes through this client, so invalidating
+    here covers Edit Mode Apply, the single-channel PATCH, the EPG link route,
+    imports and pipeline actions alike (review of bead k9e4y). Best effort:
+    a cache failure must never fail the write that already landed.
+    """
+    try:
+        from cache import get_cache
+        get_cache().invalidate_prefix("epg_match:")
+    except Exception:  # pragma: no cover - defensive
+        logger.warning("[DISPATCHARR] Could not invalidate EPG match cache", exc_info=True)
+
+
 def _generic_upstream_detail(status_code: int) -> str:
     if status_code in _GENERIC_UPSTREAM_DETAIL:
         return _GENERIC_UPSTREAM_DETAIL[status_code]
@@ -1046,6 +1063,8 @@ class DispatcharrClient:
             "PATCH", f"/api/channels/channels/{channel_id}/", json=data
         )
         response.raise_for_status()
+        if "epg_data_id" in data:
+            _invalidate_epg_match_cache()
         return response.json()
 
     async def create_channel(self, data: dict) -> dict:
@@ -1061,6 +1080,8 @@ class DispatcharrClient:
             # Include response body in exception for better error handling
             error_body = response.text
             raise Exception(f"Channel creation failed: {response.status_code} - {error_body}")
+        if data.get("epg_data_id") is not None:
+            _invalidate_epg_match_cache()
         return response.json()
 
     async def delete_channel(self, channel_id: int) -> None:
@@ -1069,6 +1090,8 @@ class DispatcharrClient:
             "DELETE", f"/api/channels/channels/{channel_id}/"
         )
         response.raise_for_status()
+        # A deleted channel can leave a cached shared-EPG-link group behind.
+        _invalidate_epg_match_cache()
 
     async def assign_channel_numbers(
         self, channel_ids: list[int], starting_number: Optional[float] = None

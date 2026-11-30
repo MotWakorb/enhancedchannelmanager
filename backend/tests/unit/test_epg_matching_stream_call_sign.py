@@ -7,22 +7,32 @@ Reported case (doc-test run 2, fresh install): channels "ABC New York" and
 against a populated guide, while the dialog's manual search found WABC.
 
 Root cause: every candidate generator in find_epg_matches_with_lookup keys
-on the CHANNEL NAME (whole-key exact, whole-key prefix, call sign parsed from
-the channel name, parenthetical acronym, league). US local guide rows are
-keyed by station call sign ("WABC-DT (ABC)", tvg_id "WABC-DT.us"). A channel
-named network + city has no call sign and shares no whole-key prefix with
-such a row, so no generator fires. The call sign that identifies the station
-IS on the attached stream, but streams only fed country detection.
+on the CHANNEL NAME. US local guide rows are keyed by station call sign
+("WABC-DT (ABC)", tvg_id "WABC-DT.us"), so a channel named network + city
+reached none of them. The call sign that identifies the station is on the
+attached stream, but streams only fed country detection.
 
-The guide rows below follow the US-local shapes already pinned from field
-reports in test_epg_matching.py (TestOtaPrimaryFeedRanking: "KABC-DT (ABC)" /
-"KABC-DT.us", "TW BAK KABC B/O (ABC)", "-DT2 (<diginet>)" subchannels), plus
-same-network stations in other markets so a network-only signal would be
-visibly wrong.
+Contract after review (DEFAULTED, PO to review):
+- a stream-derived call sign only SEEDS call-sign candidates; it never adds
+  the +10 call-sign score to any candidate, so name/exact/prefix scores and
+  rankings are exactly what they were without it;
+- every candidate it seeds carries match_source "stream_call_sign", and a
+  channel whose best match is one is flagged requires_review whatever its
+  score, because the auto-match threshold is configurable;
+- a seeded candidate must share a network token with the channel name;
+- only a real-looking call sign counts: all caps, four letters (or three
+  with a -DT/-TV style suffix), not a region word, not on the stoplist of
+  common all-caps words, and exactly one distinct across the streams.
+
+The probe cases (A..Q) are the reviewer's, from review-uxb1/probe_tokens.py
+and probe_rank.py, run on the same legacy engine-less path the probes used.
+The guide rows otherwise follow the US-local shapes already pinned from
+field reports in test_epg_matching.py.
 """
 import pytest
 
-from epg_matching import batch_find_epg_matches
+import epg_matching as em
+from epg_matching import batch_find_epg_matches, extract_stream_call_sign
 from normalization_engine import (
     NormalizationEngine,
     _tag_group_cache,
@@ -100,43 +110,162 @@ def _names(result):
 
 
 class TestNetworkCityChannelsMatchTheirStation:
-    def test_abc_new_york_matches_wabc_from_its_stream(self, engine):
+    def test_abc_new_york_finds_wabc_flagged_for_review(self, engine):
         result = _match(engine, [ABC_NY], STREAMS)[100]
 
         assert result.best_match is not None
         assert result.best_match.epg_name == "WABC-DT (ABC)"
         assert result.best_match.match_type == "callsign"
+        assert result.best_match.match_source == "stream_call_sign"
+        assert result.requires_review is True
 
-    def test_nbc_new_york_matches_wnbc_from_its_stream(self, engine):
+    def test_nbc_new_york_finds_wnbc_flagged_for_review(self, engine):
         result = _match(engine, [NBC_NY], STREAMS)[101]
 
         assert result.best_match is not None
         assert result.best_match.epg_name == "WNBC-DT (NBC)"
+        assert result.requires_review is True
 
-    def test_only_the_streams_station_is_offered(self, engine):
-        # Precision: the candidates are WABC's own rows. Other ABC
-        # affiliates (KABC, WLS) and the national ABC News Live row are not.
+    def test_only_rows_sharing_a_network_token_are_offered(self, engine):
+        # WABC-DT2 (LOCALISH) is the same station's diginet but shares no
+        # network token with "ABC New York". KABC, WLS and ABC News Live are
+        # other stations or national rows. Only the primary feed is offered.
         result = _match(engine, [ABC_NY], STREAMS)[100]
 
-        assert sorted(_names(result)) == ["WABC-DT (ABC)", "WABC-DT2 (LOCALISH)"]
+        assert _names(result) == ["WABC-DT (ABC)"]
 
-    def test_primary_feed_outranks_the_diginet(self, engine):
-        result = _match(engine, [ABC_NY], STREAMS)[100]
 
-        assert _names(result) == ["WABC-DT (ABC)", "WABC-DT2 (LOCALISH)"]
+class TestStreamCallSignExtraction:
+    """probe_tokens.py: which stream names yield a call sign."""
 
-    def test_stream_call_sign_match_is_not_auto_matched(self, engine):
-        # Below the 80% auto-match threshold, so the operator reviews it
-        # ("need review"), matching the guide's description of that bucket.
-        result = _match(engine, [ABC_NY], STREAMS)[100]
+    @pytest.mark.parametrize("stream_name,expected", [
+        ("US: ABC 7 WABC", "WABC"),
+        ("US| WFLA NBC TAMPA", "WFLA"),
+        ("US: NBC (WNBC) | Backup WNBC-DT", "WNBC"),
+        ("US: FOX 5 WNYW HD / NEW YORK", "WNYW"),
+        ("US: WGN-TV CHICAGO", "WGN"),
+    ])
+    def test_real_call_signs_are_read(self, stream_name, expected):
+        assert extract_stream_call_sign([{"name": stream_name}]) == expected
 
-        assert result.best_match.confidence < 80
+    @pytest.mark.parametrize("stream_name", [
+        "US: HD ESPN", "UK: SKY KIDS HD", "US: NAT GEO WILD HD", "WWE NETWORK",
+        "KBS WORLD", "US: WNBA LEAGUE PASS", "BBC WORLD NEWS", "US: WETV",
+        "4K | WOW PRESENTS", "US: KIDS & FAMILY", "PPV | WWE RAW", "VIP | KTV",
+        "USA: CNN", "CA: CBC TORONTO CBLT", "MX: XEW CANAL 2", "UK: ITV WALES",
+        "US: WGN AMERICA", "AR: MBC KSA", "US: WEATHER NATION", "IN: ZEE WORLD",
+        "US: FOX WEST", "NFL: KC CHIEFS", "US | WILD EAST", "US: KIDS WEST",
+        "USA | WOMEN'S SPORTS", "US: WEEKEND PASS",
+    ])
+    def test_common_words_and_bare_three_letters_are_not_call_signs(self, stream_name):
+        assert extract_stream_call_sign([{"name": stream_name}]) is None
+
+    def test_streams_naming_different_stations_give_none(self):
+        streams = [{"name": "NY | ABC WABC"}, {"name": "LA | ABC KABC"}]
+        assert extract_stream_call_sign(streams) is None
+
+
+# --- probe_rank.py, legacy engine-less path, as the reviewer ran it -------
+
+def _e(i, n, t):
+    return {"id": i, "name": n, "tvg_id": t, "epg_source": {"id": 1, "name": "X"}}
+
+
+def _run(chname, snames, guide, fallback=True, monkeypatch=None):
+    streams = [{"id": i + 1, "name": s, "channel_group_name": ""} for i, s in enumerate(snames)]
+    ch = {"id": 1, "name": chname, "streams": [s["id"] for s in streams]}
+    if not fallback:
+        monkeypatch.setattr(em, "extract_stream_call_sign", lambda s: None)
+    return batch_find_epg_matches(channels=[ch], all_streams=streams, epg_data=guide, engine=None)[0]
+
+
+def _scored(result):
+    return [(m.epg_name, m.confidence, m.match_type) for m in result.matches]
+
+
+G1 = [_e(1, "Nat Geo", "NatGeo.us"), _e(2, "Nat Geo Wild", "NatGeoWild.us")]
+G2 = [_e(1, "BBC News", "BBCNews.uk"), _e(2, "BBC World News", "BBCWorldNews.uk"), _e(3, "Zee World", "ZeeWorld.za")]
+G3 = [_e(1, "Nickelodeon", "Nickelodeon.uk"), _e(2, "Sky Kids", "SkyKids.uk"), _e(3, "Pop Kids", "PopKids.uk")]
+G4 = [_e(1, "ABC News Live", "ABCNewsLive.us"), _e(2, "WABC-DT (ABC)", "WABC-DT.us"), _e(3, "WWE Network", "WWE.us")]
+G5 = [_e(1, "Peacock", "Peacock.us"), _e(2, "WWE Network", "WWE.us")]
+G6 = [_e(1, "ESPN", "ESPN.us"), _e(2, "WNBA League Pass", "WNBA.us"), _e(3, "ESPN2", "ESPN2.us")]
+G7 = [_e(1, "ITV", "ITV.uk"), _e(2, "ITV Wales", "ITVWales.uk"), _e(3, "S4C Wales", "S4C.uk"), _e(4, "BBC One Wales", "BBCOneWales.uk")]
+
+NO_NEW_NOISE = {
+    "A": ("Nat Geo", ["US: NAT GEO WILD HD", "US: NAT GEO HD"], G1),
+    "B": ("BBC News", ["UK: BBC NEWS HD", "BBC WORLD NEWS"], G2),
+    "C": ("Nickelodeon", ["UK: NICKELODEON KIDS HD"], G3),
+    "D": ("Peacock", ["US: PEACOCK WWE"], G5),
+    "E": ("ESPN", ["US: ESPN WNBA"], G6),
+    "F": ("ITV", ["UK: ITV WALES HD"], G7),
+    "H": ("Cartoon Toons", ["US: KIDS & FAMILY"], G3),
+    "I": ("ABC News", ["US: ABC NEWS WWE PROMO"], G4),
+    "J": ("Nat Geo", ["US: NAT GEO WILD HD"], [_e(2, "Nat Geo Wild", "NatGeoWild.us")]),
+    "N": ("Kids Central", ["US: KIDS CENTRAL"], [_e(1, "Kids Central HD", "x.us")]),
+    "P": ("Sportsnet", ["CA: SPORTSNET HD", "CA: SPORTSNET (WORLD FEED)"],
+          [_e(1, "Sportsnet One", "SN1.ca"), _e(2, "Sportsnet World", "SNW.ca")]),
+    "Q": ("ESPN", ["US: ESPN", "US: ESPN | WNBA LIVE"],
+          [_e(1, "ESPN HD", "ESPN.us"), _e(2, "ESPN WNBA", "x.us")]),
+}
+
+
+class TestReviewerProbes:
+    @pytest.mark.parametrize("probe", sorted(NO_NEW_NOISE))
+    def test_probe_matches_the_behaviour_without_the_stream_fallback(self, probe, monkeypatch):
+        chname, snames, guide = NO_NEW_NOISE[probe]
+        new = _scored(_run(chname, snames, guide))
+        old = _scored(_run(chname, snames, guide, fallback=False, monkeypatch=monkeypatch))
+
+        assert new == old
+
+    def test_probe_j_stays_below_the_default_threshold(self):
+        result = _run("Nat Geo", ["US: NAT GEO WILD HD"], [_e(2, "Nat Geo Wild", "NatGeoWild.us")])
+
+        assert _scored(result) == [("Nat Geo Wild", 75, "prefix")]
+        assert result.requires_review is False
+
+    def test_probe_p_keeps_the_old_tie(self):
+        result = _run(
+            "Sportsnet", ["CA: SPORTSNET HD", "CA: SPORTSNET (WORLD FEED)"],
+            [_e(1, "Sportsnet One", "SN1.ca"), _e(2, "Sportsnet World", "SNW.ca")],
+        )
+
+        assert _scored(result) == [
+            ("Sportsnet One", 63, "prefix"), ("Sportsnet World", 63, "prefix"),
+        ]
+
+    def test_probe_k_is_forced_to_review_whatever_its_score(self):
+        result = _run("ABC New York", ["US: ABC 7 WABC"], [_e(1, "WABC ABC New York HD", "WABC.us")])
+
+        assert _names(result) == ["WABC ABC New York HD"]
+        assert result.best_match.match_source == "stream_call_sign"
+        assert result.requires_review is True
+        # The review probe measured 87 with the stream sign's +10. The lead is
+        # scored without it, so it cannot outrank a name candidate by it.
+        assert result.best_match.confidence == 77
+
+    def test_stream_sign_adds_nothing_to_a_name_candidate(self, monkeypatch):
+        # The row is a PREFIX candidate by name and carries the stream's call
+        # sign. Its score must not gain the +10 call-sign term.
+        guide = [_e(1, "ABC New York (WABC)", "x.us")]
+        new = _run("ABC New York", ["US: ABC 7 WABC"], guide)
+        old = _run("ABC New York", ["US: ABC 7 WABC"], guide, fallback=False, monkeypatch=monkeypatch)
+
+        assert _scored(new) == _scored(old)
+        assert new.best_match.match_source == "name"
+        assert new.requires_review is False
+
+    def test_name_call_sign_keeps_its_score_bonus(self):
+        # Unchanged behaviour: a call sign in the channel NAME still adds +10
+        # and its candidates are ordinary name candidates.
+        result = _run("ABC WABC New York", [], [_e(1, "WABC-DT (ABC)", "WABC-DT.us")])
+
+        assert result.best_match.match_source == "name"
+        assert result.requires_review is False
 
 
 class TestStreamCallSignPrecisionGuards:
     def test_channel_name_call_sign_wins_over_the_stream(self, engine):
-        # A call sign in the channel name is the operator's own statement;
-        # a different one on a stream must not add that station.
         channel = {"id": 1, "name": "ABC KABC Los Angeles", "streams": [1]}
         result = _match(engine, [channel], STREAMS)[1]
 
@@ -165,20 +294,9 @@ class TestStreamCallSignPrecisionGuards:
         assert result.best_match is not None
         assert result.best_match.epg_name == "WABC-DT (ABC)"
 
-    def test_title_case_word_in_a_stream_is_not_a_call_sign(self, engine):
-        # "Kids" and "West" fit the K/W letter pattern. In a stream name only
-        # an all-caps token counts, so ordinary words add no candidates.
-        guide = GUIDE + [_epg(20, "Nick Kids", "NickKids.us"), _epg(21, "AMC West", "AMCWest.us")]
-        channel = {"id": 1, "name": "Cartoon Toons", "streams": [1]}
-        streams = [{"id": 1, "name": "US | Toons for Kids West", "channel_group_name": ""}]
-        result = _match(engine, [channel], streams, guide)[1]
-
-        assert result.matches == []
-
-    def test_region_word_in_caps_is_not_a_call_sign(self, engine):
-        guide = GUIDE + [_epg(21, "AMC WEST", "AMCWest.us")]
-        channel = {"id": 1, "name": "Cartoon Toons", "streams": [1]}
-        streams = [{"id": 1, "name": "US | CARTOON TOONS WEST", "channel_group_name": ""}]
-        result = _match(engine, [channel], streams, guide)[1]
+    def test_a_station_row_sharing_no_network_token_is_not_offered(self, engine):
+        channel = {"id": 1, "name": "Local News Seven", "streams": [1]}
+        streams = [{"id": 1, "name": "US: ABC 7 WABC", "channel_group_name": ""}]
+        result = _match(engine, [channel], streams)[1]
 
         assert result.matches == []

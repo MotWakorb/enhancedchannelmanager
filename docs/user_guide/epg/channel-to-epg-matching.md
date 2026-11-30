@@ -86,10 +86,17 @@ When you see a card like this:
 (ABC)`), so a channel named for a network and a city (*ABC New York*) has
 nothing in its name to match on. When the channel's name carries no call
 sign, the matcher reads one from the channel's streams instead: a stream
-named `NY | New York | ABC 7 WABC` offers the WABC rows for review. Only an
-all-capitals call sign counts, and if the streams name more than one
+named `NY | New York | ABC 7 WABC` offers WABC's rows. These are leads, not
+matches: they always land in **need review**, whatever their score and
+whatever your auto-match threshold, so you confirm each one. Only a row
+that also shares a network word with the channel name is offered (`WABC-DT
+(ABC)` for *ABC New York*, not WABC's other subchannels). Only an
+all-capitals call sign of four letters, or three with a `-DT`/`-TV` style
+suffix (`WGN-TV`), counts; common words that look like call signs (`KIDS`,
+`WILD`, `WNBA`, `WEST`) never do; and if the streams name more than one
 station, none is used. A call sign in the channel name (*ABC WABC New
-York*) is matched directly and takes precedence over the streams.
+York*) is matched directly, takes precedence over the streams, and can
+auto-match like any other name match.
 
 Channels the matcher couldn't find anything for land in the **Unmatched**
 section of the review screen. Click the search icon next to a channel to
@@ -182,8 +189,11 @@ have enough signal to disambiguate automatically. To check them:
 4. Fix it in the same dialog: find each listed channel in the matched,
    review or unmatched list, pick the entry that is right for that feed
    (for a West feed, its Pacific entry), and click **Assign N Channels**.
-5. Match the same channels again. The warning is gone once no two of them
-   share an entry.
+   Assign only stages the change in Edit Mode; nothing reaches Dispatcharr
+   yet, and the warning does not change.
+5. Click **Done → Apply All** to commit the staged changes.
+6. Select the same channels again, then **Assign EPG** and **Match N
+   Channels**. The warning is gone once no two of them share an entry.
 
 No warning means none of the selected channels share an entry. The
 [mis-linked channels guide](finding-mislinked-channels.md) covers reading

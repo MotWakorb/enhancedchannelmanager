@@ -75,7 +75,10 @@ For each channel that is on the **wrong** EPG row:
    click **Assign N Channels**), via the channel's own EPG picker, or with
    the assistant's `link_channel_epg` tool (supply the channel and the
    chosen `tvg_id` or `epg_data_id`).
-3. Match the same channels again to confirm the warning is gone.
+3. In Edit Mode, **Assign N Channels** and the EPG picker only stage the
+   change. Click **Done → Apply All** to commit it; until then the warning
+   still shows. (`link_channel_epg` writes straight away.)
+4. Select the same channels again and match to confirm the warning is gone.
 
 > **Tip:** The matcher is now [timezone/region-aware](channel-to-epg-matching.md#timezone-and-region-awareness).
 > Re-matching a West channel today should rank its Pacific entry correctly in

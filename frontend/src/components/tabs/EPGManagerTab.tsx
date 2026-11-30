@@ -46,6 +46,8 @@ import '../ModalBase.css';
 import './EPGManagerTab.css';
 
 const EPG_REFRESH_NOUN = { one: 'EPG source', many: 'EPG sources' };
+/** How long one Refresh All request waits before reporting what is still running. */
+const EPG_REFRESH_TIMEOUT_MS = 600_000;
 
 // Priorities shared by two or more sources resolve ties by internal ID
 // (bead 09x38.15 item 1) — the header tooltip explains this, but the tie
@@ -1083,6 +1085,7 @@ export function EPGManagerTab({ onSourcesChange, hideEpgUrls = false }: EPGManag
     // request refreshes, from what the polls below actually observe.
     const tracker = createRefreshAllTracker(
       sources.filter(s => s.is_active && s.source_type !== 'dummy'),
+      { timeoutMs: EPG_REFRESH_TIMEOUT_MS },
     );
     let announced = false;
     const announce = (timedOutAfter?: string) => {
@@ -1109,26 +1112,32 @@ export function EPGManagerTab({ onSourcesChange, hideEpgUrls = false }: EPGManag
         noteGuideDownloadRows(updatedSources);
         const standardSources = updatedSources.filter(s => s.source_type !== 'dummy').sort((a, b) => b.priority - a.priority);
         setSources(standardSources);
-        if (tracker.observe(standardSources)) announce();
+        const settled = tracker.observe(standardSources);
+        if (settled) announce();
         // Stop polling when every source is done. Outstanding watches count as
         // "not done": a source whose status still reads `success` from the
         // previous run has not started yet, and stopping here would strand it.
+        // The request's own tracker counts too: epgGuideWatch drops its
+        // watches after 5 minutes, and that must not end this request early
+        // (review of bead hmr0e). The tracker owns the 10-minute deadline.
         const stillRefreshing =
           standardSources.some(isDownloadingSource) ||
-          guideDownloadWatchCount() > 0;
-        if (!stillRefreshing) {
+          guideDownloadWatchCount() > 0 ||
+          !settled;
+        const now = Date.now();
+        if (!stillRefreshing || tracker.timedOut(now)) {
           clearInterval(pollInterval);
           clearTimeout(pollDeadline);
           setRefreshingAll(false);
-          announce();
+          announce(settled ? undefined : tracker.elapsedLabel(now));
         }
       }, 2000);
-      // Stop polling after 10 minutes max
+      // Backstop if the polls themselves keep failing: stop at the deadline.
       const pollDeadline = setTimeout(() => {
         clearInterval(pollInterval);
         setRefreshingAll(false);
-        announce('10 minutes');
-      }, 600000);
+        announce(tracker.elapsedLabel(Date.now()));
+      }, EPG_REFRESH_TIMEOUT_MS);
     } catch (err) {
       logger.error('[EPGManagerTab] Failed to trigger EPG import:', err);
       notifications.error('Failed to trigger EPG import', 'EPG Manager');

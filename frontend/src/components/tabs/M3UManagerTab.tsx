@@ -31,6 +31,8 @@ import {
 import './M3UManagerTab.css';
 
 const M3U_REFRESH_NOUN = { one: 'M3U account', many: 'M3U accounts' };
+/** How long one Refresh All request waits before reporting what is still running. */
+const M3U_REFRESH_TIMEOUT_MS = 5 * 60 * 1000;
 
 interface M3UManagerTabProps {
   epgSources?: EPGSource[];
@@ -365,7 +367,9 @@ export function M3UManagerTab({
   // The Refresh All request awaiting its completion toast (bead hmr0e). The
   // ref holds the tracker the poll feeds; the state keeps the poll running
   // (and the button disabled) until that request has been announced.
-  const refreshAllRef = useRef<{ tracker: RefreshAllTracker; startTime: number } | null>(null);
+  const refreshAllRef = useRef<{ tracker: RefreshAllTracker } | null>(null);
+  // True while a Refresh All click is still sending its refresh requests.
+  const refreshAllStartingRef = useRef(false);
   const [refreshAllPending, setRefreshAllPending] = useState(false);
 
   // Check if any accounts are actively refreshing
@@ -460,17 +464,17 @@ export function M3UManagerTab({
 
           // Refresh All completion toast (bead hmr0e): one per request, on a
           // fresh terminal reading of every account it refreshed, or on the
-          // same timeout the per-account tracking below uses.
+          // tracker's own deadline.
           const refreshAll = refreshAllRef.current;
           if (refreshAll) {
             const settled = refreshAll.tracker.observe(updatedAccounts);
-            const timedOut = now - refreshAll.startTime > REFRESH_TIMEOUT_MS;
+            const timedOut = refreshAll.tracker.timedOut(now);
             if (settled || timedOut) {
               refreshAllRef.current = null;
               const toast = refreshAllToast(
                 M3U_REFRESH_NOUN,
                 refreshAll.tracker.summary(),
-                timedOut && !settled ? '5 minutes' : undefined,
+                settled ? undefined : refreshAll.tracker.elapsedLabel(now),
               );
               notifications[toast.type](toast.message, 'M3U Manager');
               setRefreshAllPending(false);
@@ -621,6 +625,12 @@ export function M3UManagerTab({
   };
 
   const handleRefreshAll = async () => {
+    // One request at a time (review of bead hmr0e): the button only disables
+    // after a re-render, so a second click landing while the refresh calls
+    // are still being sent is dropped here.
+    if (refreshAllStartingRef.current || refreshAllRef.current) return;
+    refreshAllStartingRef.current = true;
+    setRefreshAllPending(true);
     try {
       // Filter out the hidden "custom" account - don't refresh it
       const accountsToRefresh = accounts.filter(isActiveDisplayableM3UAccount);
@@ -635,19 +645,24 @@ export function M3UManagerTab({
         });
       });
 
+      // Completion toast for this request (bead hmr0e), tracked from before
+      // the click's requests go out; the tracker owns the 5-minute deadline.
+      const tracker = createRefreshAllTracker(accountsToRefresh, {
+        timeoutMs: M3U_REFRESH_TIMEOUT_MS,
+        startedAt: now,
+      });
+
       // Trigger refresh for each account individually
       await Promise.all(accountsToRefresh.map(a => api.refreshM3UAccount(a.id)));
 
-      // Completion toast for this request (bead hmr0e). With nothing to
-      // refresh there is nothing to wait for, so say so now.
-      const tracker = createRefreshAllTracker(accountsToRefresh);
+      // With nothing to refresh there is nothing to wait for, so say so now.
       if (accountsToRefresh.length === 0) {
         const toast = refreshAllToast(M3U_REFRESH_NOUN, tracker.summary());
         notifications[toast.type](toast.message, 'M3U Manager');
+        setRefreshAllPending(false);
         return;
       }
-      refreshAllRef.current = { tracker, startTime: now };
-      setRefreshAllPending(true);
+      refreshAllRef.current = { tracker };
 
       // Track all accounts as refreshing
       setRefreshingAccounts(prev => {
@@ -663,6 +678,9 @@ export function M3UManagerTab({
     } catch (err) {
       logger.error('M3UManagerTab: failed to refresh all M3U accounts', err);
       notifications.error('Failed to refresh M3U accounts', 'M3U Manager');
+      setRefreshAllPending(false);
+    } finally {
+      refreshAllStartingRef.current = false;
     }
   };
 

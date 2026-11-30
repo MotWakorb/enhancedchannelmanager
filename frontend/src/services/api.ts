@@ -2185,6 +2185,12 @@ export interface EPGMatchEntry {
   epg_source: number;
   confidence: number;
   match_type: string;
+  /**
+   * "name" for candidates found from the channel name; "stream_call_sign"
+   * for a lead seeded only by a call sign on the channel's streams (bead
+   * h2noa). Absent from older backends and from manual-search entries.
+   */
+  match_source?: 'name' | 'stream_call_sign';
 }
 
 export interface EPGMatchChannelResult {
@@ -2193,6 +2199,8 @@ export interface EPGMatchChannelResult {
   detected_country: string | null;
   status: 'exact' | 'multiple' | 'none';
   best_score: number;
+  /** Best candidate is a stream-call-sign lead: never auto-match it. */
+  requires_review?: boolean;
   matches: EPGMatchEntry[];
 }
 
