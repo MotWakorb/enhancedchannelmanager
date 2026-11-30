@@ -554,6 +554,25 @@ export function StreamsPane({
       }
     });
 
+    // "Mapped hidden" emptied groups (GH #1022, bead 0m06f.6.6). A group is
+    // only known to be empty once ALL of its streams are loaded: an unloaded
+    // or partly loaded placeholder may still hold unmapped streams, so it
+    // stays. Loaded means the unfiltered rows for the group reach the API
+    // count (`loadStreamGroup` in App.tsx fetches every page of a group).
+    const hidingMapped = filteredStreams !== streams;
+    const loadedCounts = new Map<string, number>();
+    if (hidingMapped && !isSearching) {
+      streams.forEach((stream) => {
+        const groupName = stream.channel_group_name || 'Ungrouped';
+        loadedCounts.set(groupName, (loadedCounts.get(groupName) ?? 0) + 1);
+      });
+    }
+    const isKnownEmptyAfterHidingMapped = (name: string, visible: Stream[]) => {
+      if (!hidingMapped || visible.length > 0) return false;
+      const total = streamGroupCounts.get(name);
+      return total !== undefined && (loadedCounts.get(name) ?? 0) >= total;
+    };
+
     // Convert to sorted array of [name, streams] tuples
     // Filter out Ungrouped if hideUngroupedStreams is true
     // When searching, also filter out empty groups (no matching streams)
@@ -561,6 +580,7 @@ export function StreamsPane({
       .filter(([name, streams]) => {
         if (hideUngroupedStreams && name === 'Ungrouped') return false;
         if (isSearching && streams.length === 0) return false;
+        if (isKnownEmptyAfterHidingMapped(name, streams)) return false;
         return true;
       })
       .sort(([a], [b]) => {
@@ -568,7 +588,7 @@ export function StreamsPane({
         if (b === 'Ungrouped') return -1;
         return naturalCompare(a, b);
       });
-  }, [filteredStreams, hideUngroupedStreams, streamGroups, isSearching, selectedStreamGroups]);
+  }, [filteredStreams, streams, streamGroupCounts, hideUngroupedStreams, streamGroups, isSearching, selectedStreamGroups]);
 
   // Compute streams in display order (flattened array for selection)
   // This must be computed before useSelection so shift-click works correctly

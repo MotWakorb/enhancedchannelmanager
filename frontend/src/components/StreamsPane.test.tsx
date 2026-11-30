@@ -893,6 +893,82 @@ describe('StreamsPane catch-up badge (bead enhancedchannelmanager-sy1sz)', () =>
   });
 });
 
+// GH #1022 / bead enhancedchannelmanager-0m06f.6.6: with "Mapped hidden" on, a
+// group with zero visible streams is omitted, but only once its streams are
+// known. A group that is not loaded (or only partly loaded) is not empty.
+describe('StreamsPane hides groups emptied by "Mapped hidden" (GH #1022, bead enhancedchannelmanager-0m06f.6.6)', () => {
+  const HIDE_STREAMS: Stream[] = [
+    makeStream({ id: 1, name: 'CA Doc Mapped', channel_group_name: 'CA | Documentary' }),
+    makeStream({ id: 3, name: 'UK Sports Mapped', channel_group_name: 'UK | Sports' }),
+    makeStream({ id: 4, name: 'US News Unmapped', channel_group_name: 'US | News' }),
+  ];
+  const HIDE_GROUPS: StreamGroupInfo[] = [
+    { name: 'CA | Documentary', count: 3 }, // partly loaded: 1 of 3
+    { name: 'UK | Sports', count: 1 }, // fully loaded, all mapped
+    { name: 'US | News', count: 1 }, // fully loaded, unmapped
+    { name: 'Lazy Group', count: 5 }, // not loaded at all
+  ];
+  const MAPPED = new Set([1, 3]);
+
+  function renderHidePane(overrides: Partial<React.ComponentProps<typeof StreamsPane>> = {}) {
+    return renderPane({ streams: HIDE_STREAMS, streamGroups: HIDE_GROUPS, mappedStreamIds: MAPPED, ...overrides });
+  }
+
+  function groupHeaderNames() {
+    return Array.from(document.querySelectorAll('.stream-group-header .group-name')).map((el) => el.textContent?.trim());
+  }
+
+  it('omits a fully loaded group whose every stream is mapped', async () => {
+    const user = userEvent.setup();
+    renderHidePane();
+    await user.click(screen.getByRole('button', { name: /Hide mapped/ }));
+    await user.click(screen.getByRole('button', { name: /Expand all groups/i }));
+
+    expect(groupHeaderNames()).not.toContain('UK | Sports');
+    expect(groupHeaderNames()).toContain('US | News');
+  });
+
+  it('keeps a group that is not loaded yet, or only partly loaded, rather than treating it as empty', async () => {
+    const user = userEvent.setup();
+    renderHidePane();
+    await user.click(screen.getByRole('button', { name: /Hide mapped/ }));
+    await user.click(screen.getByRole('button', { name: /Expand all groups/i }));
+
+    expect(groupHeaderNames()).toContain('Lazy Group');
+    expect(groupHeaderNames()).toContain('CA | Documentary');
+  });
+
+  it('restores the group, still expanded, when Mapped hidden is turned off', async () => {
+    const user = userEvent.setup();
+    renderHidePane();
+    await user.click(screen.getByRole('button', { name: /Expand all groups/i }));
+    await user.click(screen.getByRole('button', { name: /Hide mapped/ }));
+    expect(groupHeaderNames()).not.toContain('UK | Sports');
+
+    await user.click(screen.getByRole('button', { name: /Mapped hidden/ }));
+
+    expect(groupHeaderNames()).toContain('UK | Sports');
+    expect(screen.getByText('UK Sports Mapped')).toBeInTheDocument();
+  });
+
+  it('shows every group when Mapped hidden is off', async () => {
+    const user = userEvent.setup();
+    renderHidePane();
+    await user.click(screen.getByRole('button', { name: /Expand all groups/i }));
+
+    // "Lazy Group" has no prefix, so it sits in the trailing "Other" category.
+    expect(groupHeaderNames()).toEqual(['CA | Documentary', 'UK | Sports', 'US | News', 'Lazy Group']);
+  });
+
+  it('combines with search: a group whose only matches are mapped is omitted', async () => {
+    const user = userEvent.setup();
+    renderHidePane({ searchTerm: 'Sports' });
+    await user.click(screen.getByRole('button', { name: /Hide mapped/ }));
+
+    expect(groupHeaderNames()).not.toContain('UK | Sports');
+  });
+});
+
 // PO decision 2026-08-19: Dispatcharr's internal "custom" account is
 // filtered from every list/select surface (bead enhancedchannelmanager-6qvts).
 describe('StreamsPane provider filter hides the internal "custom" account (bead enhancedchannelmanager-6qvts)', () => {
