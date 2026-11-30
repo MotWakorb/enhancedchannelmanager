@@ -2701,6 +2701,41 @@ def _stale_baselines_message(
     )
 
 
+def _record_skipped_numbering(
+    compensator: NumberingCompensator,
+    planned: Sequence[tuple[int, BulkOperation]],
+    resolve_id: Callable[[int], int],
+    channel_name_of: Callable[[int], str],
+) -> None:
+    """Record every channel-number write in ``planned`` as one that did not land.
+
+    Two callers: an operation whose own numbering write failed (bead
+    ``enhancedchannelmanager-ic884.3``), and the operations an abort under
+    ``continueOnError=false`` never reached (bead ``…-hjtln.5``). Either way
+    the run meant to make these writes and did not, which is what tells the
+    compensation pass that the numbering plan stopped part way.
+    """
+    for _idx, op in planned:
+        if op.type == "updateChannel" and "channel_number" in (op.data or {}):
+            failed_channel_id = resolve_id(op.channelId)
+            compensator.record_failed(
+                channel_id=failed_channel_id,
+                name=channel_name_of(failed_channel_id),
+                intended=op.data["channel_number"],
+            )
+        elif op.type == "bulkAssignChannelNumbers":
+            # An omitted start asked Dispatcharr to choose, so the number this
+            # write meant to set is unknown, not 1 + offset (review S2, bead
+            # oypsc).
+            failed_start = op.startingNumber
+            for offset, failed_id in enumerate(resolve_id(cid) for cid in op.channelIds):
+                compensator.record_failed(
+                    channel_id=failed_id,
+                    name=channel_name_of(failed_id),
+                    intended=None if failed_start is None else failed_start + offset,
+                )
+
+
 def _numbering_execution_order(
     operations: Sequence[BulkOperation],
     existing_channels: dict,
@@ -4204,7 +4239,8 @@ async def _run_bulk_commit(
         # once its previous holder has left it; everything else keeps the order
         # it was sent in, and every operation keeps the INDEX it was sent under
         # (bead enhancedchannelmanager-ic884.3).
-        for idx, op in _numbering_execution_order(request.operations, existing_channels):
+        execution_plan = _numbering_execution_order(request.operations, existing_channels)
+        for position, (idx, op) in enumerate(execution_plan):
             op_id = f"op-{idx}-{op.type}"
             # Whether THIS operation's channel-number write has already landed.
             # Read by the failure handler below, which must not report a
@@ -4928,29 +4964,9 @@ async def _run_bulk_commit(
                 # than finishing or never starting (bead
                 # enhancedchannelmanager-ic884.3).
                 if not numbering_landed:
-                    if op.type == "updateChannel" and "channel_number" in (op.data or {}):
-                        failed_channel_id = resolve_id(op.channelId)
-                        compensator.record_failed(
-                            channel_id=failed_channel_id,
-                            name=channel_name_of(failed_channel_id),
-                            intended=op.data["channel_number"],
-                        )
-                    elif op.type == "bulkAssignChannelNumbers":
-                        # An omitted start asked Dispatcharr to choose, so
-                        # the number this write meant to set is unknown, not
-                        # 1 + offset (review S2, bead oypsc).
-                        failed_start = op.startingNumber
-                        for offset, failed_id in enumerate(
-                            resolve_id(cid) for cid in op.channelIds
-                        ):
-                            compensator.record_failed(
-                                channel_id=failed_id,
-                                name=channel_name_of(failed_id),
-                                intended=(
-                                    None if failed_start is None
-                                    else failed_start + offset
-                                ),
-                            )
+                    _record_skipped_numbering(
+                        compensator, [(idx, op)], resolve_id, channel_name_of,
+                    )
 
                 # Log with detailed context
                 channel_info = f" (channel: {error_details.get('channelName', 'N/A')})" if 'channelName' in error_details else ""
@@ -4996,6 +5012,17 @@ async def _run_bulk_commit(
                 # If continueOnError, keep processing; otherwise stop
                 if not request.continueOnError:
                     logger.debug("[CHANNELS-BULK] Stopping due to error (continueOnError=false)")
+                    # The numbering writes this abort skips are writes the run
+                    # meant to make and did not, exactly like one that raised.
+                    # Without them a failing NON-numbering operation stopped the
+                    # plan with nothing recorded as failed, `half_applied` stayed
+                    # false, and a number write that had landed on a number its
+                    # holder had not yet left was left as an unexplained
+                    # duplicate (bead enhancedchannelmanager-hjtln.5).
+                    _record_skipped_numbering(
+                        compensator, execution_plan[position + 1:],
+                        resolve_id, channel_name_of,
+                    )
                     # The remaining operations are never attempted, so neither
                     # counter may claim them. `abort_remaining` is what lets the
                     # accounting audit accept `applied + failed < len(operations)`
