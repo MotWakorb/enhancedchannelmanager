@@ -5,8 +5,16 @@ import recorded from '../backend/tests/fixtures/y3m6o1/dispatcharr_channel_profi
 import type { BulkCommitResponse } from '../frontend/src/services/api'
 import { STAGED_LEDGER_STORAGE_KEY } from '../frontend/src/utils/stagedLedgerStorage'
 
-for (const initialFault of ['accepted-unapplied', 'rejected', 'read-failed', 'lost-response', 'scope-changed', 'channel-refresh-failed']) {
-  test(`post-create profile intent: ${initialFault}, membership-only retry and reload`, async ({ privateTask }, testInfo) => {
+// `ending` is how the unresolved notice is finally cleared: a keyboard retry
+// that resolves it, or a confirmed discard (bead 0m06f.3.4.4 adds the discard
+// run and the focus/announcement checks on both).
+const runs: Array<[string, 'retry' | 'discard']> = [
+  ...['accepted-unapplied', 'rejected', 'read-failed', 'lost-response', 'scope-changed', 'channel-refresh-failed']
+    .map((fault): [string, 'retry'] => [fault, 'retry']),
+  ['rejected', 'discard'],
+]
+for (const [initialFault, ending] of runs) {
+  test(`post-create profile intent: ${initialFault}, membership-only ${ending === 'retry' ? 'retry' : 'discard'} and reload`, async ({ privateTask }, testInfo) => {
     const { page } = privateTask
     let fault = initialFault
     let created = false
@@ -148,6 +156,29 @@ for (const initialFault of ['accepted-unapplied', 'rejected', 'read-failed', 'lo
       expect(layout.minimum).toBe('0px')
       expect(layout.height).toBeLessThan(page.viewportSize()!.height / 3)
       await page.screenshot({ path: testInfo.outputPath('unresolved-profile-intent.png'), fullPage: true })
+
+      // Bead 0m06f.3.4.4: both actions stay reachable and unclipped at the
+      // supported floor and at 200% zoom of it (a 640x360 CSS viewport; see
+      // docs/css_guidelines.md "Supported viewport floor").
+      const floor = page.viewportSize()!
+      for (const viewport of [{ width: 1280, height: 720 }, { width: 640, height: 360 }]) {
+        await page.setViewportSize(viewport)
+        for (const name of ['Retry profile assignments', 'Discard saved profile intent']) {
+          const button = notice.getByRole('button', { name })
+          await button.scrollIntoViewIfNeeded()
+          const box = (await button.boundingBox())!
+          expect(box.x, `${name} at ${viewport.width}px`).toBeGreaterThanOrEqual(0)
+          expect(box.x + box.width, `${name} at ${viewport.width}px`).toBeLessThanOrEqual(viewport.width)
+          // Clipping or overlap shows as the centre point hitting something else.
+          const hit = await button.evaluate(element => {
+            const rect = element.getBoundingClientRect()
+            return document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2) === element
+          })
+          expect(hit, `${name} at ${viewport.width}px is not covered or clipped`).toBe(true)
+        }
+        await page.screenshot({ path: testInfo.outputPath(`unresolved-profile-intent-${viewport.width}.png`) })
+      }
+      await page.setViewportSize(floor)
       const previousWrites = writes.length
       channelRefreshUnavailable = false
       await page.reload()
@@ -156,9 +187,28 @@ for (const initialFault of ['accepted-unapplied', 'rejected', 'read-failed', 'lo
       expect(writes).toHaveLength(previousWrites)
       fault = 'healthy'
       replaced = false
-      await notice.getByRole('button', { name: 'Retry profile assignments' }).click()
-      await expect(notice).toHaveCount(0)
-      expect(profile.channels).toEqual([channel.id])
+      // Keyboard-only from here, so the focus handoff is the one a keyboard
+      // user gets when the notice disappears (bead 0m06f.3.4.4).
+      const announcer = page.locator('.created-channel-profiles-announcer')
+      if (ending === 'discard') {
+        const before = writes.length
+        page.once('dialog', confirm => void confirm.accept())
+        await notice.getByRole('button', { name: 'Discard saved profile intent' }).focus()
+        await page.keyboard.press('Enter')
+        await expect(notice).toHaveCount(0)
+        await expect(page.locator('#main-content')).toBeFocused()
+        await expect(announcer).toHaveText('Saved profile intent discarded. Profile visibility was not changed.')
+        // Discarding forgets the intent only; membership is untouched.
+        expect(writes).toHaveLength(before)
+        expect(profile.channels).toEqual([])
+      } else {
+        await notice.getByRole('button', { name: 'Retry profile assignments' }).focus()
+        await page.keyboard.press('Enter')
+        await expect(notice).toHaveCount(0)
+        await expect(page.locator('#main-content')).toBeFocused()
+        await expect(announcer).toHaveText('Profile assignments resolved for 1 created channel.')
+        expect(profile.channels).toEqual([channel.id])
+      }
     }
     expect(commits).toBe(1)
   })

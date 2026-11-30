@@ -25,6 +25,13 @@ profile ID. Retry still processes other channels. If the original profile can
 be restored with the same ID, retry then; otherwise set visibility manually for
 that channel. A new profile with the same name does not have the same ID.
 
+Screen readers announce the outcome: "Profile assignments resolved for N created
+channels" when the notice clears, or "Profile assignments still unresolved for N
+created channels" when a retry leaves some outstanding. If you used the keyboard
+and the notice disappears under you, focus moves to the start of the main content,
+where the notice was. If some assignments remain, focus returns to **Retry
+profile assignments**.
+
 Retry uses the original resolved profile selection, not newly configured defaults.
 Visibility in unselected profiles is also checked, because Dispatcharr may enable
 new channels automatically. This is best-effort reconciliation, not a lock against
@@ -67,4 +74,6 @@ which channel was created when the create result itself was lost.
 **Discard saved profile intent** asks for confirmation, then forgets the retry
 plan. It does not delete channels, reverse memberships already applied, or discard
 unrelated staged edits. Use it if you intentionally resolve visibility another way
-and no longer want ECM to apply the original selection.
+and no longer want ECM to apply the original selection. A confirmed discard is
+announced the same way ("Saved profile intent discarded. Profile visibility was not
+changed."), and keyboard focus moves to the start of the main content.
