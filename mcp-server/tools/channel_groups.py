@@ -179,18 +179,26 @@ def register(mcp: FastMCP):
 
             delete_response = await client.call_endpoint(ENDPOINTS["groups_delete"], path_args={"group_id": group_id})
 
-            # Inspect the backend response status — the backend returns
-            # {"status": "hidden"} when M3U sync settings prevent true deletion
-            # and {"status": "deleted"} (or None/204) when truly gone.
+            # Inspect the backend response status: the backend returns
+            # {"status": "hidden"} when an M3U account association (with or
+            # without auto-sync) prevents true deletion, and
+            # {"status": "deleted"} (or None/204) when truly gone.
             backend_status = (
                 delete_response.get("status") if isinstance(delete_response, dict) else None
             )
 
             if backend_status == "hidden":
-                return (
-                    f"Channel group {group_id} hidden (has M3U sync settings; not deleted). "
-                    f"Remove M3U sync settings first to fully delete this group."
-                )
+                # Relay the backend's reason, which names the associated
+                # account. The old fixed text said "has M3U sync settings" for
+                # associations with auto-sync off (bead 3ot61).
+                reason = delete_response.get("message")
+                if not isinstance(reason, str) or not reason.strip():
+                    reason = (
+                        "Group hidden, not deleted: it is associated with an M3U account, "
+                        "and Dispatcharr does not delete a group that an M3U account is "
+                        "associated with."
+                    )
+                return f"Channel group {group_id}: {reason}"
 
             # Read-back: confirm the group is actually gone.
             try:

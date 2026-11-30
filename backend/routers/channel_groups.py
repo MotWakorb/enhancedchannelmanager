@@ -959,7 +959,16 @@ async def delete_channel_group(group_id: int):
         if hidden is not None:
             elapsed_ms = (time.time() - start) * 1000
             logger.debug("[GROUPS] Hid channel group %s in %.1fms", group_id, elapsed_ms)
-            return {"status": "hidden", "message": "Group hidden (M3U account association)"}
+            # Name the association that blocked the delete. Any association
+            # hides, whatever its sync flag, so the answer must not call it
+            # "sync settings" (bead enhancedchannelmanager-3ot61).
+            return {
+                "status": "hidden",
+                "message": hidden.reason,
+                "m3u_account_id": hidden.m3u_account_id,
+                "m3u_account_name": hidden.m3u_account_name,
+                "auto_channel_sync": hidden.auto_channel_sync,
+            }
         else:
             # No M3U sync, safe to delete — once the group is EMPTY. Dispatcharr
             # refuses to delete a group that still has channels, and refuses a
