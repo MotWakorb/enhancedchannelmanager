@@ -68,7 +68,7 @@
 }
 
 .protected-route-unreachable-actions a {
-  color: var(--accent-primary);
+  color: var(--info-text);
 }
 
 .protected-route-denied {

@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { analyze, collect, type Finding } from './cssTokenResolution';
+import { analyze, collect, stripComments, type Finding } from './cssTokenResolution';
 import { FALLBACK_MASKED_BASELINE } from './cssTokenFallbackBaseline';
 
 const SRC = path.resolve(__dirname, '..');
@@ -49,6 +49,16 @@ describe('CSS custom property resolution, per theme', () => {
     // site (use a token defined in :root and every theme), never baselined.
     expect(Object.keys(FALLBACK_MASKED_BASELINE)).toEqual([]);
     expect(findings.filter((f) => f.kind === 'fallback-masked').map(describeFinding)).toEqual([]);
+  });
+
+  it('keeps the tinted notices on --text-secondary, not --text-muted (AA on a warning/error tint in dark)', () => {
+    // `--text-tertiary` was undefined, so these rendered their `--text-secondary`
+    // fallback. --text-muted on those tints is 3.66-4.13:1 in dark, under AA.
+    for (const file of ['CredentialReentryNotice', 'LogoMissBanner', 'StreamReattachNotice']) {
+      const css = stripComments(fs.readFileSync(path.join(SRC, `components/${file}.css`), 'utf8'));
+      expect(css, file).not.toMatch(/var\(--text-muted\)/);
+      expect(css, file).toMatch(/color:\s*var\(--text-secondary\)/);
+    }
   });
 
   it('defines the semantic border family and the primary-hover token in every theme block', () => {

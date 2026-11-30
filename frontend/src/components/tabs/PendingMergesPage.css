@@ -169,7 +169,7 @@
    since bead enhancedchannelmanager-7lwe0. Removed rather than left as a
    literal waiting for someone to raise this selector's specificity. */
 .pending-merges-select {
-  accent-color: var(--accent-primary);
+  accent-color: var(--info-text);
   cursor: pointer;
 }
 

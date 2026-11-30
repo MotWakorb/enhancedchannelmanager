@@ -211,8 +211,19 @@ const ROUTE_FILTER = (process.env.CONTRAST_AA_ROUTES ?? '')
   .split(',')
   .map((id) => id.trim())
   .filter(Boolean)
+const UNKNOWN_ROUTE_IDS = ROUTE_FILTER.filter((id) => !ROUTES.some((route) => route.id === id))
+if (UNKNOWN_ROUTE_IDS.length > 0) {
+  // A typo must not shrink the walk to nothing and read as green.
+  throw new Error(
+    `CONTRAST_AA_ROUTES names unknown route id(s): ${UNKNOWN_ROUTE_IDS.join(', ')}. ` +
+      `Valid ids: ${ROUTES.map((route) => route.id).join(', ')}.`
+  )
+}
 const WALKED_ROUTES: readonly RouteSpec[] =
   ROUTE_FILTER.length > 0 ? ROUTES.filter((route) => ROUTE_FILTER.includes(route.id)) : ROUTES
+if (WALKED_ROUTES.length === 0) {
+  throw new Error('contrast-aa would walk zero routes. Refusing to report a pass for an empty walk.')
+}
 
 /** The PO's minimum supported viewport, then the common desktop size. */
 const VIEWPORTS = [

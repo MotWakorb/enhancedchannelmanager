@@ -61,8 +61,12 @@
    (ChannelPipelineTab.tsx:1011). It is the only ancestor these three tiles
    have, and it wraps every `.stat-value`/`.stat-label` in the Pipeline chunk.
    `:where()` keeps the selectors at (0,1,0) — identical to the bare rules —
-   so nothing in this chunk's cascade moves and the band's geometry is
-   unchanged, which is the point of this wave. */
+   so nothing in this chunk's cascade moves; that wave changed no geometry.
+   The metric-role rule below DOES change geometry: the tiles go 24px/normal to
+   20px/24px, so the stat band is 4px shorter (81.5 to 77.5px at both 1280x720
+   and 1920x1080, measured on the stubbed build; bead enhancedchannelmanager-gezpf).
+   Nothing pins the band's height; the frozen header-band constants are the top
+   bar's, not this row's. */
 /* Metric role (20px/600/1.2), the same role Normalization Engine's
    `.norm-engine-stat-value` takes. This said a private 24px, so the app's two
    headline-metric strips disagreed by 4px (bead enhancedchannelmanager-gezpf).

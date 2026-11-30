@@ -492,10 +492,13 @@ What the change did, measured on the real built CSS in Chromium (31
 single-class `font-size` rules sit on icon co-classes today: 27 plain, 4 with
 `!important` that never lost):
 
-- **Production page order** (`index.css` is linked first, lazy route chunks load
-  after it): the 23 rules that live in a lazy chunk (Settings, Channel Pipeline,
-  M3U Manager, EPG Manager, Logo Manager) already won on source order, so they do
-  not move. **Four rules in the entry chunk lose to the base** and now render:
+- **Production page order.** In the built entry stylesheet the `.material-icons`
+  base sits near the END, after the component CSS of the entry chunk; lazy route
+  chunks (Settings, Channel Pipeline, M3U Manager, EPG Manager, Logo Manager) are
+  appended after the entry stylesheet. So the 23 rules in a lazy chunk follow the
+  base and already won on source order, and do not move. **Four rules in the entry
+  chunk PRECEDE the base, tie with it, and lose** (the base used to be (0,1,0)); they
+  now render:
   `.drag-overlay-icon` 24 to 20px, `.auto-rename-arrow` 24 to 16px,
   `.irreversible-action-notice-icon` 24 to 20px, `.immediate-action-note-icon`
   (non-compact) 24 to 18px.
@@ -980,10 +983,10 @@ invalid control uses the new semantic border family; fills use `--error` /
 | `--border-success`, `--success-border` (undefined spelling) | `--success-border` (now defined) |
 | `--info`, `--color-info` | `--info-text` |
 | `--info-border` | `--info-border` (now defined) |
-| `--accent`, `--accent-color` | `--accent-primary` for text, outlines, stripes and `accent-color` |
+| `--accent`, `--accent-color` | `--accent-primary` for text, outlines and stripes; `--info-text` where the accent is a link or control that must keep its hue (`--accent-primary` is white in dark): the Protected Route link and the Pending Merges checkbox |
 | `--accent` as a fill (`.channel-manager-subnav-badge`) | `--button-primary-bg` with `--button-primary-text` (`--accent-primary` is white in dark) |
 | `--accent-primary-rgb` in `rgba(var(...), a)` | `--accent-5` / `--accent-10` / `--accent-20` (theme-aware tints) |
-| `--text-tertiary` | `--text-muted` |
+| `--text-tertiary` | `--text-secondary` (the three tinted notices rendered it through their `--text-secondary` fallback; `--text-muted` is under AA on a warning or error tint in dark, 3.66 to 4.13) |
 | `--bg-input` | `--input-bg` |
 | `--bg-subtle`, `--bg-elevated` | `--bg-tertiary` |
 | `--button-primary-hover-bg` | defined in all three themes |
