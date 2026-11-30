@@ -1196,6 +1196,81 @@ describe('ChannelPipelineTab', () => {
       });
     });
 
+    // enhancedchannelmanager-du3pj: dry-run runs use hypothetical vocabulary in
+    // the standard (non-Event-Sync) history row and Execution Details; live
+    // runs keep actual-outcome wording.
+    describe('dry-run vocabulary (du3pj)', () => {
+      const counts = {
+        streams_matched: 126, channels_created: 124, channels_updated: 4,
+        streams_skipped: 2, streams_excluded: 1, groups_created: 3,
+      };
+
+      it('history row: a dry run reads would-match/would-create, never "created"', async () => {
+        mockDataStore.channelPipelineExecutions.push(
+          createMockChannelPipelineExecution({ mode: 'dry_run', ...counts }),
+        );
+        const { container } = renderWithProviders(<ChannelPipelineTab />);
+        await waitFor(() => {
+          expect(container.querySelector('.execution-stats')).not.toBeNull();
+        });
+        const stats = container.querySelector('.execution-stats')!.textContent ?? '';
+        expect(stats).toBe(
+          '126 would match, 4 would merge, 124 would create, 2 would skip, 1 would exclude',
+        );
+        expect(stats).not.toMatch(/\b(matched|created|merged|skipped|excluded)\b/);
+      });
+
+      it('history row: a live run keeps actual-outcome wording', async () => {
+        mockDataStore.channelPipelineExecutions.push(
+          createMockChannelPipelineExecution({ mode: 'execute', ...counts }),
+        );
+        const { container } = renderWithProviders(<ChannelPipelineTab />);
+        await waitFor(() => {
+          expect(container.querySelector('.execution-stats')).not.toBeNull();
+        });
+        expect(container.querySelector('.execution-stats')!.textContent).toBe(
+          '126 matched, 4 merged, 124 created, 2 skipped, 1 excluded',
+        );
+      });
+
+      it('details: a dry run labels every result count as hypothetical', async () => {
+        const user = userEvent.setup();
+        mockDataStore.channelPipelineExecutions.push(
+          createMockChannelPipelineExecution({ mode: 'dry_run', ...counts }),
+        );
+        renderWithProviders(<ChannelPipelineTab />);
+        await user.click(await screen.findByRole('button', { name: /view details/i }));
+        const dialog = within(await screen.findByRole('dialog', { name: 'Execution Details' }));
+        expect(dialog.getByText('Streams That Would Match:')).toBeInTheDocument();
+        expect(dialog.getByText('Channels That Would Be Created:')).toBeInTheDocument();
+        expect(dialog.getByText('Channels That Would Be Updated:')).toBeInTheDocument();
+        expect(dialog.getByText('Groups That Would Be Created:')).toBeInTheDocument();
+        expect(dialog.getByText('Streams That Would Be Skipped:')).toBeInTheDocument();
+        expect(dialog.getByText('Streams That Would Be Excluded:')).toBeInTheDocument();
+        // Evaluated is a real count (streams were actually read), unchanged.
+        expect(dialog.getByText('Streams Evaluated:')).toBeInTheDocument();
+        expect(dialog.queryByText('Channels Created:')).toBeNull();
+        expect(dialog.queryByText('Streams Matched:')).toBeNull();
+      });
+
+      it('details: a live run keeps actual-outcome labels', async () => {
+        const user = userEvent.setup();
+        mockDataStore.channelPipelineExecutions.push(
+          createMockChannelPipelineExecution({ mode: 'execute', ...counts }),
+        );
+        renderWithProviders(<ChannelPipelineTab />);
+        await user.click(await screen.findByRole('button', { name: /view details/i }));
+        const dialog = within(await screen.findByRole('dialog', { name: 'Execution Details' }));
+        expect(dialog.getByText('Streams Matched:')).toBeInTheDocument();
+        expect(dialog.getByText('Channels Created:')).toBeInTheDocument();
+        expect(dialog.getByText('Channels Updated:')).toBeInTheDocument();
+        expect(dialog.getByText('Groups Created:')).toBeInTheDocument();
+        expect(dialog.getByText('Streams Skipped:')).toBeInTheDocument();
+        expect(dialog.getByText('Streams Excluded:')).toBeInTheDocument();
+        expect(dialog.queryByText(/would/i)).toBeNull();
+      });
+    });
+
     it('requests log filters from the server and renders a filtered empty state', async () => {
       const user = userEvent.setup();
       const execution = createMockChannelPipelineExecution({

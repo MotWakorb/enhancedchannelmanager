@@ -32,10 +32,14 @@ changed. A dry run only ever reads streams and evaluates conditions.
 ![Rules table and Execution History showing a completed Dry Run entry reading "126 matched, 124 created, 2 skipped"](../../images/user_guide/channel-pipeline/2-execution-history-dry-run.png)
 
 - **A non-zero match count** means the rule's conditions found streams that
-  qualify. A completed dry run breaks this down further (e.g. *"126
-  matched, 124 created, 2 skipped"*), using the same wording a live run
-  would use for its real result.
-- **Read "created" as "would create," not "created."** A dry run performs
+  qualify. A completed dry run breaks this down further (e.g. *"126 would
+  match, 124 would create, 2 would skip"*). A live run reports the same
+  counts as actual outcomes (*"126 matched, 124 created, 2 skipped"*).
+  Execution Details uses the same split: a dry run labels each count as a
+  prediction (*"Channels That Would Be Created"*), a live run states what
+  happened (*"Channels Created"*). The screenshot above was captured before
+  this wording change and shows the older dry-run phrasing.
+- **"Would create" means nothing was created.** A dry run performs
   zero writes. This is enforced the same way for both the per-rule Test
   button and the pipeline-wide **Dry Run** toolbar button. The counts in a
   dry-run result describe what a live Run would do if you ran it right now
