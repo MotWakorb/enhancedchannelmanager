@@ -1073,7 +1073,10 @@
    keeps the warning tone, via `--warning-text`.
    ============================================================================= */
 
-.bulk-epg-shared-links {
+/* Compound selector: ModalBase.css can load after this file, and a bare
+   `.bulk-epg-shared-links` (same specificity as `.modal-warning-banner`)
+   then loses the colour back to `--warning`. Seen in a browser render. */
+.modal-warning-banner.bulk-epg-shared-links {
   align-items: flex-start;
   color: var(--text-primary);
 }
