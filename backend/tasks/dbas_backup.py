@@ -382,7 +382,10 @@ class DbasBackupTask(TaskScheduler):
             self.retention_last_n = max(int(val), 1) if val is not None else retention.DEFAULT_LAST_N
         if "retention_max_age_days" in config:
             val = config["retention_max_age_days"]
-            self.retention_max_age_days = int(val) if val is not None else retention.DEFAULT_MAX_AGE_DAYS
+            # Floor at 1 like last_n: an age of 0 or less would make every
+            # beyond-N backup prunable at once (bead 1vm5r; the UI already
+            # refuses it, this closes the API/MCP path).
+            self.retention_max_age_days = max(int(val), 1) if val is not None else retention.DEFAULT_MAX_AGE_DAYS
         # Encryption transients (manual run only — never persisted, see get_config).
         if "passphrase" in config:
             val = config["passphrase"]

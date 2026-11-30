@@ -8,6 +8,7 @@ import { logger } from '../utils/logger';
 import { isDisplayableM3UAccount } from '../utils/m3uAccountVisibility';
 import { ScheduleEditor } from './ScheduleEditor';
 import { ModalOverlay } from './ModalOverlay';
+import { BackupRetentionFields } from './BackupRetentionFields';
 import { useOwnedDialog } from '../hooks/useOwnedDialog';
 import { useNotifications } from '../contexts/NotificationContext';
 import { useBackupDestinationPrompt } from '../contexts/BackupDestinationPromptContext';
@@ -35,6 +36,9 @@ export function TaskEditorModal({ task, onClose, onSaved, openAddSchedule }: Tas
     setTaskConfig(config);
     setTaskConfigDirty(true);
   };
+
+  // Backup retention inputs invalid (blocks Save; bead 1vm5r)
+  const [retentionInvalid, setRetentionInvalid] = useState(false);
 
   // Alert configuration state
   const [sendAlerts, setSendAlerts] = useState(task.send_alerts ?? true);
@@ -834,6 +838,15 @@ export function TaskEditorModal({ task, onClose, onSaved, openAddSchedule }: Tas
             </div>
           )}
 
+          {/* Task-Specific Configuration: DBAS backup retention (bead 1vm5r). */}
+          {task.task_id === BACKUP_TASK_ID && (
+            <BackupRetentionFields
+              config={taskConfig}
+              onChange={updateTaskConfig}
+              onInvalidChange={setRetentionInvalid}
+            />
+          )}
+
           {/* Task-Specific Configuration: Journal Noise Purge
               (beads enhancedchannelmanager-uliyr and -gjb01). Surfaces the
               PO-decided auto-purge policy: the four automated-noise journal
@@ -927,7 +940,7 @@ export function TaskEditorModal({ task, onClose, onSaved, openAddSchedule }: Tas
           <button
             className="modal-btn modal-btn-primary"
             onClick={handleSaveTask}
-            disabled={saving}
+            disabled={saving || retentionInvalid}
           >
             {saving ? 'Saving...' : 'Save Changes'}
           </button>

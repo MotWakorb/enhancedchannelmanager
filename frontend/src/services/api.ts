@@ -1169,6 +1169,20 @@ export interface HealthResponse {
   git_commit: string;
 }
 
+/**
+ * Container persistence and interpreter classifications (bead 02w5y). Labels
+ * only, never paths. Served by an AUTHENTICATED route, not the public
+ * /api/health, because `memory`/`layer` marks instances that reset on restart.
+ */
+export interface ContainerHealth {
+  config_storage: 'volume' | 'memory' | 'layer' | 'unknown';
+  interpreter: 'image_venv' | 'other' | 'unknown';
+}
+
+export async function getContainerHealth(): Promise<ContainerHealth> {
+  return fetchJson(`${API_BASE}/health/container`);
+}
+
 export async function getHealth(): Promise<HealthResponse> {
   return fetchJson(`${API_BASE}/health`);
 }

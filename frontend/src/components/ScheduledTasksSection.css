@@ -1,10 +1,10 @@
 /**
  * Scheduled Tasks — the component's only stylesheet.
  *
- * ScheduledTasksSection is otherwise built entirely from inline `style`
- * objects, including hardcoded colours (#3498db, #2ecc71) and a scatter of
- * `fontSize: '16px'` literals on its icons. Those literals are the author
- * fighting the symptom this bead names: an inline style is the one thing that
+ * ScheduledTasksSection is otherwise built mostly from inline `style`
+ * objects. Its hardcoded state colours and the scatter of `fontSize: '16px'`
+ * literals on its icons have since moved here (bead jwtl2). Those literals were
+ * the author fighting the symptom this bead names: an inline style is the one thing that
  * beats index.css's base `.material-icons { font-size: 24px }` without
  * touching specificity, so every glyph the author *noticed* got an inline
  * size and every glyph they did not kept rendering at 24px.
@@ -19,4 +19,55 @@
 
 .task-status-icon.material-icons {
   font-size: var(--icon-status);
+}
+
+/* State colours (bead enhancedchannelmanager-jwtl2). Every value is a theme
+   token, so light, dark and high-contrast each resolve their own measured
+   foreground. --info-text / --success / --danger-text / --warning-text are the
+   foreground tokens. --warning and --error are solid FILLS (--warning is
+   deliberately not darkened for light theme), so neither colours text or a
+   glyph here. */
+.task-status-icon--running {
+  color: var(--info-text);
+  animation: spin 1s linear infinite reverse;
+}
+
+.task-status-icon--ok {
+  color: var(--success);
+}
+
+.task-status-icon--warning {
+  color: var(--warning-text);
+}
+
+.task-status-icon--muted {
+  color: var(--text-muted);
+}
+
+.task-status-text--running {
+  color: var(--info-text);
+}
+
+.task-status-text--failed {
+  color: var(--danger-text);
+}
+
+.task-status-text--ok {
+  color: var(--success);
+}
+
+.task-status-text--muted {
+  color: var(--text-muted);
+}
+
+/* Glyph inside a card action button — the --icon-action role. */
+.task-action-icon.material-icons {
+  font-size: var(--icon-action);
+}
+
+/* Illustration glyph in the empty state — the --icon-empty role. */
+.task-empty-icon.material-icons {
+  font-size: var(--icon-empty);
+  margin-bottom: 1rem;
+  display: block;
 }

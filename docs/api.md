@@ -2249,5 +2249,6 @@ See the [user guide](user_guide/backup-restore/configure-cloud-destinations.md) 
 
 | Endpoint | Description |
 |-|-|
-| `GET /api/health` | Health check |
+| `GET /api/health` | Liveness check (public, no subsystem probing). Returns `status`, `service`, `version`, `release_channel` and `git_commit` only. |
+| `GET /api/health/container` | Container diagnostics for the Dashboard's ECM service card. **Authenticated** (any signed-in user, admin not required; deliberately not in `AUTH_EXEMPT_PATHS`, because `memory` or `layer` marks instances that reset to first-run on restart). Returns two classifications and nothing else, never a path, mount source, filesystem type or environment value: `config_storage` is `volume` (disk-backed mount, data persists), `memory` (`tmpfs` or `ramfs`, data is lost on restart), `layer` (no mount, data is lost when the container is recreated) or `unknown` (the mount table could not be read, or the diagnostic failed); `interpreter` is `image_venv` (running in the image's `/opt/venv`), `other` or `unknown` (the diagnostic failed). Computed from `/proc/self/mountinfo` and `sys.prefix` once per process, with the same rules as the entrypoint's `config_dir_storage`. |
 | `GET /api/debug/request-rates` | Request rate statistics (diagnostics) |

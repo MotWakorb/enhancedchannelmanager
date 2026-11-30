@@ -30,6 +30,7 @@ from sqlalchemy import text
 
 from cache import get_cache
 from config import get_settings
+from container_diagnostics import container_metadata
 from database import get_session
 from dispatcharr_client import get_client
 from observability import get_metric
@@ -221,6 +222,26 @@ async def health_check():
         "release_channel": release_channel,
         "git_commit": git_commit,
     }
+
+
+@router.get("/api/health/container")
+async def container_health() -> dict:
+    """Container persistence and interpreter classifications (bead 02w5y).
+
+    NOT public and deliberately absent from ``main.AUTH_EXEMPT_PATHS``: a
+    ``config_storage`` of ``memory`` or ``layer`` tells a scanner which
+    instances lose ``journal.db`` on restart and return to first-run. Any
+    signed-in user may read it (admin not required); with authentication
+    disabled the whole API is open, as everywhere else.
+
+    Labels only, never a path, mount source or environment value. Computed once
+    per process, so polling is free.
+    """
+    try:
+        return dict(container_metadata())
+    except Exception as exc:  # a diagnostic must never fail the request
+        logger.warning("[HEALTH] Container diagnostics failed: %s", type(exc).__name__)
+        return {"config_storage": "unknown", "interpreter": "unknown"}
 
 
 @router.get("/api/version")
