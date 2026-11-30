@@ -6,12 +6,13 @@
  */
 
 import { logger } from '../utils/logger';
-import { useState, useEffect, useMemo, useCallback, useRef, memo } from 'react';
+import { useState, useEffect, useMemo, useCallback, useRef, useId, memo } from 'react';
 import type { Channel, EPGData, EPGSource } from '../types';
 import {
   matchChannelsToEPG,
   type EPGMatchEntry,
   type EPGMatchChannelResult,
+  type EPGSharedLinkGroup,
 } from '../services/api';
 import { naturalCompare } from '../utils/naturalSort';
 import { ModalOverlay } from './ModalOverlay';
@@ -89,6 +90,9 @@ export const BulkEPGAssignModal = memo(function BulkEPGAssignModal({
   const { titleId, containerRef } = useOwnedDialog(isOpen);
   const [phase, setPhase] = useState<Phase>('configure');
   const [matchResults, setMatchResults] = useState<EPGMatchChannelResult[]>([]);
+  // Selected channels already sharing one epg_data_id, from the match
+  // response's shared_epg_links audit (beads k9e4y / 0r0w7).
+  const [sharedLinkGroups, setSharedLinkGroups] = useState<EPGSharedLinkGroup[]>([]);
   const [conflictResolutions, setConflictResolutions] = useState<Map<number, EPGMatchEntry | null>>(new Map());
   const [autoMatchedExpanded, setAutoMatchedExpanded] = useState(true);
   const [unmatchedExpanded, setUnmatchedExpanded] = useState(true);
@@ -179,6 +183,7 @@ export const BulkEPGAssignModal = memo(function BulkEPGAssignModal({
     setCurrentConflictIndex(0);
     setConflictResolutions(new Map());
     setMatchResults([]);
+    setSharedLinkGroups([]);
     setPhase('analyzing');
 
     try {
@@ -204,6 +209,7 @@ export const BulkEPGAssignModal = memo(function BulkEPGAssignModal({
       logger.debug('[BulkEPGAssign] Match results:', results);
       logger.debug(`[BulkEPGAssign] Summary: ${response.summary.exact_count} auto, ${response.summary.multiple_count} conflicts, ${response.summary.none_count} unmatched`);
       setMatchResults(results);
+      setSharedLinkGroups(response.shared_epg_links?.shared_links ?? []);
       setPhase('review');
     } catch (error) {
       logger.error('[BulkEPGAssign] Analysis failed:', error);
@@ -224,6 +230,7 @@ export const BulkEPGAssignModal = memo(function BulkEPGAssignModal({
     if (isOpen) return;
     setPhase('configure');
     setMatchResults([]);
+    setSharedLinkGroups([]);
     setConflictResolutions(new Map());
     setAutoMatchedExpanded(true);
     setUnmatchedExpanded(true);
@@ -686,6 +693,10 @@ export const BulkEPGAssignModal = memo(function BulkEPGAssignModal({
                 </div>
               )}
 
+              {sharedLinkGroups.length > 0 && (
+                <SharedEpgLinksWarning groups={sharedLinkGroups} />
+              )}
+
               {/* Choice prompt when there are conflicts and user hasn't chosen yet */}
               {conflicts.length > 0 && !showConflictReview && (
                 <div className="modal-choice-prompt">
@@ -957,6 +968,49 @@ export const BulkEPGAssignModal = memo(function BulkEPGAssignModal({
     </ModalOverlay>
   );
 });
+
+/**
+ * Warning for selected channels that already share one EPG entry (beads
+ * k9e4y / 0r0w7). Two channels on one epg_data_id show the same schedule:
+ * the West-shows-East mis-link. Rendered from the match response's
+ * shared_epg_links payload, so it covers only the channels in this match.
+ */
+function SharedEpgLinksWarning({ groups }: { groups: EPGSharedLinkGroup[] }) {
+  const headingId = useId();
+  const affected = groups.reduce((total, group) => total + group.channels.length, 0);
+  const heading = groups.length === 1
+    ? `${affected} channels share one EPG entry`
+    : `${affected} channels share ${groups.length} EPG entries`;
+
+  return (
+    <section
+      className="modal-warning-banner bulk-epg-shared-links"
+      aria-labelledby={headingId}
+    >
+      <span className="material-icons" aria-hidden="true">warning</span>
+      <div className="bulk-epg-shared-links-body">
+        <p id={headingId} className="bulk-epg-shared-links-title">{heading}</p>
+        <p>
+          Channels linked to the same entry show the same schedule, for example
+          a West feed showing the East times. Pick the right entry for each
+          channel below, then assign.
+        </p>
+        <ul className="bulk-epg-shared-links-list">
+          {groups.map(group => (
+            <li key={group.epg_data_id}>
+              <span className="bulk-epg-shared-links-entry">
+                {group.epg_name ?? `EPG entry #${group.epg_data_id}`}
+                {group.tvg_id ? ` (${group.tvg_id})` : ''}
+              </span>
+              {': '}
+              {group.channels.map(ch => ch.channel_name).join(', ')}
+            </li>
+          ))}
+        </ul>
+      </div>
+    </section>
+  );
+}
 
 // Conflict card component - shows a single conflict as a card
 interface ConflictCardProps {

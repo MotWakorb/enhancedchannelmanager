@@ -29,7 +29,10 @@ the auto-match threshold, 80% by default), **need review** (a candidate
 exists but confidence is below the threshold), and **unmatched** (nothing
 found). If there are channels needing review, you're prompted to **Review
 Changes** (pick per channel) or **Accept Best Guesses** (use the top
-candidate for every conflict) before you can finish.
+candidate for every conflict) before you can finish. If two or more of the
+selected channels are already linked to the same guide row, a warning
+above the results lists them; see
+[Checking your fleet](#checking-your-fleet) below.
 
 ### Make the match show up in Guide
 
@@ -152,11 +155,30 @@ non-regional networks) is unaffected.
   it above the plain `AMC` entry because West↔Pacific agree. `AMC West` now
   links to `AMC (Pacific)`.
 
-**Checking your fleet.** There is currently no UI surface for this audit, and
-no way to run the [duplicate-EPG-link audit](finding-mislinked-channels.md)
-from the ECM web UI. It finds channels still mis-linked: either left over
-from before this fix, or a region combination the matcher doesn't have
-enough signal to disambiguate automatically.
+### Checking your fleet
+
+The Bulk EPG Assignment dialog checks for mis-links every time you match. Channels still mis-linked are either left
+over from before this fix, or a region combination the matcher doesn't
+have enough signal to disambiguate automatically. To check them:
+
+1. In **Channel Manager** (Edit Mode), select the channels to check. The
+   check only compares the channels you selected with each other, so
+   select both halves of a pair (for example *USA Network* and *USA
+   Network West*), or a whole group, or every channel for a full sweep.
+2. Click **Assign EPG**, then **Match N Channels**.
+3. If two or more of the selected channels are already linked to the same
+   EPG entry, the review step shows a warning above the results headed
+   **N channels share one EPG entry**. It lists each shared entry (name and
+   `tvg_id`) and the channels linked to it.
+4. Fix it in the same dialog: find each listed channel in the matched,
+   review or unmatched list, pick the entry that is right for that feed
+   (for a West feed, its Pacific entry), and click **Assign N Channels**.
+5. Match the same channels again. The warning is gone once no two of them
+   share an entry.
+
+No warning means none of the selected channels share an entry. The
+[mis-linked channels guide](finding-mislinked-channels.md) covers reading
+the warning and fixing a single channel in more detail.
 
 ## Going deeper
 
