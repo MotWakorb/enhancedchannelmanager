@@ -108,7 +108,7 @@ def test_real_recorded_application_map_retains_date_and_container_adaptations(
     manifest = verifier.load_manifest(
         ROOT / "docker/alpine-native/application-source.json"
     )
-    assert len(manifest["files"]) == 1120
+    assert len(manifest["files"]) == 1121
     assert (
         manifest["baseline_application_commit"]
         == "06cc4bf5a1b9eb1f6ef29f617513d237cda2f531"
@@ -321,6 +321,61 @@ EDITMODE_JOURNAL_ADDED_FILES = frozenset(
 )
 
 
+RECHARTS_3_CHANGED_FILES = frozenset(
+    {
+        *VERSION_TOUCHPOINTS,
+        "frontend/package-lock.json",
+        "frontend/src/components/charts/Heatmap.tsx",
+        "frontend/src/components/tabs/ProvidersPanel.test.tsx",
+        "frontend/src/components/tabs/ProvidersPanel.tsx",
+        "frontend/src/components/tabs/StatsTab.tsx",
+        "frontend/src/components/tabs/UserStatsPanel.tsx",
+    }
+)
+
+RECHARTS_3_ADDED_FILES = frozenset(
+    {"frontend/src/components/tabs/statsCharts.realRecharts.test.tsx"}
+)
+
+
+def _before_recharts_3(manifest):
+    key = "recharts_3_update"
+    update = manifest[key]
+    assert update["base_commit"] == "2320da0459931d98953274c45afa573d3cec1675"
+    assert update["bead"] == "enhancedchannelmanager-4ba6m"
+    assert update["version"] == "0.18.2-0123"
+    assert update["previous_manifest_sha256"] == (
+        "a668f28650c67d7dc7904309cff920943cdef21d2bbfc8c89223b28508699eda"
+    )
+    assert set(update["added_files"]) == RECHARTS_3_ADDED_FILES
+    assert set(update["changed_files"]) == RECHARTS_3_CHANGED_FILES
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        if row["path"] in RECHARTS_3_ADDED_FILES:
+            continue
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1120
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_recharts_3_update_preserves_exact_prior_manifest(verifier):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_recharts_3(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert result["recharts_3_update"] == manifest["recharts_3_update"]
+
+
 UX_DECISIONS_CHANGED_FILES = frozenset(
     {
         *VERSION_TOUCHPOINTS,
@@ -338,6 +393,7 @@ UX_DECISIONS_CHANGED_FILES = frozenset(
 
 
 def _before_ux_decisions(manifest):
+    manifest = _before_recharts_3(manifest)
     key = "ux_decisions_update"
     update = manifest[key]
     assert update["base_commit"] == "ccf0fd4065304ed3328ab6829082f6695c21a499"

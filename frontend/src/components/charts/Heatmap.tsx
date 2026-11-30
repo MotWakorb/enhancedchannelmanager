@@ -2,7 +2,7 @@
  * Heatmap chart primitive (bd-skqln.17).
  *
  * Renders a 2D matrix (rows × columns) of numeric values as colored
- * cells. Built on hand-rolled SVG — recharts 3.8.1 (the project's only
+ * cells. Built on hand-rolled SVG — recharts 3.11 (the project's only
  * chart dep) has no first-class heatmap, and the bead explicitly
  * de-scopes adding a heavyweight chart lib (@nivo, visx) for this.
  *

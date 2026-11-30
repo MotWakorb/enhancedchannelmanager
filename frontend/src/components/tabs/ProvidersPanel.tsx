@@ -71,7 +71,7 @@ import {
   Line,
   BarChart,
   Bar,
-  Cell,
+  Rectangle,
   XAxis,
   YAxis,
   Label,
@@ -80,6 +80,7 @@ import {
   CartesianGrid,
   ResponsiveContainer,
 } from 'recharts';
+import type { BarShapeProps } from 'recharts';
 import { useAuth } from '../../hooks/useAuth';
 import * as api from '../../services/api';
 import { HttpError } from '../../services/httpClient';
@@ -131,6 +132,19 @@ interface ProviderKey {
   id: number | null;
   /** Display label — provider name fallback used until skqln joins M3UAccount names. */
   label: string;
+}
+
+/**
+ * Per-bar fill for the watch-time BarChart (bd-tknci).
+ *
+ * recharts 3.7 deprecated `<Cell>` in favour of the Bar `shape` prop, so each
+ * provider's bar takes its categorical palette colour here. `index` is the
+ * bar's position in `watchTimeChart`, the same index the old Cell list used,
+ * so bar colours stay aligned with the legend/series colours in the other
+ * charts.
+ */
+function renderWatchTimeBar(props: BarShapeProps) {
+  return <Rectangle {...props} fill={paletteColorAt(props.index)} />;
 }
 
 function providerKey(id: number | null): string {
@@ -737,27 +751,21 @@ export function ProvidersPanel() {
                   />
                 </YAxis>
                 <Tooltip
-                  formatter={(v: number) => [`${v} min`, 'Watch minutes']}
-                  labelFormatter={(label: string) => `Provider: ${label}`}
+                  formatter={(value) => [`${Number(value ?? 0)} min`, 'Watch minutes']}
+                  labelFormatter={(label) => `Provider: ${String(label)}`}
                 />
+                {/* bd-tknci: per-bar fill from the categorical palette so
+                    each provider keeps its own color, matching the legend/
+                    series colors in the other charts. NULL provider lands at
+                    the tail and gets the next palette slot (the data
+                    ordering above places it last regardless). Done through
+                    `shape` rather than <Cell>, deprecated in recharts 3.7. */}
                 <Bar
                   dataKey="watch_minutes"
                   name="Watch minutes"
                   isAnimationActive={false}
-                >
-                  {/* bd-tknci: per-bar fill from the categorical palette
-                      so each provider keeps its own color, matching the
-                      legend/series colors in the other charts. NULL
-                      provider lands at the tail and gets the next
-                      palette slot — the data ordering above places it
-                      last regardless. */}
-                  {watchTimeChart.map((entry, idx) => (
-                    <Cell
-                      key={`watch-time-bar-${entry.provider_id ?? 'null'}-${idx}`}
-                      fill={paletteColorAt(idx)}
-                    />
-                  ))}
-                </Bar>
+                  shape={renderWatchTimeBar}
+                />
               </BarChart>
             </ResponsiveContainer>
           </div>
@@ -926,7 +934,7 @@ export function ProvidersPanel() {
                     style={{ textAnchor: 'middle', fill: CHART_TEXT_FILL_STRONG, fontSize: CHART_TICK_META }}
                   />
                 </YAxis>
-                <Tooltip formatter={(v: number) => formatBitrateBps(v)} />
+                <Tooltip formatter={(value) => formatBitrateBps(Number(value ?? 0))} />
                 <Legend />
                 {providers.filter((p) => seenInBitrate.has(p.key)).map((p, idx) => (
                   <Line

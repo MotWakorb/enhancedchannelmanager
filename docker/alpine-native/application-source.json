@@ -1020,7 +1020,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "e8c59fd7478422e619df667d36ffead4b503d10360cf358e93157dce415309c6",
+      "sha256": "5877faf8fec0db962dddb4c63901fef109fa4fab9e7275a3e4fcbb3100240e48",
       "type": "file"
     },
     {
@@ -1146,7 +1146,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "4f708eb109cbd7b445748c9bf9933bd458d1b9de5bed538e9c98f32b8a61861e",
+      "sha256": "143ac0520b63d248e03a631e755b5f7c985f9f73b78f9cfe84d029f07ac6df54",
       "type": "file"
     },
     {
@@ -1848,13 +1848,13 @@
     {
       "executable": false,
       "path": "frontend/package-lock.json",
-      "sha256": "17c3738ac59de19e91ad1b6a93f93889523096168e23f960fcb416db8a6da306",
+      "sha256": "3da2778ee15e170b9f0f997cc6536acbd41f3dd7907318cbffebc946d7db67ee",
       "type": "file"
     },
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "6c71621d90fa6d63b628a64b292090b007d7def7798eb88482c8584112b8f1d3",
+      "sha256": "1e7403837b5a9252a79671d0ca43f067deb0bf5c14a045a0f208b92a14ff216a",
       "type": "file"
     },
     {
@@ -4008,7 +4008,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/charts/Heatmap.tsx",
-      "sha256": "f0cab0df4a9b09cc57980042451bd21b6718cd079faa2c6bac2b21d78c359893",
+      "sha256": "e4c734e6e7aee02584e11ca3613a4ad58c481f3909e779258f6f4467e4ec92c1",
       "type": "file"
     },
     {
@@ -4842,13 +4842,13 @@
     {
       "executable": false,
       "path": "frontend/src/components/tabs/ProvidersPanel.test.tsx",
-      "sha256": "e83fda97711c6519887d338723356f1322e404e431d5b367b91bc2d8fc791039",
+      "sha256": "d9cded2b4da1e911de906e386d1cb253d19b7e62f044fd06646beed429225af1",
       "type": "file"
     },
     {
       "executable": false,
       "path": "frontend/src/components/tabs/ProvidersPanel.tsx",
-      "sha256": "82c36e19c219a39f6edd21ebaedfc50546fb772a7dab32dc5412442e51b33d27",
+      "sha256": "aff397a54445cac79d4c356d31056e288db5ebb81003da3fe24f39419cd0a735",
       "type": "file"
     },
     {
@@ -4944,7 +4944,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/tabs/StatsTab.tsx",
-      "sha256": "15e646c8975fff33b512380906586f3c0dff2d6ba916c55ef8fea848e8647196",
+      "sha256": "19fe1c01ba46b08601e3233367b5883e0171a5f8d7e40abf7fe38e3dc5ffffeb",
       "type": "file"
     },
     {
@@ -4962,7 +4962,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/tabs/UserStatsPanel.tsx",
-      "sha256": "3c0363a5150a9d7e874bcbe68f5ddff97eb048a430bb9c59f589cf0183e2c69a",
+      "sha256": "5c2de641cf2c01577b3dccaab66893d767f331a086a95c5f4faf50727fa110af",
       "type": "file"
     },
     {
@@ -4987,6 +4987,12 @@
       "executable": false,
       "path": "frontend/src/components/tabs/index.ts",
       "sha256": "380d7dd9898fa5a91d37ca13a041e64903244540ea188f3597194078f429985d",
+      "type": "file"
+    },
+    {
+      "executable": false,
+      "path": "frontend/src/components/tabs/statsCharts.realRecharts.test.tsx",
+      "sha256": "656398a59762a66eb51883cf9386b023101430afb4b841ad18d489f9da601bee",
       "type": "file"
     },
     {
@@ -7850,5 +7856,26 @@
     "previous_manifest_sha256": "e5574fd15a8cef62a7074c55c118b4c4b283440bd366fc08ee248d2b14c859b0",
     "scope": "The Journal's Batch id is a keyboard-operable button that filters the Journal to that batch and shows a clearable Batch chip (enhancedchannelmanager-d2kdg, frontend/src/components/tabs/JournalTab.tsx, frontend/src/components/tabs/JournalTab.css, frontend/src/services/api.ts, frontend/src/types/journal.ts); the Last Digest, Probe History, MCP Connection and Available Tools Settings sections are always listed in the section rail (enhancedchannelmanager-ue130, frontend/src/components/tabs/SettingsTab.tsx, frontend/src/components/settings/MCPSettingsSection.tsx, frontend/src/components/settings/SettingsSectionHeader.tsx); the documentation of the hidden custom M3U account (enhancedchannelmanager-l5plc) and of the 1280x720 viewport floor (enhancedchannelmanager-3ie14) is outside the inventoried trees; the version touchpoints move; the docs, the backend tests, the CHANGELOG and the SBOM are outside the inventoried trees.",
     "version": "0.18.2-0122"
+  },
+  "recharts_3_update": {
+    "added_files": [
+      "frontend/src/components/tabs/statsCharts.realRecharts.test.tsx"
+    ],
+    "base_commit": "2320da0459931d98953274c45afa573d3cec1675",
+    "bead": "enhancedchannelmanager-4ba6m",
+    "changed_files": {
+      "backend/main.py": "e8c59fd7478422e619df667d36ffead4b503d10360cf358e93157dce415309c6",
+      "backend/routers/backup.py": "4f708eb109cbd7b445748c9bf9933bd458d1b9de5bed538e9c98f32b8a61861e",
+      "frontend/package-lock.json": "17c3738ac59de19e91ad1b6a93f93889523096168e23f960fcb416db8a6da306",
+      "frontend/package.json": "6c71621d90fa6d63b628a64b292090b007d7def7798eb88482c8584112b8f1d3",
+      "frontend/src/components/charts/Heatmap.tsx": "f0cab0df4a9b09cc57980042451bd21b6718cd079faa2c6bac2b21d78c359893",
+      "frontend/src/components/tabs/ProvidersPanel.test.tsx": "e83fda97711c6519887d338723356f1322e404e431d5b367b91bc2d8fc791039",
+      "frontend/src/components/tabs/ProvidersPanel.tsx": "82c36e19c219a39f6edd21ebaedfc50546fb772a7dab32dc5412442e51b33d27",
+      "frontend/src/components/tabs/StatsTab.tsx": "15e646c8975fff33b512380906586f3c0dff2d6ba916c55ef8fea848e8647196",
+      "frontend/src/components/tabs/UserStatsPanel.tsx": "3c0363a5150a9d7e874bcbe68f5ddff97eb048a430bb9c59f589cf0183e2c69a"
+    },
+    "previous_manifest_sha256": "a668f28650c67d7dc7904309cff920943cdef21d2bbfc8c89223b28508699eda",
+    "scope": "The Stats tab charts move from recharts 2.15.4 to recharts 3.11.3 with react-is 19.2.8 as a direct dependency, and each chart is keyboard-focusable (enhancedchannelmanager-4ba6m, frontend/package.json, frontend/package-lock.json, the Stats panels frontend/src/components/tabs/StatsTab.tsx, frontend/src/components/tabs/ProvidersPanel.tsx and frontend/src/components/tabs/UserStatsPanel.tsx, frontend/src/components/charts/Heatmap.tsx, frontend/src/components/tabs/ProvidersPanel.test.tsx, frontend/src/components/tabs/statsCharts.realRecharts.test.tsx); the version touchpoints move; the docs, the backend tests, the CHANGELOG and the SBOM are outside the inventoried trees.",
+    "version": "0.18.2-0123"
   }
 }
