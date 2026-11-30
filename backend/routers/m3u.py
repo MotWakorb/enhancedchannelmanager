@@ -42,7 +42,9 @@ router = APIRouter(prefix="/api/m3u", tags=["M3U"])
 
 # Polling configuration for manual refresh endpoints
 REFRESH_POLL_INTERVAL_SECONDS = 5
-M3U_REFRESH_MAX_WAIT_SECONDS = 300  # 5 minutes for M3U
+# 15 minutes. Completion waits for the status to leave fetching/parsing (bead
+# 3p7jg), so a large playlist's real import time has to fit inside this bound.
+M3U_REFRESH_MAX_WAIT_SECONDS = 900
 
 
 # -------------------------------------------------------------------------
@@ -352,6 +354,11 @@ async def _poll_m3u_refresh_completion(account_id: int, account_name: str, initi
             elapsed = (datetime.utcnow() - wait_start).total_seconds()
             if elapsed >= M3U_REFRESH_MAX_WAIT_SECONDS:
                 logger.warning("[M3U-REFRESH] Timeout waiting for '%s' refresh after %.0fs", account_name, elapsed)
+                # Whatever state the refresh is in, the cached pre-refresh
+                # data is no longer trustworthy, so drop it. Change capture
+                # and the watermark advance are skipped: the data may be
+                # mid-refresh (review S1 on bead 3p7jg).
+                _invalidate_refreshed_stream_caches()
                 await send_alert(
                     title=f"M3U Refresh: {account_name}",
                     message=f"M3U refresh for '{account_name}' timed out after {int(elapsed)}s - refresh may still be in progress",
@@ -380,6 +387,30 @@ async def _poll_m3u_refresh_completion(account_id: int, account_name: str, initi
                     "[M3U-REFRESH] '%s' still %s; waiting for the refresh to finish",
                     account_name, current_account.get("status"),
                 )
+            elif (
+                current_updated and current_updated != initial_updated
+                and current_account.get("status") == "error"
+            ):
+                # The refresh ended, but failed: not a completed refresh. Drop
+                # the caches (the import may have changed part of the data),
+                # say so, and skip change capture, reconcile and the
+                # watermark advance (review S2 on bead 3p7jg).
+                wait_duration = (datetime.utcnow() - wait_start).total_seconds()
+                logger.warning(
+                    "[M3U-REFRESH] '%s' refresh ended in error after %.1fs", account_name, wait_duration,
+                )
+                _invalidate_refreshed_stream_caches()
+                await send_alert(
+                    title=f"M3U Refresh: {account_name}",
+                    message=(f"M3U refresh for '{account_name}' failed after {wait_duration:.1f}s. "
+                             "Check the account in M3U Manager."),
+                    notification_type="error",
+                    source="M3U Refresh",
+                    metadata={"account_id": account_id, "account_name": account_name, "error": "refresh status error"},
+                    alert_category="m3u_refresh",
+                    entity_id=account_id,
+                )
+                return
             elif current_updated and current_updated != initial_updated:
                 wait_duration = (datetime.utcnow() - wait_start).total_seconds()
                 logger.info("[M3U-REFRESH] '%s' refresh complete in %.1fs", account_name, wait_duration)

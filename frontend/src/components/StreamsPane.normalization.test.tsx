@@ -774,6 +774,13 @@ describe('Create Channels dialog count copy agrees in number (bead enhancedchann
     expect(screen.getByText('(2 channels)')).toBeInTheDocument();
   });
 
+  it('pins the multi-group summary string, including the space after the colon', async () => {
+    renderMultiGroupDialog();
+
+    const summary = (await screen.findByText(/groups? selected:/)).closest('span') as HTMLElement;
+    expect(summary.textContent).toBe('2 groups selected: UK | News, US | News');
+  });
+
   it('keeps plural forms when two streams make two channels', async () => {
     renderDialog(vi.fn(), { streams: COLLAPSING_STREAMS });
 

@@ -59,6 +59,36 @@ async def _run_poller(sequence, cache):
     return alerts, client.get_m3u_account.await_count, seen_at_completion
 
 
+async def _run_poller_observed(sequence, cache, max_wait=None):
+    """Like ``_run_poller`` but returns every completion-side mock by name."""
+    from routers import m3u as m3u_router
+
+    reads = iter(sequence)
+    client = MagicMock()
+    client.get_m3u_account = AsyncMock(side_effect=lambda _id: next(reads))
+    mocks = {
+        "alert": AsyncMock(),
+        "watermark": MagicMock(),
+        "capture": AsyncMock(),
+        "reconcile": AsyncMock(return_value=None),
+        "digest": AsyncMock(),
+    }
+    wait = m3u_router.M3U_REFRESH_MAX_WAIT_SECONDS if max_wait is None else max_wait
+    with patch.object(m3u_router, "get_client", return_value=client), \
+         patch.object(m3u_router, "get_cache", return_value=cache), \
+         patch.object(m3u_router, "send_alert", new=mocks["alert"]), \
+         patch.object(m3u_router, "send_immediate_digest", new=mocks["digest"]), \
+         patch.object(m3u_router, "journal", MagicMock()), \
+         patch.object(m3u_router, "_advance_refresh_watermark", mocks["watermark"]), \
+         patch.object(m3u_router, "_capture_m3u_changes_after_refresh", new=mocks["capture"]), \
+         patch.object(m3u_router, "_rebind_restore_placeholders", new=AsyncMock()), \
+         patch.object(m3u_router, "_reconcile_profiles_after_refresh", new=mocks["reconcile"]), \
+         patch.object(m3u_router, "M3U_REFRESH_MAX_WAIT_SECONDS", wait), \
+         patch.object(m3u_router.asyncio, "sleep", new=AsyncMock()):
+        await m3u_router._poll_m3u_refresh_completion(7, "Infinity", "2026-08-02T10:00:00Z")
+    return mocks
+
+
 def _warm_cache():
     cache = Cache(default_ttl=300)
     cache.set("streams:p1:ps500:s:gUSA | Local ABC:m:sort:eTrue:aFalse", {"count": 36468, "results": []})
@@ -120,3 +150,60 @@ async def test_an_error_status_after_the_timestamp_moved_ends_the_wait():
 
     assert reads == 2
     alerts.assert_awaited_once()
+
+
+# Review S1: completion now waits for the status, so a long refresh must not
+# lose the cache drop on timeout, and must not advance the watermark or run
+# change capture over data that may be mid-refresh.
+def test_the_wait_bound_covers_a_long_refresh():
+    from routers import m3u as m3u_router
+
+    assert m3u_router.M3U_REFRESH_MAX_WAIT_SECONDS == 900
+
+
+@pytest.mark.asyncio
+async def test_a_timeout_drops_the_caches_but_does_not_advance_the_watermark():
+    cache = _warm_cache()
+
+    mocks = await _run_poller_observed([], cache, max_wait=0)
+
+    assert sorted(cache._cache.keys()) == ["unrelated"]
+    mocks["watermark"].assert_not_called()
+    mocks["capture"].assert_not_awaited()
+    mocks["reconcile"].assert_not_awaited()
+    mocks["alert"].assert_awaited_once()
+    assert mocks["alert"].await_args.kwargs["notification_type"] == "warning"
+    assert mocks["alert"].await_args.kwargs["metadata"]["timeout"] is True
+
+
+# Review S2: a refresh that ENDS in error is not a completed refresh.
+@pytest.mark.asyncio
+async def test_a_refresh_that_ends_in_error_alerts_as_an_error_and_skips_completion_work():
+    cache = _warm_cache()
+    sequence = [_account("2026-08-02T10:00:05Z", "fetching"), _account("2026-08-02T10:00:30Z", "error")]
+
+    mocks = await _run_poller_observed(sequence, cache)
+
+    mocks["alert"].assert_awaited_once()
+    kwargs = mocks["alert"].await_args.kwargs
+    assert kwargs["notification_type"] == "error"
+    assert "Infinity" in kwargs["message"]
+    assert "Successfully" not in kwargs["message"]
+    assert sorted(cache._cache.keys()) == ["unrelated"]
+    mocks["capture"].assert_not_awaited()
+    mocks["reconcile"].assert_not_awaited()
+    mocks["digest"].assert_not_awaited()
+    mocks["watermark"].assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_a_refresh_that_ends_in_success_still_alerts_as_success_and_does_the_completion_work():
+    cache = _warm_cache()
+    sequence = [_account("2026-08-02T10:00:05Z", "parsing"), _account("2026-08-02T10:01:10Z", "success")]
+
+    mocks = await _run_poller_observed(sequence, cache)
+
+    assert mocks["alert"].await_args.kwargs["notification_type"] == "success"
+    mocks["capture"].assert_awaited_once()
+    mocks["reconcile"].assert_awaited_once()
+    mocks["watermark"].assert_called_once()

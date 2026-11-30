@@ -35,7 +35,8 @@ export interface M3URefreshWatchOptions {
 export function useM3URefreshWatch(
   fetchAccounts: () => Promise<M3UAccount[]>,
   onSettled: () => void,
-  { intervalMs = 3000, startGraceMs = 30_000, maxWaitMs = 300_000 }: M3URefreshWatchOptions = {},
+  // maxWaitMs matches M3U_REFRESH_MAX_WAIT_SECONDS in backend/routers/m3u.py.
+  { intervalMs = 3000, startGraceMs = 30_000, maxWaitMs = 900_000 }: M3URefreshWatchOptions = {},
 ) {
   const [refreshingNames, setRefreshingNames] = useState<string[]>([]);
   // Each expectRefresh() call starts (or restarts) one watch.

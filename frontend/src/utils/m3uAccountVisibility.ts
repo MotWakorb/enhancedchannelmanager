@@ -15,6 +15,12 @@
  *      PO chose consistency over de-fragilising the key.
  *   2. There is NO way to target manually-added streams from a Channel
  *      Pipeline provider condition or a stream picker. That is intended.
+ *   3. A value SAVED before the filter (a provider condition, a digest
+ *      account filter) that references the hidden account stays in that
+ *      control's options, labelled "<name> (internal)", so the operator can
+ *      see it and remove it. New selections still exclude it. Without this
+ *      the control rendered blank, or "1 account selected" with nothing
+ *      checked (review S5, DEFAULTED, PO to review).
  */
 
 /** Name of the hidden pseudo-account, compared case-insensitively. */
@@ -23,6 +29,19 @@ const HIDDEN_ACCOUNT_NAME = 'custom';
 /** True when the account should appear in operator-facing lists and selects. */
 export function isDisplayableM3UAccount(account: { name: string }): boolean {
   return account.name.toLowerCase() !== HIDDEN_ACCOUNT_NAME;
+}
+
+/**
+ * Option filter for a control holding a saved value: displayable accounts,
+ * plus the hidden one only when it is already selected (tradeoff 3).
+ */
+export function isOfferableM3UAccount(account: { name: string }, selected: boolean): boolean {
+  return selected || isDisplayableM3UAccount(account);
+}
+
+/** Option label: the hidden account is marked so it is not mistaken for a provider. */
+export function m3uAccountOptionLabel(account: { name: string }): string {
+  return isDisplayableM3UAccount(account) ? account.name : `${account.name} (internal)`;
 }
 
 /** Displayable AND active: accounts that Refresh All and capacity badges act on. */

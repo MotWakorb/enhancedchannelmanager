@@ -2886,7 +2886,7 @@ export function StreamsPane({
                   <div className="multi-group-info">
                     <span className="material-icons">folder_copy</span>
                     <span>
-                      <strong>{bulkCreateGroups.length}</strong> group{bulkCreateGroups.length !== 1 ? 's' : ''} selected:{bulkCreateGroups.map(g => g.name).join(', ')}
+                      <strong>{bulkCreateGroups.length}</strong> group{bulkCreateGroups.length !== 1 ? 's' : ''} selected: {bulkCreateGroups.map(g => g.name).join(', ')}
                     </span>
                   </div>
                   <label className="form-label">Channel Group Creation</label>

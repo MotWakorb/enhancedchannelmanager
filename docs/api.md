@@ -513,7 +513,7 @@ Two outcomes, distinguished by `status`, and only one of them deletes anything.
 }
 ```
 
-When several accounts are associated with the group, the fields name one of them, chosen as `get_all_m3u_group_settings` collapses the rows: an account with auto-sync on first, then the lowest account id. With auto-sync on, the message says `(auto-sync on)` after the account name.
+When several accounts are associated with the group, the fields name one of them, chosen as `get_all_m3u_group_settings` collapses the rows: an account with auto-sync on first, then one whose association has a non-empty `channel_profile_ids` selection, then the lowest account id. With auto-sync on, the message says `(auto-sync on)` after the account name.
 
 **A group with no M3U account association is deleted.** Dispatcharr refuses to delete a group that still holds channels and refuses a null `channel_group_id`, so ECM first moves the members to the fallback group, `Default Group` (`UNGROUPED_TARGET_GROUP_NAME` in `backend/channel_group_reparent.py`), and then deletes the empty group:
 

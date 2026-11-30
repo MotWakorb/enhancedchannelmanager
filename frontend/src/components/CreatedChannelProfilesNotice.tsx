@@ -55,6 +55,14 @@ export function CreatedChannelProfilesNotice({
       announcement = `Profile assignments still unresolved for ${channels(pending.length)}.`;
       focusTarget = 'retry';
     } else if (tracked.count === 0 && pending.length > 0) {
+      // The section is a plain region, so the notice appearing is announced
+      // here rather than by an alert role on the section.
+      // Worded differently from the visible heading so the two are not
+      // duplicate text in the page.
+      announcement = `${channels(pending.length)} ${pending.length === 1 ? 'has' : 'have'} unresolved profile assignments.`;
+    } else if (!tracked.busy && busy) {
+      // A live region speaks only when its text changes. Clearing it as a
+      // retry starts lets an identical outcome be announced again (review S3).
       announcement = '';
     }
     setTracked({ count: pending.length, busy, announcement, focusTarget, seq: tracked.seq + 1 });
@@ -91,9 +99,13 @@ export function CreatedChannelProfilesNotice({
   if (pending.length === 0) return announcer;
   return <>
     {announcer}
+    {/* A fixed, labelled region rather than a role that flips between
+        status and alert: the flip re-announced the whole notice on top of
+        the announcer's outcome (review S3 on bead 0m06f.3.4.4). */}
     <section
       className="created-channel-profiles-notice"
-      role={busy ? 'status' : 'alert'}
+      role="region"
+      aria-label="Profile assignments"
       onFocus={() => { focusWithin.current = true; }}
       onBlur={onBlur}
     >

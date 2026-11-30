@@ -7,7 +7,9 @@ it('names unresolved profile intent and offers a membership-only retry', () => {
   const retry = vi.fn();
   render(<CreatedChannelProfilesNotice pending={[{ channelId: 50000, profileIds: [6] }]}
     busy={false} unknown storageUnavailable={false} profiles={[{ id: 6, name: 'Kids', channels: [] }]} onRetry={retry} onDismiss={vi.fn()} />);
-  expect(screen.getByRole('alert')).toHaveTextContent('Profile assignments unresolved');
+  // A fixed, non-live region (review S3 on bead 0m06f.3.4.4): the announcer
+  // below speaks the outcomes, so the section itself must not re-announce.
+  expect(screen.getByRole('region', { name: 'Profile assignments' })).toHaveTextContent('Profile assignments unresolved');
   expect(screen.getByText(/The channels are already created/)).toBeInTheDocument();
   expect(screen.getByText('Channel #50000: Kids')).toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'Retry profile assignments' }));
@@ -103,6 +105,44 @@ describe('focus handoff and completion announcement', () => {
 
     expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Retry profile assignments' }));
     expect(liveRegion()).toHaveTextContent('Profile assignments still unresolved for 1 created channel.');
+  });
+
+  // Review S3: a live region only speaks when its text changes, so the same
+  // outcome twice in a row must pass through '' to be announced again.
+  it('announces a repeat outcome: two retries that leave the same work unresolved both announce', () => {
+    const { update, liveRegion } = setup();
+    const two = [...ONE, { channelId: 50001, profileIds: [6] }];
+    update({ pending: two });
+    const message = 'Profile assignments still unresolved for 2 created channels.';
+
+    update({ pending: two, busy: true });
+    act(() => update({ pending: two, busy: false }));
+    expect(liveRegion()).toHaveTextContent(message);
+
+    update({ pending: two, busy: true });
+    expect(liveRegion().textContent).toBe('');
+    act(() => update({ pending: two, busy: false }));
+    expect(liveRegion()).toHaveTextContent(message);
+  });
+
+  it('keeps the section role fixed while a retry runs, so its content is not re-announced', () => {
+    const { update } = setup();
+    const section = document.querySelector('.created-channel-profiles-notice') as HTMLElement;
+    const role = section.getAttribute('role');
+
+    update({ busy: true });
+    expect(section.getAttribute('role')).toBe(role);
+    update({ busy: false });
+    expect(section.getAttribute('role')).toBe(role);
+    expect(role).toBe('region');
+    expect(section).not.toHaveAttribute('aria-live');
+  });
+
+  it('announces the notice when it first appears', () => {
+    const { update, liveRegion } = setup();
+    update({ pending: [] });
+    act(() => update({ pending: ONE }));
+    expect(liveRegion()).toHaveTextContent('1 created channel has unresolved profile assignments.');
   });
 
   it('does not take focus when the notice clears without the user having been in it', () => {

@@ -218,6 +218,36 @@ describe('ConditionEditor', () => {
       await user.click(container.querySelector('.condition-value-select button')!);
       expect(await screen.findByText('Real Provider')).toBeInTheDocument();
       expect(screen.queryByText('custom')).not.toBeInTheDocument();
+      expect(screen.queryByText('custom (internal)')).not.toBeInTheDocument();
+    });
+
+    // Review S5: a saved rule that already targets the hidden account must
+    // show it, labelled, rather than a blank "Select...".
+    it('keeps a saved "custom" provider visible, labelled as internal', async () => {
+      const user = userEvent.setup();
+      server.use(
+        http.get('/api/providers', () =>
+          HttpResponse.json([
+            { id: 1, name: 'custom' },
+            { id: 2, name: 'Real Provider' },
+          ])
+        )
+      );
+
+      const { container } = render(
+        <ConditionEditor
+          condition={{ type: 'provider_is', value: 1 }}
+          onChange={vi.fn()}
+          onRemove={vi.fn()}
+        />
+      );
+
+      const trigger = container.querySelector('.condition-value-select button') as HTMLElement;
+      await waitFor(() => expect(trigger).toHaveTextContent('custom (internal)'));
+      await user.click(trigger);
+      const listbox = await screen.findByRole('listbox');
+      const options = Array.from(listbox.querySelectorAll('[role="option"]')).map((o) => o.textContent?.trim());
+      expect(options).toEqual(['custom (internal)', 'Real Provider']);
     });
   });
 

@@ -27,7 +27,7 @@ import { copyToClipboard } from '../../utils/clipboard';
 import { setDateFormatLocale, formatDateCompact, type DateFormatPref } from '../../utils/formatting';
 import { normalizeSmtpRecipientsPaste, parseSmtpRecipients } from '../../utils/smtpRecipients';
 import { OPEN_TASK_EDITOR_STORAGE_KEY } from '../../utils/openTaskEditor';
-import { isActiveDisplayableM3UAccount, isDisplayableM3UAccount } from '../../utils/m3uAccountVisibility';
+import { isActiveDisplayableM3UAccount, isOfferableM3UAccount, m3uAccountOptionLabel } from '../../utils/m3uAccountVisibility';
 import type { LogLevel as FrontendLogLevel } from '../../utils/logger';
 import { DeleteOrphanedGroupsModal } from '../DeleteOrphanedGroupsModal';
 import { ScheduledTasksSection } from '../ScheduledTasksSection';
@@ -1945,7 +1945,12 @@ export function SettingsTab({ onSaved, onThemeChange, channelProfiles = [], onPr
         api.getM3UAccounts(),
       ]);
       setDigestSettings(settings);
-      setDigestM3uAccounts(accounts.filter(isDisplayableM3UAccount).map(a => ({ id: a.id, name: a.name })));
+      // A saved selection of the hidden account stays listed, labelled, so
+      // it can be seen and removed (tradeoff 3 in m3uAccountVisibility.ts).
+      const savedIds = new Set(settings.account_ids ?? []);
+      setDigestM3uAccounts(accounts
+        .filter(a => isOfferableM3UAccount(a, savedIds.has(a.id)))
+        .map(a => ({ id: a.id, name: m3uAccountOptionLabel(a) })));
     } catch (err) {
       // Inline recoverable error state instead of a toast: the activation
       // effect stops retrying while digestError is set, so one failed
