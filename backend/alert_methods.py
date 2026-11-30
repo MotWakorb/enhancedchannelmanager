@@ -283,9 +283,45 @@ def get_method_types() -> List[Dict[str, Any]]:
     ]
 
 
+def register_alert_method_secrets(method_type: str, config: Any) -> None:
+    """Register an alert method's credentials with the value-based log scrubber.
+
+    Since GH #1026 the Discord webhook URL and Telegram bot token live only in
+    ``alert_methods.config`` (not in settings, whose values are registered at
+    load), so they are registered here, the way ``DispatcharrClient``
+    registers the settings. Uses the backup artifact's credential key rules
+    (``credential_sentinel.collect_credential_values``): webhook_url,
+    bot_token, password, api_key, access_token and an ntfy topic. Identity
+    values are deliberately left out: on a Discord row ``username`` is the
+    display name, and scrubbing "ECM Alerts" would redact ordinary log text.
+    An SMTP row sends with the shared SMTP settings, so the shared
+    ``smtp_password`` is registered with it. Never raises.
+    """
+    try:
+        from credential_sentinel import collect_credential_values
+        from log_utils import register_sensitive_values
+
+        secrets, _identities = collect_credential_values(
+            {"method_type": method_type, "config": config if isinstance(config, dict) else {}}
+        )
+        values = set(secrets)
+        if method_type == "smtp":
+            from config import get_settings
+
+            values.add(get_settings().smtp_password)
+        register_sensitive_values(*values)
+    except Exception as e:  # noqa: BLE001 - registration must never block loading a method
+        logger.warning("[ALERTS] Could not register alert-method credentials with the log scrubber: %s", type(e).__name__)
+
+
 def create_method(method_type: str, method_id: int, name: str, config: Dict[str, Any]) -> Optional[AlertMethod]:
-    """Create an alert method instance from type and config."""
+    """Create an alert method instance from type and config.
+
+    Every path that loads, creates, updates or tests a method builds it here,
+    so this is where its credentials are registered with the log scrubber.
+    """
     logger.debug("[ALERTS] Creating method instance: type=%s, id=%s, name=%s", method_type, method_id, name)
+    register_alert_method_secrets(method_type, config)
     method_class = _method_registry.get(method_type)
     if not method_class:
         logger.error("[ALERTS] Unknown alert method type: %s. Available types: %s", method_type, list(_method_registry.keys()))
