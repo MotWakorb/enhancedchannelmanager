@@ -619,7 +619,7 @@ async def update_sync_target(
         db.close()
 
 
-@router.delete("/{target_id}", status_code=204)
+@router.delete("/{target_id}")
 async def delete_sync_target(
     target_id: int,
     _admin=RequireAdminIfEnabled,
@@ -629,6 +629,11 @@ async def delete_sync_target(
     bead 9kwzp.10 item 3. Same gate as its create/update siblings: deleting a
     target unregisters its ``dbas_sync_<id>`` task, silently ending the
     cross-instance push the operator configured. See :func:`create_sync_target`.
+
+    Answers ``200`` with ``{"journalRowsUnwritten": n}`` (bead hjtln.7, PO
+    decision 2026-11-29; it was a body-free ``204``). ``n`` is ``0`` normally
+    and ``1`` when the Journal row could not be written, which is also logged
+    at ERROR by identifier.
     """
     db = get_session()
     try:
@@ -640,22 +645,22 @@ async def delete_sync_target(
         db.delete(target)
         db.commit()
 
-        # Body-free 204: logged by identifier only; how a 204 should advise
-        # is an open PO question (bead ftidn).
-        journal_residue.note(
-            journal.log_entry(
-                category="sync",
-                action_type="delete",
-                entity_name=name,
-                description=f"Deleted sync target '{name}'",
-                entity_id=target_id,
-            ),
-            kind=journal_residue.MUTATION,
-            context=f"delete sync target {target_id} (204, no body)",
-            log_tag="SYNC",
+        journaled = journal.log_entry(
+            category="sync",
+            action_type="delete",
+            entity_name=name,
+            description=f"Deleted sync target '{name}'",
+            entity_id=target_id,
         )
         logger.info("[SYNC] Deleted sync target id=%s name=%s", target_id, name)
         _remove_sync_task_best_effort(target_id)
+        # Bead hjtln.7: the lost-row count rides on the 200 (ftidn contract);
+        # respond() also logs a lost row at ERROR by identifier.
+        return journal_residue.respond(
+            {}, [journaled],
+            context=f"delete sync target {target_id}",
+            log_tag="SYNC",
+        )
     except HTTPException:
         raise
     except Exception as e:

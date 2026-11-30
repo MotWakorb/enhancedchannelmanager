@@ -45,7 +45,7 @@ import json
 import logging
 from typing import List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Response
+from fastapi import APIRouter, Depends, HTTPException
 from fastapi import status as http_status
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
@@ -172,9 +172,9 @@ def _journal_exclusion(row: EventSyncExclusion, action_type: str,
         "note": row.note,
         "actor_token_id": actor,
     }
-    # Whether the row was written (bead ftidn): the create response carries
-    # it as journalRowsUnwritten; the delete is a body-free 204, so there it
-    # is only logged.
+    # Whether the row was written (bead ftidn): the create and delete
+    # responses both carry it as journalRowsUnwritten (the delete since bead
+    # hjtln.7), and a lost row is logged at ERROR.
     return journal_residue.note(
         journal.log_entry(
             category="event_sync",
@@ -338,15 +338,20 @@ async def create_event_sync_exclusion(
 # ---------------------------------------------------------------------------
 
 
-@router.delete("/{exclusion_id}", status_code=http_status.HTTP_204_NO_CONTENT)
+@router.delete("/{exclusion_id}")
 async def delete_event_sync_exclusion(
     exclusion_id: int,
     db: Session = Depends(get_session),
     user=RequireAdminIfEnabled,
-) -> Response:
+) -> dict:
     """Remove a standing order — the pairing becomes matchable again on the
     next run/preview (nothing is re-attached here; the idempotent run is
-    the applier, exactly as with review accepts)."""
+    the applier, exactly as with review accepts).
+
+    Answers ``200`` with ``{"journalRowsUnwritten": n}`` (bead hjtln.7, PO
+    decision 2026-11-29; it was a body-free ``204``). ``n`` is ``0`` normally
+    and ``1`` when the Journal row could not be written, which is also logged
+    at ERROR by identifier."""
     row = db.query(EventSyncExclusion).filter(
         EventSyncExclusion.id == exclusion_id
     ).first()
@@ -358,7 +363,7 @@ async def delete_event_sync_exclusion(
 
     actor = _actor_token_id(user)
     # Journal BEFORE the delete so the entry can read the row's evidence.
-    _journal_exclusion(row, "exclusion_delete", actor)
+    journaled = _journal_exclusion(row, "exclusion_delete", actor)
     db.delete(row)
     try:
         db.commit()
@@ -376,4 +381,6 @@ async def delete_event_sync_exclusion(
         "[EVENT-SYNC] exclusion removed: id=%s rule=%s actor=%s",
         exclusion_id, row.rule_id, actor,
     )
-    return Response(status_code=http_status.HTTP_204_NO_CONTENT)
+    # Bead hjtln.7: the lost-row count rides on the 200 (ftidn contract);
+    # _journal_exclusion has already logged a lost row at ERROR.
+    return {"journalRowsUnwritten": 0 if journaled else 1}

@@ -39,6 +39,11 @@ At 1280×720, collapsing the sidebar gives dense pages more working width. At
 1920×1080, the expanded sidebar normally leaves enough room for both Channel
 Manager panes. ECM never changes the preference silently.
 
+**Supported window size.** ECM is designed for a desktop browser window of at
+least 1280×720. Phones and very narrow windows are not supported, and ECM does
+not target WCAG 1.4.10 Reflow (a 320-pixel-wide view at 400% zoom). Zooming to
+200% at 1280 pixels wide is supported.
+
 ## Service status in the header
 
 The top bar shows a status pill on the right, next to the User Guide and

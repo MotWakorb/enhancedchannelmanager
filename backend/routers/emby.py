@@ -448,8 +448,13 @@ async def prepare_clear_emby_logos(
 
 
 @router.get("/clear-logos/{job_id}")
-async def get_clear_emby_logos_status(job_id: str):
+async def get_clear_emby_logos_status(job_id: str, _admin=RequireAdminIfEnabled):
     """Poll a clear-logos job (GH #475).
+
+    Admin only, the same gate as ``POST /clear-logos`` (bead 04c0u.14): a
+    completed result is evicted on its first read, so a non-admin reader would
+    otherwise take it away from the admin or MCP client that started the job.
+    The MCP service principal is admitted; auth-disabled posture is unchanged.
 
     - ``running``   → ``{job_id, status: "running"}``
     - ``failed``    → ``{job_id, status: "failed", error}`` (kept until TTL prune)

@@ -333,7 +333,7 @@ async def update_cloud_target(
         db.close()
 
 
-@router.delete("/{target_id}", status_code=204)
+@router.delete("/{target_id}")
 async def delete_cloud_target(
     target_id: int,
     _admin=RequireAdminIfEnabled,
@@ -344,6 +344,11 @@ async def delete_cloud_target(
     destination the backup task uploads to silently ends off-box retention of
     the operator's archives, which is the availability half of the same
     control. See :func:`create_cloud_target`.
+
+    Answers ``200`` with ``{"journalRowsUnwritten": n}`` (bead hjtln.7, PO
+    decision 2026-11-29; it was a body-free ``204``). ``n`` is ``0`` normally
+    and ``1`` when the Journal row could not be written, which is also logged
+    at ERROR by identifier.
     """
     db = get_session()
     try:
@@ -355,22 +360,21 @@ async def delete_cloud_target(
         db.delete(target)
         db.commit()
 
-        # A body-free 204 has nowhere to carry journalRowsUnwritten; how a
-        # 204 should advise is an open PO question (bead ftidn), so a lost row
-        # is logged by identifier only.
-        journal_residue.note(
-            journal.log_entry(
-                category="backup",
-                action_type="delete",
-                entity_name=name,
-                description=f"Deleted cloud target '{name}'",
-                entity_id=target_id,
-            ),
-            kind=journal_residue.MUTATION,
-            context=f"delete cloud target {target_id} (204, no body)",
-            log_tag="CLOUD-TARGETS",
+        journaled = journal.log_entry(
+            category="backup",
+            action_type="delete",
+            entity_name=name,
+            description=f"Deleted cloud target '{name}'",
+            entity_id=target_id,
         )
         logger.info("[CLOUD-TARGETS] Deleted cloud target id=%s name=%s", target_id, name)
+        # Bead hjtln.7: the lost-row count rides on the 200 (ftidn contract);
+        # respond() also logs a lost row at ERROR by identifier.
+        return journal_residue.respond(
+            {}, [journaled],
+            context=f"delete cloud target {target_id}",
+            log_tag="CLOUD-TARGETS",
+        )
     except HTTPException:
         raise
     except Exception as e:
