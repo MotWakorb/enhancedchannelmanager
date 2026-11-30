@@ -477,13 +477,13 @@
     {
       "executable": false,
       "path": "backend/alert_methods.py",
-      "sha256": "332a83b71ad8f139f3729b276d6ffdbd9f9605212b16cdfc7f1cd506d87947d1",
+      "sha256": "e57736c8992de0cb437b2a94a06f2f1023e6ab57c01b0cb12e6e6d29182d31b6",
       "type": "file"
     },
     {
       "executable": false,
       "path": "backend/alert_methods_discord.py",
-      "sha256": "d1b52943db648c841671f6412171e2e9952220bd040f4e29b5f9c7647e72df69",
+      "sha256": "c1de262158e8f19c09e4c4585bae04bed600ce54725df9f49c9b33e1b9daf539",
       "type": "file"
     },
     {
@@ -495,13 +495,13 @@
     {
       "executable": false,
       "path": "backend/alert_methods_smtp.py",
-      "sha256": "1aff260d68fec871fd7c59e76518a9a9fd09abd2992d32e99ea5a582c444394d",
+      "sha256": "f5220f121587fdbf49b65d93670295efbbbccc817e73d3985831816068e39ef4",
       "type": "file"
     },
     {
       "executable": false,
       "path": "backend/alert_methods_telegram.py",
-      "sha256": "70b726c93c318b0548fb62caf9b205382ee96125550de522ef43822da1d8b262",
+      "sha256": "e79cff86d4acbc637f3729e7f219c2c415e90a86deb9ce28e021d5947c22a6b9",
       "type": "file"
     },
     {
@@ -741,7 +741,7 @@
     {
       "executable": false,
       "path": "backend/config.py",
-      "sha256": "9b1c43f28c10ddd37c252b035b162550e6abccf8361993216b5825cb14423324",
+      "sha256": "150fb019d32e7ab4747447a4b6cb718733bc77af8f0270eea428bd9727bb29cb",
       "type": "file"
     },
     {
@@ -833,6 +833,12 @@
     },
     {
       "executable": false,
+      "path": "backend/dbas/importers/alert_methods.py",
+      "sha256": "ab5742bffe13b088eb7482dad9e8190f7d83b63af861e09b81f266f965b5ccf8",
+      "type": "file"
+    },
+    {
+      "executable": false,
       "path": "backend/dbas/importers/channels.py",
       "sha256": "5d6bad25c387ed41dc92df161af1a7aa79f9d8f4c1aac469e98b87eb3ef7dc99",
       "type": "file"
@@ -840,7 +846,7 @@
     {
       "executable": false,
       "path": "backend/dbas/importers/ecm_settings.py",
-      "sha256": "be036bc9dd105d918a6a97ba6208c91d997a61ae614ecc81de16335f4b5eb4bd",
+      "sha256": "f622aa9c30c5595de2f76d2f4b0e885a6f9b5730c3a0a184d204d0079f98111b",
       "type": "file"
     },
     {
@@ -894,19 +900,19 @@
     {
       "executable": false,
       "path": "backend/dbas/restore_artifact.py",
-      "sha256": "44c86c7de1ac376ecd99f577c2de438483cf2009991551bf6501a5cb91246503",
+      "sha256": "f363dd7e6a9be07d10132d84df4766d3d685c7132970e22adfe2f742672c7135",
       "type": "file"
     },
     {
       "executable": false,
       "path": "backend/dbas/restore_contracts.py",
-      "sha256": "78a5e69ba224628a877bfbfaf667ad81c3a700f0971d9048915661f3f61e0913",
+      "sha256": "e259e80ebcc94d8b87ad31aeeb0b23b194ec4d9f6b26e287454acf06d98a4369",
       "type": "file"
     },
     {
       "executable": false,
       "path": "backend/dbas/restore_orchestrator.py",
-      "sha256": "23d2957625b31087664fba5feb6d6cf7075e6ba0525078808abb0f8f39eddc03",
+      "sha256": "fd17cc2a32585a3c790fc8fee239c489b0786105861b812ac9752dac56c10db6",
       "type": "file"
     },
     {
@@ -990,7 +996,7 @@
     {
       "executable": false,
       "path": "backend/journal_residue.py",
-      "sha256": "a24a9830ea6eeaf0bb7e77d2590b7fe8119466ae5aacadba4a15af62b8d2bb63",
+      "sha256": "0df46e3c58f7f835381721174e786f7ba94fb98a000fd3a10fde67d41888ca67",
       "type": "file"
     },
     {
@@ -1026,7 +1032,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "c033a62a169bb954844bbef4ab4d971f8328eede8aa54baacc450e1013ca31b1",
+      "sha256": "3f199f42d282bbccd2dabef0a950e40637f84470a482984b432c74a83b325628",
       "type": "file"
     },
     {
@@ -1044,7 +1050,7 @@
     {
       "executable": false,
       "path": "backend/models.py",
-      "sha256": "895f1dab0c9cb66d4bc4549171af9268328c4ac96cf6b4eeaf9459ac46c25277",
+      "sha256": "a0ccec87902e9bc02b382d4d170d6491ad8573142700ef2a4cb8e3ca668db8ec",
       "type": "file"
     },
     {
@@ -1057,6 +1063,18 @@
       "executable": false,
       "path": "backend/normalization_migration.py",
       "sha256": "4e27185b4947df0bd36163754d949c0840951abffe9c602d5b31319968e59e56",
+      "type": "file"
+    },
+    {
+      "executable": false,
+      "path": "backend/notification_migration.py",
+      "sha256": "bc5ebac3626f1d4aee3fff79df313ed5f862d2c2918745b24b32b2353eb2c147",
+      "type": "file"
+    },
+    {
+      "executable": false,
+      "path": "backend/notification_validation.py",
+      "sha256": "38ba5da5cc8dc015a4ef9d4a35458f5bb7af2df07ac4acdaf017bf3f2bc393c2",
       "type": "file"
     },
     {
@@ -1152,13 +1170,13 @@
     {
       "executable": false,
       "path": "backend/routers/alert_methods.py",
-      "sha256": "e228b00dae2834aad143a4aec2bb436c2951cc3a83ceaebe38f7640bc5075778",
+      "sha256": "7e829d1fe17e8ee03b23bbcb7f0356930457637fc11a4a7a2bb5dd9f981d3338",
       "type": "file"
     },
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "b24a0582fce725b132840b1085cd673475f6756326a61b2fb17fd0be4b0c5a30",
+      "sha256": "79d77a875478c306b51766ba15d13d7470d8a5f11df0d5b9ac0cffec0f65f1a9",
       "type": "file"
     },
     {
@@ -1206,7 +1224,7 @@
     {
       "executable": false,
       "path": "backend/routers/emby.py",
-      "sha256": "f1e9edbb2777ba1c5c1d3c280373b9198a9b680a08215cf1954a70fceb33e550",
+      "sha256": "fc7fdbcd55dd72a652d2ec02f8555d975c1c6fde284a7587b1302013d0eb976c",
       "type": "file"
     },
     {
@@ -1254,7 +1272,7 @@
     {
       "executable": false,
       "path": "backend/routers/m3u_digest.py",
-      "sha256": "8816bf22eff70d929adc82375276d127f130f6e8c91ed9e6904ed030cb0c6300",
+      "sha256": "1b8c162bdc1c4122d771c6f0c6aa5fcce3903f4519622f9f8b5c5d5ac32582fe",
       "type": "file"
     },
     {
@@ -1266,7 +1284,7 @@
     {
       "executable": false,
       "path": "backend/routers/notifications.py",
-      "sha256": "dba5623d8fb25cf7985750edb740b6d699c10a68a49f956a407c84917a6285d6",
+      "sha256": "135f90239e0ff8d26e854d7c1a9655321eaa1d5458c0d84ce9f3a0e5a0ffcd31",
       "type": "file"
     },
     {
@@ -1290,7 +1308,7 @@
     {
       "executable": false,
       "path": "backend/routers/settings.py",
-      "sha256": "0c6e3fa80cffb94024007947dbbee68cf93ba936787365b22bc973f4ac700efc",
+      "sha256": "f3d8e8e5e13cacdf61b19348daa0ed4bae015bb5eb3b25162a1caed6f7407fef",
       "type": "file"
     },
     {
@@ -1506,7 +1524,7 @@
     {
       "executable": false,
       "path": "backend/services/notification_service.py",
-      "sha256": "34ff952061d22e67624a6b08c2494337186bea5406ba71497aae11bf1ea9c544",
+      "sha256": "010491332649e8e4f174e1fb5004c2341d796121133fcac818cdc5c313c32829",
       "type": "file"
     },
     {
@@ -1536,7 +1554,7 @@
     {
       "executable": false,
       "path": "backend/services/profile_conflict_review.py",
-      "sha256": "83223500ad8328a5b96c9fda06340bbbb405a7d2d666ca7935e90cff8d2de2f1",
+      "sha256": "9d6fd0d31d63337e2373cbc536b4ecf3ddaa2a799c0895150a6885b13bc4e037",
       "type": "file"
     },
     {
@@ -1548,7 +1566,7 @@
     {
       "executable": false,
       "path": "backend/services/version_check.py",
-      "sha256": "a1c692b8a5d6cf354159b651bf220ac7d90fdafc999cedfcff784f0ca24b9d70",
+      "sha256": "54c8bc4aa7cc9e95b815ed30f0520b9eafbbe3704140e2434200f8da404fd879",
       "type": "file"
     },
     {
@@ -1566,7 +1584,7 @@
     {
       "executable": false,
       "path": "backend/stream_prober.py",
-      "sha256": "27e595a1f13d43f960f7a32865cf28a8a1894d17c39f5717b585650cd6f550b3",
+      "sha256": "0a61efdaf7f9c6bb62bf57b4ea28fa22d76135a3c5fc45a3e1aaa1b7d1f550a2",
       "type": "file"
     },
     {
@@ -1578,7 +1596,7 @@
     {
       "executable": false,
       "path": "backend/task_engine.py",
-      "sha256": "3f018c3f3bf8ae77b88ecc867bdc7cddb6776798fdb58563d3fcdc93c57bfdcf",
+      "sha256": "fbc8af3029b1d8cb1e1b6572fe17775d1e093fdf3ee56f557e4bc39c836792a0",
       "type": "file"
     },
     {
@@ -1590,7 +1608,7 @@
     {
       "executable": false,
       "path": "backend/task_scheduler.py",
-      "sha256": "718c7e5487bda0c13d848e51f34f75e9b940a8afde28cf9569e000088d0d62f7",
+      "sha256": "3ef854d2a79a1d1ef07d078c302851449d274170d14c85362477abe091a0260f",
       "type": "file"
     },
     {
@@ -1608,7 +1626,7 @@
     {
       "executable": false,
       "path": "backend/tasks/channel_pipeline.py",
-      "sha256": "aaeb5c33a7b97ecab88fa67dba556eec1e6dea910edacc5a53e77fdb859839d9",
+      "sha256": "aa969ee59712c3437ecfa80a63b3ee44dead2dd61f9077c353439b6d2ac5e6b1",
       "type": "file"
     },
     {
@@ -1620,7 +1638,7 @@
     {
       "executable": false,
       "path": "backend/tasks/dbas_backup.py",
-      "sha256": "76f266ca53cbd2263fe8835b34ddacfc9b09a63d9b26a28bb54737b9ff372289",
+      "sha256": "54697c70920c171731a2d2c6a886f73e612b4306200440985b0c080824a39cd7",
       "type": "file"
     },
     {
@@ -1632,7 +1650,7 @@
     {
       "executable": false,
       "path": "backend/tasks/dbas_sync.py",
-      "sha256": "c31e7664b5adde3b9c6e130a11ae614abc12c828253b0601cb8d88e71e86da5b",
+      "sha256": "d00fad02550b510c861e2e4bc9bd4fbe32261225a29b3e0560d8333d7119d511",
       "type": "file"
     },
     {
@@ -1686,7 +1704,7 @@
     {
       "executable": false,
       "path": "backend/tasks/m3u_digest.py",
-      "sha256": "5a814437c93831264183d5fb4865bc90b21ceed8a3316c1473ebe7375ee72db2",
+      "sha256": "8ceef8343318857d4f8a61b3a1a6f36c99511bd405c027cb3a411d1fc3db994d",
       "type": "file"
     },
     {
@@ -1866,7 +1884,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "9666273ec8e99c3621365a4231420283c584213f8255367705b6eae664e22a9c",
+      "sha256": "3c89ef37261e62be57d8c4b96cdf3e5a3bace37f6e94fd1b218326bdb5339ad2",
       "type": "file"
     },
     {
@@ -1974,13 +1992,13 @@
     {
       "executable": false,
       "path": "frontend/src/a11y/modalOverlayManifest.ts",
-      "sha256": "cd4547743f0bf60ec030675ade50325e3d90861c9fe102018f46cc09276b30e5",
+      "sha256": "f993a881055a23793e40ce5e8249bf29fc86e3e609c6e6b769a843dbc924a314",
       "type": "file"
     },
     {
       "executable": false,
       "path": "frontend/src/a11y/modalOverlaySemantics.a11y.test.ts",
-      "sha256": "d75619181be7b186d7d6ea4a1a38320f661ec9415eb3012c365f8798837b238c",
+      "sha256": "951cd0cdf0a01c1bd9747c6ddf8db9309ed8b530769735f64ba663aa946f4b37",
       "type": "file"
     },
     {
@@ -3120,7 +3138,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/RestoreCompleteSummary.tsx",
-      "sha256": "12ec9828f4e8a4d08b91973c51c20db6cb08441d673296d469323171e2cfa2b1",
+      "sha256": "47e31c492af4c9e032fe99b5be7986d4df9a18c7fed06346a0f1b2729ed161ae",
       "type": "file"
     },
     {
@@ -3564,7 +3582,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/TaskEditorModal.tsx",
-      "sha256": "92323a416df511a772679a2f18bf12a28695809b2c3d39bea2c37cf0a45ec3d8",
+      "sha256": "ae773883e713b69ffa7a7720669bcbac9f87819a7cc6f073b89081b69cc3721e",
       "type": "file"
     },
     {
@@ -4229,20 +4247,38 @@
     },
     {
       "executable": false,
+      "path": "frontend/src/components/settings/AlertMethodModal.css",
+      "sha256": "b89960f831972bc5491e1a03db7e92093c873dc9271ec05699115708323d1d5f",
+      "type": "file"
+    },
+    {
+      "executable": false,
+      "path": "frontend/src/components/settings/AlertMethodModal.test.tsx",
+      "sha256": "9cde19f48ae1061a3eeb61ee415f690fe70bf17a232943978f6a7e70b7431deb",
+      "type": "file"
+    },
+    {
+      "executable": false,
+      "path": "frontend/src/components/settings/AlertMethodModal.tsx",
+      "sha256": "c03afbb5519cc13d49a9c9923870c54db31ec20a4a174661b2242ea9f4e8f6e0",
+      "type": "file"
+    },
+    {
+      "executable": false,
       "path": "frontend/src/components/settings/AlertMethodsSection.css",
-      "sha256": "b4e0c2c9d0c1ac65231cec0165669e9f7997cf6e5cdcb8671368fc1e815a4d38",
+      "sha256": "f1824825b8857a5bcae5d201b7cb59432e0f6f18312247a0d3a66ac628a0f883",
       "type": "file"
     },
     {
       "executable": false,
       "path": "frontend/src/components/settings/AlertMethodsSection.test.tsx",
-      "sha256": "95d124a60589a17534c890b19681792fe99f1a60c631188846f00f9781d45f97",
+      "sha256": "c0eeff38dd51f935c90e5959d552c03ba75a5faa8571d77b6a6e15d83a958b06",
       "type": "file"
     },
     {
       "executable": false,
       "path": "frontend/src/components/settings/AlertMethodsSection.tsx",
-      "sha256": "8f3c4c164d02db0aab1d9b969f6280017a697b5d00696637c809f4434b150ec6",
+      "sha256": "ef55b4fbc72fad1e743885ac480c165cbafbd56d5c5380b8f8ee75e5e6af29bb",
       "type": "file"
     },
     {
@@ -4314,7 +4350,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/settings/ChannelPipelineSafetyCap.test.tsx",
-      "sha256": "320e2350d333ac2b4c5843f69a4484599a07279f8d6ba9cc69ebb322fcf5e3de",
+      "sha256": "84e5b68a8f22b0903fa0226c9cbacbc847330cddfae95d7b470c288c69de3f8a",
       "type": "file"
     },
     {
@@ -4368,13 +4404,13 @@
     {
       "executable": false,
       "path": "frontend/src/components/settings/DeduplicationSettingsSection.test.tsx",
-      "sha256": "b6cc2afdb8b67e10f2831b4c64e3bdb25c75c3263c01363d3d6ab9605ca1b0aa",
+      "sha256": "77e35742d2473bc39118824d3241ac36e9fa230ae5d99b280ac63546cafed2b2",
       "type": "file"
     },
     {
       "executable": false,
       "path": "frontend/src/components/settings/EmbyIntegrationSection.test.tsx",
-      "sha256": "a5d275bb0ffdac87ca5257aa8ccdba31c2aee7d1b54d6f459713f42871d5b1b4",
+      "sha256": "bbfc58dcaed040949d7f47c6ba538c325ce89d840ad4a28eaec92946c74a060c",
       "type": "file"
     },
     {
@@ -4416,7 +4452,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/settings/JellyfinIntegrationSection.test.tsx",
-      "sha256": "1c6851f33b9cd97451cbc3d08c4c0913180ade21ac298ac09a4048ed3e50425c",
+      "sha256": "b7e0de3ba4fe68f517aa32fa06050f523ba6075e24f93c48e0bc40cfcbd713f9",
       "type": "file"
     },
     {
@@ -4458,7 +4494,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/settings/MultiProviderAutoSyncToggle.test.tsx",
-      "sha256": "8ee2da1fc7b452ab3f8c3a7d0df6dc445f1809b120501280ce07e8b2418a41fc",
+      "sha256": "dd7311bcf3ea5233742f01c04a9d32d244ce43a2d4ae311aa64c87fe580f5e63",
       "type": "file"
     },
     {
@@ -4518,7 +4554,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/settings/PlexIntegrationSection.test.tsx",
-      "sha256": "0cc7950038599c0745850f16c4881487cadb8c0875657f530e5f57f2514606af",
+      "sha256": "b2ab970afc88760b932a8b56e6b81af8090b6578aa314f2e02a4225e35e57ac8",
       "type": "file"
     },
     {
@@ -4542,13 +4578,13 @@
     {
       "executable": false,
       "path": "frontend/src/components/settings/SmartSortCustomStreamsCriterion.test.tsx",
-      "sha256": "9cbec619e200433dd9b67249e7e14943b2d06376f6d3586e50fac1982ad6d8a8",
+      "sha256": "1fa35068bbb5eff959820aeb23d1612c963bffc9fb886320a113d04fe863c130",
       "type": "file"
     },
     {
       "executable": false,
       "path": "frontend/src/components/settings/SmartSortPointsStrategy.test.tsx",
-      "sha256": "df27b218e3857dc9502d24071614afdf6e4d067e8acff94b5373c9db11fa0d43",
+      "sha256": "60f748ff3a48f874c493c4e4232c58c52e653ee0bf94ca56c899488dc6282e00",
       "type": "file"
     },
     {
@@ -4626,7 +4662,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/settingsSections.ts",
-      "sha256": "f37259d694fc6fa1dacd73bf7dc0f25fb68715056e0a7875619faf09b7df06c3",
+      "sha256": "1407020e13aa7d4fdbf0fe2e92bb289d9ece76a458e5dce0ee13a4bb2407622c",
       "type": "file"
     },
     {
@@ -4920,7 +4956,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/tabs/SettingsTab.alertMethodGate.test.tsx",
-      "sha256": "9a0efe55b01859bd62e43f82f8e4da2426bfa167d97905ac57902ecfcc2bc885",
+      "sha256": "347111294ff2be213e3806b2a2f282047bf39645910e8c8ec7752f749409181c",
       "type": "file"
     },
     {
@@ -4938,19 +4974,19 @@
     {
       "executable": false,
       "path": "frontend/src/components/tabs/SettingsTab.digest.test.tsx",
-      "sha256": "1a20dab4d0bc5c9bff6e74f055ed4fc4ec8e972f74cc38f8f4a88989e30d081d",
+      "sha256": "203f0bf3e3baf74399ecb67aa01b091a739656782c75e2d428576a233d273d2f",
       "type": "file"
     },
     {
       "executable": false,
       "path": "frontend/src/components/tabs/SettingsTab.digestError.test.tsx",
-      "sha256": "42e326a873eb10023194577f928938177e55c234884bea17f5dfd244f0e7c957",
+      "sha256": "028a9c97cf47a8936db042da0e692b44e1aa682e1b1c298dd6b7c2f66718616a",
       "type": "file"
     },
     {
       "executable": false,
       "path": "frontend/src/components/tabs/SettingsTab.notificationRedaction.test.tsx",
-      "sha256": "f763bd8850714f7b5656d039488cc4b39ade0ea596d535abb910e06242b1b032",
+      "sha256": "b06d9b8e25c0d70beb2f4e947d78d072310989ac88f6df24ad55a2b848f09f60",
       "type": "file"
     },
     {
@@ -4992,7 +5028,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/tabs/SettingsTab.tsx",
-      "sha256": "8a4cdc92716d650d29bf9555e5ec826ee3342ea52583bb1c1a75c4a94587a84a",
+      "sha256": "2df67e3da17cdab3e4c65c6ee3a363b9b166ea02dc866d6c3fe4a9f309179f0d",
       "type": "file"
     },
     {
@@ -5160,7 +5196,7 @@
     {
       "executable": false,
       "path": "frontend/src/cssAudits/modalResponsiveBreakpoints.audit.test.ts",
-      "sha256": "9cb69f091f972939699c5ae4dde12a759af17d319da9a84aa2a55f7149f1c277",
+      "sha256": "37c586299b9de9a713c2851465731fac8c4651400a5b8511752cbb6d908b0ead",
       "type": "file"
     },
     {
@@ -5196,13 +5232,13 @@
     {
       "executable": false,
       "path": "frontend/src/devHarness/dialogCatalog.ts",
-      "sha256": "8e4fc165f0c39286a4cde582b5dc0d7007340bf04200920ea07381a66ee3c801",
+      "sha256": "0ee9819e8e23ed057b2e8ff7c4e6055a8eecb7b4b4854d04e4afd97fe300e1e0",
       "type": "file"
     },
     {
       "executable": false,
       "path": "frontend/src/devHarness/dialogRenderers.tsx",
-      "sha256": "edf1bca5a431533ab79ba45b40ef67c32463dea6183218e18e704776b716ab89",
+      "sha256": "c133bb589605ed226b52420b08165b45856a8addf757ee266cd062cda0b2b80a",
       "type": "file"
     },
     {
@@ -5598,7 +5634,7 @@
     {
       "executable": false,
       "path": "frontend/src/services/api.ts",
-      "sha256": "e4f30a85149bd828cd0a39648c76300884cda75ecb9f960c710bfb50dbc68533",
+      "sha256": "3e81e1f72cbce5a405e280aed5b2b19eaeab23d374103b6e6c8f4202306f920d",
       "type": "file"
     },
     {
@@ -5766,7 +5802,7 @@
     {
       "executable": false,
       "path": "frontend/src/test/mocks/settings.ts",
-      "sha256": "a5505b7b566f65dbd1679ebe542ac439296a915f08c3530d80a97676c6e8d52f",
+      "sha256": "bb8c0088fee5329966d24a2b4fd40355f294a8e44b0b609706063569ab8b70be",
       "type": "file"
     },
     {
@@ -5820,7 +5856,7 @@
     {
       "executable": false,
       "path": "frontend/src/types/index.ts",
-      "sha256": "2fc2ab4c6ebb2742989120158b89a082d8a0715f1d1898acb1762f9145881e12",
+      "sha256": "7294851b6c1a8d1f9de22b7f0a7a40a2a06d433212ff5fdebf7d4df0498d6725",
       "type": "file"
     },
     {
@@ -5833,6 +5869,18 @@
       "executable": false,
       "path": "frontend/src/types/profileConflict.ts",
       "sha256": "6fb03ffe1ee0e4803c261a84765b32cbf72e73b48ff2c793427786696f022114",
+      "type": "file"
+    },
+    {
+      "executable": false,
+      "path": "frontend/src/utils/alertSources.test.ts",
+      "sha256": "7ec84562463d7b43b7a670a118eaf5bdbd2dd30b1b190916f99021b05da185f3",
+      "type": "file"
+    },
+    {
+      "executable": false,
+      "path": "frontend/src/utils/alertSources.ts",
+      "sha256": "b9922626db5ce5b1dc709bf73f1eb23143349299a5a6ce52645961a5e24ebb96",
       "type": "file"
     },
     {
@@ -6890,7 +6938,7 @@
     {
       "executable": false,
       "path": "mcp-server/tools/m3u.py",
-      "sha256": "24708f62391b84f01d8ffdb4fd4281c49328b38c2dac3304e3ae95f32cc6ed72",
+      "sha256": "5e94f14c727a7c13b58ab74a366de131b583284bd8aed86bd8af646592e0e55d",
       "type": "file"
     },
     {
@@ -6902,7 +6950,7 @@
     {
       "executable": false,
       "path": "mcp-server/tools/notifications.py",
-      "sha256": "ea6854d7e8ea96bbef9b1652935d03203300963d98bb8cd661488e2508810763",
+      "sha256": "4144937b8c0f0d9049367e18dbfb5938b4487b7e937a809a1d00f7b06444bce5",
       "type": "file"
     },
     {
@@ -8211,5 +8259,82 @@
     "previous_manifest_sha256": "3df886a129a24ddf8b97a471d77c25b3c7ce72b0d58ca9c8aa91fb23a3cb8b6e",
     "scope": "CSS system batch: custom-property references that resolved only through their literal fallback now name the token that means the same thing, with a semantic border family, --button-primary-hover-bg and --font-mono defined, and the token-resolution audit's fallback-masked baseline empty (enhancedchannelmanager-xx1cn); Channel Pipeline's header stat tiles take the 20px metric role, pinned by statStripMetricRole.audit.test.ts (enhancedchannelmanager-gezpf); the .material-icons 24px default moves to :where() so single-class size overrides win regardless of stylesheet order, pinned by materialIconsBase.audit.test.ts (enhancedchannelmanager-3vjk2); the contrast-aa e2e spec pins the account, source and server-group lists it measures (enhancedchannelmanager-wwhhl); the version touchpoints move; the docs, the e2e specs, the CHANGELOG and the SBOM are outside the inventoried trees.",
     "version": "0.18.2-0128"
+  },
+  "alert_routing_update": {
+    "added_files": [
+      "backend/dbas/importers/alert_methods.py",
+      "backend/notification_migration.py",
+      "backend/notification_validation.py",
+      "frontend/src/components/settings/AlertMethodModal.css",
+      "frontend/src/components/settings/AlertMethodModal.test.tsx",
+      "frontend/src/components/settings/AlertMethodModal.tsx",
+      "frontend/src/utils/alertSources.test.ts",
+      "frontend/src/utils/alertSources.ts"
+    ],
+    "base_commit": "048c9e93402e87cdc393d75f74842ce422e7c8e4",
+    "bead": "enhancedchannelmanager-8hatb",
+    "changed_files": {
+      "backend/alert_methods.py": "332a83b71ad8f139f3729b276d6ffdbd9f9605212b16cdfc7f1cd506d87947d1",
+      "backend/alert_methods_discord.py": "d1b52943db648c841671f6412171e2e9952220bd040f4e29b5f9c7647e72df69",
+      "backend/alert_methods_smtp.py": "1aff260d68fec871fd7c59e76518a9a9fd09abd2992d32e99ea5a582c444394d",
+      "backend/alert_methods_telegram.py": "70b726c93c318b0548fb62caf9b205382ee96125550de522ef43822da1d8b262",
+      "backend/config.py": "9b1c43f28c10ddd37c252b035b162550e6abccf8361993216b5825cb14423324",
+      "backend/dbas/importers/ecm_settings.py": "be036bc9dd105d918a6a97ba6208c91d997a61ae614ecc81de16335f4b5eb4bd",
+      "backend/dbas/restore_artifact.py": "44c86c7de1ac376ecd99f577c2de438483cf2009991551bf6501a5cb91246503",
+      "backend/dbas/restore_contracts.py": "78a5e69ba224628a877bfbfaf667ad81c3a700f0971d9048915661f3f61e0913",
+      "backend/dbas/restore_orchestrator.py": "23d2957625b31087664fba5feb6d6cf7075e6ba0525078808abb0f8f39eddc03",
+      "backend/journal_residue.py": "a24a9830ea6eeaf0bb7e77d2590b7fe8119466ae5aacadba4a15af62b8d2bb63",
+      "backend/main.py": "c033a62a169bb954844bbef4ab4d971f8328eede8aa54baacc450e1013ca31b1",
+      "backend/models.py": "895f1dab0c9cb66d4bc4549171af9268328c4ac96cf6b4eeaf9459ac46c25277",
+      "backend/routers/alert_methods.py": "e228b00dae2834aad143a4aec2bb436c2951cc3a83ceaebe38f7640bc5075778",
+      "backend/routers/backup.py": "b24a0582fce725b132840b1085cd673475f6756326a61b2fb17fd0be4b0c5a30",
+      "backend/routers/emby.py": "f1e9edbb2777ba1c5c1d3c280373b9198a9b680a08215cf1954a70fceb33e550",
+      "backend/routers/m3u_digest.py": "8816bf22eff70d929adc82375276d127f130f6e8c91ed9e6904ed030cb0c6300",
+      "backend/routers/notifications.py": "dba5623d8fb25cf7985750edb740b6d699c10a68a49f956a407c84917a6285d6",
+      "backend/routers/settings.py": "0c6e3fa80cffb94024007947dbbee68cf93ba936787365b22bc973f4ac700efc",
+      "backend/services/notification_service.py": "34ff952061d22e67624a6b08c2494337186bea5406ba71497aae11bf1ea9c544",
+      "backend/services/profile_conflict_review.py": "83223500ad8328a5b96c9fda06340bbbb405a7d2d666ca7935e90cff8d2de2f1",
+      "backend/services/version_check.py": "a1c692b8a5d6cf354159b651bf220ac7d90fdafc999cedfcff784f0ca24b9d70",
+      "backend/stream_prober.py": "27e595a1f13d43f960f7a32865cf28a8a1894d17c39f5717b585650cd6f550b3",
+      "backend/task_engine.py": "3f018c3f3bf8ae77b88ecc867bdc7cddb6776798fdb58563d3fcdc93c57bfdcf",
+      "backend/task_scheduler.py": "718c7e5487bda0c13d848e51f34f75e9b940a8afde28cf9569e000088d0d62f7",
+      "backend/tasks/channel_pipeline.py": "aaeb5c33a7b97ecab88fa67dba556eec1e6dea910edacc5a53e77fdb859839d9",
+      "backend/tasks/dbas_backup.py": "76f266ca53cbd2263fe8835b34ddacfc9b09a63d9b26a28bb54737b9ff372289",
+      "backend/tasks/dbas_sync.py": "c31e7664b5adde3b9c6e130a11ae614abc12c828253b0601cb8d88e71e86da5b",
+      "backend/tasks/m3u_digest.py": "5a814437c93831264183d5fb4865bc90b21ceed8a3316c1473ebe7375ee72db2",
+      "frontend/package.json": "9666273ec8e99c3621365a4231420283c584213f8255367705b6eae664e22a9c",
+      "frontend/src/a11y/modalOverlayManifest.ts": "cd4547743f0bf60ec030675ade50325e3d90861c9fe102018f46cc09276b30e5",
+      "frontend/src/a11y/modalOverlaySemantics.a11y.test.ts": "d75619181be7b186d7d6ea4a1a38320f661ec9415eb3012c365f8798837b238c",
+      "frontend/src/components/RestoreCompleteSummary.tsx": "12ec9828f4e8a4d08b91973c51c20db6cb08441d673296d469323171e2cfa2b1",
+      "frontend/src/components/TaskEditorModal.tsx": "92323a416df511a772679a2f18bf12a28695809b2c3d39bea2c37cf0a45ec3d8",
+      "frontend/src/components/settings/AlertMethodsSection.css": "b4e0c2c9d0c1ac65231cec0165669e9f7997cf6e5cdcb8671368fc1e815a4d38",
+      "frontend/src/components/settings/AlertMethodsSection.test.tsx": "95d124a60589a17534c890b19681792fe99f1a60c631188846f00f9781d45f97",
+      "frontend/src/components/settings/AlertMethodsSection.tsx": "8f3c4c164d02db0aab1d9b969f6280017a697b5d00696637c809f4434b150ec6",
+      "frontend/src/components/settings/ChannelPipelineSafetyCap.test.tsx": "320e2350d333ac2b4c5843f69a4484599a07279f8d6ba9cc69ebb322fcf5e3de",
+      "frontend/src/components/settings/DeduplicationSettingsSection.test.tsx": "b6cc2afdb8b67e10f2831b4c64e3bdb25c75c3263c01363d3d6ab9605ca1b0aa",
+      "frontend/src/components/settings/EmbyIntegrationSection.test.tsx": "a5d275bb0ffdac87ca5257aa8ccdba31c2aee7d1b54d6f459713f42871d5b1b4",
+      "frontend/src/components/settings/JellyfinIntegrationSection.test.tsx": "1c6851f33b9cd97451cbc3d08c4c0913180ade21ac298ac09a4048ed3e50425c",
+      "frontend/src/components/settings/MultiProviderAutoSyncToggle.test.tsx": "8ee2da1fc7b452ab3f8c3a7d0df6dc445f1809b120501280ce07e8b2418a41fc",
+      "frontend/src/components/settings/PlexIntegrationSection.test.tsx": "0cc7950038599c0745850f16c4881487cadb8c0875657f530e5f57f2514606af",
+      "frontend/src/components/settings/SmartSortCustomStreamsCriterion.test.tsx": "9cbec619e200433dd9b67249e7e14943b2d06376f6d3586e50fac1982ad6d8a8",
+      "frontend/src/components/settings/SmartSortPointsStrategy.test.tsx": "df27b218e3857dc9502d24071614afdf6e4d067e8acff94b5373c9db11fa0d43",
+      "frontend/src/components/settingsSections.ts": "f37259d694fc6fa1dacd73bf7dc0f25fb68715056e0a7875619faf09b7df06c3",
+      "frontend/src/components/tabs/SettingsTab.alertMethodGate.test.tsx": "9a0efe55b01859bd62e43f82f8e4da2426bfa167d97905ac57902ecfcc2bc885",
+      "frontend/src/components/tabs/SettingsTab.digest.test.tsx": "1a20dab4d0bc5c9bff6e74f055ed4fc4ec8e972f74cc38f8f4a88989e30d081d",
+      "frontend/src/components/tabs/SettingsTab.digestError.test.tsx": "42e326a873eb10023194577f928938177e55c234884bea17f5dfd244f0e7c957",
+      "frontend/src/components/tabs/SettingsTab.notificationRedaction.test.tsx": "f763bd8850714f7b5656d039488cc4b39ade0ea596d535abb910e06242b1b032",
+      "frontend/src/components/tabs/SettingsTab.tsx": "8a4cdc92716d650d29bf9555e5ec826ee3342ea52583bb1c1a75c4a94587a84a",
+      "frontend/src/cssAudits/modalResponsiveBreakpoints.audit.test.ts": "9cb69f091f972939699c5ae4dde12a759af17d319da9a84aa2a55f7149f1c277",
+      "frontend/src/devHarness/dialogCatalog.ts": "8e4fc165f0c39286a4cde582b5dc0d7007340bf04200920ea07381a66ee3c801",
+      "frontend/src/devHarness/dialogRenderers.tsx": "edf1bca5a431533ab79ba45b40ef67c32463dea6183218e18e704776b716ab89",
+      "frontend/src/services/api.ts": "e4f30a85149bd828cd0a39648c76300884cda75ecb9f960c710bfb50dbc68533",
+      "frontend/src/test/mocks/settings.ts": "a5505b7b566f65dbd1679ebe542ac439296a915f08c3530d80a97676c6e8d52f",
+      "frontend/src/types/index.ts": "2fc2ab4c6ebb2742989120158b89a082d8a0715f1d1898acb1762f9145881e12",
+      "mcp-server/tools/m3u.py": "24708f62391b84f01d8ffdb4fd4281c49328b38c2dac3304e3ae95f32cc6ed72",
+      "mcp-server/tools/notifications.py": "ea6854d7e8ea96bbef9b1652935d03203300963d98bb8cd661488e2508810763"
+    },
+    "previous_manifest_sha256": "d3b09893ce8d33fdd4af5c58f4f91762f000400e1dc3fa15eba89332a29734a9",
+    "scope": "Per-destination alert routing for Discord and Telegram, contributed by @lukeeexd (#1027): Discord and Telegram are Alert Methods rows with per-destination severities and alert categories, the shared webhook and bot settings migrate into destinations, every destination goes through one delivery path, and DBAS backup and restore carry an alert_methods category (enhancedchannelmanager-8hatb); the version touchpoints move; the docs, the e2e specs, the CHANGELOG and the SBOM are outside the inventoried trees.",
+    "version": "0.18.2-0129"
   }
 }
