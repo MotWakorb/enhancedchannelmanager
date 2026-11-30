@@ -115,7 +115,7 @@ const loadJournal = async (): Promise<CardData> => {
  * 02w5y). `warnings` need action; `note` is a neutral line. Absent data (an
  * older backend) says nothing rather than guessing.
  */
-function describeContainer(container: api.HealthResponse['container']): { warnings: string[]; note: string } {
+function describeContainer(container: api.ContainerHealth | null): { warnings: string[]; note: string } {
   const warnings: string[] = [];
   let note = '';
   if (!container) return { warnings, note };
@@ -144,10 +144,19 @@ export function OperatorDashboard({ health, channels, streams, providers }: Oper
   const tasks = useRemoteCard(loadTasks, cardMeta.tasks.label);
   const journal = useRemoteCard(loadJournal, cardMeta.journal.label);
   const healthData = health.value;
+  // Authenticated and best-effort: a failure (older backend, 401, network)
+  // leaves the card as it always was, with no error state or Retry. Fetched
+  // once per mount; neither value changes while the process runs.
+  const [container, setContainer] = useState<api.ContainerHealth | null>(null);
+  useEffect(() => {
+    let live = true;
+    api.getContainerHealth().then((value) => { if (live) setContainer(value ?? null); }).catch(() => {});
+    return () => { live = false; };
+  }, []);
   const serviceCard = (data: api.HealthResponse): CardData => {
     const base = `${data.service || 'ECM'} ${data.version || 'Version unavailable'}${data.release_channel ? ` · ${data.release_channel}` : ''}`;
     const healthy = /^(ok|okay|healthy|up|running)$/i.test(data.status ?? '');
-    const { warnings, note } = describeContainer(data.container);
+    const { warnings, note } = describeContainer(container);
     // A warning takes the status line, where the eye lands, and the version
     // moves down to the freshness line: it is still on the card, not lost.
     return {

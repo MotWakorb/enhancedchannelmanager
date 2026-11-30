@@ -77,6 +77,12 @@ class TestClassifyConfigStorage:
         assert cd.classify_config_storage("/config", info) in cd.CONFIG_STORAGE_LABELS
 
 
+def test_label_constants_match_the_published_contract():
+    # /api/health/container can answer "unknown" when the diagnostic fails.
+    assert set(cd.CONFIG_STORAGE_LABELS) == {"volume", "memory", "layer", "unknown"}
+    assert set(cd.INTERPRETER_LABELS) == {"image_venv", "other", "unknown"}
+
+
 class TestClassifyInterpreter:
     def test_the_image_virtualenv(self):
         assert cd.classify_interpreter("/opt/venv") == "image_venv"

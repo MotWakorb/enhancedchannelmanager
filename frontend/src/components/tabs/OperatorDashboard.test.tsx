@@ -6,7 +6,7 @@ import { HttpError } from '../../services/httpClient';
 import { OperatorDashboard, type OperatorDashboardProps } from './OperatorDashboard';
 
 const mocks = vi.hoisted(() => ({
-  getM3UChangesSummary: vi.fn(), getTasks: vi.fn(), getJournalStats: vi.fn(),
+  getM3UChangesSummary: vi.fn(), getTasks: vi.fn(), getJournalStats: vi.fn(), getContainerHealth: vi.fn(),
 }));
 vi.mock('../../services/api', () => mocks);
 
@@ -20,6 +20,7 @@ const props = (): OperatorDashboardProps => ({
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mocks.getContainerHealth.mockResolvedValue(null);
   mocks.getM3UChangesSummary.mockResolvedValue({ total_changes: 3, streams_added: 2, streams_removed: 1, since: '2026-07-26T12:00:00Z' });
   mocks.getTasks.mockResolvedValue({ tasks: [{ task_id: 'a', enabled: true, effective_enabled: true, status: 'running', last_run: '2026-07-27T01:00:00Z' }] });
   mocks.getJournalStats.mockResolvedValue({ total_entries: 9, by_category: { channel: 9 }, date_range: { oldest: null, newest: '2026-07-27T02:00:00Z' } });
@@ -75,52 +76,71 @@ describe('OperatorDashboard', () => {
   });
 
   // bead 02w5y: persistence and interpreter diagnostics reach the ECM service
-  // card from /api/health's `container` object, as classifications only.
+  // card from the AUTHENTICATED /api/health/container route (never the public
+  // /api/health), as classifications only.
   describe('ECM service card container diagnostics', () => {
-    const withContainer = (container?: { config_storage: string; interpreter: string }) => {
-      const p = props();
-      p.health = { ...p.health, value: { ...p.health.value!, ...(container ? { container } : {}) } as never };
-      return p;
+    const serve = (container: { config_storage: string; interpreter: string }) => {
+      mocks.getContainerHealth.mockResolvedValue(container);
     };
     const serviceCard = () => screen.getByRole('heading', { name: 'ECM service' }).closest('article')!;
+    const status = () => serviceCard().querySelector('.dashboard-card-status');
 
     it.each([
       ['memory', /config.*in memory.*lost.*restart/i],
       ['layer', /not on a mounted volume.*lost.*recreated/i],
-    ])('warns when config storage is %s, keeping the version visible', (config_storage, message) => {
-      render(<OperatorDashboard {...withContainer({ config_storage, interpreter: 'image_venv' })} />);
-      const card = serviceCard();
-      expect(within(card).getByText(message)).toBeVisible();
-      expect(card.querySelector('.dashboard-card-status')).toHaveClass('tone-warn');
-      expect(within(card).getByText(/1\.2\.3/)).toBeVisible();
+    ])('warns when config storage is %s, keeping the version visible', async (config_storage, message) => {
+      serve({ config_storage, interpreter: 'image_venv' });
+      render(<OperatorDashboard {...props()} />);
+      expect(await within(serviceCard()).findByText(message)).toBeVisible();
+      expect(status()).toHaveClass('tone-warn');
+      expect(within(serviceCard()).getByText(/1\.2\.3/)).toBeVisible();
     });
 
-    it('says persistence is fine on a mounted volume, with no warning', () => {
-      render(<OperatorDashboard {...withContainer({ config_storage: 'volume', interpreter: 'image_venv' })} />);
-      const card = serviceCard();
-      expect(within(card).getByText(/config on a mounted volume/i)).toBeVisible();
-      expect(card.querySelector('.dashboard-card-status')).toHaveClass('tone-ok');
+    it('says persistence is fine on a mounted volume, with no warning', async () => {
+      serve({ config_storage: 'volume', interpreter: 'image_venv' });
+      render(<OperatorDashboard {...props()} />);
+      expect(await within(serviceCard()).findByText(/config on a mounted volume/i)).toBeVisible();
+      expect(status()).toHaveClass('tone-ok');
     });
 
-    it('says so, without alarm, when storage could not be checked', () => {
-      render(<OperatorDashboard {...withContainer({ config_storage: 'unknown', interpreter: 'image_venv' })} />);
-      const card = serviceCard();
-      expect(within(card).getByText(/could not be checked/i)).toBeVisible();
-      expect(card.querySelector('.dashboard-card-status')).not.toHaveClass('tone-warn');
+    it('says so, without alarm, when storage could not be checked', async () => {
+      serve({ config_storage: 'unknown', interpreter: 'image_venv' });
+      render(<OperatorDashboard {...props()} />);
+      expect(await within(serviceCard()).findByText(/could not be checked/i)).toBeVisible();
+      expect(status()).not.toHaveClass('tone-warn');
     });
 
-    it('flags an interpreter outside the image environment', () => {
-      render(<OperatorDashboard {...withContainer({ config_storage: 'volume', interpreter: 'other' })} />);
-      const card = serviceCard();
-      expect(within(card).getByText(/not running in the image.s python environment/i)).toBeVisible();
-      expect(card.querySelector('.dashboard-card-status')).toHaveClass('tone-warn');
+    it('flags an interpreter outside the image environment', async () => {
+      serve({ config_storage: 'volume', interpreter: 'other' });
+      render(<OperatorDashboard {...props()} />);
+      expect(await within(serviceCard()).findByText(/not running in the image.s python environment/i)).toBeVisible();
+      expect(status()).toHaveClass('tone-warn');
     });
 
-    it('renders as before when an older backend sends no container object', () => {
-      render(<OperatorDashboard {...withContainer()} />);
+    it('ignores a container object on the public health payload', async () => {
+      const p = props();
+      p.health = { ...p.health, value: { ...p.health.value!, container: { config_storage: 'memory', interpreter: 'other' } } as never };
+      render(<OperatorDashboard {...p} />);
+      await screen.findByText('3 changes');
+      expect(within(serviceCard()).queryByText(/in memory/i)).not.toBeInTheDocument();
+    });
+
+    it('degrades quietly when the container request fails', async () => {
+      mocks.getContainerHealth.mockRejectedValue(new HttpError('Unauthorized', 401));
+      render(<OperatorDashboard {...props()} />);
+      await waitFor(() => expect(mocks.getContainerHealth).toHaveBeenCalledTimes(1));
+      await screen.findByText('3 changes');
       const card = serviceCard();
       expect(within(card).getByText('Loaded this session')).toBeVisible();
-      expect(card.querySelector('.dashboard-card-status')).toHaveClass('tone-ok');
+      expect(status()).toHaveClass('tone-ok');
+      expect(within(card).queryByRole('alert')).not.toBeInTheDocument();
+      expect(within(card).queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument();
+    });
+
+    it('renders as before while no container data is available', () => {
+      render(<OperatorDashboard {...props()} />);
+      expect(within(serviceCard()).getByText('Loaded this session')).toBeVisible();
+      expect(status()).toHaveClass('tone-ok');
     });
   });
 

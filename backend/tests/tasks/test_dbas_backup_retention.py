@@ -309,6 +309,28 @@ def test_retention_config_round_trip():
     assert cfg["retention_max_age_days"] == 90
 
 
+@pytest.mark.parametrize("raw", [0, -1, -365])
+def test_retention_max_age_days_floored_to_one(raw):
+    """A zero or negative max age is floored to 1 server-side (bead 1vm5r).
+
+    The UI already refuses it; this closes the API/MCP path. Without the floor,
+    an age of 0 or less would make every beyond-N backup prunable at once.
+    """
+    from tasks.dbas_backup import DbasBackupTask
+
+    task = DbasBackupTask()
+    task.update_config({"retention_max_age_days": raw})
+    assert task.retention_max_age_days == 1
+
+
+def test_retention_max_age_days_valid_value_is_kept():
+    from tasks.dbas_backup import DbasBackupTask
+
+    task = DbasBackupTask()
+    task.update_config({"retention_max_age_days": 45})
+    assert task.retention_max_age_days == 45
+
+
 def test_retention_last_n_floored_to_one():
     """A misconfigured last_n=0 is floored to 1 at config time (never-zero)."""
     from tasks.dbas_backup import DbasBackupTask

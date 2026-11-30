@@ -58,8 +58,8 @@ export function BackupRetentionFields({ config, onChange, onInvalidChange }: Bac
   };
 
   const rule = enabled
-    ? `After each successful, verified backup, ECM keeps the newest ${lastNError ? '…' : lastNDraft.trim()} backups ` +
-      `and deletes older ones only when they are more than ${maxAgeError ? '…' : maxAgeDraft.trim()} days old. ` +
+    ? `After each successful, verified backup, ECM keeps the newest ${lastNError ? '…' : Number.parseInt(lastNDraft.trim(), 10)} backups ` +
+      `and deletes older ones only when they are more than ${maxAgeError ? '…' : Number.parseInt(maxAgeDraft.trim(), 10)} days old. ` +
       'A backup within the newest set is never deleted, however old. Local copies and each cloud destination are pruned separately.'
     : 'Retention is off: old backups are never deleted automatically.';
 

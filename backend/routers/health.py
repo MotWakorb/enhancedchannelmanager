@@ -215,22 +215,33 @@ async def health_check():
     release_channel = os.environ.get("RELEASE_CHANNEL", "latest")
     git_commit = os.environ.get("GIT_COMMIT", "unknown")
 
-    # Classifications only (bead 02w5y): this endpoint is public. Computed once
-    # per process and cached, so the 30s HEALTHCHECK poll costs nothing.
-    try:
-        container = container_metadata()
-    except Exception as exc:  # a diagnostic must never fail the liveness probe
-        logger.warning("[HEALTH] Container diagnostics failed: %s", type(exc).__name__)
-        container = {"config_storage": "unknown", "interpreter": "unknown"}
-
     return {
         "status": "healthy",
         "service": "enhanced-channel-manager",
         "version": version,
         "release_channel": release_channel,
         "git_commit": git_commit,
-        "container": container,
     }
+
+
+@router.get("/api/health/container")
+async def container_health() -> dict:
+    """Container persistence and interpreter classifications (bead 02w5y).
+
+    NOT public and deliberately absent from ``main.AUTH_EXEMPT_PATHS``: a
+    ``config_storage`` of ``memory`` or ``layer`` tells a scanner which
+    instances lose ``journal.db`` on restart and return to first-run. Any
+    signed-in user may read it (admin not required); with authentication
+    disabled the whole API is open, as everywhere else.
+
+    Labels only, never a path, mount source or environment value. Computed once
+    per process, so polling is free.
+    """
+    try:
+        return dict(container_metadata())
+    except Exception as exc:  # a diagnostic must never fail the request
+        logger.warning("[HEALTH] Container diagnostics failed: %s", type(exc).__name__)
+        return {"config_storage": "unknown", "interpreter": "unknown"}
 
 
 @router.get("/api/version")

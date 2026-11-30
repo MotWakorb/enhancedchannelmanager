@@ -12,7 +12,8 @@ the stale-state bug it repairs elsewhere), so the app recomputes from the same
 source of truth: the kernel's mount table and ``sys.prefix``.
 
 ONLY CLASSIFICATIONS LEAVE THIS MODULE. Never a path, a mount source, a
-filesystem type or an environment value: ``/api/health`` is a public endpoint.
+filesystem type or an environment value. They are served by the authenticated
+``GET /api/health/container``, never by the public ``/api/health``.
 """
 from __future__ import annotations
 
@@ -38,7 +39,8 @@ CONFIG_STORAGE_LABELS = ("volume", "memory", "layer", "unknown")
 
 #: image_venv - running under the image's own virtualenv
 #: other      - any other interpreter environment (dev checkout, system Python)
-INTERPRETER_LABELS = ("image_venv", "other")
+#: unknown    - the diagnostic itself failed (published by the route, never computed here)
+INTERPRETER_LABELS = ("image_venv", "other", "unknown")
 
 
 def _unescape(field: str) -> str:

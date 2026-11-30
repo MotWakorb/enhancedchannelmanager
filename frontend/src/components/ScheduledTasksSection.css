@@ -23,8 +23,10 @@
 
 /* State colours (bead enhancedchannelmanager-jwtl2). Every value is a theme
    token, so light, dark and high-contrast each resolve their own measured
-   foreground. --info-text / --success / --danger-text / --warning are the
-   foreground-safe tokens; --error is the solid fill and is not used here. */
+   foreground. --info-text / --success / --danger-text / --warning-text are the
+   foreground tokens. --warning and --error are solid FILLS (--warning is
+   deliberately not darkened for light theme), so neither colours text or a
+   glyph here. */
 .task-status-icon--running {
   color: var(--info-text);
   animation: spin 1s linear infinite reverse;
@@ -35,7 +37,7 @@
 }
 
 .task-status-icon--warning {
-  color: var(--warning);
+  color: var(--warning-text);
 }
 
 .task-status-icon--muted {

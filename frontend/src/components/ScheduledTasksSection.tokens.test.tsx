@@ -119,6 +119,9 @@ describe('ScheduledTasksSection token migration', () => {
     expect(body).toMatch(/\.task-status-icon--running[^}]*var\(--info-text\)/);
     expect(body).toMatch(/\.task-status-icon--ok[^}]*var\(--success\)/);
     expect(body).toMatch(/\.task-status-text--failed[^}]*var\(--danger-text\)/);
+    // --warning is a fill token; warning-coloured text/glyphs take --warning-text.
+    expect(body).toMatch(/\.task-status-icon--warning[^}]*var\(--warning-text\)/);
+    expect(body).not.toMatch(/var\(--warning\)/);
     expect(body).toMatch(/\.task-action-icon[^}]*var\(--icon-action\)/);
   });
 });

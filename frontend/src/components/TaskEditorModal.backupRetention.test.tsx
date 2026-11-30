@@ -99,6 +99,15 @@ describe('TaskEditorModal - DBAS backup retention', () => {
     );
   });
 
+  it('states the parsed number in the rule, so 007 reads as 7', async () => {
+    renderEditor({ retention_enabled: true, retention_last_n: 5, retention_max_age_days: 14 });
+    fireEvent.change(await screen.findByLabelText(/keep the newest/i), { target: { value: '007' } });
+    fireEvent.change(screen.getByLabelText(/older than \(days\)/i), { target: { value: '0030' } });
+    const rule = screen.getByTestId('backup-retention-rule');
+    expect(rule).toHaveTextContent(/keeps the newest 7 backups/i);
+    expect(rule).toHaveTextContent(/more than 30 days old/i);
+  });
+
   it('saves the three retention fields through the task config', async () => {
     renderEditor({ retention_enabled: false, retention_last_n: 7, retention_max_age_days: 30 });
     fireEvent.click(await screen.findByRole('checkbox', { name: /prune old backups/i }));
