@@ -942,7 +942,7 @@
     {
       "executable": false,
       "path": "backend/emby_client.py",
-      "sha256": "98c7dd68b659e4c1ec2be484feca17d8bf1a15c624975917be961c283183aeaa",
+      "sha256": "4bd5236a1c77e6d6a283729036c9c6468fbbfdbb012d50e1c475b4f251db551d",
       "type": "file"
     },
     {
@@ -1020,7 +1020,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "5877faf8fec0db962dddb4c63901fef109fa4fab9e7275a3e4fcbb3100240e48",
+      "sha256": "fddd634aed100989df20a3248169cc1b89e285ebe9f00a2cad138d5bd023002b",
       "type": "file"
     },
     {
@@ -1068,7 +1068,7 @@
     {
       "executable": false,
       "path": "backend/pipeline_yaml_editor.py",
-      "sha256": "70382f5dafdcd2941c511cd29b1c6702c0f6db68ec4d13d23739f9150f457cb4",
+      "sha256": "b844012f1950165fd524d4a292041c778fcb5b612ad9060970d57577af0422dd",
       "type": "file"
     },
     {
@@ -1099,6 +1099,12 @@
       "executable": false,
       "path": "backend/regex_lint.py",
       "sha256": "64c57a4373bc722ce77f1b72a3bcc766135e66f6378d345c0b7a9942a0612abe",
+      "type": "file"
+    },
+    {
+      "executable": false,
+      "path": "backend/request_body_limit.py",
+      "sha256": "f55ae1b817c04170a9a6dc859f62c2aad28712c09f9c09797557b63a50bca15d",
       "type": "file"
     },
     {
@@ -1146,7 +1152,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "143ac0520b63d248e03a631e755b5f7c985f9f73b78f9cfe84d029f07ac6df54",
+      "sha256": "be1f8fb8534d684046c6f1debe8e442915fb89cbf5f69731e0b927c5f77cf93c",
       "type": "file"
     },
     {
@@ -1164,7 +1170,7 @@
     {
       "executable": false,
       "path": "backend/routers/channel_pipeline.py",
-      "sha256": "c2e6cbc2cf6ae2a9de346cd5efba3f8091bfe854a4fff2d49be01f255dcab67f",
+      "sha256": "3ce1702d1c2db11f2200d8856af3a0e273b0604b81f286b57d4bd37905ac0ae9",
       "type": "file"
     },
     {
@@ -1188,13 +1194,13 @@
     {
       "executable": false,
       "path": "backend/routers/dummy_epg.py",
-      "sha256": "202de1b1787fa5eb83db66cfb5d5be4db028b2077d84b72075258a4c65276e7c",
+      "sha256": "f55de2f9ca7f839b4032fd9b994bfa1cf41a55800394bda05a7ac58a89a4a951",
       "type": "file"
     },
     {
       "executable": false,
       "path": "backend/routers/emby.py",
-      "sha256": "368cb4cf1ba5bb4643f57d9430ada21df55db22c2c1bf586709115a570a60723",
+      "sha256": "f1e9edbb2777ba1c5c1d3c280373b9198a9b680a08215cf1954a70fceb33e550",
       "type": "file"
     },
     {
@@ -1248,7 +1254,7 @@
     {
       "executable": false,
       "path": "backend/routers/normalization.py",
-      "sha256": "95159eb7af941aa8f4bbc08f1c2a512258691993d1f26bc178048536b0b6d2fe",
+      "sha256": "1651482cd851646795f49925d5f52133cb6f3b0ad796023a5626e706a804fd38",
       "type": "file"
     },
     {
@@ -1314,7 +1320,7 @@
     {
       "executable": false,
       "path": "backend/routers/tags.py",
-      "sha256": "ce634fd76396da3fa6ad2e8e7d2f9430717abb951757e97025797a881019c255",
+      "sha256": "a28cdb54348f175a2aa88faa67175e572c2464109bbbc3918b004d75266be9d4",
       "type": "file"
     },
     {
@@ -1614,7 +1620,7 @@
     {
       "executable": false,
       "path": "backend/tasks/dbas_restore.py",
-      "sha256": "d001cef9e2814ffdb7c7e0688884f8aa450d2beb6b8f838bb23f2f3e7d4b0d38",
+      "sha256": "b47a9d62c48c8474cf24870b2f715d63221dc6c001d059d9367806222087e0b1",
       "type": "file"
     },
     {
@@ -1854,7 +1860,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "1e7403837b5a9252a79671d0ca43f067deb0bf5c14a045a0f208b92a14ff216a",
+      "sha256": "2e89b7a6295ecf491072968d9243449212d593934f0a45683b70a28d2a2f7559",
       "type": "file"
     },
     {
@@ -7877,5 +7883,28 @@
     "previous_manifest_sha256": "a668f28650c67d7dc7904309cff920943cdef21d2bbfc8c89223b28508699eda",
     "scope": "The Stats tab charts move from recharts 2.15.4 to recharts 3.11.3 with react-is 19.2.8 as a direct dependency, and each chart is keyboard-focusable (enhancedchannelmanager-4ba6m, frontend/package.json, frontend/package-lock.json, the Stats panels frontend/src/components/tabs/StatsTab.tsx, frontend/src/components/tabs/ProvidersPanel.tsx and frontend/src/components/tabs/UserStatsPanel.tsx, frontend/src/components/charts/Heatmap.tsx, frontend/src/components/tabs/ProvidersPanel.test.tsx, frontend/src/components/tabs/statsCharts.realRecharts.test.tsx); the version touchpoints move; the docs, the backend tests, the CHANGELOG and the SBOM are outside the inventoried trees.",
     "version": "0.18.2-0123"
+  },
+  "security_batch_3_update": {
+    "added_files": [
+      "backend/request_body_limit.py"
+    ],
+    "base_commit": "5ac6440e3b6ceaf1c9acac76e966d83d7aa99ea4",
+    "bead": "enhancedchannelmanager-d5ck7",
+    "changed_files": {
+      "backend/emby_client.py": "98c7dd68b659e4c1ec2be484feca17d8bf1a15c624975917be961c283183aeaa",
+      "backend/main.py": "5877faf8fec0db962dddb4c63901fef109fa4fab9e7275a3e4fcbb3100240e48",
+      "backend/pipeline_yaml_editor.py": "70382f5dafdcd2941c511cd29b1c6702c0f6db68ec4d13d23739f9150f457cb4",
+      "backend/routers/backup.py": "143ac0520b63d248e03a631e755b5f7c985f9f73b78f9cfe84d029f07ac6df54",
+      "backend/routers/channel_pipeline.py": "c2e6cbc2cf6ae2a9de346cd5efba3f8091bfe854a4fff2d49be01f255dcab67f",
+      "backend/routers/dummy_epg.py": "202de1b1787fa5eb83db66cfb5d5be4db028b2077d84b72075258a4c65276e7c",
+      "backend/routers/emby.py": "368cb4cf1ba5bb4643f57d9430ada21df55db22c2c1bf586709115a570a60723",
+      "backend/routers/normalization.py": "95159eb7af941aa8f4bbc08f1c2a512258691993d1f26bc178048536b0b6d2fe",
+      "backend/routers/tags.py": "ce634fd76396da3fa6ad2e8e7d2f9430717abb951757e97025797a881019c255",
+      "backend/tasks/dbas_restore.py": "d001cef9e2814ffdb7c7e0688884f8aa450d2beb6b8f838bb23f2f3e7d4b0d38",
+      "frontend/package.json": "1e7403837b5a9252a79671d0ca43f067deb0bf5c14a045a0f208b92a14ff216a"
+    },
+    "previous_manifest_sha256": "4c5fcccde9873143a78f0fa5ca6c957fe10adf9b474d5370c0fdbad135103e90",
+    "scope": "Request bodies are size-limited before parsing, YAML parses run off the event loop, and a failed Emby clear-logos job no longer returns raw exception text (enhancedchannelmanager-d5ck7, enhancedchannelmanager-yx2pn, enhancedchannelmanager-f88y3.7, the new backend/request_body_limit.py, backend/main.py, backend/emby_client.py, backend/pipeline_yaml_editor.py, backend/tasks/dbas_restore.py, and the routers backend/routers/backup.py, backend/routers/channel_pipeline.py, backend/routers/dummy_epg.py, backend/routers/emby.py, backend/routers/normalization.py and backend/routers/tags.py); the version touchpoints move; the docs, the backend tests, the CHANGELOG and the SBOM are outside the inventoried trees.",
+    "version": "0.18.2-0124"
   }
 }
