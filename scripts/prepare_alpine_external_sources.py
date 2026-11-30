@@ -42,6 +42,14 @@ from verify_alpine_external_sources import (
 GIT_ORIGIN = "https://github.com/alpinelinux/aports"
 DISTFILES = "https://distfiles.alpinelinux.org/distfiles/v3.24/"
 UPSTREAM_ROUTES = {
+    # Alpine's own distfiles mirror for edge, which carries the identical
+    # bytes (APKBUILD sha512sums row). Used only while v3.24 lacks the file.
+    # Not the APKBUILD source= URL on gitlab.alpinelinux.org: that host
+    # answers GitHub-hosted runners with HTTP 418 (bot challenge).
+    ("apk-tools", "apk-tools-v3.0.11.tar.gz"): {
+        "sha512": "2da8d8057f88363665732ec8091bb76fc4d6f032a1b9d8931e9c9cb18ea447da5ae9be88dfc2be1654639c897b3d5578d4eabdcf4e26baf72f3146798786b99b",
+        "url": "https://distfiles.alpinelinux.org/distfiles/edge/apk-tools-v3.0.11.tar.gz",
+    },
     ("krb5", "krb5-1.22.3.tar.gz"): {
         "sha512": "0276d83dee90e76d50a506d22901e658212094c1191fc09b8510273b4bfc56195ab1dd1c80b5fd8288b4aa9323c62f0b60ab3f6227ea113b4712bc54cb144abb",
         "url": "https://web.mit.edu/kerberos/dist/krb5/1.22/krb5-1.22.3.tar.gz",
