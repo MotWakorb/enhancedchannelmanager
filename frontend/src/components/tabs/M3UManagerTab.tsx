@@ -23,7 +23,14 @@ import { useNotifications } from '../../contexts/NotificationContext';
 import { formatDateTime } from '../../utils/formatting';
 import { isHDHomerunAccount } from '../../utils/hdhomerun';
 import { isActiveDisplayableM3UAccount, isDisplayableM3UAccount } from '../../utils/m3uAccountVisibility';
+import {
+  createRefreshAllTracker,
+  refreshAllToast,
+  type RefreshAllTracker,
+} from '../../utils/refreshAllTracker';
 import './M3UManagerTab.css';
+
+const M3U_REFRESH_NOUN = { one: 'M3U account', many: 'M3U accounts' };
 
 interface M3UManagerTabProps {
   epgSources?: EPGSource[];
@@ -355,10 +362,15 @@ export function M3UManagerTab({
   const pollingRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   // Track accounts being refreshed - stores initial updated_at to detect completion
   const [refreshingAccounts, setRefreshingAccounts] = useState<Map<number, { initialUpdatedAt: string | null; startTime: number }>>(new Map());
+  // The Refresh All request awaiting its completion toast (bead hmr0e). The
+  // ref holds the tracker the poll feeds; the state keeps the poll running
+  // (and the button disabled) until that request has been announced.
+  const refreshAllRef = useRef<{ tracker: RefreshAllTracker; startTime: number } | null>(null);
+  const [refreshAllPending, setRefreshAllPending] = useState(false);
 
   // Check if any accounts are actively refreshing
   // An account is refreshing if: status is fetching/parsing OR we're waiting for updated_at to change
-  const anyRefreshing = accounts.some(
+  const anyRefreshing = refreshAllPending || accounts.some(
     a => a.is_active && (
       a.status === 'fetching' ||
       a.status === 'parsing' ||
@@ -445,6 +457,25 @@ export function M3UManagerTab({
 
           // Check each tracked account to see if refresh completed
           const now = Date.now();
+
+          // Refresh All completion toast (bead hmr0e): one per request, on a
+          // fresh terminal reading of every account it refreshed, or on the
+          // same timeout the per-account tracking below uses.
+          const refreshAll = refreshAllRef.current;
+          if (refreshAll) {
+            const settled = refreshAll.tracker.observe(updatedAccounts);
+            const timedOut = now - refreshAll.startTime > REFRESH_TIMEOUT_MS;
+            if (settled || timedOut) {
+              refreshAllRef.current = null;
+              const toast = refreshAllToast(
+                M3U_REFRESH_NOUN,
+                refreshAll.tracker.summary(),
+                timedOut && !settled ? '5 minutes' : undefined,
+              );
+              notifications[toast.type](toast.message, 'M3U Manager');
+              setRefreshAllPending(false);
+            }
+          }
           const completedIds: number[] = [];
 
           refreshingAccounts.forEach((tracking, accountId) => {
@@ -481,8 +512,14 @@ export function M3UManagerTab({
             a => a.is_active && (a.status === 'fetching' || a.status === 'parsing')
           );
 
-          // Stop polling when no accounts are refreshing
-          if (refreshingAccounts.size === 0 && !stillRefreshingByStatus && pollingRef.current) {
+          // Stop polling when no accounts are refreshing and no Refresh All
+          // request is still waiting for its completion toast
+          if (
+            refreshingAccounts.size === 0 &&
+            !stillRefreshingByStatus &&
+            !refreshAllRef.current &&
+            pollingRef.current
+          ) {
             clearInterval(pollingRef.current);
             pollingRef.current = null;
           }
@@ -499,7 +536,7 @@ export function M3UManagerTab({
         pollingRef.current = null;
       }
     };
-  }, [anyRefreshing, refreshingAccounts]);
+  }, [anyRefreshing, refreshingAccounts, notifications]);
 
   const handleAddAccount = () => {
     setEditingAccount(null);
@@ -600,6 +637,17 @@ export function M3UManagerTab({
 
       // Trigger refresh for each account individually
       await Promise.all(accountsToRefresh.map(a => api.refreshM3UAccount(a.id)));
+
+      // Completion toast for this request (bead hmr0e). With nothing to
+      // refresh there is nothing to wait for, so say so now.
+      const tracker = createRefreshAllTracker(accountsToRefresh);
+      if (accountsToRefresh.length === 0) {
+        const toast = refreshAllToast(M3U_REFRESH_NOUN, tracker.summary());
+        notifications[toast.type](toast.message, 'M3U Manager');
+        return;
+      }
+      refreshAllRef.current = { tracker, startTime: now };
+      setRefreshAllPending(true);
 
       // Track all accounts as refreshing
       setRefreshingAccounts(prev => {

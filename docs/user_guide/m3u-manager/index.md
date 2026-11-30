@@ -68,6 +68,13 @@ Dispatcharr's own internal **custom** account is hidden from this list on purpos
 **Result:** ECM re-downloads and re-parses the playlist and reports how many
 streams were created, updated, marked stale, or removed.
 
+After **Refresh All**, the button reads **Refreshing...** until every
+account has finished. Then one notification says how it went, for example
+"Refreshed all 3 M3U accounts." or "Refreshed 2 of 3 M3U accounts. Failed:
+Provider B." If an account is still refreshing after 5 minutes, the
+notification names it as still refreshing instead. The notification only
+appears if M3U Manager is still open when the refresh finishes.
+
 For a recurring refresh you don't have to remember to trigger yourself,
 either raise the account's own **Refresh (hours)** field (above, this
 account only), or add a schedule for the instance-wide **M3U Refresh** task
