@@ -88,9 +88,13 @@ nothing in its name to match on. When the channel's name carries no call
 sign, the matcher reads one from the channel's streams instead: a stream
 named `NY | New York | ABC 7 WABC` offers WABC's rows. These are leads, not
 matches: they always land in **need review**, whatever their score and
-whatever your auto-match threshold, so you confirm each one. Only a row
-that also shares a network word with the channel name is offered (`WABC-DT
-(ABC)` for *ABC New York*, not WABC's other subchannels). Only an
+whatever your auto-match threshold, and are never picked for you by
+**Accept Best Guesses** or the **Assign** button: open **Review Changes**
+and pick one yourself. Each is marked **From stream call sign**. Only a
+row that also shares a word with the channel name, other than the call
+sign itself, is offered (`WABC-DT (ABC)` shares *ABC* with *ABC New York*;
+WABC's other subchannels share nothing). A city word such as *New* or
+*York* counts too, so check the station before you pick it. Only an
 all-capitals call sign of four letters, or three with a `-DT`/`-TV` style
 suffix (`WGN-TV`), counts; common words that look like call signs (`KIDS`,
 `WILD`, `WNBA`, `WEST`) never do; and if the streams name more than one
@@ -194,6 +198,8 @@ have enough signal to disambiguate automatically. To check them:
 5. Click **Done → Apply All** to commit the staged changes.
 6. Select the same channels again, then **Assign EPG** and **Match N
    Channels**. The warning is gone once no two of them share an entry.
+   If you fixed a link in Dispatcharr's own interface instead of in ECM,
+   ECM can keep showing the old warning for up to 5 minutes.
 
 No warning means none of the selected channels share an entry. The
 [mis-linked channels guide](finding-mislinked-channels.md) covers reading

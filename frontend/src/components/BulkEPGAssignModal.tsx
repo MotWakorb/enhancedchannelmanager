@@ -291,6 +291,10 @@ export const BulkEPGAssignModal = memo(function BulkEPGAssignModal({
 
     const preselected = new Map<number, EPGMatchEntry | null>();
     for (const result of conflicts) {
+      // A requires_review result's best candidate is a stream-call-sign lead
+      // (bead h2noa): never pick it for the operator, or the primary Assign
+      // would stage it without review. It is assigned only on an explicit pick.
+      if (result.requires_review) continue;
       if (result.matches.length > 0) {
         // First match is the recommended one (already sorted by confidence/country priority)
         preselected.set(result.channel_id, result.matches[0]);
@@ -337,6 +341,8 @@ export const BulkEPGAssignModal = memo(function BulkEPGAssignModal({
     setConflictResolutions(prev => {
       const next = new Map(prev);
       for (const result of conflicts) {
+        // Stream-call-sign leads (bead h2noa) are never bulk-accepted.
+        if (result.requires_review) continue;
         // Only set if not already resolved
         if (!next.has(result.channel_id)) {
           const recommended = getRecommendedEpg(result);
@@ -972,15 +978,15 @@ export const BulkEPGAssignModal = memo(function BulkEPGAssignModal({
   );
 });
 
+/** Entries listed in the shared-link warning before "and N more". */
+const MAX_SHARED_LINK_GROUPS = 10;
+
 /**
  * Warning for selected channels that already share one EPG entry (beads
  * k9e4y / 0r0w7). Two channels on one epg_data_id show the same schedule:
  * the West-shows-East mis-link. Rendered from the match response's
  * shared_epg_links payload, so it covers only the channels in this match.
  */
-/** Entries listed in the shared-link warning before "and N more". */
-const MAX_SHARED_LINK_GROUPS = 10;
-
 function SharedEpgLinksWarning({ groups }: { groups: EPGSharedLinkGroup[] }) {
   const headingId = useId();
   const affected = groups.reduce((total, group) => total + group.channels.length, 0);
@@ -1155,6 +1161,14 @@ const ConflictCard = memo(function ConflictCard({ result, epgSources, allEpgData
                     <span className="epg-name" title={entry.epg_name}>
                       {entry.epg_name}
                       {isRecommended && <span className="recommended-tag">Recommended</span>}
+                      {entry.match_source === 'stream_call_sign' && (
+                        <span
+                          className="badge badge-warning badge-sm stream-lead-badge"
+                          title="Found only through a call sign in this channel's stream names. Confirm it before assigning."
+                        >
+                          From stream call sign
+                        </span>
+                      )}
                     </span>
                     <span className="epg-tvgid" title={entry.tvg_id}>{entry.tvg_id}</span>
                     <span className="epg-source">{getEPGSourceName(entry.epg_source, epgSources)}</span>

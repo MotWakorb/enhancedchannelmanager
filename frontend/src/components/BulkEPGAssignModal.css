@@ -580,6 +580,13 @@
 }
 
 /* Micro role — the tracked uppercase label idiom. 10.4px -> 10px/700, tracking 0.08em. text-transform stays at the call site. */
+/* Stream-call-sign lead marker (bead h2noa): shared `.badge .badge-warning
+   .badge-sm` supplies colour and type; only the spacing beside the name is
+   local, matching `.recommended-tag`. */
+.stream-lead-badge {
+  margin-left: 0.5rem;
+}
+
 .recommended-tag {
   display: inline-block;
   margin-left: 0.5rem;

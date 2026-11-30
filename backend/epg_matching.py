@@ -1301,7 +1301,8 @@ def find_epg_matches_with_lookup(
     # auto-match threshold. The channel name's own call sign always wins.
     stream_call_sign = (
         extract_stream_call_sign(streams) if channel_call_sign is None else None
-    )    # Meaningful tokens for the overlap signal (a6445).
+    )
+    # Meaningful tokens for the overlap signal (a6445).
     channel_tokens = _extract_match_tokens(channel_name, engine=engine)
     # Timezone region of the channel (vznut.2): from the channel's tvg_id
     # parenthetical first, then the trailing name word ("USA Network West" ->
@@ -1526,9 +1527,10 @@ def find_epg_matches_with_lookup(
 
     # 7. Stream call-sign leads (bead h2noa). Last, so a row any name-keyed
     # generator already found keeps match_source "name". A row qualifies only
-    # if it shares a network token with the channel name ("WABC-DT (ABC)"
-    # shares "abc" with "ABC New York"); the call sign itself does not count
-    # as shared. Scored with no call-sign bonus and marked for review.
+    # if it shares any token with the channel name other than the call sign
+    # itself ("WABC-DT (ABC)" shares "abc" with "ABC New York"). City words
+    # count too; that is accepted because every lead is review-only.
+    # Scored with no call-sign bonus and marked for review.
     if stream_call_sign and stream_call_sign in by_sign:
         sign_token = stream_call_sign.lower()
         for entry in by_sign[stream_call_sign]:

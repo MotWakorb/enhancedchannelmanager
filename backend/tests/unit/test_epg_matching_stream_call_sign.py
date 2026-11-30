@@ -19,7 +19,8 @@ Contract after review (DEFAULTED, PO to review):
 - every candidate it seeds carries match_source "stream_call_sign", and a
   channel whose best match is one is flagged requires_review whatever its
   score, because the auto-match threshold is configurable;
-- a seeded candidate must share a network token with the channel name;
+- a seeded candidate must share a token with the channel name other than
+  the call sign itself (city words count; leads are review-only);
 - only a real-looking call sign counts: all caps, four letters (or three
   with a -DT/-TV style suffix), not a region word, not on the stoplist of
   common all-caps words, and exactly one distinct across the streams.
@@ -126,9 +127,9 @@ class TestNetworkCityChannelsMatchTheirStation:
         assert result.best_match.epg_name == "WNBC-DT (NBC)"
         assert result.requires_review is True
 
-    def test_only_rows_sharing_a_network_token_are_offered(self, engine):
+    def test_only_rows_sharing_a_name_token_are_offered(self, engine):
         # WABC-DT2 (LOCALISH) is the same station's diginet but shares no
-        # network token with "ABC New York". KABC, WLS and ABC News Live are
+        # token with "ABC New York". KABC, WLS and ABC News Live are
         # other stations or national rows. Only the primary feed is offered.
         result = _match(engine, [ABC_NY], STREAMS)[100]
 
@@ -294,7 +295,7 @@ class TestStreamCallSignPrecisionGuards:
         assert result.best_match is not None
         assert result.best_match.epg_name == "WABC-DT (ABC)"
 
-    def test_a_station_row_sharing_no_network_token_is_not_offered(self, engine):
+    def test_a_station_row_sharing_no_name_token_is_not_offered(self, engine):
         channel = {"id": 1, "name": "Local News Seven", "streams": [1]}
         streams = [{"id": 1, "name": "US: ABC 7 WABC", "channel_group_name": ""}]
         result = _match(engine, [channel], streams)[1]
