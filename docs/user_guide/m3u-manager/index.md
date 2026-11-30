@@ -58,6 +58,8 @@ separate first refresh. Watch the **Status** column.
 | **Processing** | Parsing M3U content |
 | **Disabled** | Account turned off (the row's toggle) |
 
+Dispatcharr's own internal **custom** account is hidden from this list on purpose, so you may see one fewer account here than Dispatcharr itself reports.
+
 ### Refresh an account's playlist
 
 1. To refresh one account now, click **Refresh account** on its row.

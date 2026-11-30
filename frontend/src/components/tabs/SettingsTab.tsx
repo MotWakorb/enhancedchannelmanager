@@ -435,8 +435,9 @@ function SortableFailedCategoryItem({
  * is complete from first paint and its anchor ids never move (see
  * settings/SettingsSectionHeader.tsx; bead enhancedchannelmanager-b32co).
  *
- * "Last Digest" is absent on purpose: it is gated on there having been one,
- * which is data rather than a loading window.
+ * "Last Digest" is always listed (PO decision 2026-11-29, bead ue130): before
+ * any digest has been sent the section says so in words instead of vanishing
+ * from the rail.
  */
 const M3U_DIGEST_SECTIONS = {
   notifications: { icon: 'notifications', label: 'Digest Notifications' },
@@ -446,6 +447,7 @@ const M3U_DIGEST_SECTIONS = {
   excludePatterns: { icon: 'filter_alt', label: 'Exclude Patterns' },
   emailRecipients: { icon: 'mail', label: 'Email Recipients' },
   discord: { icon: 'forum', label: 'Discord Notification' },
+  lastDigest: { icon: 'history', label: 'Last Digest' },
 } as const satisfies Record<string, SettingsSectionMeta>;
 
 const M3U_DIGEST_ALWAYS_PRESENT: readonly SettingsSectionMeta[] = [
@@ -456,6 +458,7 @@ const M3U_DIGEST_ALWAYS_PRESENT: readonly SettingsSectionMeta[] = [
   M3U_DIGEST_SECTIONS.excludePatterns,
   M3U_DIGEST_SECTIONS.emailRecipients,
   M3U_DIGEST_SECTIONS.discord,
+  M3U_DIGEST_SECTIONS.lastDigest,
 ];
 
 interface SettingsTabProps {
@@ -861,6 +864,9 @@ export function SettingsTab({ onSaved, onThemeChange, channelProfiles = [], onPr
     low_bitrate_count?: number;
   } | null>(null);
   const [probeHistory, setProbeHistory] = useState<ProbeHistoryEntry[]>([]);
+  // Distinguishes "no runs" from "not fetched yet" / "fetch failed" so the
+  // empty text is never a false claim (bead enhancedchannelmanager-ue130).
+  const [probeHistoryStatus, setProbeHistoryStatus] = useState<'loading' | 'loaded' | 'error'>('loading');
   const [showReorderModal, setShowReorderModal] = useState(false);
   const [reorderData, setReorderData] = useState<ProbeHistoryEntry['reordered_channels'] | null>(null);
   const [reorderSortConfig, setReorderSortConfig] = useState<ProbeHistoryEntry['sort_config'] | null>(null);
@@ -1179,8 +1185,10 @@ export function SettingsTab({ onSaved, onThemeChange, channelProfiles = [], onPr
     try {
       const history = await api.getProbeHistory();
       setProbeHistory(history);
+      setProbeHistoryStatus('loaded');
     } catch (err) {
       logger.warn('Failed to load probe history', err);
+      setProbeHistoryStatus('error');
     }
   };
 
@@ -5292,17 +5300,14 @@ export function SettingsTab({ onSaved, onThemeChange, channelProfiles = [], onPr
           </div>
 
           {/* Last Digest Info */}
-          {digestSettings.last_digest_at && (
-            <div className="settings-section">
-              <div className="settings-section-header">
-                <span className="material-icons">history</span>
-                <h3>Last Digest</h3>
-              </div>
-              <p className="form-hint">
-                Last digest sent: {new Date(digestSettings.last_digest_at).toLocaleString()}
-              </p>
-            </div>
-          )}
+          <div className="settings-section">
+            <SettingsSectionHeader section={M3U_DIGEST_SECTIONS.lastDigest} />
+            <p className="form-hint">
+              {digestSettings.last_digest_at
+                ? `Last digest sent: ${new Date(digestSettings.last_digest_at).toLocaleString()}`
+                : 'No digest sent yet.'}
+            </p>
+          </div>
 
           {/* Actions */}
           <div className="settings-actions">
@@ -5832,16 +5837,27 @@ export function SettingsTab({ onSaved, onThemeChange, channelProfiles = [], onPr
         </div>
       </div>
 
-      {/* Probe History Section */}
-      {probeHistory.length > 0 && (
+      {/* Probe History Section — always listed in the rail (PO decision
+          2026-11-29, bead ue130); an empty history says so in the section. */}
         <div className="settings-section">
           <div className="settings-section-header">
             <span className="material-icons">history</span>
             <h3>Probe History</h3>
           </div>
           <p className="form-hint" style={{ marginBottom: '1rem' }}>
-            Recent probe runs. Click on success/failed counts to view stream details.
+            {probeHistory.length > 0
+              ? 'Recent probe runs. Click on success/failed counts to view stream details.'
+              : probeHistoryStatus === 'loading'
+                ? 'Loading…'
+                : probeHistoryStatus === 'error'
+                  ? 'Probe history could not be loaded.'
+                  : 'No probe runs yet.'}
           </p>
+          {probeHistoryStatus === 'error' && probeHistory.length > 0 && (
+            <p className="form-hint" role="status" style={{ marginBottom: '1rem' }}>
+              Could not refresh probe history.
+            </p>
+          )}
 
           <div className="probe-history-list">
             {probeHistory.map((entry, index) => (
@@ -6015,7 +6031,6 @@ export function SettingsTab({ onSaved, onThemeChange, channelProfiles = [], onPr
             ))}
           </div>
         </div>
-      )}
 
       <div className="settings-section">
         <div className="settings-section-header">

@@ -1020,7 +1020,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "acaf686f26b2d9c273ab6f5814dc5ce7aa2bddc29feaeae30d68ba5c2108bef6",
+      "sha256": "e8c59fd7478422e619df667d36ffead4b503d10360cf358e93157dce415309c6",
       "type": "file"
     },
     {
@@ -1146,7 +1146,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "8ff5039ab27c2d86724864fd1fa3563b268aff79cff1cb22b6311a8c98d15715",
+      "sha256": "4f708eb109cbd7b445748c9bf9933bd458d1b9de5bed538e9c98f32b8a61861e",
       "type": "file"
     },
     {
@@ -1854,7 +1854,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "e36fcf58afd3d9068737388a38d351b3cca9768b14d4335c339d8226ebc3a8dc",
+      "sha256": "6c71621d90fa6d63b628a64b292090b007d7def7798eb88482c8584112b8f1d3",
       "type": "file"
     },
     {
@@ -4398,7 +4398,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/settings/MCPSettingsSection.tsx",
-      "sha256": "d1cf1b8da9b20cb95a311f555802a18583f3378cd196ba21e04d9f213e9ab046",
+      "sha256": "de81265c34f32677e73368dd59e32c41d96eb1798bfc69b5451bc575853412f5",
       "type": "file"
     },
     {
@@ -4476,7 +4476,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/settings/SettingsSectionHeader.tsx",
-      "sha256": "4a716cd43212801943ce1677534be49bbaa89add24dd903eb7f0f60cdea4f2cc",
+      "sha256": "a646db280ef099760da48147415b63a72eed612ce43d66605481afcde84abe73",
       "type": "file"
     },
     {
@@ -4680,19 +4680,19 @@
     {
       "executable": false,
       "path": "frontend/src/components/tabs/JournalTab.css",
-      "sha256": "7ee7251c058a518a12ac8fa19d197b2738746b2e5695f893819514e8c2b66f9c",
+      "sha256": "f281fa4069a3b1bf98325135740219a0bd661ffbf54445b0d6dba536b9a62ed7",
       "type": "file"
     },
     {
       "executable": false,
       "path": "frontend/src/components/tabs/JournalTab.test.tsx",
-      "sha256": "eb77d7a2399971e17af35ab5a2207d5ef89495f28cd2701cde8c2a07b1f76fd3",
+      "sha256": "fcb2a0d0932d7afbfdb8eacdeec2c6c6beb1f0868503057529a33058204243cf",
       "type": "file"
     },
     {
       "executable": false,
       "path": "frontend/src/components/tabs/JournalTab.tsx",
-      "sha256": "d8ade575f815087f21afba16b5e8565aaccb372b89da66ac4eb3e157c8bb19c7",
+      "sha256": "6736700cf1b44e282f52987961a40d77118f316c5d69b7522bb43c4d6b7c1e2d",
       "type": "file"
     },
     {
@@ -4908,7 +4908,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/tabs/SettingsTab.sectionRail.test.tsx",
-      "sha256": "cb514b1e06eed38932602f0ec04bfc0887acc2240bd7c7f760b63270e1ef1409",
+      "sha256": "79bfbedb3a5149b4a0a57aa4e645ffc2a496b5334ff445cb7d34a78de5f3a41f",
       "type": "file"
     },
     {
@@ -4920,7 +4920,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/tabs/SettingsTab.tsx",
-      "sha256": "02b1d72c8260a587ee06d7d3281805c07abefa717912d7849b0e2b63c7f25187",
+      "sha256": "fd8a76030c4d7079fd1f3e33dc2ac28e834f2dc27bb3e74b81decf317ee7b748",
       "type": "file"
     },
     {
@@ -5496,7 +5496,7 @@
     {
       "executable": false,
       "path": "frontend/src/services/api.ts",
-      "sha256": "464657c3d1984242c56d7ec8e7f49444ec8913996774691dab3049904ed3dbbb",
+      "sha256": "455a70cf4272757fc8004ddc7198fc3ab91cf9597709bca3faeabdf4c3c3687b",
       "type": "file"
     },
     {
@@ -5712,7 +5712,7 @@
     {
       "executable": false,
       "path": "frontend/src/types/journal.ts",
-      "sha256": "d8d6fabe8e546bbdf042429d723cad530a8aa763daa022eb942332886f7a08d0",
+      "sha256": "bab108b2fdb732fc8ce475a178ad14cf2c59c14d7e5ec26c4f7b0d5b38d191a0",
       "type": "file"
     },
     {
@@ -7828,5 +7828,27 @@
     "previous_manifest_sha256": "ced1e54f0f326bcf12c57640b7d5e52d32fdd7cc79aebb3a99dabddfef255424",
     "scope": "A legacy Channel Pipeline rollback leaves a channel number that someone else changed after the run and undoes prepare/commit merges, and the renumber passes record what they wrote (enhancedchannelmanager-wbqlf, backend/channel_pipeline_engine.py, backend/channel_pipeline_executor.py, backend/routers/channel_pipeline.py, mcp-server/tools/channel_pipeline.py); DELETE /api/cloud-targets/{id}, /api/sync-targets/{id} and /api/event-sync-exclusions/{id} answer 200 with journalRowsUnwritten instead of 204, with the matching API client, type and MCP tool changes and the new mcp-server/tools/_journal_residue.py (enhancedchannelmanager-hjtln.7); the documentation of which Channel Pipeline number writes are exempt from the numbering-baseline rule (enhancedchannelmanager-hjtln.6) is outside the inventoried trees; Edit Mode stays open with the unapplied changes staged when a later request of a large Apply fails (enhancedchannelmanager-hjtln.3, frontend/src/hooks/useEditMode.ts, frontend/src/components/EditModeExitDialog.tsx); the version touchpoints move; the docs, the backend tests, the CHANGELOG and the SBOM are outside the inventoried trees.",
     "version": "0.18.2-0121"
+  },
+  "ux_decisions_update": {
+    "added_files": [],
+    "base_commit": "ccf0fd4065304ed3328ab6829082f6695c21a499",
+    "bead": "enhancedchannelmanager-d2kdg",
+    "changed_files": {
+      "backend/main.py": "acaf686f26b2d9c273ab6f5814dc5ce7aa2bddc29feaeae30d68ba5c2108bef6",
+      "backend/routers/backup.py": "8ff5039ab27c2d86724864fd1fa3563b268aff79cff1cb22b6311a8c98d15715",
+      "frontend/package.json": "e36fcf58afd3d9068737388a38d351b3cca9768b14d4335c339d8226ebc3a8dc",
+      "frontend/src/components/settings/MCPSettingsSection.tsx": "d1cf1b8da9b20cb95a311f555802a18583f3378cd196ba21e04d9f213e9ab046",
+      "frontend/src/components/settings/SettingsSectionHeader.tsx": "4a716cd43212801943ce1677534be49bbaa89add24dd903eb7f0f60cdea4f2cc",
+      "frontend/src/components/tabs/JournalTab.css": "7ee7251c058a518a12ac8fa19d197b2738746b2e5695f893819514e8c2b66f9c",
+      "frontend/src/components/tabs/JournalTab.test.tsx": "eb77d7a2399971e17af35ab5a2207d5ef89495f28cd2701cde8c2a07b1f76fd3",
+      "frontend/src/components/tabs/JournalTab.tsx": "d8ade575f815087f21afba16b5e8565aaccb372b89da66ac4eb3e157c8bb19c7",
+      "frontend/src/components/tabs/SettingsTab.sectionRail.test.tsx": "cb514b1e06eed38932602f0ec04bfc0887acc2240bd7c7f760b63270e1ef1409",
+      "frontend/src/components/tabs/SettingsTab.tsx": "02b1d72c8260a587ee06d7d3281805c07abefa717912d7849b0e2b63c7f25187",
+      "frontend/src/services/api.ts": "464657c3d1984242c56d7ec8e7f49444ec8913996774691dab3049904ed3dbbb",
+      "frontend/src/types/journal.ts": "d8d6fabe8e546bbdf042429d723cad530a8aa763daa022eb942332886f7a08d0"
+    },
+    "previous_manifest_sha256": "e5574fd15a8cef62a7074c55c118b4c4b283440bd366fc08ee248d2b14c859b0",
+    "scope": "The Journal's Batch id is a keyboard-operable button that filters the Journal to that batch and shows a clearable Batch chip (enhancedchannelmanager-d2kdg, frontend/src/components/tabs/JournalTab.tsx, frontend/src/components/tabs/JournalTab.css, frontend/src/services/api.ts, frontend/src/types/journal.ts); the Last Digest, Probe History, MCP Connection and Available Tools Settings sections are always listed in the section rail (enhancedchannelmanager-ue130, frontend/src/components/tabs/SettingsTab.tsx, frontend/src/components/settings/MCPSettingsSection.tsx, frontend/src/components/settings/SettingsSectionHeader.tsx); the documentation of the hidden custom M3U account (enhancedchannelmanager-l5plc) and of the 1280x720 viewport floor (enhancedchannelmanager-3ie14) is outside the inventoried trees; the version touchpoints move; the docs, the backend tests, the CHANGELOG and the SBOM are outside the inventoried trees.",
+    "version": "0.18.2-0122"
   }
 }
