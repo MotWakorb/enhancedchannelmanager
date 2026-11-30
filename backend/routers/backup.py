@@ -1059,11 +1059,20 @@ def _write_private_text(path: Path, data: str) -> None:
 
 
 def _build_manifest(files: list[str]) -> dict:
-    """Build backup manifest with version and file list."""
+    """Build backup manifest with version and file list.
+
+    ``LEGACY_NOTIFICATIONS_MIGRATED_MARKER`` records that this archive was
+    produced after GH #1026, when Discord and Telegram destinations are
+    ``alert_methods`` rows in journal.db rather than settings.json fields. A
+    restore reads its ABSENCE as "pre-change archive" (see
+    :func:`_carry_over_redacted_legacy_destinations`); ``version`` cannot do
+    that job, because it is informational and must not gate a restore.
+    """
     return {
         "version": APP_VERSION,
         "created_at": datetime.now(timezone.utc).isoformat(),
         "files": files,
+        LEGACY_NOTIFICATIONS_MIGRATED_MARKER: True,
     }
 
 
@@ -3930,6 +3939,194 @@ def _merge_alert_method_creds_after_restore(
         conn.close()
 
 
+# GH #1026 / #1027 review finding 2. Before #1026 the shared Discord webhook and
+# Telegram bot were settings.json fields; they are now alert_methods rows. A
+# STANDARD backup taken before the change carries those fields as the REDACTED
+# sentinel and a journal.db with no Discord / Telegram rows. Restored onto an
+# upgraded instance, _merge_settings_preserving_redacted keeps the live (empty)
+# fields, the archived journal replaces the live rows, and the post-restore
+# migration finds nothing to move: every Discord and Telegram destination was
+# silently dropped. The map below names, per alert-method type, the legacy
+# fields whose redaction marks such an archive.
+#
+# The sentinel alone cannot identify one: _gather_settings writes REDACTED for
+# every credential-class field whether it holds a value or not, so an archive
+# produced AFTER the change carries these (now always empty) fields as REDACTED
+# too. _build_manifest therefore stamps post-change archives with this marker,
+# and only an archive WITHOUT it is treated as pre-change. For the same reason a
+# pre-change standard archive cannot say whether the shared webhook or bot was
+# configured at all, so the carry-over keeps the live rows either way.
+LEGACY_NOTIFICATIONS_MIGRATED_MARKER = "discord_telegram_in_alert_methods"
+_LEGACY_NOTIFICATION_FIELDS_BY_TYPE: dict[str, tuple[str, ...]] = {
+    "discord": ("discord_webhook_url",),
+    "telegram": ("telegram_bot_token", "telegram_chat_id"),
+}
+_LEGACY_NOTIFICATION_LABELS = {
+    "discord": "shared Discord webhook",
+    "telegram": "shared Telegram bot",
+}
+# Notices from the last ZIP restore's alert-method carry-over, drained by
+# _post_restore_account_notices exactly like _LAST_RESTORE_CONFIG_LOSSES.
+_LAST_RESTORE_ALERT_NOTICES: list[str] = []
+
+
+def _redacted_legacy_notification_types(
+    manifest: Optional[dict], archived_settings: Optional[dict],
+) -> list[str]:
+    """Alert-method types whose legacy shared secret a PRE-change archive redacted.
+
+    Empty for an archive stamped with :data:`LEGACY_NOTIFICATIONS_MIGRATED_MARKER`
+    (its Discord / Telegram destinations are journal.db rows like any other) and
+    for one whose legacy fields hold real values or nothing (the post-restore
+    migration in ``notification_migration`` handles those).
+    """
+    if isinstance(manifest, dict) and manifest.get(LEGACY_NOTIFICATIONS_MIGRATED_MARKER) is True:
+        return []
+    if not isinstance(archived_settings, dict):
+        return []
+    return [
+        method_type
+        for method_type, fields in _LEGACY_NOTIFICATION_FIELDS_BY_TYPE.items()
+        if any(archived_settings.get(field) == REDACTED for field in fields)
+    ]
+
+
+def _capture_live_alert_method_rows(
+    method_types: list[str], journal_path: Optional[Path] = None,
+) -> list[dict]:
+    """Whole ``alert_methods`` rows of ``method_types`` from the live journal.db.
+
+    Read before the restore replaces the database, so the carry-over below can
+    reinstate them. Returns ``[]`` when there is nothing to read; never raises.
+    """
+    journal_path = journal_path or JOURNAL_DB_FILE
+    if not method_types or not journal_path.exists():
+        return []
+    try:
+        conn = sqlite3.connect(str(journal_path))
+    except sqlite3.Error as e:
+        logger.warning("[BACKUP] Could not open journal.db to capture alert methods: %s", e)
+        return []
+    try:
+        conn.row_factory = sqlite3.Row
+        placeholders = ", ".join("?" for _ in method_types)
+        try:
+            rows = conn.execute(
+                "SELECT * FROM alert_methods WHERE method_type IN (%s) ORDER BY id" % placeholders,  # noqa: S608 — placeholders only
+                tuple(method_types),
+            ).fetchall()
+        except sqlite3.DatabaseError as e:
+            logger.warning("[BACKUP] Could not read alert_methods for the legacy carry-over: %s", e)
+            return []
+        return [dict(row) for row in rows]
+    finally:
+        conn.close()
+
+
+def _alert_method_identity(method_type: str, raw_config) -> Optional[tuple]:
+    """The config values that make two rows the same destination, if usable."""
+    try:
+        config = json.loads(raw_config) if isinstance(raw_config, str) else raw_config
+    except (json.JSONDecodeError, TypeError):
+        return None
+    if not isinstance(config, dict):
+        return None
+    if method_type == "discord":
+        values = (config.get("webhook_url"),)
+    elif method_type == "telegram":
+        values = (config.get("bot_token"), config.get("chat_id"))
+    else:
+        return None
+    if not all(credential_is_present(value) for value in values):
+        return None
+    return values
+
+
+def _carry_over_redacted_legacy_destinations(
+    manifest: Optional[dict],
+    archived_settings: Optional[dict],
+    live_rows: list[dict],
+    journal_path: Path,
+) -> list[str]:
+    """Keep live Discord / Telegram rows when a pre-#1026 archive redacted them.
+
+    For each type whose legacy shared secret a pre-change archive's settings.json
+    carries as REDACTED, every live row of that type (captured before the
+    restore) is inserted into the restored journal at ``journal_path`` unless the
+    restored database already holds that destination. The whole row is kept
+    (name, enabled state, severities, category filters): the archive's only
+    record of the destination is a redacted value, so it cannot replace it.
+    If there is no live row to keep, nothing can recover the secret from either
+    side, and a notice tells the operator to re-enter it if it existed.
+
+    Runs on the STAGED journal, before the atomic swap, so a failure here
+    leaves the live database untouched. Returns the operator notices.
+    """
+    redacted_types = _redacted_legacy_notification_types(manifest, archived_settings)
+    if not redacted_types:
+        return []
+    missing: list[str] = []
+    carried = 0
+    try:
+        conn = sqlite3.connect(str(journal_path))
+    except sqlite3.Error as e:
+        raise HTTPException(status_code=500, detail="Could not open the restored journal.db") from e
+    try:
+        columns = {row[1] for row in conn.execute("PRAGMA table_info(alert_methods)")}
+        if not columns:
+            missing = list(redacted_types)
+        else:
+            existing = {
+                (method_type, _alert_method_identity(method_type, raw))
+                for method_type, raw in conn.execute("SELECT method_type, config FROM alert_methods")
+            }
+            for method_type in redacted_types:
+                rows = [row for row in live_rows if row.get("method_type") == method_type]
+                if not rows:
+                    missing.append(method_type)
+                    continue
+                for row in rows:
+                    identity = _alert_method_identity(method_type, row.get("config"))
+                    if identity is not None and (method_type, identity) in existing:
+                        continue
+                    keep = [name for name in row if name != "id" and name in columns]
+                    conn.execute(
+                        'INSERT INTO alert_methods (%s) VALUES (%s)' % (  # noqa: S608 — names from PRAGMA table_info
+                            ", ".join('"%s"' % name for name in keep),
+                            ", ".join("?" for _ in keep),
+                        ),
+                        tuple(row[name] for name in keep),
+                    )
+                    existing.add((method_type, identity))
+                    carried += 1
+        conn.commit()
+    finally:
+        conn.close()
+    notices: list[str] = []
+    if carried:
+        notice = (
+            "This backup was taken before Discord and Telegram moved to Alert "
+            "Methods, and a standard backup does not carry their webhook or bot "
+            "token, so this instance's %d Discord/Telegram destination(s) were "
+            "kept as they were instead of being replaced by the backup's. Review "
+            "them under Settings > Notification Settings > Alert Methods." % carried
+        )
+        logger.info("[BACKUP] %s", notice)
+        notices.append(notice)
+    if missing:
+        labels = " or ".join(_LEGACY_NOTIFICATION_LABELS[t] for t in missing)
+        notice = (
+            "This backup was taken before Discord and Telegram moved to Alert "
+            "Methods. A standard backup does not carry the %s's secret, and this "
+            "instance has no destination of that type to keep. If the backed-up "
+            "instance used one, add it again under Settings > Notification "
+            "Settings > Alert Methods." % labels
+        )
+        logger.warning("[BACKUP] %s", notice)
+        notices.append(notice)
+    return notices
+
+
 # The operator-facing half of the account purge (bead …-gi4zn, finding A-1).
 # ``restored_files`` alone reports what landed, never what an artifact could not
 # carry, and an operator whose disaster-recovery restore returns 200 and then
@@ -4203,7 +4400,8 @@ def _post_restore_account_notices() -> list[str]:
        the allowlist: ``restored_files`` reports what landed and structurally
        cannot report what the artifact could not carry.
     """
-    notices: list[str] = []
+    notices: list[str] = list(_LAST_RESTORE_ALERT_NOTICES)
+    _LAST_RESTORE_ALERT_NOTICES.clear()
 
     lost = {t: n for t, n in _LAST_RESTORE_CONFIG_LOSSES.items() if n}
     _LAST_RESTORE_CONFIG_LOSSES.clear()
@@ -4495,8 +4693,10 @@ def _restore_from_zip(zf: zipfile.ZipFile, manifest: dict) -> list[str]:
     # Finish settings validation and normalization before any database shutdown
     # or live write. Credential authority is reloaded later, at commit time.
     restored_settings = None
+    archived_settings = None
     if "settings.json" in manifest.staged_paths:
         settings = manifest.load_json("settings.json", _MAX_LEGACY_SETTINGS_BYTES)
+        archived_settings = settings
         restored_settings = DispatcharrSettings.model_validate_json(
             _merge_settings_preserving_redacted(
                 json.dumps(settings).encode("utf-8")
@@ -4506,6 +4706,13 @@ def _restore_from_zip(zf: zipfile.ZipFile, manifest: dict) -> list[str]:
     # Capture existing alert_methods.config BEFORE we close/replace the DB so
     # we can merge real creds back where the restored ZIP has REDACTED.
     prior_alert_configs = _capture_existing_alert_method_configs()
+    # And the whole live Discord / Telegram rows when the archive predates
+    # GH #1026 and redacted their shared settings (see
+    # _carry_over_redacted_legacy_destinations).
+    _LAST_RESTORE_ALERT_NOTICES.clear()
+    legacy_live_rows = _capture_live_alert_method_rows(
+        _redacted_legacy_notification_types(manifest, archived_settings)
+    )
     # Same, for this instance's own account rows: a standard artifact carries
     # those tables EMPTY (bead …-gi4zn), and a restore must not log the operator
     # out of the instance they are restoring.
@@ -4516,6 +4723,7 @@ def _restore_from_zip(zf: zipfile.ZipFile, manifest: dict) -> list[str]:
     # restore must not leak its losses into this one's notices.
     _LAST_RESTORE_CONFIG_LOSSES.clear()
     prior_reestablish_counts = _count_reestablish_rows()
+    alert_notices: list[str] = []
 
     try:
         # Complete every potentially failing copy before closing SQLite or
@@ -4526,6 +4734,9 @@ def _restore_from_zip(zf: zipfile.ZipFile, manifest: dict) -> list[str]:
             )
             _merge_alert_method_creds_after_restore(
                 prior_alert_configs, staged_journal
+            )
+            alert_notices = _carry_over_redacted_legacy_destinations(
+                manifest, archived_settings, legacy_live_rows, staged_journal
             )
             _reassert_auth_rows_after_restore(prior_auth_rows, staged_journal)
             with staged_journal.open("rb") as staged_db:
@@ -4595,6 +4806,8 @@ def _restore_from_zip(zf: zipfile.ZipFile, manifest: dict) -> list[str]:
 
     for name in restored:
         logger.info("[BACKUP] Restored %s", name)
+    # Only a restore that committed reports what it could not carry.
+    _LAST_RESTORE_ALERT_NOTICES.extend(alert_notices)
 
     # Compare the same live counts across the swap. init_db() has already run, so
     # every model-declared table the artifact dropped is back and empty — a table
