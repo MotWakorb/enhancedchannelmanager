@@ -108,7 +108,7 @@ def test_real_recorded_application_map_retains_date_and_container_adaptations(
     manifest = verifier.load_manifest(
         ROOT / "docker/alpine-native/application-source.json"
     )
-    assert len(manifest["files"]) == 1124
+    assert len(manifest["files"]) == 1139
     assert (
         manifest["baseline_application_commit"]
         == "06cc4bf5a1b9eb1f6ef29f617513d237cda2f531"
@@ -321,6 +321,124 @@ EDITMODE_JOURNAL_ADDED_FILES = frozenset(
 )
 
 
+UX_BATCHES_CHANGED_FILES = frozenset(
+    {
+        *VERSION_TOUCHPOINTS,
+        "backend/channel_group_delete.py",
+        "backend/dispatcharr_client.py",
+        "backend/epg_matching.py",
+        "backend/routers/channel_groups.py",
+        "backend/routers/channel_pipeline.py",
+        "backend/routers/channels.py",
+        "backend/routers/epg.py",
+        "backend/routers/health.py",
+        "backend/routers/m3u.py",
+        "backend/tasks/channel_pipeline.py",
+        "backend/tasks/dbas_backup.py",
+        "frontend/src/App.tsx",
+        "frontend/src/components/BulkEPGAssignModal.css",
+        "frontend/src/components/BulkEPGAssignModal.tsx",
+        "frontend/src/components/CreatedChannelProfilesNotice.test.tsx",
+        "frontend/src/components/CreatedChannelProfilesNotice.tsx",
+        "frontend/src/components/ScheduledTasksSection.css",
+        "frontend/src/components/ScheduledTasksSection.tsx",
+        "frontend/src/components/StickySectionNav.tsx",
+        "frontend/src/components/StreamsPane.normalization.test.tsx",
+        "frontend/src/components/StreamsPane.test.tsx",
+        "frontend/src/components/StreamsPane.tsx",
+        "frontend/src/components/TaskEditorModal.css",
+        "frontend/src/components/TaskEditorModal.tsx",
+        "frontend/src/components/channelPipeline/ChannelPipelineTab.test.tsx",
+        "frontend/src/components/channelPipeline/ChannelPipelineTab.tsx",
+        "frontend/src/components/channelPipeline/ConditionEditor.test.tsx",
+        "frontend/src/components/channelPipeline/ConditionEditor.tsx",
+        "frontend/src/components/channelPipeline/EventSyncPreviewPanel.css",
+        "frontend/src/components/channelPipeline/EventSyncPreviewPanel.test.tsx",
+        "frontend/src/components/channelPipeline/EventSyncPreviewPanel.tsx",
+        "frontend/src/components/channelPipeline/EventSyncRuleEditor.test.tsx",
+        "frontend/src/components/channelPipeline/EventSyncRuleEditor.tsx",
+        "frontend/src/components/tabs/ChannelManagerTab.test.tsx",
+        "frontend/src/components/tabs/ChannelManagerTab.tsx",
+        "frontend/src/components/tabs/EPGManagerTab.tsx",
+        "frontend/src/components/tabs/M3UChangesTab.test.tsx",
+        "frontend/src/components/tabs/M3UChangesTab.tsx",
+        "frontend/src/components/tabs/M3UManagerTab.tsx",
+        "frontend/src/components/tabs/OperatorDashboard.test.tsx",
+        "frontend/src/components/tabs/OperatorDashboard.tsx",
+        "frontend/src/components/tabs/SettingsTab.digest.test.tsx",
+        "frontend/src/components/tabs/SettingsTab.probeDeferred.test.tsx",
+        "frontend/src/components/tabs/SettingsTab.tsx",
+        "frontend/src/hooks/useChannelPipelineExecution.ts",
+        "frontend/src/services/api.ts",
+        "frontend/src/services/channelPipelineApi.ts",
+        "frontend/src/utils/m3uAccountVisibility.test.ts",
+        "frontend/src/utils/m3uAccountVisibility.ts",
+        "mcp-server/tests/test_p2_channel_groups.py",
+        "mcp-server/tests/test_tools.py",
+        "mcp-server/tools/channel_groups.py",
+        "mcp-server/tools/epg.py",
+    }
+)
+
+UX_BATCHES_ADDED_FILES = frozenset(
+    {
+        "backend/container_diagnostics.py",
+        "frontend/src/App.m3uRefreshWatch.test.tsx",
+        "frontend/src/components/BackupRetentionFields.tsx",
+        "frontend/src/components/BulkEPGAssignModal.requiresReview.test.tsx",
+        "frontend/src/components/BulkEPGAssignModal.sharedLinks.test.tsx",
+        "frontend/src/components/ScheduledTasksSection.tokens.test.tsx",
+        "frontend/src/components/StickySectionNav.rename.test.tsx",
+        "frontend/src/components/TaskEditorModal.backupRetention.test.tsx",
+        "frontend/src/components/tabs/EPGManagerTab.refreshAllToast.test.tsx",
+        "frontend/src/components/tabs/M3UManagerTab.refreshAllToast.test.tsx",
+        "frontend/src/components/tabs/SettingsTab.toastNotifications.test.tsx",
+        "frontend/src/hooks/useM3URefreshWatch.test.ts",
+        "frontend/src/hooks/useM3URefreshWatch.ts",
+        "frontend/src/utils/refreshAllTracker.test.ts",
+        "frontend/src/utils/refreshAllTracker.ts",
+    }
+)
+
+
+def _before_ux_batches(manifest):
+    key = "ux_batches_update"
+    update = manifest[key]
+    assert update["base_commit"] == "90de419ae4f3de4a3ed6cd4c09c31401fa05d7d0"
+    assert update["bead"] == "enhancedchannelmanager-1vm5r"
+    assert update["version"] == "0.18.2-0126"
+    assert update["previous_manifest_sha256"] == (
+        "e4b1f01edc8dff808772ece1fed83918acee26d9e72c3a72c5e7a3a0458f765d"
+    )
+    assert set(update["added_files"]) == UX_BATCHES_ADDED_FILES
+    assert set(update["changed_files"]) == UX_BATCHES_CHANGED_FILES
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        if row["path"] in UX_BATCHES_ADDED_FILES:
+            continue
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1124
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_ux_batches_update_preserves_exact_prior_manifest(verifier):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_ux_batches(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert result["ux_batches_update"] == manifest["ux_batches_update"]
+
+
 NODE22_JSDOM31_CHANGED_FILES = frozenset(
     {
         *VERSION_TOUCHPOINTS,
@@ -340,6 +458,7 @@ NODE22_JSDOM31_ADDED_FILES = frozenset(
 
 
 def _before_node22_jsdom31(manifest):
+    manifest = _before_ux_batches(manifest)
     key = "node22_jsdom31_update"
     update = manifest[key]
     assert update["base_commit"] == "fd481ba63c1079b6e5ad28a2ac99f590c73ae890"
