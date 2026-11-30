@@ -27,6 +27,7 @@ from yaml_safety import (
     YamlSafetyError,
     limit_message,
     safe_load_bounded,
+    yaml_error_detail,
 )
 
 logger = logging.getLogger(__name__)
@@ -896,11 +897,10 @@ async def import_dummy_epg_profiles_yaml(
                 status_code=400, detail=limit_message("Dummy EPG import", "import", e)
             )
         except yaml.YAMLError as e:
-            # The operator's own parse error: its position and quoted
-            # snippet are actionable, but the snippet can hold a credential.
-            raise HTTPException(
-                status_code=400, detail=f"Invalid YAML: {redact_log_diagnostic(str(e))}"
-            )
+            # The operator's own parse error: the problem and its position
+            # only. The quoted snippet can hold a credential that PyYAML's
+            # " ... " cut hides from the URL rules (f88y3.5).
+            raise HTTPException(status_code=400, detail=yaml_error_detail(e))
 
         # Accept both {"profiles": [...]} and a bare list
         if isinstance(data, list):

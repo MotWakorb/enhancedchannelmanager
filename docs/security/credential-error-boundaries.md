@@ -181,8 +181,9 @@ and import, an import refused by the YAML limits) log the same way.
 
 Two operator-caused local failures keep their text, scrubbed by
 `redact_log_diagnostic`: an import whose YAML does not parse answers 400
-"Invalid YAML: <parser message>", whose position and quoted snippet stay
-actionable while a credential in the snippet is masked, and a preview whose
+"Invalid YAML: <problem> (line L, column C)" (the parser's quoted snippet was
+dropped by `enhancedchannelmanager-f88y3.5`; see "Channel Pipeline router"
+below), and a preview whose
 `event_timezone` is unknown now answers 400 "Unknown timezone: '<zone>'"
 instead of a masked 500.
 
@@ -275,15 +276,35 @@ enough: PyYAML cuts the snippet with `" ... "`, which splits a URL so the URL
 rules no longer match, and the start of an Xtream Codes user or password
 survived. The detail is now "Invalid YAML: <problem> (line L, column C)",
 built only from the parser's `problem` (scrubbed by `redact_log_diagnostic`)
-and its 1-based `problem_mark`, with no snippet or context text. The dummy
-EPG import still returns the scrubbed snippet and has the same cut; it is not
-changed here.
+and its 1-based `problem_mark`, with no snippet or context text.
 
-Not covered: the rest of `routers/channel_pipeline.py` still has raw-exception
-log calls, and three response details on the bundle import (`Failed to read
-uploaded file: {e}`, `not a valid tar.gz archive: {e}`, `rules.yaml is not
-valid YAML: {e}`) plus the debug bundle's `"<type>: <exception>"` error
-fields keep the exception text.
+## Channel Pipeline router
+
+Fixes: `enhancedchannelmanager-f88y3.5`.
+
+What f88y3.2 left in `routers/channel_pipeline.py` is closed. Its log calls
+follow the 3hob5 pattern (no `logger.exception`, no bare exception argument).
+The bundle analyzer's three 400 details are now fixed or position-only:
+"Failed to read the uploaded file.", "Uploaded file is not a valid tar.gz
+archive." and "rules.yaml is not valid YAML: <problem> (line L, column C)".
+The debug bundle's job `error` and its `error` members
+(`event_sync_matching.json`, `m3u_group_settings.json`,
+`channel_profiles.json`, `channel_groups_diagnostic.json`) are built by
+`_safe_failure_message`: the exception type plus `upstream_error_detail` or
+`scrub_upstream_error_text`, never the raw text. The position-only YAML detail
+moved to `yaml_safety.yaml_error_detail`, and the dummy EPG import uses it
+too, so its snippet is gone as well.
+
+Two AST guards in `backend/tests/security/test_channel_pipeline_router_log_redaction.py`
+cover the whole router: the shared 3hob5 log guard, and a sibling that finds
+exception text interpolated outside a redaction call (`f"...{e}"`, `str(e)`).
+A site may echo an exception ECM raised itself with fixed, credential-free
+text only when its line carries `# local-exception-text: <reason>`; four do
+(plan-store refusals, two id-only drift messages, the YAML date-field
+errors).
+
+Not covered: `routers/tags.py` and `routers/normalization.py` still answer an
+unparseable import with `f"Invalid YAML: {e}"`, the quoted snippet included.
 
 ## Persistent log credential URLs
 

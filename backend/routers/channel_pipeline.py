@@ -32,7 +32,7 @@ from auth.dependencies import require_authenticated_human_admin
 from concurrency import run_cpu_bound
 from database import get_session
 from dispatcharr_client import get_client
-from log_utils import redact_log_diagnostic
+from log_utils import redact_exception, redact_log_diagnostic
 from services.dedup_matcher import (
     NameCleanMode,
     is_admissible,
@@ -50,6 +50,7 @@ from yaml_safety import (
     YamlSafetyError,
     limit_message,
     safe_load_bounded,
+    yaml_error_detail,
 )
 
 # Debug-bundle upload bounds for analyze/from-bundle. The generator caps logs at
@@ -498,23 +499,14 @@ def _validate_persisted_active_window(rule) -> None:
         })
 
 
-def _yaml_error_detail(error: Exception) -> str:
-    """``"Invalid YAML: <problem> (line L, column C)"``, with no snippet.
+def _yaml_error_detail(error: Exception, prefix: str = "Invalid YAML") -> str:
+    """``"<prefix>: <problem> (line L, column C)"``, with no snippet.
 
-    Only the parser's ``problem`` (scrubbed) and its 1-based position. The
-    quoted snippet and the context text are never used: PyYAML truncates the
-    snippet with ``" ... "``, so a credential URL in it is cut where the URL
-    rules cannot see it (enhancedchannelmanager-f88y3.2 review S1). An error
-    without a problem or a position gets a fixed message.
+    The shared ``yaml_safety.yaml_error_detail`` (moved there by bead
+    enhancedchannelmanager-f88y3.5 so the dummy EPG import uses the same
+    rule); kept under this name for the pipeline's callers.
     """
-    problem = getattr(error, "problem", None)
-    mark = getattr(error, "problem_mark", None)
-    if not isinstance(problem, str) or not problem or mark is None:
-        return "Invalid YAML: the content could not be parsed."
-    return (
-        f"Invalid YAML: {redact_log_diagnostic(problem)} "
-        f"(line {mark.line + 1}, column {mark.column + 1})"
-    )
+    return yaml_error_detail(error, prefix=prefix)
 
 
 def _parse_yaml_active_date(value, field_name: str) -> Optional[date]:
@@ -613,7 +605,10 @@ async def _validate_required_provider_ids(submitted_ids: Optional[list[int]]) ->
     try:
         accounts = await get_client().get_m3u_accounts() or []
     except Exception as exc:
-        logger.warning("[AUTO-CREATE] Required-provider validation unavailable: %s", exc)
+        logger.warning(
+            "[AUTO-CREATE] Required-provider validation unavailable: %s",
+            redact_log_diagnostic(str(exc)),
+        )
         raise HTTPException(
             status_code=503,
             detail="M3U providers are unavailable; required providers were not saved",
@@ -672,7 +667,7 @@ async def get_auto_creation_rules():
         finally:
             session.close()
     except Exception as e:
-        logger.exception("[AUTO-CREATE] Failed to get auto-creation rules: %s", e)
+        logger.error("[AUTO-CREATE] Failed to get auto-creation rules: %s", redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -731,7 +726,7 @@ async def analyze_auto_creation_rules():
         finally:
             session.close()
     except Exception as e:
-        logger.exception("[AUTO-CREATE] Failed to analyze rules: %s", e)
+        logger.error("[AUTO-CREATE] Failed to analyze rules: %s", redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -928,8 +923,12 @@ async def analyze_auto_creation_rules_from_bundle(
     except HTTPException:
         raise
     except Exception as e:
+        logger.warning(
+            "[AUTO-CREATE] Bundle upload could not be read: %s",
+            redact_log_diagnostic(str(e)),
+        )
         raise HTTPException(
-            status_code=400, detail=f"Failed to read uploaded file: {e}"
+            status_code=400, detail="Failed to read the uploaded file."
         )
 
     try:
@@ -940,9 +939,13 @@ async def analyze_auto_creation_rules_from_bundle(
     except UnicodeDecodeError:
         raise HTTPException(status_code=400, detail="rules.yaml is not UTF-8 text")
     except (tarfile.TarError, EOFError, OSError, zlib.error) as e:
+        logger.warning(
+            "[AUTO-CREATE] Bundle is not a valid tar.gz archive: %s",
+            redact_log_diagnostic(str(e)),
+        )
         raise HTTPException(
             status_code=400,
-            detail=f"Uploaded file is not a valid tar.gz archive: {e}",
+            detail="Uploaded file is not a valid tar.gz archive.",
         )
 
     if rules_yaml_text is None:
@@ -957,13 +960,18 @@ async def analyze_auto_creation_rules_from_bundle(
             safe_load_bounded, rules_yaml_text, max_nodes=IMPORT_MAX_NODES
         )
     except YamlSafetyError as e:
-        logger.warning("[AUTO-CREATE] Bundle rules.yaml refused: %s", e)
+        logger.warning(
+            "[AUTO-CREATE] Bundle rules.yaml refused: %s", redact_log_diagnostic(str(e))
+        )
         raise HTTPException(
             status_code=400, detail=limit_message("rules.yaml", "import", e)
         )
     except yaml.YAMLError as e:
+        # The parser's problem and position only, never its quoted snippet
+        # (enhancedchannelmanager-f88y3.5; see ``_yaml_error_detail``).
         raise HTTPException(
-            status_code=400, detail=f"rules.yaml is not valid YAML: {e}"
+            status_code=400,
+            detail=_yaml_error_detail(e, prefix="rules.yaml is not valid YAML"),
         )
 
     if isinstance(data, list):
@@ -1053,7 +1061,7 @@ async def analyze_channel_pipeline_rule_body(request: AnalyzeRuleBodyRequest):
         except Exception as e:
             logger.warning(
                 "[AUTO-CREATE] analyze-body: normalization groups unavailable, "
-                "skipping disabled-group advisory: %s", e,
+                "skipping disabled-group advisory: %s", redact_log_diagnostic(str(e)),
             )
 
         # Only pay the Dispatcharr round-trip when the merge-empty-target check
@@ -1083,7 +1091,8 @@ async def analyze_channel_pipeline_rule_body(request: AnalyzeRuleBodyRequest):
             except Exception as e:
                 logger.warning(
                     "[AUTO-CREATE] analyze-body: channel groups unavailable, "
-                    "skipping merge-empty-target advisory: %s", e,
+                    "skipping merge-empty-target advisory: %s",
+                    redact_log_diagnostic(str(e)),
                 )
 
         result = analyze_rules(
@@ -1100,7 +1109,7 @@ async def analyze_channel_pipeline_rule_body(request: AnalyzeRuleBodyRequest):
         )
         return result
     except Exception as e:
-        logger.exception("[AUTO-CREATE] Failed to analyze rule body: %s", e)
+        logger.error("[AUTO-CREATE] Failed to analyze rule body: %s", redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -1123,7 +1132,10 @@ async def get_auto_creation_rule(rule_id: int):
     except HTTPException:
         raise
     except Exception as e:
-        logger.exception("[AUTO-CREATE] Failed to get auto-creation rule %s: %s", rule_id, e)
+        logger.error(
+            "[AUTO-CREATE] Failed to get auto-creation rule %s: %s",
+            rule_id, redact_exception(e),
+        )
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -1270,7 +1282,7 @@ async def create_auto_creation_rule(request: CreateChannelPipelineRuleRequest, _
     except HTTPException:
         raise
     except Exception as e:
-        logger.exception("[AUTO-CREATE] Failed to create auto-creation rule: %s", e)
+        logger.error("[AUTO-CREATE] Failed to create auto-creation rule: %s", redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -1371,7 +1383,10 @@ async def update_auto_creation_rule(rule_id: int, request: UpdateChannelPipeline
     except HTTPException:
         raise
     except Exception as e:
-        logger.exception("[AUTO-CREATE] Failed to update auto-creation rule %s: %s", rule_id, e)
+        logger.error(
+            "[AUTO-CREATE] Failed to update auto-creation rule %s: %s",
+            rule_id, redact_exception(e),
+        )
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -1533,7 +1548,7 @@ async def bulk_update_auto_creation_rules(request: BulkUpdateChannelPipelineRule
         raise
     except Exception as e:
         session.rollback()
-        logger.exception("[AUTO-CREATE] Bulk update failed: %s", e)
+        logger.error("[AUTO-CREATE] Bulk update failed: %s", redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
     finally:
         session.close()
@@ -1576,7 +1591,10 @@ async def delete_auto_creation_rule(rule_id: int, _admin=RequireAdminIfEnabled):
     except HTTPException:
         raise
     except Exception as e:
-        logger.exception("[AUTO-CREATE] Failed to delete auto-creation rule %s: %s", rule_id, e)
+        logger.error(
+            "[AUTO-CREATE] Failed to delete auto-creation rule %s: %s",
+            rule_id, redact_exception(e),
+        )
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -1599,7 +1617,7 @@ async def reorder_auto_creation_rules(rule_ids: List[int] = Body(...), _admin=Re
         finally:
             session.close()
     except Exception as e:
-        logger.exception("[AUTO-CREATE] Failed to reorder auto-creation rules: %s", e)
+        logger.error("[AUTO-CREATE] Failed to reorder auto-creation rules: %s", redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -1627,7 +1645,10 @@ async def toggle_auto_creation_rule(rule_id: int, _admin=RequireAdminIfEnabled):
     except HTTPException:
         raise
     except Exception as e:
-        logger.exception("[AUTO-CREATE] Failed to toggle auto-creation rule %s: %s", rule_id, e)
+        logger.error(
+            "[AUTO-CREATE] Failed to toggle auto-creation rule %s: %s",
+            rule_id, redact_exception(e),
+        )
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -1712,7 +1733,10 @@ async def duplicate_auto_creation_rule(rule_id: int, _admin=RequireAdminIfEnable
     except HTTPException:
         raise
     except Exception as e:
-        logger.exception("[AUTO-CREATE] Failed to duplicate auto-creation rule %s: %s", rule_id, e)
+        logger.error(
+            "[AUTO-CREATE] Failed to duplicate auto-creation rule %s: %s",
+            rule_id, redact_exception(e),
+        )
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -1876,9 +1900,9 @@ def _supervise_background_pipeline(coro, *, execution_id: int, label: str) -> as
             _mark_execution_failed(execution_id, RuntimeError("Background task cancelled"))
             raise
         except Exception as e:  # noqa: BLE001 — supervisor must catch broadly
-            logger.exception(
+            logger.error(
                 "[AUTO-CREATE] Background %s execution=%s failed: %s",
-                label, execution_id, e,
+                label, execution_id, redact_exception(e),
             )
             _mark_execution_failed(execution_id, e)
 
@@ -2041,7 +2065,9 @@ async def run_auto_creation_pipeline(
     except HTTPException:
         raise
     except Exception as e:
-        logger.exception("[AUTO-CREATE] Failed to enqueue auto-creation pipeline: %s", e)
+        logger.error(
+            "[AUTO-CREATE] Failed to enqueue auto-creation pipeline: %s", redact_exception(e)
+        )
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -2118,8 +2144,8 @@ async def run_selected_auto_creation_rules(
     except HTTPException:
         raise
     except Exception as error:
-        logger.exception(
-            "[AUTO-CREATE] Failed to enqueue selected rules: %s", error
+        logger.error(
+            "[AUTO-CREATE] Failed to enqueue selected rules: %s", redact_exception(error)
         )
         raise HTTPException(status_code=500, detail="Internal server error")
 
@@ -2344,7 +2370,7 @@ async def commit_auto_creation_pipeline(request: CommitPipelinePlanRequest, _adm
             principal=_plan_principal(_admin),
         )
     except ValueError as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
+        raise HTTPException(status_code=409, detail=str(exc)) from exc  # local-exception-text: mutation_plan_store refusals are four fixed strings
     if request.phase == "refresh":
         accounting = plan.payload.get("accounting", {})
         if max(accounting.get("write_count", 500), accounting.get("unique_target_count", 500)) >= 500:
@@ -2398,7 +2424,7 @@ async def commit_auto_creation_pipeline(request: CommitPipelinePlanRequest, _adm
         try:
             await validate_read_set(engine.client, write_plan)
         except ValueError as exc:
-            raise HTTPException(status_code=409, detail=f"pipeline state drifted: {exc}") from exc
+            raise HTTPException(status_code=409, detail=f"pipeline state drifted: {exc}") from exc  # local-exception-text: validate_read_set names only ECM ids
         execution_id = _create_pending_execution(mode="execute", triggered_by="api")
         started = time.time()
         # Durable recovery evidence is committed immediately before the first
@@ -2441,7 +2467,7 @@ async def commit_auto_creation_pipeline(request: CommitPipelinePlanRequest, _adm
             await validate_read_set(engine.client, write_plan)
         except ValueError as exc:
             _mark_execution_failed(execution_id, exc)
-            raise HTTPException(status_code=409, detail=f"pipeline state drifted: {exc}") from exc
+            raise HTTPException(status_code=409, detail=f"pipeline state drifted: {exc}") from exc  # local-exception-text: validate_read_set names only ECM ids
         try:
             replay_options = {"read_set_validated": True}
             if any(write.event_sync for write in write_plan.writes):
@@ -2643,7 +2669,10 @@ async def run_auto_creation_rule(rule_id: int, dry_run: bool = False, _admin=Req
     except HTTPException:
         raise
     except Exception as e:
-        logger.exception("[AUTO-CREATE] Failed to enqueue auto-creation rule %s: %s", rule_id, e)
+        logger.error(
+            "[AUTO-CREATE] Failed to enqueue auto-creation rule %s: %s",
+            rule_id, redact_exception(e),
+        )
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -2694,7 +2723,10 @@ async def reset_run_on_refresh_circuit_breaker(_admin=RequireAdminIfEnabled):
                 user_initiated=True,
             )
         except Exception as e:  # pragma: no cover — journal best-effort
-            logger.warning("[AUTO-CREATE] Failed to journal breaker reset: %s", e)
+            logger.warning(
+                "[AUTO-CREATE] Failed to journal breaker reset: %s",
+                redact_log_diagnostic(str(e)),
+            )
             journaled = None
         return journal_residue.respond(
             {"success": True, "was_disabled": was_disabled, "disabled": False},
@@ -2764,7 +2796,9 @@ async def get_auto_creation_executions(
         finally:
             session.close()
     except Exception as e:
-        logger.exception("[AUTO-CREATE] Failed to get auto-creation executions: %s", e)
+        logger.error(
+            "[AUTO-CREATE] Failed to get auto-creation executions: %s", redact_exception(e)
+        )
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -2912,7 +2946,10 @@ async def get_auto_creation_execution(
     except HTTPException:
         raise
     except Exception as e:
-        logger.exception("[AUTO-CREATE] Failed to get auto-creation execution %s: %s", execution_id, e)
+        logger.error(
+            "[AUTO-CREATE] Failed to get auto-creation execution %s: %s",
+            execution_id, redact_exception(e),
+        )
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -2949,9 +2986,9 @@ async def get_auto_creation_execution_snapshot(execution_id: int):
     except HTTPException:
         raise
     except Exception as e:
-        logger.exception(
+        logger.error(
             "[AUTO-CREATE] Failed to get snapshot for execution %s: %s",
-            execution_id, e,
+            execution_id, redact_exception(e),
         )
         raise HTTPException(status_code=500, detail="Internal server error")
 
@@ -3074,7 +3111,10 @@ async def rollback_auto_creation_execution(
     except HTTPException:
         raise
     except Exception as e:
-        logger.exception("[AUTO-CREATE] Failed to rollback auto-creation execution %s: %s", execution_id, e)
+        logger.error(
+            "[AUTO-CREATE] Failed to rollback auto-creation execution %s: %s",
+            execution_id, redact_exception(e),
+        )
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -3185,9 +3225,9 @@ async def restore_auto_creation_snapshot(
     except HTTPException:
         raise
     except Exception as e:
-        logger.exception(
+        logger.error(
             "[AUTO-CREATE] Failed to restore snapshot for execution %s: %s",
-            execution_id, e,
+            execution_id, redact_exception(e),
         )
         raise HTTPException(status_code=500, detail="Internal server error")
 
@@ -3225,7 +3265,10 @@ async def export_auto_creation_rules_yaml():
                 logger.debug("[AUTO-CREATE-YAML] Fetched channel groups in %.1fms", elapsed_ms)
                 group_id_to_name = {g["id"]: g["name"] for g in groups}
             except Exception as e:
-                logger.warning("[AUTO-CREATE-YAML] Could not fetch channel groups for YAML export: %s", e)
+                logger.warning(
+                    "[AUTO-CREATE-YAML] Could not fetch channel groups for YAML export: %s",
+                    redact_log_diagnostic(str(e)),
+                )
             try:
                 start = time.time()
                 m3u_accounts = await client.get_m3u_accounts()
@@ -3233,7 +3276,10 @@ async def export_auto_creation_rules_yaml():
                 logger.debug("[AUTO-CREATE-YAML] Fetched M3U accounts in %.1fms", elapsed_ms)
                 m3u_id_to_name = {a["id"]: a["name"] for a in m3u_accounts}
             except Exception as e:
-                logger.warning("[AUTO-CREATE-YAML] Could not fetch M3U accounts for YAML export: %s", e)
+                logger.warning(
+                    "[AUTO-CREATE-YAML] Could not fetch M3U accounts for YAML export: %s",
+                    redact_log_diagnostic(str(e)),
+                )
 
             export_data = {
                 "version": 1,
@@ -3336,7 +3382,9 @@ async def export_auto_creation_rules_yaml():
         finally:
             session.close()
     except Exception as e:
-        logger.exception("[AUTO-CREATE] Failed to export auto-creation rules: %s", e)
+        logger.error(
+            "[AUTO-CREATE] Failed to export auto-creation rules: %s", redact_exception(e)
+        )
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -3361,7 +3409,9 @@ async def import_auto_creation_rules_yaml(request: ImportYAMLRequest, _admin=Req
                 safe_load_bounded, request.yaml_content, max_nodes=IMPORT_MAX_NODES
             )
         except YamlSafetyError as e:
-            logger.warning("[AUTO-CREATE-YAML] Import refused: %s", e)
+            logger.warning(
+                "[AUTO-CREATE-YAML] Import refused: %s", redact_log_diagnostic(str(e))
+            )
             raise HTTPException(
                 status_code=400, detail=limit_message("Rule import", "import", e)
             )
@@ -3398,7 +3448,10 @@ async def import_auto_creation_rules_yaml(request: ImportYAMLRequest, _admin=Req
             logger.debug("[AUTO-CREATE-YAML] Fetched channel groups in %.1fms", elapsed_ms)
             group_name_to_id = {g["name"].lower(): g["id"] for g in groups}
         except Exception as e:
-            logger.warning("[AUTO-CREATE-YAML] Could not fetch channel groups for YAML import: %s", e)
+            logger.warning(
+                "[AUTO-CREATE-YAML] Could not fetch channel groups for YAML import: %s",
+                redact_log_diagnostic(str(e)),
+            )
         try:
             start = time.time()
             m3u_accounts = await client.get_m3u_accounts()
@@ -3408,7 +3461,10 @@ async def import_auto_creation_rules_yaml(request: ImportYAMLRequest, _admin=Req
             m3u_ids = {a["id"] for a in m3u_accounts}
             m3u_lookup_available = True
         except Exception as e:
-            logger.warning("[AUTO-CREATE-YAML] Could not fetch M3U accounts for YAML import: %s", e)
+            logger.warning(
+                "[AUTO-CREATE-YAML] Could not fetch M3U accounts for YAML import: %s",
+                redact_log_diagnostic(str(e)),
+            )
 
         session = get_session()
         try:
@@ -3580,7 +3636,7 @@ async def import_auto_creation_rules_yaml(request: ImportYAMLRequest, _admin=Req
                     errors.append({
                         "rule_index": i,
                         "rule_name": rule_data.get("name", f"Rule {i}"),
-                        "errors": [str(exc)],
+                        "errors": [str(exc)],  # local-exception-text: fixed date-field messages raised just above
                     })
                     continue
 
@@ -3719,7 +3775,9 @@ async def import_auto_creation_rules_yaml(request: ImportYAMLRequest, _admin=Req
     except HTTPException:
         raise
     except Exception as e:
-        logger.exception("[AUTO-CREATE] Failed to import auto-creation rules: %s", e)
+        logger.error(
+            "[AUTO-CREATE] Failed to import auto-creation rules: %s", redact_exception(e)
+        )
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -4156,7 +4214,7 @@ async def _fetch_and_resolve_event_sync(
         except Exception as e:
             logger.warning(
                 "[EVENT-SYNC] staleness lookup failed (%s) — stream-name "
-                "freshness unknown for this preview", e,
+                "freshness unknown for this preview", redact_log_diagnostic(str(e)),
             )
         # bead jiscc: provider-scoped secondary scopes. m3u_account_id filters
         # the fetch to one provider; None = the whole group.
@@ -4379,7 +4437,7 @@ async def preview_event_sync(
             logger.warning(
                 "[EVENT-SYNC] preview: failed to load review-queue state "
                 "for rule %s (%s) — previewing without it",
-                request.rule_id, e,
+                request.rule_id, redact_log_diagnostic(str(e)),
             )
             decisions = None
             pending_fps = frozenset()
@@ -4410,7 +4468,7 @@ async def preview_event_sync(
         logger.warning(
             "[EVENT-SYNC] preview: failed to build cross-rule pre-flight "
             "context (%s) — pre-flight messages fall back to the generic "
-            "advice", e,
+            "advice", redact_log_diagnostic(str(e)),
         )
 
     # Fetch group settings ONCE and reuse for both the pre-flight and the
@@ -4696,7 +4754,7 @@ async def preview_event_sync(
             logger.warning(
                 "[EVENT-SYNC] preview: promotion target-group fetch failed "
                 "(%s) — planning against an empty group (every unit shows "
-                "as create)", e,
+                "as create)", redact_log_diagnostic(str(e)),
             )
             target_channels = []
 
@@ -4851,7 +4909,9 @@ async def validate_auto_creation_rule(
         result = await run_cpu_bound(validate_rule, conditions, actions)
         return result
     except Exception as e:
-        logger.exception("[AUTO-CREATE] Failed to validate auto-creation rule: %s", e)
+        logger.error(
+            "[AUTO-CREATE] Failed to validate auto-creation rule: %s", redact_exception(e)
+        )
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -5113,7 +5173,8 @@ async def _with_retry(coro_factory, *, what: str):
                 logger.warning(
                     "[AUTO-CREATE] Debug bundle: %s failed (attempt %d/%d), "
                     "retrying in %.1fs: %s",
-                    what, attempt + 1, _DEBUG_BUNDLE_FETCH_RETRIES, delay, e,
+                    what, attempt + 1, _DEBUG_BUNDLE_FETCH_RETRIES, delay,
+                    redact_log_diagnostic(str(e)),
                 )
                 await asyncio.sleep(delay)
     assert last_exc is not None  # loop ran >=1 time, so this is set on failure
@@ -5398,7 +5459,7 @@ async def _fetch_all_channels(client) -> tuple[list[dict], dict]:
             logger.warning(
                 "[AUTO-CREATE] Debug bundle: sequential channel page %d gave up "
                 "after %d attempts; stopping walk (bundle will be partial): %s",
-                page, _DEBUG_BUNDLE_FETCH_RETRIES, e,
+                page, _DEBUG_BUNDLE_FETCH_RETRIES, redact_log_diagnostic(str(e)),
             )
             break
         channels.extend(cursor.get("results", []) or [])
@@ -5438,7 +5499,7 @@ async def _fetch_stream_details(client, stream_ids: list[int], obfuscate_url) ->
                 logger.warning(
                     "[AUTO-CREATE] Debug bundle: stream batch gave up after %d "
                     "attempts; skipping (bundle will be partial): %s",
-                    _DEBUG_BUNDLE_FETCH_RETRIES, e,
+                    _DEBUG_BUNDLE_FETCH_RETRIES, redact_log_diagnostic(str(e)),
                 )
                 return []
 
@@ -5580,7 +5641,8 @@ async def _build_event_sync_matching_section(client) -> dict:
         all_settings = await client.get_all_m3u_group_settings()
     except Exception as e:
         logger.warning(
-            "[EVENT-SYNC] debug bundle: group-settings fetch failed: %s", e)
+            "[EVENT-SYNC] debug bundle: group-settings fetch failed: %s",
+            redact_log_diagnostic(str(e)))
         all_settings = {}
 
     for rule in event_sync_rules:
@@ -5624,9 +5686,9 @@ async def _build_event_sync_matching_section(client) -> dict:
             except Exception as e:  # noqa: BLE001 — never sink the bundle
                 logger.warning(
                     "[EVENT-SYNC] debug bundle: pre-flight failed for rule "
-                    "%s (%s): %s", rule.id, rule.name, e)
+                    "%s (%s): %s", rule.id, rule.name, redact_log_diagnostic(str(e)))
                 rule_entry["preflight"] = {
-                    "error": f"{type(e).__name__}: {e}",
+                    "error": _safe_failure_message(e),
                 }
 
             # Review-queue decisions feed the resolver so the bundle predicts
@@ -5642,7 +5704,8 @@ async def _build_event_sync_matching_section(client) -> dict:
             except Exception as e:
                 logger.warning(
                     "[EVENT-SYNC] debug bundle: review-queue load failed for "
-                    "rule %s (%s) — resolving without it", rule.id, e)
+                    "rule %s (%s) — resolving without it",
+                    rule.id, redact_log_diagnostic(str(e)))
                 decisions = None
                 exclusion_keys = frozenset()
             finally:
@@ -5740,8 +5803,8 @@ async def _build_event_sync_matching_section(client) -> dict:
         except Exception as e:  # noqa: BLE001 — one rule must not sink the bundle
             logger.warning(
                 "[EVENT-SYNC] debug bundle: rule %s (%s) diagnostics failed: "
-                "%s", rule.id, rule.name, e)
-            rule_entry["error"] = f"{type(e).__name__}: {e}"
+                "%s", rule.id, rule.name, redact_log_diagnostic(str(e)))
+            rule_entry["error"] = _safe_failure_message(e)
         section["rules"].append(rule_entry)
 
     section["rule_count"] = len(section["rules"])
@@ -5803,7 +5866,7 @@ async def _build_debug_bundle() -> tuple[str, bytes]:
         logger.warning(
             "[AUTO-CREATE] Debug bundle: could not fetch EPG sources (%s); EPG "
             "credential values are not known to the value-based rule",
-            epg_lookup_err,
+            redact_log_diagnostic(str(epg_lookup_err)),
         )
     settings_obj = get_config_settings()
     settings_dict = settings_obj.model_dump()
@@ -5858,9 +5921,9 @@ async def _build_debug_bundle() -> tuple[str, bytes]:
             logger.warning(
                 "[AUTO-CREATE] Debug bundle: could not derive collapsed M3U "
                 "group settings: %s",
-                e,
+                redact_log_diagnostic(str(e)),
             )
-            m3u_group_settings_data["error"] = f"{type(e).__name__}: {e}"
+            m3u_group_settings_data["error"] = _safe_failure_message(e)
     m3u_group_settings_str = json.dumps(
         m3u_group_settings_data, indent=2, default=str
     )
@@ -5874,9 +5937,10 @@ async def _build_debug_bundle() -> tuple[str, bytes]:
         ]
     except Exception as e:  # noqa: BLE001 — diagnostics must fail soft
         logger.warning(
-            "[AUTO-CREATE] Debug bundle: could not fetch channel profiles: %s", e
+            "[AUTO-CREATE] Debug bundle: could not fetch channel profiles: %s",
+            redact_log_diagnostic(str(e)),
         )
-        channel_profiles_data["error"] = f"{type(e).__name__}: {e}"
+        channel_profiles_data["error"] = _safe_failure_message(e)
     channel_profiles_str = json.dumps(channel_profiles_data, indent=2, default=str)
 
     # -- 1. Fetch channels and groups from Dispatcharr ----------------
@@ -6183,8 +6247,11 @@ async def _build_debug_bundle() -> tuple[str, bytes]:
         cg_diagnostic = build_channel_groups_diagnostic(groups, all_channels)
         cg_diagnostic_str = json.dumps(cg_diagnostic, indent=2, default=str)
     except Exception as e:
-        logger.warning("[AUTO-CREATE] Debug bundle: channel groups diagnostic failed: %s", e)
-        cg_diagnostic_str = json.dumps({"error": str(e)})
+        logger.warning(
+            "[AUTO-CREATE] Debug bundle: channel groups diagnostic failed: %s",
+            redact_log_diagnostic(str(e)),
+        )
+        cg_diagnostic_str = json.dumps({"error": _safe_failure_message(e)})
 
     # -- 7b. event_sync_matching.json — per-rule matching diagnostics (bead
     # 03nji). Runs the ZERO-WRITE resolver for every enabled event_sync rule so
@@ -6196,8 +6263,8 @@ async def _build_debug_bundle() -> tuple[str, bytes]:
     except Exception as e:  # noqa: BLE001 — never sink the whole bundle
         logger.warning(
             "[AUTO-CREATE] Debug bundle: event_sync matching section failed: %s",
-            e)
-        event_sync_matching = {"error": str(e), "rules": []}
+            redact_log_diagnostic(str(e)))
+        event_sync_matching = {"error": _safe_failure_message(e), "rules": []}
     event_sync_matching_str = json.dumps(event_sync_matching, indent=2, default=str)
     event_sync_rule_count = len(event_sync_matching.get("rules", []))
 
@@ -6446,9 +6513,11 @@ async def _run_debug_bundle_job(job_id: str) -> None:
         raise
     except Exception as e:  # noqa: BLE001 — supervisor must catch broadly
         job.status = "failed"
-        job.error = f"{type(e).__name__}: {e}"
+        job.error = _safe_failure_message(e)
         job.completed_at = time.time()
-        logger.exception("[AUTO-CREATE] Debug bundle job %s failed: %s", job_id, e)
+        logger.error(
+            "[AUTO-CREATE] Debug bundle job %s failed: %s", job_id, redact_exception(e)
+        )
     finally:
         if job.completed_at is not None and _DEBUG_BUNDLE_JOBS.get(job_id) is job:
             _schedule_debug_bundle_expiry(job_id, job)
@@ -6563,5 +6632,5 @@ async def get_auto_creation_lint_findings():
         finally:
             session.close()
     except Exception as e:
-        logger.exception("[AUTO-CREATE] Failed to get lint findings: %s", e)
+        logger.error("[AUTO-CREATE] Failed to get lint findings: %s", redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
