@@ -589,10 +589,16 @@ export function EventSyncRuleEditor({
     return [...ids].map(groupId => ({ id: groupId, name: groupName(groupId) }));
   }, [masterScope, secondaryScopes, groupName]);
 
+  // bead e0mbg: the one validation owned by Step 1's date fields. Derived so
+  // the inputs' aria-invalid, the inline message, the Review row and the
+  // Save-time focus routing all read the same fact.
+  const dateWindowError: string | null =
+    activeFrom && activeUntil && activeUntil < activeFrom
+      ? 'End date must be on or after start date'
+      : null;
+
   const validationError: string | null = (() => {
-    if (activeFrom && activeUntil && activeUntil < activeFrom) {
-      return 'End date must be on or after start date';
-    }
+    if (dateWindowError) return dateWindowError;
     if (masterScope == null) return 'Pick a master group first';
     // bead 3ux85: no separate secondary is required when the master group is
     // itself the stream source (include_master_group_streams) — the
@@ -838,6 +844,12 @@ export function EventSyncRuleEditor({
     }
     if (validationError) {
       setSaveError(validationError);
+      // bead e0mbg: a date-window error belongs to Step 1's End date field;
+      // it must not fall through to the Matching step below.
+      if (dateWindowError) {
+        navigateToField(1, `${id}-active-until`);
+        return;
+      }
       // Save-from-Review (and edit-mode Save on any step): jump to the step
       // that owns the offending field and focus its heading.
       const targetsScope =
@@ -1180,6 +1192,10 @@ export function EventSyncRuleEditor({
   // Persistent, step-reactive impact block (bead m1s38.1). All client-side and
   // instant — no server round-trips (the Preview panel below is the only
   // server dry-run).
+  const windowDescribedBy = dateWindowError
+    ? `${id}-active-window-error ${id}-active-window-hint`
+    : `${id}-active-window-hint`;
+
   const impactBlock: ReactNode = (() => {
     if (currentStep === 1) {
       if (masterScope == null) {
@@ -1372,6 +1388,8 @@ export function EventSyncRuleEditor({
                         value={activeFrom}
                         onChange={e => setActiveFrom(e.target.value)}
                         disabled={isLoading}
+                        aria-invalid={dateWindowError ? true : undefined}
+                        aria-describedby={windowDescribedBy}
                       />
                     </div>
                     <div className="form-group">
@@ -1383,10 +1401,17 @@ export function EventSyncRuleEditor({
                         min={activeFrom || undefined}
                         onChange={e => setActiveUntil(e.target.value)}
                         disabled={isLoading}
+                        aria-invalid={dateWindowError ? true : undefined}
+                        aria-describedby={windowDescribedBy}
                       />
                     </div>
                   </div>
-                  <span className="form-hint">Dates are inclusive UTC calendar days. Blank dates are open-ended; expiry stops future runs but does not undo prior changes.</span>
+                  {dateWindowError && (
+                    <span className="field-error" id={`${id}-active-window-error`}>
+                      {dateWindowError}
+                    </span>
+                  )}
+                  <span className="form-hint" id={`${id}-active-window-hint`}>Dates are inclusive UTC calendar days. Blank dates are open-ended; expiry stops future runs but does not undo prior changes.</span>
                 </fieldset>
               </div>
 
@@ -2333,6 +2358,34 @@ export function EventSyncRuleEditor({
                           ? ' · master group’s own streams'
                           : ''}
                       </>
+                    )}
+                  </dd>
+                </div>
+                {/* bead e0mbg: the active date window lives on Step 1 but
+                    changes WHEN the rule runs, so Review states it. */}
+                <div className="event-sync-review-row">
+                  <dt>
+                    <button
+                      type="button"
+                      className="event-sync-review-jump"
+                      onClick={() => navigateToField(1, `${id}-active-from`)}
+                      aria-label="Edit Active window"
+                    >
+                      <span className="material-icons" aria-hidden="true">arrow_back</span>
+                    </button>
+                    Active window
+                  </dt>
+                  <dd>
+                    {dateWindowError ? (
+                      <span className="event-sync-review-warn">{dateWindowError}</span>
+                    ) : activeFrom && activeUntil ? (
+                      `${activeFrom} to ${activeUntil} (UTC)`
+                    ) : activeFrom ? (
+                      `From ${activeFrom} (UTC), no end date`
+                    ) : activeUntil ? (
+                      `Until ${activeUntil} (UTC), no start date`
+                    ) : (
+                      'Always active (no date limits)'
                     )}
                   </dd>
                 </div>

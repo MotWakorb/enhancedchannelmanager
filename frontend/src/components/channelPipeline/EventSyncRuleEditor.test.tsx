@@ -8,7 +8,7 @@
  * apply/attach control.
  */
 import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from 'vitest';
-import { act, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import {
@@ -2060,6 +2060,111 @@ describe('EventSyncRuleEditor', () => {
         active_from: '2026-09-01',
         active_until: '2027-02-15',
       }));
+    });
+
+    // enhancedchannelmanager-e0mbg (PR #716 review item 6): the date-window
+    // editor's validation focus, Review summary and accessible invalid state.
+    describe('active date window completeness (e0mbg)', () => {
+      const WINDOW_ERROR = 'End date must be on or after start date';
+
+      async function renderWithWindow(from: string, until: string, onSave = vi.fn()) {
+        seedGroups();
+        stubGroupSettings({ 1: true, 2: false });
+        const rule = { ...EXISTING_RULE, active_from: from || undefined, active_until: until || undefined };
+        const user = userEvent.setup();
+        render(<EventSyncRuleEditor rule={rule} onSave={onSave} onCancel={vi.fn()} />);
+        return { user, onSave };
+      }
+
+      it('marks both date inputs aria-invalid and describes them with the error when end < start', async () => {
+        await renderWithWindow('2026-09-10', '2026-09-01');
+        const start = screen.getByLabelText('Start date');
+        const end = screen.getByLabelText('End date');
+        for (const input of [start, end]) {
+          expect(input).toHaveAttribute('aria-invalid', 'true');
+          const ids = (input.getAttribute('aria-describedby') ?? '').split(' ');
+          const described = ids.map(i => document.getElementById(i)?.textContent ?? '').join(' ');
+          expect(described).toContain(WINDOW_ERROR);
+        }
+      });
+
+      it.each([
+        ['both blank', '', ''],
+        ['open-ended', '2026-09-01', ''],
+        ['same day', '2026-09-01', '2026-09-01'],
+        ['ordered', '2026-09-01', '2026-09-30'],
+      ])('does not mark the inputs invalid for a valid window (%s)', async (_label, from, until) => {
+        await renderWithWindow(from, until);
+        for (const input of [screen.getByLabelText('Start date'), screen.getByLabelText('End date')]) {
+          expect(input).not.toHaveAttribute('aria-invalid', 'true');
+          expect((input.getAttribute('aria-describedby') ?? '')).not.toMatch(/window-error/);
+        }
+        expect(screen.queryByText(WINDOW_ERROR, { selector: '.field-error' })).toBeNull();
+      });
+
+      it('clears aria-invalid as soon as the end date is corrected', async () => {
+        await renderWithWindow('2026-09-10', '2026-09-01');
+        fireEvent.change(screen.getByLabelText('End date'), { target: { value: '2026-09-20' } });
+        expect(screen.getByLabelText('End date')).not.toHaveAttribute('aria-invalid', 'true');
+        expect(screen.getByLabelText('Start date')).not.toHaveAttribute('aria-invalid', 'true');
+      });
+
+      it('Save from another step with an invalid window returns to Step 1 and focuses the End date', async () => {
+        const { user, onSave } = await renderWithWindow('2026-09-10', '2026-09-01');
+        await goToStep(user, 2);
+        expect(screen.getByTestId('event-sync-step-2')).toHaveAttribute('aria-current', 'step');
+        await user.click(screen.getByRole('button', { name: 'Save' }));
+
+        expect(onSave).not.toHaveBeenCalled();
+        expect(screen.getByTestId('event-sync-step-1')).toHaveAttribute('aria-current', 'step');
+        await waitFor(() => expect(screen.getByLabelText('End date')).toHaveFocus());
+        expect(screen.getByRole('alert')).toHaveTextContent(WINDOW_ERROR);
+      });
+
+      it('Save from the Review step with an invalid window also lands on the End date in Step 1', async () => {
+        const { user, onSave } = await renderWithWindow('2026-09-10', '2026-09-01');
+        await goToStep(user, 4);
+        await user.click(screen.getByRole('button', { name: 'Save' }));
+        expect(onSave).not.toHaveBeenCalled();
+        expect(screen.getByTestId('event-sync-step-1')).toHaveAttribute('aria-current', 'step');
+        await waitFor(() => expect(screen.getByLabelText('End date')).toHaveFocus());
+      });
+
+      it('Save from Step 1 with an invalid window keeps focus routing on the End date', async () => {
+        const { user, onSave } = await renderWithWindow('2026-09-10', '2026-09-01');
+        await user.click(screen.getByRole('button', { name: 'Save' }));
+        expect(onSave).not.toHaveBeenCalled();
+        await waitFor(() => expect(screen.getByLabelText('End date')).toHaveFocus());
+      });
+
+      it('the Review step states the active window', async () => {
+        const { user } = await renderWithWindow('2026-09-01', '2026-09-30');
+        await goToStep(user, 4);
+        const review = within(screen.getByTestId('event-sync-review'));
+        const term = review.getByText('Active window');
+        expect(term.closest('.event-sync-review-row')).toHaveTextContent('2026-09-01 to 2026-09-30 (UTC)');
+      });
+
+      it.each([
+        ['', '', /always active/i],
+        ['2026-09-01', '', /from 2026-09-01 \(UTC\), no end date/i],
+        ['', '2026-09-30', /until 2026-09-30 \(UTC\), no start date/i],
+      ])('the Review step words an open window (%s / %s)', async (from, until, expected) => {
+        const { user } = await renderWithWindow(from, until);
+        await goToStep(user, 4);
+        const review = within(screen.getByTestId('event-sync-review'));
+        expect(review.getByText('Active window').closest('.event-sync-review-row')).toHaveTextContent(expected);
+      });
+
+      it('the Review step flags an invalid window and its jump-back goes to Step 1', async () => {
+        const { user } = await renderWithWindow('2026-09-10', '2026-09-01');
+        await goToStep(user, 4);
+        const row = within(screen.getByTestId('event-sync-review')).getByText('Active window')
+          .closest('.event-sync-review-row') as HTMLElement;
+        expect(row).toHaveTextContent(WINDOW_ERROR);
+        await user.click(within(row).getByRole('button', { name: 'Edit Active window' }));
+        expect(screen.getByTestId('event-sync-step-1')).toHaveAttribute('aria-current', 'step');
+      });
     });
   });
 });
