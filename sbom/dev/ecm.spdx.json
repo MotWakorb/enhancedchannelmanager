@@ -2,8 +2,8 @@
   "spdxVersion": "SPDX-2.3",
   "dataLicense": "CC0-1.0",
   "SPDXID": "SPDXRef-DOCUMENT",
-  "name": "ecm-0.18.2-0118",
-  "documentNamespace": "https://github.com/motwakorb/enhancedchannelmanager/sbom/v0.18.2-0118/ecm-09c93036cb50ced7bae9fed79979c9ac8981ab7a1fbdeaeb4e5bc2e3b7daa634",
+  "name": "ecm-0.18.2-0120",
+  "documentNamespace": "https://github.com/motwakorb/enhancedchannelmanager/sbom/v0.18.2-0120/ecm-92b68f23d9ec2f94fb03622e955ff97a80af81ce8fbd93a27ee7007441c83df9",
   "creationInfo": {
     "created": "2026-11-18T20:52:32Z",
     "creators": [
@@ -18,7 +18,7 @@
     {
       "SPDXID": "SPDXRef-Package-ecm",
       "name": "enhanced-channel-manager",
-      "versionInfo": "0.18.2-0118",
+      "versionInfo": "0.18.2-0120",
       "downloadLocation": "NOASSERTION",
       "filesAnalyzed": false,
       "supplier": "NOASSERTION",
@@ -760,6 +760,44 @@
       "comment": "Build-time only; not present in the published image."
     },
     {
+      "SPDXID": "SPDXRef-Package-npm-.cacheable.memory-2.2.0",
+      "name": "@cacheable/memory",
+      "versionInfo": "2.2.0",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "supplier": "NOASSERTION",
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "MIT",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:npm/%40cacheable/memory@2.2.0"
+        }
+      ],
+      "comment": "Build-time only; not present in the published image."
+    },
+    {
+      "SPDXID": "SPDXRef-Package-npm-.cacheable.utils-2.5.0",
+      "name": "@cacheable/utils",
+      "versionInfo": "2.5.0",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "supplier": "NOASSERTION",
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "MIT",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:npm/%40cacheable/utils@2.5.0"
+        }
+      ],
+      "comment": "Build-time only; not present in the published image."
+    },
+    {
       "SPDXID": "SPDXRef-Package-npm-.csstools.color-helpers-6.1.0",
       "name": "@csstools/color-helpers",
       "versionInfo": "6.1.0",
@@ -988,9 +1026,9 @@
       "comment": "Build-time only; not present in the published image."
     },
     {
-      "SPDXID": "SPDXRef-Package-npm-.eslint.config-array-0.23.5",
+      "SPDXID": "SPDXRef-Package-npm-.eslint.config-array-0.23.7",
       "name": "@eslint/config-array",
-      "versionInfo": "0.23.5",
+      "versionInfo": "0.23.7",
       "downloadLocation": "NOASSERTION",
       "filesAnalyzed": false,
       "supplier": "NOASSERTION",
@@ -1001,7 +1039,7 @@
         {
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
-          "referenceLocator": "pkg:npm/%40eslint/config-array@0.23.5"
+          "referenceLocator": "pkg:npm/%40eslint/config-array@0.23.7"
         }
       ],
       "comment": "Build-time only; not present in the published image."
@@ -1083,9 +1121,9 @@
       "comment": "Build-time only; not present in the published image."
     },
     {
-      "SPDXID": "SPDXRef-Package-npm-.eslint.plugin-kit-0.7.2",
+      "SPDXID": "SPDXRef-Package-npm-.eslint.plugin-kit-0.7.3",
       "name": "@eslint/plugin-kit",
-      "versionInfo": "0.7.2",
+      "versionInfo": "0.7.3",
       "downloadLocation": "NOASSERTION",
       "filesAnalyzed": false,
       "supplier": "NOASSERTION",
@@ -1096,7 +1134,7 @@
         {
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
-          "referenceLocator": "pkg:npm/%40eslint/plugin-kit@0.7.2"
+          "referenceLocator": "pkg:npm/%40eslint/plugin-kit@0.7.3"
         }
       ],
       "comment": "Build-time only; not present in the published image."
@@ -1330,6 +1368,25 @@
       "comment": "Build-time only; not present in the published image."
     },
     {
+      "SPDXID": "SPDXRef-Package-npm-.isaacs.nonrecursive-glob-match-1.1.0",
+      "name": "@isaacs/nonrecursive-glob-match",
+      "versionInfo": "1.1.0",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "supplier": "NOASSERTION",
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "BlueOak-1.0.0",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:npm/%40isaacs/nonrecursive-glob-match@1.1.0"
+        }
+      ],
+      "comment": "Build-time only; not present in the published image."
+    },
+    {
       "SPDXID": "SPDXRef-Package-npm-.jridgewell.gen-mapping-0.3.13",
       "name": "@jridgewell/gen-mapping",
       "versionInfo": "0.3.13",
@@ -1420,6 +1477,44 @@
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
           "referenceLocator": "pkg:npm/%40jridgewell/trace-mapping@0.3.31"
+        }
+      ],
+      "comment": "Build-time only; not present in the published image."
+    },
+    {
+      "SPDXID": "SPDXRef-Package-npm-.keyv.bigmap-1.3.1",
+      "name": "@keyv/bigmap",
+      "versionInfo": "1.3.1",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "supplier": "NOASSERTION",
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "MIT",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:npm/%40keyv/bigmap@1.3.1"
+        }
+      ],
+      "comment": "Build-time only; not present in the published image."
+    },
+    {
+      "SPDXID": "SPDXRef-Package-npm-.keyv.serialize-1.1.1",
+      "name": "@keyv/serialize",
+      "versionInfo": "1.1.1",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "supplier": "NOASSERTION",
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "MIT",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:npm/%40keyv/serialize@1.1.1"
         }
       ],
       "comment": "Build-time only; not present in the published image."
@@ -2318,9 +2413,9 @@
       "comment": "Build-time only; not present in the published image."
     },
     {
-      "SPDXID": "SPDXRef-Package-npm-.typescript-eslint.eslint-plugin-8.67.0",
+      "SPDXID": "SPDXRef-Package-npm-.typescript-eslint.eslint-plugin-8.74.0",
       "name": "@typescript-eslint/eslint-plugin",
-      "versionInfo": "8.67.0",
+      "versionInfo": "8.74.0",
       "downloadLocation": "NOASSERTION",
       "filesAnalyzed": false,
       "supplier": "NOASSERTION",
@@ -2331,15 +2426,15 @@
         {
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
-          "referenceLocator": "pkg:npm/%40typescript-eslint/eslint-plugin@8.67.0"
+          "referenceLocator": "pkg:npm/%40typescript-eslint/eslint-plugin@8.74.0"
         }
       ],
       "comment": "Build-time only; not present in the published image."
     },
     {
-      "SPDXID": "SPDXRef-Package-npm-.typescript-eslint.parser-8.67.0",
+      "SPDXID": "SPDXRef-Package-npm-.typescript-eslint.parser-8.74.0",
       "name": "@typescript-eslint/parser",
-      "versionInfo": "8.67.0",
+      "versionInfo": "8.74.0",
       "downloadLocation": "NOASSERTION",
       "filesAnalyzed": false,
       "supplier": "NOASSERTION",
@@ -2350,15 +2445,15 @@
         {
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
-          "referenceLocator": "pkg:npm/%40typescript-eslint/parser@8.67.0"
+          "referenceLocator": "pkg:npm/%40typescript-eslint/parser@8.74.0"
         }
       ],
       "comment": "Build-time only; not present in the published image."
     },
     {
-      "SPDXID": "SPDXRef-Package-npm-.typescript-eslint.project-service-8.67.0",
+      "SPDXID": "SPDXRef-Package-npm-.typescript-eslint.project-service-8.74.0",
       "name": "@typescript-eslint/project-service",
-      "versionInfo": "8.67.0",
+      "versionInfo": "8.74.0",
       "downloadLocation": "NOASSERTION",
       "filesAnalyzed": false,
       "supplier": "NOASSERTION",
@@ -2369,15 +2464,15 @@
         {
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
-          "referenceLocator": "pkg:npm/%40typescript-eslint/project-service@8.67.0"
+          "referenceLocator": "pkg:npm/%40typescript-eslint/project-service@8.74.0"
         }
       ],
       "comment": "Build-time only; not present in the published image."
     },
     {
-      "SPDXID": "SPDXRef-Package-npm-.typescript-eslint.scope-manager-8.67.0",
+      "SPDXID": "SPDXRef-Package-npm-.typescript-eslint.scope-manager-8.74.0",
       "name": "@typescript-eslint/scope-manager",
-      "versionInfo": "8.67.0",
+      "versionInfo": "8.74.0",
       "downloadLocation": "NOASSERTION",
       "filesAnalyzed": false,
       "supplier": "NOASSERTION",
@@ -2388,15 +2483,15 @@
         {
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
-          "referenceLocator": "pkg:npm/%40typescript-eslint/scope-manager@8.67.0"
+          "referenceLocator": "pkg:npm/%40typescript-eslint/scope-manager@8.74.0"
         }
       ],
       "comment": "Build-time only; not present in the published image."
     },
     {
-      "SPDXID": "SPDXRef-Package-npm-.typescript-eslint.tsconfig-utils-8.67.0",
+      "SPDXID": "SPDXRef-Package-npm-.typescript-eslint.tsconfig-utils-8.74.0",
       "name": "@typescript-eslint/tsconfig-utils",
-      "versionInfo": "8.67.0",
+      "versionInfo": "8.74.0",
       "downloadLocation": "NOASSERTION",
       "filesAnalyzed": false,
       "supplier": "NOASSERTION",
@@ -2407,15 +2502,15 @@
         {
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
-          "referenceLocator": "pkg:npm/%40typescript-eslint/tsconfig-utils@8.67.0"
+          "referenceLocator": "pkg:npm/%40typescript-eslint/tsconfig-utils@8.74.0"
         }
       ],
       "comment": "Build-time only; not present in the published image."
     },
     {
-      "SPDXID": "SPDXRef-Package-npm-.typescript-eslint.type-utils-8.67.0",
+      "SPDXID": "SPDXRef-Package-npm-.typescript-eslint.type-utils-8.74.0",
       "name": "@typescript-eslint/type-utils",
-      "versionInfo": "8.67.0",
+      "versionInfo": "8.74.0",
       "downloadLocation": "NOASSERTION",
       "filesAnalyzed": false,
       "supplier": "NOASSERTION",
@@ -2426,15 +2521,15 @@
         {
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
-          "referenceLocator": "pkg:npm/%40typescript-eslint/type-utils@8.67.0"
+          "referenceLocator": "pkg:npm/%40typescript-eslint/type-utils@8.74.0"
         }
       ],
       "comment": "Build-time only; not present in the published image."
     },
     {
-      "SPDXID": "SPDXRef-Package-npm-.typescript-eslint.types-8.67.0",
+      "SPDXID": "SPDXRef-Package-npm-.typescript-eslint.types-8.74.0",
       "name": "@typescript-eslint/types",
-      "versionInfo": "8.67.0",
+      "versionInfo": "8.74.0",
       "downloadLocation": "NOASSERTION",
       "filesAnalyzed": false,
       "supplier": "NOASSERTION",
@@ -2445,15 +2540,15 @@
         {
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
-          "referenceLocator": "pkg:npm/%40typescript-eslint/types@8.67.0"
+          "referenceLocator": "pkg:npm/%40typescript-eslint/types@8.74.0"
         }
       ],
       "comment": "Build-time only; not present in the published image."
     },
     {
-      "SPDXID": "SPDXRef-Package-npm-.typescript-eslint.typescript-estree-8.67.0",
+      "SPDXID": "SPDXRef-Package-npm-.typescript-eslint.typescript-estree-8.74.0",
       "name": "@typescript-eslint/typescript-estree",
-      "versionInfo": "8.67.0",
+      "versionInfo": "8.74.0",
       "downloadLocation": "NOASSERTION",
       "filesAnalyzed": false,
       "supplier": "NOASSERTION",
@@ -2464,15 +2559,15 @@
         {
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
-          "referenceLocator": "pkg:npm/%40typescript-eslint/typescript-estree@8.67.0"
+          "referenceLocator": "pkg:npm/%40typescript-eslint/typescript-estree@8.74.0"
         }
       ],
       "comment": "Build-time only; not present in the published image."
     },
     {
-      "SPDXID": "SPDXRef-Package-npm-.typescript-eslint.utils-8.67.0",
+      "SPDXID": "SPDXRef-Package-npm-.typescript-eslint.utils-8.74.0",
       "name": "@typescript-eslint/utils",
-      "versionInfo": "8.67.0",
+      "versionInfo": "8.74.0",
       "downloadLocation": "NOASSERTION",
       "filesAnalyzed": false,
       "supplier": "NOASSERTION",
@@ -2483,15 +2578,15 @@
         {
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
-          "referenceLocator": "pkg:npm/%40typescript-eslint/utils@8.67.0"
+          "referenceLocator": "pkg:npm/%40typescript-eslint/utils@8.74.0"
         }
       ],
       "comment": "Build-time only; not present in the published image."
     },
     {
-      "SPDXID": "SPDXRef-Package-npm-.typescript-eslint.visitor-keys-8.67.0",
+      "SPDXID": "SPDXRef-Package-npm-.typescript-eslint.visitor-keys-8.74.0",
       "name": "@typescript-eslint/visitor-keys",
-      "versionInfo": "8.67.0",
+      "versionInfo": "8.74.0",
       "downloadLocation": "NOASSERTION",
       "filesAnalyzed": false,
       "supplier": "NOASSERTION",
@@ -2502,7 +2597,7 @@
         {
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
-          "referenceLocator": "pkg:npm/%40typescript-eslint/visitor-keys@8.67.0"
+          "referenceLocator": "pkg:npm/%40typescript-eslint/visitor-keys@8.74.0"
         }
       ],
       "comment": "Build-time only; not present in the published image."
@@ -2940,6 +3035,25 @@
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
           "referenceLocator": "pkg:npm/browserslist@4.28.7"
+        }
+      ],
+      "comment": "Build-time only; not present in the published image."
+    },
+    {
+      "SPDXID": "SPDXRef-Package-npm-cacheable-2.5.0",
+      "name": "cacheable",
+      "versionInfo": "2.5.0",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "supplier": "NOASSERTION",
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "MIT",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:npm/cacheable@2.5.0"
         }
       ],
       "comment": "Build-time only; not present in the published image."
@@ -3724,9 +3838,9 @@
       "comment": "Build-time only; not present in the published image."
     },
     {
-      "SPDXID": "SPDXRef-Package-npm-eslint-10.9.0",
+      "SPDXID": "SPDXRef-Package-npm-eslint-10.16.0",
       "name": "eslint",
-      "versionInfo": "10.9.0",
+      "versionInfo": "10.16.0",
       "downloadLocation": "NOASSERTION",
       "filesAnalyzed": false,
       "supplier": "NOASSERTION",
@@ -3737,7 +3851,7 @@
         {
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
-          "referenceLocator": "pkg:npm/eslint@10.9.0"
+          "referenceLocator": "pkg:npm/eslint@10.16.0"
         }
       ],
       "comment": "Build-time only; not present in the published image."
@@ -4161,9 +4275,9 @@
       "comment": "Build-time only; not present in the published image."
     },
     {
-      "SPDXID": "SPDXRef-Package-npm-file-entry-cache-8.0.0",
+      "SPDXID": "SPDXRef-Package-npm-file-entry-cache-11.1.5",
       "name": "file-entry-cache",
-      "versionInfo": "8.0.0",
+      "versionInfo": "11.1.5",
       "downloadLocation": "NOASSERTION",
       "filesAnalyzed": false,
       "supplier": "NOASSERTION",
@@ -4174,7 +4288,7 @@
         {
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
-          "referenceLocator": "pkg:npm/file-entry-cache@8.0.0"
+          "referenceLocator": "pkg:npm/file-entry-cache@11.1.5"
         }
       ],
       "comment": "Build-time only; not present in the published image."
@@ -4199,9 +4313,9 @@
       "comment": "Build-time only; not present in the published image."
     },
     {
-      "SPDXID": "SPDXRef-Package-npm-flat-cache-4.0.1",
+      "SPDXID": "SPDXRef-Package-npm-flat-cache-6.1.23",
       "name": "flat-cache",
-      "versionInfo": "4.0.1",
+      "versionInfo": "6.1.23",
       "downloadLocation": "NOASSERTION",
       "filesAnalyzed": false,
       "supplier": "NOASSERTION",
@@ -4212,15 +4326,15 @@
         {
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
-          "referenceLocator": "pkg:npm/flat-cache@4.0.1"
+          "referenceLocator": "pkg:npm/flat-cache@6.1.23"
         }
       ],
       "comment": "Build-time only; not present in the published image."
     },
     {
-      "SPDXID": "SPDXRef-Package-npm-flatted-3.4.3",
+      "SPDXID": "SPDXRef-Package-npm-flatted-3.4.4",
       "name": "flatted",
-      "versionInfo": "3.4.3",
+      "versionInfo": "3.4.4",
       "downloadLocation": "NOASSERTION",
       "filesAnalyzed": false,
       "supplier": "NOASSERTION",
@@ -4231,7 +4345,7 @@
         {
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
-          "referenceLocator": "pkg:npm/flatted@3.4.3"
+          "referenceLocator": "pkg:npm/flatted@3.4.4"
         }
       ],
       "comment": "Build-time only; not present in the published image."
@@ -4370,6 +4484,25 @@
       "comment": "Build-time only; not present in the published image."
     },
     {
+      "SPDXID": "SPDXRef-Package-npm-hashery-1.5.1",
+      "name": "hashery",
+      "versionInfo": "1.5.1",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "supplier": "NOASSERTION",
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "MIT",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:npm/hashery@1.5.1"
+        }
+      ],
+      "comment": "Build-time only; not present in the published image."
+    },
+    {
       "SPDXID": "SPDXRef-Package-npm-headers-polyfill-5.0.1",
       "name": "headers-polyfill",
       "versionInfo": "5.0.1",
@@ -4422,6 +4555,44 @@
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
           "referenceLocator": "pkg:npm/hermes-parser@0.25.1"
+        }
+      ],
+      "comment": "Build-time only; not present in the published image."
+    },
+    {
+      "SPDXID": "SPDXRef-Package-npm-hookified-1.15.1",
+      "name": "hookified",
+      "versionInfo": "1.15.1",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "supplier": "NOASSERTION",
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "MIT",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:npm/hookified@1.15.1"
+        }
+      ],
+      "comment": "Build-time only; not present in the published image."
+    },
+    {
+      "SPDXID": "SPDXRef-Package-npm-hookified-2.2.0",
+      "name": "hookified",
+      "versionInfo": "2.2.0",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "supplier": "NOASSERTION",
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "MIT",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:npm/hookified@2.2.0"
         }
       ],
       "comment": "Build-time only; not present in the published image."
@@ -4484,9 +4655,9 @@
       "comment": "Build-time only; not present in the published image."
     },
     {
-      "SPDXID": "SPDXRef-Package-npm-ignore-7.0.6",
+      "SPDXID": "SPDXRef-Package-npm-ignore-7.0.17",
       "name": "ignore",
-      "versionInfo": "7.0.6",
+      "versionInfo": "7.0.17",
       "downloadLocation": "NOASSERTION",
       "filesAnalyzed": false,
       "supplier": "NOASSERTION",
@@ -4497,7 +4668,7 @@
         {
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
-          "referenceLocator": "pkg:npm/ignore@7.0.6"
+          "referenceLocator": "pkg:npm/ignore@7.0.17"
         }
       ],
       "comment": "Build-time only; not present in the published image."
@@ -4826,25 +4997,6 @@
       "comment": "Build-time only; not present in the published image."
     },
     {
-      "SPDXID": "SPDXRef-Package-npm-json-buffer-3.0.1",
-      "name": "json-buffer",
-      "versionInfo": "3.0.1",
-      "downloadLocation": "NOASSERTION",
-      "filesAnalyzed": false,
-      "supplier": "NOASSERTION",
-      "licenseConcluded": "NOASSERTION",
-      "licenseDeclared": "MIT",
-      "copyrightText": "NOASSERTION",
-      "externalRefs": [
-        {
-          "referenceCategory": "PACKAGE-MANAGER",
-          "referenceType": "purl",
-          "referenceLocator": "pkg:npm/json-buffer@3.0.1"
-        }
-      ],
-      "comment": "Build-time only; not present in the published image."
-    },
-    {
       "SPDXID": "SPDXRef-Package-npm-json-schema-traverse-0.4.1",
       "name": "json-schema-traverse",
       "versionInfo": "0.4.1",
@@ -4902,9 +5054,9 @@
       "comment": "Build-time only; not present in the published image."
     },
     {
-      "SPDXID": "SPDXRef-Package-npm-keyv-4.5.4",
+      "SPDXID": "SPDXRef-Package-npm-keyv-5.6.0",
       "name": "keyv",
-      "versionInfo": "4.5.4",
+      "versionInfo": "5.6.0",
       "downloadLocation": "NOASSERTION",
       "filesAnalyzed": false,
       "supplier": "NOASSERTION",
@@ -4915,7 +5067,7 @@
         {
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
-          "referenceLocator": "pkg:npm/keyv@4.5.4"
+          "referenceLocator": "pkg:npm/keyv@5.6.0"
         }
       ],
       "comment": "Build-time only; not present in the published image."
@@ -5377,9 +5529,9 @@
       "comment": "Build-time only; not present in the published image."
     },
     {
-      "SPDXID": "SPDXRef-Package-npm-minimatch-10.2.5",
+      "SPDXID": "SPDXRef-Package-npm-minimatch-11.0.9",
       "name": "minimatch",
-      "versionInfo": "10.2.5",
+      "versionInfo": "11.0.9",
       "downloadLocation": "NOASSERTION",
       "filesAnalyzed": false,
       "supplier": "NOASSERTION",
@@ -5390,7 +5542,7 @@
         {
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
-          "referenceLocator": "pkg:npm/minimatch@10.2.5"
+          "referenceLocator": "pkg:npm/minimatch@11.0.9"
         }
       ],
       "comment": "Build-time only; not present in the published image."
@@ -5871,6 +6023,25 @@
       "comment": "Build-time only; not present in the published image."
     },
     {
+      "SPDXID": "SPDXRef-Package-npm-qified-0.10.1",
+      "name": "qified",
+      "versionInfo": "0.10.1",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "supplier": "NOASSERTION",
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "MIT",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:npm/qified@0.10.1"
+        }
+      ],
+      "comment": "Build-time only; not present in the published image."
+    },
+    {
       "SPDXID": "SPDXRef-Package-npm-react-19.2.8",
       "name": "react",
       "versionInfo": "19.2.8",
@@ -6208,6 +6379,25 @@
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
           "referenceLocator": "pkg:npm/semver@7.8.5"
+        }
+      ],
+      "comment": "Build-time only; not present in the published image."
+    },
+    {
+      "SPDXID": "SPDXRef-Package-npm-semver-7.8.6",
+      "name": "semver",
+      "versionInfo": "7.8.6",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "supplier": "NOASSERTION",
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "ISC",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:npm/semver@7.8.6"
         }
       ],
       "comment": "Build-time only; not present in the published image."
@@ -6783,9 +6973,9 @@
       "comment": "Build-time only; not present in the published image."
     },
     {
-      "SPDXID": "SPDXRef-Package-npm-typescript-eslint-8.67.0",
+      "SPDXID": "SPDXRef-Package-npm-typescript-eslint-8.74.0",
       "name": "typescript-eslint",
-      "versionInfo": "8.67.0",
+      "versionInfo": "8.74.0",
       "downloadLocation": "NOASSERTION",
       "filesAnalyzed": false,
       "supplier": "NOASSERTION",
@@ -6796,7 +6986,7 @@
         {
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
-          "referenceLocator": "pkg:npm/typescript-eslint@8.67.0"
+          "referenceLocator": "pkg:npm/typescript-eslint@8.74.0"
         }
       ],
       "comment": "Build-time only; not present in the published image."
@@ -9146,6 +9336,16 @@
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
     {
+      "spdxElementId": "SPDXRef-Package-npm-.cacheable.memory-2.2.0",
+      "relationshipType": "DEV_DEPENDENCY_OF",
+      "relatedSpdxElement": "SPDXRef-Package-ecm"
+    },
+    {
+      "spdxElementId": "SPDXRef-Package-npm-.cacheable.utils-2.5.0",
+      "relationshipType": "DEV_DEPENDENCY_OF",
+      "relatedSpdxElement": "SPDXRef-Package-ecm"
+    },
+    {
       "spdxElementId": "SPDXRef-Package-npm-.csstools.color-helpers-6.1.0",
       "relationshipType": "DEV_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-ecm"
@@ -9186,7 +9386,7 @@
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
     {
-      "spdxElementId": "SPDXRef-Package-npm-.eslint.config-array-0.23.5",
+      "spdxElementId": "SPDXRef-Package-npm-.eslint.config-array-0.23.7",
       "relationshipType": "DEV_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
@@ -9211,7 +9411,7 @@
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
     {
-      "spdxElementId": "SPDXRef-Package-npm-.eslint.plugin-kit-0.7.2",
+      "spdxElementId": "SPDXRef-Package-npm-.eslint.plugin-kit-0.7.3",
       "relationshipType": "DEV_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
@@ -9271,6 +9471,11 @@
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
     {
+      "spdxElementId": "SPDXRef-Package-npm-.isaacs.nonrecursive-glob-match-1.1.0",
+      "relationshipType": "DEV_DEPENDENCY_OF",
+      "relatedSpdxElement": "SPDXRef-Package-ecm"
+    },
+    {
       "spdxElementId": "SPDXRef-Package-npm-.jridgewell.gen-mapping-0.3.13",
       "relationshipType": "DEV_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-ecm"
@@ -9292,6 +9497,16 @@
     },
     {
       "spdxElementId": "SPDXRef-Package-npm-.jridgewell.trace-mapping-0.3.31",
+      "relationshipType": "DEV_DEPENDENCY_OF",
+      "relatedSpdxElement": "SPDXRef-Package-ecm"
+    },
+    {
+      "spdxElementId": "SPDXRef-Package-npm-.keyv.bigmap-1.3.1",
+      "relationshipType": "DEV_DEPENDENCY_OF",
+      "relatedSpdxElement": "SPDXRef-Package-ecm"
+    },
+    {
+      "spdxElementId": "SPDXRef-Package-npm-.keyv.serialize-1.1.1",
       "relationshipType": "DEV_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
@@ -9486,52 +9701,52 @@
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
     {
-      "spdxElementId": "SPDXRef-Package-npm-.typescript-eslint.eslint-plugin-8.67.0",
+      "spdxElementId": "SPDXRef-Package-npm-.typescript-eslint.eslint-plugin-8.74.0",
       "relationshipType": "DEV_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
     {
-      "spdxElementId": "SPDXRef-Package-npm-.typescript-eslint.parser-8.67.0",
+      "spdxElementId": "SPDXRef-Package-npm-.typescript-eslint.parser-8.74.0",
       "relationshipType": "DEV_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
     {
-      "spdxElementId": "SPDXRef-Package-npm-.typescript-eslint.project-service-8.67.0",
+      "spdxElementId": "SPDXRef-Package-npm-.typescript-eslint.project-service-8.74.0",
       "relationshipType": "DEV_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
     {
-      "spdxElementId": "SPDXRef-Package-npm-.typescript-eslint.scope-manager-8.67.0",
+      "spdxElementId": "SPDXRef-Package-npm-.typescript-eslint.scope-manager-8.74.0",
       "relationshipType": "DEV_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
     {
-      "spdxElementId": "SPDXRef-Package-npm-.typescript-eslint.tsconfig-utils-8.67.0",
+      "spdxElementId": "SPDXRef-Package-npm-.typescript-eslint.tsconfig-utils-8.74.0",
       "relationshipType": "DEV_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
     {
-      "spdxElementId": "SPDXRef-Package-npm-.typescript-eslint.type-utils-8.67.0",
+      "spdxElementId": "SPDXRef-Package-npm-.typescript-eslint.type-utils-8.74.0",
       "relationshipType": "DEV_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
     {
-      "spdxElementId": "SPDXRef-Package-npm-.typescript-eslint.types-8.67.0",
+      "spdxElementId": "SPDXRef-Package-npm-.typescript-eslint.types-8.74.0",
       "relationshipType": "DEV_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
     {
-      "spdxElementId": "SPDXRef-Package-npm-.typescript-eslint.typescript-estree-8.67.0",
+      "spdxElementId": "SPDXRef-Package-npm-.typescript-eslint.typescript-estree-8.74.0",
       "relationshipType": "DEV_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
     {
-      "spdxElementId": "SPDXRef-Package-npm-.typescript-eslint.utils-8.67.0",
+      "spdxElementId": "SPDXRef-Package-npm-.typescript-eslint.utils-8.74.0",
       "relationshipType": "DEV_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
     {
-      "spdxElementId": "SPDXRef-Package-npm-.typescript-eslint.visitor-keys-8.67.0",
+      "spdxElementId": "SPDXRef-Package-npm-.typescript-eslint.visitor-keys-8.74.0",
       "relationshipType": "DEV_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
@@ -9647,6 +9862,11 @@
     },
     {
       "spdxElementId": "SPDXRef-Package-npm-browserslist-4.28.7",
+      "relationshipType": "DEV_DEPENDENCY_OF",
+      "relatedSpdxElement": "SPDXRef-Package-ecm"
+    },
+    {
+      "spdxElementId": "SPDXRef-Package-npm-cacheable-2.5.0",
       "relationshipType": "DEV_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
@@ -9776,7 +9996,7 @@
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
     {
-      "spdxElementId": "SPDXRef-Package-npm-eslint-10.9.0",
+      "spdxElementId": "SPDXRef-Package-npm-eslint-10.16.0",
       "relationshipType": "DEV_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
@@ -9876,7 +10096,7 @@
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
     {
-      "spdxElementId": "SPDXRef-Package-npm-file-entry-cache-8.0.0",
+      "spdxElementId": "SPDXRef-Package-npm-file-entry-cache-11.1.5",
       "relationshipType": "DEV_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
@@ -9886,12 +10106,12 @@
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
     {
-      "spdxElementId": "SPDXRef-Package-npm-flat-cache-4.0.1",
+      "spdxElementId": "SPDXRef-Package-npm-flat-cache-6.1.23",
       "relationshipType": "DEV_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
     {
-      "spdxElementId": "SPDXRef-Package-npm-flatted-3.4.3",
+      "spdxElementId": "SPDXRef-Package-npm-flatted-3.4.4",
       "relationshipType": "DEV_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
@@ -9931,6 +10151,11 @@
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
     {
+      "spdxElementId": "SPDXRef-Package-npm-hashery-1.5.1",
+      "relationshipType": "DEV_DEPENDENCY_OF",
+      "relatedSpdxElement": "SPDXRef-Package-ecm"
+    },
+    {
       "spdxElementId": "SPDXRef-Package-npm-headers-polyfill-5.0.1",
       "relationshipType": "DEV_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-ecm"
@@ -9942,6 +10167,16 @@
     },
     {
       "spdxElementId": "SPDXRef-Package-npm-hermes-parser-0.25.1",
+      "relationshipType": "DEV_DEPENDENCY_OF",
+      "relatedSpdxElement": "SPDXRef-Package-ecm"
+    },
+    {
+      "spdxElementId": "SPDXRef-Package-npm-hookified-1.15.1",
+      "relationshipType": "DEV_DEPENDENCY_OF",
+      "relatedSpdxElement": "SPDXRef-Package-ecm"
+    },
+    {
+      "spdxElementId": "SPDXRef-Package-npm-hookified-2.2.0",
       "relationshipType": "DEV_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
@@ -9961,7 +10196,7 @@
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
     {
-      "spdxElementId": "SPDXRef-Package-npm-ignore-7.0.6",
+      "spdxElementId": "SPDXRef-Package-npm-ignore-7.0.17",
       "relationshipType": "DEV_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
@@ -10041,11 +10276,6 @@
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
     {
-      "spdxElementId": "SPDXRef-Package-npm-json-buffer-3.0.1",
-      "relationshipType": "DEV_DEPENDENCY_OF",
-      "relatedSpdxElement": "SPDXRef-Package-ecm"
-    },
-    {
       "spdxElementId": "SPDXRef-Package-npm-json-schema-traverse-0.4.1",
       "relationshipType": "DEV_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-ecm"
@@ -10061,7 +10291,7 @@
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
     {
-      "spdxElementId": "SPDXRef-Package-npm-keyv-4.5.4",
+      "spdxElementId": "SPDXRef-Package-npm-keyv-5.6.0",
       "relationshipType": "DEV_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
@@ -10176,7 +10406,7 @@
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
     {
-      "spdxElementId": "SPDXRef-Package-npm-minimatch-10.2.5",
+      "spdxElementId": "SPDXRef-Package-npm-minimatch-11.0.9",
       "relationshipType": "DEV_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
@@ -10291,6 +10521,11 @@
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
     {
+      "spdxElementId": "SPDXRef-Package-npm-qified-0.10.1",
+      "relationshipType": "DEV_DEPENDENCY_OF",
+      "relatedSpdxElement": "SPDXRef-Package-ecm"
+    },
+    {
       "spdxElementId": "SPDXRef-Package-npm-react-is-17.0.2",
       "relationshipType": "DEV_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-ecm"
@@ -10332,6 +10567,11 @@
     },
     {
       "spdxElementId": "SPDXRef-Package-npm-semver-7.8.5",
+      "relationshipType": "DEV_DEPENDENCY_OF",
+      "relatedSpdxElement": "SPDXRef-Package-ecm"
+    },
+    {
+      "spdxElementId": "SPDXRef-Package-npm-semver-7.8.6",
       "relationshipType": "DEV_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
@@ -10476,7 +10716,7 @@
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
     {
-      "spdxElementId": "SPDXRef-Package-npm-typescript-eslint-8.67.0",
+      "spdxElementId": "SPDXRef-Package-npm-typescript-eslint-8.74.0",
       "relationshipType": "DEV_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },

@@ -321,7 +321,102 @@ EDITMODE_JOURNAL_ADDED_FILES = frozenset(
 )
 
 
+SECURITY_SMALL_BATCH_CHANGED_FILES = frozenset(
+    {
+        *VERSION_TOUCHPOINTS,
+        "backend/auth/routes.py",
+        "backend/routers/channels.py",
+        "backend/routers/emby.py",
+    }
+)
+
+
+def _before_security_small_batch(manifest):
+    key = "security_small_batch_update"
+    update = manifest[key]
+    assert update["base_commit"] == "b37b8e8f9528292b3499292b05c3c354cb5615a3"
+    assert update["bead"] == "enhancedchannelmanager-04c0u.14"
+    assert update["version"] == "0.18.2-0120"
+    assert update["previous_manifest_sha256"] == (
+        "ba03344be832c8ed47ea8d01fcdfcec8d55986de13e35bea9a7a3d1e2150f77b"
+    )
+    assert tuple(update["added_files"]) == ()
+    assert set(update["changed_files"]) == SECURITY_SMALL_BATCH_CHANGED_FILES
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1117
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_security_small_batch_update_preserves_exact_prior_manifest(verifier):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_security_small_batch(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert (
+        result["security_small_batch_update"]
+        == manifest["security_small_batch_update"]
+    )
+
+
+ESLINT_MINIMATCH_CHANGED_FILES = frozenset(
+    {
+        *VERSION_TOUCHPOINTS,
+        "frontend/package-lock.json",
+    }
+)
+
+
+def _before_eslint_minimatch(manifest):
+    manifest = _before_security_small_batch(manifest)
+    key = "eslint_minimatch_update"
+    update = manifest[key]
+    assert update["base_commit"] == "259e856b33cbbd88dd130e7f7cbafdf32b737a15"
+    assert update["bead"] == "enhancedchannelmanager-iyw47"
+    assert update["version"] == "0.18.2-0119"
+    assert update["previous_manifest_sha256"] == (
+        "b62ccb35919a4bd27d51fd18dea211c10eec2d8df22aae34b59b28476f7b6a30"
+    )
+    assert tuple(update["added_files"]) == ()
+    assert set(update["changed_files"]) == ESLINT_MINIMATCH_CHANGED_FILES
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1117
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_eslint_minimatch_update_preserves_exact_prior_manifest(verifier):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_eslint_minimatch(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert result["eslint_minimatch_update"] == manifest["eslint_minimatch_update"]
+
+
 def _before_editmode_journal(manifest):
+    manifest = _before_eslint_minimatch(manifest)
     key = "editmode_journal_update"
     update = manifest[key]
     assert update["base_commit"] == "50214cb6eb51ab80808934801e6a4769eb7e0db4"
