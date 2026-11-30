@@ -30,7 +30,7 @@ import pytest
 from sqlalchemy import create_engine
 
 import database
-from config import DispatcharrSettings
+import config
 from credential_sentinel import REDACTION_SENTINEL
 from routers import backup as backup_mod
 
@@ -67,7 +67,7 @@ def _journal(path, rows=()):
 
 
 def _settings_file(path, **fields):
-    settings = DispatcharrSettings(url="http://dispatcharr:9191", **fields)
+    settings = config.DispatcharrSettings(url="http://dispatcharr:9191", **fields)
     path.write_text(json.dumps(settings.model_dump(mode="json")))
     return path
 
@@ -310,7 +310,6 @@ async def test_credential_bearing_pre_change_zip_is_migrated_into_rows(
     writes them to settings.json and the post-restore migration turns them
     into Discord / Telegram rows on the live database."""
     import alert_methods
-    import config
     from models import AlertMethod
 
     live = tmp_path / "live"
@@ -328,7 +327,7 @@ async def test_credential_bearing_pre_change_zip_is_migrated_into_rows(
     source_journal = _journal(tmp_path / "archived-journal.db")
     archive = tmp_path / "legacy-credentialed.zip"
     with zipfile.ZipFile(archive, "w") as zf:
-        legacy = DispatcharrSettings(
+        legacy = config.DispatcharrSettings(
             url="http://dispatcharr:9191", discord_webhook_url=WEBHOOK,
             telegram_bot_token=BOT_TOKEN, telegram_chat_id=CHAT_ID,
         ).model_dump(mode="json")

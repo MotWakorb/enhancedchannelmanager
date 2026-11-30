@@ -21,7 +21,6 @@ import logging
 import pytest
 
 import alert_methods
-from alert_methods import AlertMethodManager, create_method
 from alert_methods_discord import DiscordWebhookMethod
 from alert_methods_ntfy import NtfyMethod
 from alert_methods_smtp import SMTPMethod
@@ -107,7 +106,7 @@ async def test_secrets_are_registered_when_methods_load(async_client, test_sessi
     })
     _insert(test_session, "smtp", {"to_emails": ["ops@example.test"], "password": SMTP_ROW_PASSWORD})
 
-    manager = AlertMethodManager()
+    manager = alert_methods.AlertMethodManager()
     manager.load_methods()
     assert len(manager._methods) == 4
 
@@ -157,7 +156,7 @@ def test_smtp_method_registers_the_shared_smtp_password(monkeypatch, log_text):
     settings = config.get_settings()
     monkeypatch.setattr(settings, "smtp_password", SMTP_SHARED_PASSWORD)
 
-    assert create_method("smtp", 1, "Email", {"to_emails": ["ops@example.test"]}) is not None
+    assert alert_methods.create_method("smtp", 1, "Email", {"to_emails": ["ops@example.test"]}) is not None
 
     outputs = _log_and_read(log_text, SMTP_SHARED_PASSWORD)
     _assert_scrubbed(outputs, SMTP_SHARED_PASSWORD)
@@ -166,7 +165,7 @@ def test_smtp_method_registers_the_shared_smtp_password(monkeypatch, log_text):
 def test_a_discord_display_name_is_not_treated_as_a_secret(log_text):
     """``username`` on a Discord row is the post-as name ("ECM Alerts"), not
     a credential identity; registering it would redact ordinary log text."""
-    create_method("discord", 1, "D", {"webhook_url": WEBHOOK, "username": "ECM Alerts"})
+    alert_methods.create_method("discord", 1, "D", {"webhook_url": WEBHOOK, "username": "ECM Alerts"})
 
     persistent, diagnostic = _log_and_read(log_text, "ECM Alerts")
     assert "ECM Alerts" in persistent

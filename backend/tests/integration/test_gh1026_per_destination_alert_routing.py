@@ -18,7 +18,6 @@ import pytest
 
 import alert_methods
 import config
-from alert_methods import AlertMethodManager, alert_category_for_task
 from alert_methods_discord import DiscordWebhookMethod
 from alert_methods_ntfy import NtfyMethod
 from alert_methods_smtp import SMTPMethod
@@ -87,7 +86,7 @@ class _FakeSession:
 
     def post(self, url, json=None, **kwargs):
         self._outbox.posts.append((url, json))
-        if "api.telegram.org" in url:
+        if url.startswith("https://api.telegram.org/"):
             return _FakeResponse(200, {"ok": True})
         return _FakeResponse(204, {})
 
@@ -249,17 +248,17 @@ class TestPerDestinationRouting:
     async def test_scheduled_task_results_have_their_own_category(self, async_client, outbox, manager):
         """Turning off "task results" silences ordinary task alerts but not the
         stream-probe tasks, which stay under the probe-failure category."""
-        assert alert_category_for_task("cleanup") == "task_results"
-        assert alert_category_for_task("stream_probe") == "probe_failures"
-        assert alert_category_for_task("auto_creation") == "channel_pipeline"
-        assert alert_category_for_task("dbas_restore") == "dbas_backup"
+        assert alert_methods.alert_category_for_task("cleanup") == "task_results"
+        assert alert_methods.alert_category_for_task("stream_probe") == "probe_failures"
+        assert alert_methods.alert_category_for_task("auto_creation") == "channel_pipeline"
+        assert alert_methods.alert_category_for_task("dbas_restore") == "dbas_backup"
         await _discord(async_client, "A", WEBHOOK_A, alert_sources={"task_results": {"enabled": False}})
 
-        await _dispatch(alert_category=alert_category_for_task("cleanup"))
+        await _dispatch(alert_category=alert_methods.alert_category_for_task("cleanup"))
         await manager().flush_now()
         assert outbox.urls() == []
 
-        await _dispatch(alert_category=alert_category_for_task("stream_probe"))
+        await _dispatch(alert_category=alert_methods.alert_category_for_task("stream_probe"))
         await manager().flush_now()
         assert outbox.urls() == [WEBHOOK_A]
 
