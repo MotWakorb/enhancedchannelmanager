@@ -1124,6 +1124,7 @@ describe('EventSyncRuleEditor', () => {
       stubGroupSettings({ 1: true, 2: false });
       render(<EventSyncRuleEditor rule={apiRule} onSave={vi.fn()} onCancel={vi.fn()} />);
 
+      await goToStep(user, 2);
       await user.click(screen.getByText('Custom shared pattern (regex fallback)'));
       const sharedIndicator = screen.getByTestId('custom-shared-extras');
       expect(sharedIndicator).toHaveTextContent(/preserved as saved/i);

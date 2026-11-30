@@ -7,6 +7,7 @@
  * multipart hangs once jsdom's File/Blob shadow Node's (jsdom 29 as well).
  */
 import { describe, expect, it } from 'vitest'
+import { readJsdomBlobBytes } from './jsdomBlobBridge'
 
 function multipartPart(name: string, filename: string, type: string, content: string): string {
   return (
@@ -43,6 +44,14 @@ describe('jsdomBlobBridge', () => {
     const body = await new Request('http://localhost/u', { method: 'POST', body: form }).text()
 
     expect(body).toContain(multipartPart('file', 'u.csv', 'text/csv', 'Télé 5 – ünïcode'))
+  })
+
+  it('throws instead of sending placeholder bytes when the impl has neither _bytes nor _buffer', () => {
+    const blob = new Blob(['x'])
+    expect(() => readJsdomBlobBytes(blob, () => ({}))).toThrow(TypeError)
+    expect(() => readJsdomBlobBytes(blob, () => null)).toThrow(
+      'jsdomBlobBridge: cannot read the bytes of a jsdom Blob',
+    )
   })
 
   it('creates an object URL for a jsdom Blob', () => {

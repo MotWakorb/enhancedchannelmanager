@@ -25,7 +25,7 @@
  * could not be read. A plain Blob body streams on every Node version.
  *
  * Remove this module when the project moves to Vitest 5
- * (enhancedchannelmanager-4ba6m). It is test-environment plumbing only;
+ * (enhancedchannelmanager-wf6dq.7). It is test-environment plumbing only;
  * browsers need none of it.
  */
 import { Blob as NodeBufferBlob } from 'node:buffer'
@@ -62,7 +62,23 @@ const escapeQuoted = (value: string): string =>
   value.replace(/\n/g, '%0A').replace(/\r/g, '%0D').replace(/"/g, '%22')
 const normalizeLineBreaks = (value: string): string => value.replace(/\r?\n|\r/g, '\r\n')
 
+/** Read a jsdom Blob's bytes through its impl; exported for the fail-loud test. */
+export function readJsdomBlobBytes(
+  blob: Blob,
+  implForWrapper: ImplForWrapper,
+): Uint8Array<ArrayBuffer> {
+  const impl = implForWrapper(blob)
+  const bytes = impl?._bytes ?? impl?._buffer
+  if (!(bytes instanceof Uint8Array)) {
+    // Fail loudly: sending empty or "undefined" bytes is the bug this fixes.
+    throw new TypeError('jsdomBlobBridge: cannot read the bytes of a jsdom Blob')
+  }
+  return bytes
+}
+
 export function installJsdomBlobBridge(): void {
+  // A `// @vitest-environment node` file has no jsdom window and needs no bridge.
+  if (typeof window === 'undefined') return
   const implForWrapper = loadImplForWrapper()
   const JsdomBlob = window.Blob
   const JsdomFile = window.File
@@ -71,15 +87,7 @@ export function installJsdomBlobBridge(): void {
   const NodeBlob = NodeBufferBlob as unknown as typeof Blob
   if (NodeBlob === JsdomBlob) throw new Error('jsdomBlobBridge: Blob is not Node\'s')
 
-  const bytesOf = (blob: Blob): Uint8Array<ArrayBuffer> => {
-    const impl = implForWrapper(blob)
-    const bytes = impl?._bytes ?? impl?._buffer
-    if (!(bytes instanceof Uint8Array)) {
-      // Fail loudly: sending empty or "undefined" bytes is the bug this fixes.
-      throw new TypeError('jsdomBlobBridge: cannot read the bytes of a jsdom Blob')
-    }
-    return bytes
-  }
+  const bytesOf = (blob: Blob): Uint8Array<ArrayBuffer> => readJsdomBlobBytes(blob, implForWrapper)
 
   const toNodeBlob = (blob: Blob): Blob => new NodeBlob([bytesOf(blob)], { type: blob.type })
 
