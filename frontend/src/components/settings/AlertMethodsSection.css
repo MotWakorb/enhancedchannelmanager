@@ -32,7 +32,7 @@
 .ntfy-create-form {
   margin: 1rem 0;
   padding: 1rem;
-  border: 1px solid var(--border-color, #3a3a5a);
+  border: 1px solid var(--border-primary);
   border-radius: var(--radius-sm, 4px);
   background: var(--bg-secondary, #252540);
 }
@@ -71,7 +71,7 @@
   align-items: center;
   justify-content: space-between;
   padding: 0.6rem 0.85rem;
-  border: 1px solid var(--border-color, #3a3a5a);
+  border: 1px solid var(--border-primary);
   border-radius: var(--radius-sm, 4px);
   background: var(--bg-secondary, #252540);
 }
@@ -99,7 +99,7 @@
   line-height: var(--type-badge-line-height);
   color: var(--text-secondary, #888);
   background: var(--bg-primary, #1a1a2e);
-  border: 1px solid var(--border-color, #3a3a5a);
+  border: 1px solid var(--border-primary);
   border-radius: var(--radius-sm, 4px);
   padding: 0.1rem 0.45rem;
 }

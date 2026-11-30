@@ -1355,7 +1355,7 @@
 }
 
 .input-with-button input.is-error {
-  border-color: var(--error-border, #ef4444);
+  border-color: var(--danger-border);
 }
 
 .input-with-button input.is-success {

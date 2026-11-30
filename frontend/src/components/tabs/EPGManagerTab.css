@@ -331,14 +331,14 @@
   padding: 0.75rem 1rem;
   margin-bottom: 0.75rem;
   background-color: var(--bg-secondary);
-  border: 1px solid var(--border-warning, #8a6d1f);
-  border-left: 3px solid var(--color-warning, #d9a627);
+  border: 1px solid var(--warning-border);
+  border-left: 3px solid var(--warning-text);
   border-radius: var(--radius-lg);
 }
 
 .dummy-epg-deprecation-notice .material-icons {
   font-size: var(--icon-status);
-  color: var(--color-warning, #d9a627);
+  color: var(--warning-text);
   flex-shrink: 0;
 }
 

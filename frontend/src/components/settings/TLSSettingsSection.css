@@ -177,7 +177,7 @@ pre.tls-settings-error {
 }
 
 .status-value.invalid {
-  color: var(--error-text, #ef4444);
+  color: var(--danger-text);
 }
 
 .status-value.warning {
@@ -185,7 +185,7 @@ pre.tls-settings-error {
 }
 
 .status-item.error .status-value {
-  color: var(--error-text, #ef4444);
+  color: var(--danger-text);
 }
 
 /* Config Card - follows auth-provider-card pattern */

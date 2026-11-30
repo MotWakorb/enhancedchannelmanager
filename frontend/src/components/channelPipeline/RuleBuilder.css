@@ -69,7 +69,7 @@
   background: rgba(220, 53, 69, 0.1);
   border: 1px solid rgba(220, 53, 69, 0.3);
   border-radius: var(--radius-lg);
-  color: var(--error-color, #dc3545);
+  color: var(--danger-text);
   font-size: var(--type-body-size);
   line-height: var(--type-body-line-height);
   font-weight: var(--type-body-weight);
@@ -118,7 +118,7 @@
 }
 
 .form-field input[aria-invalid="true"] {
-  border-color: var(--error-color, #dc3545);
+  border-color: var(--danger-border);
 }
 
 .form-field textarea {
@@ -428,7 +428,7 @@
    here (bead enhancedchannelmanager-6z299). */
 
 .btn-danger {
-  background: var(--error-color, #dc3545);
+  background: var(--error);
   border: none;
   color: white;
 }
@@ -645,7 +645,7 @@
 /* Status/panel glyph -> --icon-status. 16px -> 18px. */
 .rule-save-hint .material-icons {
   font-size: var(--icon-status);
-  color: var(--info, #3b82f6);
+  color: var(--info-text);
   flex-shrink: 0;
 }
 

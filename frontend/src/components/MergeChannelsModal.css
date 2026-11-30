@@ -11,7 +11,7 @@
   flex-direction: column;
   gap: 4px;
   background: var(--bg-tertiary, #1a1a2e);
-  border: 1px solid var(--border-color, #3a3a5a);
+  border: 1px solid var(--border-primary);
   border-radius: var(--radius-lg);
   padding: 8px;
   max-height: 150px;
@@ -49,7 +49,7 @@
   flex-direction: column;
   gap: 6px;
   background: var(--bg-tertiary, #1a1a2e);
-  border: 1px solid var(--border-color, #3a3a5a);
+  border: 1px solid var(--border-primary);
   border-radius: var(--radius-lg);
   padding: 8px;
 }
@@ -68,7 +68,7 @@
   flex-direction: column;
   gap: 2px;
   background: var(--bg-tertiary, #1a1a2e);
-  border: 1px solid var(--border-color, #3a3a5a);
+  border: 1px solid var(--border-primary);
   border-radius: var(--radius-lg);
   padding: 8px;
   max-height: 200px;

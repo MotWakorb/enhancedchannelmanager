@@ -134,7 +134,7 @@
    that file is modal-only and out of this sweep's scope, and this rule's
    (0,2,0) beats it either way.) */
 .event-sync-exclusion-pairing .event-sync-raw-name {
-  font-family: var(--font-mono, monospace);
+  font-family: var(--font-mono);
   font-size: var(--type-body-size);
   word-break: break-word;
 }

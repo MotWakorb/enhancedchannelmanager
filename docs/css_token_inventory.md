@@ -56,6 +56,12 @@ element, which theme owns the replacement). Every replacement is defined in
 | `--border-hover` | 1 | `--border-secondary` | Conflict item hover border |
 | `--accent-success`, `--accent-error` | 1 + 1 | `--success`, `--danger-text` | Integration test result colours |
 
+> **Resolved by bead xx1cn.** All 160 references below were replaced and
+> `cssTokenFallbackBaseline.ts` is now empty. The mapping actually applied is in
+> `docs/css_guidelines.md` ("Mistaken token names and what replaced them"); where
+> it differs from the "Intended token" column here, the guidelines table wins.
+> The section is kept as the historical inventory.
+
 ### Fallback-masked, deferred: 33 tokens, 160 references
 
 Each resolves today to its literal fallback in every theme, so the colour

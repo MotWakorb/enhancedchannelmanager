@@ -71,7 +71,7 @@
 
 .auth-provider-badge-coming-soon {
   background: var(--warning-bg, rgba(245, 158, 11, 0.1));
-  border-color: var(--warning-border, rgba(245, 158, 11, 0.3));
+  border-color: var(--warning-border);
   color: var(--warning-text, #f59e0b);
 }
 

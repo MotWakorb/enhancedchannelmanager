@@ -107,6 +107,16 @@
   --info-bg: rgba(59, 130, 246, 0.15);
   --info-text: #60a5fa;
 
+  /* Semantic border family (bead xx1cn): the 1px outline of a status box or
+     an invalid control, the border-side companion of *-bg and *-text. Every
+     theme defines all four; a var() reference needs no literal fallback.
+     --warning-border #8a6d1f is 3.09:1 on --bg-secondary (the value the EPG
+     notice already drew), --danger-border #ef4444 is 4.03:1. */
+  --success-border: rgba(16, 185, 129, 0.4);
+  --warning-border: #8a6d1f;
+  --danger-border: #ef4444;
+  --info-border: rgba(96, 165, 250, 0.4);
+
   /* Interactive elements */
   --drag-handle-color: #ffffff;
   --drag-handle-hover: #e0e0e8;
@@ -119,6 +129,7 @@
   --button-hover-bg: #4a4a55;
   --button-text: #ffffff;
   --button-primary-bg: #4a4a55;
+  --button-primary-hover-bg: #5a5a67;
   --button-primary-text: #ffffff;
 
   --scrollbar-track: #1e1e23;
@@ -276,6 +287,20 @@ label:has(input[type="radio"]) {
   align-content: center;
 }
 
+/* The 24px default is the ONLY declaration here at specificity zero, so any
+   ordinary single-class override on an icon co-class
+   (`<span class="material-icons foo">` + `.foo { font-size }`) wins on
+   specificity instead of tying at (0,1,0) and losing on source order. It used
+   to sit in the rule below; 27 such rules were dormant (bead
+   enhancedchannelmanager-3vjk2, docs/css_guidelines.md "Icon sizes").
+   Only font-size moved: the other declarations below stay at (0,1,0), because
+   a same-shaped override of display, width or line-height has never been
+   measured and would otherwise start applying too. A `:where()` on the
+   CONSUMER side does not help; it is this base that has to be zero. */
+:where(.material-icons) {
+  font-size: 24px;
+}
+
 .material-icons {
   display: inline-block;
   width: 1em;
@@ -283,7 +308,6 @@ label:has(input[type="radio"]) {
   font-family: "Material Icons";
   font-weight: normal;
   font-style: normal;
-  font-size: 24px;
   line-height: 1;
   letter-spacing: normal;
   text-transform: none;
@@ -474,6 +498,14 @@ label:has(input[type="radio"]) {
   --info-bg: rgba(59, 130, 246, 0.1);
   --info-text: #1555e3;
 
+  /* Semantic border family (see the dark :root block). --warning-border
+     #a16207 is 4.52:1 on --bg-secondary, --danger-border #c21111 5.70:1; the
+     two tint borders are the light --success / --info-text at 50% alpha. */
+  --success-border: rgba(19, 112, 53, 0.5);
+  --warning-border: #a16207;
+  --danger-border: #c21111;
+  --info-border: rgba(21, 85, 227, 0.5);
+
   /* These two existed ONLY in the dark :root, so the light theme inherited
      #ffffff and every drag handle in the app rendered white-on-white — 1.09:1
      against --bg-secondary, i.e. an invisible affordance, not merely a
@@ -494,6 +526,7 @@ label:has(input[type="radio"]) {
   --button-hover-bg: #d4d4d4;
   --button-text: #333;
   --button-primary-bg: var(--accent-primary);
+  --button-primary-hover-bg: #4338ca;
   --button-primary-text: white;
 
   --scrollbar-track: #f0f0f0;
@@ -569,6 +602,13 @@ label:has(input[type="radio"]) {
   --info-bg: rgba(100, 149, 237, 0.2);
   --info-text: #6495ed;
 
+  /* Semantic border family: the solid semantic colours, all above 5.5:1 on
+     --bg-secondary. */
+  --success-border: #00ff00;
+  --warning-border: #ffaa00;
+  --danger-border: #ff4444;
+  --info-border: #6495ed;
+
   --input-bg: #111;
   --input-border: #666;
   --input-focus-border: #ffff00;
@@ -577,6 +617,7 @@ label:has(input[type="radio"]) {
   --button-hover-bg: #333;
   --button-text: #fff;
   --button-primary-bg: #ffff00;
+  --button-primary-hover-bg: #ffff88;
   --button-primary-text: #000;
 
   --scrollbar-track: #111;
@@ -593,6 +634,9 @@ label:has(input[type="radio"]) {
    ============================================= */
 
 :root {
+  /* Monospace family (bead xx1cn). Not theme-dependent, so root scope only. */
+  --font-mono: 'JetBrains Mono', ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace;
+
   /* Spacing Scale */
   --space-1: 0.125rem;
   --space-2: 0.25rem;

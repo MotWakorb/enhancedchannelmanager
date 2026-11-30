@@ -26,7 +26,7 @@
   line-height: var(--type-badge-line-height, 1.4);
   padding: 1px 6px;
   border-radius: var(--radius-full, 9999px);
-  background: var(--bg-elevated, rgba(255, 255, 255, 0.06));
+  background: var(--bg-tertiary);
   color: var(--text-secondary, rgba(255, 255, 255, 0.7));
   border: 1px solid var(--border-primary, rgba(255, 255, 255, 0.1));
   white-space: nowrap;

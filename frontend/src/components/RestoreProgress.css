@@ -28,11 +28,11 @@
 }
 
 .restore-progress-icon.is-error {
-  color: var(--status-error, #ef4444);
+  color: var(--danger-text);
 }
 
 .restore-progress-icon.is-complete {
-  color: var(--status-success, #22c55e);
+  color: var(--success);
 }
 
 .restore-progress-title {
@@ -69,7 +69,7 @@
   font-size: 0.875rem;
   color: var(--text-primary);
   background-color: var(--bg-tertiary);
-  border-left: 3px solid var(--status-error, #ef4444);
+  border-left: 3px solid var(--danger-text);
   padding: 0.625rem 0.75rem;
   border-radius: var(--radius-md);
 }

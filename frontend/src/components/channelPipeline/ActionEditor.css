@@ -15,7 +15,7 @@
 }
 
 .action-editor.has-error {
-  border-color: var(--error-color, #dc3545);
+  border-color: var(--danger-border);
 }
 
 /* Reorder Controls */
@@ -246,7 +246,7 @@
 }
 
 .action-input[aria-invalid="true"] {
-  border-color: var(--error-color, #dc3545);
+  border-color: var(--danger-border);
 }
 
 /* Control: body role's SIZE only, authored weight kept. 14px -> 13px. */
@@ -387,7 +387,7 @@
    out-of-range $N reference fails at execution time, so the preview
    flags it instead of rendering literal $N text). */
 .preview-text.preview-error {
-  color: var(--error-color, #dc3545);
+  color: var(--danger-text);
 }
 
 /* Channel Number Start Wrapper */
@@ -421,7 +421,7 @@
   font-size: var(--type-body-size);
   line-height: var(--type-body-line-height);
   font-weight: var(--type-body-weight);
-  color: var(--warning-color, #ffc107);
+  color: var(--warning-text);
 }
 
 /* Status/panel glyph -> --icon-status. 18px -> 18px. */
@@ -436,7 +436,7 @@
   font-size: var(--type-meta-size);
   line-height: var(--type-meta-line-height);
   font-weight: var(--type-meta-weight);
-  color: var(--error-color, #dc3545);
+  color: var(--danger-text);
 }
 
 /* Remove Button */
@@ -462,7 +462,7 @@
 
 .action-remove-btn:hover {
   background: var(--bg-tertiary);
-  color: var(--error-color, #dc3545);
+  color: var(--danger-text);
 }
 
 /* Button/inline-action glyph -> --icon-action. 18px -> 16px. */

@@ -76,7 +76,7 @@
 }
 
 .tag-group-wrapper .delete-group-btn:hover {
-  color: var(--error-text, #ef4444);
+  color: var(--danger-text);
 }
 
 /* Icon-only row action — the glyph IS the affordance, so --icon-action. It had
@@ -223,7 +223,7 @@
   padding: 0.5rem 0.75rem;
   background: var(--error-bg, rgba(239, 68, 68, 0.1));
   border-radius: var(--radius-md);
-  color: var(--error-text, #ef4444);
+  color: var(--danger-text);
   font-size: var(--type-body-size);
   font-weight: var(--type-body-weight);
   line-height: var(--type-body-line-height);
@@ -401,7 +401,7 @@
 }
 
 .tag-delete:hover {
-  color: var(--error-text, #ef4444);
+  color: var(--danger-text);
 }
 
 /* Add Tag Section */

@@ -164,10 +164,18 @@ export async function captureStorageState(browser: Browser): Promise<StorageStat
 export async function openApp(
   browser: Browser,
   storageState: StorageState,
-  viewport?: { width: number; height: number }
+  viewport?: { width: number; height: number },
+  /**
+   * Runs on the new context BEFORE the first navigation, so a stub it installs
+   * answers the very first request. Used by contrast-aa to pin the instance's
+   * data (bead enhancedchannelmanager-wwhhl); a route registered after
+   * `goto('/')` would miss the requests the landing route has already made.
+   */
+  prepare?: (context: BrowserContext) => Promise<void>
 ): Promise<Page> {
   const context = await browser.newContext({ storageState, ...(viewport ? { viewport } : {}) })
   await stubAuthPostureWhenBackendless(context)
+  if (prepare) await prepare(context)
   const page = await context.newPage()
   await page.goto('/', { waitUntil: 'domcontentloaded' })
   // Belt and braces: if the reused state has expired we would land on the

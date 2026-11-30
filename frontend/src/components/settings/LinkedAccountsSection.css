@@ -109,8 +109,8 @@
   gap: 0.25rem;
   padding: 0.375rem 0.75rem;
   background: transparent;
-  color: var(--error-text, #ef4444);
-  border: 1px solid var(--error-border, #ef4444);
+  color: var(--danger-text);
+  border: 1px solid var(--danger-border);
   border-radius: var(--radius-lg);
   font-size: var(--type-body-size);
   cursor: pointer;
@@ -134,7 +134,7 @@
 .only-identity-badge {
   padding: 0.25rem 0.5rem;
   background: var(--warning-bg, rgba(245, 158, 11, 0.1));
-  border: 1px solid var(--warning-border, rgba(245, 158, 11, 0.3));
+  border: 1px solid var(--warning-border);
   color: var(--warning-text, #f59e0b);
   border-radius: var(--radius-md);
   font-size: var(--type-badge-size);

@@ -524,7 +524,8 @@
 }
 
 /* Icon-only row action (edit / delete) — the glyph IS the affordance, so
-   --icon-action, matching `.norm-engine-btn-icon.small` below. Only the
+   --icon-action. Covers the `.small` variant too: it used to carry its own
+   identical rule, redundant since 7bsxj and folded in here by 3vjk2. Only the
    `.small` variant had a rule; the default variant rendered at the base 24px
    (bead enhancedchannelmanager-7bsxj). */
 .norm-engine-btn-icon .material-icons {
@@ -538,10 +539,6 @@
 
 .norm-engine-btn-icon.small {
   padding: 0.25rem;
-}
-
-.norm-engine-btn-icon.small .material-icons {
-  font-size: var(--icon-action);
 }
 
 .norm-engine-btn-icon.danger:hover {

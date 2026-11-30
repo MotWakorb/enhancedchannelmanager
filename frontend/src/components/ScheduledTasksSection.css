@@ -60,8 +60,13 @@
   color: var(--text-muted);
 }
 
-/* Glyph inside a card action button — the --icon-action role. */
-.task-action-icon.material-icons {
+/* Glyph inside a card action button — the --icon-action role.
+   `button` in front lifts this to (0,2,1), above common.css's
+   `.btn-primary|.btn-secondary|.btn-danger|.btn-small .material-icons`
+   (all (0,2,0), --icon-status or smaller). At (0,2,0) it TIED with them and the
+   winner was whichever stylesheet loaded last (bead
+   enhancedchannelmanager-3vjk2, UX-A review). */
+button .task-action-icon.material-icons {
   font-size: var(--icon-action);
 }
 

@@ -10,7 +10,7 @@
   align-items: center;
   justify-content: space-between;
   padding: 0.5rem 0.75rem;
-  border: 1px solid var(--border-color, #3a3a5a);
+  border: 1px solid var(--border-primary);
   border-radius: var(--radius-sm, 4px);
   background: var(--bg-secondary, #252540);
 }
@@ -40,7 +40,7 @@
 }
 
 .stream-profile-create-form {
-  border-top: 1px solid var(--border-color, #3a3a5a);
+  border-top: 1px solid var(--border-primary);
   padding-top: 1rem;
   display: flex;
   flex-direction: column;
