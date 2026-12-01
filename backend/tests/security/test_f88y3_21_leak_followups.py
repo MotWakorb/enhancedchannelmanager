@@ -19,7 +19,9 @@ global exception handler cannot hide a raw ``detail``.
 """
 from __future__ import annotations
 
+import re
 from types import SimpleNamespace
+from urllib.parse import urlsplit
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
@@ -413,7 +415,16 @@ async def test_cloud_target_failure_message_drops_endpoint_userinfo(kind):
 
     assert "alice:Pa55word" not in result["message"], result["message"]
     assert "Pa55word" not in result["message"], result["message"]
-    assert "s3.example.net:9000" in result["message"], result["message"]
+    # The endpoint host and port stay readable. Parse the URL out of the
+    # message and compare its components instead of a substring test.
+    urls = re.findall(r'https?://[^\s"]+', result["message"])
+    assert len(urls) == 1, result["message"]
+    parsed = urlsplit(urls[0])
+    assert parsed.hostname == "s3.example.net", result["message"]
+    assert parsed.port == 9000, result["message"]
+    # The user-info is replaced wholesale by the redaction placeholder.
+    assert parsed.username == "***REDACTED***", result["message"]
+    assert parsed.password is None, result["message"]
 
 
 @pytest.mark.asyncio
@@ -446,7 +457,12 @@ async def test_webdav_failure_message_masks_identity_and_password_keeps_url(kind
 
     assert "davpassf21q" not in result["message"]
     assert "davuserf21q" not in result["message"]
-    assert "https://dav-f21.invalid/remote.php" in result["message"]
+    urls = re.findall(r"https?://\S+", result["message"])
+    assert len(urls) == 1, result["message"]
+    parsed = urlsplit(urls[0])
+    assert (parsed.scheme, parsed.hostname, parsed.path) == (
+        "https", "dav-f21.invalid", "/remote.php"
+    ), result["message"]
 
 
 @pytest.mark.asyncio

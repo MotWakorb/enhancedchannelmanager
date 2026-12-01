@@ -370,38 +370,38 @@ class TestChannelGroupsCovering:
 
     @pytest.mark.asyncio
     async def test_a_list_that_covers_the_account_is_reused(self):
-        from tasks.m3u_refresh import channel_groups_covering
+        import tasks.m3u_refresh as task_module
 
         client = MagicMock()
         client.get_channel_groups = AsyncMock()
         groups = [SPORTS, NEWS]
         account = _account(1, "Prov", [1, 2])
 
-        assert await channel_groups_covering(client, groups, account) is groups
+        assert await task_module.channel_groups_covering(client, groups, account) is groups
         client.get_channel_groups.assert_not_awaited()
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize("given", [None, [SPORTS]])
     async def test_a_missing_or_stale_list_is_fetched(self, given):
-        from tasks.m3u_refresh import channel_groups_covering
+        import tasks.m3u_refresh as task_module
 
         client = MagicMock()
         client.get_channel_groups = AsyncMock(return_value=[SPORTS, NEWS])
 
-        result = await channel_groups_covering(client, given, _account(1, "Prov", [1, 2]))
+        result = await task_module.channel_groups_covering(client, given, _account(1, "Prov", [1, 2]))
 
         assert result == [SPORTS, NEWS]
         client.get_channel_groups.assert_awaited_once()
 
     @pytest.mark.asyncio
     async def test_a_refetch_failure_propagates(self):
-        from tasks.m3u_refresh import channel_groups_covering
+        import tasks.m3u_refresh as task_module
 
         client = MagicMock()
         client.get_channel_groups = AsyncMock(side_effect=RuntimeError("upstream 502"))
 
         with pytest.raises(RuntimeError, match="upstream 502"):
-            await channel_groups_covering(client, [SPORTS], _account(1, "Prov", [1, 2]))
+            await task_module.channel_groups_covering(client, [SPORTS], _account(1, "Prov", [1, 2]))
 
 
 class TestGroupListApiVolume:
