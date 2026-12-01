@@ -303,8 +303,11 @@ text only when its line carries `# local-exception-text: <reason>`; four do
 (plan-store refusals, two id-only drift messages, the YAML date-field
 errors).
 
-Not covered: `routers/tags.py` and `routers/normalization.py` still answer an
-unparseable import with `f"Invalid YAML: {e}"`, the quoted snippet included.
+The tag and normalization imports (`routers/tags.py`,
+`routers/normalization.py`) answered an unparseable body with
+`f"Invalid YAML: {e}"`, the quoted snippet included. They now use
+`yaml_safety.yaml_error_detail` too, pinned by
+`backend/tests/security/test_import_yaml_error_position_only.py`.
 
 ## Persistent log credential URLs
 

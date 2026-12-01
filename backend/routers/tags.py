@@ -20,6 +20,7 @@ from yaml_safety import (
     YamlSafetyError,
     limit_message,
     safe_load_bounded,
+    yaml_error_detail,
 )
 
 logger = logging.getLogger(__name__)
@@ -481,7 +482,9 @@ async def import_tags(request: ImportTagsRequest, _admin=RequireAdminIfEnabled):
         logger.warning("[TAGS] Import refused: %s", e)
         raise HTTPException(status_code=400, detail=limit_message("Tag import", "import", e))
     except yaml.YAMLError as e:
-        raise HTTPException(status_code=400, detail=f"Invalid YAML: {e}")
+        # Problem plus line and column only: the quoted snippet can carry a
+        # credential URL (enhancedchannelmanager-f88y3.5).
+        raise HTTPException(status_code=400, detail=yaml_error_detail(e))
 
     if not isinstance(data, dict) or "tags" not in data:
         raise HTTPException(status_code=400, detail="Missing 'tags' key in YAML")
