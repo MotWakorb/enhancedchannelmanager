@@ -45,6 +45,7 @@ import ast
 
 REDACTORS = frozenset({
     "redact_exception",
+    "redact_exception_text",
     "redact_log_diagnostic",
     "scrub_upstream_error_text",
     "upstream_error_detail",

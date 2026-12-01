@@ -468,11 +468,17 @@ async def test_snapshot_oserror_is_logged_500_and_cleaned(
             )
     # The app scrubs 500 details; the logged record proves the route mapped the
     # OSError itself instead of letting it escape as an unlogged failure.
+    # Since bead f88y3.12 the trace rides in the message, scrubbed
+    # (redact_exception), and never as exc_info, which would re-attach the raw
+    # traceback.
     assert response.status_code == 500
     assert response.json()["detail"] == "Internal server error"
+    logged = [r for r in caplog.records if "saved restore snapshot" in r.getMessage()]
+    assert logged
+    assert all(not r.exc_info for r in logged)
     assert any(
-        "saved restore snapshot" in r.getMessage() and r.exc_info
-        for r in caplog.records
+        "Traceback" in r.getMessage() and "OSError" in r.getMessage()
+        for r in logged
     )
     engine.run_task.assert_not_called()
     assert _snapshot_dirs(private) == []

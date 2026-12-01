@@ -250,6 +250,26 @@ def redact_exception(error: BaseException) -> str:
         return "Exception diagnostic unavailable."
 
 
+def redact_exception_text(error: BaseException) -> str:
+    """Render and scrub one exception's message (``str(error)``), never raising.
+
+    Use it where a log line wants the message without the traceback.
+    ``redact_log_diagnostic(str(error))`` is not equivalent: ``str(error)`` runs
+    before the redactor's own ``try``, so an exception whose ``__str__`` raises
+    escapes the ``except`` block that was logging it
+    (enhancedchannelmanager-f88y3.12). Here it falls back to the type name.
+    """
+    try:
+        text = str(error)
+    except Exception:  # noqa: BLE001 - an unprintable exception must not abort the log line
+        try:
+            name = type(error).__name__
+        except Exception:  # noqa: BLE001 - fail closed
+            name = "Exception"
+        return "%s (message unavailable)" % name
+    return redact_log_diagnostic(text)
+
+
 def _redact_persistent_value(value):
     if isinstance(value, str):
         return _redact_persistent_string(value)

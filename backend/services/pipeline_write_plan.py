@@ -670,9 +670,13 @@ def journal_entries_for_plan(
                 append("merge_stream", entity_id, before.get("name"),
                        {"stream_ids": sorted(old_streams)}, {"stream_id": stream_id},
                        f"Planned pipeline attached stream {stream_id} to channel {entity_id}")
+            # ``stream_ids`` is the ordered list the stream was removed from,
+            # so a rollback can put it back in its place (bead hjtln.9).
+            ordered_before = list(before.get("streams", []) or [])
             for stream_id in sorted(old_streams - new_streams):
                 append("remove_stream", entity_id, before.get("name"),
-                       {"stream_id": stream_id}, {"stream_ids": sorted(new_streams)},
+                       {"stream_id": stream_id, "stream_ids": ordered_before},
+                       {"stream_ids": sorted(new_streams)},
                        f"Planned pipeline removed stream {stream_id} from channel {entity_id}")
             remaining = {key: value for key, value in payload.items() if key != "streams"}
             if remaining:

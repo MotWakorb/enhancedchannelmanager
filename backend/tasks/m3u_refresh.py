@@ -317,18 +317,91 @@ async def capture_m3u_changes(
             get_channel_groups). When None, it is fetched here. Same rationale.
 
     Returns the change set dict if changes were detected, None otherwise.
+    None also covers a capture that did not run: this timestamp was already
+    captured, a refresh is still running, or the capture failed. A caller must
+    not treat None as "this timestamp is captured"; a capture that ran wrote
+    its own snapshot carrying the timestamp.
     """
+    # One capture per account at a time (bead hjtln.13). The refresh task and
+    # the change monitor can both reach here for the same finished refresh;
+    # serialised, the second one sees the first one's snapshot below and stops.
+    async with _capture_lock(account_id):
+        return await _capture_m3u_changes_locked(
+            account_id, account_name, dispatcharr_updated_at,
+            account_data, all_channel_groups,
+        )
+
+
+#: Per-account capture locks. Every caller runs on the app's one event loop.
+_CAPTURE_LOCKS: Dict[int, asyncio.Lock] = {}
+
+
+def _capture_lock(account_id: int) -> asyncio.Lock:
+    lock = _CAPTURE_LOCKS.get(account_id)
+    if lock is None:
+        lock = _CAPTURE_LOCKS[account_id] = asyncio.Lock()
+    return lock
+
+
+def _already_captured(account_id: int, dispatcharr_updated_at: Optional[str]) -> bool:
+    """Whether the latest snapshot already records this refresh's timestamp."""
+    if not dispatcharr_updated_at:
+        return False
+    from database import get_session
+    from models import M3USnapshot
+
+    db = get_session()
+    try:
+        latest = (
+            db.query(M3USnapshot.dispatcharr_updated_at)
+            .filter(M3USnapshot.m3u_account_id == account_id)
+            .order_by(M3USnapshot.snapshot_time.desc(), M3USnapshot.id.desc())
+            .first()
+        )
+    finally:
+        db.close()
+    return latest is not None and latest[0] == dispatcharr_updated_at
+
+
+async def _capture_m3u_changes_locked(
+    account_id: int,
+    account_name: str,
+    dispatcharr_updated_at: Optional[str],
+    account_data: Optional[Dict],
+    all_channel_groups: Optional[list],
+) -> Optional[Dict]:
     from database import get_session
     from m3u_change_detector import M3UChangeDetector
 
     api_client = get_client()
 
     try:
+        # Idempotent per refresh (bead hjtln.13): a timestamp the latest
+        # snapshot already carries was captured, and its digest sent, by
+        # whichever path got here first.
+        if _already_captured(account_id, dispatcharr_updated_at):
+            logger.info(
+                "[M3U-CHANGE] %s: refresh %s already captured, skipping",
+                account_name, dispatcharr_updated_at,
+            )
+            return None
+
         # Get the M3U account - channel_groups contains ALL groups from this M3U source.
         # Prefer caller-supplied data to avoid redundant fetches within a refresh run;
         # fall back to fetching when called standalone (e.g. from the change monitor).
         if account_data is None:
             account_data = await api_client.get_m3u_account(account_id)
+
+        # Never diff a half-imported inventory (bead hjtln.13). The refresh
+        # task only calls this once the refresh has finished; the change
+        # monitor can see an account mid-import. Nothing is recorded, so the
+        # next poll after the refresh finishes captures it in full.
+        if refresh_is_running(account_data):
+            logger.info(
+                "[M3U-CHANGE] %s: a refresh is still %s, deferring capture",
+                account_name, account_data.get("status"),
+            )
+            return None
         account_channel_groups = account_data.get("channel_groups", [])
 
         # Get all channel groups to build ID -> name mapping

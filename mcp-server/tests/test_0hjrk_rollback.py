@@ -230,6 +230,35 @@ class TestRollbackSkippedNumberRestores:
         ) in result[0][0].text
 
     @pytest.mark.asyncio
+    async def test_streams_not_put_back_are_named(self):
+        """Bead hjtln.9: a stream the run removed that the rollback could
+        not put back (deleted upstream since the run) is named."""
+        from tools.channel_pipeline import register
+        from mcp.server.fastmcp import FastMCP
+
+        mcp = FastMCP("test")
+        register(mcp)
+
+        mock_client = _make_ecm_client_mock(call_endpoint={
+            "success": True, "execution_id": 9,
+            "entities_removed": 0, "entities_restored": 1,
+            "streams_not_restored": [
+                {"channelId": 3, "channelName": "CNN", "streamId": 30,
+                 "reason": "stream_deleted"},
+                {"channelId": 4, "channelName": None, "streamId": 41,
+                 "reason": "restore_failed"},
+            ],
+        })
+
+        with patch("tools.channel_pipeline.get_ecm_client", return_value=mock_client):
+            result = await mcp.call_tool("rollback_channel_pipeline", {"execution_id": 9})
+
+        text = result[0][0].text
+        assert "2 stream(s) the run removed were not put back:" in text
+        assert "CNN (#3): stream 30 no longer exists in Dispatcharr" in text
+        assert "Channel 4 (#4): stream 41 could not be written back" in text
+
+    @pytest.mark.asyncio
     async def test_no_skip_section_when_nothing_was_skipped(self):
         from tools.channel_pipeline import register
         from mcp.server.fastmcp import FastMCP

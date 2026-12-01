@@ -321,6 +321,60 @@ EDITMODE_JOURNAL_ADDED_FILES = frozenset(
 )
 
 
+INTEGRITY_LOGGING_CHANGED_FILES = frozenset(
+    {
+        *VERSION_TOUCHPOINTS,
+        "backend/channel_pipeline_engine.py",
+        "backend/log_utils.py",
+        "backend/routers/channel_pipeline.py",
+        "backend/services/pipeline_write_plan.py",
+        "backend/tasks/m3u_change_monitor.py",
+        "backend/tasks/m3u_refresh.py",
+        "frontend/src/components/channelPipeline/ChannelPipelineTab.test.tsx",
+        "frontend/src/components/channelPipeline/ChannelPipelineTab.tsx",
+        "frontend/src/types/channelPipeline.ts",
+        "mcp-server/tests/test_0hjrk_rollback.py",
+        "mcp-server/tools/channel_pipeline.py",
+    }
+)
+
+
+def _before_integrity_logging(manifest):
+    key = "integrity_logging_update"
+    update = manifest[key]
+    assert update["base_commit"] == "bc0b55bc6942e2b586293fa1e5f62d392f1c8b00"
+    assert update["bead"] == "enhancedchannelmanager-hjtln.9"
+    assert update["version"] == "0.18.2-0131"
+    assert update["previous_manifest_sha256"] == (
+        "4b81166c84a8c215485edbccbf457c27b7827210762b8ef75b0da122ad205b87"
+    )
+    assert update["added_files"] == []
+    assert set(update["changed_files"]) == INTEGRITY_LOGGING_CHANGED_FILES
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1155
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_integrity_logging_update_preserves_exact_prior_manifest(verifier):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_integrity_logging(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert result["integrity_logging_update"] == manifest["integrity_logging_update"]
+
+
 COMBINED_BATCH_CHANGED_FILES = frozenset(
     {
         *VERSION_TOUCHPOINTS,
@@ -374,6 +428,7 @@ COMBINED_BATCH_ADDED_FILES = frozenset(
 
 
 def _before_combined_batch(manifest):
+    manifest = _before_integrity_logging(manifest)
     key = "combined_batch_update"
     update = manifest[key]
     assert update["base_commit"] == "0e9b6de12b2f22ff3371f3a086a1bdfeb67de944"

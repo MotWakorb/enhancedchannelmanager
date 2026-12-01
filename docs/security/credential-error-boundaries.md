@@ -363,8 +363,26 @@ reports any other call that receives an exception whole, unless it is a
 redactor, a logger, a type inspection or a same-module function. Each such
 call needs `# exception-handoff: <reason>`. In `routers/backup.py` three do;
 all are `BackupNotRestorableError`, which reads only a limit or a type name.
-The handoff check runs on `routers/backup.py` only so far. The 3hob5 LOG guard
-is not yet applied to this router; it reports 49 hits on 44 log lines there.
+The handoff check runs on `routers/backup.py` only so far.
+
+The 3hob5 LOG guard now runs over this router too (bead
+`enhancedchannelmanager-f88y3.12`,
+`backend/tests/security/test_f88y3_12_backup_log_redaction.py`). It reported
+51 hits across 46 log calls: 40 calls passing a bare exception argument
+(sqlite errors from the journal.db scrub, the alert-method and account
+capture, merge and carry-over, and OS errors from temp and snapshot handling)
+and six `logger.exception` calls, five of which also passed the exception
+bare. The 40 now log `redact_exception_text(e)` and the six
+`logger.error(..., redact_exception(e))`. No log line needed an exemption.
+
+`redact_exception_text` (in `log_utils`) is the message-only counterpart of
+`redact_exception`. Prefer it to `redact_log_diagnostic(str(e))`: there
+`str(e)` runs before the redactor's own `try`, so an exception whose
+`__str__` raises escapes the `except` block that was logging it. The helper
+falls back to `<TypeName> (message unavailable)`.
+
+The shared log guard also flags an exception passed as the message itself
+(`logger.error(e)`, `logger.error(msg=e)`), not only as a later argument.
 
 ## Persistent log credential URLs
 
