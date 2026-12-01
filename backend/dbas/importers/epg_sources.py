@@ -86,6 +86,7 @@ from dbas.restore_contracts import (
     SkipReason,
 )
 from dispatcharr_client import DispatcharrClient
+from log_utils import redact_exception_text
 
 logger = logging.getLogger(__name__)
 
@@ -347,7 +348,9 @@ async def import_epg_sources(
     try:
         existing = await client.get_epg_sources()
     except Exception as exc:
-        logger.warning("[DBAS-EPG] Could not list existing EPG sources: %s", exc)
+        logger.warning(
+            "[DBAS-EPG] Could not list existing EPG sources: %s", redact_exception_text(exc)
+        )
         existing = []
     existing_by_identity = _existing_by_identity(existing)
 
@@ -592,7 +595,7 @@ async def wait_for_epg_downloads(
             logger.warning(
                 "[DBAS-EPG] EPG download trigger failed for source id=%s: %s",
                 source_id,
-                exc,
+                redact_exception_text(exc),
             )
 
         # Stage 2 — bounded poll; check first, sleep between polls.
@@ -605,7 +608,9 @@ async def wait_for_epg_downloads(
                 source = await get_source_fn(source_id)
             except Exception as exc:  # noqa: BLE001 - a probe error is a non-terminal poll
                 logger.warning(
-                    "[DBAS-EPG] EPG source probe failed for id=%s: %s", source_id, exc
+                    "[DBAS-EPG] EPG source probe failed for id=%s: %s",
+                    source_id,
+                    redact_exception_text(exc),
                 )
                 source = None
             if isinstance(source, dict):

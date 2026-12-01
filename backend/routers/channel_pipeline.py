@@ -32,7 +32,7 @@ from auth.dependencies import require_authenticated_human_admin
 from concurrency import run_cpu_bound
 from database import get_session
 from dispatcharr_client import get_client
-from log_utils import redact_exception, redact_log_diagnostic
+from log_utils import redact_exception, redact_exception_text, redact_log_diagnostic
 from services.dedup_matcher import (
     NameCleanMode,
     is_admissible,
@@ -5436,7 +5436,7 @@ async def _fetch_all_channels(client) -> tuple[list[dict], dict]:
                     logger.warning(
                         "[AUTO-CREATE] Debug bundle: channel page %d gave up after "
                         "%d attempts; skipping (bundle will be partial): %s",
-                        p, _DEBUG_BUNDLE_FETCH_RETRIES, page_results,
+                        p, _DEBUG_BUNDLE_FETCH_RETRIES, redact_exception_text(page_results),
                     )
                     continue
                 channels.extend(page_results)

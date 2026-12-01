@@ -13,6 +13,7 @@ from typing import Callable, Optional, Dict
 from cache import get_cache
 from config import get_settings, save_settings
 from dispatcharr_client import get_client
+from log_utils import redact_exception_text
 from task_scheduler import TaskScheduler, TaskResult, ScheduleConfig, ScheduleType
 from task_registry import register_task
 from tasks.m3u_digest import send_immediate_digest
@@ -309,7 +310,10 @@ async def capture_m3u_changes(
     Args:
         account_id: The M3U account ID
         account_name: The account name (for logging)
-        dispatcharr_updated_at: Dispatcharr's updated_at timestamp (for change monitoring)
+        dispatcharr_updated_at: Dispatcharr's updated_at timestamp (for change monitoring).
+            Keys the already-captured check; the snapshot itself is tagged
+            with the timestamp of the account read the data was pulled
+            against, which can be newer (review F-C on bead hjtln.18).
         account_data: Pre-fetched M3U account dict (from get_m3u_account). When
             None, it is fetched here. Lets a caller that already has the account
             (e.g. the refresh task) avoid a redundant fetch.
@@ -318,9 +322,15 @@ async def capture_m3u_changes(
 
     Returns the change set dict if changes were detected, None otherwise.
     None also covers a capture that did not run: this timestamp was already
-    captured, a refresh is still running, or the capture failed. A caller must
-    not treat None as "this timestamp is captured"; a capture that ran wrote
-    its own snapshot carrying the timestamp.
+    captured, or the account's inventory was not safe to diff (a refresh was
+    running or in error, before or after the stream pull). A caller must not
+    treat None as "this timestamp is captured"; a capture that ran wrote its
+    own snapshot carrying the timestamp.
+
+    A failure RAISES (bead hjtln.18), so the caller can count it and back off;
+    it used to be logged here and returned as None, indistinguishable from "no
+    changes". Nothing is written on failure: the snapshot and its change log
+    commit together or not at all, so the next capture retries this refresh.
     """
     # One capture per account at a time (bead hjtln.13). The refresh task and
     # the change monitor can both reach here for the same finished refresh;
@@ -363,6 +373,41 @@ def _already_captured(account_id: int, dispatcharr_updated_at: Optional[str]) ->
     return latest is not None and latest[0] == dispatcharr_updated_at
 
 
+#: Consecutive captures per account that ran but recorded nothing because the
+#: inventory was unsafe to diff: discarded after the pull, or deferred for an
+#: ``error`` status (review F-B on bead hjtln.18). Reset by a capture that
+#: records a snapshot. A running refresh is not counted here; the change
+#: monitor warns about a status stuck at fetching/parsing separately.
+_UNCAPTURED_STREAKS: Dict[int, int] = {}
+
+
+def uncaptured_streak(account_id: int) -> int:
+    """How many captures of this account in a row recorded nothing as unsafe."""
+    return _UNCAPTURED_STREAKS.get(account_id, 0)
+
+
+def _note_uncaptured(account_id: int) -> None:
+    _UNCAPTURED_STREAKS[account_id] = _UNCAPTURED_STREAKS.get(account_id, 0) + 1
+
+
+def _inventory_unsafe_to_diff(account: dict) -> Optional[str]:
+    """The status that makes this account's inventory unsafe to diff, or None.
+
+    A running refresh (``fetching``/``parsing``) is rewriting the inventory.
+    ``error`` is DEFAULTED unsafe too (bead hjtln.18, PO to review): in
+    Dispatcharr 9914e65 (``apps/m3u/tasks.py``) the parse step commits stream
+    batches as it goes, while marking unseen streams stale and cleaning them up
+    only runs after every batch; the error handler saves just ``status`` and
+    ``last_message``. An account in ``error`` can therefore hold a partly
+    imported inventory. The next successful refresh moves ``updated_at`` and
+    is captured then.
+    """
+    status = account.get("status")
+    if refresh_is_running(account) or status == "error":
+        return status
+    return None
+
+
 async def _capture_m3u_changes_locked(
     account_id: int,
     account_name: str,
@@ -375,125 +420,154 @@ async def _capture_m3u_changes_locked(
 
     api_client = get_client()
 
-    try:
-        # Idempotent per refresh (bead hjtln.13): a timestamp the latest
-        # snapshot already carries was captured, and its digest sent, by
-        # whichever path got here first.
-        if _already_captured(account_id, dispatcharr_updated_at):
-            logger.info(
-                "[M3U-CHANGE] %s: refresh %s already captured, skipping",
-                account_name, dispatcharr_updated_at,
-            )
-            return None
-
-        # Get the M3U account - channel_groups contains ALL groups from this M3U source.
-        # Prefer caller-supplied data to avoid redundant fetches within a refresh run;
-        # fall back to fetching when called standalone (e.g. from the change monitor).
-        if account_data is None:
-            account_data = await api_client.get_m3u_account(account_id)
-
-        # Never diff a half-imported inventory (bead hjtln.13). The refresh
-        # task only calls this once the refresh has finished; the change
-        # monitor can see an account mid-import. Nothing is recorded, so the
-        # next poll after the refresh finishes captures it in full.
-        if refresh_is_running(account_data):
-            logger.info(
-                "[M3U-CHANGE] %s: a refresh is still %s, deferring capture",
-                account_name, account_data.get("status"),
-            )
-            return None
-        account_channel_groups = account_data.get("channel_groups", [])
-
-        # Get all channel groups to build ID -> name mapping
-        if all_channel_groups is None:
-            all_channel_groups = await api_client.get_channel_groups()
-        group_lookup = {
-            g["id"]: g["name"]
-            for g in all_channel_groups
-        }
-
-        # Build set of enabled group names (stream names are only captured for these).
-        enabled_group_names = set()
-        for acg in account_channel_groups:
-            group_id = acg.get("channel_group")
-            if group_id and group_id in group_lookup and acg.get("enabled", False):
-                enabled_group_names.add(group_lookup[group_id])
-
-        # Single bulk paginated pull replaces BOTH the per-group count probes
-        # (get_stream_groups_with_counts) AND the per-group get_streams loop.
-        # Counts come from every group; names only for enabled groups (capped).
+    # Idempotent per refresh (bead hjtln.13): a timestamp the latest
+    # snapshot already carries was captured, and its digest sent, by
+    # whichever path got here first.
+    if _already_captured(account_id, dispatcharr_updated_at):
         logger.info(
-            "[M3U-CHANGE] Bulk-pulling streams for account %s (%s): %s enabled groups",
-            account_id, account_name, len(enabled_group_names),
+            "[M3U-CHANGE] %s: refresh %s already captured, skipping",
+            account_name, dispatcharr_updated_at,
         )
-        stream_count_lookup, stream_names_by_group = await get_streams_grouped(
-            api_client, account_id, group_lookup, enabled_group_names
-        )
-
-        logger.info("[M3U-CHANGE] Captured stream names for %s groups", len(stream_names_by_group))
-
-        # Match up: for each group in this M3U account, get name and stream count
-        current_groups = []
-        total_streams = 0
-
-        for acg in account_channel_groups:
-            group_id = acg.get("channel_group")
-            if group_id and group_id in group_lookup:
-                group_name = group_lookup[group_id]
-                # Get stream count if available (only for enabled groups), otherwise 0.
-                # NOTE (enhancedchannelmanager-05h8w): stream_count MUST stay
-                # sourced from the post-refresh bulk pull (stream_count_lookup
-                # from get_streams_grouped). The start-of-run accounts list is
-                # PRE-refresh (stale counts) and detail-endpoint count seeding
-                # is unconfirmed — only ``enabled``/``is_stale`` are taken from
-                # channel_groups[], which are authoritative.
-                stream_count = stream_count_lookup.get(group_name, 0)
-                enabled = acg.get("enabled", False)
-                is_stale = acg.get("is_stale", False)
-                current_groups.append({
-                    "name": group_name,
-                    "stream_count": stream_count,
-                    "enabled": enabled,
-                    "is_stale": is_stale,
-                })
-                total_streams += stream_count
-
-        logger.info(
-            "[M3U-CHANGE] Capturing state for account %s (%s): %s groups, %s streams (all groups from M3U)",
-            account_id, account_name, len(current_groups), total_streams
-        )
-
-        # Use change detector to compare and persist
-        db = get_session()
-        try:
-            detector = M3UChangeDetector(db)
-            change_set = detector.detect_changes(
-                m3u_account_id=account_id,
-                current_groups=current_groups,
-                current_total_streams=total_streams,
-                stream_names_by_group=stream_names_by_group,
-                dispatcharr_updated_at=dispatcharr_updated_at,
-            )
-
-            if change_set.has_changes:
-                # Persist the changes
-                detector.persist_changes(change_set)
-                logger.info(
-                    "[M3U-CHANGE] Detected and persisted changes for %s: +%s groups, -%s groups, +%s streams, -%s streams",
-                    account_name, len(change_set.groups_added), len(change_set.groups_removed),
-                    sum(s.count for s in change_set.streams_added),
-                    sum(s.count for s in change_set.streams_removed)
-                )
-                return change_set.to_dict()
-            else:
-                logger.debug("[M3U-CHANGE] No changes detected for %s", account_name)
-                return None
-        finally:
-            db.close()
-
-    except Exception as e:
-        logger.error("[M3U-CHANGE] Failed to capture changes for %s: %s", account_name, e)
         return None
+
+    # Get the M3U account - channel_groups contains ALL groups from this M3U source.
+    # Prefer caller-supplied data to avoid redundant fetches within a refresh run;
+    # fall back to fetching when called standalone (e.g. from the change monitor).
+    if account_data is None:
+        account_data = await api_client.get_m3u_account(account_id)
+
+    # Never diff a half-imported inventory (beads hjtln.13, hjtln.18). The
+    # refresh task only calls this once the refresh has finished; the change
+    # monitor can see an account mid-import. Nothing is recorded, so the
+    # next poll after the refresh finishes captures it in full.
+    unsafe_status = _inventory_unsafe_to_diff(account_data)
+    if unsafe_status is not None:
+        logger.info(
+            "[M3U-CHANGE] %s: account status is %s, deferring capture",
+            account_name, unsafe_status,
+        )
+        if not refresh_is_running(account_data):
+            _note_uncaptured(account_id)  # an ``error`` deferral (review F-B)
+        return None
+    pulled_from_timestamp = account_refresh_timestamp(account_data)
+    account_channel_groups = account_data.get("channel_groups", [])
+
+    # Get all channel groups to build ID -> name mapping
+    if all_channel_groups is None:
+        all_channel_groups = await api_client.get_channel_groups()
+    group_lookup = {
+        g["id"]: g["name"]
+        for g in all_channel_groups
+    }
+
+    # Build set of enabled group names (stream names are only captured for these).
+    enabled_group_names = set()
+    for acg in account_channel_groups:
+        group_id = acg.get("channel_group")
+        if group_id and group_id in group_lookup and acg.get("enabled", False):
+            enabled_group_names.add(group_lookup[group_id])
+
+    # Single bulk paginated pull replaces BOTH the per-group count probes
+    # (get_stream_groups_with_counts) AND the per-group get_streams loop.
+    # Counts come from every group; names only for enabled groups (capped).
+    logger.info(
+        "[M3U-CHANGE] Bulk-pulling streams for account %s (%s): %s enabled groups",
+        account_id, account_name, len(enabled_group_names),
+    )
+    stream_count_lookup, stream_names_by_group = await get_streams_grouped(
+        api_client, account_id, group_lookup, enabled_group_names
+    )
+
+    logger.info("[M3U-CHANGE] Captured stream names for %s groups", len(stream_names_by_group))
+
+    # The pull is long, and a refresh can start (or start and finish) while
+    # it runs (bead hjtln.18). Read the account again: if a refresh is now
+    # running or in error, or the timestamp moved, the pulled pages may mix
+    # two inventories. Discard them without recording anything; the next
+    # capture of the new timestamp sees the whole of it.
+    after_pull = await api_client.get_m3u_account(account_id)
+    unsafe_status = _inventory_unsafe_to_diff(after_pull)
+    moved_to = account_refresh_timestamp(after_pull)
+    if unsafe_status is not None or moved_to != pulled_from_timestamp:
+        logger.info(
+            "[M3U-CHANGE] %s: the account changed during the stream pull "
+            "(status %s, timestamp %s -> %s), discarding this capture",
+            account_name, after_pull.get("status"), pulled_from_timestamp, moved_to,
+        )
+        _note_uncaptured(account_id)
+        return None
+
+    # Match up: for each group in this M3U account, get name and stream count
+    current_groups = []
+    total_streams = 0
+
+    for acg in account_channel_groups:
+        group_id = acg.get("channel_group")
+        if group_id and group_id in group_lookup:
+            group_name = group_lookup[group_id]
+            # Get stream count if available (only for enabled groups), otherwise 0.
+            # NOTE (enhancedchannelmanager-05h8w): stream_count MUST stay
+            # sourced from the post-refresh bulk pull (stream_count_lookup
+            # from get_streams_grouped). The start-of-run accounts list is
+            # PRE-refresh (stale counts) and detail-endpoint count seeding
+            # is unconfirmed — only ``enabled``/``is_stale`` are taken from
+            # channel_groups[], which are authoritative.
+            stream_count = stream_count_lookup.get(group_name, 0)
+            enabled = acg.get("enabled", False)
+            is_stale = acg.get("is_stale", False)
+            current_groups.append({
+                "name": group_name,
+                "stream_count": stream_count,
+                "enabled": enabled,
+                "is_stale": is_stale,
+            })
+            total_streams += stream_count
+
+    logger.info(
+        "[M3U-CHANGE] Capturing state for account %s (%s): %s groups, %s streams (all groups from M3U)",
+        account_id, account_name, len(current_groups), total_streams
+    )
+
+    # Snapshot and change log commit in ONE transaction (bead hjtln.18). The
+    # snapshot carries the refresh's timestamp, which is what marks the
+    # refresh captured; committing it ahead of a change log that then failed
+    # to write lost that refresh's changes for good.
+    db = get_session()
+    try:
+        detector = M3UChangeDetector(db)
+        change_set = detector.detect_changes(
+            m3u_account_id=account_id,
+            current_groups=current_groups,
+            current_total_streams=total_streams,
+            stream_names_by_group=stream_names_by_group,
+            # The timestamp the data was pulled against (review F-C). The
+            # change monitor passes the account LIST's timestamp, which is
+            # older when a refresh finished between the list and the read
+            # above; tagging the newer data with it would make the monitor
+            # capture the same inventory again.
+            dispatcharr_updated_at=pulled_from_timestamp,
+            commit=False,
+        )
+        if change_set.has_changes:
+            detector.persist_changes(change_set, commit=False)
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    finally:
+        db.close()
+    _UNCAPTURED_STREAKS.pop(account_id, None)
+
+    if not change_set.has_changes:
+        logger.debug("[M3U-CHANGE] No changes detected for %s", account_name)
+        return None
+    logger.info(
+        "[M3U-CHANGE] Detected and persisted changes for %s: +%s groups, -%s groups, +%s streams, -%s streams",
+        account_name, len(change_set.groups_added), len(change_set.groups_removed),
+        sum(s.count for s in change_set.streams_added),
+        sum(s.count for s in change_set.streams_removed)
+    )
+    return change_set.to_dict()
 
 
 def _advance_refresh_watermark() -> None:
@@ -769,13 +843,22 @@ class M3URefreshTask(TaskScheduler):
                     # account + the run-level channel-group list to avoid
                     # redundant fetches inside capture_m3u_changes.
                     self._set_progress(current_item=f"Capturing changes for {account_name}...")
-                    change_set = await capture_m3u_changes(
-                        account_id,
-                        account_name,
-                        dispatcharr_updated_at=account_refresh_timestamp(wait.account),
-                        account_data=wait.account,
-                        all_channel_groups=all_channel_groups,
-                    )
+                    try:
+                        change_set = await capture_m3u_changes(
+                            account_id,
+                            account_name,
+                            dispatcharr_updated_at=account_refresh_timestamp(wait.account),
+                            account_data=wait.account,
+                            all_channel_groups=all_channel_groups,
+                        )
+                    except Exception as e:  # noqa: BLE001 - the refresh itself succeeded
+                        # Nothing was recorded for this timestamp, so the
+                        # change monitor retries the capture (bead hjtln.18).
+                        logger.warning(
+                            "[%s] Change capture failed for %s; the change monitor will retry it: %s",
+                            self.task_id, account_name, redact_exception_text(e),
+                        )
+                        change_set = None
                     if change_set:
                         # Capture now records the FINISHED account's timestamp,
                         # which is what the change monitor compares against, so

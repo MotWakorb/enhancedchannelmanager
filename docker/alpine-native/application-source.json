@@ -741,7 +741,7 @@
     {
       "executable": false,
       "path": "backend/config.py",
-      "sha256": "150fb019d32e7ab4747447a4b6cb718733bc77af8f0270eea428bd9727bb29cb",
+      "sha256": "5262107d2a9eda7d3c4bee125b0255f9dee975e7318f973d260d67f0fe908ef0",
       "type": "file"
     },
     {
@@ -771,7 +771,7 @@
     {
       "executable": false,
       "path": "backend/database.py",
-      "sha256": "90091f2c8cc8b1a48a74a5b215a7c47f4bef3062f738697ac3ac32b78b76b84c",
+      "sha256": "1b86c1a5dd55c8cc18ae6888b25e16b1242659901b1c0953c4a8ec82788ee079",
       "type": "file"
     },
     {
@@ -840,7 +840,7 @@
     {
       "executable": false,
       "path": "backend/dbas/importers/channels.py",
-      "sha256": "5d6bad25c387ed41dc92df161af1a7aa79f9d8f4c1aac469e98b87eb3ef7dc99",
+      "sha256": "47019bb5c60c784e8f2bca4b9133695fcb530e06714886a4cbaf9b410f07afb1",
       "type": "file"
     },
     {
@@ -852,43 +852,43 @@
     {
       "executable": false,
       "path": "backend/dbas/importers/epg_sources.py",
-      "sha256": "a9d0970416599c7cfcb16555aa312fdfa9c2666d75fc1bcbf0a23adfc983cbf4",
+      "sha256": "fc2fc1dc3b50f97029610849896128e9ba916d9cbb3eb0da008b03441d91a512",
       "type": "file"
     },
     {
       "executable": false,
       "path": "backend/dbas/importers/groups_profiles.py",
-      "sha256": "3e8dae142489fda063880270b88f013061cc774add19a2634413659ba9274313",
+      "sha256": "b271eaff4e160e5dd1b11ee802d93cfd6a25e536397d39c082e7e382e20547e0",
       "type": "file"
     },
     {
       "executable": false,
       "path": "backend/dbas/importers/logos.py",
-      "sha256": "1cb4e3bd51d9d8733563dc520321542b62d34b434d1bf9c36027b59a8cc398eb",
+      "sha256": "f40808eb4ca7eef9fe9423e11821e0bccb831a1f259854447265d5a8482fcfad",
       "type": "file"
     },
     {
       "executable": false,
       "path": "backend/dbas/importers/m3u_accounts.py",
-      "sha256": "aa5aedeeb5e2fb149bbdde9917a2b9298e9298fc6aa638f4ab3154a07a4baa44",
+      "sha256": "4a8016b5e813238123eba81fe325baca73378dbff60c19eaacd1e7fc7cdf2313",
       "type": "file"
     },
     {
       "executable": false,
       "path": "backend/dbas/importers/settings_agents.py",
-      "sha256": "39fa10d0758118d47d212e0614af01b6cfa3868d345ae5d266d4dcf238bdeca9",
+      "sha256": "e35b014af72f1ba76a7d8f295e8e6c9c0d38338e5e92cc0f8c3449989bad1a97",
       "type": "file"
     },
     {
       "executable": false,
       "path": "backend/dbas/importers/users.py",
-      "sha256": "f18aea75e66949d836109ba9a14cb90b07ae2bd17642772725efd0cf5021cf6f",
+      "sha256": "d9f52964754679e62f620e7da116ecd1b00bffbedf9daaa8beff9ce0fcdf4972",
       "type": "file"
     },
     {
       "executable": false,
       "path": "backend/dbas/placeholder_rebind.py",
-      "sha256": "bc4070e55e639b6c47b54dc6c3033951231bd98fc1398b9c81b6e84590837652",
+      "sha256": "e772fd84f21f55a5b877b27a1c3d856405d462d9dc3cb7198876c6f18e5cdd4e",
       "type": "file"
     },
     {
@@ -936,7 +936,7 @@
     {
       "executable": false,
       "path": "backend/dispatcharr_client.py",
-      "sha256": "a36d93d099368c9150db9deef29ce93ac01bc394bce1a4f7e8221dce36fa117b",
+      "sha256": "e961554e6e9412287459955997600e0f71207c227dedba8d4ab8bd4b9ea6aa86",
       "type": "file"
     },
     {
@@ -1014,7 +1014,7 @@
     {
       "executable": false,
       "path": "backend/m3u_change_detector.py",
-      "sha256": "240d30e82c92cbd8f8c87b9e7408ed1fa5700338cc7d139839879ecea7ecf2b8",
+      "sha256": "71eac28f4b145bf8b8e8c0051e58084e8ba52596b4e780a98c29fdc09d5fcd47",
       "type": "file"
     },
     {
@@ -1032,7 +1032,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "a532425c1931cfd0d52c211f21b5cdf584fe52694b3707f9eebcff378bebb658",
+      "sha256": "8e16bff16ddbd860f8c4b390d156f13c5ae4ad7cd1319e73ddb6c75d80ede8d7",
       "type": "file"
     },
     {
@@ -1044,7 +1044,7 @@
     {
       "executable": false,
       "path": "backend/media_connection_errors.py",
-      "sha256": "7f65baebe02cae6e23c66978fc2e375f8af6e9b9972492bd945432f0f0004f81",
+      "sha256": "7d09323b03322502eceb57a6d466c90309a3e1bb218426f541707d096505a1d1",
       "type": "file"
     },
     {
@@ -1068,7 +1068,7 @@
     {
       "executable": false,
       "path": "backend/notification_migration.py",
-      "sha256": "bc5ebac3626f1d4aee3fff79df313ed5f862d2c2918745b24b32b2353eb2c147",
+      "sha256": "b21ba1947547598396f517f814afa70b3bbe298445d9e22b7c57df9182f8cc36",
       "type": "file"
     },
     {
@@ -1176,7 +1176,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "e072a1c7d8b33d1731b2c30e6260e910eff12fead997b3eaa6b01dcb70aad82b",
+      "sha256": "69990df96401e19c89743440f94d46fa4e9e7aeac60a5a68fbb8380cea540116",
       "type": "file"
     },
     {
@@ -1194,13 +1194,13 @@
     {
       "executable": false,
       "path": "backend/routers/channel_pipeline.py",
-      "sha256": "d235428eb27cbade23a8a35c6cc73819b36dd6e230139bfad65cf56216be79b6",
+      "sha256": "4045263459d637b10c7f0939d22c25880826fa36c03113a93d334724506087f4",
       "type": "file"
     },
     {
       "executable": false,
       "path": "backend/routers/channels.py",
-      "sha256": "61c02ec5d4b5b2d658252c8afc64a0a3fcaebf682e58a7d6ba56ae99c85c953a",
+      "sha256": "e9fde7181e5d3ce1ada897d45bb8ab69722c570e33a9babb77ce5f7247480b17",
       "type": "file"
     },
     {
@@ -1266,7 +1266,7 @@
     {
       "executable": false,
       "path": "backend/routers/m3u.py",
-      "sha256": "1a173038e8a696366db619e169607eb9391ba54243eb4572cb315077ef3759d6",
+      "sha256": "c702fdbe1bfb82392788031f7abfb88a1fa071fdcd7a828d87e76afa3c4ce38b",
       "type": "file"
     },
     {
@@ -1596,7 +1596,7 @@
     {
       "executable": false,
       "path": "backend/task_engine.py",
-      "sha256": "fbc8af3029b1d8cb1e1b6572fe17775d1e093fdf3ee56f557e4bc39c836792a0",
+      "sha256": "f779f85d920c0a0eb4b60217ccf301773da0d7b7f1fe79c1a178db6a05861a43",
       "type": "file"
     },
     {
@@ -1608,7 +1608,7 @@
     {
       "executable": false,
       "path": "backend/task_scheduler.py",
-      "sha256": "3ef854d2a79a1d1ef07d078c302851449d274170d14c85362477abe091a0260f",
+      "sha256": "abdf908dd23cfb649267e1a76cd45aa4fc3beb4075604791f965950234ddf5aa",
       "type": "file"
     },
     {
@@ -1638,19 +1638,19 @@
     {
       "executable": false,
       "path": "backend/tasks/dbas_backup.py",
-      "sha256": "54697c70920c171731a2d2c6a886f73e612b4306200440985b0c080824a39cd7",
+      "sha256": "833dcff863eafaf05b84aa02d7f2985eaf8d1cd812ddbf11fa93da33bdfee145",
       "type": "file"
     },
     {
       "executable": false,
       "path": "backend/tasks/dbas_restore.py",
-      "sha256": "b47a9d62c48c8474cf24870b2f715d63221dc6c001d059d9367806222087e0b1",
+      "sha256": "b69694639a8a980d10f2097148f918b69bff00901f8794d880e12e1515e6a267",
       "type": "file"
     },
     {
       "executable": false,
       "path": "backend/tasks/dbas_sync.py",
-      "sha256": "d00fad02550b510c861e2e4bc9bd4fbe32261225a29b3e0560d8333d7119d511",
+      "sha256": "0b88d056f7431c391422b0b03205f2952af448754a58fb81e57845071f2718a1",
       "type": "file"
     },
     {
@@ -1698,7 +1698,7 @@
     {
       "executable": false,
       "path": "backend/tasks/m3u_change_monitor.py",
-      "sha256": "a4827601dac1510fbed1237212d71be2cabe6f765742f4d7bf0db4b31d9609a1",
+      "sha256": "542f5736ef3aa789c25df0f5871154d1fd31ee0138ab820d9e38c94e784f0c39",
       "type": "file"
     },
     {
@@ -1710,7 +1710,7 @@
     {
       "executable": false,
       "path": "backend/tasks/m3u_refresh.py",
-      "sha256": "11b3c9df9e15dec9475b678088682222b3daad440f193e788a5fabae5fddfced",
+      "sha256": "db6cdd5c9a9b61dd9b46395c3714c75d878992dd88cf1bf22a0fd7971bb0f5fb",
       "type": "file"
     },
     {
@@ -1746,7 +1746,7 @@
     {
       "executable": false,
       "path": "backend/tasks/yaml_backup.py",
-      "sha256": "31ad51b7b1b84244aef821296f3bd4e5325ae637b96239a5eb68ee472d03b343",
+      "sha256": "d9b8c17ad2770256aeeeb341592a5776c489b730a93023fc514417bfdd1e62b1",
       "type": "file"
     },
     {
@@ -1884,7 +1884,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "448c5470480b57bfb33ff48a5fe77852c3203480277c23e8aa052a828b445446",
+      "sha256": "9753e069060ff8061360d7362ca10d6c343cd59e8a0300acd927d427c113371d",
       "type": "file"
     },
     {
@@ -8450,5 +8450,43 @@
     "previous_manifest_sha256": "4b81166c84a8c215485edbccbf457c27b7827210762b8ef75b0da122ad205b87",
     "scope": "Pipeline rollback and M3U change-capture integrity, and backup.py log redaction: rolling back a planned Channel Pipeline run puts back the streams it removed, reads every journal page and reports streams it could not restore (enhancedchannelmanager-hjtln.9); M3U change capture runs once per finished refresh and a failed capture leaves the snapshot alone (enhancedchannelmanager-hjtln.13); routers/backup.py logs scrub exception text through redact_exception_text and redact_exception (enhancedchannelmanager-f88y3.12); the version touchpoints move; the docs, the CHANGELOG and the SBOM are outside the inventoried trees.",
     "version": "0.18.2-0131"
+  },
+  "capture_redaction_update": {
+    "added_files": [],
+    "base_commit": "9c265f548905e742ebbab58538a22cb0edbcf307",
+    "bead": "enhancedchannelmanager-hjtln.18",
+    "changed_files": {
+      "backend/config.py": "150fb019d32e7ab4747447a4b6cb718733bc77af8f0270eea428bd9727bb29cb",
+      "backend/database.py": "90091f2c8cc8b1a48a74a5b215a7c47f4bef3062f738697ac3ac32b78b76b84c",
+      "backend/dbas/importers/channels.py": "5d6bad25c387ed41dc92df161af1a7aa79f9d8f4c1aac469e98b87eb3ef7dc99",
+      "backend/dbas/importers/epg_sources.py": "a9d0970416599c7cfcb16555aa312fdfa9c2666d75fc1bcbf0a23adfc983cbf4",
+      "backend/dbas/importers/groups_profiles.py": "3e8dae142489fda063880270b88f013061cc774add19a2634413659ba9274313",
+      "backend/dbas/importers/logos.py": "1cb4e3bd51d9d8733563dc520321542b62d34b434d1bf9c36027b59a8cc398eb",
+      "backend/dbas/importers/m3u_accounts.py": "aa5aedeeb5e2fb149bbdde9917a2b9298e9298fc6aa638f4ab3154a07a4baa44",
+      "backend/dbas/importers/settings_agents.py": "39fa10d0758118d47d212e0614af01b6cfa3868d345ae5d266d4dcf238bdeca9",
+      "backend/dbas/importers/users.py": "f18aea75e66949d836109ba9a14cb90b07ae2bd17642772725efd0cf5021cf6f",
+      "backend/dbas/placeholder_rebind.py": "bc4070e55e639b6c47b54dc6c3033951231bd98fc1398b9c81b6e84590837652",
+      "backend/dispatcharr_client.py": "a36d93d099368c9150db9deef29ce93ac01bc394bce1a4f7e8221dce36fa117b",
+      "backend/m3u_change_detector.py": "240d30e82c92cbd8f8c87b9e7408ed1fa5700338cc7d139839879ecea7ecf2b8",
+      "backend/main.py": "a532425c1931cfd0d52c211f21b5cdf584fe52694b3707f9eebcff378bebb658",
+      "backend/media_connection_errors.py": "7f65baebe02cae6e23c66978fc2e375f8af6e9b9972492bd945432f0f0004f81",
+      "backend/notification_migration.py": "bc5ebac3626f1d4aee3fff79df313ed5f862d2c2918745b24b32b2353eb2c147",
+      "backend/routers/backup.py": "e072a1c7d8b33d1731b2c30e6260e910eff12fead997b3eaa6b01dcb70aad82b",
+      "backend/routers/channel_pipeline.py": "d235428eb27cbade23a8a35c6cc73819b36dd6e230139bfad65cf56216be79b6",
+      "backend/routers/channels.py": "61c02ec5d4b5b2d658252c8afc64a0a3fcaebf682e58a7d6ba56ae99c85c953a",
+      "backend/routers/m3u.py": "1a173038e8a696366db619e169607eb9391ba54243eb4572cb315077ef3759d6",
+      "backend/task_engine.py": "fbc8af3029b1d8cb1e1b6572fe17775d1e093fdf3ee56f557e4bc39c836792a0",
+      "backend/task_scheduler.py": "3ef854d2a79a1d1ef07d078c302851449d274170d14c85362477abe091a0260f",
+      "backend/tasks/dbas_backup.py": "54697c70920c171731a2d2c6a886f73e612b4306200440985b0c080824a39cd7",
+      "backend/tasks/dbas_restore.py": "b47a9d62c48c8474cf24870b2f715d63221dc6c001d059d9367806222087e0b1",
+      "backend/tasks/dbas_sync.py": "d00fad02550b510c861e2e4bc9bd4fbe32261225a29b3e0560d8333d7119d511",
+      "backend/tasks/m3u_change_monitor.py": "a4827601dac1510fbed1237212d71be2cabe6f765742f4d7bf0db4b31d9609a1",
+      "backend/tasks/m3u_refresh.py": "11b3c9df9e15dec9475b678088682222b3daad440f193e788a5fabae5fddfced",
+      "backend/tasks/yaml_backup.py": "31ad51b7b1b84244aef821296f3bd4e5325ae637b96239a5eb68ee472d03b343",
+      "frontend/package.json": "448c5470480b57bfb33ff48a5fe77852c3203480277c23e8aa052a828b445446"
+    },
+    "previous_manifest_sha256": "0266c11cf8bfefae0075591b34104fa030d94a3546ec8b6f8ff1ef16ab2abd7f",
+    "scope": "M3U change-capture robustness and log redaction across the restore pipeline and task engine: a capture no longer records a half-imported inventory, no longer fails silently and keeps a refresh's changes when the change log fails to write (enhancedchannelmanager-hjtln.18); a manual M3U refresh records its changes like the scheduled refresh and the change monitor and sends the immediate digest only when something changed (enhancedchannelmanager-hjtln.16); DBAS backup, restore and sync, the task engine, the Dispatcharr client, settings and database start-up log scrubbed exception text (enhancedchannelmanager-f88y3.13, slice A); the version touchpoints move; the docs, the CHANGELOG and the SBOM are outside the inventoried trees.",
+    "version": "0.18.2-0132"
   }
 }

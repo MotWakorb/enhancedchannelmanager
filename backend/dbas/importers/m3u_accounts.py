@@ -167,6 +167,7 @@ from dbas.restore_contracts import (
     SkipReason,
 )
 from dispatcharr_client import DispatcharrClient
+from log_utils import redact_exception_text
 
 logger = logging.getLogger(__name__)
 
@@ -957,7 +958,9 @@ async def import_m3u_accounts(
     try:
         existing = await client.get_m3u_accounts()
     except Exception as exc:
-        logger.warning("[DBAS-M3U] Could not list existing M3U accounts: %s", exc)
+        logger.warning(
+            "[DBAS-M3U] Could not list existing M3U accounts: %s", redact_exception_text(exc)
+        )
         existing = []
     existing_by_name = _existing_by_name(existing)
 
@@ -1250,7 +1253,11 @@ async def _default_stream_count(client: DispatcharrClient, account_id: int) -> i
     try:
         page = await client.get_streams(page=1, page_size=1, m3u_account=account_id)
     except Exception as exc:  # pragma: no cover - defensive; live-only path
-        logger.warning("[DBAS-M3U] Stream-count probe failed for account id=%s: %s", account_id, exc)
+        logger.warning(
+            "[DBAS-M3U] Stream-count probe failed for account id=%s: %s",
+            account_id,
+            redact_exception_text(exc),
+        )
         return 0
     if isinstance(page, dict):
         count = page.get("count")
@@ -1350,7 +1357,7 @@ async def _apply_one_group_selection(
             logger.warning(
                 "[DBAS-M3U] Group-settings apply failed for account id=%s: %s",
                 account_id,
-                exc,
+                redact_exception_text(exc),
             )
             if report is not None:
                 report.notes.append(
@@ -1585,7 +1592,9 @@ async def apply_deferred_auto_sync(
             await client.patch_m3u_account(account_id, {"is_active": True})
         except Exception as exc:
             logger.warning(
-                "[DBAS-M3U] is_active toggle failed for account id=%s: %s", account_id, exc
+                "[DBAS-M3U] is_active toggle failed for account id=%s: %s",
+                account_id,
+                redact_exception_text(exc),
             )
 
         # 3. Trigger the refresh (allowed in the DEFERRED phase, not at import).
@@ -1595,7 +1604,7 @@ async def apply_deferred_auto_sync(
             logger.warning(
                 "[DBAS-M3U] Deferred refresh trigger failed for account id=%s: %s",
                 account_id,
-                exc,
+                redact_exception_text(exc),
             )
 
         # 4. 2-stage refresh poll — stream-count-stable heuristic, bounded.

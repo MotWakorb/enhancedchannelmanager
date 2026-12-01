@@ -131,6 +131,7 @@ import journal
 import journal_residue
 import observability
 from dbas import artifact_crypto, retention
+from log_utils import redact_exception, redact_exception_text
 from routers.backup import (
     build_backup_artifact,
     verify_artifact_sha256,
@@ -194,7 +195,9 @@ def _bump_metric(result: str) -> None:
     try:
         observability.get_metric("backup_runs_total").labels(result=result).inc()
     except Exception as e:  # pragma: no cover — metrics best-effort
-        logger.warning("[DBAS_BACKUP] Failed to increment backup_runs_total: %s", e)
+        logger.warning(
+            "[DBAS_BACKUP] Failed to increment backup_runs_total: %s", redact_exception_text(e)
+        )
 
 
 def _bump_upload_metric(provider: str, result: str) -> None:
@@ -204,7 +207,9 @@ def _bump_upload_metric(provider: str, result: str) -> None:
             provider=provider, result=result
         ).inc()
     except Exception as e:  # pragma: no cover — metrics best-effort
-        logger.warning("[DBAS_BACKUP] Failed to increment backup_upload_total: %s", e)
+        logger.warning(
+            "[DBAS_BACKUP] Failed to increment backup_upload_total: %s", redact_exception_text(e)
+        )
 
 
 @register_task
@@ -480,7 +485,9 @@ class DbasBackupTask(TaskScheduler):
                         backups_dir=BACKUPS_DIR,
                     )
                 except Exception as e:  # retention must never fail the backup run
-                    logger.warning("[DBAS_BACKUP] Local retention prune failed: %s", e)
+                    logger.warning(
+                        "[DBAS_BACKUP] Local retention prune failed: %s", redact_exception_text(e)
+                    )
 
             self._set_progress(current=1, total=1, status="completed")
 
@@ -620,7 +627,7 @@ class DbasBackupTask(TaskScheduler):
                 details=details,
             )
         except Exception as e:
-            logger.exception("[DBAS_BACKUP] Backup build failed: %s", e)
+            logger.error("[DBAS_BACKUP] Backup build failed: %s", redact_exception(e))
             _bump_metric("failed")
             return TaskResult(
                 success=False,
@@ -763,7 +770,7 @@ class DbasBackupTask(TaskScheduler):
                 log_tag="DBAS_BACKUP",
             )
         except Exception as e:  # pragma: no cover — journal best-effort
-            logger.warning("[DBAS_BACKUP] Failed to journal skip: %s", e)
+            logger.warning("[DBAS_BACKUP] Failed to journal skip: %s", redact_exception_text(e))
 
         # NotificationCenter notification (operator-visible).
         try:
@@ -777,7 +784,9 @@ class DbasBackupTask(TaskScheduler):
                 send_alerts=True,
             )
         except Exception as e:  # pragma: no cover — notification best-effort
-            logger.warning("[DBAS_BACKUP] Failed to emit skip notification: %s", e)
+            logger.warning(
+                "[DBAS_BACKUP] Failed to emit skip notification: %s", redact_exception_text(e)
+            )
 
         self._set_progress(current=0, total=1, status="failed", skipped_count=1)
         return TaskResult(
@@ -977,7 +986,7 @@ class DbasBackupTask(TaskScheduler):
             except Exception as e:  # retention must never fail the run
                 logger.warning(
                     "[DBAS_BACKUP] Cloud retention prune for target id=%s failed: %s",
-                    target_id, e,
+                    target_id, redact_exception_text(e),
                 )
 
         return {
@@ -1045,7 +1054,9 @@ class DbasBackupTask(TaskScheduler):
                 log_tag="DBAS_BACKUP",
             )
         except Exception as e:  # pragma: no cover — journal best-effort
-            logger.warning("[DBAS_BACKUP] Failed to journal upload audit: %s", e)
+            logger.warning(
+                "[DBAS_BACKUP] Failed to journal upload audit: %s", redact_exception_text(e)
+            )
 
     def _audit_insecure(self, target_id, target_name, provider) -> None:
         """Explicit audit row recording that TLS verification was skipped."""
@@ -1069,7 +1080,9 @@ class DbasBackupTask(TaskScheduler):
                 log_tag="DBAS_BACKUP",
             )
         except Exception as e:  # pragma: no cover — journal best-effort
-            logger.warning("[DBAS_BACKUP] Failed to journal insecure audit: %s", e)
+            logger.warning(
+                "[DBAS_BACKUP] Failed to journal insecure audit: %s", redact_exception_text(e)
+            )
 
     async def _fail_target(
         self, target_id, target_name, reason: str, provider: Optional[str]
@@ -1108,7 +1121,9 @@ class DbasBackupTask(TaskScheduler):
                 log_tag="DBAS_BACKUP",
             )
         except Exception as e:  # pragma: no cover
-            logger.warning("[DBAS_BACKUP] Failed to journal target failure: %s", e)
+            logger.warning(
+                "[DBAS_BACKUP] Failed to journal target failure: %s", redact_exception_text(e)
+            )
         try:
             await create_notification_internal(
                 notification_type="warning",
@@ -1120,7 +1135,10 @@ class DbasBackupTask(TaskScheduler):
                 send_alerts=True,
             )
         except Exception as e:  # pragma: no cover
-            logger.warning("[DBAS_BACKUP] Failed to emit target-failure notification: %s", e)
+            logger.warning(
+                "[DBAS_BACKUP] Failed to emit target-failure notification: %s",
+                redact_exception_text(e),
+            )
 
     async def _notify_upload_outcome(
         self, run_result: str, succeeded: int, total: int
@@ -1158,4 +1176,7 @@ class DbasBackupTask(TaskScheduler):
                 send_alerts=True,
             )
         except Exception as e:  # pragma: no cover
-            logger.warning("[DBAS_BACKUP] Failed to emit run-outcome notification: %s", e)
+            logger.warning(
+                "[DBAS_BACKUP] Failed to emit run-outcome notification: %s",
+                redact_exception_text(e),
+            )
