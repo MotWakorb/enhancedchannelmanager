@@ -51,6 +51,10 @@ export function GuideMigrationModal({
   const [applyResult, setApplyResult] = useState<Awaited<
     ReturnType<typeof api.applyGuideMigration>
   > | null>(null);
+  // Bumped together with setError when focus should move to the banner. The
+  // effect below runs after that same commit, so the banner exists by then;
+  // a requestAnimationFrame could fire first and find nothing to focus.
+  const [errorFocusRequest, setErrorFocusRequest] = useState(0);
   const containerRef = useRef<HTMLDivElement>(null);
   const targetRef = useRef<HTMLSelectElement>(null);
   const previewButtonRef = useRef<HTMLButtonElement>(null);
@@ -109,6 +113,10 @@ export function GuideMigrationModal({
     };
   }, [isOpen]);
 
+  useEffect(() => {
+    if (errorFocusRequest > 0) errorRef.current?.focus();
+  }, [errorFocusRequest]);
+
   if (!isOpen) return null;
 
   const runPreview = async () => {
@@ -122,7 +130,7 @@ export function GuideMigrationModal({
       setPreview(await api.previewGuideMigration(Number(targetId)));
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Guide migration preview failed');
-      window.requestAnimationFrame(() => errorRef.current?.focus());
+      setErrorFocusRequest((count) => count + 1);
     } finally {
       setBusy(false);
     }
@@ -153,7 +161,7 @@ export function GuideMigrationModal({
         setConfirmed(false);
         window.requestAnimationFrame(() => previewButtonRef.current?.focus());
       } else {
-        window.requestAnimationFrame(() => errorRef.current?.focus());
+        setErrorFocusRequest((count) => count + 1);
       }
       setBusy(false);
     } finally {

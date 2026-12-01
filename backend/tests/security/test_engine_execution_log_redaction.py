@@ -271,6 +271,8 @@ def _seed(SessionLocal, *, created=None, channels=None) -> int:
 
 
 @pytest.mark.asyncio
+# This rollback journals no stream changes (bead hjtln.9 review F2).
+@pytest.mark.usefixtures("empty_stream_journal")
 @pytest.mark.parametrize("make_error", [_httpx_500, _create_400], ids=["httpx_500", "create_400"])
 async def test_rollback_failure_error_is_the_safe_mapping(SessionLocal, make_error, caplog):
     error = await make_error()

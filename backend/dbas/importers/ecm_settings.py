@@ -76,6 +76,7 @@ import logging
 
 from config import get_settings, save_settings
 from credential_sentinel import is_redaction_sentinel
+from notification_migration import LEGACY_NOTIFICATION_FIELDS
 from dbas.restore_contracts import (
     EntityType,
     RestoreReport,
@@ -115,8 +116,16 @@ async def import_ecm_settings(
     selected: bool,
     report: RestoreReport,
     is_dry_run: bool = False,
+    archive_has_alert_methods: bool = True,
 ) -> int:
     """Restore ECM's own settings from the archive's ``settings`` blob.
+
+    ``archive_has_alert_methods`` is False for an artifact produced before
+    the alert-methods category existed (GH #1026). In such an artifact a
+    redacted shared Discord / Telegram field is the backup's only trace of
+    that destination, so when this instance has no destination of that type
+    a note asks the operator to add it again (security review F6, the same
+    notice the legacy ZIP restore gives).
 
     Applies every archived key that (a) exists on this build's settings model,
     (b) is not excluded (:data:`EXCLUDED_KEYS`), (c) is not a redaction sentinel,
@@ -169,14 +178,22 @@ async def import_ecm_settings(
             continue
         if is_redaction_sentinel(value):
             # Never overwrite a working secret with the placeholder — leave the
-            # current value and make it an operator action item instead.
-            redacted_fields.append(key)
+            # current value and make it an operator action item instead. The
+            # retired shared Discord / Telegram fields are not one: since
+            # GH #1026 they have no input anywhere (the destinations are alert
+            # methods, restored by their own category), so an item asking to
+            # re-enter them could never be cleared (bead posm1's rule).
+            if key not in LEGACY_NOTIFICATION_FIELDS:
+                redacted_fields.append(key)
             _skip(cat, SkipReason.ALREADY_EXISTS_IDENTICAL, key, is_dry_run)
             continue
         if getattr(settings, key, None) == value:
             _skip(cat, SkipReason.ALREADY_EXISTS_IDENTICAL, key, is_dry_run)
             continue
         to_apply[key] = value
+
+    if not archive_has_alert_methods:
+        _note_pre_change_shared_destinations(archive_settings, report)
 
     if redacted_fields:
         # The archive could not carry these; the current values are untouched but
@@ -221,7 +238,57 @@ async def import_ecm_settings(
         save_settings(settings)
         cat.updated += applied
         logger.info("[DBAS-ECM-SETTINGS] Applied %d ECM setting(s).", applied)
+        # GH #1026: an archive from before Discord / Telegram moved to Alert
+        # Methods carries the legacy shared fields; move them now rather than
+        # leave them unused until the next restart.
+        from notification_migration import migrate_after_settings_restore
+        migrate_after_settings_restore()
     return applied
+
+
+_SHARED_DESTINATION_FIELDS = {
+    "discord": ("discord_webhook_url",),
+    "telegram": ("telegram_bot_token", "telegram_chat_id"),
+}
+_SHARED_DESTINATION_LABELS = {"discord": "shared Discord webhook", "telegram": "shared Telegram bot"}
+
+
+def _note_pre_change_shared_destinations(archive_settings: dict, report: RestoreReport) -> None:
+    """Note shared destinations a pre-#1026 artifact redacted and this instance lacks."""
+    redacted_types = [
+        method_type
+        for method_type, fields in _SHARED_DESTINATION_FIELDS.items()
+        if any(is_redaction_sentinel(archive_settings.get(field)) for field in fields)
+    ]
+    if not redacted_types:
+        return
+    try:
+        from database import get_session
+        from models import AlertMethod
+
+        session = get_session()
+        try:
+            present = {
+                row.method_type
+                for row in session.query(AlertMethod).filter(
+                    AlertMethod.method_type.in_(redacted_types)
+                ).all()
+            }
+        finally:
+            session.close()
+    except Exception as exc:  # noqa: BLE001 - a note must never fail the category
+        logger.warning("[DBAS-ECM-SETTINGS] Could not read alert methods for the restore note: %s", type(exc).__name__)
+        present = set()
+    missing = [t for t in redacted_types if t not in present]
+    if not missing:
+        return
+    labels = " or ".join(_SHARED_DESTINATION_LABELS[t] for t in missing)
+    report.notes.append(
+        "This backup was taken before Discord and Telegram moved to Alert Methods. "
+        "A standard backup does not carry the %s's secret, and this instance has no "
+        "destination of that type to keep. If the backed-up instance used one, add it "
+        "again under Settings > Notification Settings > Alert Methods." % labels
+    )
 
 
 def _skip(cat, reason: SkipReason, label: str, is_dry_run: bool) -> None:

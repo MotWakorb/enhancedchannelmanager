@@ -19,6 +19,62 @@ logger = logging.getLogger(__name__)
 # Default digest window in seconds - alerts within this window are batched together
 DEFAULT_DIGEST_WINDOW_SECONDS = 30
 
+# Alert categories (GH #1026). Every alert carries one category, and each alert
+# method's ``alert_sources`` JSON can switch categories off for that method. A
+# category with no section in ``alert_sources`` is enabled. The first three
+# take extra filters (EPG source / M3U account lists, a probe-failure
+# threshold); the rest are plain on/off sections: ``{"enabled": false}``.
+ENTITY_FILTER_ALERT_CATEGORIES: Dict[str, str] = {
+    # category -> the alert_sources key holding its selected entity ids
+    "epg_refresh": "source_ids",
+    "m3u_refresh": "account_ids",
+}
+TOGGLE_ALERT_CATEGORIES = frozenset({
+    "task_results",
+    "channel_pipeline",
+    "dbas_backup",
+    "dbas_sync",
+    "emby",
+    "profile_conflicts",
+    "other",
+})
+ALERT_CATEGORIES = frozenset(
+    set(ENTITY_FILTER_ALERT_CATEGORIES) | {"probe_failures"} | TOGGLE_ALERT_CATEGORIES
+)
+# An alert raised without a category is filed under "other", so switching
+# "other" off really drops everything that is not in a named category.
+DEFAULT_ALERT_CATEGORY = "other"
+
+# Scheduled tasks whose result alerts belong to a feature category rather than
+# the generic "task_results". Both stream-probe schedulers share the
+# probe-failure filter.
+_TASK_ALERT_CATEGORIES: Dict[str, str] = {
+    "stream_probe": "probe_failures",
+    "failed_stream_reprobe": "probe_failures",
+    "auto_creation": "channel_pipeline",
+    "dbas_backup": "dbas_backup",
+    "dbas_restore": "dbas_backup",
+}
+
+
+def alert_category_for_task(task_id: str) -> str:
+    """The alert category for a scheduled task's start and result alerts."""
+    return _TASK_ALERT_CATEGORIES.get(task_id, "task_results")
+
+
+def truncate_text(text: str, limit: int) -> str:
+    """Trim ``text`` to at most ``limit`` characters, marking the cut with "…".
+
+    Used by methods whose upstream rejects an over-long message outright
+    (Discord embeds, Telegram's 4096-character text), so a large digest is
+    shortened instead of lost.
+    """
+    if limit <= 0:
+        return ""
+    if len(text) <= limit:
+        return text
+    return text[: limit - 1] + "…"
+
 
 class AlertMessage:
     """Represents a message to be sent through alert methods."""
@@ -227,9 +283,45 @@ def get_method_types() -> List[Dict[str, Any]]:
     ]
 
 
+def register_alert_method_secrets(method_type: str, config: Any) -> None:
+    """Register an alert method's credentials with the value-based log scrubber.
+
+    Since GH #1026 the Discord webhook URL and Telegram bot token live only in
+    ``alert_methods.config`` (not in settings, whose values are registered at
+    load), so they are registered here, the way ``DispatcharrClient``
+    registers the settings. Uses the backup artifact's credential key rules
+    (``credential_sentinel.collect_credential_values``): webhook_url,
+    bot_token, password, api_key, access_token and an ntfy topic. Identity
+    values are deliberately left out: on a Discord row ``username`` is the
+    display name, and scrubbing "ECM Alerts" would redact ordinary log text.
+    An SMTP row sends with the shared SMTP settings, so the shared
+    ``smtp_password`` is registered with it. Never raises.
+    """
+    try:
+        from credential_sentinel import collect_credential_values
+        from log_utils import register_sensitive_values
+
+        secrets, _identities = collect_credential_values(
+            {"method_type": method_type, "config": config if isinstance(config, dict) else {}}
+        )
+        values = set(secrets)
+        if method_type == "smtp":
+            from config import get_settings
+
+            values.add(get_settings().smtp_password)
+        register_sensitive_values(*values)
+    except Exception as e:  # noqa: BLE001 - registration must never block loading a method
+        logger.warning("[ALERTS] Could not register alert-method credentials with the log scrubber: %s", type(e).__name__)
+
+
 def create_method(method_type: str, method_id: int, name: str, config: Dict[str, Any]) -> Optional[AlertMethod]:
-    """Create an alert method instance from type and config."""
+    """Create an alert method instance from type and config.
+
+    Every path that loads, creates, updates or tests a method builds it here,
+    so this is where its credentials are registered with the log scrubber.
+    """
     logger.debug("[ALERTS] Creating method instance: type=%s, id=%s, name=%s", method_type, method_id, name)
+    register_alert_method_secrets(method_type, config)
     method_class = _method_registry.get(method_type)
     if not method_class:
         logger.error("[ALERTS] Unknown alert method type: %s. Available types: %s", method_type, list(_method_registry.keys()))
@@ -252,26 +344,55 @@ class AlertMethodManager:
         self._digest_window = digest_window_seconds
         # Buffer: method_id -> list of (AlertMessage, method_model_snapshot)
         self._alert_buffer: Dict[int, List[AlertMessage]] = {}
+        # method_id -> (method_type, config) as last loaded; see load_methods.
+        self._identities: Dict[int, tuple] = {}
         self._flush_task: Optional[asyncio.Task] = None
         self._buffer_lock = asyncio.Lock()
 
+    @staticmethod
+    def _identity(method_type: str, config: Any) -> tuple:
+        """What makes a loaded method the same destination across a reload."""
+        return (method_type, json.dumps(config, sort_keys=True, default=str))
+
     def load_methods(self) -> None:
-        """Load all enabled alert methods from database."""
+        """Load all enabled alert methods from database.
+
+        Disabled rows are not loaded, but their credentials are still
+        registered with the log scrubber (security review nit). Alerts already
+        buffered for a row id survive the reload only when that id still holds
+        the same destination: a restore can put a different row behind a
+        reused id, and a queued alert must not flush to it.
+        """
         from database import get_session
         from models import AlertMethod as AlertMethodModel
 
         logger.debug("[ALERTS] Loading alert methods from database")
+        previous_identities = dict(getattr(self, "_identities", {}))
         session = get_session()
         try:
-            methods = session.query(AlertMethodModel).filter(
-                AlertMethodModel.enabled == True
-            ).all()
+            all_rows = session.query(AlertMethodModel).all()
+            methods = [row for row in all_rows if row.enabled]
+            for row in all_rows:
+                if not row.enabled:
+                    try:
+                        register_alert_method_secrets(
+                            row.method_type, json.loads(row.config) if row.config else {},
+                        )
+                    except (json.JSONDecodeError, TypeError, ValueError):
+                        # An unparseable disabled row holds no readable
+                        # credential to register; loading carries on.
+                        logger.debug(
+                            "[ALERTS] Disabled alert method %s has an unreadable config; nothing to register",
+                            row.id,
+                        )
             logger.debug("[ALERTS] Found %s enabled methods in database", len(methods))
 
             self._methods.clear()
+            self._identities = {}
             for method_model in methods:
                 try:
                     config = json.loads(method_model.config) if method_model.config else {}
+                    self._identities[method_model.id] = self._identity(method_model.method_type, config)
                     method = create_method(
                         method_model.method_type,
                         method_model.id,
@@ -287,6 +408,18 @@ class AlertMethodManager:
                     logger.exception("[ALERTS] Error loading method %s: %s", method_model.name, e)
 
             logger.info("[ALERTS] Loaded %s alert methods", len(self._methods))
+            stale = [
+                method_id for method_id in self._alert_buffer
+                if previous_identities.get(method_id) is None
+                or self._identities.get(method_id) != previous_identities.get(method_id)
+            ]
+            for method_id in stale:
+                dropped = self._alert_buffer.pop(method_id)
+                logger.warning(
+                    "[ALERTS] Dropped %d buffered alert(s) for alert method id %s: the row "
+                    "behind that id changed or went away on reload",
+                    len(dropped), method_id,
+                )
         except Exception as e:
             logger.exception("[ALERTS] Error loading alert methods: %s", e)
         finally:
@@ -317,11 +450,15 @@ class AlertMethodManager:
             )
             if method:
                 self._methods[method_id] = method
+                # An edit of the same row keeps its buffered alerts.
+                if not hasattr(self, "_identities"):
+                    self._identities = {}
+                self._identities[method_id] = self._identity(method_model.method_type, config)
         finally:
             session.close()
 
+    @staticmethod
     def _should_alert_for_source(
-        self,
         alert_sources_json: Optional[str],
         alert_category: Optional[str],
         entity_id: Optional[int],
@@ -332,7 +469,7 @@ class AlertMethodManager:
 
         Args:
             alert_sources_json: JSON string with filter config (or None for "send all")
-            alert_category: Category like "epg_refresh", "m3u_refresh", "probe_failures"
+            alert_category: One of ALERT_CATEGORIES, e.g. "epg_refresh" or "emby"
             entity_id: Source ID (EPG source ID or M3U account ID)
             failed_count: For probe_failures, the number of failures
 
@@ -352,40 +489,27 @@ class AlertMethodManager:
         except (json.JSONDecodeError, TypeError):
             # Invalid JSON, default to send all
             return True
+        if not isinstance(alert_sources, dict):
+            return True
 
-        # Check category-specific filtering
-        if alert_category == "epg_refresh":
-            config = alert_sources.get("epg_refresh", {})
-            if not config.get("enabled", True):
-                return False
+        # A category with no section, or an unknown category, is sent.
+        config = alert_sources.get(alert_category)
+        if not isinstance(config, dict):
+            return True
+        if not config.get("enabled", True):
+            return False
+
+        if alert_category in ENTITY_FILTER_ALERT_CATEGORIES:
             filter_mode = config.get("filter_mode", "all")
-            source_ids = config.get("source_ids", [])
+            selected_ids = config.get(ENTITY_FILTER_ALERT_CATEGORIES[alert_category], [])
 
-            if filter_mode == "all":
-                return True
-            elif filter_mode == "only_selected":
-                return entity_id in source_ids if entity_id else False
+            if filter_mode == "only_selected":
+                return entity_id in selected_ids if entity_id else False
             elif filter_mode == "all_except":
-                return entity_id not in source_ids if entity_id else True
+                return entity_id not in selected_ids if entity_id else True
+            return True
 
-        elif alert_category == "m3u_refresh":
-            config = alert_sources.get("m3u_refresh", {})
-            if not config.get("enabled", True):
-                return False
-            filter_mode = config.get("filter_mode", "all")
-            account_ids = config.get("account_ids", [])
-
-            if filter_mode == "all":
-                return True
-            elif filter_mode == "only_selected":
-                return entity_id in account_ids if entity_id else False
-            elif filter_mode == "all_except":
-                return entity_id not in account_ids if entity_id else True
-
-        elif alert_category == "probe_failures":
-            config = alert_sources.get("probe_failures", {})
-            if not config.get("enabled", True):
-                return False
+        if alert_category == "probe_failures":
             min_failures = config.get("min_failures", 1)
             # Always send success notifications (probe complete with no failures);
             # only apply min_failures threshold to warning/error notifications
@@ -393,7 +517,7 @@ class AlertMethodManager:
                 return True
             return failed_count >= min_failures
 
-        # Unknown category, send the alert
+        # A plain on/off category that is enabled
         return True
 
     async def send_alert(
@@ -419,7 +543,8 @@ class AlertMethodManager:
             notification_type: One of info, success, warning, error
             source: Source of the notification
             metadata: Additional metadata
-            alert_category: Category for granular filtering ("epg_refresh", "m3u_refresh", "probe_failures")
+            alert_category: Category for granular filtering, one of
+                ALERT_CATEGORIES. None is filed under DEFAULT_ALERT_CATEGORY.
             entity_id: Source/account ID for filtering (EPG source ID or M3U account ID)
             channel_settings: Per-task channel settings keyed by send_to_<method>.
                              If None, all channels are allowed.
@@ -429,6 +554,8 @@ class AlertMethodManager:
         """
         from database import get_session
         from models import AlertMethod as AlertMethodModel
+
+        alert_category = alert_category or DEFAULT_ALERT_CATEGORY
 
         alert_message = AlertMessage(
             title=title,
@@ -507,13 +634,26 @@ class AlertMethodManager:
                         logger.debug("[ALERTS] Method %s skipped: %s not enabled", method.name, notification_type)
                         continue
 
-                    # Check granular source filtering
-                    if not self._should_alert_for_source(
-                        method_model.alert_sources,
-                        alert_category,
-                        entity_id,
-                        failed_count,
-                    ):
+                    # Check granular source filtering. Isolated per destination
+                    # (security review F1): stored filters that make the check
+                    # raise skip THIS destination, never the ones after it.
+                    try:
+                        accepted = self._should_alert_for_source(
+                            method_model.alert_sources,
+                            alert_category,
+                            entity_id,
+                            failed_count,
+                        )
+                    except Exception as e:  # noqa: BLE001 - one bad row must not silence the rest
+                        from log_utils import redact_log_diagnostic
+
+                        logger.warning(
+                            "[ALERTS] Method %s skipped: its alert category filters could not be "
+                            "evaluated (%s: %s); fix them in its Edit dialog",
+                            method.name, type(e).__name__, redact_log_diagnostic(str(e)),
+                        )
+                        continue
+                    if not accepted:
                         logger.debug("[ALERTS] Method %s skipped: source filter (%s, entity_id=%s)", method.name, alert_category, entity_id)
                         continue
 
@@ -588,7 +728,14 @@ class AlertMethodManager:
                             logger.warning("[ALERTS] Failed to send digest via %s", method.name)
 
                     except Exception as e:
-                        logger.error("[ALERTS] Error sending digest via %s: %s", method.name, e)
+                        # Per-destination: the next method still sends. The
+                        # text can echo a URL with a secret in it, so scrubbed.
+                        from log_utils import redact_log_diagnostic
+
+                        logger.error(
+                            "[ALERTS] Error sending digest via %s: %s: %s",
+                            method.name, type(e).__name__, redact_log_diagnostic(str(e)),
+                        )
                         results[method_id] = False
 
                 # Clear the buffer
@@ -606,8 +753,64 @@ class AlertMethodManager:
         return await self._flush_buffer()
 
 
+def method_accepts(
+    method_model,
+    notification_type: str,
+    alert_category: Optional[str],
+    entity_ids: Optional[List[int]] = None,
+) -> bool:
+    """Whether an alert-method row's own filters accept an alert.
+
+    Applies the same two per-destination checks as
+    :meth:`AlertMethodManager.send_alert`: the row's severity toggle for
+    ``notification_type``, then its ``alert_sources`` category filter. Used by
+    senders that deliver outside the manager (the M3U digest), so they route
+    by the operator's filters rather than by row order.
+
+    ``entity_ids`` covers an item that spans several sources or accounts: it
+    is accepted when the category filter accepts at least one of them. With
+    none, the filter sees no entity, so an ``only_selected`` list refuses it.
+    """
+    type_enabled = {
+        "info": method_model.notify_info,
+        "success": method_model.notify_success,
+        "warning": method_model.notify_warning,
+        "error": method_model.notify_error,
+    }.get(notification_type, False)
+    if not type_enabled:
+        return False
+    category = alert_category or DEFAULT_ALERT_CATEGORY
+    ids = list(entity_ids or [])
+    if not ids:
+        return AlertMethodManager._should_alert_for_source(method_model.alert_sources, category, None)
+    return any(
+        AlertMethodManager._should_alert_for_source(method_model.alert_sources, category, entity_id)
+        for entity_id in ids
+    )
+
+
 # Global manager instance
 _manager: Optional[AlertMethodManager] = None
+
+# Upper bound on the shutdown flush: each method's send has its own 10 s
+# timeout, so this only caps how long several slow destinations can hold
+# shutdown.
+SHUTDOWN_FLUSH_TIMEOUT_SECONDS = 20
+
+
+async def flush_pending_alerts() -> None:
+    """Deliver alerts still waiting in the digest window, at shutdown.
+
+    Every destination is batched since GH #1026 (Discord and Telegram used to
+    be sent immediately), so a restart inside the window would otherwise drop
+    whatever was queued. A no-op when the manager was never created.
+    """
+    if _manager is None:
+        return
+    try:
+        await asyncio.wait_for(_manager.flush_now(), timeout=SHUTDOWN_FLUSH_TIMEOUT_SECONDS)
+    except asyncio.TimeoutError:
+        logger.warning("[ALERTS] Shutdown flush timed out after %ss; some alerts were not delivered", SHUTDOWN_FLUSH_TIMEOUT_SECONDS)
 
 
 def get_alert_manager() -> AlertMethodManager:
@@ -639,7 +842,7 @@ async def send_alert(
         notification_type: One of info, success, warning, error
         source: Source of the notification
         metadata: Additional metadata
-        alert_category: Category for granular filtering ("epg_refresh", "m3u_refresh", "probe_failures")
+        alert_category: Category for granular filtering, one of ALERT_CATEGORIES
         entity_id: Source/account ID for filtering (EPG source ID or M3U account ID)
         channel_settings: Per-task channel settings keyed by send_to_<method>.
                          If None, all channels are allowed.

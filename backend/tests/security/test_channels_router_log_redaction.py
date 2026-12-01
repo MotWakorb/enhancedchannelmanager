@@ -22,6 +22,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from log_utils import register_sensitive_values
+from tests.security._exception_text_ast import Module, is_logger
 
 REGISTERED = "Reg1steredSecret-3hob5-9f2a"
 CAUSE_REGISTERED = "Reg1steredCause-3hob5-41dd"
@@ -242,30 +243,37 @@ async def test_csv_preview_parse_error_is_scrubbed(async_client, caplog):
 
 
 def _raw_exception_log_calls(source: str) -> list[str]:
-    """Logger calls that pass an exception raw: ``logger.exception``,
-    ``exc_info``, a bare name bound by an ``except ... as`` clause, or
-    ``str()``/``repr()`` of one."""
-    tree = ast.parse(source)
-    bound = {
-        node.name for node in ast.walk(tree)
-        if isinstance(node, ast.ExceptHandler) and node.name
-    }
+    """Logger calls that pass an exception raw: ``.exception``, ``exc_info``,
+    an exception expression as a bare argument, or exception text rendered in
+    any argument (``str()``/``repr()``, an f-string, ``%``, ``.format``).
+
+    Receivers are ``logger``, ``log``, ``logging`` and ``self.logger``-style
+    attributes; exception expressions include ``e.args``, ``e.__cause__`` and
+    a name re-bound from ``e`` (see ``_exception_text_ast``, widened by the
+    f88y3.5 security review)."""
+    module = Module(source)
     offenders = []
-    for node in ast.walk(tree):
+    for node in ast.walk(module.tree):
         if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
-                and isinstance(node.func.value, ast.Name) and node.func.value.id == "logger"):
+                and is_logger(node.func.value)):
             continue
         if node.func.attr == "exception":
-            offenders.append(f"{node.lineno}: logger.exception")
+            offenders.append(f"{node.lineno}: {ast.unparse(node.func)}")
         if any(kw.arg == "exc_info" for kw in node.keywords):
             offenders.append(f"{node.lineno}: exc_info")
-        for arg in node.args[1:]:
-            if isinstance(arg, ast.Name) and arg.id in bound:
-                offenders.append(f"{node.lineno}: bare {arg.id}")
-            if (isinstance(arg, ast.Call) and isinstance(arg.func, ast.Name)
-                    and arg.func.id in ("str", "repr") and arg.args
-                    and isinstance(arg.args[0], ast.Name) and arg.args[0].id in bound):
-                offenders.append(f"{node.lineno}: {arg.func.id}({arg.args[0].id})")
+        bound = module.bound_at(node)
+        # Every positional argument, the message included: ``logger.error(e)``
+        # logs the exception's text as surely as ``logger.error("%s", e)``
+        # (f88y3.12 security review). Likewise the ``msg=`` keyword.
+        for arg in node.args:
+            if module.is_exception_expr(arg, bound):
+                offenders.append(f"{node.lineno}: bare {ast.unparse(arg)}")
+        for kw in node.keywords:
+            if kw.arg == "msg" and module.is_exception_expr(kw.value, bound):
+                offenders.append(f"{node.lineno}: msg={ast.unparse(kw.value)}")
+        for arg in node.args:
+            for _lineno, label in module.unsafe_renderings(arg):
+                offenders.append(f"{node.lineno}: {label}")
     return offenders
 
 
@@ -282,6 +290,41 @@ def test_guard_detects_raw_exception_logging():
     assert _raw_exception_log_calls(sample) == [
         "4: logger.exception", "4: bare e", "5: bare e", "6: str(e)", "7: exc_info",
     ]
+
+
+@pytest.mark.parametrize(
+    ("body", "expected"),
+    [
+        # The f88y3.5 security review's probe shapes (probe_guard.py).
+        ("logger.error('x %s' % e)", ["4: % e"]),
+        ("logger.error('x {}'.format(e))", ["4: format(e)"]),
+        ("logger.error('x %s', e.args)", ["4: bare e.args"]),
+        ("logger.error('x %s', e.__cause__)", ["4: bare e.__cause__"]),
+        ("logger.error('x %s', e.__context__)", ["4: bare e.__context__"]),
+        ("logger.error(f'x {e}')", ["4: f-string {e}"]),
+        ("self.logger.warning('x %s', e)", ["4: bare e"]),
+        ("log.warning('x %s', e)", ["4: bare e"]),
+        ("logging.exception(f'x {e}')", ["4: logging.exception", "4: f-string {e}"]),
+        ("err = e\n    logger.error('x %s', err)", ["5: bare err"]),
+        ("logger.error('x %s', traceback.format_exc())", ["4: traceback.format_exc()"]),
+        # The f88y3.12 security review: the exception as the message itself.
+        ("logger.error(e)", ["4: bare e"]),
+        ("logger.error(msg=e)", ["4: msg=e"]),
+        ("logger.warning(e.args)", ["4: bare e.args"]),
+        # Approved shapes stay quiet.
+        ("logger.error('x %s', redact_log_diagnostic('%s' % e))", []),
+        ("log.warning('x %s', type(e).__name__)", []),
+    ],
+    ids=[
+        "percent", "format", "args", "cause", "context", "fstring", "self_logger",
+        "log_alias", "logging_exception_fstr", "rebind", "traceback",
+        "first_arg", "msg_kw", "first_arg_args", "ok_redacted",
+        "ok_type_name",
+    ],
+)
+def test_guard_detects_each_widened_shape(body, expected):
+    sample = f"try:\n    pass\nexcept Exception as e:\n    {body}\n"
+    assert _raw_exception_log_calls(sample) == expected
 
 
 def test_no_channels_router_log_passes_a_raw_exception():

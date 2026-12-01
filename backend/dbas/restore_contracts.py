@@ -121,7 +121,12 @@ class EntityType(str, Enum):
     # ``categories/settings.yaml`` had no importer at all. Same report-only,
     # never-ledgered shape as SETTINGS.
     ECM_SETTINGS = "ecm_settings"
-    USER = "user"                          # …-l1p4p (crown-jewel, opt-in)
+    # ECM's OWN alert methods (#1027 review finding 3): the Discord, Telegram,
+    # email and ntfy destinations. Since GH #1026 the shared Discord webhook and
+    # Telegram bot are rows here instead of settings.json fields. ECM-local like
+    # ECM_SETTINGS: written to journal.db, never ledgered, never synced.
+    ALERT_METHOD = "alert_method"
+    USER = "user"                        # …-l1p4p (crown-jewel, opt-in)
     LOGO = "logo"                          # …-0i2vt.15 (streaming upload; 3-tier match)
 
 
@@ -685,6 +690,31 @@ class ReattachPopulation(BaseModel):
             "REATTACH_NAMED_CHANNEL_CAP. The count above is not capped."
         ),
     )
+    # Bead …-zyp63. OVERWRITE compares before it writes: a pre-existing channel
+    # already holding the archive's value is not rewritten, and one whose value
+    # changed after this run read it is left with the newer value. ADDITIVE
+    # optional fields — no CONTRACT_VERSION bump.
+    unchanged_channels: int = Field(
+        default=0,
+        description=(
+            "Pre-existing channels that already held the archive's reference, "
+            "so nothing was written."
+        ),
+    )
+    changed_since_read_channels: int = Field(
+        default=0,
+        description=(
+            "Pre-existing channels left as found because their reference changed "
+            "on the destination after this run read it."
+        ),
+    )
+    changed_since_read_channels_named: list[str] = Field(
+        default_factory=list,
+        description=(
+            "Names of the channels counted in changed_since_read_channels, "
+            "capped at REATTACH_NAMED_CHANNEL_CAP. The count is not capped."
+        ),
+    )
 
     def name_existing(self, label: str) -> None:
         """Count one overwritten pre-existing channel, naming it up to the cap."""
@@ -697,6 +727,12 @@ class ReattachPopulation(BaseModel):
         self.preserved_channels += 1
         if len(self.preserved_channels_named) < REATTACH_NAMED_CHANNEL_CAP:
             self.preserved_channels_named.append(label)
+
+    def name_changed_since_read(self, label: str) -> None:
+        """Count one channel left as found because it changed after the read."""
+        self.changed_since_read_channels += 1
+        if len(self.changed_since_read_channels_named) < REATTACH_NAMED_CHANNEL_CAP:
+            self.changed_since_read_channels_named.append(label)
 
 
 class ProfileMembershipDriftDetail(BaseModel):

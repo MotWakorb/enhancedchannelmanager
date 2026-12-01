@@ -38,7 +38,7 @@ class M3UDigestSettingsUpdate(BaseModel):
     include_stream_changes: Optional[bool] = None
     show_detailed_list: Optional[bool] = None  # Show detailed list vs just summary
     min_changes_threshold: Optional[int] = None
-    send_to_discord: Optional[bool] = None  # Send digest to Discord (uses shared webhook)
+    send_to_discord: Optional[bool] = None  # Send digest to every Discord alert method that accepts Info / M3U refreshes
     exclude_group_patterns: Optional[List[str]] = None  # Regex patterns to exclude groups
     exclude_stream_patterns: Optional[List[str]] = None  # Regex patterns to exclude streams
     account_ids: Optional[List[int]] = None  # M3U accounts to include in digest notifications; empty = all
@@ -306,8 +306,16 @@ async def get_m3u_digest_settings():
 
 
 @router.put("/digest/settings")
-async def update_m3u_digest_settings(request: M3UDigestSettingsUpdate):
-    """Update M3U digest email settings."""
+async def update_m3u_digest_settings(
+    request: M3UDigestSettingsUpdate, _admin=RequireAdminIfEnabled,
+):
+    """Update M3U digest email settings.
+
+    Admin-gated (bead enhancedchannelmanager-f88y3.10, security review;
+    DEFAULTED, PO to review): the settings name the digest e-mail recipients,
+    so a non-admin could redirect every digest. Plain admin tier: the 04c0u.4
+    matrix admits the MCP principal here for ``update_m3u_digest_settings``.
+    """
     logger.debug("[M3U-DIGEST] PUT /api/m3u/digest/settings")
     from tasks.m3u_digest import get_or_create_digest_settings
 

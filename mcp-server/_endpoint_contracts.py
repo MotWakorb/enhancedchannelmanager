@@ -505,6 +505,8 @@ ENDPOINTS: dict[str, Endpoint] = {
         name="groups_delete",
         method="DELETE",
         path="/api/channel-groups/{group_id}",
+        # bead hjtln.11: the route deletes the channels behind its own guard.
+        query_params=frozenset({"delete_channels"}),
     ),
     "groups_orphaned": Endpoint(
         name="groups_orphaned",

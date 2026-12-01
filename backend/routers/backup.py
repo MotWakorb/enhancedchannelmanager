@@ -78,6 +78,7 @@ from dbas.restore_contracts import ChannelReattachMode
 from dbas.importers.settings_agents import is_safe_setting_key
 from database import close_db, get_engine, get_session, init_db, JOURNAL_DB_FILE
 from dispatcharr_client import get_client, reset_client, upstream_error_detail
+from log_utils import redact_exception, redact_exception_text
 from yaml_safety import (
     BACKUP_MAX_NODES,
     LEGACY_MAX_NODES,
@@ -85,6 +86,7 @@ from yaml_safety import (
     limit_message,
     measure_object,
     safe_load_bounded,
+    yaml_error_detail,
 )
 from models import (
     ChannelPipelineRule,
@@ -143,7 +145,7 @@ LEGACY_RESTORE_DIRS = ["uploads/logos", "tls", "m3u_uploads"]
 # scripts/check_version_consistency.py that used to fail the PR on divergence
 # were removed. Do NOT rename it, change its shape, or repurpose it. It is an INFORMATIONAL human-readable string ("which
 # ECM build produced this artifact") — it is NOT a compatibility gate.
-APP_VERSION = "0.18.2-0128"
+APP_VERSION = "0.18.2-0131"
 
 # DBAS backup-artifact schema version (ADR-008 D1 / ADR-012 D1). This is a
 # DEDICATED, MONOTONIC INTEGER that is DISTINCT from the human-readable
@@ -561,6 +563,11 @@ class BackupScrubError(RuntimeError):
     response; a loud failure is recoverable and cannot leak.
     ``build_backup_artifact`` already unlinks its partial ZIP and sidecar on any
     exception, and :func:`_create_backup_zip`'s caller turns this into a 500.
+
+    The message is fixed text: the step, plus a table name or row id read from
+    the copy's own schema. The sqlite error rides only on ``__cause__`` for the
+    server-side log (bead enhancedchannelmanager-f88y3.11), because this text
+    is what a failed backup reports.
     """
 
 
@@ -1059,11 +1066,20 @@ def _write_private_text(path: Path, data: str) -> None:
 
 
 def _build_manifest(files: list[str]) -> dict:
-    """Build backup manifest with version and file list."""
+    """Build backup manifest with version and file list.
+
+    ``LEGACY_NOTIFICATIONS_MIGRATED_MARKER`` records that this archive was
+    produced after GH #1026, when Discord and Telegram destinations are
+    ``alert_methods`` rows in journal.db rather than settings.json fields. A
+    restore reads its ABSENCE as "pre-change archive" (see
+    :func:`_carry_over_redacted_legacy_destinations`); ``version`` cannot do
+    that job, because it is informational and must not gate a restore.
+    """
     return {
         "version": APP_VERSION,
         "created_at": datetime.now(timezone.utc).isoformat(),
         "files": files,
+        LEGACY_NOTIFICATIONS_MIGRATED_MARKER: True,
     }
 
 
@@ -1121,7 +1137,7 @@ def _scrub_journal_db_to_temp(src: Path, include_credentials: bool = False) -> P
             logger.warning(
                 "[BACKUP] Could not remove the unscrubbed journal.db temp copy "
                 "%s after a failed scrub: %s",
-                tmp_path, e,
+                tmp_path, redact_exception_text(e),
             )
         raise
     return tmp_path
@@ -1187,7 +1203,7 @@ def _scrub_permitted_table_cells(cur, table: str) -> int:
         columns = [row[1] for row in cur.execute('PRAGMA table_info("%s")' % table)]
     except sqlite3.DatabaseError as e:
         raise BackupScrubError(
-            "could not inspect the permitted table %s: %s" % (table, e)
+            "could not inspect the permitted table %s" % table
         ) from e
     if not columns:
         return 0
@@ -1198,7 +1214,7 @@ def _scrub_permitted_table_cells(cur, table: str) -> int:
         ).fetchall()
     except sqlite3.DatabaseError as e:
         raise BackupScrubError(
-            "could not read the permitted table %s: %s" % (table, e)
+            "could not read the permitted table %s" % table
         ) from e
 
     changed_cells = 0
@@ -1221,11 +1237,35 @@ def _scrub_permitted_table_cells(cur, table: str) -> int:
             cur.execute(statement, (*updates.values(), rowid))
         except sqlite3.DatabaseError as e:
             raise BackupScrubError(
-                "could not rewrite a scrubbed cell in %s rowid=%s: %s"
-                % (table, rowid, e)
+                "could not rewrite a scrubbed cell in %s rowid=%s" % (table, rowid)
             ) from e
         changed_cells += len(updates)
     return changed_cells
+
+
+def _scrub_alert_method_config(method_type: Optional[str], cfg: dict) -> bool:
+    """Redact one alert method's parsed config IN PLACE; return whether it changed.
+
+    The single standard-artifact policy for ``alert_methods.config``, shared by
+    the journal.db scrub below and the DBAS ``alert_methods`` category
+    (#1027 review finding 3), so the two copies of the same rows cannot drift:
+    every :data:`_ALERT_METHOD_PROTECTED_KEYS` value (secrets and the
+    ``username`` / ``chat_id`` identities) becomes the sentinel, an ntfy topic
+    is redacted too, and the ntfy destination HMAC is dropped.
+    """
+    changed = False
+    if method_type == "ntfy":
+        if _NTFY_DESTINATION_HMAC_KEY in cfg:
+            cfg.pop(_NTFY_DESTINATION_HMAC_KEY)
+            changed = True
+        if cfg.get("topic"):
+            cfg["topic"] = REDACTED
+            changed = True
+    for key in _ALERT_METHOD_PROTECTED_KEYS:
+        if key in cfg and cfg[key]:
+            cfg[key] = REDACTED
+            changed = True
+    return changed
 
 
 def _scrub_journal_db_in_place(tmp_path: Path) -> None:
@@ -1299,7 +1339,7 @@ def _scrub_journal_db_in_place(tmp_path: Path) -> None:
         conn = sqlite3.connect(str(tmp_path))
     except sqlite3.Error as e:
         raise BackupScrubError(
-            "could not open the journal.db copy to scrub it: %s" % e
+            "could not open the journal.db copy to scrub it"
         ) from e
 
     try:
@@ -1312,7 +1352,7 @@ def _scrub_journal_db_in_place(tmp_path: Path) -> None:
             present = {row[0] for row in cur.fetchall()}
         except sqlite3.DatabaseError as e:
             raise BackupScrubError(
-                "could not list the tables in the journal.db copy: %s" % e
+                "could not list the tables in the journal.db copy"
             ) from e
 
         # Everything not explicitly permitted leaves the copy entirely. Sorted so
@@ -1333,7 +1373,7 @@ def _scrub_journal_db_in_place(tmp_path: Path) -> None:
             except sqlite3.DatabaseError as e:
                 raise BackupScrubError(
                     "could not drop the non-permitted table %s from the "
-                    "journal.db copy: %s" % (table, e)
+                    "journal.db copy" % table
                 ) from e
             dropped[table] = before
 
@@ -1350,7 +1390,7 @@ def _scrub_journal_db_in_place(tmp_path: Path) -> None:
                 rows = cur.fetchall()
             except sqlite3.DatabaseError as e:
                 raise BackupScrubError(
-                    "could not read alert_methods from the journal.db copy: %s" % e
+                    "could not read alert_methods from the journal.db copy"
                 ) from e
 
             for row_id, method_type, raw_config in rows:
@@ -1371,18 +1411,7 @@ def _scrub_journal_db_in_place(tmp_path: Path) -> None:
                         row_id,
                     )
                 else:
-                    changed = False
-                    if method_type == "ntfy":
-                        if _NTFY_DESTINATION_HMAC_KEY in cfg:
-                            cfg.pop(_NTFY_DESTINATION_HMAC_KEY)
-                            changed = True
-                        if cfg.get("topic"):
-                            cfg["topic"] = REDACTED
-                            changed = True
-                    for key in _ALERT_METHOD_PROTECTED_KEYS:
-                        if key in cfg and cfg[key]:
-                            cfg[key] = REDACTED
-                            changed = True
+                    changed = _scrub_alert_method_config(method_type, cfg)
                     new_config = json.dumps(cfg) if changed else None
                 if new_config is None:
                     continue
@@ -1393,7 +1422,7 @@ def _scrub_journal_db_in_place(tmp_path: Path) -> None:
                     )
                 except sqlite3.DatabaseError as e:
                     raise BackupScrubError(
-                        "could not rewrite alert_methods row id=%s: %s" % (row_id, e)
+                        "could not rewrite alert_methods row id=%s" % row_id
                     ) from e
                 scrubbed_rows += 1
 
@@ -1408,7 +1437,7 @@ def _scrub_journal_db_in_place(tmp_path: Path) -> None:
             cur.execute("VACUUM")
         except sqlite3.DatabaseError as e:
             raise BackupScrubError(
-                "could not commit and compact the scrubbed journal.db copy: %s" % e
+                "could not commit and compact the scrubbed journal.db copy"
             ) from e
 
         # Only when rows actually left. A table that was already empty says
@@ -1465,7 +1494,7 @@ def _create_backup_zip() -> io.BytesIO:
         else:
             logger.info("[BACKUP] WAL checkpoint completed")
     except Exception as e:
-        logger.warning("[BACKUP] WAL checkpoint failed (non-fatal): %s", e)
+        logger.warning("[BACKUP] WAL checkpoint failed (non-fatal): %s", redact_exception_text(e))
 
     buf = io.BytesIO()
     files_added = []
@@ -1514,7 +1543,10 @@ def _create_backup_zip() -> io.BytesIO:
             try:
                 scrubbed_db_path.unlink()
             except OSError as e:
-                logger.warning("[BACKUP] Failed to unlink scrubbed journal temp %s: %s", scrubbed_db_path, e)
+                logger.warning(
+                    "[BACKUP] Failed to unlink scrubbed journal temp %s: %s",
+                    scrubbed_db_path, redact_exception_text(e),
+                )
 
     buf.seek(0)
     logger.info("[BACKUP] Backup created with %d files", len(files_added))
@@ -1799,7 +1831,10 @@ def _check_free_disk(target_dir: Path, required_bytes: int) -> None:
     except OSError as e:
         # If we cannot stat the partition, do not block the backup outright —
         # log and proceed; the write itself will fail loudly if truly full.
-        logger.warning("[BACKUP] Could not check free disk on %s: %s", target_dir, e)
+        logger.warning(
+            "[BACKUP] Could not check free disk on %s: %s",
+            target_dir, redact_exception_text(e),
+        )
         return
     if usage.free < needed:
         raise RuntimeError(
@@ -1947,7 +1982,7 @@ def _safe_dump_export(obj, subject: str, category: Optional[str] = None) -> str:
             section = _unrepresentable_section(obj)
             if section is not None:
                 subject = "%s section '%s'" % (subject, section)
-        error = BackupNotRestorableError(subject, exc, category)
+        error = BackupNotRestorableError(subject, exc, category)  # exception-handoff: the class reads only the offending value's type name
         logger.error("[BACKUP] %s", error)
         raise error from exc
 
@@ -1968,8 +2003,8 @@ def _verify_restorable_export(
     try:
         measure_object(obj, max_nodes=LEGACY_MAX_NODES if max_nodes is None else max_nodes)
     except YamlSafetyError as exc:
-        logger.error("[BACKUP] %s is not restorable: %s", subject, exc)
-        raise BackupNotRestorableError(subject, exc, category) from exc
+        logger.error("[BACKUP] %s is not restorable: %s", subject, redact_exception_text(exc))
+        raise BackupNotRestorableError(subject, exc, category) from exc  # exception-handoff: the class renders a YamlSafetyError only through limit_message
 
 
 async def _gather_redacted_categories(
@@ -2085,8 +2120,8 @@ async def _gather_redacted_categories(
                 alias_expansion_budget=BACKUP_MAX_NODES,
             )
         except YamlSafetyError as exc:
-            logger.error("[BACKUP] %s is not restorable: %s", subject, exc)
-            raise BackupNotRestorableError(subject, exc, key) from exc
+            logger.error("[BACKUP] %s is not restorable: %s", subject, redact_exception_text(exc))
+            raise BackupNotRestorableError(subject, exc, key) from exc  # exception-handoff: the class renders a YamlSafetyError only through limit_message
         redacted = await asyncio.to_thread(
             _redact_credentials_deep,
             parsed,
@@ -2784,7 +2819,7 @@ async def build_backup_artifact(
         else:
             logger.info("[BACKUP] WAL checkpoint completed")
     except Exception as e:
-        logger.warning("[BACKUP] WAL checkpoint failed (non-fatal): %s", e)
+        logger.warning("[BACKUP] WAL checkpoint failed (non-fatal): %s", redact_exception_text(e))
 
     # Pre-build free-disk check on the partition we will write to.
     if dest_dir is None:
@@ -3043,7 +3078,10 @@ async def build_backup_artifact(
             try:
                 p.unlink(missing_ok=True)
             except OSError as e:
-                logger.warning("[BACKUP] Failed to clean up partial artifact %s: %s", p, e)
+                logger.warning(
+                    "[BACKUP] Failed to clean up partial artifact %s: %s",
+                    p, redact_exception_text(e),
+                )
         raise
     finally:
         if zip_handle is not None:
@@ -3057,7 +3095,7 @@ async def build_backup_artifact(
             except OSError as e:
                 logger.warning(
                     "[BACKUP] Failed to unlink scrubbed journal temp %s: %s",
-                    scrubbed_db_path, e,
+                    scrubbed_db_path, redact_exception_text(e),
                 )
         if logo_spool_dir is not None:
             # The fetched bytes live only until they are inside the ZIP.
@@ -3276,7 +3314,10 @@ def _read_artifact_manifest(zf: zipfile.ZipFile, info: zipfile.ZipInfo) -> dict:
             raise ValueError("manifest exceeds bounded read")
         manifest = json.loads(raw)
     except (json.JSONDecodeError, UnicodeDecodeError, ValueError, KeyError) as exc:
-        logger.warning("[BACKUP] Refusing restore: unreadable artifact manifest: %s", exc)
+        logger.warning(
+            "[BACKUP] Refusing restore: unreadable artifact manifest: %s",
+            redact_exception_text(exc),
+        )
         raise HTTPException(status_code=400, detail="Invalid backup manifest")
     if not isinstance(manifest, dict):
         logger.warning("[BACKUP] Refusing restore: artifact manifest is not an object")
@@ -3444,7 +3485,7 @@ def validate_artifact_manifest(zf: zipfile.ZipFile) -> dict:
     try:
         validate_restore_schema_version(manifest)
     except UnsupportedBackupVersionError as e:
-        raise HTTPException(status_code=400, detail=str(e))
+        raise HTTPException(status_code=400, detail=str(e))  # local-exception-text: str() is exactly UNSUPPORTED_BACKUP_VERSION_MESSAGE, raised only by validate_restore_schema_version
 
     # 3. Integrity AFTER the version is known-supported.
     _verify_artifact_member_integrity(zf, manifest, infos)
@@ -3530,8 +3571,10 @@ def _validate_backup_zip(zf: zipfile.ZipFile) -> _ValidatedLegacyBackup:
                 detail="Invalid backup manifest",
             )
         )
-    except (json.JSONDecodeError, UnicodeDecodeError, KeyError) as e:
-        raise HTTPException(status_code=400, detail="Invalid backup manifest: %s" % str(e))
+    except (json.JSONDecodeError, UnicodeDecodeError, KeyError):
+        # Fixed text (bead enhancedchannelmanager-f88y3.11): a decode error
+        # quotes the bytes it choked on.
+        raise HTTPException(status_code=400, detail="Invalid backup manifest")
 
     if not isinstance(manifest, dict) or "version" not in manifest:
         raise HTTPException(status_code=400, detail="Invalid backup manifest: missing version")
@@ -3661,7 +3704,9 @@ def _validate_legacy_journal_db(plan: _ValidatedLegacyBackup) -> None:
     except HTTPException:
         raise
     except (OSError, sqlite3.Error, RuntimeError) as exc:
-        logger.warning("[BACKUP] Refusing invalid legacy journal.db: %s", exc)
+        logger.warning(
+            "[BACKUP] Refusing invalid legacy journal.db: %s", redact_exception_text(exc)
+        )
         raise HTTPException(status_code=400, detail="Backup contains invalid journal.db") from exc
     finally:
         if connection is not None:
@@ -3725,7 +3770,10 @@ def _capture_existing_alert_method_configs(
     try:
         conn = sqlite3.connect(str(journal_path))
     except sqlite3.Error as e:
-        logger.warning("[BACKUP] Could not open journal.db for pre-restore capture: %s", e)
+        logger.warning(
+            "[BACKUP] Could not open journal.db for pre-restore capture: %s",
+            redact_exception_text(e),
+        )
         return {}
     try:
         cur = conn.cursor()
@@ -3742,7 +3790,10 @@ def _capture_existing_alert_method_configs(
                 cur.execute("SELECT id, NULL, config FROM alert_methods")
             rows = cur.fetchall()
         except sqlite3.DatabaseError as e:
-            logger.warning("[BACKUP] Could not read alert_methods for pre-restore capture: %s", e)
+            logger.warning(
+                "[BACKUP] Could not read alert_methods for pre-restore capture: %s",
+                redact_exception_text(e),
+            )
             return {}
         for row_id, method_type, raw in rows:
             if not raw:
@@ -3782,7 +3833,10 @@ def _merge_alert_method_creds_after_restore(
     try:
         conn = sqlite3.connect(str(journal_path))
     except sqlite3.Error as e:
-        logger.warning("[BACKUP] Could not open restored journal.db for cred merge: %s", e)
+        logger.warning(
+            "[BACKUP] Could not open restored journal.db for cred merge: %s",
+            redact_exception_text(e),
+        )
         return
     try:
         cur = conn.cursor()
@@ -3799,7 +3853,10 @@ def _merge_alert_method_creds_after_restore(
                 cur.execute("SELECT id, NULL, config FROM alert_methods")
             rows = cur.fetchall()
         except sqlite3.DatabaseError as e:
-            logger.warning("[BACKUP] Could not read alert_methods after restore for merge: %s", e)
+            logger.warning(
+                "[BACKUP] Could not read alert_methods after restore for merge: %s",
+                redact_exception_text(e),
+            )
             return
         merged_count = 0
         for row_id, method_type, raw in rows:
@@ -3930,6 +3987,204 @@ def _merge_alert_method_creds_after_restore(
         conn.close()
 
 
+# GH #1026 / #1027 review finding 2. Before #1026 the shared Discord webhook and
+# Telegram bot were settings.json fields; they are now alert_methods rows. A
+# STANDARD backup taken before the change carries those fields as the REDACTED
+# sentinel and a journal.db with no Discord / Telegram rows. Restored onto an
+# upgraded instance, _merge_settings_preserving_redacted keeps the live (empty)
+# fields, the archived journal replaces the live rows, and the post-restore
+# migration finds nothing to move: every Discord and Telegram destination was
+# silently dropped. The map below names, per alert-method type, the legacy
+# fields whose redaction marks such an archive.
+#
+# The sentinel alone cannot identify one: _gather_settings writes REDACTED for
+# every credential-class field whether it holds a value or not, so an archive
+# produced AFTER the change carries these (now always empty) fields as REDACTED
+# too. _build_manifest therefore stamps post-change archives with this marker,
+# and only an archive WITHOUT it is treated as pre-change. For the same reason a
+# pre-change standard archive cannot say whether the shared webhook or bot was
+# configured at all, so the carry-over keeps the live rows either way.
+LEGACY_NOTIFICATIONS_MIGRATED_MARKER = "discord_telegram_in_alert_methods"
+_LEGACY_NOTIFICATION_FIELDS_BY_TYPE: dict[str, tuple[str, ...]] = {
+    "discord": ("discord_webhook_url",),
+    "telegram": ("telegram_bot_token", "telegram_chat_id"),
+}
+_LEGACY_NOTIFICATION_LABELS = {
+    "discord": "shared Discord webhook",
+    "telegram": "shared Telegram bot",
+}
+# Notices from the last ZIP restore's alert-method carry-over, drained by
+# _post_restore_account_notices exactly like _LAST_RESTORE_CONFIG_LOSSES.
+_LAST_RESTORE_ALERT_NOTICES: list[str] = []
+
+
+def _redacted_legacy_notification_types(
+    manifest: Optional[dict], archived_settings: Optional[dict],
+) -> list[str]:
+    """Alert-method types whose legacy shared secret a PRE-change archive redacted.
+
+    Empty for an archive stamped with :data:`LEGACY_NOTIFICATIONS_MIGRATED_MARKER`
+    (its Discord / Telegram destinations are journal.db rows like any other) and
+    for one whose legacy fields hold real values or nothing (the post-restore
+    migration in ``notification_migration`` handles those).
+    """
+    if isinstance(manifest, dict) and manifest.get(LEGACY_NOTIFICATIONS_MIGRATED_MARKER) is True:
+        return []
+    if not isinstance(archived_settings, dict):
+        return []
+    return [
+        method_type
+        for method_type, fields in _LEGACY_NOTIFICATION_FIELDS_BY_TYPE.items()
+        if any(archived_settings.get(field) == REDACTED for field in fields)
+    ]
+
+
+def _capture_live_alert_method_rows(
+    method_types: list[str], journal_path: Optional[Path] = None,
+) -> list[dict]:
+    """Whole ``alert_methods`` rows of ``method_types`` from the live journal.db.
+
+    Read before the restore replaces the database, so the carry-over below can
+    reinstate them. Returns ``[]`` when there is nothing to read; never raises.
+    """
+    journal_path = journal_path or JOURNAL_DB_FILE
+    if not method_types or not journal_path.exists():
+        return []
+    try:
+        conn = sqlite3.connect(str(journal_path))
+    except sqlite3.Error as e:
+        logger.warning(
+            "[BACKUP] Could not open journal.db to capture alert methods: %s",
+            redact_exception_text(e),
+        )
+        return []
+    try:
+        conn.row_factory = sqlite3.Row
+        placeholders = ", ".join("?" for _ in method_types)
+        try:
+            rows = conn.execute(
+                "SELECT * FROM alert_methods WHERE method_type IN (%s) ORDER BY id" % placeholders,  # noqa: S608 — placeholders only
+                tuple(method_types),
+            ).fetchall()
+        except sqlite3.DatabaseError as e:
+            logger.warning(
+                "[BACKUP] Could not read alert_methods for the legacy carry-over: %s",
+                redact_exception_text(e),
+            )
+            return []
+        return [dict(row) for row in rows]
+    finally:
+        conn.close()
+
+
+def _alert_method_identity(method_type: str, raw_config) -> Optional[tuple]:
+    """The config values that make two rows the same destination, if usable."""
+    try:
+        config = json.loads(raw_config) if isinstance(raw_config, str) else raw_config
+    except (json.JSONDecodeError, TypeError):
+        return None
+    if not isinstance(config, dict):
+        return None
+    if method_type == "discord":
+        values = (config.get("webhook_url"),)
+    elif method_type == "telegram":
+        # As text: a chat id can be stored as a number on one side.
+        values = tuple(
+            str(value) if value is not None else None
+            for value in (config.get("bot_token"), config.get("chat_id"))
+        )
+    else:
+        return None
+    if not all(credential_is_present(value) for value in values):
+        return None
+    return values
+
+
+def _carry_over_redacted_legacy_destinations(
+    manifest: Optional[dict],
+    archived_settings: Optional[dict],
+    live_rows: list[dict],
+    journal_path: Path,
+) -> list[str]:
+    """Keep live Discord / Telegram rows when a pre-#1026 archive redacted them.
+
+    For each type whose legacy shared secret a pre-change archive's settings.json
+    carries as REDACTED, every live row of that type (captured before the
+    restore) is inserted into the restored journal at ``journal_path`` unless the
+    restored database already holds that destination. The whole row is kept
+    (name, enabled state, severities, category filters): the archive's only
+    record of the destination is a redacted value, so it cannot replace it.
+    If there is no live row to keep, nothing can recover the secret from either
+    side, and a notice tells the operator to re-enter it if it existed.
+
+    Runs on the STAGED journal, before the atomic swap, so a failure here
+    leaves the live database untouched. Returns the operator notices.
+    """
+    redacted_types = _redacted_legacy_notification_types(manifest, archived_settings)
+    if not redacted_types:
+        return []
+    missing: list[str] = []
+    carried = 0
+    try:
+        conn = sqlite3.connect(str(journal_path))
+    except sqlite3.Error as e:
+        raise HTTPException(status_code=500, detail="Could not open the restored journal.db") from e
+    try:
+        columns = {row[1] for row in conn.execute("PRAGMA table_info(alert_methods)")}
+        if not columns:
+            missing = list(redacted_types)
+        else:
+            existing = {
+                (method_type, _alert_method_identity(method_type, raw))
+                for method_type, raw in conn.execute("SELECT method_type, config FROM alert_methods")
+            }
+            for method_type in redacted_types:
+                rows = [row for row in live_rows if row.get("method_type") == method_type]
+                if not rows:
+                    missing.append(method_type)
+                    continue
+                for row in rows:
+                    identity = _alert_method_identity(method_type, row.get("config"))
+                    if identity is not None and (method_type, identity) in existing:
+                        continue
+                    keep = [name for name in row if name != "id" and name in columns]
+                    conn.execute(
+                        'INSERT INTO alert_methods (%s) VALUES (%s)' % (  # noqa: S608 — names from PRAGMA table_info
+                            ", ".join('"%s"' % name for name in keep),
+                            ", ".join("?" for _ in keep),
+                        ),
+                        tuple(row[name] for name in keep),
+                    )
+                    existing.add((method_type, identity))
+                    carried += 1
+        conn.commit()
+    finally:
+        conn.close()
+    notices: list[str] = []
+    if carried:
+        notice = (
+            "This backup was taken before Discord and Telegram moved to Alert "
+            "Methods, and a standard backup does not carry their webhook or bot "
+            "token, so this instance's %d Discord/Telegram destination(s) were "
+            "kept as they were instead of being replaced by the backup's. Review "
+            "them under Settings > Notification Settings > Alert Methods." % carried
+        )
+        logger.info("[BACKUP] %s", notice)
+        notices.append(notice)
+    if missing:
+        labels = " or ".join(_LEGACY_NOTIFICATION_LABELS[t] for t in missing)
+        notice = (
+            "This backup was taken before Discord and Telegram moved to Alert "
+            "Methods. A standard backup does not carry the %s's secret, and this "
+            "instance has no destination of that type to keep. If the backed-up "
+            "instance used one, add it again under Settings > Notification "
+            "Settings > Alert Methods." % labels
+        )
+        logger.warning("[BACKUP] %s", notice)
+        notices.append(notice)
+    return notices
+
+
 # The operator-facing half of the account purge (bead …-gi4zn, finding A-1).
 # ``restored_files`` alone reports what landed, never what an artifact could not
 # carry, and an operator whose disaster-recovery restore returns 200 and then
@@ -3971,7 +4226,10 @@ def _capture_existing_auth_rows(
     try:
         conn = sqlite3.connect(str(journal_path))
     except sqlite3.Error as e:
-        logger.warning("[BACKUP] Could not open journal.db to capture accounts: %s", e)
+        logger.warning(
+            "[BACKUP] Could not open journal.db to capture accounts: %s",
+            redact_exception_text(e),
+        )
         return {}
     try:
         cur = conn.cursor()
@@ -3983,7 +4241,8 @@ def _capture_existing_auth_rows(
                 # Missing on a pre-auth-schema database; unreadable is logged and
                 # skipped for the same reason the docstring gives.
                 logger.warning(
-                    "[BACKUP] Could not capture %s before restore: %s", table, e
+                    "[BACKUP] Could not capture %s before restore: %s",
+                    table, redact_exception_text(e),
                 )
                 continue
             if not rows:
@@ -4025,7 +4284,7 @@ def _create_missing_auth_table(cur, table: str) -> list[str]:
     except Exception as e:  # noqa: BLE001 — best-effort; the fallback is first-run setup
         logger.warning(
             "[BACKUP] Could not recreate the %s table to reinstate this "
-            "instance's accounts: %s", table, e,
+            "instance's accounts: %s", table, redact_exception_text(e),
         )
         return []
     logger.info(
@@ -4074,7 +4333,7 @@ def _reassert_auth_rows_after_restore(
     except sqlite3.Error as e:
         logger.warning(
             "[BACKUP] Could not open the restored journal.db to reinstate "
-            "accounts: %s", e,
+            "accounts: %s", redact_exception_text(e),
         )
         return
     try:
@@ -4087,7 +4346,8 @@ def _reassert_auth_rows_after_restore(
                 dest_columns = [row[1] for row in cur.fetchall()]
             except sqlite3.DatabaseError as e:
                 logger.warning(
-                    "[BACKUP] Could not inspect restored %s: %s", table, e
+                    "[BACKUP] Could not inspect restored %s: %s",
+                    table, redact_exception_text(e),
                 )
                 continue
             if not dest_columns and captured:
@@ -4099,7 +4359,7 @@ def _reassert_auth_rows_after_restore(
             except sqlite3.DatabaseError as e:
                 logger.warning(
                     "[BACKUP] Could not clear restored %s before reinstating "
-                    "this instance's accounts: %s", table, e,
+                    "this instance's accounts: %s", table, redact_exception_text(e),
                 )
                 continue
             if not captured:
@@ -4119,7 +4379,7 @@ def _reassert_auth_rows_after_restore(
             except sqlite3.DatabaseError as e:
                 logger.warning(
                     "[BACKUP] Could not reinstate %d %s row(s) after restore: %s",
-                    len(rows), table, e,
+                    len(rows), table, redact_exception_text(e),
                 )
         conn.commit()
         logger.info(
@@ -4203,7 +4463,8 @@ def _post_restore_account_notices() -> list[str]:
        the allowlist: ``restored_files`` reports what landed and structurally
        cannot report what the artifact could not carry.
     """
-    notices: list[str] = []
+    notices: list[str] = list(_LAST_RESTORE_ALERT_NOTICES)
+    _LAST_RESTORE_ALERT_NOTICES.clear()
 
     lost = {t: n for t, n in _LAST_RESTORE_CONFIG_LOSSES.items() if n}
     _LAST_RESTORE_CONFIG_LOSSES.clear()
@@ -4277,7 +4538,8 @@ def _apply_restored_directory_modes(dir_rel: str, dir_path: Path, names: list[st
         # Non-fatal: the files are restored and usable. Surface it loudly —
         # material that should be owner-only is not.
         logger.warning(
-            "[BACKUP] Could not tighten permissions on restored %s: %s", dir_rel, e
+            "[BACKUP] Could not tighten permissions on restored %s: %s",
+            dir_rel, redact_exception_text(e),
         )
 
 
@@ -4297,7 +4559,10 @@ def _fsync_directory_best_effort(path: Path) -> None:
         descriptor = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
         os.fsync(descriptor)
     except OSError as exc:
-        logger.warning("[BACKUP] Could not fsync restore directory %s: %s", path, exc)
+        logger.warning(
+            "[BACKUP] Could not fsync restore directory %s: %s",
+            path, redact_exception_text(exc),
+        )
     finally:
         if descriptor is not None:
             os.close(descriptor)
@@ -4411,7 +4676,12 @@ def _rollback_restore_swaps(records: list[dict]) -> None:
                 if identity != record["identity"]:
                     raise RuntimeError("prior inode was not restored")
         except BaseException as exc:
-            errors.append(f"{target}: {exc}")
+            # The exception TYPE only in the raised text (bead
+            # enhancedchannelmanager-f88y3.11); the scrubbed chain goes to the log.
+            logger.error(
+                "[BACKUP] Restore rollback of %s failed: %s", target, redact_exception(exc)
+            )
+            errors.append(f"{target}: {type(exc).__name__}")
         finally:
             if discarded is not None:
                 try:
@@ -4420,7 +4690,7 @@ def _rollback_restore_swaps(records: list[dict]) -> None:
                     logger.warning(
                         "[BACKUP] Could not remove failed restore artifact %s: %s",
                         discarded,
-                        exc,
+                        redact_exception_text(exc),
                     )
             _fsync_directory_best_effort(target.parent)
     if errors:
@@ -4473,7 +4743,7 @@ def _discard_restore_backups(records: list[dict]) -> None:
                 logger.warning(
                     "[BACKUP] Could not remove prior restore artifact %s: %s",
                     backup,
-                    exc,
+                    redact_exception_text(exc),
                 )
             _fsync_directory_best_effort(record["target"].parent)
 
@@ -4495,8 +4765,10 @@ def _restore_from_zip(zf: zipfile.ZipFile, manifest: dict) -> list[str]:
     # Finish settings validation and normalization before any database shutdown
     # or live write. Credential authority is reloaded later, at commit time.
     restored_settings = None
+    archived_settings = None
     if "settings.json" in manifest.staged_paths:
         settings = manifest.load_json("settings.json", _MAX_LEGACY_SETTINGS_BYTES)
+        archived_settings = settings
         restored_settings = DispatcharrSettings.model_validate_json(
             _merge_settings_preserving_redacted(
                 json.dumps(settings).encode("utf-8")
@@ -4506,6 +4778,13 @@ def _restore_from_zip(zf: zipfile.ZipFile, manifest: dict) -> list[str]:
     # Capture existing alert_methods.config BEFORE we close/replace the DB so
     # we can merge real creds back where the restored ZIP has REDACTED.
     prior_alert_configs = _capture_existing_alert_method_configs()
+    # And the whole live Discord / Telegram rows when the archive predates
+    # GH #1026 and redacted their shared settings (see
+    # _carry_over_redacted_legacy_destinations).
+    _LAST_RESTORE_ALERT_NOTICES.clear()
+    legacy_live_rows = _capture_live_alert_method_rows(
+        _redacted_legacy_notification_types(manifest, archived_settings)
+    )
     # Same, for this instance's own account rows: a standard artifact carries
     # those tables EMPTY (bead …-gi4zn), and a restore must not log the operator
     # out of the instance they are restoring.
@@ -4516,6 +4795,7 @@ def _restore_from_zip(zf: zipfile.ZipFile, manifest: dict) -> list[str]:
     # restore must not leak its losses into this one's notices.
     _LAST_RESTORE_CONFIG_LOSSES.clear()
     prior_reestablish_counts = _count_reestablish_rows()
+    alert_notices: list[str] = []
 
     try:
         # Complete every potentially failing copy before closing SQLite or
@@ -4526,6 +4806,9 @@ def _restore_from_zip(zf: zipfile.ZipFile, manifest: dict) -> list[str]:
             )
             _merge_alert_method_creds_after_restore(
                 prior_alert_configs, staged_journal
+            )
+            alert_notices = _carry_over_redacted_legacy_destinations(
+                manifest, archived_settings, legacy_live_rows, staged_journal
             )
             _reassert_auth_rows_after_restore(prior_auth_rows, staged_journal)
             with staged_journal.open("rb") as staged_db:
@@ -4591,10 +4874,15 @@ def _restore_from_zip(zf: zipfile.ZipFile, manifest: dict) -> list[str]:
             try:
                 _remove_restore_path(staged)
             except OSError as exc:
-                logger.warning("[BACKUP] Could not remove restore stage %s: %s", staged, exc)
+                logger.warning(
+                    "[BACKUP] Could not remove restore stage %s: %s",
+                    staged, redact_exception_text(exc),
+                )
 
     for name in restored:
         logger.info("[BACKUP] Restored %s", name)
+    # Only a restore that committed reports what it could not carry.
+    _LAST_RESTORE_ALERT_NOTICES.extend(alert_notices)
 
     # Compare the same live counts across the swap. init_db() has already run, so
     # every model-declared table the artifact dropped is back and empty — a table
@@ -4613,7 +4901,16 @@ def _restore_from_zip(zf: zipfile.ZipFile, manifest: dict) -> list[str]:
     try:
         reset_client()
     except Exception as e:
-        logger.warning("[BACKUP] Failed to reset Dispatcharr client (non-fatal): %s", e)
+        logger.warning(
+            "[BACKUP] Failed to reset Dispatcharr client (non-fatal): %s",
+            redact_exception_text(e),
+        )
+
+    # GH #1026: the restored settings.json can carry the legacy shared
+    # Discord / Telegram fields, and journal.db was swapped under the alert
+    # manager. Move the fields into Alert Methods and reload the manager.
+    from notification_migration import migrate_after_settings_restore
+    migrate_after_settings_restore()
 
     return restored
 
@@ -4633,8 +4930,10 @@ async def create_backup(_admin=RequireAdminIfEnabled):
             headers={"Content-Disposition": f'attachment; filename="{filename}"'},
         )
     except Exception as e:
-        logger.exception("[BACKUP] Failed to create backup: %s", e)
-        raise HTTPException(status_code=500, detail="Failed to create backup: %s" % str(e))
+        # Scrubbed chain, not logger.exception (which re-attaches the raw
+        # traceback), and a fixed detail (bead enhancedchannelmanager-f88y3.11).
+        logger.error("[BACKUP] Failed to create backup: %s", redact_exception(e))
+        raise HTTPException(status_code=500, detail="Failed to create backup")
 
 
 @router.post("/restore")
@@ -4672,7 +4971,10 @@ async def restore_backup(file: UploadFile = File(...), _admin=RequireHumanAdminI
         except FileNotFoundError:
             pass
         except OSError as exc:
-            logger.warning("[BACKUP] Failed to remove legacy restore temp file: %s", exc)
+            logger.warning(
+                "[BACKUP] Failed to remove legacy restore temp file: %s",
+                redact_exception_text(exc),
+            )
 
     logger.info("[BACKUP] Restore complete, %d files restored", len(restored))
     return {
@@ -4841,7 +5143,10 @@ async def restore_backup_initial(
         except FileNotFoundError:
             pass
         except OSError as exc:
-            logger.warning("[BACKUP] Failed to remove initial restore temp file: %s", exc)
+            logger.warning(
+                "[BACKUP] Failed to remove initial restore temp file: %s",
+                redact_exception_text(exc),
+            )
 
     logger.info("[BACKUP] Initial restore complete, %d files restored", len(restored))
     return {
@@ -4971,12 +5276,18 @@ def _sweep_stale_restore_temps(dest_dir: Path) -> None:
 
         sweep_private_restore_snapshots(dest_dir, cutoff)
     except OSError as exc:
-        logger.warning("[BACKUP] Could not reclaim private restore snapshots: %s", exc)
+        logger.warning(
+            "[BACKUP] Could not reclaim private restore snapshots: %s",
+            redact_exception_text(exc),
+        )
     removed = 0
     try:
         candidates = list(dest_dir.glob("ecm-restore-*.zip"))
     except OSError as exc:
-        logger.warning("[BACKUP] Could not list restore temp dir for sweep: %s", exc)
+        logger.warning(
+            "[BACKUP] Could not list restore temp dir for sweep: %s",
+            redact_exception_text(exc),
+        )
         return
     for candidate in candidates:
         try:
@@ -4988,7 +5299,8 @@ def _sweep_stale_restore_temps(dest_dir: Path) -> None:
             continue
         except OSError as exc:
             logger.warning(
-                "[BACKUP] Failed to sweep stale restore temp %s: %s", candidate, exc
+                "[BACKUP] Failed to sweep stale restore temp %s: %s",
+                candidate, redact_exception_text(exc),
             )
     if removed:
         logger.info("[BACKUP] Swept %d stale restore temp artifact(s)", removed)
@@ -5055,7 +5367,10 @@ async def _stream_upload_to_temp(
             if tmp_path.exists():
                 tmp_path.unlink()
         except OSError as exc:
-            logger.warning("[BACKUP] Failed to clean up partial restore upload: %s", exc)
+            logger.warning(
+                "[BACKUP] Failed to clean up partial restore upload: %s",
+                redact_exception_text(exc),
+            )
         raise
 
     if total == 0:
@@ -5186,7 +5501,7 @@ async def restore_dbas_artifact(
             engine.run_task(DBAS_RESTORE_TASK_ID, parameters=parameters, run_id=run_id)
         )
     except Exception as exc:
-        logger.exception("[BACKUP] Failed to schedule DBAS restore task: %s", exc)
+        logger.error("[BACKUP] Failed to schedule DBAS restore task: %s", redact_exception(exc))
         # Scheduling failed before the task could own cleanup — remove the temp.
         try:
             if tmp_path.exists():
@@ -5259,6 +5574,60 @@ def _gather_settings(include_credentials: bool = False) -> dict:
                 if scrubbed is not None:
                     data[key] = scrubbed
     return data
+
+
+# Columns of an alert_methods row the DBAS ``alert_methods`` category carries
+# (#1027 review finding 3). Row ids, timestamps and last_sent_at are instance
+# bookkeeping: the importer matches rows by (method_type, name).
+_ALERT_METHOD_ARTIFACT_FIELDS = (
+    "name", "method_type", "enabled",
+    "notify_info", "notify_success", "notify_warning", "notify_error",
+)
+
+
+def _gather_alert_method_rows(include_credentials: bool) -> list[dict]:
+    """The DBAS ``alert_methods`` category: every alert method, one dict per row.
+
+    Standard (redacted) mode applies :func:`_scrub_alert_method_config`, the
+    same policy the journal.db copy of these rows gets, so the category never
+    carries a secret, a ``username`` / ``chat_id`` identity, an ntfy topic or
+    the ntfy destination HMAC; a config that is not a JSON object is replaced
+    whole by the sentinel (fail closed). ``include_credentials`` (the
+    passphrase-encrypted migration artifact) carries the config as stored, as
+    the settings category does. ``config`` and ``alert_sources`` are decoded
+    from their JSON text columns so the YAML dump holds plain mappings.
+    """
+    from models import AlertMethod
+
+    session = get_session()
+    try:
+        rows = session.query(AlertMethod).order_by(AlertMethod.id).all()
+        out: list[dict] = []
+        for row in rows:
+            record = {field: getattr(row, field) for field in _ALERT_METHOD_ARTIFACT_FIELDS}
+            try:
+                config = json.loads(row.config) if row.config else {}
+            except (json.JSONDecodeError, TypeError, ValueError):
+                config = None
+            if not isinstance(config, dict):
+                config = row.config if include_credentials else REDACTED
+                if not include_credentials:
+                    logger.warning(
+                        "[BACKUP] alert method %r has a config that is not a JSON "
+                        "object; the backup carries the redaction sentinel instead",
+                        row.name,
+                    )
+            elif not include_credentials:
+                _scrub_alert_method_config(row.method_type, config)
+            record["config"] = config
+            try:
+                record["alert_sources"] = json.loads(row.alert_sources) if row.alert_sources else None
+            except (json.JSONDecodeError, TypeError, ValueError):
+                record["alert_sources"] = None
+            out.append(record)
+        return out
+    finally:
+        session.close()
 
 
 def _gather_db_tables() -> dict:
@@ -5791,8 +6160,15 @@ def _degraded_section(key: str, exc: Exception) -> dict:
     A fresh dict per call (never a shared/reused reference) — two degraded
     sections in the same gather (e.g. ``core_settings`` + ``comskip`` sharing
     one upstream call) must not alias the same mutable object.
+
+    The stub is written into the export, and the credential-carrying artifact
+    skips the URL scrub, so the reason is the upstream status and a scrubbed
+    body, or fixed text, never the exception's own text (bead
+    enhancedchannelmanager-f88y3.11, security review). Callers log the
+    scrubbed chain.
     """
-    return {"_warning": "Failed to fetch %s — %s" % (key, exc)}
+    reason = upstream_error_detail(exc) or "check server logs for details"
+    return {"_warning": "Failed to fetch %s — %s" % (key, reason)}
 
 
 async def _gather_dispatcharr_sections(selected: set[str]) -> dict:
@@ -5828,8 +6204,12 @@ async def _gather_dispatcharr_sections(selected: set[str]) -> dict:
     try:
         client = get_client()
     except Exception as e:
-        logger.warning("[BACKUP] Failed to obtain Dispatcharr client: %s", e)
-        return {"_warning": "Dispatcharr not connected — %s" % str(e)}
+        # The warning is written into the export, so fixed text only (bead
+        # enhancedchannelmanager-f88y3.11); the scrubbed chain goes to the log.
+        logger.warning(
+            "[BACKUP] Failed to obtain Dispatcharr client: %s", redact_exception(e)
+        )
+        return {"_warning": "Dispatcharr not connected — Dispatcharr sections skipped"}
 
     if not client:
         return {"_warning": "Dispatcharr not connected — Dispatcharr sections skipped"}
@@ -5841,7 +6221,7 @@ async def _gather_dispatcharr_sections(selected: set[str]) -> dict:
             accounts = await client.get_m3u_accounts()
             result["m3u_accounts"] = accounts or []
         except Exception as e:
-            logger.warning("[BACKUP] Failed to fetch m3u_accounts: %s", e)
+            logger.warning("[BACKUP] Failed to fetch m3u_accounts: %s", redact_exception(e))
             result["m3u_accounts"] = _degraded_section("m3u_accounts", e)
 
     if "epg_sources" in needed:
@@ -5849,7 +6229,7 @@ async def _gather_dispatcharr_sections(selected: set[str]) -> dict:
             sources = await client.get_epg_sources()
             result["epg_sources"] = sources or []
         except Exception as e:
-            logger.warning("[BACKUP] Failed to fetch epg_sources: %s", e)
+            logger.warning("[BACKUP] Failed to fetch epg_sources: %s", redact_exception(e))
             result["epg_sources"] = _degraded_section("epg_sources", e)
 
     if "channel_groups" in needed:
@@ -5857,7 +6237,7 @@ async def _gather_dispatcharr_sections(selected: set[str]) -> dict:
             groups = await client.get_channel_groups()
             result["channel_groups"] = groups or []
         except Exception as e:
-            logger.warning("[BACKUP] Failed to fetch channel_groups: %s", e)
+            logger.warning("[BACKUP] Failed to fetch channel_groups: %s", redact_exception(e))
             result["channel_groups"] = _degraded_section("channel_groups", e)
 
     if "channel_profiles" in needed:
@@ -5865,7 +6245,7 @@ async def _gather_dispatcharr_sections(selected: set[str]) -> dict:
             profiles = await client.get_channel_profiles()
             result["channel_profiles"] = profiles or []
         except Exception as e:
-            logger.warning("[BACKUP] Failed to fetch channel_profiles: %s", e)
+            logger.warning("[BACKUP] Failed to fetch channel_profiles: %s", redact_exception(e))
             result["channel_profiles"] = _degraded_section("channel_profiles", e)
 
     if "stream_profiles" in needed:
@@ -5873,7 +6253,7 @@ async def _gather_dispatcharr_sections(selected: set[str]) -> dict:
             profiles = await client.get_stream_profiles()
             result["stream_profiles"] = profiles or []
         except Exception as e:
-            logger.warning("[BACKUP] Failed to fetch stream_profiles: %s", e)
+            logger.warning("[BACKUP] Failed to fetch stream_profiles: %s", redact_exception(e))
             result["stream_profiles"] = _degraded_section("stream_profiles", e)
 
     if "channels" in needed:
@@ -5883,7 +6263,7 @@ async def _gather_dispatcharr_sections(selected: set[str]) -> dict:
         try:
             result["channels"] = await _gather_channels_with_streams(client)
         except Exception as e:
-            logger.warning("[BACKUP] Failed to fetch channels: %s", e)
+            logger.warning("[BACKUP] Failed to fetch channels: %s", redact_exception(e))
             result["channels"] = _degraded_section("channels", e)
 
     if "logos" in needed:
@@ -5897,7 +6277,7 @@ async def _gather_dispatcharr_sections(selected: set[str]) -> dict:
             logos = await client.get_all_logos_paginated()
             result["logos"] = logos or []
         except Exception as e:
-            logger.warning("[BACKUP] Failed to fetch logos: %s", e)
+            logger.warning("[BACKUP] Failed to fetch logos: %s", redact_exception(e))
             result["logos"] = _degraded_section("logos", e)
 
     if "dispatcharr_users" in needed:
@@ -5908,7 +6288,7 @@ async def _gather_dispatcharr_sections(selected: set[str]) -> dict:
             users = await client.get_users()
             result["dispatcharr_users"] = users or []
         except Exception as e:
-            logger.warning("[BACKUP] Failed to fetch dispatcharr_users: %s", e)
+            logger.warning("[BACKUP] Failed to fetch dispatcharr_users: %s", redact_exception(e))
             result["dispatcharr_users"] = _degraded_section("dispatcharr_users", e)
 
     # lc6zu — the settings/agents producer set consumed by the Phase-2
@@ -5920,7 +6300,7 @@ async def _gather_dispatcharr_sections(selected: set[str]) -> dict:
             agents = await client.get_user_agents()
             result["user_agents"] = agents or []
         except Exception as e:
-            logger.warning("[BACKUP] Failed to fetch user_agents: %s", e)
+            logger.warning("[BACKUP] Failed to fetch user_agents: %s", redact_exception(e))
             result["user_agents"] = _degraded_section("user_agents", e)
 
     if "dvr_rules" in needed:
@@ -5928,7 +6308,7 @@ async def _gather_dispatcharr_sections(selected: set[str]) -> dict:
             rules = await client.get_dvr_rules()
             result["dvr_rules"] = rules or []
         except Exception as e:
-            logger.warning("[BACKUP] Failed to fetch dvr_rules: %s", e)
+            logger.warning("[BACKUP] Failed to fetch dvr_rules: %s", redact_exception(e))
             result["dvr_rules"] = _degraded_section("dvr_rules", e)
 
     if "server_groups" in needed:
@@ -5938,7 +6318,7 @@ async def _gather_dispatcharr_sections(selected: set[str]) -> dict:
             groups = await client.get_server_groups()
             result["server_groups"] = groups or []
         except Exception as e:
-            logger.warning("[BACKUP] Failed to fetch server_groups: %s", e)
+            logger.warning("[BACKUP] Failed to fetch server_groups: %s", redact_exception(e))
             result["server_groups"] = _degraded_section("server_groups", e)
 
     if "upcoming_recordings" in needed:
@@ -5960,7 +6340,7 @@ async def _gather_dispatcharr_sections(selected: set[str]) -> dict:
                 census["unreadable_schedule"],
             )
         except Exception as e:
-            logger.warning("[BACKUP] Failed to fetch upcoming_recordings: %s", e)
+            logger.warning("[BACKUP] Failed to fetch upcoming_recordings: %s", redact_exception(e))
             result["upcoming_recordings"] = _degraded_section("upcoming_recordings", e)
 
     if "core_settings" in needed or "comskip" in needed:
@@ -5981,7 +6361,7 @@ async def _gather_dispatcharr_sections(selected: set[str]) -> dict:
             if "comskip" in needed:
                 result["comskip"] = _redact_marked_setting_values(comskip_blob)
         except Exception as e:
-            logger.warning("[BACKUP] Failed to fetch core settings: %s", e)
+            logger.warning("[BACKUP] Failed to fetch core settings: %s", redact_exception(e))
             if "core_settings" in needed:
                 result["core_settings"] = _degraded_section("core_settings", e)
             if "comskip" in needed:
@@ -6060,6 +6440,8 @@ async def build_yaml_export(
     # ECM database sections
     db_sections = _gather_db_tables()
     filtered_db = {k: v for k, v in db_sections.items() if k in selected}
+    if "alert_methods" in selected:
+        filtered_db["alert_methods"] = _gather_alert_method_rows(include_credentials)
     if filtered_db:
         export_data["database"] = filtered_db
 
@@ -6138,11 +6520,11 @@ async def export_yaml(
     try:
         yaml_str = await build_yaml_export(selected)
     except BackupNotRestorableError as exc:
-        logger.warning("[BACKUP] YAML export refused: %s", exc)
+        logger.warning("[BACKUP] YAML export refused: %s", redact_exception_text(exc))
         # Too large is the caller's problem to narrow (413). A value ECM cannot
         # serialize is ECM's own fault (500), with the same fixed message.
         status = 413 if exc.reason == "limit" else 500
-        raise HTTPException(status_code=status, detail=str(exc))
+        raise HTTPException(status_code=status, detail=str(exc))  # local-exception-text: BackupNotRestorableError's message is fixed text (subject, limit or value type name, never the value)
     now = datetime.now(timezone.utc).strftime("%Y-%m-%d_%H%M%S")
     filename = f"ecm-export-{now}.yaml"
 
@@ -6169,6 +6551,14 @@ RESTORABLE_SECTIONS = {
     "auto_creation_rules": {"label": "Auto-Creation Rules", "db_key": "auto_creation_rules"},
     "ffmpeg_profiles": {"label": "FFmpeg Profiles", "db_key": "ffmpeg_profiles"},
     "dummy_epg_profiles": {"label": "Dummy EPG Profiles", "db_key": "dummy_epg_profiles"},
+    # #1027 review finding 3: ECM's alert methods (Discord, Telegram, email,
+    # ntfy destinations). Since GH #1026 the shared Discord webhook and Telegram
+    # bot live here rather than in settings, so without this category a DBAS
+    # backup / migration silently dropped them. ``artifact_only``: decoded into
+    # EntityType.ALERT_METHOD and applied by dbas/importers/alert_methods.py;
+    # the legacy per-section YAML restore has no restorer for it. Gathered by
+    # _gather_alert_method_rows, with the journal.db alert_methods redaction.
+    "alert_methods": {"label": "Alert Methods", "db_key": "alert_methods", "artifact_only": True},
     # Dispatcharr-managed sections (restored via Dispatcharr API)
     "m3u_accounts": {"label": "M3U Accounts", "dispatcharr": True},
     "epg_sources": {"label": "EPG Sources", "dispatcharr": True},
@@ -6274,10 +6664,12 @@ def _parse_yaml_export(content: bytes) -> dict:
     try:
         data = safe_load_bounded(content, max_nodes=LEGACY_MAX_NODES)
     except YamlSafetyError as e:
-        logger.warning("[BACKUP] YAML export refused: %s", e)
+        logger.warning("[BACKUP] YAML export refused: %s", redact_exception_text(e))
         raise HTTPException(status_code=400, detail=limit_message("YAML export", "backup", e))
     except yaml.YAMLError as e:
-        raise HTTPException(status_code=400, detail="Invalid YAML: %s" % str(e))
+        # Problem plus line and column only: the quoted snippet can carry a
+        # credential URL (enhancedchannelmanager-f88y3.5, review F2).
+        raise HTTPException(status_code=400, detail=yaml_error_detail(e))
 
     if not isinstance(data, dict):
         raise HTTPException(status_code=400, detail="Invalid YAML export: expected a mapping at top level")
@@ -6481,14 +6873,17 @@ async def restore_from_yaml(
             if section_key == "settings":
                 settings_restore_failed = True
             # CodeQL py/stack-trace-exposure (#1412): do NOT include str(e) in
-            # the response. The full exception is logged with type and trace
-            # via logger.exception so operators can correlate via X-Request-ID;
-            # the client receives only the section key + exception class so
-            # internal paths/values do not leak. Restore is admin-only, but
-            # ADR-005 disallows "won't fix" dismissal — this is the real fix.
+            # the response. The full exception chain is logged, scrubbed, with
+            # type and trace (redact_exception, never logger.exception, whose
+            # exc_info would re-attach the raw traceback: bead f88y3.12) so
+            # operators can correlate via X-Request-ID; the client receives
+            # only the section key + exception class so internal paths/values
+            # do not leak. Restore is admin-only, but ADR-005 disallows
+            # "won't fix" dismissal — this is the real fix.
             errors.append("%s: %s" % (section_key, type(e).__name__))
-            logger.exception(
-                "[BACKUP] Failed to restore section %s", section_key
+            logger.error(
+                "[BACKUP] Failed to restore section %s: %s",
+                section_key, redact_exception(e),
             )
 
     success = len(sections_failed) == 0
@@ -6550,6 +6945,10 @@ def _restore_settings(settings_data: dict) -> dict:
     new_settings = DispatcharrSettings(**merged)
     save_settings(new_settings)
     clear_settings_cache()
+    # GH #1026: a YAML backup taken before Discord / Telegram moved to Alert
+    # Methods carries the legacy shared fields; move them now.
+    from notification_migration import migrate_after_settings_restore
+    migrate_after_settings_restore()
     return {"warnings": warnings}
 
 
@@ -7061,6 +7460,19 @@ def _warn_credential_reentry(entity: str, label, removed: list[str]) -> list[str
     ]
 
 
+def _restore_warning_reason(action: str, exc: Exception) -> str:
+    """The operator-safe reason a legacy YAML restore step failed.
+
+    These warnings are returned in the ``restore-yaml`` response, and a raw
+    Dispatcharr error names the request URL, provider credentials included
+    (bead enhancedchannelmanager-f88y3.11; same mapping as
+    enhancedchannelmanager-0tdde). The upstream status and a scrubbed body when
+    there is one, else fixed text; the scrubbed chain goes to the log.
+    """
+    logger.warning("[BACKUP] Restore step failed (%s): %s", action, redact_exception(exc))
+    return upstream_error_detail(exc) or "check server logs for details"
+
+
 async def _restore_m3u_accounts(items: list) -> dict:
     """Delete all M3U accounts and recreate from YAML via Dispatcharr API."""
     client = get_client()
@@ -7073,7 +7485,8 @@ async def _restore_m3u_accounts(items: list) -> dict:
         try:
             await client.delete_m3u_account(acct["id"])
         except Exception as e:
-            warnings.append("Failed to delete M3U account %s: %s" % (acct.get("name"), e))
+            warnings.append("Failed to delete M3U account %s: %s" % (
+                acct.get("name"), _restore_warning_reason("delete M3U account", e)))
     # Recreate
     for item in items:
         create_data = {k: v for k, v in item.items() if k not in ("id", "channel_groups", "streams_count")}
@@ -7088,7 +7501,8 @@ async def _restore_m3u_accounts(items: list) -> dict:
         try:
             await client.create_m3u_account(create_data)
         except Exception as e:
-            warnings.append("Failed to create M3U account %s: %s" % (item.get("name"), e))
+            warnings.append("Failed to create M3U account %s: %s" % (
+                item.get("name"), _restore_warning_reason("create M3U account", e)))
             continue
         warnings.extend(
             _warn_credential_reentry("M3U account", item.get("name"), removed)
@@ -7107,7 +7521,8 @@ async def _restore_epg_sources(items: list) -> dict:
         try:
             await client.delete_epg_source(src["id"])
         except Exception as e:
-            warnings.append("Failed to delete EPG source %s: %s" % (src.get("name"), e))
+            warnings.append("Failed to delete EPG source %s: %s" % (
+                src.get("name"), _restore_warning_reason("delete EPG source", e)))
     for item in items:
         create_data = {k: v for k, v in item.items() if k not in ("id",)}
         # Same rule as the M3U path above — see its comment.
@@ -7115,7 +7530,8 @@ async def _restore_epg_sources(items: list) -> dict:
         try:
             await client.create_epg_source(create_data)
         except Exception as e:
-            warnings.append("Failed to create EPG source %s: %s" % (item.get("name"), e))
+            warnings.append("Failed to create EPG source %s: %s" % (
+                item.get("name"), _restore_warning_reason("create EPG source", e)))
             continue
         warnings.extend(
             _warn_credential_reentry("EPG source", item.get("name"), removed)
@@ -7165,13 +7581,15 @@ async def _restore_channel_profiles(items: list) -> dict:
         try:
             await client.delete_channel_profile(prof["id"])
         except Exception as e:
-            warnings.append("Failed to delete channel profile %s: %s" % (prof.get("name"), e))
+            warnings.append("Failed to delete channel profile %s: %s" % (
+                prof.get("name"), _restore_warning_reason("delete channel profile", e)))
     for item in items:
         create_data = {k: v for k, v in item.items() if k not in ("id",)}
         try:
             await client.create_channel_profile(create_data)
         except Exception as e:
-            warnings.append("Failed to create channel profile %s: %s" % (item.get("name"), e))
+            warnings.append("Failed to create channel profile %s: %s" % (
+                item.get("name"), _restore_warning_reason("create channel profile", e)))
     return {"warnings": warnings}
 
 
@@ -7194,7 +7612,8 @@ async def _restore_stream_profiles(items: list) -> dict:
         try:
             await client.create_stream_profile(create_data)
         except Exception as e:
-            warnings.append("Failed to create stream profile %s: %s" % (item.get("name"), e))
+            warnings.append("Failed to create stream profile %s: %s" % (
+                item.get("name"), _restore_warning_reason("create stream profile", e)))
     if existing_names:
         warnings.append("Existing stream profiles kept (cannot be deleted via API)")
     return {"warnings": warnings}
@@ -7319,8 +7738,9 @@ async def save_backup(_admin=RequireAdminIfEnabled):
     except HTTPException:
         raise
     except Exception as e:
-        logger.exception("[BACKUP] Failed to save backup: %s", e)
-        raise HTTPException(status_code=500, detail="Failed to save backup: %s" % str(e))
+        # Same as create_backup (bead enhancedchannelmanager-f88y3.11).
+        logger.error("[BACKUP] Failed to save backup: %s", redact_exception(e))
+        raise HTTPException(status_code=500, detail="Failed to save backup")
 
 
 class RestoreSavedRequest(BaseModel):
@@ -7436,7 +7856,10 @@ def _require_snapshot_free_space(dest_dir: Path, size: int) -> None:
         fs = os.statvfs(dest_dir)
     except OSError as exc:
         # Unmeasurable is not a refusal; the copy's ENOSPC handling still applies.
-        logger.warning("[BACKUP] Could not measure restore snapshot free space: %s", exc)
+        logger.warning(
+            "[BACKUP] Could not measure restore snapshot free space: %s",
+            redact_exception_text(exc),
+        )
         return
     available = fs.f_bavail * fs.f_frsize
     needed = size + _SNAPSHOT_FREE_SPACE_MARGIN_BYTES
@@ -7571,7 +7994,10 @@ async def restore_dbas_saved(
         try:
             prepare_private_parent(_DBAS_RESTORE_TMP_DIR)
         except OSError as exc:
-            logger.error("[BACKUP] Refusing saved restore: unsafe snapshot parent: %s", exc)
+            logger.error(
+                "[BACKUP] Refusing saved restore: unsafe snapshot parent: %s",
+                redact_exception_text(exc),
+            )
             raise HTTPException(status_code=500, detail="Failed to start restore")
         _sweep_stale_restore_temps(_DBAS_RESTORE_TMP_DIR)
         # The streaming copy still enforces the cap; refusing on fstat first
@@ -7590,7 +8016,10 @@ async def restore_dbas_saved(
             engine = get_engine()
             active_tasks = engine.get_status().get("active_tasks", ())
         except Exception as exc:
-            logger.exception("[BACKUP] Failed to query task engine for saved restore: %s", exc)
+            logger.error(
+                "[BACKUP] Failed to query task engine for saved restore: %s",
+                redact_exception(exc),
+            )
             raise HTTPException(status_code=500, detail="Failed to start restore")
         # The engine refuses a duplicate run only after the copy, so preview
         # callers could otherwise stack full-size copies. Same text as the
@@ -7611,7 +8040,10 @@ async def restore_dbas_saved(
                 snapshot = PrivateRestoreSnapshot(_DBAS_RESTORE_TMP_DIR)
             except OSError as exc:
                 # The constructor removes its own directory on failure.
-                logger.exception("[BACKUP] Could not create saved restore snapshot: %s", exc)
+                logger.error(
+                    "[BACKUP] Could not create saved restore snapshot: %s",
+                    redact_exception(exc),
+                )
                 raise HTTPException(status_code=500, detail="Failed to start restore")
             try:
                 snapshot_path = await _stream_upload_to_temp(
@@ -7619,7 +8051,10 @@ async def restore_dbas_saved(
                 )
             except OSError as exc:
                 snapshot.cleanup()
-                logger.exception("[BACKUP] Could not copy saved restore snapshot: %s", exc)
+                logger.error(
+                    "[BACKUP] Could not copy saved restore snapshot: %s",
+                    redact_exception(exc),
+                )
                 raise HTTPException(status_code=500, detail="Failed to start restore")
             except BaseException:
                 snapshot.cleanup()
@@ -7656,8 +8091,9 @@ async def restore_dbas_saved(
                 if scheduled is not None:
                     scheduled.close()
                 snapshot.cleanup()
-                logger.exception(
-                    "[BACKUP] Failed to schedule DBAS restore-from-saved task: %s", exc
+                logger.error(
+                    "[BACKUP] Failed to schedule DBAS restore-from-saved task: %s",
+                    redact_exception(exc),
                 )
                 raise HTTPException(status_code=500, detail="Failed to start restore")
         finally:

@@ -618,6 +618,7 @@ async def test_resolved_epg_key_survives_the_import_for_the_reattach_pass():
         # Predates the mode: no population information, so nothing
         # is preserved and the pass behaves as it always did.
         created_source_ids=None,
+        matched_existing_channels=None,
         client=client, report=report, remap=remap,
         archive_channels=archive_channels,
     )

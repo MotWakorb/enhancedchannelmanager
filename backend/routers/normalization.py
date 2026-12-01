@@ -27,6 +27,7 @@ import journal_residue
 from auth import RequireAdminIfEnabled, ResolveIsMcpServicePrincipalIfEnabled
 from auth.routes import limiter
 from concurrency import run_cpu_bound
+from log_utils import redact_exception, redact_log_diagnostic
 from config import get_settings
 from database import get_database_url, get_session
 from dispatcharr_client import get_client
@@ -41,11 +42,18 @@ from yaml_safety import (
     YamlSafetyError,
     limit_message,
     safe_load_bounded,
+    yaml_error_detail,
 )
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/normalization", tags=["Normalization"])
+
+# Every route that writes takes ``RequireAdminIfEnabled`` (bead
+# enhancedchannelmanager-f88y3.8; the mapping CRUD and apply-to-channels were
+# gated earlier). Reads, the export and the compute-only POSTs (``/test``,
+# ``/test-batch``, ``/normalize``, ``/mappings/resolve``) stay open to any
+# authenticated caller. The MCP service principal is admitted.
 
 # Serialize local mapping CRUD; generic readers do not take this lock.
 _mapping_lock = RLock()
@@ -308,7 +316,9 @@ async def get_normalization_groups():
 
 
 @router.post("/groups")
-async def create_normalization_group(request: CreateRuleGroupRequest):
+async def create_normalization_group(
+    request: CreateRuleGroupRequest, _admin=RequireAdminIfEnabled,
+):
     """Create a new normalization rule group."""
     logger.debug("[NORMALIZE] POST /groups - name=%s", request.name)
     try:
@@ -366,7 +376,9 @@ async def get_normalization_group(group_id: int):
 
 
 @router.patch("/groups/{group_id}")
-async def update_normalization_group(group_id: int, request: UpdateRuleGroupRequest):
+async def update_normalization_group(
+    group_id: int, request: UpdateRuleGroupRequest, _admin=RequireAdminIfEnabled,
+):
     """Update a normalization rule group."""
     logger.debug("[NORMALIZE] PATCH /groups/%s", group_id)
     try:
@@ -430,7 +442,7 @@ def _strip_normalization_group_ref(session, group_id: int) -> int:
 
 
 @router.delete("/groups/{group_id}")
-async def delete_normalization_group(group_id: int):
+async def delete_normalization_group(group_id: int, _admin=RequireAdminIfEnabled):
     """Delete a normalization rule group and all its rules."""
     logger.debug("[NORMALIZE] DELETE /groups/%s", group_id)
     try:
@@ -477,7 +489,9 @@ async def delete_normalization_group(group_id: int):
 
 
 @router.post("/groups/reorder")
-async def reorder_normalization_groups(request: ReorderGroupsRequest):
+async def reorder_normalization_groups(
+    request: ReorderGroupsRequest, _admin=RequireAdminIfEnabled,
+):
     """Reorder normalization rule groups."""
     logger.debug("[NORMALIZE] POST /groups/reorder - count=%s", len(request.group_ids))
     try:
@@ -550,7 +564,9 @@ def _lint_normalization_rule_request(request) -> None:
 
 
 @router.post("/rules")
-async def create_normalization_rule(request: CreateRuleRequest):
+async def create_normalization_rule(
+    request: CreateRuleRequest, _admin=RequireAdminIfEnabled,
+):
     """Create a new normalization rule."""
     logger.debug("[NORMALIZE] POST /rules - name=%s group_id=%s", request.name, request.group_id)
     try:
@@ -604,7 +620,9 @@ async def create_normalization_rule(request: CreateRuleRequest):
 
 
 @router.patch("/rules/{rule_id}")
-async def update_normalization_rule(rule_id: int, request: UpdateRuleRequest):
+async def update_normalization_rule(
+    rule_id: int, request: UpdateRuleRequest, _admin=RequireAdminIfEnabled,
+):
     """Update a normalization rule."""
     logger.debug("[NORMALIZE] PATCH /rules/%s", rule_id)
     try:
@@ -670,7 +688,7 @@ async def update_normalization_rule(rule_id: int, request: UpdateRuleRequest):
 
 
 @router.delete("/rules/{rule_id}")
-async def delete_normalization_rule(rule_id: int):
+async def delete_normalization_rule(rule_id: int, _admin=RequireAdminIfEnabled):
     """Delete a normalization rule."""
     logger.debug("[NORMALIZE] DELETE /rules/%s", rule_id)
     try:
@@ -697,7 +715,9 @@ async def delete_normalization_rule(rule_id: int):
 
 
 @router.post("/groups/{group_id}/rules/reorder")
-async def reorder_normalization_rules(group_id: int, request: ReorderRulesRequest):
+async def reorder_normalization_rules(
+    group_id: int, request: ReorderRulesRequest, _admin=RequireAdminIfEnabled,
+):
     """Reorder normalization rules within a group."""
     logger.debug("[NORMALIZE] POST /groups/%s/rules/reorder - count=%s", group_id, len(request.rule_ids))
     try:
@@ -920,7 +940,9 @@ async def get_normalization_migration_status():
 
 
 @router.post("/migration/run")
-async def run_normalization_migration(force: bool = False, migrate_settings: bool = True):
+async def run_normalization_migration(
+    force: bool = False, migrate_settings: bool = True, _admin=RequireAdminIfEnabled,
+):
     """Create demo normalization rules.
 
     Creates editable demo rules that are disabled by default. Users can enable
@@ -1048,7 +1070,9 @@ class ImportRulesRequest(BaseModel):
 
 
 @router.post("/import")
-async def import_normalization_rules(request: ImportRulesRequest):
+async def import_normalization_rules(
+    request: ImportRulesRequest, _admin=RequireAdminIfEnabled,
+):
     """Import normalization rules and groups from YAML."""
     logger.debug("[NORMALIZE] POST /import - overwrite=%s", request.overwrite)
     try:
@@ -1057,12 +1081,14 @@ async def import_normalization_rules(request: ImportRulesRequest):
             safe_load_bounded, request.yaml_content, max_nodes=IMPORT_MAX_NODES
         )
     except YamlSafetyError as e:
-        logger.warning("[NORMALIZE] Import refused: %s", e)
+        logger.warning("[NORMALIZE] Import refused: %s", redact_log_diagnostic(str(e)))
         raise HTTPException(
             status_code=400, detail=limit_message("Normalization import", "import", e)
         )
     except yaml.YAMLError as e:
-        raise HTTPException(status_code=400, detail=f"Invalid YAML: {e}")
+        # Problem plus line and column only: the quoted snippet can carry a
+        # credential URL (enhancedchannelmanager-f88y3.5).
+        raise HTTPException(status_code=400, detail=yaml_error_detail(e))
 
     if not isinstance(data, dict) or "normalization_rules" not in data:
         raise HTTPException(status_code=400, detail="Missing 'normalization_rules' key in YAML")
@@ -1177,8 +1203,12 @@ async def import_normalization_rules(request: ImportRulesRequest):
     except HTTPException:
         raise
     except Exception as e:
-        logger.exception("[NORMALIZE] Failed to import normalization rules")
-        raise HTTPException(status_code=500, detail=str(e))
+        # Scrubbed chain as a normal argument; never the raw traceback or
+        # str(e) as the detail (enhancedchannelmanager-f88y3.5, review F6).
+        logger.error(
+            "[NORMALIZE] Failed to import normalization rules: %s", redact_exception(e)
+        )
+        raise HTTPException(status_code=500, detail="Failed to import normalization rules.")
 
 
 # -----------------------------------------------------------------------------

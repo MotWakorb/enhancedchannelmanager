@@ -461,6 +461,93 @@ _ALERT_METHOD_TYPES = {
     ("GET", "/api/alert-methods/types"),
 }
 
+# bead enhancedchannelmanager-f88y3.8: the write halves of the tag,
+# normalization and dummy-EPG routers carried NO route dependency, so any
+# authenticated non-admin could rewrite the vocabularies and rules that rename
+# every channel ECM creates. They now take the plain admin tier.
+#
+# The principal is admitted for the same reason as ``_CHANNEL_AUTOMATION``:
+# this is local naming configuration, nothing here reaches a caller-named host
+# or writes the settings blob, and shipped MCP tools (``create_tag_group``,
+# ``update_normalization_rule``, ``create_dummy_epg_profile``,
+# ``generate_dummy_epg`` and their siblings) drive the CRUD halves. Effective
+# authority is still ``auth.mcp_capabilities``: the three imports, both
+# reorders and ``/migration/run`` are not in that matrix and stay refused to
+# the principal there.
+_NAMING_CONFIGURATION = {
+    ("POST", "/api/tags/groups"),
+    ("PATCH", "/api/tags/groups/{group_id}"),
+    ("DELETE", "/api/tags/groups/{group_id}"),
+    ("POST", "/api/tags/groups/{group_id}/tags"),
+    ("PATCH", "/api/tags/groups/{group_id}/tags/{tag_id}"),
+    ("DELETE", "/api/tags/groups/{group_id}/tags/{tag_id}"),
+    ("POST", "/api/tags/import"),
+    ("POST", "/api/normalization/groups"),
+    ("PATCH", "/api/normalization/groups/{group_id}"),
+    ("DELETE", "/api/normalization/groups/{group_id}"),
+    ("POST", "/api/normalization/groups/reorder"),
+    ("POST", "/api/normalization/rules"),
+    ("PATCH", "/api/normalization/rules/{rule_id}"),
+    ("DELETE", "/api/normalization/rules/{rule_id}"),
+    ("POST", "/api/normalization/groups/{group_id}/rules/reorder"),
+    ("POST", "/api/normalization/migration/run"),
+    ("POST", "/api/normalization/import"),
+    ("POST", "/api/dummy-epg/profiles"),
+    ("PATCH", "/api/dummy-epg/profiles/{profile_id}"),
+    ("DELETE", "/api/dummy-epg/profiles/{profile_id}"),
+    ("POST", "/api/dummy-epg/profiles/import/yaml"),
+    ("POST", "/api/dummy-epg/generate"),
+}
+
+# bead enhancedchannelmanager-f88y3.8 (security review 2026-11-29, finding 2):
+# the M3U file upload writes to the config partition and is read into memory
+# whole. It had no dependency. Plain admin tier; the capability matrix does not
+# list it, so the principal is refused there regardless.
+_M3U_FILE_UPLOAD = {
+    ("POST", "/api/m3u/upload"),
+}
+
+# bead enhancedchannelmanager-f88y3.10 (from the f88y3.8 review, Risk Medium
+# ~5.5): the rest of ``routers/m3u.py``'s writes carried no route dependency,
+# so a signed-in non-admin could swap a provider's credentials or server_url
+# (an attacker-chosen URL Dispatcharr then fetches) or delete an account.
+# Plain admin tier, same as the upload above.
+#
+# The principal is admitted at the dependency for the same reason as
+# ``_CHANNEL_AUTOMATION``: the shipped ``refresh_m3u``, ``refresh_all_m3u`` and
+# group-settings tools drive the refresh pair and the group-settings save.
+# EFFECTIVE authority is ``auth.mcp_capabilities``: it lists POST/PATCH/DELETE
+# on the account itself as human-only, does not declare PUT, VOD refresh,
+# filters, profiles or server groups, and so refuses the principal all of
+# them before this dependency runs.
+#
+# DEFAULTED (PO to review): the three refresh triggers are gated. They write
+# nothing in ECM, but each makes Dispatcharr re-fetch provider playlists
+# against the providers' connection limits.
+_M3U_ACCOUNT_CONFIGURATION = {
+    ("POST", "/api/m3u/accounts"),
+    ("PUT", "/api/m3u/accounts/{account_id}"),
+    ("PATCH", "/api/m3u/accounts/{account_id}"),
+    ("DELETE", "/api/m3u/accounts/{account_id}"),
+    ("POST", "/api/m3u/refresh"),
+    ("POST", "/api/m3u/refresh/{account_id}"),
+    ("POST", "/api/m3u/accounts/{account_id}/refresh-vod"),
+    ("POST", "/api/m3u/accounts/{account_id}/filters"),
+    ("PUT", "/api/m3u/accounts/{account_id}/filters/{filter_id}"),
+    ("DELETE", "/api/m3u/accounts/{account_id}/filters/{filter_id}"),
+    ("POST", "/api/m3u/accounts/{account_id}/profiles/"),
+    ("PATCH", "/api/m3u/accounts/{account_id}/profiles/{profile_id}/"),
+    ("DELETE", "/api/m3u/accounts/{account_id}/profiles/{profile_id}/"),
+    ("PATCH", "/api/m3u/accounts/{account_id}/group-settings"),
+    ("POST", "/api/m3u/server-groups"),
+    ("PATCH", "/api/m3u/server-groups/{group_id}"),
+    ("DELETE", "/api/m3u/server-groups/{group_id}"),
+    # The security review of f88y3.10 found this one on ``routers/m3u_digest.py``:
+    # the settings name the digest e-mail recipients. The matrix admits the
+    # principal for the shipped ``update_m3u_digest_settings`` tool.
+    ("PUT", "/api/m3u/digest/settings"),
+}
+
 # ===========================================================================
 # THIS ROUTE IS ADMITTED, AND ITS RESPONSE IS MASKED. BOTH HALVES MATTER.
 # ===========================================================================
@@ -565,6 +652,9 @@ MCP_ADMITTED: frozenset = frozenset(
     | _BACKUP_ARCHIVE
     | _DESTINATION_CRUD
     | _ALERT_METHOD_TYPES
+    | _NAMING_CONFIGURATION
+    | _M3U_FILE_UPLOAD
+    | _M3U_ACCOUNT_CONFIGURATION
     | _ALERT_METHOD_LIST
     | _DBAS_PREVIEW_ADMITTED_APPLY_DENIED_IN_HANDLER
     | _TLS_STATUS_READS
@@ -805,16 +895,30 @@ def _walk(dependant):
     kind = _gate_kind(dependant.call)
     if kind:
         kinds.add(kind)
+    # A route dependency that applies a gate only for some requests declares
+    # the gate it calls as ``conditional_admin_gate`` (bead hjtln.11). It is
+    # classified on its own axis, so a conditional gate can never be mistaken
+    # for an unconditional one in either set above.
+    conditional = getattr(dependant.call, "conditional_admin_gate", None)
+    if conditional is not None:
+        conditional_kind = _gate_kind(conditional)
+        assert conditional_kind is not None, (
+            f"{dependant.call!r} declares a conditional_admin_gate that is not an admin gate"
+        )
+        kinds.add(f"conditional_{conditional_kind}")
     for sub in dependant.dependencies:
         kinds |= _walk(sub)
     return kinds
 
 
 def _inventory():
-    """Return ``{"admitted": {...}, "denied": {...}}`` of (METHOD, path)."""
+    """Return ``{"admitted": {...}, "denied": {...}, "conditional_*": {...}}``."""
     from main import app
 
-    found = {"admitted": set(), "denied": set()}
+    found = {
+        "admitted": set(), "denied": set(),
+        "conditional_admitted": set(), "conditional_denied": set(),
+    }
     for route in app.routes:
         if not isinstance(route, APIRoute):
             continue
@@ -907,6 +1011,27 @@ def test_mcp_admitted_routes_match_the_recorded_verdicts():
         "newly admitted": sorted(admitted - MCP_ADMITTED),
         "no longer admitted": sorted(MCP_ADMITTED - admitted),
     }
+
+
+# bead enhancedchannelmanager-hjtln.11: ``DELETE /api/channel-groups/{group_id}``
+# takes the plain admin gate ONLY when ``delete_channels=true``, because that
+# form deletes channels and ``DELETE /api/channels/{channel_id}`` is admin-only.
+# The MCP principal is admitted: the ``delete_channel_group`` tool sends it.
+# Without the parameter the route keeps whatever gate it otherwise carries,
+# which is classified in the two sets above like any other route.
+CONDITIONALLY_ADMITTED: frozenset = frozenset({
+    ("DELETE", "/api/channel-groups/{group_id}"),
+})
+
+
+def test_conditionally_gated_routes_match_the_recorded_verdicts():
+    """Every route whose admin gate applies only to some requests, and only those."""
+    inventory = _inventory()
+    assert inventory["conditional_admitted"] == CONDITIONALLY_ADMITTED, {
+        "newly conditional": sorted(inventory["conditional_admitted"] - CONDITIONALLY_ADMITTED),
+        "no longer conditional": sorted(CONDITIONALLY_ADMITTED - inventory["conditional_admitted"]),
+    }
+    assert inventory["conditional_denied"] == set()
 
 
 @pytest.mark.parametrize(

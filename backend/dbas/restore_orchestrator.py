@@ -1384,6 +1384,7 @@ def default_importer_steps() -> list[ImporterStep]:
         # the Dispatcharr core settings above. Config before entities, same as
         # its sibling.
         ImporterStep(EntityType.ECM_SETTINGS, s["ecm_settings"]),
+        ImporterStep(EntityType.ALERT_METHOD, s["alert_methods"]),
         ImporterStep(EntityType.USER, s["users"]),
         ImporterStep(EntityType.CHANNEL, s["channels"]),
         ImporterStep(EntityType.DVR_RULE, s["dvr_rules"]),
@@ -1699,6 +1700,9 @@ def _importer_step_builders() -> dict[str, ImporterCallable]:
                 mode=ctx.channel_reattach_mode,
                 created_source_ids=ctx.created_channel_source_ids,
                 is_dry_run=ctx.is_dry_run,
+                # The plan read an OVERWRITE relink is baseline-checked
+                # against (…-zyp63).
+                matched_existing_channels=ctx.matched_existing_channels,
             )
             # Dispatcharr adds every new channel to EVERY profile enabled, so a
             # profile seeded to EXCLUDE channels silently widens to all of them
@@ -1742,7 +1746,21 @@ def _importer_step_builders() -> dict[str, ImporterCallable]:
                 selected=selected,
                 report=ctx.report,
                 is_dry_run=ctx.is_dry_run,
+                archive_has_alert_methods=record.get("alert_methods_in_artifact", True),
             )
+        return None
+
+    async def _alert_methods(ctx: ApplyContext) -> list[dict] | None:
+        # ECM's OWN alert methods (#1027 review finding 3). ECM-local like
+        # ECM settings: written to journal.db, never ledgered.
+        from dbas.importers.alert_methods import import_alert_methods
+
+        await import_alert_methods(
+            archive_rows=_entities(ctx, EntityType.ALERT_METHOD),
+            selected=_selected(ctx, EntityType.ALERT_METHOD),
+            report=ctx.report,
+            is_dry_run=ctx.is_dry_run,
+        )
         return None
 
     async def _logos(ctx: ApplyContext) -> list[dict] | None:
@@ -1783,7 +1801,14 @@ def _importer_step_builders() -> dict[str, ImporterCallable]:
         # target nothing matches, so that set is the entire population and
         # without it the preview reported 0 channels for an apply that reattached
         # 11. No destination id is invented for them. See reattach_channel_logos.
-        if _selected(ctx, EntityType.LOGO):
+        #
+        # Gated on CHANNEL as well as LOGO (bead …-lngo5), like the EPG pass and
+        # the sync path's copy of this one. The pass operates on channels: with
+        # CHANNEL deselected the importer fills neither the remap nor the
+        # created-id set, and every archived channel would be classified against
+        # an empty remap, so PRESERVE would name them as "existing channels left
+        # untouched" on a destination that may have none of them.
+        if _selected(ctx, EntityType.LOGO) and _selected(ctx, EntityType.CHANNEL):
             from dbas.channel_reattach import reattach_channel_logos
 
             await reattach_channel_logos(
@@ -1797,12 +1822,16 @@ def _importer_step_builders() -> dict[str, ImporterCallable]:
                 # Coerced defensively: the importer is stubbed in several suites,
                 # and a stub's return value is not a LogoImportResult.
                 would_create_logo_source_ids=_would_create_logo_ids(logo_result),
+                # The plan read an OVERWRITE logo write is baseline-checked
+                # against (…-zyp63).
+                matched_existing_channels=ctx.matched_existing_channels,
             )
         return None
 
     return {
         "m3u": _m3u,
         "ecm_settings": _ecm_settings,
+        "alert_methods": _alert_methods,
         "epg": _epg,
         "server_groups": _server_groups,
         "channel_groups": _channel_groups,
@@ -1859,6 +1888,7 @@ def dry_run_importer_steps() -> list[ImporterStep]:
         # the Dispatcharr core settings above. Config before entities, same as
         # its sibling.
         ImporterStep(EntityType.ECM_SETTINGS, s["ecm_settings"]),
+        ImporterStep(EntityType.ALERT_METHOD, s["alert_methods"]),
         ImporterStep(EntityType.USER, s["users"]),
         ImporterStep(EntityType.CHANNEL, s["channels"]),
         ImporterStep(EntityType.DVR_RULE, s["dvr_rules"]),

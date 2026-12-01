@@ -2277,6 +2277,44 @@ describe('ChannelPipelineTab', () => {
       ).toBeInTheDocument();
     });
 
+    // Bead hjtln.9: a stream the run removed that the rollback could not put
+    // back (deleted from Dispatcharr since the run) is named to the user.
+    it('names each removed stream the rollback could not put back', async () => {
+      const user = userEvent.setup();
+      server.use(
+        http.post('/api/channel-pipeline/executions/:id/rollback', () =>
+          HttpResponse.json({
+            success: true, entities_removed: 0, entities_restored: 1,
+            skipped_number_restores: [],
+            streams_not_restored: [
+              { channelId: 3, channelName: 'CNN', streamId: 30, reason: 'stream_deleted' },
+              { channelId: 4, channelName: null, streamId: 41, reason: 'restore_failed' },
+            ],
+          }),
+        ),
+      );
+      mockDataStore.channelPipelineExecutions.push(
+        createMockChannelPipelineExecution({ status: 'completed', mode: 'execute' }),
+      );
+
+      renderWithProviders(<ChannelPipelineTab />);
+      await user.click(await screen.findByRole('button', { name: /rollback/i }));
+      await waitFor(() => {
+        expect(screen.getByText(/confirm.*rollback/i)).toBeInTheDocument();
+      });
+      await user.click(screen.getByRole('button', { name: /confirm/i }));
+
+      expect(
+        await screen.findByText(/2 streams the run removed were not put back/i),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByText(/Stream 30 no longer exists in Dispatcharr, so it was not put back on CNN/i),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByText(/Stream 41 could not be written back to Channel 4/i),
+      ).toBeInTheDocument();
+    });
+
     it('shows no left-as-found notice when every number was restored', async () => {
       const user = userEvent.setup();
       server.use(

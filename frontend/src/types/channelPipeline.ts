@@ -859,7 +859,25 @@ export interface RollbackResponse {
    * snapshot paths, which never write channel numbers.
    */
   skipped_number_restores?: SkippedNumberRestore[];
+  /**
+   * Streams the run removed that the journal-driven rollback did not put
+   * back (bead hjtln.9). Absent on the snapshot full-restore path.
+   */
+  streams_not_restored?: StreamNotRestored[];
   error?: string;
+}
+
+/** One removed stream a rollback did not put back (bead hjtln.9). */
+export interface StreamNotRestored {
+  channelId: number;
+  channelName?: string | null;
+  streamId: number;
+  /**
+   * `stream_deleted`: the stream no longer exists in Dispatcharr.
+   * `stream_lookup_failed`: Dispatcharr could not be asked whether it exists.
+   * `restore_failed`: the channel could not be read or written.
+   */
+  reason: 'stream_deleted' | 'stream_lookup_failed' | 'restore_failed';
 }
 
 /** One channel number a rollback did not put back (bead wbqlf). */

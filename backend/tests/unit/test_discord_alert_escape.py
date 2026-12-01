@@ -5,17 +5,21 @@ Bead enhancedchannelmanager-0ig8j. Alert titles, messages and metadata carry
 third-party values: M3U account and EPG source names, stream and group names
 inside event_sync warnings, upstream error text. Every alert message is built
 once as plain text and fanned out to the in-app notification, email,
-Telegram, ntfy and Discord, so the Discord renderers (``DiscordWebhookMethod``
-and the shared-webhook branch of ``_dispatch_to_alert_channels``) escape those
-values while ECM's own markdown (bold labels) still renders. Other destinations
-get the text unescaped.
+Telegram, ntfy and Discord, so the Discord renderer (``DiscordWebhookMethod``)
+escapes those values. Other destinations get the text unescaped.
+
+Since GH #1026 there is no shared-webhook branch: every Discord destination,
+including the migrated shared webhook, is an alert-method row reached through
+``_dispatch_to_alert_channels`` and the alert manager. The tests that used to
+render through the shared-webhook branch now go through that real dispatcher
+(``tests/_alert_dispatch_harness.py``), so the escaping guarantee is checked
+on the path every alert takes.
 
 Each source test drives the real message builder, then the real Discord
 renderer with the HTTP session mocked, and asserts on the JSON ECM posts.
 """
 import time
 from datetime import datetime
-from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -26,6 +30,8 @@ import discord_markdown
 from alert_methods import AlertMessage
 from alert_methods_discord import DiscordWebhookMethod
 from discord_markdown import escape_markdown
+from models import Notification
+from tests._alert_dispatch_harness import alert_dispatch  # noqa: F401 -- fixture
 
 FAKE_WEBHOOK = "https://discord.com/api/webhooks/" + "0000/" + "x" * 12
 ZWSP = "\u200b"
@@ -46,7 +52,11 @@ DESCRIPTION_LIMIT = 4096
 TITLE_LIMIT = 256
 FIELD_VALUE_LIMIT = 1024
 EMBED_TOTAL_LIMIT = 6000
-CONTENT_LIMIT = 2000
+
+# The finding-1 payload from the #1027 review: Discord markdown, an HTML tag
+# (Telegram's parse mode), a link and a mass mention in one value.
+MIXED = "**bold** <i> [x](http://e) @everyone"
+MIXED_DISCORD_ESC = escape_markdown(MIXED)
 
 
 def _mock_session(status=204):
@@ -86,36 +96,24 @@ async def _send_via_method(**alert_kwargs):
     return payload["embeds"][0]
 
 
-def _shared_settings(discord=True, telegram=False):
-    settings = MagicMock()
-    settings.is_discord_configured.return_value = discord
-    settings.is_telegram_configured.return_value = telegram
-    settings.is_smtp_configured.return_value = False
-    settings.discord_webhook_url = FAKE_WEBHOOK
-    settings.telegram_bot_token = "t"
-    settings.telegram_chat_id = "c"
-    return settings
+async def _send_via_dispatcher(alert_dispatch, **notification_kwargs):
+    """Send a notification through the real dispatcher to one Discord row; return the embed.
 
-
-async def _send_via_shared_webhook(**notification_kwargs):
-    """Render a notification through the shared-webhook branch; return content."""
-    from services.notification_service import _dispatch_to_alert_channels
-
-    session = _mock_session()
-    with patch("services.notification_service.get_settings", return_value=_shared_settings()), \
-         patch("services.notification_service.get_session", side_effect=RuntimeError("no db")), \
-         patch("aiohttp.ClientSession", return_value=session):
-        results = await _dispatch_to_alert_channels(
-            title=notification_kwargs.get("title"),
-            message=notification_kwargs["message"],
-            notification_type=notification_kwargs.get("notification_type", "info"),
-            source=notification_kwargs.get("source"),
-            metadata=notification_kwargs.get("metadata"),
-        )
+    ``_dispatch_to_alert_channels`` -> alert manager -> ``DiscordWebhookMethod``
+    with only ``aiohttp`` recorded. One alert in the digest window is posted
+    on its own, so the embed is that alert's rendering.
+    """
+    alert_dispatch.add_discord(FAKE_WEBHOOK)
+    results = await alert_dispatch.dispatch(**notification_kwargs)
     assert results["discord"] is True
-    payload = session.post.call_args.kwargs["json"]
-    assert payload["allowed_mentions"] == {"parse": []}
-    return payload["content"]
+    payloads = alert_dispatch.outbox.payloads_to(FAKE_WEBHOOK)
+    assert len(payloads) == 1
+    assert payloads[0]["allowed_mentions"] == {"parse": []}
+    return payloads[0]["embeds"][0]
+
+
+def _fields(embed):
+    return {f["name"]: f["value"] for f in embed.get("fields", [])}
 
 
 # ---------------------------------------------------------------------------
@@ -263,9 +261,17 @@ class TestDiscordWebhookMethodRendering:
         assert embed["title"] == "❌ ECM Digest \\(1 succeeded, 1 failed\\)"
 
 
-class TestSharedWebhookRendering:
-    async def test_content_escapes_values_and_keeps_ecm_bold_labels(self):
-        content = await _send_via_shared_webhook(
+class TestDispatcherRendering:
+    """The real dispatcher path every alert takes since GH #1026.
+
+    These replace the shared-webhook-branch tests: the branch is gone, and
+    what the migrated shared webhook now posts is a ``DiscordWebhookMethod``
+    embed reached through ``_dispatch_to_alert_channels``.
+    """
+
+    async def test_title_description_and_metadata_are_escaped(self, alert_dispatch):
+        embed = await _send_via_dispatcher(
+            alert_dispatch,
             title=f"Task Failed: {PAYLOAD}",
             message=f"Upstream said {PAYLOAD}\n{LINE_PAYLOAD}",
             notification_type="error",
@@ -273,43 +279,66 @@ class TestSharedWebhookRendering:
             metadata={"task_name": PAYLOAD, "duration_seconds": 1.25},
         )
 
-        assert content == (
-            f"**❌ Task Failed: {PAYLOAD_ESC}**\n\n"
-            f"Upstream said {PAYLOAD_ESC}\n{LINE_PAYLOAD_ESC}\n\n"
-            f"**Task:** {PAYLOAD_ESC}\n"
-            "**Duration:** 1.2s"
+        assert embed["title"] == f"❌ Task Failed: {PAYLOAD_ESC}"
+        assert embed["description"] == f"Upstream said {PAYLOAD_ESC}\n{LINE_PAYLOAD_ESC}"
+        assert _fields(embed) == {"Task Name": PAYLOAD_ESC, "Duration Seconds": "1.25"}
+        _assert_no_raw(embed["title"] + embed["description"] + "".join(_fields(embed).values()))
+
+    async def test_oversized_alert_fits_discord_embed_limits(self, alert_dispatch):
+        embed = await _send_via_dispatcher(
+            alert_dispatch,
+            title="*" * 1000, message="*" * 10000, metadata={"task_name": "x"},
+        )
+        assert len(embed["title"]) <= TITLE_LIMIT
+        assert embed["title"].startswith("ℹ️ \\*")
+        assert len(embed["description"]) <= DESCRIPTION_LIMIT
+        assert embed["description"].endswith("\\*\u2026")
+        assert _fields(embed) == {"Task Name": "x"}
+
+    async def test_mixed_markup_payload_is_inert_on_discord_and_telegram(self, alert_dispatch):
+        """Review finding 1 (#1027): ``create_notification_internal`` -> real
+        dispatcher -> both destination classes. Discord escapes markdown and
+        blocks the ping; Telegram HTML-escapes the tag; neither posts the raw
+        value."""
+        alert_dispatch.add_discord(FAKE_WEBHOOK)
+        alert_dispatch.add_telegram()
+
+        await alert_dispatch.notify(
+            notification_type="error",
+            title=f"Probe failed: {MIXED}",
+            message=f"Stream {MIXED} is down",
+            source="stream_prober",
+            metadata={"stream_name": MIXED},
+            alert_category="probe_failures",
         )
 
-    async def test_oversized_content_fits_the_message_limit(self):
-        content = await _send_via_shared_webhook(
-            title="*" * 1000, message="*" * 5000, metadata={"task_name": "x"},
+        [discord] = alert_dispatch.outbox.payloads_to(FAKE_WEBHOOK)
+        assert discord["allowed_mentions"] == {"parse": []}
+        embed = discord["embeds"][0]
+        assert embed["title"] == f"❌ Probe failed: {MIXED_DISCORD_ESC}"
+        assert embed["description"] == f"Stream {MIXED_DISCORD_ESC} is down"
+        assert _fields(embed) == {"Stream Name": MIXED_DISCORD_ESC}
+        rendered = embed["title"] + embed["description"] + "".join(_fields(embed).values())
+        for raw in ("**bold**", "[x](http://e)", "@everyone"):
+            assert raw not in rendered
+
+        [telegram] = alert_dispatch.outbox.telegram_payloads()
+        assert telegram["parse_mode"] == "HTML"
+        assert "<i>" not in telegram["text"].rsplit("\n", 1)[0]
+        assert "&lt;i&gt;" in telegram["text"]
+
+    async def test_telegram_and_the_stored_notification_get_unescaped_text(self, alert_dispatch, test_session):
+        alert_dispatch.add_telegram()
+
+        await alert_dispatch.notify(
+            title="T", message=PAYLOAD, notification_type="info", source="task",
         )
-        assert len(content) <= CONTENT_LIMIT
-        assert content.startswith("**ℹ️ \\*")
-        assert content.endswith("**Task:** x")
 
-    async def test_telegram_and_generic_methods_get_unescaped_text(self):
-        from services.notification_service import _dispatch_to_alert_channels
-
-        session = _mock_session(status=200)
-        send_generic = AsyncMock(return_value={})
-        settings = _shared_settings(discord=False, telegram=True)
-        rows = [SimpleNamespace(method_type="ntfy")]
-        db = MagicMock()
-        db.query.return_value.filter.return_value.all.return_value = rows
-        with patch("services.notification_service.get_settings", return_value=settings), \
-             patch("services.notification_service.get_session", return_value=db), \
-             patch("aiohttp.ClientSession", return_value=session), \
-             patch("alert_methods.send_alert", send_generic):
-            await _dispatch_to_alert_channels(
-                title="T", message=PAYLOAD, notification_type="info",
-                source="task", metadata=None,
-            )
-
-        telegram_text = session.post.call_args.kwargs["json"]["text"]
-        assert "\\*" not in telegram_text
-        assert "**bold**" in telegram_text
-        assert send_generic.call_args.kwargs["message"] == PAYLOAD
+        [telegram] = alert_dispatch.outbox.telegram_payloads()
+        assert "\\*" not in telegram["text"]
+        assert "**bold**" in telegram["text"]
+        stored = test_session.query(Notification).one()
+        assert stored.message == PAYLOAD
 
 
 # ---------------------------------------------------------------------------
@@ -369,7 +398,7 @@ class TestEPGAlertSource:
 
 
 class TestTaskAlertSource:
-    async def test_task_failure_notification_escapes_upstream_error(self):
+    async def test_task_failure_notification_escapes_upstream_error(self, alert_dispatch):
         from task_engine import TaskEngine, _error_task_completion_message
         from task_scheduler import TaskResult
 
@@ -390,10 +419,11 @@ class TestTaskAlertSource:
             )
 
         kwargs = captured.call_args.kwargs
-        content = await _send_via_shared_webhook(**kwargs)
-        assert content.startswith(f"**❌ Task Failed: Sync {PAYLOAD_ESC}**\n\nUpstream: {PAYLOAD_ESC}")
-        assert f"**Task:** Sync {PAYLOAD_ESC}" in content
-        _assert_no_raw(content)
+        embed = await _send_via_dispatcher(alert_dispatch, **kwargs)
+        assert embed["title"] == f"❌ Task Failed: Sync {PAYLOAD_ESC}"
+        assert embed["description"].startswith(f"Upstream: {PAYLOAD_ESC}")
+        assert _fields(embed)["Task Name"] == f"Sync {PAYLOAD_ESC}"
+        _assert_no_raw(embed["title"] + embed["description"] + "".join(_fields(embed).values()))
 
 
 class TestProbeAlertSource:
@@ -422,7 +452,7 @@ class TestProbeAlertSource:
 
 
 class TestPipelineAlertSource:
-    async def test_event_sync_warning_escapes_provider_text(self):
+    async def test_event_sync_warning_escapes_provider_text(self, alert_dispatch):
         from tasks.channel_pipeline import ChannelPipelineTask
 
         warning_text = f"event_sync rule 'R' skipped: group {PAYLOAD} is off\n{LINE_PAYLOAD}"
@@ -437,9 +467,9 @@ class TestPipelineAlertSource:
              patch("services.notification_service.create_notification_internal", captured):
             await ChannelPipelineTask()._notify_event_sync_warnings({"execution_id": 5})
 
-        content = await _send_via_shared_webhook(**captured.call_args.kwargs)
-        assert content == (
-            "**⚠️ Event Sync: Pre\\-flight failed \\(rule skipped\\)**\n\n"
+        embed = await _send_via_dispatcher(alert_dispatch, **captured.call_args.kwargs)
+        assert embed["title"] == "⚠️ Event Sync: Pre\\-flight failed \\(rule skipped\\)"
+        assert embed["description"] == (
             f"event\\_sync rule 'R' skipped: group {PAYLOAD_ESC} is off\n{LINE_PAYLOAD_ESC}"
         )
-        _assert_no_raw(content)
+        _assert_no_raw(embed["title"] + embed["description"])

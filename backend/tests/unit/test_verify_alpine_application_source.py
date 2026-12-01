@@ -108,7 +108,7 @@ def test_real_recorded_application_map_retains_date_and_container_adaptations(
     manifest = verifier.load_manifest(
         ROOT / "docker/alpine-native/application-source.json"
     )
-    assert len(manifest["files"]) == 1141
+    assert len(manifest["files"]) == 1155
     assert (
         manifest["baseline_application_commit"]
         == "06cc4bf5a1b9eb1f6ef29f617513d237cda2f531"
@@ -321,6 +321,265 @@ EDITMODE_JOURNAL_ADDED_FILES = frozenset(
 )
 
 
+INTEGRITY_LOGGING_CHANGED_FILES = frozenset(
+    {
+        *VERSION_TOUCHPOINTS,
+        "backend/channel_pipeline_engine.py",
+        "backend/log_utils.py",
+        "backend/routers/channel_pipeline.py",
+        "backend/services/pipeline_write_plan.py",
+        "backend/tasks/m3u_change_monitor.py",
+        "backend/tasks/m3u_refresh.py",
+        "frontend/src/components/channelPipeline/ChannelPipelineTab.test.tsx",
+        "frontend/src/components/channelPipeline/ChannelPipelineTab.tsx",
+        "frontend/src/types/channelPipeline.ts",
+        "mcp-server/tests/test_0hjrk_rollback.py",
+        "mcp-server/tools/channel_pipeline.py",
+    }
+)
+
+
+def _before_integrity_logging(manifest):
+    key = "integrity_logging_update"
+    update = manifest[key]
+    assert update["base_commit"] == "bc0b55bc6942e2b586293fa1e5f62d392f1c8b00"
+    assert update["bead"] == "enhancedchannelmanager-hjtln.9"
+    assert update["version"] == "0.18.2-0131"
+    assert update["previous_manifest_sha256"] == (
+        "4b81166c84a8c215485edbccbf457c27b7827210762b8ef75b0da122ad205b87"
+    )
+    assert update["added_files"] == []
+    assert set(update["changed_files"]) == INTEGRITY_LOGGING_CHANGED_FILES
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1155
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_integrity_logging_update_preserves_exact_prior_manifest(verifier):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_integrity_logging(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert result["integrity_logging_update"] == manifest["integrity_logging_update"]
+
+
+COMBINED_BATCH_CHANGED_FILES = frozenset(
+    {
+        *VERSION_TOUCHPOINTS,
+        "backend/channel_group_reparent.py",
+        "backend/dbas/channel_reattach.py",
+        "backend/dbas/restore_artifact.py",
+        "backend/dbas/restore_contracts.py",
+        "backend/dbas/restore_orchestrator.py",
+        "backend/routers/channel_groups.py",
+        "backend/routers/channel_pipeline.py",
+        "backend/routers/channels.py",
+        "backend/routers/dummy_epg.py",
+        "backend/routers/m3u.py",
+        "backend/routers/m3u_digest.py",
+        "backend/routers/normalization.py",
+        "backend/routers/stream_stats.py",
+        "backend/routers/tags.py",
+        "backend/routers/tasks.py",
+        "backend/services/pipeline_write_plan.py",
+        "backend/tasks/dbas_sync_engine.py",
+        "backend/tasks/m3u_refresh.py",
+        "backend/tasks/stream_probe.py",
+        "backend/yaml_safety.py",
+        "frontend/package-lock.json",
+        "frontend/src/components/DummyEPGManagerSection.tsx",
+        "frontend/src/components/ExistingChannelReattachNotice.test.tsx",
+        "frontend/src/components/ExistingChannelReattachNotice.tsx",
+        "frontend/src/components/GuideMigrationModal.test.tsx",
+        "frontend/src/components/GuideMigrationModal.tsx",
+        "frontend/src/components/M3UProfileModal.tsx",
+        "frontend/src/components/ProfileConflictReviewModal.test.tsx",
+        "frontend/src/components/settings/TagEngineSection.test.tsx",
+        "frontend/src/components/settings/TagEngineSection.tsx",
+        "frontend/src/components/tabs/M3UManagerTab.tsx",
+        "frontend/src/services/api.ts",
+        "mcp-server/_endpoint_contracts.py",
+        "mcp-server/tools/channel_groups.py",
+    }
+)
+
+COMBINED_BATCH_ADDED_FILES = frozenset(
+    {
+        "frontend/src/components/DummyEPGManagerSection.adminAccess.test.tsx",
+        "frontend/src/components/M3UProfileModal.adminAccess.test.tsx",
+        "frontend/src/components/tabs/M3UManagerTab.adminAccess.test.tsx",
+        "frontend/src/utils/adminAccessError.test.ts",
+        "frontend/src/utils/adminAccessError.ts",
+        "mcp-server/tests/test_hjtln11_delete_group_channels.py",
+    }
+)
+
+
+def _before_combined_batch(manifest):
+    manifest = _before_integrity_logging(manifest)
+    key = "combined_batch_update"
+    update = manifest[key]
+    assert update["base_commit"] == "0e9b6de12b2f22ff3371f3a086a1bdfeb67de944"
+    assert update["bead"] == "enhancedchannelmanager-hjtln.11"
+    assert update["version"] == "0.18.2-0130"
+    assert update["previous_manifest_sha256"] == (
+        "861d7f580d7dec32388787757c8216e24741987eb3413d3b4f6638444a238f22"
+    )
+    assert set(update["added_files"]) == COMBINED_BATCH_ADDED_FILES
+    assert set(update["changed_files"]) == COMBINED_BATCH_CHANGED_FILES
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        if row["path"] in COMBINED_BATCH_ADDED_FILES:
+            continue
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1149
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_combined_batch_update_preserves_exact_prior_manifest(verifier):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_combined_batch(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert result["combined_batch_update"] == manifest["combined_batch_update"]
+
+
+ALERT_ROUTING_CHANGED_FILES = frozenset(
+    {
+        *VERSION_TOUCHPOINTS,
+        "backend/alert_methods.py",
+        "backend/alert_methods_discord.py",
+        "backend/alert_methods_smtp.py",
+        "backend/alert_methods_telegram.py",
+        "backend/config.py",
+        "backend/dbas/importers/ecm_settings.py",
+        "backend/dbas/restore_artifact.py",
+        "backend/dbas/restore_contracts.py",
+        "backend/dbas/restore_orchestrator.py",
+        "backend/journal_residue.py",
+        "backend/models.py",
+        "backend/routers/alert_methods.py",
+        "backend/routers/emby.py",
+        "backend/routers/m3u_digest.py",
+        "backend/routers/notifications.py",
+        "backend/routers/settings.py",
+        "backend/services/notification_service.py",
+        "backend/services/profile_conflict_review.py",
+        "backend/services/version_check.py",
+        "backend/stream_prober.py",
+        "backend/task_engine.py",
+        "backend/task_scheduler.py",
+        "backend/tasks/channel_pipeline.py",
+        "backend/tasks/dbas_backup.py",
+        "backend/tasks/dbas_sync.py",
+        "backend/tasks/m3u_digest.py",
+        "frontend/src/a11y/modalOverlayManifest.ts",
+        "frontend/src/a11y/modalOverlaySemantics.a11y.test.ts",
+        "frontend/src/components/RestoreCompleteSummary.tsx",
+        "frontend/src/components/TaskEditorModal.tsx",
+        "frontend/src/components/settings/AlertMethodsSection.css",
+        "frontend/src/components/settings/AlertMethodsSection.test.tsx",
+        "frontend/src/components/settings/AlertMethodsSection.tsx",
+        "frontend/src/components/settings/ChannelPipelineSafetyCap.test.tsx",
+        "frontend/src/components/settings/DeduplicationSettingsSection.test.tsx",
+        "frontend/src/components/settings/EmbyIntegrationSection.test.tsx",
+        "frontend/src/components/settings/JellyfinIntegrationSection.test.tsx",
+        "frontend/src/components/settings/MultiProviderAutoSyncToggle.test.tsx",
+        "frontend/src/components/settings/PlexIntegrationSection.test.tsx",
+        "frontend/src/components/settings/SmartSortCustomStreamsCriterion.test.tsx",
+        "frontend/src/components/settings/SmartSortPointsStrategy.test.tsx",
+        "frontend/src/components/settingsSections.ts",
+        "frontend/src/components/tabs/SettingsTab.alertMethodGate.test.tsx",
+        "frontend/src/components/tabs/SettingsTab.digest.test.tsx",
+        "frontend/src/components/tabs/SettingsTab.digestError.test.tsx",
+        "frontend/src/components/tabs/SettingsTab.notificationRedaction.test.tsx",
+        "frontend/src/components/tabs/SettingsTab.tsx",
+        "frontend/src/cssAudits/modalResponsiveBreakpoints.audit.test.ts",
+        "frontend/src/devHarness/dialogCatalog.ts",
+        "frontend/src/devHarness/dialogRenderers.tsx",
+        "frontend/src/services/api.ts",
+        "frontend/src/test/mocks/settings.ts",
+        "frontend/src/types/index.ts",
+        "mcp-server/tools/m3u.py",
+        "mcp-server/tools/notifications.py",
+    }
+)
+
+ALERT_ROUTING_ADDED_FILES = frozenset(
+    {
+        "backend/dbas/importers/alert_methods.py",
+        "backend/notification_migration.py",
+        "backend/notification_validation.py",
+        "frontend/src/components/settings/AlertMethodModal.css",
+        "frontend/src/components/settings/AlertMethodModal.test.tsx",
+        "frontend/src/components/settings/AlertMethodModal.tsx",
+        "frontend/src/utils/alertSources.test.ts",
+        "frontend/src/utils/alertSources.ts",
+    }
+)
+
+
+def _before_alert_routing(manifest):
+    manifest = _before_combined_batch(manifest)
+    key = "alert_routing_update"
+    update = manifest[key]
+    assert update["base_commit"] == "048c9e93402e87cdc393d75f74842ce422e7c8e4"
+    assert update["bead"] == "enhancedchannelmanager-8hatb"
+    assert update["version"] == "0.18.2-0129"
+    assert update["previous_manifest_sha256"] == (
+        "d3b09893ce8d33fdd4af5c58f4f91762f000400e1dc3fa15eba89332a29734a9"
+    )
+    assert set(update["added_files"]) == ALERT_ROUTING_ADDED_FILES
+    assert set(update["changed_files"]) == ALERT_ROUTING_CHANGED_FILES
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        if row["path"] in ALERT_ROUTING_ADDED_FILES:
+            continue
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1141
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_alert_routing_update_preserves_exact_prior_manifest(verifier):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_alert_routing(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert result["alert_routing_update"] == manifest["alert_routing_update"]
+
+
 CSS_SYSTEM_CHANGED_FILES = frozenset(
     {
         *VERSION_TOUCHPOINTS,
@@ -396,6 +655,7 @@ CSS_SYSTEM_ADDED_FILES = frozenset(
 
 
 def _before_css_system(manifest):
+    manifest = _before_alert_routing(manifest)
     key = "css_system_update"
     update = manifest[key]
     assert update["base_commit"] == "f52b934554d590b8a56b0643177663392b6f87c2"

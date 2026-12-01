@@ -8,6 +8,7 @@ import { ModalOverlay } from './ModalOverlay';
 import { useNotifications } from '../contexts/NotificationContext';
 import { useModal } from '../hooks/useModal';
 import { logger } from '../utils/logger';
+import { configWriteErrorMessage } from '../utils/adminAccessError';
 import { PageHeader } from './PageHeader';
 import './DummyEPGManagerSection.css';
 import './ModalBase.css';
@@ -115,7 +116,7 @@ export const DummyEPGManagerSection = memo(function DummyEPGManagerSection({ onS
       onSourcesChanged?.();
     } catch (err) {
       logger.error('DummyEPGManagerSection: failed to delete profile', err);
-      notifications.error('Failed to delete profile', 'Dummy EPG');
+      notifications.error(configWriteErrorMessage(err, 'Failed to delete profile'), 'Dummy EPG');
     } finally {
       setDeleting(false);
     }
@@ -134,7 +135,7 @@ export const DummyEPGManagerSection = memo(function DummyEPGManagerSection({ onS
       ));
     } catch (err) {
       logger.error('DummyEPGManagerSection: failed to update profile', err);
-      notifications.error('Failed to update profile', 'Dummy EPG');
+      notifications.error(configWriteErrorMessage(err, 'Failed to update profile'), 'Dummy EPG');
     }
   };
 
@@ -146,7 +147,7 @@ export const DummyEPGManagerSection = memo(function DummyEPGManagerSection({ onS
       await loadProfiles();
     } catch (err) {
       logger.error('DummyEPGManagerSection: failed to regenerate XMLTV', err);
-      notifications.error('Failed to regenerate XMLTV', 'Dummy EPG');
+      notifications.error(configWriteErrorMessage(err, 'Failed to regenerate XMLTV'), 'Dummy EPG');
     } finally {
       setRegenerating(false);
     }

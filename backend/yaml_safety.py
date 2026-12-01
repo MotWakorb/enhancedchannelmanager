@@ -221,6 +221,33 @@ def limit_message(subject, scope, exc):
     return "%s exceeds the %s size limit (%s)" % (subject, scope, exc.describe())
 
 
+def yaml_error_detail(error, prefix="Invalid YAML"):
+    """``"<prefix>: <problem> (line L, column C)"`` for a parse error, with no snippet.
+
+    Only the parser's ``problem`` (scrubbed) and its 1-based position. The
+    quoted snippet and the context text are never used: PyYAML truncates the
+    snippet with ``" ... "``, so a credential URL in it is cut where the URL
+    rules cannot see it (enhancedchannelmanager-f88y3.2 review S1; shared by
+    f88y3.5). An error without a problem or a position gets a fixed message.
+
+    Args:
+        error: The ``yaml.YAMLError`` the parser raised.
+        prefix: The operator-facing lead, e.g. ``"rules.yaml is not valid YAML"``.
+
+    Returns:
+        A detail safe to return to the caller.
+    """
+    from log_utils import redact_log_diagnostic
+
+    problem = getattr(error, "problem", None)
+    mark = getattr(error, "problem_mark", None)
+    if not isinstance(problem, str) or not problem or mark is None:
+        return "%s: the content could not be parsed." % prefix
+    return "%s: %s (line %d, column %d)" % (
+        prefix, redact_log_diagnostic(problem), mark.line + 1, mark.column + 1,
+    )
+
+
 def _dumped_as_alias(obj):
     """Whether ``yaml.dump`` would emit a repeat of ``obj`` as an alias.
 

@@ -54,6 +54,18 @@ def _describe_skipped_number_restore(skip: dict) -> str:
         f"because somebody else changed it"
     )
 
+
+def _describe_stream_not_restored(item: dict) -> str:
+    """One line for a removed stream a rollback did not put back (bead hjtln.9)."""
+    name = item.get("channelName") or f"Channel {item.get('channelId')}"
+    label = f"{name} (#{item.get('channelId')})"
+    stream = f"stream {item.get('streamId')}"
+    if item.get("reason") == "stream_deleted":
+        return f"{label}: {stream} no longer exists in Dispatcharr"
+    if item.get("reason") == "stream_lookup_failed":
+        return f"{label}: {stream} could not be checked in Dispatcharr, so it was not put back"
+    return f"{label}: {stream} could not be written back to the channel"
+
 # ---------------------------------------------------------------------------
 # Polling constants for run_channel_pipeline (bd-1wq7z.8).
 # Extracted as module-level names so tests can patch them cheaply.
@@ -1371,6 +1383,20 @@ def register(mcp: FastMCP):
                 )
                 for skip in skipped:
                     msg += "\n  - " + _describe_skipped_number_restore(skip)
+            # Bead hjtln.9: a stream the run removed that could not be put
+            # back (deleted from Dispatcharr since the run, or the write
+            # failed) is named, so the caller does not assume it returned.
+            not_restored = (
+                result.get("streams_not_restored") or []
+                if isinstance(result, dict) else []
+            )
+            if not_restored:
+                msg += (
+                    f"\n{len(not_restored)} stream(s) the run removed were not "
+                    f"put back:"
+                )
+                for item in not_restored:
+                    msg += "\n  - " + _describe_stream_not_restored(item)
             return msg
         except Exception as e:
             # The backend converts the engine's no-restore-data refusal into an

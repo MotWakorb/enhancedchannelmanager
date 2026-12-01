@@ -28,6 +28,16 @@ from dispatcharr_client import get_client, upstream_http_exception
 from log_utils import redact_exception, redact_log_diagnostic
 from alert_methods import send_alert
 from tasks.m3u_digest import send_immediate_digest
+from tasks.m3u_refresh import (
+    M3U_REFRESH_MAX_WAIT_SECONDS as _SHARED_M3U_REFRESH_MAX_WAIT_SECONDS,
+    REFRESH_ASSUMED_COMPLETE,
+    REFRESH_COMPLETE,
+    LAST_MESSAGE_UNREAD,
+    REFRESH_FAILED,
+    classify_refresh_poll,
+    refresh_is_running,
+    invalidate_refreshed_stream_caches,
+)
 from services.m3u_group_state import (
     acquire_effective_group_locks,
     coerce_profile_id,
@@ -40,11 +50,10 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/m3u", tags=["M3U"])
 
-# Polling configuration for manual refresh endpoints
+# Polling configuration for manual refresh endpoints. The completion rule and
+# its 900s bound are shared with the scheduled task (bead hjtln.12).
 REFRESH_POLL_INTERVAL_SECONDS = 5
-# 15 minutes. Completion waits for the status to leave fetching/parsing (bead
-# 3p7jg), so a large playlist's real import time has to fit inside this bound.
-M3U_REFRESH_MAX_WAIT_SECONDS = 900
+M3U_REFRESH_MAX_WAIT_SECONDS = _SHARED_M3U_REFRESH_MAX_WAIT_SECONDS
 
 
 # -------------------------------------------------------------------------
@@ -311,26 +320,22 @@ async def _rebind_restore_placeholders(account_name: str) -> None:
         )
 
 
-# Dispatcharr account statuses that mean a refresh is still running. The
-# frontend's M3U Manager reads the same two values as "refreshing".
-_REFRESH_IN_PROGRESS_STATUSES = frozenset({"fetching", "parsing"})
-
-
 def _invalidate_refreshed_stream_caches() -> None:
     """Drop every cache entry that holds pre-refresh stream data.
 
     A refresh changes which streams exist and which groups they are in, so
     the stream pages, the group counts and the channel-group list are all
     stale at once. Invalidating only the group counts (as before bead 3p7jg)
-    left the other two served from cache for up to the default TTL.
+    left the other two served from cache for up to the default TTL. The set
+    of entries is shared with the scheduled task (bead hjtln.12).
     """
-    cache = get_cache()
-    cache.invalidate_prefix("stream_groups_with_counts")
-    cache.invalidate_prefix("streams:")
-    cache.invalidate("channel_groups")
+    invalidate_refreshed_stream_caches(get_cache())
 
 
-async def _poll_m3u_refresh_completion(account_id: int, account_name: str, initial_updated):
+async def _poll_m3u_refresh_completion(
+    account_id: int, account_name: str, initial_updated, initial_status=None,
+    initial_last_message=LAST_MESSAGE_UNREAD,
+):
     """
     Background task to poll Dispatcharr until M3U refresh completes.
 
@@ -348,6 +353,7 @@ async def _poll_m3u_refresh_completion(account_id: int, account_name: str, initi
 
     client = get_client()
     wait_start = datetime.utcnow()
+    seen_running = False
 
     try:
         while True:
@@ -379,18 +385,21 @@ async def _poll_m3u_refresh_completion(account_id: int, account_name: str, initi
                 logger.warning("[M3U-REFRESH] Could not fetch account %s during polling: %s", account_id, redact_log_diagnostic(str(e)))
                 return
 
-            current_updated = current_account.get("updated_at") or current_account.get("last_refresh")
-            still_running = current_account.get("status") in _REFRESH_IN_PROGRESS_STATUSES
+            # The completion rule is shared with the scheduled refresh task
+            # (bead hjtln.12), so the two cannot drift.
+            seen_running = seen_running or refresh_is_running(current_account)
+            outcome = classify_refresh_poll(
+                current_account, initial_updated, elapsed,
+                initial_status=initial_status, seen_running=seen_running,
+                initial_last_message=initial_last_message,
+            )
 
-            if current_updated and current_updated != initial_updated and still_running:
+            if outcome is None:
                 logger.debug(
                     "[M3U-REFRESH] '%s' still %s; waiting for the refresh to finish",
                     account_name, current_account.get("status"),
                 )
-            elif (
-                current_updated and current_updated != initial_updated
-                and current_account.get("status") == "error"
-            ):
+            elif outcome == REFRESH_FAILED:
                 # The refresh ended, but failed: not a completed refresh. Drop
                 # the caches (the import may have changed part of the data),
                 # say so, and skip change capture, reconcile and the
@@ -411,7 +420,7 @@ async def _poll_m3u_refresh_completion(account_id: int, account_name: str, initi
                     entity_id=account_id,
                 )
                 return
-            elif current_updated and current_updated != initial_updated:
+            elif outcome == REFRESH_COMPLETE:
                 wait_duration = (datetime.utcnow() - wait_start).total_seconds()
                 logger.info("[M3U-REFRESH] '%s' refresh complete in %.1fs", account_name, wait_duration)
 
@@ -480,7 +489,7 @@ async def _poll_m3u_refresh_completion(account_id: int, account_name: str, initi
                 _advance_refresh_watermark()
 
                 return
-            elif elapsed > 30 and not initial_updated and not still_running:
+            elif outcome == REFRESH_ASSUMED_COMPLETE:
                 # After 30 seconds, assume complete if no timestamp field available
                 wait_duration = (datetime.utcnow() - wait_start).total_seconds()
                 logger.info("[M3U-REFRESH] '%s' - assuming complete after %.0fs (no timestamp field)", account_name, wait_duration)
@@ -682,7 +691,7 @@ async def get_m3u_stream_metadata(account_id: int):
 
 
 @router.post("/accounts")
-async def create_m3u_account(request: Request):
+async def create_m3u_account(request: Request, _admin=RequireAdminIfEnabled):
     """Create a new M3U account."""
     logger.debug("[M3U] POST /api/m3u/accounts")
     client = get_client()
@@ -723,10 +732,17 @@ async def create_m3u_account(request: Request):
 
 
 @router.post("/upload")
-async def upload_m3u_file(file: UploadFile = File(...)):
+async def upload_m3u_file(
+    file: UploadFile = File(...),
+    _admin=RequireAdminIfEnabled,
+):
     """Upload an M3U file and return the path for use with M3U accounts.
 
     The file is saved to /config/m3u_uploads/ directory.
+
+    Admin-gated (bead enhancedchannelmanager-f88y3.8): the upload writes to the
+    config partition and is read into memory whole, bounded at 512 MiB by the
+    request-body limit (bead d5ck7).
     Returns the full path that can be used as file_path when creating/updating M3U accounts.
     """
     logger.debug("[M3U] POST /api/m3u/upload - filename=%s", file.filename)
@@ -780,7 +796,7 @@ async def upload_m3u_file(file: UploadFile = File(...)):
 
 
 @router.put("/accounts/{account_id}")
-async def update_m3u_account(account_id: int, request: Request):
+async def update_m3u_account(account_id: int, request: Request, _admin=RequireAdminIfEnabled):
     """Update an M3U account (full update)."""
     logger.debug("[M3U] PUT /api/m3u/accounts/%s", account_id)
     client = get_client()
@@ -822,7 +838,7 @@ async def update_m3u_account(account_id: int, request: Request):
 
 
 @router.patch("/accounts/{account_id}")
-async def patch_m3u_account(account_id: int, request: Request):
+async def patch_m3u_account(account_id: int, request: Request, _admin=RequireAdminIfEnabled):
     """Partially update an M3U account (e.g., toggle is_active)."""
     logger.debug("[M3U] PATCH /api/m3u/accounts/%s", account_id)
     client = get_client()
@@ -872,7 +888,9 @@ async def patch_m3u_account(account_id: int, request: Request):
 
 
 @router.delete("/accounts/{account_id}")
-async def delete_m3u_account(account_id: int, delete_groups: bool = True):
+async def delete_m3u_account(
+    account_id: int, delete_groups: bool = True, _admin=RequireAdminIfEnabled,
+):
     """Delete an M3U account and optionally its associated channel groups.
 
     Args:
@@ -1051,8 +1069,15 @@ async def delete_m3u_account(account_id: int, delete_groups: bool = True):
 # -------------------------------------------------------------------------
 
 @router.post("/refresh")
-async def refresh_all_m3u_accounts():
-    """Trigger refresh for all active M3U accounts."""
+async def refresh_all_m3u_accounts(_admin=RequireAdminIfEnabled):
+    """Trigger refresh for all active M3U accounts.
+
+    Admin-gated with the other M3U writes (bead enhancedchannelmanager-f88y3.10,
+    DEFAULTED, PO to review): a refresh writes nothing in ECM's tables, but it
+    makes Dispatcharr re-fetch every provider playlist against the providers'
+    connection limits. The MCP principal passes the gate; the 04c0u.4 matrix
+    admits it here for the ``refresh_all_m3u`` tool.
+    """
     logger.debug("[M3U-REFRESH] POST /api/m3u/refresh")
     client = get_client()
     start = time.time()
@@ -1066,7 +1091,7 @@ async def refresh_all_m3u_accounts():
 
 
 @router.post("/refresh/{account_id}")
-async def refresh_m3u_account(account_id: int):
+async def refresh_m3u_account(account_id: int, _admin=RequireAdminIfEnabled):
     """Trigger refresh for a single M3U account.
 
     Triggers the refresh and spawns a background task to poll for completion.
@@ -1088,7 +1113,11 @@ async def refresh_m3u_account(account_id: int):
 
         # Spawn background task to poll for completion and send notification
         asyncio.create_task(
-            _poll_m3u_refresh_completion(account_id, account_name, initial_updated)
+            _poll_m3u_refresh_completion(
+                account_id, account_name, initial_updated,
+                initial_status=account.get("status"),
+                initial_last_message=account.get("last_message"),
+            )
         )
 
         logger.info("[M3U-REFRESH] Triggered refresh for '%s', polling for completion in background", account_name)
@@ -1119,7 +1148,7 @@ async def refresh_m3u_account(account_id: int):
 
 
 @router.post("/accounts/{account_id}/refresh-vod")
-async def refresh_m3u_vod(account_id: int):
+async def refresh_m3u_vod(account_id: int, _admin=RequireAdminIfEnabled):
     """Refresh VOD content for an XtreamCodes account."""
     logger.debug("[M3U-REFRESH] POST /api/m3u/accounts/%s/refresh-vod", account_id)
     client = get_client()
@@ -1153,7 +1182,7 @@ async def get_m3u_filters(account_id: int):
 
 
 @router.post("/accounts/{account_id}/filters")
-async def create_m3u_filter(account_id: int, request: Request):
+async def create_m3u_filter(account_id: int, request: Request, _admin=RequireAdminIfEnabled):
     """Create a new filter for an M3U account."""
     logger.debug("[M3U] POST /api/m3u/accounts/%s/filters", account_id)
     client = get_client()
@@ -1169,7 +1198,9 @@ async def create_m3u_filter(account_id: int, request: Request):
 
 
 @router.put("/accounts/{account_id}/filters/{filter_id}")
-async def update_m3u_filter(account_id: int, filter_id: int, request: Request):
+async def update_m3u_filter(
+    account_id: int, filter_id: int, request: Request, _admin=RequireAdminIfEnabled,
+):
     """Update a filter for an M3U account."""
     logger.debug("[M3U] PUT /api/m3u/accounts/%s/filters/%s", account_id, filter_id)
     client = get_client()
@@ -1185,7 +1216,7 @@ async def update_m3u_filter(account_id: int, filter_id: int, request: Request):
 
 
 @router.delete("/accounts/{account_id}/filters/{filter_id}")
-async def delete_m3u_filter(account_id: int, filter_id: int):
+async def delete_m3u_filter(account_id: int, filter_id: int, _admin=RequireAdminIfEnabled):
     """Delete a filter from an M3U account."""
     logger.debug("[M3U] DELETE /api/m3u/accounts/%s/filters/%s", account_id, filter_id)
     client = get_client()
@@ -1219,7 +1250,7 @@ async def get_m3u_profiles(account_id: int):
 
 
 @router.post("/accounts/{account_id}/profiles/")
-async def create_m3u_profile(account_id: int, request: Request):
+async def create_m3u_profile(account_id: int, request: Request, _admin=RequireAdminIfEnabled):
     """Create a new profile for an M3U account."""
     logger.debug("[M3U] POST /api/m3u/accounts/%s/profiles", account_id)
     client = get_client()
@@ -1254,7 +1285,9 @@ async def get_m3u_profile(account_id: int, profile_id: int):
 
 
 @router.patch("/accounts/{account_id}/profiles/{profile_id}/")
-async def update_m3u_profile(account_id: int, profile_id: int, request: Request):
+async def update_m3u_profile(
+    account_id: int, profile_id: int, request: Request, _admin=RequireAdminIfEnabled,
+):
     """Update a profile for an M3U account."""
     logger.debug("[M3U] PATCH /api/m3u/accounts/%s/profiles/%s", account_id, profile_id)
     client = get_client()
@@ -1274,7 +1307,7 @@ async def update_m3u_profile(account_id: int, profile_id: int, request: Request)
 
 
 @router.delete("/accounts/{account_id}/profiles/{profile_id}/")
-async def delete_m3u_profile(account_id: int, profile_id: int):
+async def delete_m3u_profile(account_id: int, profile_id: int, _admin=RequireAdminIfEnabled):
     """Delete a profile from an M3U account."""
     logger.debug("[M3U] DELETE /api/m3u/accounts/%s/profiles/%s", account_id, profile_id)
     client = get_client()
@@ -1495,7 +1528,9 @@ async def _apply_enforced_global_save(
 
 
 @router.patch("/accounts/{account_id}/group-settings")
-async def update_m3u_group_settings(account_id: int, request: Request):
+async def update_m3u_group_settings(
+    account_id: int, request: Request, _admin=RequireAdminIfEnabled,
+):
     """Update group settings for an M3U account."""
     logger.debug("[M3U] PATCH /api/m3u/accounts/%s/group-settings", account_id)
     client = get_client()
@@ -2063,7 +2098,7 @@ async def get_server_groups():
 
 
 @router.post("/server-groups")
-async def create_server_group(request: Request):
+async def create_server_group(request: Request, _admin=RequireAdminIfEnabled):
     """Create a new server group."""
     logger.debug("[M3U] POST /api/m3u/server-groups")
     client = get_client()
@@ -2094,7 +2129,7 @@ async def create_server_group(request: Request):
 
 
 @router.patch("/server-groups/{group_id}")
-async def update_server_group(group_id: int, request: Request):
+async def update_server_group(group_id: int, request: Request, _admin=RequireAdminIfEnabled):
     """Update a server group."""
     logger.debug("[M3U] PATCH /api/m3u/server-groups/%s", group_id)
     client = get_client()
@@ -2140,7 +2175,7 @@ async def update_server_group(group_id: int, request: Request):
 
 
 @router.delete("/server-groups/{group_id}")
-async def delete_server_group(group_id: int):
+async def delete_server_group(group_id: int, _admin=RequireAdminIfEnabled):
     """Delete a server group."""
     logger.debug("[M3U] DELETE /api/m3u/server-groups/%s", group_id)
     client = get_client()
