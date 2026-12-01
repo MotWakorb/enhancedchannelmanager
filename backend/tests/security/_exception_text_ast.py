@@ -58,6 +58,14 @@ by a bite test in ``test_channels_router_log_redaction``:
   (or ``.getChild``), a ``getLogger(...)`` call itself, and an aliased
   ``logging`` module. A logger CALL is one of the standard logging methods on
   such a receiver.
+
+Exceptions that never pass an ``except`` (review item S7-2): ``task.exception()``
+/ ``fut.exception()`` (no arguments, not on a logger) is an exception
+expression, and so is a name assigned ``[await] gather(...,
+return_exceptions=True)``, an element of it (``tail[0]``) and a loop target that
+takes its elements (``for r in tail``, ``enumerate(tail)``, ``zip(..., tail)``).
+An ``isinstance(r, BaseException)`` narrowing is not followed, so the non-error
+branch counts too.
 """
 from __future__ import annotations
 
@@ -110,6 +118,35 @@ def call_name(node: ast.Call) -> str | None:
     if isinstance(node.func, ast.Attribute):
         return node.func.attr
     return None
+
+
+def _is_logger_name(expr: ast.AST) -> bool:
+    """A receiver spelled like a logger, without module context."""
+    if isinstance(expr, ast.Name):
+        return expr.id in LOGGER_NAMES or bool(LOGGER_NAME_RE.search(expr.id))
+    if isinstance(expr, ast.Attribute):
+        return expr.attr in LOGGER_ATTRS or bool(LOGGER_NAME_RE.search(expr.attr))
+    return False
+
+
+def is_task_exception_call(expr: ast.AST) -> bool:
+    """``task.exception()`` / ``fut.exception()``: returns the exception. A
+    logger's ``.exception(...)`` takes a message, so it never matches."""
+    return (isinstance(expr, ast.Call) and isinstance(expr.func, ast.Attribute)
+            and expr.func.attr == "exception" and not expr.args and not expr.keywords
+            and not _is_logger_name(expr.func.value))
+
+
+def is_gather_with_exceptions(expr: ast.AST) -> bool:
+    """``[await] asyncio.gather(..., return_exceptions=True)``: its results
+    include the exceptions themselves."""
+    if isinstance(expr, ast.Await):
+        expr = expr.value
+    return isinstance(expr, ast.Call) and call_name(expr) == "gather" and any(
+        kw.arg == "return_exceptions" and isinstance(kw.value, ast.Constant)
+        and bool(kw.value.value)
+        for kw in expr.keywords
+    )
 
 
 def is_exc_info_call(expr: ast.AST) -> bool:
@@ -280,11 +317,24 @@ class Module:
         while changed:
             changed = False
             for node in ast.walk(function):
+                if isinstance(node, (ast.For, ast.AsyncFor)) \
+                        and self.enclosing_function(node) is function:
+                    for target in self._loop_bindings(node, names) - names:
+                        names.add(target)
+                        changed = True
+                    continue
                 if not (isinstance(node, ast.Assign) and len(node.targets) == 1):
                     continue
                 if self.enclosing_function(node) is not function:
                     continue
                 target_node = node.targets[0]
+                # ``tail = await gather(..., return_exceptions=True)``: the
+                # result list, and each element, can be an exception (S7-2).
+                if isinstance(target_node, ast.Name) and target_node.id not in names \
+                        and is_gather_with_exceptions(node.value):
+                    names.add(target_node.id)
+                    changed = True
+                    continue
                 # ``_, err, _ = sys.exc_info()``: the middle element.
                 if isinstance(target_node, ast.Tuple) and is_exc_info_call(node.value) \
                         and len(target_node.elts) >= 2 \
@@ -303,6 +353,31 @@ class Module:
                     names.add(target)
                     changed = True
         return names
+
+    @staticmethod
+    def _loop_bindings(loop: ast.AST, names: set[str]) -> set[str]:
+        """Loop targets that take an element of a bound result list:
+        ``for r in tail``, ``for i, r in enumerate(tail)``,
+        ``for p, r in zip(pages, tail)``."""
+        def results(expr: ast.AST) -> bool:
+            return isinstance(expr, ast.Name) and expr.id in names
+
+        it, target = loop.iter, loop.target
+        if results(it) and isinstance(target, ast.Name):
+            return {target.id}
+        if not (isinstance(it, ast.Call) and isinstance(it.func, ast.Name)
+                and isinstance(target, ast.Tuple)):
+            return set()
+        elts = target.elts
+        if it.func.id == "enumerate" and it.args and results(it.args[0]) \
+                and len(elts) == 2 and isinstance(elts[1], ast.Name):
+            return {elts[1].id}
+        if it.func.id == "zip" and len(it.args) == len(elts):
+            return {
+                elt.id for arg, elt in zip(it.args, elts)
+                if results(arg) and isinstance(elt, ast.Name)
+            }
+        return set()
 
     def text_names(self, function: ast.AST) -> set[str]:
         """Names in ``function`` assigned exception TEXT (see "WIDENED")."""
@@ -331,9 +406,12 @@ class Module:
         return names
 
     def carries_text(self, expr: ast.AST, texts: set[str]) -> bool:
+        bound = self.bound_at(expr)
+        if self.is_exception_expr(expr, bound):
+            return False  # a re-bound exception, reported as ``bare`` instead
         if self.unsafe_renderings(expr):
             return True
-        if self.wrapped_exceptions(expr, self.bound_at(expr)):
+        if self.wrapped_exceptions(expr, bound):
             return True
         return any(
             isinstance(node, ast.Name) and node.id in texts and not self.is_safe(node)
@@ -396,7 +474,11 @@ class Module:
             return Module.is_exception_expr(expr.value, bound)
         if isinstance(expr, ast.Attribute) and expr.attr in EXCEPTION_TEXT_ATTRS:
             return Module.is_exception_expr(expr.value, bound)
-        return is_exc_info_call(expr)
+        # ``None if task.cancelled() else task.exception()``: either branch.
+        if isinstance(expr, ast.IfExp):
+            return (Module.is_exception_expr(expr.body, bound)
+                    or Module.is_exception_expr(expr.orelse, bound))
+        return is_exc_info_call(expr) or is_task_exception_call(expr)
 
     def is_safe(self, node: ast.AST) -> bool:
         lineno = getattr(node, "lineno", None)

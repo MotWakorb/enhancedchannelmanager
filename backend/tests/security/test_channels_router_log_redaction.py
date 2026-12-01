@@ -425,6 +425,51 @@ def test_guard_detects_f88y3_13_shapes(source, expected):
     assert _raw_exception_log_calls(source) == expected
 
 
+_GATHER = "async def f():\n    tail = await asyncio.gather(*xs, return_exceptions=True)\n"
+
+
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        # Results of gather(..., return_exceptions=True) can be exceptions.
+        (_GATHER + "    for p, r in zip(pages, tail):\n        logger.warning('x %s', r)\n",
+         ["4: bare r"]),
+        (_GATHER + "    for r in tail:\n        logger.warning('x %s', r)\n", ["4: bare r"]),
+        (_GATHER + "    for i, r in enumerate(tail):\n        logger.warning('x %s', r)\n",
+         ["4: bare r"]),
+        (_GATHER + "    logger.warning('x %s', tail[0])\n", ["3: bare tail[0]"]),
+        (_GATHER + "    logger.warning('x %s', tail)\n", ["3: bare tail"]),
+        ("async def f():\n    tail = await asyncio.gather(*xs)\n"
+         "    for r in tail:\n        logger.warning('x %s', r)\n", []),
+        # task.exception() / fut.exception() return the exception.
+        ("logger.error('x %s', task.exception())\n", ["1: bare task.exception()"]),
+        ("err = fut.exception()\nlogger.error('x %s', err)\n", ["2: bare err"]),
+        ("logger.error('x %s', redact_exception_text(task.exception()))\n", []),
+        (_GATHER + "    for r in tail:\n        logger.warning('x %s', redact_exception_text(r))\n",
+         []),
+        # A logger's own .exception() call is not an exception value.
+        ("logger.exception('x')\n", ["1: logger.exception"]),
+        # The done-callback shape (stream_prober.py): a conditional binding is
+        # the exception itself, and its type name is not its text.
+        ("error = None if task.cancelled() else task.exception()\n"
+         "logger.error('x %s', error)\n", ["2: bare error"]),
+        ("error = None if task.cancelled() else task.exception()\n"
+         "logger.error('x (%s)', type(error).__name__)\n", []),
+        ("msg = str(e_text)\nlogger.error('x %s', msg)\n", []),
+    ],
+    ids=[
+        "gather_zip", "gather_iter", "gather_enumerate", "gather_subscript",
+        "gather_whole", "ok_gather_without_return_exceptions", "task_exception",
+        "fut_exception_rebind", "ok_task_exception_redacted", "ok_gather_redacted",
+        "logger_exception_not_a_value", "conditional_task_exception",
+        "ok_conditional_task_exception_type_name", "ok_unbound_name",
+    ],
+)
+def test_guard_detects_gather_and_task_exception_results(source, expected):
+    """Review item S7-2: exceptions that never pass through an ``except``."""
+    assert _raw_exception_log_calls(source) == expected
+
+
 def test_no_channels_router_log_passes_a_raw_exception():
     source = (Path(__file__).resolve().parents[2] / "routers" / "channels.py").read_text()
     assert _raw_exception_log_calls(source) == []

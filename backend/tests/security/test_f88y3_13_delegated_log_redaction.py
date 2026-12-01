@@ -26,7 +26,10 @@ from sqlalchemy.orm import sessionmaker
 
 from tests.security._exception_text_ast import LOCAL_TEXT_MARKER
 from tests.security.test_channels_router_log_redaction import (
+    CAUSE_REGISTERED,
+    REGISTERED,
     SECRETS,
+    UNREGISTERED_URL,
     _error,
     _raw_exception_log_calls,
 )
@@ -264,3 +267,110 @@ def test_dispatcharr_client_cache_invalidation_failure_is_scrubbed(caplog):
                      chain=True)
     record = next(r for r in caplog.records if "invalidate EPG match cache" in r.getMessage())
     assert record.levelname == "WARNING"
+
+
+# -- security review follow-ups (S7-1, S7-2, S7-6) ---------------------------
+# The reviewer's probe: an upstream body that names a registered secret and no
+# path/url marker, so the logos importer's marker check let it through raw.
+LOGO_PROBE = f'Logo upload failed: 403 - {{"detail":"bad api key {REGISTERED}"}}'
+
+
+def _destination_read_error():
+    from dbas.destination_read import DestinationReadError
+
+    return DestinationReadError(
+        "bulk_delete_logos", category="authentication",
+        diagnostic=f"bad api key {REGISTERED}", status_code=403,
+    )
+
+
+# (failing call, its error, the WARN line it produces, a fragment that must
+# survive the redaction).
+LOGO_FAILURES = [
+    ("list", lambda: RuntimeError(LOGO_PROBE), "Could not list destination logos", "bad api key"),
+    ("list", _destination_read_error, "Could not list destination logos",
+     "category=authentication"),
+    ("bulk_delete", lambda: RuntimeError(LOGO_PROBE), "Bulk-delete pre-step failed",
+     "bad api key"),
+    ("bulk_delete", _destination_read_error, "Bulk-delete pre-step failed",
+     "category=authentication"),
+]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("failing", "error", "line", "kept"), LOGO_FAILURES,
+                         ids=["list_probe", "list_destination_read",
+                              "bulk_delete_probe", "bulk_delete_destination_read"])
+async def test_logo_restore_failure_logs_never_carry_a_registered_secret(
+    caplog, failing, error, line, kept
+):
+    """S7-1: both best-effort WARN lines of the logos importer. The marker
+    check passed the probe body through, and a ``DestinationReadError`` was
+    returned raw; neither swept registered secrets."""
+    from dbas.importers.logos import import_logos
+    from dbas.restore_contracts import IdRemapTable, RestoreReport, RollbackLedger
+
+    client = MagicMock()
+    if failing == "list":
+        client.get_all_logos_paginated = AsyncMock(side_effect=error())
+    else:
+        client.get_all_logos_paginated = AsyncMock(return_value=[{"id": 9, "name": "x"}])
+        client.bulk_delete_logos = AsyncMock(side_effect=error())
+    with caplog.at_level("DEBUG", logger="dbas.importers.logos"):
+        await import_logos(
+            archive_logos=[], client=client, selected=True,
+            report=RestoreReport(is_dry_run=False),
+            ledger=RollbackLedger(restore_id="f88y3-13"), remap=IdRemapTable(),
+            clear_existing=(failing == "bulk_delete"),
+        )
+
+    records = [r for r in caplog.records if r.name == "dbas.importers.logos"]
+    matching = [r for r in records if line in r.getMessage()]
+    assert len(matching) == 1, [r.getMessage() for r in records]
+    for record in records:
+        assert REGISTERED not in record.getMessage(), record.getMessage()
+    # The diagnostic survives around the redaction, at the same level.
+    assert kept in matching[0].getMessage()
+    assert matching[0].levelname == "WARNING"
+
+
+@pytest.mark.asyncio
+async def test_debug_bundle_failed_channel_page_log_is_scrubbed(caplog):
+    """S7-2: a page that gave up comes back from ``gather(...,
+    return_exceptions=True)`` as the exception itself, and was logged raw."""
+    from routers.channel_pipeline import _DEBUG_BUNDLE_PAGE_SIZE, _fetch_all_channels
+
+    async def get_channels(page, page_size):
+        if page == 1:
+            return {"count": _DEBUG_BUNDLE_PAGE_SIZE + 1, "results": [{"id": 1}]}
+        raise _error()
+
+    client = MagicMock()
+    client.get_channels = get_channels
+    with caplog.at_level("DEBUG", logger="routers.channel_pipeline"):
+        channels, report = await _fetch_all_channels(client)
+
+    assert channels == [{"id": 1}]
+    assert report["failed_pages"] == [2] and report["complete"] is False
+    _assert_scrubbed(caplog, "routers.channel_pipeline", "channel page 2 gave up",
+                     chain=False)
+    record = next(r for r in caplog.records if "channel page 2 gave up" in r.getMessage())
+    assert record.levelname == "WARNING"
+
+
+def test_media_diagnostic_sweeps_registered_secrets():
+    """S7-6: ``redact_media_diagnostic`` is a guard REDACTOR, so it must sweep
+    process-registered secrets as well as its own API key."""
+    from media_connection_errors import redact_media_diagnostic
+
+    result = redact_media_diagnostic(
+        f"context {REGISTERED} and {CAUSE_REGISTERED}\nX-Emby-Token: own-key-f88y3\n"
+        f"via {UNREGISTERED_URL}",
+        "own-key-f88y3",
+    )
+    assert REGISTERED not in result and CAUSE_REGISTERED not in result
+    assert "own-key-f88y3" not in result
+    for secret in ("p3hob5pw", "xc3hob5user", "xc3hob5pass", "q3hob5pw"):
+        assert secret not in result
+    assert result.startswith("context ")
+    assert "X-Emby-Token: ***REDACTED***" in result
