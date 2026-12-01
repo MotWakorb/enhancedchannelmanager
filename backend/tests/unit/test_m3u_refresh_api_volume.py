@@ -141,6 +141,8 @@ async def test_capture_m3u_changes_uses_bulk_pull_not_count_probes():
     )
 
     client = MagicMock()
+    # hjtln.18: capture re-reads the account after the pull.
+    client.get_m3u_account = AsyncMock(return_value=account_data)
     client.get_streams = AsyncMock(side_effect=_paged_streams(rows))
     client.get_stream_groups_with_counts = AsyncMock(
         side_effect=AssertionError("count-probe path must not be used")
@@ -199,6 +201,7 @@ async def test_capture_m3u_changes_captures_is_stale_and_enabled_from_channel_gr
     )
 
     client = MagicMock()
+    client.get_m3u_account = AsyncMock(return_value=account_data)  # hjtln.18 re-read
     client.get_streams = AsyncMock(side_effect=_paged_streams(rows))
 
     detector = MagicMock()
@@ -237,6 +240,7 @@ async def test_capture_m3u_changes_is_stale_defaults_false_when_absent():
     rows = [{"channel_group": 1, "name": "sp0"}]
 
     client = MagicMock()
+    client.get_m3u_account = AsyncMock(return_value=account_data)  # hjtln.18 re-read
     client.get_streams = AsyncMock(side_effect=_paged_streams(rows))
 
     detector = MagicMock()
@@ -277,7 +281,9 @@ async def test_capture_m3u_changes_fetches_when_no_prefetch_given():
          patch("m3u_change_detector.M3UChangeDetector", return_value=detector):
         await capture_m3u_changes(account_id=3, account_name="Standalone")
 
-    client.get_m3u_account.assert_awaited_once_with(3)
+    # Fetched up front, then read again after the stream pull (bead
+    # hjtln.18: a refresh starting mid-pull discards the capture).
+    assert [c.args for c in client.get_m3u_account.await_args_list] == [(3,), (3,)]
     client.get_channel_groups.assert_awaited_once()
 
 
