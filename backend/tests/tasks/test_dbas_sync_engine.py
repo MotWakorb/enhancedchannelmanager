@@ -2175,12 +2175,13 @@ async def test_logo_binding_pass_needs_both_categories(
 ):
     """The binding pass runs only when BOTH CHANNEL and LOGO are selected.
 
-    Bead ``…-lngo5`` is an OPEN defect of exactly this shape on the RESTORE
-    side: its logo reattach guards on LOGO alone while ``_entities()`` returns
-    the archived channels regardless of selection, so a CHANNEL-deselected run
-    classifies every archived channel against an EMPTY remap. Wiring a binding
-    pass into the sync path without the CHANNEL half of the gate would give that
-    defect a second home. The state is not producible through ``run_sync``
+    Bead ``…-lngo5`` was a defect of exactly this shape on the RESTORE side:
+    its logo reattach guarded on LOGO alone while ``_entities()`` returns the
+    archived channels regardless of selection, so a CHANNEL-deselected run
+    classified every archived channel against an EMPTY remap. It is now gated
+    the same way (``tests/dbas/test_lngo5_logo_reattach_gate.py``). Wiring a
+    binding pass into the sync path without the CHANNEL half of the gate would
+    reintroduce that defect here. The state is not producible through ``run_sync``
     today (``build_live_source_plan`` always appends CHANNEL selected), which is
     precisely why the gate has to be pinned HERE, at the step, rather than
     inferred from a caller that could change.

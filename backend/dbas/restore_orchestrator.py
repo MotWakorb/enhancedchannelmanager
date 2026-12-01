@@ -1699,6 +1699,9 @@ def _importer_step_builders() -> dict[str, ImporterCallable]:
                 mode=ctx.channel_reattach_mode,
                 created_source_ids=ctx.created_channel_source_ids,
                 is_dry_run=ctx.is_dry_run,
+                # The plan read an OVERWRITE relink is baseline-checked
+                # against (…-zyp63).
+                matched_existing_channels=ctx.matched_existing_channels,
             )
             # Dispatcharr adds every new channel to EVERY profile enabled, so a
             # profile seeded to EXCLUDE channels silently widens to all of them
@@ -1783,7 +1786,14 @@ def _importer_step_builders() -> dict[str, ImporterCallable]:
         # target nothing matches, so that set is the entire population and
         # without it the preview reported 0 channels for an apply that reattached
         # 11. No destination id is invented for them. See reattach_channel_logos.
-        if _selected(ctx, EntityType.LOGO):
+        #
+        # Gated on CHANNEL as well as LOGO (bead …-lngo5), like the EPG pass and
+        # the sync path's copy of this one. The pass operates on channels: with
+        # CHANNEL deselected the importer fills neither the remap nor the
+        # created-id set, and every archived channel would be classified against
+        # an empty remap, so PRESERVE would name them as "existing channels left
+        # untouched" on a destination that may have none of them.
+        if _selected(ctx, EntityType.LOGO) and _selected(ctx, EntityType.CHANNEL):
             from dbas.channel_reattach import reattach_channel_logos
 
             await reattach_channel_logos(
@@ -1797,6 +1807,9 @@ def _importer_step_builders() -> dict[str, ImporterCallable]:
                 # Coerced defensively: the importer is stubbed in several suites,
                 # and a stub's return value is not a LogoImportResult.
                 would_create_logo_source_ids=_would_create_logo_ids(logo_result),
+                # The plan read an OVERWRITE logo write is baseline-checked
+                # against (…-zyp63).
+                matched_existing_channels=ctx.matched_existing_channels,
             )
         return None
 

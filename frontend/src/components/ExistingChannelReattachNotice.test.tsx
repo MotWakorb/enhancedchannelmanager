@@ -100,6 +100,30 @@ describe('ExistingChannelReattachNotice', () => {
     expect(notice.textContent).not.toMatch(/would replace/i);
   });
 
+  it('names channels left as found because they changed during the restore', () => {
+    // Bead zyp63: an OVERWRITE write that re-read the channel and found a value
+    // newer than the one it planned from leaves that value. The operator sees
+    // which channels, and the panel renders even when nothing else happened.
+    render(
+      <ExistingChannelReattachNotice
+        report={report({
+          logo_reattach: population({
+            mode: 'overwrite',
+            unchanged_channels: 9,
+            changed_since_read_channels: 1,
+            changed_since_read_channels_named: ['FOX News'],
+          }),
+        })}
+      />,
+    );
+    const row = screen.getByTestId('ecrn-changed-since-read');
+    expect(row.textContent).toMatch(/left 1 channel as found/i);
+    expect(row.textContent).toMatch(/FOX News/);
+    const notice = screen.getByTestId('existing-channel-reattach-notice');
+    expect(notice).toHaveAttribute('role', 'status');
+    expect(notice.textContent).not.toMatch(/cannot bring these back/i);
+  });
+
   it('reports the reassuring case without the destructive framing', () => {
     render(
       <ExistingChannelReattachNotice
