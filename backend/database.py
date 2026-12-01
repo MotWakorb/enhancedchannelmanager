@@ -1562,6 +1562,11 @@ def _run_migrations(engine) -> None:
             # orphaned by pre-fix group deletions (GH #465 - bd-miut3)
             _heal_orphaned_normalization_group_refs(conn)
 
+            # Scrub raw exception text stored in profile_conflict_reviews
+            # .retry_error before f88y3.14, ONCE; the column never ages out
+            # (enhancedchannelmanager-f88y3.17).
+            _migrate_scrub_legacy_retry_error(conn)
+
             logger.debug("[DATABASE] All migrations complete - schema is up to date")
     except Exception as e:
         logger.error("[DATABASE] Migration failed: %s", redact_exception(e))
@@ -3444,6 +3449,83 @@ def _migrate_disable_auto_creation_schedule(conn) -> None:
             "— scheduled auto-creation is now opt-in "
             "(enhancedchannelmanager-i2xad)",
             result.rowcount,
+        )
+
+
+_SCRUB_LEGACY_RETRY_ERROR_MARKER = "scrub_legacy_retry_error_f88y3_17"
+
+
+def _migrate_scrub_legacy_retry_error(conn) -> None:
+    """Rewrite ``profile_conflict_reviews.retry_error`` through the read-side
+    scrubber, once (enhancedchannelmanager-f88y3.17).
+
+    Rows written before f88y3.14 stored ``account <id>: <str(exc)>``, which can
+    quote a provider URL with credentials or a registered secret. Task history,
+    the journal and notifications age out, so for them the scrub on
+    serialization (``models.scrub_execution_error_text``) is enough; this
+    column has no retention, so the stored value is rewritten as well. New
+    rows already hold ``stored_exception_text`` output, which the scrub
+    returns unchanged.
+
+    Why ``_run_migrations`` and not Alembic: a data-only revision adds no
+    schema, so the smart-bootstrap fast path would stamp past it without
+    running its UPDATE (same reasoning as
+    :func:`_migrate_disable_auto_creation_schedule`).
+
+    Idempotent and safe to re-run: the scrub is idempotent, only rows whose
+    value changes are written, the ``ecm_oneshot_migrations`` marker skips
+    every later startup, and a missing table defers without writing the
+    marker. The scrub itself never raises (it withholds the text on failure).
+
+    Limit: this runs before ECM has fetched the M3U accounts, so only the
+    settings credentials are registered at this point. Credentials inside a
+    URL are removed regardless (the URL is dropped); an M3U password quoted
+    as bare text outside a URL is still removed by the read-side scrub once
+    the accounts are registered.
+    """
+    from datetime import datetime
+    from sqlalchemy import text
+
+    from models import scrub_execution_error_text
+
+    conn.execute(text(
+        "CREATE TABLE IF NOT EXISTS ecm_oneshot_migrations ("
+        "name TEXT PRIMARY KEY, applied_at TEXT NOT NULL)"
+    ))
+    if conn.execute(text(
+        "SELECT 1 FROM ecm_oneshot_migrations WHERE name=:n"
+    ), {"n": _SCRUB_LEGACY_RETRY_ERROR_MARKER}).fetchone():
+        conn.commit()
+        return
+
+    if conn.execute(text(
+        "SELECT name FROM sqlite_master WHERE type='table' "
+        "AND name='profile_conflict_reviews'"
+    )).fetchone() is None:
+        conn.commit()
+        return
+
+    rows = conn.execute(text(
+        "SELECT id, retry_error FROM profile_conflict_reviews "
+        "WHERE retry_error IS NOT NULL AND retry_error != ''"
+    )).fetchall()
+    rewritten = 0
+    for row_id, value in rows:
+        scrubbed = scrub_execution_error_text(value)
+        if scrubbed != value:
+            conn.execute(text(
+                "UPDATE profile_conflict_reviews SET retry_error=:v WHERE id=:i"
+            ), {"v": scrubbed, "i": row_id})
+            rewritten += 1
+    conn.execute(text(
+        "INSERT INTO ecm_oneshot_migrations (name, applied_at) VALUES (:n, :t)"
+    ), {"n": _SCRUB_LEGACY_RETRY_ERROR_MARKER, "t": datetime.utcnow().isoformat()})
+    conn.commit()
+    if rewritten:
+        logger.info(
+            "[DATABASE] Scrubbed stored exception text from %d profile conflict "
+            "review(s) (enhancedchannelmanager-f88y3.17)",
+            rewritten,
         )
 
 
