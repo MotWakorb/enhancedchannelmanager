@@ -5,9 +5,9 @@ Covers:
 - get_streams_grouped: single bulk paginated pull replaces per-group probes,
   with correct client-side counting, enabled-only name capture, and the
   per-group name cap.
-- M3URefreshTask.execute() gating: skip the capture sweep on a definitive
-  "no change" (timestamp existed and never moved), but NEVER skip when the
-  signal is uncertain (timestamp moved, or no usable timestamp -> fallback).
+- M3URefreshTask.execute() gating: skip the capture sweep when the timestamp
+  never moved (since bead hjtln.12 that is a timeout, not "no change"), but
+  NEVER skip when the signal is uncertain (no usable timestamp -> fallback).
 """
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -342,11 +342,12 @@ async def test_execute_captures_when_timestamp_moved():
 
 @pytest.mark.asyncio
 async def test_execute_skips_when_timestamp_definitively_unchanged():
-    """Definitive no-change (timestamp existed and never moved) -> skip capture.
+    """A timestamp that never moves -> the wait times out -> no capture.
 
     The poll loop sees the same non-null timestamp and eventually times out
-    (we shorten MAX_WAIT so it ends fast). No fallback, real timestamp, no move
-    == definitive no-change.
+    (we shorten MAX_WAIT so it ends fast). Since bead hjtln.12 a timeout is not
+    a completed refresh: capture is skipped because the data may be
+    mid-refresh, and the account counts as failed rather than "no change".
     """
     account = {"id": 1, "name": "Prov", "is_active": True}
     ts = "2026-01-01T00:00:00Z"
@@ -394,21 +395,22 @@ async def test_execute_captures_when_no_usable_timestamp_uncertain():
 
     capture = AsyncMock(return_value=None)
 
-    # Need elapsed > 30 to trip the fallback. We can't fast-forward wall clock,
-    # so patch the fallback threshold path by making elapsed large: patch
-    # datetime in the module is heavy; instead rely on the fact that with no
-    # timestamp the loop only exits via the >30s fallback OR timeout, and either
-    # way latest_updated is None => uncertain => capture. Force a quick timeout.
+    # Need elapsed > 30 to trip the fallback. The wait reads the task module's
+    # ``_clock`` seam: the wait starts at 0 and every later reading is 31s.
+    # (Before bead hjtln.12 this forced a quick TIMEOUT instead and relied on a
+    # timeout capturing; a timeout no longer captures, so the test now drives
+    # the fallback it was always about.)
+    ticks = iter([0])
     with patch("tasks.m3u_refresh.get_client", return_value=client), \
          patch("tasks.m3u_refresh.capture_m3u_changes", capture), \
          patch("tasks.m3u_refresh.POLL_INTERVAL_SECONDS", 0), \
-         patch("tasks.m3u_refresh.MAX_WAIT_SECONDS", 0), \
+         patch("tasks.m3u_refresh._clock", side_effect=lambda: next(ticks, 31)), \
          patch("tasks.m3u_refresh.asyncio.sleep", new=AsyncMock(return_value=None)), \
          patch("tasks.m3u_refresh.get_settings", return_value=MagicMock()), \
          patch("tasks.m3u_refresh.save_settings"):
         task = _make_task()
         await task.execute()
 
-    # latest_updated is None -> have_definitive_no_change is False -> capture.
+    # No usable timestamp -> uncertain -> capture.
     capture.assert_called()
     assert capture.call_args.kwargs["dispatcharr_updated_at"] is None

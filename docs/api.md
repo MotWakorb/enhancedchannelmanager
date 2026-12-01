@@ -552,9 +552,12 @@ When several accounts are associated with the group, the fields name one of them
 | `m3u_account_name` | str | That account's name, empty when unknown. `hidden` outcome only |
 | `auto_channel_sync` | bool | Whether that association has auto-sync on. `hidden` outcome only |
 | `channels_moved` | int | Members reparented to the fallback group before the delete. `deleted` outcome only |
+| `channels_deleted` | int | Members deleted because `delete_channels=true` was sent. Always `0` on the `hidden` outcome |
 | `journalRowsUnwritten` | int | Journal rows this request could not write. Always present on the `deleted` outcome, `0` normally. See [`journalRowsUnwritten`](#journalrowsunwritten-the-write-landed-the-audit-trail-did-not) |
 
-**The `hidden` outcome carries neither `channels_moved` nor `journalRowsUnwritten`, and writes no journal row.** It performs no Dispatcharr write and moves no channels; it records an ECM-side `HiddenChannelGroup` row. Branch on `status` before reading either field.
+**The `hidden` outcome carries neither `channels_moved` nor `journalRowsUnwritten`, and writes no journal row.** It performs no Dispatcharr write, and it moves or deletes no channels; it records an ECM-side `HiddenChannelGroup` row. Branch on `status` before reading either field.
+
+**`?delete_channels=true` deletes the members instead of moving them, and only when the group itself is deleted (bead `enhancedchannelmanager-hjtln.11`).** The association check runs first. When it hides the group, no channel is touched, `channels_deleted` is `0`, and `message` adds "Its channels were not deleted: ECM deletes a group's channels only when it deletes the group itself." Otherwise each member is deleted (one `delete` journal row each, under the request's batch id), and only on positive evidence from a re-read that it is still in the group; a member that cannot be re-read is moved to the fallback group instead. A channel delete that fails stops the request before the group delete (a `404` means another client already deleted it, so it counts as gone, is not counted in `channels_deleted`, and does not stop the request), and the error names how many channels were already deleted. With this parameter the route is admin-only, matching `DELETE /api/channels/{id}`. The MCP `delete_channel_group(delete_channels=True)` tool calls this route instead of deleting the channels itself, which is what used to lose the channels of an associated group.
 
 **This route now leaves a journal trail (bead `enhancedchannelmanager-jd3kn`).** It previously wrote nothing at all, neither for the channels it reparents nor for the deletion itself, while the Edit Mode bulk commit wrote both. The same operator-visible action left a full trail through one route and silence through the other, and the silent one is the route the MCP `delete_channel_group` tool and any direct API client take. A successful delete now writes one `update` row per moved channel plus one `group_delete` row, all under one batch id, and each move is recorded as it lands rather than summarised after the delete succeeds.
 
@@ -565,7 +568,7 @@ When several accounts are associated with the group, the fields name one of them
 Two limits on that advisory, both real:
 
 - **A `500` never carries it to the caller.** `main.sanitized_http_exception_handler` replaces the detail of every `500` to keep internals off the wire, so on a genuine server fault the container log is the only place the advisory reaches a human. It is logged at `ERROR` for exactly that reason.
-- **The MCP `delete_channel_group` tool does not relay it.** The tool reports hidden-versus-deleted and performs a read-back, but it does not surface `channels_moved` or `journalRowsUnwritten`. An agent that needs them must read the REST response.
+- **The MCP `delete_channel_group` tool does not relay it.** The tool reports hidden-versus-deleted, the `channels_deleted` count when it asked for deletions, and performs a read-back, but it does not surface `channels_moved` or `journalRowsUnwritten`. An agent that needs them must read the REST response.
 
 **`DELETE /api/channel-groups/orphaned` is not covered by any of this.** It still writes a single summary `cleanup` row and discards the result, so a failed write there is silent. It is one of the sixty-five call sites bead `enhancedchannelmanager-ftidn` deliberately leaves open.
 
