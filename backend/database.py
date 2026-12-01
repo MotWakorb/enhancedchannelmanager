@@ -1567,6 +1567,10 @@ def _run_migrations(engine) -> None:
             # (enhancedchannelmanager-f88y3.17).
             _migrate_scrub_legacy_retry_error(conn)
 
+            # Same for journal_entries, which the journal search matches
+            # against as stored (SEC-9 S9-1); batched commits.
+            _migrate_scrub_legacy_journal_entries(conn)
+
             logger.debug("[DATABASE] All migrations complete - schema is up to date")
     except Exception as e:
         logger.error("[DATABASE] Migration failed: %s", redact_exception(e))
@@ -3453,6 +3457,115 @@ def _migrate_disable_auto_creation_schedule(conn) -> None:
 
 
 _SCRUB_LEGACY_RETRY_ERROR_MARKER = "scrub_legacy_retry_error_f88y3_17"
+_SCRUB_LEGACY_JOURNAL_MARKER = "scrub_legacy_journal_entries_f88y3_17"
+_JOURNAL_REWRITE_BATCH_SIZE = 500
+
+
+def _insert_oneshot_marker(conn, name: str, applied_at) -> None:
+    """Record a one-shot marker; a marker another startup already wrote is
+    kept, not an error (SEC-9 S9-4). Both startups ran an idempotent pass."""
+    from sqlalchemy import text
+
+    conn.execute(text(
+        "INSERT OR IGNORE INTO ecm_oneshot_migrations (name, applied_at) "
+        "VALUES (:n, :t)"
+    ), {"n": name, "t": applied_at.isoformat()})
+
+
+def _migrate_scrub_legacy_journal_entries(
+    conn, batch_size: int = _JOURNAL_REWRITE_BATCH_SIZE,
+) -> None:
+    """Rewrite journal rows written before this pass through the full scrub,
+    once (enhancedchannelmanager-f88y3.17, SEC-9 S9-1).
+
+    The read-side scrub hides a legacy row's raw exception text from the
+    response, but ``GET /api/journal?search=`` matches the STORED
+    ``description``, so a caller could extend a known prefix one character
+    at a time and read a credential back out. Every row that exists when this
+    runs (its ``applied_at`` is the cutoff) gets:
+
+    * ``description`` through ``models.scrub_execution_error_text`` (URLs
+      dropped, credentials, registered values and IPs masked, 4,000-character
+      cap), whatever the row's category: before f88y3.14 nothing bounded what
+      a description could quote;
+    * ``before_value`` / ``after_value`` through
+      ``models.scrub_stored_error_values`` (their ``error`` / ``errors``
+      values; the rest of the snapshot is kept). A value that is not JSON is
+      left as it is.
+
+    Batched: ``batch_size`` rows per read and per commit, walking ``id``
+    upward to the highest id present at the start. Only changed rows are
+    written. Idempotent (an interrupted pass restarts from the beginning on
+    the next startup, and already-scrubbed text comes back unchanged). The
+    ``ecm_oneshot_migrations`` marker skips every later startup, and a
+    missing table defers without writing it.
+    """
+    import json
+    from datetime import datetime
+    from sqlalchemy import text
+
+    from models import scrub_execution_error_text, scrub_stored_error_values
+
+    conn.execute(text(
+        "CREATE TABLE IF NOT EXISTS ecm_oneshot_migrations ("
+        "name TEXT PRIMARY KEY, applied_at TEXT NOT NULL)"
+    ))
+    if conn.execute(text(
+        "SELECT 1 FROM ecm_oneshot_migrations WHERE name=:n"
+    ), {"n": _SCRUB_LEGACY_JOURNAL_MARKER}).fetchone():
+        conn.commit()
+        return
+    if conn.execute(text(
+        "SELECT name FROM sqlite_master WHERE type='table' AND name='journal_entries'"
+    )).fetchone() is None:
+        conn.commit()
+        return
+
+    cutoff = datetime.utcnow()
+    max_id = conn.execute(text("SELECT MAX(id) FROM journal_entries")).scalar()
+
+    def _scrub_json(value):
+        if not value:
+            return value
+        try:
+            parsed = json.loads(value)
+        except (TypeError, ValueError):
+            return value
+        scrubbed = scrub_stored_error_values(parsed)
+        return value if scrubbed == parsed else json.dumps(scrubbed)
+
+    last_id = 0
+    rewritten = 0
+    while max_id is not None and last_id < max_id:
+        rows = conn.execute(text(
+            "SELECT id, description, before_value, after_value FROM journal_entries "
+            "WHERE id > :last AND id <= :max ORDER BY id LIMIT :limit"
+        ), {"last": last_id, "max": max_id, "limit": batch_size}).fetchall()
+        if not rows:
+            break
+        for row_id, description, before_value, after_value in rows:
+            new_description = scrub_execution_error_text(description)
+            new_before = _scrub_json(before_value)
+            new_after = _scrub_json(after_value)
+            if (new_description, new_before, new_after) != (
+                description, before_value, after_value
+            ):
+                conn.execute(text(
+                    "UPDATE journal_entries SET description=:d, before_value=:b, "
+                    "after_value=:a WHERE id=:i"
+                ), {"d": new_description, "b": new_before, "a": new_after, "i": row_id})
+                rewritten += 1
+        last_id = rows[-1][0]
+        conn.commit()
+
+    _insert_oneshot_marker(conn, _SCRUB_LEGACY_JOURNAL_MARKER, cutoff)
+    conn.commit()
+    if rewritten:
+        logger.info(
+            "[DATABASE] Scrubbed stored exception text from %d journal entr(y/ies) "
+            "(enhancedchannelmanager-f88y3.17)",
+            rewritten,
+        )
 
 
 def _migrate_scrub_legacy_retry_error(conn) -> None:
@@ -3517,9 +3630,7 @@ def _migrate_scrub_legacy_retry_error(conn) -> None:
                 "UPDATE profile_conflict_reviews SET retry_error=:v WHERE id=:i"
             ), {"v": scrubbed, "i": row_id})
             rewritten += 1
-    conn.execute(text(
-        "INSERT INTO ecm_oneshot_migrations (name, applied_at) VALUES (:n, :t)"
-    ), {"n": _SCRUB_LEGACY_RETRY_ERROR_MARKER, "t": datetime.utcnow().isoformat()})
+    _insert_oneshot_marker(conn, _SCRUB_LEGACY_RETRY_ERROR_MARKER, datetime.utcnow())
     conn.commit()
     if rewritten:
         logger.info(

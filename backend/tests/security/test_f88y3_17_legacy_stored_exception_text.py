@@ -449,3 +449,348 @@ def test_run_migrations_wires_the_retry_error_scrub(tmp_path):
 
     (legacy,) = _retry_errors(db_file)
     _assert_clean(legacy)
+
+
+# ---------------------------------------------------------------------------
+# Security review SEC-9 follow-ups
+# ---------------------------------------------------------------------------
+
+
+class _MarkerAlwaysAbsent:
+    """A connection whose one-shot marker lookup always finds nothing: two
+    startups that both passed the check before either wrote the marker."""
+
+    def __init__(self, conn):
+        self._conn = conn
+        self.commits = 0
+
+    def execute(self, statement, *args, **kwargs):
+        if str(statement).startswith("SELECT 1 FROM ecm_oneshot_migrations"):
+            return self._conn.execute(text("SELECT 1 WHERE 0"))
+        return self._conn.execute(statement, *args, **kwargs)
+
+    def commit(self):
+        self.commits += 1
+        return self._conn.commit()
+
+
+def _seed_journal_file_db(db_file: Path, rows: list[dict]):
+    from sqlalchemy.orm import sessionmaker
+
+    engine = _file_engine(db_file)
+    JournalEntry.__table__.create(bind=engine)
+    session = sessionmaker(bind=engine, expire_on_commit=False)()
+    try:
+        for row in rows:
+            session.add(JournalEntry(
+                timestamp=datetime(2026, 10, 1), user_initiated=False, **row,
+            ))
+        session.commit()
+    finally:
+        session.close()
+    return engine
+
+
+ORACLE_URL = "http://alice:s3cr3tPW@prov.invalid/get.php"
+
+
+def _oracle_recovers(session_factory, monkeypatch) -> str:
+    """The reviewer's probe (sec9-probes/probe_oracle.py): extend a known
+    prefix one character at a time while ``search`` still matches."""
+    import string
+
+    import journal
+
+    monkeypatch.setattr(journal, "get_session", session_factory)
+    known = "http://alice:"
+    alphabet = string.ascii_letters + string.digits + "@._-%"
+    while True:
+        for ch in alphabet:
+            if journal.get_entries(page=1, page_size=1, search=known + ch)["count"]:
+                known += ch
+                break
+        else:
+            return known
+        if known.endswith("@") or len(known) > 60:
+            return known
+
+
+def test_s9_1_search_oracle_recovers_nothing_after_the_rewrite(tmp_path, monkeypatch):
+    from sqlalchemy.orm import sessionmaker
+
+    db_file = tmp_path / "journal.db"
+    engine = _seed_journal_file_db(db_file, [{
+        "category": "task", "action_type": "error", "entity_name": "M3U Refresh",
+        "description": f"Error in M3U Refresh: Refresh failed: {ORACLE_URL}",
+        "after_value": json.dumps({"error": ORACLE_URL}),
+    }])
+    try:
+        factory = sessionmaker(bind=engine)
+        # The probe works on the unrewritten row: that is the finding.
+        assert "s3cr3t" in _oracle_recovers(factory, monkeypatch)
+
+        with engine.connect() as conn:
+            database._migrate_scrub_legacy_journal_entries(conn)
+
+        import journal
+
+        assert _oracle_recovers(factory, monkeypatch) == "http://alice:"
+        for probe in ("alice", "s3cr3tPW", "prov.invalid"):
+            assert journal.get_entries(page=1, page_size=5, search=probe)["count"] == 0
+        with sqlite3.connect(db_file) as raw:
+            stored = raw.execute(
+                "SELECT description, after_value FROM journal_entries"
+            ).fetchone()
+        assert "s3cr3t" not in "".join(stored)
+    finally:
+        engine.dispose()
+
+
+def test_s9_1_journal_rewrite_is_batched_and_idempotent(tmp_path):
+    db_file = tmp_path / "journal.db"
+    rows = [
+        {
+            "category": "task", "action_type": "error", "entity_name": f"T{i}",
+            "description": f"Error in T{i}: {RAW}",
+            "after_value": json.dumps({"task_id": f"t{i}", "error": RAW}),
+            "before_value": json.dumps({"errors": [RAW]}),
+        }
+        for i in range(5)
+    ]
+    rows.append({
+        "category": "channel", "action_type": "update", "entity_name": "ESPN",
+        "description": "Renamed channel 'ESPN HD' to 'ESPN'",
+        "after_value": json.dumps({"name": "ESPN"}),
+    })
+    engine = _seed_journal_file_db(db_file, rows)
+    try:
+        with engine.connect() as conn:
+            counted = _MarkerAlwaysAbsent(conn)
+            database._migrate_scrub_legacy_journal_entries(counted, batch_size=2)
+        # Six rows in batches of two: three batch commits, then the marker's.
+        assert counted.commits == 4
+
+        with sqlite3.connect(db_file) as raw:
+            first = raw.execute(
+                "SELECT description, before_value, after_value FROM journal_entries ORDER BY id"
+            ).fetchall()
+        for row in first[:5]:
+            _assert_clean("".join(value or "" for value in row))
+            assert row[0].startswith("Error in T")
+            assert json.loads(row[2])["task_id"].startswith("t")
+        assert first[5] == (
+            "Renamed channel 'ESPN HD' to 'ESPN'", None, json.dumps({"name": "ESPN"}),
+        )
+
+        # A concurrent startup that also passed the marker check re-runs the
+        # pass: it changes nothing and its marker insert does not abort (S9-4).
+        with engine.connect() as conn:
+            database._migrate_scrub_legacy_journal_entries(
+                _MarkerAlwaysAbsent(conn), batch_size=2,
+            )
+        with sqlite3.connect(db_file) as raw:
+            again = raw.execute(
+                "SELECT description, before_value, after_value FROM journal_entries ORDER BY id"
+            ).fetchall()
+            markers = raw.execute(
+                "SELECT COUNT(*) FROM ecm_oneshot_migrations WHERE name=?",
+                (database._SCRUB_LEGACY_JOURNAL_MARKER,),
+            ).fetchone()[0]
+        assert again == first
+        assert markers == 1
+    finally:
+        engine.dispose()
+
+
+def test_s9_4_retry_error_marker_insert_tolerates_a_concurrent_startup(tmp_path):
+    db_file = tmp_path / "journal.db"
+    engine = _seed_migration_db(db_file)
+    try:
+        with engine.connect() as conn:
+            database._migrate_scrub_legacy_retry_error(_MarkerAlwaysAbsent(conn))
+            database._migrate_scrub_legacy_retry_error(_MarkerAlwaysAbsent(conn))
+    finally:
+        engine.dispose()
+    _assert_clean(_retry_errors(db_file)[0])
+
+
+def test_run_migrations_wires_the_journal_rewrite(tmp_path):
+    db_file = tmp_path / "journal.db"
+    engine = _file_engine(db_file)
+    database.Base.metadata.create_all(bind=engine)
+    from sqlalchemy.orm import sessionmaker
+
+    session = sessionmaker(bind=engine, expire_on_commit=False)()
+    try:
+        _seed_journal(session)
+    finally:
+        session.close()
+    try:
+        database._run_migrations(engine)
+    finally:
+        engine.dispose()
+    with sqlite3.connect(db_file) as raw:
+        stored = raw.execute("SELECT description, after_value FROM journal_entries").fetchone()
+    _assert_clean("".join(stored))
+
+
+@pytest.mark.asyncio
+async def test_s9_1_search_escapes_like_wildcards(async_client, test_session):
+    for description in ("Done 100% of the run", "plain text", "snake_case_name"):
+        test_session.add(JournalEntry(
+            category="channel", action_type="update", entity_name="X",
+            description=description,
+        ))
+    test_session.commit()
+
+    async def count(term):
+        response = await async_client.get("/api/journal", params={"search": term})
+        assert response.status_code == 200, response.text
+        return response.json()["count"]
+
+    assert await count("%") == 1
+    assert await count("_") == 1
+    assert await count("100%") == 1
+    assert await count("p%n") == 0
+    assert await count("pl_in") == 0
+    assert await count("plain") == 1
+
+
+@pytest.mark.asyncio
+async def test_s9_2_restore_report_and_upload_details_are_scrubbed(async_client, test_session):
+    test_session.add(TaskExecution(
+        task_id="dbas_restore", started_at=datetime(2026, 11, 3), status="failed",
+        success=False, message="Restore finished with failures", error=None,
+        details=json.dumps({
+            "is_dry_run": False,
+            "outcome": "partial",
+            "restore_report": {
+                "categories": [{
+                    "category": "m3u_accounts",
+                    "failure_details": [{"key": "acct-1", "message": RAW}],
+                }],
+            },
+        }),
+    ))
+    test_session.add(TaskExecution(
+        task_id="dbas_backup", started_at=datetime(2026, 11, 4), status="completed_with_warnings",
+        success=True, message="Built DBAS backup", error=None,
+        details=json.dumps({
+            "upload": {
+                "run_result": "partial", "succeeded": 0, "failed": 1,
+                "results": [{"target": "Offsite", "ok": False, "reason": RAW}],
+            },
+        }),
+    ))
+    test_session.commit()
+
+    response = await async_client.get("/api/tasks/history/all")
+
+    assert response.status_code == 200, response.text
+    _assert_clean(response.text)
+    by_task = {row["task_id"]: row for row in response.json()["history"]}
+    report = by_task["dbas_restore"]["details"]["restore_report"]
+    assert report["categories"][0]["category"] == "m3u_accounts"
+    assert report["categories"][0]["failure_details"][0]["key"] == "acct-1"
+    upload = by_task["dbas_backup"]["details"]["upload"]
+    assert upload["results"][0]["target"] == "Offsite"
+    assert upload["failed"] == 1
+
+
+CLEAN_LOGO = "Created logo 'ESPN' from https://cdn.example.com/logos/espn.png"
+TOKEN_LOGO = "Created logo 'X' from http://provider.tv:8080/images/x.png?token=tokf88y317secret"
+
+
+@pytest.mark.asyncio
+async def test_s9_3_journal_policy_split(async_client, test_session):
+    test_session.add(JournalEntry(
+        timestamp=datetime(2026, 11, 1, 1), category="channel", action_type="create",
+        entity_name="ESPN", description=CLEAN_LOGO,
+    ))
+    test_session.add(JournalEntry(
+        timestamp=datetime(2026, 11, 1, 2), category="channel", action_type="create",
+        entity_name="X", description=TOKEN_LOGO,
+    ))
+    test_session.add(JournalEntry(
+        timestamp=datetime(2026, 11, 1, 3), category="channel", action_type="update",
+        entity_name="Y", description=f"Logo '{REGISTERED} Network' created; host 192.168.1.50",
+    ))
+    # Exception-derived: full scrub, even of a clean URL.
+    test_session.add(JournalEntry(
+        timestamp=datetime(2026, 11, 1, 4), category="task", action_type="error",
+        entity_name="Logo task", description=f"Error in Logo task: {CLEAN_LOGO}",
+    ))
+    test_session.add(JournalEntry(
+        timestamp=datetime(2026, 11, 1, 5), category="backup_outbound",
+        action_type="cloud_upload_failed", entity_name="Offsite",
+        description="Upload to Offsite failed: http://cdn.example.com/up",
+    ))
+    test_session.commit()
+
+    response = await async_client.get("/api/journal")
+    assert response.status_code == 200, response.text
+    by_entity = {row["entity_name"]: row["description"] for row in response.json()["results"]}
+
+    assert by_entity["ESPN"] == CLEAN_LOGO
+    assert "http://provider.tv:8080/images/x.png?token=" in by_entity["X"]
+    assert "tokf88y317secret" not in by_entity["X"]
+    assert REGISTERED not in by_entity["Y"]
+    assert "192.168.1.50" in by_entity["Y"]
+    assert "cdn.example.com" not in by_entity["Logo task"]
+    assert "[URL omitted]" in by_entity["Logo task"]
+    assert "cdn.example.com" not in by_entity["Offsite"]
+
+
+@pytest.mark.asyncio
+async def test_s9_3_notification_policy_split(async_client, test_session):
+    test_session.add(Notification(
+        type="info", source="system", message=CLEAN_LOGO,
+        created_at=datetime(2026, 11, 1, 1),
+    ))
+    test_session.add(Notification(
+        type="info", source="system", message=TOKEN_LOGO,
+        created_at=datetime(2026, 11, 1, 2),
+    ))
+    test_session.add(Notification(
+        type="error", source="task", message=f"Task failed with exception: {CLEAN_LOGO}",
+        created_at=datetime(2026, 11, 1, 3),
+    ))
+    test_session.commit()
+
+    response = await async_client.get("/api/notifications")
+    assert response.status_code == 200, response.text
+    messages = [row["message"] for row in response.json()["notifications"]]
+
+    task_error, token, clean = messages
+    assert clean == CLEAN_LOGO
+    assert "http://provider.tv:8080/images/x.png?token=" in token
+    assert "tokf88y317secret" not in token
+    assert "cdn.example.com" not in task_error
+
+
+@pytest.mark.asyncio
+async def test_s9_5_probe_history_is_scrubbed(async_client):
+    from unittest.mock import AsyncMock, patch
+
+    from stream_prober import StreamProber
+
+    prober = StreamProber(client=AsyncMock())
+    prober._probe_history = [{
+        "timestamp": "2026-11-01T00:00:00Z",
+        "status": "failed",
+        "error": RAW,
+        "failed_streams": [{"id": 7, "name": "ESPN", "error": RAW}],
+        "success_streams": [{"id": 8, "name": "CNN"}],
+    }]
+
+    _assert_clean(prober.get_probe_history())
+    assert prober._probe_history[0]["error"] == RAW  # the stored copy is not mutated
+
+    with patch("routers.stream_stats.ensure_prober", return_value=prober):
+        response = await async_client.get("/api/stream-stats/probe/history")
+
+    assert response.status_code == 200, response.text
+    _assert_clean(response.text)
+    history = response.json()
+    assert history[0]["failed_streams"][0]["name"] == "ESPN"
+    assert history[0]["success_streams"] == [{"id": 8, "name": "CNN"}]

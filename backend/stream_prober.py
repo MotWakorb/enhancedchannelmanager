@@ -4350,8 +4350,15 @@ class StreamProber:
         self._persist_probe_history()
 
     def get_probe_history(self) -> list:
-        """Get probe run history (last 5 runs)."""
-        return self._probe_history
+        """Get probe run history (last 5 runs).
+
+        A scrubbed copy: runs persisted before f88y3.14 hold raw exception
+        text in ``error`` (the run's and each failed stream's), and the
+        history survives restarts (enhancedchannelmanager-f88y3.17, S9-5).
+        """
+        from models import scrub_stored_error_values
+
+        return scrub_stored_error_values(self._probe_history)
 
     @staticmethod
     def get_all_stats() -> list:

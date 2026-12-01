@@ -238,6 +238,33 @@ def redact_log_diagnostic(value: str) -> str:
         return "***REDACTED***"
 
 
+def redact_stored_credentials(value):
+    """Remove credentials from stored operator-facing text, keeping the rest.
+
+    For a journal description or notification message that ECM wrote itself
+    (not exception text): ``redact_secrets``, then the URL credential rules
+    (userinfo, Xtream Codes path pair, credential-named query values), then
+    the registered-value sweep for spellings of at least
+    ``_MIN_LITERAL_SWEEP_LENGTH`` characters. A clean URL's host and path and
+    a bare IP stay, unlike :func:`redact_log_diagnostic`
+    (enhancedchannelmanager-f88y3.17, SEC-9 S9-3). Idempotent; anything that
+    is not a non-empty string is returned as is; a failure withholds the text.
+
+    The sweep is a substring replace: a registered value that is also an
+    ordinary token (a numeric Xtream Codes username equal to a channel number)
+    is masked there too. Whole-token matching would not avoid that case, so
+    it is accepted.
+    """
+    if not isinstance(value, str) or not value:
+        return value
+    try:
+        from obfuscate import _MIN_LITERAL_SWEEP_LENGTH
+
+        return _redact_persistent_string(value, _MIN_LITERAL_SWEEP_LENGTH)
+    except Exception:  # noqa: BLE001 - fail closed, never return the raw text
+        return "***REDACTED***"
+
+
 def redact_exception(error: BaseException) -> str:
     """Render and scrub the complete exception chain, without raw exc_info.
 

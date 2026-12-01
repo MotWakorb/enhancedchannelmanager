@@ -335,10 +335,16 @@ def get_entries(
         if date_to:
             query = query.filter(JournalEntry.timestamp <= date_to)
         if search:
-            search_pattern = f"%{search}%"
+            # The term is a literal substring: ``%`` and ``_`` are escaped so
+            # it cannot wildcard-probe stored text character by character
+            # (enhancedchannelmanager-f88y3.17, SEC-9 S9-1).
+            escaped = (
+                search.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+            )
+            search_pattern = f"%{escaped}%"
             query = query.filter(
-                (JournalEntry.entity_name.ilike(search_pattern)) |
-                (JournalEntry.description.ilike(search_pattern))
+                (JournalEntry.entity_name.ilike(search_pattern, escape="\\")) |
+                (JournalEntry.description.ilike(search_pattern, escape="\\"))
             )
         if user_initiated is not None:
             query = query.filter(JournalEntry.user_initiated == user_initiated)
