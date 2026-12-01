@@ -37,9 +37,6 @@ from models import (
     scrub_execution_payloads,
 )
 
-# Rollbacks here journal no stream changes (bead hjtln.9 review F2).
-pytestmark = pytest.mark.usefixtures("empty_stream_journal")
-
 XC_USER = "synthetic-xc-user-xaydx-41b0"
 XC_PASS = "synthetic-xc-pass-xaydx-9c3e"
 PROVIDER_HOST = "synthetic-provider-xaydx.invalid"
@@ -274,6 +271,8 @@ def _seed(SessionLocal, *, created=None, channels=None) -> int:
 
 
 @pytest.mark.asyncio
+# This rollback journals no stream changes (bead hjtln.9 review F2).
+@pytest.mark.usefixtures("empty_stream_journal")
 @pytest.mark.parametrize("make_error", [_httpx_500, _create_400], ids=["httpx_500", "create_400"])
 async def test_rollback_failure_error_is_the_safe_mapping(SessionLocal, make_error, caplog):
     error = await make_error()

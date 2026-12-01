@@ -30,8 +30,9 @@ from config import DispatcharrSettings
 from smart_sort_evaluator import PointRule
 from stream_prober import _prober_stream_facts, smart_sort_streams
 
-# Rollbacks here journal no stream changes (bead hjtln.9 review F2).
-pytestmark = pytest.mark.usefixtures("empty_stream_journal")
+# Rollback tests below journal no stream changes (bead hjtln.9 review F2):
+# the ones that run rollback_execution use ``empty_stream_journal``.
+_NO_STREAM_JOURNAL = pytest.mark.usefixtures("empty_stream_journal")
 
 
 class TestChannelPipelineEngineInit:
@@ -712,6 +713,7 @@ class TestRenumberPassesMoveTheRollbackBaseline:
         assert results == {"execution_log": []}
 
 
+@_NO_STREAM_JOURNAL
 class TestChannelPipelineEngineRollback:
     """Tests for rollback functionality."""
 
@@ -1691,6 +1693,7 @@ class TestPass3RenumberGating:
         assert call_args.args[0] == [301, 302]
         assert call_args.args[1] == 4000
 
+    @_NO_STREAM_JOURNAL
     @patch("channel_pipeline_engine._auto_rename_after_renumber", new_callable=AsyncMock)
     @patch("channel_pipeline_engine.get_session")
     def test_rollback_after_a_sort_field_pass_restores_the_number_before_the_run(
@@ -2286,6 +2289,7 @@ class TestSortChannelGroupsPass:
         self.client.update_channel.reset_mock()
         return results
 
+    @_NO_STREAM_JOURNAL
     @patch("channel_pipeline_engine.get_session")
     def test_rollback_after_a_sort_group_pass_restores_the_original_number(self, mock_get_session):
         """Review S1 (wbqlf): the number rollback expects is the one the pass
@@ -2297,6 +2301,7 @@ class TestSortChannelGroupsPass:
         assert outcome["skipped_number_restores"] == []
         assert outcome["entities_restored"] == 1
 
+    @_NO_STREAM_JOURNAL
     @patch("channel_pipeline_engine.get_session")
     def test_an_outside_change_after_the_sort_group_pass_is_still_left_alone(self, mock_get_session):
         results = self._sort_after_set_number()

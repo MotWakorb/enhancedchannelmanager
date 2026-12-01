@@ -55,6 +55,9 @@ class FakeDispatcharr:
         return {"id": cid, "name": f"ch-{cid}", "streams": list(self.channels[cid])}
 
     async def _update(self, cid, payload):
+        if cid not in self.channels:
+            # Dispatcharr 404s a write to an unknown or deleted channel.
+            raise RuntimeError(f"404 channel {cid} not found")
         missing = [s for s in payload.get("streams", []) if s not in self.existing_streams]
         if missing:
             # Dispatcharr rejects the whole PATCH on an unknown stream pk.

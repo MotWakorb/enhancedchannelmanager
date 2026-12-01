@@ -37,9 +37,6 @@ import database
 from channel_pipeline_engine import ChannelPipelineEngine
 from models import ChannelPipelineExecution, ChannelPipelineSnapshot
 
-# Rollbacks here journal no stream changes (bead hjtln.9 review F2).
-pytestmark = pytest.mark.usefixtures("empty_stream_journal")
-
 
 @pytest.fixture()
 def db_session_factory():
@@ -353,6 +350,8 @@ class TestRestoreGuards:
         client.update_channel.assert_not_called()
 
 
+# These rollbacks journal no stream changes (bead hjtln.9 review F2).
+@pytest.mark.usefixtures("empty_stream_journal")
 class TestUnifiedRollback:
     """uc51o.5 — ``rollback_execution`` unifies on the snapshot when present.
 
