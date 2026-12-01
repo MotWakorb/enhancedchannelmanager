@@ -1786,7 +1786,14 @@ def _importer_step_builders() -> dict[str, ImporterCallable]:
         # target nothing matches, so that set is the entire population and
         # without it the preview reported 0 channels for an apply that reattached
         # 11. No destination id is invented for them. See reattach_channel_logos.
-        if _selected(ctx, EntityType.LOGO):
+        #
+        # Gated on CHANNEL as well as LOGO (bead …-lngo5), like the EPG pass and
+        # the sync path's copy of this one. The pass operates on channels: with
+        # CHANNEL deselected the importer fills neither the remap nor the
+        # created-id set, and every archived channel would be classified against
+        # an empty remap, so PRESERVE would name them as "existing channels left
+        # untouched" on a destination that may have none of them.
+        if _selected(ctx, EntityType.LOGO) and _selected(ctx, EntityType.CHANNEL):
             from dbas.channel_reattach import reattach_channel_logos
 
             await reattach_channel_logos(

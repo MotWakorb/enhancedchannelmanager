@@ -2123,9 +2123,8 @@ def _sync_logos_step() -> ImporterCallable:
         # channels, so it needs the channel population to be meaningful: with
         # channels absent from the plan no archived channel resolves through the
         # remap and every one of them would be classified against an empty one.
-        # That mismatch is a live defect on the RESTORE side (bead …-lngo5,
-        # unreachable there today and left to that bead); this gate is what keeps
-        # the sync path from becoming its second home.
+        # The RESTORE registry's logo pass now carries the same gate (bead
+        # …-lngo5); both are pinned at the step.
         #
         # Runs on a DRY RUN too, PATCHing nothing and recording no miss — and it
         # counts the logos the preview knows the apply would CREATE (bead
