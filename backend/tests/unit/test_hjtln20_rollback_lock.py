@@ -207,6 +207,89 @@ class TestASecondRollbackOfTheSameRunIsRefused:
         assert _status(db, execution_id) == "rolled_back"
 
 
+class TestSimultaneousStarts:
+    """Both attempts start in the same event-loop turn (review DI20-1).
+
+    The overlap tests above start the second attempt only after the first is
+    parked, so they cannot tell an atomic claim from a check and an add with
+    an ``await`` between them. Here ``gather`` starts both before either
+    reaches Dispatcharr, and each fake write really suspends, so the first
+    attempt cannot finish before the second one starts.
+    """
+
+    @staticmethod
+    def _suspending_client():
+        client = NumberedDispatcharr({7: [], 900: []}, existing_streams=set(),
+                                     numbers={7: 2001})
+        deletes, updates = client._delete, client._update
+
+        async def delete(cid):
+            await asyncio.sleep(0)
+            return await deletes(cid)
+
+        async def update(cid, payload):
+            await asyncio.sleep(0)
+            return await updates(cid, payload)
+
+        client.delete_channel.side_effect = delete
+        client.update_channel.side_effect = update
+        return client
+
+    @pytest.mark.asyncio
+    async def test_two_rollbacks_started_together_one_is_refused(self, db):
+        execution_id = _renumbered_run(db)
+        client = self._suspending_client()
+        engine = ChannelPipelineEngine(client)
+
+        results = await asyncio.wait_for(asyncio.gather(
+            engine.rollback_execution(execution_id),
+            engine.rollback_execution(execution_id),
+        ), WAIT)
+
+        refused = [r for r in results if r.get("rollback_in_progress")]
+        assert len(refused) == 1
+        assert [r["success"] for r in results if r not in refused] == [True]
+        # One attempt's writes only: delete 900 once, restore 7's number once.
+        assert client.delete_channel.await_count == 1
+        assert client.update_channel.await_count == 1
+        assert client.numbers[7] == 50
+        assert _status(db, execution_id) == "rolled_back"
+
+    @pytest.mark.asyncio
+    async def test_two_restores_started_together_one_is_refused(self, db):
+        execution_id = _record_run(
+            db,
+            created=[{"type": "channel", "id": 900, "name": "New Sports"}],
+            snapshot_channels=[{"id": CHANNEL, "name": "ch-3", "stream_ids": [10, 20]}],
+        )
+        client = FakeDispatcharr({CHANNEL: [10, 40], 900: []}, existing_streams={10, 20, 40})
+        deletes, updates = client._delete, client._update
+
+        async def delete(cid):
+            await asyncio.sleep(0)
+            return await deletes(cid)
+
+        async def update(cid, payload):
+            await asyncio.sleep(0)
+            return await updates(cid, payload)
+
+        client.delete_channel.side_effect = delete
+        client.update_channel.side_effect = update
+        engine = ChannelPipelineEngine(client)
+
+        results = await asyncio.wait_for(asyncio.gather(
+            engine.restore_snapshot(execution_id),
+            engine.restore_snapshot(execution_id),
+        ), WAIT)
+
+        refused = [r for r in results if r.get("rollback_in_progress")]
+        assert len(refused) == 1
+        assert client.delete_channel.await_count == 1
+        assert client.update_channel.await_count == 1
+        assert client.channels == {CHANNEL: [10, 20]}
+        assert _status(db, execution_id) == "rolled_back"
+
+
 class TestTheFirstAttemptsMarksSurvive:
 
     @pytest.mark.asyncio

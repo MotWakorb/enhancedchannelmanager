@@ -873,7 +873,12 @@ esac
 # PATH lookup (bead enhancedchannelmanager-0oi96): uvicorn exists ONLY in
 # /opt/venv/bin, so a PATH override that hides the venv would fail here even
 # with every preflight check passing.
+# --workers 1 is pinned (bead enhancedchannelmanager-hjtln.20): ECM keeps
+# per-process state that is only correct in one process (the rollback claim,
+# the planned-run lock, the engine and scheduler singletons), and uvicorn
+# would otherwise take a worker count from $WEB_CONCURRENCY.
 exec gosu appuser "$ECM_UVICORN" main:app \
+    --workers 1 \
     --host 0.0.0.0 \
     --port "${ECM_PORT}" \
     --loop "${ECM_UVICORN_LOOP}" \
