@@ -341,14 +341,18 @@ def _extract_section_blob(parsed: object, section_key: str) -> dict:
 
     Mirrors :func:`_extract_section_entities` but for the key/value blob shape
     (core_settings / comskip). Returns ``{}`` when the member, container or key
-    is absent or the value is ``null``. A blob that is not a mapping refuses
+    is absent, the value is ``null``, or it is the producer's degraded stub
+    (:func:`_is_degraded_stub`). A blob that is not a mapping refuses
     the restore (bead ``…-4h9af``); it used to decode to nothing.
 
     Raises:
         ArtifactCategoryRefused: ``reason="wrong_shape"``.
     """
     blob = _section_value(parsed, section_key)
-    if blob is None:
+    # The producer's degraded stub is a mapping too, but it carries no settings:
+    # decoded as data, its ``_warning`` key reached the importer and aborted the
+    # restore of a backup that only lost this one category (review S2).
+    if blob is None or _is_degraded_stub(blob):
         return {}
     if not isinstance(blob, dict):
         raise _shape_refusal(

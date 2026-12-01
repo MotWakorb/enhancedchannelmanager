@@ -143,6 +143,26 @@ def test_legitimately_empty_settings_blobs_still_decode_as_empty(tmp_path, key, 
     assert _decode(path).category(EntityType.SETTINGS).entities == []
 
 
+@pytest.mark.parametrize("key", BLOB_SECTIONS)
+def test_the_producers_degraded_settings_stub_decodes_as_empty(tmp_path, key):
+    """Review S2: a degraded core_settings/comskip backup must still restore.
+
+    Built from the producer's own stub (``routers.backup._degraded_section``)
+    and dumped the way the producer dumps a category, so the test follows the
+    real shape rather than a hand-typed copy of it.
+    """
+    import yaml
+
+    from routers.backup import _degraded_section
+
+    document = {"dispatcharr": {key: _degraded_section(key, RuntimeError("down"))}}
+    path = _write_artifact(
+        tmp_path,
+        {"categories/%s.yaml" % key: yaml.safe_dump(document).encode()},
+    )
+    assert _decode(path).category(EntityType.SETTINGS).entities == []
+
+
 @pytest.mark.parametrize(
     "member", [b"settings: {}\n", b"settings: null\n", b"ecm_export: {}\n"],
     ids=["empty_mapping", "null", "key_absent"],

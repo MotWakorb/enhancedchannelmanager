@@ -484,6 +484,124 @@ async def test_two_passes_rewriting_one_channel_count_one_channel_update():
 
 
 # ---------------------------------------------------------------------------
+# Review S1: the EPG preview's Channels count matches the apply
+# ---------------------------------------------------------------------------
+
+
+def _channel_counts(report: RestoreReport) -> tuple[int, int]:
+    """(update, skip) for CHANNEL, read from the flavour the report carries."""
+    cat = report.category(EntityType.CHANNEL)
+    if report.is_dry_run:
+        return cat.would_update, cat.would_skip
+    return cat.updated, cat.skipped
+
+
+async def _epg_preview_and_apply(*, plan_row: dict, archived: dict = _EPG_CHANNEL):
+    results = {}
+    for dry in (True, False):
+        client = _client(current=dict(plan_row))
+        report = _report_with_identical_channel(is_dry_run=dry)
+        await reattach_epg_links(
+            client=client, report=report, remap=_remap(),
+            archive_channels=[archived],
+            created_source_ids=set(), mode=OVERWRITE, is_dry_run=dry,
+            matched_existing_channels={101: dict(plan_row)},
+        )
+        results[dry] = _channel_counts(report)
+    return results[True], results[False]
+
+
+@pytest.mark.asyncio
+async def test_epg_preview_leaves_a_converged_channel_identical_like_the_apply():
+    """A converged replica must not preview as "would update" (the dgnms class)."""
+    preview, applied = await _epg_preview_and_apply(
+        plan_row=_row(epg_data_id=4001, tvg_id="fox.news.us"),
+    )
+    assert preview == (0, 1)
+    assert preview == applied
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "plan_row",
+    [
+        _row(epg_data_id=None, tvg_id="fox.news.us"),
+        _row(epg_data_id=4001, tvg_id="operator.edit"),
+    ],
+    ids=["no_link", "tvg_id_differs"],
+)
+async def test_epg_preview_counts_a_write_the_plan_read_proves(plan_row):
+    preview, applied = await _epg_preview_and_apply(plan_row=plan_row)
+    assert preview == (1, 0)
+    assert preview == applied
+
+
+@pytest.mark.asyncio
+async def test_logo_preview_matches_the_apply_on_channel_counts():
+    for plan_logo, expected in ((955, (0, 1)), (7, (1, 0))):
+        counts = {}
+        for dry in (True, False):
+            report = _report_with_identical_channel(is_dry_run=dry)
+            await reattach_channel_logos(
+                client=_client(current=_row(logo_id=plan_logo)), report=report,
+                remap=_remap(), archive_channels=[_LOGO_CHANNEL],
+                created_source_ids=set(), mode=OVERWRITE, is_dry_run=dry,
+                matched_existing_channels={101: _row(logo_id=plan_logo)},
+            )
+            counts[dry] = _channel_counts(report)
+        assert counts[True] == counts[False] == expected
+
+
+# ---------------------------------------------------------------------------
+# Review N1 / N6: value comparison edge cases
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "field, current, wanted, same",
+    [
+        ("logo_id", 7, 7, True),
+        ("logo_id", 7, 8, False),
+        # as_int is strict: a numeric string is not an id, so it is compared
+        # raw, and a string is not the int it spells.
+        ("logo_id", "7", 7, False),
+        ("logo_id", True, 1, False),
+        ("logo_id", None, None, True),
+        ("logo_id", "abc", "xyz", False),
+        ("logo_id", "abc", "abc", True),
+        ("logo_id", "abc", None, False),
+        ("epg_data_id", [1], [2], False),
+        ("tvg_id", "", None, True),
+        ("tvg_id", None, "", True),
+        ("tvg_id", "a", "", False),
+    ],
+)
+def test_value_comparison_edge_cases(field, current, wanted, same):
+    from dbas.channel_reattach import _same_value
+
+    assert _same_value(field, current, wanted) is same
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("archived, current", [("", None), (None, "")])
+async def test_an_empty_and_a_null_tvg_id_converge(archived, current):
+    row = _row(epg_data_id=4001, tvg_id=current)
+    client = _client(current=dict(row))
+    report = _report_with_identical_channel()
+
+    await reattach_epg_links(
+        client=client, report=report, remap=_remap(),
+        archive_channels=[{**_EPG_CHANNEL, "tvg_id": archived}],
+        created_source_ids=set(), mode=OVERWRITE,
+        matched_existing_channels={101: row},
+    )
+
+    client.update_channel.assert_not_awaited()
+    assert report.epg_link_reattach.unchanged_channels == 1
+    _assert_channel_identical(report)
+
+
+# ---------------------------------------------------------------------------
 # Wiring: the sync path runs OVERWRITE every cycle
 # ---------------------------------------------------------------------------
 

@@ -297,13 +297,29 @@ _UNCHANGED = "unchanged"
 _CHANGED_SINCE_READ = "changed_since_read"
 _UNVERIFIABLE = "unverifiable"
 
-# Fields compared as ids, so ``"7"`` and ``7`` are the same reference.
+# Foreign-key fields, compared through ``as_int``. That coercion is STRICT (it
+# accepts only a real ``int``, never a numeric string or a bool), so it does not
+# make ``"7"`` equal ``7``; it only keeps a bool from passing for an id.
 _ID_FIELDS = frozenset({"logo_id", "epg_data_id"})
+
+# Text fields where an empty string and ``None`` both mean "not set". ECM's
+# channel PATCH leaves ``tvg_id`` null while an archive or Dispatcharr row can
+# carry ``""``; treating them as different rewrote the field every sync cycle.
+_BLANK_EQUALS_NULL_FIELDS = frozenset({"tvg_id"})
 
 
 def _same_value(field: str, current, wanted) -> bool:
+    """Whether a destination field already holds the value a write would set."""
     if field in _ID_FIELDS:
-        return _as_int(current) == _as_int(wanted)
+        current_id, wanted_id = _as_int(current), _as_int(wanted)
+        if current_id is not None and wanted_id is not None:
+            return current_id == wanted_id
+        # At least one side is not an id (None, a string, a bool, ...). Compare
+        # raw, and only within one type, so two different non-int values never
+        # collapse to ``None == None`` and ``True`` never equals ``1``.
+        return type(current) is type(wanted) and current == wanted
+    if field in _BLANK_EQUALS_NULL_FIELDS:
+        return (None if current == "" else current) == (None if wanted == "" else wanted)
     return current == wanted
 
 
@@ -387,6 +403,21 @@ async def _baseline_verdict(
         )
         return _CHANGED_SINCE_READ
     return _WRITE
+
+
+def _epg_write_proven(archive_channel: dict, baseline: dict) -> bool:
+    """Whether the plan read alone proves the apply will rewrite this link.
+
+    For a dry run, which never resolves the destination guide row. Two cases
+    are provable without it: the channel has no link at all (the relink always
+    writes a non-null ``epg_data_id``), or the relink writes a ``tvg_id`` the
+    channel does not hold. Anything else may already be current.
+    """
+    if _as_int(baseline.get("epg_data_id")) is None:
+        return True
+    return "tvg_id" in archive_channel and not _same_value(
+        "tvg_id", baseline.get("tvg_id"), archive_channel["tvg_id"]
+    )
 
 
 def _count_channel_rewrite(
@@ -831,7 +862,10 @@ async def reattach_epg_links(
             cannot tell an already-current link from a stale one, because it
             never resolves the guide row (see above), so its ``existing`` count
             is an upper bound: the apply may report some of those channels as
-            ``unchanged_channels`` instead. ``None`` means no plan read; the
+            ``unchanged_channels`` instead. The CHANNEL category is NOT an
+            upper bound: a preview moves a channel to "would update" only when
+            the plan read proves the write (:func:`_epg_write_proven`), so it
+            matches the apply on a converged replica. ``None`` means no plan read; the
             pass writes as it did before the check existed. REQUIRED and not
             defaulted, like ``created_source_ids``; pass ``None`` explicitly.
 
@@ -903,14 +937,17 @@ async def reattach_epg_links(
                 population.created_channels += 1
                 continue
             if matched_existing_channels is not None:
-                # The guide row is not resolvable here, so the plan read can only
-                # rule a channel out (no baseline), never in as already current.
-                if (
-                    _planned_verdict(matched_existing_channels, source_channel_id, None)
-                    == _UNVERIFIABLE
-                ):
+                baseline = matched_existing_channels.get(source_channel_id)
+                if not isinstance(baseline, dict):
+                    # No baseline: the apply refuses it, so it is not predicted.
                     continue
-                _count_channel_rewrite(report, source_channel_id, is_dry_run=True)
+                # The guide row is not resolvable here, so the preview cannot tell
+                # an already-current link from a stale one. CHANNEL is moved to
+                # "would update" only when the plan read PROVES a write (review
+                # S1): otherwise a converged replica previewed as "would update"
+                # while the apply left it "identical", the dgnms class.
+                if _epg_write_proven(archive_channel, baseline):
+                    _count_channel_rewrite(report, source_channel_id, is_dry_run=True)
             population.name_existing(_channel_label(archive_channel))
         would_relink = population.created_channels + population.existing_channels
         logger.info(
