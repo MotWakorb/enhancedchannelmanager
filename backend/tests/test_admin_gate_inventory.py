@@ -542,6 +542,10 @@ _M3U_ACCOUNT_CONFIGURATION = {
     ("POST", "/api/m3u/server-groups"),
     ("PATCH", "/api/m3u/server-groups/{group_id}"),
     ("DELETE", "/api/m3u/server-groups/{group_id}"),
+    # The security review of f88y3.10 found this one on ``routers/m3u_digest.py``:
+    # the settings name the digest e-mail recipients. The matrix admits the
+    # principal for the shipped ``update_m3u_digest_settings`` tool.
+    ("PUT", "/api/m3u/digest/settings"),
 }
 
 # ===========================================================================

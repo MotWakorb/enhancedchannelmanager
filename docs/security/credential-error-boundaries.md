@@ -343,13 +343,28 @@ embed the sqlite error; it rides on `__cause__` only. `GET /api/backup/create`
 and `POST /api/backup/save` log the scrubbed chain instead of
 `logger.exception` and raise a fixed detail. The legacy YAML restore's seven
 per-item delete and create warnings use `_restore_warning_reason`
-(`upstream_error_detail`, else fixed text). The Dispatcharr-section gather's
-export `_warning`, the legacy manifest parse error and the restore-rollback
+(`upstream_error_detail`, else fixed text). When the Dispatcharr client cannot
+be built at all, the export's top-level `_warning` is fixed text. Each
+per-section stub from a failed fetch (`_degraded_section`) carries the upstream
+status and a scrubbed body, or "check server logs for details", and its
+callers log the scrubbed chain. That stub is written into the export, and the
+credential-carrying artifact skips the URL scrub, so its text has to be safe
+before it is written. The legacy manifest parse error and the restore-rollback
 error list are fixed text. Two `detail=str(e)` sites keep their text under a
 `# local-exception-text:` marker, because their exceptions carry only ECM's
 own fixed messages (`UnsupportedBackupVersionError`,
-`BackupNotRestorableError`). The 3hob5 LOG guard is not yet applied to this
-router; 62 of its log calls still pass a bare exception.
+`BackupNotRestorableError`).
+
+The per-section stub was missed by the first pass, because inside the helper
+the exception is a parameter, not an `except` name. The shared guard now
+follows an exception into a function defined in the same module (its parameter
+counts as exception text, to a fixed point), and `Module.unsafe_handoffs`
+reports any other call that receives an exception whole, unless it is a
+redactor, a logger, a type inspection or a same-module function. Each such
+call needs `# exception-handoff: <reason>`. In `routers/backup.py` three do;
+all are `BackupNotRestorableError`, which reads only a limit or a type name.
+The handoff check runs on `routers/backup.py` only so far. The 3hob5 LOG guard
+is not yet applied to this router; it reports 49 hits on 44 log lines there.
 
 ## Persistent log credential URLs
 

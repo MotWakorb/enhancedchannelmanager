@@ -1953,7 +1953,7 @@ def _safe_dump_export(obj, subject: str, category: Optional[str] = None) -> str:
             section = _unrepresentable_section(obj)
             if section is not None:
                 subject = "%s section '%s'" % (subject, section)
-        error = BackupNotRestorableError(subject, exc, category)
+        error = BackupNotRestorableError(subject, exc, category)  # exception-handoff: the class reads only the offending value's type name
         logger.error("[BACKUP] %s", error)
         raise error from exc
 
@@ -1975,7 +1975,7 @@ def _verify_restorable_export(
         measure_object(obj, max_nodes=LEGACY_MAX_NODES if max_nodes is None else max_nodes)
     except YamlSafetyError as exc:
         logger.error("[BACKUP] %s is not restorable: %s", subject, exc)
-        raise BackupNotRestorableError(subject, exc, category) from exc
+        raise BackupNotRestorableError(subject, exc, category) from exc  # exception-handoff: the class renders a YamlSafetyError only through limit_message
 
 
 async def _gather_redacted_categories(
@@ -2092,7 +2092,7 @@ async def _gather_redacted_categories(
             )
         except YamlSafetyError as exc:
             logger.error("[BACKUP] %s is not restorable: %s", subject, exc)
-            raise BackupNotRestorableError(subject, exc, key) from exc
+            raise BackupNotRestorableError(subject, exc, key) from exc  # exception-handoff: the class renders a YamlSafetyError only through limit_message
         redacted = await asyncio.to_thread(
             _redact_credentials_deep,
             parsed,
@@ -5806,8 +5806,15 @@ def _degraded_section(key: str, exc: Exception) -> dict:
     A fresh dict per call (never a shared/reused reference) — two degraded
     sections in the same gather (e.g. ``core_settings`` + ``comskip`` sharing
     one upstream call) must not alias the same mutable object.
+
+    The stub is written into the export, and the credential-carrying artifact
+    skips the URL scrub, so the reason is the upstream status and a scrubbed
+    body, or fixed text, never the exception's own text (bead
+    enhancedchannelmanager-f88y3.11, security review). Callers log the
+    scrubbed chain.
     """
-    return {"_warning": "Failed to fetch %s — %s" % (key, exc)}
+    reason = upstream_error_detail(exc) or "check server logs for details"
+    return {"_warning": "Failed to fetch %s — %s" % (key, reason)}
 
 
 async def _gather_dispatcharr_sections(selected: set[str]) -> dict:
@@ -5860,7 +5867,7 @@ async def _gather_dispatcharr_sections(selected: set[str]) -> dict:
             accounts = await client.get_m3u_accounts()
             result["m3u_accounts"] = accounts or []
         except Exception as e:
-            logger.warning("[BACKUP] Failed to fetch m3u_accounts: %s", e)
+            logger.warning("[BACKUP] Failed to fetch m3u_accounts: %s", redact_exception(e))
             result["m3u_accounts"] = _degraded_section("m3u_accounts", e)
 
     if "epg_sources" in needed:
@@ -5868,7 +5875,7 @@ async def _gather_dispatcharr_sections(selected: set[str]) -> dict:
             sources = await client.get_epg_sources()
             result["epg_sources"] = sources or []
         except Exception as e:
-            logger.warning("[BACKUP] Failed to fetch epg_sources: %s", e)
+            logger.warning("[BACKUP] Failed to fetch epg_sources: %s", redact_exception(e))
             result["epg_sources"] = _degraded_section("epg_sources", e)
 
     if "channel_groups" in needed:
@@ -5876,7 +5883,7 @@ async def _gather_dispatcharr_sections(selected: set[str]) -> dict:
             groups = await client.get_channel_groups()
             result["channel_groups"] = groups or []
         except Exception as e:
-            logger.warning("[BACKUP] Failed to fetch channel_groups: %s", e)
+            logger.warning("[BACKUP] Failed to fetch channel_groups: %s", redact_exception(e))
             result["channel_groups"] = _degraded_section("channel_groups", e)
 
     if "channel_profiles" in needed:
@@ -5884,7 +5891,7 @@ async def _gather_dispatcharr_sections(selected: set[str]) -> dict:
             profiles = await client.get_channel_profiles()
             result["channel_profiles"] = profiles or []
         except Exception as e:
-            logger.warning("[BACKUP] Failed to fetch channel_profiles: %s", e)
+            logger.warning("[BACKUP] Failed to fetch channel_profiles: %s", redact_exception(e))
             result["channel_profiles"] = _degraded_section("channel_profiles", e)
 
     if "stream_profiles" in needed:
@@ -5892,7 +5899,7 @@ async def _gather_dispatcharr_sections(selected: set[str]) -> dict:
             profiles = await client.get_stream_profiles()
             result["stream_profiles"] = profiles or []
         except Exception as e:
-            logger.warning("[BACKUP] Failed to fetch stream_profiles: %s", e)
+            logger.warning("[BACKUP] Failed to fetch stream_profiles: %s", redact_exception(e))
             result["stream_profiles"] = _degraded_section("stream_profiles", e)
 
     if "channels" in needed:
@@ -5902,7 +5909,7 @@ async def _gather_dispatcharr_sections(selected: set[str]) -> dict:
         try:
             result["channels"] = await _gather_channels_with_streams(client)
         except Exception as e:
-            logger.warning("[BACKUP] Failed to fetch channels: %s", e)
+            logger.warning("[BACKUP] Failed to fetch channels: %s", redact_exception(e))
             result["channels"] = _degraded_section("channels", e)
 
     if "logos" in needed:
@@ -5916,7 +5923,7 @@ async def _gather_dispatcharr_sections(selected: set[str]) -> dict:
             logos = await client.get_all_logos_paginated()
             result["logos"] = logos or []
         except Exception as e:
-            logger.warning("[BACKUP] Failed to fetch logos: %s", e)
+            logger.warning("[BACKUP] Failed to fetch logos: %s", redact_exception(e))
             result["logos"] = _degraded_section("logos", e)
 
     if "dispatcharr_users" in needed:
@@ -5927,7 +5934,7 @@ async def _gather_dispatcharr_sections(selected: set[str]) -> dict:
             users = await client.get_users()
             result["dispatcharr_users"] = users or []
         except Exception as e:
-            logger.warning("[BACKUP] Failed to fetch dispatcharr_users: %s", e)
+            logger.warning("[BACKUP] Failed to fetch dispatcharr_users: %s", redact_exception(e))
             result["dispatcharr_users"] = _degraded_section("dispatcharr_users", e)
 
     # lc6zu — the settings/agents producer set consumed by the Phase-2
@@ -5939,7 +5946,7 @@ async def _gather_dispatcharr_sections(selected: set[str]) -> dict:
             agents = await client.get_user_agents()
             result["user_agents"] = agents or []
         except Exception as e:
-            logger.warning("[BACKUP] Failed to fetch user_agents: %s", e)
+            logger.warning("[BACKUP] Failed to fetch user_agents: %s", redact_exception(e))
             result["user_agents"] = _degraded_section("user_agents", e)
 
     if "dvr_rules" in needed:
@@ -5947,7 +5954,7 @@ async def _gather_dispatcharr_sections(selected: set[str]) -> dict:
             rules = await client.get_dvr_rules()
             result["dvr_rules"] = rules or []
         except Exception as e:
-            logger.warning("[BACKUP] Failed to fetch dvr_rules: %s", e)
+            logger.warning("[BACKUP] Failed to fetch dvr_rules: %s", redact_exception(e))
             result["dvr_rules"] = _degraded_section("dvr_rules", e)
 
     if "server_groups" in needed:
@@ -5957,7 +5964,7 @@ async def _gather_dispatcharr_sections(selected: set[str]) -> dict:
             groups = await client.get_server_groups()
             result["server_groups"] = groups or []
         except Exception as e:
-            logger.warning("[BACKUP] Failed to fetch server_groups: %s", e)
+            logger.warning("[BACKUP] Failed to fetch server_groups: %s", redact_exception(e))
             result["server_groups"] = _degraded_section("server_groups", e)
 
     if "upcoming_recordings" in needed:
@@ -5979,7 +5986,7 @@ async def _gather_dispatcharr_sections(selected: set[str]) -> dict:
                 census["unreadable_schedule"],
             )
         except Exception as e:
-            logger.warning("[BACKUP] Failed to fetch upcoming_recordings: %s", e)
+            logger.warning("[BACKUP] Failed to fetch upcoming_recordings: %s", redact_exception(e))
             result["upcoming_recordings"] = _degraded_section("upcoming_recordings", e)
 
     if "core_settings" in needed or "comskip" in needed:
@@ -6000,7 +6007,7 @@ async def _gather_dispatcharr_sections(selected: set[str]) -> dict:
             if "comskip" in needed:
                 result["comskip"] = _redact_marked_setting_values(comskip_blob)
         except Exception as e:
-            logger.warning("[BACKUP] Failed to fetch core settings: %s", e)
+            logger.warning("[BACKUP] Failed to fetch core settings: %s", redact_exception(e))
             if "core_settings" in needed:
                 result["core_settings"] = _degraded_section("core_settings", e)
             if "comskip" in needed:

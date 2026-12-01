@@ -1064,7 +1064,7 @@ MCP mirror: `list_event_sync_exclusions` / `create_event_sync_exclusion` / `dele
 | `PATCH /api/m3u/server-groups/{id}` | Update server group |
 | `DELETE /api/m3u/server-groups/{id}` | Delete server group |
 
-**Authorization (bead `enhancedchannelmanager-f88y3.10`):** every route above that writes (account create, update, patch and delete, the three refresh triggers, filter, profile and server-group create, update and delete, group-settings, the upload and the auto-sync toggle) requires an admin when authentication is enabled: an anonymous caller gets `401` and an authenticated non-admin gets `403` `Admin access required`. The reads stay open to any authenticated caller. The MCP service principal passes the gate; its capability matrix admits it only to the two refresh triggers and group-settings, and keeps account create, patch and delete human-only. With `require_auth` false nothing changes.
+**Authorization (bead `enhancedchannelmanager-f88y3.10`):** every route above that writes (account create, update, patch and delete, the three refresh triggers, filter, profile and server-group create, update and delete, group-settings, the upload and the auto-sync toggle) requires an admin when authentication is enabled: an anonymous caller gets `401` and an authenticated non-admin gets `403` `Admin access required`. The reads stay open to any authenticated caller. The MCP service principal passes the gate; its capability matrix admits it only to the two refresh triggers and group-settings, and keeps account create, patch and delete human-only. With `require_auth` false nothing changes. The same refresh is also admin-only through the `m3u_refresh` task (`POST /api/tasks/m3u_refresh/run`, `/cancel`, `PATCH /api/tasks/m3u_refresh` and its schedule writes; the MCP principal passes) and through `POST /api/stream-stats/probe/all`, which skips the pre-probe refresh for a non-admin.
 
 ## M3U Digest
 
@@ -1076,7 +1076,7 @@ MCP mirror: `list_event_sync_exclusions` / `create_event_sync_exclusion` / `dele
 | `GET /api/m3u/changes/exclusions` | Read shared exact account/name view exclusions |
 | `PATCH /api/m3u/changes/exclusions` | Apply atomic `add`/`remove` identity deltas, or `clear: true` alone; admin required when auth is enabled; MCP permitted |
 | `GET /api/m3u/digest/settings` | Get digest email settings |
-| `PUT /api/m3u/digest/settings` | Update digest email settings |
+| `PUT /api/m3u/digest/settings` | Update digest email settings. Admin-only when auth is enabled (bead f88y3.10); the MCP service principal passes |
 | `POST /api/m3u/digest/test` | Send a test digest email, over the stored SMTP credentials and Discord webhook. Admin-only when auth is enabled; the MCP service key is refused (bead 9kwzp.6). |
 
 Changes list/summary responses omit saved view exclusions by default; pass
@@ -1308,7 +1308,7 @@ Operator team-alias dictionary for the Event Sync matcher's team-token layer (be
 | `POST /api/stream-stats/by-ids` | Get probe stats for multiple streams |
 | `POST /api/stream-stats/probe/{id}` | Probe a single stream |
 | `POST /api/stream-stats/probe/bulk` | Probe multiple streams |
-| `POST /api/stream-stats/probe/all` | Probe all streams (background task) |
+| `POST /api/stream-stats/probe/all` | Probe all streams (background task). The M3U refresh that `refresh_m3us_before_probe` runs first is admin-only (bead f88y3.10): for a non-admin the probe still starts with the refresh skipped, and the response adds `"m3u_refresh_skipped": true` and says why |
 | `GET /api/stream-stats/probe/progress` | Get probe progress |
 | `GET /api/stream-stats/probe/results` | Get results of last probe-all operation |
 | `GET /api/stream-stats/probe/history` | Get probe run history |

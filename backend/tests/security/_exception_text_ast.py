@@ -22,6 +22,22 @@ What counts as RENDERING one: ``str()`` / ``repr()``, an f-string field,
 keyword, and any ``traceback.format_*`` / ``print_exc`` call. A rendering is
 safe when an enclosing call is a redactor, or when its own line carries
 ``# local-exception-text: <reason>``.
+
+HELPERS (bead enhancedchannelmanager-f88y3.11, security review). An exception
+passed whole to a function used to drop out of sight: inside
+``_degraded_section(key, exc)`` the name ``exc`` is a parameter, not an
+``except`` name, so ``"... %s" % exc`` there went unflagged and reached the
+backup export. Two rules close that:
+
+* A parameter of a function DEFINED IN THE SAME MODULE is an exception
+  expression when any call site passes it one (positionally or by keyword),
+  followed to a fixed point, so a rendering inside the helper is reported at
+  the helper's own line.
+* ``unsafe_handoffs`` reports every other call that receives an exception
+  whole: not a redactor, not a logger (the log guard owns those), not a type
+  inspection (``isinstance`` and friends), and not a module function (followed
+  above). Each one must carry ``# exception-handoff: <reason>`` on one of the
+  call's lines.
 """
 from __future__ import annotations
 
@@ -40,6 +56,11 @@ REDACTORS = frozenset({
     "redact_secrets",
 })
 LOCAL_TEXT_MARKER = "# local-exception-text:"
+HANDOFF_MARKER = "# exception-handoff:"
+# Receive an exception but only read its type or identity.
+TYPE_INSPECTORS = frozenset({
+    "isinstance", "issubclass", "type", "id", "getattr", "hasattr", "callable",
+})
 EXCEPTION_TEXT_ATTRS = frozenset({"args", "__cause__", "__context__"})
 LOGGER_NAMES = frozenset({"logger", "log", "_logger", "_log", "logging"})
 LOGGER_ATTRS = frozenset({"logger", "_logger", "log"})
@@ -74,6 +95,51 @@ class Module:
             for child in ast.iter_child_nodes(parent):
                 self.parents[child] = parent
         self._rebinds: dict[int, set[str]] = {}
+        # Module-level functions by name, and the parameters of each that some
+        # call site in this module hands an exception (see "HELPERS" above).
+        self.functions: dict[str, list[ast.AST]] = {}
+        for node in self.tree.body:
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                self.functions.setdefault(node.name, []).append(node)
+        self._tainted: dict[int, set[str]] = {}
+        self._propagate_into_helpers()
+
+    # -- helpers -------------------------------------------------------
+    @staticmethod
+    def _params(function: ast.AST) -> tuple[list[str], set[str]]:
+        args = function.args
+        positional = [a.arg for a in (*args.posonlyargs, *args.args)]
+        return positional, set(positional) | {a.arg for a in args.kwonlyargs}
+
+    def _propagate_into_helpers(self) -> None:
+        calls = [
+            node for node in ast.walk(self.tree)
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+            and node.func.id in self.functions
+        ]
+        changed = True
+        while changed:
+            changed = False
+            self._rebinds.clear()
+            for call in calls:
+                bound = self.bound_at(call)
+                if not bound:
+                    continue
+                for function in self.functions[call.func.id]:
+                    positional, names = self._params(function)
+                    tainted = self._tainted.setdefault(id(function), set())
+                    hits = {
+                        positional[i] for i, arg in enumerate(call.args)
+                        if i < len(positional) and not isinstance(arg, ast.Starred)
+                        and self.is_exception_expr(arg, bound)
+                    } | {
+                        kw.arg for kw in call.keywords
+                        if kw.arg in names and self.is_exception_expr(kw.value, bound)
+                    }
+                    if hits - tainted:
+                        tainted |= hits
+                        changed = True
+        self._rebinds.clear()
 
     # -- scope ---------------------------------------------------------
     def ancestors(self, node: ast.AST):
@@ -92,7 +158,7 @@ class Module:
         key = id(function)
         if key in self._rebinds:
             return self._rebinds[key]
-        names: set[str] = set()
+        names: set[str] = set(self._tainted.get(key, ()))
         self._rebinds[key] = names
         changed = True
         while changed:
@@ -221,4 +287,38 @@ class Module:
             lineno = getattr(node, "lineno", None) or getattr(
                 self.parents.get(node), "lineno", 0)
             found.append((lineno, label))
+        return found
+
+    def unsafe_handoffs(self, root: ast.AST) -> list[tuple[int, str]]:
+        """Calls that receive an exception whole and are not accounted for."""
+        found = []
+        for node in ast.walk(root):
+            if not isinstance(node, ast.Call):
+                continue
+            bound = self.bound_at(node)
+            if not bound:
+                continue
+            exc = lambda expr: self.is_exception_expr(expr, bound)  # noqa: E731
+            hits = [
+                ast.unparse(arg) for arg in node.args
+                if not isinstance(arg, ast.Starred) and exc(arg)
+            ] + [
+                f"{kw.arg}={ast.unparse(kw.value)}" for kw in node.keywords
+                if kw.arg and exc(kw.value)
+            ]
+            if not hits:
+                continue
+            name = call_name(node)
+            if name in REDACTORS or name in TYPE_INSPECTORS:
+                continue
+            if isinstance(node.func, ast.Attribute) and is_logger(node.func.value):
+                continue
+            if isinstance(node.func, ast.Name) and name in self.functions:
+                continue  # followed: its parameter is an exception expression
+            if self.rendering(node) is not None or self.is_safe(node):
+                continue  # reported (or exempted) as a rendering
+            lines = self.lines[node.lineno - 1:(node.end_lineno or node.lineno)]
+            if any(HANDOFF_MARKER in line for line in lines):
+                continue
+            found.append((node.lineno, f"{name}({', '.join(hits)})"))
         return found

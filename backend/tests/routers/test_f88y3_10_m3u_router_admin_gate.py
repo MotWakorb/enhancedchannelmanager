@@ -84,8 +84,8 @@ class _Case(SimpleNamespace):
     """One gated route: its template, a concrete request, and its body."""
 
 
-def _case(method, template, path, *, json=None):
-    return _Case(method=method, template=template, path=path, json=json)
+def _case(method, template, path, *, json=None, module="m3u"):
+    return _Case(method=method, template=template, path=path, json=json, module=module)
 
 
 GATED = (
@@ -128,14 +128,23 @@ GATED = (
           f"/api/m3u/server-groups/{GROUP}", json={"name": "f88y3-10-probe"}),
     _case("DELETE", "/api/m3u/server-groups/{group_id}",
           f"/api/m3u/server-groups/{GROUP}"),
+    # --- routers/m3u_digest.py (security review of this bead) -------------
+    # The digest settings name the e-mail recipients, so a non-admin could
+    # redirect every digest. An invalid frequency stops an admitted request at
+    # the handler's own 400 after the witness fired, with nothing written.
+    _case("PUT", "/api/m3u/digest/settings", "/api/m3u/digest/settings",
+          json={"frequency": "f88y3-10-probe"}, module="m3u_digest"),
 )
 
 # Gated before this bead: the upload by f88y3.8, the guided auto-sync toggle
-# by ti939.3.4. Listed so the coverage guard tells them apart from an ungated
-# write.
+# by ti939.3.4, the change-view exclusions by z6jtf (plain admin tier), and the
+# digest test send by 9kwzp.6 (human admin). Listed so the coverage guard tells
+# them apart from an ungated write.
 ALREADY_GATED = {
     ("POST", "/api/m3u/upload"),
     ("POST", "/api/m3u/accounts/{account_id}/group-auto-sync-toggle"),
+    ("PATCH", "/api/m3u/changes/exclusions"),
+    ("POST", "/api/m3u/digest/test"),
 }
 
 # The routes the shipped MCP tools drive on this router. Pinned so the sidecar
@@ -144,6 +153,7 @@ MCP_TOOL_ROUTES = {
     ("POST", "/api/m3u/refresh"),
     ("POST", "/api/m3u/refresh/{account_id}"),
     ("PATCH", "/api/m3u/accounts/{account_id}/group-settings"),
+    ("PUT", "/api/m3u/digest/settings"),
 }
 
 
@@ -174,7 +184,8 @@ class _Posture:
     the one the backend recognizes.
     """
 
-    def __init__(self, *, require_auth=True, sidecar=False):
+    def __init__(self, case, *, require_auth=True, sidecar=False):
+        self.case = case
         self.require_auth = require_auth
         self.sidecar = sidecar
         self.witness = MagicMock()
@@ -194,7 +205,7 @@ class _Posture:
                         return_value=SimpleNamespace(mcp_api_key="")))
             enter(patch("auth.dependencies.get_settings",
                         return_value=SimpleNamespace(mcp_api_key="")))
-        enter(patch("routers.m3u.logger", new=self.witness))
+        enter(patch(f"routers.{self.case.module}.logger", new=self.witness))
         enter(patch("routers.m3u.get_client", return_value=_DeadClient()))
         return self
 
@@ -223,7 +234,7 @@ def _bearer(user):
 @pytest.mark.parametrize("case", GATED, ids=_case_id)
 @pytest.mark.asyncio
 async def test_anonymous_is_refused(async_client, case):
-    with _Posture() as posture:
+    with _Posture(case) as posture:
         response = await _send(async_client, case)
     assert response.status_code == 401, response.text
     assert not posture.handler_ran
@@ -234,7 +245,7 @@ async def test_anonymous_is_refused(async_client, case):
 async def test_non_admin_is_refused(async_client, test_session, case):
     """The half this bead closes: a real, valid token that is not an admin's."""
     user = _seed_user(test_session, "f88y3-10-regular", is_admin=False)
-    with _Posture() as posture:
+    with _Posture(case) as posture:
         response = await _send(async_client, case, _bearer(user))
     assert response.status_code == 403, response.text
     assert response.json()["detail"] == "Admin access required"
@@ -246,7 +257,7 @@ async def test_non_admin_is_refused(async_client, test_session, case):
 async def test_admin_reaches_the_handler(async_client, test_session, case):
     """Positive control: without it the 403 above could be a lockout."""
     user = _seed_user(test_session, "f88y3-10-admin", is_admin=True)
-    with _Posture() as posture:
+    with _Posture(case) as posture:
         response = await _send(async_client, case, _bearer(user))
     assert response.status_code not in (401, 403), response.text
     assert posture.handler_ran
@@ -255,7 +266,7 @@ async def test_admin_reaches_the_handler(async_client, test_session, case):
 @pytest.mark.parametrize("case", GATED, ids=_case_id)
 @pytest.mark.asyncio
 async def test_auth_disabled_is_unchanged(async_client, case):
-    with _Posture(require_auth=False) as posture:
+    with _Posture(case, require_auth=False) as posture:
         response = await _send(async_client, case)
     assert response.status_code not in (401, 403), response.text
     assert posture.handler_ran
@@ -271,7 +282,7 @@ async def test_mcp_sidecar_principal(async_client, case):
             SIDECAR_CREDENTIALS, case.method, case.path, case.json
         ),
     }
-    with _Posture(sidecar=True) as posture:
+    with _Posture(case, sidecar=True) as posture:
         response = await _send(async_client, case, headers)
 
     if is_mcp_route_allowed(case.method, case.template):
@@ -297,19 +308,35 @@ def test_the_mcp_tool_routes_are_still_in_the_capability_matrix():
 # ---------------------------------------------------------------------------
 # Coverage guard
 # ---------------------------------------------------------------------------
+M3U_PREFIX = "/api/m3u"
+
+
 def _m3u_router_routes():
+    """Every route under ``/api/m3u``, whichever router declares it.
+
+    Keyed on the PATH PREFIX, not only ``routers.m3u``: the security review of
+    this bead found ``PUT /api/m3u/digest/settings`` on ``routers.m3u_digest``
+    ungated beside the routes this guard already covered.
+    """
     from main import app
 
     return {
         (method, route.path): route
         for route in app.routes
-        if isinstance(route, APIRoute) and route.endpoint.__module__ == "routers.m3u"
+        if isinstance(route, APIRoute)
+        and (route.path == M3U_PREFIX or route.path.startswith(M3U_PREFIX + "/"))
         for method in route.methods - {"HEAD", "OPTIONS"}
     }
 
 
-def test_every_write_on_the_m3u_router_is_classified():
-    """A new mutating route on routers/m3u.py must be gated here."""
+def test_the_prefix_guard_spans_more_than_one_router():
+    """Pinned so the prefix key cannot quietly narrow back to one module."""
+    modules = {route.endpoint.__module__ for route in _m3u_router_routes().values()}
+    assert {"routers.m3u", "routers.m3u_digest"} <= modules
+
+
+def test_every_write_under_the_m3u_prefix_is_classified():
+    """A new mutating route under /api/m3u must be gated here."""
     gated = {(c.method, c.template) for c in GATED}
     live_writes = {key for key in _m3u_router_routes() if key[0] != "GET"}
     assert live_writes == gated | ALREADY_GATED, {
@@ -318,13 +345,17 @@ def test_every_write_on_the_m3u_router_is_classified():
     }
 
 
-def test_every_m3u_write_carries_the_admin_dependency():
-    """Ties the behavioural cases to the dependency the inventory walks."""
+def test_every_m3u_write_carries_an_admin_gate():
+    """Ties the behavioural cases to the dependency the inventory walks.
+
+    ``POST /api/m3u/digest/test`` carries the human-admin variant ("denied");
+    everything else the plain admin tier ("admitted").
+    """
     from tests.test_admin_gate_inventory import _walk
 
     missing = sorted(
         key for key, route in _m3u_router_routes().items()
-        if key[0] != "GET" and "admitted" not in _walk(route.dependant)
+        if key[0] != "GET" and not ({"admitted", "denied"} & _walk(route.dependant))
     )
     assert not missing
 

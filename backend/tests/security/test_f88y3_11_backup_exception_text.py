@@ -40,7 +40,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 import routers.backup as backup_mod
-from tests.security._exception_text_ast import LOCAL_TEXT_MARKER
+from tests.security._exception_text_ast import HANDOFF_MARKER, LOCAL_TEXT_MARKER, Module
 from tests.security.test_channel_pipeline_router_log_redaction import _raw_exception_text
 from tests.security.test_channels_router_log_redaction import (
     REGISTERED,
@@ -218,6 +218,138 @@ async def test_gather_client_failure_warning_is_fixed():
         result = await backup_mod._gather_dispatcharr_sections({"m3u_accounts"})
     _assert_clean(result["_warning"])
     assert result["_warning"].startswith("Dispatcharr not connected")
+
+
+# ---------------------------------------------------------------------------
+# The per-section degraded stub (security review of f88y3.11, should-fix)
+# ---------------------------------------------------------------------------
+# ``_degraded_section(key, exc)`` built ``"Failed to fetch %s — %s" % (key,
+# exc)``. The text guard could not see it: inside the helper ``exc`` is a
+# parameter, not an ``except`` name. The stub is written into the export, and
+# the credential-carrying artifact (``include_credentials``) skips the URL scrub.
+@pytest.mark.asyncio
+async def test_degraded_section_warning_carries_no_raw_text(caplog):
+    client = MagicMock()
+    client.get_m3u_accounts = AsyncMock(side_effect=_error())
+    with patch("routers.backup.get_client", return_value=client):
+        result = await backup_mod._gather_dispatcharr_sections({"m3u_accounts"})
+
+    warning = result["m3u_accounts"]["_warning"]
+    assert warning.startswith("Failed to fetch m3u_accounts")
+    _assert_clean(warning)
+    logged = [r.getMessage() for r in caplog.records if r.name == "routers.backup"]
+    assert any("outer-marker" in m for m in logged), logged
+    for message in logged:
+        _assert_clean(message)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("include_credentials", [False, True], ids=["redacted", "with-creds"])
+async def test_degraded_section_never_reaches_the_export(include_credentials):
+    client = MagicMock()
+    client.get_m3u_accounts = AsyncMock(side_effect=_error())
+    with patch("routers.backup.get_client", return_value=client), \
+            patch("routers.backup._gather_db_tables", return_value={}):
+        yaml_text = await backup_mod.build_yaml_export(
+            {"m3u_accounts"},
+            include_credentials=include_credentials,
+            verify_restorable=False,
+            category="m3u_accounts",
+        )
+    assert "Failed to fetch m3u_accounts" in yaml_text
+    _assert_clean(yaml_text)
+
+
+@pytest.mark.asyncio
+async def test_degraded_section_keeps_the_upstream_status():
+    client = MagicMock()
+    client.get_epg_sources = AsyncMock(side_effect=RuntimeError(
+        f"Get EPG sources failed: 503 - unavailable {UNREGISTERED_URL}"
+    ))
+    with patch("routers.backup.get_client", return_value=client):
+        result = await backup_mod._gather_dispatcharr_sections({"epg_sources"})
+    warning = result["epg_sources"]["_warning"]
+    assert "503" in warning
+    _assert_clean(warning)
+
+
+# ---------------------------------------------------------------------------
+# The guard's widening: exceptions handed whole to a helper
+# ---------------------------------------------------------------------------
+_HELPER_RENDERS = '''
+def _helper(key, exc):
+    return {"w": "failed %s: %s" % (key, exc)}
+
+def route():
+    try:
+        pass
+    except Exception as e:
+        return _helper("k", e)
+'''
+
+_HELPER_RENDERS_TWO_DEEP = '''
+def _inner(err):
+    return f"x {err}"
+
+def _outer(exc):
+    return _inner(exc)
+
+def route():
+    try:
+        pass
+    except Exception as e:
+        return _outer(e)
+'''
+
+_HELPER_REDACTS = '''
+def _helper(key, exc):
+    return "failed %s: %s" % (key, upstream_error_detail(exc) or "fixed")
+
+def route():
+    try:
+        pass
+    except Exception as e:
+        return _helper("k", e)
+'''
+
+
+def test_text_guard_follows_an_exception_into_a_module_helper():
+    assert _raw_exception_text(_HELPER_RENDERS) == ["3: % exc"]
+    assert _raw_exception_text(_HELPER_RENDERS_TWO_DEEP) == ["3: f-string {err}"]
+    assert _raw_exception_text(_HELPER_REDACTS) == []
+
+
+@pytest.mark.parametrize(("body", "expected"), [
+    ("errors.append(e)", ["5: append(e)"]),
+    ("result = Wrapper(e)", ["5: Wrapper(e)"]),
+    ("result = store(key='k', error=e)", ["5: store(error=e)"]),
+    ("errors.append(e)  # exception-handoff: test reason", []),
+    ("result = upstream_error_detail(e)", []),
+    ("result = isinstance(e, KeyError)", []),
+    ("logger.warning('x %s', e)", []),
+    ("raise Wrapper('fixed') from e", []),
+    ("result = e.status_code", []),
+])
+def test_handoff_guard_bites(body, expected):
+    """The body sits on line 5 of the sample."""
+    source = f"def route():\n  try:\n    pass\n  except Exception as e:\n    {body}\n"
+    module = Module(source)
+    found = [f"{lineno}: {label}" for lineno, label in module.unsafe_handoffs(module.tree)]
+    assert found == expected
+
+
+def test_no_backup_router_call_hands_off_an_unclassified_exception():
+    module = Module(ROUTER_SOURCE.read_text())
+    assert module.unsafe_handoffs(module.tree) == []
+
+
+def test_every_backup_handoff_exemption_names_its_reason():
+    marked = [
+        line for line in ROUTER_SOURCE.read_text().splitlines()
+        if HANDOFF_MARKER in line
+    ]
+    assert marked, "the exemption is exercised, so its rule is pinned"
+    assert all(line.split(HANDOFF_MARKER, 1)[1].strip() for line in marked)
 
 
 # ---------------------------------------------------------------------------

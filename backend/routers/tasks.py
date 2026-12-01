@@ -48,6 +48,22 @@ def is_privileged_task_id(task_id: str) -> bool:
     )
 
 
+# Task ids that need an admin to run, cancel or configure, but that the MCP
+# service principal may still drive (bead enhancedchannelmanager-f88y3.10,
+# security review; DEFAULTED, PO to review). ``m3u_refresh`` makes Dispatcharr
+# re-fetch provider playlists, the same effect as ``POST /api/m3u/refresh``,
+# which is admin-gated. The principal is admitted there by the capability
+# matrix and the shipped ``run_task`` tool names this task, so it is not put in
+# PRIVILEGED_TASK_IDS, which also refuses the principal and fails closed when
+# the task registry is unavailable.
+ADMIN_TASK_IDS = frozenset({"m3u_refresh"})
+
+
+def requires_admin_task_id(task_id: str) -> bool:
+    """Whether an authenticated non-admin is refused for this task id."""
+    return is_privileged_task_id(task_id) or task_id in ADMIN_TASK_IDS
+
+
 def _reject_mcp_privileged_task(task_id: str, caller_is_mcp: bool) -> None:
     """Keep destructive and credential-bearing tasks under human authority."""
     if caller_is_mcp and is_privileged_task_id(task_id):
@@ -64,7 +80,7 @@ def _authorize_privileged_task_write(
     task_id: str, is_admin: bool, caller_is_mcp: bool
 ) -> None:
     """Require a human admin for privileged task configuration or activation."""
-    if is_privileged_task_id(task_id) and not is_admin:
+    if requires_admin_task_id(task_id) and not is_admin:
         raise HTTPException(status_code=403, detail="Admin access required")
     _reject_mcp_privileged_task(task_id, caller_is_mcp)
 
@@ -700,7 +716,7 @@ async def run_task(
     retention parameters directly delete persisted application data.
     """
     logger.debug("[TASKS] POST /api/tasks/%s/run", task_id)
-    if is_privileged_task_id(task_id) and not is_admin:
+    if requires_admin_task_id(task_id) and not is_admin:
         logger.warning(
             "[TASKS] Refusing privileged task run for non-admin: task=%s", task_id
         )
@@ -736,12 +752,12 @@ async def cancel_task(
 ):
     """Cancel a running task.
 
-    Privileged tasks (:data:`PRIVILEGED_TASK_IDS`) are refused for non-admins,
-    mirroring :func:`run_task` (O8TBV-1) so a non-admin can neither start nor
-    interfere with a privileged task.
+    Privileged tasks (:data:`PRIVILEGED_TASK_IDS`) and :data:`ADMIN_TASK_IDS`
+    are refused for non-admins, mirroring :func:`run_task` (O8TBV-1) so a
+    non-admin can neither start nor interfere with them.
     """
     logger.debug("[TASKS] POST /api/tasks/%s/cancel", task_id)
-    if is_privileged_task_id(task_id) and not is_admin:
+    if requires_admin_task_id(task_id) and not is_admin:
         logger.warning(
             "[TASKS] Refusing privileged task cancel for non-admin: task=%s", task_id
         )

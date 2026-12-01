@@ -1070,7 +1070,12 @@ class TestExportYaml:
         # the dispatcharr blob (zt3kf — explicit per-category isolation, not a
         # shared connectivity-style failure).
         assert "_warning" in dispatcharr["m3u_accounts"]
-        assert "Connection refused" in dispatcharr["m3u_accounts"]["_warning"]
+        # bead enhancedchannelmanager-f88y3.11 (security review): the stub no
+        # longer carries the exception's own text, which can name a provider
+        # URL with credentials; an error with no upstream status gets fixed text.
+        assert dispatcharr["m3u_accounts"]["_warning"] == (
+            "Failed to fetch m3u_accounts — check server logs for details"
+        )
         # Sibling categories requested in the SAME call are unaffected.
         assert dispatcharr["epg_sources"] == [{"id": 1, "name": "EPG1", "url": "http://epg"}]
         assert dispatcharr["channel_groups"] == [{"id": 1, "name": "News"}]
