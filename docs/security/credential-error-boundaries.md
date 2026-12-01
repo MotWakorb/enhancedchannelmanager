@@ -335,6 +335,22 @@ from `e` anywhere in the same function, `detail=e`, `traceback.format_*`, and
 `log`, `logging` and `self.logger` receivers, each with a bite test. Not
 recognised: an exception passed whole to a helper (`errors.append(e)`).
 
+The text guard also covers `routers/backup.py` (bead
+`enhancedchannelmanager-f88y3.11`,
+`backend/tests/security/test_f88y3_11_backup_exception_text.py`). It found 23
+sites. The nine `BackupScrubError` messages in the journal.db scrub no longer
+embed the sqlite error; it rides on `__cause__` only. `GET /api/backup/create`
+and `POST /api/backup/save` log the scrubbed chain instead of
+`logger.exception` and raise a fixed detail. The legacy YAML restore's seven
+per-item delete and create warnings use `_restore_warning_reason`
+(`upstream_error_detail`, else fixed text). The Dispatcharr-section gather's
+export `_warning`, the legacy manifest parse error and the restore-rollback
+error list are fixed text. Two `detail=str(e)` sites keep their text under a
+`# local-exception-text:` marker, because their exceptions carry only ECM's
+own fixed messages (`UnsupportedBackupVersionError`,
+`BackupNotRestorableError`). The 3hob5 LOG guard is not yet applied to this
+router; 62 of its log calls still pass a bare exception.
+
 ## Persistent log credential URLs
 
 Fixes: `enhancedchannelmanager-hbdsf`.
