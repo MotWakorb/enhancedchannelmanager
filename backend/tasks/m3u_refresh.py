@@ -137,13 +137,16 @@ class RefreshWait:
     ``account`` is the reading that decided it (None on a timeout or cancel);
     ``elapsed`` is seconds since the wait began. ``seen_running`` says whether
     any reading showed the refresh in progress; a timeout without it is not
-    evidence that anything is still importing.
+    evidence that anything is still importing. ``last_status`` is the status
+    the last reading reported (None before any reading), so a timeout can say
+    what the account was doing.
     """
 
     outcome: str
     account: Optional[dict]
     elapsed: float
     seen_running: bool = False
+    last_status: Optional[str] = None
 
 
 async def wait_for_refresh_completion(
@@ -166,14 +169,16 @@ async def wait_for_refresh_completion(
     """
     start = _clock()
     seen_running = False
+    last_status: Optional[str] = None
     while True:
         elapsed = _clock() - start
         if elapsed >= max_wait:
-            return RefreshWait(REFRESH_TIMED_OUT, None, elapsed, seen_running)
+            return RefreshWait(REFRESH_TIMED_OUT, None, elapsed, seen_running, last_status)
         if should_stop is not None and should_stop():
-            return RefreshWait(REFRESH_CANCELLED, None, elapsed, seen_running)
+            return RefreshWait(REFRESH_CANCELLED, None, elapsed, seen_running, last_status)
         await asyncio.sleep(poll_interval)
         account = await client.get_m3u_account(account_id)
+        last_status = account.get("status")
         seen_running = seen_running or refresh_is_running(account)
         outcome = classify_refresh_poll(
             account, initial_updated, elapsed,
@@ -658,6 +663,18 @@ class M3URefreshTask(TaskScheduler):
                         )
                         raise RuntimeError(
                             f"refresh timed out after {int(wait.elapsed)}s; it may still be in progress"
+                            if wait.seen_running
+                            # Never seen running, so nothing is known to be in
+                            # progress; say what the account was doing instead.
+                            else (
+                                f"refresh timed out: no refresh was observed within "
+                                f"{int(wait.elapsed)}s; "
+                                + (
+                                    f"the account is still in {wait.last_status}"
+                                    if wait.last_status
+                                    else "the account reported no status"
+                                )
+                            )
                         )
                     if wait.outcome == REFRESH_FAILED:
                         # The refresh ended, but failed: not a completed refresh

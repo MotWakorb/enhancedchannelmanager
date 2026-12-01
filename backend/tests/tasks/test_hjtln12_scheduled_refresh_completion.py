@@ -396,8 +396,23 @@ class TestAProviderThatStaysDownDoesNotHoldEveryoneElse:
         result, watermark, polls = await _run_dead_and_good(stale, stale)
 
         assert polls[1] > 100  # waited out the bound: nothing proved a new error
-        assert any("timed out" in e for e in result.details["errors"] if e.startswith("Dead:"))
+        dead_errors = [e for e in result.details["errors"] if e.startswith("Dead:")]
+        assert len(dead_errors) == 1
+        # Nothing was seen running, so nothing "may still be in progress".
+        assert "no refresh was observed within 900s" in dead_errors[0]
+        assert "the account is still in error" in dead_errors[0]
+        assert "may still be in progress" not in dead_errors[0]
         watermark.assert_called_once()
+
+    @pytest.mark.asyncio
+    async def test_a_timeout_seen_running_keeps_the_in_progress_wording(self):
+        initial = {"id": 1, "status": "success", "updated_at": INITIAL}
+        running = {"id": 1, "status": "parsing", "updated_at": INITIAL}
+        result, watermark, _polls = await _run_dead_and_good(initial, running)
+
+        dead_errors = [e for e in result.details["errors"] if e.startswith("Dead:")]
+        assert dead_errors == ["Dead: refresh timed out after 900s; it may still be in progress"]
+        watermark.assert_not_called()  # seen running: the run is held
 
 
 class TestTheRouterPollerUsesTheSameErrorRule:
