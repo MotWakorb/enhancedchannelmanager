@@ -21,9 +21,9 @@ import threading
 import traceback
 from dataclasses import dataclass
 from pathlib import Path
-from urllib.parse import quote, quote_plus
+from urllib.parse import quote, quote_plus, urlsplit, urlunsplit
 
-from credential_sentinel import collect_credential_values
+from credential_sentinel import REDACTION_SENTINEL, collect_credential_values
 
 _ORIGINAL_FACTORY = logging.getLogRecordFactory()
 
@@ -255,6 +255,10 @@ def redact_stored_credentials(value):
     ordinary token (a numeric Xtream Codes username equal to a channel number)
     is masked there too. Whole-token matching would not avoid that case, so
     it is accepted.
+
+    Then three shapes that carry an UNREGISTERED secret
+    (enhancedchannelmanager-f88y3.20, from the SEC-9 notes); see
+    :func:`_redact_unregistered_credential_shapes`.
     """
     if not isinstance(value, str) or not value:
         return value
@@ -268,9 +272,118 @@ def redact_stored_credentials(value):
         # rule finds it; here only the credential pair is masked, so the host
         # and file stay (SEC-9 S9-8). A match with a scheme was already
         # handled by the URL rules and is left as it is.
-        return _DETAIL_XC_PATH_RE.sub(_mask_schemeless_xc_pair, redacted)
+        redacted = _DETAIL_XC_PATH_RE.sub(_mask_schemeless_xc_pair, redacted)
+        return _redact_unregistered_credential_shapes(redacted)
     except Exception:  # noqa: BLE001 - fail closed, never return the raw text
         return "***REDACTED***"
+
+
+# Unregistered credential shapes (enhancedchannelmanager-f88y3.20). The
+# thresholds are DEFAULTED (PO to review); the false-positive bounds they were
+# chosen against are pinned in
+# tests/security/test_f88y3_20_journal_credential_snapshots.py.
+#
+# A URL fragment never reaches a server, so it is never part of where a URL
+# points; a long one is how an implicit-grant token or a share key travels.
+# Short fragments (``#top``, ``#L10``) are kept.
+_FRAGMENT_MASK_MIN_LENGTH = 8
+# An opaque path segment is masked only at this length or longer. An 11-character
+# random segment (the SEC-9 probe's ``/t/<token>/``) is NOT covered: at that
+# length a random token cannot be told apart from an ordinary name such as
+# ``FoxSports1HD``, and masking those would make the journal unreadable.
+_OPAQUE_SEGMENT_MIN_LENGTH = 20
+# Within such a segment, a separator-free run of at least this many characters
+# that mixes letters and digits marks it as a token rather than a slug
+# (``fox-sports-1-hd-logo-2024`` is words and numbers; a token is neither).
+_OPAQUE_RUN_MIN_LENGTH = 8
+# A pure hex segment is a digest or a key only from this length (MD5 upward);
+# shorter hex runs are ids.
+_HEX_SEGMENT_MIN_LENGTH = 32
+
+_SEGMENT_EXTENSION_RE = re.compile(r"\.[A-Za-z0-9]{1,5}\Z")
+_OPAQUE_SEGMENT_RE = re.compile(r"[A-Za-z0-9_\-~+=.]+")
+_UUID_SEGMENT_RE = re.compile(
+    r"[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}"
+)
+_HEX_SEGMENT_RE = re.compile(r"[0-9A-Fa-f]+")
+_SEGMENT_PART_SPLIT_RE = re.compile(r"[-_.~+=]")
+_LETTER_RE = re.compile(r"[A-Za-z]")
+_DIGIT_RE = re.compile(r"[0-9]")
+# A credential word, a change verb and ``to``, then the value: ``password
+# changed to X``, ``Password was reset to 'X'``, ``api key updated to X``. The
+# ``key: value`` and ``key=value`` forms are already masked by
+# ``redact_secrets``. A credential word without ``... to <value>`` (``password
+# changed``, ``token refresh every 24h``) is kept.
+_PROSE_CREDENTIAL_RE = re.compile(
+    r"(?P<lead>\b(?:password|passwd|passphrase|pwd|secret|token|api[ _-]?key)"
+    r"\s+(?:was\s+|has\s+been\s+|is\s+now\s+)?"
+    r"(?:changed|set|updated|reset|rotated)\s+to\s+)"
+    r"(?:'[^'\n]*'|\"[^\"\n]*\"|\S+)",
+    re.IGNORECASE,
+)
+
+
+def _segment_is_opaque_token(segment: str) -> bool:
+    stem = _SEGMENT_EXTENSION_RE.sub("", segment)
+    if len(stem) < _OPAQUE_SEGMENT_MIN_LENGTH:
+        return False
+    if not _OPAQUE_SEGMENT_RE.fullmatch(stem) or _UUID_SEGMENT_RE.fullmatch(stem):
+        return False
+    if _HEX_SEGMENT_RE.fullmatch(stem):
+        return len(stem) >= _HEX_SEGMENT_MIN_LENGTH
+    return any(
+        len(part) >= _OPAQUE_RUN_MIN_LENGTH
+        and _LETTER_RE.search(part) is not None
+        and _DIGIT_RE.search(part) is not None
+        for part in _SEGMENT_PART_SPLIT_RE.split(stem)
+    )
+
+
+def _mask_opaque_segment(segment: str) -> str:
+    """The sentinel in place of an opaque-token segment, keeping its file
+    extension (``<token>.png`` becomes ``***REDACTED***.png``)."""
+    if not _segment_is_opaque_token(segment):
+        return segment
+    extension = _SEGMENT_EXTENSION_RE.search(segment)
+    return REDACTION_SENTINEL + (extension.group(0) if extension else "")
+
+
+def _mask_unregistered_url_shapes(url: str) -> str:
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        return REDACTION_SENTINEL
+    if not parts.scheme or not parts.netloc:
+        return url
+    segments = parts.path.split("/")
+    masked_segments = [_mask_opaque_segment(segment) for segment in segments]
+    fragment = parts.fragment
+    if fragment != REDACTION_SENTINEL and (
+        len(fragment) >= _FRAGMENT_MASK_MIN_LENGTH or "=" in fragment
+    ):
+        fragment = REDACTION_SENTINEL
+    if masked_segments == segments and fragment == parts.fragment:
+        return url
+    return urlunsplit(
+        (parts.scheme, parts.netloc, "/".join(masked_segments), parts.query, fragment)
+    )
+
+
+def _redact_unregistered_credential_shapes(text: str) -> str:
+    """Mask secrets that no registered value or credential name identifies
+    (enhancedchannelmanager-f88y3.20): a URL fragment of
+    ``_FRAGMENT_MASK_MIN_LENGTH`` characters or more (or any carrying ``=``),
+    a URL path segment that looks like an opaque token
+    (:func:`_segment_is_opaque_token`), and a value after ``<credential word>
+    <changed|set|updated|reset|rotated> to``. The host, the other segments, a
+    segment's file extension and the query stay. Idempotent."""
+    from obfuscate import _URL_RE
+
+    if "://" in text:
+        text = _URL_RE.sub(lambda match: _mask_unregistered_url_shapes(match.group(0)), text)
+    return _PROSE_CREDENTIAL_RE.sub(
+        lambda match: match.group("lead") + REDACTION_SENTINEL, text
+    )
 
 
 _XC_PAIR_RE = re.compile(

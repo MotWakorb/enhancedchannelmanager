@@ -8,7 +8,12 @@ from sqlalchemy import Column, Integer, BigInteger, String, Text, Boolean, DateT
 from sqlalchemy import text as sa_text
 from sqlalchemy.orm import relationship
 from db_base import Base
-from credential_sentinel import ALERT_METHOD_CREDENTIAL_KEYS
+from credential_sentinel import (
+    ALERT_METHOD_CREDENTIAL_KEYS,
+    CREDENTIAL_SECRET_KEYS,
+    PROVIDER_IDENTITY_KEYS,
+    REDACTION_SENTINEL,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -114,11 +119,14 @@ class JournalEntry(Base):
         written before f88y3.14 hold raw exception text. ``description`` takes
         the full scrub on a row that can quote exception text
         (:func:`journal_entry_is_exception_derived`) and the credential-only
-        scrub otherwise, so an ordinary row keeps its clean URLs. The
-        ``error`` values of ``before_value`` / ``after_value`` always take the
-        full scrub. The one-time startup rewrite
-        (``database._migrate_scrub_legacy_journal_entries``) applied the same
-        split policy to the rows stored before it, so storage (which the
+        scrub otherwise, so an ordinary row keeps its clean URLs.
+        ``before_value`` / ``after_value`` take :func:`scrub_journal_value`:
+        the full scrub on ``error`` values, credential-named keys masked and
+        every other string credential-scrubbed (f88y3.20: rows written before
+        it stored M3U passwords and credential URLs). The one-time startup
+        rewrites (``database._migrate_scrub_legacy_journal_entries`` and
+        ``database._migrate_scrub_journal_credential_values``) applied the
+        same policy to the rows stored before them, so storage (which the
         ``search`` filter matches) and this response agree.
         """
         return {
@@ -133,11 +141,11 @@ class JournalEntry(Base):
                 self.description, self.category, self.action_type
             ),
             "before_value": (
-                scrub_stored_error_values(json.loads(self.before_value))
+                scrub_journal_value(json.loads(self.before_value))
                 if self.before_value else None
             ),
             "after_value": (
-                scrub_stored_error_values(json.loads(self.after_value))
+                scrub_journal_value(json.loads(self.after_value))
                 if self.after_value else None
             ),
             "user_initiated": self.user_initiated,
@@ -2447,6 +2455,62 @@ def scrub_stored_error_values(node):
         else scrub_stored_error_values(value)
         for key, value in node.items()
     }
+
+
+# Keys whose value is a credential wherever a journal snapshot carries them
+# (enhancedchannelmanager-f88y3.20): the backup artifact's secret and
+# provider-identity vocabulary (``username`` is an M3U / Schedules Direct
+# login) plus the short spellings providers use. Exact names, matched
+# case-insensitively: ``actor_token_id`` or ``provider_credentials_transmitted``
+# are not credentials and are kept.
+_JOURNAL_CREDENTIAL_KEYS = frozenset(
+    CREDENTIAL_SECRET_KEYS
+    | PROVIDER_IDENTITY_KEYS
+    | {"pass", "pwd", "token", "apikey", "api_token", "authorization", "cookie"}
+)
+
+
+def _is_journal_credential_entry(key, value) -> bool:
+    return (
+        isinstance(key, str)
+        and key.lower() in _JOURNAL_CREDENTIAL_KEYS
+        and value is not None
+        and value != ""
+        and not isinstance(value, bool)
+    )
+
+
+def _mask_journal_credentials(node):
+    if isinstance(node, str):
+        from log_utils import redact_stored_credentials
+
+        return redact_stored_credentials(node)
+    if isinstance(node, list):
+        return [_mask_journal_credentials(item) for item in node]
+    if isinstance(node, dict):
+        return {
+            key: REDACTION_SENTINEL if _is_journal_credential_entry(key, value)
+            else _mask_journal_credentials(value)
+            for key, value in node.items()
+        }
+    return node
+
+
+def scrub_journal_value(node):
+    """The journal ``before_value`` / ``after_value`` policy, one place for
+    every path: the write (``journal._build_journal_entry``), the one-time
+    rewrites and the API response (enhancedchannelmanager-f88y3.20).
+
+    The ``error`` / ``errors`` values take the full scrub
+    (:func:`scrub_stored_error_values`); then a credential-named key
+    (:data:`_JOURNAL_CREDENTIAL_KEYS`) has a non-empty value replaced by the
+    sentinel, and every other string goes through
+    ``log_utils.redact_stored_credentials``. ``None``, ``""`` and booleans
+    under a credential key are kept: they say a field is unset, not what it
+    holds. Keys, numbers and structure are copied unchanged, so a snapshot
+    with nothing sensitive comes back equal. Idempotent.
+    """
+    return _mask_journal_credentials(scrub_stored_error_values(node))
 
 
 # ``TaskExecution.details`` subtrees whose free text quotes failures under

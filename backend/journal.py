@@ -10,7 +10,7 @@ from sqlalchemy import func, desc
 from sqlalchemy.orm import Session
 
 from database import get_session
-from models import JournalEntry, scrub_journal_description
+from models import JournalEntry, scrub_journal_description, scrub_journal_value
 
 logger = logging.getLogger(__name__)
 
@@ -156,6 +156,10 @@ def _build_journal_entry(
     # policy the API response and the legacy rewrite use: the ``search``
     # filter matches stored text, so a raw credential here could be read back
     # one character at a time (enhancedchannelmanager-f88y3.17, SEC-9 S9-8).
+    # The snapshots take the same policy the response applies: credential keys
+    # masked and every string credential-scrubbed, whatever the caller passed
+    # (enhancedchannelmanager-f88y3.20: a router journaled a whole request body
+    # with the M3U password in it).
     return JournalEntry(
         timestamp=datetime.utcnow(),
         category=category,
@@ -163,13 +167,26 @@ def _build_journal_entry(
         entity_id=entity_id,
         entity_name=entity_name,
         description=scrub_journal_description(description, category, action_type),
-        before_value=json.dumps(before_value) if before_value else None,
-        after_value=json.dumps(after_value) if after_value else None,
+        before_value=json.dumps(scrub_journal_value(before_value)) if before_value else None,
+        after_value=json.dumps(scrub_journal_value(after_value)) if after_value else None,
         user_initiated=user_initiated,
         batch_id=_resolve_batch_id(batch_id),
         mutation_source=_resolve_mutation_source(mutation_source),
         automated_client=_resolve_automated_client(automated_client),
     )
+
+
+def allowed_fields(data: Any, keys: tuple[str, ...]) -> dict:
+    """The entries of a request body that a journal snapshot may carry.
+
+    For a router that would otherwise journal the whole body: only ``keys``
+    that are present are copied, so a credential field in the body (or one a
+    later API version adds) never reaches the journal
+    (enhancedchannelmanager-f88y3.20). A body that is not a dict gives ``{}``.
+    """
+    if not isinstance(data, dict):
+        return {}
+    return {key: data[key] for key in keys if key in data}
 
 
 def log_entries(entries: list[dict[str, Any]]) -> bool:

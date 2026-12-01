@@ -1571,6 +1571,11 @@ def _run_migrations(engine) -> None:
             # against as stored (SEC-9 S9-1); batched commits.
             _migrate_scrub_legacy_journal_entries(conn)
 
+            # And the credentials stored in journal snapshots before
+            # f88y3.20 (M3U server_url, whole PATCH bodies), under its own
+            # marker; batched commits.
+            _migrate_scrub_journal_credential_values(conn)
+
             logger.debug("[DATABASE] All migrations complete - schema is up to date")
     except Exception as e:
         logger.error("[DATABASE] Migration failed: %s", redact_exception(e))
@@ -3458,6 +3463,7 @@ def _migrate_disable_auto_creation_schedule(conn) -> None:
 
 _SCRUB_LEGACY_RETRY_ERROR_MARKER = "scrub_legacy_retry_error_f88y3_17"
 _SCRUB_LEGACY_JOURNAL_MARKER = "scrub_legacy_journal_entries_f88y3_17"
+_SCRUB_JOURNAL_CREDENTIALS_MARKER = "scrub_journal_credential_values_f88y3_20"
 _JOURNAL_REWRITE_BATCH_SIZE = 500
 
 
@@ -3508,11 +3514,68 @@ def _migrate_scrub_legacy_journal_entries(
     ``ecm_oneshot_migrations`` marker skips every later startup, and a
     missing table defers without writing it.
     """
+    from models import scrub_stored_error_values
+
+    _rewrite_journal_entries(
+        conn,
+        marker=_SCRUB_LEGACY_JOURNAL_MARKER,
+        scrub_value=scrub_stored_error_values,
+        batch_size=batch_size,
+        what="stored exception text",
+        bead="enhancedchannelmanager-f88y3.17",
+    )
+
+
+def _migrate_scrub_journal_credential_values(
+    conn, batch_size: int = _JOURNAL_REWRITE_BATCH_SIZE,
+) -> None:
+    """Rewrite the credentials out of stored journal snapshots, once
+    (enhancedchannelmanager-f88y3.20).
+
+    Before f88y3.20 the M3U account create stored its ``server_url`` with
+    ``username=`` / ``password=``, the account, EPG source and server-group
+    PATCH handlers stored the whole request body (a password change included),
+    and the EPG source create stored a credential URL. The response scrub hides
+    them, but they stay on disk, so each row stored before this pass gets the
+    write-time policy:
+    ``models.scrub_journal_value`` on ``before_value`` / ``after_value``
+    (credential-named keys masked, every string credential-scrubbed, ``error``
+    values fully scrubbed) and ``models.scrub_journal_description`` on the
+    description, which now also masks the unregistered shapes (URL fragments,
+    opaque path tokens, ``password changed to X``).
+
+    The same walk as :func:`_migrate_scrub_legacy_journal_entries` (batches of
+    ``batch_size``, only changed rows written, idempotent) under its OWN marker:
+    an install that already ran the f88y3.17 pass has that marker set, and
+    reusing it would skip this one.
+    """
+    from models import scrub_journal_value
+
+    _rewrite_journal_entries(
+        conn,
+        marker=_SCRUB_JOURNAL_CREDENTIALS_MARKER,
+        scrub_value=scrub_journal_value,
+        batch_size=batch_size,
+        what="stored credentials",
+        bead="enhancedchannelmanager-f88y3.20",
+    )
+
+
+def _rewrite_journal_entries(
+    conn, *, marker: str, scrub_value, batch_size: int, what: str, bead: str,
+) -> None:
+    """The one-shot journal rewrite walk shared by the f88y3.17 and f88y3.20
+    passes: ``description`` through ``models.scrub_journal_description``, both
+    snapshots through ``scrub_value``; ``batch_size`` rows per read and per
+    commit up to the highest id present at the start; only changed rows
+    written; the ``marker`` recorded at the end (``INSERT OR IGNORE``), and a
+    missing table defers without writing it. A snapshot that is not JSON is
+    left as it is."""
     import json
     from datetime import datetime
     from sqlalchemy import text
 
-    from models import scrub_journal_description, scrub_stored_error_values
+    from models import scrub_journal_description
 
     conn.execute(text(
         "CREATE TABLE IF NOT EXISTS ecm_oneshot_migrations ("
@@ -3520,7 +3583,7 @@ def _migrate_scrub_legacy_journal_entries(
     ))
     if conn.execute(text(
         "SELECT 1 FROM ecm_oneshot_migrations WHERE name=:n"
-    ), {"n": _SCRUB_LEGACY_JOURNAL_MARKER}).fetchone():
+    ), {"n": marker}).fetchone():
         conn.commit()
         return
     if conn.execute(text(
@@ -3539,7 +3602,7 @@ def _migrate_scrub_legacy_journal_entries(
             parsed = json.loads(value)
         except (TypeError, ValueError):
             return value
-        scrubbed = scrub_stored_error_values(parsed)
+        scrubbed = scrub_value(parsed)
         return value if scrubbed == parsed else json.dumps(scrubbed)
 
     last_id = 0
@@ -3567,13 +3630,12 @@ def _migrate_scrub_legacy_journal_entries(
         last_id = rows[-1][0]
         conn.commit()
 
-    _insert_oneshot_marker(conn, _SCRUB_LEGACY_JOURNAL_MARKER, cutoff)
+    _insert_oneshot_marker(conn, marker, cutoff)
     conn.commit()
     if rewritten:
         logger.info(
-            "[DATABASE] Scrubbed stored exception text from %d journal entr(y/ies) "
-            "(enhancedchannelmanager-f88y3.17)",
-            rewritten,
+            "[DATABASE] Scrubbed %s from %d journal entr(y/ies) (%s)",
+            what, rewritten, bead,
         )
 
 
