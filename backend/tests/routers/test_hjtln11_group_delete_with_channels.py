@@ -297,6 +297,35 @@ class TestAChannelSomeoneElseDeletedIsGone:
         assert [r["entity_id"] for r in deletes] == [11]
 
     @pytest.mark.asyncio
+    async def test_every_member_already_gone_is_logged_as_a_warning(self, async_client, caplog):
+        """All-404 is unusual enough (another client emptied the group under
+        this request) to be worth a WARNING rather than per-channel INFO."""
+        import logging
+
+        client = _client()
+
+        async def _delete_channel(channel_id):
+            client.live_group.pop(channel_id, None)
+            request = httpx.Request("DELETE", f"http://dispatcharr/api/channels/channels/{channel_id}/")
+            raise httpx.HTTPStatusError(
+                "404", request=request, response=httpx.Response(404, request=request),
+            )
+
+        client.delete_channel.side_effect = _delete_channel
+
+        with caplog.at_level(logging.WARNING, logger="channel_group_reparent"), \
+             patch("routers.channel_groups.get_client", return_value=client):
+            response = await async_client.delete(
+                f"/api/channel-groups/{GROUP_ID}", params={"delete_channels": "true"}
+            )
+
+        assert response.status_code == 200, response.text
+        assert response.json()["channels_deleted"] == 0
+        warnings = [r for r in caplog.records
+                    if r.name == "channel_group_reparent" and r.levelno == logging.WARNING]
+        assert any("already deleted" in r.getMessage() for r in warnings), caplog.text
+
+    @pytest.mark.asyncio
     async def test_any_other_member_delete_failure_still_aborts(self, async_client):
         client = _client()
 

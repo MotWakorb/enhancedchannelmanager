@@ -70,6 +70,10 @@ def account_refresh_timestamp(account: dict):
     return account.get("updated_at") or account.get("last_refresh")
 
 
+#: ``initial_last_message`` was not read, so a changed message proves nothing.
+LAST_MESSAGE_UNREAD = object()
+
+
 def refresh_is_running(account: dict) -> bool:
     """Whether this reading shows a refresh in progress."""
     return account.get("status") in REFRESH_IN_PROGRESS_STATUSES
@@ -82,6 +86,7 @@ def classify_refresh_poll(
     *,
     initial_status: Optional[str] = None,
     seen_running: bool = False,
+    initial_last_message=LAST_MESSAGE_UNREAD,
 ) -> Optional[str]:
     """One poll reading of an account under refresh: an outcome, or None to keep waiting.
 
@@ -95,15 +100,26 @@ def classify_refresh_poll(
     one: when the account was already in ``error`` before the trigger
     (``initial_status``) and this refresh has not yet been seen running
     (``seen_running``, which the caller accumulates over its readings), the
-    reading is the stale status and the wait goes on.
+    reading may be the stale status. A ``last_message`` different from the one
+    read before the trigger (``initial_last_message``) proves a new error even
+    then: Dispatcharr saves ``status`` and ``last_message`` together on every
+    error path, so a refresh that fails again inside one poll interval is
+    reported as failed at once. Only an error whose message is ALSO unchanged
+    is treated as stale, and the wait goes on.
     """
     current_updated = account_refresh_timestamp(account)
     status = account.get("status")
     still_running = status in REFRESH_IN_PROGRESS_STATUSES
     moved = bool(current_updated) and current_updated != initial_updated
+    message_changed = (
+        initial_last_message is not LAST_MESSAGE_UNREAD
+        and account.get("last_message") != initial_last_message
+    )
     if still_running:
         return None
-    if status == "error" and (moved or seen_running or initial_status != "error"):
+    if status == "error" and (
+        moved or seen_running or initial_status != "error" or message_changed
+    ):
         return REFRESH_FAILED
     if status == "error":
         return None
@@ -119,12 +135,15 @@ class RefreshWait:
     """How a wait for one account's refresh ended.
 
     ``account`` is the reading that decided it (None on a timeout or cancel);
-    ``elapsed`` is seconds since the wait began.
+    ``elapsed`` is seconds since the wait began. ``seen_running`` says whether
+    any reading showed the refresh in progress; a timeout without it is not
+    evidence that anything is still importing.
     """
 
     outcome: str
     account: Optional[dict]
     elapsed: float
+    seen_running: bool = False
 
 
 async def wait_for_refresh_completion(
@@ -136,6 +155,7 @@ async def wait_for_refresh_completion(
     poll_interval: float,
     should_stop: Optional[Callable[[], bool]] = None,
     initial_status: Optional[str] = None,
+    initial_last_message=LAST_MESSAGE_UNREAD,
 ) -> RefreshWait:
     """Poll ``account_id`` until its refresh finishes, fails, or ``max_wait`` passes.
 
@@ -149,18 +169,19 @@ async def wait_for_refresh_completion(
     while True:
         elapsed = _clock() - start
         if elapsed >= max_wait:
-            return RefreshWait(REFRESH_TIMED_OUT, None, elapsed)
+            return RefreshWait(REFRESH_TIMED_OUT, None, elapsed, seen_running)
         if should_stop is not None and should_stop():
-            return RefreshWait(REFRESH_CANCELLED, None, elapsed)
+            return RefreshWait(REFRESH_CANCELLED, None, elapsed, seen_running)
         await asyncio.sleep(poll_interval)
         account = await client.get_m3u_account(account_id)
         seen_running = seen_running or refresh_is_running(account)
         outcome = classify_refresh_poll(
             account, initial_updated, elapsed,
             initial_status=initial_status, seen_running=seen_running,
+            initial_last_message=initial_last_message,
         )
         if outcome is not None:
-            return RefreshWait(outcome, account, _clock() - start)
+            return RefreshWait(outcome, account, _clock() - start, seen_running)
 
 
 def invalidate_refreshed_stream_caches(cache=None) -> None:
@@ -611,6 +632,7 @@ class M3URefreshTask(TaskScheduler):
                         poll_interval=POLL_INTERVAL_SECONDS,
                         should_stop=lambda: self._cancel_requested,
                         initial_status=initial_account.get("status"),
+                        initial_last_message=initial_account.get("last_message"),
                     )
                     if wait.outcome == REFRESH_CANCELLED:
                         break
@@ -622,8 +644,14 @@ class M3URefreshTask(TaskScheduler):
                     if wait.outcome == REFRESH_TIMED_OUT:
                         # Change capture and the watermark are skipped: the data
                         # may be mid-refresh (review S1 on bead 3p7jg). The
-                        # whole run's watermark is held too; see below.
-                        timed_out.append(account_name)
+                        # whole run's watermark is held too, but ONLY when this
+                        # refresh was seen running: a timeout that never saw it
+                        # run (an account stuck in a stale ``error``) is just a
+                        # failure of this account, and holding the run for it
+                        # would let one dead provider suppress the pipeline for
+                        # every account, the GH #473 coupling ADR-011 removed.
+                        if wait.seen_running:
+                            timed_out.append(account_name)
                         logger.warning(
                             "[%s] Timeout waiting for %s refresh after %.0fs",
                             self.task_id, account_name, wait.elapsed,

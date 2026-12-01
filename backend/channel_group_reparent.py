@@ -311,6 +311,8 @@ async def delete_group_channels(
             log_prefix, len(members), group_id,
         )
     deleted = 0
+    attempted = 0
+    already_gone = 0
     for member in members:
         channel_id = member["id"]
         if not await _still_belongs_to_group(
@@ -318,11 +320,13 @@ async def delete_group_channels(
             assume_member_without_evidence=False, verb="delete",
         ):
             continue
+        attempted += 1
         try:
             await client.delete_channel(channel_id)
         except httpx.HTTPStatusError as exc:
             if exc.response is None or exc.response.status_code != 404:
                 raise
+            already_gone += 1
             # Another client deleted it between the re-read and this DELETE.
             # It is gone, which is what was asked for; it is not THIS run's
             # deletion, so it is neither counted nor journalled.
@@ -334,4 +338,12 @@ async def delete_group_channels(
         deleted += 1
         if on_channel_deleted is not None:
             on_channel_deleted(channel_id, member["name"], member["channel_number"])
+    if attempted and already_gone == attempted:
+        # Every DELETE found the channel gone: another client emptied this
+        # group while the request ran. Worth a human's attention.
+        logger.warning(
+            "%s All %s channel(s) of group %s were already deleted by someone "
+            "else before this request could delete them",
+            log_prefix, already_gone, group_id,
+        )
     return deleted

@@ -32,6 +32,7 @@ from tasks.m3u_refresh import (
     M3U_REFRESH_MAX_WAIT_SECONDS as _SHARED_M3U_REFRESH_MAX_WAIT_SECONDS,
     REFRESH_ASSUMED_COMPLETE,
     REFRESH_COMPLETE,
+    LAST_MESSAGE_UNREAD,
     REFRESH_FAILED,
     classify_refresh_poll,
     refresh_is_running,
@@ -333,6 +334,7 @@ def _invalidate_refreshed_stream_caches() -> None:
 
 async def _poll_m3u_refresh_completion(
     account_id: int, account_name: str, initial_updated, initial_status=None,
+    initial_last_message=LAST_MESSAGE_UNREAD,
 ):
     """
     Background task to poll Dispatcharr until M3U refresh completes.
@@ -389,6 +391,7 @@ async def _poll_m3u_refresh_completion(
             outcome = classify_refresh_poll(
                 current_account, initial_updated, elapsed,
                 initial_status=initial_status, seen_running=seen_running,
+                initial_last_message=initial_last_message,
             )
 
             if outcome is None:
@@ -1097,6 +1100,7 @@ async def refresh_m3u_account(account_id: int):
             _poll_m3u_refresh_completion(
                 account_id, account_name, initial_updated,
                 initial_status=account.get("status"),
+                initial_last_message=account.get("last_message"),
             )
         )
 

@@ -248,8 +248,13 @@ async def _run_two_accounts(outcome_by_account):
 
     async def wait(_client, account_id, _initial_updated, **_kwargs):
         outcome = outcome_by_account[account_id]
+        # "timed_out" = timed out after the refresh was seen running;
+        # "timed_out_unseen" = timed out without ever seeing it run.
+        seen_running = outcome == "timed_out"
+        if outcome == "timed_out_unseen":
+            outcome = "timed_out"
         account = _account("2026-08-02T10:01:10Z", "success") if outcome == "complete" else None
-        return RefreshWait(outcome, account, 1.0)
+        return RefreshWait(outcome, account, 1.0, seen_running=seen_running)
 
     watermark = MagicMock()
     with patch.object(task_module, "get_client", return_value=client), \
@@ -269,13 +274,24 @@ class TestTheWatermarkIsHeldWhileAnAccountMayStillBeImporting:
     completed, so one FAILED account does not suppress the run-on-refresh
     pipeline for the rest. A TIMED-OUT account is different: it may still be
     importing, and the pipeline would run against its half-imported streams.
-    So a timeout anywhere in the run holds the watermark; an error does not."""
+    So a timeout of a refresh that was SEEN RUNNING holds the watermark; an
+    error does not, and neither does a timeout that never saw the refresh run
+    (narrowed after the confirmation review: an account stuck in a stale
+    ``error`` would otherwise hold the watermark for every account while one
+    provider is down, which is the GH #473 coupling ADR-011 removed)."""
 
     @pytest.mark.asyncio
     async def test_a_timeout_holds_the_watermark_even_when_another_account_completed(self):
         result, watermark = await _run_two_accounts({1: "complete", 2: "timed_out"})
 
         watermark.assert_not_called()
+        assert result.success_count == 1 and result.failed_count == 1
+
+    @pytest.mark.asyncio
+    async def test_a_timeout_never_seen_running_follows_partial_success(self):
+        result, watermark = await _run_two_accounts({1: "complete", 2: "timed_out_unseen"})
+
+        watermark.assert_called_once()
         assert result.success_count == 1 and result.failed_count == 1
 
     @pytest.mark.asyncio
@@ -288,6 +304,99 @@ class TestTheWatermarkIsHeldWhileAnAccountMayStillBeImporting:
     async def test_all_complete_advances_the_watermark(self):
         _result, watermark = await _run_two_accounts({1: "complete", 2: "complete"})
 
+        watermark.assert_called_once()
+
+
+T_DONE = "2026-08-02T10:05:00Z"
+
+
+async def _run_dead_and_good(dead_initial, dead_reading):
+    """The confirmation reviewer's probe (``probe_h12_err_err.py``) through the
+    REAL wait loop: account 1 ("Dead") reads ``dead_reading`` on every poll,
+    account 2 ("Good") completes. Each clock read is one 5s poll interval, so
+    the 900s bound is reached without sleeping."""
+    import itertools
+    from tasks.m3u_refresh import M3URefreshTask
+    import tasks.m3u_refresh as task_module
+
+    reads = {
+        1: itertools.chain([dead_initial], itertools.repeat(dead_reading)),
+        2: iter([
+            {"id": 2, "status": "success", "updated_at": INITIAL},
+            {"id": 2, "status": "success", "updated_at": T_DONE},
+        ]),
+    }
+    polls = {1: 0, 2: 0}
+
+    def get(account_id):
+        polls[account_id] += 1
+        return dict(next(reads[account_id]))
+
+    client = MagicMock()
+    client.get_m3u_accounts = AsyncMock(return_value=[
+        {"id": 1, "name": "Dead", "is_active": True},
+        {"id": 2, "name": "Good", "is_active": True},
+    ])
+    client.get_channel_groups = AsyncMock(return_value=[])
+    client.refresh_m3u_account = AsyncMock(return_value=None)
+    client.get_m3u_account = AsyncMock(side_effect=get)
+    tick = {"t": 0.0}
+
+    def clock():
+        tick["t"] += 5.0
+        return tick["t"]
+
+    watermark = MagicMock()
+    with patch.object(task_module, "get_client", return_value=client), \
+         patch.object(task_module, "get_cache", return_value=Cache(default_ttl=300)), \
+         patch.object(task_module, "capture_m3u_changes", AsyncMock(return_value=None)), \
+         patch.object(task_module, "_advance_refresh_watermark", watermark), \
+         patch.object(task_module, "send_immediate_digest", AsyncMock()), \
+         patch.object(task_module, "_clock", side_effect=clock), \
+         patch.object(task_module.asyncio, "sleep", new=AsyncMock()):
+        result = await M3URefreshTask().execute()
+    return result, watermark, polls
+
+
+class TestAProviderThatStaysDownDoesNotHoldEveryoneElse:
+    """Confirmation review of bead hjtln.12. An account already in ``error``
+    that fails again inside one poll interval never shows ``fetching`` to the
+    poller. Every reading is the old ``error`` with the old timestamp."""
+
+    @pytest.mark.asyncio
+    async def test_the_reviewers_probe_advances_the_watermark(self):
+        """Probe shape exactly: no ``last_message`` to tell the readings apart,
+        so the dead account times out, but it was never seen running, so it is
+        a failure of that account and ADR-011 partial success applies."""
+        stale = {"id": 1, "status": "error", "updated_at": INITIAL}
+        result, watermark, _polls = await _run_dead_and_good(stale, stale)
+
+        watermark.assert_called_once()
+        assert result.details["refreshed"] == ["Good"]
+        assert result.failed_count == 1
+        assert any(e.startswith("Dead:") for e in result.details["errors"])
+
+    @pytest.mark.asyncio
+    async def test_a_changed_last_message_is_a_new_error_and_fails_quickly(self):
+        initial = {"id": 1, "status": "error", "updated_at": INITIAL,
+                   "last_message": "Error: 403 Forbidden at 09:00"}
+        reading = {"id": 1, "status": "error", "updated_at": INITIAL,
+                   "last_message": "Error: 403 Forbidden at 10:00"}
+        result, watermark, polls = await _run_dead_and_good(initial, reading)
+
+        assert polls[1] == 2  # the initial read and ONE poll, not 900s of them
+        assert result.failed_count == 1
+        assert not any("timed out" in e for e in result.details["errors"])
+        watermark.assert_called_once()
+
+    @pytest.mark.asyncio
+    async def test_an_unchanged_stale_error_times_out_but_holds_nothing(self):
+        stale = {"id": 1, "status": "error", "updated_at": INITIAL,
+                 "last_message": "Error: 403 Forbidden at 09:00"}
+        result, watermark, polls = await _run_dead_and_good(stale, stale)
+
+        assert polls[1] > 100  # waited out the bound: nothing proved a new error
+        assert any("timed out" in e for e in result.details["errors"] if e.startswith("Dead:"))
         watermark.assert_called_once()
 
 
@@ -319,3 +428,24 @@ class TestTheRouterPollerUsesTheSameErrorRule:
         assert alert.await_args.kwargs["notification_type"] == "error"
         capture.assert_not_awaited()
         watermark.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_a_stale_error_with_a_new_message_ends_the_wait(self):
+        from routers import m3u as m3u_router
+
+        reading = {"id": 1, "status": "error", "updated_at": INITIAL, "last_message": "new"}
+        client = MagicMock()
+        client.get_m3u_account = AsyncMock(return_value=reading)
+        alert = AsyncMock()
+        with patch.object(m3u_router, "get_client", return_value=client), \
+             patch.object(m3u_router, "get_cache", return_value=Cache(default_ttl=300)), \
+             patch.object(m3u_router, "send_alert", new=alert), \
+             patch.object(m3u_router, "_capture_m3u_changes_after_refresh", new=AsyncMock()), \
+             patch.object(m3u_router, "_advance_refresh_watermark", MagicMock()), \
+             patch.object(m3u_router.asyncio, "sleep", new=AsyncMock()):
+            await m3u_router._poll_m3u_refresh_completion(
+                1, "Prov", INITIAL, initial_status="error", initial_last_message="old",
+            )
+
+        assert client.get_m3u_account.await_count == 1
+        assert alert.await_args.kwargs["notification_type"] == "error"

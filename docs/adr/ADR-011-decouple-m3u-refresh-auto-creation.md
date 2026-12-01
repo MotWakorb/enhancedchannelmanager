@@ -83,12 +83,16 @@ breaker flag uses):
   batch.
 
   > **Note (2026-12-01, bead `enhancedchannelmanager-hjtln.12`, DEFAULTED, PO
-  > to review):** a *timed-out* account is not a failure in this sense. It may
-  > still be importing, so when any account in a scheduled `M3URefreshTask` run
-  > times out (900s), the run does **not** advance the watermark, even if
-  > another account completed; the next run that completes advances it. An
-  > account whose refresh ended in `error` is finished and still follows the
-  > partial-success rule above.
+  > to review):** an account whose refresh was **seen running** and then timed
+  > out (900s) is not a failure in this sense. It may still be importing, so
+  > the scheduled `M3URefreshTask` run does **not** advance the watermark, even
+  > if another account completed; the next run that completes advances it.
+  > Everything else follows the partial-success rule above: an account whose
+  > refresh ended in `error`, and an account that timed out without ever being
+  > seen running (for example one stuck in a stale `error` from an earlier
+  > refresh). Holding the run for those would let one provider that stays down
+  > suppress the pipeline for every account, the GH #473 coupling this ADR
+  > removed.
 - `last_auto_creation_consumed_refresh_at` — advanced by `AutoCreationTask` to
   the refresh value it consumed, when (and only when) it auto-fires.
 
