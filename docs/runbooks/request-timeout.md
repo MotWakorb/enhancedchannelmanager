@@ -20,7 +20,7 @@ All values are environment variables, overridable at container runtime.
 
 | Variable | Default | Meaning |
 |-|-|-|
-| `ECM_REQUEST_TIMEOUT_SECONDS` | `30` | Per-request budget. Requests exceeding this return 504 Gateway Timeout. Applies to `/api/*` except streaming/tasks/backup and Channel Pipeline execution rollback/restore-snapshot. |
+| `ECM_REQUEST_TIMEOUT_SECONDS` | `30` | Per-request budget. Requests exceeding this return 504 Gateway Timeout. Applies to `/api/*` except streaming/tasks/backup, Channel Pipeline execution rollback/restore-snapshot, and the Channel Pipeline planned-run commit (`POST /run/commit`). |
 | `ECM_LIMIT_CONCURRENCY` | `100` | Max simultaneous in-flight requests per uvicorn worker. When exceeded, uvicorn returns 503. |
 | `ECM_TIMEOUT_KEEP_ALIVE` | `30` | Seconds to hold an idle keep-alive connection open. |
 | `ECM_UVICORN_LOOP` | `asyncio` | Event loop implementation passed to uvicorn's `--loop` (whitelist: `auto`, `asyncio`, `uvloop`; anything else falls back to `asyncio` with a warning). Default is stdlib `asyncio` because uvloop 0.22.1 has open upstream issues: MagicStack/uvloop#645 (responses leaking to the wrong request under load) and #706 (segfault in FastAPI-in-container), with no fixed release (bead wadu3). Set to `uvloop` to opt back in without a rebuild. |

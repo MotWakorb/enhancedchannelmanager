@@ -2152,6 +2152,66 @@ describe('ChannelPipelineTab', () => {
       expect(screen.queryByRole('button', { name: /rollback/i })).toBeNull();
     });
 
+    // hjtln.25 (DI22-1): an abandoned run (killed mid-flight, moved there by
+    // the startup reaper) must be revertible from the UI — "restart, then roll
+    // back the abandoned run" is the documented escape for a run stuck running.
+    it('offers "Recover from snapshot" on a snapshot-backed abandoned run', async () => {
+      mockDataStore.channelPipelineExecutions.push(
+        createMockChannelPipelineExecution({ status: 'abandoned', mode: 'execute', has_snapshot: true })
+      );
+
+      renderWithProviders(<ChannelPipelineTab />);
+
+      const recover = await screen.findByRole('button', { name: /recover from snapshot/i });
+      expect(recover.title).toMatch(/interrupted/i);
+      expect(screen.queryByRole('button', { name: /rollback/i })).toBeNull();
+    });
+
+    it('offers Rollback on an abandoned run with no snapshot', async () => {
+      mockDataStore.channelPipelineExecutions.push(
+        createMockChannelPipelineExecution({ status: 'abandoned', mode: 'execute', has_snapshot: false })
+      );
+
+      renderWithProviders(<ChannelPipelineTab />);
+
+      const rollback = await screen.findByRole('button', { name: /rollback/i });
+      expect(rollback.title).toMatch(/recorded before it stopped/i);
+    });
+
+    // A capped run recorded the channels it created (and any it modified),
+    // so it reverts like a completed run.
+    it('offers "Undo this run" on a snapshot-backed capped run', async () => {
+      mockDataStore.channelPipelineExecutions.push(
+        createMockChannelPipelineExecution({ status: 'capped', mode: 'execute', has_snapshot: true })
+      );
+
+      renderWithProviders(<ChannelPipelineTab />);
+
+      expect(await screen.findByRole('button', { name: /undo this run/i })).toBeInTheDocument();
+    });
+
+    it('offers Rollback on a capped run with no snapshot', async () => {
+      mockDataStore.channelPipelineExecutions.push(
+        createMockChannelPipelineExecution({ status: 'capped', mode: 'execute', has_snapshot: false })
+      );
+
+      renderWithProviders(<ChannelPipelineTab />);
+
+      expect(await screen.findByRole('button', { name: /rollback/i })).toBeInTheDocument();
+    });
+
+    it('offers no revert on an abandoned dry run', async () => {
+      mockDataStore.channelPipelineExecutions.push(
+        createMockChannelPipelineExecution({ status: 'abandoned', mode: 'dry_run', has_snapshot: true })
+      );
+
+      renderWithProviders(<ChannelPipelineTab />);
+
+      await screen.findByRole('button', { name: /view details/i });
+      expect(screen.queryByRole('button', { name: /rollback/i })).toBeNull();
+      expect(screen.queryByRole('button', { name: /recover from snapshot|undo this run/i })).toBeNull();
+    });
+
     it('shows Rollback on a legacy no-snapshot run', async () => {
       mockDataStore.channelPipelineExecutions.push(
         createMockChannelPipelineExecution({ status: 'completed', mode: 'execute', has_snapshot: false })

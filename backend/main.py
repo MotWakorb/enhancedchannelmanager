@@ -498,6 +498,13 @@ _TIMEOUT_EXEMPT_ROUTES = (
         r"^/api/(?:channel-pipeline|auto-creation)/executions/[^/]+/"
         r"(?:rollback|restore-snapshot)$"
     )),
+    # The planned-run commit (bead hjtln.25), on both mounts. It replays every
+    # planned Dispatcharr write in the request (and its refresh phase runs an
+    # M3U refresh). Cancelled mid-replay by the budget, it had applied part of
+    # the plan, and its run row stayed 'running', which no rollback can touch
+    # (bead hjtln.22). The handler also fails the run on any other
+    # cancellation (a client disconnect), after the replay's compensation.
+    ("POST", re.compile(r"^/api/(?:channel-pipeline|auto-creation)/run/commit$")),
 )
 
 

@@ -1883,6 +1883,69 @@ def _mark_execution_failed(
         session.close()
 
 
+#: How many times a run's failed-marking is tried, and the backoff before each
+#: retry (bead hjtln.25). The write fails mostly on SQLite's "database is
+#: locked" while another writer holds the database, which clears quickly.
+_MARK_FAILED_ATTEMPTS = 4
+_MARK_FAILED_RETRY_DELAYS = (0.25, 0.5, 1.0)
+
+
+async def _mark_execution_failed_with_retry(
+    execution_id: int, error: BaseException, *,
+    partial_replay: dict | None = None, attempts_done: int = 0,
+) -> bool:
+    """``_mark_execution_failed``, retried with a short backoff.
+
+    A run left ``running`` cannot be rolled back (bead hjtln.22) until the
+    next restart abandons it, so one failed write is not the end. After
+    ``_MARK_FAILED_ATTEMPTS`` the failure is logged at WARNING and False
+    returned; this never raises. The first attempt (``attempts_done=0``)
+    runs before any await, so a cancellation cannot skip it.
+    """
+    last_error: Exception | None = None
+    for attempt in range(attempts_done, _MARK_FAILED_ATTEMPTS):
+        if attempt:
+            await asyncio.sleep(_MARK_FAILED_RETRY_DELAYS[attempt - 1])
+        try:
+            _mark_execution_failed(execution_id, error, partial_replay=partial_replay)
+            return True
+        except Exception as mark_error:  # noqa: BLE001 - retried, then logged
+            last_error = mark_error
+    logger.warning(
+        "[AUTO-CREATE] Could not mark execution %s failed after %s attempts "
+        "(%s); it stays 'running', and cannot be rolled back, until the next "
+        "restart abandons it",
+        execution_id, _MARK_FAILED_ATTEMPTS, redact_exception(last_error),
+    )
+    return False
+
+
+def _mark_execution_failed_now_or_retry(
+    execution_id: int, error: BaseException, *, partial_replay: dict | None = None,
+) -> None:
+    """Mark the run failed now, synchronously; retry in the background if that fails.
+
+    For callers that must not await: a cancelled request handler (an await
+    there may be cancelled again) and a task done-callback.
+    """
+    try:
+        _mark_execution_failed(execution_id, error, partial_replay=partial_replay)
+        return
+    except Exception as mark_error:  # noqa: BLE001 - retried below
+        logger.warning(
+            "[AUTO-CREATE] Marking execution %s failed raised (%s); retrying",
+            execution_id, redact_exception(mark_error),
+        )
+    task = asyncio.get_running_loop().create_task(
+        _mark_execution_failed_with_retry(
+            execution_id, error, partial_replay=partial_replay, attempts_done=1,
+        ),
+        name=f"auto-creation-mark-failed-exec-{execution_id}",
+    )
+    _BACKGROUND_TASKS.add(task)
+    task.add_done_callback(_BACKGROUND_TASKS.discard)
+
+
 def _supervise_background_pipeline(coro, *, execution_id: int, label: str) -> asyncio.Task:
     """Schedule a coroutine as a supervised background task.
 
@@ -1897,14 +1960,16 @@ def _supervise_background_pipeline(coro, *, execution_id: int, label: str) -> as
             logger.info("[AUTO-CREATE] Background %s execution=%s completed", label, execution_id)
         except asyncio.CancelledError:
             logger.warning("[AUTO-CREATE] Background %s execution=%s cancelled", label, execution_id)
-            _mark_execution_failed(execution_id, RuntimeError("Background task cancelled"))
+            await _mark_execution_failed_with_retry(
+                execution_id, RuntimeError("Background task cancelled"),
+            )
             raise
         except Exception as e:  # noqa: BLE001 — supervisor must catch broadly
             logger.error(
                 "[AUTO-CREATE] Background %s execution=%s failed: %s",
                 label, execution_id, redact_exception(e),
             )
-            _mark_execution_failed(execution_id, e)
+            await _mark_execution_failed_with_retry(execution_id, e)
 
     runner = _runner()
     try:
@@ -2354,9 +2419,89 @@ async def prepare_auto_creation_pipeline(request: RunPipelineRequest, _admin=Req
     return await _materialize_pipeline_plan(request, _plan_principal(_admin))
 
 
+class _CommitRun:
+    """What a ``/run/commit`` has created so far, for its failure handler."""
+
+    def __init__(self) -> None:
+        self.execution_id: int | None = None
+        self.replay_outcome = None
+
+
 @router.post("/run/commit", status_code=202)
 async def commit_auto_creation_pipeline(request: CommitPipelinePlanRequest, _admin=RequireAdminIfEnabled):
-    """Validate drift, consume once, then execute the prepared pipeline scope."""
+    """Validate drift, consume once, then execute the prepared pipeline scope.
+
+    Exempt from the request timeout (main.py ``_TIMEOUT_EXEMPT_ROUTES``, bead
+    hjtln.25). A run that ends any other way than the handled 409/424 paths,
+    including a cancelled request (a client disconnect), is marked ``failed``
+    here rather than left ``running``, which no rollback could touch until
+    the next restart (bead hjtln.22).
+    """
+    run = _CommitRun()
+    try:
+        return await _commit_planned_pipeline(request, _admin, run)
+    except HTTPException:
+        # Every HTTPException raised after the run row exists (409 drift, 424
+        # partial replay) has already marked the run failed with its evidence.
+        raise
+    except BaseException as error:
+        if run.execution_id is not None:
+            _fail_interrupted_commit(run, error)
+        raise
+
+
+def _fail_interrupted_commit(run: _CommitRun, error: BaseException) -> None:
+    """Mark a commit's run failed, after its replay compensation has finished.
+
+    Synchronous on purpose: an await in a cancelled handler can be cancelled
+    again. A row the handler already finalized (an error after its commit to
+    'completed') is left as it is; ``_mark_execution_failed`` touches only a
+    ``running`` row. When the replay's compensation task is still running
+    (the request was cancelled twice), the row stays ``running`` until it is
+    done, so a rollback (refused while running, bead hjtln.22) cannot overlap
+    the compensation's own Dispatcharr writes; a done-callback marks it then.
+    """
+    execution_id = run.execution_id
+    compensation = getattr(run.replay_outcome, "compensation", None)
+    if isinstance(error, asyncio.CancelledError):
+        error = RuntimeError(
+            "The /run/commit request was cancelled before the run finished"
+            + ("; its replay compensation ran" if compensation is not None else "")
+        )
+
+    def finalize(task) -> None:
+        partial_replay = None
+        if task is not None and not task.cancelled() and task.exception() is None:
+            partial_replay = _partial_replay_evidence(task.result())
+        _mark_execution_failed_now_or_retry(
+            execution_id, error, partial_replay=partial_replay,
+        )
+
+    if compensation is not None and not compensation.done():
+        logger.warning(
+            "[AUTO-CREATE] Commit execution=%s interrupted while its replay "
+            "compensation is still running; it is marked failed when that ends",
+            execution_id,
+        )
+        compensation.add_done_callback(finalize)
+        return
+    finalize(compensation)
+
+
+def _partial_replay_evidence(exc) -> dict:
+    """The durable record of how far a planned replay got (GH #1009)."""
+    return {
+        "failed_index": exc.failed_index,
+        "failed_write": exc.failed_write,
+        "failed_outcome": exc.failed_outcome,
+        "completed_targets": exc.completed,
+        "not_applied": exc.not_applied,
+        "pre_mutation": exc.pre_mutation,
+        "compensation_errors": exc.compensation_errors,
+    }
+
+
+async def _commit_planned_pipeline(request: CommitPipelinePlanRequest, _admin, run: _CommitRun):
     from services.mutation_plan_store import mutation_plan_store
     from services.pipeline_write_plan import (
         PipelineWritePlan, PlannedWrite, PartialReplayError, ReplayOutcome,
@@ -2425,7 +2570,10 @@ async def commit_auto_creation_pipeline(request: CommitPipelinePlanRequest, _adm
             await validate_read_set(engine.client, write_plan)
         except ValueError as exc:
             raise HTTPException(status_code=409, detail=f"pipeline state drifted: {exc}") from exc  # local-exception-text: validate_read_set names only ECM ids
-        execution_id = _create_pending_execution(mode="execute", triggered_by="api")
+        execution_id = run.execution_id = _create_pending_execution(
+            mode="execute", triggered_by="api",
+        )
+        replay_outcome = run.replay_outcome = ReplayOutcome()
         started = time.time()
         # Durable recovery evidence is committed immediately before the first
         # external write while the same planned-run lock is held.  Store both
@@ -2466,27 +2614,19 @@ async def commit_auto_creation_pipeline(request: CommitPipelinePlanRequest, _adm
         try:
             await validate_read_set(engine.client, write_plan)
         except ValueError as exc:
-            _mark_execution_failed(execution_id, exc)
+            _mark_execution_failed_now_or_retry(execution_id, exc)
             raise HTTPException(status_code=409, detail=f"pipeline state drifted: {exc}") from exc  # local-exception-text: validate_read_set names only ECM ids
         try:
             replay_options = {"read_set_validated": True}
             if any(write.event_sync for write in write_plan.writes):
                 replay_options["execution_id"] = execution_id
-            replay_outcome = ReplayOutcome()
             _, remap = await replay_write_plan(
                 engine.client, write_plan, outcome=replay_outcome, **replay_options
             )
         except PartialReplayError as exc:
-            partial_replay = {
-                "failed_index": exc.failed_index,
-                "failed_write": exc.failed_write,
-                "failed_outcome": exc.failed_outcome,
-                "completed_targets": exc.completed,
-                "not_applied": exc.not_applied,
-                "pre_mutation": exc.pre_mutation,
-                "compensation_errors": exc.compensation_errors,
-            }
-            _mark_execution_failed(execution_id, exc, partial_replay=partial_replay)
+            _mark_execution_failed_now_or_retry(
+                execution_id, exc, partial_replay=_partial_replay_evidence(exc),
+            )
             # 424 Failed Dependency, not 502 (GH #1009): the failure is ECM's
             # own, recorded on the execution row, and the body says exactly
             # what was and was not applied. A 502/504 is what proxies emit and

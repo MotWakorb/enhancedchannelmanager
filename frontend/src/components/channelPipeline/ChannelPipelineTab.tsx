@@ -26,7 +26,10 @@ import {
 import type { CircuitBreakerState } from '../../services/channelPipelineApi';
 import { useAuth } from '../../hooks/useAuth';
 import { useChannelPipelineRules } from '../../hooks/useChannelPipelineRules';
-import { useChannelPipelineExecution } from '../../hooks/useChannelPipelineExecution';
+import {
+  REVERTIBLE_EXECUTION_STATUSES,
+  useChannelPipelineExecution,
+} from '../../hooks/useChannelPipelineExecution';
 import { RuleBuilder } from './RuleBuilder';
 import { PipelineYamlEditor } from './PipelineYamlEditor';
 import { EventSyncRuleEditor } from './EventSyncRuleEditor';
@@ -1789,7 +1792,7 @@ export function ChannelPipelineTab() {
                         runs the backend requires confirm=true and 409s, so hide
                         Rollback there and leave only "Undo this run", the correct
                         full-restore action for those runs. */}
-                    {!execution.has_snapshot && (execution.status === 'completed' || execution.status === 'completed_with_errors') && execution.mode === 'execute' && (
+                    {!execution.has_snapshot && REVERTIBLE_EXECUTION_STATUSES.includes(execution.status) && execution.mode === 'execute' && (
                       <button
                         className="action-btn danger"
                         onClick={() => handleRollbackClick(execution)}
@@ -1799,6 +1802,9 @@ export function ChannelPipelineTab() {
                           "channel(s) it modified, using this run's own recorded changes. This " +
                           'run has no pre-run snapshot, so this legacy per-run undo is the only ' +
                           'restore available for it.' +
+                          (execution.status === 'abandoned'
+                            ? ' This run was interrupted, so only the changes it recorded before it stopped can be reverted.'
+                            : '') +
                           (execution.has_non_reversible_profile_changes
                             ? ' Note: channel-profile membership changed this run will NOT be restored.'
                             : '')
@@ -1811,15 +1817,17 @@ export function ChannelPipelineTab() {
                         when has_snapshot=true; hidden for dry runs, legacy runs,
                         and already-reverted executions so the operator always
                         knows what will happen. */}
-                    {execution.has_snapshot && (execution.status === 'completed' || execution.status === 'completed_with_errors' || execution.status === 'failed') && execution.mode === 'execute' && (
+                    {execution.has_snapshot && (REVERTIBLE_EXECUTION_STATUSES.includes(execution.status) || execution.status === 'failed') && execution.mode === 'execute' && (
                       <button
                         className="action-btn action-btn-revert"
                         onClick={() => handleRevertClick(execution)}
-                        aria-label={execution.status === 'failed' ? 'Recover from snapshot' : 'Undo this run'}
+                        aria-label={execution.status === 'failed' || execution.status === 'abandoned' ? 'Recover from snapshot' : 'Undo this run'}
                         title={
                           (execution.status === 'failed'
                             ? 'Recover from snapshot — this failed run may have applied some changes before it stopped. '
-                            : 'Undo this run — ') +
+                            : execution.status === 'abandoned'
+                              ? 'Recover from snapshot — this run was interrupted (abandoned at restart) and may have applied some changes before it stopped. '
+                              : 'Undo this run — ') +
                           'Restores affected channels to their exact stream state ' +
                           'from the pre-run snapshot, overwriting any changes made since ' +
                           '(including edits made after this run). Unlike Rollback, this is a ' +
@@ -1838,7 +1846,7 @@ export function ChannelPipelineTab() {
                         Failed after some changes may have been applied; snapshot recovery is available.
                       </span>
                     )}
-                    {!execution.has_snapshot && execution.mode === 'execute' && (execution.status === 'completed' || execution.status === 'completed_with_errors') && (
+                    {!execution.has_snapshot && execution.mode === 'execute' && REVERTIBLE_EXECUTION_STATUSES.includes(execution.status) && (
                       <span
                         className="execution-no-snapshot"
                         title="No pre-run snapshot — only legacy rollback is available for this run"
