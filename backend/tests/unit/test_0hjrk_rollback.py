@@ -21,7 +21,12 @@ Two behaviors are pinned here:
 import asyncio
 from unittest.mock import MagicMock, AsyncMock, patch
 
+import pytest
+
 from channel_pipeline_engine import ChannelPipelineEngine
+
+# These runs journaled no stream changes (bead hjtln.9 review F2).
+pytestmark = pytest.mark.usefixtures("empty_stream_journal")
 
 
 def _route_rollback_queries(mock_session, mock_execution):

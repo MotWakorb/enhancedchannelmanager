@@ -5,7 +5,7 @@ import inspect
 import os
 import sys
 from pathlib import Path
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from sqlalchemy import create_engine
@@ -164,6 +164,25 @@ def telemetry_clock():
     behavior the existing assertions encode. See ``auto_advancing_clock``.
     """
     return auto_advancing_clock(10.0)
+
+
+@pytest.fixture
+def empty_stream_journal():
+    """A readable, empty stream journal for the channel pipeline rollback.
+
+    Bead hjtln.9 review F2: the legacy (no-snapshot) rollback reads the
+    run's ``merge_stream`` / ``remove_stream`` journal before any write and
+    refuses when it cannot. Rollback tests that model runs with no journaled
+    stream changes, and never set up the journal database, used to pass
+    because that read failed silently. They opt in to this fixture, which
+    states their precondition explicitly. A test that journals rows patches
+    ``journal.get_entries`` itself, which takes precedence.
+    """
+    with patch(
+        "channel_pipeline_engine.journal.get_entries",
+        return_value={"results": [], "count": 0},
+    ):
+        yield
 
 
 @pytest.fixture(scope="function")

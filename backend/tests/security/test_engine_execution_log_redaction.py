@@ -37,6 +37,9 @@ from models import (
     scrub_execution_payloads,
 )
 
+# Rollbacks here journal no stream changes (bead hjtln.9 review F2).
+pytestmark = pytest.mark.usefixtures("empty_stream_journal")
+
 XC_USER = "synthetic-xc-user-xaydx-41b0"
 XC_PASS = "synthetic-xc-pass-xaydx-9c3e"
 PROVIDER_HOST = "synthetic-provider-xaydx.invalid"

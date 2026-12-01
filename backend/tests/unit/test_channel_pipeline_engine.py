@@ -30,6 +30,9 @@ from config import DispatcharrSettings
 from smart_sort_evaluator import PointRule
 from stream_prober import _prober_stream_facts, smart_sort_streams
 
+# Rollbacks here journal no stream changes (bead hjtln.9 review F2).
+pytestmark = pytest.mark.usefixtures("empty_stream_journal")
+
 
 class TestChannelPipelineEngineInit:
     """Tests for ChannelPipelineEngine initialization."""

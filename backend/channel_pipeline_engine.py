@@ -1256,6 +1256,29 @@ class ChannelPipelineEngine:
                     ),
                 }
 
+            # Read the run's stream journal ONCE, before any write (bead
+            # hjtln.9 review F2). The journal is the only record of the streams
+            # a planned run removed. If it cannot be read in full, refuse:
+            # nothing has been written, the run stays re-runnable, and no
+            # removal is silently left out of a "rolled_back" run.
+            # DEFAULTED (PO to review): refuse rather than roll back and
+            # report the removals as unknown.
+            journal_changes = self._journal_stream_changes(execution_id)
+            if journal_changes is None:
+                logger.warning(
+                    "[AUTO-CREATE-ENGINE] Refusing rollback of execution %s: "
+                    "its stream journal could not be read in full",
+                    execution_id,
+                )
+                return {
+                    "success": False,
+                    "error": (
+                        f"The stream journal for execution {execution_id} could "
+                        f"not be read in full, so the streams the run removed "
+                        f"are unknown. Nothing was changed; retry the rollback."
+                    ),
+                }
+
             # Rollback created entities (in reverse order)
             for entity in reversed(created):
                 await self._rollback_created_entity(entity)
@@ -1270,21 +1293,23 @@ class ChannelPipelineEngine:
             # entries for the batch (legacy runs), handled is False and we fall
             # back to the snapshot restore.
             # Streams the run removed that could not be put back (bead hjtln.9).
+            # Channels this rollback just deleted (review S3): their numbers
+            # are neither checked nor reported, and their stream lists are not
+            # touched (hjtln.9 review F6).
+            deleted_channel_ids = {
+                entity.get("id") for entity in created
+                if entity.get("type") == "channel"
+            }
             streams_not_restored: list[dict] = []
             handled, _surgical_touched = await self._journal_driven_unmerge(
                 execution_id, report=streams_not_restored,
+                changes=journal_changes, skip_channel_ids=deleted_channel_ids,
             )
 
             # Channel numbers this undo left as found because the channel was
             # no longer on the number the run wrote, or could not be read
             # (bead wbqlf). entities_restored counts only restore writes that
             # landed (review W2 and S2).
-            # Channels this rollback just deleted (review S3): their numbers
-            # are neither checked nor reported.
-            deleted_channel_ids = {
-                entity.get("id") for entity in created
-                if entity.get("type") == "channel"
-            }
             skipped_number_restores: list[dict] = []
             restored_count = 0
             if handled:
@@ -1387,6 +1412,7 @@ class ChannelPipelineEngine:
                 # journal's remove_stream rows can (bead hjtln.9).
                 restored_count += await self._journal_driven_readd(
                     execution_id, report=streams_not_restored,
+                    changes=journal_changes, skip_channel_ids=deleted_channel_ids,
                 )
             skipped_number_restores = self._one_skip_per_channel(skipped_number_restores)
 
@@ -7463,22 +7489,26 @@ class ChannelPipelineEngine:
             result.insert(position, sid)
         return result + [sid for sid in tail if sid not in result]
 
-    def _journal_stream_changes(self, execution_id: int) -> Optional[dict]:
-        """A run's NET stream changes per channel, from its journal.
+    #: Rows per journal page when reading a run's stream journal.
+    _JOURNAL_PAGE_SIZE = 1000
 
-        Reads the batch's ``merge_stream`` and ``remove_stream`` rows and
-        replays them in the order they were written, so a stream the run
-        added and later removed (or removed and later added back) nets to no
-        change (bead hjtln.9). Returns None when either read fails, else
-        ``{"has_merge_rows": bool, "channels": {channel_id: {"name",
-        "added": set, "removed": [ids in removal order], "order": {sid:
-        ordered list it was removed from}}}}``.
+    def _read_journal_batch(self, execution_id: int, action_type: str) -> Optional[list]:
+        """Every ``action_type`` journal row of the run, or None (review F1).
+
+        ``journal.get_entries`` pages newest first, so reading only page 1
+        drops a large run's OLDEST rows. Pages are read until ``count`` rows
+        are in hand. A read that raises, a page that comes back empty or
+        malformed before ``count`` is reached, or a total that does not
+        match ``count`` means the set is not known in full: None, which the
+        callers treat as unreadable, as the coverage check does.
         """
-        rows: list = []
-        for action_type in ("merge_stream", "remove_stream"):
+        collected: list = []
+        seen_ids: set = set()
+        page_number = 1
+        while True:
             try:
                 page = journal.get_entries(
-                    page=1, page_size=1000,
+                    page=page_number, page_size=self._JOURNAL_PAGE_SIZE,
                     action_type=action_type,
                     batch_id=str(execution_id),
                 )
@@ -7488,7 +7518,54 @@ class ChannelPipelineEngine:
                     "of execution %s: %s", execution_id, redact_log_diagnostic(str(e)),
                 )
                 return None
-            for entry in page.get("results", []) if isinstance(page, dict) else []:
+            if not isinstance(page, dict):
+                return None
+            results = page.get("results") or []
+            before_page = len(collected)
+            for entry in results:
+                entry_id = entry.get("id")
+                if entry_id is not None:
+                    if entry_id in seen_ids:
+                        continue
+                    seen_ids.add(entry_id)
+                collected.append(entry)
+            if "count" not in page:
+                # A reader without a total (test doubles): one page is all.
+                return collected
+            total = page.get("count")
+            if not isinstance(total, int) or len(collected) > total:
+                return None
+            if len(collected) == total:
+                return collected
+            if len(collected) == before_page:
+                # An empty page, or one repeating rows already read, before
+                # the total is reached: the set cannot be completed.
+                logger.warning(
+                    "[AUTO-CREATE-ENGINE] Journal for execution %s ended at %d of "
+                    "%d %s rows; treating it as unreadable",
+                    execution_id, len(collected), total, action_type,
+                )
+                return None
+            page_number += 1
+
+    def _journal_stream_changes(self, execution_id: int) -> Optional[dict]:
+        """A run's NET stream changes per channel, from its journal.
+
+        Reads the batch's ``merge_stream`` and ``remove_stream`` rows and
+        replays them in the order they were written, so a stream the run
+        added and later removed (or removed and later added back) nets to no
+        change (bead hjtln.9). Every page is read (review F1). Returns None
+        when either set cannot be read in full, else
+        ``{"has_merge_rows": bool, "channels": {channel_id: {"name",
+        "added": set, "removed": [ids in removal order], "order": {sid:
+        ordered list it was removed from}}}}``.
+        """
+        rows: list = []
+        for action_type in ("merge_stream", "remove_stream"):
+            entries = self._read_journal_batch(execution_id, action_type)
+            if entries is None:
+                return None
+            for entry in entries:
                 # The row's own type wins over the query that returned it.
                 if entry.get("action_type", action_type) == action_type:
                     rows.append((action_type, entry))
@@ -7533,6 +7610,7 @@ class ChannelPipelineEngine:
 
     async def _apply_journal_stream_changes(
         self, changes: dict, report: Optional[list],
+        skip_channel_ids: frozenset | set = frozenset(),
     ) -> int:
         """Undo a run's net stream changes on each channel's LIVE list.
 
@@ -7542,10 +7620,14 @@ class ChannelPipelineEngine:
         cannot be put back (the whole write would be rejected): it is left
         out and appended to ``report`` with reason ``stream_deleted``. Other
         streams not put back are reported as ``stream_lookup_failed`` or
-        ``restore_failed``. Returns the number of channels written.
+        ``restore_failed``. Channels in ``skip_channel_ids`` were created by
+        the run and deleted by this rollback: they are not touched or
+        reported (review F6). Returns the number of channels written.
         """
         channels_touched = 0
         for channel_id, change in changes["channels"].items():
+            if channel_id in skip_channel_ids:
+                continue
             added = change["added"]
             removed = change["removed"]
             if not added and not removed:
@@ -7622,30 +7704,38 @@ class ChannelPipelineEngine:
 
     async def _journal_driven_unmerge(
         self, execution_id: int, report: Optional[list] = None,
+        changes: Optional[dict] = None,
+        skip_channel_ids: frozenset | set = frozenset(),
     ) -> tuple[bool, int]:
         """Surgically un-merge a run's fuzzy stream merges (jnzst Q4).
 
         Reads every ``merge_stream`` and ``remove_stream`` journal entry
-        tagged ``batch_id=str(execution_id)`` and, on each channel's CURRENT
-        live stream list, removes ONLY the streams the run added and puts
-        back the streams it removed in their original place (bead hjtln.9),
+        tagged ``batch_id=str(execution_id)`` (or uses ``changes``, the
+        caller's own read of them) and, on each channel's CURRENT live stream
+        list, removes ONLY the streams the run added and puts back the
+        streams it removed in their original place (bead hjtln.9),
         preserving streams a concurrent edit added after the run. This is the
         un-clobbering alternative to the snapshot restore in
         ``_rollback_modified_entity``. Streams that could not be put back
-        are appended to ``report``.
+        are appended to ``report``; channels in ``skip_channel_ids`` are left
+        alone.
 
         Returns ``(handled, channels_touched)``. ``handled`` is False when no
         merge journal entries exist for the batch, or the journal cannot be
-        read (caller falls back to the snapshot restore and then
-        :meth:`_journal_driven_readd`).
+        read in full (the caller falls back to the snapshot restore).
         """
-        changes = self._journal_stream_changes(execution_id)
+        if changes is None:
+            changes = self._journal_stream_changes(execution_id)
         if changes is None or not changes["has_merge_rows"]:
             return False, 0
-        return True, await self._apply_journal_stream_changes(changes, report)
+        return True, await self._apply_journal_stream_changes(
+            changes, report, skip_channel_ids,
+        )
 
     async def _journal_driven_readd(
         self, execution_id: int, report: Optional[list] = None,
+        changes: Optional[dict] = None,
+        skip_channel_ids: frozenset | set = frozenset(),
     ) -> int:
         """Put back the streams a run removed, when it merged none (bead hjtln.9).
 
@@ -7653,13 +7743,18 @@ class ChannelPipelineEngine:
         stream removal is recorded on the STREAM (no channel id), which that
         restore cannot write; the journal's ``remove_stream`` rows name the
         channel. Re-adds are idempotent: a stream already back is skipped.
-        Returns the number of channels written; 0 when the journal cannot be
-        read.
+        Returns the number of channels written. The legacy rollback reads the
+        journal before any write and refuses when it cannot (review F2), so
+        it always passes ``changes``; a standalone call whose read fails
+        writes nothing and returns 0.
         """
-        changes = self._journal_stream_changes(execution_id)
+        if changes is None:
+            changes = self._journal_stream_changes(execution_id)
         if changes is None:
             return 0
-        return await self._apply_journal_stream_changes(changes, report)
+        return await self._apply_journal_stream_changes(
+            changes, report, skip_channel_ids,
+        )
 
 
 # =============================================================================

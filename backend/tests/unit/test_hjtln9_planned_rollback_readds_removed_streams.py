@@ -13,7 +13,7 @@ written by the real ``journal_entries_for_plan`` / ``journal.log_entries`` into
 the test database. Only Dispatcharr is faked.
 """
 from datetime import datetime
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 
 import pytest
 from sqlalchemy.orm import sessionmaker
@@ -43,10 +43,15 @@ class FakeDispatcharr:
         self.update_channel = AsyncMock(side_effect=self._update)
         self.get_channel = AsyncMock(side_effect=self._get)
         self.get_streams_by_ids = AsyncMock(side_effect=self._by_ids)
-        self.delete_channel = AsyncMock()
+        self.delete_channel = AsyncMock(side_effect=self._delete)
         self.delete_channel_group = AsyncMock()
 
+    async def _delete(self, cid):
+        self.channels.pop(cid, None)
+
     async def _get(self, cid):
+        if cid not in self.channels:
+            raise RuntimeError(f"404 channel {cid} not found")
         return {"id": cid, "name": f"ch-{cid}", "streams": list(self.channels[cid])}
 
     async def _update(self, cid, payload):
@@ -60,7 +65,7 @@ class FakeDispatcharr:
         return [{"id": s, "name": f"s{s}"} for s in ids if s in self.existing_streams]
 
 
-def _commit_planned_run(db, writes, before_streams, modified_entities):
+def _commit_planned_run(db, writes, before_streams, modified_entities, created_entities=()):
     """Record a committed planned run with no snapshot, journaled as
     /run/commit journals it."""
     session = db()
@@ -69,7 +74,7 @@ def _commit_planned_run(db, writes, before_streams, modified_entities):
             mode="execute", triggered_by="api", status="completed",
             started_at=datetime.utcnow(), completed_at=datetime.utcnow(),
         )
-        execution.set_created_entities([])
+        execution.set_created_entities(list(created_entities))
         execution.set_modified_entities(modified_entities)
         session.add(execution)
         session.commit()
@@ -210,6 +215,118 @@ class TestRollbackReaddsRemovedStreams:
         await ChannelPipelineEngine(client).rollback_execution(execution_id)
 
         assert client.channels[CHANNEL] == [10, 30, 20]
+
+
+class TestReviewFindings:
+    """Data-integrity review of hjtln.9 (REQUEST CHANGES, F1/F2/F4/F6)."""
+
+    @pytest.mark.asyncio
+    async def test_f1_every_journal_page_is_read(self, db):
+        """1001 merge rows overflow one 1000-row page; get_entries pages
+        newest first, so page 1 alone drops the oldest row: the merge that
+        added 5000, which a later write then removed. Read alone, the remove
+        row looks like a removal of a pre-run stream and 5000 is put back."""
+        added = list(range(5000, 6001))  # 1001 streams
+        execution_id = _commit_planned_run(
+            db, writes=[[1] + added, [1] + added[1:]], before_streams=[1],
+            modified_entities=_merge_entity([1]),
+        )
+        client = FakeDispatcharr({CHANNEL: [1] + added[1:]}, existing_streams=set([1] + added))
+
+        result = await ChannelPipelineEngine(client).rollback_execution(execution_id)
+
+        assert result["success"] is True
+        assert client.channels[CHANNEL] == [1]
+        assert result["streams_not_restored"] == []
+
+    @pytest.mark.asyncio
+    async def test_f1_a_journal_that_cannot_be_read_in_full_refuses(self, db):
+        """A page that comes back short of ``count`` leaves the set unknown."""
+        execution_id = _commit_planned_run(
+            db, writes=[[10, 40]], before_streams=[10, 20],
+            modified_entities=_merge_entity([10, 20]),
+        )
+        client = FakeDispatcharr({CHANNEL: [10, 40]}, existing_streams={10, 20, 40})
+        real = journal.get_entries
+
+        def short(*args, **kwargs):
+            page = real(*args, **kwargs)
+            return {**page, "count": page["count"] + 1}
+
+        with patch.object(journal, "get_entries", side_effect=short):
+            result = await ChannelPipelineEngine(client).rollback_execution(execution_id)
+
+        assert result["success"] is False
+        assert "journal" in result["error"].lower()
+        client.update_channel.assert_not_awaited()
+        assert _status(db, execution_id) == "completed"
+
+    @pytest.mark.asyncio
+    async def test_f2_an_unreadable_journal_refuses_before_any_write(self, db):
+        """DEFAULTED (PO to review): refuse, leaving the run re-runnable,
+        rather than mark it rolled back with its removals unknown."""
+        execution_id = _commit_planned_run(
+            db, writes=[[10, 30]], before_streams=[10, 20, 30],
+            modified_entities=[{"type": "stream", "id": 20, "name": "s20",
+                                "previous": {"streams": [10, 20, 30]}}],
+        )
+        client = FakeDispatcharr({CHANNEL: [10, 30]}, existing_streams={10, 20, 30})
+        real = journal.get_entries
+
+        def flaky(*args, **kwargs):
+            if kwargs.get("action_type") == "remove_stream":
+                raise RuntimeError("db locked")
+            return real(*args, **kwargs)
+
+        with patch.object(journal, "get_entries", side_effect=flaky):
+            result = await ChannelPipelineEngine(client).rollback_execution(execution_id)
+
+        assert result["success"] is False
+        assert "journal" in result["error"].lower()
+        client.update_channel.assert_not_awaited()
+        client.delete_channel.assert_not_awaited()
+        assert _status(db, execution_id) == "completed"
+
+        # Once the journal reads again, the same rollback succeeds.
+        result = await ChannelPipelineEngine(client).rollback_execution(execution_id)
+        assert result["success"] is True
+        assert client.channels[CHANNEL] == [10, 20, 30]
+
+    @pytest.mark.asyncio
+    async def test_f4_merge_remove_merge_of_one_new_stream_is_undone(self, db):
+        """Stream 11 was not on the channel before the run; the run added it,
+        removed it, and added it again. Net: added, so rollback removes it.
+        Replayed out of write order (newest-first query order) the add and
+        the remove cancel and 11 is left on the channel."""
+        execution_id = _commit_planned_run(
+            db, writes=[[10, 11], [10], [10, 11]], before_streams=[10],
+            modified_entities=_merge_entity([10]),
+        )
+        client = FakeDispatcharr({CHANNEL: [10, 11]}, existing_streams={10, 11})
+
+        result = await ChannelPipelineEngine(client).rollback_execution(execution_id)
+
+        assert result["success"] is True
+        assert client.channels[CHANNEL] == [10]
+
+    @pytest.mark.asyncio
+    async def test_f6_a_channel_the_rollback_deleted_is_not_reported(self, db):
+        """The run created channel 3 and later detached a stream from it.
+        The rollback deletes the channel, so there is nothing to put back
+        and no restore_failed to report."""
+        execution_id = _commit_planned_run(
+            db, writes=[[10]], before_streams=[10, 15],
+            modified_entities=_merge_entity([10, 15]),
+            created_entities=[{"type": "channel", "id": CHANNEL, "name": f"ch-{CHANNEL}"}],
+        )
+        client = FakeDispatcharr({CHANNEL: [10]}, existing_streams={10, 15})
+
+        result = await ChannelPipelineEngine(client).rollback_execution(execution_id)
+
+        assert result["success"] is True
+        client.delete_channel.assert_awaited_once_with(CHANNEL)
+        assert result["streams_not_restored"] == []
+        client.get_streams_by_ids.assert_not_awaited()
 
 
 def test_the_remove_row_records_the_order_it_removed_from():

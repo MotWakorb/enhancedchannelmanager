@@ -37,6 +37,9 @@ import database
 from channel_pipeline_engine import ChannelPipelineEngine
 from models import ChannelPipelineExecution, ChannelPipelineSnapshot
 
+# Rollbacks here journal no stream changes (bead hjtln.9 review F2).
+pytestmark = pytest.mark.usefixtures("empty_stream_journal")
+
 
 @pytest.fixture()
 def db_session_factory():
