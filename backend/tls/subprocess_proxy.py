@@ -70,8 +70,12 @@ _FORWARD_ALLOWLIST = [
     # one-revert-per-execution claim (_REVERTS_IN_PROGRESS in
     # channel_pipeline_engine) is in-process, so every revert must run in
     # main, or an HTTPS rollback could overlap an HTTP one. Both mounts.
-    ("POST", re.compile(r"^/api/channel-pipeline/executions/\d+/(?:rollback|restore-snapshot)$")),
-    ("POST", re.compile(r"^/api/auto-creation/executions/\d+/(?:rollback|restore-snapshot)$")),
+    # The id segment is [^/]+, Starlette's own match for a {param}: FastAPI
+    # reads "+12", "12.0", "1_2" and " 12" as the int 12, and \d+ would let
+    # those run here against this process's claim set (review DI20-7).
+    # Over-forwarding a non-int id is harmless: main answers 404/422.
+    ("POST", re.compile(r"^/api/channel-pipeline/executions/[^/]+/(?:rollback|restore-snapshot)$")),
+    ("POST", re.compile(r"^/api/auto-creation/executions/[^/]+/(?:rollback|restore-snapshot)$")),
     # Task run AND cancel — both must hit the SAME (main) engine, else a
     # forwarded run cannot be cancelled from HTTPS (per-process _active_tasks).
     ("POST", re.compile(r"^/api/tasks/[^/]+/run$")),

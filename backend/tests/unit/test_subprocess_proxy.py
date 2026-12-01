@@ -186,7 +186,21 @@ def test_allowlist_forwards_rollback_and_restore_on_both_mounts(path):
     assert _should_forward("POST", path)
     assert not _should_forward("GET", path)
     assert not _should_forward("POST", path + "/extra")
-    assert not _should_forward("POST", path.replace("/12/", "/abc/"))
+
+
+# FastAPI parses ``execution_id: int`` from each of these as 12. Starlette
+# hands the middleware the percent-decoded path, so ``%2012`` arrives as
+# `` 12`` and ``12%20`` as ``12 `` (review DI20-7).
+_INT_LOOKALIKE_IDS = ["+12", "12.0", "1_2", " 12", "12 "]
+
+
+@pytest.mark.parametrize("execution_id", _INT_LOOKALIKE_IDS)
+@pytest.mark.parametrize("mount", ["channel-pipeline", "auto-creation"])
+@pytest.mark.parametrize("action", ["rollback", "restore-snapshot"])
+def test_every_id_fastapi_reads_as_an_int_is_forwarded(execution_id, mount, action):
+    path = f"/api/{mount}/executions/{execution_id}/{action}"
+    assert _should_forward("POST", path)
+    assert not _should_forward("POST", path + "/extra")
 
 
 @pytest.mark.parametrize("path", _REVERT_ROUTES)
