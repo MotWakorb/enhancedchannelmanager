@@ -26,6 +26,8 @@ def redact_media_diagnostic(text: str, api_key: str) -> str:
     Header dumps are untrusted: discard the rest of their physical line, not
     just the first word (MediaBrowser carries quoted token parameters). Short
     keys are covered structurally, never swept out of unrelated prose.
+    Process-registered credentials are swept last, as ``redact_log_diagnostic``
+    sweeps them.
     """
     text = _MEDIA_HEADER.sub(lambda match: match[1] + REDACTED, text)
     if len(api_key) >= 4:
@@ -42,9 +44,31 @@ def redact_media_diagnostic(text: str, api_key: str) -> str:
     text = obfuscate_text(text, secrets=frozenset({api_key}) - {""})
     # The shared Authorization sweep otherwise consumes subsequent traceback
     # lines as part of an unquoted header. Keep that sweep line-local here.
-    return "\n".join(
+    text = "\n".join(
         redact_secret_values(line, (api_key,)) for line in text.split("\n")
     )
+    return _sweep_registered_values(text)
+
+
+def _sweep_registered_values(text: str) -> str:
+    """Remove every process-registered credential spelling, as
+    ``redact_log_diagnostic`` does, with the same minimum length (shorter values
+    are left to the structural rules so ids and numbers survive).
+
+    The log guards count ``redact_media_diagnostic`` as a full redactor, so it
+    must not miss a secret some other subsystem registered
+    (enhancedchannelmanager-f88y3.13, review item S7-6). Fails closed.
+    """
+    try:
+        from log_utils import get_registered_sensitive_value_forms
+        from obfuscate import _MIN_LITERAL_SWEEP_LENGTH
+
+        for form in get_registered_sensitive_value_forms():
+            if len(form) >= _MIN_LITERAL_SWEEP_LENGTH:
+                text = text.replace(form, REDACTED)
+        return text
+    except Exception:  # noqa: BLE001 - a diagnostic must fail closed, not leak
+        return REDACTED
 
 
 def media_connection_error(exc: Exception, api_key: str) -> str:

@@ -100,6 +100,7 @@ from typing import NamedTuple, Optional, Type
 import journal
 import journal_residue
 import observability
+from log_utils import redact_exception, redact_exception_text
 from services.notification_service import create_notification_internal
 from task_scheduler import ScheduleConfig, ScheduleType, TaskResult, TaskScheduler
 
@@ -224,7 +225,9 @@ def _bump_sync_metric(result: str, sync_target_id: Optional[int]) -> None:
             else "unknown",
         ).inc()
     except Exception as e:  # pragma: no cover — metrics best-effort
-        logger.warning("[DBAS_SYNC] Failed to increment sync_runs_total: %s", e)
+        logger.warning(
+            "[DBAS_SYNC] Failed to increment sync_runs_total: %s", redact_exception_text(e)
+        )
 
 
 class SyncCounts(NamedTuple):
@@ -490,7 +493,7 @@ class DbasSyncTask(TaskScheduler):
                 captured_version=self.cloud_credential_version,
             )
         except Exception as e:  # noqa: BLE001 - any sync error is a sanitized failure
-            logger.exception("[DBAS_SYNC] Sync run failed: %s", e)
+            logger.error("[DBAS_SYNC] Sync run failed: %s", redact_exception(e))
             return self._fail(started_at, "Sync failed during execution", error=str(e))
         finally:
             session.close()
@@ -578,7 +581,7 @@ class DbasSyncTask(TaskScheduler):
                 log_tag="DBAS_SYNC",
             )
         except Exception as e:  # pragma: no cover — journal best-effort
-            logger.warning("[DBAS_SYNC] Failed to journal skip: %s", e)
+            logger.warning("[DBAS_SYNC] Failed to journal skip: %s", redact_exception_text(e))
         try:
             await create_notification_internal(
                 notification_type="warning",
@@ -590,7 +593,9 @@ class DbasSyncTask(TaskScheduler):
                 send_alerts=True,
             )
         except Exception as e:  # pragma: no cover — notification best-effort
-            logger.warning("[DBAS_SYNC] Failed to emit skip notification: %s", e)
+            logger.warning(
+                "[DBAS_SYNC] Failed to emit skip notification: %s", redact_exception_text(e)
+            )
 
     # ------------------------------------------------------------------
     # Report -> tri-state TaskResult (mirror DbasRestoreTask result shaping).
@@ -1116,7 +1121,9 @@ def remove_sync_target_task(target_id: int) -> None:
         logger.info("[DBAS_SYNC] Removed sync task %s (target deleted)", task_id)
     except Exception as e:
         session.rollback()
-        logger.warning("[DBAS_SYNC] Failed to prune rows for %s: %s", task_id, e)
+        logger.warning(
+            "[DBAS_SYNC] Failed to prune rows for %s: %s", task_id, redact_exception_text(e)
+        )
     finally:
         session.close()
 
@@ -1272,4 +1279,6 @@ def register_sync_target_tasks() -> None:
                     task_id,
                 )
     except Exception as e:  # pragma: no cover — must never break startup
-        logger.exception("[DBAS_SYNC] Failed to register sync target tasks: %s", e)
+        logger.error(
+            "[DBAS_SYNC] Failed to register sync target tasks: %s", redact_exception(e)
+        )

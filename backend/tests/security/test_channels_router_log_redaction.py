@@ -22,7 +22,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from log_utils import register_sensitive_values
-from tests.security._exception_text_ast import Module, is_logger
+from tests.security._exception_text_ast import Module
 
 REGISTERED = "Reg1steredSecret-3hob5-9f2a"
 CAUSE_REGISTERED = "Reg1steredCause-3hob5-41dd"
@@ -247,15 +247,17 @@ def _raw_exception_log_calls(source: str) -> list[str]:
     an exception expression as a bare argument, or exception text rendered in
     any argument (``str()``/``repr()``, an f-string, ``%``, ``.format``).
 
-    Receivers are ``logger``, ``log``, ``logging`` and ``self.logger``-style
-    attributes; exception expressions include ``e.args``, ``e.__cause__`` and
-    a name re-bound from ``e`` (see ``_exception_text_ast``, widened by the
-    f88y3.5 security review)."""
+    Receivers are any logger (``logger``-ish names, ``self._log``, a name
+    assigned from ``logging.getLogger(...)``, the call itself); exception
+    expressions include ``e.args``, ``e.__cause__``, a name re-bound from
+    ``e`` and ``sys.exc_info()[1]`` (see ``_exception_text_ast``, widened by
+    the f88y3.5 security review and by f88y3.13). f88y3.13 also reports an
+    exception WRAPPED in a container argument (``[e]``, ``extra={"e": e}``)
+    and a TEXT name (``msg = str(e)``) logged later."""
     module = Module(source)
     offenders = []
     for node in ast.walk(module.tree):
-        if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
-                and is_logger(node.func.value)):
+        if not module.is_logger_call(node):
             continue
         if node.func.attr == "exception":
             offenders.append(f"{node.lineno}: {ast.unparse(node.func)}")
@@ -264,16 +266,25 @@ def _raw_exception_log_calls(source: str) -> list[str]:
         bound = module.bound_at(node)
         # Every positional argument, the message included: ``logger.error(e)``
         # logs the exception's text as surely as ``logger.error("%s", e)``
-        # (f88y3.12 security review). Likewise the ``msg=`` keyword.
+        # (f88y3.12 security review). Likewise the ``msg=`` keyword, and any
+        # other keyword (``extra=e``) but ``exc_info``, reported above.
         for arg in node.args:
             if module.is_exception_expr(arg, bound):
                 offenders.append(f"{node.lineno}: bare {ast.unparse(arg)}")
-        for kw in node.keywords:
-            if kw.arg == "msg" and module.is_exception_expr(kw.value, bound):
-                offenders.append(f"{node.lineno}: msg={ast.unparse(kw.value)}")
-        for arg in node.args:
-            for _lineno, label in module.unsafe_renderings(arg):
+        keywords = [kw for kw in node.keywords if kw.arg != "exc_info"]
+        for kw in keywords:
+            if module.is_exception_expr(kw.value, bound):
+                offenders.append(f"{node.lineno}: {kw.arg}={ast.unparse(kw.value)}")
+        values = [*node.args, *(kw.value for kw in keywords)]
+        for value in values:
+            for _lineno, label in module.unsafe_renderings(value):
                 offenders.append(f"{node.lineno}: {label}")
+        for value in values:
+            for wrapped in module.wrapped_exceptions(value, bound):
+                offenders.append(f"{node.lineno}: wrapped {ast.unparse(wrapped)}")
+        for value in values:
+            for name in module.text_name_uses(value):
+                offenders.append(f"{node.lineno}: text {name}")
     return offenders
 
 
@@ -325,6 +336,138 @@ def test_guard_detects_raw_exception_logging():
 def test_guard_detects_each_widened_shape(body, expected):
     sample = f"try:\n    pass\nexcept Exception as e:\n    {body}\n"
     assert _raw_exception_log_calls(sample) == expected
+
+
+_HANDLER = "try:\n    pass\nexcept Exception as e:\n"
+_BARE_HANDLER = "try:\n    pass\nexcept Exception:\n"
+
+
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        # Exception text bound to a variable first, then logged.
+        (_HANDLER + "    msg = str(e)\n    logger.error('x %s', msg)\n", ["5: text msg"]),
+        (_HANDLER + "    msg = f'failed {e}'\n    logger.error(msg)\n", ["5: text msg"]),
+        (_HANDLER + "    msg = repr(e)\n    logger.warning('x %s', msg)\n", ["5: text msg"]),
+        (_HANDLER + "    msg = 'x %s' % e\n    logger.error(msg)\n", ["5: text msg"]),
+        (_HANDLER + "    msg = 'x: ' + str(e)[:200]\n    logger.error(msg)\n", ["5: text msg"]),
+        (_HANDLER + "    msg = str(e)\n    logger.error(f'failed: {msg}')\n", ["5: text msg"]),
+        (_HANDLER + "    msg = str(e)\n    line = f'failed: {msg}'\n    logger.error(line)\n",
+         ["6: text line"]),
+        (_HANDLER + "    msg: str = str(e)\n    logger.error(msg)\n", ["5: text msg"]),
+        (_HANDLER + "    msg = 'failed'\n    msg += str(e)\n    logger.error(msg)\n", ["6: text msg"]),
+        (_HANDLER + "    tb_text = traceback.format_exc()\n    logger.error(tb_text)\n",
+         ["5: text tb_text"]),
+        # An exception wrapped in list, dict or tuple log arguments.
+        (_HANDLER + "    logger.error('x %s', [e])\n", ["4: wrapped e"]),
+        (_HANDLER + "    logger.error('x %s', {'error': e})\n", ["4: wrapped e"]),
+        (_HANDLER + "    logger.error('x %s', (1, e))\n", ["4: wrapped e"]),
+        (_HANDLER + "    logger.error('x', extra={'error': e})\n", ["4: wrapped e"]),
+        (_HANDLER + "    ctx = {'error': e}\n    logger.error('x %s', ctx)\n", ["5: text ctx"]),
+        # sys.exc_info()[1] and sys.exception().
+        (_BARE_HANDLER + "    logger.error('x %s', sys.exc_info()[1])\n",
+         ["4: bare sys.exc_info()[1]"]),
+        (_BARE_HANDLER + "    logger.error(f'x {sys.exc_info()[1]}')\n",
+         ["4: f-string {sys.exc_info()[1]}"]),
+        (_BARE_HANDLER + "    err = sys.exc_info()[1]\n    logger.error('x %s', err)\n",
+         ["5: bare err"]),
+        (_BARE_HANDLER + "    _, err, _ = sys.exc_info()\n    logger.error('x %s', err)\n",
+         ["5: bare err"]),
+        (_BARE_HANDLER + "    logger.error('x %s', sys.exception())\n",
+         ["4: bare sys.exception()"]),
+        (_BARE_HANDLER + "    logger.error('x %s', str(sys.exc_info()[1]))\n",
+         ["4: str(sys.exc_info()[1])"]),
+        # traceback renderers, including aliased imports.
+        ("import traceback as tb\n" + _BARE_HANDLER
+         + "    logger.error('x %s', tb.format_exc())\n", ["5: traceback.format_exc()"]),
+        ("from traceback import format_exc\n" + _BARE_HANDLER
+         + "    logger.error(format_exc())\n", ["5: traceback.format_exc()"]),
+        ("from traceback import format_exception as fmt\n" + _HANDLER
+         + "    logger.error(''.join(fmt(e)))\n", ["5: traceback.format_exception()"]),
+        # exc_info / .exception on other receivers.
+        (_HANDLER + "    logger.critical('x', exc_info=e)\n", ["4: exc_info"]),
+        (_HANDLER + "    audit_logger.exception('x')\n", ["4: audit_logger.exception"]),
+        # Any logger variable name, or a logging.getLogger(...) call.
+        (_HANDLER + "    audit_logger.error('x %s', e)\n", ["4: bare e"]),
+        (_HANDLER + "    _LOG.warning('x %s', e)\n", ["4: bare e"]),
+        (_HANDLER + "    LOGGER.error('x %s', e)\n", ["4: bare e"]),
+        (_HANDLER + "    self._log.error('x %s', e)\n", ["4: bare e"]),
+        (_HANDLER + "    logging.getLogger(__name__).error('x %s', e)\n", ["4: bare e"]),
+        ("audit = logging.getLogger('audit')\n" + _HANDLER + "    audit.error('x %s', e)\n",
+         ["5: bare e"]),
+        ("class A:\n    def __init__(self):\n        self.out = logging.getLogger('a')\n\n"
+         "    def run(self):\n        try:\n            pass\n        except Exception as e:\n"
+         "            self.out.error('x %s', e)\n", ["9: bare e"]),
+        ("import logging as lg\n" + _HANDLER + "    lg.error('x %s', e)\n", ["5: bare e"]),
+        # Approved shapes stay quiet.
+        (_HANDLER + "    msg = redact_exception_text(e)\n    logger.error('x %s', msg)\n", []),
+        (_HANDLER + "    msg = str(e)\n    logger.error('x %s', redact_log_diagnostic(msg))\n", []),
+        (_HANDLER + "    logger.error('x %s', [type(e).__name__])\n", []),
+        (_BARE_HANDLER + "    logger.error('x %s', sys.exc_info()[0].__name__)\n", []),
+        (_HANDLER + "    catalog.error('x %s', e)\n", []),
+    ],
+    ids=[
+        "text_str", "text_fstring", "text_repr", "text_percent", "text_concat_slice",
+        "text_into_fstring", "text_chained", "text_annotated", "text_augassign",
+        "text_traceback", "wrap_list", "wrap_dict", "wrap_tuple", "wrap_extra",
+        "wrap_bound_dict", "exc_info_1", "exc_info_1_fstring", "exc_info_rebind",
+        "exc_info_unpack", "sys_exception", "exc_info_str", "tb_alias",
+        "tb_from_import", "tb_from_import_alias", "exc_info_exception",
+        "other_name_exception", "name_audit_logger", "name_LOG", "name_LOGGER",
+        "name_self_log", "getlogger_call", "getlogger_bound", "getlogger_self_attr",
+        "logging_alias", "ok_redacted_text", "ok_redacted_name", "ok_wrapped_type",
+        "ok_exc_info_type", "ok_not_a_logger",
+    ],
+)
+def test_guard_detects_f88y3_13_shapes(source, expected):
+    """The f88y3.13 widening: text bound first, wrapped arguments,
+    ``sys.exc_info()``, aliased traceback renderers and any logger name."""
+    assert _raw_exception_log_calls(source) == expected
+
+
+_GATHER = "async def f():\n    tail = await asyncio.gather(*xs, return_exceptions=True)\n"
+
+
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        # Results of gather(..., return_exceptions=True) can be exceptions.
+        (_GATHER + "    for p, r in zip(pages, tail):\n        logger.warning('x %s', r)\n",
+         ["4: bare r"]),
+        (_GATHER + "    for r in tail:\n        logger.warning('x %s', r)\n", ["4: bare r"]),
+        (_GATHER + "    for i, r in enumerate(tail):\n        logger.warning('x %s', r)\n",
+         ["4: bare r"]),
+        (_GATHER + "    logger.warning('x %s', tail[0])\n", ["3: bare tail[0]"]),
+        (_GATHER + "    logger.warning('x %s', tail)\n", ["3: bare tail"]),
+        ("async def f():\n    tail = await asyncio.gather(*xs)\n"
+         "    for r in tail:\n        logger.warning('x %s', r)\n", []),
+        # task.exception() / fut.exception() return the exception.
+        ("logger.error('x %s', task.exception())\n", ["1: bare task.exception()"]),
+        ("err = fut.exception()\nlogger.error('x %s', err)\n", ["2: bare err"]),
+        ("logger.error('x %s', redact_exception_text(task.exception()))\n", []),
+        (_GATHER + "    for r in tail:\n        logger.warning('x %s', redact_exception_text(r))\n",
+         []),
+        # A logger's own .exception() call is not an exception value.
+        ("logger.exception('x')\n", ["1: logger.exception"]),
+        # The done-callback shape (stream_prober.py): a conditional binding is
+        # the exception itself, and its type name is not its text.
+        ("error = None if task.cancelled() else task.exception()\n"
+         "logger.error('x %s', error)\n", ["2: bare error"]),
+        ("error = None if task.cancelled() else task.exception()\n"
+         "logger.error('x (%s)', type(error).__name__)\n", []),
+        ("msg = str(e_text)\nlogger.error('x %s', msg)\n", []),
+    ],
+    ids=[
+        "gather_zip", "gather_iter", "gather_enumerate", "gather_subscript",
+        "gather_whole", "ok_gather_without_return_exceptions", "task_exception",
+        "fut_exception_rebind", "ok_task_exception_redacted", "ok_gather_redacted",
+        "logger_exception_not_a_value", "conditional_task_exception",
+        "ok_conditional_task_exception_type_name", "ok_unbound_name",
+    ],
+)
+def test_guard_detects_gather_and_task_exception_results(source, expected):
+    """Review item S7-2: exceptions that never pass through an ``except``."""
+    assert _raw_exception_log_calls(source) == expected
 
 
 def test_no_channels_router_log_passes_a_raw_exception():

@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 from typing import Optional
 
 from config import CONFIG_DIR
+from log_utils import redact_exception, redact_exception_text
 from task_registry import register_task
 from task_scheduler import ScheduleConfig, ScheduleType, TaskResult, TaskScheduler
 
@@ -111,7 +112,7 @@ class YamlBackupTask(TaskScheduler):
                 details={"filename": filename, "size_bytes": len(yaml_str), "deleted_old": deleted},
             )
         except Exception as e:
-            logger.exception("[YAML_BACKUP] Backup failed: %s", e)
+            logger.error("[YAML_BACKUP] Backup failed: %s", redact_exception(e))
             return TaskResult(
                 success=False,
                 message="Backup failed: %s" % str(e),
@@ -135,5 +136,7 @@ class YamlBackupTask(TaskScheduler):
                 logger.info("[YAML_BACKUP] Deleted old backup: %s", f.name)
                 deleted += 1
             except OSError as e:
-                logger.warning("[YAML_BACKUP] Failed to delete %s: %s", f.name, e)
+                logger.warning(
+                    "[YAML_BACKUP] Failed to delete %s: %s", f.name, redact_exception_text(e)
+                )
         return deleted

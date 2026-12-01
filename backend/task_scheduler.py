@@ -18,6 +18,7 @@ from typing import Optional
 from zoneinfo import ZoneInfo
 
 from alert_methods import alert_category_for_task
+from log_utils import redact_exception, redact_exception_text, redact_log_diagnostic
 
 logger = logging.getLogger(__name__)
 
@@ -529,7 +530,10 @@ class TaskScheduler(ABC):
                 self._notification_id = result["id"]
                 logger.debug("[%s] Created progress notification %s", self.task_id, self._notification_id)
         except Exception as e:
-            logger.warning("[%s] Failed to create progress notification: %s", self.task_id, e)
+            logger.warning(
+                "[%s] Failed to create progress notification: %s",
+                self.task_id, redact_exception_text(e),
+            )
 
     async def _update_progress_notification(self, force: bool = False):
         """Update the progress notification (rate-limited unless force=True)."""
@@ -564,7 +568,10 @@ class TaskScheduler(ABC):
                 },
             )
         except Exception as e:
-            logger.warning("[%s] Failed to update progress notification: %s", self.task_id, e)
+            logger.warning(
+                "[%s] Failed to update progress notification: %s",
+                self.task_id, redact_exception_text(e),
+            )
 
     async def _finalize_progress_notification(self, result: 'TaskResult'):
         """Finalize the progress notification when task completes."""
@@ -611,7 +618,10 @@ class TaskScheduler(ABC):
             )
             self._notification_id = None
         except Exception as e:
-            logger.warning("[%s] Failed to finalize progress notification: %s", self.task_id, e)
+            logger.warning(
+                "[%s] Failed to finalize progress notification: %s",
+                self.task_id, redact_exception_text(e),
+            )
 
     # -------------------------------------------------------------------------
     # Progress Tracking (for use by subclasses)
@@ -786,11 +796,17 @@ class TaskScheduler(ABC):
                 # own success hook is not this line's question.
                 self._status = TaskStatus.COMPLETED
                 logger.warning(
-                    "[%s] Task completed with warnings: %s", self.task_id, result.message
+                    "[%s] Task completed with warnings: %s",
+                    self.task_id, redact_log_diagnostic(str(result.message)),
                 )
             else:
                 self._status = TaskStatus.FAILED
-                logger.warning("[%s] Task failed: %s", self.task_id, result.message)
+                # A task-authored message often carries ``str(e)`` of an
+                # upstream failure (enhancedchannelmanager-f88y3.13).
+                logger.warning(
+                    "[%s] Task failed: %s",
+                    self.task_id, redact_log_diagnostic(str(result.message)),
+                )
 
         except Exception as e:
             self._status = TaskStatus.FAILED
@@ -798,7 +814,7 @@ class TaskScheduler(ABC):
             result.message = f"Task failed with error: {str(e)}"
             result.error = str(e)
             result.completed_at = datetime.utcnow()
-            logger.exception("[%s] Task error: %s", self.task_id, e)
+            logger.error("[%s] Task error: %s", self.task_id, redact_exception(e))
             await self.on_error(e, result)
         finally:
             # Finalize progress notification
@@ -904,7 +920,10 @@ class TaskScheduler(ABC):
                 next_run_utc = next_run_local.astimezone(ZoneInfo("UTC")).replace(tzinfo=None)
                 return next_run_utc
             except Exception as e:
-                logger.warning("[%s] Failed to use timezone %s: %s", self.task_id, self.schedule_config.timezone, e)
+                logger.warning(
+                    "[%s] Failed to use timezone %s: %s",
+                    self.task_id, self.schedule_config.timezone, redact_exception_text(e),
+                )
 
         # UTC fallback
         next_run = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
@@ -926,7 +945,10 @@ class TaskScheduler(ABC):
                     tz = ZoneInfo(self.schedule_config.timezone)
                     now = datetime.now(tz)
                 except Exception as e:
-                    logger.debug("[TASK-SCHEDULER] Suppressed timezone parse error: %s", e)
+                    logger.debug(
+                        "[TASK-SCHEDULER] Suppressed timezone parse error: %s",
+                        redact_exception_text(e),
+                    )
 
             cron = croniter(self.schedule_config.cron_expression, now)
             next_time = cron.get_next(datetime)
@@ -940,7 +962,9 @@ class TaskScheduler(ABC):
             logger.warning("[%s] croniter not installed, cron scheduling unavailable", self.task_id)
             return None
         except Exception as e:
-            logger.error("[%s] Failed to parse cron expression: %s", self.task_id, e)
+            logger.error(
+                "[%s] Failed to parse cron expression: %s", self.task_id, redact_exception_text(e)
+            )
             return None
 
     def get_seconds_until_next_run(self) -> Optional[int]:

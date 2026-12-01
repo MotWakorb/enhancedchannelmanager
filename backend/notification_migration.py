@@ -25,6 +25,7 @@ import logging
 from typing import Any, Dict, List
 
 from credential_sentinel import credential_is_present
+from log_utils import redact_exception_text
 from notification_validation import is_valid_discord_webhook, is_valid_telegram_bot_token
 
 logger = logging.getLogger(__name__)
@@ -207,10 +208,16 @@ def migrate_after_settings_restore() -> None:
     try:
         migrate_legacy_notification_settings()
     except Exception as e:
-        logger.warning("[NOTIFY-MIGRATE] Post-restore notification migration failed: %s", e)
+        logger.warning(
+            "[NOTIFY-MIGRATE] Post-restore notification migration failed: %s",
+            redact_exception_text(e),
+        )
     try:
         from alert_methods import get_alert_manager
 
         get_alert_manager().load_methods()
     except Exception as e:
-        logger.warning("[NOTIFY-MIGRATE] Could not reload alert methods after restore: %s", e)
+        logger.warning(
+            "[NOTIFY-MIGRATE] Could not reload alert methods after restore: %s",
+            redact_exception_text(e),
+        )

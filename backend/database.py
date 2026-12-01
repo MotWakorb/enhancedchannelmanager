@@ -17,6 +17,7 @@ from config import CONFIG_DIR
 # so existing ``from database import Base`` call sites keep working. See
 # bead wlvxh.
 from db_base import Base
+from log_utils import redact_exception, redact_exception_text
 
 logger = logging.getLogger(__name__)
 
@@ -274,7 +275,7 @@ def _wal_checkpoint_truncate(engine) -> None:
         # Non-fatal: bootstrap still runs against the bloated WAL. Matches
         # the backup.py pattern's WARN-and-continue posture.
         logger.warning(
-            "[DATABASE] WAL checkpoint failed (non-fatal): %s", e
+            "[DATABASE] WAL checkpoint failed (non-fatal): %s", redact_exception_text(e)
         )
 
 
@@ -348,7 +349,8 @@ def _wal_checkpoint_passive(engine) -> None:
         )
     except Exception as e:
         logger.warning(
-            "[DATABASE] Periodic WAL checkpoint (PASSIVE) failed (non-fatal): %s", e
+            "[DATABASE] Periodic WAL checkpoint (PASSIVE) failed (non-fatal): %s",
+            redact_exception_text(e),
         )
 
 
@@ -465,7 +467,7 @@ def _integrity_check(engine) -> None:
             "a known-good backup, or attempt `sqlite3 journal.db \".recover\"` "
             "into a fresh file. Run `PRAGMA integrity_check` for a full report.",
             JOURNAL_DB_FILE,
-            e,
+            redact_exception_text(e),
             JOURNAL_DB_FILE,
         )
         raise RuntimeError(
@@ -612,7 +614,7 @@ def _revision_is_destructive(script) -> bool:
             "[DATABASE] Could not inspect revision %s at %s (%s) — treating it "
             "as destructive so the smart-bootstrap fast path will not stamp "
             "over it",
-            revision, path, exc,
+            revision, path, redact_exception_text(exc),
         )
         return True
 
@@ -670,7 +672,7 @@ def _pending_revisions(script_dir, head_revision: str, current_rev: str) -> list
         logger.warning(
             "[DATABASE] Could not enumerate revisions between %s and %s (%s) — "
             "assuming no destructive migrations are pending",
-            current_rev, head_revision, exc,
+            current_rev, head_revision, redact_exception_text(exc),
         )
         return []
 
@@ -795,7 +797,9 @@ def _heal_stamped_past_drops(
     try:
         live_tables = set(sa_inspect(engine).get_table_names())
     except Exception as exc:  # pragma: no cover - defensive
-        logger.warning("[DATABASE] Could not inspect tables for drop heal: %s", exc)
+        logger.warning(
+            "[DATABASE] Could not inspect tables for drop heal: %s", redact_exception_text(exc)
+        )
         return
 
     candidates = {
@@ -815,7 +819,7 @@ def _heal_stamped_past_drops(
         logger.warning(
             "[DATABASE] Could not enumerate applied revisions from %s (%s) — "
             "skipping the stamped-past-drop heal",
-            current_rev, exc,
+            current_rev, redact_exception_text(exc),
         )
         return
 
@@ -837,7 +841,7 @@ def _heal_stamped_past_drops(
                     ).scalar()
                     counts.append(f"{table}={total}")
         except Exception as exc:  # pragma: no cover - defensive
-            counts = [f"<row counts unavailable: {exc}>"]
+            counts = [f"<row counts unavailable: {redact_exception_text(exc)}>"]
 
         script = script_dir.get_revision(revision)
         predecessor = script.down_revision
@@ -1379,7 +1383,7 @@ def init_db() -> None:
             get_current_schema_revision(_engine) or "unstamped",
         )
     except Exception as e:
-        logger.exception("[DATABASE] Failed to initialize database: %s", e)
+        logger.error("[DATABASE] Failed to initialize database: %s", redact_exception(e))
         raise
 
 
@@ -1560,7 +1564,7 @@ def _run_migrations(engine) -> None:
 
             logger.debug("[DATABASE] All migrations complete - schema is up to date")
     except Exception as e:
-        logger.exception("[DATABASE] Migration failed: %s", e)
+        logger.error("[DATABASE] Migration failed: %s", redact_exception(e))
         raise
 
 
@@ -1585,7 +1589,9 @@ def _create_demo_normalization_rules() -> None:
         finally:
             db.close()
     except Exception as e:
-        logger.warning("[DATABASE] Could not create demo normalization rules: %s", e)
+        logger.warning(
+            "[DATABASE] Could not create demo normalization rules: %s", redact_exception_text(e)
+        )
         # Non-fatal - don't block startup
 
 
@@ -2685,7 +2691,10 @@ def _migrate_user_identities(conn) -> None:
             })
             migrated_count += 1
         except Exception as e:
-            logger.warning("[DATABASE] Failed to migrate user %s (%s): %s", user_id, username, e)
+            logger.warning(
+                "[DATABASE] Failed to migrate user %s (%s): %s",
+                user_id, username, redact_exception_text(e),
+            )
 
     conn.commit()
     logger.info("[DATABASE] Migrated %s users to user_identities table", migrated_count)
@@ -3165,7 +3174,7 @@ def _perform_maintenance(engine) -> None:
             logger.info("[DATABASE] Database vacuum completed")
 
         except Exception as e:
-            logger.exception("[DATABASE] Database maintenance failed: %s", e)
+            logger.error("[DATABASE] Database maintenance failed: %s", redact_exception(e))
 
     # NOTE: the post-init DB-size gauge publish (ecm_database_size_bytes /
     # ecm_database_wal_size_bytes) lives in main.py's startup_event rather
@@ -3603,7 +3612,7 @@ def _heal_task_schedules_null_next_run_at(conn) -> None:
     try:
         import tasks  # noqa: F401 - imported for @register_task side effects
     except Exception as e:
-        logger.warning("[DATABASE] Failed to import tasks for heal: %s", e)
+        logger.warning("[DATABASE] Failed to import tasks for heal: %s", redact_exception_text(e))
 
     # Lazy imports so this module stays import-light at module load.
     from schedule_calculator import calculate_next_run
