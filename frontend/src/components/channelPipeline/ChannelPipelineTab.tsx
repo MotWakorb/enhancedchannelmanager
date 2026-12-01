@@ -14,6 +14,7 @@ import type {
   EventSyncExecutionSummary,
   SelectedRuleOutcome,
   SkippedNumberRestore,
+  StreamNotRestored,
 } from '../../types/channelPipeline';
 import {
   isNormalizationWarning,
@@ -80,6 +81,29 @@ const describeSkippedNumberRestores = (skipped: SkippedNumberRestore[]): string 
     // Each line gives its own reason: a merge rollback skip is not about
     // somebody else's change (review S2).
     `Rolled back. ${count} channel number${count === 1 ? ' was' : 's were'} left as found: ` +
+    lines.join(' ')
+  );
+};
+
+/**
+ * The notice for streams the run removed that the rollback could not put
+ * back (bead hjtln.9): one sentence per stream, with the reason.
+ */
+const describeStreamsNotRestored = (items: StreamNotRestored[]): string => {
+  const count = items.length;
+  const lines = items.map((s) => {
+    const name = s.channelName || `Channel ${s.channelId}`;
+    if (s.reason === 'stream_deleted') {
+      return `Stream ${s.streamId} no longer exists in Dispatcharr, so it was not put back on ${name}.`;
+    }
+    if (s.reason === 'stream_lookup_failed') {
+      return `Stream ${s.streamId} could not be checked in Dispatcharr, so it was not put back on ${name}.`;
+    }
+    return `Stream ${s.streamId} could not be written back to ${name}.`;
+  });
+  return (
+    `Rolled back. ${count} stream${count === 1 ? '' : 's'} the run removed ` +
+    `${count === 1 ? 'was' : 'were'} not put back: ` +
     lines.join(' ')
   );
 };
@@ -910,6 +934,11 @@ export function ChannelPipelineTab() {
         const skipped = response?.skipped_number_restores ?? [];
         if (skipped.length > 0) {
           notifications.warning(describeSkippedNumberRestores(skipped), 'Channel Pipeline');
+        }
+        // Bead hjtln.9: name every removed stream that did not come back.
+        const notRestored = response?.streams_not_restored ?? [];
+        if (notRestored.length > 0) {
+          notifications.warning(describeStreamsNotRestored(notRestored), 'Channel Pipeline');
         }
         await fetchExecutions();
       } catch (err) {

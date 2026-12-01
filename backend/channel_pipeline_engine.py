@@ -1177,8 +1177,9 @@ class ChannelPipelineEngine:
                 # rollback, which the snapshot full-replace would clobber
                 # with stale ids Dispatcharr never self-heals.
                 if self._event_sync_journal_covers_run(execution):
+                    streams_not_restored: list[dict] = []
                     handled, touched = await self._journal_driven_unmerge(
-                        execution_id
+                        execution_id, report=streams_not_restored,
                     )
                     if handled:
                         execution.status = "rolled_back"
@@ -1200,6 +1201,7 @@ class ChannelPipelineEngine:
                             "entities_removed": 0,
                             "entities_restored": touched,
                             "surgical_unmerge": True,
+                            "streams_not_restored": streams_not_restored,
                         }
                     # Coverage said yes but the entries vanished between the
                     # check and the unmerge read — fall through to the full
@@ -1267,7 +1269,11 @@ class ChannelPipelineEngine:
             # surgical pass just preserved). When the journal has no merge
             # entries for the batch (legacy runs), handled is False and we fall
             # back to the snapshot restore.
-            handled, _surgical_touched = await self._journal_driven_unmerge(execution_id)
+            # Streams the run removed that could not be put back (bead hjtln.9).
+            streams_not_restored: list[dict] = []
+            handled, _surgical_touched = await self._journal_driven_unmerge(
+                execution_id, report=streams_not_restored,
+            )
 
             # Channel numbers this undo left as found because the channel was
             # no longer on the number the run wrote, or could not be read
@@ -1376,6 +1382,12 @@ class ChannelPipelineEngine:
                         blocked[entity_id] = failed
                 # Report in run order, the order the user reads the run in.
                 skipped_number_restores.reverse()
+                # A stream removal is recorded on the stream, with no channel
+                # to write, so the restores above cannot put it back; the
+                # journal's remove_stream rows can (bead hjtln.9).
+                restored_count += await self._journal_driven_readd(
+                    execution_id, report=streams_not_restored,
+                )
             skipped_number_restores = self._one_skip_per_channel(skipped_number_restores)
 
             # Mark execution as rolled back
@@ -1393,6 +1405,7 @@ class ChannelPipelineEngine:
                 "entities_removed": len(created),
                 "entities_restored": restored_count,
                 "skipped_number_restores": skipped_number_restores,
+                "streams_not_restored": streams_not_restored,
             }
 
         except Exception as e:
@@ -7409,41 +7422,83 @@ class ChannelPipelineEngine:
         return (Counter(e.get("entity_id") for e in entries)
                 == Counter(expected_channel_ids))
 
-    async def _journal_driven_unmerge(self, execution_id: int) -> tuple[bool, int]:
-        """Surgically un-merge a run's fuzzy stream merges (jnzst Q4).
+    @staticmethod
+    def _removed_stream_id(before_value) -> Optional[int]:
+        """The stream id a ``remove_stream`` row detached, or None."""
+        single = before_value.get("stream_id") if isinstance(before_value, dict) else None
+        if isinstance(single, int) and not isinstance(single, bool):
+            return single
+        return None
 
-        Reads every ``merge_stream`` journal entry tagged
-        ``batch_id=str(execution_id)``, computes the stream IDs each merge
-        ADDED (after - before), and removes ONLY those from each channel's
-        CURRENT live stream list — preserving streams a concurrent edit added
-        after the merge. This is the un-clobbering alternative to the snapshot
-        restore in ``_rollback_modified_entity``.
+    @staticmethod
+    def _reinsert_in_original_order(
+        current: list, readd: list, order_hints: dict,
+    ) -> list:
+        """Put each stream in ``readd`` back into ``current`` where it was.
 
-        Returns ``(handled, channels_touched)``. ``handled`` is False when no
-        merge journal entries exist for the batch (caller falls back to the
-        snapshot restore); the per-channel before/after lists are then missing,
-        so snapshot restore is the only option.
+        ``order_hints[sid]`` is the ordered list the stream was removed from
+        (bead hjtln.9). The stream goes right after its nearest earlier
+        neighbour that is still on the channel, else right before its nearest
+        later one, else at the end. Streams are placed in the order given, so
+        one put back earlier anchors the next. A stream with no hint (a row
+        journaled before the order was recorded) goes at the end.
         """
-        try:
-            page = journal.get_entries(
-                page=1, page_size=1000,
-                action_type="merge_stream",
-                batch_id=str(execution_id),
+        result = list(current)
+        tail = []
+        for sid in readd:
+            original = order_hints.get(sid)
+            if not isinstance(original, list) or sid not in original:
+                tail.append(sid)
+                continue
+            index = original.index(sid)
+            position = next(
+                (result.index(prev) + 1 for prev in reversed(original[:index]) if prev in result),
+                None,
             )
-        except Exception as e:
-            logger.warning(
-                "[AUTO-CREATE-ENGINE] Journal read failed for surgical unmerge "
-                "of execution %s: %s", execution_id, redact_log_diagnostic(str(e)),
-            )
-            return False, 0
+            if position is None:
+                position = next(
+                    (result.index(nxt) for nxt in original[index + 1:] if nxt in result),
+                    len(result),
+                )
+            result.insert(position, sid)
+        return result + [sid for sid in tail if sid not in result]
 
-        entries = page.get("results", []) if isinstance(page, dict) else []
-        if not entries:
-            return False, 0
+    def _journal_stream_changes(self, execution_id: int) -> Optional[dict]:
+        """A run's NET stream changes per channel, from its journal.
 
-        # Aggregate the stream IDs added per channel across all merges in the run.
-        added_by_channel: dict[int, set[int]] = defaultdict(set)
-        for entry in entries:
+        Reads the batch's ``merge_stream`` and ``remove_stream`` rows and
+        replays them in the order they were written, so a stream the run
+        added and later removed (or removed and later added back) nets to no
+        change (bead hjtln.9). Returns None when either read fails, else
+        ``{"has_merge_rows": bool, "channels": {channel_id: {"name",
+        "added": set, "removed": [ids in removal order], "order": {sid:
+        ordered list it was removed from}}}}``.
+        """
+        rows: list = []
+        for action_type in ("merge_stream", "remove_stream"):
+            try:
+                page = journal.get_entries(
+                    page=1, page_size=1000,
+                    action_type=action_type,
+                    batch_id=str(execution_id),
+                )
+            except Exception as e:
+                logger.warning(
+                    "[AUTO-CREATE-ENGINE] Journal read failed for surgical unmerge "
+                    "of execution %s: %s", execution_id, redact_log_diagnostic(str(e)),
+                )
+                return None
+            for entry in page.get("results", []) if isinstance(page, dict) else []:
+                # The row's own type wins over the query that returned it.
+                if entry.get("action_type", action_type) == action_type:
+                    rows.append((action_type, entry))
+
+        # get_entries pages newest first; ids are assigned in write order.
+        rows.sort(key=lambda row: (row[1].get("id") is None, row[1].get("id") or 0))
+
+        has_merge_rows = False
+        channels: dict = {}
+        for action_type, entry in rows:
             cid = entry.get("entity_id")
             if cid is None:
                 continue
@@ -7455,37 +7510,156 @@ class ChannelPipelineEngine:
                 before = json.loads(before) if before else None
             if isinstance(after, str):
                 after = json.loads(after) if after else None
-            for sid in self._added_stream_ids(before, after):
-                added_by_channel[cid].add(sid)
-
-        channels_touched = 0
-        for channel_id, added in added_by_channel.items():
-            if not added:
+            change = channels.setdefault(cid, {
+                "name": entry.get("entity_name"), "added": set(), "removed": [], "order": {},
+            })
+            if action_type == "merge_stream":
+                has_merge_rows = True
+                for sid in self._added_stream_ids(before, after):
+                    if sid in change["removed"]:
+                        change["removed"].remove(sid)
+                    else:
+                        change["added"].add(sid)
                 continue
+            sid = self._removed_stream_id(before)
+            if sid is None:
+                continue
+            if sid in change["added"]:
+                change["added"].discard(sid)
+            elif sid not in change["removed"]:
+                change["removed"].append(sid)
+                change["order"][sid] = before.get("stream_ids")
+        return {"has_merge_rows": has_merge_rows, "channels": channels}
+
+    async def _apply_journal_stream_changes(
+        self, changes: dict, report: Optional[list],
+    ) -> int:
+        """Undo a run's net stream changes on each channel's LIVE list.
+
+        Removes the streams the run added and puts back, in their original
+        place, the streams it removed (bead hjtln.9); streams anybody else
+        added since are kept. A stream that no longer exists in Dispatcharr
+        cannot be put back (the whole write would be rejected): it is left
+        out and appended to ``report`` with reason ``stream_deleted``. Other
+        streams not put back are reported as ``stream_lookup_failed`` or
+        ``restore_failed``. Returns the number of channels written.
+        """
+        channels_touched = 0
+        for channel_id, change in changes["channels"].items():
+            added = change["added"]
+            removed = change["removed"]
+            if not added and not removed:
+                continue
+            # Streams this channel still has to get back; None until known.
+            pending: Optional[list] = None
+
+            def not_restored(stream_ids, reason, name=change["name"], cid=channel_id):
+                if report is None:
+                    return
+                for sid in stream_ids:
+                    report.append({
+                        "channelId": cid, "channelName": name,
+                        "streamId": sid, "reason": reason,
+                    })
+
             try:
                 # Fetch the CURRENT live stream list (not the snapshot) so a
                 # concurrently-added stream survives.
                 channel = await self.client.get_channel(channel_id)
+                if change["name"] is None:
+                    change["name"] = channel.get("name")
                 current = [
                     s["id"] if isinstance(s, dict) else s
                     for s in (channel.get("streams") or [])
                 ]
                 remaining = [sid for sid in current if sid not in added]
+                readd = [sid for sid in removed if sid not in remaining]
+                pending = []
+                if readd:
+                    try:
+                        found = await self.client.get_streams_by_ids(readd)
+                        existing = {
+                            s.get("id") for s in (found or []) if isinstance(s, dict)
+                        }
+                    except Exception as e:
+                        logger.warning(
+                            "[AUTO-CREATE-ENGINE] Not putting back %d stream(s) on "
+                            "channel %s: stream lookup failed: %s",
+                            len(readd), channel_id, redact_log_diagnostic(str(e)),
+                        )
+                        not_restored(readd, "stream_lookup_failed")
+                        readd = []
+                    else:
+                        gone = [sid for sid in readd if sid not in existing]
+                        if gone:
+                            logger.warning(
+                                "[AUTO-CREATE-ENGINE] Not putting back stream(s) %s on "
+                                "channel %s: deleted from Dispatcharr since the run",
+                                gone, channel_id,
+                            )
+                            not_restored(gone, "stream_deleted")
+                        readd = [sid for sid in readd if sid in existing]
+                    remaining = self._reinsert_in_original_order(
+                        remaining, readd, change["order"],
+                    )
+                    pending = readd
                 if remaining != current:
                     await self.client.update_channel(channel_id, {"streams": remaining})
                     channels_touched += 1
                     logger.info(
-                        "[AUTO-CREATE-ENGINE] Surgical unmerge: removed %d stream(s) "
-                        "from channel %s, kept %d (concurrent edits preserved)",
-                        len(current) - len(remaining), channel_id, len(remaining),
+                        "[AUTO-CREATE-ENGINE] Surgical unmerge: channel %s now has %d "
+                        "stream(s), %d put back (concurrent edits preserved)",
+                        channel_id, len(remaining), len(pending or []),
                     )
             except Exception as e:
                 logger.error(
                     "[AUTO-CREATE-ENGINE] Surgical unmerge failed for channel %s: %s",
                     channel_id, redact_log_diagnostic(str(e)),
                 )
+                not_restored(removed if pending is None else pending, "restore_failed")
 
-        return True, channels_touched
+        return channels_touched
+
+    async def _journal_driven_unmerge(
+        self, execution_id: int, report: Optional[list] = None,
+    ) -> tuple[bool, int]:
+        """Surgically un-merge a run's fuzzy stream merges (jnzst Q4).
+
+        Reads every ``merge_stream`` and ``remove_stream`` journal entry
+        tagged ``batch_id=str(execution_id)`` and, on each channel's CURRENT
+        live stream list, removes ONLY the streams the run added and puts
+        back the streams it removed in their original place (bead hjtln.9),
+        preserving streams a concurrent edit added after the run. This is the
+        un-clobbering alternative to the snapshot restore in
+        ``_rollback_modified_entity``. Streams that could not be put back
+        are appended to ``report``.
+
+        Returns ``(handled, channels_touched)``. ``handled`` is False when no
+        merge journal entries exist for the batch, or the journal cannot be
+        read (caller falls back to the snapshot restore and then
+        :meth:`_journal_driven_readd`).
+        """
+        changes = self._journal_stream_changes(execution_id)
+        if changes is None or not changes["has_merge_rows"]:
+            return False, 0
+        return True, await self._apply_journal_stream_changes(changes, report)
+
+    async def _journal_driven_readd(
+        self, execution_id: int, report: Optional[list] = None,
+    ) -> int:
+        """Put back the streams a run removed, when it merged none (bead hjtln.9).
+
+        The rollback's fallback branch restores ``modified`` entities, but a
+        stream removal is recorded on the STREAM (no channel id), which that
+        restore cannot write; the journal's ``remove_stream`` rows name the
+        channel. Re-adds are idempotent: a stream already back is skipped.
+        Returns the number of channels written; 0 when the journal cannot be
+        read.
+        """
+        changes = self._journal_stream_changes(execution_id)
+        if changes is None:
+            return 0
+        return await self._apply_journal_stream_changes(changes, report)
 
 
 # =============================================================================
