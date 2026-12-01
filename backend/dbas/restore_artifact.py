@@ -20,8 +20,9 @@ Decode pipeline (validate-before-decode, never the reverse)
 2. Per-category YAML (``categories/<section>.yaml``) is parsed and the entity
    list extracted from its ``dispatcharr.<section>`` / ``database.<section>``
    slice. Each artifact section maps to exactly one :class:`EntityType`. A
-   member that is present but does not parse, or exceeds the structure
-   budget, refuses the whole restore (:class:`ArtifactCategoryRefused`).
+   member that is present but does not parse, exceeds the structure budget,
+   or parses to the wrong shape refuses the whole restore
+   (:class:`ArtifactCategoryRefused`).
 
 3. The binary subtree (``binary/logos/<rel>`` + ``binary/metadata.json``) is
    decoded into metadata-only per-logo records. :func:`logo_content_provider`
@@ -59,26 +60,41 @@ from yaml_safety import BACKUP_MAX_NODES, YamlSafetyError, limit_message, safe_l
 logger = logging.getLogger(__name__)
 
 
+class CategoryShapeError(ValueError):
+    """A category member parsed, but not to the shape its decoder reads.
+
+    Internal to this module: :func:`_shape_refusal` turns it into
+    :class:`ArtifactCategoryRefused`. Its text names Python TYPES only, never
+    archive content, and goes only to the server log.
+    """
+
+
 class ArtifactCategoryRefused(Exception):
     """A category member is present but cannot be decoded, so the restore stops.
 
-    Two causes, told apart by ``reason``:
+    Three causes, told apart by ``reason``:
 
     * ``"limit"``: a well-formed member exceeds the backup structure budget.
     * ``"malformed"``: the member does not parse as safe YAML, or is not UTF-8
       (bead ``enhancedchannelmanager-zmcuc``). It used to decode as an EMPTY
       category, so a preview reported zero rows for a category the archive
       carried and Apply quietly skipped it.
+    * ``"wrong_shape"``: the member parses, but not to the shape its decoder
+      reads: a list where a mapping belongs, a mapping where the row list
+      belongs, or a row that is not a record (bead ``…-4h9af``). That decoded
+      as an EMPTY category too, the same silent loss zmcuc closed for parse
+      errors.
 
     Either way the whole restore stops before any destination call: an operator
     must not get a silently partial restore of a category that was really
-    there. A member that is absent, or present and empty, is not refused.
+    there. A member that is absent, or present and empty, is not refused, and
+    neither is the producer's own degraded stub (see :func:`_section_value`).
     The message is fixed text naming the category; parser detail, which can
     quote archive content, goes only to the server log as an exception type.
 
     Attributes:
         category: The artifact section name, e.g. ``"channels"``.
-        reason: ``"limit"`` or ``"malformed"``.
+        reason: ``"limit"``, ``"malformed"`` or ``"wrong_shape"``.
     """
 
     def __init__(self, category: str, exc: Exception):
@@ -87,6 +103,12 @@ class ArtifactCategoryRefused(Exception):
         if isinstance(exc, YamlSafetyError):
             self.reason = "limit"
             message = limit_message(subject, "backup", exc)
+        elif isinstance(exc, CategoryShapeError):
+            self.reason = "wrong_shape"
+            message = (
+                "%s is not in the shape a restore expects; the restore was "
+                "refused rather than treating the category as empty" % subject
+            )
         else:
             self.reason = "malformed"
             message = (
@@ -213,22 +235,82 @@ def _is_safe_member(name: str) -> bool:
     return not (normalized.startswith("..") or normalized.startswith("/"))
 
 
+def _shape_refusal(section_key: str, detail: str) -> ArtifactCategoryRefused:
+    """Log a wrong-shape category (types only) and build its refusal (…-4h9af)."""
+    logger.warning(
+        "[DBAS-RESTORE] Category %s refused: wrong shape (%s)", section_key, detail
+    )
+    return ArtifactCategoryRefused(section_key, CategoryShapeError(detail))
+
+
+def _is_degraded_stub(value: object) -> bool:
+    """The producer's ``{"_warning": ...}`` stub for a fetch that failed.
+
+    ``routers/backup.py`` writes it in place of a section's rows when that
+    section's fetch failed, and as the whole ``dispatcharr`` block when
+    Dispatcharr was not connected. The backup reported it as degraded when it
+    was taken; it is a known empty, not a wrong shape.
+    """
+    return isinstance(value, dict) and "_warning" in value
+
+
+def _section_value(parsed: object, section_key: str) -> object:
+    """The value stored under ``section_key``, or ``None`` when there is none.
+
+    Probes the ``dispatcharr`` then ``database`` container. An empty member
+    (``None``), an absent container and an absent key are all "no value". A
+    document or container that is present but not a mapping is refused
+    (bead ``…-4h9af``): it used to decode as an empty category.
+
+    Raises:
+        ArtifactCategoryRefused: ``reason="wrong_shape"``.
+    """
+    if parsed is None:
+        return None
+    if not isinstance(parsed, dict):
+        raise _shape_refusal(
+            section_key, "document is %s, not a mapping" % type(parsed).__name__
+        )
+    for container in _YAML_CONTAINERS:
+        block = parsed.get(container)
+        if block is None:
+            continue
+        if not isinstance(block, dict):
+            raise _shape_refusal(
+                section_key,
+                "%s is %s, not a mapping" % (container, type(block).__name__),
+            )
+        if section_key in block:
+            return block[section_key]
+    return None
+
+
 def _extract_section_entities(parsed: object, section_key: str) -> list[dict]:
     """Pull the entity list for ``section_key`` from a parsed category YAML.
 
-    Probes the ``dispatcharr`` then ``database`` container. Returns a list of
-    dict records (the raw archive rows) or an empty list when the section is
-    absent / malformed — a missing category is a no-op, never a crash.
+    Returns the list of dict records (the raw archive rows). Empty when the
+    member, container or key is absent, the value is ``null``, or it is the
+    producer's degraded stub. Any other shape refuses the restore (bead
+    ``…-4h9af``): a mapping where the row list belongs, a scalar, or a row
+    that is not a record, all of which used to decode as empty or drop rows.
+
+    Raises:
+        ArtifactCategoryRefused: ``reason="wrong_shape"``.
     """
-    if not isinstance(parsed, dict):
+    rows = _section_value(parsed, section_key)
+    if rows is None or _is_degraded_stub(rows):
         return []
-    for container in _YAML_CONTAINERS:
-        block = parsed.get(container)
-        if isinstance(block, dict) and section_key in block:
-            rows = block[section_key]
-            if isinstance(rows, list):
-                return [r for r in rows if isinstance(r, dict)]
-    return []
+    if not isinstance(rows, list):
+        raise _shape_refusal(
+            section_key, "rows are %s, not a list" % type(rows).__name__
+        )
+    for index, row in enumerate(rows):
+        if not isinstance(row, dict):
+            raise _shape_refusal(
+                section_key,
+                "row %d is %s, not a mapping" % (index, type(row).__name__),
+            )
+    return list(rows)
 
 
 def _decode_categories(zf: zipfile.ZipFile) -> list[PlanCategory]:
@@ -238,7 +320,9 @@ def _decode_categories(zf: zipfile.ZipFile) -> list[PlanCategory]:
     section file that is missing, empty, or carries no rows yields an empty
     category (still listed so the operator sees "0" rather than a gap). A
     section file that does not parse refuses the restore
-    (:class:`ArtifactCategoryRefused`, raised by :func:`_load_category_member`).
+    (:class:`ArtifactCategoryRefused`, raised by :func:`_load_category_member`),
+    and so does one that parses to the wrong shape
+    (:func:`_extract_section_entities`, bead ``…-4h9af``).
     """
     categories: list[PlanCategory] = []
     names = set(zf.namelist())
@@ -256,18 +340,21 @@ def _extract_section_blob(parsed: object, section_key: str) -> dict:
     """Pull a SETTINGS-blob mapping for ``section_key`` from a parsed category YAML.
 
     Mirrors :func:`_extract_section_entities` but for the key/value blob shape
-    (core_settings / comskip). Returns ``{}`` when the section is absent or not
-    a mapping — a malformed blob decodes to nothing, never a crash.
+    (core_settings / comskip). Returns ``{}`` when the member, container or key
+    is absent or the value is ``null``. A blob that is not a mapping refuses
+    the restore (bead ``…-4h9af``); it used to decode to nothing.
+
+    Raises:
+        ArtifactCategoryRefused: ``reason="wrong_shape"``.
     """
-    if not isinstance(parsed, dict):
+    blob = _section_value(parsed, section_key)
+    if blob is None:
         return {}
-    for container in _YAML_CONTAINERS:
-        block = parsed.get(container)
-        if isinstance(block, dict) and section_key in block:
-            blob = block[section_key]
-            if isinstance(blob, dict):
-                return blob
-    return {}
+    if not isinstance(blob, dict):
+        raise _shape_refusal(
+            section_key, "settings are %s, not a mapping" % type(blob).__name__
+        )
+    return blob
 
 
 def _decode_settings_category(zf: zipfile.ZipFile) -> PlanCategory:
@@ -312,11 +399,25 @@ def _decode_ecm_settings_category(zf: zipfile.ZipFile) -> PlanCategory:
     Dispatcharr-managed nor an ECM DB table), and becomes ONE record
     ``{"values": {...}}`` — the contract the orchestrator's ECM-settings step
     consumes. The category is always returned, empty when the member is absent,
-    so the operator sees "0" rather than a gap.
+    so the operator sees "0" rather than a gap. A document or blob that is not
+    a mapping refuses the restore (bead ``…-4h9af``).
+
+    Raises:
+        ArtifactCategoryRefused: ``reason="wrong_shape"``.
     """
     parsed = _read_category_yaml(zf, _ECM_SETTINGS_SECTION)
+    if parsed is not None and not isinstance(parsed, dict):
+        raise _shape_refusal(
+            _ECM_SETTINGS_SECTION,
+            "document is %s, not a mapping" % type(parsed).__name__,
+        )
     values = parsed.get(_ECM_SETTINGS_SECTION) if isinstance(parsed, dict) else None
-    entities = [{"values": values}] if isinstance(values, dict) and values else []
+    if values is not None and not isinstance(values, dict):
+        raise _shape_refusal(
+            _ECM_SETTINGS_SECTION,
+            "settings are %s, not a mapping" % type(values).__name__,
+        )
+    entities = [{"values": values}] if values else []
     return PlanCategory(entity_type=EntityType.ECM_SETTINGS, entities=entities)
 
 
