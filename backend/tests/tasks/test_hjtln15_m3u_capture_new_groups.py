@@ -265,6 +265,107 @@ class TestGroupCreatedByTheRefresh:
         assert _change_logs(session_factory, 1) == set()
 
 
+async def _capture_directly(fake, session_factory, account_id, **kwargs):
+    import tasks.m3u_refresh as task_module
+
+    with patch.object(task_module, "get_client", return_value=fake.client), \
+         patch("database.get_session", side_effect=session_factory):
+        return await task_module.capture_m3u_changes(account_id, "Prov", **kwargs)
+
+
+class TestCaptureGivenAStaleList:
+    """``capture_m3u_changes`` itself refetches a caller's stale list (review
+    DI15-1), not only the refresh task's loop."""
+
+    @pytest.mark.asyncio
+    async def test_a_stale_list_passed_to_capture_still_captures_the_new_group(
+        self, session_factory,
+    ):
+        _baseline(session_factory, 1, {"Sports": SPORTS_NAMES})
+        account = _account(1, "Prov", [1, 2])
+        account["updated_at"] = T2
+        fake = FakeDispatcharr(
+            accounts={1: account},
+            groups=[SPORTS, NEWS],
+            streams={1: [{"channel_group": 1, "name": n} for n in SPORTS_NAMES]
+                     + [{"channel_group": 2, "name": n} for n in NEWS_NAMES]},
+        )
+
+        await _capture_directly(
+            fake, session_factory, 1,
+            dispatcharr_updated_at=T2,
+            account_data=await fake.client.get_m3u_account(1),
+            all_channel_groups=[SPORTS],
+        )
+
+        news = _latest_snapshot_groups(session_factory, 1)["News"]
+        assert news["stream_count"] == 3
+        assert news["stream_names"] == NEWS_NAMES
+        assert _change_logs(session_factory, 1) == {("group_added", "News", 3)}
+
+    @pytest.mark.asyncio
+    async def test_a_group_missing_even_after_the_refetch_is_logged_once(
+        self, session_factory, caplog,
+    ):
+        """Review DI15-2: a listed group the refetched list still lacks is
+        dropped from the capture, and says so once."""
+        import logging
+
+        _baseline(session_factory, 1, {"Sports": SPORTS_NAMES})
+        account = _account(1, "Prov", [1, 98, 99])
+        account["updated_at"] = T2
+        fake = FakeDispatcharr(
+            accounts={1: account},
+            groups=[SPORTS],
+            streams={1: [{"channel_group": 1, "name": n} for n in SPORTS_NAMES]
+                     + [{"channel_group": 99, "name": "orphan"}]},
+        )
+
+        caplog.set_level(logging.WARNING, logger="tasks.m3u_refresh")
+        await _capture_directly(
+            fake, session_factory, 1,
+            dispatcharr_updated_at=T2,
+            account_data=await fake.client.get_m3u_account(1),
+            all_channel_groups=[SPORTS],
+        )
+
+        warnings = [
+            r.getMessage() for r in caplog.records
+            if r.name == "tasks.m3u_refresh" and r.levelno == logging.WARNING
+        ]
+        assert len(warnings) == 1, warnings
+        assert "account 1" in warnings[0]
+        assert "[98, 99]" in warnings[0]
+        # The capture itself still ran for the groups it could name.
+        assert _snapshot_timestamps(session_factory, 1) == [T1, T2]
+
+    @pytest.mark.asyncio
+    async def test_no_warning_when_every_listed_group_is_named(self, session_factory, caplog):
+        import logging
+
+        _baseline(session_factory, 1, {"Sports": SPORTS_NAMES})
+        account = _account(1, "Prov", [1])
+        account["updated_at"] = T2
+        fake = FakeDispatcharr(
+            accounts={1: account},
+            groups=[SPORTS],
+            streams={1: [{"channel_group": 1, "name": n} for n in SPORTS_NAMES]},
+        )
+
+        caplog.set_level(logging.WARNING, logger="tasks.m3u_refresh")
+        await _capture_directly(
+            fake, session_factory, 1,
+            dispatcharr_updated_at=T2,
+            account_data=await fake.client.get_m3u_account(1),
+            all_channel_groups=[SPORTS],
+        )
+
+        assert not [
+            r for r in caplog.records
+            if r.name == "tasks.m3u_refresh" and r.levelno == logging.WARNING
+        ]
+
+
 class TestChannelGroupsCovering:
 
     @pytest.mark.asyncio

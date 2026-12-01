@@ -523,6 +523,20 @@ async def _capture_m3u_changes_locked(
         g["id"]: g["name"]
         for g in all_channel_groups
     }
+    # A listed group still unnamed after the refetch is left out of this
+    # capture, with its streams; say so once (review DI15-2 on hjtln.15).
+    unnamed_group_ids = sorted({
+        acg.get("channel_group")
+        for acg in account_channel_groups
+        if acg.get("channel_group") and acg.get("channel_group") not in group_lookup
+    })
+    if unnamed_group_ids:
+        logger.warning(
+            "[M3U-CHANGE] account %s lists channel group id(s) %s that the "
+            "channel-group list does not name; they and their streams are "
+            "left out of this capture",
+            account_id, unnamed_group_ids,
+        )
 
     # Build set of enabled group names (stream names are only captured for these).
     enabled_group_names = set()
