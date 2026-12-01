@@ -63,9 +63,17 @@ const preview: api.GuideMigrationPreview = {
 // enhancedchannelmanager-wf6dq.8: seen once in 4194, DEFAULTED PO to review).
 // The wait is still on the rendered row, never on a fixed delay, so a real
 // failure to render still fails; this only moves the starvation threshold.
-const PREVIEW_RENDER_TIMEOUT_MS = 5000;
+//
+// The wait must stay UNDER vitest's own 5000 ms `testTimeout`: a wait equal to
+// it cannot report what it was waiting for, because the test dies first with a
+// bare "Test timed out" (bead enhancedchannelmanager-5dckk, see the note in
+// tabs/PendingMergesPage.test.tsx). So the waits are 3000 ms, and this file's
+// per-test budget is raised above the several sequential waits a test makes.
+const ASYNC_FIND_TIMEOUT_MS = 3000;
+const PREVIEW_RENDER_TIMEOUT_MS = ASYNC_FIND_TIMEOUT_MS;
+const FIND_OPTIONS = { timeout: ASYNC_FIND_TIMEOUT_MS };
 
-describe('GuideMigrationModal', () => {
+describe('GuideMigrationModal', { timeout: 20_000 }, () => {
   beforeEach(() => vi.clearAllMocks());
 
   it('requires a target, preview, and explicit confirmation before apply', async () => {
@@ -169,7 +177,7 @@ describe('GuideMigrationModal', () => {
       target: { value: '2' },
     });
     fireEvent.click(screen.getByRole('button', { name: 'Preview migration' }));
-    expect(await screen.findByText('Ready: 0')).toBeInTheDocument();
+    expect(await screen.findByText('Ready: 0', undefined, FIND_OPTIONS)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Apply 0 migrations' })).toBeDisabled();
   });
 
@@ -222,7 +230,9 @@ describe('GuideMigrationModal', () => {
       'Skipped: channel changed since preview',
       'Update failed',
     ]) {
-      expect(await screen.findByText(new RegExp(label))).toBeInTheDocument();
+      expect(
+        await screen.findByText(new RegExp(label), undefined, FIND_OPTIONS)
+      ).toBeInTheDocument();
     }
   });
 
@@ -268,11 +278,13 @@ describe('GuideMigrationModal', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Apply 1 migration' }));
     expect(
       await screen.findByText(
-        /Processed 1 of 2; mutated 1, audited 1, audit failures 0, skipped 0, failed 0/
+        /Processed 1 of 2; mutated 1, audited 1, audit failures 0, skipped 0, failed 0/,
+        undefined,
+        FIND_OPTIONS
       )
     ).toBeInTheDocument();
     rejectApply(new Error('Preview token expired. Preview again.'));
-    expect(await screen.findByRole('alert')).toHaveClass('error-banner');
+    expect(await screen.findByRole('alert', undefined, FIND_OPTIONS)).toHaveClass('error-banner');
     await waitFor(() =>
       expect(screen.getByRole('button', { name: 'Preview migration' })).toHaveFocus()
     );
@@ -319,7 +331,7 @@ describe('GuideMigrationModal', () => {
       screen.getByLabelText('Change guide assignments for exactly 1 ready channel.')
     );
     fireEvent.click(screen.getByRole('button', { name: 'Apply 1 migration' }));
-    const alert = await screen.findByRole('alert');
+    const alert = await screen.findByRole('alert', undefined, FIND_OPTIONS);
     expect(alert).toHaveTextContent('0123456789abcdef0123456789abcdef');
     await waitFor(() => expect(alert).toHaveFocus());
     expect(

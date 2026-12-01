@@ -60,17 +60,44 @@ def test_results_upload_never_follows_a_symlink_out_of_the_results_tree():
         if step.get("uses", "").startswith("actions/upload-artifact@")
     )
     assert steps[upload]["with"]["path"] == "${{ runner.temp }}/python-results/"
-    retain = steps[upload - 1]
+    retain = steps[upload - 2]
     assert retain["name"] == "Retain installed-byte and complete backend test evidence"
     assert retain["if"] == "always()"
-    lines = [line.strip() for line in retain["run"].splitlines()]
+    assert (
+        "docker cp ecm-alpine-python-gate:/proof/results/. "
+        '"$RUNNER_TEMP/python-results/"'
+    ) in retain["run"]
+    # The prune is its own always() step directly after the copy and before the
+    # upload: under bash -e a failed `docker cp` ends the retain step early, so
+    # a prune inside it would be skipped and the unpruned tree uploaded.
+    pruner = steps[upload - 1]
+    assert pruner["name"] == "Prune links and pytest basetemp from the retained evidence"
+    assert pruner["if"] == "always()"
+    lines = [line.strip() for line in pruner["run"].splitlines()]
     prune = 'find "$RUNNER_TEMP/python-results" -type l -print -delete'
     assert prune in lines
-    # After the copy that brings the pytest tmp dirs in, not before it.
-    copy = 'docker cp ecm-alpine-python-gate:/proof/results/. "$RUNNER_TEMP/python-results/"'
-    assert lines.index(prune) > lines.index(copy)
+    assert "docker" not in pruner["run"]
     # `find` without -L/-follow never descends through the links it deletes.
-    assert " -L " not in retain["run"] and "-follow" not in retain["run"]
+    assert " -L " not in pruner["run"] and "-follow" not in pruner["run"]
+
+
+def test_prune_still_runs_when_the_results_copy_fails():
+    """Nit from review of wf6dq.5: the prune must not live in the step whose
+    `docker cp` can abort it."""
+    steps = _workflow_steps()
+    retain = next(s for s in steps if s.get("name", "").startswith("Retain installed-byte"))
+    assert "pytest-of-" not in retain["run"] and "-type l" not in retain["run"]
+    pruner = _retain_step()
+    assert pruner["if"] == "always()"
+    assert steps.index(pruner) == steps.index(retain) + 1
+
+
+def _workflow_steps():
+    workflow = yaml.load(
+        (ROOT / ".github/workflows/alpine-python.yml").read_text(),
+        Loader=yaml.BaseLoader,
+    )
+    return workflow["jobs"]["application"]["steps"]
 
 
 def _retain_step():
@@ -111,11 +138,8 @@ def test_results_hold_no_pytest_basetemp_by_the_time_they_are_uploaded(tmp_path)
     import os
     import subprocess
 
-    retain = _retain_step()["run"].splitlines()
-    # Everything after the `fi` that closes the docker-copy block.
-    fi_at = next(i for i, line in enumerate(retain) if line.strip() == "fi")
     post_copy = "\n".join(
-        line for line in retain[fi_at + 1:]
+        line for line in _retain_step()["run"].splitlines()
         if line.strip() and not line.strip().startswith("#")
     )
     assert "pytest-of-" in post_copy

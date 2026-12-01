@@ -78,6 +78,17 @@
       "value": "always()"
     },
     {
+      "file": "alpine-python.yml",
+      "path": [
+        "jobs",
+        "application",
+        "steps",
+        7,
+        "if"
+      ],
+      "value": "always()"
+    },
+    {
       "file": "build.yml",
       "path": [
         "jobs",
