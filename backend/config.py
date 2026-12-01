@@ -28,6 +28,8 @@ from credential_sentinel import (
     ADMIN_ONLY_READ_REDACTED_FIELDS,
     credential_is_present,
 )
+# ``log_utils`` imports only the leaf ``credential_sentinel`` at module level.
+from log_utils import redact_exception, redact_exception_text
 from pathlib import Path
 from smart_sort_evaluator import CODEC_RANK, PointRule
 from stream_user_agent import StreamUserAgent
@@ -260,7 +262,7 @@ def _fsync_parent_directory(settings_file: Path | None = None) -> None:
             "[CONFIG] Could not fsync %s after saving settings (%s); the save "
             "committed but the rename may not survive a host crash",
             target_file.parent,
-            error,
+            redact_exception_text(error),
         )
     finally:
         if directory_fd is not None:
@@ -301,8 +303,10 @@ def sweep_orphaned_settings_temporaries() -> int:
                     "interrupted save; it held a full credential snapshot",
                     orphan.name,
                 )
-    except Exception:
-        logger.exception("[CONFIG] Orphaned settings temporary sweep failed")
+    except Exception as exc:
+        logger.error(
+            "[CONFIG] Orphaned settings temporary sweep failed: %s", redact_exception(exc)
+        )
     return removed
 
 
@@ -1708,10 +1712,10 @@ def _read_settings_model_locked() -> tuple[str, dict | None, DispatcharrSettings
     try:
         raw = json.loads(CONFIG_FILE.read_text())
     except json.JSONDecodeError as error:
-        logger.error("[CONFIG] Settings file is not valid JSON: %s", error)
+        logger.error("[CONFIG] Settings file is not valid JSON: %s", redact_exception_text(error))
         return "invalid", None, None
     except OSError as error:
-        logger.error("[CONFIG] Settings file could not be read: %s", error)
+        logger.error("[CONFIG] Settings file could not be read: %s", redact_exception_text(error))
         return "invalid", None, None
     if not isinstance(raw, dict):
         logger.error("[CONFIG] Settings file must contain a JSON object")
@@ -2263,7 +2267,10 @@ def detect_local_bridge_gateways() -> list[str]:
                 seen.add(ip)
                 gateways.append(ip)
     except Exception as exc:  # noqa: BLE001 — hint-only, must never raise
-        logger.debug("[CONFIG] Bridge-gateway auto-detect failed (hint only): %s", exc)
+        logger.debug(
+            "[CONFIG] Bridge-gateway auto-detect failed (hint only): %s",
+            redact_exception_text(exc),
+        )
         return []
     return gateways
 

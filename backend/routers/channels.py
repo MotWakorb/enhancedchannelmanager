@@ -4923,7 +4923,7 @@ async def _run_bulk_commit(
                     "operationId": op_id,
                     "operationType": op.type,
                     "error": (
-                        (redact_log_diagnostic(str(e)) if e.scrub else str(e))
+                        (redact_log_diagnostic(str(e)) if e.scrub else str(e))  # local-exception-text: unscrubbed only for an OperatorBulkError class whose every message is ECM text plus ids
                         if isinstance(e, OperatorBulkError)
                         else "Operation failed; check server logs and the reported results before retrying."
                     ),

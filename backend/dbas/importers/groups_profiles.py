@@ -110,6 +110,7 @@ from dbas.restore_contracts import (
     SkipReason,
 )
 from dispatcharr_client import DispatcharrClient
+from log_utils import redact_exception_text
 
 logger = logging.getLogger(__name__)
 
@@ -459,7 +460,10 @@ async def _import_category(
         existing = await getattr(client, config.getter)()
     except Exception as exc:
         logger.warning(
-            "[%s] Could not list existing %ss: %s", config.log_prefix, noun, exc
+            "[%s] Could not list existing %ss: %s",
+            config.log_prefix,
+            noun,
+            redact_exception_text(exc),
         )
         existing = []
     existing_by_name = _existing_by_name(existing)
@@ -556,7 +560,7 @@ async def _import_category(
                         "[%s] Could not re-list %ss after create conflict: %s",
                         config.log_prefix,
                         noun,
-                        relist_exc,
+                        redact_exception_text(relist_exc),
                     )
                     refreshed = []
 

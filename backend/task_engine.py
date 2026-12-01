@@ -23,6 +23,7 @@ import journal_residue
 from alert_methods import alert_category_for_task
 from database import get_session
 from log_throttle import should_log
+from log_utils import redact_exception, redact_exception_text, redact_log_diagnostic
 from models import TaskExecution
 from task_registry import get_registry
 from task_scheduler import (
@@ -326,8 +327,9 @@ def _abandon_orphaned_auto_creation_executions(session=None) -> int:
 
         return abandoned_count
     except Exception as e:
-        logger.exception(
-            "[TASK-ENGINE] Failed to reconcile orphaned auto-creation executions: %s", e
+        logger.error(
+            "[TASK-ENGINE] Failed to reconcile orphaned auto-creation executions: %s",
+            redact_exception(e),
         )
         return 0
     finally:
@@ -365,7 +367,10 @@ def _trip_run_on_refresh_circuit_breaker() -> None:
             "POST /api/auto-creation/reset-circuit-breaker."
         )
     except Exception as e:  # pragma: no cover — best-effort, must not block boot
-        logger.warning("[TASK-ENGINE] Failed to trip run-on-refresh circuit breaker: %s", e)
+        logger.warning(
+            "[TASK-ENGINE] Failed to trip run-on-refresh circuit breaker: %s",
+            redact_exception_text(e),
+        )
 
 
 def _task_execution_metadata_extra(task_id: str, result: TaskResult) -> dict:
@@ -643,7 +648,9 @@ class TaskEngine:
             if stale_count > 0:
                 logger.info("[TASK-ENGINE] Cleaned up %s stale 'running' task execution(s) - marked as terminated", stale_count)
         except Exception as e:
-            logger.exception("[TASK-ENGINE] Failed to cleanup stale executions: %s", e)
+            logger.error(
+                "[TASK-ENGINE] Failed to cleanup stale executions: %s", redact_exception(e)
+            )
 
     async def stop(self) -> None:
         """Stop the task execution engine."""
@@ -808,7 +815,10 @@ class TaskEngine:
                 finally:
                     session.close()
             except Exception as e:
-                logger.warning("[%s] Failed to check task alert settings, defaulting to send: %s", task_id, e)
+                logger.warning(
+                    "[%s] Failed to check task alert settings, defaulting to send: %s",
+                    task_id, redact_exception_text(e),
+                )
 
             metadata = {
                 "task_id": task_id,
@@ -859,7 +869,9 @@ class TaskEngine:
             )
         except Exception as e:
             # Don't let notification failures affect task execution
-            logger.exception("[TASK-ENGINE] Failed to send task notification: %s", e)
+            logger.error(
+                "[TASK-ENGINE] Failed to send task notification: %s", redact_exception(e)
+            )
 
     async def _scheduler_loop(self) -> None:
         """Main scheduler loop - checks for due tasks and executes them."""
@@ -875,7 +887,7 @@ class TaskEngine:
             try:
                 await self._check_and_run_due_tasks()
             except Exception as e:
-                logger.exception("[TASK-ENGINE] Error in scheduler loop: %s", e)
+                logger.error("[TASK-ENGINE] Error in scheduler loop: %s", redact_exception(e))
 
             # bd-qxi02 P1 fix: refresh the
             # ecm_task_schedule_next_run_null_count gauge on every
@@ -893,7 +905,10 @@ class TaskEngine:
                 from observability import update_task_schedule_null_count
                 update_task_schedule_null_count()
             except Exception as obs_err:  # pragma: no cover — best-effort
-                logger.debug("[TASK-ENGINE] task_schedule null-count refresh failed: %s", obs_err)
+                logger.debug(
+                    "[TASK-ENGINE] task_schedule null-count refresh failed: %s",
+                    redact_exception_text(obs_err),
+                )
 
             # Wait for next check
             try:
@@ -987,7 +1002,9 @@ class TaskEngine:
             finally:
                 session.close()
         except Exception as e:
-            logger.exception("[TASK-ENGINE] Error checking schedules from database: %s", e)
+            logger.error(
+                "[TASK-ENGINE] Error checking schedules from database: %s", redact_exception(e)
+            )
 
             # Fallback to legacy behavior (check instance._next_run)
             for task_id in registry.list_task_ids():
@@ -1087,7 +1104,10 @@ class TaskEngine:
                 finally:
                     session.close()
             except Exception as e:
-                logger.exception("[%s] Failed to update schedule next_run_at: %s", task_id, e)
+                logger.error(
+                    "[%s] Failed to update schedule next_run_at: %s",
+                    task_id, redact_exception(e),
+                )
 
         return results[-1][1] if results else None
 
@@ -1144,7 +1164,9 @@ class TaskEngine:
             execution_id = execution.id
             session.close()
         except Exception as e:
-            logger.exception("[%s] Failed to create execution record: %s", task_id, e)
+            logger.error(
+                "[%s] Failed to create execution record: %s", task_id, redact_exception(e)
+            )
             execution_id = None
 
         # Attribute every journal row made by this run to "scheduler" when the
@@ -1286,7 +1308,10 @@ class TaskEngine:
                 finally:
                     session.close()
             except Exception as e:
-                logger.warning("[%s] Failed to get notification settings: %s", task_id, e)
+                logger.warning(
+                    "[%s] Failed to get notification settings: %s",
+                    task_id, redact_exception_text(e),
+                )
 
             # Set notification callbacks on the task instance.
             #
@@ -1356,7 +1381,10 @@ class TaskEngine:
                         session.commit()
                     session.close()
                 except Exception as e:
-                    logger.exception("[%s] Failed to update execution record: %s", task_id, e)
+                    logger.error(
+                        "[%s] Failed to update execution record: %s",
+                        task_id, redact_exception(e),
+                    )
 
             # Update registry
             registry.sync_to_database(task_id)
@@ -1415,7 +1443,14 @@ class TaskEngine:
                     result,
                 )
             elif outcome is TaskOutcome.ERROR:
-                logger.error("[%s] Task failed: %s (error=%s)", task_id, result.message, result.error)
+                # ``message`` / ``error`` are task-authored and often carry
+                # ``str(e)`` of an upstream failure (f88y3.13).
+                logger.error(
+                    "[%s] Task failed: %s (error=%s)",
+                    task_id,
+                    redact_log_diagnostic(str(result.message)),
+                    redact_log_diagnostic(str(result.error)),
+                )
                 journal_lifecycle(
                     "fail",
                     category="task",
@@ -1477,7 +1512,7 @@ class TaskEngine:
                     except Exception as obs_err:  # pragma: no cover — best-effort
                         logger.debug(
                             "[%s] Failed to record task success gauge: %s",
-                            task_id, obs_err,
+                            task_id, redact_exception_text(obs_err),
                         )
 
                 if getattr(result, "completed_degraded", False):
@@ -1486,7 +1521,8 @@ class TaskEngine:
                     # run would put a WARNING line in the log for each routine
                     # probe that could not reach two streams.
                     logger.warning(
-                        "[%s] Task completed in a degraded state: %s", task_id, result.message
+                        "[%s] Task completed in a degraded state: %s",
+                        task_id, redact_log_diagnostic(str(result.message)),
                     )
 
                 # fexq1: the Journal row said "Completed X: 0 ok, 1 failed"
@@ -1569,7 +1605,7 @@ class TaskEngine:
             return result
 
         except Exception as e:
-            logger.exception("[%s] Task execution failed: %s", task_id, e)
+            logger.error("[%s] Task execution failed: %s", task_id, redact_exception(e))
             failure_error = getattr(e, "error_code", str(e))
 
             # Determine alert category for granular filtering (GH #1026)
@@ -1613,7 +1649,10 @@ class TaskEngine:
                         session.commit()
                     session.close()
                 except Exception as db_err:
-                    logger.exception("[%s] Failed to update execution record: %s", task_id, db_err)
+                    logger.error(
+                        "[%s] Failed to update execution record: %s",
+                        task_id, redact_exception(db_err),
+                    )
             self._persist_journal_residue(task_id, execution_id, residue)
 
             return TaskResult(
@@ -1629,7 +1668,10 @@ class TaskEngine:
                 if invocation_config is not None:
                     instance.restore_invocation_config(invocation_config)
             except Exception as e:
-                logger.exception("[%s] Failed to restore invocation config: %s", task_id, e)
+                logger.error(
+                    "[%s] Failed to restore invocation config: %s",
+                    task_id, redact_exception(e),
+                )
             finally:
                 instance.set_run_trigger("manual")
                 journal_residue.close_run(residue_token)
@@ -1681,7 +1723,10 @@ class TaskEngine:
                 finally:
                     session.close()
             except Exception as e:
-                logger.exception("[%s] Failed to load schedule parameters: %s", task_id, e)
+                logger.error(
+                    "[%s] Failed to load schedule parameters: %s",
+                    task_id, redact_exception(e),
+                )
                 return None
 
         if run_id is not None:
@@ -1755,7 +1800,7 @@ class TaskEngine:
             finally:
                 session.close()
         except Exception as e:
-            logger.exception("[TASK-ENGINE] Failed to get task history: %s", e)
+            logger.error("[TASK-ENGINE] Failed to get task history: %s", redact_exception(e))
             return []
 
     def purge_old_history(self, days: int = 30) -> int:
@@ -1783,7 +1828,7 @@ class TaskEngine:
             finally:
                 session.close()
         except Exception as e:
-            logger.exception("[TASK-ENGINE] Failed to purge history: %s", e)
+            logger.error("[TASK-ENGINE] Failed to purge history: %s", redact_exception(e))
             return 0
 
 
