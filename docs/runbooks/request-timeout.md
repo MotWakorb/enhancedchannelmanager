@@ -20,7 +20,7 @@ All values are environment variables, overridable at container runtime.
 
 | Variable | Default | Meaning |
 |-|-|-|
-| `ECM_REQUEST_TIMEOUT_SECONDS` | `30` | Per-request budget. Requests exceeding this return 504 Gateway Timeout. Applies to `/api/*` except streaming/tasks/backup. |
+| `ECM_REQUEST_TIMEOUT_SECONDS` | `30` | Per-request budget. Requests exceeding this return 504 Gateway Timeout. Applies to `/api/*` except streaming/tasks/backup and Channel Pipeline execution rollback/restore-snapshot. |
 | `ECM_LIMIT_CONCURRENCY` | `100` | Max simultaneous in-flight requests per uvicorn worker. When exceeded, uvicorn returns 503. |
 | `ECM_TIMEOUT_KEEP_ALIVE` | `30` | Seconds to hold an idle keep-alive connection open. |
 | `ECM_UVICORN_LOOP` | `asyncio` | Event loop implementation passed to uvicorn's `--loop` (whitelist: `auto`, `asyncio`, `uvloop`; anything else falls back to `asyncio` with a warning). Default is stdlib `asyncio` because uvloop 0.22.1 has open upstream issues: MagicStack/uvloop#645 (responses leaking to the wrong request under load) and #706 (segfault in FastAPI-in-container), with no fixed release (bead wadu3). Set to `uvloop` to opt back in without a rebuild. |
@@ -66,7 +66,10 @@ You'll see lines like:
 
 Action:
 - If the endpoint is expected to be slow (XMLTV generation for 500+
-  channels), add its prefix to `_TIMEOUT_EXEMPT_PREFIXES` in `main.py`.
+  channels), add its prefix to `_TIMEOUT_EXEMPT_PREFIXES` in `main.py`, or,
+  for one route under a prefix that otherwise stays on the budget, a
+  `(method, pattern)` entry to `_TIMEOUT_EXEMPT_ROUTES` (match a path
+  parameter with `[^/]+`, not `\d+`).
 - If the endpoint was fast and is now slow, check for a pathological regex
   or a degraded Dispatcharr backend. Grep logs for `[SLOW-REQUEST]`.
 - If many endpoints are timing out simultaneously, the event loop is

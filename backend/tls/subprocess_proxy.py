@@ -118,7 +118,8 @@ async def subprocess_proxy_middleware(request: Request, call_next):
     try:
         # timeout=None (finding 2): the MAIN process's request-timeout middleware
         # is authoritative — it 504s non-exempt routes at its budget and EXEMPTS
-        # long-running task runs (/api/tasks/, /api/backup/). A proxy ceiling
+        # long-running task runs (/api/tasks/, /api/backup/) and pipeline
+        # rollback/restore-snapshot (main._TIMEOUT_EXEMPT_ROUTES). A proxy ceiling
         # would cut a legitimately long forwarded task run to a false 502 while
         # it keeps running in main. So we impose no ceiling and relay whatever
         # main returns (including main's own 504).

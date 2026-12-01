@@ -481,6 +481,35 @@ _TIMEOUT_EXEMPT_PREFIXES = (
     # under the timeout — every CRUD and the now-fast enqueue must respect
     # the budget.
 )
+# Single routes exempt by (method, full-path pattern), for long work under a
+# prefix that otherwise stays on the budget.
+_TIMEOUT_EXEMPT_ROUTES = (
+    # Rollback and snapshot restore of a Channel Pipeline execution (bead
+    # hjtln.24), on both mounts of channel_pipeline_router. They write
+    # Dispatcharr channel by channel and can run past the budget; cancelled
+    # part-way, a revert has applied only some writes and never commits its
+    # number_restored marks (bead hjtln.17). The id segment is [^/]+,
+    # Starlette's own match for a {param}, because FastAPI reads "+12",
+    # "12.0", "1_2" and " 12" as the int 12 (bead hjtln.20, DI20-7). The
+    # HTTPS subprocess runs this same app and forwards these routes to main
+    # (tls/subprocess_proxy.py _FORWARD_ALLOWLIST), so main's budget is the
+    # one that matters.
+    ("POST", re.compile(
+        r"^/api/(?:channel-pipeline|auto-creation)/executions/[^/]+/"
+        r"(?:rollback|restore-snapshot)$"
+    )),
+)
+
+
+def _is_timeout_exempt(method: str, path: str) -> bool:
+    """True when the request-timeout middleware must not cut ``path`` off."""
+    if not path.startswith("/api/"):
+        return True
+    if any(path.startswith(p) for p in _TIMEOUT_EXEMPT_PREFIXES):
+        return True
+    return any(
+        method == m and pattern.match(path) for m, pattern in _TIMEOUT_EXEMPT_ROUTES
+    )
 
 
 @app.middleware("http")
@@ -488,9 +517,7 @@ async def request_timeout_middleware(request: Request, call_next):
     """Enforce a per-request timeout; return 504 on exceed."""
     path = request.url.path
     # Skip timeout for streaming / long-running endpoints + non-api requests
-    if not path.startswith("/api/") or any(
-        path.startswith(p) for p in _TIMEOUT_EXEMPT_PREFIXES
-    ):
+    if _is_timeout_exempt(request.method, path):
         return await call_next(request)
     try:
         return await asyncio.wait_for(
