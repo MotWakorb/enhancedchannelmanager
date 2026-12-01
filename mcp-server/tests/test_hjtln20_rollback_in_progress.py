@@ -93,3 +93,52 @@ class TestRollbackInProgress:
 
         assert "confirm=true" in text
         assert "already in progress" not in text
+
+
+RUNNING_DETAIL = (
+    "Execution 5 is still running. Nothing was changed; wait for the run to "
+    "finish, then retry. A run interrupted by a restart is marked abandoned "
+    "when ECM starts, and can then be rolled back."
+)
+
+
+class TestRollbackOfARunStillRunning:
+    """Bead hjtln.22: the backend refuses to revert a run that has not
+    finished, with HTTP 409 "is still running". The tools say the run is
+    still running and nothing changed, not that another rollback is running
+    and not a bare HTTP error."""
+
+    @pytest.mark.asyncio
+    async def test_rollback_says_the_run_is_still_running(self):
+        text = await _call(
+            "rollback_channel_pipeline", {"execution_id": 5},
+            _conflict("/api/channel-pipeline/executions/5/rollback", RUNNING_DETAIL),
+        )
+
+        assert "execution 5 is still running" in text.lower()
+        assert "changed nothing" in text
+        assert "already in progress" not in text
+        assert not text.startswith("Error")
+
+    @pytest.mark.asyncio
+    async def test_restore_says_the_run_is_still_running(self):
+        text = await _call(
+            "restore_channel_pipeline_snapshot", {"execution_id": 5, "confirm": True},
+            _conflict("/api/channel-pipeline/executions/5/restore-snapshot", RUNNING_DETAIL),
+        )
+
+        assert "execution 5 is still running" in text.lower()
+        assert "changed nothing" in text
+        assert "already in progress" not in text
+        assert not text.startswith("Error")
+
+    @pytest.mark.asyncio
+    async def test_a_run_in_progress_result_dict_is_not_reported_as_a_rollback(self):
+        text = await _call(
+            "rollback_channel_pipeline", {"execution_id": 5},
+            [{"success": False, "run_in_progress": True, "error": RUNNING_DETAIL}],
+        )
+
+        assert "execution 5 is still running" in text.lower()
+        assert "changed nothing" in text
+        assert "rolled back." not in text

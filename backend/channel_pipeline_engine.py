@@ -515,6 +515,30 @@ def _revert_in_progress_result(execution_id: int) -> dict:
     }
 
 
+#: ChannelPipelineExecution statuses of a run that has not finished
+#: (models.py lists them as transient; every other status is terminal). A
+#: revert of such a run would overlap it: read its entities while the run is
+#: still working and write Dispatcharr alongside it (bead hjtln.22). A run
+#: that died without finalizing does not stay here: task_engine's startup
+#: reconciliation (_abandon_orphaned_auto_creation_executions) moves every
+#: row left 'running' to the terminal 'abandoned'.
+_UNFINISHED_RUN_STATUSES = frozenset({"pending", "running"})
+
+
+def _run_still_running_result(execution_id: int) -> dict:
+    """The refusal a revert gets while the run it would revert is running."""
+    return {
+        "success": False,
+        "run_in_progress": True,
+        "error": (
+            f"Execution {execution_id} is still running. Nothing was changed; "
+            f"wait for the run to finish, then retry. A run interrupted by a "
+            f"restart is marked abandoned when ECM starts, and can then be "
+            f"rolled back."
+        ),
+    }
+
+
 class ChannelPipelineEngine:
     """
     Main orchestrator for the auto-creation pipeline.
@@ -1120,6 +1144,10 @@ class ChannelPipelineEngine:
         ``success`` False, ``rollback_in_progress`` True and an ``error``
         (the routes answer HTTP 409). Rollbacks of different executions do
         not wait for each other.
+
+        A run that has not finished (status ``running`` or ``pending``) is
+        not reverted either (bead hjtln.22): ``success`` False,
+        ``run_in_progress`` True, also HTTP 409, before any Dispatcharr call.
         """
         if not _claim_revert(execution_id):
             logger.warning(
@@ -1208,6 +1236,13 @@ class ChannelPipelineEngine:
 
             if not execution:
                 return {"success": False, "error": "Execution not found"}
+
+            if execution.status in _UNFINISHED_RUN_STATUSES:
+                logger.warning(
+                    "[AUTO-CREATE-ENGINE] Refusing rollback of execution %s: "
+                    "the run is still %s", execution_id, execution.status,
+                )
+                return _run_still_running_result(execution_id)
 
             if execution.status == "rolled_back":
                 return {"success": False, "error": "Execution already rolled back"}
@@ -1625,7 +1660,8 @@ class ChannelPipelineEngine:
         Shares the per-execution claim with :meth:`rollback_execution` (bead
         hjtln.20): while a rollback or restore of the execution is in flight,
         this is refused with ``rollback_in_progress`` True before it reads or
-        writes anything.
+        writes anything. A run that has not finished is refused with
+        ``run_in_progress`` True (bead hjtln.22).
         """
         if not _claim_revert(execution_id):
             logger.warning(
@@ -1699,6 +1735,14 @@ class ChannelPipelineEngine:
 
             if not execution:
                 return {"success": False, "error": "Execution not found"}
+
+            if execution.status in _UNFINISHED_RUN_STATUSES:
+                logger.warning(
+                    "[AUTO-CREATE-ENGINE] Refusing snapshot restore of "
+                    "execution %s: the run is still %s",
+                    execution_id, execution.status,
+                )
+                return _run_still_running_result(execution_id)
 
             if execution.mode == "dry_run":
                 # A dry run mutates nothing and has no snapshot anyway.

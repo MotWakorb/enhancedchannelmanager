@@ -38,6 +38,24 @@ def _revert_in_progress_text(execution_id: int) -> str:
     )
 
 
+def _is_run_still_running(error: Exception) -> bool:
+    """True for the 409 a rollback or restore gets while the run it would
+    revert has not finished (bead hjtln.22)."""
+    text = str(error)
+    return "HTTP 409" in text and "is still running" in text
+
+
+def _run_still_running_text(execution_id: int) -> str:
+    """What the caller is told when the run to revert is still running."""
+    return (
+        f"Execution {execution_id} is still running, so this call changed "
+        f"nothing. Wait for the run to finish (check its status with "
+        f"list_channel_pipeline_executions), then retry. A run interrupted by "
+        f"a restart is marked abandoned when ECM starts, and a rollback is "
+        f"then allowed."
+    )
+
+
 def _rollback_number_text(number) -> str:
     """A channel number as a person writes it: 120.0 reads as 120."""
     if number is None:
@@ -1380,6 +1398,8 @@ def register(mcp: FastMCP):
         counts as deleted. One rollback or snapshot restore of an execution
         runs at a time: a call made while another is still running changes
         nothing and says so; wait for the other to finish before retrying.
+        A run that is still running cannot be rolled back yet: the call
+        changes nothing and says so; retry once the run has finished.
 
         Caveat — no restore data: an execution that recorded NEITHER created NOR
         modified entities (a legacy run from before entity tracking, or a run
@@ -1420,6 +1440,8 @@ def register(mcp: FastMCP):
             # not as a refusal.
             if isinstance(result, dict) and result.get("rollback_in_progress"):
                 return _revert_in_progress_text(execution_id)
+            if isinstance(result, dict) and result.get("run_in_progress"):
+                return _run_still_running_text(execution_id)
             incomplete = isinstance(result, dict) and result.get("retryable") is True
             if not incomplete and isinstance(result, dict) and (
                 result.get("success") is False or result.get("error")
@@ -1505,6 +1527,8 @@ def register(mcp: FastMCP):
             # it here. Surface it clearly so the user sees WHY nothing changed.
             if _is_revert_in_progress(e):
                 return _revert_in_progress_text(execution_id)
+            if _is_run_still_running(e):
+                return _run_still_running_text(execution_id)
             logger.error("[MCP] rollback_channel_pipeline failed: %s", e)
             return f"Error rolling back execution {execution_id}: {e}"
 
@@ -1620,6 +1644,8 @@ def register(mcp: FastMCP):
         except Exception as e:
             if _is_revert_in_progress(e):
                 return _revert_in_progress_text(execution_id)
+            if _is_run_still_running(e):
+                return _run_still_running_text(execution_id)
             # 404 → no snapshot: point at the narrower rollback path (§D8 step 1).
             if "404" in str(e) or "no snapshot" in str(e).lower():
                 return (
