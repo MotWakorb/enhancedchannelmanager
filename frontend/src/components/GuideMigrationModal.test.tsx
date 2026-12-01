@@ -57,6 +57,14 @@ const preview: api.GuideMigrationPreview = {
   ],
 };
 
+// The preview is a mock that resolves immediately, so rendering it takes
+// milliseconds; the only way `findByText('News SD')` can fail is the library's
+// 1000 ms default expiring on a starved runner (bead
+// enhancedchannelmanager-wf6dq.8: seen once in 4194, DEFAULTED PO to review).
+// The wait is still on the rendered row, never on a fixed delay, so a real
+// failure to render still fails; this only moves the starvation threshold.
+const PREVIEW_RENDER_TIMEOUT_MS = 5000;
+
 describe('GuideMigrationModal', () => {
   beforeEach(() => vi.clearAllMocks());
 
@@ -110,7 +118,9 @@ describe('GuideMigrationModal', () => {
       target: { value: '2' },
     });
     fireEvent.click(previewButton);
-    expect(await screen.findByText('News SD')).toBeInTheDocument();
+    expect(
+      await screen.findByText('News SD', undefined, { timeout: PREVIEW_RENDER_TIMEOUT_MS })
+    ).toBeInTheDocument();
     expect(screen.getByText('No target match: 1')).toBeInTheDocument();
 
     const applyButton = screen.getByRole('button', { name: 'Apply 1 migration' });
@@ -198,7 +208,7 @@ describe('GuideMigrationModal', () => {
       target: { value: '2' },
     });
     fireEvent.click(screen.getByRole('button', { name: 'Preview migration' }));
-    await screen.findByText('News SD');
+    await screen.findByText('News SD', undefined, { timeout: PREVIEW_RENDER_TIMEOUT_MS });
     fireEvent.click(
       screen.getByLabelText('Change guide assignments for exactly 1 ready channel.')
     );
@@ -251,7 +261,7 @@ describe('GuideMigrationModal', () => {
       target: { value: '2' },
     });
     fireEvent.click(screen.getByRole('button', { name: 'Preview migration' }));
-    await screen.findByText('News SD');
+    await screen.findByText('News SD', undefined, { timeout: PREVIEW_RENDER_TIMEOUT_MS });
     fireEvent.click(
       screen.getByLabelText('Change guide assignments for exactly 1 ready channel.')
     );
@@ -304,7 +314,7 @@ describe('GuideMigrationModal', () => {
       target: { value: '2' },
     });
     fireEvent.click(screen.getByRole('button', { name: 'Preview migration' }));
-    await screen.findByText('News SD');
+    await screen.findByText('News SD', undefined, { timeout: PREVIEW_RENDER_TIMEOUT_MS });
     fireEvent.click(
       screen.getByLabelText('Change guide assignments for exactly 1 ready channel.')
     );
@@ -351,7 +361,7 @@ describe('GuideMigrationModal', () => {
       target: { value: '2' },
     });
     fireEvent.click(screen.getByRole('button', { name: 'Preview migration' }));
-    await screen.findByText('News SD');
+    await screen.findByText('News SD', undefined, { timeout: PREVIEW_RENDER_TIMEOUT_MS });
     fireEvent.click(
       screen.getByLabelText('Change guide assignments for exactly 1 ready channel.')
     );
