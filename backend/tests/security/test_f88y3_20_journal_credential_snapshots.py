@@ -733,6 +733,20 @@ def test_journal_url_origin_withholds_an_unparseable_url(url):
     assert journal_url_origin(JOURNAL_URL_UNPARSEABLE) == JOURNAL_URL_UNPARSEABLE
 
 
+@pytest.mark.parametrize("url, origin", [
+    (f"http://[fe80::1%25{S10_PASS}]:8080/x", "http://[fe80::1]:8080"),
+    (f"http://[fe80::1%eth0{S10_PASS}]/x", "http://[fe80::1]"),
+])
+def test_journal_url_origin_drops_an_ipv6_zone_id(url, origin):
+    """S10-5: the text after ``%`` in an IPv6 literal is not where the URL
+    points, and can carry anything."""
+    from log_utils import journal_url_origin
+
+    out = journal_url_origin(url)
+    assert out == origin
+    assert S10_PASS not in out and "%" not in out
+
+
 def test_journal_url_origin_keeps_an_absent_url():
     from log_utils import journal_url_origin
 

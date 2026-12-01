@@ -510,11 +510,14 @@ def journal_url_origin(url):
     if not host or (has_scheme and not _URL_SCHEME_RE.fullmatch(parts.scheme)):
         return JOURNAL_URL_UNPARSEABLE
     if ":" in host:
+        # The zone id (``%25eth0``) is dropped: it is not where the URL
+        # points, and it can carry any text (SEC-10 S10-5).
+        address = host.split("%", 1)[0]
         try:
-            ipaddress.IPv6Address(host.split("%", 1)[0])
+            ipaddress.IPv6Address(address)
         except ValueError:
             return JOURNAL_URL_UNPARSEABLE
-        netloc = f"[{host}]"
+        netloc = f"[{address}]"
     elif _HOSTNAME_RE.fullmatch(host):
         netloc = host
     else:
