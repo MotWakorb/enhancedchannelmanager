@@ -158,6 +158,29 @@ _MASK_RULES = (
 )
 
 
+def provider_error_text(provider: str, error: BaseException) -> str:
+    """Operator-safe text for a failed cloud-provider call, never raising.
+
+    For an ``UploadResult.error`` or ``ConnectionTestResult.message``, which
+    the DBAS backup task stores in its journal row and notification
+    (enhancedchannelmanager-f88y3.14, review item S8-3). An SDK or HTTP error
+    can quote the access token, the request URL or the response body, so only
+    the provider, the HTTP status (for an ``httpx.HTTPStatusError``) or the
+    exception's type name is kept. The caller logs
+    ``log_utils.redact_exception(error)`` for the scrubbed detail.
+    """
+    try:
+        # Recognised by shape, not by importing httpx here: this module is the
+        # SSRF chokepoint, whose guard forbids an outbound-client import.
+        name = type(error).__name__
+        status = getattr(getattr(error, "response", None), "status_code", None)
+        if name == "HTTPStatusError" and isinstance(status, int):
+            return "%s returned HTTP %d; see the server log for details" % (provider, status)
+    except Exception:  # noqa: BLE001 - fail closed to fixed text
+        name = "Exception"
+    return "%s request failed (%s); see the server log for details" % (provider, name)
+
+
 def redact_secrets(text: str) -> str:
     """Redact credential material from ``text`` for safe logging/surfacing.
 

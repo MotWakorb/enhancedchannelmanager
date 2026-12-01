@@ -97,6 +97,7 @@ REDACTORS = frozenset({
     "redact_secrets",
     "redact_media_diagnostic",
     "stored_exception_text",
+    "provider_error_text",
 })
 LOCAL_TEXT_MARKER = "# local-exception-text:"
 STORED_TEXT_MARKER = "# stored-exception-text:"

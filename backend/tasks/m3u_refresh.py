@@ -24,11 +24,32 @@ logger = logging.getLogger(__name__)
 class RefreshOutcomeError(RuntimeError):
     """A refresh that did not complete, in ECM's own words.
 
-    The message is fixed text plus an elapsed time and the account's reported
-    status, so the per-account error stored in the task result keeps it
+    The message is fixed text plus an elapsed time and the account's status
+    as :func:`refresh_status_label` renders it (one of Dispatcharr's known
+    statuses, or ``"unknown"``; never the raw upstream value), so the
+    per-account error stored in the task result keeps it
     (enhancedchannelmanager-f88y3.14); every other failure stores only the
     safe ``stored_exception_text`` mapping.
     """
+
+
+#: The M3U account statuses Dispatcharr defines (``M3UAccountStatus`` in
+#: ``frontend/src/types``). Only these are rendered into stored text.
+KNOWN_ACCOUNT_STATUSES = frozenset({
+    "idle", "fetching", "parsing", "error", "success", "pending_setup", "disabled",
+})
+
+
+def refresh_status_label(status) -> str:
+    """``status`` if it is a status Dispatcharr defines, else ``"unknown"``.
+
+    The value comes straight from the upstream account row, unbounded and
+    unvalidated, and lands in the stored per-account refresh error (review
+    item S8-4 on bead enhancedchannelmanager-f88y3.14).
+    """
+    if isinstance(status, str) and status in KNOWN_ACCOUNT_STATUSES:
+        return status
+    return "unknown"
 
 
 # ---------------------------------------------------------------------------
@@ -828,7 +849,7 @@ class M3URefreshTask(TaskScheduler):
                                 f"refresh timed out: no refresh was observed within "
                                 f"{int(wait.elapsed)}s; "
                                 + (
-                                    f"the account is still in {wait.last_status}"
+                                    f"the account is still in {refresh_status_label(wait.last_status)}"
                                     if wait.last_status
                                     else "the account reported no status"
                                 )
