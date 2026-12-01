@@ -259,30 +259,38 @@ def redact_stored_credentials(value):
     if not isinstance(value, str) or not value:
         return value
     try:
-        from dispatcharr_client import _DETAIL_XC_PATH_RE
         from obfuscate import _MIN_LITERAL_SWEEP_LENGTH
 
         redacted = _redact_persistent_string(value, _MIN_LITERAL_SWEEP_LENGTH)
         # A scheme-less Xtream Codes path (``host:port/series/<user>/<pass>/...``)
-        # is invisible to the URL rules, which need a scheme. The full scrub's
-        # rule finds it; here only the credential pair is masked, so the host
-        # and file stay (SEC-9 S9-8). A match with a scheme was already
-        # handled by the URL rules and is left as it is.
-        return _DETAIL_XC_PATH_RE.sub(_mask_schemeless_xc_pair, redacted)
+        # is invisible to the URL rules, which need a scheme. Here only the
+        # credential pair is masked, so the host and file stay (SEC-9 S9-8).
+        # A token with a scheme was already handled by the URL rules and is
+        # left as it is.
+        return _URL_TOKEN_RE.sub(_mask_schemeless_xc_pair, redacted)
     except Exception:  # noqa: BLE001 - fail closed, never return the raw text
         return "***REDACTED***"
 
 
+# Linear by construction (CodeQL py/polynomial-redos, PR #1130). The rule this
+# replaces, ``dispatcharr_client._DETAIL_XC_PATH_RE``, opens with an unanchored
+# ``[^\s"'<>]*`` before a literal, so every start position in a long run of
+# non-delimiters rescanned the run: quadratic, about 4 s for 50,000 ``!``.
+# Here the text is split into delimiter-free tokens by one greedy class that
+# cannot backtrack (the character after a match is a delimiter or the end),
+# and the pair rule runs inside a token only, starting at a literal ``/``
+# with each segment bounded by the next ``/``.
+_URL_TOKEN_RE = re.compile(r"[^\s\"'<>]+")
 _XC_PAIR_RE = re.compile(
     r"/(live|movie|series|timeshift)/[^/\s\"'<>]+/[^/\s\"'<>]+", re.IGNORECASE
 )
 
 
 def _mask_schemeless_xc_pair(match) -> str:
-    text = match.group(0)
-    if "://" in text:
-        return text
-    return _XC_PAIR_RE.sub(r"/\1/***REDACTED***/***REDACTED***", text, count=1)
+    token = match.group(0)
+    if "://" in token or "/" not in token:
+        return token
+    return _XC_PAIR_RE.sub(r"/\1/***REDACTED***/***REDACTED***", token, count=1)
 
 
 def redact_exception(error: BaseException) -> str:

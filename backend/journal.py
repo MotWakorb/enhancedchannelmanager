@@ -303,23 +303,23 @@ def get_entries(
     Returns:
         Dict with count, page, page_size, total_pages, and results
     """
-    filters_applied = []
-    if category:
-        filters_applied.append(f"category={category}")
-    if action_type:
-        filters_applied.append(f"action={action_type}")
-    if date_from:
-        filters_applied.append(f"from={date_from.isoformat()}")
-    if date_to:
-        filters_applied.append(f"to={date_to.isoformat()}")
-    if search:
-        filters_applied.append(f"search={search!r}")
-    if user_initiated is not None:
-        filters_applied.append(f"user_initiated={user_initiated}")
-    if batch_id:
-        filters_applied.append(f"batch_id={batch_id}")
-    if mutation_source:
-        filters_applied.append(f"mutation_source={mutation_source}")
+    # Filter NAMES only, never their values: ``search`` is caller input that
+    # can be the very credential someone is probing the journal for (CodeQL
+    # py/clear-text-logging-sensitive-data, PR #1130; f88y3.17).
+    filters_applied = [
+        name
+        for name, value in (
+            ("category", category),
+            ("action", action_type),
+            ("from", date_from),
+            ("to", date_to),
+            ("search", search),
+            ("user_initiated", user_initiated is not None or None),
+            ("batch_id", batch_id),
+            ("mutation_source", mutation_source),
+        )
+        if value
+    ]
 
     logger.debug(
         "[JOURNAL] Querying entries: page=%s page_size=%s filters=[%s]",

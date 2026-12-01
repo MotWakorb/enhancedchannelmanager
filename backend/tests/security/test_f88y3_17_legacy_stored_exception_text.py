@@ -1000,6 +1000,54 @@ def test_s9_8_credential_only_scrub_catches_xtream_codes_paths(text_in, kept):
     assert redact_stored_credentials(once) == once
 
 
+@pytest.mark.parametrize("tail", [
+    "/live/a",            # trigger with no credential pair: the worst case
+    "/live/usr/Q9secretVAL/1.ts",
+    "/series/" + "x/" * 5,
+    "",
+])
+def test_codeql_redos_credential_only_scrub_is_linear(tail):
+    """CodeQL py/polynomial-redos (PR #1130): the scheme-less Xtream Codes
+    rule ran ``[^\\s"'<>]*/(?:live|...)/...`` unanchored, quadratic on a long
+    run of non-delimiters such as ``!``. 50,000 of them took seconds."""
+    import time
+
+    from log_utils import redact_stored_credentials
+
+    adversarial = "!" * 50_000 + tail
+    started = time.perf_counter()
+    out = redact_stored_credentials(adversarial)
+    elapsed = time.perf_counter() - started
+    assert elapsed < 0.5, f"{elapsed:.2f}s"
+    assert "Q9secretVAL" not in out
+    assert out.startswith("!" * 1000)
+
+
+def test_codeql_journal_query_log_line_carries_no_filter_values(monkeypatch, test_engine, caplog):
+    """CodeQL py/clear-text-logging-sensitive-data (PR #1130): the journal
+    query debug line logged the raw ``search`` term (and other filter values).
+    A search term is caller input that can be a credential being probed for,
+    so the line names the filters in use, never their values."""
+    import logging
+
+    from sqlalchemy.orm import sessionmaker
+
+    import journal
+
+    monkeypatch.setattr(journal, "get_session", sessionmaker(bind=test_engine))
+    probe = "s3cr3tPW-f88y317-search"
+    with caplog.at_level(logging.DEBUG, logger="journal"):
+        journal.get_entries(
+            page=1, page_size=5, search=probe, category="m3u", batch_id="batch-f88y317",
+        )
+    lines = [record.getMessage() for record in caplog.records if record.name == "journal"]
+    assert any("Querying entries" in line for line in lines), lines
+    joined = "\n".join(lines)
+    assert probe not in joined
+    assert "batch-f88y317" not in joined
+    assert "search" in joined  # the filter is named, its value is not
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("source", ["task_dbas_backup", "task_dbas_sync", "task"])
 async def test_s9_10_task_prefixed_notifications_take_the_full_scrub(
