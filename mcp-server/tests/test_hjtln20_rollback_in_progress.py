@@ -1,0 +1,95 @@
+"""A rollback refused because another is running is reported plainly
+(bead enhancedchannelmanager-hjtln.20).
+
+The backend allows one rollback or snapshot restore of an execution at a
+time and answers an overlapping one with HTTP 409 "already in progress".
+The tools must say that nothing changed and that the other rollback is still
+running, not print a bare HTTP error. The snapshot confirm gate's 409 on
+/rollback keeps its own wording.
+"""
+from unittest.mock import AsyncMock, patch
+
+import httpx
+import pytest
+from mcp.server.fastmcp import FastMCP
+
+from ecm_client import _http_error
+
+DETAIL = (
+    "A rollback of execution 5 is already in progress. Nothing was changed; "
+    "wait for it to finish, then check the execution's status before retrying."
+)
+
+
+def _conflict(path, detail):
+    """The error ECMClient raises for a 409 with a FastAPI ``detail``."""
+    request = httpx.Request("POST", f"http://ecm.test{path}")
+    response = httpx.Response(409, json={"detail": detail}, request=request)
+    error = httpx.HTTPStatusError("409 Conflict", request=request, response=response)
+    return _http_error("POST", path, error)
+
+
+def _register():
+    from tools.channel_pipeline import register
+
+    mcp = FastMCP("test")
+    register(mcp)
+    return mcp
+
+
+async def _call(tool, args, side_effect):
+    mcp = _register()
+    client = AsyncMock()
+    client.call_endpoint.side_effect = side_effect
+    with patch("tools.channel_pipeline.get_ecm_client", return_value=client):
+        result = await mcp.call_tool(tool, args)
+    return result[0][0].text
+
+
+class TestRollbackInProgress:
+
+    @pytest.mark.asyncio
+    async def test_rollback_says_another_rollback_is_running(self):
+        text = await _call(
+            "rollback_channel_pipeline", {"execution_id": 5},
+            _conflict("/api/channel-pipeline/executions/5/rollback", DETAIL),
+        )
+
+        assert "already in progress" in text
+        assert "changed nothing" in text
+        assert not text.startswith("Error")
+
+    @pytest.mark.asyncio
+    async def test_restore_says_another_rollback_is_running(self):
+        text = await _call(
+            "restore_channel_pipeline_snapshot", {"execution_id": 5, "confirm": True},
+            _conflict("/api/channel-pipeline/executions/5/restore-snapshot", DETAIL),
+        )
+
+        assert "already in progress" in text
+        assert "changed nothing" in text
+        assert not text.startswith("Error")
+
+    @pytest.mark.asyncio
+    async def test_an_in_progress_result_dict_is_not_reported_as_a_rollback(self):
+        text = await _call(
+            "rollback_channel_pipeline", {"execution_id": 5},
+            [{"success": False, "rollback_in_progress": True, "error": DETAIL}],
+        )
+
+        assert "already in progress" in text
+        assert "rolled back." not in text
+
+    @pytest.mark.asyncio
+    async def test_the_confirm_gate_409_keeps_its_own_message(self):
+        confirm = (
+            "Execution 5 has a pre-run snapshot, so rollback performs a FULL "
+            "restore ... Re-send with confirm=true (or use /restore-snapshot)."
+        )
+        text = await _call(
+            "rollback_channel_pipeline", {"execution_id": 5},
+            _conflict("/api/channel-pipeline/executions/5/rollback", confirm),
+        )
+
+        assert "confirm=true" in text
+        assert "already in progress" not in text
