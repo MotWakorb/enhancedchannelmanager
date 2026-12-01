@@ -337,7 +337,15 @@ class SMTPMethod(AlertMethod):
         except TimeoutError:
             return False, f"Connection timed out - check Email Settings"
         except Exception as e:
-            return False, f"Error: {str(e)}"
+            # An SMTP server's reply can echo the account or more (security
+            # review F3): fixed message out, scrubbed detail to the log.
+            from log_utils import redact_log_diagnostic
+
+            logger.warning(
+                "[ALERTS-SMTP] Connection test for %s failed: %s: %s",
+                self.name, type(e).__name__, redact_log_diagnostic(str(e)),
+            )
+            return False, "SMTP test failed - check Email Settings; see the backend log"
 
     async def send_digest(self, messages: List[AlertMessage]) -> bool:
         """Send a digest of multiple messages as a nicely formatted email."""

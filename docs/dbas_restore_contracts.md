@@ -34,6 +34,7 @@ the ledger, so they are part of the on-disk format. Keep them stable.
 | `dvr_rule` | `…-0i2vt.13` | n/a |
 | `upcoming_recording` | `…-ciabe` | remap consumer (`channel`) |
 | `user` | `…-l1p4p` | crown-jewel, opt-in |
+| `alert_method` | `…-8hatb` (#1027 review) | ECM-local (journal.db), not ledgered, never synced |
 
 `plugins` is intentionally **absent**: removed from v0.18.0 per ADR-012 D10
 (RCE risk). An importer that encounters a plugin in the archive reports it

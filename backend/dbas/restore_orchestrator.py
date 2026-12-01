@@ -1384,6 +1384,7 @@ def default_importer_steps() -> list[ImporterStep]:
         # the Dispatcharr core settings above. Config before entities, same as
         # its sibling.
         ImporterStep(EntityType.ECM_SETTINGS, s["ecm_settings"]),
+        ImporterStep(EntityType.ALERT_METHOD, s["alert_methods"]),
         ImporterStep(EntityType.USER, s["users"]),
         ImporterStep(EntityType.CHANNEL, s["channels"]),
         ImporterStep(EntityType.DVR_RULE, s["dvr_rules"]),
@@ -1745,7 +1746,21 @@ def _importer_step_builders() -> dict[str, ImporterCallable]:
                 selected=selected,
                 report=ctx.report,
                 is_dry_run=ctx.is_dry_run,
+                archive_has_alert_methods=record.get("alert_methods_in_artifact", True),
             )
+        return None
+
+    async def _alert_methods(ctx: ApplyContext) -> list[dict] | None:
+        # ECM's OWN alert methods (#1027 review finding 3). ECM-local like
+        # ECM settings: written to journal.db, never ledgered.
+        from dbas.importers.alert_methods import import_alert_methods
+
+        await import_alert_methods(
+            archive_rows=_entities(ctx, EntityType.ALERT_METHOD),
+            selected=_selected(ctx, EntityType.ALERT_METHOD),
+            report=ctx.report,
+            is_dry_run=ctx.is_dry_run,
+        )
         return None
 
     async def _logos(ctx: ApplyContext) -> list[dict] | None:
@@ -1816,6 +1831,7 @@ def _importer_step_builders() -> dict[str, ImporterCallable]:
     return {
         "m3u": _m3u,
         "ecm_settings": _ecm_settings,
+        "alert_methods": _alert_methods,
         "epg": _epg,
         "server_groups": _server_groups,
         "channel_groups": _channel_groups,
@@ -1872,6 +1888,7 @@ def dry_run_importer_steps() -> list[ImporterStep]:
         # the Dispatcharr core settings above. Config before entities, same as
         # its sibling.
         ImporterStep(EntityType.ECM_SETTINGS, s["ecm_settings"]),
+        ImporterStep(EntityType.ALERT_METHOD, s["alert_methods"]),
         ImporterStep(EntityType.USER, s["users"]),
         ImporterStep(EntityType.CHANNEL, s["channels"]),
         ImporterStep(EntityType.DVR_RULE, s["dvr_rules"]),

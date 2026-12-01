@@ -77,6 +77,7 @@ const ENTITY_LABELS: Record<RestoreEntityType, string> = {
   upcoming_recording: 'Upcoming recordings',
   settings: 'Dispatcharr settings',
   ecm_settings: 'ECM settings',
+  alert_method: 'Alert methods',
   user: 'Users',
   logo: 'Logos',
 };

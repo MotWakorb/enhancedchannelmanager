@@ -167,9 +167,14 @@ def amend_alert_by(
 
 
 async def alert_unwritten(
-    unwritten: int, *, context: str, log_tag: str, source: str,
+    unwritten: int, *, context: str, log_tag: str, source: str, alert_category: str,
 ) -> bool:
     """Raise ONE warning for a batch's ``unwritten`` mutation rows, if needed.
+
+    ``alert_category`` (one of ``alert_methods.ALERT_CATEGORIES``) is required
+    so each destination's category filter can route the warning with the
+    feature that produced the batch (GH #1026). Without it the alert was
+    filed under "other".
 
     For a batch with no completion alert of its own to amend and no task run
     to amend it for it. Never called per row: the PO split rejected
@@ -192,6 +197,7 @@ async def alert_unwritten(
             source=source,
             source_id="journal_residue",
             send_alerts=True,
+            alert_category=alert_category,
         )
     except Exception as exc:  # noqa: BLE001 - the changes already landed; say so in the log
         logger.error(

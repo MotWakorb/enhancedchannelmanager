@@ -14,6 +14,7 @@ import pytest
 from m3u_digest_template import M3UDigestTemplate
 from models import M3UChangeLog
 from tasks.m3u_digest import M3UDigestTask, _FilteredChange
+from tests._alert_dispatch_harness import alert_dispatch  # noqa: F401 -- fixture
 
 ZWSP = "\u200b"
 
@@ -248,17 +249,19 @@ def _mock_session(statuses):
     return session
 
 
-def _settings():
-    settings = MagicMock()
-    settings.is_discord_configured.return_value = True
-    settings.discord_webhook_url = FAKE_WEBHOOK
-    return settings
+@pytest.fixture
+def _discord_destination(alert_dispatch):
+    """One enabled Discord alert-method row that accepts the digest.
+
+    Since GH #1026 the digest reads its webhook from Alert Methods rows, not
+    the retired ``settings.discord_webhook_url`` these tests used to mock.
+    """
+    alert_dispatch.add_discord(FAKE_WEBHOOK)
 
 
 async def _send(discord_content, statuses, is_test=False):
     session = _mock_session(statuses)
-    with patch("config.get_settings", return_value=_settings()), \
-         patch("aiohttp.ClientSession", return_value=session), \
+    with patch("aiohttp.ClientSession", return_value=session), \
          patch("asyncio.sleep", new=AsyncMock()):
         ok = await M3UDigestTask()._send_digest_discord(
             [], discord_content=discord_content, is_test=is_test
@@ -266,6 +269,7 @@ async def _send(discord_content, statuses, is_test=False):
     return ok, [c.kwargs["json"] for c in session.post.call_args_list]
 
 
+@pytest.mark.usefixtures("_discord_destination")
 class TestWebhookPayload:
     @pytest.mark.asyncio
     async def test_digest_payload_suppresses_mentions_and_carries_escaped_text(self):
