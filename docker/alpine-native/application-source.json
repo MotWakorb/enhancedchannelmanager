@@ -603,7 +603,7 @@
     {
       "executable": false,
       "path": "backend/channel_group_reparent.py",
-      "sha256": "a5d1bad41d650b372a19c928a2d0532ead492ca49ff0f7df9adca9e528911976",
+      "sha256": "9ad70f454e48958ddb823f0fcb0638e11afd1cd2bef5a5968d3567ec89f0c205",
       "type": "file"
     },
     {
@@ -810,7 +810,7 @@
     {
       "executable": false,
       "path": "backend/dbas/channel_reattach.py",
-      "sha256": "29e2197261450547bf33610e2ab727c1886de2a6b2b2041ef7fe1567e24ec4d4",
+      "sha256": "01007c489e74a691bfc1b92ef12f06ee45369e87717c5acdf7a63b4fd0fb514c",
       "type": "file"
     },
     {
@@ -900,19 +900,19 @@
     {
       "executable": false,
       "path": "backend/dbas/restore_artifact.py",
-      "sha256": "f363dd7e6a9be07d10132d84df4766d3d685c7132970e22adfe2f742672c7135",
+      "sha256": "b16f88584e4b4e07d03427c799dac3fa0fc1b145133386d95b4ca493d080ae89",
       "type": "file"
     },
     {
       "executable": false,
       "path": "backend/dbas/restore_contracts.py",
-      "sha256": "e259e80ebcc94d8b87ad31aeeb0b23b194ec4d9f6b26e287454acf06d98a4369",
+      "sha256": "c0120d5f993cfd39ecf391f1fae626d4eb663cf8a7519acbaeca8be8e4154dca",
       "type": "file"
     },
     {
       "executable": false,
       "path": "backend/dbas/restore_orchestrator.py",
-      "sha256": "fd17cc2a32585a3c790fc8fee239c489b0786105861b812ac9752dac56c10db6",
+      "sha256": "cc59e76fd9a5c8c004310c192a025b36ddd508602cbf56957d8c50eaab134d19",
       "type": "file"
     },
     {
@@ -1032,7 +1032,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "3f199f42d282bbccd2dabef0a950e40637f84470a482984b432c74a83b325628",
+      "sha256": "735fe6f6a7ba2a26f8806cd8d2a6492303b7832bb64bab940e938a6da64c82d0",
       "type": "file"
     },
     {
@@ -1176,13 +1176,13 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "79d77a875478c306b51766ba15d13d7470d8a5f11df0d5b9ac0cffec0f65f1a9",
+      "sha256": "f01bb4086a5a35fd87a4e8a1a2e7e9a419261cd8da2ddeed87cd5842ffeae09b",
       "type": "file"
     },
     {
       "executable": false,
       "path": "backend/routers/channel_groups.py",
-      "sha256": "f56ac2808b52e36de69899760b882d078dfcdd11660454ac37bc786a58608bd1",
+      "sha256": "e3d82d08cadebc683003225e774fbf68e6c67b861f821064b1f45ddab8e9f578",
       "type": "file"
     },
     {
@@ -1194,13 +1194,13 @@
     {
       "executable": false,
       "path": "backend/routers/channel_pipeline.py",
-      "sha256": "8f83c0cb9da4b10c6bf7b5d3989ec9bc45b5b829ff8f5672931c81c0e067b043",
+      "sha256": "36214ccf4e89b0be93e4c75c1c1f51c695a50469adf3b4c874a83b55cbe00e7c",
       "type": "file"
     },
     {
       "executable": false,
       "path": "backend/routers/channels.py",
-      "sha256": "df0c1ec14531294f6b8a9fab928af69a28ec320b2f99bc8231f6a28774831512",
+      "sha256": "61c02ec5d4b5b2d658252c8afc64a0a3fcaebf682e58a7d6ba56ae99c85c953a",
       "type": "file"
     },
     {
@@ -1218,7 +1218,7 @@
     {
       "executable": false,
       "path": "backend/routers/dummy_epg.py",
-      "sha256": "f55de2f9ca7f839b4032fd9b994bfa1cf41a55800394bda05a7ac58a89a4a951",
+      "sha256": "b9de570512bcf5b147185b68f620b9e552583e3720a095fd45f97dfccff0a8ce",
       "type": "file"
     },
     {
@@ -1266,19 +1266,19 @@
     {
       "executable": false,
       "path": "backend/routers/m3u.py",
-      "sha256": "88f5895c239a38e1130fbd4d5a216dcdae9da4d22f2f7be9d7af491a49ec41e6",
+      "sha256": "1a173038e8a696366db619e169607eb9391ba54243eb4572cb315077ef3759d6",
       "type": "file"
     },
     {
       "executable": false,
       "path": "backend/routers/m3u_digest.py",
-      "sha256": "1b8c162bdc1c4122d771c6f0c6aa5fcce3903f4519622f9f8b5c5d5ac32582fe",
+      "sha256": "d2efb1bcc0c0fd8d4e20bd641d4023157c514d74f1d2271a6eea6935518ead76",
       "type": "file"
     },
     {
       "executable": false,
       "path": "backend/routers/normalization.py",
-      "sha256": "1651482cd851646795f49925d5f52133cb6f3b0ad796023a5626e706a804fd38",
+      "sha256": "a643bb8f1be9d81ae5cc10b6fe8237f30f576dd4e1f5a74e4d63d7341a47a741",
       "type": "file"
     },
     {
@@ -1326,7 +1326,7 @@
     {
       "executable": false,
       "path": "backend/routers/stream_stats.py",
-      "sha256": "be76d2dbff8f017221475c03dde69f9f867cd8db6ec5c0710275a95ecd1d8542",
+      "sha256": "d556b309fb3ba109562c2933bb24f3a99f508d327b61aadee77bdfa0ea676879",
       "type": "file"
     },
     {
@@ -1344,13 +1344,13 @@
     {
       "executable": false,
       "path": "backend/routers/tags.py",
-      "sha256": "a28cdb54348f175a2aa88faa67175e572c2464109bbbc3918b004d75266be9d4",
+      "sha256": "7446896071ba24ae99451e08cbafe150a6177116632e23eb453ffa0c8b0d4deb",
       "type": "file"
     },
     {
       "executable": false,
       "path": "backend/routers/tasks.py",
-      "sha256": "791005f3b17af337c00f9bd6856ad28606070e1d76a5e9970c5c3dbbfbeebd7c",
+      "sha256": "27ee3f6e9cd723b6dd51d8066fadd13b2f104a49e9992162d6ea963d75d36400",
       "type": "file"
     },
     {
@@ -1530,7 +1530,7 @@
     {
       "executable": false,
       "path": "backend/services/pipeline_write_plan.py",
-      "sha256": "6ae1d536e1dd196dd7f75e233a06b2c063483ad35f7ccfe5df4b34b924ac1c78",
+      "sha256": "395a4f3954278cb0eaffb912a139ebd1c17d6b3ed8fcdea0b4a286592c7b1ad8",
       "type": "file"
     },
     {
@@ -1662,7 +1662,7 @@
     {
       "executable": false,
       "path": "backend/tasks/dbas_sync_engine.py",
-      "sha256": "aabd612272e4c77695929d7a9a6f3665d96259910ac68cea3ef819e3e6c7f43c",
+      "sha256": "8a836a890774aa03a1cf4908844c7c151d0ff4d7a5129d8d9a41ed28ffa0895d",
       "type": "file"
     },
     {
@@ -1710,7 +1710,7 @@
     {
       "executable": false,
       "path": "backend/tasks/m3u_refresh.py",
-      "sha256": "aca2ae8810e786c2e725ca8b4099c67d59e4b5c3ad9291a740e6f16c14cc20c2",
+      "sha256": "bdca754268dc31f4833e6209923d7cd16de7059c14290186f2ec5b3675b66f42",
       "type": "file"
     },
     {
@@ -1734,7 +1734,7 @@
     {
       "executable": false,
       "path": "backend/tasks/stream_probe.py",
-      "sha256": "f6ee295914f430fd5aad4a8f78e594202ffccb10190b65827b660e8e7ff76e6b",
+      "sha256": "e776287370dc4e91f118c5ac81f5c8f9020f5de048096cd7b800bda1b0a81d62",
       "type": "file"
     },
     {
@@ -1848,7 +1848,7 @@
     {
       "executable": false,
       "path": "backend/yaml_safety.py",
-      "sha256": "c3b69f545261a57d52ce6518391d0ed18838b94bfd288e9388909e4a6e36735c",
+      "sha256": "28218321692dee4f6ef159c3f634d11e210014a8016b4e0e6c126b8dd5f15c4a",
       "type": "file"
     },
     {
@@ -1878,13 +1878,13 @@
     {
       "executable": false,
       "path": "frontend/package-lock.json",
-      "sha256": "18e4a2a34484844034aa5174fd3b96ddd95467aed8b224d194fb21be822faf7c",
+      "sha256": "cc306d93b0ca9041391d3c9367fa59061fe8fd4d2813305501933d8d18575d91",
       "type": "file"
     },
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "3c89ef37261e62be57d8c4b96cdf3e5a3bace37f6e94fd1b218326bdb5339ad2",
+      "sha256": "662f22ad9d75d4c5cae6b8878a9530da8ed6b52d5a2844283df485d14622109e",
       "type": "file"
     },
     {
@@ -2453,6 +2453,12 @@
     },
     {
       "executable": false,
+      "path": "frontend/src/components/DummyEPGManagerSection.adminAccess.test.tsx",
+      "sha256": "c9b9ef71afc7ef59dd20b524efc7cce78645f08c201d5fcb78c1c971df06809e",
+      "type": "file"
+    },
+    {
+      "executable": false,
       "path": "frontend/src/components/DummyEPGManagerSection.css",
       "sha256": "03826a09cab12a38826120e18b6007d0c335ede10927bf9a5bfe40e39ebdf65c",
       "type": "file"
@@ -2466,7 +2472,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/DummyEPGManagerSection.tsx",
-      "sha256": "6cce280bf87a81fd0d778cef0696a7d6ed721216be622f4f7646d55924a26d55",
+      "sha256": "e1f765205ad0d0cf998b7ed15194dd5c0f59e742014dc433b1ac7f2ecb0254c8",
       "type": "file"
     },
     {
@@ -2634,13 +2640,13 @@
     {
       "executable": false,
       "path": "frontend/src/components/ExistingChannelReattachNotice.test.tsx",
-      "sha256": "d2e83ef9a7e461b3be89f154f1acaff235bd5475d851c5a0f338ad5f0e6d0173",
+      "sha256": "e83e81e5f9b796b1837bdda014f903ab5cbf2272e7d59eb7040401cf98c5a694",
       "type": "file"
     },
     {
       "executable": false,
       "path": "frontend/src/components/ExistingChannelReattachNotice.tsx",
-      "sha256": "014bc1471c3b8b435d53e70b48a9bde451bf630689bffaedb461734ea621bb89",
+      "sha256": "7fccc0ea3d2dc351f53f34250f04b49d60cdac66d762adda7477fb9f52318785",
       "type": "file"
     },
     {
@@ -2700,13 +2706,13 @@
     {
       "executable": false,
       "path": "frontend/src/components/GuideMigrationModal.test.tsx",
-      "sha256": "e4540925eb954f451fc661a3c03ef1749ac44e5f276713b41285664ce296b19e",
+      "sha256": "09063f136b775d2b6cb283bc085534f96c456fefd79b5c3189fccb1a00673715",
       "type": "file"
     },
     {
       "executable": false,
       "path": "frontend/src/components/GuideMigrationModal.tsx",
-      "sha256": "701e91869ea627fe006667ecde7c5a2ed332dcaf38142f7acab2fe925406e230",
+      "sha256": "ae030f15f395edc1546ed369b5ca3bdf4b860e94837dd7dcbf5f92d6cdcb5f41",
       "type": "file"
     },
     {
@@ -2891,6 +2897,12 @@
     },
     {
       "executable": false,
+      "path": "frontend/src/components/M3UProfileModal.adminAccess.test.tsx",
+      "sha256": "052ddb40d6b75c364a98a63aff06c7a71604e5124007bdb7372f4d2ec0f90cf2",
+      "type": "file"
+    },
+    {
+      "executable": false,
       "path": "frontend/src/components/M3UProfileModal.css",
       "sha256": "5ce3997419d0d8e74b6368eeaabd6bcdbbff1ad97135db90b1fcb1ae3abb4703",
       "type": "file"
@@ -2898,7 +2910,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/M3UProfileModal.tsx",
-      "sha256": "e5ba38fa7b96c140e0660395639562f9f317870ef77f18d792859a1a42a7b74d",
+      "sha256": "3802728fd41d6c906dd2173fe06f575a0bf880c4dba39c7e6dd7d159f274e8a9",
       "type": "file"
     },
     {
@@ -3090,7 +3102,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/ProfileConflictReviewModal.test.tsx",
-      "sha256": "138cd7d73a0c9f4a289c542029fdc51175d1cf0e6dddd4210a97860d25149425",
+      "sha256": "eb71a859a2da43b29dc94fe820eb1e987e84900d85bf24268efc116ac7a5371b",
       "type": "file"
     },
     {
@@ -4632,13 +4644,13 @@
     {
       "executable": false,
       "path": "frontend/src/components/settings/TagEngineSection.test.tsx",
-      "sha256": "2e836f107b865cad65550d8eda8fd42a5e2c89eaa7aa5ad4647f1ab4da74b6d1",
+      "sha256": "506d2f95c5e295fb1103218599b276b7a1813edc012d24925f74461a53dcf6e4",
       "type": "file"
     },
     {
       "executable": false,
       "path": "frontend/src/components/settings/TagEngineSection.tsx",
-      "sha256": "66ea1176906afb4d6bb2aa00a7ed2c45811b492a1a79357c6b5598d88ab53215",
+      "sha256": "f1e24dc9a619f6ddf1b2481fc14753ba9aad1603d134ecb6b281b81b0de1fd27",
       "type": "file"
     },
     {
@@ -4835,6 +4847,12 @@
     },
     {
       "executable": false,
+      "path": "frontend/src/components/tabs/M3UManagerTab.adminAccess.test.tsx",
+      "sha256": "d84958a05cdc5a28e9f266e59a41cd1df5b973175a643d149c9cdd8fbf93d14b",
+      "type": "file"
+    },
+    {
+      "executable": false,
       "path": "frontend/src/components/tabs/M3UManagerTab.css",
       "sha256": "21dcc0a37ab93a3dde1c7ffc4a872346d81a3a5488f95f7a78e094924d15b93b",
       "type": "file"
@@ -4854,7 +4872,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/tabs/M3UManagerTab.tsx",
-      "sha256": "3245a81deb4a76460bb063f69c781f7bc9cdaa193700b1d3ac1b84cadd34b193",
+      "sha256": "2058961b00e1da926c6b486e8f692bb9c367e8b4262e8d64399d913331feb710",
       "type": "file"
     },
     {
@@ -5634,7 +5652,7 @@
     {
       "executable": false,
       "path": "frontend/src/services/api.ts",
-      "sha256": "3e81e1f72cbce5a405e280aed5b2b19eaeab23d374103b6e6c8f4202306f920d",
+      "sha256": "fb475cb7b41cd3ce1edfdf5db2d81b46ae42bb5070728e88ea349fdf9f27480c",
       "type": "file"
     },
     {
@@ -5869,6 +5887,18 @@
       "executable": false,
       "path": "frontend/src/types/profileConflict.ts",
       "sha256": "6fb03ffe1ee0e4803c261a84765b32cbf72e73b48ff2c793427786696f022114",
+      "type": "file"
+    },
+    {
+      "executable": false,
+      "path": "frontend/src/utils/adminAccessError.test.ts",
+      "sha256": "ce10f3045f241a5a75bd29d391c927d9357c3a28fc38c8a08bb6255a7e40eebb",
+      "type": "file"
+    },
+    {
+      "executable": false,
+      "path": "frontend/src/utils/adminAccessError.ts",
+      "sha256": "5fcaa63091f15b74d3674fe69666e20a364d710d7360c4acbde3203114144bb9",
       "type": "file"
     },
     {
@@ -6356,7 +6386,7 @@
     {
       "executable": false,
       "path": "mcp-server/_endpoint_contracts.py",
-      "sha256": "9b57e408eaaf6cdc3ff0fb76055de56a8c8a5996a9fac5f7b2ce1290f73750bd",
+      "sha256": "915915e6604c34752ae54ffd9140eebfeb36648a786701d0895d8cec25248937",
       "type": "file"
     },
     {
@@ -6619,6 +6649,12 @@
     },
     {
       "executable": false,
+      "path": "mcp-server/tests/test_hjtln11_delete_group_channels.py",
+      "sha256": "8b67335e671c9037a4bd7227b6725e9cff437bdad1b5a8fd9aa709f9d5dc4915",
+      "type": "file"
+    },
+    {
+      "executable": false,
       "path": "mcp-server/tests/test_hjtln7_journal_residue_note.py",
       "sha256": "40f6e5f582160ebe5bb3ddffb97ddb1b9638b429249421546fff8bd3ae638f96",
       "type": "file"
@@ -6872,7 +6908,7 @@
     {
       "executable": false,
       "path": "mcp-server/tools/channel_groups.py",
-      "sha256": "d5b728244f1487593c5ece1483637255f0580d033c87a1606d0762b155c68171",
+      "sha256": "c8429c34e41b772e009049e5bafca7c0cb4841ebeca9f995d6c792d179b0ddd6",
       "type": "file"
     },
     {
@@ -8336,5 +8372,59 @@
     "previous_manifest_sha256": "d3b09893ce8d33fdd4af5c58f4f91762f000400e1dc3fa15eba89332a29734a9",
     "scope": "Per-destination alert routing for Discord and Telegram, contributed by @lukeeexd (#1027): Discord and Telegram are Alert Methods rows with per-destination severities and alert categories, the shared webhook and bot settings migrate into destinations, every destination goes through one delivery path, and DBAS backup and restore carry an alert_methods category (enhancedchannelmanager-8hatb); the version touchpoints move; the docs, the e2e specs, the CHANGELOG and the SBOM are outside the inventoried trees.",
     "version": "0.18.2-0129"
+  },
+  "combined_batch_update": {
+    "added_files": [
+      "frontend/src/components/DummyEPGManagerSection.adminAccess.test.tsx",
+      "frontend/src/components/M3UProfileModal.adminAccess.test.tsx",
+      "frontend/src/components/tabs/M3UManagerTab.adminAccess.test.tsx",
+      "frontend/src/utils/adminAccessError.test.ts",
+      "frontend/src/utils/adminAccessError.ts",
+      "mcp-server/tests/test_hjtln11_delete_group_channels.py"
+    ],
+    "base_commit": "0e9b6de12b2f22ff3371f3a086a1bdfeb67de944",
+    "bead": "enhancedchannelmanager-hjtln.11",
+    "changed_files": {
+      "backend/channel_group_reparent.py": "a5d1bad41d650b372a19c928a2d0532ead492ca49ff0f7df9adca9e528911976",
+      "backend/dbas/channel_reattach.py": "29e2197261450547bf33610e2ab727c1886de2a6b2b2041ef7fe1567e24ec4d4",
+      "backend/dbas/restore_artifact.py": "f363dd7e6a9be07d10132d84df4766d3d685c7132970e22adfe2f742672c7135",
+      "backend/dbas/restore_contracts.py": "e259e80ebcc94d8b87ad31aeeb0b23b194ec4d9f6b26e287454acf06d98a4369",
+      "backend/dbas/restore_orchestrator.py": "fd17cc2a32585a3c790fc8fee239c489b0786105861b812ac9752dac56c10db6",
+      "backend/main.py": "3f199f42d282bbccd2dabef0a950e40637f84470a482984b432c74a83b325628",
+      "backend/routers/backup.py": "79d77a875478c306b51766ba15d13d7470d8a5f11df0d5b9ac0cffec0f65f1a9",
+      "backend/routers/channel_groups.py": "f56ac2808b52e36de69899760b882d078dfcdd11660454ac37bc786a58608bd1",
+      "backend/routers/channel_pipeline.py": "8f83c0cb9da4b10c6bf7b5d3989ec9bc45b5b829ff8f5672931c81c0e067b043",
+      "backend/routers/channels.py": "df0c1ec14531294f6b8a9fab928af69a28ec320b2f99bc8231f6a28774831512",
+      "backend/routers/dummy_epg.py": "f55de2f9ca7f839b4032fd9b994bfa1cf41a55800394bda05a7ac58a89a4a951",
+      "backend/routers/m3u.py": "88f5895c239a38e1130fbd4d5a216dcdae9da4d22f2f7be9d7af491a49ec41e6",
+      "backend/routers/m3u_digest.py": "1b8c162bdc1c4122d771c6f0c6aa5fcce3903f4519622f9f8b5c5d5ac32582fe",
+      "backend/routers/normalization.py": "1651482cd851646795f49925d5f52133cb6f3b0ad796023a5626e706a804fd38",
+      "backend/routers/stream_stats.py": "be76d2dbff8f017221475c03dde69f9f867cd8db6ec5c0710275a95ecd1d8542",
+      "backend/routers/tags.py": "a28cdb54348f175a2aa88faa67175e572c2464109bbbc3918b004d75266be9d4",
+      "backend/routers/tasks.py": "791005f3b17af337c00f9bd6856ad28606070e1d76a5e9970c5c3dbbfbeebd7c",
+      "backend/services/pipeline_write_plan.py": "6ae1d536e1dd196dd7f75e233a06b2c063483ad35f7ccfe5df4b34b924ac1c78",
+      "backend/tasks/dbas_sync_engine.py": "aabd612272e4c77695929d7a9a6f3665d96259910ac68cea3ef819e3e6c7f43c",
+      "backend/tasks/m3u_refresh.py": "aca2ae8810e786c2e725ca8b4099c67d59e4b5c3ad9291a740e6f16c14cc20c2",
+      "backend/tasks/stream_probe.py": "f6ee295914f430fd5aad4a8f78e594202ffccb10190b65827b660e8e7ff76e6b",
+      "backend/yaml_safety.py": "c3b69f545261a57d52ce6518391d0ed18838b94bfd288e9388909e4a6e36735c",
+      "frontend/package-lock.json": "18e4a2a34484844034aa5174fd3b96ddd95467aed8b224d194fb21be822faf7c",
+      "frontend/package.json": "3c89ef37261e62be57d8c4b96cdf3e5a3bace37f6e94fd1b218326bdb5339ad2",
+      "frontend/src/components/DummyEPGManagerSection.tsx": "6cce280bf87a81fd0d778cef0696a7d6ed721216be622f4f7646d55924a26d55",
+      "frontend/src/components/ExistingChannelReattachNotice.test.tsx": "d2e83ef9a7e461b3be89f154f1acaff235bd5475d851c5a0f338ad5f0e6d0173",
+      "frontend/src/components/ExistingChannelReattachNotice.tsx": "014bc1471c3b8b435d53e70b48a9bde451bf630689bffaedb461734ea621bb89",
+      "frontend/src/components/GuideMigrationModal.test.tsx": "e4540925eb954f451fc661a3c03ef1749ac44e5f276713b41285664ce296b19e",
+      "frontend/src/components/GuideMigrationModal.tsx": "701e91869ea627fe006667ecde7c5a2ed332dcaf38142f7acab2fe925406e230",
+      "frontend/src/components/M3UProfileModal.tsx": "e5ba38fa7b96c140e0660395639562f9f317870ef77f18d792859a1a42a7b74d",
+      "frontend/src/components/ProfileConflictReviewModal.test.tsx": "138cd7d73a0c9f4a289c542029fdc51175d1cf0e6dddd4210a97860d25149425",
+      "frontend/src/components/settings/TagEngineSection.test.tsx": "2e836f107b865cad65550d8eda8fd42a5e2c89eaa7aa5ad4647f1ab4da74b6d1",
+      "frontend/src/components/settings/TagEngineSection.tsx": "66ea1176906afb4d6bb2aa00a7ed2c45811b492a1a79357c6b5598d88ab53215",
+      "frontend/src/components/tabs/M3UManagerTab.tsx": "3245a81deb4a76460bb063f69c781f7bc9cdaa193700b1d3ac1b84cadd34b193",
+      "frontend/src/services/api.ts": "3e81e1f72cbce5a405e280aed5b2b19eaeab23d374103b6e6c8f4202306f920d",
+      "mcp-server/_endpoint_contracts.py": "9b57e408eaaf6cdc3ff0fb76055de56a8c8a5996a9fac5f7b2ce1290f73750bd",
+      "mcp-server/tools/channel_groups.py": "d5b728244f1487593c5ece1483637255f0580d033c87a1606d0762b155c68171"
+    },
+    "previous_manifest_sha256": "861d7f580d7dec32388787757c8216e24741987eb3413d3b4f6638444a238f22",
+    "scope": "Combined data-integrity, security, CI-reliability and dependency batches: channel-group delete with channels runs the association check before deleting any channel, the scheduled M3U refresh waits for completion, aborted bulk commits compensate skipped numbering writes, restore and sync reattach passes check before rewriting and count refused channels consistently, wrong-shape backup categories refuse the restore (enhancedchannelmanager-hjtln.11, -hjtln.12, -hjtln.10, -hjtln.5, -zyp63, -lngo5, -o742t, -4h9af); M3U, tag, normalization, dummy-EPG and config writes require an admin, and channel-pipeline and backup errors carry no raw exception text (enhancedchannelmanager-f88y3.8, -f88y3.10, -f88y3.5, -f88y3.11); test and CI reliability fixes (enhancedchannelmanager-wf6dq.5, -wf6dq.1, -wf6dq.4, -wf6dq.8, -3js2z, -l3und.2); cross-spawn 7.1.2 (enhancedchannelmanager-f88y3.9); the version touchpoints move; the docs, the CI workflow, the CHANGELOG and the SBOM are outside the inventoried trees.",
+    "version": "0.18.2-0130"
   }
 }
