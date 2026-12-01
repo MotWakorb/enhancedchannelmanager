@@ -311,16 +311,23 @@ async def test_target_crud_500_detail_is_fixed_text(caplog, index):
 
 CLOUD_KEY_ID = "cloudkeyidf21q"
 CLOUD_SECRET = "cloudsecretf21q/+="
-CLOUD_TENANT = "cloudtenantf21q"
+CLOUD_REGION = "regionf21q"
+CLOUD_ENDPOINT = "https://endpointf21q.invalid"
+CLOUD_BUCKET = "bucketf21q"
+# S3's own key names. Neither is in credential_sentinel's canonical secret
+# keys, so a sweep built from those alone would return the secret (S21-3).
 CLOUD_CREDS = {
-    "bucket": "bucket-f21",
+    "bucket_name": CLOUD_BUCKET,
     "access_key_id": CLOUD_KEY_ID,
     "secret_access_key": CLOUD_SECRET,
-    "region": CLOUD_TENANT,
+    "region": CLOUD_REGION,
+    "endpoint_url": CLOUD_ENDPOINT,
     "short": "abc",
 }
 # Spellings an SDK can quote: raw, and percent-encoded inside a URL.
-CLOUD_SECRETS = (CLOUD_KEY_ID, CLOUD_SECRET, CLOUD_TENANT, "cloudsecretf21q%2F%2B%3D")
+CLOUD_SECRETS = (CLOUD_KEY_ID, CLOUD_SECRET, "cloudsecretf21q%2F%2B%3D")
+# Not secret: kept in the client message, swept from the log only.
+CLOUD_CONTEXT = (CLOUD_REGION, CLOUD_ENDPOINT, CLOUD_BUCKET)
 
 
 def _adapter(result=None, error=None):
@@ -334,8 +341,8 @@ def _adapter(result=None, error=None):
 
 def _leaky_message():
     return (
-        f"tenant {CLOUD_TENANT} rejected key {CLOUD_KEY_ID}; "
-        f"https://s3.f21.invalid/?X-Sig=cloudsecretf21q%2F%2B%3D and {CLOUD_SECRET}"
+        f"region {CLOUD_REGION} endpoint {CLOUD_ENDPOINT}/{CLOUD_BUCKET} rejected key "
+        f"{CLOUD_KEY_ID}; https://s3.f21.invalid/?X-Sig=cloudsecretf21q%2F%2B%3D and {CLOUD_SECRET}"
     )
 
 
@@ -374,8 +381,43 @@ async def test_cloud_target_test_failure_message_drops_credential_values(kind):
     assert result["success"] is False
     for secret in CLOUD_SECRETS:
         assert secret not in result["message"], result["message"]
-    # Non-secret context survives, and a value under four characters is left.
+    # Non-secret context survives for the operator (S21-3).
     assert "rejected key" in result["message"]
+    for value in CLOUD_CONTEXT:
+        assert value in result["message"], (value, result["message"])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kind", ["saved", "inline"])
+async def test_webdav_failure_message_masks_identity_and_password_keeps_url(kind):
+    """The canonical lists cover WebDAV: the password (secret) and username
+    (identity) are swept, the base URL is not (S21-3)."""
+    from cloud_storage.types import ConnectionTestResult
+
+    creds = {"base_url": "https://dav-f21.invalid/remote.php", "username": "davuserf21q",
+             "password": "davpassf21q"}
+    message = "user davuserf21q with davpassf21q refused by https://dav-f21.invalid/remote.php"
+    from routers import cloud_targets
+
+    with patch("routers.cloud_targets.get_adapter",
+               return_value=_adapter(result=ConnectionTestResult(success=False, message=message))):
+        if kind == "saved":
+            target = SimpleNamespace(id=7, name="f21", provider_type="webdav",
+                                     insecure=False, credentials="enc")
+            session = MagicMock()
+            session.query.return_value.filter.return_value.first.return_value = target
+            with patch("routers.cloud_targets.get_session", return_value=session), \
+                    patch("routers.cloud_targets.decrypt_credentials", return_value=dict(creds)):
+                result = await cloud_targets.test_cloud_target(7, _admin=None)
+        else:
+            result = await cloud_targets.test_cloud_target_inline(
+                cloud_targets.CloudTargetTestRequest(provider_type="webdav", credentials=creds),
+                _admin=None,
+            )
+
+    assert "davpassf21q" not in result["message"]
+    assert "davuserf21q" not in result["message"]
+    assert "https://dav-f21.invalid/remote.php" in result["message"]
 
 
 @pytest.mark.asyncio
@@ -403,8 +445,9 @@ async def test_cloud_target_test_exception_log_drops_credential_values(kind, cap
     assert result == {"success": False, "message": "Connection test failed (RuntimeError)"}
     messages = [r.getMessage() for r in caplog.records if r.name == "routers.cloud_targets"]
     assert any("test failed" in m and "rejected key" in m for m in messages), messages
+    # The log keeps the sweep-everything rule: context values go too.
     for message in messages:
-        for secret in CLOUD_SECRETS:
+        for secret in CLOUD_SECRETS + CLOUD_CONTEXT:
             assert secret not in message, f"{secret!r} leaked: {message!r}"
 
 
@@ -483,3 +526,29 @@ async def test_discord_test_failure_logs_a_scrubbed_capped_body(caplog, monkeypa
     for message in messages:
         for secret in (HOOK_TOKEN, BODY_REGISTERED):
             assert secret not in message, f"{secret!r} leaked: {message[:400]!r}"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "hook_url",
+    [HOOK_URL, f"{HOOK_URL}/slack", f"{HOOK_URL}/github", f"{HOOK_URL}/slack?wait=true"],
+    ids=["plain", "slack", "github", "slack-query"],
+)
+async def test_discord_test_failure_sweeps_a_bare_token(caplog, monkeypatch, hook_url):
+    """The token alone in prose, outside any URL or ``token`` key, is caught
+    only by the site-local sweep (S21-1), for every webhook form the
+    validator accepts (S21-2)."""
+    from routers import settings
+
+    body = '{"message": "bad token %s rejected"}' % HOOK_TOKEN
+    monkeypatch.setattr("aiohttp.ClientSession", _Session(body))
+    request = settings.DiscordTestRequest(webhook_url=hook_url)
+    with caplog.at_level("DEBUG", logger="routers.settings"):
+        result = await settings.test_discord_webhook(request, _admin=None)
+
+    assert result == {"success": False, "message": "Discord returned error: 400"}
+    hits = [r.getMessage() for r in caplog.records
+            if r.name == "routers.settings" and "Discord test failed: 400" in r.getMessage()]
+    assert hits
+    assert "bad token" in hits[0] and "rejected" in hits[0]
+    assert HOOK_TOKEN not in hits[0], hits[0]

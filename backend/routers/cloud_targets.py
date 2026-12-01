@@ -24,6 +24,7 @@ from database import get_session
 from export_models import CloudStorageTarget
 import journal
 import journal_residue
+from credential_sentinel import collect_credential_values
 from log_utils import exception_type_text, redact_exception, redact_exception_text
 from obfuscate import scrub_credential_values
 
@@ -43,20 +44,81 @@ def _credential_strings(value, out: set) -> set:
     return out
 
 
-def _redact_request_credentials(text: str, creds) -> str:
+# Cloud adapter credential keys that ``credential_sentinel``'s canonical lists
+# do not name (they cover ``password``, ``client_secret``, ``access_token``
+# and ``username``, but not S3's or Dropbox's key names, the Google service
+# account blob or the OneDrive tenant and client ids). Without them the client
+# message would return an S3 secret key (review S21-3). Read from
+# ``cloud_storage/*_adapter.py``.
+_CLOUD_SECRET_KEYS = frozenset({
+    "access_key_id",       # s3
+    "secret_access_key",   # s3
+    "service_account_json",  # gdrive
+    "app_key",             # dropbox
+    "app_secret",          # dropbox
+    "client_id",           # onedrive
+    "tenant_id",           # onedrive (S15-5 names tenant ids)
+})
+
+
+def _client_secret_values(creds) -> frozenset:
+    """The values swept from a message returned to the client.
+
+    ``credential_sentinel.collect_credential_values`` (secret and identity
+    keys) plus :data:`_CLOUD_SECRET_KEYS`. Region, bucket, endpoint, WebDAV
+    base URL and folder id are not secret and stay readable (review S21-3).
+    """
+    secrets, identities = collect_credential_values(creds)
+    extra: set = set()
+
+    def walk(node) -> None:
+        if isinstance(node, dict):
+            for key, value in node.items():
+                if isinstance(key, str) and key.lower() in _CLOUD_SECRET_KEYS and isinstance(value, str):
+                    extra.add(value)
+                walk(value)
+        elif isinstance(node, (list, tuple)):
+            for item in node:
+                walk(item)
+
+    walk(creds)
+    return frozenset(secrets | identities | extra)
+
+
+def _redact_request_credentials(text: str, creds, *, client: bool = False) -> str:
     """Remove the request's own credential values from ``text``.
 
     A connection test's credentials are never registered as sensitive values
     (the inline test's are not even saved), so the shared log scrub cannot
     know them, and an SDK error can quote a tenant id, key id or token
-    fragment (enhancedchannelmanager-f88y3.21, review item S15-5). Every
-    string value of at least four characters is replaced, in the spellings
-    ``obfuscate.scrub_credential_values`` knows (raw, percent-, JSON- and
-    CSV-escaped). Shorter values are left alone so that they do not rewrite
-    unrelated text. Fails closed.
+    fragment (enhancedchannelmanager-f88y3.21, review item S15-5). The values
+    are replaced in the spellings ``obfuscate.scrub_credential_values`` knows
+    (raw, percent-, JSON- and CSV-escaped).
+
+    For the log (the default) every string value is swept. For a message
+    returned to the client (``client=True``) only the secret and identity
+    values of :func:`_client_secret_values` are, so the operator still reads
+    the region, bucket and endpoint (review S21-3). Fails closed.
+
+    Known limits (review S21-4/S21-5); none of these is caught here:
+
+    * a case variant of a value (the match is exact);
+    * a value the SDK re-encodes in a spelling not listed above, such as
+      base64 (an HTTP Basic header);
+    * a single field inside a JSON-string blob (``service_account_json``):
+      the whole blob is swept, but an error quoting only its ``private_key``
+      or ``client_email`` is not;
+    * a value under four characters, which is left so that it does not
+      rewrite unrelated text;
+    * the sweep is a substring replace, so a value that is part of a longer
+      word (a username ``admin`` in ``administrator``) masks that part of the
+      word. Cosmetic only: nothing is revealed.
     """
     try:
-        return scrub_credential_values(text, secrets=frozenset(_credential_strings(creds, set())))
+        values = _client_secret_values(creds) if client else frozenset(
+            _credential_strings(creds, set())
+        )
+        return scrub_credential_values(text, secrets=values)
     except Exception:  # noqa: BLE001 - a scrub failure must not leak the text
         return "***REDACTED***"
 
@@ -65,13 +127,13 @@ def _test_result_body(result, creds) -> dict:
     """The response for an adapter's ``ConnectionTestResult``.
 
     A failure message is adapter text built from the SDK error, so the
-    request's credential values are swept from it. A success message is
+    request's secret and identity values are swept from it. A success message is
     ECM's own (``Connected to bucket '<name>'``) and is returned as is, so a
     bucket or folder name that is also a credential value still reads back.
     """
     message = result.message
     if not result.success:
-        message = _redact_request_credentials(message, creds)
+        message = _redact_request_credentials(message, creds, client=True)
     return {
         "success": result.success,
         "message": message,

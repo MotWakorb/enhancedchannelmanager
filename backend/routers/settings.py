@@ -1840,6 +1840,29 @@ _DISCORD_BODY_LOG_CHARS = 300
 _DISCORD_BODY_SCRUB_CHARS = 16000
 
 
+# Discord's webhook suffixes (``/api/webhooks/<id>/<token>/slack``); the
+# literal words are not secret and are left so prose using them stays readable.
+_DISCORD_WEBHOOK_SUFFIXES = frozenset({"slack", "github"})
+
+
+def _discord_webhook_secrets(webhook_url: str) -> frozenset:
+    """The path segments after ``/api/webhooks/<id>/`` that may be the token.
+
+    Every segment after the id is taken, not just the last one: the validator
+    accepts ``/<token>/slack`` and ``/<token>/github``, where the token is not
+    last (review S21-2). The id is not secret and is kept; segments under four
+    characters are left to the structural rules by ``scrub_credential_values``.
+    """
+    segments = [s for s in urlsplit(webhook_url).path.split("/") if s]
+    try:
+        start = segments.index("webhooks") + 2  # skip "webhooks" and the id
+    except ValueError:
+        return frozenset()
+    return frozenset(
+        s for s in segments[start:] if s.lower() not in _DISCORD_WEBHOOK_SUFFIXES
+    )
+
+
 def _discord_body_for_log(text: str, webhook_url: str) -> str:
     """A failed Discord response body, safe and short enough to log.
 
@@ -1851,8 +1874,7 @@ def _discord_body_for_log(text: str, webhook_url: str) -> str:
     """
     try:
         body = (text or "")[:_DISCORD_BODY_SCRUB_CHARS]
-        token = urlsplit(webhook_url).path.rstrip("/").rsplit("/", 1)[-1]
-        body = scrub_credential_values(body, secrets=frozenset({token}) - {""})
+        body = scrub_credential_values(body, secrets=_discord_webhook_secrets(webhook_url))
         body = redact_log_diagnostic(body)
         body = " ".join(body.split())
         if len(body) > _DISCORD_BODY_LOG_CHARS:
