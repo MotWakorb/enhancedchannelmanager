@@ -2,8 +2,8 @@
   "spdxVersion": "SPDX-2.3",
   "dataLicense": "CC0-1.0",
   "SPDXID": "SPDXRef-DOCUMENT",
-  "name": "ecm-0.18.2-0129",
-  "documentNamespace": "https://github.com/motwakorb/enhancedchannelmanager/sbom/v0.18.2-0129/ecm-a66cbbcf5e9f0dc5542c1ec3e1ef512e51fc2fee66e81b79903948e76c14c395",
+  "name": "ecm-0.18.2-0130",
+  "documentNamespace": "https://github.com/motwakorb/enhancedchannelmanager/sbom/v0.18.2-0130/ecm-1b1d1393ee80387e439ed9020422ab1fd910c0dea22520df7f54dc847d1004a8",
   "creationInfo": {
     "created": "2026-11-18T20:52:32Z",
     "creators": [
@@ -18,7 +18,7 @@
     {
       "SPDXID": "SPDXRef-Package-ecm",
       "name": "enhanced-channel-manager",
-      "versionInfo": "0.18.2-0129",
+      "versionInfo": "0.18.2-0130",
       "downloadLocation": "NOASSERTION",
       "filesAnalyzed": false,
       "supplier": "NOASSERTION",
@@ -3078,9 +3078,9 @@
       "comment": "Build-time only; not present in the published image."
     },
     {
-      "SPDXID": "SPDXRef-Package-npm-cross-spawn-7.0.6",
+      "SPDXID": "SPDXRef-Package-npm-cross-spawn-7.1.2",
       "name": "cross-spawn",
-      "versionInfo": "7.0.6",
+      "versionInfo": "7.1.2",
       "downloadLocation": "NOASSERTION",
       "filesAnalyzed": false,
       "supplier": "NOASSERTION",
@@ -3091,7 +3091,7 @@
         {
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
-          "referenceLocator": "pkg:npm/cross-spawn@7.0.6"
+          "referenceLocator": "pkg:npm/cross-spawn@7.1.2"
         }
       ],
       "comment": "Build-time only; not present in the published image."
@@ -9642,7 +9642,7 @@
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
     {
-      "spdxElementId": "SPDXRef-Package-npm-cross-spawn-7.0.6",
+      "spdxElementId": "SPDXRef-Package-npm-cross-spawn-7.1.2",
       "relationshipType": "DEV_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },

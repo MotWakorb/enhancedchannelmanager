@@ -20,6 +20,7 @@ import { OverflowMenu } from '../OverflowMenu';
 import type { OverflowMenuItem } from '../OverflowMenu';
 import { DenseToolbar } from '../DenseToolbar';
 import { useNotifications } from '../../contexts/NotificationContext';
+import { configWriteErrorMessage } from '../../utils/adminAccessError';
 import { formatDateTime } from '../../utils/formatting';
 import { isHDHomerunAccount } from '../../utils/hdhomerun';
 import { isActiveDisplayableM3UAccount, isDisplayableM3UAccount } from '../../utils/m3uAccountVisibility';
@@ -569,7 +570,7 @@ export function M3UManagerTab({
       }
     } catch (err) {
       logger.error('M3UManagerTab: failed to delete M3U account', err);
-      notifications.error('Failed to delete M3U account', 'M3U Manager');
+      notifications.error(configWriteErrorMessage(err, 'Failed to delete M3U account'), 'M3U Manager');
     }
   };
 
@@ -593,7 +594,7 @@ export function M3UManagerTab({
       ));
     } catch (err) {
       logger.error('M3UManagerTab: failed to refresh M3U account', err);
-      notifications.error('Failed to refresh M3U account', 'M3U Manager');
+      notifications.error(configWriteErrorMessage(err, 'Failed to refresh M3U account'), 'M3U Manager');
     }
   };
 
@@ -604,7 +605,7 @@ export function M3UManagerTab({
       notifications.success(`VOD refresh started for "${account.name}"`, 'M3U Manager');
     } catch (err) {
       logger.error('M3UManagerTab: failed to refresh VOD', err);
-      notifications.error('Failed to refresh VOD', 'M3U Manager');
+      notifications.error(configWriteErrorMessage(err, 'Failed to refresh VOD'), 'M3U Manager');
     } finally {
       setRefreshingVodIds((prev) => {
         const next = new Set(prev);
@@ -620,7 +621,7 @@ export function M3UManagerTab({
       await loadData();
     } catch (err) {
       logger.error('M3UManagerTab: failed to toggle M3U account active state', err);
-      notifications.error('Failed to update M3U account', 'M3U Manager');
+      notifications.error(configWriteErrorMessage(err, 'Failed to update M3U account'), 'M3U Manager');
     }
   };
 
@@ -677,7 +678,7 @@ export function M3UManagerTab({
       ));
     } catch (err) {
       logger.error('M3UManagerTab: failed to refresh all M3U accounts', err);
-      notifications.error('Failed to refresh M3U accounts', 'M3U Manager');
+      notifications.error(configWriteErrorMessage(err, 'Failed to refresh M3U accounts'), 'M3U Manager');
       setRefreshAllPending(false);
     } finally {
       refreshAllStartingRef.current = false;

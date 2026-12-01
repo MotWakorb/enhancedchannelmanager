@@ -10,6 +10,7 @@ from fastapi.responses import Response
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
+from auth import RequireAdminIfEnabled
 from cache import get_cache
 from concurrency import run_cpu_bound
 from database import get_session
@@ -26,11 +27,18 @@ from yaml_safety import (
     YamlSafetyError,
     limit_message,
     safe_load_bounded,
+    yaml_error_detail,
 )
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/dummy-epg", tags=["Dummy EPG"])
+
+# Every route that writes takes ``RequireAdminIfEnabled`` (bead
+# enhancedchannelmanager-f88y3.8), including ``POST /generate``, which rebuilds
+# the shared XMLTV cache every client is served. Reads, the XMLTV feeds, the
+# export and the two ``/preview`` POSTs (which write nothing) stay open. The
+# MCP service principal is admitted.
 
 cache = get_cache()
 
@@ -267,7 +275,11 @@ def _lint_dummy_epg_profile_request(req) -> None:
 
 
 @router.post("/profiles")
-async def create_profile(req: ProfileCreateRequest, db: Session = Depends(get_session)):
+async def create_profile(
+    req: ProfileCreateRequest,
+    db: Session = Depends(get_session),
+    _admin=RequireAdminIfEnabled,
+):
     """Create a new Dummy EPG profile."""
     logger.debug("[DUMMY-EPG] POST /profiles name=%s", req.name)
     try:
@@ -355,7 +367,12 @@ async def get_profile(profile_id: int, db: Session = Depends(get_session)):
 
 
 @router.patch("/profiles/{profile_id}")
-async def update_profile(profile_id: int, req: ProfileUpdateRequest, db: Session = Depends(get_session)):
+async def update_profile(
+    profile_id: int,
+    req: ProfileUpdateRequest,
+    db: Session = Depends(get_session),
+    _admin=RequireAdminIfEnabled,
+):
     """Update a profile (partial)."""
     logger.debug("[DUMMY-EPG] PATCH /profiles/%s", profile_id)
     try:
@@ -412,7 +429,11 @@ async def update_profile(profile_id: int, req: ProfileUpdateRequest, db: Session
 
 
 @router.delete("/profiles/{profile_id}", status_code=204)
-async def delete_profile(profile_id: int, db: Session = Depends(get_session)):
+async def delete_profile(
+    profile_id: int,
+    db: Session = Depends(get_session),
+    _admin=RequireAdminIfEnabled,
+):
     """Delete a profile and its assignments (cascade)."""
     logger.debug("[DUMMY-EPG] DELETE /profiles/%s", profile_id)
     try:
@@ -733,6 +754,7 @@ class GenerateProfilesRequest(BaseModel):
 async def force_regenerate(
     body: GenerateProfilesRequest | None = None,
     db: Session = Depends(get_session),
+    _admin=RequireAdminIfEnabled,
 ):
     """Force regeneration of all XMLTV cache."""
     logger.debug("[DUMMY-EPG] POST /generate")
@@ -852,7 +874,9 @@ async def export_dummy_epg_profiles_yaml():
 
 
 @router.post("/profiles/import/yaml")
-async def import_dummy_epg_profiles_yaml(request: ImportYAMLRequest):
+async def import_dummy_epg_profiles_yaml(
+    request: ImportYAMLRequest, _admin=RequireAdminIfEnabled,
+):
     """Import Dummy EPG profiles from YAML.
 
     Resolves portable channel_group_names to local channel_group_ids.
@@ -873,11 +897,10 @@ async def import_dummy_epg_profiles_yaml(request: ImportYAMLRequest):
                 status_code=400, detail=limit_message("Dummy EPG import", "import", e)
             )
         except yaml.YAMLError as e:
-            # The operator's own parse error: its position and quoted
-            # snippet are actionable, but the snippet can hold a credential.
-            raise HTTPException(
-                status_code=400, detail=f"Invalid YAML: {redact_log_diagnostic(str(e))}"
-            )
+            # The operator's own parse error: the problem and its position
+            # only. The quoted snippet can hold a credential that PyYAML's
+            # " ... " cut hides from the URL rules (f88y3.5).
+            raise HTTPException(status_code=400, detail=yaml_error_detail(e))
 
         # Accept both {"profiles": [...]} and a bare list
         if isinstance(data, list):

@@ -306,8 +306,16 @@ async def get_m3u_digest_settings():
 
 
 @router.put("/digest/settings")
-async def update_m3u_digest_settings(request: M3UDigestSettingsUpdate):
-    """Update M3U digest email settings."""
+async def update_m3u_digest_settings(
+    request: M3UDigestSettingsUpdate, _admin=RequireAdminIfEnabled,
+):
+    """Update M3U digest email settings.
+
+    Admin-gated (bead enhancedchannelmanager-f88y3.10, security review;
+    DEFAULTED, PO to review): the settings name the digest e-mail recipients,
+    so a non-admin could redirect every digest. Plain admin tier: the 04c0u.4
+    matrix admits the MCP principal here for ``update_m3u_digest_settings``.
+    """
     logger.debug("[M3U-DIGEST] PUT /api/m3u/digest/settings")
     from tasks.m3u_digest import get_or_create_digest_settings
 

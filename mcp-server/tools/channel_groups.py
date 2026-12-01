@@ -4,7 +4,7 @@ import logging
 from mcp.server.fastmcp import FastMCP
 
 from _endpoint_contracts import ENDPOINTS
-from ecm_client import get_ecm_client
+from ecm_client import LONG_TIMEOUT, get_ecm_client
 
 logger = logging.getLogger(__name__)
 
@@ -130,74 +130,56 @@ def register(mcp: FastMCP):
         group_id: int,
         delete_channels: bool = False,
     ) -> str:
-        """Delete a channel group, optionally deleting all its channels first.
+        """Delete a channel group, optionally deleting all its channels with it.
+
+        A group with an M3U account association is hidden, not deleted, and
+        then its channels are left untouched even when delete_channels is True.
 
         Args:
             group_id: The channel group ID to delete
-            delete_channels: If True, delete all channels in the group before deleting the group
+            delete_channels: If True, delete the group's channels instead of
+                moving them to the fallback group. Only happens when the group
+                itself is deleted.
         """
         try:
             client = get_ecm_client()
-            deleted_count = 0
 
-            if delete_channels:
-                # Paginate through all channels in the group and delete them.
-                # Backend GET /api/channels filters by ``channel_group`` (NOT a
-                # bare ``group_id`` — that's the GH #221 drift class).
-                all_channel_ids = []
-                page = 1
-                while True:
-                    result = await client.call_endpoint(
-                        ENDPOINTS["channels_list"],
-                        query={"channel_group": group_id, "page": page, "page_size": 500},
-                    )
-                    if isinstance(result, dict):
-                        channels = result.get("results", result.get("channels", []))
-                    else:
-                        channels = result
-                    if not channels:
-                        break
-                    all_channel_ids.extend(c["id"] for c in channels)
-                    if isinstance(result, dict) and not result.get("next"):
-                        break
-                    page += 1
-
-                # Delete channels in batches
-                for cid in all_channel_ids:
-                    try:
-                        await client.call_endpoint(ENDPOINTS["channels_delete"], path_args={"channel_id": cid})
-                        deleted_count += 1
-                    except Exception as channel_delete_err:
-                        # Best-effort: continue with the remaining channels and let
-                        # the operator see the final deleted_count. Individual
-                        # channel-delete failures are logged but don't abort the group.
-                        logger.warning(
-                            "[MCP] delete_channel_group: failed to delete channel %s: %s",
-                            cid,
-                            channel_delete_err,
-                        )
-
-            delete_response = await client.call_endpoint(ENDPOINTS["groups_delete"], path_args={"group_id": group_id})
+            # The backend route owns the channel deletes (bead hjtln.11). This
+            # tool used to delete every channel itself and only then ask for the
+            # group delete, which the backend answers by HIDING an associated
+            # group, so the channels were gone and the group stayed. The route
+            # runs its association guard first and deletes channels only when
+            # it is going on to delete the group.
+            # One upstream request per member channel (a delete or a move), so
+            # a large group runs far past the 30s default; the agent would see
+            # an error while the backend kept going.
+            delete_response = await client.call_endpoint(
+                ENDPOINTS["groups_delete"],
+                path_args={"group_id": group_id},
+                query={"delete_channels": True} if delete_channels else None,
+                timeout=LONG_TIMEOUT,
+            )
+            response = delete_response if isinstance(delete_response, dict) else {}
 
             # Inspect the backend response status: the backend returns
             # {"status": "hidden"} when an M3U account association (with or
             # without auto-sync) prevents true deletion, and
             # {"status": "deleted"} (or None/204) when truly gone.
-            backend_status = (
-                delete_response.get("status") if isinstance(delete_response, dict) else None
-            )
+            backend_status = response.get("status")
 
             if backend_status == "hidden":
                 # Relay the backend's reason, which names the associated
                 # account. The old fixed text said "has M3U sync settings" for
                 # associations with auto-sync off (bead 3ot61).
-                reason = delete_response.get("message")
+                reason = response.get("message")
                 if not isinstance(reason, str) or not reason.strip():
                     reason = (
                         "Group hidden, not deleted: it is associated with an M3U account, "
                         "and Dispatcharr does not delete a group that an M3U account is "
                         "associated with."
                     )
+                if delete_channels and "channels were not deleted" not in reason.lower():
+                    reason += " Its channels were not deleted."
                 return f"Channel group {group_id}: {reason}"
 
             # Read-back: confirm the group is actually gone.
@@ -214,8 +196,30 @@ def register(mcp: FastMCP):
                     f"WARNING: requested deletion of channel group {group_id} but it "
                     f"still appears in the channel-group list (delete may not have applied)."
                 )
+            moved = response.get("channels_moved")
+            # A member the backend could not confirm before deleting is moved
+            # to the fallback group instead, so a moved count rides along with
+            # the deleted one whenever it is nonzero.
+            moved_note = (
+                f" Moved {moved} channel(s) to the fallback group instead of deleting them."
+                if isinstance(moved, int) and moved else ""
+            )
             if delete_channels:
-                return f"Channel group {group_id} deleted with {deleted_count} channels."
+                deleted_count = response.get("channels_deleted")
+                if isinstance(deleted_count, int):
+                    return f"Channel group {group_id} deleted with {deleted_count} channels.{moved_note}"
+                # A backend that predates ``delete_channels`` ignores it and
+                # moves the channels instead. Say what actually happened.
+                return (
+                    f"Channel group {group_id} deleted. The backend did not delete its "
+                    f"channels; it moved {moved if isinstance(moved, int) else 'them'} "
+                    f"to the fallback group instead."
+                )
+            if moved_note:
+                return (
+                    f"Channel group {group_id} deleted. Moved {moved} channel(s) "
+                    f"to the fallback group."
+                )
             return f"Channel group {group_id} deleted."
         except Exception as e:
             logger.error("[MCP] delete_channel_group failed: %s", e)

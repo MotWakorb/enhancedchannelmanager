@@ -1940,6 +1940,10 @@ def _sync_channels_step(*, allow_fuzzy_stream_match: bool) -> ImporterCallable:
             is_dry_run=ctx.is_dry_run,
             allow_fuzzy_stream_match=allow_fuzzy_stream_match,
             created_source_ids=ctx.created_channel_source_ids,
+            # The plan read both OVERWRITE reattach passes baseline-check
+            # against (…-zyp63). Without it a converged replica had its guide
+            # link and logo rewritten on every cycle.
+            matched_existing_channels=ctx.matched_existing_channels,
         )
         await reattach_epg_links(
             client=ctx.client,
@@ -1950,6 +1954,7 @@ def _sync_channels_step(*, allow_fuzzy_stream_match: bool) -> ImporterCallable:
             mode=ChannelReattachMode.OVERWRITE,
             is_dry_run=ctx.is_dry_run,
             allow_channel_tvg_id_fallback=False,
+            matched_existing_channels=ctx.matched_existing_channels,
         )
         # Channel-profile MEMBERSHIP (bead …-38c5a). Dispatcharr adds every new
         # channel to EVERY profile ENABLED (0.29.0
@@ -2118,9 +2123,8 @@ def _sync_logos_step() -> ImporterCallable:
         # channels, so it needs the channel population to be meaningful: with
         # channels absent from the plan no archived channel resolves through the
         # remap and every one of them would be classified against an empty one.
-        # That mismatch is a live defect on the RESTORE side (bead …-lngo5,
-        # unreachable there today and left to that bead); this gate is what keeps
-        # the sync path from becoming its second home.
+        # The RESTORE registry's logo pass now carries the same gate (bead
+        # …-lngo5); both are pinned at the step.
         #
         # Runs on a DRY RUN too, PATCHing nothing and recording no miss — and it
         # counts the logos the preview knows the apply would CREATE (bead
@@ -2143,6 +2147,7 @@ def _sync_logos_step() -> ImporterCallable:
                 # Coerced defensively: ``import_logos`` is stubbed in several
                 # suites, and a stub's return value is not a LogoImportResult.
                 would_create_logo_source_ids=_would_create_logo_ids(logo_result),
+                matched_existing_channels=ctx.matched_existing_channels,
             )
         return None
 

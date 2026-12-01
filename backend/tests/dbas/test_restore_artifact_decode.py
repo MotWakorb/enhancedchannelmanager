@@ -17,6 +17,7 @@ import io
 import json
 import zipfile
 
+import pytest
 import yaml
 
 from dbas.restore_artifact import (
@@ -229,13 +230,19 @@ class TestSettingsAgentsDecode:
         settings = plan.category(EntityType.SETTINGS)
         assert settings is not None and settings.entities == []
 
-    def test_non_mapping_settings_blob_is_ignored(self):
-        # A malformed (list-shaped) core_settings blob decodes to nothing rather
-        # than producing a record the importer would choke on.
+    def test_non_mapping_settings_blob_refuses_the_restore(self):
+        # A malformed (list-shaped) core_settings blob used to decode to nothing,
+        # so the restore silently skipped the operator's settings. Bead …-4h9af
+        # (PO decision): a wrong-shape category is refused, naming it, rather
+        # than decoded as empty. It still never reaches the importer.
+        from dbas.restore_artifact import ArtifactCategoryRefused
+
         art = _build_artifact(core_settings=[{"key": "x", "value": "y"}])
         with _open(art) as zf:
-            plan = decode_artifact_to_plan(zf)
-        assert plan.category(EntityType.SETTINGS).entities == []
+            with pytest.raises(ArtifactCategoryRefused) as error:
+                decode_artifact_to_plan(zf)
+        assert error.value.category == "core_settings"
+        assert error.value.reason == "wrong_shape"
 
 
 class TestLogoDecode:

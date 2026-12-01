@@ -102,7 +102,15 @@ describe('ProfileConflictReviewModal', () => {
 
     sessionStorage.clear();
     render(<ProfileConflictReviewModal />);
-    await screen.findByRole('dialog');
+    const reopened = await screen.findByRole('dialog');
+    // The dialog is in the DOM one commit before its passive effects run, and
+    // the document-level Escape listener is attached by one of them. Pressing
+    // Escape as soon as findByRole resolves is therefore sometimes pressed
+    // before the listener exists (at least 5 of 900 repeated isolated runs, none of 1500 once focus is awaited). Focus
+    // moving into the dialog is set by an effect of that same commit plus a
+    // frame, so it proves the listener is attached
+    // (bead enhancedchannelmanager-3js2z).
+    await waitFor(() => expect(reopened.contains(document.activeElement)).toBe(true));
     fireEvent.keyDown(document, { key: 'Escape' });
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
   });

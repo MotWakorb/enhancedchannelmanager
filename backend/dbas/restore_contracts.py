@@ -690,6 +690,31 @@ class ReattachPopulation(BaseModel):
             "REATTACH_NAMED_CHANNEL_CAP. The count above is not capped."
         ),
     )
+    # Bead …-zyp63. OVERWRITE compares before it writes: a pre-existing channel
+    # already holding the archive's value is not rewritten, and one whose value
+    # changed after this run read it is left with the newer value. ADDITIVE
+    # optional fields — no CONTRACT_VERSION bump.
+    unchanged_channels: int = Field(
+        default=0,
+        description=(
+            "Pre-existing channels that already held the archive's reference, "
+            "so nothing was written."
+        ),
+    )
+    changed_since_read_channels: int = Field(
+        default=0,
+        description=(
+            "Pre-existing channels left as found because their reference changed "
+            "on the destination after this run read it."
+        ),
+    )
+    changed_since_read_channels_named: list[str] = Field(
+        default_factory=list,
+        description=(
+            "Names of the channels counted in changed_since_read_channels, "
+            "capped at REATTACH_NAMED_CHANNEL_CAP. The count is not capped."
+        ),
+    )
 
     def name_existing(self, label: str) -> None:
         """Count one overwritten pre-existing channel, naming it up to the cap."""
@@ -702,6 +727,12 @@ class ReattachPopulation(BaseModel):
         self.preserved_channels += 1
         if len(self.preserved_channels_named) < REATTACH_NAMED_CHANNEL_CAP:
             self.preserved_channels_named.append(label)
+
+    def name_changed_since_read(self, label: str) -> None:
+        """Count one channel left as found because it changed after the read."""
+        self.changed_since_read_channels += 1
+        if len(self.changed_since_read_channels_named) < REATTACH_NAMED_CHANNEL_CAP:
+            self.changed_since_read_channels_named.append(label)
 
 
 class ProfileMembershipDriftDetail(BaseModel):

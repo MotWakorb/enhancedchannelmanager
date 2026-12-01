@@ -632,6 +632,7 @@ async def test_unreinstatable_channel_logo_is_counted_as_a_logo_miss():
         # Predates the mode: no population information, so nothing
         # is preserved and the pass behaves as it always did.
         created_source_ids=None,
+        matched_existing_channels=None,
         client=client,
         report=report,
         remap=remap,
@@ -662,6 +663,7 @@ async def test_reinstatable_channel_logo_is_reattached_and_not_a_miss():
         # Predates the mode: no population information, so nothing
         # is preserved and the pass behaves as it always did.
         created_source_ids=None,
+        matched_existing_channels=None,
         client=client,
         report=report,
         remap=remap,
@@ -732,6 +734,7 @@ async def test_epg_links_reattach_by_tvg_id():
         # Predates the mode: no population information, so nothing
         # is preserved and the pass behaves as it always did.
         created_source_ids=None,
+        matched_existing_channels=None,
         client=client,
         report=report,
         remap=remap,
@@ -762,6 +765,7 @@ async def test_unresolvable_epg_link_is_counted_and_named():
         # Predates the mode: no population information, so nothing
         # is preserved and the pass behaves as it always did.
         created_source_ids=None,
+        matched_existing_channels=None,
         client=client,
         report=report,
         remap=remap,
@@ -803,6 +807,7 @@ async def test_epg_link_reattaches_when_only_the_resolved_natural_key_exists():
         # Predates the mode: no population information, so nothing
         # is preserved and the pass behaves as it always did.
         created_source_ids=None,
+        matched_existing_channels=None,
         client=client,
         report=report,
         remap=remap,
@@ -851,6 +856,7 @@ async def test_resolved_natural_key_wins_over_the_channels_own_tvg_id():
         # Predates the mode: no population information, so nothing
         # is preserved and the pass behaves as it always did.
         created_source_ids=None,
+        matched_existing_channels=None,
         client=client,
         report=report,
         remap=remap,
@@ -901,6 +907,7 @@ async def test_old_artifact_without_a_resolved_key_still_uses_the_channels_own()
         # Predates the mode: no population information, so nothing
         # is preserved and the pass behaves as it always did.
         created_source_ids=None,
+        matched_existing_channels=None,
         client=client,
         report=report,
         remap=remap,
@@ -965,6 +972,7 @@ async def test_relink_restores_the_channels_own_archived_tvg_id_too():
         ],
         mode=ChannelReattachMode.OVERWRITE,
         created_source_ids=set(),  # pre-existing channel — the drill's case
+        matched_existing_channels=None,
     )
 
     assert relinked == 1
@@ -1000,7 +1008,7 @@ async def test_preserve_still_writes_no_tvg_id_to_a_pre_existing_channel():
             },
         ],
         mode=ChannelReattachMode.PRESERVE,
-        created_source_ids=set(),
+        created_source_ids=set(), matched_existing_channels=None,
     )
 
     assert relinked == 0
@@ -1033,6 +1041,7 @@ async def test_an_artifact_without_a_tvg_id_key_patches_only_the_epg_link():
 
     await reattach_epg_links(
         created_source_ids=None,
+        matched_existing_channels=None,
         client=client,
         report=report,
         remap=remap,
@@ -1444,6 +1453,7 @@ async def test_preserve_leaves_a_pre_existing_channels_epg_link_alone():
         ],
         mode=ChannelReattachMode.PRESERVE,
         created_source_ids=set(),  # this restore created nothing
+        matched_existing_channels=None,
     )
 
     assert relinked == 0
@@ -1477,7 +1487,7 @@ async def test_overwrite_replaces_a_pre_existing_channels_epg_link():
                              **{ARCHIVE_EPG_TVG_ID_KEY: "fox.news.us"}),
         ],
         mode=ChannelReattachMode.OVERWRITE,
-        created_source_ids=set(),
+        created_source_ids=set(), matched_existing_channels=None,
     )
 
     assert relinked == 1
@@ -1515,6 +1525,7 @@ async def test_preserve_still_links_channels_this_restore_created():
             archive_channels=archive_channels,
             mode=mode,
             created_source_ids={101, 102},  # every channel was created here
+            matched_existing_channels=None,
         )
         results[mode] = (
             relinked,
@@ -1545,7 +1556,7 @@ async def test_preserve_leaves_a_pre_existing_channels_logo_alone():
         client=client, report=report, remap=remap,
         archive_channels=[_archive_channel(101, "FOX News", logo_id=55)],
         mode=ChannelReattachMode.PRESERVE,
-        created_source_ids=set(),
+        created_source_ids=set(), matched_existing_channels=None,
     )
 
     assert reattached == 0
@@ -1571,7 +1582,7 @@ async def test_overwrite_replaces_a_pre_existing_channels_logo():
         client=client, report=report, remap=remap,
         archive_channels=[_archive_channel(101, "FOX News", logo_id=55)],
         mode=ChannelReattachMode.OVERWRITE,
-        created_source_ids=set(),
+        created_source_ids=set(), matched_existing_channels=None,
     )
 
     assert reattached == 1
@@ -1608,7 +1619,7 @@ async def test_split_counters_separate_the_two_populations():
                              **{ARCHIVE_EPG_TVG_ID_KEY: "c.us"}),
         ],
         mode=ChannelReattachMode.OVERWRITE,
-        created_source_ids={101},
+        created_source_ids={101}, matched_existing_channels=None,
     )
 
     pop = report.epg_link_reattach
@@ -1644,6 +1655,7 @@ async def test_no_population_information_keeps_the_pre_w1_behaviour():
         ],
         mode=ChannelReattachMode.PRESERVE,
         created_source_ids=None,
+        matched_existing_channels=None,
     )
 
     assert relinked == 1
@@ -1669,7 +1681,7 @@ async def test_dry_run_resolves_and_reports_but_never_patches():
                              **{ARCHIVE_EPG_TVG_ID_KEY: "fox.news.us"}),
         ],
         mode=ChannelReattachMode.OVERWRITE,
-        created_source_ids=set(),
+        created_source_ids=set(), matched_existing_channels=None,
         is_dry_run=True,
     )
 
@@ -1702,7 +1714,7 @@ async def test_logo_dry_run_reports_no_split_for_an_unresolved_logo():
             _archive_channel(101, "Made By Restore", logo_id=55),
             _archive_channel(102, "Already Here", logo_id=56),
         ],
-        created_source_ids={101},
+        created_source_ids={101}, matched_existing_channels=None,
         mode=ChannelReattachMode.OVERWRITE,
         is_dry_run=True,
     )
@@ -1742,7 +1754,7 @@ async def test_logo_dry_run_predicts_the_split_for_a_MATCHED_logo():
             _archive_channel(101, "Made By Restore", logo_id=55),
             _archive_channel(102, "Already Here", logo_id=56),
         ],
-        created_source_ids={101},
+        created_source_ids={101}, matched_existing_channels=None,
         mode=ChannelReattachMode.OVERWRITE,
         is_dry_run=True,
     )
@@ -1785,7 +1797,7 @@ async def test_logo_dry_run_and_apply_agree_on_the_split():
         await reattach_channel_logos(
             client=_client(), report=report, remap=_remap(),
             archive_channels=archive_channels,
-            created_source_ids={101},
+            created_source_ids={101}, matched_existing_channels=None,
             mode=ChannelReattachMode.OVERWRITE,
             is_dry_run=dry,
         )
@@ -1845,7 +1857,7 @@ async def test_a_failed_relink_logs_the_exception_type_not_its_url(caplog):
                                  **{ARCHIVE_EPG_TVG_ID_KEY: "fox.news.us"}),
             ],
             mode=ChannelReattachMode.OVERWRITE,
-            created_source_ids={101},
+            created_source_ids={101}, matched_existing_channels=None,
         )
 
     text = caplog.text
@@ -1874,7 +1886,7 @@ async def test_a_failed_logo_reattach_logs_the_exception_type_not_its_url(caplog
             client=client, report=report, remap=remap,
             archive_channels=[_archive_channel(101, "FOX News", logo_id=55)],
             mode=ChannelReattachMode.OVERWRITE,
-            created_source_ids={101},
+            created_source_ids={101}, matched_existing_channels=None,
         )
 
     assert "http://" not in caplog.text
@@ -1924,7 +1936,7 @@ async def test_an_unreadable_destination_guide_logs_the_type_not_its_url(caplog)
                                  **{ARCHIVE_EPG_TVG_ID_KEY: "fox.news.us"}),
             ],
             mode=ChannelReattachMode.OVERWRITE,
-            created_source_ids={101},
+            created_source_ids={101}, matched_existing_channels=None,
         )
 
     assert "http://" not in caplog.text
@@ -1998,6 +2010,7 @@ async def test_a_channel_with_an_unusable_id_is_never_reported_as_preserved():
              ARCHIVE_EPG_TVG_ID_KEY: "fox.news.us"},
         ],
         created_source_ids=set(),  # this restore created nothing it could key
+        matched_existing_channels=None,
         mode=ChannelReattachMode.PRESERVE,
     )
 
@@ -2032,7 +2045,7 @@ async def test_an_unusable_id_is_not_a_would_replace_on_a_dry_run_either():
                 {"id": None, "name": "No Usable Id", "epg_data_id": 2078,
                  ARCHIVE_EPG_TVG_ID_KEY: "fox.news.us"},
             ],
-            created_source_ids=set(),
+            created_source_ids=set(), matched_existing_channels=None,
             mode=mode,
             is_dry_run=True,
         )

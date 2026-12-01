@@ -13,6 +13,14 @@ from task_registry import register_task
 
 logger = logging.getLogger(__name__)
 
+# Task parameter that routers.tasks sets on every stream_probe run, schedule
+# and config write a non-admin makes (bead enhancedchannelmanager-f88y3.10).
+REQUESTED_BY_NON_ADMIN = "requested_by_non_admin"
+NON_ADMIN_REFRESH_REASON = (
+    "requested by a non-admin; the M3U refresh before probing requires "
+    "administrator access"
+)
+
 
 @register_task
 class StreamProbeTask(TaskScheduler):
@@ -50,6 +58,11 @@ class StreamProbeTask(TaskScheduler):
         self._allow_reorder_after_probe: bool = True
         self._timeout_override: Optional[int] = None
         self._max_concurrent_override: Optional[int] = None
+        # Set by routers.tasks on every run, schedule or config write a
+        # non-admin makes (bead enhancedchannelmanager-f88y3.10; DEFAULTED, PO
+        # to review). Such a run skips the M3U refresh before probing, which
+        # is admin-only like POST /api/m3u/refresh.
+        self._requested_by_non_admin: bool = False
 
     def get_config(self) -> dict:
         """Get stream probe configuration."""
@@ -59,6 +72,7 @@ class StreamProbeTask(TaskScheduler):
             "allow_reorder_after_probe": self._allow_reorder_after_probe,
             "timeout": self._timeout_override,
             "max_concurrent": self._max_concurrent_override,
+            REQUESTED_BY_NON_ADMIN: self._requested_by_non_admin,
         }
 
     @classmethod
@@ -73,6 +87,27 @@ class StreamProbeTask(TaskScheduler):
             and type(parameters["allow_reorder_after_probe"]) is not bool
         ):
             raise ValueError("allow_reorder_after_probe must be a boolean")
+        if (
+            parameters is not None
+            and REQUESTED_BY_NON_ADMIN in parameters
+            and type(parameters[REQUESTED_BY_NON_ADMIN]) is not bool
+        ):
+            raise ValueError(f"{REQUESTED_BY_NON_ADMIN} must be a boolean")
+
+    def prepare_invocation_parameters(self, triggered_by, schedule_id, parameters):
+        """Scope the requester flag to the invocation that carries it.
+
+        A run or TaskSchedule without the key was requested by an admin, so it
+        refreshes even when a non-admin's task-level PATCH stamped the stored
+        config. That stamped config still governs the legacy task-level
+        schedule (``triggered_by == "scheduled"`` with no schedule id), which
+        is the schedule that config drives. The engine restores the baseline
+        after the run.
+        """
+        legacy_scheduled = triggered_by == "scheduled" and schedule_id is None
+        if not legacy_scheduled and not (parameters and REQUESTED_BY_NON_ADMIN in parameters):
+            self._requested_by_non_admin = False
+        return parameters
 
     def update_config(self, config: dict) -> None:
         """Update stream probe configuration from schedule parameters.
@@ -99,6 +134,11 @@ class StreamProbeTask(TaskScheduler):
             self._timeout_override = config["timeout"]
         if "max_concurrent" in config:
             self._max_concurrent_override = config["max_concurrent"]
+        if REQUESTED_BY_NON_ADMIN in config:
+            # Fail closed: a malformed value skips the refresh.
+            self._requested_by_non_admin = True
+            self.validate_run_parameters(config)
+            self._requested_by_non_admin = config[REQUESTED_BY_NON_ADMIN]
 
         logger.info("[%s] Config updated: channel_groups=%s, auto_sync_groups=%s, timeout=%s, max_concurrent=%s",
                    self.task_id, self._channel_groups, self._auto_sync_groups,
@@ -111,6 +151,19 @@ class StreamProbeTask(TaskScheduler):
         self._allow_reorder_after_probe = config["allow_reorder_after_probe"]
         self._timeout_override = config["timeout"]
         self._max_concurrent_override = config["max_concurrent"]
+        self._requested_by_non_admin = config.get(REQUESTED_BY_NON_ADMIN, False)
+
+    def _refresh_note(self) -> dict:
+        """Result details saying the refresh was skipped, and why (or nothing)."""
+        if not (
+            self._requested_by_non_admin
+            and getattr(self._prober, "refresh_m3us_before_probe", False)
+        ):
+            return {}
+        return {
+            "m3u_refresh_skipped": True,
+            "m3u_refresh_skipped_reason": NON_ADMIN_REFRESH_REASON,
+        }
 
     def set_prober(self, prober):
         """Set the StreamProber instance to delegate to.
@@ -196,7 +249,9 @@ class StreamProbeTask(TaskScheduler):
                 self._prober.probe_all_streams(
                     channel_groups_override=channel_groups,
                     channel_group_ids_override=channel_group_ids,
-                    skip_m3u_refresh=False,  # Scheduled probes should refresh
+                    # Scheduled probes refresh, unless a non-admin requested
+                    # this run (bead enhancedchannelmanager-f88y3.10).
+                    skip_m3u_refresh=self._requested_by_non_admin,
                     # The "probe started" alert is info-level; only dispatch it
                     # externally when this task opted into info alerts. self._send_alerts
                     # is the engine-gated (send_alerts AND alert_on_info) value (GH #462).
@@ -238,6 +293,7 @@ class StreamProbeTask(TaskScheduler):
                     error=error,
                     started_at=started_at,
                     completed_at=datetime.utcnow(),
+                    details=self._refresh_note(),
                 )
 
             # Get final results from prober
@@ -255,7 +311,7 @@ class StreamProbeTask(TaskScheduler):
                     started_at=started_at, completed_at=datetime.now(UTC).replace(tzinfo=None),
                     total_items=total, success_count=success_count, failed_count=failed_count,
                     skipped_count=skipped_count,
-                    details={"deferred_reason": PROBE_DEFERRED_REASON},
+                    details={"deferred_reason": PROBE_DEFERRED_REASON, **self._refresh_note()},
                 )
 
             self._set_progress(
@@ -297,7 +353,13 @@ class StreamProbeTask(TaskScheduler):
                     {"id": s.get("id"), "name": s.get("name"), "error": s.get("error")}
                     for s in self._prober._probe_failed_streams[:50]
                 ],
+                **self._refresh_note(),
             }
+            refresh_suffix = (
+                " (M3U refresh skipped: %s)" % NON_ADMIN_REFRESH_REASON
+                if details.get("m3u_refresh_skipped")
+                else ""
+            )
 
             if self._cancel_requested:
                 return TaskResult(
@@ -320,6 +382,7 @@ class StreamProbeTask(TaskScheduler):
                         f"Stream probe completed: {failed_count} failed, {skipped_count} skipped "
                         f"(of {total} scheduled; {black_screen} black screen, {low_fps} low FPS)"
                         + failure_summary
+                        + refresh_suffix
                     ),
                     started_at=started_at,
                     completed_at=datetime.utcnow(),
@@ -341,6 +404,7 @@ class StreamProbeTask(TaskScheduler):
                     )
                     + failure_summary
                     + (f" ({low_bitrate} low bitrate)" if low_bitrate else "")
+                    + refresh_suffix
                 ),
                 started_at=started_at,
                 completed_at=datetime.utcnow(),

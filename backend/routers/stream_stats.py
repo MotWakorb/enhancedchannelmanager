@@ -11,6 +11,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 from sqlalchemy import or_
 
+from auth import ResolveIsAdminIfEnabled
 from config import get_settings, stream_sort_point_rules_for_evaluator
 from database import get_session
 from dispatcharr_client import get_client
@@ -581,12 +582,21 @@ async def probe_bulk_streams(request: BulkProbeRequest):
 
 
 @router.post("/probe/all")
-async def probe_all_streams_endpoint(request: ProbeAllRequest = ProbeAllRequest()):
+async def probe_all_streams_endpoint(
+    request: ProbeAllRequest = ProbeAllRequest(),
+    is_admin: bool = ResolveIsAdminIfEnabled,
+):
     """Trigger probe for all streams (background task).
 
     Optionally filter by channel groups or specific stream IDs.
     If channel_groups is empty, probes all groups.
     If stream_ids is provided, probes only those specific streams (useful for re-probing failed streams).
+
+    The M3U refresh that ``refresh_m3us_before_probe`` runs first is
+    admin-only, like ``POST /api/m3u/refresh`` (bead
+    enhancedchannelmanager-f88y3.10, DEFAULTED, PO to review). A non-admin's
+    probe still runs, with the refresh skipped, and the response says so
+    (``m3u_refresh_skipped``). Probing itself is not gated.
     """
     logger.debug("[STREAM-STATS-PROBE] POST /api/stream-stats/probe/all - groups=%s, stream_ids=%d", request.channel_groups, len(request.stream_ids) if request.stream_ids else 0)
 
@@ -601,19 +611,36 @@ async def probe_all_streams_endpoint(request: ProbeAllRequest = ProbeAllRequest(
     # task's (send_alerts AND alert_on_info), even for this manual trigger (GH #462).
     start_send_alerts = task_start_alerts_enabled("stream_probe")
 
+    skip_m3u_refresh = request.skip_m3u_refresh
+    refresh_withheld = (
+        bool(prober.refresh_m3us_before_probe) and not skip_m3u_refresh and not is_admin
+    )
+    if refresh_withheld:
+        logger.info("[STREAM-STATS-PROBE] Skipping the pre-probe M3U refresh for a non-admin caller")
+        skip_m3u_refresh = True
+
     # Both endpoints use the same synchronous owner claim, including queued
     # workers and a reset owner still draining. Starting never resets another run.
     result = prober.schedule_probe(
         channel_groups_override=request.channel_groups or None,
-        skip_m3u_refresh=request.skip_m3u_refresh,
+        skip_m3u_refresh=skip_m3u_refresh,
         stream_ids_filter=request.stream_ids or None,
         start_send_alerts=start_send_alerts,
     )
     if result["status"] != "started":
         return result
     stream_ids_msg = ", stream_ids: %s" % len(request.stream_ids) if request.stream_ids else ""
-    logger.info("[STREAM-STATS-PROBE] Starting background probe task (groups: %s, skip_m3u_refresh: %s%s)", request.channel_groups or 'all', request.skip_m3u_refresh, stream_ids_msg)
+    logger.info("[STREAM-STATS-PROBE] Starting background probe task (groups: %s, skip_m3u_refresh: %s%s)", request.channel_groups or 'all', skip_m3u_refresh, stream_ids_msg)
     logger.debug("[STREAM-STATS-PROBE] Background task created, returning response")
+    if refresh_withheld:
+        return {
+            "status": "started",
+            "message": (
+                "Background probe started; the M3U refresh before probing was "
+                "skipped because administrator access is required"
+            ),
+            "m3u_refresh_skipped": True,
+        }
     return {"status": "started", "message": "Background probe started"}
 
 

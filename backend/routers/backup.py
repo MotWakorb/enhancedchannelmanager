@@ -78,6 +78,7 @@ from dbas.restore_contracts import ChannelReattachMode
 from dbas.importers.settings_agents import is_safe_setting_key
 from database import close_db, get_engine, get_session, init_db, JOURNAL_DB_FILE
 from dispatcharr_client import get_client, reset_client, upstream_error_detail
+from log_utils import redact_exception
 from yaml_safety import (
     BACKUP_MAX_NODES,
     LEGACY_MAX_NODES,
@@ -85,6 +86,7 @@ from yaml_safety import (
     limit_message,
     measure_object,
     safe_load_bounded,
+    yaml_error_detail,
 )
 from models import (
     ChannelPipelineRule,
@@ -143,7 +145,7 @@ LEGACY_RESTORE_DIRS = ["uploads/logos", "tls", "m3u_uploads"]
 # scripts/check_version_consistency.py that used to fail the PR on divergence
 # were removed. Do NOT rename it, change its shape, or repurpose it. It is an INFORMATIONAL human-readable string ("which
 # ECM build produced this artifact") — it is NOT a compatibility gate.
-APP_VERSION = "0.18.2-0129"
+APP_VERSION = "0.18.2-0130"
 
 # DBAS backup-artifact schema version (ADR-008 D1 / ADR-012 D1). This is a
 # DEDICATED, MONOTONIC INTEGER that is DISTINCT from the human-readable
@@ -561,6 +563,11 @@ class BackupScrubError(RuntimeError):
     response; a loud failure is recoverable and cannot leak.
     ``build_backup_artifact`` already unlinks its partial ZIP and sidecar on any
     exception, and :func:`_create_backup_zip`'s caller turns this into a 500.
+
+    The message is fixed text: the step, plus a table name or row id read from
+    the copy's own schema. The sqlite error rides only on ``__cause__`` for the
+    server-side log (bead enhancedchannelmanager-f88y3.11), because this text
+    is what a failed backup reports.
     """
 
 
@@ -1196,7 +1203,7 @@ def _scrub_permitted_table_cells(cur, table: str) -> int:
         columns = [row[1] for row in cur.execute('PRAGMA table_info("%s")' % table)]
     except sqlite3.DatabaseError as e:
         raise BackupScrubError(
-            "could not inspect the permitted table %s: %s" % (table, e)
+            "could not inspect the permitted table %s" % table
         ) from e
     if not columns:
         return 0
@@ -1207,7 +1214,7 @@ def _scrub_permitted_table_cells(cur, table: str) -> int:
         ).fetchall()
     except sqlite3.DatabaseError as e:
         raise BackupScrubError(
-            "could not read the permitted table %s: %s" % (table, e)
+            "could not read the permitted table %s" % table
         ) from e
 
     changed_cells = 0
@@ -1230,8 +1237,7 @@ def _scrub_permitted_table_cells(cur, table: str) -> int:
             cur.execute(statement, (*updates.values(), rowid))
         except sqlite3.DatabaseError as e:
             raise BackupScrubError(
-                "could not rewrite a scrubbed cell in %s rowid=%s: %s"
-                % (table, rowid, e)
+                "could not rewrite a scrubbed cell in %s rowid=%s" % (table, rowid)
             ) from e
         changed_cells += len(updates)
     return changed_cells
@@ -1333,7 +1339,7 @@ def _scrub_journal_db_in_place(tmp_path: Path) -> None:
         conn = sqlite3.connect(str(tmp_path))
     except sqlite3.Error as e:
         raise BackupScrubError(
-            "could not open the journal.db copy to scrub it: %s" % e
+            "could not open the journal.db copy to scrub it"
         ) from e
 
     try:
@@ -1346,7 +1352,7 @@ def _scrub_journal_db_in_place(tmp_path: Path) -> None:
             present = {row[0] for row in cur.fetchall()}
         except sqlite3.DatabaseError as e:
             raise BackupScrubError(
-                "could not list the tables in the journal.db copy: %s" % e
+                "could not list the tables in the journal.db copy"
             ) from e
 
         # Everything not explicitly permitted leaves the copy entirely. Sorted so
@@ -1367,7 +1373,7 @@ def _scrub_journal_db_in_place(tmp_path: Path) -> None:
             except sqlite3.DatabaseError as e:
                 raise BackupScrubError(
                     "could not drop the non-permitted table %s from the "
-                    "journal.db copy: %s" % (table, e)
+                    "journal.db copy" % table
                 ) from e
             dropped[table] = before
 
@@ -1384,7 +1390,7 @@ def _scrub_journal_db_in_place(tmp_path: Path) -> None:
                 rows = cur.fetchall()
             except sqlite3.DatabaseError as e:
                 raise BackupScrubError(
-                    "could not read alert_methods from the journal.db copy: %s" % e
+                    "could not read alert_methods from the journal.db copy"
                 ) from e
 
             for row_id, method_type, raw_config in rows:
@@ -1416,7 +1422,7 @@ def _scrub_journal_db_in_place(tmp_path: Path) -> None:
                     )
                 except sqlite3.DatabaseError as e:
                     raise BackupScrubError(
-                        "could not rewrite alert_methods row id=%s: %s" % (row_id, e)
+                        "could not rewrite alert_methods row id=%s" % row_id
                     ) from e
                 scrubbed_rows += 1
 
@@ -1431,7 +1437,7 @@ def _scrub_journal_db_in_place(tmp_path: Path) -> None:
             cur.execute("VACUUM")
         except sqlite3.DatabaseError as e:
             raise BackupScrubError(
-                "could not commit and compact the scrubbed journal.db copy: %s" % e
+                "could not commit and compact the scrubbed journal.db copy"
             ) from e
 
         # Only when rows actually left. A table that was already empty says
@@ -1970,7 +1976,7 @@ def _safe_dump_export(obj, subject: str, category: Optional[str] = None) -> str:
             section = _unrepresentable_section(obj)
             if section is not None:
                 subject = "%s section '%s'" % (subject, section)
-        error = BackupNotRestorableError(subject, exc, category)
+        error = BackupNotRestorableError(subject, exc, category)  # exception-handoff: the class reads only the offending value's type name
         logger.error("[BACKUP] %s", error)
         raise error from exc
 
@@ -1992,7 +1998,7 @@ def _verify_restorable_export(
         measure_object(obj, max_nodes=LEGACY_MAX_NODES if max_nodes is None else max_nodes)
     except YamlSafetyError as exc:
         logger.error("[BACKUP] %s is not restorable: %s", subject, exc)
-        raise BackupNotRestorableError(subject, exc, category) from exc
+        raise BackupNotRestorableError(subject, exc, category) from exc  # exception-handoff: the class renders a YamlSafetyError only through limit_message
 
 
 async def _gather_redacted_categories(
@@ -2109,7 +2115,7 @@ async def _gather_redacted_categories(
             )
         except YamlSafetyError as exc:
             logger.error("[BACKUP] %s is not restorable: %s", subject, exc)
-            raise BackupNotRestorableError(subject, exc, key) from exc
+            raise BackupNotRestorableError(subject, exc, key) from exc  # exception-handoff: the class renders a YamlSafetyError only through limit_message
         redacted = await asyncio.to_thread(
             _redact_credentials_deep,
             parsed,
@@ -3467,7 +3473,7 @@ def validate_artifact_manifest(zf: zipfile.ZipFile) -> dict:
     try:
         validate_restore_schema_version(manifest)
     except UnsupportedBackupVersionError as e:
-        raise HTTPException(status_code=400, detail=str(e))
+        raise HTTPException(status_code=400, detail=str(e))  # local-exception-text: str() is exactly UNSUPPORTED_BACKUP_VERSION_MESSAGE, raised only by validate_restore_schema_version
 
     # 3. Integrity AFTER the version is known-supported.
     _verify_artifact_member_integrity(zf, manifest, infos)
@@ -3553,8 +3559,10 @@ def _validate_backup_zip(zf: zipfile.ZipFile) -> _ValidatedLegacyBackup:
                 detail="Invalid backup manifest",
             )
         )
-    except (json.JSONDecodeError, UnicodeDecodeError, KeyError) as e:
-        raise HTTPException(status_code=400, detail="Invalid backup manifest: %s" % str(e))
+    except (json.JSONDecodeError, UnicodeDecodeError, KeyError):
+        # Fixed text (bead enhancedchannelmanager-f88y3.11): a decode error
+        # quotes the bytes it choked on.
+        raise HTTPException(status_code=400, detail="Invalid backup manifest")
 
     if not isinstance(manifest, dict) or "version" not in manifest:
         raise HTTPException(status_code=400, detail="Invalid backup manifest: missing version")
@@ -4627,7 +4635,12 @@ def _rollback_restore_swaps(records: list[dict]) -> None:
                 if identity != record["identity"]:
                     raise RuntimeError("prior inode was not restored")
         except BaseException as exc:
-            errors.append(f"{target}: {exc}")
+            # The exception TYPE only in the raised text (bead
+            # enhancedchannelmanager-f88y3.11); the scrubbed chain goes to the log.
+            logger.error(
+                "[BACKUP] Restore rollback of %s failed: %s", target, redact_exception(exc)
+            )
+            errors.append(f"{target}: {type(exc).__name__}")
         finally:
             if discarded is not None:
                 try:
@@ -4870,8 +4883,10 @@ async def create_backup(_admin=RequireAdminIfEnabled):
             headers={"Content-Disposition": f'attachment; filename="{filename}"'},
         )
     except Exception as e:
-        logger.exception("[BACKUP] Failed to create backup: %s", e)
-        raise HTTPException(status_code=500, detail="Failed to create backup: %s" % str(e))
+        # Scrubbed chain, not logger.exception (which re-attaches the raw
+        # traceback), and a fixed detail (bead enhancedchannelmanager-f88y3.11).
+        logger.error("[BACKUP] Failed to create backup: %s", redact_exception(e))
+        raise HTTPException(status_code=500, detail="Failed to create backup")
 
 
 @router.post("/restore")
@@ -6082,8 +6097,15 @@ def _degraded_section(key: str, exc: Exception) -> dict:
     A fresh dict per call (never a shared/reused reference) — two degraded
     sections in the same gather (e.g. ``core_settings`` + ``comskip`` sharing
     one upstream call) must not alias the same mutable object.
+
+    The stub is written into the export, and the credential-carrying artifact
+    skips the URL scrub, so the reason is the upstream status and a scrubbed
+    body, or fixed text, never the exception's own text (bead
+    enhancedchannelmanager-f88y3.11, security review). Callers log the
+    scrubbed chain.
     """
-    return {"_warning": "Failed to fetch %s — %s" % (key, exc)}
+    reason = upstream_error_detail(exc) or "check server logs for details"
+    return {"_warning": "Failed to fetch %s — %s" % (key, reason)}
 
 
 async def _gather_dispatcharr_sections(selected: set[str]) -> dict:
@@ -6119,8 +6141,12 @@ async def _gather_dispatcharr_sections(selected: set[str]) -> dict:
     try:
         client = get_client()
     except Exception as e:
-        logger.warning("[BACKUP] Failed to obtain Dispatcharr client: %s", e)
-        return {"_warning": "Dispatcharr not connected — %s" % str(e)}
+        # The warning is written into the export, so fixed text only (bead
+        # enhancedchannelmanager-f88y3.11); the scrubbed chain goes to the log.
+        logger.warning(
+            "[BACKUP] Failed to obtain Dispatcharr client: %s", redact_exception(e)
+        )
+        return {"_warning": "Dispatcharr not connected — Dispatcharr sections skipped"}
 
     if not client:
         return {"_warning": "Dispatcharr not connected — Dispatcharr sections skipped"}
@@ -6132,7 +6158,7 @@ async def _gather_dispatcharr_sections(selected: set[str]) -> dict:
             accounts = await client.get_m3u_accounts()
             result["m3u_accounts"] = accounts or []
         except Exception as e:
-            logger.warning("[BACKUP] Failed to fetch m3u_accounts: %s", e)
+            logger.warning("[BACKUP] Failed to fetch m3u_accounts: %s", redact_exception(e))
             result["m3u_accounts"] = _degraded_section("m3u_accounts", e)
 
     if "epg_sources" in needed:
@@ -6140,7 +6166,7 @@ async def _gather_dispatcharr_sections(selected: set[str]) -> dict:
             sources = await client.get_epg_sources()
             result["epg_sources"] = sources or []
         except Exception as e:
-            logger.warning("[BACKUP] Failed to fetch epg_sources: %s", e)
+            logger.warning("[BACKUP] Failed to fetch epg_sources: %s", redact_exception(e))
             result["epg_sources"] = _degraded_section("epg_sources", e)
 
     if "channel_groups" in needed:
@@ -6148,7 +6174,7 @@ async def _gather_dispatcharr_sections(selected: set[str]) -> dict:
             groups = await client.get_channel_groups()
             result["channel_groups"] = groups or []
         except Exception as e:
-            logger.warning("[BACKUP] Failed to fetch channel_groups: %s", e)
+            logger.warning("[BACKUP] Failed to fetch channel_groups: %s", redact_exception(e))
             result["channel_groups"] = _degraded_section("channel_groups", e)
 
     if "channel_profiles" in needed:
@@ -6156,7 +6182,7 @@ async def _gather_dispatcharr_sections(selected: set[str]) -> dict:
             profiles = await client.get_channel_profiles()
             result["channel_profiles"] = profiles or []
         except Exception as e:
-            logger.warning("[BACKUP] Failed to fetch channel_profiles: %s", e)
+            logger.warning("[BACKUP] Failed to fetch channel_profiles: %s", redact_exception(e))
             result["channel_profiles"] = _degraded_section("channel_profiles", e)
 
     if "stream_profiles" in needed:
@@ -6164,7 +6190,7 @@ async def _gather_dispatcharr_sections(selected: set[str]) -> dict:
             profiles = await client.get_stream_profiles()
             result["stream_profiles"] = profiles or []
         except Exception as e:
-            logger.warning("[BACKUP] Failed to fetch stream_profiles: %s", e)
+            logger.warning("[BACKUP] Failed to fetch stream_profiles: %s", redact_exception(e))
             result["stream_profiles"] = _degraded_section("stream_profiles", e)
 
     if "channels" in needed:
@@ -6174,7 +6200,7 @@ async def _gather_dispatcharr_sections(selected: set[str]) -> dict:
         try:
             result["channels"] = await _gather_channels_with_streams(client)
         except Exception as e:
-            logger.warning("[BACKUP] Failed to fetch channels: %s", e)
+            logger.warning("[BACKUP] Failed to fetch channels: %s", redact_exception(e))
             result["channels"] = _degraded_section("channels", e)
 
     if "logos" in needed:
@@ -6188,7 +6214,7 @@ async def _gather_dispatcharr_sections(selected: set[str]) -> dict:
             logos = await client.get_all_logos_paginated()
             result["logos"] = logos or []
         except Exception as e:
-            logger.warning("[BACKUP] Failed to fetch logos: %s", e)
+            logger.warning("[BACKUP] Failed to fetch logos: %s", redact_exception(e))
             result["logos"] = _degraded_section("logos", e)
 
     if "dispatcharr_users" in needed:
@@ -6199,7 +6225,7 @@ async def _gather_dispatcharr_sections(selected: set[str]) -> dict:
             users = await client.get_users()
             result["dispatcharr_users"] = users or []
         except Exception as e:
-            logger.warning("[BACKUP] Failed to fetch dispatcharr_users: %s", e)
+            logger.warning("[BACKUP] Failed to fetch dispatcharr_users: %s", redact_exception(e))
             result["dispatcharr_users"] = _degraded_section("dispatcharr_users", e)
 
     # lc6zu — the settings/agents producer set consumed by the Phase-2
@@ -6211,7 +6237,7 @@ async def _gather_dispatcharr_sections(selected: set[str]) -> dict:
             agents = await client.get_user_agents()
             result["user_agents"] = agents or []
         except Exception as e:
-            logger.warning("[BACKUP] Failed to fetch user_agents: %s", e)
+            logger.warning("[BACKUP] Failed to fetch user_agents: %s", redact_exception(e))
             result["user_agents"] = _degraded_section("user_agents", e)
 
     if "dvr_rules" in needed:
@@ -6219,7 +6245,7 @@ async def _gather_dispatcharr_sections(selected: set[str]) -> dict:
             rules = await client.get_dvr_rules()
             result["dvr_rules"] = rules or []
         except Exception as e:
-            logger.warning("[BACKUP] Failed to fetch dvr_rules: %s", e)
+            logger.warning("[BACKUP] Failed to fetch dvr_rules: %s", redact_exception(e))
             result["dvr_rules"] = _degraded_section("dvr_rules", e)
 
     if "server_groups" in needed:
@@ -6229,7 +6255,7 @@ async def _gather_dispatcharr_sections(selected: set[str]) -> dict:
             groups = await client.get_server_groups()
             result["server_groups"] = groups or []
         except Exception as e:
-            logger.warning("[BACKUP] Failed to fetch server_groups: %s", e)
+            logger.warning("[BACKUP] Failed to fetch server_groups: %s", redact_exception(e))
             result["server_groups"] = _degraded_section("server_groups", e)
 
     if "upcoming_recordings" in needed:
@@ -6251,7 +6277,7 @@ async def _gather_dispatcharr_sections(selected: set[str]) -> dict:
                 census["unreadable_schedule"],
             )
         except Exception as e:
-            logger.warning("[BACKUP] Failed to fetch upcoming_recordings: %s", e)
+            logger.warning("[BACKUP] Failed to fetch upcoming_recordings: %s", redact_exception(e))
             result["upcoming_recordings"] = _degraded_section("upcoming_recordings", e)
 
     if "core_settings" in needed or "comskip" in needed:
@@ -6272,7 +6298,7 @@ async def _gather_dispatcharr_sections(selected: set[str]) -> dict:
             if "comskip" in needed:
                 result["comskip"] = _redact_marked_setting_values(comskip_blob)
         except Exception as e:
-            logger.warning("[BACKUP] Failed to fetch core settings: %s", e)
+            logger.warning("[BACKUP] Failed to fetch core settings: %s", redact_exception(e))
             if "core_settings" in needed:
                 result["core_settings"] = _degraded_section("core_settings", e)
             if "comskip" in needed:
@@ -6435,7 +6461,7 @@ async def export_yaml(
         # Too large is the caller's problem to narrow (413). A value ECM cannot
         # serialize is ECM's own fault (500), with the same fixed message.
         status = 413 if exc.reason == "limit" else 500
-        raise HTTPException(status_code=status, detail=str(exc))
+        raise HTTPException(status_code=status, detail=str(exc))  # local-exception-text: BackupNotRestorableError's message is fixed text (subject, limit or value type name, never the value)
     now = datetime.now(timezone.utc).strftime("%Y-%m-%d_%H%M%S")
     filename = f"ecm-export-{now}.yaml"
 
@@ -6578,7 +6604,9 @@ def _parse_yaml_export(content: bytes) -> dict:
         logger.warning("[BACKUP] YAML export refused: %s", e)
         raise HTTPException(status_code=400, detail=limit_message("YAML export", "backup", e))
     except yaml.YAMLError as e:
-        raise HTTPException(status_code=400, detail="Invalid YAML: %s" % str(e))
+        # Problem plus line and column only: the quoted snippet can carry a
+        # credential URL (enhancedchannelmanager-f88y3.5, review F2).
+        raise HTTPException(status_code=400, detail=yaml_error_detail(e))
 
     if not isinstance(data, dict):
         raise HTTPException(status_code=400, detail="Invalid YAML export: expected a mapping at top level")
@@ -7366,6 +7394,19 @@ def _warn_credential_reentry(entity: str, label, removed: list[str]) -> list[str
     ]
 
 
+def _restore_warning_reason(action: str, exc: Exception) -> str:
+    """The operator-safe reason a legacy YAML restore step failed.
+
+    These warnings are returned in the ``restore-yaml`` response, and a raw
+    Dispatcharr error names the request URL, provider credentials included
+    (bead enhancedchannelmanager-f88y3.11; same mapping as
+    enhancedchannelmanager-0tdde). The upstream status and a scrubbed body when
+    there is one, else fixed text; the scrubbed chain goes to the log.
+    """
+    logger.warning("[BACKUP] Restore step failed (%s): %s", action, redact_exception(exc))
+    return upstream_error_detail(exc) or "check server logs for details"
+
+
 async def _restore_m3u_accounts(items: list) -> dict:
     """Delete all M3U accounts and recreate from YAML via Dispatcharr API."""
     client = get_client()
@@ -7378,7 +7419,8 @@ async def _restore_m3u_accounts(items: list) -> dict:
         try:
             await client.delete_m3u_account(acct["id"])
         except Exception as e:
-            warnings.append("Failed to delete M3U account %s: %s" % (acct.get("name"), e))
+            warnings.append("Failed to delete M3U account %s: %s" % (
+                acct.get("name"), _restore_warning_reason("delete M3U account", e)))
     # Recreate
     for item in items:
         create_data = {k: v for k, v in item.items() if k not in ("id", "channel_groups", "streams_count")}
@@ -7393,7 +7435,8 @@ async def _restore_m3u_accounts(items: list) -> dict:
         try:
             await client.create_m3u_account(create_data)
         except Exception as e:
-            warnings.append("Failed to create M3U account %s: %s" % (item.get("name"), e))
+            warnings.append("Failed to create M3U account %s: %s" % (
+                item.get("name"), _restore_warning_reason("create M3U account", e)))
             continue
         warnings.extend(
             _warn_credential_reentry("M3U account", item.get("name"), removed)
@@ -7412,7 +7455,8 @@ async def _restore_epg_sources(items: list) -> dict:
         try:
             await client.delete_epg_source(src["id"])
         except Exception as e:
-            warnings.append("Failed to delete EPG source %s: %s" % (src.get("name"), e))
+            warnings.append("Failed to delete EPG source %s: %s" % (
+                src.get("name"), _restore_warning_reason("delete EPG source", e)))
     for item in items:
         create_data = {k: v for k, v in item.items() if k not in ("id",)}
         # Same rule as the M3U path above — see its comment.
@@ -7420,7 +7464,8 @@ async def _restore_epg_sources(items: list) -> dict:
         try:
             await client.create_epg_source(create_data)
         except Exception as e:
-            warnings.append("Failed to create EPG source %s: %s" % (item.get("name"), e))
+            warnings.append("Failed to create EPG source %s: %s" % (
+                item.get("name"), _restore_warning_reason("create EPG source", e)))
             continue
         warnings.extend(
             _warn_credential_reentry("EPG source", item.get("name"), removed)
@@ -7470,13 +7515,15 @@ async def _restore_channel_profiles(items: list) -> dict:
         try:
             await client.delete_channel_profile(prof["id"])
         except Exception as e:
-            warnings.append("Failed to delete channel profile %s: %s" % (prof.get("name"), e))
+            warnings.append("Failed to delete channel profile %s: %s" % (
+                prof.get("name"), _restore_warning_reason("delete channel profile", e)))
     for item in items:
         create_data = {k: v for k, v in item.items() if k not in ("id",)}
         try:
             await client.create_channel_profile(create_data)
         except Exception as e:
-            warnings.append("Failed to create channel profile %s: %s" % (item.get("name"), e))
+            warnings.append("Failed to create channel profile %s: %s" % (
+                item.get("name"), _restore_warning_reason("create channel profile", e)))
     return {"warnings": warnings}
 
 
@@ -7499,7 +7546,8 @@ async def _restore_stream_profiles(items: list) -> dict:
         try:
             await client.create_stream_profile(create_data)
         except Exception as e:
-            warnings.append("Failed to create stream profile %s: %s" % (item.get("name"), e))
+            warnings.append("Failed to create stream profile %s: %s" % (
+                item.get("name"), _restore_warning_reason("create stream profile", e)))
     if existing_names:
         warnings.append("Existing stream profiles kept (cannot be deleted via API)")
     return {"warnings": warnings}
@@ -7624,8 +7672,9 @@ async def save_backup(_admin=RequireAdminIfEnabled):
     except HTTPException:
         raise
     except Exception as e:
-        logger.exception("[BACKUP] Failed to save backup: %s", e)
-        raise HTTPException(status_code=500, detail="Failed to save backup: %s" % str(e))
+        # Same as create_backup (bead enhancedchannelmanager-f88y3.11).
+        logger.error("[BACKUP] Failed to save backup: %s", redact_exception(e))
+        raise HTTPException(status_code=500, detail="Failed to save backup")
 
 
 class RestoreSavedRequest(BaseModel):

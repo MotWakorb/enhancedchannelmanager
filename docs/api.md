@@ -552,9 +552,12 @@ When several accounts are associated with the group, the fields name one of them
 | `m3u_account_name` | str | That account's name, empty when unknown. `hidden` outcome only |
 | `auto_channel_sync` | bool | Whether that association has auto-sync on. `hidden` outcome only |
 | `channels_moved` | int | Members reparented to the fallback group before the delete. `deleted` outcome only |
+| `channels_deleted` | int | Members deleted because `delete_channels=true` was sent. Always `0` on the `hidden` outcome |
 | `journalRowsUnwritten` | int | Journal rows this request could not write. Always present on the `deleted` outcome, `0` normally. See [`journalRowsUnwritten`](#journalrowsunwritten-the-write-landed-the-audit-trail-did-not) |
 
-**The `hidden` outcome carries neither `channels_moved` nor `journalRowsUnwritten`, and writes no journal row.** It performs no Dispatcharr write and moves no channels; it records an ECM-side `HiddenChannelGroup` row. Branch on `status` before reading either field.
+**The `hidden` outcome carries neither `channels_moved` nor `journalRowsUnwritten`, and writes no journal row.** It performs no Dispatcharr write, and it moves or deletes no channels; it records an ECM-side `HiddenChannelGroup` row. Branch on `status` before reading either field.
+
+**`?delete_channels=true` deletes the members instead of moving them, and only when the group itself is deleted (bead `enhancedchannelmanager-hjtln.11`).** The association check runs first. When it hides the group, no channel is touched, `channels_deleted` is `0`, and `message` adds "Its channels were not deleted: ECM deletes a group's channels only when it deletes the group itself." Otherwise each member is deleted (one `delete` journal row each, under the request's batch id), and only on positive evidence from a re-read that it is still in the group; a member that cannot be re-read is moved to the fallback group instead. A channel delete that fails stops the request before the group delete (a `404` means another client already deleted it, so it counts as gone, is not counted in `channels_deleted`, and does not stop the request), and the error names how many channels were already deleted. With this parameter the route is admin-only, matching `DELETE /api/channels/{id}`. The MCP `delete_channel_group(delete_channels=True)` tool calls this route instead of deleting the channels itself, which is what used to lose the channels of an associated group.
 
 **This route now leaves a journal trail (bead `enhancedchannelmanager-jd3kn`).** It previously wrote nothing at all, neither for the channels it reparents nor for the deletion itself, while the Edit Mode bulk commit wrote both. The same operator-visible action left a full trail through one route and silence through the other, and the silent one is the route the MCP `delete_channel_group` tool and any direct API client take. A successful delete now writes one `update` row per moved channel plus one `group_delete` row, all under one batch id, and each move is recorded as it lands rather than summarised after the delete succeeds.
 
@@ -565,7 +568,7 @@ When several accounts are associated with the group, the fields name one of them
 Two limits on that advisory, both real:
 
 - **A `500` never carries it to the caller.** `main.sanitized_http_exception_handler` replaces the detail of every `500` to keep internals off the wire, so on a genuine server fault the container log is the only place the advisory reaches a human. It is logged at `ERROR` for exactly that reason.
-- **The MCP `delete_channel_group` tool does not relay it.** The tool reports hidden-versus-deleted and performs a read-back, but it does not surface `channels_moved` or `journalRowsUnwritten`. An agent that needs them must read the REST response.
+- **The MCP `delete_channel_group` tool does not relay it.** The tool reports hidden-versus-deleted, the `channels_deleted` count when it asked for deletions, and performs a read-back, but it does not surface `channels_moved` or `journalRowsUnwritten`. An agent that needs them must read the REST response.
 
 **`DELETE /api/channel-groups/orphaned` is not covered by any of this.** It still writes a single summary `cleanup` row and discards the result, so a failed write there is silent. It is one of the sixty-five call sites bead `enhancedchannelmanager-ftidn` deliberately leaves open.
 
@@ -1039,7 +1042,7 @@ MCP mirror: `list_event_sync_exclusions` / `create_event_sync_exclusion` / `dele
 | `PUT /api/m3u/accounts/{id}` | Update M3U account (full) |
 | `PATCH /api/m3u/accounts/{id}` | Partially update M3U account |
 | `DELETE /api/m3u/accounts/{id}` | Delete M3U account |
-| `POST /api/m3u/upload` | Upload M3U file |
+| `POST /api/m3u/upload` | Upload M3U file. Admin-only when auth is enabled (bead f88y3.8); request body bounded at 512 MiB |
 | `POST /api/m3u/refresh` | Refresh all active M3U accounts |
 | `POST /api/m3u/refresh/{id}` | Refresh a single M3U account |
 | `POST /api/m3u/accounts/{id}/refresh-vod` | Refresh VOD content (XtreamCodes) |
@@ -1061,6 +1064,8 @@ MCP mirror: `list_event_sync_exclusions` / `create_event_sync_exclusion` / `dele
 | `PATCH /api/m3u/server-groups/{id}` | Update server group |
 | `DELETE /api/m3u/server-groups/{id}` | Delete server group |
 
+**Authorization (bead `enhancedchannelmanager-f88y3.10`):** every route above that writes (account create, update, patch and delete, the three refresh triggers, filter, profile and server-group create, update and delete, group-settings, the upload and the auto-sync toggle) requires an admin when authentication is enabled: an anonymous caller gets `401` and an authenticated non-admin gets `403` `Admin access required`. The reads stay open to any authenticated caller. The MCP service principal passes the gate; its capability matrix admits it only to the two refresh triggers and group-settings, and keeps account create, patch and delete human-only. With `require_auth` false nothing changes. The same refresh is also admin-only through the `m3u_refresh` task (`POST /api/tasks/m3u_refresh/run`, `/cancel`, `PATCH /api/tasks/m3u_refresh` and its schedule writes; the MCP principal passes) and through `POST /api/stream-stats/probe/all`, which skips the pre-probe refresh for a non-admin. The `stream_probe` task does the same: a run, schedule, schedule update or `PATCH /api/tasks/stream_probe` a non-admin makes gets `requested_by_non_admin: true` in its parameters (a non-admin cannot clear it), and that run skips the refresh and reports `m3u_refresh_skipped` with a reason in its result details.
+
 ## M3U Digest
 
 | Endpoint | Description |
@@ -1071,7 +1076,7 @@ MCP mirror: `list_event_sync_exclusions` / `create_event_sync_exclusion` / `dele
 | `GET /api/m3u/changes/exclusions` | Read shared exact account/name view exclusions |
 | `PATCH /api/m3u/changes/exclusions` | Apply atomic `add`/`remove` identity deltas, or `clear: true` alone; admin required when auth is enabled; MCP permitted |
 | `GET /api/m3u/digest/settings` | Get digest email settings |
-| `PUT /api/m3u/digest/settings` | Update digest email settings |
+| `PUT /api/m3u/digest/settings` | Update digest email settings. Admin-only when auth is enabled (bead f88y3.10); the MCP service principal passes |
 | `POST /api/m3u/digest/test` | Send a test digest email, over the stored SMTP credentials and Discord webhook. Admin-only when auth is enabled; the MCP service key is refused (bead 9kwzp.6). |
 
 Changes list/summary responses omit saved view exclusions by default; pass
@@ -1303,7 +1308,7 @@ Operator team-alias dictionary for the Event Sync matcher's team-token layer (be
 | `POST /api/stream-stats/by-ids` | Get probe stats for multiple streams |
 | `POST /api/stream-stats/probe/{id}` | Probe a single stream |
 | `POST /api/stream-stats/probe/bulk` | Probe multiple streams |
-| `POST /api/stream-stats/probe/all` | Probe all streams (background task) |
+| `POST /api/stream-stats/probe/all` | Probe all streams (background task). The M3U refresh that `refresh_m3us_before_probe` runs first is admin-only (bead f88y3.10): for a non-admin the probe still starts with the refresh skipped, and the response adds `"m3u_refresh_skipped": true` and says why |
 | `GET /api/stream-stats/probe/progress` | Get probe progress |
 | `GET /api/stream-stats/probe/results` | Get results of last probe-all operation |
 | `GET /api/stream-stats/probe/history` | Get probe run history |
@@ -1443,6 +1448,8 @@ Operator setup: see [`docs/user_guide/integrations/index.md`](user_guide/integra
 | `GET /api/normalization/migration/status` | Get migration status |
 | `POST /api/normalization/migration/run` | Run demo rules migration |
 
+**Authorization (bead `enhancedchannelmanager-f88y3.8`):** every route above that writes (create, update, delete, both reorders, `/import`, `/migration/run`, and the mapping and apply-to-channels routes) requires an admin when authentication is enabled: an anonymous caller gets `401` and an authenticated non-admin gets `403` `Admin access required`. Reads, `/export`, and the compute-only POSTs (`/test`, `/test-batch`, `/normalize`, `/mappings/resolve`) stay open to any authenticated caller. The MCP service principal passes the gate; which routes it can reach is still decided by its capability matrix. With `require_auth` false nothing changes.
+
 `POST /api/normalization/apply-to-channels` computes a diff of "what would change if we applied the current rule set to every existing channel" and, in execute mode, renames or merges per-row according to the caller-supplied `actions[]` array. Guarantees:
 
 - **Admin-gated**: protected by `RequireAdminIfEnabled`; non-admin callers see HTTP 403 when auth is enabled.
@@ -1468,6 +1475,8 @@ See [`docs/normalization.md` §Re-normalize existing channels](normalization.md#
 | `POST /api/tags/test` | Test text against a tag group |
 | `GET /api/tags/export` | Export all tag groups and tags |
 | `POST /api/tags/import` | Import tag groups and tags |
+
+**Authorization (bead `enhancedchannelmanager-f88y3.8`):** the create, update, delete and `/import` routes require an admin when authentication is enabled (`401` anonymous, `403` non-admin). The reads, `/export` and `POST /api/tags/test` stay open to any authenticated caller. The MCP service principal passes the gate, subject to its capability matrix. With `require_auth` false nothing changes.
 
 ## Stream Preview
 
@@ -2103,6 +2112,8 @@ different port or be unavailable during recovery.
 | `GET /api/dummy-epg/profiles/export/yaml` | Export profiles as YAML |
 | `POST /api/dummy-epg/profiles/import/yaml` | Import profiles from YAML |
 | `GET /api/dummy-epg/lint-findings` | Read-only view of saved dummy-EPG templates that fail the current write-time linter (bd-eio04.7) |
+
+**Authorization (bead `enhancedchannelmanager-f88y3.8`):** profile create, update and delete, `/profiles/import/yaml` and `/generate` require an admin when authentication is enabled (`401` anonymous, `403` non-admin). The reads, the XMLTV feeds, the YAML export and both `/preview` routes stay open. The MCP service principal passes the gate, subject to its capability matrix. With `require_auth` false nothing changes.
 
 `POST /api/dummy-epg/preview` accepts the full profile config plus:
 

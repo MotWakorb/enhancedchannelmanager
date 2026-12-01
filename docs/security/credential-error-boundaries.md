@@ -181,8 +181,9 @@ and import, an import refused by the YAML limits) log the same way.
 
 Two operator-caused local failures keep their text, scrubbed by
 `redact_log_diagnostic`: an import whose YAML does not parse answers 400
-"Invalid YAML: <parser message>", whose position and quoted snippet stay
-actionable while a credential in the snippet is masked, and a preview whose
+"Invalid YAML: <problem> (line L, column C)" (the parser's quoted snippet was
+dropped by `enhancedchannelmanager-f88y3.5`; see "Channel Pipeline router"
+below), and a preview whose
 `event_timezone` is unknown now answers 400 "Unknown timezone: '<zone>'"
 instead of a masked 500.
 
@@ -275,15 +276,95 @@ enough: PyYAML cuts the snippet with `" ... "`, which splits a URL so the URL
 rules no longer match, and the start of an Xtream Codes user or password
 survived. The detail is now "Invalid YAML: <problem> (line L, column C)",
 built only from the parser's `problem` (scrubbed by `redact_log_diagnostic`)
-and its 1-based `problem_mark`, with no snippet or context text. The dummy
-EPG import still returns the scrubbed snippet and has the same cut; it is not
-changed here.
+and its 1-based `problem_mark`, with no snippet or context text.
 
-Not covered: the rest of `routers/channel_pipeline.py` still has raw-exception
-log calls, and three response details on the bundle import (`Failed to read
-uploaded file: {e}`, `not a valid tar.gz archive: {e}`, `rules.yaml is not
-valid YAML: {e}`) plus the debug bundle's `"<type>: <exception>"` error
-fields keep the exception text.
+## Channel Pipeline router
+
+Fixes: `enhancedchannelmanager-f88y3.5`.
+
+What f88y3.2 left in `routers/channel_pipeline.py` is closed. Its log calls
+follow the 3hob5 pattern (no `logger.exception`, no bare exception argument).
+The bundle analyzer's three 400 details are now fixed or position-only:
+"Failed to read the uploaded file.", "Uploaded file is not a valid tar.gz
+archive." and "rules.yaml is not valid YAML: <problem> (line L, column C)".
+The debug bundle's job `error` and its `error` members
+(`event_sync_matching.json`, `m3u_group_settings.json`,
+`channel_profiles.json`, `channel_groups_diagnostic.json`) are built by
+`_safe_failure_message`: the exception type plus `upstream_error_detail` or
+`scrub_upstream_error_text`, never the raw text. The position-only YAML detail
+moved to `yaml_safety.yaml_error_detail`, and the dummy EPG import uses it
+too, so its snippet is gone as well.
+
+Two AST guards in `backend/tests/security/test_channel_pipeline_router_log_redaction.py`
+cover the whole router: the shared 3hob5 log guard, and a sibling that finds
+exception text interpolated outside a redaction call (`f"...{e}"`, `str(e)`).
+A site may echo an exception ECM raised itself with fixed, credential-free
+text only when its line carries `# local-exception-text: <reason>`; four do
+(plan-store refusals, two id-only drift messages, the YAML date-field
+errors).
+
+The tag and normalization imports (`routers/tags.py`,
+`routers/normalization.py`) answered an unparseable body with
+`f"Invalid YAML: {e}"`, the quoted snippet included. They now use
+`yaml_safety.yaml_error_detail` too, pinned by
+`backend/tests/security/test_import_yaml_error_position_only.py`, and so do
+the legacy YAML backup routes `POST /api/backup/validate` and
+`POST /api/backup/restore-yaml` (security review F2,
+`backend/tests/security/test_backup_yaml_error_position_only.py`).
+
+The position-only detail still echoes YAML tag and alias names from the
+upload back to the uploader when the parser's problem names them (an unknown
+tag, an undefined alias); URL-shaped tags pass through the URL rules, but a
+local tag, an alias or a `%TAG` prefix is returned as written.
+
+A failed compensation write in the pipeline replay
+(`services/pipeline_write_plan.py`) used to put `f"{method}: {exc}"` into
+`compensation_errors`, which reaches the `POST /run/commit` 424 body, the
+execution log and the snapshot evidence; an httpx error names its URL. Each
+entry is now the method plus `upstream_error_detail` or
+`scrub_upstream_error_text`, and the chain is logged through
+`redact_exception` (review F3,
+`backend/tests/integration/test_f88y3_5_compensation_error_redaction.py`).
+The tag and normalization import handlers' final `logger.exception` and
+`detail=str(e)` are now `redact_exception` and a fixed detail (review F6).
+
+Both guards share `backend/tests/security/_exception_text_ast.py` (review
+F4). Beyond `str()`/`repr()` and f-strings they recognise `"%s" % e`,
+`"{}".format(e)`, `e.args`, `e.__cause__` / `__context__`, a name re-bound
+from `e` anywhere in the same function, `detail=e`, `traceback.format_*`, and
+`log`, `logging` and `self.logger` receivers, each with a bite test. Not
+recognised: an exception passed whole to a helper (`errors.append(e)`).
+
+The text guard also covers `routers/backup.py` (bead
+`enhancedchannelmanager-f88y3.11`,
+`backend/tests/security/test_f88y3_11_backup_exception_text.py`). It found 23
+sites. The nine `BackupScrubError` messages in the journal.db scrub no longer
+embed the sqlite error; it rides on `__cause__` only. `GET /api/backup/create`
+and `POST /api/backup/save` log the scrubbed chain instead of
+`logger.exception` and raise a fixed detail. The legacy YAML restore's seven
+per-item delete and create warnings use `_restore_warning_reason`
+(`upstream_error_detail`, else fixed text). When the Dispatcharr client cannot
+be built at all, the export's top-level `_warning` is fixed text. Each
+per-section stub from a failed fetch (`_degraded_section`) carries the upstream
+status and a scrubbed body, or "check server logs for details", and its
+callers log the scrubbed chain. That stub is written into the export, and the
+credential-carrying artifact skips the URL scrub, so its text has to be safe
+before it is written. The legacy manifest parse error and the restore-rollback
+error list are fixed text. Two `detail=str(e)` sites keep their text under a
+`# local-exception-text:` marker, because their exceptions carry only ECM's
+own fixed messages (`UnsupportedBackupVersionError`,
+`BackupNotRestorableError`).
+
+The per-section stub was missed by the first pass, because inside the helper
+the exception is a parameter, not an `except` name. The shared guard now
+follows an exception into a function defined in the same module (its parameter
+counts as exception text, to a fixed point), and `Module.unsafe_handoffs`
+reports any other call that receives an exception whole, unless it is a
+redactor, a logger, a type inspection or a same-module function. Each such
+call needs `# exception-handoff: <reason>`. In `routers/backup.py` three do;
+all are `BackupNotRestorableError`, which reads only a limit or a type name.
+The handoff check runs on `routers/backup.py` only so far. The 3hob5 LOG guard
+is not yet applied to this router; it reports 49 hits on 44 log lines there.
 
 ## Persistent log credential URLs
 

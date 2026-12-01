@@ -77,6 +77,18 @@ Common pre-flight failures:
 
 ---
 
+## "Backup category '...' is not in the shape a restore expects"
+
+**Symptom:** The preview or restore fails with "Backup category '&lt;name&gt;' is not in the shape a restore expects; the restore was refused rather than treating the category as empty."
+
+**Cause:** One of the archive's `categories/<name>.yaml` files is valid YAML, but its contents are not laid out the way ECM writes them: for example a single record where a list of records belongs, a list where a set of settings belongs, or an entry in a list that is not a record. Older ECM builds read such a file as an empty category and skipped it without saying so. ECM now refuses the whole restore instead. Nothing was changed, and **Apply these changes** is not offered.
+
+A category that is missing, empty, or that the backup itself recorded as degraded (a fetch that failed when the backup was taken) is not refused; it restores as empty, as before.
+
+**Fix:** Restore from another backup. ECM never writes this shape, so an artifact that hits it was edited or damaged after it was made. Keep it and report it.
+
+---
+
 ## A logo entry reports failed, not the whole restore
 
 **Symptom:** The restore-complete report shows a logo entry with

@@ -763,6 +763,13 @@ class StatefulDispatcharrFake:
         rows = self.channels.list()
         return {"count": len(rows), "next": None, "previous": None, "results": rows}
 
+    async def get_channel(self, channel_id: int) -> dict:
+        """``GET /api/channels/channels/<id>/``: the re-read an OVERWRITE
+        reattach makes before it writes (bead …-zyp63). 404 when absent."""
+        if channel_id not in self.channels.rows:
+            raise FakeNotFoundError("channel", channel_id)
+        return dict(self.channels.rows[channel_id])
+
     async def get_channel_streams(self, channel_id: int) -> list:
         ch = self.channels.rows.get(channel_id)
         if not ch:

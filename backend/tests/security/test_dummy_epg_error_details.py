@@ -15,6 +15,7 @@ Synthetic sentinels only; none is registered with the process scrubber.
 """
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
@@ -212,6 +213,42 @@ async def test_invalid_import_yaml_keeps_its_text_scrubbed(bare_client):
     assert "line 2, column 4" in detail  # the parser's position survives
     assert "gkpw8x" not in detail
     assert "gkuser" not in detail
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("yaml_content", "expected", "secrets"),
+    [
+        # PyYAML cuts its snippet with " ... ", which splits the URL so the
+        # URL rules no longer see a whole path (enhancedchannelmanager-f88y3.5,
+        # the shapes the f88y3.2 review found for the pipeline import).
+        (
+            'profiles:\n - name: x\n   : "http://h.invalid/U/PWsecretE/12345.ts',
+            "Invalid YAML: expected <block end>, but found ':' (line 3, column 4)",
+            ("PWs", "/U/", "h.invalid"),
+        ),
+        (
+            'profiles:\n - name: x\n   : "http://h.invalid:8080/live/XCuserE5/XCpassE5/12345.ts',
+            None,
+            ("XCu", "XCp", "h.invalid"),
+        ),
+    ],
+    ids=["xc-shape", "xc-live"],
+)
+async def test_invalid_import_yaml_detail_carries_no_snippet(
+    bare_client, yaml_content, expected, secrets,
+):
+    response = await bare_client.post(
+        "/api/dummy-epg/profiles/import/yaml", json={"yaml_content": yaml_content},
+    )
+
+    assert response.status_code == 400
+    detail = response.json()["detail"]
+    assert re.fullmatch(r"Invalid YAML: [^\n]+ \(line \d+, column \d+\)", detail), detail
+    if expected is not None:
+        assert detail == expected
+    for secret in secrets:
+        assert secret not in detail, f"{secret!r} leaked: {detail!r}"
 
 
 def test_no_dummy_epg_route_returns_exception_text():
