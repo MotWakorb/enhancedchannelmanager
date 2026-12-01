@@ -507,6 +507,43 @@ _M3U_FILE_UPLOAD = {
     ("POST", "/api/m3u/upload"),
 }
 
+# bead enhancedchannelmanager-f88y3.10 (from the f88y3.8 review, Risk Medium
+# ~5.5): the rest of ``routers/m3u.py``'s writes carried no route dependency,
+# so a signed-in non-admin could swap a provider's credentials or server_url
+# (an attacker-chosen URL Dispatcharr then fetches) or delete an account.
+# Plain admin tier, same as the upload above.
+#
+# The principal is admitted at the dependency for the same reason as
+# ``_CHANNEL_AUTOMATION``: the shipped ``refresh_m3u``, ``refresh_all_m3u`` and
+# group-settings tools drive the refresh pair and the group-settings save.
+# EFFECTIVE authority is ``auth.mcp_capabilities``: it lists POST/PATCH/DELETE
+# on the account itself as human-only, does not declare PUT, VOD refresh,
+# filters, profiles or server groups, and so refuses the principal all of
+# them before this dependency runs.
+#
+# DEFAULTED (PO to review): the three refresh triggers are gated. They write
+# nothing in ECM, but each makes Dispatcharr re-fetch provider playlists
+# against the providers' connection limits.
+_M3U_ACCOUNT_CONFIGURATION = {
+    ("POST", "/api/m3u/accounts"),
+    ("PUT", "/api/m3u/accounts/{account_id}"),
+    ("PATCH", "/api/m3u/accounts/{account_id}"),
+    ("DELETE", "/api/m3u/accounts/{account_id}"),
+    ("POST", "/api/m3u/refresh"),
+    ("POST", "/api/m3u/refresh/{account_id}"),
+    ("POST", "/api/m3u/accounts/{account_id}/refresh-vod"),
+    ("POST", "/api/m3u/accounts/{account_id}/filters"),
+    ("PUT", "/api/m3u/accounts/{account_id}/filters/{filter_id}"),
+    ("DELETE", "/api/m3u/accounts/{account_id}/filters/{filter_id}"),
+    ("POST", "/api/m3u/accounts/{account_id}/profiles/"),
+    ("PATCH", "/api/m3u/accounts/{account_id}/profiles/{profile_id}/"),
+    ("DELETE", "/api/m3u/accounts/{account_id}/profiles/{profile_id}/"),
+    ("PATCH", "/api/m3u/accounts/{account_id}/group-settings"),
+    ("POST", "/api/m3u/server-groups"),
+    ("PATCH", "/api/m3u/server-groups/{group_id}"),
+    ("DELETE", "/api/m3u/server-groups/{group_id}"),
+}
+
 # ===========================================================================
 # THIS ROUTE IS ADMITTED, AND ITS RESPONSE IS MASKED. BOTH HALVES MATTER.
 # ===========================================================================
@@ -613,6 +650,7 @@ MCP_ADMITTED: frozenset = frozenset(
     | _ALERT_METHOD_TYPES
     | _NAMING_CONFIGURATION
     | _M3U_FILE_UPLOAD
+    | _M3U_ACCOUNT_CONFIGURATION
     | _ALERT_METHOD_LIST
     | _DBAS_PREVIEW_ADMITTED_APPLY_DENIED_IN_HANDLER
     | _TLS_STATUS_READS

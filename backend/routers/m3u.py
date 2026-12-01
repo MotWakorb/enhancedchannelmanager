@@ -691,7 +691,7 @@ async def get_m3u_stream_metadata(account_id: int):
 
 
 @router.post("/accounts")
-async def create_m3u_account(request: Request):
+async def create_m3u_account(request: Request, _admin=RequireAdminIfEnabled):
     """Create a new M3U account."""
     logger.debug("[M3U] POST /api/m3u/accounts")
     client = get_client()
@@ -796,7 +796,7 @@ async def upload_m3u_file(
 
 
 @router.put("/accounts/{account_id}")
-async def update_m3u_account(account_id: int, request: Request):
+async def update_m3u_account(account_id: int, request: Request, _admin=RequireAdminIfEnabled):
     """Update an M3U account (full update)."""
     logger.debug("[M3U] PUT /api/m3u/accounts/%s", account_id)
     client = get_client()
@@ -838,7 +838,7 @@ async def update_m3u_account(account_id: int, request: Request):
 
 
 @router.patch("/accounts/{account_id}")
-async def patch_m3u_account(account_id: int, request: Request):
+async def patch_m3u_account(account_id: int, request: Request, _admin=RequireAdminIfEnabled):
     """Partially update an M3U account (e.g., toggle is_active)."""
     logger.debug("[M3U] PATCH /api/m3u/accounts/%s", account_id)
     client = get_client()
@@ -888,7 +888,9 @@ async def patch_m3u_account(account_id: int, request: Request):
 
 
 @router.delete("/accounts/{account_id}")
-async def delete_m3u_account(account_id: int, delete_groups: bool = True):
+async def delete_m3u_account(
+    account_id: int, delete_groups: bool = True, _admin=RequireAdminIfEnabled,
+):
     """Delete an M3U account and optionally its associated channel groups.
 
     Args:
@@ -1067,8 +1069,15 @@ async def delete_m3u_account(account_id: int, delete_groups: bool = True):
 # -------------------------------------------------------------------------
 
 @router.post("/refresh")
-async def refresh_all_m3u_accounts():
-    """Trigger refresh for all active M3U accounts."""
+async def refresh_all_m3u_accounts(_admin=RequireAdminIfEnabled):
+    """Trigger refresh for all active M3U accounts.
+
+    Admin-gated with the other M3U writes (bead enhancedchannelmanager-f88y3.10,
+    DEFAULTED, PO to review): a refresh writes nothing in ECM's tables, but it
+    makes Dispatcharr re-fetch every provider playlist against the providers'
+    connection limits. The MCP principal passes the gate; the 04c0u.4 matrix
+    admits it here for the ``refresh_all_m3u`` tool.
+    """
     logger.debug("[M3U-REFRESH] POST /api/m3u/refresh")
     client = get_client()
     start = time.time()
@@ -1082,7 +1091,7 @@ async def refresh_all_m3u_accounts():
 
 
 @router.post("/refresh/{account_id}")
-async def refresh_m3u_account(account_id: int):
+async def refresh_m3u_account(account_id: int, _admin=RequireAdminIfEnabled):
     """Trigger refresh for a single M3U account.
 
     Triggers the refresh and spawns a background task to poll for completion.
@@ -1139,7 +1148,7 @@ async def refresh_m3u_account(account_id: int):
 
 
 @router.post("/accounts/{account_id}/refresh-vod")
-async def refresh_m3u_vod(account_id: int):
+async def refresh_m3u_vod(account_id: int, _admin=RequireAdminIfEnabled):
     """Refresh VOD content for an XtreamCodes account."""
     logger.debug("[M3U-REFRESH] POST /api/m3u/accounts/%s/refresh-vod", account_id)
     client = get_client()
@@ -1173,7 +1182,7 @@ async def get_m3u_filters(account_id: int):
 
 
 @router.post("/accounts/{account_id}/filters")
-async def create_m3u_filter(account_id: int, request: Request):
+async def create_m3u_filter(account_id: int, request: Request, _admin=RequireAdminIfEnabled):
     """Create a new filter for an M3U account."""
     logger.debug("[M3U] POST /api/m3u/accounts/%s/filters", account_id)
     client = get_client()
@@ -1189,7 +1198,9 @@ async def create_m3u_filter(account_id: int, request: Request):
 
 
 @router.put("/accounts/{account_id}/filters/{filter_id}")
-async def update_m3u_filter(account_id: int, filter_id: int, request: Request):
+async def update_m3u_filter(
+    account_id: int, filter_id: int, request: Request, _admin=RequireAdminIfEnabled,
+):
     """Update a filter for an M3U account."""
     logger.debug("[M3U] PUT /api/m3u/accounts/%s/filters/%s", account_id, filter_id)
     client = get_client()
@@ -1205,7 +1216,7 @@ async def update_m3u_filter(account_id: int, filter_id: int, request: Request):
 
 
 @router.delete("/accounts/{account_id}/filters/{filter_id}")
-async def delete_m3u_filter(account_id: int, filter_id: int):
+async def delete_m3u_filter(account_id: int, filter_id: int, _admin=RequireAdminIfEnabled):
     """Delete a filter from an M3U account."""
     logger.debug("[M3U] DELETE /api/m3u/accounts/%s/filters/%s", account_id, filter_id)
     client = get_client()
@@ -1239,7 +1250,7 @@ async def get_m3u_profiles(account_id: int):
 
 
 @router.post("/accounts/{account_id}/profiles/")
-async def create_m3u_profile(account_id: int, request: Request):
+async def create_m3u_profile(account_id: int, request: Request, _admin=RequireAdminIfEnabled):
     """Create a new profile for an M3U account."""
     logger.debug("[M3U] POST /api/m3u/accounts/%s/profiles", account_id)
     client = get_client()
@@ -1274,7 +1285,9 @@ async def get_m3u_profile(account_id: int, profile_id: int):
 
 
 @router.patch("/accounts/{account_id}/profiles/{profile_id}/")
-async def update_m3u_profile(account_id: int, profile_id: int, request: Request):
+async def update_m3u_profile(
+    account_id: int, profile_id: int, request: Request, _admin=RequireAdminIfEnabled,
+):
     """Update a profile for an M3U account."""
     logger.debug("[M3U] PATCH /api/m3u/accounts/%s/profiles/%s", account_id, profile_id)
     client = get_client()
@@ -1294,7 +1307,7 @@ async def update_m3u_profile(account_id: int, profile_id: int, request: Request)
 
 
 @router.delete("/accounts/{account_id}/profiles/{profile_id}/")
-async def delete_m3u_profile(account_id: int, profile_id: int):
+async def delete_m3u_profile(account_id: int, profile_id: int, _admin=RequireAdminIfEnabled):
     """Delete a profile from an M3U account."""
     logger.debug("[M3U] DELETE /api/m3u/accounts/%s/profiles/%s", account_id, profile_id)
     client = get_client()
@@ -1515,7 +1528,9 @@ async def _apply_enforced_global_save(
 
 
 @router.patch("/accounts/{account_id}/group-settings")
-async def update_m3u_group_settings(account_id: int, request: Request):
+async def update_m3u_group_settings(
+    account_id: int, request: Request, _admin=RequireAdminIfEnabled,
+):
     """Update group settings for an M3U account."""
     logger.debug("[M3U] PATCH /api/m3u/accounts/%s/group-settings", account_id)
     client = get_client()
@@ -2083,7 +2098,7 @@ async def get_server_groups():
 
 
 @router.post("/server-groups")
-async def create_server_group(request: Request):
+async def create_server_group(request: Request, _admin=RequireAdminIfEnabled):
     """Create a new server group."""
     logger.debug("[M3U] POST /api/m3u/server-groups")
     client = get_client()
@@ -2114,7 +2129,7 @@ async def create_server_group(request: Request):
 
 
 @router.patch("/server-groups/{group_id}")
-async def update_server_group(group_id: int, request: Request):
+async def update_server_group(group_id: int, request: Request, _admin=RequireAdminIfEnabled):
     """Update a server group."""
     logger.debug("[M3U] PATCH /api/m3u/server-groups/%s", group_id)
     client = get_client()
@@ -2160,7 +2175,7 @@ async def update_server_group(group_id: int, request: Request):
 
 
 @router.delete("/server-groups/{group_id}")
-async def delete_server_group(group_id: int):
+async def delete_server_group(group_id: int, _admin=RequireAdminIfEnabled):
     """Delete a server group."""
     logger.debug("[M3U] DELETE /api/m3u/server-groups/%s", group_id)
     client = get_client()

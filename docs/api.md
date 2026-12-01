@@ -1064,6 +1064,8 @@ MCP mirror: `list_event_sync_exclusions` / `create_event_sync_exclusion` / `dele
 | `PATCH /api/m3u/server-groups/{id}` | Update server group |
 | `DELETE /api/m3u/server-groups/{id}` | Delete server group |
 
+**Authorization (bead `enhancedchannelmanager-f88y3.10`):** every route above that writes (account create, update, patch and delete, the three refresh triggers, filter, profile and server-group create, update and delete, group-settings, the upload and the auto-sync toggle) requires an admin when authentication is enabled: an anonymous caller gets `401` and an authenticated non-admin gets `403` `Admin access required`. The reads stay open to any authenticated caller. The MCP service principal passes the gate; its capability matrix admits it only to the two refresh triggers and group-settings, and keeps account create, patch and delete human-only. With `require_auth` false nothing changes.
+
 ## M3U Digest
 
 | Endpoint | Description |
