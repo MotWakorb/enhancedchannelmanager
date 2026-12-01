@@ -1,7 +1,9 @@
 """Offline pinned Python OCI/source-to-installed-file correspondence, not a rebuild.
 
 No downloads, source execution, extraction, package installation or trust changes.
-Every original /usr/local base entry is checked; runtime additions are reported
+Every original /usr/local base entry is checked, except that the image's one
+accepted deviation, the removal of exactly the base's pip 25.0.1 and its
+ensurepip seed wheel, is required in place of those entries; runtime additions are reported
 for the aggregate gate rather than silently accepted as Python-base artifacts.
 """
 
@@ -30,6 +32,9 @@ __all__ = [
     "installed_files",
     "layer_files",
     "metadata",
+    "pip_removal",
+    "pip_removal_rows",
+    "rows_sha256",
     "source_members",
     "verify",
 ]
@@ -45,6 +50,94 @@ RECIPE_SHA256 = "a30357f54a3531398414358c869b8bb07ae5aa95f488c20c8481e0023805741
 RELEASE_KEY = "7169605F62C751356D054A26A821E680E5FA6305"
 SIGNATURE_SHA256 = "abf484364233972765d25d5981ecffc76287317a065761fbe10fca21bcc0a197"
 PUBLIC_KEY_SHA256 = "1de2bbd31e2dd10aab4098c3ab2f937c530d924ddbfa2dd091f0c7cfb2ee182a"
+
+# Bead enhancedchannelmanager-f88y3.6 (PO decision 2026-12-01): the image does
+# not ship pip. Its removal is the ONE accepted deviation from the pinned base:
+# exactly the base's pip 25.0.1 (442 files, 103 directories and the bin/pip
+# symlink; identical on amd64 and arm64) plus the ensurepip seed wheel. The
+# count and canonical digest of those original layer rows are pinned, so a
+# different base pip, a partial removal or any other change still fails.
+PIP_REMOVED_COUNT = 547
+PIP_REMOVED_SHA256 = "ec10edfd0b774ce7183dd28747093b912eed6b55f07f1d96959ef3bca1857cb6"
+PIP_SITE = "usr/local/lib/python3.12/site-packages/"
+PIP_SEED = "usr/local/lib/python3.12/ensurepip/_bundled/"
+PIP_LAUNCHERS = frozenset(
+    {"usr/local/bin/pip", "usr/local/bin/pip3", "usr/local/bin/pip3.12"}
+)
+
+
+def pip_removal(path: str) -> bool:
+    """True for pip's own /usr/local paths: launchers, package, dist-info, seed."""
+    if path in PIP_LAUNCHERS:
+        return True
+    if path.startswith(PIP_SEED):
+        return re.fullmatch(r"pip-[^/]+\.whl", path[len(PIP_SEED) :]) is not None
+    if not path.startswith(PIP_SITE):
+        return False
+    top = path[len(PIP_SITE) :].split("/", 1)[0]
+    return top == "pip" or re.fullmatch(r"pip-[^/]+\.dist-info", top) is not None
+
+
+def rows_sha256(rows: list[dict]) -> str:
+    canonical = sorted(rows, key=lambda row: row["path"])
+    return hashlib.sha256(
+        json.dumps(canonical, sort_keys=True, separators=(",", ":")).encode()
+    ).hexdigest()
+
+
+def pip_removal_rows(rows: list[dict]) -> list[dict]:
+    removed = [row for row in rows if pip_removal(row["path"])]
+    require(
+        len(removed) == PIP_REMOVED_COUNT
+        and rows_sha256(removed) == PIP_REMOVED_SHA256,
+        "base pip entries differ from the pinned original pip 25.0.1 removal set",
+    )
+    return removed
+
+
+# Where an importable or launchable pip could reappear after removal: the
+# interpreter's import roots (stdlib directory and both site-packages) and
+# both script directories. Wider than the pinned removal set on purpose: a
+# relocated or renamed pip (pip.py, pip.pth, an egg-info, pip3.13) must fail
+# rather than be reported as an unattributed addition (security review S1).
+PIP_IMPORT_ROOTS = (
+    "usr/local/lib/python3.12",
+    "usr/local/lib/python3.12/site-packages",
+    "opt/venv/lib/python3.12/site-packages",
+)
+PIP_SCRIPT_DIRS = ("usr/local/bin", "opt/venv/bin")
+PIP_SEED_DIR = PIP_SEED.rstrip("/")
+
+
+def _pip_shaped(directory: str, name: str) -> bool:
+    lowered = name.lower()
+    if directory in PIP_SCRIPT_DIRS:
+        return lowered.startswith("pip")
+    if directory == PIP_SEED_DIR:
+        return re.fullmatch(r"pip-[^/]+\.whl", lowered) is not None
+    # A package/module ``pip`` in any form (pip/, pip.py, pip.pyc, pip.pth,
+    # extension modules) or pip's distribution metadata.
+    return (
+        re.fullmatch(r"pip(\..+)?", lowered) is not None
+        or re.fullmatch(r"pip-[^/]+\.(dist|egg)-info", lowered) is not None
+    )
+
+
+def _present_pip_paths(root: Path) -> list[str]:
+    """Every pip-shaped entry present in a pip location, never following links."""
+    found = []
+    for directory in (*PIP_SCRIPT_DIRS, *PIP_IMPORT_ROOTS, PIP_SEED_DIR):
+        path = root / directory
+        require(
+            not path.is_symlink(),
+            "pip scan location must not be a symlink: " + directory,
+        )
+        if not path.is_dir():
+            continue
+        for entry in sorted(path.iterdir()):
+            if _pip_shaped(directory, entry.name):
+                found.append(entry.relative_to(root).as_posix())
+    return found
 
 
 def signature_evidence(root: Path, used: set[str]) -> None:
@@ -213,11 +306,23 @@ def base_files(root: Path, meta: dict) -> list[dict]:
     return [entries[name] for name in sorted(entries)]
 
 
-def installed_files(root: Path, rows: list[dict]) -> dict:
+def installed_files(root: Path, rows: list[dict], pip_removed: bool = False) -> dict:
     require(
         root.is_dir() and not root.is_symlink(),
         "regular installed-root directory required",
     )
+    removed = []
+    if pip_removed:
+        removed = pip_removal_rows(rows)
+        rows = [row for row in rows if not pip_removal(row["path"])]
+        for row in removed:
+            require(
+                not (root / row["path"]).is_symlink()
+                and not (root / row["path"]).exists(),
+                "partial pip removal; still present: " + row["path"],
+            )
+        present = _present_pip_paths(root)
+        require(not present, "unexpected pip entry present: " + ", ".join(present))
     expected = set()
     count = 0
     for row in rows:
@@ -275,6 +380,7 @@ def installed_files(root: Path, rows: list[dict]) -> dict:
             directories.append(name)
     return {
         "verified_base_files": count,
+        "removed_pip_entries": len(removed),
         "additional_paths": sorted(additional),
         "additional_directories": sorted(directories),
         "full_runtime_source_acceptance": False,
@@ -385,6 +491,9 @@ def verify(root: Path, architecture: str, installed_root: Path | None = None) ->
     attestations(root, meta, recipe)
     signature_evidence(root, meta["used"])
     rows = base_files(root, meta)
+    # Bind the pinned pip removal set to the actual original layers even when
+    # no installed root is supplied (the build-time source preparation).
+    removed_pip = pip_removal_rows(rows)
     source_path = path_in(root, "source/Python-" + PYTHON_VERSION + ".tar.xz")
     sources = source_members(source_path)
     meta["used"].add(source_path.relative_to(root).as_posix())
@@ -422,7 +531,9 @@ def verify(root: Path, architecture: str, installed_root: Path | None = None) ->
             actual.add(path.relative_to(root).as_posix())
     require(actual == meta["used"], "missing or unindexed Python source delivery file")
     installed = (
-        installed_files(installed_root, rows) if installed_root is not None else None
+        installed_files(installed_root, rows, pip_removed=True)
+        if installed_root is not None
+        else None
     )
     return {
         "status": "PINNED_PYTHON_BASE_SOURCE_AND_FILE_CORRESPONDENCE_ONLY",
@@ -435,11 +546,13 @@ def verify(root: Path, architecture: str, installed_root: Path | None = None) ->
         "source_commit": SOURCE_COMMIT,
         "recipe_sha256": RECIPE_SHA256,
         "base_entry_count": len(rows),
+        "removed_pip_entry_count": len(removed_pip),
+        "removed_pip_sha256": PIP_REMOVED_SHA256,
         "source_correspondence_counts": dict(counts),
         "source_correspondence": correspondence,
         "installed": installed,
         "delivered_files": len(actual),
-        "scope": "Original digest-bound OCI layers/config/provenance/SBOM and complete source archive plus exact original /usr/local installed-file checks when an installed root is supplied. Generated/compiled recipe outputs are identified, not claimed as reproduced or directly source-byte identical. Runtime additions remain for the aggregate gate. No compiler/nested support, complete attribution/advisory, full runtime source or MCP acceptance.",
+        "scope": "Original digest-bound OCI layers/config/provenance/SBOM and complete source archive plus exact original /usr/local installed-file checks when an installed root is supplied, with exactly the pinned original pip 25.0.1 entries and ensurepip seed wheel required absent (the image ships no pip). Generated/compiled recipe outputs are identified, not claimed as reproduced or directly source-byte identical. Runtime additions remain for the aggregate gate. No compiler/nested support, complete attribution/advisory, full runtime source or MCP acceptance.",
     }
 
 
