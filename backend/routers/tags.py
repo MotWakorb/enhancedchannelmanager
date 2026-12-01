@@ -14,7 +14,7 @@ from pydantic import BaseModel, Field
 
 from auth import RequireAdminIfEnabled
 from database import get_session
-from log_utils import redact_exception, redact_log_diagnostic
+from log_utils import redact_exception, redact_exception_text
 from yaml_safety import (
     IMPORT_MAX_CHARS,
     IMPORT_MAX_NODES,
@@ -482,7 +482,7 @@ async def import_tags(request: ImportTagsRequest, _admin=RequireAdminIfEnabled):
             safe_load_bounded, request.yaml_content, max_nodes=IMPORT_MAX_NODES
         )
     except YamlSafetyError as e:
-        logger.warning("[TAGS] Import refused: %s", redact_log_diagnostic(str(e)))
+        logger.warning("[TAGS] Import refused: %s", redact_exception_text(e))
         raise HTTPException(status_code=400, detail=limit_message("Tag import", "import", e))
     except yaml.YAMLError as e:
         # Problem plus line and column only: the quoted snippet can carry a

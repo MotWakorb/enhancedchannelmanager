@@ -17,6 +17,7 @@ from __future__ import annotations
 from contextlib import ExitStack, contextmanager
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import httpx
 import pytest
 
 from tests.security.test_channels_router_log_redaction import (
@@ -244,3 +245,220 @@ async def test_health_dispatcharr_ping_failure_log_is_scrubbed(caplog):
     assert result == {"status": "fail", "detail": "RuntimeError"}
     _assert_scrubbed(caplog, "routers.health", "[HEALTH] Dispatcharr readiness ping failed",
                      chain=True, level="ERROR")
+
+
+# -- security review S15-1: an unsaved token in the request URL -------------
+#
+# The settings test endpoints test a Telegram bot token or a Discord webhook
+# typed into the Alert Methods dialog BEFORE it is saved, so the token is
+# never registered with the literal sweep. aiohttp's error text quotes the
+# request URL, and both services keep the token in the path, which the URL
+# rules kept whole. The tokens below are never registered.
+
+S15_TG_TOKEN = "7123456789:AAHs15UnsavedSecretZ9x8w7v6u5t4s3r2"
+S15_TG_SECRET = S15_TG_TOKEN.split(":", 1)[1]
+S15_HOOK_TOKEN = "s15UnsavedWebhookTokenAbc123XyZ456-_qw"
+S15_HOOK_URL = f"https://discord.com/api/webhooks/112233445566778899/{S15_HOOK_TOKEN}"
+
+
+def _s15_content_type_error(url):
+    import aiohttp
+    from multidict import CIMultiDict, CIMultiDictProxy
+    from yarl import URL
+
+    url = URL(url)
+    info = aiohttp.RequestInfo(url, "POST", CIMultiDictProxy(CIMultiDict()), url)
+    return aiohttp.ContentTypeError(info, (), status=502, message="unexpected mimetype: text/html")
+
+
+class _RaisingSession:
+    """``aiohttp.ClientSession`` stand-in whose ``post`` raises ``error``."""
+
+    def __init__(self, error):
+        self._error = error
+
+    def __call__(self, *args, **kwargs):
+        return self
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *exc):
+        return False
+
+    def post(self, *args, **kwargs):
+        raise self._error
+
+
+S15_SETTINGS_TESTS = [
+    ("/api/settings/test-telegram", {"bot_token": S15_TG_TOKEN, "chat_id": "424242"},
+     f"https://api.telegram.org/bot{S15_TG_TOKEN}/sendMessage",
+     (S15_TG_TOKEN, S15_TG_SECRET), "[SETTINGS-TEST] Telegram test failed"),
+    ("/api/settings/test-discord", {"webhook_url": S15_HOOK_URL},
+     S15_HOOK_URL, (S15_HOOK_TOKEN,), "[SETTINGS-TEST] Discord test failed"),
+]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "make_error",
+    [_s15_content_type_error, lambda url: RuntimeError("failed calling %s" % url)],
+    ids=["client-error", "unexpected-error"],
+)
+@pytest.mark.parametrize(
+    ("path", "body", "url", "secrets", "fragment"),
+    S15_SETTINGS_TESTS,
+    ids=["telegram", "discord"],
+)
+async def test_settings_test_endpoint_never_logs_an_unsaved_token(
+    async_client, caplog, monkeypatch, make_error, path, body, url, secrets, fragment
+):
+    error = make_error(url)
+    assert any(secret in str(error) for secret in secrets), "precondition"
+    monkeypatch.setattr("aiohttp.ClientSession", _RaisingSession(error))
+
+    with caplog.at_level("DEBUG", logger="routers.settings"):
+        response = await async_client.post(path, json=body)
+
+    assert response.status_code == 200, response.text
+    assert response.json()["success"] is False
+    records = [r for r in caplog.records if r.name == "routers.settings"]
+    assert any(fragment in r.getMessage() for r in records), [
+        r.getMessage()[:160] for r in records
+    ]
+    for record in records:
+        message = record.getMessage()
+        for secret in secrets:
+            assert secret not in message, f"{secret!r} leaked: {message[:400]!r}"
+    for secret in secrets:
+        assert secret not in response.text
+
+
+# -- security review S15-3: an exception whose ``__str__`` raises ------------
+#
+# ``redact_log_diagnostic(str(e))`` evaluates ``str(e)`` before the
+# redactor's own ``try``. On a mapped-4xx path an exception whose ``__str__``
+# raises escaped the ``except`` that was logging it, so the actionable 4xx
+# became a 500. ``redact_exception_text(e)`` renders the message inside its
+# own ``try``. ``upstream_http_exception`` reads an ``httpx.HTTPStatusError``
+# from its response, never from ``str``, so the mapping still happens.
+
+class _UnprintableStatusError(httpx.HTTPStatusError):
+    def __str__(self):
+        raise RuntimeError("__str__ exploded")
+
+
+def _unprintable_4xx():
+    request = httpx.Request("POST", "http://dispatcharr-s15.invalid/api/x")
+    response = httpx.Response(400, request=request, json={"detail": "bad field"})
+    return _UnprintableStatusError("unused", request=request, response=response)
+
+
+class _Unprintable4xxClient:
+    """Every client coroutine raises an unprintable upstream 400."""
+
+    def __getattr__(self, name):
+        return AsyncMock(side_effect=_unprintable_4xx())
+
+
+S15_3_ROUTES = [
+    ("post", "/api/epg/sources", {"name": "Guide"},
+     lambda: patch("routers.epg.get_client", return_value=_Unprintable4xxClient()),
+     "routers.epg", "[EPG] Create EPG source rejected by Dispatcharr"),
+    ("get", "/api/channel-profiles", None,
+     lambda: patch("routers.profiles.get_client", return_value=_Unprintable4xxClient()),
+     "routers.profiles", "[PROFILES] Fetch channel profiles rejected by Dispatcharr"),
+    ("delete", "/api/channel-groups/5", None,
+     lambda: _patches(
+         patch("routers.channel_groups.get_client", return_value=_Unprintable4xxClient()),
+         patch("routers.channel_groups.hide_associated_group",
+               AsyncMock(side_effect=_unprintable_4xx())),
+     ),
+     "routers.channel_groups", "[GROUPS] Delete channel group 5 rejected by Dispatcharr"),
+]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("method", "path", "body", "failure", "logger_name", "fragment"),
+    S15_3_ROUTES,
+    ids=[f"{m} {p}" for m, p, *_ in S15_3_ROUTES],
+)
+async def test_unprintable_upstream_4xx_keeps_its_mapped_status(
+    async_client, caplog, method, path, body, failure, logger_name, fragment
+):
+    kwargs = {"json": body} if body is not None else {}
+    with failure(), caplog.at_level("DEBUG", logger=logger_name):
+        response = await async_client.request(method.upper(), path, **kwargs)
+
+    assert response.status_code == 400, response.text
+    messages = [r.getMessage() for r in caplog.records if r.name == logger_name]
+    line = [m for m in messages if fragment in m]
+    assert line, messages
+    assert "_UnprintableStatusError (message unavailable)" in line[0]
+
+
+# The six f88y3.15 routers that carried ``redact_log_diagnostic(str(<exc>))``
+# (S15-3), and the other 13 f88y3.15 routers so none reintroduces it.
+F88Y3_15_ROUTERS = sorted([
+    "routers/epg.py", "routers/tasks.py", "routers/stats.py", "routers/normalization.py",
+    "routers/channel_groups.py", "routers/stream_stats.py", "routers/settings.py",
+    "routers/channel_merges.py", "routers/event_sync_reviews.py", "routers/tags.py",
+    "routers/cloud_targets.py", "routers/profiles.py", "routers/streams.py",
+    "routers/alert_methods.py", "routers/sync_targets.py", "routers/health.py",
+    "routers/event_sync_exclusions.py", "routers/client_errors.py", "routers/m3u_digest.py",
+])
+
+
+def _str_of_exception_into_redactor(source: str) -> list[int]:
+    """Lines where ``redact_log_diagnostic(str(<name>))`` renders an exception
+    bound by an ``except ... as <name>`` in the same module."""
+    import ast
+
+    tree = ast.parse(source)
+    handler_names = {
+        node.name for node in ast.walk(tree)
+        if isinstance(node, ast.ExceptHandler) and node.name
+    }
+    hits = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call) or not node.args:
+            continue
+        func = node.func
+        name = func.id if isinstance(func, ast.Name) else getattr(func, "attr", None)
+        if name != "redact_log_diagnostic":
+            continue
+        arg = node.args[0]
+        if (
+            isinstance(arg, ast.Call)
+            and isinstance(arg.func, ast.Name)
+            and arg.func.id == "str"
+            and len(arg.args) == 1
+            and isinstance(arg.args[0], ast.Name)
+            and arg.args[0].id in handler_names
+        ):
+            hits.append(node.lineno)
+    return hits
+
+
+def test_str_of_exception_guard_catches_the_shape():
+    """The guard must be able to fail: a known-bad and a known-good sample."""
+    bad = (
+        "try:\n    pass\nexcept Exception as e:\n"
+        "    log.warning('x %s', redact_log_diagnostic(str(e)))\n"
+    )
+    good = (
+        "try:\n    pass\nexcept Exception as e:\n"
+        "    log.warning('x %s', redact_exception_text(e))\n"
+        "    redact_log_diagnostic(str(result.message))\n"
+    )
+    assert _str_of_exception_into_redactor(bad) == [4]
+    assert _str_of_exception_into_redactor(good) == []
+
+
+@pytest.mark.parametrize("module", F88Y3_15_ROUTERS)
+def test_f88y3_15_router_renders_exception_text_safely(module):
+    from pathlib import Path
+
+    backend = Path(__file__).resolve().parents[2]
+    assert _str_of_exception_into_redactor((backend / module).read_text()) == []

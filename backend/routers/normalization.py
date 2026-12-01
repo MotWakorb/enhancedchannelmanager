@@ -30,7 +30,6 @@ from concurrency import run_cpu_bound
 from log_utils import (
     redact_exception,
     redact_exception_text,
-    redact_log_diagnostic,
     stored_exception_text,
 )
 from config import get_settings
@@ -1100,7 +1099,7 @@ async def import_normalization_rules(
             safe_load_bounded, request.yaml_content, max_nodes=IMPORT_MAX_NODES
         )
     except YamlSafetyError as e:
-        logger.warning("[NORMALIZE] Import refused: %s", redact_log_diagnostic(str(e)))
+        logger.warning("[NORMALIZE] Import refused: %s", redact_exception_text(e))
         raise HTTPException(
             status_code=400, detail=limit_message("Normalization import", "import", e)
         )

@@ -237,6 +237,70 @@ def _redact_xc_path_shape(path: str) -> str:
     return _blank_pair(segments, user_idx, pass_idx)
 
 
+# A Telegram Bot API path segment, ``bot<bot id>:<secret>`` (the colon may be
+# percent-encoded). Applied with ``match`` to ONE already-split segment: a
+# literal, a bounded digit run, then a literal. Nothing in it can backtrack, so
+# it is linear however long the segment is. The token shape itself matches
+# ``notification_validation.TELEGRAM_BOT_TOKEN_RE`` (an id of up to 20 digits);
+# the secret is not inspected, because the whole segment goes.
+_TELEGRAM_BOT_SEGMENT_RE = re.compile(r"bot[0-9]{1,20}(?::|%3[Aa])")
+# The API version segment Discord allows between ``api`` and ``webhooks``.
+_API_VERSION_SEGMENT_RE = re.compile(r"[Vv][0-9]{1,4}")
+
+
+def _is_webhook_root(segments: list, idx: int) -> bool:
+    """Whether ``segments[idx]`` is the ``webhooks`` of ``/api[/v<n>]/webhooks``."""
+    if segments[idx].lower() != "webhooks" or idx < 1:
+        return False
+    before = segments[idx - 1].lower()
+    if before == "api":
+        return True
+    return (
+        idx >= 2
+        and _API_VERSION_SEGMENT_RE.fullmatch(before) is not None
+        and segments[idx - 2].lower() == "api"
+    )
+
+
+def _redact_token_path_segments(path: str) -> str:
+    """Mask a messaging token that a URL carries as a PATH segment.
+
+    Two shapes (security review finding S15-1, enhancedchannelmanager-f88y3.15):
+
+    * Telegram's Bot API puts the bot token in the path:
+      ``/bot<id>:<secret>/sendMessage`` and ``/file/bot<id>:<secret>/<file>``.
+      The segment becomes ``bot***REDACTED***`` (id and secret both go, as the
+      stored-text rule does); the method name after it stays.
+    * A Discord webhook URL puts its token after the id:
+      ``/api[/v<n>]/webhooks/<id>/<token>``. Only the token segment goes; the
+      id, anything after the token and the query stay.
+
+    A token typed into the Alert Methods dialog and tested before it is saved
+    is never registered with the literal sweep, so this structural rule is
+    what removes it from an aiohttp error that quotes the request URL. The
+    path is split once and each segment is checked on its own, so the rule is
+    linear in the path length. A path with neither shape comes back as it is.
+    Idempotent: a masked segment matches neither shape again.
+    """
+    if not path or ("bot" not in path and "ebhooks" not in path.lower()):
+        return path
+    segments = path.split("/")
+    out = list(segments)
+    for idx, segment in enumerate(segments):
+        if _TELEGRAM_BOT_SEGMENT_RE.match(segment):
+            out[idx] = "bot" + REDACTED
+        elif (
+            idx + 2 < len(segments)
+            and segments[idx + 1]
+            and segments[idx + 2]
+            and _is_webhook_root(segments, idx)
+        ):
+            out[idx + 2] = REDACTED
+    if out == segments:
+        return path
+    return "/".join(out)
+
+
 def _blank_pair(segments: list, user_idx: int, pass_idx: int) -> str:
     """Replace the user/pass segments, leaving any layer-1 sentinel in place."""
     if not segments[user_idx] or not segments[pass_idx]:
@@ -344,9 +408,10 @@ def obfuscate_url(
         has_port = False
     netloc = "example.com:80" if has_port else "example.com"
 
-    # Layer 2 (FALLBACK): the XtreamCodes path shape, for credentials layer 1
-    # could not know about.
-    path = _redact_xc_path_shape(parsed.path)
+    # Layer 2 (FALLBACK): a messaging token in the path (Telegram bot,
+    # Discord webhook), then the XtreamCodes path shape, for credentials
+    # layer 1 could not know about.
+    path = _redact_xc_path_shape(_redact_token_path_segments(parsed.path))
 
     # Layer 3: credential-bearing query parameters.
     query = _redact_query_credentials(parsed.query, secrets, identities)
@@ -364,9 +429,10 @@ def redact_url_credentials(url: str, extra_query_keys: frozenset = frozenset()) 
     """Remove the credentials from one URL and keep where it points.
 
     The credential rules of :func:`obfuscate_url` without its host
-    replacement: userinfo becomes :data:`REDACTED`, an Xtream Codes path
-    loses its pair (layer 2) and credential-named query values are masked
-    (layer 3). Scheme, host, port, the rest of the path and the fragment are
+    replacement: userinfo becomes :data:`REDACTED`, a Telegram bot or Discord
+    webhook token in the path is masked (:func:`_redact_token_path_segments`),
+    an Xtream Codes path loses its pair (layer 2) and credential-named query
+    values are masked (layer 3). Scheme, host, port, the rest of the path and the fragment are
     kept, so a log line still says which server failed. A URL with nothing
     to redact comes back byte-identical.
 
@@ -387,7 +453,7 @@ def redact_url_credentials(url: str, extra_query_keys: frozenset = frozenset()) 
     netloc = parts.netloc
     if "@" in netloc:
         netloc = REDACTED + "@" + netloc.rsplit("@", 1)[1]
-    path = _redact_xc_path_shape(parts.path)
+    path = _redact_xc_path_shape(_redact_token_path_segments(parts.path))
     query = _redact_query_credentials(
         parts.query, frozenset(), frozenset(), extra_keys=extra_query_keys
     )

@@ -10,7 +10,7 @@ import time
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 
 from dispatcharr_client import DispatcharrClient, get_client, upstream_http_exception
-from log_utils import redact_exception, redact_log_diagnostic
+from log_utils import redact_exception, redact_exception_text
 from profile_recovery import recovery_binding, recovery_destination_matches, recovery_operator
 
 logger = logging.getLogger(__name__)
@@ -72,7 +72,7 @@ async def _get_channel_profiles(client: DispatcharrClient):
         # + detail instead of an opaque 500 (bd-lsctv, GH #720).
         mapped = upstream_http_exception(e)
         if mapped is not None:
-            logger.warning("[PROFILES] Fetch channel profiles rejected by Dispatcharr: %s", redact_log_diagnostic(str(e)))
+            logger.warning("[PROFILES] Fetch channel profiles rejected by Dispatcharr: %s", redact_exception_text(e))
             raise mapped
         logger.error("[PROFILES] Failed to fetch channel profiles: %s", redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
@@ -95,7 +95,7 @@ async def create_channel_profile(request: Request):
         # actionable status + detail instead of an opaque 500 (bd-lsctv, GH #720).
         mapped = upstream_http_exception(e)
         if mapped is not None:
-            logger.warning("[PROFILES] Create channel profile rejected by Dispatcharr: %s", redact_log_diagnostic(str(e)))
+            logger.warning("[PROFILES] Create channel profile rejected by Dispatcharr: %s", redact_exception_text(e))
             raise mapped
         logger.error("[PROFILES] Failed to create channel profile: %s", redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
@@ -120,7 +120,7 @@ async def _get_channel_profile(client: DispatcharrClient, profile_id: int):
         # actionable status + detail instead of an opaque 500 (bd-lsctv, GH #720).
         mapped = upstream_http_exception(e)
         if mapped is not None:
-            logger.warning("[PROFILES] Fetch channel profile %s rejected by Dispatcharr: %s", profile_id, redact_log_diagnostic(str(e)))
+            logger.warning("[PROFILES] Fetch channel profile %s rejected by Dispatcharr: %s", profile_id, redact_exception_text(e))
             raise mapped
         logger.error(
             "[PROFILES] Failed to fetch channel profile id=%s: %s", profile_id, redact_exception(e)
@@ -146,7 +146,7 @@ async def update_channel_profile(profile_id: int, request: Request):
         # (bd-lsctv, GH #720).
         mapped = upstream_http_exception(e)
         if mapped is not None:
-            logger.warning("[PROFILES] Update channel profile %s rejected by Dispatcharr: %s", profile_id, redact_log_diagnostic(str(e)))
+            logger.warning("[PROFILES] Update channel profile %s rejected by Dispatcharr: %s", profile_id, redact_exception_text(e))
             raise mapped
         logger.error(
             "[PROFILES] Failed to update channel profile id=%s: %s", profile_id, redact_exception(e)
@@ -171,7 +171,7 @@ async def delete_channel_profile(profile_id: int):
         # (bd-lsctv, GH #720).
         mapped = upstream_http_exception(e)
         if mapped is not None:
-            logger.warning("[PROFILES] Delete channel profile %s rejected by Dispatcharr: %s", profile_id, redact_log_diagnostic(str(e)))
+            logger.warning("[PROFILES] Delete channel profile %s rejected by Dispatcharr: %s", profile_id, redact_exception_text(e))
             raise mapped
         logger.error(
             "[PROFILES] Failed to delete channel profile id=%s: %s", profile_id, redact_exception(e)
@@ -199,7 +199,7 @@ async def _bulk_update_profile_channels(client: DispatcharrClient, profile_id: i
         # 4xx — map it to a clean 4xx instead of an opaque 500 (bd-lq38l.4).
         mapped = upstream_http_exception(e)
         if mapped is not None:
-            logger.warning("[PROFILES] Bulk update profile %s channels rejected by Dispatcharr: %s", profile_id, redact_log_diagnostic(str(e)))
+            logger.warning("[PROFILES] Bulk update profile %s channels rejected by Dispatcharr: %s", profile_id, redact_exception_text(e))
             raise mapped
         logger.error(
             "[PROFILES] Failed to bulk update profile channels id=%s: %s",
@@ -229,7 +229,7 @@ async def _update_profile_channel(client: DispatcharrClient, profile_id: int, ch
         # (bd-lsctv, GH #720).
         mapped = upstream_http_exception(e)
         if mapped is not None:
-            logger.warning("[PROFILES] Update profile %s channel %s rejected by Dispatcharr: %s", profile_id, channel_id, redact_log_diagnostic(str(e)))
+            logger.warning("[PROFILES] Update profile %s channel %s rejected by Dispatcharr: %s", profile_id, channel_id, redact_exception_text(e))
             raise mapped
         logger.error(
             "[PROFILES] Failed to update profile channel profile_id=%s channel_id=%s: %s",

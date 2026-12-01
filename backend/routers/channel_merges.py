@@ -97,7 +97,7 @@ from auth import RequireAdminIfEnabled, RequireAuthIfEnabled
 from config import get_settings
 from database import get_session
 from dispatcharr_client import get_client
-from log_utils import redact_exception, redact_exception_text, redact_log_diagnostic
+from log_utils import redact_exception, redact_exception_text
 from models import PendingMerge, PendingMergeJournal
 from observability import get_metric
 # The ONE journal writer, which CHECKS both of `journal`'s return values (bead
@@ -785,7 +785,7 @@ async def get_dedup_candidates(
         # (enhancedchannelmanager-bvv0m): log it scrubbed, return fixed text.
         logger.warning(
             "[CHANNEL-MERGES] Failed to fetch channels from Dispatcharr: %s",
-            redact_log_diagnostic(str(e)),
+            redact_exception_text(e),
         )
         raise HTTPException(status_code=500, detail=_CHANNEL_FETCH_FAILED)
 
@@ -810,7 +810,7 @@ async def get_dedup_candidates(
         match: MatchResult | None = find_candidate(stream_name, candidates, threshold)
     except Exception as e:
         logger.warning(
-            "[CHANNEL-MERGES] Matcher raised unexpectedly: %s", redact_log_diagnostic(str(e))
+            "[CHANNEL-MERGES] Matcher raised unexpectedly: %s", redact_exception_text(e)
         )
         raise HTTPException(status_code=500, detail=_MATCHER_FAILED)
     finally:
@@ -930,7 +930,7 @@ async def enqueue_pending_merge_endpoint(
     except Exception as e:
         logger.warning(
             "[CHANNEL-MERGES] enqueue: failed to fetch channels from "
-            "Dispatcharr: %s", redact_log_diagnostic(str(e)),
+            "Dispatcharr: %s", redact_exception_text(e),
         )
         raise HTTPException(status_code=500, detail=_CHANNEL_FETCH_FAILED)
 
@@ -958,7 +958,7 @@ async def enqueue_pending_merge_endpoint(
         )
     except Exception as e:
         logger.warning(
-            "[CHANNEL-MERGES] enqueue: matcher raised: %s", redact_log_diagnostic(str(e))
+            "[CHANNEL-MERGES] enqueue: matcher raised: %s", redact_exception_text(e)
         )
         raise HTTPException(status_code=500, detail=_MATCHER_FAILED)
 
