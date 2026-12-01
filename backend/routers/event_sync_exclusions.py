@@ -54,6 +54,7 @@ import journal
 import journal_residue
 from auth import RequireAdminIfEnabled, RequireAuthIfEnabled
 from database import get_session
+from log_utils import redact_exception
 from models import ChannelPipelineRule, EventSyncExclusion
 from services.event_sync_review_store import now_epoch_ms
 
@@ -313,9 +314,9 @@ async def create_event_sync_exclusion(
         db.commit()
     except Exception as e:  # noqa: BLE001
         db.rollback()
-        logger.exception(
+        logger.error(
             "[EVENT-SYNC] exclusion create failed to persist "
-            "(rule=%s): %s", body.rule_id, e,
+            "(rule=%s): %s", body.rule_id, redact_exception(e),
         )
         raise HTTPException(
             status_code=http_status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -369,9 +370,9 @@ async def delete_event_sync_exclusion(
         db.commit()
     except Exception as e:  # noqa: BLE001
         db.rollback()
-        logger.exception(
+        logger.error(
             "[EVENT-SYNC] exclusion delete failed to persist (id=%s): %s",
-            exclusion_id, e,
+            exclusion_id, redact_exception(e),
         )
         raise HTTPException(
             status_code=http_status.HTTP_500_INTERNAL_SERVER_ERROR,

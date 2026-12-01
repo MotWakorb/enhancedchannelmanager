@@ -353,6 +353,77 @@ CAPTURE_REDACTION_CHANGED_FILES = frozenset(
 )
 
 
+ROUTER_LOG_REDACTION_CHANGED_FILES = frozenset(
+    {
+        *VERSION_TOUCHPOINTS,
+        "backend/log_utils.py",
+        "backend/obfuscate.py",
+        "backend/routers/alert_methods.py",
+        "backend/routers/channel_groups.py",
+        "backend/routers/channel_merges.py",
+        "backend/routers/client_errors.py",
+        "backend/routers/cloud_targets.py",
+        "backend/routers/epg.py",
+        "backend/routers/event_sync_exclusions.py",
+        "backend/routers/event_sync_reviews.py",
+        "backend/routers/health.py",
+        "backend/routers/m3u_digest.py",
+        "backend/routers/normalization.py",
+        "backend/routers/profiles.py",
+        "backend/routers/settings.py",
+        "backend/routers/stats.py",
+        "backend/routers/stream_stats.py",
+        "backend/routers/streams.py",
+        "backend/routers/sync_targets.py",
+        "backend/routers/tags.py",
+        "backend/routers/tasks.py",
+        "backend/tasks/m3u_refresh.py",
+    }
+)
+
+
+def _before_router_log_redaction(manifest):
+    key = "router_log_redaction_update"
+    update = manifest[key]
+    assert update["base_commit"] == "4dce33953b2dab3ae155c76b7c6b6e1f17948cbf"
+    assert update["beads"] == [
+        "enhancedchannelmanager-f88y3.15",
+        "enhancedchannelmanager-f88y3.21",
+        "enhancedchannelmanager-hjtln.15",
+    ]
+    assert update["version"] == "0.18.2-0136"
+    assert update["previous_manifest_sha256"] == (
+        "73b25fc58bc7e256bc074251fe32c00de576181886ea789c9cb4497a2927910d"
+    )
+    assert update["added_files"] == []
+    assert set(update["changed_files"]) == ROUTER_LOG_REDACTION_CHANGED_FILES
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1155
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_router_log_redaction_update_preserves_exact_prior_manifest(verifier):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_router_log_redaction(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert result["router_log_redaction_update"] == manifest[
+        "router_log_redaction_update"
+    ]
+
+
 JOURNAL_ROLLBACK_INTEGRITY_CHANGED_FILES = frozenset(
     {
         *VERSION_TOUCHPOINTS,
@@ -374,6 +445,7 @@ JOURNAL_ROLLBACK_INTEGRITY_CHANGED_FILES = frozenset(
 
 
 def _before_journal_rollback_integrity(manifest):
+    manifest = _before_router_log_redaction(manifest)
     key = "journal_rollback_integrity_update"
     update = manifest[key]
     assert update["base_commit"] == "ef3b8d2afeddfe6063a4f6d499fd3f8563ae8100"

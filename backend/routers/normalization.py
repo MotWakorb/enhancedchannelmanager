@@ -27,7 +27,11 @@ import journal_residue
 from auth import RequireAdminIfEnabled, ResolveIsMcpServicePrincipalIfEnabled
 from auth.routes import limiter
 from concurrency import run_cpu_bound
-from log_utils import redact_exception, redact_log_diagnostic, stored_exception_text
+from log_utils import (
+    redact_exception,
+    redact_exception_text,
+    stored_exception_text,
+)
 from config import get_settings
 from database import get_database_url, get_session
 from dispatcharr_client import get_client
@@ -292,7 +296,7 @@ async def get_all_normalization_rules():
         finally:
             session.close()
     except Exception as e:
-        logger.exception("[NORMALIZE] Failed to get normalization rules")
+        logger.error("[NORMALIZE] Failed to get normalization rules: %s", redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -311,7 +315,7 @@ async def get_normalization_groups():
         finally:
             session.close()
     except Exception as e:
-        logger.exception("[NORMALIZE] Failed to get normalization groups")
+        logger.error("[NORMALIZE] Failed to get normalization groups: %s", redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -340,7 +344,7 @@ async def create_normalization_group(
         finally:
             session.close()
     except Exception as e:
-        logger.exception("[NORMALIZE] Failed to create normalization group")
+        logger.error("[NORMALIZE] Failed to create normalization group: %s", redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -371,7 +375,9 @@ async def get_normalization_group(group_id: int):
     except HTTPException:
         raise
     except Exception as e:
-        logger.exception("[NORMALIZE] Failed to get normalization group %s", group_id)
+        logger.error(
+            "[NORMALIZE] Failed to get normalization group %s: %s", group_id, redact_exception(e)
+        )
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -409,7 +415,9 @@ async def update_normalization_group(
     except HTTPException:
         raise
     except Exception as e:
-        logger.exception("[NORMALIZE] Failed to update normalization group %s", group_id)
+        logger.error(
+            "[NORMALIZE] Failed to update normalization group %s: %s", group_id, redact_exception(e)
+        )
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -484,7 +492,9 @@ async def delete_normalization_group(group_id: int, _admin=RequireAdminIfEnabled
     except HTTPException:
         raise
     except Exception as e:
-        logger.exception("[NORMALIZE] Failed to delete normalization group %s", group_id)
+        logger.error(
+            "[NORMALIZE] Failed to delete normalization group %s: %s", group_id, redact_exception(e)
+        )
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -507,7 +517,7 @@ async def reorder_normalization_groups(
         finally:
             session.close()
     except Exception as e:
-        logger.exception("[NORMALIZE] Failed to reorder normalization groups")
+        logger.error("[NORMALIZE] Failed to reorder normalization groups: %s", redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -530,7 +540,9 @@ async def get_normalization_rule(rule_id: int):
     except HTTPException:
         raise
     except Exception as e:
-        logger.exception("[NORMALIZE] Failed to get normalization rule %s", rule_id)
+        logger.error(
+            "[NORMALIZE] Failed to get normalization rule %s: %s", rule_id, redact_exception(e)
+        )
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -615,7 +627,7 @@ async def create_normalization_rule(
     except HTTPException:
         raise
     except Exception as e:
-        logger.exception("[NORMALIZE] Failed to create normalization rule")
+        logger.error("[NORMALIZE] Failed to create normalization rule: %s", redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -683,7 +695,9 @@ async def update_normalization_rule(
     except HTTPException:
         raise
     except Exception as e:
-        logger.exception("[NORMALIZE] Failed to update normalization rule %s", rule_id)
+        logger.error(
+            "[NORMALIZE] Failed to update normalization rule %s: %s", rule_id, redact_exception(e)
+        )
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -710,7 +724,9 @@ async def delete_normalization_rule(rule_id: int, _admin=RequireAdminIfEnabled):
     except HTTPException:
         raise
     except Exception as e:
-        logger.exception("[NORMALIZE] Failed to delete normalization rule %s", rule_id)
+        logger.error(
+            "[NORMALIZE] Failed to delete normalization rule %s: %s", rule_id, redact_exception(e)
+        )
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -734,7 +750,9 @@ async def reorder_normalization_rules(
         finally:
             session.close()
     except Exception as e:
-        logger.exception("[NORMALIZE] Failed to reorder rules in group %s", group_id)
+        logger.error(
+            "[NORMALIZE] Failed to reorder rules in group %s: %s", group_id, redact_exception(e)
+        )
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -769,7 +787,7 @@ async def test_normalization_rule(request: TestRuleRequest):
         finally:
             session.close()
     except Exception as e:
-        logger.exception("[NORMALIZE] Failed to test normalization rule")
+        logger.error("[NORMALIZE] Failed to test normalization rule: %s", redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -802,7 +820,7 @@ async def test_normalization_batch(request: Request, body: TestRulesBatchRequest
         finally:
             session.close()
     except Exception as e:
-        logger.exception("[NORMALIZE] Failed to test normalization batch")
+        logger.error("[NORMALIZE] Failed to test normalization batch: %s", redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -826,7 +844,7 @@ async def normalize_text(request: TestRulesBatchRequest):
         finally:
             session.close()
     except Exception as e:
-        logger.exception("[NORMALIZE] Failed to normalize texts")
+        logger.error("[NORMALIZE] Failed to normalize texts: %s", redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -918,7 +936,7 @@ async def get_normalization_rule_stats(limit: int = 500):
         finally:
             session.close()
     except Exception as e:
-        logger.exception("[NORMALIZE] Failed to get rule stats")
+        logger.error("[NORMALIZE] Failed to get rule stats: %s", redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -935,7 +953,7 @@ async def get_normalization_migration_status():
         finally:
             session.close()
     except Exception as e:
-        logger.exception("[NORMALIZE] Failed to get migration status")
+        logger.error("[NORMALIZE] Failed to get migration status: %s", redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -974,7 +992,7 @@ async def run_normalization_migration(
         finally:
             session.close()
     except Exception as e:
-        logger.exception("[NORMALIZE] Failed to create demo rules")
+        logger.error("[NORMALIZE] Failed to create demo rules: %s", redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -1060,7 +1078,7 @@ async def export_normalization_rules():
         finally:
             session.close()
     except Exception as e:
-        logger.exception("[NORMALIZE] Failed to export normalization rules")
+        logger.error("[NORMALIZE] Failed to export normalization rules: %s", redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -1081,7 +1099,7 @@ async def import_normalization_rules(
             safe_load_bounded, request.yaml_content, max_nodes=IMPORT_MAX_NODES
         )
     except YamlSafetyError as e:
-        logger.warning("[NORMALIZE] Import refused: %s", redact_log_diagnostic(str(e)))
+        logger.warning("[NORMALIZE] Import refused: %s", redact_exception_text(e))
         raise HTTPException(
             status_code=400, detail=limit_message("Normalization import", "import", e)
         )
@@ -1257,7 +1275,9 @@ async def _build_apply_diff(client, engine) -> list[dict]:
             if isinstance(g, dict) and g.get("id") is not None:
                 groups_by_id[g["id"]] = g.get("name") or ""
     except Exception as e:
-        logger.warning("[NORMALIZE] Failed to fetch channel groups for preview: %s", e)
+        logger.warning(
+            "[NORMALIZE] Failed to fetch channel groups for preview: %s", redact_exception_text(e)
+        )
 
     # Index current names so we can detect collisions when renaming.
     # Key: lower-cased name WITH number prefix so "107 | RTL" and "RTL" don't collide.
@@ -1277,7 +1297,7 @@ async def _build_apply_diff(client, engine) -> list[dict]:
             norm_result = engine.normalize(core)
         except Exception as e:
             logger.warning("[NORMALIZE] Normalization failed for channel %s '%s': %s",
-                           ch.get("id"), current_name, e)
+                           ch.get("id"), current_name, redact_exception_text(e))
             continue
 
         # The engine owns cleanup; a matched stop preserves its exact output.
@@ -1378,7 +1398,10 @@ def _compute_rule_set_hash(engine) -> str:
         digest = hashlib.sha256("\n".join(parts).encode("utf-8")).hexdigest()
         return digest[:12]
     except Exception as e:
-        logger.warning("[NORMALIZE] Failed to compute rule-set hash for audit log: %s", e)
+        logger.warning(
+            "[NORMALIZE] Failed to compute rule-set hash for audit log: %s",
+            redact_exception_text(e),
+        )
         return "unknown"
 
 
@@ -1442,7 +1465,9 @@ async def apply_normalization_to_channels(
         except HTTPException:
             raise
         except Exception as e:
-            logger.exception("[NORMALIZE] Failed to compute apply-to-channels diff")
+            logger.error(
+                "[NORMALIZE] Failed to compute apply-to-channels diff: %s", redact_exception(e)
+            )
             raise HTTPException(status_code=500, detail="Internal server error")
 
         if dry_run:
@@ -1756,5 +1781,5 @@ async def get_normalization_lint_findings():
         finally:
             session.close()
     except Exception as e:
-        logger.exception("[NORMALIZE] Failed to get lint findings: %s", e)
+        logger.error("[NORMALIZE] Failed to get lint findings: %s", redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
