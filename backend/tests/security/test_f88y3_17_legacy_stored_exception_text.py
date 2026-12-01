@@ -863,3 +863,158 @@ async def test_s9_5_probe_history_is_scrubbed(async_client):
     history = response.json()
     assert history[0]["failed_streams"][0]["name"] == "ESPN"
     assert history[0]["success_streams"] == [{"id": 8, "name": "CNN"}]
+
+
+# ---------------------------------------------------------------------------
+# Confirmation review: S9-8 (write-time scrub), S9-10 (task_* notifications)
+# ---------------------------------------------------------------------------
+
+
+def _extract(journal_module, prefix: str, stop: str, limit: int = 12) -> str:
+    """sec9-probes/probe_oracle2.py's extractor: extend ``prefix`` while the
+    escaped literal search still matches."""
+    import string
+
+    alphabet = string.ascii_letters + string.digits + "@._-/"
+    known = prefix
+    for _ in range(limit):
+        for ch in alphabet:
+            if journal_module.get_entries(page=1, page_size=1, search=known + ch)["count"]:
+                known += ch
+                break
+        else:
+            break
+        if known.endswith(stop):
+            break
+    return known
+
+
+def test_s9_8_probe_oracle2_recovers_nothing_from_legacy_or_new_rows(monkeypatch):
+    """probe_oracle2.py as a test: after the rewrite, legacy rows (credential
+    query, scheme-less Xtream Codes path, task error) and a NEW ordinary row
+    written through ``journal.log_entry`` yield nothing to the oracle."""
+    from sqlalchemy.orm import sessionmaker
+
+    import journal
+
+    engine = create_engine(
+        "sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool,
+    )
+    JournalEntry.__table__.create(bind=engine)
+    factory = sessionmaker(bind=engine, expire_on_commit=False)
+    session = factory()
+    for name, category, action, description in (
+        ("L1", "channel", "create", "Created logo 'A' from http://cdn.invalid/x.png?token=tok1ABC"),
+        ("L2", "m3u", "update", "Imported from h:8080/series/acctusr/sEcReT77/9.mkv"),
+        ("L3", "task", "error", "Error in M3U Refresh: http://alice:s3cr3tPW@prov.invalid/get.php"),
+    ):
+        session.add(JournalEntry(
+            timestamp=datetime.utcnow(), category=category, action_type=action,
+            entity_name=name, description=description, user_initiated=False,
+        ))
+    session.commit()
+    session.close()
+    try:
+        with engine.connect() as conn:
+            database._migrate_scrub_legacy_journal_entries(conn)
+        monkeypatch.setattr(journal, "get_session", factory)
+
+        # Written AFTER the rewrite, through the real writer.
+        assert journal.log_entry(
+            "channel", "create", "N1",
+            "Created logo 'B' from http://cdn.invalid/y.png?token=newTOK9",
+        ) is not None
+        assert journal.log_entry("channel", "create", "N2", CLEAN_LOGO) is not None
+
+        assert _extract(journal, "token=t", "C") == "token=t"
+        assert _extract(journal, "series/acctusr/", "/") == "series/acctusr/"
+        assert _extract(journal, "alice:", "@") == "alice:"
+        assert _extract(journal, "token=n", "9") == "token=n"
+        for secret in ("tok1ABC", "sEcReT77", "acctusr", "s3cr3tPW", "newTOK9"):
+            assert journal.get_entries(page=1, page_size=5, search=secret)["count"] == 0
+
+        with engine.connect() as conn:
+            stored = dict(conn.execute(text(
+                "SELECT entity_name, description FROM journal_entries"
+            )).fetchall())
+        assert stored["N1"] == (
+            "Created logo 'B' from http://cdn.invalid/y.png?token=***REDACTED***"
+        )
+        # A clean logo URL is stored and served intact.
+        assert stored["N2"] == CLEAN_LOGO
+        served = journal.get_entries(page=1, page_size=10, search="N2")["results"]
+        assert served[0]["description"] == CLEAN_LOGO
+        # The legacy scheme-less path keeps its host and file, loses the pair.
+        assert "h:8080/series/" in stored["L2"] and "9.mkv" in stored["L2"]
+    finally:
+        engine.dispose()
+
+
+def test_s9_8_write_time_scrub_follows_the_split_policy(monkeypatch, test_engine):
+    from sqlalchemy.orm import sessionmaker
+
+    import journal
+
+    factory = sessionmaker(bind=test_engine, expire_on_commit=False)
+    monkeypatch.setattr(journal, "get_session", factory)
+
+    task_row = journal.log_entry("task", "error", "T", f"Error in T: {CLEAN_LOGO}")
+    failed_row = journal.log_entry(
+        "backup_outbound", "cloud_upload_failed", "Offsite", f"Upload failed: {RAW}",
+    )
+    ordinary = journal.log_entry("channel", "update", "Y", f"Logo '{REGISTERED} Net' at 192.168.1.50")
+    assert journal.log_entries([{
+        "category": "m3u", "action_type": "update", "entity_name": "Z",
+        "description": f"Updated from {CREDENTIAL_URL}",
+    }])
+
+    session = factory()
+    try:
+        stored = {
+            row.entity_name: row.description for row in session.query(JournalEntry).all()
+        }
+    finally:
+        session.close()
+    assert "[URL omitted]" in stored["T"] and "cdn.example.com" not in stored["T"]
+    assert task_row is not None and failed_row is not None and ordinary is not None
+    _assert_clean(stored["Offsite"])
+    assert REGISTERED not in stored["Y"] and "192.168.1.50" in stored["Y"]
+    # Credential-only: every credential goes, the host is kept by design.
+    leaked = [s for s in SECRETS if s in stored["Z"] and s != "prov-f88y317.invalid"]
+    assert leaked == [], stored["Z"]
+    assert stored["Z"].startswith("Updated from http://")
+    assert "prov-f88y317.invalid:8080" in stored["Z"]
+
+
+@pytest.mark.parametrize("text_in, kept", [
+    ("stream h:8080/series/usr/Q9secretVAL/9.mkv", "h:8080/series/"),
+    ("stream provider.invalid/live/usr/Q9secretVAL/1.ts", "provider.invalid/live/"),
+    ("stream http://h:8080/live/usr/Q9secretVAL/1.ts", "http://h:8080/live/"),
+])
+def test_s9_8_credential_only_scrub_catches_xtream_codes_paths(text_in, kept):
+    from log_utils import redact_stored_credentials
+
+    once = redact_stored_credentials(text_in)
+    assert "Q9secretVAL" not in once
+    assert kept in once
+    assert redact_stored_credentials(once) == once
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("source", ["task_dbas_backup", "task_dbas_sync", "task"])
+async def test_s9_10_task_prefixed_notifications_take_the_full_scrub(
+    async_client, test_session, source,
+):
+    from models import notification_is_exception_derived
+
+    assert notification_is_exception_derived("warning", source)
+    test_session.add(Notification(
+        type="warning", source=source, message=f"Upload warning: {CLEAN_LOGO}",
+    ))
+    test_session.commit()
+
+    response = await async_client.get("/api/notifications")
+    assert response.status_code == 200, response.text
+    message = response.json()["notifications"][0]["message"]
+    assert "cdn.example.com" not in message
+    assert "[URL omitted]" in message

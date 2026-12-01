@@ -10,7 +10,7 @@ from sqlalchemy import func, desc
 from sqlalchemy.orm import Session
 
 from database import get_session
-from models import JournalEntry
+from models import JournalEntry, scrub_journal_description
 
 logger = logging.getLogger(__name__)
 
@@ -152,13 +152,17 @@ def _build_journal_entry(
     mutation_source: Optional[str] = None,
     automated_client: Optional[bool] = None,
 ) -> JournalEntry:
+    # The description is scrubbed BEFORE it is stored, with the same split
+    # policy the API response and the legacy rewrite use: the ``search``
+    # filter matches stored text, so a raw credential here could be read back
+    # one character at a time (enhancedchannelmanager-f88y3.17, SEC-9 S9-8).
     return JournalEntry(
         timestamp=datetime.utcnow(),
         category=category,
         action_type=action_type,
         entity_id=entity_id,
         entity_name=entity_name,
-        description=description,
+        description=scrub_journal_description(description, category, action_type),
         before_value=json.dumps(before_value) if before_value else None,
         after_value=json.dumps(after_value) if after_value else None,
         user_initiated=user_initiated,

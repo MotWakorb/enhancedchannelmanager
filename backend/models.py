@@ -121,9 +121,6 @@ class JournalEntry(Base):
         split policy to the rows stored before it, so storage (which the
         ``search`` filter matches) and this response agree.
         """
-        exception_derived = journal_entry_is_exception_derived(
-            self.category, self.action_type
-        )
         return {
             "id": self.id,
             "timestamp": self.timestamp.isoformat() + "Z" if self.timestamp else None,
@@ -131,7 +128,10 @@ class JournalEntry(Base):
             "action_type": self.action_type,
             "entity_id": self.entity_id,
             "entity_name": self.entity_name,
-            "description": _scrub_operator_text(self.description, exception_derived),
+            # Defence in depth: rows are also scrubbed when written (S9-8).
+            "description": scrub_journal_description(
+                self.description, self.category, self.action_type
+            ),
             "before_value": (
                 scrub_stored_error_values(json.loads(self.before_value))
                 if self.before_value else None
@@ -2485,8 +2485,13 @@ def journal_entry_is_exception_derived(category, action_type) -> bool:
 
 def notification_is_exception_derived(notification_type, source) -> bool:
     """Whether a notification's message can quote exception text: a task
-    notification or any ``error`` notification (SEC-9 S9-3)."""
-    return source == "task" or notification_type == "error"
+    notification (``task``, or a ``task_*`` source such as the legacy
+    ``task_dbas_backup`` / ``task_dbas_sync`` warnings) or any ``error``
+    notification (SEC-9 S9-3, S9-10)."""
+    return (
+        (isinstance(source, str) and source.startswith("task"))
+        or notification_type == "error"
+    )
 
 
 def _scrub_operator_text(text, exception_derived: bool):
@@ -2495,6 +2500,18 @@ def _scrub_operator_text(text, exception_derived: bool):
     from log_utils import redact_stored_credentials
 
     return redact_stored_credentials(text)
+
+
+def scrub_journal_description(description, category, action_type):
+    """The journal description policy, one place for every path: the write
+    (``journal._build_journal_entry``), the one-time legacy rewrite and the
+    API response. Full scrub for a row that can quote exception text
+    (:func:`journal_entry_is_exception_derived`), credential-only otherwise.
+    Idempotent, so the response scrub of an already-scrubbed row is a no-op
+    (SEC-9 S9-8)."""
+    return _scrub_operator_text(
+        description, journal_entry_is_exception_derived(category, action_type)
+    )
 
 
 def _scrub_warning_strings(node, scrub=scrub_execution_error_text):

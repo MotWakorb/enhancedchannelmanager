@@ -3512,12 +3512,7 @@ def _migrate_scrub_legacy_journal_entries(
     from datetime import datetime
     from sqlalchemy import text
 
-    from log_utils import redact_stored_credentials
-    from models import (
-        journal_entry_is_exception_derived,
-        scrub_execution_error_text,
-        scrub_stored_error_values,
-    )
+    from models import scrub_journal_description, scrub_stored_error_values
 
     conn.execute(text(
         "CREATE TABLE IF NOT EXISTS ecm_oneshot_migrations ("
@@ -3558,10 +3553,7 @@ def _migrate_scrub_legacy_journal_entries(
         if not rows:
             break
         for row_id, category, action_type, description, before_value, after_value in rows:
-            if journal_entry_is_exception_derived(category, action_type):
-                new_description = scrub_execution_error_text(description)
-            else:
-                new_description = redact_stored_credentials(description)
+            new_description = scrub_journal_description(description, category, action_type)
             new_before = _scrub_json(before_value)
             new_after = _scrub_json(after_value)
             if (new_description, new_before, new_after) != (
