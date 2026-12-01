@@ -1362,7 +1362,9 @@ async def test_partially_applied_invalid_schedule_parameters_abort_before_sync(
     assert mock_run.await_count == 0
     assert execution is not None
     assert execution.success is False
-    assert "invalid literal" in execution.error
+    # The stored error is the safe mapping, never the raw exception text
+    # (enhancedchannelmanager-f88y3.14); the conversion error is in the log.
+    assert execution.error == "ValueError (see the server log for details)"
 
 
 @pytest.mark.asyncio

@@ -172,9 +172,11 @@ async def test_captured_population_order_and_task_reporting(cleanup_db, scenario
     assert result.details["struck_stream_ids"] == [10, 20, 30]
     assert result.details["removed_from_channels"] == removed
     assert result.details["threshold"] == 3
+    # Stored task text carries the exception class only (f88y3.14), never its text.
+    offline = "RuntimeError (see the server log for details)"
     assert result.details.get("errors", []) == (
-        ["Channel one: offline failure", "Channel two: offline failure"] if scenario == "all_failed"
-        else ["Channel two: offline failure"] if scenario == "partial" else []
+        [f"Channel one: {offline}", f"Channel two: {offline}"] if scenario == "all_failed"
+        else [f"Channel two: {offline}"] if scenario == "partial" else []
     )
     assert (task._progress.total, task._progress.success_count, task._progress.failed_count) == (3, removed, failed)
     assert task._progress.status == ("cancelled" if scenario.startswith("cancel") else "completed")
@@ -221,7 +223,9 @@ async def test_late_chunk_failure_rolls_back_all_reset_rows(cleanup_db):
     db.client.get_channels.return_value = {"results": [{"id": 1, "streams": [1]}], "count": 1}
     result = await cleanup.StruckStreamCleanupTask().execute()
     assert not result.success
-    assert "late chunk" in result.error
+    # The stored error names the exception class, not the raw text (f88y3.14).
+    assert "IntegrityError" in result.error
+    assert "late chunk" not in result.error
     assert snapshot(db) == before
     assert db.transactions.count(("reset", "commit")) == 0
     assert db.transactions.count(("reset", "rollback")) == 1
@@ -244,7 +248,8 @@ async def test_file_backed_writer_contention_then_recovery(cleanup_db):
         db.client.update_channel.side_effect = acquire_write_lock
         result = await cleanup.StruckStreamCleanupTask().execute()
         assert not result.success
-        assert "database is locked" in result.error
+        assert "OperationalError" in result.error
+        assert "database is locked" not in result.error
         assert db.transactions.count(("reset", "commit")) == 0
         assert db.transactions.count(("reset", "rollback")) == 1
         assert snapshot(db) == before  # no dirty read of competing transaction

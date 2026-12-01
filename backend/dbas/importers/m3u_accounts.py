@@ -167,7 +167,7 @@ from dbas.restore_contracts import (
     SkipReason,
 )
 from dispatcharr_client import DispatcharrClient
-from log_utils import redact_exception_text
+from log_utils import redact_exception_text, stored_exception_text
 
 logger = logging.getLogger(__name__)
 
@@ -866,7 +866,7 @@ def _failure_reason_for(exc: Exception) -> FailureReason:
     upstream API error. (We inspect the exception's class/short text, never echo
     a credential.)
     """
-    text = str(exc).lower()
+    text = str(exc).lower()  # local-exception-text: classification only; the text is never stored
     if "already exists" in text or "unique" in text or "conflict" in text:
         return FailureReason.CONFLICT
     return FailureReason.UPSTREAM_API_ERROR
@@ -878,12 +878,15 @@ def _sanitize_failure(exc: Exception) -> str:
     An upstream error body can echo the account's server_url; this scrubs any
     line that mentions a known credential marker and falls back to a generic
     message rather than risk leaking a URL/username/password into the report.
+    The text starts from the upstream status and scrubbed body fields, or fixed
+    text, never the raw exception text (enhancedchannelmanager-f88y3.14).
     """
-    text = (str(exc) or "").strip()
+    generic = "Upstream rejected the M3U account creation request."
+    text = stored_exception_text(exc, fallback=generic)
     lowered = text.lower()
     if any(marker in lowered for marker in _CREDENTIAL_MESSAGE_KEYS) or "http" in lowered:
-        return "Upstream rejected the M3U account creation request."
-    return text or "Upstream rejected the M3U account creation request."
+        return generic
+    return text
 
 
 async def import_m3u_accounts(

@@ -11,6 +11,7 @@ from datetime import UTC, datetime
 from typing import Optional
 
 from database import get_session
+from log_utils import redact_exception, stored_exception_text
 from models import StreamStats
 from task_scheduler import TaskScheduler, TaskResult, ScheduleConfig, ScheduleType
 from task_registry import register_task
@@ -272,11 +273,14 @@ class BlackScreenScanTask(TaskScheduler):
             tasks = [scan_one(sid, name, url) for sid, name, url in work_items]
             await asyncio.gather(*tasks)
         except Exception as e:
-            logger.exception("[%s] Black screen scan failed: %s", self.task_id, e)
+            logger.error(
+                "[%s] Black screen scan failed: %s", self.task_id, redact_exception(e)
+            )
+            stored = stored_exception_text(e)
             return TaskResult(
                 success=False,
-                message=f"Black screen scan failed: {e}",
-                error=str(e),
+                message=f"Black screen scan failed: {stored}",
+                error=stored,
                 started_at=started_at,
                 completed_at=datetime.utcnow(),
             )

@@ -10,7 +10,7 @@ from sqlalchemy import func, desc
 from sqlalchemy.orm import Session
 
 from database import get_session
-from models import JournalEntry
+from models import JournalEntry, scrub_journal_description
 
 logger = logging.getLogger(__name__)
 
@@ -152,13 +152,17 @@ def _build_journal_entry(
     mutation_source: Optional[str] = None,
     automated_client: Optional[bool] = None,
 ) -> JournalEntry:
+    # The description is scrubbed BEFORE it is stored, with the same split
+    # policy the API response and the legacy rewrite use: the ``search``
+    # filter matches stored text, so a raw credential here could be read back
+    # one character at a time (enhancedchannelmanager-f88y3.17, SEC-9 S9-8).
     return JournalEntry(
         timestamp=datetime.utcnow(),
         category=category,
         action_type=action_type,
         entity_id=entity_id,
         entity_name=entity_name,
-        description=description,
+        description=scrub_journal_description(description, category, action_type),
         before_value=json.dumps(before_value) if before_value else None,
         after_value=json.dumps(after_value) if after_value else None,
         user_initiated=user_initiated,
@@ -299,23 +303,23 @@ def get_entries(
     Returns:
         Dict with count, page, page_size, total_pages, and results
     """
-    filters_applied = []
-    if category:
-        filters_applied.append(f"category={category}")
-    if action_type:
-        filters_applied.append(f"action={action_type}")
-    if date_from:
-        filters_applied.append(f"from={date_from.isoformat()}")
-    if date_to:
-        filters_applied.append(f"to={date_to.isoformat()}")
-    if search:
-        filters_applied.append(f"search={search!r}")
-    if user_initiated is not None:
-        filters_applied.append(f"user_initiated={user_initiated}")
-    if batch_id:
-        filters_applied.append(f"batch_id={batch_id}")
-    if mutation_source:
-        filters_applied.append(f"mutation_source={mutation_source}")
+    # Filter NAMES only, never their values: ``search`` is caller input that
+    # can be the very credential someone is probing the journal for (CodeQL
+    # py/clear-text-logging-sensitive-data, PR #1130; f88y3.17).
+    filters_applied = [
+        name
+        for name, value in (
+            ("category", category),
+            ("action", action_type),
+            ("from", date_from),
+            ("to", date_to),
+            ("search", search),
+            ("user_initiated", user_initiated is not None or None),
+            ("batch_id", batch_id),
+            ("mutation_source", mutation_source),
+        )
+        if value
+    ]
 
     logger.debug(
         "[JOURNAL] Querying entries: page=%s page_size=%s filters=[%s]",
@@ -335,10 +339,16 @@ def get_entries(
         if date_to:
             query = query.filter(JournalEntry.timestamp <= date_to)
         if search:
-            search_pattern = f"%{search}%"
+            # The term is a literal substring: ``%`` and ``_`` are escaped so
+            # it cannot wildcard-probe stored text character by character
+            # (enhancedchannelmanager-f88y3.17, SEC-9 S9-1).
+            escaped = (
+                search.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+            )
+            search_pattern = f"%{escaped}%"
             query = query.filter(
-                (JournalEntry.entity_name.ilike(search_pattern)) |
-                (JournalEntry.description.ilike(search_pattern))
+                (JournalEntry.entity_name.ilike(search_pattern, escape="\\")) |
+                (JournalEntry.description.ilike(search_pattern, escape="\\"))
             )
         if user_initiated is not None:
             query = query.filter(JournalEntry.user_initiated == user_initiated)
@@ -620,7 +630,13 @@ def purge_old_entries(days: int = 90) -> int:
 
     Returns:
         Number of entries deleted
+
+    Raises:
+        ValueError: ``days`` is below 1, which would delete every row
+            (enhancedchannelmanager-f88y3.19).
     """
+    if not isinstance(days, int) or isinstance(days, bool) or days < 1:
+        raise ValueError("days must be a whole number of at least 1")
     logger.debug("[JOURNAL] Purging journal entries older than %s days", days)
     session: Session = get_session()
     try:

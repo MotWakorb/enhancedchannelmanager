@@ -23,7 +23,12 @@ import journal_residue
 from alert_methods import alert_category_for_task
 from database import get_session
 from log_throttle import should_log
-from log_utils import redact_exception, redact_exception_text, redact_log_diagnostic
+from log_utils import (
+    redact_exception,
+    redact_exception_text,
+    redact_log_diagnostic,
+    stored_exception_text,
+)
 from models import TaskExecution
 from task_registry import get_registry
 from task_scheduler import (
@@ -37,6 +42,17 @@ from task_scheduler import (
 from journal import log_entry
 
 logger = logging.getLogger(__name__)
+
+
+class ScheduleParameterError(ValueError):
+    """A task's ``validate_schedule_parameters`` refused the stored parameters.
+
+    The validators raise fixed refusal text ("rule_ids must be unique",
+    "artifact_path cannot be supplied to a manual run; ..."), which is what
+    the operator has to fix, so the engine stores it on the history row,
+    journal entry and notification. Any other failure stores only
+    ``stored_exception_text`` (enhancedchannelmanager-f88y3.14).
+    """
 
 
 # ---------------------------------------------------------------------------
@@ -1250,7 +1266,15 @@ class TaskEngine:
                         instance, "handle_schedule_validation_error", None
                     )
                     if handler is None:
-                        raise
+                        refusal = ScheduleParameterError(
+                            str(error)  # stored-exception-text: a task's schedule validator raises ECM's own fixed refusal text
+                        )
+                        # A validator's machine code (``error_code``) is what
+                        # the TaskExecution row stores as ``error``.
+                        code = getattr(error, "error_code", None)
+                        if code is not None:
+                            refusal.error_code = code
+                        raise refusal from error
                     return await handler(candidate, error)
                 return None
 
@@ -1606,7 +1630,16 @@ class TaskEngine:
 
         except Exception as e:
             logger.error("[%s] Task execution failed: %s", task_id, redact_exception(e))
-            failure_error = getattr(e, "error_code", str(e))
+            # The journal row, the notification, the TaskExecution row and the
+            # returned result all store this text: the safe mapping, never
+            # ``str(e)`` (f88y3.14). The chain is in the log line above.
+            # A schedule-parameter refusal is ECM's own validator text and is
+            # what the operator must fix, so it is kept.
+            stored = (
+                str(e) if isinstance(e, ScheduleParameterError)  # stored-exception-text: ScheduleParameterError wraps a task validator's fixed refusal text
+                else stored_exception_text(e)
+            )
+            failure_error = getattr(e, "error_code", stored)
 
             # Determine alert category for granular filtering (GH #1026)
             alert_category = alert_category_for_task(task_id)
@@ -1616,11 +1649,11 @@ class TaskEngine:
                 "error",
                 category="task",
                 entity_name=instance.task_name,
-                description=f"Error in {instance.task_name}: {str(e)}",
+                description=f"Error in {instance.task_name}: {stored}",
                 entity_id=execution_id,
                 after_value={
                     "task_id": task_id,
-                    "error": str(e),
+                    "error": stored,
                     "triggered_by": triggered_by,
                 },
                 user_initiated=(triggered_by == "manual"),
@@ -1630,7 +1663,7 @@ class TaskEngine:
             await notify(
                 "error",
                 f"Task Error: {instance.task_name}",
-                f"Task failed with exception: {str(e)}",
+                f"Task failed with exception: {stored}",
                 None,
             )
 
@@ -1657,7 +1690,7 @@ class TaskEngine:
 
             return TaskResult(
                 success=False,
-                message=f"Task execution failed: {str(e)}",
+                message=f"Task execution failed: {stored}",
                 error=failure_error,
                 started_at=datetime.utcnow(),
                 completed_at=datetime.utcnow(),

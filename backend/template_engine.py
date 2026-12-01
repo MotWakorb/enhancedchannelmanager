@@ -273,7 +273,7 @@ class TemplateEngine:
             except safe_regex.PatternTooLongError:
                 return False, {"kind": "regex", "value": value, "error": "pattern too long"}
             except safe_regex.SafeRegexError as err:
-                return False, {"kind": "regex", "value": value, "error": str(err)}
+                return False, {"kind": "regex", "value": value, "error": str(err)}  # stored-exception-text: SafeRegexError is ECM's compile-error text for the operator's own template pattern, never upstream text
             matched = safe_regex.search(compiled, value) is not None
             return matched, {"kind": "regex", "value": value}
 

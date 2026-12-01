@@ -8,6 +8,7 @@ import logging
 from datetime import UTC, datetime
 from typing import Optional
 
+from log_utils import redact_exception, stored_exception_text
 from task_scheduler import TaskScheduler, TaskResult, ScheduleConfig, ScheduleType
 from task_registry import register_task
 
@@ -416,11 +417,11 @@ class StreamProbeTask(TaskScheduler):
             )
 
         except Exception as e:
-            logger.exception("[%s] Stream probe failed: %s", self.task_id, e)
+            logger.error("[%s] Stream probe failed: %s", self.task_id, redact_exception(e))
             return TaskResult(
                 success=False,
-                message=f"Stream probe failed: {str(e)}",
-                error=str(e),
+                message=f"Stream probe failed: {stored_exception_text(e)}",
+                error=stored_exception_text(e),
                 started_at=started_at,
                 completed_at=datetime.utcnow(),
             )

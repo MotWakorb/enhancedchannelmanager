@@ -9,6 +9,7 @@ from typing import Optional
 from fastapi import APIRouter, Query
 
 import journal
+from auth import RequireAdminIfEnabled
 
 logger = logging.getLogger(__name__)
 
@@ -83,7 +84,15 @@ async def get_journal_stats():
 
 
 @router.delete("/purge")
-async def purge_journal_entries(days: int = 90):
+async def purge_journal_entries(
+    # ``days`` below 1 puts the cutoff at or after now and deletes every row.
+    days: int = Query(90, ge=1, description="Delete entries older than this many days (minimum 1)"),
+    # Erasing the audit journal is an admin action; the middleware alone only
+    # checks authentication (enhancedchannelmanager-f88y3.19). The MCP
+    # capability matrix does not list this route, so the sidecar is refused
+    # before this dependency runs.
+    _admin=RequireAdminIfEnabled,
+):
     """Delete journal entries older than the specified number of days."""
     logger.debug("[JOURNAL] DELETE /journal/purge - days=%s", days)
     deleted_count = journal.purge_old_entries(days=days)

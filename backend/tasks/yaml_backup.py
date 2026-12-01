@@ -10,7 +10,7 @@ from datetime import datetime, timezone
 from typing import Optional
 
 from config import CONFIG_DIR
-from log_utils import redact_exception, redact_exception_text
+from log_utils import redact_exception, redact_exception_text, stored_exception_text
 from task_registry import register_task
 from task_scheduler import ScheduleConfig, ScheduleType, TaskResult, TaskScheduler
 
@@ -113,10 +113,18 @@ class YamlBackupTask(TaskScheduler):
             )
         except Exception as e:
             logger.error("[YAML_BACKUP] Backup failed: %s", redact_exception(e))
+            # Stored on the history row: the safe mapping, never ``str(e)``
+            # (f88y3.14), except ECM's own refusal, which names the limit.
+            from routers.backup import BackupNotRestorableError
+
+            stored = (
+                str(e) if isinstance(e, BackupNotRestorableError)  # stored-exception-text: BackupNotRestorableError is fixed text naming the subject and limit (routers/backup.py)
+                else stored_exception_text(e)
+            )
             return TaskResult(
                 success=False,
-                message="Backup failed: %s" % str(e),
-                error=str(e),
+                message="Backup failed: %s" % stored,
+                error=stored,
                 started_at=started_at,
                 completed_at=datetime.now(timezone.utc),
             )

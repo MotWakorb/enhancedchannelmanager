@@ -681,7 +681,7 @@
     {
       "executable": false,
       "path": "backend/cloud_storage/dropbox_adapter.py",
-      "sha256": "3b5b6c6010532181819a30327ef0424e9b22cb2121c6fd17c2ff6ace904f44fc",
+      "sha256": "b2f9b9fe9ecf522797650dd26be57984f2aabd979b7dfbef511f0f3edb4d00b1",
       "type": "file"
     },
     {
@@ -699,7 +699,7 @@
     {
       "executable": false,
       "path": "backend/cloud_storage/onedrive_adapter.py",
-      "sha256": "9b55d3154d5f907132feae78fb752e6274af586ac526867883b9c0c038bf5409",
+      "sha256": "8ed625fc70d78c913b9c5b5a0fbbd560b6771b494398b746cb508e307b53b5c1",
       "type": "file"
     },
     {
@@ -717,7 +717,7 @@
     {
       "executable": false,
       "path": "backend/cloud_storage/upload_security.py",
-      "sha256": "e40fb9ff8c775b01490fe455a9a1c7e47f7ec20a9fb1adc31fd575dc4b7f82b7",
+      "sha256": "e5fc3b4e2026d294c2217e7efcd1a3f82fcf243b65830c0b915c89564b60502f",
       "type": "file"
     },
     {
@@ -771,7 +771,7 @@
     {
       "executable": false,
       "path": "backend/database.py",
-      "sha256": "1b86c1a5dd55c8cc18ae6888b25e16b1242659901b1c0953c4a8ec82788ee079",
+      "sha256": "f0b2c44cbc9e6bfe6b281e5a96af6e0a96d8c42c52f11a3c099a6ea2536186b2",
       "type": "file"
     },
     {
@@ -816,7 +816,7 @@
     {
       "executable": false,
       "path": "backend/dbas/custom_stream_fallback.py",
-      "sha256": "32bf1d6f07c8a37bbbd2060cb2b948337adf1b2d8fd17c1d678f6d4613ba3164",
+      "sha256": "d59cb774b16d077853213d040bd5cae7dbd78f658c6162dbe3ffcc2319869d14",
       "type": "file"
     },
     {
@@ -840,7 +840,7 @@
     {
       "executable": false,
       "path": "backend/dbas/importers/channels.py",
-      "sha256": "47019bb5c60c784e8f2bca4b9133695fcb530e06714886a4cbaf9b410f07afb1",
+      "sha256": "835bdc8c6b5ee780d82184b62e431023df12844da8b0fd2ab9f7f1d578960e97",
       "type": "file"
     },
     {
@@ -852,37 +852,37 @@
     {
       "executable": false,
       "path": "backend/dbas/importers/epg_sources.py",
-      "sha256": "fc2fc1dc3b50f97029610849896128e9ba916d9cbb3eb0da008b03441d91a512",
+      "sha256": "a5cca0f8c5dfae2398b30862138dc7fcba55b1969dd43135c5cad4c444252b21",
       "type": "file"
     },
     {
       "executable": false,
       "path": "backend/dbas/importers/groups_profiles.py",
-      "sha256": "b271eaff4e160e5dd1b11ee802d93cfd6a25e536397d39c082e7e382e20547e0",
+      "sha256": "77925c47c21be34b836eddb4a7f1ec15655f27e3969ebe797a638d2bdde8db79",
       "type": "file"
     },
     {
       "executable": false,
       "path": "backend/dbas/importers/logos.py",
-      "sha256": "f40808eb4ca7eef9fe9423e11821e0bccb831a1f259854447265d5a8482fcfad",
+      "sha256": "3a6928cd330c74592db95dc673413a0f5af14972ec30beb43945259cf4b9f19a",
       "type": "file"
     },
     {
       "executable": false,
       "path": "backend/dbas/importers/m3u_accounts.py",
-      "sha256": "4a8016b5e813238123eba81fe325baca73378dbff60c19eaacd1e7fc7cdf2313",
+      "sha256": "d8467ddce73204e053f124ad82f7eb8c4c162dffd4f070ee4bccc944513db63b",
       "type": "file"
     },
     {
       "executable": false,
       "path": "backend/dbas/importers/settings_agents.py",
-      "sha256": "e35b014af72f1ba76a7d8f295e8e6c9c0d38338e5e92cc0f8c3449989bad1a97",
+      "sha256": "97b45590c1fe1963ac44bc9df39126964d3cdd11756b1ac6d73512fff7f7ef1d",
       "type": "file"
     },
     {
       "executable": false,
       "path": "backend/dbas/importers/users.py",
-      "sha256": "d9f52964754679e62f620e7da116ecd1b00bffbedf9daaa8beff9ce0fcdf4972",
+      "sha256": "a99a9eafd13ee2a53be8489ef2e3d8336b1e7cafa2aff017af1d166f08ea5f16",
       "type": "file"
     },
     {
@@ -990,7 +990,7 @@
     {
       "executable": false,
       "path": "backend/journal.py",
-      "sha256": "4ab8bfb68c81e1ce07c708bf0044306d2c4777dbea396bf87221196ffe8f84e2",
+      "sha256": "1dee05f0e99887df2ce0d2ca013f5794b1503c87672c18a958af8c09b3e14c7e",
       "type": "file"
     },
     {
@@ -1008,7 +1008,7 @@
     {
       "executable": false,
       "path": "backend/log_utils.py",
-      "sha256": "348aefa8f22f409a5a45a75bf01d2e16435adda26009879671b84cb97becf70f",
+      "sha256": "b2e8444f50e696c988cbd4dcfe5ecf09bcfdaa1612654745f35a1e85027591a5",
       "type": "file"
     },
     {
@@ -1032,7 +1032,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "2d65f815ea2f8242e9b4aad6ee4e3912bc7958916f6593e3412117854c37db67",
+      "sha256": "a8d7d2fd035f30d26e5b515d559830dffe6c4f2d0bd0c0c1934c43f15a70b559",
       "type": "file"
     },
     {
@@ -1050,7 +1050,7 @@
     {
       "executable": false,
       "path": "backend/models.py",
-      "sha256": "a0ccec87902e9bc02b382d4d170d6491ad8573142700ef2a4cb8e3ca668db8ec",
+      "sha256": "e42fd2ef76cd45a3ff5a03e504e4f02bd0391c190079ebed6c3e1343f7dcae94",
       "type": "file"
     },
     {
@@ -1176,13 +1176,13 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "b6d721c9976fde8c07fa04864d429b1dbcb252edbf98b994045f6ac22532792d",
+      "sha256": "9cc2e23b4634708a8931ba9b7182581f405a8f8150e8d28915f92bb624f4705f",
       "type": "file"
     },
     {
       "executable": false,
       "path": "backend/routers/channel_groups.py",
-      "sha256": "e3d82d08cadebc683003225e774fbf68e6c67b861f821064b1f45ddab8e9f578",
+      "sha256": "e6dc82a3867e21079a662e12e5b3d4b11e2302dd4e902467a25ce0812bf6604e",
       "type": "file"
     },
     {
@@ -1200,7 +1200,7 @@
     {
       "executable": false,
       "path": "backend/routers/channels.py",
-      "sha256": "e9fde7181e5d3ce1ada897d45bb8ab69722c570e33a9babb77ce5f7247480b17",
+      "sha256": "49e6a3bfc8ddcc13836f6fe8fec8c4fedcf81aa8d61494f1592ae1cbf36b4fa9",
       "type": "file"
     },
     {
@@ -1224,13 +1224,13 @@
     {
       "executable": false,
       "path": "backend/routers/emby.py",
-      "sha256": "fc7fdbcd55dd72a652d2ec02f8555d975c1c6fde284a7587b1302013d0eb976c",
+      "sha256": "299546672033c59a94d5dd97a59e7d6dca18fbfd83a48747759b4847f2e289c5",
       "type": "file"
     },
     {
       "executable": false,
       "path": "backend/routers/epg.py",
-      "sha256": "5d5fe5317c2178fe8b37600200606d7402cfbfe5cf7a2a9db4dadccf51716c6c",
+      "sha256": "c87d3d748758c1bda56344a1ca02923376a51503dc41dc3cf253a43cc69f1233",
       "type": "file"
     },
     {
@@ -1260,7 +1260,7 @@
     {
       "executable": false,
       "path": "backend/routers/journal.py",
-      "sha256": "fb40c71c82e2fce70aaf306214f4800f417e64620b0e3e8f018f48a37ee40048",
+      "sha256": "8586b9bb7a578c867532f5bf9acfc7db176a54d8815d3d8d4d1394179056b15e",
       "type": "file"
     },
     {
@@ -1278,7 +1278,7 @@
     {
       "executable": false,
       "path": "backend/routers/normalization.py",
-      "sha256": "a643bb8f1be9d81ae5cc10b6fe8237f30f576dd4e1f5a74e4d63d7341a47a741",
+      "sha256": "777df67f382a116713c763e296963bddb82fa5793b906deb2bf64e83fb076400",
       "type": "file"
     },
     {
@@ -1290,7 +1290,7 @@
     {
       "executable": false,
       "path": "backend/routers/profile_conflict_reviews.py",
-      "sha256": "e45dfd0ba7e6376b4e7ff6a409a41057a95d1e7efe763c91b799996ab1742409",
+      "sha256": "1a81dc4ae308afda2078865051b27e19e0316f48c2d550a83a9b0bc04320e4b0",
       "type": "file"
     },
     {
@@ -1554,7 +1554,7 @@
     {
       "executable": false,
       "path": "backend/services/profile_conflict_review.py",
-      "sha256": "9d6fd0d31d63337e2373cbc536b4ecf3ddaa2a799c0895150a6885b13bc4e037",
+      "sha256": "64297b90d2250780d155a606718395834369e9a476bb01c6a745baa23906d6e3",
       "type": "file"
     },
     {
@@ -1584,7 +1584,7 @@
     {
       "executable": false,
       "path": "backend/stream_prober.py",
-      "sha256": "0a61efdaf7f9c6bb62bf57b4ea28fa22d76135a3c5fc45a3e1aaa1b7d1f550a2",
+      "sha256": "b101e97da49db657b14526ada5acc4b9ae6b43de85e243703f9b3ce992fc710f",
       "type": "file"
     },
     {
@@ -1596,7 +1596,7 @@
     {
       "executable": false,
       "path": "backend/task_engine.py",
-      "sha256": "f779f85d920c0a0eb4b60217ccf301773da0d7b7f1fe79c1a178db6a05861a43",
+      "sha256": "679d0989936a10e15a80ee9eda9b2717d62495fb79b15e68d246ab24401830ee",
       "type": "file"
     },
     {
@@ -1608,7 +1608,7 @@
     {
       "executable": false,
       "path": "backend/task_scheduler.py",
-      "sha256": "abdf908dd23cfb649267e1a76cd45aa4fc3beb4075604791f965950234ddf5aa",
+      "sha256": "446011f05a48c228990532b84dc04481ffc3c9609c6707987942d3c2710899c3",
       "type": "file"
     },
     {
@@ -1620,37 +1620,37 @@
     {
       "executable": false,
       "path": "backend/tasks/black_screen_scan.py",
-      "sha256": "348f2fc43b21e3c585922fb581dd6fccc84219e15413bc6c1b4a95b554152371",
+      "sha256": "b9fff922aa556a9af0b15ea919b940fe6c42fe60ad599ea87f005cb6b288d758",
       "type": "file"
     },
     {
       "executable": false,
       "path": "backend/tasks/channel_pipeline.py",
-      "sha256": "aa969ee59712c3437ecfa80a63b3ee44dead2dd61f9077c353439b6d2ac5e6b1",
+      "sha256": "c8648cba1b222e924470a824adb19e0fff655c5a4595fc0d692a39c012074b93",
       "type": "file"
     },
     {
       "executable": false,
       "path": "backend/tasks/cleanup.py",
-      "sha256": "ea6cb27d366eec6a5785137ec1251c48829a0491d57a203950381bb5c70bc3ff",
+      "sha256": "a5d9b6c03f928561067f037b6004782ef445b31286a08197f6bf9d97cdcf3f59",
       "type": "file"
     },
     {
       "executable": false,
       "path": "backend/tasks/dbas_backup.py",
-      "sha256": "833dcff863eafaf05b84aa02d7f2985eaf8d1cd812ddbf11fa93da33bdfee145",
+      "sha256": "7a6b91dbbbc9b3bae3ab2194c518ef8e1b3e5cc643a3e9253ac386a69ae2f068",
       "type": "file"
     },
     {
       "executable": false,
       "path": "backend/tasks/dbas_restore.py",
-      "sha256": "b69694639a8a980d10f2097148f918b69bff00901f8794d880e12e1515e6a267",
+      "sha256": "b8c47aadd95b83397ff995f7c4b3c9df2b232d5485057e7fcd3fe5f089c0917d",
       "type": "file"
     },
     {
       "executable": false,
       "path": "backend/tasks/dbas_sync.py",
-      "sha256": "0b88d056f7431c391422b0b03205f2952af448754a58fb81e57845071f2718a1",
+      "sha256": "e25ea5c45661cf16dfe1935087a508ab8b2acdc94c816d2d0ee0a3a032c1e51a",
       "type": "file"
     },
     {
@@ -1668,7 +1668,7 @@
     {
       "executable": false,
       "path": "backend/tasks/dummy_epg_refresh.py",
-      "sha256": "00957cbc5e6f0b08681fc7863ce845797186686a573636eb99e3761f882944b5",
+      "sha256": "ad33e771545a7f02130488371b65aa5aa503a06f0d7631b79cf291facdc6d45f",
       "type": "file"
     },
     {
@@ -1680,43 +1680,43 @@
     {
       "executable": false,
       "path": "backend/tasks/epg_refresh.py",
-      "sha256": "847a37f8eda8f960bf673bcb9c1ab709b255c0a15aed49d9164500e8ea3782e5",
+      "sha256": "c49c959614989335d544919ba3f0eef59f6a154f779ce900ef7c96d7e32af5ca",
       "type": "file"
     },
     {
       "executable": false,
       "path": "backend/tasks/failed_stream_reprobe.py",
-      "sha256": "0f1ddf7e6578ec2f2ac8553526b0469ea20409edb9991dfb34cf62685d09385f",
+      "sha256": "ea43680b8b0ee2b992abd57cf2cbb971e256e3c20e8ed29873c0a97eddc421fa",
       "type": "file"
     },
     {
       "executable": false,
       "path": "backend/tasks/journal_noise_purge.py",
-      "sha256": "24858756f9147ef555d42b6650e21a0d2b469a1e835f1dbd47a067725c61a7a7",
+      "sha256": "1625a0c59136e524a2657c986b917f3e18de1db0ea472bf827d21ade1ed67d36",
       "type": "file"
     },
     {
       "executable": false,
       "path": "backend/tasks/m3u_change_monitor.py",
-      "sha256": "542f5736ef3aa789c25df0f5871154d1fd31ee0138ab820d9e38c94e784f0c39",
+      "sha256": "48b7460fb0a69323a5c82a066b79ef45990abe8d9ec8aacae1d1be1c83066936",
       "type": "file"
     },
     {
       "executable": false,
       "path": "backend/tasks/m3u_digest.py",
-      "sha256": "8ceef8343318857d4f8a61b3a1a6f36c99511bd405c027cb3a411d1fc3db994d",
+      "sha256": "cff875aee6a7f75197d9a9341fbd85ab51993ebec24bfe7c992d2c0bf0f374ea",
       "type": "file"
     },
     {
       "executable": false,
       "path": "backend/tasks/m3u_refresh.py",
-      "sha256": "db6cdd5c9a9b61dd9b46395c3714c75d878992dd88cf1bf22a0fd7971bb0f5fb",
+      "sha256": "d641b06185cfe1378173fae2aae198e35e0434b725f5a6a4aa19f1faddb1209c",
       "type": "file"
     },
     {
       "executable": false,
       "path": "backend/tasks/popularity_calculation.py",
-      "sha256": "246cc4b6e3d7f4f79d445a291f1dc65afa30d982d93e3b8ab2b71e1def9cbfad",
+      "sha256": "4e0c0a45c39ad757866f732db52a3dceb64add4c11789efe438c12a3c0a09916",
       "type": "file"
     },
     {
@@ -1728,31 +1728,31 @@
     {
       "executable": false,
       "path": "backend/tasks/stats_v2_rollup.py",
-      "sha256": "037801e165fb6c28c3a123af54aaa1dab457d07bf6b5d79ac4fde45fd85c538a",
+      "sha256": "cabfbb3cef3b9c67e6c26bd5505f62092cb98fec1585a0ebbc6fb863dd566d2d",
       "type": "file"
     },
     {
       "executable": false,
       "path": "backend/tasks/stream_probe.py",
-      "sha256": "e776287370dc4e91f118c5ac81f5c8f9020f5de048096cd7b800bda1b0a81d62",
+      "sha256": "aee1af454d4fe06f0edfab008e76e44079747a6003b8545a0ecf31c12996434f",
       "type": "file"
     },
     {
       "executable": false,
       "path": "backend/tasks/struck_stream_cleanup.py",
-      "sha256": "3162b9a63e82fe46c6f7a737cadec2e081ae59394e567899b2956891392ce599",
+      "sha256": "35ff0d1af508e7e34d92d574dfb3b32ad551624a267937a49c7c31e8ea36f926",
       "type": "file"
     },
     {
       "executable": false,
       "path": "backend/tasks/yaml_backup.py",
-      "sha256": "d9b8c17ad2770256aeeeb341592a5776c489b730a93023fc514417bfdd1e62b1",
+      "sha256": "32d9e884f8724445d6f0980cef927f8fb697682f47c01d2006319b3d99a0be8f",
       "type": "file"
     },
     {
       "executable": false,
       "path": "backend/template_engine.py",
-      "sha256": "2ca30ebdcad72c0e7399140e3b819cc1aa4516c835c8123166b112f3a54ed3a6",
+      "sha256": "41fbd974f8d89a881525ea9b34a5a31c9b2ec49729ea925e1d4788b96cc785c7",
       "type": "file"
     },
     {
@@ -1884,7 +1884,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "53a65224e3a45190e1ff8de7c9314d6c250c45035c68791c8e7f7edf9101aaf4",
+      "sha256": "79f2b89a1f0accf505bc92926a2cb76ac537fc0ad93c7a875f04134648c89c12",
       "type": "file"
     },
     {
@@ -4782,7 +4782,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/tabs/JournalTab.actionTypeLabels.test.tsx",
-      "sha256": "b8398403a808831ca3c2da23a5bf3ee5652569149bf2c21262fb37c9322eae1e",
+      "sha256": "b5bf1ec76f8493a8f5da0807f734e0f8207c3598cdd503d80329d726efc56192",
       "type": "file"
     },
     {
@@ -4794,13 +4794,13 @@
     {
       "executable": false,
       "path": "frontend/src/components/tabs/JournalTab.test.tsx",
-      "sha256": "fcb2a0d0932d7afbfdb8eacdeec2c6c6beb1f0868503057529a33058204243cf",
+      "sha256": "a8f62156c2d91cfaa9bca314e7c677ecc9d9f2e4e14099bd899d84b5be4d6aeb",
       "type": "file"
     },
     {
       "executable": false,
       "path": "frontend/src/components/tabs/JournalTab.tsx",
-      "sha256": "6736700cf1b44e282f52987961a40d77118f316c5d69b7522bb43c4d6b7c1e2d",
+      "sha256": "e0b2d86154594f331c0e13b9ce0a1c9f6c751bae51b85f74d77ee82323c53d55",
       "type": "file"
     },
     {
@@ -8504,5 +8504,66 @@
     "previous_manifest_sha256": "672a53a6d72580e621ed66fada8a6d8d3646b3d1e0f635893118712971505620",
     "scope": "pip removed from the ECM and MCP runtime images (setuptools CVE-2025-47273; enhancedchannelmanager-f88y3.6, enhancedchannelmanager-d7c7f): the MCP image removes the base image's pip 25.0.1 and the ensurepip seed wheel after its pip install (mcp-server/Dockerfile); the Route53 provider's missing-boto3 error no longer suggests pip install, since operators cannot pip install inside the container (backend/tls/dns_providers); the version touchpoints move; the root Dockerfile, the Alpine candidate Dockerfile, the base and MCP supply-chain verifiers, the SBOM generator, the docs, the CHANGELOG and the SBOM are outside the inventoried trees.",
     "version": "0.18.2-0133"
+  },
+  "stored_text_redaction_update": {
+    "added_files": [],
+    "base_commit": "455d77f3a8086f8f009a665c2137461540063917",
+    "bead": "enhancedchannelmanager-f88y3.14",
+    "changed_files": {
+      "backend/cloud_storage/dropbox_adapter.py": "3b5b6c6010532181819a30327ef0424e9b22cb2121c6fd17c2ff6ace904f44fc",
+      "backend/cloud_storage/onedrive_adapter.py": "9b55d3154d5f907132feae78fb752e6274af586ac526867883b9c0c038bf5409",
+      "backend/cloud_storage/upload_security.py": "e40fb9ff8c775b01490fe455a9a1c7e47f7ec20a9fb1adc31fd575dc4b7f82b7",
+      "backend/database.py": "1b86c1a5dd55c8cc18ae6888b25e16b1242659901b1c0953c4a8ec82788ee079",
+      "backend/dbas/custom_stream_fallback.py": "32bf1d6f07c8a37bbbd2060cb2b948337adf1b2d8fd17c1d678f6d4613ba3164",
+      "backend/dbas/importers/channels.py": "47019bb5c60c784e8f2bca4b9133695fcb530e06714886a4cbaf9b410f07afb1",
+      "backend/dbas/importers/epg_sources.py": "fc2fc1dc3b50f97029610849896128e9ba916d9cbb3eb0da008b03441d91a512",
+      "backend/dbas/importers/groups_profiles.py": "b271eaff4e160e5dd1b11ee802d93cfd6a25e536397d39c082e7e382e20547e0",
+      "backend/dbas/importers/logos.py": "f40808eb4ca7eef9fe9423e11821e0bccb831a1f259854447265d5a8482fcfad",
+      "backend/dbas/importers/m3u_accounts.py": "4a8016b5e813238123eba81fe325baca73378dbff60c19eaacd1e7fc7cdf2313",
+      "backend/dbas/importers/settings_agents.py": "e35b014af72f1ba76a7d8f295e8e6c9c0d38338e5e92cc0f8c3449989bad1a97",
+      "backend/dbas/importers/users.py": "d9f52964754679e62f620e7da116ecd1b00bffbedf9daaa8beff9ce0fcdf4972",
+      "backend/journal.py": "4ab8bfb68c81e1ce07c708bf0044306d2c4777dbea396bf87221196ffe8f84e2",
+      "backend/log_utils.py": "348aefa8f22f409a5a45a75bf01d2e16435adda26009879671b84cb97becf70f",
+      "backend/main.py": "2d65f815ea2f8242e9b4aad6ee4e3912bc7958916f6593e3412117854c37db67",
+      "backend/models.py": "a0ccec87902e9bc02b382d4d170d6491ad8573142700ef2a4cb8e3ca668db8ec",
+      "backend/routers/backup.py": "b6d721c9976fde8c07fa04864d429b1dbcb252edbf98b994045f6ac22532792d",
+      "backend/routers/channel_groups.py": "e3d82d08cadebc683003225e774fbf68e6c67b861f821064b1f45ddab8e9f578",
+      "backend/routers/channels.py": "e9fde7181e5d3ce1ada897d45bb8ab69722c570e33a9babb77ce5f7247480b17",
+      "backend/routers/emby.py": "fc7fdbcd55dd72a652d2ec02f8555d975c1c6fde284a7587b1302013d0eb976c",
+      "backend/routers/epg.py": "5d5fe5317c2178fe8b37600200606d7402cfbfe5cf7a2a9db4dadccf51716c6c",
+      "backend/routers/journal.py": "fb40c71c82e2fce70aaf306214f4800f417e64620b0e3e8f018f48a37ee40048",
+      "backend/routers/normalization.py": "a643bb8f1be9d81ae5cc10b6fe8237f30f576dd4e1f5a74e4d63d7341a47a741",
+      "backend/routers/profile_conflict_reviews.py": "e45dfd0ba7e6376b4e7ff6a409a41057a95d1e7efe763c91b799996ab1742409",
+      "backend/services/profile_conflict_review.py": "9d6fd0d31d63337e2373cbc536b4ecf3ddaa2a799c0895150a6885b13bc4e037",
+      "backend/stream_prober.py": "0a61efdaf7f9c6bb62bf57b4ea28fa22d76135a3c5fc45a3e1aaa1b7d1f550a2",
+      "backend/task_engine.py": "f779f85d920c0a0eb4b60217ccf301773da0d7b7f1fe79c1a178db6a05861a43",
+      "backend/task_scheduler.py": "abdf908dd23cfb649267e1a76cd45aa4fc3beb4075604791f965950234ddf5aa",
+      "backend/tasks/black_screen_scan.py": "348f2fc43b21e3c585922fb581dd6fccc84219e15413bc6c1b4a95b554152371",
+      "backend/tasks/channel_pipeline.py": "aa969ee59712c3437ecfa80a63b3ee44dead2dd61f9077c353439b6d2ac5e6b1",
+      "backend/tasks/cleanup.py": "ea6cb27d366eec6a5785137ec1251c48829a0491d57a203950381bb5c70bc3ff",
+      "backend/tasks/dbas_backup.py": "833dcff863eafaf05b84aa02d7f2985eaf8d1cd812ddbf11fa93da33bdfee145",
+      "backend/tasks/dbas_restore.py": "b69694639a8a980d10f2097148f918b69bff00901f8794d880e12e1515e6a267",
+      "backend/tasks/dbas_sync.py": "0b88d056f7431c391422b0b03205f2952af448754a58fb81e57845071f2718a1",
+      "backend/tasks/dummy_epg_refresh.py": "00957cbc5e6f0b08681fc7863ce845797186686a573636eb99e3761f882944b5",
+      "backend/tasks/epg_refresh.py": "847a37f8eda8f960bf673bcb9c1ab709b255c0a15aed49d9164500e8ea3782e5",
+      "backend/tasks/failed_stream_reprobe.py": "0f1ddf7e6578ec2f2ac8553526b0469ea20409edb9991dfb34cf62685d09385f",
+      "backend/tasks/journal_noise_purge.py": "24858756f9147ef555d42b6650e21a0d2b469a1e835f1dbd47a067725c61a7a7",
+      "backend/tasks/m3u_change_monitor.py": "542f5736ef3aa789c25df0f5871154d1fd31ee0138ab820d9e38c94e784f0c39",
+      "backend/tasks/m3u_digest.py": "8ceef8343318857d4f8a61b3a1a6f36c99511bd405c027cb3a411d1fc3db994d",
+      "backend/tasks/m3u_refresh.py": "db6cdd5c9a9b61dd9b46395c3714c75d878992dd88cf1bf22a0fd7971bb0f5fb",
+      "backend/tasks/popularity_calculation.py": "246cc4b6e3d7f4f79d445a291f1dc65afa30d982d93e3b8ab2b71e1def9cbfad",
+      "backend/tasks/stats_v2_rollup.py": "037801e165fb6c28c3a123af54aaa1dab457d07bf6b5d79ac4fde45fd85c538a",
+      "backend/tasks/stream_probe.py": "e776287370dc4e91f118c5ac81f5c8f9020f5de048096cd7b800bda1b0a81d62",
+      "backend/tasks/struck_stream_cleanup.py": "3162b9a63e82fe46c6f7a737cadec2e081ae59394e567899b2956891392ce599",
+      "backend/tasks/yaml_backup.py": "d9b8c17ad2770256aeeeb341592a5776c489b730a93023fc514417bfdd1e62b1",
+      "backend/template_engine.py": "2ca30ebdcad72c0e7399140e3b819cc1aa4516c835c8123166b112f3a54ed3a6",
+      "frontend/package.json": "53a65224e3a45190e1ff8de7c9314d6c250c45035c68791c8e7f7edf9101aaf4",
+      "frontend/src/components/tabs/JournalTab.actionTypeLabels.test.tsx": "b8398403a808831ca3c2da23a5bf3ee5652569149bf2c21262fb37c9322eae1e",
+      "frontend/src/components/tabs/JournalTab.test.tsx": "fcb2a0d0932d7afbfdb8eacdeec2c6c6beb1f0868503057529a33058204243cf",
+      "frontend/src/components/tabs/JournalTab.tsx": "6736700cf1b44e282f52987961a40d77118f316c5d69b7522bb43c4d6b7c1e2d"
+    },
+    "previous_manifest_sha256": "a45e4a04d9f065a12c4657d362a5e3d75ffa88bcae8d8b4a08bd158ef717c735",
+    "scope": "No raw exception text in stored task history, the journal and notifications, and a journal purge admin gate (enhancedchannelmanager-f88y3.14, enhancedchannelmanager-f88y3.17, enhancedchannelmanager-f88y3.19): the task engine, task modules, task scheduler, routers, DBAS importers, cloud-storage adapters and stream prober store scrubbed exception text instead of raw text; DELETE /api/journal/purge requires an admin and a purge window of at least one day (backend/routers/journal.py, backend/journal.py); the Journal tab hides the purge control from non-admins (frontend/src/components/tabs/JournalTab.tsx); the version touchpoints move; the tests, the CHANGELOG and the SBOM are outside the inventoried trees or unaffected.",
+    "version": "0.18.2-0134"
   }
 }

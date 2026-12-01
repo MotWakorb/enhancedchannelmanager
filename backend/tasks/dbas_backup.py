@@ -131,8 +131,14 @@ import journal
 import journal_residue
 import observability
 from dbas import artifact_crypto, retention
-from log_utils import redact_exception, redact_exception_text
+from log_utils import (
+    redact_exception,
+    redact_exception_text,
+    redact_log_diagnostic,
+    stored_exception_text,
+)
 from routers.backup import (
+    BackupNotRestorableError,
     build_backup_artifact,
     verify_artifact_sha256,
 )
@@ -629,10 +635,17 @@ class DbasBackupTask(TaskScheduler):
         except Exception as e:
             logger.error("[DBAS_BACKUP] Backup build failed: %s", redact_exception(e))
             _bump_metric("failed")
+            # Stored on the history row: the safe mapping, never ``str(e)``
+            # (f88y3.14). The one exception is ECM's own refusal, whose text
+            # names the refused category and is what the operator acts on.
+            stored = (
+                str(e) if isinstance(e, BackupNotRestorableError)  # stored-exception-text: BackupNotRestorableError is fixed text naming the category and limit (routers/backup.py)
+                else stored_exception_text(e)
+            )
             return TaskResult(
                 success=False,
-                message="DBAS backup build failed: %s" % str(e),
-                error=str(e),
+                message="DBAS backup build failed: %s" % stored,
+                error=stored,
                 started_at=started_at,
                 completed_at=datetime.now(timezone.utc),
                 failed_count=1,
@@ -943,12 +956,12 @@ class DbasBackupTask(TaskScheduler):
             sidecar_res = await adapter.upload(Path(artifact.sidecar_path), sidecar_remote)
         except Exception as e:  # adapter construction / unexpected error
             # SEC-2: mask credential-shaped material before the raw exception
-            # text reaches the journal / notification. This is the one
-            # credential-adjacent surface in the task that bypasses the
-            # adapter-level masking (adapter-returned `error` fields are already
-            # masked at source), so mask it here.
+            # text reaches the journal / notification. ``redact_secrets``
+            # masks keys and tokens; ``redact_log_diagnostic`` then removes
+            # registered secrets and URL credentials, which it does not
+            # (f88y3.14 S8-3).
             reason = "upload to target '%s' raised: %s" % (
-                target_name, redact_secrets(str(e)),
+                target_name, redact_log_diagnostic(redact_secrets(str(e))),
             )
             await self._fail_target(target_id, target_name, reason, provider=provider)
             _bump_upload_metric(provider, "failed")
@@ -963,7 +976,14 @@ class DbasBackupTask(TaskScheduler):
         _bump_upload_metric(provider, "success" if ok else "failed")
 
         if not ok:
-            err = zip_res.error or sidecar_res.error or "unknown upload error"
+            # An adapter's ``error`` is not uniformly safe: Dropbox and OneDrive
+            # now return provider_error_text, but S3, Google Drive and WebDAV
+            # return ``redact_secrets(str(e))``, which keeps registered secrets
+            # and URL credentials. Scrub again before the journal row and the
+            # notification store it (f88y3.14 S8-3).
+            err = redact_log_diagnostic(
+                zip_res.error or sidecar_res.error or "unknown upload error"
+            )
             reason = "upload to target '%s' failed: %s" % (target_name, err)
             await self._fail_target(target_id, target_name, reason, provider=provider)
             return {"target_id": target_id, "success": False, "reason": reason}
@@ -1090,8 +1110,9 @@ class DbasBackupTask(TaskScheduler):
         """Non-silent per-target failure: WARN + journal + notification."""
         msg = "DBAS backup upload to target id=%s failed — %s" % (target_id, reason)
         # The logger receives ONLY the safe target id, never `reason`/`msg`:
-        # `reason` can carry a masked-but-credential-derived adapter error or a
-        # masked SDK-exception string. The masked detail still reaches the
+        # `reason` can carry an adapter error or SDK-exception string, scrubbed
+        # by the caller (provider_error_text in the Dropbox/OneDrive adapters,
+        # redact_log_diagnostic in _upload_one_target). That detail reaches the
         # operator via the journal description and the notification message
         # below (non-logging sinks that are stored/displayed, not logged).
         #

@@ -15,6 +15,7 @@ import hashlib
 import json
 import logging
 import os
+import re
 import stat
 import threading
 import traceback
@@ -238,6 +239,60 @@ def redact_log_diagnostic(value: str) -> str:
         return "***REDACTED***"
 
 
+def redact_stored_credentials(value):
+    """Remove credentials from stored operator-facing text, keeping the rest.
+
+    For a journal description or notification message that ECM wrote itself
+    (not exception text): ``redact_secrets``, then the URL credential rules
+    (userinfo, Xtream Codes path pair, credential-named query values), then
+    the registered-value sweep for spellings of at least
+    ``_MIN_LITERAL_SWEEP_LENGTH`` characters. A clean URL's host and path and
+    a bare IP stay, unlike :func:`redact_log_diagnostic`
+    (enhancedchannelmanager-f88y3.17, SEC-9 S9-3). Idempotent; anything that
+    is not a non-empty string is returned as is; a failure withholds the text.
+
+    The sweep is a substring replace: a registered value that is also an
+    ordinary token (a numeric Xtream Codes username equal to a channel number)
+    is masked there too. Whole-token matching would not avoid that case, so
+    it is accepted.
+    """
+    if not isinstance(value, str) or not value:
+        return value
+    try:
+        from obfuscate import _MIN_LITERAL_SWEEP_LENGTH
+
+        redacted = _redact_persistent_string(value, _MIN_LITERAL_SWEEP_LENGTH)
+        # A scheme-less Xtream Codes path (``host:port/series/<user>/<pass>/...``)
+        # is invisible to the URL rules, which need a scheme. Here only the
+        # credential pair is masked, so the host and file stay (SEC-9 S9-8).
+        # A token with a scheme was already handled by the URL rules and is
+        # left as it is.
+        return _URL_TOKEN_RE.sub(_mask_schemeless_xc_pair, redacted)
+    except Exception:  # noqa: BLE001 - fail closed, never return the raw text
+        return "***REDACTED***"
+
+
+# Linear by construction (CodeQL py/polynomial-redos, PR #1130). The rule this
+# replaces, ``dispatcharr_client._DETAIL_XC_PATH_RE``, opens with an unanchored
+# ``[^\s"'<>]*`` before a literal, so every start position in a long run of
+# non-delimiters rescanned the run: quadratic, about 4 s for 50,000 ``!``.
+# Here the text is split into delimiter-free tokens by one greedy class that
+# cannot backtrack (the character after a match is a delimiter or the end),
+# and the pair rule runs inside a token only, starting at a literal ``/``
+# with each segment bounded by the next ``/``.
+_URL_TOKEN_RE = re.compile(r"[^\s\"'<>]+")
+_XC_PAIR_RE = re.compile(
+    r"/(live|movie|series|timeshift)/[^/\s\"'<>]+/[^/\s\"'<>]+", re.IGNORECASE
+)
+
+
+def _mask_schemeless_xc_pair(match) -> str:
+    token = match.group(0)
+    if "://" in token or "/" not in token:
+        return token
+    return _XC_PAIR_RE.sub(r"/\1/***REDACTED***/***REDACTED***", token, count=1)
+
+
 def redact_exception(error: BaseException) -> str:
     """Render and scrub the complete exception chain, without raw exc_info.
 
@@ -268,6 +323,40 @@ def redact_exception_text(error: BaseException) -> str:
             name = "Exception"
         return "%s (message unavailable)" % name
     return redact_log_diagnostic(text)
+
+
+def stored_exception_text(error: BaseException, fallback: str | None = None) -> str:
+    """Operator-safe text for an exception that will be STORED, never raising.
+
+    For a task-history row, a journal entry, a notification or a restore
+    report, which outlive the process and come back through the UI and API
+    (enhancedchannelmanager-f88y3.14). The raw text can quote a provider URL
+    with credentials or a registered secret, and a scrub of free text is not
+    enough there, so only two things are stored:
+
+    * the ``dispatcharr_client.upstream_error_detail`` mapping when the error
+      carries an upstream status (the status plus scrubbed, bounded fields of a
+      JSON error body), or
+    * ``fallback``, by default ``"<ExceptionType> (see the server log for
+      details)"``.
+
+    The caller logs ``redact_exception(error)`` for the full, scrubbed chain.
+    """
+    try:
+        from dispatcharr_client import upstream_error_detail
+
+        detail = upstream_error_detail(error) if isinstance(error, Exception) else None
+    except Exception:  # noqa: BLE001 - an unprintable error or a scrub failure stores the fixed text
+        detail = None
+    if detail:
+        return detail
+    if fallback is not None:
+        return fallback
+    try:
+        name = type(error).__name__
+    except Exception:  # noqa: BLE001 - fail closed
+        name = "Exception"
+    return "%s (see the server log for details)" % name
 
 
 def _redact_persistent_value(value):

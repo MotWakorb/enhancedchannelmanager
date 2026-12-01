@@ -33,6 +33,7 @@ import * as api from '../../services/api';
 import type { JournalEntry, JournalResponse, JournalStats } from '../../types';
 
 vi.mock('../../services/api');
+vi.mock('../../hooks/useAuth', () => ({ useAdminNavVisible: () => true }));
 
 const renderWithProviders = (ui: React.JSX.Element) =>
   render(<NotificationProvider>{ui}</NotificationProvider>);

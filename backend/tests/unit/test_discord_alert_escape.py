@@ -391,10 +391,15 @@ class TestEPGAlertSource:
 
         embed = await _send_via_method(**captured.call_args.kwargs)
         assert embed["title"] == "❌ EPG Refresh Failed"
+        # f88y3.14: the alert is stored and sent on, so it carries the safe
+        # mapping, not the upstream snippet at all; what remains is escaped.
+        stored = "RuntimeError \\(see the server log for details\\)"
         assert embed["description"] == (
-            f"Failed to trigger EPG refresh for source \\(ID: 3\\): {PAYLOAD_ESC}"
+            f"Failed to trigger EPG refresh for source \\(ID: 3\\): {stored}"
         )
-        assert {f["name"]: f["value"] for f in embed["fields"]}["Error"] == PAYLOAD_ESC
+        error_field = {f["name"]: f["value"] for f in embed["fields"]}["Error"]
+        assert error_field == stored
+        _assert_no_raw(embed["description"] + error_field)
 
 
 class TestTaskAlertSource:

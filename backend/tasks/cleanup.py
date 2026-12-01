@@ -20,6 +20,7 @@ from typing import Optional
 from sqlalchemy import inspect, text, update
 
 from database import get_session
+from log_utils import redact_exception, stored_exception_text
 from models import (
     ChannelPipelineExecution,
     ChannelPipelineSnapshot,
@@ -242,8 +243,8 @@ class CleanupTask(TaskScheduler):
                     session.commit()
                     logger.info("[%s] Deleted %s old failed/pending probe entries", self.task_id, result)
                 except Exception as e:
-                    logger.error("[%s] Failed to clean probe history: %s", self.task_id, e)
-                    errors.append(f"Probe cleanup: {str(e)}")
+                    logger.error("[%s] Failed to clean probe history: %s", self.task_id, redact_exception(e))
+                    errors.append(f"Probe cleanup: {stored_exception_text(e)}")
                     session.rollback()
 
                 if self._cancel_requested:
@@ -262,8 +263,8 @@ class CleanupTask(TaskScheduler):
                     session.commit()
                     logger.info("[%s] Deleted %s old task execution records", self.task_id, result)
                 except Exception as e:
-                    logger.error("[%s] Failed to clean task history: %s", self.task_id, e)
-                    errors.append(f"Task history cleanup: {str(e)}")
+                    logger.error("[%s] Failed to clean task history: %s", self.task_id, redact_exception(e))
+                    errors.append(f"Task history cleanup: {stored_exception_text(e)}")
                     session.rollback()
 
                 if self._cancel_requested:
@@ -282,8 +283,8 @@ class CleanupTask(TaskScheduler):
                     session.commit()
                     logger.info("[%s] Deleted %s old journal entries", self.task_id, result)
                 except Exception as e:
-                    logger.error("[%s] Failed to clean journal: %s", self.task_id, e)
-                    errors.append(f"Journal cleanup: {str(e)}")
+                    logger.error("[%s] Failed to clean journal: %s", self.task_id, redact_exception(e))
+                    errors.append(f"Journal cleanup: {stored_exception_text(e)}")
                     session.rollback()
 
                 if self._cancel_requested:
@@ -341,9 +342,9 @@ class CleanupTask(TaskScheduler):
                     logger.error(
                         "[%s] Failed to prune auto_creation_executions BLOBs: %s",
                         self.task_id,
-                        e,
+                        redact_exception(e),
                     )
-                    errors.append(f"AutoCreation BLOB prune: {str(e)}")
+                    errors.append(f"AutoCreation BLOB prune: {stored_exception_text(e)}")
                     session.rollback()
 
                 if self._cancel_requested:
@@ -402,8 +403,8 @@ class CleanupTask(TaskScheduler):
                         # Fresh installs never had this table — silent no-op.
                         deleted_counts["health_checks"] = 0
                 except Exception as e:
-                    logger.error("[%s] Failed to clean health_checks: %s", self.task_id, e)
-                    errors.append(f"Health checks cleanup: {str(e)}")
+                    logger.error("[%s] Failed to clean health_checks: %s", self.task_id, redact_exception(e))
+                    errors.append(f"Health checks cleanup: {stored_exception_text(e)}")
                     session.rollback()
 
                 if self._cancel_requested:
@@ -445,8 +446,8 @@ class CleanupTask(TaskScheduler):
                         self.notifications_days,
                     )
                 except Exception as e:
-                    logger.error("[%s] Failed to clean notifications: %s", self.task_id, e)
-                    errors.append(f"Notifications cleanup: {str(e)}")
+                    logger.error("[%s] Failed to clean notifications: %s", self.task_id, redact_exception(e))
+                    errors.append(f"Notifications cleanup: {stored_exception_text(e)}")
                     session.rollback()
 
                 if self._cancel_requested:
@@ -537,9 +538,9 @@ class CleanupTask(TaskScheduler):
                     logger.error(
                         "[%s] Failed to prune auto_creation_snapshots: %s",
                         self.task_id,
-                        e,
+                        redact_exception(e),
                     )
-                    errors.append(f"AutoCreation snapshot prune: {str(e)}")
+                    errors.append(f"AutoCreation snapshot prune: {stored_exception_text(e)}")
                     session.rollback()
 
                 if self._cancel_requested:
@@ -602,9 +603,9 @@ class CleanupTask(TaskScheduler):
                     logger.error(
                         "[%s] Failed to prune M3U snapshots/change logs: %s",
                         self.task_id,
-                        e,
+                        redact_exception(e),
                     )
-                    errors.append(f"M3U snapshot/change-log prune: {str(e)}")
+                    errors.append(f"M3U snapshot/change-log prune: {stored_exception_text(e)}")
                     session.rollback()
 
                 if self._cancel_requested:
@@ -642,9 +643,9 @@ class CleanupTask(TaskScheduler):
                     logger.error(
                         "[%s] Failed to prune unique_client_connections: %s",
                         self.task_id,
-                        e,
+                        redact_exception(e),
                     )
-                    errors.append(f"UniqueClientConnection prune: {str(e)}")
+                    errors.append(f"UniqueClientConnection prune: {stored_exception_text(e)}")
                     session.rollback()
 
                 if self._cancel_requested:
@@ -682,9 +683,10 @@ class CleanupTask(TaskScheduler):
                         )
                 except Exception as e:
                     logger.error(
-                        "[%s] Failed to prune Event Sync reviews: %s", self.task_id, e
+                        "[%s] Failed to prune Event Sync reviews: %s",
+                        self.task_id, redact_exception(e),
                     )
-                    errors.append(f"Event Sync review cleanup: {str(e)}")
+                    errors.append(f"Event Sync review cleanup: {stored_exception_text(e)}")
                     session.rollback()
 
                 if self._cancel_requested:
@@ -718,8 +720,8 @@ class CleanupTask(TaskScheduler):
                         deleted_counts["vacuum"] = "completed"
                         logger.info("[%s] Database vacuum completed", self.task_id)
                     except Exception as e:
-                        logger.error("[%s] Failed to vacuum database: %s", self.task_id, e)
-                        errors.append(f"Vacuum: {str(e)}")
+                        logger.error("[%s] Failed to vacuum database: %s", self.task_id, redact_exception(e))
+                        errors.append(f"Vacuum: {stored_exception_text(e)}")
 
                     # bd-ygoqr: publish post-VACUUM file size onto the
                     # ecm_database_size_bytes / ecm_database_wal_size_bytes
@@ -786,11 +788,11 @@ class CleanupTask(TaskScheduler):
             )
 
         except Exception as e:
-            logger.exception("[%s] Cleanup failed: %s", self.task_id, e)
+            logger.error("[%s] Cleanup failed: %s", self.task_id, redact_exception(e))
             return TaskResult(
                 success=False,
-                message=f"Cleanup failed: {str(e)}",
-                error=str(e),
+                message=f"Cleanup failed: {stored_exception_text(e)}",
+                error=stored_exception_text(e),
                 started_at=started_at,
                 completed_at=datetime.utcnow(),
             )

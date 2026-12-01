@@ -12,6 +12,10 @@ import type { JournalEntry, JournalResponse, JournalStats } from '../../types';
 
 // Mock the API module
 vi.mock('../../services/api');
+// Admin visibility (bead f88y3.19): DELETE /api/journal/purge is admin-only,
+// so the purge control follows the same flag the nav and M3UChangesTab use.
+const viewer = vi.hoisted(() => ({ isAdmin: true }));
+vi.mock('../../hooks/useAuth', () => ({ useAdminNavVisible: () => viewer.isAdmin }));
 
 const renderWithProviders = (ui: React.JSX.Element) =>
   render(<NotificationProvider>{ui}</NotificationProvider>);
@@ -556,6 +560,29 @@ describe('JournalTab', () => {
 
     beforeEach(() => {
       confirmSpy = vi.spyOn(window, 'confirm');
+      viewer.isAdmin = true;
+    });
+
+    afterEach(() => {
+      viewer.isAdmin = true;
+    });
+
+    it('hides the purge control from a non-admin (bead f88y3.19)', async () => {
+      viewer.isAdmin = false;
+      renderWithProviders(<JournalTab />);
+      expect(await screen.findByText('Test Channel')).toBeInTheDocument();
+
+      expect(screen.queryByRole('button', { name: /purge old entries/i })).not.toBeInTheDocument();
+      expect(screen.queryByLabelText('Days to keep')).not.toBeInTheDocument();
+      expect(api.purgeJournalEntries).not.toHaveBeenCalled();
+    });
+
+    it('shows the purge control to an admin (bead f88y3.19)', async () => {
+      renderWithProviders(<JournalTab />);
+      expect(await screen.findByText('Test Channel')).toBeInTheDocument();
+
+      expect(screen.getByRole('button', { name: /purge old entries/i })).toBeInTheDocument();
+      expect(screen.getByLabelText('Days to keep')).toBeInTheDocument();
     });
 
     it('defaults the day count to 90', async () => {

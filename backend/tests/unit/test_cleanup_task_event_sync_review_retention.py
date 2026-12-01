@@ -166,8 +166,9 @@ async def test_cleanup_task_surfaces_purge_failure_in_result(test_session):
 
     assert result.success is True
     assert result.failed_count == 1
+    # f88y3.14: the stored error is the safe mapping, not the raw text.
     assert result.details["errors"] == [
-        "Event Sync review cleanup: forced retention failure"
+        "Event Sync review cleanup: RuntimeError (see the server log for details)"
     ]
 
 

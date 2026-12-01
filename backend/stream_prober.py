@@ -19,6 +19,7 @@ import re
 
 import journal
 import journal_residue
+from log_utils import redact_exception, stored_exception_text
 import safe_regex
 
 import httpx
@@ -73,6 +74,22 @@ class ResolutionDetectionError(RuntimeError):
     """A resdet failure with a fixed operator-safe message."""
 
 
+class ProbeScopeError(ValueError):
+    """The requested channel-group scope cannot be resolved safely.
+
+    Fixed text plus the operator's own group name, so a failed run's stored
+    error keeps it (enhancedchannelmanager-f88y3.14); every other run failure
+    stores only ``stored_exception_text``.
+    """
+
+
+def _stored_probe_failure(error: BaseException) -> str:
+    """The text a failed probe run stores in its history and result."""
+    if isinstance(error, ProbeScopeError):
+        return str(error)  # stored-exception-text: ProbeScopeError is fixed text plus the operator's own group name
+    return stored_exception_text(error)
+
+
 class ProbeCapacityError(RuntimeError):
     """Admission refused; messages are fixed text, not upstream diagnostics."""
 
@@ -117,7 +134,7 @@ def operator_safe_detail(exc: BaseException) -> Optional[str]:
     caller must log the exception CLASS only.
     """
     if type(exc) in OPERATOR_SAFE_EXCEPTION_TYPES:
-        return "".join(char if char.isprintable() else " " for char in str(exc)).strip() or None
+        return "".join(char if char.isprintable() else " " for char in str(exc)).strip() or None  # stored-exception-text: only the exact operator-safe types above, whose messages are ECM's fixed guard text
     return None
 
 
@@ -1327,7 +1344,7 @@ class StreamProber:
                     url = stream.get("_probe_media_url", url)
                 except Exception as exc:  # noqa: BLE001 - unknown upstream failures must refuse admission
                     reason = (
-                        str(exc) if type(exc) is ProbeCapacityError
+                        str(exc) if type(exc) is ProbeCapacityError  # stored-exception-text: ProbeCapacityError messages are fixed text, not upstream diagnostics
                         else "Probe skipped: account capacity could not be verified"
                     )
                     logger.warning("[STREAM-PROBE] Stream %s: %s (%s)", stream_id, reason, type(exc).__name__)
@@ -1406,7 +1423,7 @@ class StreamProber:
                 # budget; never poll a permanently unprovable route for minutes.
                 if not exc.retryable:
                     raise
-                reason = str(exc)
+                reason = str(exc)  # stored-exception-text: ProbeCapacityError messages are fixed text, not upstream diagnostics
             except Exception:  # Control-plane errors never authorize media.
                 reason = "Probe skipped: account capacity or live status could not be verified"
             remaining = deadline - self._capacity_now()
@@ -2609,7 +2626,7 @@ class StreamProber:
     ) -> frozenset[int] | None:
         """Resolve one invocation's group scope to stable numeric IDs."""
         if channel_groups_override is not None and channel_group_ids_override is not None:
-            raise ValueError("channel group names and IDs cannot both be provided")
+            raise ProbeScopeError("channel group names and IDs cannot both be provided")
         if channel_groups_override is None and channel_group_ids_override is None:
             return None
 
@@ -2646,7 +2663,7 @@ class StreamProber:
         for requested_name in requested_names or []:
             matching_ids = ids_by_name.get(requested_name, [])
             if len(matching_ids) > 1:
-                raise ValueError(
+                raise ProbeScopeError(
                     f"Ambiguous channel group name {requested_name!r}; use a numeric group ID"
                 )
             if matching_ids:
@@ -3908,17 +3925,19 @@ class StreamProber:
 
             return {"status": self._probe_progress_status, "probed": probed_count, "reordered_channels": len(reordered_channels), **self._probe_deferred_fields()}
         except Exception as e:
-            logger.exception("[STREAM-PROBE] Probe all streams failed: %s", e)
+            logger.error("[STREAM-PROBE] Probe all streams failed: %s", redact_exception(e))
             self._probe_progress_status = self._probe_terminal_status(failed=True)
             self._probe_progress_current_stream = ""
 
-            # Save failed run to history
-            self._save_probe_history(start_time, probed_count, error=str(e))
+            # Save failed run to history: the safe mapping, not ``str(e)``
+            # (f88y3.14); the scrubbed chain is in the log line above.
+            stored = _stored_probe_failure(e)
+            self._save_probe_history(start_time, probed_count, error=stored)
 
             # Finalize notification with error status
             await self._finalize_probe_notification(send_alerts=completion_send_alerts)
 
-            return {"status": self._probe_progress_status, "error": str(e), "probed": probed_count}
+            return {"status": self._probe_progress_status, "error": stored, "probed": probed_count}
         finally:
             try:
                 if active_tasks:
@@ -4139,12 +4158,13 @@ class StreamProber:
                 **self._probe_deferred_fields(),
             }
         except Exception as e:
-            logger.exception("[STREAM-PROBE] Bulk probe failed: %s", e)
+            logger.error("[STREAM-PROBE] Bulk probe failed: %s", redact_exception(e))
             self._probe_progress_status = self._probe_terminal_status(failed=True)
             self._probe_progress_current_stream = ""
-            self._save_probe_history(start_time, probed_count, error=str(e))
+            stored = _stored_probe_failure(e)
+            self._save_probe_history(start_time, probed_count, error=stored)
             await self._finalize_probe_notification()
-            return {"status": self._probe_progress_status, "error": str(e), "probed": probed_count}
+            return {"status": self._probe_progress_status, "error": stored, "probed": probed_count}
         finally:
             self._probing_in_progress = False
             self._probe_run_task = None
@@ -4330,8 +4350,15 @@ class StreamProber:
         self._persist_probe_history()
 
     def get_probe_history(self) -> list:
-        """Get probe run history (last 5 runs)."""
-        return self._probe_history
+        """Get probe run history (last 5 runs).
+
+        A scrubbed copy: runs persisted before f88y3.14 hold raw exception
+        text in ``error`` (the run's and each failed stream's), and the
+        history survives restarts (enhancedchannelmanager-f88y3.17, S9-5).
+        """
+        from models import scrub_stored_error_values
+
+        return scrub_stored_error_values(self._probe_history)
 
     @staticmethod
     def get_all_stats() -> list:

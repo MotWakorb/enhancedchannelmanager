@@ -137,7 +137,7 @@ from dbas.restore_contracts import (
     SkipReason,
 )
 from dispatcharr_client import DispatcharrClient, logo_was_reused
-from log_utils import redact_log_diagnostic
+from log_utils import redact_exception_text, redact_log_diagnostic, stored_exception_text
 
 logger = logging.getLogger(__name__)
 
@@ -183,6 +183,7 @@ _CONTROL_BYTES = frozenset(range(0x00, 0x20)) | {0x7F}
 # Markers that, if present in an upstream message, mean it may carry a url/path —
 # we replace the whole message rather than risk leaking it into the report.
 _PATH_LEAK_MARKERS = ("http", "://", "/", "\\", "url", "token", "passw")
+_UPLOAD_FAILURE_MESSAGE = "Upstream rejected the logo upload request."
 
 
 class LogoImportResult(BaseModel):
@@ -385,27 +386,31 @@ def _magic_ok(data: bytes) -> bool:
     return _bmp_ok(data)
 
 
-def _sanitize_failure(exc: Exception | str) -> str:
+def _sanitize_failure(exc: Exception) -> str:
     """Sanitized, operator-facing failure message — NO url/path/byte leak.
 
-    An upstream upload error body can echo the logo url/cache path. If the text
-    carries any path/url marker, replace it wholesale with a generic message
-    rather than risk leaking a path or token into the report.
+    The text lands in the restore REPORT (a ``FailureDetail``), which is
+    stored and shown in the UI. An upstream upload error body can echo the
+    logo url/cache path or a secret, and the old marker check passed any text
+    without a path marker through raw, registered secrets included
+    (enhancedchannelmanager-f88y3.14). So only two things are kept: the
+    ``upstream_error_detail`` mapping (status plus scrubbed body fields) and,
+    for anything else, a fixed message. A ``DestinationReadError`` is ECM's
+    own classified text; it is still swept for registered secrets.
     """
     from dbas.destination_read import DestinationReadError
 
     if isinstance(exc, DestinationReadError):
-        return str(exc)
-    text = (str(exc) or "").strip()
-    lowered = text.lower()
-    if not text or any(m in lowered for m in _PATH_LEAK_MARKERS):
-        return "Upstream rejected the logo upload request."
+        return redact_exception_text(exc)
+    text = stored_exception_text(exc, fallback=_UPLOAD_FAILURE_MESSAGE)
+    if not text or any(m in text.lower() for m in _PATH_LEAK_MARKERS):
+        return _UPLOAD_FAILURE_MESSAGE
     return text
 
 
 def _upstream_reason_for(exc: Exception) -> FailureReason:
     """Classify an upload failure: timeout vs. generic upstream API error."""
-    text = str(exc).lower()
+    text = str(exc).lower()  # local-exception-text: classification only; the text is never stored
     if "timeout" in text or "timed out" in text:
         return FailureReason.UPSTREAM_TIMEOUT
     return FailureReason.UPSTREAM_API_ERROR

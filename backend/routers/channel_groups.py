@@ -22,7 +22,7 @@ from channel_group_reparent import (
 )
 from database import get_session
 from dispatcharr_client import get_client, upstream_http_exception
-from log_utils import redact_log_diagnostic
+from log_utils import redact_exception, redact_log_diagnostic, stored_exception_text
 # The ONE journal writer, which CHECKS both of `journal`'s return values (bead
 # …-kz089, fix round 5). Imported from the channels router rather than
 # reimplemented here for the same reason `reparent_group_channels` lives in its
@@ -601,8 +601,15 @@ async def delete_orphaned_channel_groups(request: DeleteOrphanedGroupsRequest | 
                 deleted_groups.append({"id": group_id, "name": group_name, "reason": orphan["reason"]})
                 logger.info("[GROUPS-ORPHAN] Successfully deleted orphaned channel group: %s (%s) - %s", group_id, group_name, orphan['reason'])
             except Exception as group_err:
-                failed_groups.append({"id": group_id, "name": group_name, "error": str(group_err)})
-                logger.error("[GROUPS-ORPHAN] Failed to delete orphaned channel group %s (%s): %s", group_id, group_name, group_err)
+                # Journaled below and returned: the safe mapping (f88y3.14).
+                failed_groups.append({
+                    "id": group_id, "name": group_name,
+                    "error": stored_exception_text(group_err),
+                })
+                logger.error(
+                    "[GROUPS-ORPHAN] Failed to delete orphaned channel group %s (%s): %s",
+                    group_id, group_name, redact_exception(group_err),
+                )
 
         # Log to journal
         journaled: list = []

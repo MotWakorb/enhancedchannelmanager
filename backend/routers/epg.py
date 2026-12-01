@@ -26,7 +26,7 @@ from auth import get_jwt_secret_key
 from cache import get_cache
 from config import validate_url_scheme
 from dispatcharr_client import get_client, upstream_error_detail, upstream_http_exception
-from log_utils import redact_log_diagnostic
+from log_utils import redact_exception, redact_log_diagnostic, stored_exception_text
 from epg_matching import (
     _epg_source_id,
     batch_find_epg_matches,
@@ -555,14 +555,16 @@ async def refresh_epg_source(source_id: int):
         logger.info("[EPG-REFRESH] Triggered refresh for '%s', polling for completion in background", source_name)
         return result
     except Exception as e:
-        # Send error notification for trigger failure
+        # Send error notification for trigger failure. The alert is stored and
+        # sent on, so it carries the safe mapping, not ``str(e)`` (f88y3.14).
+        stored = stored_exception_text(e)
         try:
             await send_alert(
                 title="EPG Refresh Failed",
-                message=f"Failed to trigger EPG refresh for source (ID: {source_id}): {str(e)}",
+                message=f"Failed to trigger EPG refresh for source (ID: {source_id}): {stored}",
                 notification_type="error",
                 source="EPG Refresh",
-                metadata={"source_id": source_id, "error": str(e)},
+                metadata={"source_id": source_id, "error": stored},
                 alert_category="epg_refresh",
                 entity_id=source_id,
             )
@@ -574,7 +576,9 @@ async def refresh_epg_source(source_id: int):
         if mapped is not None:
             logger.warning("[EPG-REFRESH] Refresh EPG source %s rejected by Dispatcharr: %s", source_id, redact_log_diagnostic(str(e)))
             raise mapped
-        logger.exception("[EPG-REFRESH] Failed to refresh EPG source %s: %s", source_id, e)
+        logger.error(
+            "[EPG-REFRESH] Failed to refresh EPG source %s: %s", source_id, redact_exception(e)
+        )
         raise HTTPException(status_code=500, detail="Internal server error")
 
 

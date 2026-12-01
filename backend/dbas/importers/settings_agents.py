@@ -127,7 +127,7 @@ from dbas.restore_contracts import (
     SkipReason,
 )
 from dispatcharr_client import DispatcharrClient
-from log_utils import redact_exception_text
+from log_utils import redact_exception_text, stored_exception_text
 
 logger = logging.getLogger(__name__)
 
@@ -307,7 +307,7 @@ def _build_create_payload(archive_record: dict) -> dict:
 def _failure_reason_for(exc: Exception) -> FailureReason:
     """Classify a create failure: name/uniqueness conflict -> CONFLICT, else
     UPSTREAM_API_ERROR. (Inspects only the exception text, never a credential.)"""
-    text = str(exc).lower()
+    text = str(exc).lower()  # local-exception-text: classification only; the text is never stored
     if "already exists" in text or "unique" in text or "conflict" in text:
         return FailureReason.CONFLICT
     return FailureReason.UPSTREAM_API_ERROR
@@ -318,12 +318,14 @@ def _sanitize_failure(exc: Exception, generic: str) -> str:
 
     An upstream error body can echo a value; if the text mentions a URL or a
     credential marker, fall back to a generic message rather than risk a leak.
+    The text starts from the upstream status and scrubbed body fields, or
+    ``generic``, never the raw exception text (enhancedchannelmanager-f88y3.14).
     """
-    text = (str(exc) or "").strip()
+    text = stored_exception_text(exc, fallback=generic)
     lowered = text.lower()
     if "http" in lowered or any(m in lowered for m in DANGEROUS_SETTING_KEY_MARKERS):
         return generic
-    return text or generic
+    return text
 
 
 def _safe_key_label(index: int, name) -> str:

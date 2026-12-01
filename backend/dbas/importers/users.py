@@ -102,7 +102,7 @@ from dbas.restore_contracts import (
     SkipReason,
 )
 from dispatcharr_client import DispatcharrClient
-from log_utils import redact_exception_text
+from log_utils import redact_exception_text, stored_exception_text
 
 logger = logging.getLogger(__name__)
 
@@ -654,7 +654,7 @@ def _failure_reason_for(exc: Exception) -> FailureReason:
     "already exists" / "unique") maps to ``CONFLICT``; everything else is an
     upstream API error.
     """
-    text = str(exc).lower()
+    text = str(exc).lower()  # local-exception-text: classification only; the text is never stored
     if (
         "already exists" in text
         or "unique" in text
@@ -684,7 +684,17 @@ def _sanitize_failure(exc: Exception, generated_password: str | None = None) -> 
     # canonical credential masker (precompiled patterns; never raises).
     from cloud_storage.upload_security import redact_secrets
 
-    text = _sanitize(str(exc))
+    generic = "Upstream rejected the user creation request."
     if generated_password:
-        text = text.replace(generated_password, "***")
-    return redact_secrets(text) or "Upstream rejected the user creation request."
+        # Checked on the raw text, before the bounded detail mapping could cut
+        # the token and leave a prefix the exact-substring removal misses.
+        try:
+            echoed = generated_password in str(exc)  # local-exception-text: substring test only; the text is never stored
+        except Exception:  # noqa: BLE001 - an unprintable error stores the fixed text
+            echoed = True
+        if echoed:
+            return generic
+    # The upstream status and scrubbed body fields, or fixed text: never the raw
+    # exception text (enhancedchannelmanager-f88y3.14).
+    text = _sanitize(stored_exception_text(exc, fallback=generic))
+    return redact_secrets(text) or generic

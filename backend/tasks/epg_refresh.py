@@ -9,6 +9,7 @@ from datetime import datetime
 from typing import Optional
 
 from dispatcharr_client import get_client
+from log_utils import redact_exception, stored_exception_text
 from task_scheduler import TaskScheduler, TaskResult, ScheduleConfig, ScheduleType
 from task_registry import register_task
 
@@ -176,9 +177,12 @@ class EPGRefreshTask(TaskScheduler):
                     refreshed.append(source_name)
                     self._increment_progress(success_count=1)
                 except Exception as e:
-                    logger.error("[%s] Failed to refresh %s: %s", self.task_id, source_name, e)
+                    logger.error(
+                        "[%s] Failed to refresh %s: %s",
+                        self.task_id, source_name, redact_exception(e),
+                    )
                     failed_count += 1
-                    errors.append(f"{source_name}: {str(e)}")
+                    errors.append(f"{source_name}: {stored_exception_text(e)}")
                     self._increment_progress(failed_count=1)
 
             self._set_progress(
@@ -231,11 +235,11 @@ class EPGRefreshTask(TaskScheduler):
             )
 
         except Exception as e:
-            logger.exception("[%s] EPG refresh failed: %s", self.task_id, e)
+            logger.error("[%s] EPG refresh failed: %s", self.task_id, redact_exception(e))
             return TaskResult(
                 success=False,
-                message=f"EPG refresh failed: {str(e)}",
-                error=str(e),
+                message=f"EPG refresh failed: {stored_exception_text(e)}",
+                error=stored_exception_text(e),
                 started_at=started_at,
                 completed_at=datetime.utcnow(),
             )

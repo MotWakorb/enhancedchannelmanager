@@ -27,7 +27,7 @@ import journal_residue
 from auth import RequireAdminIfEnabled, ResolveIsMcpServicePrincipalIfEnabled
 from auth.routes import limiter
 from concurrency import run_cpu_bound
-from log_utils import redact_exception, redact_log_diagnostic
+from log_utils import redact_exception, redact_log_diagnostic, stored_exception_text
 from config import get_settings
 from database import get_database_url, get_session
 from dispatcharr_client import get_client
@@ -1589,8 +1589,11 @@ async def apply_normalization_to_channels(
                     logger.info("[NORMALIZE] Renamed channel id=%s '%s' -> '%s'",
                                 channel_id, current_name, new_name)
                 except Exception as e:
-                    logger.warning("[NORMALIZE] Failed to rename channel %s: %s", channel_id, e)
-                    errors.append({"channel_id": channel_id, "error": str(e)})
+                    logger.warning(
+                        "[NORMALIZE] Failed to rename channel %s: %s",
+                        channel_id, redact_exception(e),
+                    )
+                    errors.append({"channel_id": channel_id, "error": stored_exception_text(e)})
                 continue
 
             if action == "merge":
@@ -1610,8 +1613,8 @@ async def apply_normalization_to_channels(
                         target_channel = await client.get_channel(target_id)
                     except Exception as e:
                         logger.warning("[NORMALIZE] Failed to fetch channels for merge %s -> %s: %s",
-                                       channel_id, target_id, e)
-                        errors.append({"channel_id": channel_id, "error": str(e)})
+                                       channel_id, target_id, redact_exception(e))
+                        errors.append({"channel_id": channel_id, "error": stored_exception_text(e)})
                         continue
 
                 # Merge streams into target preserving order, deduping by id.
@@ -1630,8 +1633,8 @@ async def apply_normalization_to_channels(
                     await client.delete_channel(channel_id)
                 except Exception as e:
                     logger.warning("[NORMALIZE] Merge failed %s -> %s: %s",
-                                   channel_id, target_id, e)
-                    errors.append({"channel_id": channel_id, "error": str(e)})
+                                   channel_id, target_id, redact_exception(e))
+                    errors.append({"channel_id": channel_id, "error": stored_exception_text(e)})
                     continue
 
                 norm_journaled.append(journal.log_entry(

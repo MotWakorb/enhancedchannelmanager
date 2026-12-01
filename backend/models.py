@@ -108,7 +108,19 @@ class JournalEntry(Base):
     )
 
     def to_dict(self) -> dict:
-        """Convert to dictionary for API responses."""
+        """Convert to dictionary for API responses.
+
+        Scrubbed on the way out (f88y3.17): the engine's ``error`` rows
+        written before f88y3.14 hold raw exception text. ``description`` takes
+        the full scrub on a row that can quote exception text
+        (:func:`journal_entry_is_exception_derived`) and the credential-only
+        scrub otherwise, so an ordinary row keeps its clean URLs. The
+        ``error`` values of ``before_value`` / ``after_value`` always take the
+        full scrub. The one-time startup rewrite
+        (``database._migrate_scrub_legacy_journal_entries``) applied the same
+        split policy to the rows stored before it, so storage (which the
+        ``search`` filter matches) and this response agree.
+        """
         return {
             "id": self.id,
             "timestamp": self.timestamp.isoformat() + "Z" if self.timestamp else None,
@@ -116,9 +128,18 @@ class JournalEntry(Base):
             "action_type": self.action_type,
             "entity_id": self.entity_id,
             "entity_name": self.entity_name,
-            "description": self.description,
-            "before_value": json.loads(self.before_value) if self.before_value else None,
-            "after_value": json.loads(self.after_value) if self.after_value else None,
+            # Defence in depth: rows are also scrubbed when written (S9-8).
+            "description": scrub_journal_description(
+                self.description, self.category, self.action_type
+            ),
+            "before_value": (
+                scrub_stored_error_values(json.loads(self.before_value))
+                if self.before_value else None
+            ),
+            "after_value": (
+                scrub_stored_error_values(json.loads(self.after_value))
+                if self.after_value else None
+            ),
             "user_initiated": self.user_initiated,
             "batch_id": self.batch_id,
             "mutation_source": self.mutation_source,
@@ -539,7 +560,13 @@ class TaskExecution(Base):
     )
 
     def to_dict(self) -> dict:
-        """Convert to dictionary for API responses."""
+        """Convert to dictionary for API responses.
+
+        ``message``, ``error`` and the ``error`` / ``errors`` values inside
+        ``details`` are scrubbed on the way out: rows written before f88y3.14
+        hold raw exception text, and history is served until it ages out
+        (f88y3.17). The stored row is not rewritten.
+        """
         details = json.loads(self.details) if self.details else None
         return {
             "id": self.id,
@@ -549,13 +576,13 @@ class TaskExecution(Base):
             "duration_seconds": self.duration_seconds,
             "status": self.status,
             "success": self.success,
-            "message": self.message,
-            "error": self.error,
+            "message": scrub_execution_error_text(self.message),
+            "error": scrub_execution_error_text(self.error),
             "total_items": self.total_items,
             "success_count": self.success_count,
             "failed_count": self.failed_count,
             "skipped_count": self.skipped_count,
-            "details": details,
+            "details": scrub_task_details(details),
             "triggered_by": self.triggered_by,
             # Journal rows this run could not write (bead ftidn, rule 1).
             # Stored in ``details`` by task_engine._persist_journal_residue, so
@@ -611,7 +638,14 @@ class Notification(Base):
     )
 
     def to_dict(self) -> dict:
-        """Convert to dictionary for API responses."""
+        """Convert to dictionary for API responses.
+
+        Scrubbed on the way out (f88y3.17): "Task Error" and alert
+        notifications written before f88y3.14 hold raw exception text.
+        ``message`` takes the full scrub on a task or error notification
+        (:func:`notification_is_exception_derived`) and the credential-only
+        scrub otherwise; ``metadata["error"]`` always takes the full scrub.
+        """
         try:
             metadata = json.loads(self.extra_data) if self.extra_data else None
         except (TypeError, ValueError):
@@ -620,13 +654,15 @@ class Notification(Base):
             "id": self.id,
             "type": self.type,
             "title": self.title,
-            "message": self.message,
+            "message": _scrub_operator_text(
+                self.message, notification_is_exception_derived(self.type, self.source)
+            ),
             "read": self.read,
             "source": self.source,
             "source_id": self.source_id,
             "action_label": self.action_label,
             "action_url": self.action_url,
-            "metadata": metadata,
+            "metadata": scrub_stored_error_values(metadata),
             "created_at": self.created_at.isoformat() + "Z" if self.created_at else None,
             "read_at": self.read_at.isoformat() + "Z" if self.read_at else None,
             "expires_at": self.expires_at.isoformat() + "Z" if self.expires_at else None,
@@ -2387,6 +2423,95 @@ def _scrub_every_string(node, scrub=scrub_execution_error_text):
     if isinstance(node, dict):
         return {key: _scrub_every_string(value, scrub) for key, value in node.items()}
     return node
+
+
+_STORED_ERROR_KEYS = ("error", "errors")
+
+
+def scrub_stored_error_values(node):
+    """Copy a stored JSON value with the failure text under every ``error`` or
+    ``errors`` key scrubbed by :func:`scrub_execution_error_text`.
+
+    Rows written before enhancedchannelmanager-f88y3.14 put ``str(e)`` there:
+    ``TaskExecution.details["errors"]`` (strings, or ``{"error": ...}``
+    records), the engine's journal ``after_value["error"]`` and a
+    notification's ``metadata["error"]``. Every other value is copied
+    unchanged (enhancedchannelmanager-f88y3.17).
+    """
+    if isinstance(node, list):
+        return [scrub_stored_error_values(item) for item in node]
+    if not isinstance(node, dict):
+        return node
+    return {
+        key: _scrub_every_string(value) if key in _STORED_ERROR_KEYS
+        else scrub_stored_error_values(value)
+        for key, value in node.items()
+    }
+
+
+# ``TaskExecution.details`` subtrees whose free text quotes failures under
+# other keys: the DBAS restore report's ``failure_details[i]["message"]``
+# (tasks/dbas_restore.py) and the DBAS backup upload ``results[i]["reason"]``
+# (tasks/dbas_backup.py). Every string under them is scrubbed (SEC-9 S9-2).
+_EXCEPTION_DETAIL_SUBTREES = ("restore_report", "upload")
+
+
+def scrub_task_details(details):
+    """Copy ``TaskExecution.details`` with its failure text scrubbed: the
+    ``error`` / ``errors`` values anywhere (:func:`scrub_stored_error_values`)
+    and every string under ``restore_report`` and ``upload``."""
+    scrubbed = scrub_stored_error_values(details)
+    if isinstance(details, dict):
+        for key in _EXCEPTION_DETAIL_SUBTREES:
+            if key in details:
+                scrubbed[key] = _scrub_every_string(details[key])
+    return scrubbed
+
+
+def journal_entry_is_exception_derived(category, action_type) -> bool:
+    """Whether a journal row's description can quote exception text.
+
+    The task engine's rows (``category="task"``), any ``error`` row, and any
+    ``*_failed`` row (``cloud_upload_failed`` quotes the adapter's error).
+    Those take the full scrub; every other row takes the credential-only
+    scrub, which keeps clean URLs and IPs (SEC-9 S9-3).
+    """
+    return (
+        category == "task"
+        or action_type == "error"
+        or (isinstance(action_type, str) and action_type.endswith("_failed"))
+    )
+
+
+def notification_is_exception_derived(notification_type, source) -> bool:
+    """Whether a notification's message can quote exception text: a task
+    notification (``task``, or a ``task_*`` source such as the legacy
+    ``task_dbas_backup`` / ``task_dbas_sync`` warnings) or any ``error``
+    notification (SEC-9 S9-3, S9-10)."""
+    return (
+        (isinstance(source, str) and source.startswith("task"))
+        or notification_type == "error"
+    )
+
+
+def _scrub_operator_text(text, exception_derived: bool):
+    if exception_derived:
+        return scrub_execution_error_text(text)
+    from log_utils import redact_stored_credentials
+
+    return redact_stored_credentials(text)
+
+
+def scrub_journal_description(description, category, action_type):
+    """The journal description policy, one place for every path: the write
+    (``journal._build_journal_entry``), the one-time legacy rewrite and the
+    API response. Full scrub for a row that can quote exception text
+    (:func:`journal_entry_is_exception_derived`), credential-only otherwise.
+    Idempotent, so the response scrub of an already-scrubbed row is a no-op
+    (SEC-9 S9-8)."""
+    return _scrub_operator_text(
+        description, journal_entry_is_exception_derived(category, action_type)
+    )
 
 
 def _scrub_warning_strings(node, scrub=scrub_execution_error_text):

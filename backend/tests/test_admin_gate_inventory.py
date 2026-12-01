@@ -355,6 +355,15 @@ _OPERATIONAL_RESTART = {
     ("POST", "/api/settings/restart-services"),
 }
 
+# bead f88y3.19 (SEC-9 S9-6): erasing the audit journal had no admin gate at
+# all, so any signed-in non-admin could purge it. The plain admin tier is what
+# the review asked for. The sidecar does NOT reach it: the 04c0u.4 capability
+# matrix does not list the route, so the middleware refuses the MCP principal
+# first (pinned in tests/routers/test_f88y3_19_journal_purge_admin_gate.py).
+_JOURNAL_RETENTION = {
+    ("DELETE", "/api/journal/purge"),
+}
+
 # Pinned as CORRECT since bead 9kwzp.9. These routes admit the MCP service
 # principal (``RequireAdminIfEnabled`` accepts it), which is only acceptable
 # because the artifact they emit no longer carries anything GET /api/settings
@@ -649,6 +658,7 @@ MCP_ADMITTED: frozenset = frozenset(
     | _REVIEW_QUEUES
     | _EMBY_LOGO_MAINTENANCE
     | _OPERATIONAL_RESTART
+    | _JOURNAL_RETENTION
     | _BACKUP_ARCHIVE
     | _DESTINATION_CRUD
     | _ALERT_METHOD_TYPES

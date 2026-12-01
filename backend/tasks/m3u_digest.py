@@ -16,6 +16,7 @@ from sqlalchemy.orm import Session
 import safe_regex
 from database import get_session
 from discord_markdown import no_mentions
+from log_utils import redact_exception, stored_exception_text
 from models import M3UChangeLog, M3UDigestSettings
 from task_scheduler import TaskScheduler, TaskResult, ScheduleConfig, ScheduleType
 from task_registry import register_task
@@ -419,11 +420,11 @@ class M3UDigestTask(TaskScheduler):
                 )
 
         except Exception as e:
-            logger.exception("[%s] M3U digest failed: %s", self.task_id, e)
+            logger.error("[%s] M3U digest failed: %s", self.task_id, redact_exception(e))
             return TaskResult(
                 success=False,
-                message=f"M3U digest failed: {str(e)}",
-                error=str(e),
+                message=f"M3U digest failed: {stored_exception_text(e)}",
+                error=stored_exception_text(e),
                 started_at=started_at,
                 completed_at=datetime.utcnow(),
             )

@@ -795,4 +795,5 @@ class TestJournalNoisePurgeTaskExecute:
             result = await JournalNoisePurgeTask().execute()
 
         assert result.success is False
-        assert "boom" in (result.error or "")
+        # f88y3.14: the stored error is the safe mapping, not the raw text.
+        assert result.error == "RuntimeError (see the server log for details)"

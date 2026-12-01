@@ -6,6 +6,8 @@ import time
 from pathlib import Path
 
 from cloud_storage.types import CloudStorageAdapter, UploadResult, ConnectionTestResult
+from cloud_storage.upload_security import provider_error_text
+from log_utils import redact_exception
 
 logger = logging.getLogger(__name__)
 
@@ -61,8 +63,13 @@ class DropboxAdapter(CloudStorageAdapter):
             return UploadResult(success=True, remote_url=remote_url, file_size=file_size, duration_ms=duration_ms)
         except Exception as e:
             duration_ms = int((time.time() - start) * 1000)
-            logger.warning("[DROPBOX] Upload failed: %s", e)
-            return UploadResult(success=False, error=str(e), duration_ms=duration_ms)
+            # The error is stored in the journal and the notification: the
+            # provider and error type only (f88y3.14 S8-3). The scrubbed chain
+            # goes to the log.
+            logger.warning("[DROPBOX] Upload failed: %s", redact_exception(e))
+            return UploadResult(
+                success=False, error=provider_error_text("Dropbox", e), duration_ms=duration_ms,
+            )
 
     async def test_connection(self) -> ConnectionTestResult:
         try:
@@ -77,8 +84,8 @@ class DropboxAdapter(CloudStorageAdapter):
                 },
             )
         except Exception as e:
-            logger.warning("[DROPBOX] Connection test failed: %s", e)
-            return ConnectionTestResult(success=False, message=str(e))
+            logger.warning("[DROPBOX] Connection test failed: %s", redact_exception(e))
+            return ConnectionTestResult(success=False, message=provider_error_text("Dropbox", e))
 
     async def delete(self, remote_path: str) -> bool:
         try:
