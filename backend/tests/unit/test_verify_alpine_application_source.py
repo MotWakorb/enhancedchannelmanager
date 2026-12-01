@@ -353,7 +353,54 @@ CAPTURE_REDACTION_CHANGED_FILES = frozenset(
 )
 
 
+PIP_REMOVAL_CHANGED_FILES = frozenset(
+    {
+        *VERSION_TOUCHPOINTS,
+        "backend/tls/dns_providers/__init__.py",
+        "backend/tls/dns_providers/route53.py",
+        "mcp-server/Dockerfile",
+    }
+)
+
+
+def _before_pip_removal(manifest):
+    key = "pip_removal_update"
+    update = manifest[key]
+    assert update["base_commit"] == "8fc97517d7870caecbc8949a72032a9cc4500f27"
+    assert update["bead"] == "enhancedchannelmanager-f88y3.6"
+    assert update["version"] == "0.18.2-0133"
+    assert update["previous_manifest_sha256"] == (
+        "672a53a6d72580e621ed66fada8a6d8d3646b3d1e0f635893118712971505620"
+    )
+    assert update["added_files"] == []
+    assert set(update["changed_files"]) == PIP_REMOVAL_CHANGED_FILES
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1155
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_pip_removal_update_preserves_exact_prior_manifest(verifier):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_pip_removal(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert result["pip_removal_update"] == manifest["pip_removal_update"]
+
+
 def _before_capture_redaction(manifest):
+    manifest = _before_pip_removal(manifest)
     key = "capture_redaction_update"
     update = manifest[key]
     assert update["base_commit"] == "9c265f548905e742ebbab58538a22cb0edbcf307"

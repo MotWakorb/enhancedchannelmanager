@@ -1032,7 +1032,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "8e16bff16ddbd860f8c4b390d156f13c5ae4ad7cd1319e73ddb6c75d80ede8d7",
+      "sha256": "2d65f815ea2f8242e9b4aad6ee4e3912bc7958916f6593e3412117854c37db67",
       "type": "file"
     },
     {
@@ -1176,7 +1176,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "69990df96401e19c89743440f94d46fa4e9e7aeac60a5a68fbb8380cea540116",
+      "sha256": "b6d721c9976fde8c07fa04864d429b1dbcb252edbf98b994045f6ac22532792d",
       "type": "file"
     },
     {
@@ -1782,7 +1782,7 @@
     {
       "executable": false,
       "path": "backend/tls/dns_providers/__init__.py",
-      "sha256": "470f962ec15aa264a79aca1456079494d75ac4efc461aaf3b04d59b130a1d5f6",
+      "sha256": "4156623adabcfa6fb8935ae6773d60043333455bf346a360be2134c2f870ab12",
       "type": "file"
     },
     {
@@ -1800,7 +1800,7 @@
     {
       "executable": false,
       "path": "backend/tls/dns_providers/route53.py",
-      "sha256": "bfa0e9d310579288569b60e14f6715169ee840fdbb9857c864727dbe6441deeb",
+      "sha256": "20499373688934dedfc7d451a03cd99a28b8e8a44fa547a7d50c26142dc97b60",
       "type": "file"
     },
     {
@@ -1884,7 +1884,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "9753e069060ff8061360d7362ca10d6c343cd59e8a0300acd927d427c113371d",
+      "sha256": "53a65224e3a45190e1ff8de7c9314d6c250c45035c68791c8e7f7edf9101aaf4",
       "type": "file"
     },
     {
@@ -6380,7 +6380,7 @@
       "path": "mcp-server/Dockerfile",
       "baseline_sha256": "c5362f558ffbb15522bda00cc3a088b6e3e82429123c06720549c8a93e56b125",
       "adaptation_reason": "ADR-017 stable Alpine 3.24 release-qualified Python base alignment; package floors and application instructions unchanged",
-      "sha256": "c6df846d46c91cd5937956565c80044cd7a13392e5d47002305a80dc26f09efc",
+      "sha256": "fe973e7d4512b599b8337dee1ddb56b88fd1622ef13dcfbcd334927d2e3af7ed",
       "type": "file"
     },
     {
@@ -8488,5 +8488,21 @@
     "previous_manifest_sha256": "0266c11cf8bfefae0075591b34104fa030d94a3546ec8b6f8ff1ef16ab2abd7f",
     "scope": "M3U change-capture robustness and log redaction across the restore pipeline and task engine: a capture no longer records a half-imported inventory, no longer fails silently and keeps a refresh's changes when the change log fails to write (enhancedchannelmanager-hjtln.18); a manual M3U refresh records its changes like the scheduled refresh and the change monitor and sends the immediate digest only when something changed (enhancedchannelmanager-hjtln.16); DBAS backup, restore and sync, the task engine, the Dispatcharr client, settings and database start-up log scrubbed exception text (enhancedchannelmanager-f88y3.13, slice A); the version touchpoints move; the docs, the CHANGELOG and the SBOM are outside the inventoried trees.",
     "version": "0.18.2-0132"
+  },
+  "pip_removal_update": {
+    "added_files": [],
+    "base_commit": "8fc97517d7870caecbc8949a72032a9cc4500f27",
+    "bead": "enhancedchannelmanager-f88y3.6",
+    "changed_files": {
+      "backend/main.py": "8e16bff16ddbd860f8c4b390d156f13c5ae4ad7cd1319e73ddb6c75d80ede8d7",
+      "backend/routers/backup.py": "69990df96401e19c89743440f94d46fa4e9e7aeac60a5a68fbb8380cea540116",
+      "backend/tls/dns_providers/__init__.py": "470f962ec15aa264a79aca1456079494d75ac4efc461aaf3b04d59b130a1d5f6",
+      "backend/tls/dns_providers/route53.py": "bfa0e9d310579288569b60e14f6715169ee840fdbb9857c864727dbe6441deeb",
+      "frontend/package.json": "9753e069060ff8061360d7362ca10d6c343cd59e8a0300acd927d427c113371d",
+      "mcp-server/Dockerfile": "c6df846d46c91cd5937956565c80044cd7a13392e5d47002305a80dc26f09efc"
+    },
+    "previous_manifest_sha256": "672a53a6d72580e621ed66fada8a6d8d3646b3d1e0f635893118712971505620",
+    "scope": "pip removed from the ECM and MCP runtime images (setuptools CVE-2025-47273; enhancedchannelmanager-f88y3.6, enhancedchannelmanager-d7c7f): the MCP image removes the base image's pip 25.0.1 and the ensurepip seed wheel after its pip install (mcp-server/Dockerfile); the Route53 provider's missing-boto3 error no longer suggests pip install, since operators cannot pip install inside the container (backend/tls/dns_providers); the version touchpoints move; the root Dockerfile, the Alpine candidate Dockerfile, the base and MCP supply-chain verifiers, the SBOM generator, the docs, the CHANGELOG and the SBOM are outside the inventoried trees.",
+    "version": "0.18.2-0133"
   }
 }
