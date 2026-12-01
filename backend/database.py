@@ -3519,7 +3519,7 @@ def _migrate_scrub_legacy_journal_entries(
     _rewrite_journal_entries(
         conn,
         marker=_SCRUB_LEGACY_JOURNAL_MARKER,
-        scrub_value=scrub_stored_error_values,
+        scrub_value=lambda value, _category: scrub_stored_error_values(value),
         batch_size=batch_size,
         what="stored exception text",
         bead="enhancedchannelmanager-f88y3.17",
@@ -3538,9 +3538,10 @@ def _migrate_scrub_journal_credential_values(
     and the EPG source create stored a credential URL. The response scrub hides
     them, but they stay on disk, so each row stored before this pass gets the
     write-time policy:
-    ``models.scrub_journal_value`` on ``before_value`` / ``after_value``
+    ``models.scrub_journal_row_value`` on ``before_value`` / ``after_value``
     (credential-named keys masked, every string credential-scrubbed, ``error``
-    values fully scrubbed) and ``models.scrub_journal_description`` on the
+    values fully scrubbed, and an M3U or EPG row's ``server_url`` / ``url``
+    reduced to ``scheme://host[:port]``, SEC-10 S10-1) and ``models.scrub_journal_description`` on the
     description, which now also masks the unregistered shapes (URL fragments,
     opaque path tokens, ``password changed to X``).
 
@@ -3549,12 +3550,12 @@ def _migrate_scrub_journal_credential_values(
     an install that already ran the f88y3.17 pass has that marker set, and
     reusing it would skip this one.
     """
-    from models import scrub_journal_value
+    from models import scrub_journal_row_value
 
     _rewrite_journal_entries(
         conn,
         marker=_SCRUB_JOURNAL_CREDENTIALS_MARKER,
-        scrub_value=scrub_journal_value,
+        scrub_value=scrub_journal_row_value,
         batch_size=batch_size,
         what="stored credentials",
         bead="enhancedchannelmanager-f88y3.20",
@@ -3566,7 +3567,7 @@ def _rewrite_journal_entries(
 ) -> None:
     """The one-shot journal rewrite walk shared by the f88y3.17 and f88y3.20
     passes: ``description`` through ``models.scrub_journal_description``, both
-    snapshots through ``scrub_value``; ``batch_size`` rows per read and per
+    snapshots through ``scrub_value(value, category)``; ``batch_size`` rows per read and per
     commit up to the highest id present at the start; only changed rows
     written; the ``marker`` recorded at the end (``INSERT OR IGNORE``), and a
     missing table defers without writing it. A snapshot that is not JSON is
@@ -3595,14 +3596,14 @@ def _rewrite_journal_entries(
     cutoff = datetime.utcnow()
     max_id = conn.execute(text("SELECT MAX(id) FROM journal_entries")).scalar()
 
-    def _scrub_json(value):
+    def _scrub_json(value, category):
         if not value:
             return value
         try:
             parsed = json.loads(value)
         except (TypeError, ValueError):
             return value
-        scrubbed = scrub_value(parsed)
+        scrubbed = scrub_value(parsed, category)
         return value if scrubbed == parsed else json.dumps(scrubbed)
 
     last_id = 0
@@ -3617,8 +3618,8 @@ def _rewrite_journal_entries(
             break
         for row_id, category, action_type, description, before_value, after_value in rows:
             new_description = scrub_journal_description(description, category, action_type)
-            new_before = _scrub_json(before_value)
-            new_after = _scrub_json(after_value)
+            new_before = _scrub_json(before_value, category)
+            new_after = _scrub_json(after_value, category)
             if (new_description, new_before, new_after) != (
                 description, before_value, after_value
             ):

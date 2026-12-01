@@ -25,7 +25,7 @@ from config import (
 )
 from channel_group_delete import group_delete_failure_detail
 from dispatcharr_client import get_client, upstream_http_exception
-from log_utils import redact_exception, redact_log_diagnostic, redact_stored_credentials
+from log_utils import journal_url_origin, redact_exception, redact_log_diagnostic
 from alert_methods import send_alert
 from tasks.m3u_digest import send_immediate_digest
 from tasks.m3u_refresh import (
@@ -640,8 +640,9 @@ async def create_m3u_account(request: Request, _admin=RequireAdminIfEnabled):
         result = await client.create_m3u_account(data)
         elapsed_ms = (time.time() - start) * 1000
 
-        # Log to journal. The URL without its credentials: a standard M3U URL
-        # carries username= and password= (enhancedchannelmanager-f88y3.20).
+        # Log to journal. Only where the URL points (scheme://host[:port]): a
+        # provider can put the credentials in the query, the path or userinfo
+        # (enhancedchannelmanager-f88y3.20, SEC-10 S10-1).
         journaled = journal.log_entry(
             category="m3u",
             action_type="create",
@@ -650,7 +651,7 @@ async def create_m3u_account(request: Request, _admin=RequireAdminIfEnabled):
             description=f"Created M3U account '{result.get('name', data.get('name'))}'",
             after_value={
                 "name": result.get("name"),
-                "server_url": redact_stored_credentials(data.get("server_url")),
+                "server_url": journal_url_origin(data.get("server_url")),
             },
         )
 

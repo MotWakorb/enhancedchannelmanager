@@ -128,8 +128,10 @@ async def test_m3u_account_create_never_stores_or_serves_credentials(
     after = json.loads(rows[0].after_value)
     assert after["name"] == "Prov 20"
     # Where the account points survives; only the credentials are gone.
-    assert after["server_url"].startswith("http://prov-f88y320.invalid:8080/get.php?")
-    assert "type=m3u_plus" in after["server_url"]
+    # Where the account points (scheme, host, port) survives; nothing after
+    # it does (S10-1: a provider can put the pair anywhere in the path or
+    # under any query name).
+    assert after["server_url"] == "http://prov-f88y320.invalid:8080"
 
     served = await async_client.get("/api/journal")
     assert served.status_code == 200, served.text
@@ -150,8 +152,7 @@ async def test_m3u_account_create_masks_an_opaque_path_token(async_client, test_
     rows = _stored_rows(test_session)
     _assert_clean(_stored_text(rows))
     after = json.loads(rows[0].after_value)
-    assert after["server_url"].startswith("https://cdn-f88y320.invalid/playlist/")
-    assert after["server_url"].endswith("/tv.m3u#***REDACTED***")
+    assert after["server_url"] == "https://cdn-f88y320.invalid"
 
 
 @pytest.mark.asyncio
@@ -235,7 +236,7 @@ async def test_epg_source_create_never_stores_the_url_credentials(
     _assert_clean(_stored_text(rows))
     after = json.loads(rows[0].after_value)
     assert after["name"] == "XC Guide"
-    assert after["url"].startswith("http://epg-f88y320.invalid/xmltv.php?")
+    assert after["url"] == "http://epg-f88y320.invalid"
 
 
 @pytest.mark.asyncio
@@ -257,7 +258,7 @@ async def test_epg_source_patch_journals_no_credential_field(async_client, test_
     after = json.loads(rows[0].after_value)
     assert set(after) == {"name", "is_active", "refresh_interval", "url"}
     assert after["refresh_interval"] == 12
-    assert after["url"].startswith("http://epg-f88y320.invalid/xmltv.php?")
+    assert after["url"] == "http://epg-f88y320.invalid"
 
 
 @pytest.mark.asyncio
@@ -681,3 +682,264 @@ def test_sec9_probe_cases_no_longer_leak():
     for name, value in cases.items():
         out = redact_stored_credentials(value)
         assert secret not in out, (name, out)
+
+
+# ---------------------------------------------------------------------------
+# Security review SEC-10 (sec10-probes/): S10-1 URL origins, S10-2 key
+# masking, S10-3 shape rules
+# ---------------------------------------------------------------------------
+
+S10_USER = "s10UsrName"
+S10_PASS = "s10PassValue"
+
+# Every place the SEC-10 review found a provider putting the pair: none is a
+# credential-named query key, a userinfo or an Xtream Codes kind path.
+S10_URL_FORMS = [
+    (f"http://prov-s10.invalid:8080/playlist/{S10_USER}/{S10_PASS}/m3u_plus",
+     "http://prov-s10.invalid:8080"),
+    (f"prov-s10.invalid:8080/{S10_USER}/{S10_PASS}", "prov-s10.invalid:8080"),
+    (f"http://prov-s10.invalid/get/{S10_USER}/{S10_PASS}/m3u", "http://prov-s10.invalid"),
+    (f"http://prov-s10.invalid/m3u/{S10_PASS}", "http://prov-s10.invalid"),
+    (f"https://prov-s10.invalid/api/list/{S10_PASS}.m3u", "https://prov-s10.invalid"),
+    (f"http://prov-s10.invalid/x.m3u?k={S10_PASS}", "http://prov-s10.invalid"),
+    (f"http://prov-s10.invalid/x.m3u?code={S10_PASS}", "http://prov-s10.invalid"),
+    (f"http://prov-s10.invalid/x.m3u?id={S10_PASS}", "http://prov-s10.invalid"),
+    (f"http://prov-s10.invalid:81/x.m3u?ref={S10_PASS}", "http://prov-s10.invalid:81"),
+    (f"http://{S10_USER}:{S10_PASS}@prov-s10.invalid:8080/x.m3u#{S10_PASS}",
+     "http://prov-s10.invalid:8080"),
+    (f"HTTP://Prov-S10.invalid/{S10_PASS}", "http://prov-s10.invalid"),
+    (f"http://[2001:db8::5]:9000/{S10_USER}/{S10_PASS}", "http://[2001:db8::5]:9000"),
+]
+
+
+def _assert_no_s10(payload) -> None:
+    serialized = payload if isinstance(payload, str) else json.dumps(payload)
+    assert S10_USER not in serialized and S10_PASS not in serialized, serialized[:600]
+
+
+@pytest.mark.parametrize("url, origin", S10_URL_FORMS)
+def test_journal_url_origin_keeps_only_scheme_host_port(url, origin):
+    from log_utils import journal_url_origin
+
+    assert journal_url_origin(url) == origin
+    assert journal_url_origin(origin) == origin
+
+
+@pytest.mark.parametrize("url", ["http://[::1", "not a url", "://", f"http://{S10_PASS}@/x"])
+def test_journal_url_origin_withholds_an_unparseable_url(url):
+    from log_utils import JOURNAL_URL_UNPARSEABLE, journal_url_origin
+
+    assert journal_url_origin(url) == JOURNAL_URL_UNPARSEABLE
+    assert journal_url_origin(JOURNAL_URL_UNPARSEABLE) == JOURNAL_URL_UNPARSEABLE
+
+
+def test_journal_url_origin_keeps_an_absent_url():
+    from log_utils import journal_url_origin
+
+    assert journal_url_origin(None) is None
+    assert journal_url_origin("") == ""
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("url, origin", S10_URL_FORMS)
+async def test_m3u_account_create_journals_only_the_url_origin(
+    async_client, test_session, url, origin,
+):
+    client = AsyncMock()
+    client.create_m3u_account.return_value = {"id": 5, "name": "Prov S10"}
+    with patch("routers.m3u.get_client", return_value=client), \
+         patch("routers.m3u.validate_url_scheme"):
+        response = await async_client.post(
+            "/api/m3u/accounts", json={"name": "Prov S10", "server_url": url},
+        )
+    assert response.status_code == 200, response.text
+    rows = _stored_rows(test_session)
+    _assert_no_s10(_stored_text(rows))
+    assert json.loads(rows[0].after_value)["server_url"] == origin
+    _assert_no_s10((await async_client.get("/api/journal")).text)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("url, origin", S10_URL_FORMS)
+async def test_epg_source_create_and_patch_journal_only_the_url_origin(
+    async_client, test_session, url, origin,
+):
+    client = AsyncMock()
+    client.create_epg_source.return_value = {"id": 9, "name": "Guide S10"}
+    client.get_epg_source.return_value = {"id": 9, "name": "Guide S10", "enabled": True}
+    client.update_epg_source.return_value = {"id": 9, "name": "Guide S10"}
+    with patch("routers.epg.get_client", return_value=client), \
+         patch("routers.epg.validate_url_scheme"), patch("routers.epg.get_cache"):
+        created = await async_client.post(
+            "/api/epg/sources", json={"name": "Guide S10", "url": url},
+        )
+        patched = await async_client.patch("/api/epg/sources/9", json={"url": url})
+    assert created.status_code == 200, created.text
+    assert patched.status_code == 200, patched.text
+    rows = _stored_rows(test_session)
+    assert len(rows) == 2
+    _assert_no_s10(_stored_text(rows))
+    assert [json.loads(row.after_value)["url"] for row in rows] == [origin, origin]
+
+
+def test_credential_rewrite_reduces_stored_m3u_and_epg_urls_to_their_origin(tmp_path):
+    db_file = tmp_path / "journal.db"
+    url = f"http://prov-s10.invalid:8080/playlist/{S10_USER}/{S10_PASS}/m3u_plus"
+    logo = "https://logos.example.com/channels/espn-hd.png"
+    engine = _seed_journal_file_db(db_file, [
+        {"category": "m3u", "action_type": "create", "entity_name": "P",
+         "description": "Created M3U account 'P'",
+         "after_value": json.dumps({"name": "P", "server_url": url})},
+        {"category": "epg", "action_type": "update", "entity_name": "G",
+         "description": "Updated EPG source 'G'",
+         "after_value": json.dumps({"name": "G", "url": url})},
+        # Not an M3U or EPG row: a logo URL is where the logo is, and keeps
+        # its path.
+        {"category": "channel", "action_type": "logo_create", "entity_name": "L",
+         "description": "Created logo 'L'",
+         "after_value": json.dumps({"name": "L", "url": logo})},
+    ])
+    try:
+        with engine.connect() as conn:
+            database._migrate_scrub_journal_credential_values(conn)
+        rows = _read_all(db_file)
+        _assert_no_s10(json.dumps(rows))
+        assert json.loads(rows[0][2])["server_url"] == "http://prov-s10.invalid:8080"
+        assert json.loads(rows[1][2])["url"] == "http://prov-s10.invalid:8080"
+        assert json.loads(rows[2][2])["url"] == logo
+        with engine.connect() as conn:
+            conn.execute(text("DELETE FROM ecm_oneshot_migrations"))
+            conn.commit()
+            counted = _CountingConn(conn)
+            database._migrate_scrub_journal_credential_values(counted)
+        assert counted.updates == 0
+    finally:
+        engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_journal_api_serves_only_the_origin_of_a_legacy_m3u_url(
+    async_client, test_session,
+):
+    url = f"http://prov-s10.invalid:8080/get/{S10_USER}/{S10_PASS}/m3u"
+    test_session.add(JournalEntry(
+        timestamp=datetime(2026, 10, 1), category="m3u", action_type="create",
+        entity_name="P", description="Created M3U account 'P'",
+        after_value=json.dumps({"name": "P", "server_url": url}),
+    ))
+    test_session.commit()
+    response = await async_client.get("/api/journal")
+    _assert_no_s10(response.text)
+    assert response.json()["results"][0]["after_value"]["server_url"] == (
+        "http://prov-s10.invalid:8080"
+    )
+
+
+# S10-2: the review's 51 key names (sec10-probes/probe_keys.py).
+S10_CREDENTIAL_KEYS = [
+    "password", "Password", "PASSWORD", "username", "m3u_password", "xc_password",
+    "xc_username", "epg_api_key", "webhookUrl", "webhook_url", "botToken", "bot_token",
+    "apiKey", "api_key", "accessToken", "access_token", "secret_access_key",
+    "aws_secret_access_key", "access_key_id", "app_secret", "app_key", "client_secret",
+    "clientSecret", "refresh_token", "refreshToken", "sd_password",
+    "schedules_direct_password", "smtp_password", "smtpPassword", "user", "login",
+    "credentials", "auth", "x-api-key", "X-Api-Key", "cookie", "set-cookie",
+    "passphrase", "encryption_passphrase", "token", "jwt", "session", "private_key",
+    "cloudflare_api_token", "dns_api_token", "telegram_chat_id", "chat_id",
+    "discord_webhook_url", "signing_secret", "pin",
+]
+# The 51st probe name, ``key``, is kept: ECM uses it as an identifier
+# (``{"key": ..., "label": ...}`` in a rule's matched_via provenance).
+S10_KEPT_KEYS = [
+    "key", "actor_token_id", "provider_credentials_transmitted",
+    "provider_credential_records", "choice_key", "rule_set_hash", "stream_name_hash",
+    "redaction_mode", "fingerprint", "name", "url", "server_url", "token_count",
+]
+
+
+def test_probe_key_list_is_complete():
+    assert len(S10_CREDENTIAL_KEYS) + 1 == 51
+
+
+@pytest.mark.parametrize("key", S10_CREDENTIAL_KEYS)
+def test_credential_like_keys_are_masked(key):
+    from models import scrub_journal_value
+
+    assert scrub_journal_value({key: "plainSecretValue"}) == {key: "***REDACTED***"}
+
+
+@pytest.mark.parametrize("key", S10_KEPT_KEYS)
+def test_known_non_credential_keys_are_kept(key):
+    from models import scrub_journal_value
+
+    assert scrub_journal_value({key: "plainValue"}) == {key: "plainValue"}
+
+
+def test_credential_subtrees_and_nested_camel_case_keys_are_masked():
+    from models import scrub_journal_value
+
+    value = "plainSecretValue"
+    scrubbed = scrub_journal_value({
+        "target": {"credentials": {"secret_access_key": value, "region": "eu"}},
+        "list": [{"password": value}, {"webhookUrl": value}],
+        "secrets": [value],
+        "auth": {"type": "basic", "user": value},
+        "camel": {"apiKey": value},
+        "needs_schedules_direct_password": True,
+        "empty_password": None,
+    })
+    assert value not in json.dumps(scrubbed)
+    assert scrubbed["target"]["credentials"] == "***REDACTED***"
+    assert scrubbed["secrets"] == "***REDACTED***"
+    assert scrubbed["auth"] == "***REDACTED***"
+    assert scrubbed["needs_schedules_direct_password"] is True
+    assert scrubbed["empty_password"] is None
+
+
+# S10-3: the review's false positives (sec10-probes/probe_shapes.py) survive.
+S10_ORDINARY_TEXT = [
+    "Created logo 'ESPN' from https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-states/espn-us.png",
+    "Created logo 'X' from https://image.tmdb.org/t/p/w500/8Gxv8gSFCU0XGDykEGv7zR1n2ua.jpg",
+    "Created logo 'X' from https://schedulesdirect-api20141201-logos.s3.amazonaws.com/stationLogos/s10035_dark_360w_270h.png",
+    "Created logo 'X' from https://cdn.example/picon/1_0_19_1B1C_802_2_11A0000_0_0_0.png",
+    "Created logo 'X' from https://cdn.example/logos/5f4dcc3b5aa765d61d8327deb882cf99.png",
+    "Created logo 'X' from https://cdn.example/logos/FoxSports1HD2024Logo.png",
+    "Created logo 'X' from https://cdn.example/logos/channel-logo-v20240115b.png",
+    "Docs at https://example.com/guide#configuring-alerts",
+    "EPG source 'Gracenote' from https://epg.example/xmltv/US-Comcast-SF-Bay-Area-2024.xml",
+    "Password set to expire in 90 days",
+    "Token rotated to the v2 schema",
+    "Channel 'ESPN' renamed; picon https://cdn.example/a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0.png",
+    "Logo https://cdn.example/l/FoxSports1HD2024Logo.webp and https://cdn.example/i/x.svg",
+    "Secret set to rotate weekly.",
+]
+
+
+@pytest.mark.parametrize("text_in", S10_ORDINARY_TEXT)
+def test_sec10_false_positives_are_kept(text_in):
+    from log_utils import redact_stored_credentials
+
+    assert redact_stored_credentials(text_in) == text_in
+
+
+@pytest.mark.parametrize("text_in, secret", [
+    ("from https://cdn.example/t/Zx9Qw8Er7Ty6Ui5Op4As3Df2/logo.png", "Zx9Qw8Er7Ty6Ui5Op4As3Df2"),
+    ("from https://cdn.example/Zx9Qw8Er7Ty6Ui5Op4As3Df2", "Zx9Qw8Er7Ty6Ui5Op4As3Df2"),
+    ("via https://api.telegram.org/bot123456789:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw/sendMessage",
+     "AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw"),
+    ("bot token 123456789:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw rejected",
+     "AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw"),
+    ("from https://cdn.example/t/abcdefghijklmnopqrstuvwxyzABCD/logo.png",
+     "abcdefghijklmnopqrstuvwxyzABCD"),
+    ("https://h/x#Ab3dE5g", "Ab3dE5g"),
+    ("password is now Q9secretVAL", "Q9secretVAL"),
+    ("changed the password to Q9secretVAL", "Q9secretVAL"),
+    ("Password set to 'hunter'", "hunter"),
+    ("token rotated to AbcdefGhijklMn", "AbcdefGhijklMn"),
+])
+def test_sec10_shapes_are_masked(text_in, secret):
+    from log_utils import redact_stored_credentials
+
+    out = redact_stored_credentials(text_in)
+    assert secret not in out, out
+    assert redact_stored_credentials(out) == out

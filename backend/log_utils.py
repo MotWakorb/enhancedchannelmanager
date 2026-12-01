@@ -12,6 +12,7 @@ Install once at startup via install_safe_logging().
 import collections
 import fcntl
 import hashlib
+import ipaddress
 import json
 import logging
 import os
@@ -284,14 +285,25 @@ def redact_stored_credentials(value):
 # tests/security/test_f88y3_20_journal_credential_snapshots.py.
 #
 # A URL fragment never reaches a server, so it is never part of where a URL
-# points; a long one is how an implicit-grant token or a share key travels.
-# Short fragments (``#top``, ``#L10``) are kept.
-_FRAGMENT_MASK_MIN_LENGTH = 8
+# points; it is how an implicit-grant token or a share key travels. One is
+# masked when it carries ``=`` or a run of ``_FRAGMENT_TOKEN_RUN_MIN_LENGTH``
+# or more characters mixing letters and digits (SEC-10 S10-3: ``#Ab3dE5g``);
+# a words-only anchor (``#configuring-alerts``, ``#top``, ``#L10``) is kept.
+_FRAGMENT_TOKEN_RUN_MIN_LENGTH = 6
 # An opaque path segment is masked only at this length or longer. An 11-character
 # random segment (the SEC-9 probe's ``/t/<token>/``) is NOT covered: at that
 # length a random token cannot be told apart from an ordinary name such as
 # ``FoxSports1HD``, and masking those would make the journal unreadable.
 _OPAQUE_SEGMENT_MIN_LENGTH = 20
+# The FINAL segment of an image URL is a file name, never masked (S10-3): logo
+# file names are routinely long ids (TMDB poster ids, content hashes,
+# ``FoxSports1HD2024Logo.png``). A token segment before it (``/t/<tok>/logo.png``)
+# still is.
+_IMAGE_EXTENSIONS = frozenset({".png", ".jpg", ".jpeg", ".svg", ".webp", ".gif", ".ico"})
+# A letters-only segment counts as a token from this length when it mixes
+# case, and only when it is not the final segment (S10-3). Shorter mixed-case
+# words are CamelCase directory names.
+_LETTERS_TOKEN_MIN_LENGTH = 28
 # Within such a segment, a separator-free run of at least this many characters
 # that mixes letters and digits marks it as a token rather than a slug
 # (``fox-sports-1-hd-logo-2024`` is words and numbers; a token is neither).
@@ -309,28 +321,84 @@ _HEX_SEGMENT_RE = re.compile(r"[0-9A-Fa-f]+")
 _SEGMENT_PART_SPLIT_RE = re.compile(r"[-_.~+=]")
 _LETTER_RE = re.compile(r"[A-Za-z]")
 _DIGIT_RE = re.compile(r"[0-9]")
-# A credential word, a change verb and ``to``, then the value: ``password
-# changed to X``, ``Password was reset to 'X'``, ``api key updated to X``. The
-# ``key: value`` and ``key=value`` forms are already masked by
-# ``redact_secrets``. A credential word without ``... to <value>`` (``password
-# changed``, ``token refresh every 24h``) is kept.
-_PROSE_CREDENTIAL_RE = re.compile(
-    r"(?P<lead>\b(?:password|passwd|passphrase|pwd|secret|token|api[ _-]?key)"
-    r"\s+(?:was\s+|has\s+been\s+|is\s+now\s+)?"
-    r"(?:changed|set|updated|reset|rotated)\s+to\s+)"
-    r"(?:'[^'\n]*'|\"[^\"\n]*\"|\S+)",
-    re.IGNORECASE,
+_LOWER_RE = re.compile(r"[a-z]")
+_UPPER_RE = re.compile(r"[A-Z]")
+_LETTERS_ONLY_RE = re.compile(r"[A-Za-z]+")
+_NOT_ALNUM_RE = re.compile(r"[^A-Za-z0-9]")
+# A Telegram bot token (``<bot id>:<35-character secret>``), in a Bot API URL
+# path (``/bot<id>:<secret>/sendMessage``) or quoted bare (S10-3). The ``bot``
+# prefix is kept; the id and secret go.
+_TELEGRAM_BOT_TOKEN_RE = re.compile(r"\b(?P<prefix>bot)?\d{5,12}:[A-Za-z0-9_-]{30,}")
+# A credential word with a change verb and ``to``, or ``is now``, then the
+# value: ``password changed to X``, ``Password was reset to 'X'``, ``password is
+# now X``, ``changed the password to X``. The ``key: value`` and ``key=value``
+# forms are already masked by ``redact_secrets``. The value is masked only
+# when it looks like a secret (:func:`_prose_value_looks_secret`), so ``Password
+# set to expire in 90 days`` and ``Token rotated to the v2 schema`` are kept
+# (S10-3).
+_PROSE_CREDENTIAL_WORD = r"(?:password|passwd|passphrase|pwd|secret|token|api[ _-]?key)"
+_PROSE_VALUE = r"(?P<value>'[^'\n]*'|\"[^\"\n]*\"|\S+)"
+_PROSE_CREDENTIAL_RES = (
+    re.compile(
+        r"(?P<lead>\b" + _PROSE_CREDENTIAL_WORD + r"\s+(?:"
+        r"(?:was\s+|has\s+been\s+|is\s+now\s+)?(?:changed|set|updated|reset|rotated)\s+to"
+        r"|is\s+now)\s+)" + _PROSE_VALUE,
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"(?P<lead>\b(?:changed|set|updated|reset|rotated)\s+(?:the\s+|my\s+|your\s+|its\s+)?"
+        + _PROSE_CREDENTIAL_WORD + r"\s+to\s+)" + _PROSE_VALUE,
+        re.IGNORECASE,
+    ),
 )
+# Mixed-case letters-only prose values are secrets from this length.
+_PROSE_LETTERS_SECRET_MIN_LENGTH = 12
+_PROSE_TRAILING_PUNCTUATION = ".,;:!?)"
 
 
-def _segment_is_opaque_token(segment: str) -> bool:
-    stem = _SEGMENT_EXTENSION_RE.sub("", segment)
+def _prose_value_looks_secret(value: str) -> bool:
+    """A quoted value always; otherwise one with a digit or a symbol, or a
+    mixed-case word of ``_PROSE_LETTERS_SECRET_MIN_LENGTH`` characters or more.
+    Sentence punctuation at the end does not count."""
+    if value[:1] in ("'", '"'):
+        return True
+    word = value.rstrip(_PROSE_TRAILING_PUNCTUATION)
+    if not word:
+        return False
+    if _DIGIT_RE.search(word) or _NOT_ALNUM_RE.search(word):
+        return True
+    return (
+        len(word) >= _PROSE_LETTERS_SECRET_MIN_LENGTH
+        and _LOWER_RE.search(word) is not None
+        and _UPPER_RE.search(word) is not None
+    )
+
+
+def _mask_prose_value(match) -> str:
+    if not _prose_value_looks_secret(match.group("value")):
+        return match.group(0)
+    return match.group("lead") + REDACTION_SENTINEL
+
+
+def _segment_is_opaque_token(segment: str, *, final: bool) -> bool:
+    extension = _SEGMENT_EXTENSION_RE.search(segment)
+    if final and extension and extension.group(0).lower() in _IMAGE_EXTENSIONS:
+        return False
+    stem = segment[: extension.start()] if extension else segment
     if len(stem) < _OPAQUE_SEGMENT_MIN_LENGTH:
         return False
     if not _OPAQUE_SEGMENT_RE.fullmatch(stem) or _UUID_SEGMENT_RE.fullmatch(stem):
         return False
     if _HEX_SEGMENT_RE.fullmatch(stem):
         return len(stem) >= _HEX_SEGMENT_MIN_LENGTH
+    if (
+        not final
+        and len(stem) >= _LETTERS_TOKEN_MIN_LENGTH
+        and _LETTERS_ONLY_RE.fullmatch(stem)
+        and _LOWER_RE.search(stem) is not None
+        and _UPPER_RE.search(stem) is not None
+    ):
+        return True
     return any(
         len(part) >= _OPAQUE_RUN_MIN_LENGTH
         and _LETTER_RE.search(part) is not None
@@ -339,13 +407,26 @@ def _segment_is_opaque_token(segment: str) -> bool:
     )
 
 
-def _mask_opaque_segment(segment: str) -> str:
+def _mask_opaque_segment(segment: str, *, final: bool) -> str:
     """The sentinel in place of an opaque-token segment, keeping its file
-    extension (``<token>.png`` becomes ``***REDACTED***.png``)."""
-    if not _segment_is_opaque_token(segment):
+    extension (``<token>.m3u`` becomes ``***REDACTED***.m3u``)."""
+    if not _segment_is_opaque_token(segment, final=final):
         return segment
     extension = _SEGMENT_EXTENSION_RE.search(segment)
     return REDACTION_SENTINEL + (extension.group(0) if extension else "")
+
+
+def _fragment_looks_secret(fragment: str) -> bool:
+    if not fragment or fragment == REDACTION_SENTINEL:
+        return False
+    if "=" in fragment:
+        return True
+    return any(
+        len(part) >= _FRAGMENT_TOKEN_RUN_MIN_LENGTH
+        and _LETTER_RE.search(part) is not None
+        and _DIGIT_RE.search(part) is not None
+        for part in _SEGMENT_PART_SPLIT_RE.split(fragment)
+    )
 
 
 def _mask_unregistered_url_shapes(url: str) -> str:
@@ -356,11 +437,13 @@ def _mask_unregistered_url_shapes(url: str) -> str:
     if not parts.scheme or not parts.netloc:
         return url
     segments = parts.path.split("/")
-    masked_segments = [_mask_opaque_segment(segment) for segment in segments]
+    last = len(segments) - 1
+    masked_segments = [
+        _mask_opaque_segment(segment, final=index == last)
+        for index, segment in enumerate(segments)
+    ]
     fragment = parts.fragment
-    if fragment != REDACTION_SENTINEL and (
-        len(fragment) >= _FRAGMENT_MASK_MIN_LENGTH or "=" in fragment
-    ):
+    if _fragment_looks_secret(fragment):
         fragment = REDACTION_SENTINEL
     if masked_segments == segments and fragment == parts.fragment:
         return url
@@ -371,19 +454,74 @@ def _mask_unregistered_url_shapes(url: str) -> str:
 
 def _redact_unregistered_credential_shapes(text: str) -> str:
     """Mask secrets that no registered value or credential name identifies
-    (enhancedchannelmanager-f88y3.20): a URL fragment of
-    ``_FRAGMENT_MASK_MIN_LENGTH`` characters or more (or any carrying ``=``),
-    a URL path segment that looks like an opaque token
-    (:func:`_segment_is_opaque_token`), and a value after ``<credential word>
-    <changed|set|updated|reset|rotated> to``. The host, the other segments, a
-    segment's file extension and the query stay. Idempotent."""
+    (enhancedchannelmanager-f88y3.20, tightened by SEC-10 S10-3): a Telegram
+    bot token, a URL fragment that looks like a token
+    (:func:`_fragment_looks_secret`), a URL path segment that looks like an
+    opaque token (:func:`_segment_is_opaque_token`; never an image URL's file
+    name), and a secret-looking value after a credential word and ``changed
+    to`` / ``is now`` (:func:`_prose_value_looks_secret`). The host, the other
+    segments, a segment's file extension and the query stay. Idempotent."""
     from obfuscate import _URL_RE
 
+    text = _TELEGRAM_BOT_TOKEN_RE.sub(
+        lambda match: (match.group("prefix") or "") + REDACTION_SENTINEL, text
+    )
     if "://" in text:
         text = _URL_RE.sub(lambda match: _mask_unregistered_url_shapes(match.group(0)), text)
-    return _PROSE_CREDENTIAL_RE.sub(
-        lambda match: match.group("lead") + REDACTION_SENTINEL, text
-    )
+    for pattern in _PROSE_CREDENTIAL_RES:
+        text = pattern.sub(_mask_prose_value, text)
+    return text
+
+
+# What a journal row records in place of a URL that does not parse.
+JOURNAL_URL_UNPARSEABLE = "[URL withheld]"
+_URL_SCHEME_RE = re.compile(r"[A-Za-z][A-Za-z0-9+.\-]{0,31}")
+_HOSTNAME_RE = re.compile(
+    r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
+    r"(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*"
+)
+
+
+def journal_url_origin(url):
+    """``scheme://host[:port]`` of a provider URL, for a journal row.
+
+    An M3U or EPG source URL can carry its credentials anywhere after the
+    authority: userinfo, any path segment (``/playlist/<user>/<pass>/m3u_plus``,
+    ``/m3u/<pass>``, ``/api/list/<pass>.m3u``), any query name (``?k=``,
+    ``?code=``, ``?id=``) or the fragment, and no rule tells those apart from
+    an ordinary path (SEC-10 S10-1). The journal keeps only where the source
+    points. A scheme-less ``host:port/...`` keeps ``host:port``. ``None`` and
+    ``""`` come back as they are; anything that does not parse to a valid host
+    becomes :data:`JOURNAL_URL_UNPARSEABLE`. The host is lower-cased.
+    Idempotent.
+    """
+    if url is None or url == "":
+        return url
+    if not isinstance(url, str):
+        return JOURNAL_URL_UNPARSEABLE
+    candidate = url.strip()
+    has_scheme = "://" in candidate
+    try:
+        parts = urlsplit(candidate if has_scheme else "//" + candidate)
+        host = parts.hostname
+        port = parts.port
+    except ValueError:
+        return JOURNAL_URL_UNPARSEABLE
+    if not host or (has_scheme and not _URL_SCHEME_RE.fullmatch(parts.scheme)):
+        return JOURNAL_URL_UNPARSEABLE
+    if ":" in host:
+        try:
+            ipaddress.IPv6Address(host.split("%", 1)[0])
+        except ValueError:
+            return JOURNAL_URL_UNPARSEABLE
+        netloc = f"[{host}]"
+    elif _HOSTNAME_RE.fullmatch(host):
+        netloc = host
+    else:
+        return JOURNAL_URL_UNPARSEABLE
+    if port is not None:
+        netloc += f":{port}"
+    return f"{parts.scheme.lower()}://{netloc}" if has_scheme else netloc
 
 
 _XC_PAIR_RE = re.compile(

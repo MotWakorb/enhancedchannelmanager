@@ -10,7 +10,7 @@ from sqlalchemy import func, desc
 from sqlalchemy.orm import Session
 
 from database import get_session
-from models import JournalEntry, scrub_journal_description, scrub_journal_value
+from models import JournalEntry, scrub_journal_description, scrub_journal_row_value
 
 logger = logging.getLogger(__name__)
 
@@ -167,8 +167,14 @@ def _build_journal_entry(
         entity_id=entity_id,
         entity_name=entity_name,
         description=scrub_journal_description(description, category, action_type),
-        before_value=json.dumps(scrub_journal_value(before_value)) if before_value else None,
-        after_value=json.dumps(scrub_journal_value(after_value)) if after_value else None,
+        before_value=(
+            json.dumps(scrub_journal_row_value(before_value, category))
+            if before_value else None
+        ),
+        after_value=(
+            json.dumps(scrub_journal_row_value(after_value, category))
+            if after_value else None
+        ),
         user_initiated=user_initiated,
         batch_id=_resolve_batch_id(batch_id),
         mutation_source=_resolve_mutation_source(mutation_source),
