@@ -172,12 +172,11 @@ class M3UChangeMonitorTask(TaskScheduler):
                                     await send_immediate_digest(account_id)
                                 except Exception as e:
                                     logger.warning("[%s] Failed to send immediate digest for %s: %s", self.task_id, account_name, e)
-                            else:
-                                # No actual content changes, but update the snapshot's dispatcharr timestamp
-                                if latest_snapshot and current_updated_at:
-                                    latest_snapshot.dispatcharr_updated_at = current_updated_at
-                                    db.commit()
-                                    logger.debug("[%s] %s: no changes, updated timestamp", self.task_id, account_name)
+                            # No else (bead hjtln.13): a capture that ran wrote
+                            # a snapshot carrying current_updated_at. None can
+                            # also mean the capture was deferred (refresh still
+                            # running) or failed; stamping the old snapshot then
+                            # would mark this refresh captured and lose it.
 
                         except Exception as e:
                             logger.error("[%s] Failed to capture changes for %s: %s", self.task_id, account_name, e)
