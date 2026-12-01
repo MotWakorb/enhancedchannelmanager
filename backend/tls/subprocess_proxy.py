@@ -50,6 +50,8 @@ logger = logging.getLogger(__name__)
 #   - the M3U group-settings save (cascade + instant reconcile)
 #   - the single-account M3U refresh (spawns the post-refresh poll -> full sweep)
 #   - the Channel Pipeline run endpoints (an assign_channel_profile action)
+#   - the Channel Pipeline rollback / restore-snapshot endpoints (the
+#     per-execution revert claim is in-process; bead hjtln.20)
 #   - ANY task run (the task registry IS populated in the subprocess, so a
 #     subprocess run of m3u_change_monitor would sweep and channel_pipeline would
 #     write membership — with a per-process _active_tasks that can't see main's
@@ -64,6 +66,12 @@ _FORWARD_ALLOWLIST = [
     ("POST", re.compile(r"^/api/channel-pipeline/rules/\d+/run$")),
     ("POST", re.compile(r"^/api/auto-creation/run$")),
     ("POST", re.compile(r"^/api/auto-creation/rules/\d+/run$")),
+    # Rollback and snapshot restore of an execution (bead hjtln.20): the
+    # one-revert-per-execution claim (_REVERTS_IN_PROGRESS in
+    # channel_pipeline_engine) is in-process, so every revert must run in
+    # main, or an HTTPS rollback could overlap an HTTP one. Both mounts.
+    ("POST", re.compile(r"^/api/channel-pipeline/executions/\d+/(?:rollback|restore-snapshot)$")),
+    ("POST", re.compile(r"^/api/auto-creation/executions/\d+/(?:rollback|restore-snapshot)$")),
     # Task run AND cancel — both must hit the SAME (main) engine, else a
     # forwarded run cannot be cancelled from HTTPS (per-process _active_tasks).
     ("POST", re.compile(r"^/api/tasks/[^/]+/run$")),

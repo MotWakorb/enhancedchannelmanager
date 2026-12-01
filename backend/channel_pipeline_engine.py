@@ -482,8 +482,11 @@ def _scrub_operator_reason(text: str) -> str:
 #: run would overwrite each other's marks and interleave their Dispatcharr
 #: writes. An execution id is claimed before any read and removed when the
 #: attempt ends, however it ends, so the set holds only attempts in flight.
-#: In-process state: ECM serves the API from a single uvicorn process
-#: (backend/entrypoint.sh passes no --workers).
+#: In-process state. It holds because exactly one process serves these
+#: routes: the main uvicorn process runs with --workers 1
+#: (backend/entrypoint.sh), and with TLS on, the HTTPS subprocess (also
+#: --workers 1) forwards /executions/{id}/rollback and /restore-snapshot to
+#: main (tls/subprocess_proxy.py _FORWARD_ALLOWLIST).
 _REVERTS_IN_PROGRESS: set[int] = set()
 
 
