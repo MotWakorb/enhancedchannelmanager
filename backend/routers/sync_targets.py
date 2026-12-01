@@ -44,7 +44,7 @@ from database import get_session
 from export_models import SyncTarget
 import journal
 import journal_residue
-from log_utils import redact_exception_text
+from log_utils import exception_type_text, redact_exception, redact_exception_text
 
 logger = logging.getLogger(__name__)
 
@@ -449,8 +449,12 @@ async def create_sync_target(
         raise
     except Exception as e:
         db.rollback()
-        logger.warning("[SYNC] Failed to create sync target: %s", redact_exception_text(e))
-        raise HTTPException(status_code=500, detail=str(e))
+        logger.warning("[SYNC] Failed to create sync target: %s", redact_exception(e))
+        # Fixed text: the exception can quote a credential (f88y3.21).
+        raise HTTPException(
+            status_code=500,
+            detail="Failed to create sync target: %s" % exception_type_text(e),
+        )
     finally:
         db.close()
 
@@ -618,9 +622,12 @@ async def update_sync_target(
     except Exception as e:
         db.rollback()
         logger.warning(
-            "[SYNC] Failed to update sync target %s: %s", target_id, redact_exception_text(e)
+            "[SYNC] Failed to update sync target %s: %s", target_id, redact_exception(e)
         )
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(
+            status_code=500,
+            detail="Failed to update sync target: %s" % exception_type_text(e),
+        )
     finally:
         db.close()
 
@@ -672,8 +679,11 @@ async def delete_sync_target(
     except Exception as e:
         db.rollback()
         logger.warning(
-            "[SYNC] Failed to delete sync target %s: %s", target_id, redact_exception_text(e)
+            "[SYNC] Failed to delete sync target %s: %s", target_id, redact_exception(e)
         )
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(
+            status_code=500,
+            detail="Failed to delete sync target: %s" % exception_type_text(e),
+        )
     finally:
         db.close()

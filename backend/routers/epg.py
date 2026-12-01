@@ -29,6 +29,7 @@ from dispatcharr_client import get_client, upstream_error_detail, upstream_http_
 from log_utils import (
     redact_exception,
     redact_exception_text,
+    redact_stored_credentials,
     stored_exception_text,
 )
 from epg_matching import (
@@ -771,9 +772,12 @@ async def get_epg_lcn_by_tvg_id(tvg_id: str):
                 url = source.get("url")
                 if not url:
                     continue
+                # The stored source URL can carry userinfo or credential query
+                # values; log only this form (enhancedchannelmanager-f88y3.21).
+                log_url = redact_stored_credentials(url)
 
                 try:
-                    logger.debug("[EPG-LCN] Checking EPG XML from %s for LCN lookup...", url)
+                    logger.debug("[EPG-LCN] Checking EPG XML from %s for LCN lookup...", log_url)
 
                     # Check file size first
                     head_response = await http_client.head(url)
@@ -785,7 +789,7 @@ async def get_epg_lcn_by_tvg_id(tvg_id: str):
                         response = await http_client.get(url)
                         response.raise_for_status()
                         content = response.content
-                        logger.debug("[EPG-LCN] Downloaded %s bytes from %s", len(content), url)
+                        logger.debug("[EPG-LCN] Downloaded %s bytes from %s", len(content), log_url)
 
                         # Decompress if gzipped
                         if url.endswith('.gz') or response.headers.get('content-encoding') == 'gzip':
@@ -833,7 +837,7 @@ async def get_epg_lcn_by_tvg_id(tvg_id: str):
                             except Exception as e:
                                 logger.warning(
                                     "[EPG-LCN] Failed to decompress partial %s: %s",
-                                    url, redact_exception_text(e),
+                                    log_url, redact_exception_text(e),
                                 )
                         else:
                             # Non-gzipped large file - just download first portion
@@ -853,19 +857,19 @@ async def get_epg_lcn_by_tvg_id(tvg_id: str):
                 except httpx.HTTPError as e:
                     logger.warning(
                         "[EPG-LCN] Failed to fetch EPG XML from %s: %s",
-                        url, redact_exception_text(e),
+                        log_url, redact_exception_text(e),
                     )
                     continue
                 except ET.ParseError as e:
                     logger.warning(
                         "[EPG-LCN] Failed to parse EPG XML from %s: %s",
-                        url, redact_exception_text(e),
+                        log_url, redact_exception_text(e),
                     )
                     continue
                 except Exception as e:
                     logger.warning(
                         "[EPG-LCN] Error processing EPG XML from %s: %s",
-                        url, redact_exception_text(e),
+                        log_url, redact_exception_text(e),
                     )
                     continue
 
@@ -988,6 +992,8 @@ async def get_epg_lcn_batch(request: BatchLCNRequest):
                     url = source.get("url")
                     if not url:
                         continue
+                    # Log only the credential-free form (f88y3.21).
+                    log_url = redact_stored_credentials(url)
 
                     # Stop early if all found for this source group
                     if not remaining:
@@ -1004,7 +1010,7 @@ async def get_epg_lcn_batch(request: BatchLCNRequest):
                             response = await http_client.get(url)
                             response.raise_for_status()
                             content = response.content
-                            logger.info("[EPG-LCN] Batch: Downloaded %s bytes from %s", len(content), url)
+                            logger.info("[EPG-LCN] Batch: Downloaded %s bytes from %s", len(content), log_url)
 
                             if url.endswith('.gz') or response.headers.get('content-encoding') == 'gzip':
                                 try:
@@ -1043,7 +1049,7 @@ async def get_epg_lcn_batch(request: BatchLCNRequest):
                                 except Exception as e:
                                     logger.warning(
                                         "[EPG-LCN] Batch: Failed to decompress partial %s: %s",
-                                        url, redact_exception_text(e),
+                                        log_url, redact_exception_text(e),
                                     )
                             else:
                                 headers = {"Range": f"bytes=0-{MAX_STREAM_BYTES}"}
@@ -1062,17 +1068,17 @@ async def get_epg_lcn_batch(request: BatchLCNRequest):
 
                     except httpx.HTTPError as e:
                         logger.warning(
-                            "[EPG-LCN] Batch: Failed to fetch %s: %s", url, redact_exception_text(e)
+                            "[EPG-LCN] Batch: Failed to fetch %s: %s", log_url, redact_exception_text(e)
                         )
                         continue
                     except ET.ParseError as e:
                         logger.warning(
-                            "[EPG-LCN] Batch: Failed to parse %s: %s", url, redact_exception_text(e)
+                            "[EPG-LCN] Batch: Failed to parse %s: %s", log_url, redact_exception_text(e)
                         )
                         continue
                     except Exception as e:
                         logger.warning(
-                            "[EPG-LCN] Batch: Error processing %s: %s", url, redact_exception_text(e)
+                            "[EPG-LCN] Batch: Error processing %s: %s", log_url, redact_exception_text(e)
                         )
                         continue
 

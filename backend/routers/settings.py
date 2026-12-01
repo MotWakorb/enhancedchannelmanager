@@ -10,7 +10,7 @@ from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy.orm import Session
-from urllib.parse import urlparse, urlunparse
+from urllib.parse import urlparse, urlsplit, urlunparse
 
 import journal
 import journal_residue
@@ -61,7 +61,14 @@ from media_connection_errors import media_connection_error, redact_media_diagnos
 from cache import get_cache
 from database import get_session
 from discord_markdown import no_mentions
-from log_utils import get_persistent_log_policy, redact_exception, redact_exception_text
+from log_utils import (
+    get_persistent_log_policy,
+    redact_exception,
+    redact_exception_text,
+    redact_log_diagnostic,
+    redact_stored_credentials,
+)
+from obfuscate import redact_url_credentials, scrub_credential_values
 from profile_recovery import recovery_destination
 from notification_validation import (
     TELEGRAM_BOT_TOKEN_ERROR,
@@ -924,7 +931,12 @@ async def update_settings(
     Telegram destinations are Alert Methods since GH #1026; an old client that
     still sends their fields here has them ignored.
     """
-    logger.debug("[SETTINGS] POST /api/settings - URL: %s, username: %s", request.url, request.username)
+    # The typed URL can carry userinfo or a token query value, and the
+    # Dispatcharr username is a credential half; neither is logged
+    # (enhancedchannelmanager-f88y3.21).
+    logger.debug(
+        "[SETTINGS] POST /api/settings - URL: %s", redact_stored_credentials(request.url)
+    )
     current_settings = get_settings()
 
     # kgz3k field-level admin gate — reject a non-admin (or MCP key) trying to
@@ -1821,6 +1833,35 @@ You can now use email features like M3U Digest reports.
         return {"success": False, "message": "Unexpected error during SMTP test"}
 
 
+# How much of a failed Discord response body the log keeps (f88y3.21).
+_DISCORD_BODY_LOG_CHARS = 300
+# Input cut before the scrub, so a hostile body cannot make it expensive. Far
+# past the log cap, so nothing cut here could reach the logged head.
+_DISCORD_BODY_SCRUB_CHARS = 16000
+
+
+def _discord_body_for_log(text: str, webhook_url: str) -> str:
+    """A failed Discord response body, safe and short enough to log.
+
+    The body is upstream output: it can echo the webhook token (which is not
+    registered, since the URL is unsaved) or anything else. The token, in any
+    encoding, is swept first, then the shared log scrub runs (URLs, IPs,
+    registered values), line breaks are flattened, and the result is capped
+    at ``_DISCORD_BODY_LOG_CHARS``. Fails closed (enhancedchannelmanager-f88y3.21).
+    """
+    try:
+        body = (text or "")[:_DISCORD_BODY_SCRUB_CHARS]
+        token = urlsplit(webhook_url).path.rstrip("/").rsplit("/", 1)[-1]
+        body = scrub_credential_values(body, secrets=frozenset({token}) - {""})
+        body = redact_log_diagnostic(body)
+        body = " ".join(body.split())
+        if len(body) > _DISCORD_BODY_LOG_CHARS:
+            body = body[:_DISCORD_BODY_LOG_CHARS] + "..."
+        return body
+    except Exception:  # noqa: BLE001 - a log helper must not leak or raise
+        return "(body unavailable)"
+
+
 @router.post("/test-discord")
 async def test_discord_webhook(
     request: DiscordTestRequest,
@@ -1872,7 +1913,10 @@ async def test_discord_webhook(
                     return {"success": False, "message": "Rate limited - try again later"}
                 else:
                     text = await response.text()
-                    logger.error("[SETTINGS-TEST] Discord test failed: %s - %s", response.status, text)
+                    logger.error(
+                        "[SETTINGS-TEST] Discord test failed: %s - %s",
+                        response.status, _discord_body_for_log(text, webhook_url),
+                    )
                     return {"success": False, "message": f"Discord returned error: {response.status}"}
 
     except aiohttp.ClientError as e:
@@ -2131,9 +2175,10 @@ async def test_emby_connection(
         # Release the underlying httpx connection pool so the per-request
         # client doesn't leak sockets.
         await client.close()
+    # ``_sanitize_base_url`` keeps ``user:pass@``; the log drops it (f88y3.21).
     logger.info(
         "[SETTINGS-TEST] Emby connection test successful - base_url=%s",
-        base_url,
+        redact_url_credentials(base_url),
     )
     return {"ok": True}
 
@@ -2175,7 +2220,7 @@ async def test_plex_connection(
         await client.close()
     logger.info(
         "[SETTINGS-TEST] Plex connection test successful - base_url=%s",
-        base_url,
+        redact_url_credentials(base_url),
     )
     return {"ok": True}
 
@@ -2216,7 +2261,7 @@ async def test_jellyfin_connection(
         await client.close()
     logger.info(
         "[SETTINGS-TEST] Jellyfin connection test successful - base_url=%s",
-        base_url,
+        redact_url_credentials(base_url),
     )
     return {"ok": True}
 

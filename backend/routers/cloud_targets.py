@@ -24,9 +24,59 @@ from database import get_session
 from export_models import CloudStorageTarget
 import journal
 import journal_residue
-from log_utils import redact_exception, redact_exception_text
+from log_utils import exception_type_text, redact_exception, redact_exception_text
+from obfuscate import scrub_credential_values
 
 logger = logging.getLogger(__name__)
+
+
+def _credential_strings(value, out: set) -> set:
+    """Every string leaf of a credentials value (nested dicts and lists too)."""
+    if isinstance(value, str):
+        out.add(value)
+    elif isinstance(value, dict):
+        for item in value.values():
+            _credential_strings(item, out)
+    elif isinstance(value, (list, tuple)):
+        for item in value:
+            _credential_strings(item, out)
+    return out
+
+
+def _redact_request_credentials(text: str, creds) -> str:
+    """Remove the request's own credential values from ``text``.
+
+    A connection test's credentials are never registered as sensitive values
+    (the inline test's are not even saved), so the shared log scrub cannot
+    know them, and an SDK error can quote a tenant id, key id or token
+    fragment (enhancedchannelmanager-f88y3.21, review item S15-5). Every
+    string value of at least four characters is replaced, in the spellings
+    ``obfuscate.scrub_credential_values`` knows (raw, percent-, JSON- and
+    CSV-escaped). Shorter values are left alone so that they do not rewrite
+    unrelated text. Fails closed.
+    """
+    try:
+        return scrub_credential_values(text, secrets=frozenset(_credential_strings(creds, set())))
+    except Exception:  # noqa: BLE001 - a scrub failure must not leak the text
+        return "***REDACTED***"
+
+
+def _test_result_body(result, creds) -> dict:
+    """The response for an adapter's ``ConnectionTestResult``.
+
+    A failure message is adapter text built from the SDK error, so the
+    request's credential values are swept from it. A success message is
+    ECM's own (``Connected to bucket '<name>'``) and is returned as is, so a
+    bucket or folder name that is also a credential value still reads back.
+    """
+    message = result.message
+    if not result.success:
+        message = _redact_request_credentials(message, creds)
+    return {
+        "success": result.success,
+        "message": message,
+        "provider_info": result.provider_info,
+    }
 
 router = APIRouter(prefix="/api/cloud-targets", tags=["Backup"])
 
@@ -251,10 +301,12 @@ async def create_cloud_target(
         raise
     except Exception as e:
         db.rollback()
-        logger.warning(
-            "[CLOUD-TARGETS] Failed to create cloud target: %s", redact_exception_text(e)
+        logger.warning("[CLOUD-TARGETS] Failed to create cloud target: %s", redact_exception(e))
+        # Fixed text: the exception can quote a credential (f88y3.21).
+        raise HTTPException(
+            status_code=500,
+            detail="Failed to create cloud target: %s" % exception_type_text(e),
         )
-        raise HTTPException(status_code=500, detail=str(e))
     finally:
         db.close()
 
@@ -332,9 +384,12 @@ async def update_cloud_target(
         db.rollback()
         logger.warning(
             "[CLOUD-TARGETS] Failed to update cloud target %s: %s",
-            target_id, redact_exception_text(e),
+            target_id, redact_exception(e),
         )
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(
+            status_code=500,
+            detail="Failed to update cloud target: %s" % exception_type_text(e),
+        )
     finally:
         db.close()
 
@@ -387,9 +442,12 @@ async def delete_cloud_target(
         db.rollback()
         logger.warning(
             "[CLOUD-TARGETS] Failed to delete cloud target %s: %s",
-            target_id, redact_exception_text(e),
+            target_id, redact_exception(e),
         )
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(
+            status_code=500,
+            detail="Failed to delete cloud target: %s" % exception_type_text(e),
+        )
     finally:
         db.close()
 
@@ -517,11 +575,7 @@ async def test_cloud_target(
     try:
         adapter = get_adapter(provider_type, creds)
         result = await adapter.test_connection()
-        return {
-            "success": result.success,
-            "message": result.message,
-            "provider_info": result.provider_info,
-        }
+        return _test_result_body(result, creds)
     except ImportError as e:
         # CodeQL py/stack-trace-exposure (#1350): the missing-module name
         # alone (e.g. "msal", "boto3") is operational hint, not a stack trace.
@@ -529,7 +583,8 @@ async def test_cloud_target(
         # adapter dep name; do not echo the full str(e) which can include
         # interpreter paths on some platforms.
         logger.error(
-            "[CLOUD-TARGETS] Cloud target test missing dependency: %s", redact_exception(e)
+            "[CLOUD-TARGETS] Cloud target test missing dependency: %s",
+            _redact_request_credentials(redact_exception(e), creds),
         )
         missing = getattr(e, "name", None) or "unknown"
         return {
@@ -540,8 +595,12 @@ async def test_cloud_target(
         # CodeQL py/stack-trace-exposure (#1351): log the full exception
         # (scrubbed, f88y3.15) for operator diagnosis; return generic message
         # + class to client. Cloud adapter errors can include URLs, tenant
-        # IDs, or token fragments.
-        logger.error("[CLOUD-TARGETS] Cloud target test failed: %s", redact_exception(e))
+        # IDs, or token fragments; the request's own values are swept too
+        # (f88y3.21).
+        logger.error(
+            "[CLOUD-TARGETS] Cloud target test failed: %s",
+            _redact_request_credentials(redact_exception(e), creds),
+        )
         return {
             "success": False,
             "message": f"Connection test failed ({type(e).__name__})",
@@ -578,16 +637,12 @@ async def test_cloud_target_inline(
     try:
         adapter = get_adapter(req.provider_type, creds)
         result = await adapter.test_connection()
-        return {
-            "success": result.success,
-            "message": result.message,
-            "provider_info": result.provider_info,
-        }
+        return _test_result_body(result, creds)
     except ImportError as e:
         # CodeQL py/stack-trace-exposure (#1352): see test_cloud_target above.
         logger.error(
             "[CLOUD-TARGETS] Inline cloud target test missing dependency: %s",
-            redact_exception(e),
+            _redact_request_credentials(redact_exception(e), creds),
         )
         missing = getattr(e, "name", None) or "unknown"
         return {
@@ -597,7 +652,8 @@ async def test_cloud_target_inline(
     except Exception as e:
         # CodeQL py/stack-trace-exposure (#1353): see test_cloud_target above.
         logger.error(
-            "[CLOUD-TARGETS] Inline cloud target test failed: %s", redact_exception(e)
+            "[CLOUD-TARGETS] Inline cloud target test failed: %s",
+            _redact_request_credentials(redact_exception(e), creds),
         )
         return {
             "success": False,

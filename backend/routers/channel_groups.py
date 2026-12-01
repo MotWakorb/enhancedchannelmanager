@@ -23,6 +23,7 @@ from channel_group_reparent import (
 from database import get_session
 from dispatcharr_client import get_client, upstream_http_exception
 from log_utils import (
+    exception_type_text,
     redact_exception,
     redact_exception_text,
     stored_exception_text,
@@ -327,7 +328,11 @@ async def diagnose_channel_groups():
         return build_channel_groups_diagnostic(groups, channels)
     except Exception as e:
         logger.error("[GROUPS-DIAG] Diagnostic failed: %s", redact_exception(e))
-        raise HTTPException(status_code=500, detail="Diagnostic failed: %s" % str(e))
+        # Fixed text only: the exception can quote a provider URL or a
+        # credential (enhancedchannelmanager-f88y3.21). The chain is logged above.
+        raise HTTPException(
+            status_code=500, detail="Diagnostic failed: %s" % exception_type_text(e)
+        )
 
 
 @router.get("/hidden")

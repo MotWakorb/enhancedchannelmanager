@@ -352,6 +352,16 @@ def stored_exception_text(error: BaseException, fallback: str | None = None) -> 
         return detail
     if fallback is not None:
         return fallback
+    return exception_type_text(error)
+
+
+def exception_type_text(error: BaseException) -> str:
+    """``"<ExceptionType> (see the server log for details)"``, never raising.
+
+    The fixed text for a response or stored field that must carry nothing
+    from the exception's message (enhancedchannelmanager-f88y3.21). The caller
+    logs ``redact_exception(error)`` for the scrubbed chain.
+    """
     try:
         name = type(error).__name__
     except Exception:  # noqa: BLE001 - fail closed
