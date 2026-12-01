@@ -22,7 +22,12 @@ from channel_group_reparent import (
 )
 from database import get_session
 from dispatcharr_client import get_client, upstream_http_exception
-from log_utils import redact_exception, redact_log_diagnostic, stored_exception_text
+from log_utils import (
+    redact_exception,
+    redact_exception_text,
+    redact_log_diagnostic,
+    stored_exception_text,
+)
 # The ONE journal writer, which CHECKS both of `journal`'s return values (bead
 # …-kz089, fix round 5). Imported from the channels router rather than
 # reimplemented here for the same reason `reparent_group_channels` lives in its
@@ -114,7 +119,7 @@ async def get_channel_groups():
         logger.debug("[GROUPS] Fetched %s channel groups in %.1fms", len(result), elapsed_ms)
         return result
     except Exception as e:
-        logger.exception("[GROUPS] Failed to fetch channel groups")
+        logger.error("[GROUPS] Failed to fetch channel groups: %s", redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -142,8 +147,11 @@ async def create_channel_group(request: CreateChannelGroupRequest):
                         return group
                 logger.warning("[GROUPS] Group exists error but could not find group by name: %s", request.name)
             except Exception as search_err:
-                logger.error("[GROUPS] Error searching for existing group: %s", search_err)
-        logger.exception("[GROUPS] Channel group creation failed: %s", e)
+                logger.error(
+                    "[GROUPS] Error searching for existing group: %s",
+                    redact_exception_text(search_err),
+                )
+        logger.error("[GROUPS] Channel group creation failed: %s", redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -159,7 +167,9 @@ async def update_channel_group(group_id: int, data: dict):
         logger.info("[GROUPS] Updated channel group id=%s in %.1fms", group_id, elapsed_ms)
         return result
     except Exception as e:
-        logger.exception("[GROUPS] Failed to update channel group id=%s", group_id)
+        logger.error(
+            "[GROUPS] Failed to update channel group id=%s: %s", group_id, redact_exception(e)
+        )
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -317,7 +327,7 @@ async def diagnose_channel_groups():
 
         return build_channel_groups_diagnostic(groups, channels)
     except Exception as e:
-        logger.exception("[GROUPS-DIAG] Diagnostic failed: %s", e)
+        logger.error("[GROUPS-DIAG] Diagnostic failed: %s", redact_exception(e))
         raise HTTPException(status_code=500, detail="Diagnostic failed: %s" % str(e))
 
 
@@ -332,7 +342,7 @@ async def get_hidden_channel_groups():
             hidden_groups = db.query(HiddenChannelGroup).all()
             return [g.to_dict() for g in hidden_groups]
     except Exception as e:
-        logger.exception("[GROUPS] Failed to get hidden channel groups: %s", e)
+        logger.error("[GROUPS] Failed to get hidden channel groups: %s", redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -450,7 +460,9 @@ async def get_orphaned_channel_groups():
             "groups_with_content": len(set(list(group_stream_count.keys()) + list(str(gid) for gid in group_channel_count.keys()))),
         }
     except Exception as e:
-        logger.exception("[GROUPS-ORPHAN] Failed to find orphaned channel groups: %s", e)
+        logger.error(
+            "[GROUPS-ORPHAN] Failed to find orphaned channel groups: %s", redact_exception(e)
+        )
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -635,7 +647,9 @@ async def delete_orphaned_channel_groups(request: DeleteOrphanedGroupsRequest | 
             "failed_groups": failed_groups,
         }, journaled, context="delete orphaned channel groups", log_tag="GROUPS-ORPHAN")
     except Exception as e:
-        logger.exception("[GROUPS-ORPHAN] Failed to delete orphaned channel groups: %s", e)
+        logger.error(
+            "[GROUPS-ORPHAN] Failed to delete orphaned channel groups: %s", redact_exception(e)
+        )
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -710,7 +724,9 @@ async def get_groups_with_auto_created_channels():
             "total_auto_created_channels": total_auto_created,
         }
     except Exception as e:
-        logger.exception("[GROUPS] Failed to find groups with auto_created channels: %s", e)
+        logger.error(
+            "[GROUPS] Failed to find groups with auto_created channels: %s", redact_exception(e)
+        )
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -893,7 +909,9 @@ async def get_channel_groups_with_streams():
             "total_groups": len(all_groups)
         }
     except Exception as e:
-        logger.exception("[GROUPS] Failed to get channel groups with streams: %s", e)
+        logger.error(
+            "[GROUPS] Failed to get channel groups with streams: %s", redact_exception(e)
+        )
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -1155,7 +1173,8 @@ async def delete_channel_group(
                     # Raised BEFORE any move. Channels deleted by
                     # ``delete_channels`` before it are reported with it.
                     logger.warning(
-                        "[GROUPS] Refusing to delete channel group %s: %s", group_id, reparent_err
+                        "[GROUPS] Refusing to delete channel group %s: %s",
+                        group_id, redact_exception_text(reparent_err),
                     )
                     detail = str(reparent_err)
                     if deleted:
@@ -1254,7 +1273,9 @@ async def delete_channel_group(
         if mapped is not None:
             logger.warning("[GROUPS] Delete channel group %s rejected by Dispatcharr: %s", group_id, redact_log_diagnostic(str(e)))
             raise mapped
-        logger.exception("[GROUPS] Failed to delete/hide channel group %s: %s", group_id, e)
+        logger.error(
+            "[GROUPS] Failed to delete/hide channel group %s: %s", group_id, redact_exception(e)
+        )
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -1277,5 +1298,7 @@ async def restore_channel_group(group_id: int):
     except HTTPException:
         raise
     except Exception as e:
-        logger.exception("[GROUPS] Failed to restore channel group %s: %s", group_id, e)
+        logger.error(
+            "[GROUPS] Failed to restore channel group %s: %s", group_id, redact_exception(e)
+        )
         raise HTTPException(status_code=500, detail="Internal server error")

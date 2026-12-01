@@ -53,6 +53,13 @@ GUARDED_MODULES = sorted([
     # ``logger.exception("Task error")`` was the line a failing task reaches.
     "task_scheduler.py",
     "database.py",
+    # f88y3.15 slice B1: the five routers with the most hits under the
+    # widened guard (SEC-7).
+    "routers/epg.py",
+    "routers/tasks.py",
+    "routers/stats.py",
+    "routers/normalization.py",
+    "routers/channel_groups.py",
 ] + [
     str(path.relative_to(BACKEND))
     for path in (BACKEND / "dbas" / "importers").glob("*.py")
