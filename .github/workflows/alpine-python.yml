@@ -27,7 +27,9 @@ jobs:
             machine: aarch64
             runner: ubuntu-24.04-arm
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 60
+    # 75 is a stopgap: the suite alone takes 54-57 min on a slow runner and the
+    # old 60 cancelled a fully green run (bead enhancedchannelmanager-wf6dq.5).
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
       - uses: docker/setup-buildx-action@bb05f3f5519dd87d3ba754cc423b652a5edd6d2c # v4
@@ -58,11 +60,24 @@ jobs:
             docker cp ecm-alpine-python-gate:/proof/installed-wheel-bindings.json "$RUNNER_TEMP/python-results/"
             docker cp ecm-alpine-python-gate:/proof/results/. "$RUNNER_TEMP/python-results/"
           fi
+      # A separate always() step: under bash -e a failed `docker cp` above ends
+      # that step early, and the prune must still run before the upload (bead
+      # enhancedchannelmanager-wf6dq.5).
+      - name: Prune links and pytest basetemp from the retained evidence
+        if: always()
+        run: |
           # The results hold pytest's tmp dirs (TMPDIR=/proof/results), and
           # upload-artifact follows symlinks: a test's leftover `data -> /`
           # walked into /boot/efi and failed the upload. Delete links, never
           # follow them (bead enhancedchannelmanager-nz8q4).
           find "$RUNNER_TEMP/python-results" -type l -print -delete
+          # TMPDIR=/proof/results also puts pytest's basetemp (pytest-of-*,
+          # ~121k fixture files) in the results; uploading it pushed the job
+          # past its timeout (bead enhancedchannelmanager-wf6dq.5). Only
+          # receipts, logs and junit are evidence: drop the basetemp trees
+          # and fail loudly if any survive.
+          find "$RUNNER_TEMP/python-results" -type d -name 'pytest-of-*' -prune -exec rm -rf {} +
+          test -z "$(find "$RUNNER_TEMP/python-results" -name 'pytest-of-*' -print)"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:

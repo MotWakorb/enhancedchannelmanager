@@ -17,7 +17,7 @@ Each site has:
    ``backend/tests/fixtures/unicode_fixtures.py`` where applicable).
 2. ``None``-sentinel handling: an adversarial pattern
    (``(a|aa)+b`` against a 50-char ``a``-string input) must return the
-   documented fallback within 500 ms wall-clock (5x the 100 ms
+   documented fallback within 500 ms of thread CPU time (5x the 100 ms
    safe_regex default timeout).
 3. A Hypothesis property-based test asserting stdlib ``re`` and the
    migrated call behave equivalently on benign literal patterns.
@@ -70,7 +70,46 @@ _EVIL_INPUT_ALT = "a" * 50 + "!"
 # safe_regex's 100 ms default (plus Python overhead + test fixture
 # setup); anything above suggests the timeout plumbing didn't engage.
 # Matches bd-eio04.15's ``_MAX_ADVERSARIAL_SECONDS`` for parity.
+#
+# The budget is measured in THREAD CPU seconds (``time.thread_time()``), not
+# wall-clock. Backtracking is CPU work, so a catastrophic pattern burns CPU
+# and still trips the bound, but being descheduled while other heavy test runs
+# share the machine does not count against the call: the wall-clock version
+# failed once at 1.269s on a call that does microseconds of work
+# (bead enhancedchannelmanager-wf6dq.1, DEFAULTED PO to review: CPU time over
+# step counts or a baseline, because the regex library exposes no step counter
+# and a same-process baseline is itself subject to the same load skew).
+# ``TestCpuBudgetMeasure`` proves the instrument can fail.
 _MAX_ADVERSARIAL_SECONDS = 0.5
+
+
+class TestCpuBudgetMeasure:
+    """The instrument behind every adversarial bound in this file must be able
+    to fail on the thing it guards, and must not fail on load alone."""
+
+    def test_catastrophic_backtracking_exceeds_the_budget(self):
+        """Stdlib ``re`` has no timeout, so ``(a|aa)+b`` against a growing
+        ``a`` run is genuinely catastrophic. Its CPU time must cross the bound
+        the other tests assert on, or those bounds could never fail."""
+        spent = 0.0
+        for run_length in range(28, 40, 2):
+            start = time.thread_time()
+            re.search(_EVIL_PATTERN_ALT, "a" * run_length + "!")
+            spent = time.thread_time() - start
+            if spent >= _MAX_ADVERSARIAL_SECONDS:
+                break
+        assert spent >= _MAX_ADVERSARIAL_SECONDS, (
+            f"catastrophic backtracking only cost {spent:.3f} CPU seconds"
+        )
+
+    def test_being_descheduled_does_not_count_against_the_budget(self):
+        """Sleeping stands in for losing the CPU to other processes: wall-clock
+        advances, thread CPU time does not."""
+        wall_start = time.perf_counter()
+        cpu_start = time.thread_time()
+        time.sleep(_MAX_ADVERSARIAL_SECONDS + 0.2)
+        assert time.perf_counter() - wall_start > _MAX_ADVERSARIAL_SECONDS
+        assert time.thread_time() - cpu_start < _MAX_ADVERSARIAL_SECONDS
 
 
 # Benign pattern/text strategy for property-based equivalence tests.
@@ -202,12 +241,12 @@ class TestMatchSingleConditionRegex:
     def test_adversarial_pattern_falls_back_to_no_match(self, engine, caplog):
         """ReDoS-style pattern must return RuleMatch(matched=False)
         within the wall-clock budget and emit a [SAFE_REGEX] WARN."""
-        start = time.perf_counter()
+        start = time.thread_time()
         with caplog.at_level(logging.WARNING, logger="safe_regex"):
             result = engine._match_single_condition(
                 _EVIL_INPUT_ALT, "regex", _EVIL_PATTERN_ALT,
             )
-        elapsed = time.perf_counter() - start
+        elapsed = time.thread_time() - start
         assert elapsed < _MAX_ADVERSARIAL_SECONDS, (
             f"adversarial regex took {elapsed:.3f}s — safe_regex timeout "
             f"did not engage"
@@ -313,17 +352,17 @@ class TestMatchTagGroupContains:
         # actual meta characters, and the alt class in the search
         # pattern does the work.
         tg_id = self._mk_tag_group(test_session, ["a" * 40])
-        start = time.perf_counter()
+        start = time.thread_time()
         with caplog.at_level(logging.WARNING, logger="safe_regex"):
             result = engine._match_tag_group("a" * 200, tg_id, "contains")
-        elapsed = time.perf_counter() - start
+        elapsed = time.thread_time() - start
         # Even if no [SAFE_REGEX] WARN fires (the pattern is benign after
-        # re.escape), the wall-clock guard still holds.
+        # re.escape), the CPU-time guard still holds.
         assert elapsed < _MAX_ADVERSARIAL_SECONDS, (
-            f"tag-group contains call took {elapsed:.3f}s"
+            f"tag-group contains call took {elapsed:.3f} CPU seconds"
         )
-        # Either matched or unmatched is acceptable here — the wall
-        # clock is the invariant.
+        # Either matched or unmatched is acceptable here — the CPU-time
+        # bound is the invariant.
         assert isinstance(result, RuleMatch)
 
 
@@ -393,10 +432,10 @@ class TestApplyActionRegexReplace:
             action_value="",
         )
         match = RuleMatch(matched=True, match_start=0, match_end=0)
-        start = time.perf_counter()
+        start = time.thread_time()
         with caplog.at_level(logging.WARNING, logger="safe_regex"):
             out = engine._apply_action(_EVIL_INPUT_ALT, rule, match)
-        elapsed = time.perf_counter() - start
+        elapsed = time.thread_time() - start
         assert elapsed < _MAX_ADVERSARIAL_SECONDS, (
             f"adversarial regex_replace took {elapsed:.3f}s"
         )
@@ -470,10 +509,10 @@ class TestApplyElseActionRegexReplace:
             test_session, pattern=_EVIL_PATTERN_ALT, action_type="remove",
             else_action_type="regex_replace", else_action_value="",
         )
-        start = time.perf_counter()
+        start = time.thread_time()
         with caplog.at_level(logging.WARNING, logger="safe_regex"):
             out = engine._apply_else_action(_EVIL_INPUT_ALT, rule)
-        elapsed = time.perf_counter() - start
+        elapsed = time.thread_time() - start
         assert elapsed < _MAX_ADVERSARIAL_SECONDS, (
             f"adversarial else_action regex_replace took {elapsed:.3f}s"
         )
