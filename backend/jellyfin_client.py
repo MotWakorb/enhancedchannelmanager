@@ -45,9 +45,8 @@ from dataclasses import dataclass
 
 import httpx
 
-from log_utils import redact_exception_text
+from log_utils import redact_exception_text, redact_stored_credentials
 from media_connection_errors import redact_media_diagnostic
-from obfuscate import redact_url_credentials
 
 logger = logging.getLogger(__name__)
 
@@ -270,7 +269,7 @@ class JellyfinClient:
             return None
         url = f"{self.base_url}/Users/{user_id}/Items/{item_id}"
         # The base URL can carry userinfo; the host stays visible.
-        logger.debug("[JELLYFIN] GET %s", redact_url_credentials(url))
+        logger.debug("[JELLYFIN] GET %s", redact_stored_credentials(url))
         try:
             response = await self._client.request("GET", url)
         except httpx.HTTPError as exc:

@@ -66,9 +66,9 @@ from log_utils import (  # noqa: E402
     install_safe_logging,
     redact_exception,
     redact_exception_text,
+    redact_stored_credentials,
     register_sensitive_values_from_object,
 )
-from obfuscate import redact_url_credentials  # noqa: E402
 install_safe_logging()
 install_ring_buffer()
 
@@ -1248,6 +1248,40 @@ async def sanitized_http_exception_handler(request: Request, exc: HTTPException)
     )
 
 
+def _log_public_base_url() -> None:
+    """Surface the public-base-URL posture at boot (bead ...-qsqfv).
+
+    The call itself is what warns: config.get_public_base_url() logs once per
+    process when the value is unset or unusable, so making it here puts the
+    warning near the top of the container log instead of leaving it to appear
+    only after somebody happens to request a password reset. Never raises.
+    The value is logged without credentials, keeping the host (f88y3.16).
+    """
+    try:
+        from config import get_public_base_url
+        public_base_url = get_public_base_url()
+        if public_base_url:
+            logger.info(
+                "[MAIN] Public base URL for outbound links: %s",
+                redact_stored_credentials(public_base_url),
+            )
+    except Exception as public_base_url_err:
+        logger.warning(
+            "[MAIN] Could not resolve the public base URL at startup: %s",
+            redact_exception_text(public_base_url_err),
+        )
+
+
+def _log_dispatcharr_url(url) -> None:
+    """Log the configured Dispatcharr URL at boot, without credentials.
+
+    The URL can carry userinfo or a registered secret; the host stays
+    visible (f88y3.16).
+    """
+    if url:
+        logger.info("[MAIN] Dispatcharr URL: %s", redact_stored_credentials(url))
+
+
 @app.on_event("startup")
 async def startup_event():
     """Log configuration status on startup."""
@@ -1419,24 +1453,7 @@ async def startup_event():
             redact_exception_text(_key_probe_err),
         )
 
-    # Surface the public-base-URL posture at boot (bead ...-qsqfv). The call
-    # itself is what warns: config.get_public_base_url() logs once per process
-    # when the value is unset or unusable, so making it here puts the warning
-    # near the top of the container log instead of leaving it to appear only
-    # after somebody happens to request a password reset. Never raises.
-    try:
-        from config import get_public_base_url
-        _public_base_url = get_public_base_url()
-        if _public_base_url:
-            logger.info(
-                "[MAIN] Public base URL for outbound links: %s",
-                redact_url_credentials(_public_base_url),
-            )
-    except Exception as _public_base_url_err:
-        logger.warning(
-            "[MAIN] Could not resolve the public base URL at startup: %s",
-            redact_exception_text(_public_base_url_err),
-        )
+    _log_public_base_url()
 
     # Purge all expired user sessions
     try:
@@ -1652,9 +1669,7 @@ async def startup_event():
     # Load settings to log status and apply log level from settings
     settings = get_settings()
     logger.info("[MAIN] Settings configured: %s", settings.is_configured())
-    if settings.url:
-        # The configured URL can carry userinfo; the host stays visible.
-        logger.info("[MAIN] Dispatcharr URL: %s", redact_url_credentials(settings.url))
+    _log_dispatcharr_url(settings.url)
 
     # Apply log level from settings (overrides environment variable)
     if settings.backend_log_level:

@@ -14,8 +14,7 @@ import re
 
 import safe_regex
 import journal
-from log_utils import redact_exception, redact_exception_text
-from obfuscate import redact_url_credentials
+from log_utils import redact_exception, redact_exception_text, redact_stored_credentials
 from channel_number import (
     CHANNEL_NUMBER_TICKS_PER_UNIT,
     InvalidChannelNumberError,
@@ -42,17 +41,47 @@ from services.dedup_matcher import (
 logger = logging.getLogger(__name__)
 
 
-def _url_host_for_log(url: str) -> str:
-    """The host part of a URL for log lines; never its userinfo, path or query.
+_UNPARSABLE_HOST = "[unparsable host]"
 
-    ``netloc`` includes ``user:password@``, so only what follows the last
-    ``@`` is kept (f88y3.16).
+
+def _url_host_for_log(url: str) -> str:
+    """The host (and port) of a URL for log lines; never userinfo, path or query.
+
+    Built from ``urlsplit(...).hostname`` and ``.port``, never from raw
+    ``netloc`` text: a ``/`` inside a password ends the netloc early
+    (``http://user:pa/ss@host/x`` has netloc ``user:pa``), so no raw text
+    is ever returned. An IPv6 host is bracketed. A URL with no host, or a
+    port that does not parse, gives :data:`_UNPARSABLE_HOST` (f88y3.16 S16-4).
     """
     try:
         from urllib.parse import urlsplit
-        return urlsplit(url).netloc.rsplit("@", 1)[-1] or "<no-host>"
-    except Exception:  # noqa: BLE001 - logging helper
-        return "<unparseable>"
+
+        parts = urlsplit(url)
+        host = parts.hostname
+        port = parts.port
+    except Exception:  # noqa: BLE001 - logging helper; ValueError on a bad port
+        return _UNPARSABLE_HOST
+    if not host:
+        return _UNPARSABLE_HOST
+    if ":" in host:
+        host = f"[{host}]"
+    return f"{host}:{port}" if port is not None else host
+
+
+def _url_for_log(url: str) -> str:
+    """A URL for a log line: credentials and registered values removed, host kept.
+
+    ``redact_stored_credentials`` (userinfo, Xtream Codes pair, credential
+    query values, registered values in any position). A protocol-relative
+    URL (``//user:pass@host/x``) has no scheme, which the URL rules need, so
+    it is scrubbed with a placeholder scheme that is then taken off
+    (f88y3.16 S16-2, S16-4).
+    """
+    text = url if isinstance(url, str) else str(url)
+    if text.startswith("//"):
+        redacted = redact_stored_credentials("http:" + text)
+        return redacted[len("http:"):] if redacted.startswith("http://") else redacted
+    return redact_stored_credentials(text)
 
 
 def _action_error(
@@ -1300,7 +1329,7 @@ class ActionExecutor:
             # Credentials out before the cut, so the cut cannot split one.
             logger.debug(
                 "[AUTO-CREATE-EXEC] Cache hit for '%s' -> id=%s",
-                redact_url_credentials(logo_url)[:60], self._logo_cache[logo_url],
+                _url_for_log(logo_url)[:60], self._logo_cache[logo_url],
             )
             return self._logo_cache[logo_url]
 

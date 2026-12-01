@@ -25,6 +25,7 @@ import aiohttp
 import httpx
 import pytest
 
+from log_utils import register_sensitive_values
 from tests.security.test_channels_router_log_redaction import SECRETS, _error
 from tests.security.test_f88y3_15_router_log_redaction import (
     _str_of_exception_into_redactor,
@@ -180,6 +181,94 @@ async def test_executor_logo_url_logs_keep_the_host_not_the_credentials(caplog):
     assert "logos-f88y316.example" in host_line
 
 
+# Registered (process-lifetime) value placed where the structural URL rules do
+# not look: an ordinary path segment and a non-credential query key (S16-2).
+REGISTERED_URL_VALUE = "RegPathSeg-f88y316-77aa"
+register_sensitive_values(REGISTERED_URL_VALUE)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("logo_url", [
+    "http://lg16.example/" + REGISTERED_URL_VALUE + "/l.png",
+    "http://lg16.example/l?k=" + REGISTERED_URL_VALUE,
+    # Protocol-relative: no scheme, so the URL rules alone never saw it (S16-4).
+    "//lgu16:lgp16secret@lg16.example/x.png",
+], ids=["path-segment", "query-k", "protocol-relative"])
+async def test_executor_logo_cache_hit_masks_registered_and_schemeless(caplog, logo_url):
+    executor = _executor(MagicMock())
+    executor._logo_cache[logo_url] = 7
+
+    with caplog.at_level("DEBUG", logger="channel_pipeline_executor"):
+        assert await executor._resolve_logo_id(logo_url, "Logo") == 7
+
+    hit = next(r.getMessage() for r in caplog.records
+               if r.name == "channel_pipeline_executor" and "Cache hit" in r.getMessage())
+    for secret in (REGISTERED_URL_VALUE, "lgp16secret", "lgu16:"):
+        assert secret not in hit, hit
+    assert "lg16.example" in hit
+
+
+_UNPARSABLE = "[unparsable host]"
+
+
+@pytest.mark.parametrize(("url", "expected"), [
+    # A "/" inside the password ends urlsplit's netloc early (S16-4).
+    ("http://user:pa/ss@host.example/x", _UNPARSABLE),
+    ("//u:p@host.example/x.png", "host.example"),
+    ("http://u:p@[2001:db8::1]:8443/x.png", "[2001:db8::1]:8443"),
+    ("http://[::1]/x.png", "[::1]"),
+    ("http://host.example/a@b/c.png", "host.example"),
+    ("http://u%40x:p%40ss@host.example:81/x.png", "host.example:81"),
+    ("not a url", _UNPARSABLE),
+    ("http:///x.png", _UNPARSABLE),
+])
+def test_url_host_for_log_keeps_only_host_and_port(url, expected):
+    from channel_pipeline_executor import _url_host_for_log
+
+    assert _url_host_for_log(url) == expected
+
+
+# -- main: startup URL lines (S16-1, S16-2) --------------------------------
+
+@pytest.mark.parametrize(("url", "secrets", "host"), [
+    ("http://admin:pw@dispatcharr:9191", ("pw", "admin"), "dispatcharr:9191"),
+    ("http://dispatcharr:9191/" + REGISTERED_URL_VALUE + "/?k=" + REGISTERED_URL_VALUE,
+     (REGISTERED_URL_VALUE,), "dispatcharr:9191"),
+], ids=["userinfo", "registered"])
+def test_main_logs_dispatcharr_url_without_credentials(caplog, url, secrets, host):
+    from main import _log_dispatcharr_url
+
+    with caplog.at_level("DEBUG", logger="main"):
+        _log_dispatcharr_url(url)
+
+    line = next(r.getMessage() for r in caplog.records
+                if r.name == "main" and r.getMessage().startswith("[MAIN] Dispatcharr URL"))
+    url_part = line.split(": ", 1)[1]
+    for secret in secrets:
+        assert secret not in url_part, line
+    assert host in url_part
+
+
+@pytest.mark.parametrize(("url", "secrets", "host"), [
+    ("https://ecmuser16:ecmpw16secret@ecm16.example:6100", ("ecmpw16secret", "ecmuser16"),
+     "ecm16.example:6100"),
+    ("https://ecm16.example:6100/" + REGISTERED_URL_VALUE, (REGISTERED_URL_VALUE,),
+     "ecm16.example:6100"),
+], ids=["userinfo", "registered"])
+def test_main_logs_public_base_url_without_credentials(caplog, url, secrets, host):
+    from main import _log_public_base_url
+
+    with patch("config.get_public_base_url", return_value=url), \
+            caplog.at_level("DEBUG", logger="main"):
+        _log_public_base_url()
+
+    line = next(r.getMessage() for r in caplog.records
+                if r.name == "main" and r.getMessage().startswith("[MAIN] Public base URL"))
+    for secret in secrets:
+        assert secret not in line, line
+    assert host in line
+
+
 # -- jellyfin_client --------------------------------------------------------
 
 @pytest.mark.asyncio
@@ -220,6 +309,30 @@ async def test_jellyfin_item_get_url_keeps_host_not_userinfo(caplog):
     for line in get_lines:
         assert "jfpass16secret" not in line and "jfuser16" not in line
         assert "jf-f88y316.example:8096/Users/u1/Items/i1" in line
+
+
+@pytest.mark.asyncio
+async def test_jellyfin_item_get_url_masks_a_registered_path_value(caplog):
+    """S16-2: a registered value in the base URL path is not a structural shape."""
+    from jellyfin_client import JellyfinClient
+
+    client = JellyfinClient(
+        base_url="http://jf-f88y316.example:8096/" + REGISTERED_URL_VALUE, api_key="jf-key-f88y316",
+    )
+    request = AsyncMock(return_value=httpx.Response(404))
+    try:
+        with patch.object(client._client, "request", request), \
+                caplog.at_level("DEBUG", logger="jellyfin_client"):
+            assert await client.get_user_item("u1", "i1") is None
+    finally:
+        await client.close()
+
+    get_lines = [r.getMessage() for r in caplog.records
+                 if r.name == "jellyfin_client" and r.getMessage().startswith("[JELLYFIN] GET")]
+    assert get_lines
+    for line in get_lines:
+        assert REGISTERED_URL_VALUE not in line
+        assert "jf-f88y316.example:8096/" in line and "/Users/u1/Items/i1" in line
 
 
 # -- plex_client ------------------------------------------------------------
