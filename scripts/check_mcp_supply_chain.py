@@ -35,6 +35,17 @@ MCP_BASE_IMAGE = "python:3.12-alpine3.24@sha256:" + "".join(
     )
 )
 MCP_OPENSSL_MINIMUM = "3.5.8-r0"
+# Bead enhancedchannelmanager-f88y3.6: the published MCP image ships no pip.
+# Exactly the base's pip 25.0.1 and its ensurepip seed wheel are removed after
+# the requirements install; rm without -f fails if any path is missing.
+MCP_PIP_REMOVAL = (
+    "RUN rm -r /usr/local/bin/pip /usr/local/bin/pip3 /usr/local/bin/pip3.12 "
+    "/usr/local/lib/python3.12/site-packages/pip "
+    "/usr/local/lib/python3.12/site-packages/pip-25.0.1.dist-info "
+    "/usr/local/lib/python3.12/ensurepip/_bundled/pip-25.0.1-py3-none-any.whl "
+    "&& python -I -B -c 'import importlib.util, sys; "
+    'sys.exit(importlib.util.find_spec("pip") is not None)\''
+)
 
 _FULL_SHA = re.compile(r"^[0-9a-f]{40}$")
 _USES = re.compile(r"^\s*-?\s*uses:\s*([^\s#]+)", re.MULTILINE)
@@ -59,6 +70,7 @@ def _has_canonical_mcp_instructions(dockerfile: str) -> bool:
         "&& adduser -D -u 1000 -G appgroup appuser",
         "COPY requirements.txt .",
         "RUN pip install --no-cache-dir -r requirements.txt",
+        MCP_PIP_REMOVAL,
         "COPY . .",
         "RUN chown -R appuser:appgroup /app",
         "ENV MCP_SECRETS_DIR=/run/secrets/ecm-mcp",
@@ -125,6 +137,10 @@ def check_repository(root: Path) -> list[str]:
                 "MCP image must enforce the reviewed musl package floor: "
                 f"'{package}>=1.2.6-r3' requires the canonical MCP Docker instruction sequence"
             )
+        failures.append(
+            "MCP image must ship without pip: the exact pip removal after the "
+            "requirements install requires the canonical MCP Docker instruction sequence"
+        )
 
     if "pip-audit -r mcp-server/requirements.txt" not in build:
         failures.append("MCP dependency audit is absent from the publication workflow")

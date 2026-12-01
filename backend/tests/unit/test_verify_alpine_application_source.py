@@ -353,7 +353,148 @@ CAPTURE_REDACTION_CHANGED_FILES = frozenset(
 )
 
 
+STORED_TEXT_REDACTION_CHANGED_FILES = frozenset(
+    {
+        *VERSION_TOUCHPOINTS,
+        "backend/cloud_storage/dropbox_adapter.py",
+        "backend/cloud_storage/onedrive_adapter.py",
+        "backend/cloud_storage/upload_security.py",
+        "backend/database.py",
+        "backend/dbas/custom_stream_fallback.py",
+        "backend/dbas/importers/channels.py",
+        "backend/dbas/importers/epg_sources.py",
+        "backend/dbas/importers/groups_profiles.py",
+        "backend/dbas/importers/logos.py",
+        "backend/dbas/importers/m3u_accounts.py",
+        "backend/dbas/importers/settings_agents.py",
+        "backend/dbas/importers/users.py",
+        "backend/journal.py",
+        "backend/log_utils.py",
+        "backend/models.py",
+        "backend/routers/channel_groups.py",
+        "backend/routers/channels.py",
+        "backend/routers/emby.py",
+        "backend/routers/epg.py",
+        "backend/routers/journal.py",
+        "backend/routers/normalization.py",
+        "backend/routers/profile_conflict_reviews.py",
+        "backend/services/profile_conflict_review.py",
+        "backend/stream_prober.py",
+        "backend/task_engine.py",
+        "backend/task_scheduler.py",
+        "backend/tasks/black_screen_scan.py",
+        "backend/tasks/channel_pipeline.py",
+        "backend/tasks/cleanup.py",
+        "backend/tasks/dbas_backup.py",
+        "backend/tasks/dbas_restore.py",
+        "backend/tasks/dbas_sync.py",
+        "backend/tasks/dummy_epg_refresh.py",
+        "backend/tasks/epg_refresh.py",
+        "backend/tasks/failed_stream_reprobe.py",
+        "backend/tasks/journal_noise_purge.py",
+        "backend/tasks/m3u_change_monitor.py",
+        "backend/tasks/m3u_digest.py",
+        "backend/tasks/m3u_refresh.py",
+        "backend/tasks/popularity_calculation.py",
+        "backend/tasks/stats_v2_rollup.py",
+        "backend/tasks/stream_probe.py",
+        "backend/tasks/struck_stream_cleanup.py",
+        "backend/tasks/yaml_backup.py",
+        "backend/template_engine.py",
+        "frontend/src/components/tabs/JournalTab.actionTypeLabels.test.tsx",
+        "frontend/src/components/tabs/JournalTab.test.tsx",
+        "frontend/src/components/tabs/JournalTab.tsx",
+    }
+)
+
+
+def _before_stored_text_redaction(manifest):
+    key = "stored_text_redaction_update"
+    update = manifest[key]
+    assert update["base_commit"] == "455d77f3a8086f8f009a665c2137461540063917"
+    assert update["bead"] == "enhancedchannelmanager-f88y3.14"
+    assert update["version"] == "0.18.2-0134"
+    assert update["previous_manifest_sha256"] == (
+        "a45e4a04d9f065a12c4657d362a5e3d75ffa88bcae8d8b4a08bd158ef717c735"
+    )
+    assert update["added_files"] == []
+    assert set(update["changed_files"]) == STORED_TEXT_REDACTION_CHANGED_FILES
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1155
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_stored_text_redaction_update_preserves_exact_prior_manifest(verifier):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_stored_text_redaction(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert result["stored_text_redaction_update"] == manifest[
+        "stored_text_redaction_update"
+    ]
+
+
+PIP_REMOVAL_CHANGED_FILES = frozenset(
+    {
+        *VERSION_TOUCHPOINTS,
+        "backend/tls/dns_providers/__init__.py",
+        "backend/tls/dns_providers/route53.py",
+        "mcp-server/Dockerfile",
+    }
+)
+
+
+def _before_pip_removal(manifest):
+    manifest = _before_stored_text_redaction(manifest)
+    key = "pip_removal_update"
+    update = manifest[key]
+    assert update["base_commit"] == "8fc97517d7870caecbc8949a72032a9cc4500f27"
+    assert update["bead"] == "enhancedchannelmanager-f88y3.6"
+    assert update["version"] == "0.18.2-0133"
+    assert update["previous_manifest_sha256"] == (
+        "672a53a6d72580e621ed66fada8a6d8d3646b3d1e0f635893118712971505620"
+    )
+    assert update["added_files"] == []
+    assert set(update["changed_files"]) == PIP_REMOVAL_CHANGED_FILES
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1155
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_pip_removal_update_preserves_exact_prior_manifest(verifier):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_pip_removal(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert result["pip_removal_update"] == manifest["pip_removal_update"]
+
+
 def _before_capture_redaction(manifest):
+    manifest = _before_pip_removal(manifest)
     key = "capture_redaction_update"
     update = manifest[key]
     assert update["base_commit"] == "9c265f548905e742ebbab58538a22cb0edbcf307"

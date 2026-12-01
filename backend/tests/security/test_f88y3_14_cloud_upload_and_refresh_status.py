@@ -14,7 +14,7 @@ Dispatcharr defines are rendered now; anything else is "unknown".
 from __future__ import annotations
 
 from pathlib import Path
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock
 
 import httpx
 import pytest

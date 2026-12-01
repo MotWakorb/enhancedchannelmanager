@@ -794,7 +794,12 @@ def _validate_suse_stages(stages: list[dict[str, Any]], source: str) -> None:
 # exactly one stage base changed: the frontend-builder, node:20-alpine
 # (index fb4cd12c...) -> node:22-alpine (index 1314fb30..., Node 22.23.5).
 # Every instruction is byte-identical.
-ALPINE_GRAPH_SHA256 = "df62fea81397d6728f0a5dddd8beb78bab16d8203c9d766f216f67c8bbc1d937"
+# Re-pinned for bead enhancedchannelmanager-f88y3.6. Relative to df62fea8...d937
+# exactly one instruction was inserted: the application-candidate RUN after the
+# permissions/pip-check RUN that removes pip (base pip 25.0.1, its ensurepip
+# seed wheel and the venv's pip) and runs the base verifier's pinned
+# exact-removal check. Every other stage and instruction is byte-identical.
+ALPINE_GRAPH_SHA256 = "b698e0643a16e9ce35b9e9c211f42a8cc4739fcd3b137aa1204254a29ed48b2a"
 ALPINE_RESDET_DOCUMENT_SHA256 = "43b58514faeddd9bc81580c464a9d2097a5079fa7fca644e632b40536c66817e"
 
 
