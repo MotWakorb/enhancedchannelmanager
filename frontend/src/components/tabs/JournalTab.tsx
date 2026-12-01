@@ -9,6 +9,7 @@ import { formatTimestamp, formatRelativeTime } from '../../utils/formatting';
 import { RouteHeaderSlot } from '../RouteHeaderSlots';
 import { DenseToolbar } from '../DenseToolbar';
 import { HttpError } from '../../services/httpClient';
+import { useAdminNavVisible } from '../../hooks/useAuth';
 
 // Get icon for category
 function getCategoryIcon(category: JournalCategory): string {
@@ -198,6 +199,10 @@ export function JournalTab() {
   // DELETE /api/journal/purge default of 90 days.
   const [purgeDays, setPurgeDays] = useState(90);
   const [purging, setPurging] = useState(false);
+  // The purge route is admin-only (enhancedchannelmanager-f88y3.19); the
+  // control follows the same visibility rule as the admin nav, which is
+  // permissive when auth is off, like the backend gate.
+  const canPurge = useAdminNavVisible();
 
   // Load entries
   const loadEntries = useCallback(async () => {
@@ -440,7 +445,7 @@ export function JournalTab() {
             { value: 'auto_creation', label: 'Channel Pipeline' },
           ]}
         />
-      </>} secondaryActions={requestState !== 'permission' ? <div className="journal-purge-control">
+      </>} secondaryActions={requestState !== 'permission' && canPurge ? <div className="journal-purge-control">
         <input
           type="number"
           className="journal-purge-days-input"
