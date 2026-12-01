@@ -21,6 +21,15 @@ RUN apk upgrade --no-cache \
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
+# The shipped image carries no pip (bead enhancedchannelmanager-f88y3.6): after
+# the install above, remove exactly the base's pip 25.0.1 and its ensurepip seed
+# wheel. rm without -f fails if any path is missing.
+RUN rm -r /usr/local/bin/pip /usr/local/bin/pip3 /usr/local/bin/pip3.12 \
+        /usr/local/lib/python3.12/site-packages/pip \
+        /usr/local/lib/python3.12/site-packages/pip-25.0.1.dist-info \
+        /usr/local/lib/python3.12/ensurepip/_bundled/pip-25.0.1-py3-none-any.whl \
+    && python -I -B -c 'import importlib.util, sys; sys.exit(importlib.util.find_spec("pip") is not None)'
+
 # Copy application
 COPY . .
 RUN chown -R appuser:appgroup /app

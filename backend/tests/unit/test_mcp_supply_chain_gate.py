@@ -172,6 +172,67 @@ def test_canonical_mcp_policy_accepts_comments_and_whitespace(tmp_path):
     assert gate.check_repository(tmp_path) == []
 
 
+def test_mcp_image_removes_exactly_the_base_pip_after_the_requirements_install():
+    """Bead f88y3.6: the published MCP image ships no pip."""
+    gate = _load_gate()
+    dockerfile = (REPO_ROOT / "mcp-server/Dockerfile").read_text(encoding="utf-8")
+    install = dockerfile.index("RUN pip install --no-cache-dir -r requirements.txt")
+    removal = dockerfile.index("RUN rm -r /usr/local/bin/pip ")
+    assert install < removal
+    for path in (
+        "/usr/local/bin/pip3.12",
+        "/usr/local/lib/python3.12/site-packages/pip-25.0.1.dist-info",
+        "/usr/local/lib/python3.12/ensurepip/_bundled/pip-25.0.1-py3-none-any.whl",
+    ):
+        assert path in gate.MCP_PIP_REMOVAL
+    assert gate.check_repository(REPO_ROOT) == []
+
+
+def _without_removal(contents: str) -> str:
+    start = contents.index("RUN rm -r /usr/local/bin/pip ")
+    end = contents.index("\n", contents.index("find_spec", start))
+    return contents[:start] + contents[end + 1 :]
+
+
+@pytest.mark.parametrize(
+    "mutation",
+    ["dropped", "forced", "seed-kept", "before-install", "check-dropped"],
+)
+def test_policy_rejects_a_missing_or_weakened_mcp_pip_removal(tmp_path, mutation):
+    gate = _load_gate()
+    _copy_policy_files(gate, tmp_path)
+    dockerfile = tmp_path / "mcp-server/Dockerfile"
+    contents = dockerfile.read_text(encoding="utf-8")
+    if mutation == "dropped":
+        contents = _without_removal(contents)
+    elif mutation == "forced":
+        contents = contents.replace("RUN rm -r /usr/local", "RUN rm -rf /usr/local", 1)
+    elif mutation == "seed-kept":
+        contents = contents.replace(
+            "        /usr/local/lib/python3.12/ensurepip/_bundled/pip-25.0.1-py3-none-any.whl \\\n",
+            "",
+            1,
+        )
+    elif mutation == "before-install":
+        start = contents.index("RUN rm -r /usr/local/bin/pip ")
+        end = contents.index("\n", contents.index("find_spec", start)) + 1
+        block = contents[start:end]
+        contents = _without_removal(contents).replace(
+            "RUN pip install", block + "RUN pip install", 1
+        )
+    else:
+        contents = contents.replace(
+            " \\\n    && python -I -B -c 'import importlib.util, sys; "
+            "sys.exit(importlib.util.find_spec(\"pip\") is not None)'",
+            "",
+            1,
+        )
+    assert contents != dockerfile.read_text(encoding="utf-8")
+    dockerfile.write_text(contents, encoding="utf-8")
+    failures = gate.check_repository(tmp_path)
+    assert any("ship without pip" in failure for failure in failures), failures
+
+
 def test_policy_pins_mcp_to_reviewed_alpine_base():
     gate = _load_gate()
 

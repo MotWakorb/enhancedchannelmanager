@@ -363,6 +363,19 @@ RUN --network=none mkdir -p /config /config/tls /config/uploads/logos /run/ecm \
     && chmod 0755 /app/entrypoint.sh \
     && /opt/venv/bin/python -m pip check \
     && resdet -V && ffmpeg -version && ffprobe -version
+# Bead enhancedchannelmanager-f88y3.6: the shipped image carries no pip. After
+# the last pip use above, remove exactly the base's pip 25.0.1, its ensurepip
+# seed wheel and the venv's pip (rm without -f fails if any path is missing),
+# then require the base verifier's pinned exact-removal acceptance.
+RUN --network=none case "$(uname -m)" in x86_64) arch=amd64 ;; aarch64) arch=arm64 ;; *) exit 1 ;; esac \
+    && rm -r /usr/local/bin/pip /usr/local/bin/pip3 /usr/local/bin/pip3.12 \
+        /usr/local/lib/python3.12/site-packages/pip /usr/local/lib/python3.12/site-packages/pip-25.0.1.dist-info \
+        /usr/local/lib/python3.12/ensurepip/_bundled/pip-25.0.1-py3-none-any.whl \
+        /opt/venv/bin/pip /opt/venv/bin/pip3 /opt/venv/bin/pip3.12 \
+        /opt/venv/lib/python3.12/site-packages/pip /opt/venv/lib/python3.12/site-packages/pip-25.0.1.dist-info \
+    && /usr/local/bin/python -I -B -c 'import importlib.util, sys; sys.exit(importlib.util.find_spec("pip") is not None)' \
+    && /opt/venv/bin/python -I -B -c 'import importlib.util, sys; sys.exit(importlib.util.find_spec("pip") is not None)' \
+    && /usr/local/bin/python -I -B -c 'import sys; from pathlib import Path; sys.path.insert(0, "/usr/share/ecm/sources/verification"); from verify_alpine_python_base import verify; r = verify(Path("/usr/share/ecm/sources/python-base"), sys.argv[1], Path("/")); sys.exit(r["installed"]["removed_pip_entries"] != 547)' "$arch"
 ENV PUID=1000 PGID=1000 CONFIG_DIR=/config ECM_PORT=6100 ECM_HTTPS_PORT=6143
 EXPOSE 6100 6143
 # Same interpreter resolution as backend/entrypoint.sh (bead
