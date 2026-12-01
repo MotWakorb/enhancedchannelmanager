@@ -122,7 +122,7 @@ from dbas.restore_contracts import (
 )
 from dbas.stream_matcher import MatchTier, match_stream
 from dispatcharr_client import DispatcharrClient
-from log_utils import redact_exception_text
+from log_utils import redact_exception_text, stored_exception_text
 
 logger = logging.getLogger(__name__)
 
@@ -279,15 +279,22 @@ def _failure_reason_for(exc: Exception) -> FailureReason:
     A name/number uniqueness conflict (the error body echoing "already exists" /
     "unique") maps to ``CONFLICT``; everything else is an upstream API error.
     """
-    text = str(exc).lower()
+    text = str(exc).lower()  # local-exception-text: classification only; the text is never stored
     if "already exists" in text or "unique" in text or "conflict" in text:
         return FailureReason.CONFLICT
     return FailureReason.UPSTREAM_API_ERROR
 
 
 def _sanitize_failure(exc: Exception) -> str:
-    """Produce a sanitized, operator-facing failure message (no raw traces)."""
-    return (str(exc) or "").strip() or "Upstream rejected the channel creation request."
+    """Operator-facing failure message for the stored restore report.
+
+    The upstream status and scrubbed body fields, or fixed text: never the raw
+    exception text, which can quote a stream URL with credentials
+    (enhancedchannelmanager-f88y3.14).
+    """
+    return stored_exception_text(
+        exc, fallback="Upstream rejected the channel creation request."
+    )
 
 
 async def import_channels(

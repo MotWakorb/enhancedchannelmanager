@@ -18,7 +18,12 @@ from typing import Optional
 from zoneinfo import ZoneInfo
 
 from alert_methods import alert_category_for_task
-from log_utils import redact_exception, redact_exception_text, redact_log_diagnostic
+from log_utils import (
+    redact_exception,
+    redact_exception_text,
+    redact_log_diagnostic,
+    stored_exception_text,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -811,8 +816,11 @@ class TaskScheduler(ABC):
         except Exception as e:
             self._status = TaskStatus.FAILED
             result.success = False
-            result.message = f"Task failed with error: {str(e)}"
-            result.error = str(e)
+            # Stored on the history row and shown in the UI: the safe mapping,
+            # never the raw text (f88y3.14). The chain goes to the log below.
+            stored = stored_exception_text(e)
+            result.message = f"Task failed with error: {stored}"
+            result.error = stored
             result.completed_at = datetime.utcnow()
             logger.error("[%s] Task error: %s", self.task_id, redact_exception(e))
             await self.on_error(e, result)

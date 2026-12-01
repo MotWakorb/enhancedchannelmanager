@@ -217,9 +217,11 @@ async def test_selected_pipeline_external_failure_terminalizes_exact_scope():
         rule_ids=[8, 3],
         execution_origin={"scheduled_task_id": "auto_creation", "schedule_id": 17},
     )
+    # The stored error is the safe mapping, never the raw exception text
+    # (enhancedchannelmanager-f88y3.14).
     engine.fail_selected_execution.assert_awaited_once_with(
         51,
-        error="Dispatcharr unavailable",
+        error="RuntimeError (see the server log for details)",
     )
 
 

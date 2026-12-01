@@ -10,7 +10,7 @@ from datetime import datetime
 from typing import Optional
 
 from dispatcharr_client import get_client
-from log_utils import redact_exception_text
+from log_utils import redact_exception, redact_exception_text, stored_exception_text
 from task_scheduler import TaskScheduler, TaskResult, ScheduleConfig, ScheduleType
 from task_registry import register_task
 from database import get_session
@@ -449,11 +449,13 @@ class M3UChangeMonitorTask(TaskScheduler):
             )
 
         except Exception as e:
-            logger.exception("[%s] M3U change monitor failed: %s", self.task_id, e)
+            logger.error(
+                "[%s] M3U change monitor failed: %s", self.task_id, redact_exception(e)
+            )
             return TaskResult(
                 success=False,
-                message=f"M3U change monitor failed: {str(e)}",
-                error=str(e),
+                message=f"M3U change monitor failed: {stored_exception_text(e)}",
+                error=stored_exception_text(e),
                 started_at=started_at,
                 completed_at=datetime.utcnow(),
             )

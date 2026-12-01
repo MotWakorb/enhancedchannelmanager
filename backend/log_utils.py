@@ -270,6 +270,40 @@ def redact_exception_text(error: BaseException) -> str:
     return redact_log_diagnostic(text)
 
 
+def stored_exception_text(error: BaseException, fallback: str | None = None) -> str:
+    """Operator-safe text for an exception that will be STORED, never raising.
+
+    For a task-history row, a journal entry, a notification or a restore
+    report, which outlive the process and come back through the UI and API
+    (enhancedchannelmanager-f88y3.14). The raw text can quote a provider URL
+    with credentials or a registered secret, and a scrub of free text is not
+    enough there, so only two things are stored:
+
+    * the ``dispatcharr_client.upstream_error_detail`` mapping when the error
+      carries an upstream status (the status plus scrubbed, bounded fields of a
+      JSON error body), or
+    * ``fallback``, by default ``"<ExceptionType> (see the server log for
+      details)"``.
+
+    The caller logs ``redact_exception(error)`` for the full, scrubbed chain.
+    """
+    try:
+        from dispatcharr_client import upstream_error_detail
+
+        detail = upstream_error_detail(error) if isinstance(error, Exception) else None
+    except Exception:  # noqa: BLE001 - an unprintable error or a scrub failure stores the fixed text
+        detail = None
+    if detail:
+        return detail
+    if fallback is not None:
+        return fallback
+    try:
+        name = type(error).__name__
+    except Exception:  # noqa: BLE001 - fail closed
+        name = "Exception"
+    return "%s (see the server log for details)" % name
+
+
 def _redact_persistent_value(value):
     if isinstance(value, str):
         return _redact_persistent_string(value)

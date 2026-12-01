@@ -227,7 +227,13 @@ async def test_task_engine_task_failure_is_scrubbed(
                   if r.name == logger_name and fragment in r.getMessage())
     assert record.levelname == "ERROR"
     if text_line is not None:
-        _assert_scrubbed(caplog, *text_line, chain=False)
+        # f88y3.14: this line logs the task's STORED message, which is now the
+        # safe mapping (type name, no exception text); the scrubbed chain is
+        # the scheduler's line checked above.
+        text_logger, text_fragment = text_line
+        lines = [r.getMessage() for r in caplog.records
+                 if r.name == text_logger and text_fragment in r.getMessage()]
+        assert lines and "RuntimeError (see the server log for details)" in lines[0], lines
     for other in ("task_engine", "task_scheduler"):
         for logged in [r for r in caplog.records if r.name == other]:
             for secret in SECRETS:

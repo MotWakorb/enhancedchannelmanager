@@ -470,7 +470,7 @@ class DbasRestoreTask(TaskScheduler):
             # parse (…-zmcuc: never read as empty). The same failed result for
             # preview and apply, so a refused preview offers no Apply. NO
             # destination call or importer ran.
-            return self._fail(started_at, str(exc))
+            return self._fail(started_at, str(exc))  # stored-exception-text: ArtifactCategoryRefused builds fixed text naming the category (dbas/restore_artifact.py)
         except Exception:
             if zf is not None:
                 zf.close()

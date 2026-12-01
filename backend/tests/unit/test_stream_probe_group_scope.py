@@ -8,6 +8,10 @@ from models import StreamStats
 from tasks.failed_stream_reprobe import FailedStreamReprobeTask
 from tasks.stream_probe import StreamProbeTask
 
+# A failed run stores the safe mapping, never the raw exception text
+# (enhancedchannelmanager-f88y3.14).
+_STORED_RUNTIME_ERROR = "RuntimeError (see the server log for details)"
+
 
 def _task_prober(current_groups):
     return SimpleNamespace(
@@ -210,11 +214,12 @@ async def test_scheduled_group_lookup_failure_fails_task_and_probe_history():
         result = await task.execute()
 
     assert result.success is False
-    assert "groups unavailable" in result.error
+    # f88y3.14: the stored error is the safe mapping, not the raw text.
+    assert result.error == _STORED_RUNTIME_ERROR
     assert prober._probe_progress_status == "failed"
     assert prober._probe_progress_current_stream == ""
     assert prober.get_probe_history()[0]["status"] == "failed"
-    assert "groups unavailable" in prober.get_probe_history()[0]["error"]
+    assert prober.get_probe_history()[0]["error"] == _STORED_RUNTIME_ERROR
     assert prober._last_probe_scope_kind == "scoped"
     assert prober._last_probe_channel_stream_ids == {88}
     client.refresh_all_m3u_accounts.assert_not_awaited()
@@ -264,7 +269,7 @@ async def test_channel_pagination_failure_fails_without_writes_and_preserves_sco
         result = await task.execute()
 
     assert result.success is False
-    assert "channels unavailable" in result.error
+    assert result.error == _STORED_RUNTIME_ERROR  # f88y3.14: the safe mapping
     assert prober._probe_progress_status == "failed"
     assert prober.get_probe_history()[0]["status"] == "failed"
     assert prober._last_probe_scope_kind == "scoped"
@@ -331,7 +336,7 @@ async def test_reorder_pagination_failure_fails_without_writes_and_preserves_sco
         result = await task.execute()
 
     assert result.success is False
-    assert "reorder channels unavailable" in result.error
+    assert result.error == _STORED_RUNTIME_ERROR  # f88y3.14: the safe mapping
     assert prober._probe_progress_status == "failed"
     assert prober.get_probe_history()[0]["status"] == "failed"
     assert prober._last_probe_scope_kind == "scoped"

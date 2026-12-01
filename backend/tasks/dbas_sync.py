@@ -100,7 +100,7 @@ from typing import NamedTuple, Optional, Type
 import journal
 import journal_residue
 import observability
-from log_utils import redact_exception, redact_exception_text
+from log_utils import redact_exception, redact_exception_text, stored_exception_text
 from services.notification_service import create_notification_internal
 from task_scheduler import ScheduleConfig, ScheduleType, TaskResult, TaskScheduler
 
@@ -494,7 +494,9 @@ class DbasSyncTask(TaskScheduler):
             )
         except Exception as e:  # noqa: BLE001 - any sync error is a sanitized failure
             logger.error("[DBAS_SYNC] Sync run failed: %s", redact_exception(e))
-            return self._fail(started_at, "Sync failed during execution", error=str(e))
+            return self._fail(
+                started_at, "Sync failed during execution", error=stored_exception_text(e)
+            )
         finally:
             session.close()
 

@@ -9,6 +9,7 @@ import time
 
 import journal
 from database import get_session
+from log_utils import redact_exception, stored_exception_text
 from models import Notification, ProfileConflictReview
 from services.m3u_group_state import (
     acquire_effective_group_locks,
@@ -522,7 +523,13 @@ async def harmonize_review_sources(
         except Exception as exc:  # noqa: BLE001 - durable retry records each account
             if aid not in failed:
                 failed.append(aid)
-            errors.append(f"account {aid}: {exc}")
+            # ``retry_error`` is stored on the review row and shown in the UI:
+            # the safe mapping, never the raw upstream text (f88y3.14).
+            logger.warning(
+                "[PROFILE-CONFLICT] Retry failed for account %s: %s",
+                aid, redact_exception(exc),
+            )
+            errors.append(f"account {aid}: {stored_exception_text(exc)}")
     return {
         "updated_account_ids": updated,
         "failed_account_ids": sorted(failed),

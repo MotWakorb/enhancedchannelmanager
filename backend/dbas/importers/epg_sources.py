@@ -86,7 +86,7 @@ from dbas.restore_contracts import (
     SkipReason,
 )
 from dispatcharr_client import DispatcharrClient
-from log_utils import redact_exception_text
+from log_utils import redact_exception_text, stored_exception_text
 
 logger = logging.getLogger(__name__)
 
@@ -274,7 +274,7 @@ def _failure_reason_for(exc: Exception) -> FailureReason:
     upstream API error. (We inspect the exception's short text, never echo a
     credential.)
     """
-    text = str(exc).lower()
+    text = str(exc).lower()  # local-exception-text: classification only; the text is never stored
     if "already exists" in text or "unique" in text or "conflict" in text:
         return FailureReason.CONFLICT
     return FailureReason.UPSTREAM_API_ERROR
@@ -283,15 +283,16 @@ def _failure_reason_for(exc: Exception) -> FailureReason:
 def _sanitize_failure(exc: Exception) -> str:
     """Produce a sanitized, operator-facing failure message — NO credentials.
 
-    An upstream error body can echo the source url / username / password; this
-    scrubs any message that mentions a known credential marker and falls back to a
-    generic message rather than risk leaking a credential into the report.
+    The upstream status and scrubbed body fields, or fixed text, never the raw
+    exception text (enhancedchannelmanager-f88y3.14). An upstream error body can
+    echo the source url / username / password, so a message that still names a
+    credential marker falls back to the generic message too.
     """
-    text = (str(exc) or "").strip()
-    lowered = text.lower()
-    if any(marker in lowered for marker in _CREDENTIAL_MESSAGE_KEYS):
-        return "Upstream rejected the EPG source creation request."
-    return text or "Upstream rejected the EPG source creation request."
+    generic = "Upstream rejected the EPG source creation request."
+    text = stored_exception_text(exc, fallback=generic)
+    if any(marker in text.lower() for marker in _CREDENTIAL_MESSAGE_KEYS):
+        return generic
+    return text
 
 
 async def import_epg_sources(

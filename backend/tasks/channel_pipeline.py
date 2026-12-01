@@ -15,6 +15,7 @@ from sqlalchemy import or_
 from config import get_settings, save_settings
 from dispatcharr_client import get_client
 from log_throttle import should_log
+from log_utils import redact_exception, stored_exception_text
 from task_scheduler import TaskScheduler, TaskResult, ScheduleConfig, ScheduleType
 from task_registry import register_task
 
@@ -559,11 +560,16 @@ class ChannelPipelineTask(TaskScheduler):
                 started_at, requested_ids, origin, error, execution_id
             )
         except Exception as error:
-            await engine.fail_selected_execution(execution_id, error=str(error))
+            logger.error(
+                "[%s] Channel Pipeline schedule failed: %s",
+                self.task_id, redact_exception(error),
+            )
+            stored = stored_exception_text(error)
+            await engine.fail_selected_execution(execution_id, error=stored)
             return TaskResult(
                 success=False,
-                message=f"Channel Pipeline schedule failed: {error}",
-                error=str(error),
+                message=f"Channel Pipeline schedule failed: {stored}",
+                error=stored,
                 started_at=started_at,
                 completed_at=datetime.utcnow(),
                 details={
@@ -1031,11 +1037,14 @@ class ChannelPipelineTask(TaskScheduler):
             )
 
         except Exception as e:
-            logger.exception("[%s] Post-refresh pipeline failed: %s", self.task_id, e)
+            logger.error(
+                "[%s] Post-refresh pipeline failed: %s", self.task_id, redact_exception(e)
+            )
+            stored = stored_exception_text(e)
             await create_notification_internal(
                 notification_type="error",
                 title="Auto-Creation: Failed",
-                message=f"Auto-creation after M3U refresh failed: {e}",
+                message=f"Auto-creation after M3U refresh failed: {stored}",
                 source="auto_creation",
                 alert_category="channel_pipeline",
                 source_id="m3u_refresh",
@@ -1043,8 +1052,8 @@ class ChannelPipelineTask(TaskScheduler):
             )
             return TaskResult(
                 success=False,
-                message=f"Auto-creation failed: {str(e)}",
-                error=str(e),
+                message=f"Auto-creation failed: {stored}",
+                error=stored,
                 started_at=started_at,
                 completed_at=datetime.utcnow(),
             )

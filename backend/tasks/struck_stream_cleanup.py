@@ -13,6 +13,7 @@ from typing import Optional
 from config import get_settings
 from database import get_session
 from dispatcharr_client import get_client
+from log_utils import redact_exception, stored_exception_text
 from models import StreamStats
 from task_scheduler import TaskScheduler, TaskResult, ScheduleConfig, ScheduleType
 from task_registry import register_task
@@ -140,8 +141,13 @@ class StruckStreamCleanupTask(TaskScheduler):
                         logger.info("[%s] Removed %s struck streams from channel %s (%s)",
                                     self.task_id, removed_here, ch["id"], ch.get("name"))
                     except Exception as e:
-                        logger.warning("[%s] Failed to update channel %s: %s", self.task_id, ch["id"], e)
-                        errors.append(f"Channel {ch.get('name', ch['id'])}: {str(e)}")
+                        logger.warning(
+                            "[%s] Failed to update channel %s: %s",
+                            self.task_id, ch["id"], redact_exception(e),
+                        )
+                        errors.append(
+                            f"Channel {ch.get('name', ch['id'])}: {stored_exception_text(e)}"
+                        )
 
             elapsed_ms = (time.time() - start) * 1000
             logger.info("[%s] Removed %d struck streams from channels in %.1fms", self.task_id, removed_count, elapsed_ms)
@@ -211,11 +217,13 @@ class StruckStreamCleanupTask(TaskScheduler):
             )
 
         except Exception as e:
-            logger.exception("[%s] Struck stream cleanup failed: %s", self.task_id, e)
+            logger.error(
+                "[%s] Struck stream cleanup failed: %s", self.task_id, redact_exception(e)
+            )
             return TaskResult(
                 success=False,
-                message=f"Struck stream cleanup failed: {str(e)}",
-                error=str(e),
+                message=f"Struck stream cleanup failed: {stored_exception_text(e)}",
+                error=stored_exception_text(e),
                 started_at=started_at,
                 completed_at=datetime.utcnow(),
             )

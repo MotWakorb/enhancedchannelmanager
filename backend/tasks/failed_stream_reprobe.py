@@ -11,6 +11,7 @@ from datetime import UTC, datetime
 from typing import Optional
 
 from database import get_session
+from log_utils import redact_exception, stored_exception_text
 from models import StreamStats
 from task_scheduler import TaskScheduler, TaskResult, ScheduleConfig, ScheduleType
 from task_registry import register_task
@@ -279,11 +280,13 @@ class FailedStreamReprobeTask(TaskScheduler):
             )
 
         except Exception as e:
-            logger.exception("[%s] Failed stream re-probe failed: %s", self.task_id, e)
+            logger.error(
+                "[%s] Failed stream re-probe failed: %s", self.task_id, redact_exception(e)
+            )
             return TaskResult(
                 success=False,
-                message=f"Failed stream re-probe failed: {str(e)}",
-                error=str(e),
+                message=f"Failed stream re-probe failed: {stored_exception_text(e)}",
+                error=stored_exception_text(e),
                 started_at=started_at,
                 completed_at=datetime.utcnow(),
             )

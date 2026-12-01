@@ -13,12 +13,23 @@ from typing import Callable, Optional, Dict
 from cache import get_cache
 from config import get_settings, save_settings
 from dispatcharr_client import get_client
-from log_utils import redact_exception_text
+from log_utils import redact_exception, redact_exception_text, stored_exception_text
 from task_scheduler import TaskScheduler, TaskResult, ScheduleConfig, ScheduleType
 from task_registry import register_task
 from tasks.m3u_digest import send_immediate_digest
 
 logger = logging.getLogger(__name__)
+
+
+class RefreshOutcomeError(RuntimeError):
+    """A refresh that did not complete, in ECM's own words.
+
+    The message is fixed text plus an elapsed time and the account's reported
+    status, so the per-account error stored in the task result keeps it
+    (enhancedchannelmanager-f88y3.14); every other failure stores only the
+    safe ``stored_exception_text`` mapping.
+    """
+
 
 # ---------------------------------------------------------------------------
 # Refresh completion: ONE rule for the scheduled task and the manual-refresh
@@ -808,7 +819,7 @@ class M3URefreshTask(TaskScheduler):
                             "[%s] Timeout waiting for %s refresh after %.0fs",
                             self.task_id, account_name, wait.elapsed,
                         )
-                        raise RuntimeError(
+                        raise RefreshOutcomeError(
                             f"refresh timed out after {int(wait.elapsed)}s; it may still be in progress"
                             if wait.seen_running
                             # Never seen running, so nothing is known to be in
@@ -826,7 +837,7 @@ class M3URefreshTask(TaskScheduler):
                     if wait.outcome == REFRESH_FAILED:
                         # The refresh ended, but failed: not a completed refresh
                         # (review S2 on bead 3p7jg).
-                        raise RuntimeError("Dispatcharr reported the refresh status as error")
+                        raise RefreshOutcomeError("Dispatcharr reported the refresh status as error")
 
                     if wait.outcome == REFRESH_ASSUMED_COMPLETE:
                         logger.info(
@@ -877,9 +888,16 @@ class M3URefreshTask(TaskScheduler):
                     refreshed.append(account_name)
                     self._increment_progress(success_count=1)
                 except Exception as e:
-                    logger.error("[%s] Failed to refresh %s: %s", self.task_id, account_name, e)
+                    logger.error(
+                        "[%s] Failed to refresh %s: %s",
+                        self.task_id, account_name, redact_exception(e),
+                    )
                     failed_count += 1
-                    errors.append(f"{account_name}: {str(e)}")
+                    detail = (
+                        str(e) if isinstance(e, RefreshOutcomeError)  # stored-exception-text: RefreshOutcomeError is ECM's own fixed refresh-outcome text
+                        else stored_exception_text(e)
+                    )
+                    errors.append(f"{account_name}: {detail}")
                     self._increment_progress(failed_count=1)
 
             # Bead …-2o0cz residual: ONCE per run, after every account has been
@@ -961,11 +979,11 @@ class M3URefreshTask(TaskScheduler):
             )
 
         except Exception as e:
-            logger.exception("[%s] M3U refresh failed: %s", self.task_id, e)
+            logger.error("[%s] M3U refresh failed: %s", self.task_id, redact_exception(e))
             return TaskResult(
                 success=False,
-                message=f"M3U refresh failed: {str(e)}",
-                error=str(e),
+                message=f"M3U refresh failed: {stored_exception_text(e)}",
+                error=stored_exception_text(e),
                 started_at=started_at,
                 completed_at=datetime.utcnow(),
             )

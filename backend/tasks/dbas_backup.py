@@ -131,8 +131,9 @@ import journal
 import journal_residue
 import observability
 from dbas import artifact_crypto, retention
-from log_utils import redact_exception, redact_exception_text
+from log_utils import redact_exception, redact_exception_text, stored_exception_text
 from routers.backup import (
+    BackupNotRestorableError,
     build_backup_artifact,
     verify_artifact_sha256,
 )
@@ -629,10 +630,17 @@ class DbasBackupTask(TaskScheduler):
         except Exception as e:
             logger.error("[DBAS_BACKUP] Backup build failed: %s", redact_exception(e))
             _bump_metric("failed")
+            # Stored on the history row: the safe mapping, never ``str(e)``
+            # (f88y3.14). The one exception is ECM's own refusal, whose text
+            # names the refused category and is what the operator acts on.
+            stored = (
+                str(e) if isinstance(e, BackupNotRestorableError)  # stored-exception-text: BackupNotRestorableError is fixed text naming the category and limit (routers/backup.py)
+                else stored_exception_text(e)
+            )
             return TaskResult(
                 success=False,
-                message="DBAS backup build failed: %s" % str(e),
-                error=str(e),
+                message="DBAS backup build failed: %s" % stored,
+                error=stored,
                 started_at=started_at,
                 completed_at=datetime.now(timezone.utc),
                 failed_count=1,

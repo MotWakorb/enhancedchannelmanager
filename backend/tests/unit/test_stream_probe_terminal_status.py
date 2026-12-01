@@ -107,7 +107,10 @@ async def test_real_reorder_terminal_precedence_and_landed_writes(
         assert history["reordered_channels"] == []
         assert diagnostic in caplog.text
         if aborts:
-            assert result["error"] == history["error"] == diagnostic
+            # f88y3.14: stored as the safe mapping; the text is in the log.
+            assert result["error"] == history["error"] == (
+                "RuntimeError (see the server log for details)"
+            )
         else:
             assert history["error"] is None
             assert result["success"] == 1
@@ -151,7 +154,8 @@ async def test_real_late_preparation_terminal_precedence(
     expected = "cancelled" if cancel else "failed" if malformed else "completed"
     assert_terminal_run(prober, result, expected)
     if malformed:
-        assert "NoneType" in result["error"]
+        # f88y3.14: stored as the safe mapping, not the raw TypeError text.
+        assert result["error"] == "TypeError (see the server log for details)"
         assert prober.get_probe_history()[0]["error"] == result["error"]
     else:
         assert prober.get_probe_history()[0]["error"] is None
@@ -188,7 +192,8 @@ async def test_real_channel_preparation_terminal_precedence(
     expected = "cancelled" if cancel else "failed" if failed else "completed"
     assert_terminal_run(prober, result, expected)
     if failed:
-        assert result["error"] == (diagnostic if outcome == "named_error" else "")
+        # f88y3.14: stored as the safe mapping, whatever the raw text was.
+        assert result["error"] == "RuntimeError (see the server log for details)"
         assert prober.get_probe_history()[0]["error"] == result["error"]
     if cancel or failed:
         prober._run_ffprobe.assert_not_awaited()

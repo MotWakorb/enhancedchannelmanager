@@ -566,7 +566,9 @@ class TestRollupFailurePath:
         assert row[0] == "failure", (
             f"expected last_run_status='failure', got {row[0]!r}"
         )
-        assert "simulated DB failure" in (row[1] or ""), (
+        # f88y3.14: the stored error is the safe mapping (type name), never
+        # the raw exception text; the scrubbed chain is in the log.
+        assert row[1] == "RuntimeError (see the server log for details)", (
             f"error detail not captured: {row[1]!r}"
         )
 

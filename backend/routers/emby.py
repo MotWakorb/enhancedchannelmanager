@@ -168,7 +168,7 @@ def _clear_logos_failure_detail(exc: BaseException) -> str:
     if isinstance(cause, httpx.HTTPStatusError):
         status = cause.response.status_code
     elif isinstance(exc, EmbyClientError):
-        match = _EMBY_STATUS_MESSAGE_RE.match(str(exc))
+        match = _EMBY_STATUS_MESSAGE_RE.match(str(exc))  # stored-exception-text: only the parsed integer status is kept
         if match:
             status = int(match.group(1))
     if status == 401:
