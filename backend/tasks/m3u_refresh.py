@@ -320,6 +320,33 @@ async def get_streams_grouped(
     return stream_count_lookup, stream_names_by_group
 
 
+async def channel_groups_covering(
+    api_client,
+    all_channel_groups: Optional[list],
+    account_data: Dict,
+) -> list:
+    """A channel-group list that names every group ``account_data`` lists.
+
+    Returns ``all_channel_groups`` unchanged when it already covers the
+    account's ``channel_groups[]`` IDs, and fetches the list again otherwise
+    (or when none was given). The scheduled refresh fetches the list once per
+    run (bead iwfr7), before any account refreshes; a group a refresh creates
+    is missing from that copy, and capture would drop the group and its
+    streams (bead hjtln.15). A fetch failure propagates, like any other
+    capture failure (bead hjtln.18).
+    """
+    if all_channel_groups is not None:
+        known = {g.get("id") for g in all_channel_groups}
+        listed = {
+            acg.get("channel_group")
+            for acg in account_data.get("channel_groups", [])
+            if acg.get("channel_group")
+        }
+        if listed <= known:
+            return all_channel_groups
+    return await api_client.get_channel_groups()
+
+
 async def capture_m3u_changes(
     account_id: int,
     account_name: str,
@@ -351,6 +378,8 @@ async def capture_m3u_changes(
             (e.g. the refresh task) avoid a redundant fetch.
         all_channel_groups: Pre-fetched list of all channel groups (from
             get_channel_groups). When None, it is fetched here. Same rationale.
+            It is also fetched again when it lacks a group the account lists
+            (bead hjtln.15): see ``channel_groups_covering``.
 
     Returns the change set dict if changes were detected, None otherwise.
     None also covers a capture that did not run: this timestamp was already
@@ -484,9 +513,12 @@ async def _capture_m3u_changes_locked(
     pulled_from_timestamp = account_refresh_timestamp(account_data)
     account_channel_groups = account_data.get("channel_groups", [])
 
-    # Get all channel groups to build ID -> name mapping
-    if all_channel_groups is None:
-        all_channel_groups = await api_client.get_channel_groups()
+    # Get all channel groups to build ID -> name mapping. A caller's list
+    # that predates a group this account now lists is fetched again (bead
+    # hjtln.15); otherwise the new group and its streams are dropped.
+    all_channel_groups = await channel_groups_covering(
+        api_client, all_channel_groups, account_data,
+    )
     group_lookup = {
         g["id"]: g["name"]
         for g in all_channel_groups
@@ -764,15 +796,16 @@ class M3URefreshTask(TaskScheduler):
             )
 
             # Fetch the channel-group list ONCE for the whole run instead of
-            # re-fetching it inside capture_m3u_changes per account. Channel
-            # groups are a slow-changing read; group membership relevant to the
-            # diff comes from each account's own channel_groups (fetched fresh
-            # per account below), so a single list snapshot here is safe.
+            # re-fetching it inside capture_m3u_changes per account (bead
+            # iwfr7). A refresh can CREATE a group, though, which this copy
+            # predates (bead hjtln.15): before each capture the list is
+            # fetched again only if the refreshed account lists a group it
+            # lacks, and the run keeps the newer copy for later accounts.
             try:
                 all_channel_groups = await client.get_channel_groups()
             except Exception as e:
                 logger.warning(
-                    "[%s] Could not pre-fetch channel groups, capture will fetch per-account: %s",
+                    "[%s] Could not pre-fetch channel groups, will fetch them before capture: %s",
                     self.task_id, e,
                 )
                 all_channel_groups = None
@@ -876,6 +909,11 @@ class M3URefreshTask(TaskScheduler):
                     # redundant fetches inside capture_m3u_changes.
                     self._set_progress(current_item=f"Capturing changes for {account_name}...")
                     try:
+                        # Inside the capture's try: a failed refetch is a
+                        # failed capture, recorded nowhere (bead hjtln.15).
+                        all_channel_groups = await channel_groups_covering(
+                            client, all_channel_groups, wait.account,
+                        )
                         change_set = await capture_m3u_changes(
                             account_id,
                             account_name,
