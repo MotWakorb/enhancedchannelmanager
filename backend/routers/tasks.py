@@ -64,6 +64,43 @@ def requires_admin_task_id(task_id: str) -> bool:
     return is_privileged_task_id(task_id) or task_id in ADMIN_TASK_IDS
 
 
+# Tasks that ordinary users may run and schedule, but whose run also refreshes
+# every M3U account first when ``refresh_m3us_before_probe`` is on (bead
+# enhancedchannelmanager-f88y3.10; PO decision, DEFAULTED). Every write a
+# non-admin makes to one records that in the task parameter
+# ``tasks.stream_probe.REQUESTED_BY_NON_ADMIN``, and the run then skips the
+# refresh and says so. A non-admin cannot clear it; an admin's write leaves it
+# as sent.
+NON_ADMIN_REFRESH_TASK_IDS = frozenset({"stream_probe"})
+
+
+def _stamp_non_admin_request(
+    task_id: str, parameters: Optional[dict], is_admin: bool
+) -> Optional[dict]:
+    """Return ``parameters`` with the non-admin requester flag set, if it applies."""
+    if is_admin or task_id not in NON_ADMIN_REFRESH_TASK_IDS:
+        return parameters
+    from tasks.stream_probe import REQUESTED_BY_NON_ADMIN
+
+    stamped = dict(parameters or {})
+    stamped[REQUESTED_BY_NON_ADMIN] = True
+    return stamped
+
+
+def _schedule_parameters(task_id: str, schedule_id: int) -> Optional[dict]:
+    """The stored parameters of one of ``task_id``'s schedules, or ``None``."""
+    from models import TaskSchedule
+
+    session = get_session()
+    try:
+        schedule = session.query(TaskSchedule).filter(
+            TaskSchedule.id == schedule_id, TaskSchedule.task_id == task_id
+        ).first()
+        return schedule.get_parameters() if schedule else None
+    finally:
+        session.close()
+
+
 def _reject_mcp_privileged_task(task_id: str, caller_is_mcp: bool) -> None:
     """Keep destructive and credential-bearing tasks under human authority."""
     if caller_is_mcp and is_privileged_task_id(task_id):
@@ -617,6 +654,8 @@ async def update_task(
     """Update task configuration."""
     _authorize_privileged_task_write(task_id, is_admin, caller_is_mcp)
     logger.debug("[TASKS] PATCH /api/tasks/%s", task_id)
+    # The legacy task-level schedule runs on this config (bead f88y3.10).
+    config.config = _stamp_non_admin_request(task_id, config.config, is_admin)
     try:
         if (
             task_id == "cleanup"
@@ -731,6 +770,12 @@ async def run_task(
         engine = get_engine()
         schedule_id = request.schedule_id if request else None
         ad_hoc_parameters = request.parameters if request else None
+        if not is_admin and task_id in NON_ADMIN_REFRESH_TASK_IDS:
+            # Ad-hoc parameters replace a schedule's in the engine, so the
+            # requester flag is merged onto the schedule's own parameters.
+            if not ad_hoc_parameters and schedule_id:
+                ad_hoc_parameters = _schedule_parameters(task_id, schedule_id)
+            ad_hoc_parameters = _stamp_non_admin_request(task_id, ad_hoc_parameters, is_admin)
         result = await engine.run_task(task_id, schedule_id=schedule_id, parameters=ad_hoc_parameters)
 
         if result is None:
@@ -1104,6 +1149,7 @@ async def create_task_schedule(
     """Create a new schedule for a task."""
     _authorize_privileged_task_write(task_id, is_admin, caller_is_mcp)
     logger.debug("[TASKS] POST /api/tasks/%s/schedules - type=%s", task_id, data.schedule_type)
+    data.parameters = _stamp_non_admin_request(task_id, data.parameters, is_admin)
     try:
         from models import TaskSchedule, ScheduledTask
         from schedule_calculator import calculate_next_run, describe_schedule
@@ -1218,6 +1264,14 @@ async def update_task_schedule(
             # A stale schedule must remain possible to disable. Any new scope,
             # or transition back to enabled, is revalidated before persistence.
             existing_parameters = schedule.get_parameters()
+            if not is_admin and task_id in NON_ADMIN_REFRESH_TASK_IDS:
+                # Re-enabling or re-timing an admin's schedule makes it the
+                # non-admin's, so it is stamped even with no parameters sent.
+                data.parameters = _stamp_non_admin_request(
+                    task_id,
+                    data.parameters if data.parameters is not None else existing_parameters,
+                    is_admin,
+                )
             disabling_unchanged_pipeline_scope = (
                 task_id == "auto_creation"
                 and data.enabled is False
