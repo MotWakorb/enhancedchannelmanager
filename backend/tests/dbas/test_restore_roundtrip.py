@@ -1571,6 +1571,11 @@ def _live_destination_client(existing_channels, epg_rows):
     client.update_channel = AsyncMock(return_value={})
     client.update_profile_channel = AsyncMock(return_value={})
     client.create_channel = AsyncMock(return_value={"id": 999})
+    # The re-read an OVERWRITE write makes before it PATCHes (bead …-zyp63),
+    # answered from the same rows the channel list returns: nobody else has
+    # touched these channels since the plan read them.
+    rows_by_id = {row["id"]: dict(row) for row in existing_channels}
+    client.get_channel = AsyncMock(side_effect=lambda cid: dict(rows_by_id[cid]))
     return client
 
 

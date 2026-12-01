@@ -1699,6 +1699,9 @@ def _importer_step_builders() -> dict[str, ImporterCallable]:
                 mode=ctx.channel_reattach_mode,
                 created_source_ids=ctx.created_channel_source_ids,
                 is_dry_run=ctx.is_dry_run,
+                # The plan read an OVERWRITE relink is baseline-checked
+                # against (…-zyp63).
+                matched_existing_channels=ctx.matched_existing_channels,
             )
             # Dispatcharr adds every new channel to EVERY profile enabled, so a
             # profile seeded to EXCLUDE channels silently widens to all of them
@@ -1797,6 +1800,9 @@ def _importer_step_builders() -> dict[str, ImporterCallable]:
                 # Coerced defensively: the importer is stubbed in several suites,
                 # and a stub's return value is not a LogoImportResult.
                 would_create_logo_source_ids=_would_create_logo_ids(logo_result),
+                # The plan read an OVERWRITE logo write is baseline-checked
+                # against (…-zyp63).
+                matched_existing_channels=ctx.matched_existing_channels,
             )
         return None
 

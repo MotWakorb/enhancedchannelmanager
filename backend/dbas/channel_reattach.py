@@ -175,6 +175,7 @@ from dbas.restore_contracts import (
     LogoMissChannel,
     ReattachPopulation,
     RestoreReport,
+    SkipReason,
 )
 from dispatcharr_client import DispatcharrClient
 
@@ -262,6 +263,150 @@ def _is_preserved(
 
 
 # ---------------------------------------------------------------------------
+# The OVERWRITE baseline check (bead …-zyp63)
+# ---------------------------------------------------------------------------
+#
+# The jjjnh/dtv8p rule, as wbqlf applied it to the pipeline: a write to a channel
+# this run did NOT create compares against the value the run planned from, and
+# does not overwrite a change somebody else made after that read. The baseline
+# is the destination row the channels importer matched
+# (``matched_existing_channels``), the one place this restore reads it. The sync
+# path runs OVERWRITE on every cycle, and before this check a converged replica
+# had its logo and guide link rewritten every cycle while CHANNEL said
+# ``identical``.
+#
+# A channel this run CREATED is exempt, as hjtln.6 exempts same-run number
+# writes: the create payload dropped both references, and nobody else has had a
+# chance to set them.
+
+# Verdicts. ``_WRITE`` is the only one that PATCHes.
+_WRITE = "write"
+_UNCHANGED = "unchanged"
+_CHANGED_SINCE_READ = "changed_since_read"
+_UNVERIFIABLE = "unverifiable"
+
+# Fields compared as ids, so ``"7"`` and ``7`` are the same reference.
+_ID_FIELDS = frozenset({"logo_id", "epg_data_id"})
+
+
+def _same_value(field: str, current, wanted) -> bool:
+    if field in _ID_FIELDS:
+        return _as_int(current) == _as_int(wanted)
+    return current == wanted
+
+
+def _holds(row: dict, wanted: dict) -> bool:
+    """Whether ``row`` already carries every field of ``wanted``."""
+    return all(_same_value(key, row.get(key), value) for key, value in wanted.items())
+
+
+def _planned_verdict(
+    matched: dict[int, dict],
+    source_channel_id: int | None,
+    wanted: dict | None,
+) -> str:
+    """A dry run's verdict, from the plan read alone (a preview reads nothing).
+
+    ``wanted`` is ``None`` when the target value is not knowable on a preview (a
+    logo the apply will create, or a guide row the restore downloads), so the
+    channel can only be predicted as a write.
+    """
+    baseline = matched.get(source_channel_id) if source_channel_id is not None else None
+    if not isinstance(baseline, dict):
+        return _UNVERIFIABLE
+    if wanted is not None and _holds(baseline, wanted):
+        return _UNCHANGED
+    return _WRITE
+
+
+async def _baseline_verdict(
+    *,
+    client: DispatcharrClient,
+    matched: dict[int, dict],
+    source_channel_id: int | None,
+    dest_channel_id: int,
+    wanted: dict,
+    label: str,
+) -> str:
+    """Decide whether an apply may write ``wanted`` onto a pre-existing channel.
+
+    The plan's row answers the common case without a request: a channel already
+    holding the archive's value is ``_UNCHANGED``. Otherwise the channel is
+    re-read just before the write. If it now holds the archive's value it is
+    ``_UNCHANGED``; if it no longer holds what the plan read, somebody else
+    changed it and it is ``_CHANGED_SINCE_READ``. A channel with no plan row, or
+    one that cannot be re-read, is ``_UNVERIFIABLE`` and refused rather than
+    assumed. Dispatcharr has no conditional write, so a change landing between
+    this read and the PATCH is still lost.
+    """
+    baseline = matched.get(source_channel_id) if source_channel_id is not None else None
+    if not isinstance(baseline, dict):
+        logger.warning(
+            "[DBAS-REATTACH] Not writing channel '%s' (id=%s): this run has no "
+            "record of its value to check against.",
+            label, dest_channel_id,
+        )
+        return _UNVERIFIABLE
+    if _holds(baseline, wanted):
+        return _UNCHANGED
+    try:
+        fresh = await client.get_channel(dest_channel_id)
+    except Exception as exc:  # noqa: BLE001 - every read failure refuses the write
+        # TYPE only: an httpx error's str() embeds the request URL.
+        logger.warning(
+            "[DBAS-REATTACH] Not writing channel '%s' (id=%s): re-read failed: %s",
+            label, dest_channel_id, type(exc).__name__,
+        )
+        return _UNVERIFIABLE
+    if not isinstance(fresh, dict):
+        logger.warning(
+            "[DBAS-REATTACH] Not writing channel '%s' (id=%s): re-read returned "
+            "no channel.",
+            label, dest_channel_id,
+        )
+        return _UNVERIFIABLE
+    if _holds(fresh, wanted):
+        return _UNCHANGED
+    if not _holds(fresh, {key: baseline.get(key) for key in wanted}):
+        logger.warning(
+            "[DBAS-REATTACH] Left channel '%s' (id=%s) as found: it changed on "
+            "the destination after this run read it.",
+            label, dest_channel_id,
+        )
+        return _CHANGED_SINCE_READ
+    return _WRITE
+
+
+def _count_channel_rewrite(
+    report: RestoreReport, source_channel_id: int | None, *, is_dry_run: bool
+) -> None:
+    """Move a matched channel from CHANNEL ``identical`` to ``updated``, once.
+
+    The channels importer counted the channel ``ALREADY_EXISTS_IDENTICAL``
+    before any reattach pass ran. A real rewrite makes that wrong, so the skip
+    row is removed and the channel counted as updated. A channel with no such
+    row was already counted as updated (a stream-list rewrite, or the other
+    reattach pass), so it is not counted twice.
+    """
+    if source_channel_id is None:
+        return
+    cat = report.category(EntityType.CHANNEL)
+    for index, detail in enumerate(cat.skip_details):
+        if (
+            detail.reason == SkipReason.ALREADY_EXISTS_IDENTICAL
+            and detail.source_export_id == source_channel_id
+        ):
+            del cat.skip_details[index]
+            if is_dry_run:
+                cat.would_skip -= 1
+                cat.would_update += 1
+            else:
+                cat.skipped -= 1
+                cat.updated += 1
+            return
+
+
+# ---------------------------------------------------------------------------
 # Logos (bead …-dfkbn item 1)
 # ---------------------------------------------------------------------------
 
@@ -276,6 +421,7 @@ async def reattach_channel_logos(
     mode: ChannelReattachMode = ChannelReattachMode.PRESERVE,
     is_dry_run: bool = False,
     would_create_logo_source_ids: set[int] | None = None,
+    matched_existing_channels: dict[int, dict] | None = None,
 ) -> int:
     """Put each restored channel's archived logo back on it.
 
@@ -327,6 +473,14 @@ async def reattach_channel_logos(
             :attr:`dbas.importers.logos.LogoImportResult.would_create_source_ids`.
             Read ONLY on a dry run; an apply resolves real destination ids
             through the remap and ignores this entirely.
+        matched_existing_channels: ``source id -> destination row`` as the
+            channels importer read it (its out-parameter). When given, a write
+            to a channel this run did not create is baseline-checked (bead
+            ``…-zyp63``): skipped when the channel already holds the archive's
+            logo, left as found when its logo changed after that read, and
+            counted as a CHANNEL update when it really is rewritten. ``None``
+            means the caller has no plan read, and the pass writes as it did
+            before the check existed. Both production callers pass it.
 
     Returns:
         The number of channels whose logo was reattached (0 on a dry run).
@@ -381,6 +535,42 @@ async def reattach_channel_logos(
                 )
             continue
 
+        # Baseline check for a channel this run did not create (…-zyp63).
+        checked = matched_existing_channels is not None and not was_created
+        if checked:
+            if is_dry_run:
+                # A would-create logo has no id yet, so it cannot already be on
+                # the channel: predicted as a write.
+                verdict = _planned_verdict(
+                    matched_existing_channels,
+                    source_channel_id,
+                    None if dest_logo_id is None else {"logo_id": dest_logo_id},
+                )
+            else:
+                verdict = await _baseline_verdict(
+                    client=client,
+                    matched=matched_existing_channels,
+                    source_channel_id=source_channel_id,
+                    dest_channel_id=dest_channel_id,
+                    wanted={"logo_id": dest_logo_id},
+                    label=label,
+                )
+            if verdict == _UNCHANGED:
+                population.unchanged_channels += 1
+                continue
+            if verdict == _CHANGED_SINCE_READ:
+                population.name_changed_since_read(label)
+                continue
+            if verdict == _UNVERIFIABLE:
+                # The archive's logo did not land and nothing shows the
+                # channel's own is newer: the same counted miss a rejected write
+                # gets. A preview records no miss (the dgnms rule).
+                if not is_dry_run:
+                    missed.setdefault(source_logo_id, []).append(
+                        LogoMissChannel(channel_id=dest_channel_id, name=label)
+                    )
+                continue
+
         if is_dry_run:
             # Resolvable, so the apply WOULD reattach it. Count the split and
             # stop: a preview mutates nothing.
@@ -388,6 +578,8 @@ async def reattach_channel_logos(
                 population.created_channels += 1
             else:
                 population.name_existing(label)
+                if checked:
+                    _count_channel_rewrite(report, source_channel_id, is_dry_run=True)
             continue
 
         try:
@@ -410,6 +602,8 @@ async def reattach_channel_logos(
             population.created_channels += 1
         else:
             population.name_existing(label)
+            if checked:
+                _count_channel_rewrite(report, source_channel_id, is_dry_run=False)
 
     for source_logo_id, channels in missed.items():
         # This pass never sees the archived logo's NAME — only the reference on
@@ -439,9 +633,10 @@ async def reattach_channel_logos(
         )
     logger.info(
         "[DBAS-REATTACH] Reattached %d channel logo(s) (dry_run=%s; %d created, "
-        "%d pre-existing).",
+        "%d pre-existing, %d already current, %d changed since read).",
         reattached, is_dry_run, population.created_channels,
-        population.existing_channels,
+        population.existing_channels, population.unchanged_channels,
+        population.changed_since_read_channels,
     )
     return reattached
 
@@ -569,6 +764,7 @@ async def reattach_epg_links(
     mode: ChannelReattachMode = ChannelReattachMode.PRESERVE,
     is_dry_run: bool = False,
     allow_channel_tvg_id_fallback: bool = True,
+    matched_existing_channels: dict[int, dict] | None = None,
 ) -> int:
     """Reconnect each restored channel to its EPG row via the archived tvg_id.
 
@@ -610,6 +806,15 @@ async def reattach_epg_links(
         allow_channel_tvg_id_fallback: Accept the channel row's own ``tvg_id``
             for legacy artifacts without a stamped link key. Live sync disables
             this because the channel field is not provenance for its EPG link.
+        matched_existing_channels: ``source id -> destination row`` as the
+            channels importer read it. When given, a relink of a channel this
+            run did not create is baseline-checked on BOTH fields the PATCH
+            writes (bead ``…-zyp63``), exactly as the logo pass does. A dry run
+            cannot tell an already-current link from a stale one, because it
+            never resolves the guide row (see above), so its ``existing`` count
+            is an upper bound: the apply may report some of those channels as
+            ``unchanged_channels`` instead. ``None`` means no plan read; the
+            pass writes as it did before the check existed.
 
     Returns:
         The number of channels relinked (the WOULD-BE number on a dry run).
@@ -674,8 +879,17 @@ async def reattach_epg_links(
                 continue
             if created_source_ids is not None and source_channel_id in created_source_ids:
                 population.created_channels += 1
-            else:
-                population.name_existing(_channel_label(archive_channel))
+                continue
+            if matched_existing_channels is not None:
+                # The guide row is not resolvable here, so the plan read can only
+                # rule a channel out (no baseline), never in as already current.
+                if (
+                    _planned_verdict(matched_existing_channels, source_channel_id, None)
+                    == _UNVERIFIABLE
+                ):
+                    continue
+                _count_channel_rewrite(report, source_channel_id, is_dry_run=True)
+            population.name_existing(_channel_label(archive_channel))
         would_relink = population.created_channels + population.existing_channels
         logger.info(
             "[DBAS-REATTACH] Dry run: %d channel EPG link(s) would be applied "
@@ -711,10 +925,32 @@ async def reattach_epg_links(
             )
             continue
 
-        try:
-            await client.update_channel(
-                dest_channel_id, _relink_payload(archive_channel, dest_epg_id)
+        payload = _relink_payload(archive_channel, dest_epg_id)
+        # Baseline check for a channel this run did not create (…-zyp63).
+        checked = matched_existing_channels is not None and not was_created
+        if checked:
+            verdict = await _baseline_verdict(
+                client=client,
+                matched=matched_existing_channels,
+                source_channel_id=source_channel_id,
+                dest_channel_id=dest_channel_id,
+                wanted=payload,
+                label=label,
             )
+            if verdict == _UNCHANGED:
+                population.unchanged_channels += 1
+                continue
+            if verdict == _CHANGED_SINCE_READ:
+                population.name_changed_since_read(label)
+                continue
+            if verdict == _UNVERIFIABLE:
+                report.record_epg_link_unrestored(
+                    name=label, channel_id=dest_channel_id, tvg_id=tvg_id
+                )
+                continue
+
+        try:
+            await client.update_channel(dest_channel_id, payload)
         except Exception as exc:  # noqa: BLE001 - per-channel containment
             # TYPE only (PR review W4): an httpx error's str() embeds the
             # request URL. The channel is already named in this line.
@@ -732,6 +968,8 @@ async def reattach_epg_links(
             population.created_channels += 1
         else:
             population.name_existing(label)
+            if checked:
+                _count_channel_rewrite(report, source_channel_id, is_dry_run=False)
 
     if report.epg_links_unrestored:
         logger.warning(
@@ -746,8 +984,9 @@ async def reattach_epg_links(
         )
     logger.info(
         "[DBAS-REATTACH] Relinked %d channel(s) to EPG data (%d created, "
-        "%d pre-existing).",
+        "%d pre-existing, %d already current, %d changed since read).",
         relinked, population.created_channels, population.existing_channels,
+        population.unchanged_channels, population.changed_since_read_channels,
     )
     return relinked
 

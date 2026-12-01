@@ -4928,6 +4928,17 @@ export interface ReattachPopulation {
   preserved_channels: number;
   existing_channels_named: string[];
   preserved_channels_named: string[];
+  /**
+   * Bead zyp63. Pre-existing channels that already held the archive's value, so
+   * nothing was written. Optional: reports recorded before it existed lack it.
+   */
+  unchanged_channels?: number;
+  /**
+   * Pre-existing channels left as found because their value changed on the
+   * destination after the restore read it (bead zyp63). Their change stands.
+   */
+  changed_since_read_channels?: number;
+  changed_since_read_channels_named?: string[];
 }
 
 /**

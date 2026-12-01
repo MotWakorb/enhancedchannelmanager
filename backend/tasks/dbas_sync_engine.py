@@ -1940,6 +1940,10 @@ def _sync_channels_step(*, allow_fuzzy_stream_match: bool) -> ImporterCallable:
             is_dry_run=ctx.is_dry_run,
             allow_fuzzy_stream_match=allow_fuzzy_stream_match,
             created_source_ids=ctx.created_channel_source_ids,
+            # The plan read both OVERWRITE reattach passes baseline-check
+            # against (…-zyp63). Without it a converged replica had its guide
+            # link and logo rewritten on every cycle.
+            matched_existing_channels=ctx.matched_existing_channels,
         )
         await reattach_epg_links(
             client=ctx.client,
@@ -1950,6 +1954,7 @@ def _sync_channels_step(*, allow_fuzzy_stream_match: bool) -> ImporterCallable:
             mode=ChannelReattachMode.OVERWRITE,
             is_dry_run=ctx.is_dry_run,
             allow_channel_tvg_id_fallback=False,
+            matched_existing_channels=ctx.matched_existing_channels,
         )
         # Channel-profile MEMBERSHIP (bead …-38c5a). Dispatcharr adds every new
         # channel to EVERY profile ENABLED (0.29.0
@@ -2143,6 +2148,7 @@ def _sync_logos_step() -> ImporterCallable:
                 # Coerced defensively: ``import_logos`` is stubbed in several
                 # suites, and a stub's return value is not a LogoImportResult.
                 would_create_logo_source_ids=_would_create_logo_ids(logo_result),
+                matched_existing_channels=ctx.matched_existing_channels,
             )
         return None
 
