@@ -627,7 +627,7 @@
     {
       "executable": false,
       "path": "backend/channel_pipeline_engine.py",
-      "sha256": "30e3d55a8a266819f10eb29e3f6c5ba36dcc73ab7dd5c72f11d82733df302558",
+      "sha256": "658c1b7a9937a75f227e08594e76a16d28c3c15a93fc15e2f7eb13fc9dcd67e3",
       "type": "file"
     },
     {
@@ -771,7 +771,7 @@
     {
       "executable": false,
       "path": "backend/database.py",
-      "sha256": "f0b2c44cbc9e6bfe6b281e5a96af6e0a96d8c42c52f11a3c099a6ea2536186b2",
+      "sha256": "aae3ec98e5b4c9b8dcd3ec16a5a45d029b8fc5a3ec2846e44c55f6372634907c",
       "type": "file"
     },
     {
@@ -990,7 +990,7 @@
     {
       "executable": false,
       "path": "backend/journal.py",
-      "sha256": "1dee05f0e99887df2ce0d2ca013f5794b1503c87672c18a958af8c09b3e14c7e",
+      "sha256": "66549b01e2dea78cfff496b2ad835a32e84963ceacabdb7f245b147102284442",
       "type": "file"
     },
     {
@@ -1008,7 +1008,7 @@
     {
       "executable": false,
       "path": "backend/log_utils.py",
-      "sha256": "b2e8444f50e696c988cbd4dcfe5ecf09bcfdaa1612654745f35a1e85027591a5",
+      "sha256": "3693d259cc097513485a6eefa224f27e5fff59c844e83fe6765a6049efbc3920",
       "type": "file"
     },
     {
@@ -1032,7 +1032,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "a8d7d2fd035f30d26e5b515d559830dffe6c4f2d0bd0c0c1934c43f15a70b559",
+      "sha256": "214b9a1157be8ea10fefabaf76487b2f0e2cb5d58cf12169b69d73f55747b19f",
       "type": "file"
     },
     {
@@ -1050,7 +1050,7 @@
     {
       "executable": false,
       "path": "backend/models.py",
-      "sha256": "e42fd2ef76cd45a3ff5a03e504e4f02bd0391c190079ebed6c3e1343f7dcae94",
+      "sha256": "fc737e2db4e5d61ecc3df5c26009da3376f78674f55f9d03ce26206c4a4d9107",
       "type": "file"
     },
     {
@@ -1176,7 +1176,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "9cc2e23b4634708a8931ba9b7182581f405a8f8150e8d28915f92bb624f4705f",
+      "sha256": "73621a94024904d9d8903d42fb4a07eb4675c891d79337b9fe67d3ad87fb6945",
       "type": "file"
     },
     {
@@ -1194,7 +1194,7 @@
     {
       "executable": false,
       "path": "backend/routers/channel_pipeline.py",
-      "sha256": "4045263459d637b10c7f0939d22c25880826fa36c03113a93d334724506087f4",
+      "sha256": "37812eabc60bcd8a298de53c1c69a74b381831d572d1540d6fb0fec1b7f56ade",
       "type": "file"
     },
     {
@@ -1230,7 +1230,7 @@
     {
       "executable": false,
       "path": "backend/routers/epg.py",
-      "sha256": "c87d3d748758c1bda56344a1ca02923376a51503dc41dc3cf253a43cc69f1233",
+      "sha256": "f39c6f755407551c839fb54872a467b64b8f7a88d615620480a0917fcba13edf",
       "type": "file"
     },
     {
@@ -1266,7 +1266,7 @@
     {
       "executable": false,
       "path": "backend/routers/m3u.py",
-      "sha256": "c702fdbe1bfb82392788031f7abfb88a1fa071fdcd7a828d87e76afa3c4ce38b",
+      "sha256": "2e34eed235b6f3b8f2bf631472e640b6b9762eb21b94df90c28eeff49929cbe5",
       "type": "file"
     },
     {
@@ -1884,7 +1884,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "79f2b89a1f0accf505bc92926a2cb76ac537fc0ad93c7a875f04134648c89c12",
+      "sha256": "beb8b35f26d02dae295a2e6b2f68e987a70b2a2555f0f33a8c21a405bd1575a8",
       "type": "file"
     },
     {
@@ -3828,13 +3828,13 @@
     {
       "executable": false,
       "path": "frontend/src/components/channelPipeline/ChannelPipelineTab.test.tsx",
-      "sha256": "2952634fccf2596e08e6262088aee675219afd589718ed8c050de420bfc6545b",
+      "sha256": "c9b43b8bd63129ca797e7ac123b08dd5be262d406f180d48cb9532ba208987c0",
       "type": "file"
     },
     {
       "executable": false,
       "path": "frontend/src/components/channelPipeline/ChannelPipelineTab.tsx",
-      "sha256": "f07a5cee447b05fbe106850cc8ce590903bbb41c82b550748bf790d7de43e0a0",
+      "sha256": "c4a5d6d94ac0b886f176a0a0160200941193fa0c5c250d3afc540ef222b3134e",
       "type": "file"
     },
     {
@@ -5844,7 +5844,7 @@
     {
       "executable": false,
       "path": "frontend/src/types/channelPipeline.ts",
-      "sha256": "9ace81a6291491ef3d0a80bdc406c8a8dd666419648141b1578a6f97f0ee9747",
+      "sha256": "5e7d313c7961b2af5ff7261bbcd75855cf46bd3b134bbaa747867b64e1346502",
       "type": "file"
     },
     {
@@ -6530,7 +6530,7 @@
     {
       "executable": false,
       "path": "mcp-server/tests/test_0hjrk_rollback.py",
-      "sha256": "d30ba48f3d02d450d67bb8f09dd03375069f8c00c5efd4ddbd95cb07f893b73b",
+      "sha256": "aca996457f0b456dd45509a6aa7ccf19f28d6031ea324ebd0a4b6c7ec34db868",
       "type": "file"
     },
     {
@@ -6914,7 +6914,7 @@
     {
       "executable": false,
       "path": "mcp-server/tools/channel_pipeline.py",
-      "sha256": "698fc56593553a41c292a1ec38405e20c5c831b0abbf6722360c9488fa33beb5",
+      "sha256": "e6960ec9fd1f48555f5331ab603c82098e255f827df86f64589914e9e342d496",
       "type": "file"
     },
     {
@@ -8565,5 +8565,31 @@
     "previous_manifest_sha256": "a45e4a04d9f065a12c4657d362a5e3d75ffa88bcae8d8b4a08bd158ef717c735",
     "scope": "No raw exception text in stored task history, the journal and notifications, and a journal purge admin gate (enhancedchannelmanager-f88y3.14, enhancedchannelmanager-f88y3.17, enhancedchannelmanager-f88y3.19): the task engine, task modules, task scheduler, routers, DBAS importers, cloud-storage adapters and stream prober store scrubbed exception text instead of raw text; DELETE /api/journal/purge requires an admin and a purge window of at least one day (backend/routers/journal.py, backend/journal.py); the Journal tab hides the purge control from non-admins (frontend/src/components/tabs/JournalTab.tsx); the version touchpoints move; the tests, the CHANGELOG and the SBOM are outside the inventoried trees or unaffected.",
     "version": "0.18.2-0134"
+  },
+  "journal_rollback_integrity_update": {
+    "added_files": [],
+    "base_commit": "ef3b8d2afeddfe6063a4f6d499fd3f8563ae8100",
+    "bead": "enhancedchannelmanager-f88y3.20",
+    "changed_files": {
+      "backend/channel_pipeline_engine.py": "30e3d55a8a266819f10eb29e3f6c5ba36dcc73ab7dd5c72f11d82733df302558",
+      "backend/database.py": "f0b2c44cbc9e6bfe6b281e5a96af6e0a96d8c42c52f11a3c099a6ea2536186b2",
+      "backend/journal.py": "1dee05f0e99887df2ce0d2ca013f5794b1503c87672c18a958af8c09b3e14c7e",
+      "backend/log_utils.py": "b2e8444f50e696c988cbd4dcfe5ecf09bcfdaa1612654745f35a1e85027591a5",
+      "backend/main.py": "a8d7d2fd035f30d26e5b515d559830dffe6c4f2d0bd0c0c1934c43f15a70b559",
+      "backend/models.py": "e42fd2ef76cd45a3ff5a03e504e4f02bd0391c190079ebed6c3e1343f7dcae94",
+      "backend/routers/backup.py": "9cc2e23b4634708a8931ba9b7182581f405a8f8150e8d28915f92bb624f4705f",
+      "backend/routers/channel_pipeline.py": "4045263459d637b10c7f0939d22c25880826fa36c03113a93d334724506087f4",
+      "backend/routers/epg.py": "c87d3d748758c1bda56344a1ca02923376a51503dc41dc3cf253a43cc69f1233",
+      "backend/routers/m3u.py": "c702fdbe1bfb82392788031f7abfb88a1fa071fdcd7a828d87e76afa3c4ce38b",
+      "frontend/package.json": "79f2b89a1f0accf505bc92926a2cb76ac537fc0ad93c7a875f04134648c89c12",
+      "frontend/src/components/channelPipeline/ChannelPipelineTab.test.tsx": "2952634fccf2596e08e6262088aee675219afd589718ed8c050de420bfc6545b",
+      "frontend/src/components/channelPipeline/ChannelPipelineTab.tsx": "f07a5cee447b05fbe106850cc8ce590903bbb41c82b550748bf790d7de43e0a0",
+      "frontend/src/types/channelPipeline.ts": "9ace81a6291491ef3d0a80bdc406c8a8dd666419648141b1578a6f97f0ee9747",
+      "mcp-server/tests/test_0hjrk_rollback.py": "d30ba48f3d02d450d67bb8f09dd03375069f8c00c5efd4ddbd95cb07f893b73b",
+      "mcp-server/tools/channel_pipeline.py": "698fc56593553a41c292a1ec38405e20c5c831b0abbf6722360c9488fa33beb5"
+    },
+    "previous_manifest_sha256": "aa258ca6ad75401b1ca49123d7f4b40e4c810c213c6285c5050158b56d3c6035",
+    "scope": "No credentials in journal before/after values and a retryable Channel Pipeline rollback (enhancedchannelmanager-f88y3.20, enhancedchannelmanager-hjtln.17): journal writes record only the fields an entry describes, reduce M3U/EPG source URLs to scheme://host[:port], mask credential-named keys and unregistered credential shapes in journal text, GET /api/journal applies the same scrub to earlier entries, and a one-time startup step rewrites stored entries (backend/journal.py, backend/log_utils.py, backend/models.py, backend/database.py, backend/routers/epg.py, backend/routers/m3u.py); a Channel Pipeline rollback whose Dispatcharr writes fail stays retryable and names every change it did not revert (backend/channel_pipeline_engine.py, backend/routers/channel_pipeline.py, mcp-server/tools/channel_pipeline.py, frontend/src/components/channelPipeline/ChannelPipelineTab.tsx and types); the version touchpoints move; the tests, the CHANGELOG and the SBOM are outside the inventoried trees or unaffected.",
+    "version": "0.18.2-0135"
   }
 }

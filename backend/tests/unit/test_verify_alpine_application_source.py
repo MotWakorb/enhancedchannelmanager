@@ -353,6 +353,64 @@ CAPTURE_REDACTION_CHANGED_FILES = frozenset(
 )
 
 
+JOURNAL_ROLLBACK_INTEGRITY_CHANGED_FILES = frozenset(
+    {
+        *VERSION_TOUCHPOINTS,
+        "backend/channel_pipeline_engine.py",
+        "backend/database.py",
+        "backend/journal.py",
+        "backend/log_utils.py",
+        "backend/models.py",
+        "backend/routers/channel_pipeline.py",
+        "backend/routers/epg.py",
+        "backend/routers/m3u.py",
+        "frontend/src/components/channelPipeline/ChannelPipelineTab.test.tsx",
+        "frontend/src/components/channelPipeline/ChannelPipelineTab.tsx",
+        "frontend/src/types/channelPipeline.ts",
+        "mcp-server/tests/test_0hjrk_rollback.py",
+        "mcp-server/tools/channel_pipeline.py",
+    }
+)
+
+
+def _before_journal_rollback_integrity(manifest):
+    key = "journal_rollback_integrity_update"
+    update = manifest[key]
+    assert update["base_commit"] == "ef3b8d2afeddfe6063a4f6d499fd3f8563ae8100"
+    assert update["bead"] == "enhancedchannelmanager-f88y3.20"
+    assert update["version"] == "0.18.2-0135"
+    assert update["previous_manifest_sha256"] == (
+        "aa258ca6ad75401b1ca49123d7f4b40e4c810c213c6285c5050158b56d3c6035"
+    )
+    assert update["added_files"] == []
+    assert set(update["changed_files"]) == JOURNAL_ROLLBACK_INTEGRITY_CHANGED_FILES
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1155
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_journal_rollback_integrity_update_preserves_exact_prior_manifest(verifier):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_journal_rollback_integrity(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert result["journal_rollback_integrity_update"] == manifest[
+        "journal_rollback_integrity_update"
+    ]
+
+
 STORED_TEXT_REDACTION_CHANGED_FILES = frozenset(
     {
         *VERSION_TOUCHPOINTS,
@@ -409,6 +467,7 @@ STORED_TEXT_REDACTION_CHANGED_FILES = frozenset(
 
 
 def _before_stored_text_redaction(manifest):
+    manifest = _before_journal_rollback_integrity(manifest)
     key = "stored_text_redaction_update"
     update = manifest[key]
     assert update["base_commit"] == "455d77f3a8086f8f009a665c2137461540063917"
