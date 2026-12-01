@@ -381,9 +381,11 @@ _URL_RE = re.compile(r"[a-zA-Z][a-zA-Z0-9+.-]*://[^\s'\"<>]+")
 _REDACTED = "[REDACTED]"
 
 
-#: 4xx answers a later retry can still get past: a timeout, a conflict, a
-#: too-early, and a rate limit. Every other 4xx is permanent.
-_RETRYABLE_CLIENT_STATUSES = frozenset({408, 409, 425, 429})
+#: 4xx answers a later retry can still get past: bad or missing credentials
+#: and missing permission (the operator can fix both, confirmation review
+#: F-B), a timeout, a conflict, a too-early, and a rate limit. Every other
+#: 4xx is permanent.
+_RETRYABLE_CLIENT_STATUSES = frozenset({401, 403, 408, 409, 425, 429})
 
 
 def _permanent_rollback_failure(exc: BaseException) -> Optional[tuple[str, int]]:
@@ -7858,6 +7860,8 @@ class ChannelPipelineEngine:
             pending: Optional[list] = None
             # The channel's live stream list; None until it has been read.
             current: Optional[list] = None
+            # True once a stream write got a 400 (confirmation review F-A).
+            write_refused = False
 
             def not_restored(stream_ids, reason, name=change["name"], cid=channel_id, status=None):
                 if report is None:
@@ -7913,8 +7917,27 @@ class ChannelPipelineEngine:
                     )
                     pending = readd
                 if remaining != current:
-                    await self.client.update_channel(channel_id, {"streams": remaining})
-                    channels_touched += 1
+                    wrote = True
+                    try:
+                        await self.client.update_channel(channel_id, {"streams": remaining})
+                    except Exception as write_error:
+                        status = getattr(getattr(write_error, "response", None), "status_code", None)
+                        if status != 400:
+                            raise
+                        # Confirmation review F-A: Dispatcharr refuses the
+                        # whole stream-list PATCH with 400 when one stream in
+                        # it no longer exists, and a refresh can delete one
+                        # after the lookup above. Whatever happens next, this
+                        # failure is not treated as permanent.
+                        write_refused = True
+                        remaining, pending = await self._drop_vanished_streams(
+                            channel_id, remaining, pending, not_restored, write_error,
+                        )
+                        wrote = remaining != current
+                        if wrote:
+                            await self.client.update_channel(channel_id, {"streams": remaining})
+                    if wrote:
+                        channels_touched += 1
                     logger.info(
                         "[AUTO-CREATE-ENGINE] Surgical unmerge: channel %s now has %d "
                         "stream(s), %d put back (concurrent edits preserved)",
@@ -7930,7 +7953,7 @@ class ChannelPipelineEngine:
                     sorted(added) if current is None
                     else [sid for sid in current if sid in added]
                 )
-                permanent = _permanent_rollback_failure(e)
+                permanent = None if write_refused else _permanent_rollback_failure(e)
                 if permanent is None:
                     not_restored(unrestored, "restore_failed")
                     not_restored(still_added, "remove_failed")
@@ -7943,6 +7966,36 @@ class ChannelPipelineEngine:
                     not_restored(still_added, "remove_rejected", status=permanent[1])
 
         return channels_touched
+
+    async def _drop_vanished_streams(
+        self, channel_id, streams: list, pending: list, not_restored, write_error,
+    ) -> tuple[list, list]:
+        """Look the stream list up again after a 400 and drop what is gone.
+
+        Confirmation review F-A (bead hjtln.17). A stream the rollback was
+        putting back that no longer exists is reported as ``stream_deleted``;
+        any other vanished stream is simply dropped (Dispatcharr has already
+        taken it off). Returns the new ``(streams, pending)``. Re-raises
+        ``write_error`` when nothing vanished, since the 400 is then about
+        something else; the caller still treats it as retryable.
+        """
+        found = await self.client.get_streams_by_ids(list(streams))
+        existing = {s.get("id") for s in (found or []) if isinstance(s, dict)}
+        vanished = [sid for sid in streams if sid not in existing]
+        if not vanished:
+            raise write_error
+        gone = [sid for sid in pending if sid in vanished]
+        if gone:
+            logger.warning(
+                "[AUTO-CREATE-ENGINE] Not putting back stream(s) %s on channel %s: "
+                "deleted from Dispatcharr during the rollback",
+                gone, channel_id,
+            )
+            not_restored(gone, "stream_deleted")
+        return (
+            [sid for sid in streams if sid not in vanished],
+            [sid for sid in pending if sid not in vanished],
+        )
 
     async def _journal_driven_unmerge(
         self, execution_id: int, report: Optional[list] = None,

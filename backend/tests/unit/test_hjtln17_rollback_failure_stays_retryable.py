@@ -502,7 +502,7 @@ class TestPermanentFailuresDoNotHoldTheRunOpen:
         assert second["success"] is True
         assert client.channels[CHANNEL] == [10, 20]
 
-    @pytest.mark.parametrize("status", [409, 502])
+    @pytest.mark.parametrize("status", [401, 403, 409, 502])
     @pytest.mark.asyncio
     async def test_a_retryable_entity_restore_failure_still_holds_the_run(self, db, status):
         execution_id = _record_run(db, modified=[
@@ -514,5 +514,61 @@ class TestPermanentFailuresDoNotHoldTheRunOpen:
         result = await ChannelPipelineEngine(client).rollback_execution(execution_id)
 
         assert result["success"] is False
+        assert result["retryable"] is True
         assert [e["reason"] for e in result["entities_not_reverted"]] == ["restore_failed"]
+        assert _status(db, execution_id) == "completed"
+
+
+class TestStreamDeletedDuringTheRollback:
+    """Confirmation review F-A: Dispatcharr refuses a whole stream-list PATCH
+    with 400 when one stream in it no longer exists."""
+
+    @staticmethod
+    def _run_that_swapped_20_for_40(db):
+        return _commit_planned_run(
+            db, writes=[[10, 40]], before_streams=[10, 20],
+            modified_entities=_merge_entity([10, 20]),
+        )
+
+    @pytest.mark.asyncio
+    async def test_a_stream_deleted_after_the_lookup_is_left_out_and_the_write_retried(self, db):
+        execution_id = self._run_that_swapped_20_for_40(db)
+        client = FakeDispatcharr({CHANNEL: [10, 40]}, existing_streams={10, 20, 40})
+        lookups = {"count": 0}
+
+        async def lookup_then_delete_20(ids):
+            lookups["count"] += 1
+            found = await FakeDispatcharr._by_ids(client, ids)
+            # A refresh deletes stream 20 right after the first lookup.
+            client.existing_streams.discard(20)
+            return found
+
+        client.get_streams_by_ids.side_effect = lookup_then_delete_20
+
+        result = await ChannelPipelineEngine(client).rollback_execution(execution_id)
+
+        assert client.channels[CHANNEL] == [10]
+        assert lookups["count"] == 2
+        assert result["success"] is True
+        assert [(r["streamId"], r["reason"]) for r in result["streams_not_restored"]] == [
+            (20, "stream_deleted"),
+        ]
+        assert _status(db, execution_id) == "rolled_back"
+
+    @pytest.mark.asyncio
+    async def test_a_400_that_survives_the_second_lookup_stays_retryable(self, db):
+        execution_id = self._run_that_swapped_20_for_40(db)
+        client = FakeDispatcharr({CHANNEL: [10, 40]}, existing_streams={10, 20, 40})
+        client.update_channel.side_effect = _http_error(400)
+
+        result = await ChannelPipelineEngine(client).rollback_execution(execution_id)
+
+        # Nothing vanished, so the identical write is not sent again.
+        assert client.update_channel.await_count == 1
+        assert client.get_streams_by_ids.await_count == 2
+        assert result["success"] is False
+        assert result["retryable"] is True
+        assert sorted((r["streamId"], r["reason"]) for r in result["streams_not_restored"]) == [
+            (20, "restore_failed"), (40, "remove_failed"),
+        ]
         assert _status(db, execution_id) == "completed"
