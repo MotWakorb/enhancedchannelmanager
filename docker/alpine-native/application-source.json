@@ -627,7 +627,7 @@
     {
       "executable": false,
       "path": "backend/channel_pipeline_engine.py",
-      "sha256": "d782198a4692f5fce96ccb8c89467d530aecf406003d2a66b2948f14e1faaa8a",
+      "sha256": "30e3d55a8a266819f10eb29e3f6c5ba36dcc73ab7dd5c72f11d82733df302558",
       "type": "file"
     },
     {
@@ -1008,7 +1008,7 @@
     {
       "executable": false,
       "path": "backend/log_utils.py",
-      "sha256": "5ff1ae9952fe1ad31717652ff8d6708ced40ddf9cd4e7e6bed37b9fc77bb6a1e",
+      "sha256": "348aefa8f22f409a5a45a75bf01d2e16435adda26009879671b84cb97becf70f",
       "type": "file"
     },
     {
@@ -1032,7 +1032,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "735fe6f6a7ba2a26f8806cd8d2a6492303b7832bb64bab940e938a6da64c82d0",
+      "sha256": "a532425c1931cfd0d52c211f21b5cdf584fe52694b3707f9eebcff378bebb658",
       "type": "file"
     },
     {
@@ -1176,7 +1176,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "f01bb4086a5a35fd87a4e8a1a2e7e9a419261cd8da2ddeed87cd5842ffeae09b",
+      "sha256": "e072a1c7d8b33d1731b2c30e6260e910eff12fead997b3eaa6b01dcb70aad82b",
       "type": "file"
     },
     {
@@ -1194,7 +1194,7 @@
     {
       "executable": false,
       "path": "backend/routers/channel_pipeline.py",
-      "sha256": "36214ccf4e89b0be93e4c75c1c1f51c695a50469adf3b4c874a83b55cbe00e7c",
+      "sha256": "d235428eb27cbade23a8a35c6cc73819b36dd6e230139bfad65cf56216be79b6",
       "type": "file"
     },
     {
@@ -1530,7 +1530,7 @@
     {
       "executable": false,
       "path": "backend/services/pipeline_write_plan.py",
-      "sha256": "395a4f3954278cb0eaffb912a139ebd1c17d6b3ed8fcdea0b4a286592c7b1ad8",
+      "sha256": "7f80309672b57e4eec643a4871265639c4988b040554ede0c40fe76f9eaccb46",
       "type": "file"
     },
     {
@@ -1698,7 +1698,7 @@
     {
       "executable": false,
       "path": "backend/tasks/m3u_change_monitor.py",
-      "sha256": "b3d18fcb20c3bb533b9ef0435a18e6cda6b140de31dccab9c9cef8e6a9781ffa",
+      "sha256": "a4827601dac1510fbed1237212d71be2cabe6f765742f4d7bf0db4b31d9609a1",
       "type": "file"
     },
     {
@@ -1710,7 +1710,7 @@
     {
       "executable": false,
       "path": "backend/tasks/m3u_refresh.py",
-      "sha256": "bdca754268dc31f4833e6209923d7cd16de7059c14290186f2ec5b3675b66f42",
+      "sha256": "11b3c9df9e15dec9475b678088682222b3daad440f193e788a5fabae5fddfced",
       "type": "file"
     },
     {
@@ -1884,7 +1884,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "662f22ad9d75d4c5cae6b8878a9530da8ed6b52d5a2844283df485d14622109e",
+      "sha256": "448c5470480b57bfb33ff48a5fe77852c3203480277c23e8aa052a828b445446",
       "type": "file"
     },
     {
@@ -3828,13 +3828,13 @@
     {
       "executable": false,
       "path": "frontend/src/components/channelPipeline/ChannelPipelineTab.test.tsx",
-      "sha256": "55ba66753e296f548b8c9d75f2dfd06996cdd629a4706eb586e36b18087774a6",
+      "sha256": "2952634fccf2596e08e6262088aee675219afd589718ed8c050de420bfc6545b",
       "type": "file"
     },
     {
       "executable": false,
       "path": "frontend/src/components/channelPipeline/ChannelPipelineTab.tsx",
-      "sha256": "462e143e7098f1d7a360befc57503a7fee498dad13c15cfbd006ce843328ff94",
+      "sha256": "f07a5cee447b05fbe106850cc8ce590903bbb41c82b550748bf790d7de43e0a0",
       "type": "file"
     },
     {
@@ -5844,7 +5844,7 @@
     {
       "executable": false,
       "path": "frontend/src/types/channelPipeline.ts",
-      "sha256": "f37fd3f7938ffcbf04a1f7e62263cd9bbfeea33d7516d43a02b8c69b83ff4193",
+      "sha256": "9ace81a6291491ef3d0a80bdc406c8a8dd666419648141b1578a6f97f0ee9747",
       "type": "file"
     },
     {
@@ -6530,7 +6530,7 @@
     {
       "executable": false,
       "path": "mcp-server/tests/test_0hjrk_rollback.py",
-      "sha256": "01b0b26390b62da030a86695400d6a60a8f415bb7d7f7656f37499b2ff708e53",
+      "sha256": "d30ba48f3d02d450d67bb8f09dd03375069f8c00c5efd4ddbd95cb07f893b73b",
       "type": "file"
     },
     {
@@ -6914,7 +6914,7 @@
     {
       "executable": false,
       "path": "mcp-server/tools/channel_pipeline.py",
-      "sha256": "2d99c9d170e2c523299bf1b5bbe77804ba08a169179c6b1104bf7d4154c5f371",
+      "sha256": "698fc56593553a41c292a1ec38405e20c5c831b0abbf6722360c9488fa33beb5",
       "type": "file"
     },
     {
@@ -8426,5 +8426,29 @@
     "previous_manifest_sha256": "861d7f580d7dec32388787757c8216e24741987eb3413d3b4f6638444a238f22",
     "scope": "Combined data-integrity, security, CI-reliability and dependency batches: channel-group delete with channels runs the association check before deleting any channel, the scheduled M3U refresh waits for completion, aborted bulk commits compensate skipped numbering writes, restore and sync reattach passes check before rewriting and count refused channels consistently, wrong-shape backup categories refuse the restore (enhancedchannelmanager-hjtln.11, -hjtln.12, -hjtln.10, -hjtln.5, -zyp63, -lngo5, -o742t, -4h9af); M3U, tag, normalization, dummy-EPG and config writes require an admin, and channel-pipeline and backup errors carry no raw exception text (enhancedchannelmanager-f88y3.8, -f88y3.10, -f88y3.5, -f88y3.11); test and CI reliability fixes (enhancedchannelmanager-wf6dq.5, -wf6dq.1, -wf6dq.4, -wf6dq.8, -3js2z, -l3und.2); cross-spawn 7.1.2 (enhancedchannelmanager-f88y3.9); the version touchpoints move; the docs, the CI workflow, the CHANGELOG and the SBOM are outside the inventoried trees.",
     "version": "0.18.2-0130"
+  },
+  "integrity_logging_update": {
+    "added_files": [],
+    "base_commit": "bc0b55bc6942e2b586293fa1e5f62d392f1c8b00",
+    "bead": "enhancedchannelmanager-hjtln.9",
+    "changed_files": {
+      "backend/channel_pipeline_engine.py": "d782198a4692f5fce96ccb8c89467d530aecf406003d2a66b2948f14e1faaa8a",
+      "backend/log_utils.py": "5ff1ae9952fe1ad31717652ff8d6708ced40ddf9cd4e7e6bed37b9fc77bb6a1e",
+      "backend/main.py": "735fe6f6a7ba2a26f8806cd8d2a6492303b7832bb64bab940e938a6da64c82d0",
+      "backend/routers/backup.py": "f01bb4086a5a35fd87a4e8a1a2e7e9a419261cd8da2ddeed87cd5842ffeae09b",
+      "backend/routers/channel_pipeline.py": "36214ccf4e89b0be93e4c75c1c1f51c695a50469adf3b4c874a83b55cbe00e7c",
+      "backend/services/pipeline_write_plan.py": "395a4f3954278cb0eaffb912a139ebd1c17d6b3ed8fcdea0b4a286592c7b1ad8",
+      "backend/tasks/m3u_change_monitor.py": "b3d18fcb20c3bb533b9ef0435a18e6cda6b140de31dccab9c9cef8e6a9781ffa",
+      "backend/tasks/m3u_refresh.py": "bdca754268dc31f4833e6209923d7cd16de7059c14290186f2ec5b3675b66f42",
+      "frontend/package.json": "662f22ad9d75d4c5cae6b8878a9530da8ed6b52d5a2844283df485d14622109e",
+      "frontend/src/components/channelPipeline/ChannelPipelineTab.test.tsx": "55ba66753e296f548b8c9d75f2dfd06996cdd629a4706eb586e36b18087774a6",
+      "frontend/src/components/channelPipeline/ChannelPipelineTab.tsx": "462e143e7098f1d7a360befc57503a7fee498dad13c15cfbd006ce843328ff94",
+      "frontend/src/types/channelPipeline.ts": "f37fd3f7938ffcbf04a1f7e62263cd9bbfeea33d7516d43a02b8c69b83ff4193",
+      "mcp-server/tests/test_0hjrk_rollback.py": "01b0b26390b62da030a86695400d6a60a8f415bb7d7f7656f37499b2ff708e53",
+      "mcp-server/tools/channel_pipeline.py": "2d99c9d170e2c523299bf1b5bbe77804ba08a169179c6b1104bf7d4154c5f371"
+    },
+    "previous_manifest_sha256": "4b81166c84a8c215485edbccbf457c27b7827210762b8ef75b0da122ad205b87",
+    "scope": "Pipeline rollback and M3U change-capture integrity, and backup.py log redaction: rolling back a planned Channel Pipeline run puts back the streams it removed, reads every journal page and reports streams it could not restore (enhancedchannelmanager-hjtln.9); M3U change capture runs once per finished refresh and a failed capture leaves the snapshot alone (enhancedchannelmanager-hjtln.13); routers/backup.py logs scrub exception text through redact_exception_text and redact_exception (enhancedchannelmanager-f88y3.12); the version touchpoints move; the docs, the CHANGELOG and the SBOM are outside the inventoried trees.",
+    "version": "0.18.2-0131"
   }
 }
