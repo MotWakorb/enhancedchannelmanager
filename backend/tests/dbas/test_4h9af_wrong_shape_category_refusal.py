@@ -92,6 +92,10 @@ def _cases():
             yield pytest.param(key, blob, id="%s-%s" % (key, kind))
     for kind, blob in ECM_SETTINGS_WRONG_SHAPES.items():
         yield pytest.param("settings", blob, id="settings-%s" % kind)
+    # ECM's own alert methods (#1027 review finding 3, merged from 0.18.2-0129)
+    # decode through the same entity-list reader, so they refuse the same way.
+    for kind, blob in _entity_wrong_shapes("alert_methods").items():
+        yield pytest.param("alert_methods", blob, id="alert_methods-%s" % kind)
 
 
 @pytest.mark.parametrize("category, member", list(_cases()))
@@ -180,6 +184,7 @@ def test_well_shaped_categories_still_decode_their_rows(tmp_path):
             "categories/core_settings.yaml": b"dispatcharr:\n  core_settings: {k: v}\n",
             "categories/settings.yaml": b"settings: {user_timezone: UTC}\n",
             "categories/logos.yaml": b"dispatcharr:\n  logos:\n  - {id: 3, name: L, url: 'http://x/l.png'}\n",
+            "categories/alert_methods.yaml": b"database:\n  alert_methods:\n  - {id: 5, name: D}\n",
         },
     )
     plan = _decode(path)
@@ -187,9 +192,12 @@ def test_well_shaped_categories_still_decode_their_rows(tmp_path):
     assert plan.category(EntityType.SETTINGS).entities == [
         {"section": "core_settings", "values": {"k": "v"}}
     ]
+    # The alert-methods member is present, so the ECM-settings record says so
+    # (#1027 security review F6).
     assert plan.category(EntityType.ECM_SETTINGS).entities == [
-        {"values": {"user_timezone": "UTC"}}
+        {"values": {"user_timezone": "UTC"}, "alert_methods_in_artifact": True}
     ]
+    assert [r["name"] for r in plan.category(EntityType.ALERT_METHOD).entities] == ["D"]
     assert [r["name"] for r in plan.category(EntityType.LOGO).entities] == ["L"]
 
 
