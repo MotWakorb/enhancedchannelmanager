@@ -521,7 +521,7 @@ def _revert_in_progress_result(execution_id: int) -> dict:
 #: still working and write Dispatcharr alongside it (bead hjtln.22). A run
 #: that died without finalizing does not stay here: task_engine's startup
 #: reconciliation (_abandon_orphaned_auto_creation_executions) moves every
-#: row left 'running' to the terminal 'abandoned'.
+#: row left 'pending' or 'running' to the terminal 'abandoned'.
 _UNFINISHED_RUN_STATUSES = frozenset({"pending", "running"})
 
 

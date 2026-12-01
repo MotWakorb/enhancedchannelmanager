@@ -240,6 +240,72 @@ class TestARunThatDiedIsRevertableAfterRestart:
         assert _status(db, execution_id) == "rolled_back"
 
 
+def _reap(db):
+    """Run the startup reconciliation; return (count, save_settings mock)."""
+    from task_engine import _abandon_orphaned_auto_creation_executions
+
+    session = db()
+    try:
+        with patch("config.save_settings") as save, patch(
+            "config.get_settings",
+            return_value=MagicMock(auto_creation_run_on_refresh_disabled=False),
+        ):
+            count = _abandon_orphaned_auto_creation_executions(session=session)
+        return count, save
+    finally:
+        session.close()
+
+
+class TestAPendingRowIsReapedToo:
+    """Review DI22-2: ``pending`` is refused like ``running``, so the startup
+    reconciliation must also move it to ``abandoned``, or it would be
+    un-revertable for good."""
+
+    @pytest.mark.asyncio
+    async def test_a_pending_row_is_abandoned_at_startup_and_can_be_rolled_back(self, db):
+        execution_id = _legacy_run(db, "pending")
+
+        count, _ = _reap(db)
+
+        assert count == 1
+        assert _status(db, execution_id) == "abandoned"
+        client = _client()
+        result = await ChannelPipelineEngine(client).rollback_execution(execution_id)
+        assert result["success"] is True
+        assert 900 not in client.channels
+        assert _status(db, execution_id) == "rolled_back"
+
+    def test_a_pending_only_orphan_does_not_trip_the_breaker(self, db):
+        # A pending row never started a run, so it is no sign of a crash
+        # mid-run (the OOM kill the breaker exists for).
+        _legacy_run(db, "pending")
+
+        _, save = _reap(db)
+
+        save.assert_not_called()
+
+    def test_a_running_orphan_still_trips_the_breaker(self, db):
+        _legacy_run(db, "pending")
+        _legacy_run(db, "running")
+
+        count, save = _reap(db)
+
+        assert count == 2
+        save.assert_called_once()
+        assert save.call_args.args[0].auto_creation_run_on_refresh_disabled is True
+
+    def test_finished_rows_are_left_alone(self, db):
+        ids = {status: _legacy_run(db, status) for status in TERMINAL}
+
+        count, save = _reap(db)
+
+        assert count == 0
+        save.assert_not_called()
+        assert {status: _status(db, eid) for status, eid in ids.items()} == {
+            status: status for status in TERMINAL
+        }
+
+
 class TestTheRoutesAnswer409:
 
     @pytest.mark.asyncio

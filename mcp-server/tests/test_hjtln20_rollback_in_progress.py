@@ -102,6 +102,43 @@ RUNNING_DETAIL = (
 )
 
 
+class TestARevertThatTimesOut:
+    """Review DI22-3: the backend no longer cuts a revert off (bead
+    hjtln.24), so this client's own 300 s timeout is the only cap. A revert
+    it gives up on may still be running or partly applied; the tools must
+    say so rather than report a plain failure."""
+
+    @staticmethod
+    def _timeout(path):
+        # What ECMClient.post raises on httpx.TimeoutException.
+        return TimeoutError(f"POST {path} timed out after 300.0s")
+
+    @pytest.mark.asyncio
+    async def test_rollback_says_it_may_still_be_running(self):
+        text = await _call(
+            "rollback_channel_pipeline", {"execution_id": 404},
+            self._timeout("/api/channel-pipeline/executions/404/rollback"),
+        )
+
+        assert "timed out after 300" in text
+        assert "may still be running or partly applied" in text
+        assert "list_channel_pipeline_executions" in text
+        assert not text.startswith("Error")
+
+    @pytest.mark.asyncio
+    async def test_restore_says_it_may_still_be_running(self):
+        # Id 404 also checks the timeout is not read as "no snapshot" (404).
+        text = await _call(
+            "restore_channel_pipeline_snapshot", {"execution_id": 404, "confirm": True},
+            self._timeout("/api/channel-pipeline/executions/404/restore-snapshot"),
+        )
+
+        assert "timed out after 300" in text
+        assert "may still be running or partly applied" in text
+        assert "NO pre-run snapshot" not in text
+        assert not text.startswith("Error")
+
+
 class TestRollbackOfARunStillRunning:
     """Bead hjtln.22: the backend refuses to revert a run that has not
     finished, with HTTP 409 "is still running". The tools say the run is
