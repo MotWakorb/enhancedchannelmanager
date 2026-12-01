@@ -27,6 +27,7 @@ import type { CircuitBreakerState } from '../../services/channelPipelineApi';
 import { useAuth } from '../../hooks/useAuth';
 import { useChannelPipelineRules } from '../../hooks/useChannelPipelineRules';
 import {
+  LEGACY_ROLLBACK_STATUSES,
   REVERTIBLE_EXECUTION_STATUSES,
   useChannelPipelineExecution,
 } from '../../hooks/useChannelPipelineExecution';
@@ -1792,7 +1793,10 @@ export function ChannelPipelineTab() {
                         runs the backend requires confirm=true and 409s, so hide
                         Rollback there and leave only "Undo this run", the correct
                         full-restore action for those runs. */}
-                    {!execution.has_snapshot && REVERTIBLE_EXECUTION_STATUSES.includes(execution.status) && execution.mode === 'execute' && (
+                    {/* hjtln.25 DI25-4: no legacy Rollback for an abandoned
+                        run — it never recorded entities, so it would only be
+                        refused. A snapshot-backed one gets "Recover" below. */}
+                    {!execution.has_snapshot && LEGACY_ROLLBACK_STATUSES.includes(execution.status) && execution.mode === 'execute' && (
                       <button
                         className="action-btn danger"
                         onClick={() => handleRollbackClick(execution)}
@@ -1802,9 +1806,6 @@ export function ChannelPipelineTab() {
                           "channel(s) it modified, using this run's own recorded changes. This " +
                           'run has no pre-run snapshot, so this legacy per-run undo is the only ' +
                           'restore available for it.' +
-                          (execution.status === 'abandoned'
-                            ? ' This run was interrupted, so only the changes it recorded before it stopped can be reverted.'
-                            : '') +
                           (execution.has_non_reversible_profile_changes
                             ? ' Note: channel-profile membership changed this run will NOT be restored.'
                             : '')
@@ -1846,7 +1847,7 @@ export function ChannelPipelineTab() {
                         Failed after some changes may have been applied; snapshot recovery is available.
                       </span>
                     )}
-                    {!execution.has_snapshot && execution.mode === 'execute' && REVERTIBLE_EXECUTION_STATUSES.includes(execution.status) && (
+                    {!execution.has_snapshot && execution.mode === 'execute' && LEGACY_ROLLBACK_STATUSES.includes(execution.status) && (
                       <span
                         className="execution-no-snapshot"
                         title="No pre-run snapshot — only legacy rollback is available for this run"

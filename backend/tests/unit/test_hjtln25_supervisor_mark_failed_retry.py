@@ -19,6 +19,7 @@ import pytest
 from sqlalchemy.exc import OperationalError
 
 from routers import channel_pipeline as router
+from tests.unit.test_hjtln9_planned_rollback_readds_removed_streams import db  # noqa: F401 - fixture
 
 LOCKED = OperationalError("UPDATE", {}, Exception("database is locked"))
 
@@ -81,6 +82,63 @@ async def test_a_cancelled_run_is_retried_and_still_re_raises(marks):
     with pytest.raises(asyncio.CancelledError):
         await task
     assert marks["calls"] == [(43, "RuntimeError")] * 2
+
+
+def _row(db, status):
+    from datetime import datetime
+
+    from models import ChannelPipelineExecution
+
+    session = db()
+    try:
+        row = ChannelPipelineExecution(
+            mode="execute", triggered_by="api", status=status,
+            started_at=datetime.utcnow(),
+        )
+        session.add(row)
+        session.commit()
+        return row.id
+    finally:
+        session.close()
+
+
+def _stored(db, execution_id):
+    from models import ChannelPipelineExecution
+
+    session = db()
+    try:
+        row = session.get(ChannelPipelineExecution, execution_id)
+        return row.status, row.error_message
+    finally:
+        session.close()
+
+
+class TestOnlyAnUnfinishedRowIsMarked:
+    """DI25-1: the real ``_mark_execution_failed`` behind the retry touches a
+    row only while it is still 'running'. A run whose finalization committed
+    'completed' and then raised (e.g. its rule-stats write hit "database is
+    locked") must keep 'completed'."""
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("status", ["completed", "completed_with_errors", "capped", "rolled_back"])
+    async def test_a_finished_row_keeps_its_status(self, db, status):
+        execution_id = _row(db, status)
+
+        assert await router._mark_execution_failed_with_retry(
+            execution_id, RuntimeError("database is locked"),
+        ) is True
+
+        assert _stored(db, execution_id) == (status, None)
+
+    @pytest.mark.asyncio
+    async def test_a_running_row_is_marked_failed(self, db):
+        execution_id = _row(db, "running")
+
+        await router._mark_execution_failed_with_retry(execution_id, RuntimeError("boom"))
+
+        status, message = _stored(db, execution_id)
+        assert status == "failed"
+        assert "boom" in message
 
 
 @pytest.mark.asyncio

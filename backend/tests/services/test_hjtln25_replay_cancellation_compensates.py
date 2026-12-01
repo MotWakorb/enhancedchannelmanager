@@ -4,7 +4,7 @@
 ``replay_write_plan`` undoes the writes it already made when a later write
 fails. It caught only ``Exception``, and ``asyncio.CancelledError`` is a
 ``BaseException``. When the request running the replay was cancelled (the
-request timeout, or a client disconnect), the compensation never ran: a
+request timeout, or event-loop teardown at shutdown), the compensation never ran: a
 channel the replay had just created stayed behind, and the caller had no
 record of what was applied.
 

@@ -1838,47 +1838,57 @@ def _mark_execution_failed(
                 execution_id,
             )
             return
-        # Only finalize if still running (don't clobber a completed/rolled_back row)
-        if execution.status == "running":
-            now = datetime.utcnow()
-            execution.completed_at = now
-            execution.duration_seconds = (
-                (now - execution.started_at).total_seconds()
-                if execution.started_at else 0.0
-            )
-            execution.status = "failed"
-            execution.error_message = _safe_failure_message(error)
-            selected_state = execution.get_selected_rule_outcome_state()
-            if selected_state["integrity"] == "valid":
-                terminal = {
-                    "completed", "completed_with_errors", "skipped", "capped",
-                    "failed", "interrupted", "not_run", "abandoned",
+        # Only finalize if still running (don't clobber a completed/rolled_back
+        # row). The guard is the conditional UPDATE (bead hjtln.25 DI25-1): it
+        # takes the write lock first, so no finalization can commit between
+        # the check and this transaction's commit. 0 rows means the run
+        # already reached a terminal status, and there is nothing to mark.
+        claimed = session.query(ChannelPipelineExecution).filter(
+            ChannelPipelineExecution.id == execution_id,
+            ChannelPipelineExecution.status == "running",
+        ).update({"status": "failed"}, synchronize_session=False)
+        if not claimed:
+            session.rollback()
+            return
+        now = datetime.utcnow()
+        execution.completed_at = now
+        execution.duration_seconds = (
+            (now - execution.started_at).total_seconds()
+            if execution.started_at else 0.0
+        )
+        execution.status = "failed"
+        execution.error_message = _safe_failure_message(error)
+        selected_state = execution.get_selected_rule_outcome_state()
+        if selected_state["integrity"] == "valid":
+            terminal = {
+                "completed", "completed_with_errors", "skipped", "capped",
+                "failed", "interrupted", "not_run", "abandoned",
+            }
+            execution.set_selected_rule_outcomes([
+                outcome if outcome["status"] in terminal else {
+                    **outcome,
+                    "status": (
+                        "interrupted"
+                        if outcome["status"] == "running"
+                        else "not_run"
+                    ),
                 }
-                execution.set_selected_rule_outcomes([
-                    outcome if outcome["status"] in terminal else {
-                        **outcome,
-                        "status": (
-                            "interrupted"
-                            if outcome["status"] == "running"
-                            else "not_run"
-                        ),
-                    }
-                    for outcome in selected_state["outcomes"]
-                ])
-            if partial_replay is not None:
-                execution.set_execution_log([{
-                    "type": "partial_replay_failure",
-                    **partial_replay,
-                }])
-                from models import ChannelPipelineSnapshot
-                snapshot = session.query(ChannelPipelineSnapshot).filter(
-                    ChannelPipelineSnapshot.execution_id == execution_id
-                ).first()
-                if snapshot is not None:
-                    evidence = snapshot.get_channels_data()
-                    evidence["partial_replay"] = partial_replay
-                    snapshot.set_channels_data(evidence)
-            session.commit()
+                for outcome in selected_state["outcomes"]
+            ])
+        if partial_replay is not None:
+            execution.set_execution_log([{
+                "type": "partial_replay_failure",
+                **partial_replay,
+            }])
+            from models import ChannelPipelineSnapshot
+            snapshot = session.query(ChannelPipelineSnapshot).filter(
+                ChannelPipelineSnapshot.execution_id == execution_id
+            ).first()
+            if snapshot is not None:
+                evidence = snapshot.get_channels_data()
+                evidence["partial_replay"] = partial_replay
+                snapshot.set_channels_data(evidence)
+        session.commit()
     finally:
         session.close()
 
@@ -2433,7 +2443,8 @@ async def commit_auto_creation_pipeline(request: CommitPipelinePlanRequest, _adm
 
     Exempt from the request timeout (main.py ``_TIMEOUT_EXEMPT_ROUTES``, bead
     hjtln.25). A run that ends any other way than the handled 409/424 paths,
-    including a cancelled request (a client disconnect), is marked ``failed``
+    including a cancelled handler (on this stack, event-loop teardown at
+    shutdown; a client disconnect does not cancel it), is marked ``failed``
     here rather than left ``running``, which no rollback could touch until
     the next restart (bead hjtln.22).
     """
@@ -2463,18 +2474,33 @@ def _fail_interrupted_commit(run: _CommitRun, error: BaseException) -> None:
     """
     execution_id = run.execution_id
     compensation = getattr(run.replay_outcome, "compensation", None)
-    if isinstance(error, asyncio.CancelledError):
-        error = RuntimeError(
-            "The /run/commit request was cancelled before the run finished"
-            + ("; its replay compensation ran" if compensation is not None else "")
-        )
+    cancelled = isinstance(error, asyncio.CancelledError)
 
     def finalize(task) -> None:
+        # Built from the compensation's actual outcome, once it is done
+        # (review DI25-5), not guessed while it may still be running.
         partial_replay = None
-        if task is not None and not task.cancelled() and task.exception() is None:
+        if task is None:
+            note = ""
+        elif task.cancelled():
+            note = "; its replay compensation was cancelled before it finished"
+        elif task.exception() is not None:
+            note = "; its replay compensation failed (see the server log)"
+            logger.error(
+                "[AUTO-CREATE] Commit execution=%s replay compensation raised: %s",
+                execution_id, redact_exception(task.exception()),
+            )
+        else:
+            note = "; its replay compensation ran"
             partial_replay = _partial_replay_evidence(task.result())
+        cause = (
+            RuntimeError(
+                "The /run/commit request was cancelled before the run finished" + note
+            )
+            if cancelled else error
+        )
         _mark_execution_failed_now_or_retry(
-            execution_id, error, partial_replay=partial_replay,
+            execution_id, cause, partial_replay=partial_replay,
         )
 
     if compensation is not None and not compensation.done():
@@ -2501,6 +2527,25 @@ def _partial_replay_evidence(exc) -> dict:
     }
 
 
+_COMPENSATION_STILL_WRITING = (
+    "a previous commit's compensation is still writing; retry shortly"
+)
+
+
+def _refuse_while_compensation_runs() -> None:
+    """409 while an earlier commit's replay compensation is still running.
+
+    A cancelled commit releases ``_MCP_PLANNED_RUN_LOCK`` while its shielded
+    compensation may still be writing Dispatcharr (bead hjtln.25, review
+    DI25-2); a new replay must not run alongside it.
+    """
+    from services.pipeline_write_plan import _COMPENSATION_TASKS
+
+    if any(not task.done() for task in _COMPENSATION_TASKS):
+        logger.warning("[AUTO-CREATE] POST /run/commit refused: %s", _COMPENSATION_STILL_WRITING)
+        raise HTTPException(status_code=409, detail=_COMPENSATION_STILL_WRITING)
+
+
 async def _commit_planned_pipeline(request: CommitPipelinePlanRequest, _admin, run: _CommitRun):
     from services.mutation_plan_store import mutation_plan_store
     from services.pipeline_write_plan import (
@@ -2508,6 +2553,10 @@ async def _commit_planned_pipeline(request: CommitPipelinePlanRequest, _admin, r
         replay_write_plan, validate_read_set,
         journal_entries_for_plan,
     )
+    if request.phase == "execute":
+        # Checked before the plan is consumed, so the caller can retry the
+        # same plan; checked again under the lock below.
+        _refuse_while_compensation_runs()
     try:
         operation = "channel_pipeline_refresh" if request.phase == "refresh" else "channel_pipeline"
         plan = mutation_plan_store.consume(
@@ -2543,6 +2592,10 @@ async def _commit_planned_pipeline(request: CommitPipelinePlanRequest, _admin, r
         profile_preconditions=raw.get("profile_preconditions", {}),
     )
     async with _MCP_PLANNED_RUN_LOCK:
+        # Only a lock holder starts a compensation, so once this commit holds
+        # the lock none can start before its own replay. The plan is already
+        # consumed here, like the drift 409s below.
+        _refuse_while_compensation_runs()
         engine = await _ensure_engine()
         from services.mutation_plan_store import canonical_hash
         original_decision_hash = canonical_hash(_canonical_pipeline_decision(plan.payload))

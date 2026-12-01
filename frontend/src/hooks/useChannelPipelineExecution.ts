@@ -26,13 +26,19 @@ import * as api from '../services/channelPipelineApi';
  * - abandoned (hjtln.25 / DI22-1): a run killed mid-flight, moved here by the
  *   startup reaper. "Restart, then roll back the abandoned run" is the
  *   documented escape for a run stuck 'running' (hjtln.22), so the UI must
- *   offer it. It may have applied changes it never recorded; its snapshot, when
- *   it has one, is what restores them.
+ *   offer it. Its created/modified entities are written only with a terminal
+ *   status, so it never has any: only its snapshot can restore it, and the
+ *   legacy per-run Rollback is not offered (LEGACY_ROLLBACK_STATUSES, DI25-4).
  *
  * 'failed' is revertible only through its snapshot (see ChannelPipelineTab).
  */
 export const REVERTIBLE_EXECUTION_STATUSES: readonly ExecutionStatus[] = [
   'completed', 'completed_with_errors', 'capped', 'abandoned',
+];
+
+/** Statuses whose run recorded the entities the legacy (no-snapshot) Rollback reverts. */
+export const LEGACY_ROLLBACK_STATUSES: readonly ExecutionStatus[] = [
+  'completed', 'completed_with_errors', 'capped',
 ];
 
 export interface UseChannelPipelineExecutionOptions {
@@ -277,7 +283,8 @@ export function useChannelPipelineExecution(
     // Matches the rollback button gating in ChannelPipelineTab.
     return (
       execution.mode === 'execute' &&
-      REVERTIBLE_EXECUTION_STATUSES.includes(execution.status)
+      (execution.has_snapshot ? REVERTIBLE_EXECUTION_STATUSES : LEGACY_ROLLBACK_STATUSES)
+        .includes(execution.status)
     );
   }, [executions]);
 

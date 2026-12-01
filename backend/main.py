@@ -503,7 +503,9 @@ _TIMEOUT_EXEMPT_ROUTES = (
     # M3U refresh). Cancelled mid-replay by the budget, it had applied part of
     # the plan, and its run row stayed 'running', which no rollback can touch
     # (bead hjtln.22). The handler also fails the run on any other
-    # cancellation (a client disconnect), after the replay's compensation.
+    # cancellation, after the replay's compensation. On this uvicorn/Starlette
+    # stack a client disconnect does not cancel a handler; event-loop teardown
+    # at shutdown does, and before this exemption the budget did.
     ("POST", re.compile(r"^/api/(?:channel-pipeline|auto-creation)/run/commit$")),
 )
 

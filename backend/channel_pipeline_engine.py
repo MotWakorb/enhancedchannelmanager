@@ -663,7 +663,19 @@ class ChannelPipelineEngine:
                 execution = session.query(ChannelPipelineExecution).filter(
                     ChannelPipelineExecution.id == execution_id
                 ).first()
-                if execution is None or execution.status not in _UNFINISHED_RUN_STATUSES:
+                if execution is None:
+                    return
+                # The guard is a conditional UPDATE (bead hjtln.25 DI25-1): a
+                # run whose finalization committed (say 'completed') and THEN
+                # raised, e.g. _update_rule_stats hitting "database is locked",
+                # keeps its status. It takes the write lock first, so no
+                # finalization can commit between the check and this commit.
+                claimed = session.query(ChannelPipelineExecution).filter(
+                    ChannelPipelineExecution.id == execution_id,
+                    ChannelPipelineExecution.status.in_(_UNFINISHED_RUN_STATUSES),
+                ).update({"status": "failed"}, synchronize_session=False)
+                if not claimed:
+                    session.rollback()
                     return
                 now = datetime.utcnow()
                 execution.completed_at = now

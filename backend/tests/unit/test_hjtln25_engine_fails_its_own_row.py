@@ -51,6 +51,16 @@ def _engine(failure):
     return engine
 
 
+def _finished_results():
+    """What a clean stream-processing pass returns: nothing to do."""
+    return {
+        "streams_evaluated": 0, "streams_matched": 0, "channels_created": 0,
+        "channels_updated": 0, "groups_created": 0, "streams_merged": 0,
+        "streams_skipped": 0, "created_entities": [], "modified_entities": [],
+        "execution_log": [], "failed_actions": [],
+    }
+
+
 def _runs(db):
     session = db()
     try:
@@ -99,6 +109,26 @@ class TestTheEngine:
         [run] = _runs(db)
         assert run.status == "failed"
         assert "cancel" in run.error_message.lower()
+
+    @pytest.mark.asyncio
+    async def test_a_row_already_finalized_keeps_its_status_when_the_run_raises_after(self, db):
+        """DI25-1: _save_execution commits 'completed', then _update_rule_stats
+        hits "database is locked". The run did finish; the row must not turn
+        'failed'."""
+        from sqlalchemy.exc import OperationalError
+
+        engine = _engine(None)
+        engine._process_streams = AsyncMock(return_value=_finished_results())
+        engine._update_rule_stats = AsyncMock(
+            side_effect=OperationalError("UPDATE", {}, Exception("database is locked"))
+        )
+
+        with pytest.raises(OperationalError):
+            await engine.run_pipeline(triggered_by="scheduled_all")
+
+        [run] = _runs(db)
+        assert run.status == "completed"
+        assert run.error_message is None
 
     @pytest.mark.asyncio
     async def test_a_row_the_caller_supplied_is_left_to_the_caller(self, db):

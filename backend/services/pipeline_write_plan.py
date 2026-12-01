@@ -527,9 +527,11 @@ async def replay_write_plan(
             completed.append((index, write, args, result))
     except (Exception, asyncio.CancelledError) as exc:
         # Compensation runs in its own task, awaited through shield (bead
-        # hjtln.25). A cancelled request (a client disconnect) must still undo
-        # what this replay already wrote, and under Starlette's anyio cancel
-        # scopes a cancelled task is re-cancelled at every await, so
+        # hjtln.25). A cancelled replay must still undo what it already wrote.
+        # On this uvicorn/Starlette stack a client disconnect does not cancel
+        # a handler; event-loop teardown at shutdown does (and, before
+        # /run/commit was exempted, the request timeout did). Under an anyio
+        # cancel scope a cancelled task is re-cancelled at every await, so
         # compensation awaited inline would stop at its first Dispatcharr call.
         # The shield stops a cancellation of THIS task, first or repeated,
         # from reaching the compensation task; this task still ends on it.

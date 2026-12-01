@@ -2167,15 +2167,21 @@ describe('ChannelPipelineTab', () => {
       expect(screen.queryByRole('button', { name: /rollback/i })).toBeNull();
     });
 
-    it('offers Rollback on an abandoned run with no snapshot', async () => {
+    // hjtln.25 DI25-4: an abandoned run never recorded created/modified
+    // entities (they are written only with a terminal status), so the legacy
+    // per-run Rollback would always be refused. Without a snapshot there is
+    // nothing the UI can revert.
+    it('offers no revert on an abandoned run with no snapshot', async () => {
       mockDataStore.channelPipelineExecutions.push(
         createMockChannelPipelineExecution({ status: 'abandoned', mode: 'execute', has_snapshot: false })
       );
 
       renderWithProviders(<ChannelPipelineTab />);
 
-      const rollback = await screen.findByRole('button', { name: /rollback/i });
-      expect(rollback.title).toMatch(/recorded before it stopped/i);
+      await screen.findByRole('button', { name: /view details/i });
+      expect(screen.queryByRole('button', { name: /rollback/i })).toBeNull();
+      expect(screen.queryByRole('button', { name: /recover from snapshot|undo this run/i })).toBeNull();
+      expect(screen.queryByTestId('no-snapshot-indicator')).toBeNull();
     });
 
     // A capped run recorded the channels it created (and any it modified),
