@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { EPGSource } from '../types';
 import * as api from '../services/api';
 import { GuideMigrationModal } from './GuideMigrationModal';
@@ -346,6 +346,46 @@ describe('GuideMigrationModal', { timeout: 20_000 }, () => {
       screen.getByText('Batch 0123456789abcdef0123456789abcdef.')
     ).toBeInTheDocument();
     expect(screen.getByText('News: Updated and audited')).toBeInTheDocument();
+  });
+
+  // Bead enhancedchannelmanager-l3und.2. Focus used to be requested with
+  // requestAnimationFrame right after setError, so a frame that fired before
+  // React committed the banner found no element and focus was lost for good.
+  // Running every frame callback immediately is the worst case of that
+  // ordering, made deterministic: focus must still reach the banner once it
+  // exists.
+  describe('error focus does not depend on frame timing', () => {
+    beforeEach(() => {
+      vi.spyOn(window, 'requestAnimationFrame').mockImplementation((callback) => {
+        callback(0);
+        return 0;
+      });
+    });
+    afterEach(() => vi.restoreAllMocks());
+
+    it('focuses the banner for a preview failure', async () => {
+      vi.mocked(api.previewGuideMigration).mockRejectedValue(new Error('Dispatcharr unreachable'));
+      render(<GuideMigrationModal isOpen sources={sources} onClose={vi.fn()} onApplied={vi.fn()} />);
+      fireEvent.change(screen.getByLabelText('Target EPG source'), { target: { value: '2' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Preview migration' }));
+      const alert = await screen.findByRole('alert', undefined, FIND_OPTIONS);
+      await waitFor(() => expect(alert).toHaveFocus());
+    });
+
+    it('focuses the banner for an apply failure', async () => {
+      vi.mocked(api.previewGuideMigration).mockResolvedValue(preview);
+      vi.mocked(api.applyGuideMigration).mockRejectedValue(new Error('Guide migration failed upstream'));
+      render(<GuideMigrationModal isOpen sources={sources} onClose={vi.fn()} onApplied={vi.fn()} />);
+      fireEvent.change(screen.getByLabelText('Target EPG source'), { target: { value: '2' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Preview migration' }));
+      await screen.findByText('News SD', undefined, FIND_OPTIONS);
+      fireEvent.click(
+        screen.getByLabelText('Change guide assignments for exactly 1 ready channel.')
+      );
+      fireEvent.click(screen.getByRole('button', { name: 'Apply 1 migration' }));
+      const alert = await screen.findByRole('alert', undefined, FIND_OPTIONS);
+      await waitFor(() => expect(alert).toHaveFocus());
+    });
   });
 
   it('aborts polling when the modal unmounts', async () => {
