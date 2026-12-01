@@ -2471,6 +2471,9 @@ _JOURNAL_CREDENTIAL_EXACT_KEYS = frozenset(
     | {
         "pass", "pwd", "authorization", "jwt", "session", "user", "login", "pin",
         "chat_id", "app_key", "access_key_id",
+        # A Google Drive service-account blob carries its private key
+        # (enhancedchannelmanager-f88y3.22). Masked whole, string or dict.
+        "service_account_json",
     }
 )
 _JOURNAL_CREDENTIAL_KEY_SUFFIXES = (
