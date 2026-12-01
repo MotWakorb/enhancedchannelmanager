@@ -358,3 +358,36 @@ def test_a_key_with_no_value_masks_only_the_next_word():
     # word of the following line is taken as the value; the rest survives.
     out = redact_secrets("password:\nChannel 100 moved to 7 at 10:00\nnext line")
     assert out == "password:\n***REDACTED*** 100 moved to 7 at 10:00\nnext line"
+
+
+# ---------------------------------------------------------------------------
+# redact_exception_text: an exception's message, scrubbed, never raising
+# (enhancedchannelmanager-f88y3.12 security review R1).
+# ---------------------------------------------------------------------------
+EXC_SECRET = "Reg1steredExcText-f88y3-12-c4e1"
+
+
+class _UnprintableError(Exception):
+    def __str__(self):
+        raise RuntimeError(f"__str__ blew up {EXC_SECRET}")
+
+
+def test_exception_text_is_scrubbed():
+    from log_utils import redact_exception_text
+
+    register_sensitive_values(EXC_SECRET)
+    error = OSError(13, "denied", f"http://{USER}:{PW}@prov.invalid/{EXC_SECRET}")
+    out = redact_exception_text(error)
+    assert "denied" in out
+    for secret in (EXC_SECRET, USER, PW):
+        assert secret not in out
+
+
+def test_exception_whose_str_raises_falls_back_to_its_type_name():
+    """``redact_log_diagnostic(str(e))`` evaluates ``str(e)`` first, outside
+    any ``try``, so this exception escaped the broad ``except`` it was logged
+    from. The helper renders it inside one."""
+    from log_utils import redact_exception_text
+
+    out = redact_exception_text(_UnprintableError(EXC_SECRET))
+    assert out == "_UnprintableError (message unavailable)"

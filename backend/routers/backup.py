@@ -78,7 +78,7 @@ from dbas.restore_contracts import ChannelReattachMode
 from dbas.importers.settings_agents import is_safe_setting_key
 from database import close_db, get_engine, get_session, init_db, JOURNAL_DB_FILE
 from dispatcharr_client import get_client, reset_client, upstream_error_detail
-from log_utils import redact_exception
+from log_utils import redact_exception, redact_exception_text
 from yaml_safety import (
     BACKUP_MAX_NODES,
     LEGACY_MAX_NODES,
@@ -1137,7 +1137,7 @@ def _scrub_journal_db_to_temp(src: Path, include_credentials: bool = False) -> P
             logger.warning(
                 "[BACKUP] Could not remove the unscrubbed journal.db temp copy "
                 "%s after a failed scrub: %s",
-                tmp_path, e,
+                tmp_path, redact_exception_text(e),
             )
         raise
     return tmp_path
@@ -1494,7 +1494,7 @@ def _create_backup_zip() -> io.BytesIO:
         else:
             logger.info("[BACKUP] WAL checkpoint completed")
     except Exception as e:
-        logger.warning("[BACKUP] WAL checkpoint failed (non-fatal): %s", e)
+        logger.warning("[BACKUP] WAL checkpoint failed (non-fatal): %s", redact_exception_text(e))
 
     buf = io.BytesIO()
     files_added = []
@@ -1543,7 +1543,10 @@ def _create_backup_zip() -> io.BytesIO:
             try:
                 scrubbed_db_path.unlink()
             except OSError as e:
-                logger.warning("[BACKUP] Failed to unlink scrubbed journal temp %s: %s", scrubbed_db_path, e)
+                logger.warning(
+                    "[BACKUP] Failed to unlink scrubbed journal temp %s: %s",
+                    scrubbed_db_path, redact_exception_text(e),
+                )
 
     buf.seek(0)
     logger.info("[BACKUP] Backup created with %d files", len(files_added))
@@ -1828,7 +1831,10 @@ def _check_free_disk(target_dir: Path, required_bytes: int) -> None:
     except OSError as e:
         # If we cannot stat the partition, do not block the backup outright —
         # log and proceed; the write itself will fail loudly if truly full.
-        logger.warning("[BACKUP] Could not check free disk on %s: %s", target_dir, e)
+        logger.warning(
+            "[BACKUP] Could not check free disk on %s: %s",
+            target_dir, redact_exception_text(e),
+        )
         return
     if usage.free < needed:
         raise RuntimeError(
@@ -1997,7 +2003,7 @@ def _verify_restorable_export(
     try:
         measure_object(obj, max_nodes=LEGACY_MAX_NODES if max_nodes is None else max_nodes)
     except YamlSafetyError as exc:
-        logger.error("[BACKUP] %s is not restorable: %s", subject, exc)
+        logger.error("[BACKUP] %s is not restorable: %s", subject, redact_exception_text(exc))
         raise BackupNotRestorableError(subject, exc, category) from exc  # exception-handoff: the class renders a YamlSafetyError only through limit_message
 
 
@@ -2114,7 +2120,7 @@ async def _gather_redacted_categories(
                 alias_expansion_budget=BACKUP_MAX_NODES,
             )
         except YamlSafetyError as exc:
-            logger.error("[BACKUP] %s is not restorable: %s", subject, exc)
+            logger.error("[BACKUP] %s is not restorable: %s", subject, redact_exception_text(exc))
             raise BackupNotRestorableError(subject, exc, key) from exc  # exception-handoff: the class renders a YamlSafetyError only through limit_message
         redacted = await asyncio.to_thread(
             _redact_credentials_deep,
@@ -2813,7 +2819,7 @@ async def build_backup_artifact(
         else:
             logger.info("[BACKUP] WAL checkpoint completed")
     except Exception as e:
-        logger.warning("[BACKUP] WAL checkpoint failed (non-fatal): %s", e)
+        logger.warning("[BACKUP] WAL checkpoint failed (non-fatal): %s", redact_exception_text(e))
 
     # Pre-build free-disk check on the partition we will write to.
     if dest_dir is None:
@@ -3072,7 +3078,10 @@ async def build_backup_artifact(
             try:
                 p.unlink(missing_ok=True)
             except OSError as e:
-                logger.warning("[BACKUP] Failed to clean up partial artifact %s: %s", p, e)
+                logger.warning(
+                    "[BACKUP] Failed to clean up partial artifact %s: %s",
+                    p, redact_exception_text(e),
+                )
         raise
     finally:
         if zip_handle is not None:
@@ -3086,7 +3095,7 @@ async def build_backup_artifact(
             except OSError as e:
                 logger.warning(
                     "[BACKUP] Failed to unlink scrubbed journal temp %s: %s",
-                    scrubbed_db_path, e,
+                    scrubbed_db_path, redact_exception_text(e),
                 )
         if logo_spool_dir is not None:
             # The fetched bytes live only until they are inside the ZIP.
@@ -3305,7 +3314,10 @@ def _read_artifact_manifest(zf: zipfile.ZipFile, info: zipfile.ZipInfo) -> dict:
             raise ValueError("manifest exceeds bounded read")
         manifest = json.loads(raw)
     except (json.JSONDecodeError, UnicodeDecodeError, ValueError, KeyError) as exc:
-        logger.warning("[BACKUP] Refusing restore: unreadable artifact manifest: %s", exc)
+        logger.warning(
+            "[BACKUP] Refusing restore: unreadable artifact manifest: %s",
+            redact_exception_text(exc),
+        )
         raise HTTPException(status_code=400, detail="Invalid backup manifest")
     if not isinstance(manifest, dict):
         logger.warning("[BACKUP] Refusing restore: artifact manifest is not an object")
@@ -3692,7 +3704,9 @@ def _validate_legacy_journal_db(plan: _ValidatedLegacyBackup) -> None:
     except HTTPException:
         raise
     except (OSError, sqlite3.Error, RuntimeError) as exc:
-        logger.warning("[BACKUP] Refusing invalid legacy journal.db: %s", exc)
+        logger.warning(
+            "[BACKUP] Refusing invalid legacy journal.db: %s", redact_exception_text(exc)
+        )
         raise HTTPException(status_code=400, detail="Backup contains invalid journal.db") from exc
     finally:
         if connection is not None:
@@ -3756,7 +3770,10 @@ def _capture_existing_alert_method_configs(
     try:
         conn = sqlite3.connect(str(journal_path))
     except sqlite3.Error as e:
-        logger.warning("[BACKUP] Could not open journal.db for pre-restore capture: %s", e)
+        logger.warning(
+            "[BACKUP] Could not open journal.db for pre-restore capture: %s",
+            redact_exception_text(e),
+        )
         return {}
     try:
         cur = conn.cursor()
@@ -3773,7 +3790,10 @@ def _capture_existing_alert_method_configs(
                 cur.execute("SELECT id, NULL, config FROM alert_methods")
             rows = cur.fetchall()
         except sqlite3.DatabaseError as e:
-            logger.warning("[BACKUP] Could not read alert_methods for pre-restore capture: %s", e)
+            logger.warning(
+                "[BACKUP] Could not read alert_methods for pre-restore capture: %s",
+                redact_exception_text(e),
+            )
             return {}
         for row_id, method_type, raw in rows:
             if not raw:
@@ -3813,7 +3833,10 @@ def _merge_alert_method_creds_after_restore(
     try:
         conn = sqlite3.connect(str(journal_path))
     except sqlite3.Error as e:
-        logger.warning("[BACKUP] Could not open restored journal.db for cred merge: %s", e)
+        logger.warning(
+            "[BACKUP] Could not open restored journal.db for cred merge: %s",
+            redact_exception_text(e),
+        )
         return
     try:
         cur = conn.cursor()
@@ -3830,7 +3853,10 @@ def _merge_alert_method_creds_after_restore(
                 cur.execute("SELECT id, NULL, config FROM alert_methods")
             rows = cur.fetchall()
         except sqlite3.DatabaseError as e:
-            logger.warning("[BACKUP] Could not read alert_methods after restore for merge: %s", e)
+            logger.warning(
+                "[BACKUP] Could not read alert_methods after restore for merge: %s",
+                redact_exception_text(e),
+            )
             return
         merged_count = 0
         for row_id, method_type, raw in rows:
@@ -4027,7 +4053,10 @@ def _capture_live_alert_method_rows(
     try:
         conn = sqlite3.connect(str(journal_path))
     except sqlite3.Error as e:
-        logger.warning("[BACKUP] Could not open journal.db to capture alert methods: %s", e)
+        logger.warning(
+            "[BACKUP] Could not open journal.db to capture alert methods: %s",
+            redact_exception_text(e),
+        )
         return []
     try:
         conn.row_factory = sqlite3.Row
@@ -4038,7 +4067,10 @@ def _capture_live_alert_method_rows(
                 tuple(method_types),
             ).fetchall()
         except sqlite3.DatabaseError as e:
-            logger.warning("[BACKUP] Could not read alert_methods for the legacy carry-over: %s", e)
+            logger.warning(
+                "[BACKUP] Could not read alert_methods for the legacy carry-over: %s",
+                redact_exception_text(e),
+            )
             return []
         return [dict(row) for row in rows]
     finally:
@@ -4194,7 +4226,10 @@ def _capture_existing_auth_rows(
     try:
         conn = sqlite3.connect(str(journal_path))
     except sqlite3.Error as e:
-        logger.warning("[BACKUP] Could not open journal.db to capture accounts: %s", e)
+        logger.warning(
+            "[BACKUP] Could not open journal.db to capture accounts: %s",
+            redact_exception_text(e),
+        )
         return {}
     try:
         cur = conn.cursor()
@@ -4206,7 +4241,8 @@ def _capture_existing_auth_rows(
                 # Missing on a pre-auth-schema database; unreadable is logged and
                 # skipped for the same reason the docstring gives.
                 logger.warning(
-                    "[BACKUP] Could not capture %s before restore: %s", table, e
+                    "[BACKUP] Could not capture %s before restore: %s",
+                    table, redact_exception_text(e),
                 )
                 continue
             if not rows:
@@ -4248,7 +4284,7 @@ def _create_missing_auth_table(cur, table: str) -> list[str]:
     except Exception as e:  # noqa: BLE001 — best-effort; the fallback is first-run setup
         logger.warning(
             "[BACKUP] Could not recreate the %s table to reinstate this "
-            "instance's accounts: %s", table, e,
+            "instance's accounts: %s", table, redact_exception_text(e),
         )
         return []
     logger.info(
@@ -4297,7 +4333,7 @@ def _reassert_auth_rows_after_restore(
     except sqlite3.Error as e:
         logger.warning(
             "[BACKUP] Could not open the restored journal.db to reinstate "
-            "accounts: %s", e,
+            "accounts: %s", redact_exception_text(e),
         )
         return
     try:
@@ -4310,7 +4346,8 @@ def _reassert_auth_rows_after_restore(
                 dest_columns = [row[1] for row in cur.fetchall()]
             except sqlite3.DatabaseError as e:
                 logger.warning(
-                    "[BACKUP] Could not inspect restored %s: %s", table, e
+                    "[BACKUP] Could not inspect restored %s: %s",
+                    table, redact_exception_text(e),
                 )
                 continue
             if not dest_columns and captured:
@@ -4322,7 +4359,7 @@ def _reassert_auth_rows_after_restore(
             except sqlite3.DatabaseError as e:
                 logger.warning(
                     "[BACKUP] Could not clear restored %s before reinstating "
-                    "this instance's accounts: %s", table, e,
+                    "this instance's accounts: %s", table, redact_exception_text(e),
                 )
                 continue
             if not captured:
@@ -4342,7 +4379,7 @@ def _reassert_auth_rows_after_restore(
             except sqlite3.DatabaseError as e:
                 logger.warning(
                     "[BACKUP] Could not reinstate %d %s row(s) after restore: %s",
-                    len(rows), table, e,
+                    len(rows), table, redact_exception_text(e),
                 )
         conn.commit()
         logger.info(
@@ -4501,7 +4538,8 @@ def _apply_restored_directory_modes(dir_rel: str, dir_path: Path, names: list[st
         # Non-fatal: the files are restored and usable. Surface it loudly —
         # material that should be owner-only is not.
         logger.warning(
-            "[BACKUP] Could not tighten permissions on restored %s: %s", dir_rel, e
+            "[BACKUP] Could not tighten permissions on restored %s: %s",
+            dir_rel, redact_exception_text(e),
         )
 
 
@@ -4521,7 +4559,10 @@ def _fsync_directory_best_effort(path: Path) -> None:
         descriptor = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
         os.fsync(descriptor)
     except OSError as exc:
-        logger.warning("[BACKUP] Could not fsync restore directory %s: %s", path, exc)
+        logger.warning(
+            "[BACKUP] Could not fsync restore directory %s: %s",
+            path, redact_exception_text(exc),
+        )
     finally:
         if descriptor is not None:
             os.close(descriptor)
@@ -4649,7 +4690,7 @@ def _rollback_restore_swaps(records: list[dict]) -> None:
                     logger.warning(
                         "[BACKUP] Could not remove failed restore artifact %s: %s",
                         discarded,
-                        exc,
+                        redact_exception_text(exc),
                     )
             _fsync_directory_best_effort(target.parent)
     if errors:
@@ -4702,7 +4743,7 @@ def _discard_restore_backups(records: list[dict]) -> None:
                 logger.warning(
                     "[BACKUP] Could not remove prior restore artifact %s: %s",
                     backup,
-                    exc,
+                    redact_exception_text(exc),
                 )
             _fsync_directory_best_effort(record["target"].parent)
 
@@ -4833,7 +4874,10 @@ def _restore_from_zip(zf: zipfile.ZipFile, manifest: dict) -> list[str]:
             try:
                 _remove_restore_path(staged)
             except OSError as exc:
-                logger.warning("[BACKUP] Could not remove restore stage %s: %s", staged, exc)
+                logger.warning(
+                    "[BACKUP] Could not remove restore stage %s: %s",
+                    staged, redact_exception_text(exc),
+                )
 
     for name in restored:
         logger.info("[BACKUP] Restored %s", name)
@@ -4857,7 +4901,10 @@ def _restore_from_zip(zf: zipfile.ZipFile, manifest: dict) -> list[str]:
     try:
         reset_client()
     except Exception as e:
-        logger.warning("[BACKUP] Failed to reset Dispatcharr client (non-fatal): %s", e)
+        logger.warning(
+            "[BACKUP] Failed to reset Dispatcharr client (non-fatal): %s",
+            redact_exception_text(e),
+        )
 
     # GH #1026: the restored settings.json can carry the legacy shared
     # Discord / Telegram fields, and journal.db was swapped under the alert
@@ -4924,7 +4971,10 @@ async def restore_backup(file: UploadFile = File(...), _admin=RequireHumanAdminI
         except FileNotFoundError:
             pass
         except OSError as exc:
-            logger.warning("[BACKUP] Failed to remove legacy restore temp file: %s", exc)
+            logger.warning(
+                "[BACKUP] Failed to remove legacy restore temp file: %s",
+                redact_exception_text(exc),
+            )
 
     logger.info("[BACKUP] Restore complete, %d files restored", len(restored))
     return {
@@ -5093,7 +5143,10 @@ async def restore_backup_initial(
         except FileNotFoundError:
             pass
         except OSError as exc:
-            logger.warning("[BACKUP] Failed to remove initial restore temp file: %s", exc)
+            logger.warning(
+                "[BACKUP] Failed to remove initial restore temp file: %s",
+                redact_exception_text(exc),
+            )
 
     logger.info("[BACKUP] Initial restore complete, %d files restored", len(restored))
     return {
@@ -5223,12 +5276,18 @@ def _sweep_stale_restore_temps(dest_dir: Path) -> None:
 
         sweep_private_restore_snapshots(dest_dir, cutoff)
     except OSError as exc:
-        logger.warning("[BACKUP] Could not reclaim private restore snapshots: %s", exc)
+        logger.warning(
+            "[BACKUP] Could not reclaim private restore snapshots: %s",
+            redact_exception_text(exc),
+        )
     removed = 0
     try:
         candidates = list(dest_dir.glob("ecm-restore-*.zip"))
     except OSError as exc:
-        logger.warning("[BACKUP] Could not list restore temp dir for sweep: %s", exc)
+        logger.warning(
+            "[BACKUP] Could not list restore temp dir for sweep: %s",
+            redact_exception_text(exc),
+        )
         return
     for candidate in candidates:
         try:
@@ -5240,7 +5299,8 @@ def _sweep_stale_restore_temps(dest_dir: Path) -> None:
             continue
         except OSError as exc:
             logger.warning(
-                "[BACKUP] Failed to sweep stale restore temp %s: %s", candidate, exc
+                "[BACKUP] Failed to sweep stale restore temp %s: %s",
+                candidate, redact_exception_text(exc),
             )
     if removed:
         logger.info("[BACKUP] Swept %d stale restore temp artifact(s)", removed)
@@ -5307,7 +5367,10 @@ async def _stream_upload_to_temp(
             if tmp_path.exists():
                 tmp_path.unlink()
         except OSError as exc:
-            logger.warning("[BACKUP] Failed to clean up partial restore upload: %s", exc)
+            logger.warning(
+                "[BACKUP] Failed to clean up partial restore upload: %s",
+                redact_exception_text(exc),
+            )
         raise
 
     if total == 0:
@@ -5438,7 +5501,7 @@ async def restore_dbas_artifact(
             engine.run_task(DBAS_RESTORE_TASK_ID, parameters=parameters, run_id=run_id)
         )
     except Exception as exc:
-        logger.exception("[BACKUP] Failed to schedule DBAS restore task: %s", exc)
+        logger.error("[BACKUP] Failed to schedule DBAS restore task: %s", redact_exception(exc))
         # Scheduling failed before the task could own cleanup — remove the temp.
         try:
             if tmp_path.exists():
@@ -6457,7 +6520,7 @@ async def export_yaml(
     try:
         yaml_str = await build_yaml_export(selected)
     except BackupNotRestorableError as exc:
-        logger.warning("[BACKUP] YAML export refused: %s", exc)
+        logger.warning("[BACKUP] YAML export refused: %s", redact_exception_text(exc))
         # Too large is the caller's problem to narrow (413). A value ECM cannot
         # serialize is ECM's own fault (500), with the same fixed message.
         status = 413 if exc.reason == "limit" else 500
@@ -6601,7 +6664,7 @@ def _parse_yaml_export(content: bytes) -> dict:
     try:
         data = safe_load_bounded(content, max_nodes=LEGACY_MAX_NODES)
     except YamlSafetyError as e:
-        logger.warning("[BACKUP] YAML export refused: %s", e)
+        logger.warning("[BACKUP] YAML export refused: %s", redact_exception_text(e))
         raise HTTPException(status_code=400, detail=limit_message("YAML export", "backup", e))
     except yaml.YAMLError as e:
         # Problem plus line and column only: the quoted snippet can carry a
@@ -6810,14 +6873,17 @@ async def restore_from_yaml(
             if section_key == "settings":
                 settings_restore_failed = True
             # CodeQL py/stack-trace-exposure (#1412): do NOT include str(e) in
-            # the response. The full exception is logged with type and trace
-            # via logger.exception so operators can correlate via X-Request-ID;
-            # the client receives only the section key + exception class so
-            # internal paths/values do not leak. Restore is admin-only, but
-            # ADR-005 disallows "won't fix" dismissal — this is the real fix.
+            # the response. The full exception chain is logged, scrubbed, with
+            # type and trace (redact_exception, never logger.exception, whose
+            # exc_info would re-attach the raw traceback: bead f88y3.12) so
+            # operators can correlate via X-Request-ID; the client receives
+            # only the section key + exception class so internal paths/values
+            # do not leak. Restore is admin-only, but ADR-005 disallows
+            # "won't fix" dismissal — this is the real fix.
             errors.append("%s: %s" % (section_key, type(e).__name__))
-            logger.exception(
-                "[BACKUP] Failed to restore section %s", section_key
+            logger.error(
+                "[BACKUP] Failed to restore section %s: %s",
+                section_key, redact_exception(e),
             )
 
     success = len(sections_failed) == 0
@@ -7790,7 +7856,10 @@ def _require_snapshot_free_space(dest_dir: Path, size: int) -> None:
         fs = os.statvfs(dest_dir)
     except OSError as exc:
         # Unmeasurable is not a refusal; the copy's ENOSPC handling still applies.
-        logger.warning("[BACKUP] Could not measure restore snapshot free space: %s", exc)
+        logger.warning(
+            "[BACKUP] Could not measure restore snapshot free space: %s",
+            redact_exception_text(exc),
+        )
         return
     available = fs.f_bavail * fs.f_frsize
     needed = size + _SNAPSHOT_FREE_SPACE_MARGIN_BYTES
@@ -7925,7 +7994,10 @@ async def restore_dbas_saved(
         try:
             prepare_private_parent(_DBAS_RESTORE_TMP_DIR)
         except OSError as exc:
-            logger.error("[BACKUP] Refusing saved restore: unsafe snapshot parent: %s", exc)
+            logger.error(
+                "[BACKUP] Refusing saved restore: unsafe snapshot parent: %s",
+                redact_exception_text(exc),
+            )
             raise HTTPException(status_code=500, detail="Failed to start restore")
         _sweep_stale_restore_temps(_DBAS_RESTORE_TMP_DIR)
         # The streaming copy still enforces the cap; refusing on fstat first
@@ -7944,7 +8016,10 @@ async def restore_dbas_saved(
             engine = get_engine()
             active_tasks = engine.get_status().get("active_tasks", ())
         except Exception as exc:
-            logger.exception("[BACKUP] Failed to query task engine for saved restore: %s", exc)
+            logger.error(
+                "[BACKUP] Failed to query task engine for saved restore: %s",
+                redact_exception(exc),
+            )
             raise HTTPException(status_code=500, detail="Failed to start restore")
         # The engine refuses a duplicate run only after the copy, so preview
         # callers could otherwise stack full-size copies. Same text as the
@@ -7965,7 +8040,10 @@ async def restore_dbas_saved(
                 snapshot = PrivateRestoreSnapshot(_DBAS_RESTORE_TMP_DIR)
             except OSError as exc:
                 # The constructor removes its own directory on failure.
-                logger.exception("[BACKUP] Could not create saved restore snapshot: %s", exc)
+                logger.error(
+                    "[BACKUP] Could not create saved restore snapshot: %s",
+                    redact_exception(exc),
+                )
                 raise HTTPException(status_code=500, detail="Failed to start restore")
             try:
                 snapshot_path = await _stream_upload_to_temp(
@@ -7973,7 +8051,10 @@ async def restore_dbas_saved(
                 )
             except OSError as exc:
                 snapshot.cleanup()
-                logger.exception("[BACKUP] Could not copy saved restore snapshot: %s", exc)
+                logger.error(
+                    "[BACKUP] Could not copy saved restore snapshot: %s",
+                    redact_exception(exc),
+                )
                 raise HTTPException(status_code=500, detail="Failed to start restore")
             except BaseException:
                 snapshot.cleanup()
@@ -8010,8 +8091,9 @@ async def restore_dbas_saved(
                 if scheduled is not None:
                     scheduled.close()
                 snapshot.cleanup()
-                logger.exception(
-                    "[BACKUP] Failed to schedule DBAS restore-from-saved task: %s", exc
+                logger.error(
+                    "[BACKUP] Failed to schedule DBAS restore-from-saved task: %s",
+                    redact_exception(exc),
                 )
                 raise HTTPException(status_code=500, detail="Failed to start restore")
         finally:
