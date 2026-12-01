@@ -363,8 +363,17 @@ reports any other call that receives an exception whole, unless it is a
 redactor, a logger, a type inspection or a same-module function. Each such
 call needs `# exception-handoff: <reason>`. In `routers/backup.py` three do;
 all are `BackupNotRestorableError`, which reads only a limit or a type name.
-The handoff check runs on `routers/backup.py` only so far. The 3hob5 LOG guard
-is not yet applied to this router; it reports 49 hits on 44 log lines there.
+The handoff check runs on `routers/backup.py` only so far.
+
+The 3hob5 LOG guard now runs over this router too (bead
+`enhancedchannelmanager-f88y3.12`,
+`backend/tests/security/test_f88y3_12_backup_log_redaction.py`). It reported
+51 hits on 46 log lines: 45 bare exception arguments (sqlite errors from the
+journal.db scrub, the alert-method and account capture, merge and carry-over,
+and OS errors from temp and snapshot handling) and six `logger.exception`
+calls. Each bare argument is now `redact_log_diagnostic(str(e))`, and each
+`logger.exception` is `logger.error(..., redact_exception(e))`. No log line
+needed an exemption.
 
 ## Persistent log credential URLs
 
