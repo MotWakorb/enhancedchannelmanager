@@ -227,6 +227,41 @@ class TestApiJournalAndLogs:
         assert _found(messages, PLAINTEXT) == []
 
 
+class TestJournalMasksServiceAccountJson:
+    """``service_account_json`` is a journal credential key, masked whole.
+
+    No cloud-target journal row stores a snapshot today; this closes the gap
+    the audit's journal mutant showed, where the blob (private key included)
+    passed the journal's key masking under any parent but ``credentials``.
+    """
+
+    async def test_snapshot_value_is_neither_stored_nor_served(self, async_client, test_session):
+        import journal
+
+        dict_form = json.loads(GDRIVE_SERVICE_ACCOUNT_JSON)
+        with patch("journal.get_session", return_value=test_session), \
+             patch.object(test_session, "close"):
+            entry = journal.log_entry(
+                category="backup", action_type="update", entity_name="f22 gdrive",
+                description="Updated cloud target 'f22 gdrive'",
+                before_value={"service_account_json": GDRIVE_SERVICE_ACCOUNT_JSON},
+                after_value={"config": {"serviceAccountJson": dict_form, "folder_id": "f22-folder"}},
+            )
+        assert entry is not None
+        row = test_session.query(JournalEntry).one()
+        stored = (row.before_value or "") + "\n" + (row.after_value or "")
+        assert _found(stored, PLAINTEXT) == []
+        assert json.loads(row.before_value) == {"service_account_json": "***REDACTED***"}
+        assert json.loads(row.after_value) == {
+            "config": {"serviceAccountJson": "***REDACTED***", "folder_id": "f22-folder"},
+        }
+
+        resp = await async_client.get("/api/journal")
+        assert resp.status_code == 200, resp.text
+        assert "f22 gdrive" in resp.text  # the row is in the response scanned
+        assert _found(resp.text, PLAINTEXT) == []
+
+
 class TestDebugBundle:
     """Sink (b): the real bundle builder over a database holding the targets,
     with the log lines the cloud-target requests emitted in its log section."""
