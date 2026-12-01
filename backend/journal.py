@@ -626,7 +626,13 @@ def purge_old_entries(days: int = 90) -> int:
 
     Returns:
         Number of entries deleted
+
+    Raises:
+        ValueError: ``days`` is below 1, which would delete every row
+            (enhancedchannelmanager-f88y3.19).
     """
+    if not isinstance(days, int) or isinstance(days, bool) or days < 1:
+        raise ValueError("days must be a whole number of at least 1")
     logger.debug("[JOURNAL] Purging journal entries older than %s days", days)
     session: Session = get_session()
     try:
