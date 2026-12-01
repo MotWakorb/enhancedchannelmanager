@@ -60,6 +60,21 @@ GUARDED_MODULES = sorted([
     "routers/stats.py",
     "routers/normalization.py",
     "routers/channel_groups.py",
+    # f88y3.15 slice B2: the other 14 routers SEC-7 reported (132 hits).
+    "routers/stream_stats.py",
+    "routers/settings.py",
+    "routers/channel_merges.py",
+    "routers/event_sync_reviews.py",
+    "routers/tags.py",
+    "routers/cloud_targets.py",
+    "routers/profiles.py",
+    "routers/streams.py",
+    "routers/alert_methods.py",
+    "routers/sync_targets.py",
+    "routers/health.py",
+    "routers/event_sync_exclusions.py",
+    "routers/client_errors.py",
+    "routers/m3u_digest.py",
 ] + [
     str(path.relative_to(BACKEND))
     for path in (BACKEND / "dbas" / "importers").glob("*.py")

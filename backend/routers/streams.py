@@ -15,6 +15,7 @@ from pydantic import BaseModel
 
 from cache import get_cache
 from dispatcharr_client import get_client
+from log_utils import redact_exception, redact_exception_text
 from stream_normalization import (
     enrich_stream,
     sort_streams_by_quality,
@@ -244,7 +245,7 @@ async def get_streams(
         )
         return result
     except Exception as e:
-        logger.exception("[STREAMS] Failed to fetch streams: %s", e)
+        logger.error("[STREAMS] Failed to fetch streams: %s", redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -320,7 +321,7 @@ async def get_streams_by_ids(request: BulkStreamIdsRequest):
                 _apply_assignment(result, index)
         return result
     except Exception as e:
-        logger.exception("[STREAMS] Failed to get streams by IDs: %s", e)
+        logger.error("[STREAMS] Failed to get streams by IDs: %s", redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -380,7 +381,7 @@ async def get_stale_stream_ids(bypass_cache: bool = False):
         cache.set(PROVIDER_STALE_IDS_CACHE_KEY, response)
         return response
     except Exception as e:
-        logger.exception("[STREAMS] Failed to fetch stale stream ids: %s", e)
+        logger.error("[STREAMS] Failed to fetch stale stream ids: %s", redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -424,7 +425,9 @@ async def get_provider_catchup_status():
     try:
         accounts = await client.get_m3u_accounts()
     except Exception as e:
-        logger.warning("[STREAMS] catchup-status: could not list M3U accounts: %s", e)
+        logger.warning(
+            "[STREAMS] catchup-status: could not list M3U accounts: %s", redact_exception_text(e)
+        )
         raise HTTPException(status_code=500, detail="Internal server error")
 
     async def _probe(account: dict):
@@ -443,7 +446,7 @@ async def get_provider_catchup_status():
         except Exception as e:
             logger.warning(
                 "[STREAMS] catchup-status: probe failed for account %s: %s",
-                account_id, e,
+                account_id, redact_exception_text(e),
             )
             return account_id, {"has_catchup": False, "catchup_days": None}
 

@@ -97,7 +97,7 @@ from auth import RequireAdminIfEnabled, RequireAuthIfEnabled
 from config import get_settings
 from database import get_session
 from dispatcharr_client import get_client
-from log_utils import redact_log_diagnostic
+from log_utils import redact_exception, redact_exception_text, redact_log_diagnostic
 from models import PendingMerge, PendingMergeJournal
 from observability import get_metric
 # The ONE journal writer, which CHECKS both of `journal`'s return values (bead
@@ -689,7 +689,7 @@ async def _resolve_candidate_channels(candidate_ids: set) -> dict:
     except Exception as e:
         logger.warning(
             "[CHANNEL-MERGES] Failed to fetch channels from Dispatcharr for "
-            "pending-merges name resolution: %s", e,
+            "pending-merges name resolution: %s", redact_exception_text(e),
         )
         return {}
 
@@ -817,9 +817,12 @@ async def get_dedup_candidates(
         duration = time.perf_counter() - start
         try:
             get_metric("dedup_candidate_lookup_duration_seconds").observe(duration)
-        except Exception:
+        except Exception as metric_err:
             # Observability must never break the request path it wraps.
-            logger.debug("[CHANNEL-MERGES] Failed to emit lookup duration metric", exc_info=True)
+            logger.debug(
+                "[CHANNEL-MERGES] Failed to emit lookup duration metric: %s",
+                redact_exception(metric_err),
+            )
 
     logger.debug(
         "[CHANNEL-MERGES] candidates lookup stream_name=%r group_id=%s candidates=%d match=%s duration_ms=%.1f",
@@ -986,9 +989,9 @@ async def enqueue_pending_merge_endpoint(
         )
     except Exception as e:  # noqa: BLE001
         db.rollback()
-        logger.exception(
+        logger.error(
             "[CHANNEL-MERGES] enqueue failed for stream=%r candidate=%s: %s",
-            stream_name, match.candidate_channel_id, e,
+            stream_name, match.candidate_channel_id, redact_exception(e),
         )
         raise HTTPException(
             status_code=http_status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -1282,10 +1285,11 @@ async def accept_pending_merge(
             )
         # Any other HTTP error from Dispatcharr is an SLI-10c error.
         _bump_metric("error")
-        logger.exception(
+        logger.error(
             "[DEDUP] accept failed: Dispatcharr get_channel returned %s "
-            "for candidate=%s (pending_merges.id=%s)",
+            "for candidate=%s (pending_merges.id=%s): %s",
             fetch_err.response.status_code, row.candidate_channel_id, row.id,
+            redact_exception(fetch_err),
         )
         raise HTTPException(
             status_code=http_status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -1293,9 +1297,9 @@ async def accept_pending_merge(
         )
     except Exception as e:  # noqa: BLE001 — broad on purpose; any failure is SLI-10c
         _bump_metric("error")
-        logger.exception(
+        logger.error(
             "[DEDUP] accept failed: candidate lookup raised "
-            "(pending_merges.id=%s): %s", row.id, e,
+            "(pending_merges.id=%s): %s", row.id, redact_exception(e),
         )
         raise HTTPException(
             status_code=http_status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -1354,9 +1358,9 @@ async def accept_pending_merge(
             lookup = await _resolve_streams_by_name(client, row.stream_name)
         except Exception as e:  # noqa: BLE001 — any Dispatcharr failure is SLI-10c
             _bump_metric("error")
-            logger.exception(
+            logger.error(
                 "[DEDUP] accept failed during stream resolution "
-                "(pending_merges.id=%s): %s", row.id, e,
+                "(pending_merges.id=%s): %s", row.id, redact_exception(e),
             )
             raise HTTPException(
                 status_code=http_status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -1433,9 +1437,9 @@ async def accept_pending_merge(
         except Exception as e:  # noqa: BLE001
             db.rollback()
             _bump_metric("error")
-            logger.exception(
+            logger.error(
                 "[DEDUP] accept failed while staging the audit row, BEFORE any "
-                "Dispatcharr write (pending_merges.id=%s): %s", row.id, e,
+                "Dispatcharr write (pending_merges.id=%s): %s", row.id, redact_exception(e),
             )
             raise HTTPException(
                 status_code=http_status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -1452,9 +1456,9 @@ async def accept_pending_merge(
             except Exception as e:  # noqa: BLE001 — any Dispatcharr failure is SLI-10c
                 db.rollback()
                 _bump_metric("error")
-                logger.exception(
+                logger.error(
                     "[DEDUP] accept failed during Dispatcharr merge "
-                    "(pending_merges.id=%s): %s", row.id, e,
+                    "(pending_merges.id=%s): %s", row.id, redact_exception(e),
                 )
                 raise HTTPException(
                     status_code=http_status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -1487,9 +1491,9 @@ async def accept_pending_merge(
         except Exception as e:  # noqa: BLE001
             db.rollback()
             _bump_metric("error")
-            logger.exception(
+            logger.error(
                 "[DEDUP] accept failed during commit "
-                "(pending_merges.id=%s): %s", row.id, e,
+                "(pending_merges.id=%s): %s", row.id, redact_exception(e),
             )
             if dispatcharr_updated:
                 # The queue row really did roll back, so a failure response is
@@ -1679,9 +1683,9 @@ async def dismiss_pending_merge(
     except Exception as e:  # noqa: BLE001
         db.rollback()
         _bump_metric("error")
-        logger.exception(
+        logger.error(
             "[DEDUP] dismiss failed during journal+commit "
-            "(pending_merges.id=%s): %s", row.id, e,
+            "(pending_merges.id=%s): %s", row.id, redact_exception(e),
         )
         raise HTTPException(
             status_code=http_status.HTTP_500_INTERNAL_SERVER_ERROR,

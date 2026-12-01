@@ -10,7 +10,7 @@ import time
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 
 from dispatcharr_client import DispatcharrClient, get_client, upstream_http_exception
-from log_utils import redact_log_diagnostic
+from log_utils import redact_exception, redact_log_diagnostic
 from profile_recovery import recovery_binding, recovery_destination_matches, recovery_operator
 
 logger = logging.getLogger(__name__)
@@ -31,7 +31,7 @@ async def get_stream_profiles():
         logger.debug("[PROFILES] Fetched stream profiles in %.1fms", elapsed_ms)
         return result
     except Exception as e:
-        logger.exception("[PROFILES] Failed to fetch stream profiles")
+        logger.error("[PROFILES] Failed to fetch stream profiles: %s", redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -48,7 +48,7 @@ async def create_stream_profile(request: Request):
         logger.info("[PROFILES] Created stream profile id=%s name=%s in %.1fms", result.get("id"), result.get("name"), elapsed_ms)
         return result
     except Exception as e:
-        logger.exception("[PROFILES] Failed to create stream profile")
+        logger.error("[PROFILES] Failed to create stream profile: %s", redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -74,7 +74,7 @@ async def _get_channel_profiles(client: DispatcharrClient):
         if mapped is not None:
             logger.warning("[PROFILES] Fetch channel profiles rejected by Dispatcharr: %s", redact_log_diagnostic(str(e)))
             raise mapped
-        logger.exception("[PROFILES] Failed to fetch channel profiles")
+        logger.error("[PROFILES] Failed to fetch channel profiles: %s", redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -97,7 +97,7 @@ async def create_channel_profile(request: Request):
         if mapped is not None:
             logger.warning("[PROFILES] Create channel profile rejected by Dispatcharr: %s", redact_log_diagnostic(str(e)))
             raise mapped
-        logger.exception("[PROFILES] Failed to create channel profile")
+        logger.error("[PROFILES] Failed to create channel profile: %s", redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -122,7 +122,9 @@ async def _get_channel_profile(client: DispatcharrClient, profile_id: int):
         if mapped is not None:
             logger.warning("[PROFILES] Fetch channel profile %s rejected by Dispatcharr: %s", profile_id, redact_log_diagnostic(str(e)))
             raise mapped
-        logger.exception("[PROFILES] Failed to fetch channel profile id=%s", profile_id)
+        logger.error(
+            "[PROFILES] Failed to fetch channel profile id=%s: %s", profile_id, redact_exception(e)
+        )
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -146,7 +148,9 @@ async def update_channel_profile(profile_id: int, request: Request):
         if mapped is not None:
             logger.warning("[PROFILES] Update channel profile %s rejected by Dispatcharr: %s", profile_id, redact_log_diagnostic(str(e)))
             raise mapped
-        logger.exception("[PROFILES] Failed to update channel profile id=%s", profile_id)
+        logger.error(
+            "[PROFILES] Failed to update channel profile id=%s: %s", profile_id, redact_exception(e)
+        )
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -169,7 +173,9 @@ async def delete_channel_profile(profile_id: int):
         if mapped is not None:
             logger.warning("[PROFILES] Delete channel profile %s rejected by Dispatcharr: %s", profile_id, redact_log_diagnostic(str(e)))
             raise mapped
-        logger.exception("[PROFILES] Failed to delete channel profile id=%s", profile_id)
+        logger.error(
+            "[PROFILES] Failed to delete channel profile id=%s: %s", profile_id, redact_exception(e)
+        )
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -195,7 +201,10 @@ async def _bulk_update_profile_channels(client: DispatcharrClient, profile_id: i
         if mapped is not None:
             logger.warning("[PROFILES] Bulk update profile %s channels rejected by Dispatcharr: %s", profile_id, redact_log_diagnostic(str(e)))
             raise mapped
-        logger.exception("[PROFILES] Failed to bulk update profile channels id=%s", profile_id)
+        logger.error(
+            "[PROFILES] Failed to bulk update profile channels id=%s: %s",
+            profile_id, redact_exception(e),
+        )
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -222,7 +231,10 @@ async def _update_profile_channel(client: DispatcharrClient, profile_id: int, ch
         if mapped is not None:
             logger.warning("[PROFILES] Update profile %s channel %s rejected by Dispatcharr: %s", profile_id, channel_id, redact_log_diagnostic(str(e)))
             raise mapped
-        logger.exception("[PROFILES] Failed to update profile channel profile_id=%s channel_id=%s", profile_id, channel_id)
+        logger.error(
+            "[PROFILES] Failed to update profile channel profile_id=%s channel_id=%s: %s",
+            profile_id, channel_id, redact_exception(e),
+        )
         raise HTTPException(status_code=500, detail="Internal server error")
 
 

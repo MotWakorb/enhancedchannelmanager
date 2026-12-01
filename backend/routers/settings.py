@@ -61,7 +61,7 @@ from media_connection_errors import media_connection_error, redact_media_diagnos
 from cache import get_cache
 from database import get_session
 from discord_markdown import no_mentions
-from log_utils import get_persistent_log_policy
+from log_utils import get_persistent_log_policy, redact_exception, redact_exception_text
 from profile_recovery import recovery_destination
 from notification_validation import (
     TELEGRAM_BOT_TOKEN_ERROR,
@@ -1686,13 +1686,21 @@ async def test_connection(
                 "message": f"Authentication failed: {response.status_code}",
             }
     except httpx.ConnectError as e:
-        logger.error("[SETTINGS-TEST] Connection test failed - could not connect to %s: %s", parsed.hostname, e)
+        logger.error(
+            "[SETTINGS-TEST] Connection test failed - could not connect to %s: %s",
+            parsed.hostname, redact_exception_text(e),
+        )
         return {"success": False, "message": "Could not connect to server"}
     except httpx.TimeoutException as e:
-        logger.error("[SETTINGS-TEST] Connection test failed - timeout connecting to %s: %s", parsed.hostname, e)
+        logger.error(
+            "[SETTINGS-TEST] Connection test failed - timeout connecting to %s: %s",
+            parsed.hostname, redact_exception_text(e),
+        )
         return {"success": False, "message": "Connection timed out"}
     except Exception as e:
-        logger.exception("[SETTINGS-TEST] Connection test failed - unexpected error: %s", e)
+        logger.error(
+            "[SETTINGS-TEST] Connection test failed - unexpected error: %s", redact_exception(e)
+        )
         return {"success": False, "message": "Unexpected error during connection test"}
 
 
@@ -1789,19 +1797,27 @@ You can now use email features like M3U Digest reports.
             server.quit()
 
     except smtplib.SMTPAuthenticationError as e:
-        logger.error("[SETTINGS-TEST] SMTP test failed - authentication error: %s", e)
+        logger.error(
+            "[SETTINGS-TEST] SMTP test failed - authentication error: %s", redact_exception_text(e)
+        )
         return {"success": False, "message": "Authentication failed - check username and password"}
     except smtplib.SMTPConnectError as e:
-        logger.error("[SETTINGS-TEST] SMTP test failed - connection error: %s", e)
+        logger.error(
+            "[SETTINGS-TEST] SMTP test failed - connection error: %s", redact_exception_text(e)
+        )
         return {"success": False, "message": f"Could not connect to {request.smtp_host}:{request.smtp_port}"}
     except smtplib.SMTPRecipientsRefused as e:
-        logger.error("[SETTINGS-TEST] SMTP test failed - recipient refused: %s", e)
+        logger.error(
+            "[SETTINGS-TEST] SMTP test failed - recipient refused: %s", redact_exception_text(e)
+        )
         return {"success": False, "message": "Recipient email was refused by the server"}
     except TimeoutError:
         logger.error("[SETTINGS-TEST] SMTP test failed - timeout connecting to %s", request.smtp_host)
         return {"success": False, "message": f"Connection timed out to {request.smtp_host}:{request.smtp_port}"}
     except Exception as e:
-        logger.exception("[SETTINGS-TEST] SMTP test failed - unexpected error: %s", e)
+        logger.error(
+            "[SETTINGS-TEST] SMTP test failed - unexpected error: %s", redact_exception(e)
+        )
         return {"success": False, "message": "Unexpected error during SMTP test"}
 
 
@@ -1860,10 +1876,14 @@ async def test_discord_webhook(
                     return {"success": False, "message": f"Discord returned error: {response.status}"}
 
     except aiohttp.ClientError as e:
-        logger.error("[SETTINGS-TEST] Discord test failed - connection error: %s", e)
+        logger.error(
+            "[SETTINGS-TEST] Discord test failed - connection error: %s", redact_exception_text(e)
+        )
         return {"success": False, "message": "Connection error during Discord test"}
     except Exception as e:
-        logger.exception("[SETTINGS-TEST] Discord test failed - unexpected error: %s", e)
+        logger.error(
+            "[SETTINGS-TEST] Discord test failed - unexpected error: %s", redact_exception(e)
+        )
         return {"success": False, "message": "Unexpected error during Discord test"}
 
 
@@ -1929,10 +1949,14 @@ async def test_telegram_bot(
                     return {"success": False, "message": f"Telegram returned error: {error_desc}"}
 
     except aiohttp.ClientError as e:
-        logger.error("[SETTINGS-TEST] Telegram test failed - connection error: %s", e)
+        logger.error(
+            "[SETTINGS-TEST] Telegram test failed - connection error: %s", redact_exception_text(e)
+        )
         return {"success": False, "message": "Connection error during Telegram test"}
     except Exception as e:
-        logger.exception("[SETTINGS-TEST] Telegram test failed - unexpected error: %s", e)
+        logger.error(
+            "[SETTINGS-TEST] Telegram test failed - unexpected error: %s", redact_exception(e)
+        )
         return {"success": False, "message": "Unexpected error during Telegram test"}
 
 
@@ -2221,7 +2245,8 @@ async def _rebuild_background_services_after_settings_change(settings: Dispatcha
             )
     except Exception as e:
         logger.warning(
-            "[SETTINGS] Failed to rebuild background services after Dispatcharr connection change: %s", e
+            "[SETTINGS] Failed to rebuild background services after Dispatcharr connection change: %s",
+            redact_exception_text(e),
         )
 
 
@@ -2357,14 +2382,16 @@ async def _restart_background_services(settings: DispatcharrSettings) -> dict:
                         task_instance.set_prober(new_prober)
                         logger.info("[SETTINGS] Connected new StreamProber to %s", tid)
             except Exception as e:
-                logger.warning("[SETTINGS] Failed to connect prober to task: %s", e)
+                logger.warning(
+                    "[SETTINGS] Failed to connect prober to task: %s", redact_exception_text(e)
+                )
 
             await new_prober.start()
             logger.info("[SETTINGS] Restarted stream prober with updated settings")
 
             return {"success": True, "message": "Services restarted with new settings"}
         except Exception as e:
-            logger.exception("[SETTINGS] Failed to restart services: %s", e)
+            logger.error("[SETTINGS] Failed to restart services: %s", redact_exception(e))
             return {"success": False, "message": "Failed to restart services"}
 
 
@@ -2456,7 +2483,7 @@ async def reset_stats(_admin=RequireHumanAdminForStatisticsReset):
                 }
             }
     except Exception as e:
-        logger.exception("[SETTINGS] Failed to reset stats: %s", e)
+        logger.error("[SETTINGS] Failed to reset stats: %s", redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -2689,11 +2716,12 @@ async def get_mcp_status():
             r = await client.get(mcp_url)
             r.raise_for_status()
             return {"reachable": True, **r.json()}
-    except Exception as e:  # noqa: F841 — exception class accessed via type(e)
+    except Exception as e:
         # CodeQL py/stack-trace-exposure (#1415, bd-m8i9q): log the full
-        # exception for operator diagnosis but only return the exception
-        # class to the client. ADR-005 disallows "won't fix" dismissal.
-        # Trailing "return {'status': 'revoked'}" was unreachable and
-        # removed (bd-kdsn3 py/unreachable-statement at original L1058).
-        logger.exception("[SETTINGS] MCP health check failed")
+        # exception (scrubbed, f88y3.15) for operator diagnosis but only
+        # return the exception class to the client. ADR-005 disallows "won't
+        # fix" dismissal. Trailing "return {'status': 'revoked'}" was
+        # unreachable and removed (bd-kdsn3 py/unreachable-statement at
+        # original L1058).
+        logger.error("[SETTINGS] MCP health check failed: %s", redact_exception(e))
         return {"reachable": False, "error": type(e).__name__}

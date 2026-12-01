@@ -44,6 +44,7 @@ from database import get_session
 from export_models import SyncTarget
 import journal
 import journal_residue
+from log_utils import redact_exception_text
 
 logger = logging.getLogger(__name__)
 
@@ -320,7 +321,8 @@ def _ensure_sync_task_best_effort(target_id: int, target_name: str) -> None:
         ensure_sync_target_task(target_id, target_name)
     except Exception as e:
         logger.warning(
-            "[SYNC] Failed to register sync task for target %s: %s", target_id, e
+            "[SYNC] Failed to register sync task for target %s: %s",
+            target_id, redact_exception_text(e),
         )
 
 
@@ -332,7 +334,8 @@ def _remove_sync_task_best_effort(target_id: int) -> None:
         remove_sync_target_task(target_id)
     except Exception as e:
         logger.warning(
-            "[SYNC] Failed to remove sync task for target %s: %s", target_id, e
+            "[SYNC] Failed to remove sync task for target %s: %s",
+            target_id, redact_exception_text(e),
         )
 
 
@@ -446,7 +449,7 @@ async def create_sync_target(
         raise
     except Exception as e:
         db.rollback()
-        logger.warning("[SYNC] Failed to create sync target: %s", e)
+        logger.warning("[SYNC] Failed to create sync target: %s", redact_exception_text(e))
         raise HTTPException(status_code=500, detail=str(e))
     finally:
         db.close()
@@ -504,7 +507,8 @@ async def source_credential_needs(_admin=RequireAdminIfEnabled):
         ]
     except Exception as e:  # noqa: BLE001 — advisory only; never block creation
         logger.warning(
-            "[SYNC] Could not read local EPG sources for credential needs: %s", e
+            "[SYNC] Could not read local EPG sources for credential needs: %s",
+            redact_exception_text(e),
         )
     return {
         "needs_schedules_direct_password": bool(names),
@@ -613,7 +617,9 @@ async def update_sync_target(
         raise
     except Exception as e:
         db.rollback()
-        logger.warning("[SYNC] Failed to update sync target %s: %s", target_id, e)
+        logger.warning(
+            "[SYNC] Failed to update sync target %s: %s", target_id, redact_exception_text(e)
+        )
         raise HTTPException(status_code=500, detail=str(e))
     finally:
         db.close()
@@ -665,7 +671,9 @@ async def delete_sync_target(
         raise
     except Exception as e:
         db.rollback()
-        logger.warning("[SYNC] Failed to delete sync target %s: %s", target_id, e)
+        logger.warning(
+            "[SYNC] Failed to delete sync target %s: %s", target_id, redact_exception_text(e)
+        )
         raise HTTPException(status_code=500, detail=str(e))
     finally:
         db.close()

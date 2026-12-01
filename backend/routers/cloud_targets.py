@@ -24,6 +24,7 @@ from database import get_session
 from export_models import CloudStorageTarget
 import journal
 import journal_residue
+from log_utils import redact_exception, redact_exception_text
 
 logger = logging.getLogger(__name__)
 
@@ -250,7 +251,9 @@ async def create_cloud_target(
         raise
     except Exception as e:
         db.rollback()
-        logger.warning("[CLOUD-TARGETS] Failed to create cloud target: %s", e)
+        logger.warning(
+            "[CLOUD-TARGETS] Failed to create cloud target: %s", redact_exception_text(e)
+        )
         raise HTTPException(status_code=500, detail=str(e))
     finally:
         db.close()
@@ -317,7 +320,7 @@ async def update_cloud_target(
             logger.warning(
                 "[CLOUD-TARGETS] Could not decrypt credentials for target %s for masked echo: %s",
                 target_id,
-                decrypt_err,
+                redact_exception_text(decrypt_err),
             )
         logger.info("[CLOUD-TARGETS] Updated cloud target id=%s", target_id)
         return journal_residue.respond(
@@ -327,7 +330,10 @@ async def update_cloud_target(
         raise
     except Exception as e:
         db.rollback()
-        logger.warning("[CLOUD-TARGETS] Failed to update cloud target %s: %s", target_id, e)
+        logger.warning(
+            "[CLOUD-TARGETS] Failed to update cloud target %s: %s",
+            target_id, redact_exception_text(e),
+        )
         raise HTTPException(status_code=500, detail=str(e))
     finally:
         db.close()
@@ -379,7 +385,10 @@ async def delete_cloud_target(
         raise
     except Exception as e:
         db.rollback()
-        logger.warning("[CLOUD-TARGETS] Failed to delete cloud target %s: %s", target_id, e)
+        logger.warning(
+            "[CLOUD-TARGETS] Failed to delete cloud target %s: %s",
+            target_id, redact_exception_text(e),
+        )
         raise HTTPException(status_code=500, detail=str(e))
     finally:
         db.close()
@@ -423,7 +432,9 @@ def _audit_insecure_test(
             log_tag="CLOUD-TARGETS",
         )
     except Exception as e:  # pragma: no cover — journal best-effort
-        logger.warning("[CLOUD-TARGETS] Failed to journal insecure-test audit: %s", e)
+        logger.warning(
+            "[CLOUD-TARGETS] Failed to journal insecure-test audit: %s", redact_exception_text(e)
+        )
 
 
 def _adapter_credentials(creds: dict, insecure: bool) -> dict:
@@ -517,17 +528,20 @@ async def test_cloud_target(
         # Sanitize via ImportError.name so the only field returned is the
         # adapter dep name; do not echo the full str(e) which can include
         # interpreter paths on some platforms.
-        logger.exception("[CLOUD-TARGETS] Cloud target test missing dependency")
+        logger.error(
+            "[CLOUD-TARGETS] Cloud target test missing dependency: %s", redact_exception(e)
+        )
         missing = getattr(e, "name", None) or "unknown"
         return {
             "success": False,
             "message": f"Missing dependency: {missing}",
         }
     except Exception as e:
-        # CodeQL py/stack-trace-exposure (#1351): log full exception for
-        # operator diagnosis; return generic message + class to client. Cloud
-        # adapter errors can include URLs, tenant IDs, or token fragments.
-        logger.exception("[CLOUD-TARGETS] Cloud target test failed")
+        # CodeQL py/stack-trace-exposure (#1351): log the full exception
+        # (scrubbed, f88y3.15) for operator diagnosis; return generic message
+        # + class to client. Cloud adapter errors can include URLs, tenant
+        # IDs, or token fragments.
+        logger.error("[CLOUD-TARGETS] Cloud target test failed: %s", redact_exception(e))
         return {
             "success": False,
             "message": f"Connection test failed ({type(e).__name__})",
@@ -571,7 +585,10 @@ async def test_cloud_target_inline(
         }
     except ImportError as e:
         # CodeQL py/stack-trace-exposure (#1352): see test_cloud_target above.
-        logger.exception("[CLOUD-TARGETS] Inline cloud target test missing dependency")
+        logger.error(
+            "[CLOUD-TARGETS] Inline cloud target test missing dependency: %s",
+            redact_exception(e),
+        )
         missing = getattr(e, "name", None) or "unknown"
         return {
             "success": False,
@@ -579,7 +596,9 @@ async def test_cloud_target_inline(
         }
     except Exception as e:
         # CodeQL py/stack-trace-exposure (#1353): see test_cloud_target above.
-        logger.exception("[CLOUD-TARGETS] Inline cloud target test failed")
+        logger.error(
+            "[CLOUD-TARGETS] Inline cloud target test failed: %s", redact_exception(e)
+        )
         return {
             "success": False,
             "message": f"Connection test failed ({type(e).__name__})",
