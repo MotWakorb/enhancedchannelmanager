@@ -22,7 +22,6 @@ tests.
 """
 from __future__ import annotations
 
-import ast
 import io
 import re
 import tarfile
@@ -31,6 +30,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
+from tests.security._exception_text_ast import LOCAL_TEXT_MARKER, Module
 from tests.security.test_channels_router_log_redaction import (
     REGISTERED,
     SECRETS,
@@ -45,77 +45,22 @@ ROUTER_SOURCE = (
 LOGGER_NAME = "routers.channel_pipeline"
 BUNDLE_PATH = "/api/channel-pipeline/rules/analyze/from-bundle"
 
-# Calls whose job is to make exception text safe. Exception text inside one of
-# them is the approved pattern, not a leak.
-_REDACTORS = frozenset({
-    "redact_exception",
-    "redact_log_diagnostic",
-    "scrub_upstream_error_text",
-    "upstream_error_detail",
-    "_safe_failure_message",
-    "_yaml_error_detail",
-    "yaml_error_detail",
-    "limit_message",
-    "redact_secrets",
-})
-
 # A site whose exception is raised by ECM itself with fixed, credential-free
 # text (a plan-store refusal, an id-only drift message, an operator's own
-# YAML field error) may echo it, but only when the line says so and why.
-LOCAL_TEXT_MARKER = "# local-exception-text:"
-
-
-def _call_name(node: ast.Call) -> str | None:
-    if isinstance(node.func, ast.Name):
-        return node.func.id
-    if isinstance(node.func, ast.Attribute):
-        return node.func.attr
-    return None
+# YAML field error) may echo it, but only when the line says so and why
+# (``LOCAL_TEXT_MARKER``). The redactor list and the shapes recognised live in
+# ``_exception_text_ast``.
 
 
 def _raw_exception_text(source: str) -> list[str]:
-    """Exception text rendered outside a redactor: ``{e}`` in an f-string, or
-    ``str(e)`` / ``repr(e)``, where ``e`` is bound by an ``except ... as``."""
-    tree = ast.parse(source)
-    lines = source.splitlines()
-    bound = {
-        node.name for node in ast.walk(tree)
-        if isinstance(node, ast.ExceptHandler) and node.name
+    """Exception text rendered outside a redactor anywhere in ``source``:
+    ``str()``/``repr()``, an f-string field, ``%``, ``.format``, ``detail=e``
+    or a ``traceback.format_*`` call (see ``_exception_text_ast``)."""
+    module = Module(source)
+    offenders = {
+        f"{lineno}: {label}" for lineno, label in module.unsafe_renderings(module.tree)
     }
-    parents: dict[ast.AST, ast.AST] = {}
-    for parent in ast.walk(tree):
-        for child in ast.iter_child_nodes(parent):
-            parents[child] = parent
-
-    def inside_redactor(node: ast.AST) -> bool:
-        if LOCAL_TEXT_MARKER in lines[node.lineno - 1]:
-            return True
-        current = parents.get(node)
-        while current is not None:
-            if isinstance(current, ast.Call) and _call_name(current) in _REDACTORS:
-                return True
-            current = parents.get(current)
-        return False
-
-    def names_bound(expr: ast.AST) -> bool:
-        if isinstance(expr, ast.Name):
-            return expr.id in bound
-        return (
-            isinstance(expr, ast.Call) and _call_name(expr) in ("str", "repr")
-            and bool(expr.args) and isinstance(expr.args[0], ast.Name)
-            and expr.args[0].id in bound
-        )
-
-    offenders = []
-    for node in ast.walk(tree):
-        if isinstance(node, ast.FormattedValue) and names_bound(node.value):
-            if not inside_redactor(node):
-                offenders.append(f"{node.lineno}: f-string {{{ast.unparse(node.value)}}}")
-        elif (isinstance(node, ast.Call) and _call_name(node) in ("str", "repr")
-              and names_bound(node) and not isinstance(parents.get(node), ast.FormattedValue)):
-            if not inside_redactor(node):
-                offenders.append(f"{node.lineno}: {ast.unparse(node)}")
-    return sorted(offenders, key=lambda s: int(s.split(":")[0]))
+    return sorted(offenders, key=lambda s: (int(s.split(":")[0]), s))
 
 
 def test_text_guard_detects_raw_exception_text():
@@ -136,6 +81,56 @@ def test_text_guard_detects_raw_exception_text():
     assert _raw_exception_text(sample) == [
         "4: f-string {e}", "5: f-string {e}", "6: str(e)", "7: repr(e)",
     ]
+
+
+@pytest.mark.parametrize(
+    ("body", "expected"),
+    [
+        # The f88y3.5 security review's probe shapes (probe_guard.py).
+        ("x = 'bad: %s' % e", ["4: % e"]),
+        ("x = 'bad: %s' % (e,)", ["4: % e"]),
+        ("x = 'bad: {}'.format(e)", ["4: format(e)"]),
+        ("x = {'error': e.args[0]}", ["4: e.args"]),  # args IS the message text
+        ("x = f'{e.args}'", ["4: f-string {e.args}"]),
+        ("x = str(e.__cause__)", ["4: str(e.__cause__)"]),
+        ("x = f'{e.__context__}'", ["4: f-string {e.__context__}"]),
+        ("err = e\n    x = f'{err}'", ["5: f-string {err}"]),
+        ("raise HTTPException(500, detail=traceback.format_exc())",
+         ["4: traceback.format_exc()"]),
+        ("raise HTTPException(400, detail=e)", ["4: detail=e"]),
+        ("logging.exception(f'x {e}')", ["4: f-string {e}"]),
+        ("x = f'{e!r}'", ["4: f-string {e}"]),
+        # A marker on another line of the same statement does not exempt it.
+        ("x = (\n        str(e)\n    )  # local-exception-text: whatever", ["5: str(e)"]),
+        # A redactor beside, not around, the rendering does not exempt it.
+        ("x = limit_message('a', 'b', e) + str(e)", ["4: str(e)"]),
+        # Approved shapes stay quiet.
+        ("x = redact_log_diagnostic('%s' % e)", []),
+        ("x = e.status_code", []),
+    ],
+    ids=[
+        "percent", "percent_tuple", "format", "args_value", "args_fstring",
+        "cause_str", "context_fstring", "rebind", "traceback", "detail_bare",
+        "logging_exception_fstr", "repr_fstring", "marker_other_line",
+        "redactor_beside", "ok_redacted", "ok_other_attr",
+    ],
+)
+def test_text_guard_detects_each_widened_shape(body, expected):
+    sample = f"try:\n    pass\nexcept Exception as e:\n    {body}\n"
+    assert _raw_exception_text(sample) == expected
+
+
+def test_rebinding_outside_the_handler_is_still_followed():
+    """``last_exc = e`` inside the handler, rendered after the loop."""
+    sample = (
+        "def f():\n"
+        "    for _ in range(3):\n"
+        "        try:\n            pass\n"
+        "        except Exception as e:\n"
+        "            last_exc = e\n"
+        "    raise RuntimeError(f'gave up: {last_exc}')\n"
+    )
+    assert _raw_exception_text(sample) == ["7: f-string {last_exc}"]
 
 
 def test_no_channel_pipeline_router_log_passes_a_raw_exception():

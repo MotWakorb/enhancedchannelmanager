@@ -200,6 +200,31 @@ def describe_write_target(
     return f"{write.method}#{index}"
 
 
+def _safe_compensation_error(method: str, error: BaseException) -> str:
+    """``"<method>: <safe text>"`` for one failed compensation write.
+
+    ``compensation_errors`` reaches the ``POST /run/commit`` 424 body, the
+    execution log and the snapshot evidence, and an httpx error names the URL
+    it was talking to (enhancedchannelmanager-f88y3.5, review F3). The text is
+    the ``upstream_error_detail`` mapping when the error carries a Dispatcharr
+    status, otherwise ``scrub_upstream_error_text`` (URLs dropped, credentials
+    masked); a scrub failure gives a fixed message. The full chain is logged
+    through ``redact_exception``.
+    """
+    from dispatcharr_client import scrub_upstream_error_text, upstream_error_detail
+    from log_utils import redact_exception
+
+    logger.warning(
+        "[PIPELINE-REPLAY] compensation %s failed: %s", method, redact_exception(error)
+    )
+    try:
+        detail = upstream_error_detail(error) if isinstance(error, Exception) else None
+        text = detail or scrub_upstream_error_text(str(error))
+    except Exception:  # noqa: BLE001 - never fall back to the raw text
+        text = "see the server log for details."
+    return f"{method}: {text}"
+
+
 def _failure_precludes_mutation(exc: BaseException) -> bool:
     """True only when the failure provably happened before upstream mutated.
 
@@ -517,7 +542,9 @@ async def replay_write_plan(
                             key: value for key, value in before.items() if key != "id"
                         })
             except Exception as compensation_exc:  # noqa: BLE001
-                compensation_errors.append(f"{done.method}: {compensation_exc}")
+                compensation_errors.append(
+                    _safe_compensation_error(done.method, compensation_exc)
+                )
         completed_targets = [
             describe_write_target(
                 item[1], item[0], remap,

@@ -27,6 +27,7 @@ import journal_residue
 from auth import RequireAdminIfEnabled, ResolveIsMcpServicePrincipalIfEnabled
 from auth.routes import limiter
 from concurrency import run_cpu_bound
+from log_utils import redact_exception, redact_log_diagnostic
 from config import get_settings
 from database import get_database_url, get_session
 from dispatcharr_client import get_client
@@ -1080,7 +1081,7 @@ async def import_normalization_rules(
             safe_load_bounded, request.yaml_content, max_nodes=IMPORT_MAX_NODES
         )
     except YamlSafetyError as e:
-        logger.warning("[NORMALIZE] Import refused: %s", e)
+        logger.warning("[NORMALIZE] Import refused: %s", redact_log_diagnostic(str(e)))
         raise HTTPException(
             status_code=400, detail=limit_message("Normalization import", "import", e)
         )
@@ -1202,8 +1203,12 @@ async def import_normalization_rules(
     except HTTPException:
         raise
     except Exception as e:
-        logger.exception("[NORMALIZE] Failed to import normalization rules")
-        raise HTTPException(status_code=500, detail=str(e))
+        # Scrubbed chain as a normal argument; never the raw traceback or
+        # str(e) as the detail (enhancedchannelmanager-f88y3.5, review F6).
+        logger.error(
+            "[NORMALIZE] Failed to import normalization rules: %s", redact_exception(e)
+        )
+        raise HTTPException(status_code=500, detail="Failed to import normalization rules.")
 
 
 # -----------------------------------------------------------------------------

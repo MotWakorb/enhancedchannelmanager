@@ -307,7 +307,33 @@ The tag and normalization imports (`routers/tags.py`,
 `routers/normalization.py`) answered an unparseable body with
 `f"Invalid YAML: {e}"`, the quoted snippet included. They now use
 `yaml_safety.yaml_error_detail` too, pinned by
-`backend/tests/security/test_import_yaml_error_position_only.py`.
+`backend/tests/security/test_import_yaml_error_position_only.py`, and so do
+the legacy YAML backup routes `POST /api/backup/validate` and
+`POST /api/backup/restore-yaml` (security review F2,
+`backend/tests/security/test_backup_yaml_error_position_only.py`).
+
+The position-only detail still echoes YAML tag and alias names from the
+upload back to the uploader when the parser's problem names them (an unknown
+tag, an undefined alias); URL-shaped tags pass through the URL rules, but a
+local tag, an alias or a `%TAG` prefix is returned as written.
+
+A failed compensation write in the pipeline replay
+(`services/pipeline_write_plan.py`) used to put `f"{method}: {exc}"` into
+`compensation_errors`, which reaches the `POST /run/commit` 424 body, the
+execution log and the snapshot evidence; an httpx error names its URL. Each
+entry is now the method plus `upstream_error_detail` or
+`scrub_upstream_error_text`, and the chain is logged through
+`redact_exception` (review F3,
+`backend/tests/integration/test_f88y3_5_compensation_error_redaction.py`).
+The tag and normalization import handlers' final `logger.exception` and
+`detail=str(e)` are now `redact_exception` and a fixed detail (review F6).
+
+Both guards share `backend/tests/security/_exception_text_ast.py` (review
+F4). Beyond `str()`/`repr()` and f-strings they recognise `"%s" % e`,
+`"{}".format(e)`, `e.args`, `e.__cause__` / `__context__`, a name re-bound
+from `e` anywhere in the same function, `detail=e`, `traceback.format_*`, and
+`log`, `logging` and `self.logger` receivers, each with a bite test. Not
+recognised: an exception passed whole to a helper (`errors.append(e)`).
 
 ## Persistent log credential URLs
 

@@ -85,6 +85,7 @@ from yaml_safety import (
     limit_message,
     measure_object,
     safe_load_bounded,
+    yaml_error_detail,
 )
 from models import (
     ChannelPipelineRule,
@@ -6277,7 +6278,9 @@ def _parse_yaml_export(content: bytes) -> dict:
         logger.warning("[BACKUP] YAML export refused: %s", e)
         raise HTTPException(status_code=400, detail=limit_message("YAML export", "backup", e))
     except yaml.YAMLError as e:
-        raise HTTPException(status_code=400, detail="Invalid YAML: %s" % str(e))
+        # Problem plus line and column only: the quoted snippet can carry a
+        # credential URL (enhancedchannelmanager-f88y3.5, review F2).
+        raise HTTPException(status_code=400, detail=yaml_error_detail(e))
 
     if not isinstance(data, dict):
         raise HTTPException(status_code=400, detail="Invalid YAML export: expected a mapping at top level")
