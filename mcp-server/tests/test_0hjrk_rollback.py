@@ -276,3 +276,52 @@ class TestRollbackSkippedNumberRestores:
             result = await mcp.call_tool("rollback_channel_pipeline", {"execution_id": 8})
 
         assert "left as found" not in result[0][0].text
+
+
+class TestIncompleteRollback:
+    """Bead hjtln.17: a rollback whose writes failed is left retryable, and
+    the tool says so and names everything not reverted."""
+
+    @pytest.mark.asyncio
+    async def test_an_incomplete_rollback_names_what_was_not_reverted(self):
+        from tools.channel_pipeline import register
+        from mcp.server.fastmcp import FastMCP
+
+        mcp = FastMCP("test")
+        register(mcp)
+
+        mock_client = _make_ecm_client_mock(call_endpoint={
+            "success": False, "retryable": True, "execution_id": 9,
+            "error": "Rollback of execution 9 is incomplete",
+            "entities_removed": 0, "entities_restored": 0,
+            "skipped_number_restores": [],
+            "streams_not_restored": [
+                {"channelId": 3, "channelName": "CNN", "streamId": 20,
+                 "reason": "restore_failed"},
+                {"channelId": 3, "channelName": "CNN", "streamId": 40,
+                 "reason": "remove_failed"},
+            ],
+            "entities_not_reverted": [
+                {"entityType": "channel", "entityId": 900,
+                 "entityName": "New Sports", "reason": "delete_failed"},
+                {"entityType": "channel", "entityId": 7,
+                 "entityName": None, "reason": "restore_failed"},
+            ],
+        })
+
+        with patch("tools.channel_pipeline.get_ecm_client", return_value=mock_client):
+            result = await mcp.call_tool("rollback_channel_pipeline", {"execution_id": 9})
+
+        text = result[0][0].text
+        assert text.startswith(
+            "Rollback of execution 9 is INCOMPLETE. The run was not marked "
+            "rolled back; call rollback_channel_pipeline again to retry."
+        )
+        assert "rolled back. 0 channel" not in text.lower()
+        assert "1 stream(s) the run removed were not put back:" in text
+        assert "CNN (#3): stream 20 could not be written back" in text
+        assert "1 stream(s) the run added were not taken off:" in text
+        assert "CNN (#3): stream 40 is still on the channel" in text
+        assert "2 channel(s) or group(s) were not reverted:" in text
+        assert "channel New Sports (#900): could not be deleted" in text
+        assert "channel 7 (#7): its earlier state could not be written back" in text

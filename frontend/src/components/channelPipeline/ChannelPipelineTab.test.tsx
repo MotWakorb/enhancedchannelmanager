@@ -2315,6 +2315,47 @@ describe('ChannelPipelineTab', () => {
       ).toBeInTheDocument();
     });
 
+    // Bead hjtln.17: a rollback whose writes failed is left retryable. The
+    // notice says it is incomplete and names everything not reverted.
+    it('says an incomplete rollback can be retried and names what was not reverted', async () => {
+      const user = userEvent.setup();
+      server.use(
+        http.post('/api/channel-pipeline/executions/:id/rollback', () =>
+          HttpResponse.json({
+            success: false, retryable: true,
+            error: 'Rollback of execution 1 is incomplete',
+            entities_removed: 0, entities_restored: 0,
+            skipped_number_restores: [],
+            streams_not_restored: [
+              { channelId: 3, channelName: 'CNN', streamId: 20, reason: 'restore_failed' },
+              { channelId: 3, channelName: 'CNN', streamId: 40, reason: 'remove_failed' },
+            ],
+            entities_not_reverted: [
+              { entityType: 'channel', entityId: 900, entityName: 'New Sports', reason: 'delete_failed' },
+            ],
+          }),
+        ),
+      );
+      mockDataStore.channelPipelineExecutions.push(
+        createMockChannelPipelineExecution({ status: 'completed', mode: 'execute' }),
+      );
+
+      renderWithProviders(<ChannelPipelineTab />);
+      await user.click(await screen.findByRole('button', { name: /rollback/i }));
+      await waitFor(() => {
+        expect(screen.getByText(/confirm.*rollback/i)).toBeInTheDocument();
+      });
+      await user.click(screen.getByRole('button', { name: /confirm/i }));
+
+      const notice = await screen.findByText(
+        /Rollback incomplete: some changes could not be reverted, so the run was not marked rolled back\. Run Rollback again to retry\./i,
+      );
+      expect(notice).toHaveTextContent(/1 stream the run removed was not put back: Stream 20 could not be written back to CNN\./i);
+      expect(notice).toHaveTextContent(/1 stream the run added was not taken off: Stream 40 is still on CNN\./i);
+      expect(notice).toHaveTextContent(/1 channel or group was not reverted: The channel New Sports could not be deleted\./i);
+      expect(screen.queryByText(/^Rolled back\./i)).not.toBeInTheDocument();
+    });
+
     it('shows no left-as-found notice when every number was restored', async () => {
       const user = userEvent.setup();
       server.use(

@@ -15,6 +15,8 @@ import type {
   SelectedRuleOutcome,
   SkippedNumberRestore,
   StreamNotRestored,
+  EntityNotReverted,
+  RollbackResponse,
 } from '../../types/channelPipeline';
 import {
   isNormalizationWarning,
@@ -52,7 +54,10 @@ const numberText = (n: number | null | undefined) => (n == null ? 'no number' : 
  * The notice for channel numbers a rollback left as found (bead wbqlf): one
  * sentence per channel, saying what it is on now and what was not put back.
  */
-const describeSkippedNumberRestores = (skipped: SkippedNumberRestore[]): string => {
+const describeSkippedNumberRestores = (
+  skipped: SkippedNumberRestore[],
+  rolledBack = true,
+): string => {
   const count = skipped.length;
   const lines = skipped.map((s) => {
     const name = s.channelName || `Channel ${s.channelId}`;
@@ -79,14 +84,16 @@ const describeSkippedNumberRestores = (skipped: SkippedNumberRestore[]): string 
   });
   return (
     // Each line gives its own reason: a merge rollback skip is not about
-    // somebody else's change (review S2).
-    `Rolled back. ${count} channel number${count === 1 ? ' was' : 's were'} left as found: ` +
+    // somebody else's change (review S2). An incomplete rollback was not
+    // marked rolled back, so it does not say so (bead hjtln.17).
+    `${rolledBack ? 'Rolled back. ' : ''}` +
+    `${count} channel number${count === 1 ? ' was' : 's were'} left as found: ` +
     lines.join(' ')
   );
 };
 
 /**
- * The notice for streams the run removed that the rollback could not put
+ * The sentences for streams the run removed that the rollback could not put
  * back (bead hjtln.9): one sentence per stream, with the reason.
  */
 const describeStreamsNotRestored = (items: StreamNotRestored[]): string => {
@@ -102,10 +109,69 @@ const describeStreamsNotRestored = (items: StreamNotRestored[]): string => {
     return `Stream ${s.streamId} could not be written back to ${name}.`;
   });
   return (
-    `Rolled back. ${count} stream${count === 1 ? '' : 's'} the run removed ` +
+    `${count} stream${count === 1 ? '' : 's'} the run removed ` +
     `${count === 1 ? 'was' : 'were'} not put back: ` +
     lines.join(' ')
   );
+};
+
+/**
+ * The sentences for streams the run added that the rollback could not take
+ * off (bead hjtln.17).
+ */
+const describeStreamsNotRemoved = (items: StreamNotRestored[]): string => {
+  const count = items.length;
+  const lines = items.map(
+    (s) => `Stream ${s.streamId} is still on ${s.channelName || `Channel ${s.channelId}`}.`,
+  );
+  return (
+    `${count} stream${count === 1 ? '' : 's'} the run added ` +
+    `${count === 1 ? 'was' : 'were'} not taken off: ` +
+    lines.join(' ')
+  );
+};
+
+/**
+ * The sentences for channels or groups the rollback did not revert (bead
+ * hjtln.17).
+ */
+const describeEntitiesNotReverted = (items: EntityNotReverted[]): string => {
+  const count = items.length;
+  const lines = items.map((e) => {
+    const label = `The ${e.entityType} ${e.entityName || `#${e.entityId}`}`;
+    return e.reason === 'delete_failed'
+      ? `${label} could not be deleted.`
+      : `${label} could not be put back to its earlier state.`;
+  });
+  return (
+    `${count} channel${count === 1 ? ' or group was' : 's or groups were'} not reverted: ` +
+    lines.join(' ')
+  );
+};
+
+/**
+ * The notice for everything a rollback did not revert. A rollback left
+ * `retryable` was not marked rolled back (bead hjtln.17), so it says so and
+ * asks for a retry instead of saying "Rolled back".
+ */
+const describeRollbackLeftovers = (response: RollbackResponse): string | null => {
+  const items = response.streams_not_restored ?? [];
+  const notRemoved = items.filter((s) => s.reason === 'remove_failed');
+  const notRestored = items.filter((s) => s.reason !== 'remove_failed');
+  const entities = response.entities_not_reverted ?? [];
+  const parts = [
+    notRestored.length > 0 ? describeStreamsNotRestored(notRestored) : null,
+    notRemoved.length > 0 ? describeStreamsNotRemoved(notRemoved) : null,
+    entities.length > 0 ? describeEntitiesNotReverted(entities) : null,
+  ].filter((part): part is string => part !== null);
+  if (response.retryable) {
+    return [
+      'Rollback incomplete: some changes could not be reverted, so the run was ' +
+        'not marked rolled back. Run Rollback again to retry.',
+      ...parts,
+    ].join(' ');
+  }
+  return parts.length > 0 ? `Rolled back. ${parts.join(' ')}` : null;
 };
 
 const getStatusBadgeClass = (status: string) => {
@@ -933,12 +999,16 @@ export function ChannelPipelineTab() {
         // as found, so nobody assumes the old number came back.
         const skipped = response?.skipped_number_restores ?? [];
         if (skipped.length > 0) {
-          notifications.warning(describeSkippedNumberRestores(skipped), 'Channel Pipeline');
+          notifications.warning(
+            describeSkippedNumberRestores(skipped, !response?.retryable),
+            'Channel Pipeline',
+          );
         }
-        // Bead hjtln.9: name every removed stream that did not come back.
-        const notRestored = response?.streams_not_restored ?? [];
-        if (notRestored.length > 0) {
-          notifications.warning(describeStreamsNotRestored(notRestored), 'Channel Pipeline');
+        // Beads hjtln.9 and hjtln.17: name every stream, channel or group
+        // that was not reverted, and say when the rollback must be retried.
+        const leftovers = response ? describeRollbackLeftovers(response) : null;
+        if (leftovers) {
+          notifications.warning(leftovers, 'Channel Pipeline');
         }
         await fetchExecutions();
       } catch (err) {

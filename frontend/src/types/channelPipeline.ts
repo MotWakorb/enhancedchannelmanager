@@ -860,14 +860,39 @@ export interface RollbackResponse {
    */
   skipped_number_restores?: SkippedNumberRestore[];
   /**
-   * Streams the run removed that the journal-driven rollback did not put
-   * back (bead hjtln.9). Absent on the snapshot full-restore path.
+   * Streams the journal-driven rollback did not revert: ones the run removed
+   * that were not put back (bead hjtln.9), and ones it added that were not
+   * taken off (`remove_failed`, bead hjtln.17). Absent on the snapshot
+   * full-restore path.
    */
   streams_not_restored?: StreamNotRestored[];
+  /**
+   * Channels or groups the journal-driven rollback did not revert: a
+   * created one it could not delete, or a modified one whose earlier state
+   * it could not write back (bead hjtln.17).
+   */
+  entities_not_reverted?: EntityNotReverted[];
+  /**
+   * True when a write failed and the run was NOT marked rolled back, so the
+   * rollback can be retried (bead hjtln.17). `success` is then false.
+   */
+  retryable?: boolean;
   error?: string;
 }
 
-/** One removed stream a rollback did not put back (bead hjtln.9). */
+/** One channel or group a rollback did not revert (bead hjtln.17). */
+export interface EntityNotReverted {
+  entityType: 'channel' | 'group' | string;
+  entityId: number;
+  entityName?: string | null;
+  /**
+   * `delete_failed`: a channel or group the run created could not be deleted.
+   * `restore_failed`: the write putting back a channel's earlier state failed.
+   */
+  reason: 'delete_failed' | 'restore_failed';
+}
+
+/** One stream a rollback did not revert (beads hjtln.9, hjtln.17). */
 export interface StreamNotRestored {
   channelId: number;
   channelName?: string | null;
@@ -876,8 +901,10 @@ export interface StreamNotRestored {
    * `stream_deleted`: the stream no longer exists in Dispatcharr.
    * `stream_lookup_failed`: Dispatcharr could not be asked whether it exists.
    * `restore_failed`: the channel could not be read or written.
+   * `remove_failed`: a stream the run added is still on the channel, because
+   * the channel could not be read or written (bead hjtln.17).
    */
-  reason: 'stream_deleted' | 'stream_lookup_failed' | 'restore_failed';
+  reason: 'stream_deleted' | 'stream_lookup_failed' | 'restore_failed' | 'remove_failed';
 }
 
 /** One channel number a rollback did not put back (bead wbqlf). */

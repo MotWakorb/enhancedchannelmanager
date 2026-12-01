@@ -1117,10 +1117,18 @@ class TestChannelPipelineEngineRollback:
             self.engine.rollback_execution(1)
         )
 
-        # Should still succeed (errors are logged but don't fail rollback)
-        assert result["success"] is True
+        # Bead hjtln.17 changed this contract: a failed delete no longer
+        # reports success. It is listed, and the run is left retryable
+        # instead of marked rolled back.
+        assert result["success"] is False
+        assert result["retryable"] is True
+        assert result["entities_not_reverted"] == [{
+            "entityType": "channel", "entityId": 1, "entityName": "ESPN",
+            "reason": "delete_failed",
+        }]
+        assert mock_execution.status == "completed"
 
-        # The delete was attempted — the API-error swallow path was actually hit.
+        # The delete was attempted.
         self.client.delete_channel.assert_called_once_with(1)
 
     @patch("channel_pipeline_engine.get_session")

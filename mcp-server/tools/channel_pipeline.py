@@ -64,7 +64,19 @@ def _describe_stream_not_restored(item: dict) -> str:
         return f"{label}: {stream} no longer exists in Dispatcharr"
     if item.get("reason") == "stream_lookup_failed":
         return f"{label}: {stream} could not be checked in Dispatcharr, so it was not put back"
+    if item.get("reason") == "remove_failed":
+        return f"{label}: {stream} is still on the channel; the write to take it off failed"
     return f"{label}: {stream} could not be written back to the channel"
+
+
+def _describe_entity_not_reverted(item: dict) -> str:
+    """One line for a channel or group a rollback did not revert (bead hjtln.17)."""
+    kind = item.get("entityType") or "entity"
+    name = item.get("entityName") or item.get("entityId")
+    label = f"{kind} {name} (#{item.get('entityId')})"
+    if item.get("reason") == "delete_failed":
+        return f"{label}: could not be deleted"
+    return f"{label}: its earlier state could not be written back"
 
 # ---------------------------------------------------------------------------
 # Polling constants for run_channel_pipeline (bd-1wq7z.8).
@@ -1317,6 +1329,13 @@ def register(mcp: FastMCP):
         Guarantee: a successful rollback returns the affected channels to their
         pre-run state — created channels gone, merged streams removed.
 
+        Caveat: incomplete rollback. When a Dispatcharr write, delete or
+        lookup fails, the rollback is INCOMPLETE: the run is NOT marked
+        rolled back, the output names every stream and channel not reverted,
+        and calling this tool again retries it. A retry is safe to repeat: it
+        works from each channel's live state, and an already-deleted channel
+        counts as deleted.
+
         Caveat — no restore data: an execution that recorded NEITHER created NOR
         modified entities (a legacy run from before entity tracking, or a run
         that changed nothing) cannot be guaranteed reversible. Rather than mark
@@ -1350,7 +1369,14 @@ def register(mcp: FastMCP):
             # rather than printing a phantom clean-rollback line. (The live
             # backend turns engine refusals into HTTP 400, which arrives via the
             # except branch below — this guards direct/changed call paths.)
-            if isinstance(result, dict) and (result.get("success") is False or result.get("error")):
+            # Bead hjtln.17: a rollback whose writes failed returns 200 with
+            # success False and retryable True. It changed some things and
+            # left the run open for a retry, so it is reported in full below,
+            # not as a refusal.
+            incomplete = isinstance(result, dict) and result.get("retryable") is True
+            if not incomplete and isinstance(result, dict) and (
+                result.get("success") is False or result.get("error")
+            ):
                 return (
                     f"Cannot roll back execution {execution_id}: "
                     f"{result.get('error', 'rollback refused')}"
@@ -1362,7 +1388,14 @@ def register(mcp: FastMCP):
             # 0 (bd-1wq7z.5).
             removed = result.get("entities_removed", 0) if isinstance(result, dict) else 0
             restored = result.get("entities_restored", 0) if isinstance(result, dict) else 0
-            msg = f"Execution {execution_id} rolled back. {removed} channel(s) deleted"
+            if incomplete:
+                msg = (
+                    f"Rollback of execution {execution_id} is INCOMPLETE. The run "
+                    f"was not marked rolled back; call rollback_channel_pipeline "
+                    f"again to retry.\n{removed} channel(s) deleted"
+                )
+            else:
+                msg = f"Execution {execution_id} rolled back. {removed} channel(s) deleted"
             if restored:
                 msg += (
                     f", {restored} channel(s) restored to their pre-run stream "
@@ -1386,10 +1419,11 @@ def register(mcp: FastMCP):
             # Bead hjtln.9: a stream the run removed that could not be put
             # back (deleted from Dispatcharr since the run, or the write
             # failed) is named, so the caller does not assume it returned.
-            not_restored = (
+            not_reverted = (
                 result.get("streams_not_restored") or []
                 if isinstance(result, dict) else []
             )
+            not_restored = [i for i in not_reverted if i.get("reason") != "remove_failed"]
             if not_restored:
                 msg += (
                     f"\n{len(not_restored)} stream(s) the run removed were not "
@@ -1397,6 +1431,24 @@ def register(mcp: FastMCP):
                 )
                 for item in not_restored:
                     msg += "\n  - " + _describe_stream_not_restored(item)
+            # Bead hjtln.17: a stream the run added that is still on the
+            # channel because the write to take it off failed.
+            not_removed = [i for i in not_reverted if i.get("reason") == "remove_failed"]
+            if not_removed:
+                msg += (
+                    f"\n{len(not_removed)} stream(s) the run added were not "
+                    f"taken off:"
+                )
+                for item in not_removed:
+                    msg += "\n  - " + _describe_stream_not_restored(item)
+            entities = (
+                result.get("entities_not_reverted") or []
+                if isinstance(result, dict) else []
+            )
+            if entities:
+                msg += f"\n{len(entities)} channel(s) or group(s) were not reverted:"
+                for item in entities:
+                    msg += "\n  - " + _describe_entity_not_reverted(item)
             return msg
         except Exception as e:
             # The backend converts the engine's no-restore-data refusal into an
