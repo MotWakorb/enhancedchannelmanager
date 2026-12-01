@@ -389,6 +389,35 @@ async def test_cloud_target_test_failure_message_drops_credential_values(kind):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("kind", ["saved", "inline"])
+async def test_cloud_target_failure_message_drops_endpoint_userinfo(kind):
+    """botocore quotes ``endpoint_url`` whole, user-info included, and the
+    client sweep leaves ``endpoint_url`` readable; the user-info must still
+    go (review S21-6)."""
+    from cloud_storage.types import ConnectionTestResult
+    from routers import cloud_targets
+
+    endpoint = "http://alice:Pa55word@s3.example.net:9000"
+    creds = dict(CLOUD_CREDS, endpoint_url=endpoint)
+    message = f'Could not connect to the endpoint URL: "{endpoint}/{CLOUD_BUCKET}"'
+    adapter = _adapter(result=ConnectionTestResult(success=False, message=message))
+    with patch("routers.cloud_targets.get_adapter", return_value=adapter):
+        if kind == "saved":
+            with patch("routers.cloud_targets.get_session", return_value=_saved_target_session()), \
+                    patch("routers.cloud_targets.decrypt_credentials", return_value=creds):
+                result = await cloud_targets.test_cloud_target(7, _admin=None)
+        else:
+            result = await cloud_targets.test_cloud_target_inline(
+                cloud_targets.CloudTargetTestRequest(provider_type="s3", credentials=creds),
+                _admin=None,
+            )
+
+    assert "alice:Pa55word" not in result["message"], result["message"]
+    assert "Pa55word" not in result["message"], result["message"]
+    assert "s3.example.net:9000" in result["message"], result["message"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kind", ["saved", "inline"])
 async def test_webdav_failure_message_masks_identity_and_password_keeps_url(kind):
     """The canonical lists cover WebDAV: the password (secret) and username
     (identity) are swept, the base URL is not (S21-3)."""

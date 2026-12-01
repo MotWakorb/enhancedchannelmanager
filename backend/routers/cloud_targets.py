@@ -26,7 +26,7 @@ import journal
 import journal_residue
 from credential_sentinel import collect_credential_values
 from log_utils import exception_type_text, redact_exception, redact_exception_text
-from obfuscate import scrub_credential_values
+from obfuscate import redact_text_url_credentials, scrub_credential_values
 
 logger = logging.getLogger(__name__)
 
@@ -134,6 +134,13 @@ def _test_result_body(result, creds) -> dict:
     message = result.message
     if not result.success:
         message = _redact_request_credentials(message, creds, client=True)
+        # The client sweep keeps ``endpoint_url`` readable, but botocore quotes
+        # it whole, user-info included. Strip URL credentials and keep the
+        # host (review S21-6). Fails closed.
+        try:
+            message = redact_text_url_credentials(message)
+        except Exception:  # noqa: BLE001 - a scrub failure must not leak the text
+            message = "***REDACTED***"
     return {
         "success": result.success,
         "message": message,
