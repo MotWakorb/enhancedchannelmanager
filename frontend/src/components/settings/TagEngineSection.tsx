@@ -12,6 +12,7 @@ import { useNotifications } from '../../contexts/NotificationContext';
 import { ModalOverlay } from '../ModalOverlay';
 import { useOwnedDialog } from '../../hooks/useOwnedDialog';
 import { logger } from '../../utils/logger';
+import { configWriteErrorMessage } from '../../utils/adminAccessError';
 import './TagEngineSection.css';
 import '../ModalBase.css';
 
@@ -74,7 +75,7 @@ function TagGroupCard({ group, isExpanded, onToggleExpand, onRefresh }: TagGroup
       }
       setNewTagInput('');
     } catch (err) {
-      setError('Failed to add tag');
+      setError(configWriteErrorMessage(err, 'Failed to add tag'));
       logger.error('Tag operation failed:', err);
     }
   };
@@ -97,7 +98,7 @@ function TagGroupCard({ group, isExpanded, onToggleExpand, onRefresh }: TagGroup
         setError(`${result.created.length} added, ${result.skipped.length} skipped (duplicates)`);
       }
     } catch (err) {
-      setError('Failed to add tags');
+      setError(configWriteErrorMessage(err, 'Failed to add tags'));
       logger.error('Tag operation failed:', err);
     }
   };
@@ -112,7 +113,7 @@ function TagGroupCard({ group, isExpanded, onToggleExpand, onRefresh }: TagGroup
       if (errorMessage.includes('built-in')) {
         setError('Cannot delete built-in tag');
       } else {
-        setError('Failed to delete tag');
+        setError(configWriteErrorMessage(err, 'Failed to delete tag'));
       }
       logger.error('Tag operation failed:', err);
     }
@@ -123,7 +124,7 @@ function TagGroupCard({ group, isExpanded, onToggleExpand, onRefresh }: TagGroup
       const updated = await api.updateTag(group.id, tag.id, { enabled: !tag.enabled });
       setTags(tags.map(t => t.id === tag.id ? updated : t));
     } catch (err) {
-      setError('Failed to update tag');
+      setError(configWriteErrorMessage(err, 'Failed to update tag'));
       logger.error('Tag operation failed:', err);
     }
   };
@@ -134,7 +135,7 @@ function TagGroupCard({ group, isExpanded, onToggleExpand, onRefresh }: TagGroup
       setEditingDescription(false);
       onRefresh();
     } catch (err) {
-      setError('Failed to update description');
+      setError(configWriteErrorMessage(err, 'Failed to update description'));
       logger.error('Tag operation failed:', err);
     }
   };
@@ -438,7 +439,7 @@ export function TagEngineSection() {
       setNewGroupName('');
       setNewGroupDescription('');
     } catch (err) {
-      notifications.error('Failed to create tag group', 'Tags');
+      notifications.error(configWriteErrorMessage(err, 'Failed to create tag group'), 'Tags');
       logger.error('Tag operation failed:', err);
     } finally {
       setCreating(false);
@@ -457,7 +458,7 @@ export function TagEngineSection() {
       await api.deleteTagGroup(groupId);
       await loadGroups();
     } catch (err) {
-      notifications.error('Failed to delete tag group', 'Tags');
+      notifications.error(configWriteErrorMessage(err, 'Failed to delete tag group'), 'Tags');
       logger.error('Tag operation failed:', err);
     }
   };

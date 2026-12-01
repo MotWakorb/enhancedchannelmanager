@@ -461,6 +461,52 @@ _ALERT_METHOD_TYPES = {
     ("GET", "/api/alert-methods/types"),
 }
 
+# bead enhancedchannelmanager-f88y3.8: the write halves of the tag,
+# normalization and dummy-EPG routers carried NO route dependency, so any
+# authenticated non-admin could rewrite the vocabularies and rules that rename
+# every channel ECM creates. They now take the plain admin tier.
+#
+# The principal is admitted for the same reason as ``_CHANNEL_AUTOMATION``:
+# this is local naming configuration, nothing here reaches a caller-named host
+# or writes the settings blob, and shipped MCP tools (``create_tag_group``,
+# ``update_normalization_rule``, ``create_dummy_epg_profile``,
+# ``generate_dummy_epg`` and their siblings) drive the CRUD halves. Effective
+# authority is still ``auth.mcp_capabilities``: the three imports, both
+# reorders and ``/migration/run`` are not in that matrix and stay refused to
+# the principal there.
+_NAMING_CONFIGURATION = {
+    ("POST", "/api/tags/groups"),
+    ("PATCH", "/api/tags/groups/{group_id}"),
+    ("DELETE", "/api/tags/groups/{group_id}"),
+    ("POST", "/api/tags/groups/{group_id}/tags"),
+    ("PATCH", "/api/tags/groups/{group_id}/tags/{tag_id}"),
+    ("DELETE", "/api/tags/groups/{group_id}/tags/{tag_id}"),
+    ("POST", "/api/tags/import"),
+    ("POST", "/api/normalization/groups"),
+    ("PATCH", "/api/normalization/groups/{group_id}"),
+    ("DELETE", "/api/normalization/groups/{group_id}"),
+    ("POST", "/api/normalization/groups/reorder"),
+    ("POST", "/api/normalization/rules"),
+    ("PATCH", "/api/normalization/rules/{rule_id}"),
+    ("DELETE", "/api/normalization/rules/{rule_id}"),
+    ("POST", "/api/normalization/groups/{group_id}/rules/reorder"),
+    ("POST", "/api/normalization/migration/run"),
+    ("POST", "/api/normalization/import"),
+    ("POST", "/api/dummy-epg/profiles"),
+    ("PATCH", "/api/dummy-epg/profiles/{profile_id}"),
+    ("DELETE", "/api/dummy-epg/profiles/{profile_id}"),
+    ("POST", "/api/dummy-epg/profiles/import/yaml"),
+    ("POST", "/api/dummy-epg/generate"),
+}
+
+# bead enhancedchannelmanager-f88y3.8 (security review 2026-11-29, finding 2):
+# the M3U file upload writes to the config partition and is read into memory
+# whole. It had no dependency. Plain admin tier; the capability matrix does not
+# list it, so the principal is refused there regardless.
+_M3U_FILE_UPLOAD = {
+    ("POST", "/api/m3u/upload"),
+}
+
 # ===========================================================================
 # THIS ROUTE IS ADMITTED, AND ITS RESPONSE IS MASKED. BOTH HALVES MATTER.
 # ===========================================================================
@@ -565,6 +611,8 @@ MCP_ADMITTED: frozenset = frozenset(
     | _BACKUP_ARCHIVE
     | _DESTINATION_CRUD
     | _ALERT_METHOD_TYPES
+    | _NAMING_CONFIGURATION
+    | _M3U_FILE_UPLOAD
     | _ALERT_METHOD_LIST
     | _DBAS_PREVIEW_ADMITTED_APPLY_DENIED_IN_HANDLER
     | _TLS_STATUS_READS
