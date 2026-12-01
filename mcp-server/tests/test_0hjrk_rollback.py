@@ -325,3 +325,48 @@ class TestIncompleteRollback:
         assert "2 channel(s) or group(s) were not reverted:" in text
         assert "channel New Sports (#900): could not be deleted" in text
         assert "channel 7 (#7): its earlier state could not be written back" in text
+
+    @pytest.mark.asyncio
+    async def test_permanent_failures_are_named_with_their_reason(self):
+        """DI-6 review F-2: a deleted channel or a refused write is reported
+        under its own reason, with the HTTP status, on a finished rollback."""
+        from tools.channel_pipeline import register
+        from mcp.server.fastmcp import FastMCP
+
+        mcp = FastMCP("test")
+        register(mcp)
+
+        mock_client = _make_ecm_client_mock(call_endpoint={
+            "success": True, "execution_id": 9,
+            "entities_removed": 0, "entities_restored": 0,
+            "skipped_number_restores": [
+                {"channelId": 8, "channelName": "ESPN", "previousNumber": 5,
+                 "baselineNumber": 9, "reason": "channel_deleted", "statusCode": 404},
+            ],
+            "streams_not_restored": [
+                {"channelId": 3, "channelName": "CNN", "streamId": 20,
+                 "reason": "channel_deleted", "statusCode": 404},
+                {"channelId": 4, "channelName": "BBC", "streamId": 21,
+                 "reason": "rejected", "statusCode": 422},
+                {"channelId": 4, "channelName": "BBC", "streamId": 40,
+                 "reason": "remove_rejected", "statusCode": 422},
+            ],
+            "entities_not_reverted": [
+                {"entityType": "channel", "entityId": 7, "entityName": "Old",
+                 "reason": "channel_deleted", "statusCode": 404},
+                {"entityType": "group", "entityId": 77, "entityName": "G",
+                 "reason": "rejected", "statusCode": 403},
+            ],
+        })
+
+        with patch("tools.channel_pipeline.get_ecm_client", return_value=mock_client):
+            result = await mcp.call_tool("rollback_channel_pipeline", {"execution_id": 9})
+
+        text = result[0][0].text
+        assert text.startswith("Execution 9 rolled back.")
+        assert "ESPN (#8): the channel no longer exists in Dispatcharr, so it was not put back to 5" in text
+        assert "CNN (#3): stream 20 was not put back; the channel no longer exists in Dispatcharr" in text
+        assert "BBC (#4): stream 21 was not put back; Dispatcharr refused the write (HTTP 422)" in text
+        assert "BBC (#4): stream 40 is still on the channel; Dispatcharr refused the write (HTTP 422)" in text
+        assert "channel Old (#7): no longer exists in Dispatcharr" in text
+        assert "group G (#77): Dispatcharr refused the change (HTTP 403)" in text

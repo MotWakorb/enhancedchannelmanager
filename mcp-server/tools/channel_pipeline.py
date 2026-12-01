@@ -36,6 +36,16 @@ def _describe_skipped_number_restore(skip: dict) -> str:
     previous = _rollback_number_text(skip.get("previousNumber"))
     if skip.get("reason") == "unreadable":
         return f"{label}: could not be read, so it was not put back to {previous}"
+    if skip.get("reason") == "channel_deleted":
+        return (
+            f"{label}: the channel no longer exists in Dispatcharr, so it was "
+            f"not put back to {previous}"
+        )
+    if skip.get("reason") == "rejected":
+        return (
+            f"{label}: not put back to {previous}; Dispatcharr refused the "
+            f"write (HTTP {skip.get('statusCode')})"
+        )
     if skip.get("reason") == "restore_failed":
         baseline = _rollback_number_text(skip.get("baselineNumber"))
         return (
@@ -66,7 +76,18 @@ def _describe_stream_not_restored(item: dict) -> str:
         return f"{label}: {stream} could not be checked in Dispatcharr, so it was not put back"
     if item.get("reason") == "remove_failed":
         return f"{label}: {stream} is still on the channel; the write to take it off failed"
+    refused = f"Dispatcharr refused the write (HTTP {item.get('statusCode')})"
+    if item.get("reason") == "channel_deleted":
+        return f"{label}: {stream} was not put back; the channel no longer exists in Dispatcharr"
+    if item.get("reason") == "rejected":
+        return f"{label}: {stream} was not put back; {refused}"
+    if item.get("reason") == "remove_rejected":
+        return f"{label}: {stream} is still on the channel; {refused}"
     return f"{label}: {stream} could not be written back to the channel"
+
+
+#: streams_not_restored reasons for a stream the run ADDED (bead hjtln.17).
+_ADDED_STREAM_REASONS = frozenset({"remove_failed", "remove_rejected"})
 
 
 def _describe_entity_not_reverted(item: dict) -> str:
@@ -76,6 +97,10 @@ def _describe_entity_not_reverted(item: dict) -> str:
     label = f"{kind} {name} (#{item.get('entityId')})"
     if item.get("reason") == "delete_failed":
         return f"{label}: could not be deleted"
+    if item.get("reason") == "channel_deleted":
+        return f"{label}: no longer exists in Dispatcharr"
+    if item.get("reason") == "rejected":
+        return f"{label}: Dispatcharr refused the change (HTTP {item.get('statusCode')})"
     return f"{label}: its earlier state could not be written back"
 
 # ---------------------------------------------------------------------------
@@ -1423,7 +1448,9 @@ def register(mcp: FastMCP):
                 result.get("streams_not_restored") or []
                 if isinstance(result, dict) else []
             )
-            not_restored = [i for i in not_reverted if i.get("reason") != "remove_failed"]
+            not_restored = [
+                i for i in not_reverted if i.get("reason") not in _ADDED_STREAM_REASONS
+            ]
             if not_restored:
                 msg += (
                     f"\n{len(not_restored)} stream(s) the run removed were not "
@@ -1433,7 +1460,7 @@ def register(mcp: FastMCP):
                     msg += "\n  - " + _describe_stream_not_restored(item)
             # Bead hjtln.17: a stream the run added that is still on the
             # channel because the write to take it off failed.
-            not_removed = [i for i in not_reverted if i.get("reason") == "remove_failed"]
+            not_removed = [i for i in not_reverted if i.get("reason") in _ADDED_STREAM_REASONS]
             if not_removed:
                 msg += (
                     f"\n{len(not_removed)} stream(s) the run added were not "

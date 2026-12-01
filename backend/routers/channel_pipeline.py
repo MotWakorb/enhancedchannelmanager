@@ -3094,7 +3094,8 @@ async def rollback_auto_creation_execution(
                 skipped_numbers = len(result.get("skipped_number_restores") or [])
                 not_reverted = result.get("streams_not_restored") or []
                 streams_not_removed = sum(
-                    1 for item in not_reverted if item.get("reason") == "remove_failed"
+                    1 for item in not_reverted
+                    if item.get("reason") in ("remove_failed", "remove_rejected")
                 )
                 streams_not_restored = len(not_reverted) - streams_not_removed
                 entities_not_reverted = len(result.get("entities_not_reverted") or [])

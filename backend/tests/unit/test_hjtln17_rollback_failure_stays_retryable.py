@@ -19,7 +19,7 @@ import journal
 from channel_pipeline_engine import ChannelPipelineEngine
 from models import ChannelPipelineExecution, ChannelPipelineSnapshot
 from tests.unit.test_hjtln9_planned_rollback_readds_removed_streams import (  # noqa: F401 - db is a fixture
-    CHANNEL, FakeDispatcharr, _commit_planned_run, _merge_entity, _status, db,
+    CHANNEL, FakeDispatcharr, _commit_planned_run, _http_error, _merge_entity, _status, db,
 )
 
 
@@ -88,7 +88,7 @@ class NumberedDispatcharr(FakeDispatcharr):
         if "streams" in payload:
             await super()._update(cid, payload)
         elif cid not in self.channels:
-            raise RuntimeError(f"404 channel {cid} not found")
+            raise _http_error(404, "PATCH", f"/api/channels/channels/{cid}/")
         if "channel_number" in payload:
             self.numbers[cid] = payload["channel_number"]
 
@@ -371,3 +371,148 @@ class TestSnapshotPathPartialFailure:
         assert second["success"] is True
         assert client.channels[CHANNEL] == [10]
         assert _status(db, execution_id) == "rolled_back"
+
+
+def _renumbered_twice(db):
+    """A run that numbered channel 7 twice: 7 -> 120 -> 130 (DI-6 review F-1)."""
+    return _record_run(db, modified=[
+        {"type": "channel", "id": 7, "name": "ch-7",
+         "previous": {"channel_number": 7}, "written": {"channel_number": 120}},
+        {"type": "channel", "id": 7, "name": "ch-7",
+         "previous": {"channel_number": 120}, "written": {"channel_number": 130}},
+    ])
+
+
+class TestNumberChainRetry:
+
+    @pytest.mark.asyncio
+    async def test_a_retry_resumes_a_number_chain_the_first_attempt_left_halfway(self, db):
+        # Attempt 1 puts 130 back to 120, then the write of 120 back to 7
+        # fails. The retry finds 120, a number the run itself wrote, and
+        # carries on to 7.
+        execution_id = _renumbered_twice(db)
+        client = NumberedDispatcharr({7: []}, existing_streams=set(), numbers={7: 130})
+        writes = {"count": 0}
+
+        async def second_write_fails(cid, payload):
+            writes["count"] += 1
+            if writes["count"] == 2:
+                raise BAD_GATEWAY
+            return await NumberedDispatcharr._update(client, cid, payload)
+
+        client.update_channel.side_effect = second_write_fails
+        engine = ChannelPipelineEngine(client)
+
+        first = await engine.rollback_execution(execution_id)
+        assert first["success"] is False
+        assert client.numbers[7] == 120
+
+        second = await engine.rollback_execution(execution_id)
+
+        assert client.numbers[7] == 7
+        assert second["success"] is True
+        assert second["skipped_number_restores"] == []
+        assert _status(db, execution_id) == "rolled_back"
+
+    @pytest.mark.asyncio
+    async def test_a_number_the_run_never_wrote_is_still_left_as_found(self, db):
+        execution_id = _renumbered_twice(db)
+        client = NumberedDispatcharr({7: []}, existing_streams=set(), numbers={7: 555})
+
+        result = await ChannelPipelineEngine(client).rollback_execution(execution_id)
+
+        assert client.numbers[7] == 555
+        assert [(s["previousNumber"], s["serverNumber"], s["reason"])
+                for s in result["skipped_number_restores"]] == [(7, 555, "changed_since_run")]
+        assert _status(db, execution_id) == "rolled_back"
+
+
+class TestPermanentFailuresDoNotHoldTheRunOpen:
+
+    @pytest.mark.asyncio
+    async def test_a_channel_deleted_since_the_run_lets_the_journal_rollback_finish(self, db):
+        execution_id = _commit_planned_run(
+            db, writes=[[10, 40]], before_streams=[10, 20],
+            modified_entities=_merge_entity([10, 20]),
+        )
+        client = FakeDispatcharr({}, existing_streams={10, 20, 40})
+
+        result = await ChannelPipelineEngine(client).rollback_execution(execution_id)
+
+        assert result["success"] is True
+        assert [(r["streamId"], r["reason"]) for r in result["streams_not_restored"]] == [
+            (20, "channel_deleted"),
+        ]
+        assert _status(db, execution_id) == "rolled_back"
+
+    @pytest.mark.asyncio
+    async def test_a_channel_deleted_since_the_run_lets_the_entity_restore_finish(self, db):
+        execution_id = _record_run(db, modified=[
+            {"type": "channel", "id": 7, "name": "New", "previous": {"name": "Old"}},
+        ])
+        client = FakeDispatcharr({}, existing_streams=set())
+
+        result = await ChannelPipelineEngine(client).rollback_execution(execution_id)
+
+        assert result["success"] is True
+        assert result["entities_not_reverted"] == [{
+            "entityType": "channel", "entityId": 7, "entityName": "New",
+            "reason": "channel_deleted", "statusCode": 404,
+        }]
+        assert _status(db, execution_id) == "rolled_back"
+
+    @pytest.mark.asyncio
+    async def test_a_rejected_write_is_reported_with_its_status_and_does_not_hold_the_run(self, db):
+        execution_id = _commit_planned_run(
+            db, writes=[[10, 40]], before_streams=[10, 20],
+            modified_entities=_merge_entity([10, 20]),
+        )
+        client = FakeDispatcharr({CHANNEL: [10, 40]}, existing_streams={10, 20, 40})
+        client.update_channel.side_effect = _http_error(422)
+
+        result = await ChannelPipelineEngine(client).rollback_execution(execution_id)
+
+        assert result["success"] is True
+        assert sorted(
+            (r["streamId"], r["reason"], r["statusCode"]) for r in result["streams_not_restored"]
+        ) == [(20, "rejected", 422), (40, "remove_rejected", 422)]
+        assert _status(db, execution_id) == "rolled_back"
+
+    @pytest.mark.parametrize("status", [409, 429, 502])
+    @pytest.mark.asyncio
+    async def test_a_conflict_throttle_or_server_error_is_still_retryable(self, db, status):
+        execution_id = _commit_planned_run(
+            db, writes=[[10, 40]], before_streams=[10, 20],
+            modified_entities=_merge_entity([10, 20]),
+        )
+        client = FakeDispatcharr({CHANNEL: [10, 40]}, existing_streams={10, 20, 40})
+        client.update_channel.side_effect = _fail_first(client._update, 1, _http_error(status))
+        engine = ChannelPipelineEngine(client)
+
+        first = await engine.rollback_execution(execution_id)
+
+        assert first["success"] is False
+        assert first["retryable"] is True
+        assert sorted((r["streamId"], r["reason"]) for r in first["streams_not_restored"]) == [
+            (20, "restore_failed"), (40, "remove_failed"),
+        ]
+        assert _status(db, execution_id) == "completed"
+
+        second = await engine.rollback_execution(execution_id)
+        assert second["success"] is True
+        assert client.channels[CHANNEL] == [10, 20]
+
+    @pytest.mark.parametrize("status", [409, 502])
+    @pytest.mark.asyncio
+    async def test_a_retryable_entity_restore_failure_still_holds_the_run(self, db, status):
+        execution_id = _record_run(db, modified=[
+            {"type": "channel", "id": 7, "name": "New", "previous": {"name": "Old"}},
+        ])
+        client = FakeDispatcharr({7: []}, existing_streams=set())
+        client.update_channel.side_effect = _http_error(status)
+
+        result = await ChannelPipelineEngine(client).rollback_execution(execution_id)
+
+        assert result["success"] is False
+        assert [e["reason"] for e in result["entities_not_reverted"]] == ["restore_failed"]
+        assert _status(db, execution_id) == "completed"

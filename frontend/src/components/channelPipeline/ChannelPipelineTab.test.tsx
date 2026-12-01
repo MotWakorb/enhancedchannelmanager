@@ -2356,6 +2356,44 @@ describe('ChannelPipelineTab', () => {
       expect(screen.queryByText(/^Rolled back\./i)).not.toBeInTheDocument();
     });
 
+    // DI-6 review F-2: a deleted channel or a refused write finishes the
+    // rollback and is named with its own reason.
+    it('names a deleted channel and a refused write on a finished rollback', async () => {
+      const user = userEvent.setup();
+      server.use(
+        http.post('/api/channel-pipeline/executions/:id/rollback', () =>
+          HttpResponse.json({
+            success: true, entities_removed: 0, entities_restored: 0,
+            skipped_number_restores: [],
+            streams_not_restored: [
+              { channelId: 3, channelName: 'CNN', streamId: 20, reason: 'channel_deleted', statusCode: 404 },
+              { channelId: 4, channelName: 'BBC', streamId: 21, reason: 'rejected', statusCode: 422 },
+              { channelId: 4, channelName: 'BBC', streamId: 40, reason: 'remove_rejected', statusCode: 422 },
+            ],
+            entities_not_reverted: [
+              { entityType: 'channel', entityId: 7, entityName: 'Old', reason: 'channel_deleted', statusCode: 404 },
+            ],
+          }),
+        ),
+      );
+      mockDataStore.channelPipelineExecutions.push(
+        createMockChannelPipelineExecution({ status: 'completed', mode: 'execute' }),
+      );
+
+      renderWithProviders(<ChannelPipelineTab />);
+      await user.click(await screen.findByRole('button', { name: /rollback/i }));
+      await waitFor(() => {
+        expect(screen.getByText(/confirm.*rollback/i)).toBeInTheDocument();
+      });
+      await user.click(screen.getByRole('button', { name: /confirm/i }));
+
+      const notice = await screen.findByText(/^Rolled back\. 2 streams the run removed were not put back/i);
+      expect(notice).toHaveTextContent(/CNN no longer exists in Dispatcharr, so stream 20 was not put back on it\./i);
+      expect(notice).toHaveTextContent(/Dispatcharr refused the write \(HTTP 422\), so stream 21 was not put back on BBC\./i);
+      expect(notice).toHaveTextContent(/1 stream the run added was not taken off: Dispatcharr refused the write \(HTTP 422\), so stream 40 is still on BBC\./i);
+      expect(notice).toHaveTextContent(/The channel Old no longer exists in Dispatcharr\./i);
+    });
+
     it('shows no left-as-found notice when every number was restored', async () => {
       const user = userEvent.setup();
       server.use(

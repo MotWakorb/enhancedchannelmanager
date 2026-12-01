@@ -64,6 +64,15 @@ const describeSkippedNumberRestores = (
     if (s.reason === 'unreadable') {
       return `${name} could not be read, so it was not put back to ${numberText(s.previousNumber)}.`;
     }
+    if (s.reason === 'channel_deleted') {
+      return `${name} no longer exists in Dispatcharr, so it was not put back to ${numberText(s.previousNumber)}.`;
+    }
+    if (s.reason === 'rejected') {
+      return (
+        `Dispatcharr refused the write (HTTP ${s.statusCode}), so ${name} was not put back ` +
+        `to ${numberText(s.previousNumber)}.`
+      );
+    }
     if (s.reason === 'restore_failed') {
       return (
         `The write to put ${name} back to ${numberText(s.previousNumber)} failed, so it is ` +
@@ -106,6 +115,12 @@ const describeStreamsNotRestored = (items: StreamNotRestored[]): string => {
     if (s.reason === 'stream_lookup_failed') {
       return `Stream ${s.streamId} could not be checked in Dispatcharr, so it was not put back on ${name}.`;
     }
+    if (s.reason === 'channel_deleted') {
+      return `${name} no longer exists in Dispatcharr, so stream ${s.streamId} was not put back on it.`;
+    }
+    if (s.reason === 'rejected') {
+      return `Dispatcharr refused the write (HTTP ${s.statusCode}), so stream ${s.streamId} was not put back on ${name}.`;
+    }
     return `Stream ${s.streamId} could not be written back to ${name}.`;
   });
   return (
@@ -121,9 +136,12 @@ const describeStreamsNotRestored = (items: StreamNotRestored[]): string => {
  */
 const describeStreamsNotRemoved = (items: StreamNotRestored[]): string => {
   const count = items.length;
-  const lines = items.map(
-    (s) => `Stream ${s.streamId} is still on ${s.channelName || `Channel ${s.channelId}`}.`,
-  );
+  const lines = items.map((s) => {
+    const name = s.channelName || `Channel ${s.channelId}`;
+    return s.reason === 'remove_rejected'
+      ? `Dispatcharr refused the write (HTTP ${s.statusCode}), so stream ${s.streamId} is still on ${name}.`
+      : `Stream ${s.streamId} is still on ${name}.`;
+  });
   return (
     `${count} stream${count === 1 ? '' : 's'} the run added ` +
     `${count === 1 ? 'was' : 'were'} not taken off: ` +
@@ -139,9 +157,12 @@ const describeEntitiesNotReverted = (items: EntityNotReverted[]): string => {
   const count = items.length;
   const lines = items.map((e) => {
     const label = `The ${e.entityType} ${e.entityName || `#${e.entityId}`}`;
-    return e.reason === 'delete_failed'
-      ? `${label} could not be deleted.`
-      : `${label} could not be put back to its earlier state.`;
+    if (e.reason === 'delete_failed') return `${label} could not be deleted.`;
+    if (e.reason === 'channel_deleted') return `${label} no longer exists in Dispatcharr.`;
+    if (e.reason === 'rejected') {
+      return `Dispatcharr refused the change to ${label.charAt(0).toLowerCase()}${label.slice(1)} (HTTP ${e.statusCode}).`;
+    }
+    return `${label} could not be put back to its earlier state.`;
   });
   return (
     `${count} channel${count === 1 ? ' or group was' : 's or groups were'} not reverted: ` +
@@ -156,8 +177,10 @@ const describeEntitiesNotReverted = (items: EntityNotReverted[]): string => {
  */
 const describeRollbackLeftovers = (response: RollbackResponse): string | null => {
   const items = response.streams_not_restored ?? [];
-  const notRemoved = items.filter((s) => s.reason === 'remove_failed');
-  const notRestored = items.filter((s) => s.reason !== 'remove_failed');
+  const isAdded = (s: StreamNotRestored) =>
+    s.reason === 'remove_failed' || s.reason === 'remove_rejected';
+  const notRemoved = items.filter(isAdded);
+  const notRestored = items.filter((s) => !isAdded(s));
   const entities = response.entities_not_reverted ?? [];
   const parts = [
     notRestored.length > 0 ? describeStreamsNotRestored(notRestored) : null,

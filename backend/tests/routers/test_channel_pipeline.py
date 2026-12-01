@@ -2788,6 +2788,30 @@ class TestRollbackExecution:
         )
 
     @pytest.mark.asyncio
+    async def test_a_refused_removal_is_journaled_as_not_taken_off(self, async_client):
+        """DI-6 review F-2: a refused write finishes the rollback; the journal
+        still counts the added stream left on the channel."""
+        mock_engine = AsyncMock()
+        mock_engine.rollback_execution.return_value = {
+            "success": True, "rule_name": "Sports Rule",
+            "entities_removed": 0, "entities_restored": 0,
+            "skipped_number_restores": [], "entities_not_reverted": [],
+            "streams_not_restored": [{
+                "channelId": 3, "channelName": "CNN", "streamId": 40,
+                "reason": "remove_rejected", "statusCode": 422,
+            }],
+        }
+        with patch("channel_pipeline_engine.get_channel_pipeline_engine", return_value=mock_engine), \
+             patch("routers.channel_pipeline.journal") as journal_mock:
+            response = await async_client.post("/api/auto-creation/executions/1/rollback")
+        assert response.status_code == 200
+        description = journal_mock.log_entry.call_args.kwargs["description"]
+        assert description == (
+            "Rolled back 'Sports Rule': removed 0 channel(s), restored 0 entities"
+            ", could not take off 1 added stream(s)"
+        )
+
+    @pytest.mark.asyncio
     async def test_a_failed_cleanup_rollback_still_returns_400(self, async_client):
         """A failure that is not marked retryable keeps its 400, even with a count."""
         mock_engine = AsyncMock()

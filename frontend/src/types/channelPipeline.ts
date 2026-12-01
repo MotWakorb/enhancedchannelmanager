@@ -888,8 +888,13 @@ export interface EntityNotReverted {
   /**
    * `delete_failed`: a channel or group the run created could not be deleted.
    * `restore_failed`: the write putting back a channel's earlier state failed.
+   * `channel_deleted`: the channel no longer exists in Dispatcharr (404).
+   * `rejected`: Dispatcharr refused the change with a permanent 4xx.
+   * Only the first two hold the run open for a retry (DI-6 review F-2).
    */
-  reason: 'delete_failed' | 'restore_failed';
+  reason: 'delete_failed' | 'restore_failed' | 'channel_deleted' | 'rejected';
+  /** The HTTP status Dispatcharr answered, for the permanent reasons. */
+  statusCode?: number;
 }
 
 /** One stream a rollback did not revert (beads hjtln.9, hjtln.17). */
@@ -903,8 +908,21 @@ export interface StreamNotRestored {
    * `restore_failed`: the channel could not be read or written.
    * `remove_failed`: a stream the run added is still on the channel, because
    * the channel could not be read or written (bead hjtln.17).
+   * `channel_deleted`: the channel no longer exists in Dispatcharr (404).
+   * `rejected` / `remove_rejected`: Dispatcharr refused the write with a
+   * permanent 4xx (`statusCode`); for a removed / an added stream.
+   * These three do not hold the run open (DI-6 review F-2).
    */
-  reason: 'stream_deleted' | 'stream_lookup_failed' | 'restore_failed' | 'remove_failed';
+  reason:
+    | 'stream_deleted'
+    | 'stream_lookup_failed'
+    | 'restore_failed'
+    | 'remove_failed'
+    | 'channel_deleted'
+    | 'rejected'
+    | 'remove_rejected';
+  /** The HTTP status Dispatcharr answered, for the permanent reasons. */
+  statusCode?: number;
 }
 
 /** One channel number a rollback did not put back (bead wbqlf). */
@@ -923,7 +941,16 @@ export interface SkippedNumberRestore {
    */
   // `restore_failed`: the write that would have put the number back raised;
   // the channel's earlier number records were then stopped too.
-  reason: 'changed_since_run' | 'unreadable' | 'not_restored_merge_rollback' | 'restore_failed';
+  // `channel_deleted` / `rejected`: that write got a 404 / another permanent
+  // 4xx (`statusCode`), DI-6 review F-2.
+  reason:
+    | 'changed_since_run'
+    | 'unreadable'
+    | 'not_restored_merge_rollback'
+    | 'restore_failed'
+    | 'channel_deleted'
+    | 'rejected';
+  statusCode?: number;
 }
 
 /**
