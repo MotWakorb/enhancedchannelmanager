@@ -98,6 +98,17 @@ def test_current_apk_tools_route_is_alpine_edge_distfiles_not_a_version_substitu
     }
 
 
+def test_current_openssl_route_is_the_recipe_declared_release_not_a_version_substitution(producer):
+    # No Alpine distfiles branch (edge, v3.15-v3.25) carries 3.5.10, so the
+    # URL is the APKBUILD source= URL and the digest is the aports cfb6d670
+    # sha512sums row.
+    route = producer.UPSTREAM_ROUTES[("openssl", "openssl-3.5.10.tar.gz")]
+    assert route == {
+        "sha512": "49493c3a39e46275140dba404d6f0130a5c9a55523284ac2982954fb4797eeb04ae5bccd01efc86f97444cff2416b3a1f684a664be8d7ca098455d9a741987dd",
+        "url": "https://github.com/openssl/openssl/releases/download/openssl-3.5.10/openssl-3.5.10.tar.gz",
+    }
+
+
 def test_wrong_source_bytes_never_try_an_alternate_url(producer, tmp_path, monkeypatch):
     calls = []
 
