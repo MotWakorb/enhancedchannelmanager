@@ -232,7 +232,7 @@ def _content_type_error(url):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("make_error", [
-    lambda url: _content_type_error(url),
+    _content_type_error,
     lambda url: RuntimeError("failed calling %s" % url),
 ])
 async def test_f3_telegram_test_result_never_carries_the_bot_token(monkeypatch, make_error):
@@ -389,6 +389,37 @@ def test_nit_validators_refuse_a_trailing_newline():
     assert is_valid_discord_webhook(DISCORD_WEBHOOK)
     assert not is_valid_discord_webhook(DISCORD_WEBHOOK + "\n")
     assert not is_valid_discord_webhook(DISCORD_WEBHOOK + " extra")
+
+
+@pytest.mark.parametrize("value", [
+    "0" * 50_000,
+    "0" * 50_000 + ":",
+    "1" * 25 + ":" + "a" * 50_000,
+    "https://discord.com/api/webhooks/" + "0" * 50_000,
+    "https://discord.com/api/webhooks/" + "0" * 50_000 + " ",
+], ids=["zeros", "zeros-colon", "long-secret", "webhook-zeros", "webhook-zeros-space"])
+def test_codeql_validators_reject_long_adversarial_input_in_linear_time(value):
+    """CodeQL py/polynomial-redos: the validator patterns are bounded, and an
+    over-long value is refused before any regex runs."""
+    import time
+
+    from notification_validation import is_valid_discord_webhook, is_valid_telegram_bot_token
+
+    start = time.perf_counter()
+    assert not is_valid_telegram_bot_token(value)
+    assert not is_valid_discord_webhook(value)
+    assert time.perf_counter() - start < 0.5
+
+
+def test_codeql_validator_bounds_keep_real_shapes_and_refuse_oversize():
+    from notification_validation import is_valid_discord_webhook, is_valid_telegram_bot_token
+
+    assert is_valid_telegram_bot_token("1:a")
+    assert is_valid_telegram_bot_token("12345678901:" + "A" * 35)
+    assert not is_valid_telegram_bot_token("1:" + "a" * 129)
+    assert not is_valid_telegram_bot_token("1" * 21 + ":abc")
+    assert is_valid_discord_webhook(DISCORD_WEBHOOK + "?wait=true")
+    assert not is_valid_discord_webhook("https://discord.com/api/webhooks/" + "1" * 513)
 
 
 def test_nit_load_methods_registers_secrets_of_disabled_rows(alert_dispatch):

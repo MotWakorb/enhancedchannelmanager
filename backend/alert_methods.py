@@ -379,7 +379,12 @@ class AlertMethodManager:
                             row.method_type, json.loads(row.config) if row.config else {},
                         )
                     except (json.JSONDecodeError, TypeError, ValueError):
-                        pass
+                        # An unparseable disabled row holds no readable
+                        # credential to register; loading carries on.
+                        logger.debug(
+                            "[ALERTS] Disabled alert method %s has an unreadable config; nothing to register",
+                            row.id,
+                        )
             logger.debug("[ALERTS] Found %s enabled methods in database", len(methods))
 
             self._methods.clear()

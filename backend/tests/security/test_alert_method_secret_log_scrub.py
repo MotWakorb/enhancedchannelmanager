@@ -9,10 +9,12 @@ by any route (an exception, an upstream error body) is replaced with
 ``***REDACTED***``. The alert-method secrets were never registered, so the
 same line carried them raw.
 
-These register at load, create and update time. Each test writes a real log
-line through the real persistent JSON handler (``ecm.log``) and reads the
-file, and passes the same line through ``redact_log_diagnostic``, the other
-consumer of the registry. The in-memory ring buffer is not a value-scrubbed
+These register at load, create and update time. Each test has production
+code write the log line (a Discord send logging a failed upstream body that
+echoes the values) through the real persistent JSON handler (``ecm.log``)
+and reads the file, and passes the same body through
+``redact_log_diagnostic``, the other consumer of the registry. The test
+itself never hands a credential to a logging call. The in-memory ring buffer is not a value-scrubbed
 sink by design, so it is not asserted on here.
 """
 import json
@@ -68,16 +70,59 @@ def log_text(tmp_path):
         logging.setLogRecordFactory(old_factory)
 
 
-def _log_and_read(log_text, *secrets):
-    """The persistent log after one line per secret, and the diagnostic scrub of the same lines."""
+class _EchoingResponse:
+    """An upstream 400 whose body echoes what the request carried."""
+
+    status = 400
+    headers: dict = {}
+
+    def __init__(self, body):
+        self._body = body
+
+    async def text(self):
+        return self._body
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *exc):
+        return False
+
+
+class _EchoingSession:
+    def __init__(self, body):
+        self._body = body
+
+    def __call__(self, *a, **k):
+        return self
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *exc):
+        return False
+
+    def post(self, *a, **k):
+        return _EchoingResponse(self._body)
+
+
+async def _log_and_read(log_text, monkeypatch, *values):
+    """Have PRODUCTION code log ``values``, then read what reached the sinks.
+
+    A Discord destination's send logs the upstream body of a failed post
+    ("Failed with status ...: <body>"); here the upstream echoes the values,
+    the realistic route by which a stored credential reaches a log line. The
+    probe destination is built directly (not through ``create_method``), so
+    its own URL is not what registers anything. Returns the persistent log
+    and the diagnostic scrub (``redact_log_diagnostic``) of the same body.
+    """
     from log_utils import redact_log_diagnostic
 
-    log = logging.getLogger("tests.alert_secret_scrub")
-    lines = []
-    for secret in secrets:
-        log.warning("upstream echoed the destination: %s", secret)
-        lines.append(f"upstream echoed the destination: {secret}")
-    return log_text(), redact_log_diagnostic("\n".join(lines))
+    body = "upstream echoed the destination: " + " | ".join(values)
+    monkeypatch.setattr("aiohttp.ClientSession", _EchoingSession(body))
+    probe = DiscordWebhookMethod(9999, "echo-probe", {"webhook_url": "https://discord.com/api/webhooks/1/probe"})
+    assert await probe.send(alert_methods.AlertMessage(title="probe", message="probe")) is False
+    return log_text(), redact_log_diagnostic(body)
 
 
 def _assert_scrubbed(outputs, *secrets):
@@ -98,7 +143,7 @@ def _insert(test_session, method_type, config, **extra):
 
 
 @pytest.mark.asyncio
-async def test_secrets_are_registered_when_methods_load(async_client, test_session, log_text):
+async def test_secrets_are_registered_when_methods_load(async_client, test_session, log_text, monkeypatch):
     _insert(test_session, "discord", {"webhook_url": WEBHOOK})
     _insert(test_session, "telegram", {"bot_token": BOT_TOKEN, "chat_id": "-100777"})
     _insert(test_session, "ntfy", {
@@ -110,12 +155,12 @@ async def test_secrets_are_registered_when_methods_load(async_client, test_sessi
     manager.load_methods()
     assert len(manager._methods) == 4
 
-    outputs = _log_and_read(log_text, WEBHOOK, BOT_TOKEN, NTFY_TOKEN, SMTP_ROW_PASSWORD)
+    outputs = await _log_and_read(log_text, monkeypatch, WEBHOOK, BOT_TOKEN, NTFY_TOKEN, SMTP_ROW_PASSWORD)
     _assert_scrubbed(outputs, WEBHOOK, BOT_TOKEN, NTFY_TOKEN, SMTP_ROW_PASSWORD)
 
 
 @pytest.mark.asyncio
-async def test_secrets_are_registered_when_methods_are_created(async_client, log_text):
+async def test_secrets_are_registered_when_methods_are_created(async_client, log_text, monkeypatch):
     for body in (
         {"name": "D", "method_type": "discord", "config": {"webhook_url": WEBHOOK}},
         {"name": "T", "method_type": "telegram", "config": {"bot_token": BOT_TOKEN, "chat_id": "-100777"}},
@@ -123,12 +168,12 @@ async def test_secrets_are_registered_when_methods_are_created(async_client, log
         response = await async_client.post("/api/alert-methods", json={**body, "enabled": True})
         assert response.status_code == 200, response.text
 
-    outputs = _log_and_read(log_text, WEBHOOK, BOT_TOKEN)
+    outputs = await _log_and_read(log_text, monkeypatch, WEBHOOK, BOT_TOKEN)
     _assert_scrubbed(outputs, WEBHOOK, BOT_TOKEN)
 
 
 @pytest.mark.asyncio
-async def test_rotated_secrets_are_registered_when_methods_are_updated(async_client, log_text):
+async def test_rotated_secrets_are_registered_when_methods_are_updated(async_client, log_text, monkeypatch):
     ids = {}
     for kind, body in (
         ("discord", {"name": "D", "method_type": "discord", "config": {"webhook_url": WEBHOOK}}),
@@ -144,11 +189,12 @@ async def test_rotated_secrets_are_registered_when_methods_are_updated(async_cli
         response = await async_client.patch(f"/api/alert-methods/{ids[kind]}", json={"config": config})
         assert response.status_code == 200, response.text
 
-    outputs = _log_and_read(log_text, WEBHOOK_2, BOT_TOKEN_2)
+    outputs = await _log_and_read(log_text, monkeypatch, WEBHOOK_2, BOT_TOKEN_2)
     _assert_scrubbed(outputs, WEBHOOK_2, BOT_TOKEN_2)
 
 
-def test_smtp_method_registers_the_shared_smtp_password(monkeypatch, log_text):
+@pytest.mark.asyncio
+async def test_smtp_method_registers_the_shared_smtp_password(monkeypatch, log_text):
     """An SMTP row carries no password: it sends with the shared SMTP
     settings, so creating one registers ``settings.smtp_password``."""
     import config
@@ -158,15 +204,16 @@ def test_smtp_method_registers_the_shared_smtp_password(monkeypatch, log_text):
 
     assert alert_methods.create_method("smtp", 1, "Email", {"to_emails": ["ops@example.test"]}) is not None
 
-    outputs = _log_and_read(log_text, SMTP_SHARED_PASSWORD)
+    outputs = await _log_and_read(log_text, monkeypatch, SMTP_SHARED_PASSWORD)
     _assert_scrubbed(outputs, SMTP_SHARED_PASSWORD)
 
 
-def test_a_discord_display_name_is_not_treated_as_a_secret(log_text):
+@pytest.mark.asyncio
+async def test_a_discord_display_name_is_not_treated_as_a_secret(log_text, monkeypatch):
     """``username`` on a Discord row is the post-as name ("ECM Alerts"), not
     a credential identity; registering it would redact ordinary log text."""
     alert_methods.create_method("discord", 1, "D", {"webhook_url": WEBHOOK, "username": "ECM Alerts"})
 
-    persistent, diagnostic = _log_and_read(log_text, "ECM Alerts")
+    persistent, diagnostic = await _log_and_read(log_text, monkeypatch, "ECM Alerts")
     assert "ECM Alerts" in persistent
     assert "ECM Alerts" in diagnostic
