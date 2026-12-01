@@ -990,7 +990,7 @@
     {
       "executable": false,
       "path": "backend/journal.py",
-      "sha256": "3f5f285f3171430b7dbab0337aa98992c805d744981ad41159693b3306c2b7e2",
+      "sha256": "1dee05f0e99887df2ce0d2ca013f5794b1503c87672c18a958af8c09b3e14c7e",
       "type": "file"
     },
     {
@@ -1008,7 +1008,7 @@
     {
       "executable": false,
       "path": "backend/log_utils.py",
-      "sha256": "54afaed2730c3d9674a4edca6b33ae4eacaab27e5f6ab91e9fee48de0144b6cf",
+      "sha256": "b2e8444f50e696c988cbd4dcfe5ecf09bcfdaa1612654745f35a1e85027591a5",
       "type": "file"
     },
     {
