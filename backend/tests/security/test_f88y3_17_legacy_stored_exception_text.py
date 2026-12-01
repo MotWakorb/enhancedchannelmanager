@@ -546,6 +546,75 @@ def test_s9_1_search_oracle_recovers_nothing_after_the_rewrite(tmp_path, monkeyp
         engine.dispose()
 
 
+def test_s9_1_oracle_recovers_nothing_from_an_ordinary_row_after_the_rewrite(
+    tmp_path, monkeypatch,
+):
+    """An ordinary (non-task) row takes the credential-only rewrite, which
+    still removes the userinfo the oracle extracts."""
+    from sqlalchemy.orm import sessionmaker
+
+    db_file = tmp_path / "journal.db"
+    engine = _seed_journal_file_db(db_file, [{
+        "category": "m3u", "action_type": "update", "entity_name": "Main",
+        "description": f"Updated M3U account 'Main': server_url {ORACLE_URL}",
+    }])
+    try:
+        factory = sessionmaker(bind=engine)
+        assert "s3cr3t" in _oracle_recovers(factory, monkeypatch)
+
+        with engine.connect() as conn:
+            database._migrate_scrub_legacy_journal_entries(conn)
+
+        import journal
+
+        assert _oracle_recovers(factory, monkeypatch) == "http://alice:"
+        for probe in ("alice", "s3cr3tPW"):
+            assert journal.get_entries(page=1, page_size=5, search=probe)["count"] == 0
+        with sqlite3.connect(db_file) as raw:
+            (stored,) = raw.execute("SELECT description FROM journal_entries").fetchone()
+        assert "alice" not in stored and "s3cr3t" not in stored
+        # Credential-only: the host and path of the URL are kept.
+        assert "prov.invalid/get.php" in stored
+    finally:
+        engine.dispose()
+
+
+def test_s9_1_rewrite_keeps_clean_urls_and_length_of_ordinary_rows(tmp_path):
+    long_description = "Bulk rename: " + ", ".join(f"Channel {i}" for i in range(800))
+    assert len(long_description) > 4000
+    db_file = tmp_path / "journal.db"
+    engine = _seed_journal_file_db(db_file, [
+        {"category": "channel", "action_type": "create", "entity_name": "ESPN",
+         "description": CLEAN_LOGO},
+        {"category": "settings", "action_type": "update", "entity_name": "Settings",
+         "description": "Settings updated: dispatcharr_url=http://192.168.1.10:9191"},
+        {"category": "channel", "action_type": "update", "entity_name": "Bulk",
+         "description": long_description},
+        {"category": "channel", "action_type": "create", "entity_name": "X",
+         "description": TOKEN_LOGO},
+        # Exception-derived rows still take the full scrub in storage.
+        {"category": "task", "action_type": "error", "entity_name": "T",
+         "description": f"Error in T: {CLEAN_LOGO}"},
+        {"category": "backup_outbound", "action_type": "cloud_upload_failed",
+         "entity_name": "Offsite", "description": "Upload failed: http://cdn.example.com/up"},
+    ])
+    try:
+        with engine.connect() as conn:
+            database._migrate_scrub_legacy_journal_entries(conn)
+    finally:
+        engine.dispose()
+    with sqlite3.connect(db_file) as raw:
+        stored = dict(raw.execute("SELECT entity_name, description FROM journal_entries"))
+
+    assert stored["ESPN"] == CLEAN_LOGO
+    assert stored["Settings"] == "Settings updated: dispatcharr_url=http://192.168.1.10:9191"
+    assert stored["Bulk"] == long_description
+    assert "http://provider.tv:8080/images/x.png?token=" in stored["X"]
+    assert "tokf88y317secret" not in stored["X"]
+    assert "cdn.example.com" not in stored["T"]
+    assert "cdn.example.com" not in stored["Offsite"]
+
+
 def test_s9_1_journal_rewrite_is_batched_and_idempotent(tmp_path):
     db_file = tmp_path / "journal.db"
     rows = [

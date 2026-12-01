@@ -3482,12 +3482,20 @@ def _migrate_scrub_legacy_journal_entries(
     response, but ``GET /api/journal?search=`` matches the STORED
     ``description``, so a caller could extend a known prefix one character
     at a time and read a credential back out. Every row that exists when this
-    runs (its ``applied_at`` is the cutoff) gets:
+    runs (its ``applied_at`` is the cutoff) gets the same split policy the
+    read side applies (``models.JournalEntry.to_dict``), so storage and
+    response agree:
 
-    * ``description`` through ``models.scrub_execution_error_text`` (URLs
-      dropped, credentials, registered values and IPs masked, 4,000-character
-      cap), whatever the row's category: before f88y3.14 nothing bounded what
-      a description could quote;
+    * ``description`` of a row that can quote exception text
+      (``models.journal_entry_is_exception_derived``: category ``task``,
+      action ``error`` or ``*_failed``) through
+      ``models.scrub_execution_error_text`` (URLs dropped, credentials,
+      registered values and IPs masked, 4,000-character cap);
+    * every other ``description`` through
+      ``log_utils.redact_stored_credentials`` (userinfo, Xtream Codes path
+      pairs, credential query values and registered values masked; clean
+      URLs, IPs and length kept). That still closes the oracle, which
+      extracts credentials;
     * ``before_value`` / ``after_value`` through
       ``models.scrub_stored_error_values`` (their ``error`` / ``errors``
       values; the rest of the snapshot is kept). A value that is not JSON is
@@ -3504,7 +3512,12 @@ def _migrate_scrub_legacy_journal_entries(
     from datetime import datetime
     from sqlalchemy import text
 
-    from models import scrub_execution_error_text, scrub_stored_error_values
+    from log_utils import redact_stored_credentials
+    from models import (
+        journal_entry_is_exception_derived,
+        scrub_execution_error_text,
+        scrub_stored_error_values,
+    )
 
     conn.execute(text(
         "CREATE TABLE IF NOT EXISTS ecm_oneshot_migrations ("
@@ -3538,13 +3551,17 @@ def _migrate_scrub_legacy_journal_entries(
     rewritten = 0
     while max_id is not None and last_id < max_id:
         rows = conn.execute(text(
-            "SELECT id, description, before_value, after_value FROM journal_entries "
+            "SELECT id, category, action_type, description, before_value, after_value "
+            "FROM journal_entries "
             "WHERE id > :last AND id <= :max ORDER BY id LIMIT :limit"
         ), {"last": last_id, "max": max_id, "limit": batch_size}).fetchall()
         if not rows:
             break
-        for row_id, description, before_value, after_value in rows:
-            new_description = scrub_execution_error_text(description)
+        for row_id, category, action_type, description, before_value, after_value in rows:
+            if journal_entry_is_exception_derived(category, action_type):
+                new_description = scrub_execution_error_text(description)
+            else:
+                new_description = redact_stored_credentials(description)
             new_before = _scrub_json(before_value)
             new_after = _scrub_json(after_value)
             if (new_description, new_before, new_after) != (

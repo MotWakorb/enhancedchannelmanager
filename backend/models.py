@@ -116,9 +116,10 @@ class JournalEntry(Base):
         (:func:`journal_entry_is_exception_derived`) and the credential-only
         scrub otherwise, so an ordinary row keeps its clean URLs. The
         ``error`` values of ``before_value`` / ``after_value`` always take the
-        full scrub. Rows written before the one-time startup rewrite
-        (``database._migrate_scrub_legacy_journal_entries``) were rewritten
-        through the full scrub in storage.
+        full scrub. The one-time startup rewrite
+        (``database._migrate_scrub_legacy_journal_entries``) applied the same
+        split policy to the rows stored before it, so storage (which the
+        ``search`` filter matches) and this response agree.
         """
         exception_derived = journal_entry_is_exception_derived(
             self.category, self.action_type
