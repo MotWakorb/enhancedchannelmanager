@@ -6,16 +6,18 @@ WHAT WAS WRONG
 
 f88y3.11 put the ``_exception_text_ast`` TEXT guard over ``routers/backup.py``
 (what leaves the process in a response or an export), but not the 3hob5 LOG
-guard. Run over this module, the log guard reported 51 hits on 46 lines:
-45 log calls passing an exception as a bare ``%s`` argument, and six
-``logger.exception`` calls that re-attach the original, unscrubbed traceback.
+guard. Run over this module, the log guard reported 51 hits across 46 log
+calls: 40 passing an exception as a bare ``%s`` argument, and six
+``logger.exception`` calls that re-attach the original, unscrubbed traceback
+(five of them also passed the exception bare).
 The exceptions in question include sqlite errors from the journal.db scrub
 and the alert-method capture, merge and legacy carry-over around a restore,
 OS errors naming temp paths, and task-engine failures when a DBAS restore is
 scheduled. Any of them can quote text ECM did not write.
 
-Each site now logs ``redact_log_diagnostic(str(e))`` where it logged message
-text, and ``logger.error(..., redact_exception(e))`` (the whole chain,
+Each site now logs ``redact_exception_text(e)`` where it logged message
+text (scrubbed, and rendered inside a ``try`` so an exception whose
+``__str__`` raises cannot escape the ``except`` that logs it), and ``logger.error(..., redact_exception(e))`` (the whole chain,
 scrubbed, as a normal argument) where it used ``logger.exception``, following
 ``test_channels_router_log_redaction`` and
 ``docs/security/credential-error-boundaries.md``.
@@ -108,6 +110,39 @@ def test_free_disk_check_failure_is_scrubbed(tmp_path, caplog):
             caplog.at_level("DEBUG", logger="routers.backup"):
         backup_mod._check_free_disk(tmp_path, 1)
     _assert_logs_clean(caplog, "Could not check free disk")
+
+
+# ---------------------------------------------------------------------------
+# An exception whose __str__ raises (security review R1)
+# ---------------------------------------------------------------------------
+# ``redact_log_diagnostic(str(e))`` evaluated ``str(e)`` before the redactor's
+# own ``try``, so the log line itself raised from inside the ``except`` that
+# was meant to absorb the failure, turning a best-effort warning into a crash.
+class _UnprintableOSError(OSError):
+    def __str__(self):
+        raise RuntimeError(f"__str__ failed {SECRET_TEXT}")
+
+
+class _UnprintableSqliteError(sqlite3.OperationalError):
+    def __str__(self):
+        raise RuntimeError(f"__str__ failed {SECRET_TEXT}")
+
+
+def test_unprintable_exception_does_not_escape_the_free_disk_check(tmp_path, caplog):
+    with patch.object(backup_mod.shutil, "disk_usage", side_effect=_UnprintableOSError()), \
+            caplog.at_level("DEBUG", logger="routers.backup"):
+        backup_mod._check_free_disk(tmp_path, 1)
+    messages = _assert_logs_clean(caplog, "Could not check free disk")
+    assert any("_UnprintableOSError" in m for m in messages)
+
+
+def test_unprintable_exception_does_not_escape_the_carry_over_capture(tmp_path, caplog):
+    journal = tmp_path / "journal.db"
+    journal.write_bytes(b"")
+    with patch.object(backup_mod.sqlite3, "connect", side_effect=_UnprintableSqliteError()), \
+            caplog.at_level("DEBUG", logger="routers.backup"):
+        assert backup_mod._capture_live_alert_method_rows(["discord"], journal) == []
+    _assert_logs_clean(caplog, "Could not open journal.db to capture alert methods")
 
 
 # ---------------------------------------------------------------------------

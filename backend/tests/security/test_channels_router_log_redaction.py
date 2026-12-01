@@ -262,9 +262,15 @@ def _raw_exception_log_calls(source: str) -> list[str]:
         if any(kw.arg == "exc_info" for kw in node.keywords):
             offenders.append(f"{node.lineno}: exc_info")
         bound = module.bound_at(node)
-        for arg in node.args[1:]:
+        # Every positional argument, the message included: ``logger.error(e)``
+        # logs the exception's text as surely as ``logger.error("%s", e)``
+        # (f88y3.12 security review). Likewise the ``msg=`` keyword.
+        for arg in node.args:
             if module.is_exception_expr(arg, bound):
                 offenders.append(f"{node.lineno}: bare {ast.unparse(arg)}")
+        for kw in node.keywords:
+            if kw.arg == "msg" and module.is_exception_expr(kw.value, bound):
+                offenders.append(f"{node.lineno}: msg={ast.unparse(kw.value)}")
         for arg in node.args:
             for _lineno, label in module.unsafe_renderings(arg):
                 offenders.append(f"{node.lineno}: {label}")
@@ -301,13 +307,18 @@ def test_guard_detects_raw_exception_logging():
         ("logging.exception(f'x {e}')", ["4: logging.exception", "4: f-string {e}"]),
         ("err = e\n    logger.error('x %s', err)", ["5: bare err"]),
         ("logger.error('x %s', traceback.format_exc())", ["4: traceback.format_exc()"]),
+        # The f88y3.12 security review: the exception as the message itself.
+        ("logger.error(e)", ["4: bare e"]),
+        ("logger.error(msg=e)", ["4: msg=e"]),
+        ("logger.warning(e.args)", ["4: bare e.args"]),
         # Approved shapes stay quiet.
         ("logger.error('x %s', redact_log_diagnostic('%s' % e))", []),
         ("log.warning('x %s', type(e).__name__)", []),
     ],
     ids=[
         "percent", "format", "args", "cause", "context", "fstring", "self_logger",
-        "log_alias", "logging_exception_fstr", "rebind", "traceback", "ok_redacted",
+        "log_alias", "logging_exception_fstr", "rebind", "traceback",
+        "first_arg", "msg_kw", "first_arg_args", "ok_redacted",
         "ok_type_name",
     ],
 )
