@@ -453,6 +453,61 @@ def test_a_replacement_pip_is_not_an_accepted_removal(verifier, pip_removed, ext
 
 
 @pytest.mark.parametrize(
+    "shape",
+    [
+        SITE + "pip.py",
+        SITE + "pip.pth",
+        SITE + "PIP/__init__.py",
+        SITE + "pip-25.0.1.egg-info/PKG-INFO",
+        "usr/local/lib/python3.12/pip/__init__.py",
+        "usr/local/lib/python3.12/pip.pyc",
+        "usr/local/bin/pip3.13",
+        "usr/local/bin/Pip",
+        "opt/venv/lib/python3.12/site-packages/pip/__init__.py",
+        "opt/venv/lib/python3.12/site-packages/pip.py",
+        "opt/venv/lib/python3.12/site-packages/pip-25.0.1.dist-info/RECORD",
+        "opt/venv/bin/pip",
+        BUNDLED + "PIP-26.3-py3-none-any.whl",
+    ],
+)
+def test_a_relocated_or_renamed_pip_is_not_an_accepted_removal(
+    verifier, pip_removed, shape
+):
+    """Security review S1: any importable or launchable pip must fail, not
+    merely be reported as an additional path."""
+    root, base, _removed = pip_removed
+    _write(root, shape, b"pip by another name")
+    with pytest.raises(verifier.InputError, match="pip"):
+        verifier.installed_files(root, base, pip_removed=True)
+
+
+def test_a_symlinked_pip_scan_location_fails(verifier, pip_removed, tmp_path):
+    root, base, _removed = pip_removed
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    (root / "opt/venv/lib/python3.12").mkdir(parents=True)
+    (root / "opt/venv/lib/python3.12/site-packages").symlink_to(
+        elsewhere, target_is_directory=True
+    )
+    with pytest.raises(verifier.InputError, match="pip"):
+        verifier.installed_files(root, base, pip_removed=True)
+
+
+def test_non_pip_names_beside_the_scan_locations_are_not_pip(verifier, pip_removed):
+    root, base, _removed = pip_removed
+    for path in [
+        "usr/local/lib/python3.12/pipes.py",
+        SITE + "pip_tools/__init__.py",
+        SITE + "pipx/__init__.py",
+        "opt/venv/lib/python3.12/site-packages/uvicorn/__init__.py",
+        "opt/venv/bin/uvicorn",
+    ]:
+        _write(root, path, b"not pip")
+    result = verifier.installed_files(root, base, pip_removed=True)
+    assert SITE + "pip_tools/__init__.py" in result["additional_paths"]
+
+
+@pytest.mark.parametrize(
     "mutation", ["missing", "changed", "mode", "link", "neighbour", "ensurepip"]
 )
 def test_non_pip_base_mutations_still_fail_alongside_pip_removal(

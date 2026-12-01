@@ -95,20 +95,48 @@ def pip_removal_rows(rows: list[dict]) -> list[dict]:
     return removed
 
 
+# Where an importable or launchable pip could reappear after removal: the
+# interpreter's import roots (stdlib directory and both site-packages) and
+# both script directories. Wider than the pinned removal set on purpose: a
+# relocated or renamed pip (pip.py, pip.pth, an egg-info, pip3.13) must fail
+# rather than be reported as an unattributed addition (security review S1).
+PIP_IMPORT_ROOTS = (
+    "usr/local/lib/python3.12",
+    "usr/local/lib/python3.12/site-packages",
+    "opt/venv/lib/python3.12/site-packages",
+)
+PIP_SCRIPT_DIRS = ("usr/local/bin", "opt/venv/bin")
+PIP_SEED_DIR = PIP_SEED.rstrip("/")
+
+
+def _pip_shaped(directory: str, name: str) -> bool:
+    lowered = name.lower()
+    if directory in PIP_SCRIPT_DIRS:
+        return lowered.startswith("pip")
+    if directory == PIP_SEED_DIR:
+        return re.fullmatch(r"pip-[^/]+\.whl", lowered) is not None
+    # A package/module ``pip`` in any form (pip/, pip.py, pip.pyc, pip.pth,
+    # extension modules) or pip's distribution metadata.
+    return (
+        re.fullmatch(r"pip(\..+)?", lowered) is not None
+        or re.fullmatch(r"pip-[^/]+\.(dist|egg)-info", lowered) is not None
+    )
+
+
 def _present_pip_paths(root: Path) -> list[str]:
-    """Every pip-namespace entry actually present, without following symlinks."""
+    """Every pip-shaped entry present in a pip location, never following links."""
     found = []
-    for name in sorted(PIP_LAUNCHERS):
-        if (root / name).is_symlink() or (root / name).exists():
-            found.append(name)
-    for prefix in (PIP_SITE, PIP_SEED):
-        directory = root / prefix
-        if directory.is_symlink() or not directory.is_dir():
+    for directory in (*PIP_SCRIPT_DIRS, *PIP_IMPORT_ROOTS, PIP_SEED_DIR):
+        path = root / directory
+        require(
+            not path.is_symlink(),
+            "pip scan location must not be a symlink: " + directory,
+        )
+        if not path.is_dir():
             continue
-        for entry in sorted(directory.iterdir()):
-            name = entry.relative_to(root).as_posix()
-            if pip_removal(name):
-                found.append(name)
+        for entry in sorted(path.iterdir()):
+            if _pip_shaped(directory, entry.name):
+                found.append(entry.relative_to(root).as_posix())
     return found
 
 
