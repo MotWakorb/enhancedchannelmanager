@@ -15,6 +15,7 @@ the test database. Only Dispatcharr is faked.
 from datetime import datetime
 from unittest.mock import AsyncMock, patch
 
+import httpx
 import pytest
 from sqlalchemy.orm import sessionmaker
 
@@ -36,6 +37,14 @@ def db(test_engine, monkeypatch):
     return factory
 
 
+def _http_error(status, method="PATCH", path=f"/api/channels/channels/{CHANNEL}/"):
+    """The error the real client raises: ``raise_for_status`` on a 4xx/5xx."""
+    request = httpx.Request(method, f"http://dispatcharr.test{path}")
+    return httpx.HTTPStatusError(
+        f"{status} error", request=request, response=httpx.Response(status, request=request),
+    )
+
+
 class FakeDispatcharr:
     def __init__(self, channels, existing_streams):
         self.channels = {cid: list(streams) for cid, streams in channels.items()}
@@ -51,17 +60,17 @@ class FakeDispatcharr:
 
     async def _get(self, cid):
         if cid not in self.channels:
-            raise RuntimeError(f"404 channel {cid} not found")
+            raise _http_error(404, "GET", f"/api/channels/channels/{cid}/")
         return {"id": cid, "name": f"ch-{cid}", "streams": list(self.channels[cid])}
 
     async def _update(self, cid, payload):
         if cid not in self.channels:
             # Dispatcharr 404s a write to an unknown or deleted channel.
-            raise RuntimeError(f"404 channel {cid} not found")
+            raise _http_error(404, "PATCH", f"/api/channels/channels/{cid}/")
         missing = [s for s in payload.get("streams", []) if s not in self.existing_streams]
         if missing:
             # Dispatcharr rejects the whole PATCH on an unknown stream pk.
-            raise RuntimeError(f'400 {{"streams": ["Invalid pk \\"{missing[0]}\\""]}}')
+            raise _http_error(400, "PATCH", f"/api/channels/channels/{cid}/")
         self.channels[cid] = list(payload["streams"])
 
     async def _by_ids(self, ids):

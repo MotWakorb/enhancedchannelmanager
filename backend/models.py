@@ -3,12 +3,18 @@ SQLAlchemy ORM models for the Journal and Bandwidth tracking features.
 """
 import json
 import logging
+import re
 from datetime import datetime, date
 from sqlalchemy import Column, Integer, BigInteger, String, Text, Boolean, DateTime, Date, Float, Index, ForeignKey, UniqueConstraint, CheckConstraint
 from sqlalchemy import text as sa_text
 from sqlalchemy.orm import relationship
 from db_base import Base
-from credential_sentinel import ALERT_METHOD_CREDENTIAL_KEYS
+from credential_sentinel import (
+    ALERT_METHOD_CREDENTIAL_KEYS,
+    CREDENTIAL_SECRET_KEYS,
+    PROVIDER_IDENTITY_KEYS,
+    REDACTION_SENTINEL,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -114,11 +120,15 @@ class JournalEntry(Base):
         written before f88y3.14 hold raw exception text. ``description`` takes
         the full scrub on a row that can quote exception text
         (:func:`journal_entry_is_exception_derived`) and the credential-only
-        scrub otherwise, so an ordinary row keeps its clean URLs. The
-        ``error`` values of ``before_value`` / ``after_value`` always take the
-        full scrub. The one-time startup rewrite
-        (``database._migrate_scrub_legacy_journal_entries``) applied the same
-        split policy to the rows stored before it, so storage (which the
+        scrub otherwise, so an ordinary row keeps its clean URLs.
+        ``before_value`` / ``after_value`` take :func:`scrub_journal_row_value`:
+        the full scrub on ``error`` values, credential-named keys masked,
+        every other string credential-scrubbed, and an M3U or EPG source URL
+        reduced to its origin (f88y3.20: rows written before it stored M3U
+        passwords and credential URLs). The one-time startup
+        rewrites (``database._migrate_scrub_legacy_journal_entries`` and
+        ``database._migrate_scrub_journal_credential_values``) applied the
+        same policy to the rows stored before them, so storage (which the
         ``search`` filter matches) and this response agree.
         """
         return {
@@ -133,11 +143,11 @@ class JournalEntry(Base):
                 self.description, self.category, self.action_type
             ),
             "before_value": (
-                scrub_stored_error_values(json.loads(self.before_value))
+                scrub_journal_row_value(json.loads(self.before_value), self.category)
                 if self.before_value else None
             ),
             "after_value": (
-                scrub_stored_error_values(json.loads(self.after_value))
+                scrub_journal_row_value(json.loads(self.after_value), self.category)
                 if self.after_value else None
             ),
             "user_initiated": self.user_initiated,
@@ -2447,6 +2457,129 @@ def scrub_stored_error_values(node):
         else scrub_stored_error_values(value)
         for key, value in node.items()
     }
+
+
+# Journal snapshot keys whose value is a credential
+# (enhancedchannelmanager-f88y3.20, widened by SEC-10 S10-2). A key is first
+# normalized: camelCase split to snake_case, ``-`` to ``_``, lower-cased
+# (``webhookUrl`` -> ``webhook_url``, ``X-Api-Key`` -> ``x_api_key``). It is then
+# a credential when it is an exact name below, or ends in ``_<suffix>`` (or is
+# the suffix itself) for a suffix below, unless it is a known non-credential.
+# DEFAULTED (PO to review).
+_JOURNAL_CREDENTIAL_EXACT_KEYS = frozenset(
+    {key.lower() for key in CREDENTIAL_SECRET_KEYS | PROVIDER_IDENTITY_KEYS}
+    | {
+        "pass", "pwd", "authorization", "jwt", "session", "user", "login", "pin",
+        "chat_id", "app_key", "access_key_id",
+    }
+)
+_JOURNAL_CREDENTIAL_KEY_SUFFIXES = (
+    "password", "passwd", "passphrase", "secret", "token", "api_key", "apikey",
+    "webhook_url", "access_key", "private_key", "secret_access_key", "cookie",
+    # An Xtream Codes or Schedules Direct login (``xc_username``) is half the pair.
+    "username",
+)
+# A key whose whole value is masked, whatever it holds (a dict or list of
+# credentials): ``{"credentials": {...}}``.
+_JOURNAL_CREDENTIAL_SUBTREE_KEYS = frozenset({"credentials", "secrets", "auth"})
+# Names ECM writes into journal snapshots that look credential-like but are
+# not: an actor's token-row id, counts and labels of what a sync transmitted,
+# and ``key`` as an identifier (``{"key": ..., "label": ...}`` in a rule's
+# matched_via provenance). Checked first.
+_JOURNAL_NON_CREDENTIAL_KEYS = frozenset({
+    "actor_token_id",
+    "provider_credentials_transmitted",
+    "provider_credential_records",
+    "key",
+})
+_CAMEL_BOUNDARY_RE = re.compile(r"(?<=[a-z0-9])(?=[A-Z])")
+
+
+def _normalize_journal_key(key: str) -> str:
+    return _CAMEL_BOUNDARY_RE.sub("_", key).replace("-", "_").lower()
+
+
+def journal_key_is_credential(key) -> bool:
+    """Whether a journal snapshot key names a credential (see
+    :data:`_JOURNAL_CREDENTIAL_KEY_SUFFIXES`)."""
+    if not isinstance(key, str):
+        return False
+    name = _normalize_journal_key(key)
+    if name in _JOURNAL_NON_CREDENTIAL_KEYS:
+        return False
+    if name in _JOURNAL_CREDENTIAL_EXACT_KEYS or name in _JOURNAL_CREDENTIAL_SUBTREE_KEYS:
+        return True
+    return any(
+        name == suffix or name.endswith("_" + suffix)
+        for suffix in _JOURNAL_CREDENTIAL_KEY_SUFFIXES
+    )
+
+
+def _is_journal_credential_entry(key, value) -> bool:
+    return (
+        journal_key_is_credential(key)
+        and value is not None
+        and value != ""
+        and not isinstance(value, bool)
+    )
+
+
+def _mask_journal_credentials(node):
+    if isinstance(node, str):
+        from log_utils import redact_stored_credentials
+
+        return redact_stored_credentials(node)
+    if isinstance(node, list):
+        return [_mask_journal_credentials(item) for item in node]
+    if isinstance(node, dict):
+        return {
+            key: REDACTION_SENTINEL if _is_journal_credential_entry(key, value)
+            else _mask_journal_credentials(value)
+            for key, value in node.items()
+        }
+    return node
+
+
+def scrub_journal_value(node):
+    """The journal ``before_value`` / ``after_value`` policy, one place for
+    every path: the write (``journal._build_journal_entry``), the one-time
+    rewrites and the API response (enhancedchannelmanager-f88y3.20).
+
+    The ``error`` / ``errors`` values take the full scrub
+    (:func:`scrub_stored_error_values`); then a credential-named key
+    (:data:`_JOURNAL_CREDENTIAL_KEYS`) has a non-empty value replaced by the
+    sentinel, and every other string goes through
+    ``log_utils.redact_stored_credentials``. ``None``, ``""`` and booleans
+    under a credential key are kept: they say a field is unset, not what it
+    holds. Keys, numbers and structure are copied unchanged, so a snapshot
+    with nothing sensitive comes back equal. Idempotent.
+    """
+    return _mask_journal_credentials(scrub_stored_error_values(node))
+
+
+# Journal categories whose snapshot ``server_url`` / ``url`` is a provider
+# source URL (an M3U account, an EPG source), reduced to its origin
+# (SEC-10 S10-1).
+_SOURCE_URL_CATEGORIES = frozenset({"m3u", "epg"})
+_SOURCE_URL_KEYS = ("server_url", "url")
+
+
+def scrub_journal_row_value(node, category):
+    """:func:`scrub_journal_value`, plus, on an ``m3u`` or ``epg`` row, a
+    top-level ``server_url`` / ``url`` string reduced to
+    ``log_utils.journal_url_origin`` (a provider can put its credentials
+    anywhere after the host). Other rows keep their URLs (a logo URL is where
+    the logo is). The one policy for the write, the rewrite and the response.
+    Idempotent."""
+    if category in _SOURCE_URL_CATEGORIES and isinstance(node, dict):
+        from log_utils import journal_url_origin
+
+        node = {
+            key: journal_url_origin(value)
+            if key in _SOURCE_URL_KEYS and isinstance(value, str) else value
+            for key, value in node.items()
+        }
+    return scrub_journal_value(node)
 
 
 # ``TaskExecution.details`` subtrees whose free text quotes failures under

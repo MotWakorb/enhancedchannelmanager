@@ -381,6 +381,31 @@ _URL_RE = re.compile(r"[a-zA-Z][a-zA-Z0-9+.-]*://[^\s'\"<>]+")
 _REDACTED = "[REDACTED]"
 
 
+#: 4xx answers a later retry can still get past: bad or missing credentials
+#: and missing permission (the operator can fix both, confirmation review
+#: F-B), a timeout, a conflict, a too-early, and a rate limit. Every other
+#: 4xx is permanent.
+_RETRYABLE_CLIENT_STATUSES = frozenset({401, 403, 408, 409, 425, 429})
+
+
+def _permanent_rollback_failure(exc: BaseException) -> Optional[tuple[str, int]]:
+    """``(reason, status)`` when a rollback write failed for good, else None.
+
+    A retry cannot fix a Dispatcharr answer that rejects the request itself
+    (DI-6 review F-2, bead hjtln.17): a 404 means the channel was deleted
+    (``channel_deleted``), and any other 4xx outside
+    :data:`_RETRYABLE_CLIENT_STATUSES` means the write was refused
+    (``rejected``). Network errors, 5xx and the retryable 4xx return None.
+    DEFAULTED (PO to review): which 4xx count as permanent.
+    """
+    status = getattr(getattr(exc, "response", None), "status_code", None)
+    if not isinstance(status, int) or isinstance(status, bool):
+        return None
+    if status < 400 or status >= 500 or status in _RETRYABLE_CLIENT_STATUSES:
+        return None
+    return ("channel_deleted" if status == 404 else "rejected", status)
+
+
 def _bounded(text: str, limit: int) -> str:
     if len(text) <= limit:
         return text
@@ -1100,7 +1125,11 @@ class ChannelPipelineEngine:
             :meth:`restore_snapshot` shape (``removed_channels`` /
             ``restored_channels`` / ``failed_channels``); the legacy path
             returns the unchanged ``entities_removed`` / ``entities_restored``
-            shape.
+            shape. When a revert step fails in a way a retry can fix (a
+            Dispatcharr write, delete or lookup that raised), the run is NOT
+            marked rolled back: the result has ``success`` False,
+            ``retryable`` True and an ``error``, with the counts and every
+            change not reverted still listed (bead hjtln.17).
         """
         session = get_session()
         try:
@@ -1182,19 +1211,23 @@ class ChannelPipelineEngine:
                         execution_id, report=streams_not_restored,
                     )
                     if handled:
-                        execution.status = "rolled_back"
-                        execution.rolled_back_at = datetime.utcnow()
-                        execution.rolled_back_by = rolled_back_by
-                        session.commit()
+                        incomplete = self._rollback_incomplete(streams_not_restored)
+                        if not incomplete:
+                            execution.status = "rolled_back"
+                            execution.rolled_back_at = datetime.utcnow()
+                            execution.rolled_back_by = rolled_back_by
+                            session.commit()
                         logger.info(
                             "[AUTO-CREATE-ENGINE] Rollback of execution %s "
-                            "completed via surgical journal-driven unmerge "
+                            "%s via surgical journal-driven unmerge "
                             "(%s channel(s) touched; snapshot restore "
                             "skipped)",
-                            execution_id, touched,
+                            execution_id,
+                            "left incomplete" if incomplete else "completed",
+                            touched,
                         )
-                        return {
-                            "success": True,
+                        result = {
+                            "success": not incomplete,
                             "execution_id": execution_id,
                             "rule_name": (execution.rule_name
                                           or f"Execution {execution_id}"),
@@ -1202,7 +1235,11 @@ class ChannelPipelineEngine:
                             "entities_restored": touched,
                             "surgical_unmerge": True,
                             "streams_not_restored": streams_not_restored,
+                            "entities_not_reverted": [],
                         }
+                        if incomplete:
+                            result.update(self._incomplete_rollback_fields(execution_id))
+                        return result
                     # Coverage said yes but the entries vanished between the
                     # check and the unmerge read — fall through to the full
                     # restore rather than declaring a rollback that did
@@ -1279,9 +1316,17 @@ class ChannelPipelineEngine:
                     ),
                 }
 
-            # Rollback created entities (in reverse order)
+            # Rollback created entities (in reverse order). Every revert that
+            # did not land is listed, and holds the run open for a retry
+            # (bead hjtln.17).
+            entities_not_reverted: list[dict] = []
+            entities_removed = 0
             for entity in reversed(created):
-                await self._rollback_created_entity(entity)
+                failure = await self._rollback_created_entity(entity)
+                if failure is None:
+                    entities_removed += 1
+                else:
+                    entities_not_reverted.append(self._entity_not_reverted(entity, failure))
 
             # jnzst Q4: prefer the SURGICAL journal-driven un-merge for stream
             # merges — it removes ONLY the stream IDs this run added and
@@ -1312,6 +1357,7 @@ class ChannelPipelineEngine:
             # landed (review W2 and S2).
             skipped_number_restores: list[dict] = []
             restored_count = 0
+            numbers_marked = False
             if handled:
                 # Review S2, DEFAULTED (PO to review): the unmerge restores
                 # stream lists only, so a run that merged streams gets none of
@@ -1361,9 +1407,34 @@ class ChannelPipelineEngine:
                 # reported with the blocking reason; _one_skip_per_channel
                 # folds them into one line.
                 blocked: dict = {}
+                # DI-6 review F-1: a number record whose restore landed is
+                # marked ``number_restored`` and the mark is saved with the
+                # run, even when the rollback ends incomplete. A retry skips
+                # the marked records, so the next record's own baseline check
+                # finds the channel on the number it wrote and the chain
+                # resumes. Without the mark the retry could not tell its own
+                # progress from an operator who moved the channel onto an
+                # intermediate number, which is left as found (bead wbqlf).
                 for entity in reversed(modified):
                     entity_id = entity.get("id")
                     previous = entity.get("previous")
+                    if (
+                        entity.get("number_restored")
+                        and isinstance(previous, dict)
+                        and "channel_number" in previous
+                    ):
+                        previous = {k: v for k, v in previous.items() if k != "channel_number"}
+                        if not previous:
+                            continue
+                        entity = {**entity, "previous": previous}
+                    if entity.get("type") == "channel" and entity_id in deleted_channel_ids:
+                        # The run created this channel and the rollback
+                        # deletes it, so its earlier state is not written
+                        # back. After a landed delete the write could only
+                        # 404, which now counts as a failure; after a failed
+                        # delete the retry deletes the channel (bead
+                        # hjtln.17; review F6).
+                        continue
                     has_number = (
                         entity.get("type") == "channel"
                         and isinstance(previous, dict)
@@ -1376,23 +1447,34 @@ class ChannelPipelineEngine:
                             **blocked[entity_id],
                             "previousNumber": previous.get("channel_number"),
                         })
-                        counted, _ = await self._rollback_modified_entity(
+                        counted, _, failure = await self._rollback_modified_entity(
                             {**entity, "previous": rest},
                             deleted_channel_ids=deleted_channel_ids,
                         )
                         if counted:
                             restored_count += 1
+                        if failure is not None:
+                            entities_not_reverted.append(self._entity_not_reverted(entity, failure))
                         continue
-                    counted, skipped = await self._rollback_modified_entity(
+                    counted, skipped, failure = await self._rollback_modified_entity(
                         entity, deleted_channel_ids=deleted_channel_ids,
                     )
                     if counted:
                         restored_count += 1
+                        if has_number and skipped is None:
+                            # The number was in the write that landed. This
+                            # is the stored record itself (only an already
+                            # marked record is copied above), so the mark is
+                            # saved with the run below.
+                            entity["number_restored"] = True
+                            numbers_marked = True
+                    if failure is not None:
+                        entities_not_reverted.append(self._entity_not_reverted(entity, failure))
                     if skipped is not None:
                         skipped_number_restores.append(skipped)
                         if has_number:
                             blocked[entity_id] = skipped
-                    elif has_number and not counted:
+                    elif has_number and failure is not None:
                         # The number was in a restore write that raised.
                         failed = {
                             "channelId": entity_id,
@@ -1402,7 +1484,7 @@ class ChannelPipelineEngine:
                         written = entity.get("written")
                         if isinstance(written, dict) and "channel_number" in written:
                             failed["baselineNumber"] = written["channel_number"]
-                        failed["reason"] = "restore_failed"
+                        failed.update(failure)
                         skipped_number_restores.append(failed)
                         blocked[entity_id] = failed
                 # Report in run order, the order the user reads the run in.
@@ -1414,25 +1496,50 @@ class ChannelPipelineEngine:
                     execution_id, report=streams_not_restored,
                     changes=journal_changes, skip_channel_ids=deleted_channel_ids,
                 )
-            skipped_number_restores = self._one_skip_per_channel(skipped_number_restores)
+            skipped_number_restores = [
+                skip for skip in self._one_skip_per_channel(skipped_number_restores)
+                if not self._number_already_restored(skip)
+            ]
 
-            # Mark execution as rolled back
-            execution.status = "rolled_back"
-            execution.rolled_back_at = datetime.utcnow()
-            execution.rolled_back_by = rolled_back_by
-            session.commit()
+            # Mark the run rolled back only when every revert landed. A write
+            # that failed leaves the run as it was, so the rollback can be
+            # retried; each step above is safe to repeat (bead hjtln.17).
+            # DEFAULTED (PO to review): keep the run's status rather than add
+            # a partially-rolled-back status, as restore_snapshot already does.
+            incomplete = self._rollback_incomplete(
+                streams_not_restored, entities_not_reverted,
+            )
+            if numbers_marked:
+                # Save the number_restored marks so a retry resumes the chain.
+                execution.set_modified_entities(modified)
+            if not incomplete:
+                execution.status = "rolled_back"
+                execution.rolled_back_at = datetime.utcnow()
+                execution.rolled_back_by = rolled_back_by
+            if numbers_marked or not incomplete:
+                session.commit()
 
-            logger.info("[AUTO-CREATE-ENGINE] Rollback complete: %s created entities removed, %s entities restored", len(created), restored_count)
+            logger.info(
+                "[AUTO-CREATE-ENGINE] Rollback %s: %s created entities removed, "
+                "%s entities restored, %s entities and %s streams not reverted",
+                "left incomplete" if incomplete else "complete",
+                entities_removed, restored_count, len(entities_not_reverted),
+                len(streams_not_restored),
+            )
 
-            return {
-                "success": True,
+            result = {
+                "success": not incomplete,
                 "execution_id": execution_id,
                 "rule_name": execution.rule_name or f"Execution {execution_id}",
-                "entities_removed": len(created),
+                "entities_removed": entities_removed,
                 "entities_restored": restored_count,
                 "skipped_number_restores": skipped_number_restores,
                 "streams_not_restored": streams_not_restored,
+                "entities_not_reverted": entities_not_reverted,
             }
+            if incomplete:
+                result.update(self._incomplete_rollback_fields(execution_id))
+            return result
 
         except Exception as e:
             session.rollback()
@@ -1469,9 +1576,10 @@ class ChannelPipelineEngine:
              ti939.2.3): Dispatcharr owns their metadata, and the attach run
              only ever changed their stream list.
           4. Idempotent: re-running re-issues the same PATCHes / deletes →
-             same end state. A second call after a clean first call finds the
-             created channels already gone (delete 404 swallowed by
-             ``_rollback_created_entity``) and re-writes the same stream-sets.
+             same end state. A retry after a partial failure finds the
+             created channels an earlier attempt deleted already gone (a
+             delete 404 counts as done in ``_rollback_created_entity``) and
+             re-writes the same stream-sets.
           5. Partial failures are COLLECTED and SURFACED, never silent and
              never fatal mid-run: a snapshot channel that 404s in Dispatcharr
              (deleted since the run) or a metadata/stream write that fails is
@@ -1547,18 +1655,28 @@ class ChannelPipelineEngine:
             # channel that did NOT exist at snapshot time (and therefore is not
             # in the snapshot) is removed rather than left as an orphan. Deletes
             # in reverse order, mirroring rollback. _rollback_created_entity
-            # swallows a 404 (already-deleted) so a SECOND restore is safe.
+            # counts a 404 (already deleted) as done, so a retry is safe. A
+            # delete that fails is listed in failed_channels and holds the run
+            # open for that retry (bead hjtln.17).
             created = execution.get_created_entities()
             removed_channels = 0
+            failed_channels: list[dict] = []
             for entity in reversed(created):
-                await self._rollback_created_entity(entity)
-                if entity.get("type") == "channel":
+                if await self._rollback_created_entity(entity) is not None:
+                    failed_channels.append({
+                        "id": entity.get("id"),
+                        "name": entity.get("name"),
+                        "error": (
+                            f"Failed to delete the {entity.get('type')} "
+                            f"{entity.get('id')} this run created"
+                        ),
+                    })
+                elif entity.get("type") == "channel":
                     removed_channels += 1
 
             # --- Step 3-5: full-replace each snapshot channel -----------------
             channels = snapshot.get_channels_data().get("channels", [])
             restored_channels = 0
-            failed_channels: list[dict] = []
 
             for ch in channels:
                 channel_id = ch.get("id")
@@ -7158,8 +7276,16 @@ class ChannelPipelineEngine:
     # Rollback
     # =========================================================================
 
-    async def _rollback_created_entity(self, entity: dict):
-        """Rollback a created entity by deleting it."""
+    async def _rollback_created_entity(self, entity: dict) -> Optional[dict]:
+        """Rollback a created entity by deleting it.
+
+        Returns None when the entity is gone: deleted now, or already deleted
+        (Dispatcharr answers 404), which is what a retried rollback finds for
+        an entity an earlier attempt removed (bead hjtln.17). When the delete
+        failed and the entity may still exist, returns ``{"reason":
+        "delete_failed"}``, or ``{"reason": "rejected", "statusCode": n}``
+        when Dispatcharr refused it for good (see :meth:`_failure_reason`).
+        """
         entity_type = entity.get("type")
         entity_id = entity.get("id")
 
@@ -7171,14 +7297,37 @@ class ChannelPipelineEngine:
                 await self.client.delete_channel_group(entity_id)
                 logger.info("[AUTO-CREATE-ENGINE] Deleted group %s (%s)", entity_id, entity.get('name'))
         except Exception as e:
+            status_code = getattr(getattr(e, "response", None), "status_code", None)
+            if status_code == 404:
+                logger.info(
+                    "[AUTO-CREATE-ENGINE] %s %s was already deleted",
+                    entity_type, entity_id,
+                )
+                return None
             logger.error(
                 "[AUTO-CREATE-ENGINE] Failed to rollback %s %s: %s",
                 entity_type, entity_id, redact_log_diagnostic(str(e)),
             )
+            return self._failure_reason(e, "delete_failed")
+        return None
+
+    @staticmethod
+    def _failure_reason(exc: BaseException, retryable_reason: str) -> dict:
+        """The reason a failed rollback write is reported under (bead hjtln.17).
+
+        ``retryable_reason`` for a failure a retry may fix; otherwise the
+        permanent reason from :func:`_permanent_rollback_failure` with the
+        HTTP ``statusCode``.
+        """
+        permanent = _permanent_rollback_failure(exc)
+        if permanent is None:
+            return {"reason": retryable_reason}
+        reason, status = permanent
+        return {"reason": reason, "statusCode": status}
 
     async def _rollback_modified_entity(
         self, entity: dict, deleted_channel_ids: frozenset | set = frozenset(),
-    ) -> tuple[bool, Optional[dict]]:
+    ) -> tuple[bool, Optional[dict], Optional[dict]]:
         """Rollback a modified entity by restoring its previous state.
 
         WARNING: this is the SNAPSHOT-restore path — it overwrites the channel's
@@ -7194,11 +7343,13 @@ class ChannelPipelineEngine:
         deleted by this rollback, so its number is neither checked nor
         reported (review S3).
 
-        Returns ``(counted, skipped)``: ``counted`` is True only when a restore
-        write was sent and landed, so the caller reports only those as
+        Returns ``(counted, skipped, failure)``: ``counted`` is True only when a
+        restore write was sent and landed, so the caller reports only those as
         restored (review W2; review S2 also excludes nothing-to-write and a
         write that raised). ``skipped`` is the record of a number left as
-        found, or ``None``.
+        found, or ``None``. ``failure`` is None unless the restore write
+        raised; then it is ``{"reason": ...}`` (plus ``statusCode``), from
+        :meth:`_failure_reason` (bead hjtln.17).
         """
         entity_type = entity.get("type")
         entity_id = entity.get("id")
@@ -7213,24 +7364,90 @@ class ChannelPipelineEngine:
             if entity_id in deleted_channel_ids:
                 previous = {k: v for k, v in previous.items() if k != "channel_number"}
                 if not previous:
-                    return False, None
+                    return False, None, None
             else:
                 previous, skipped = await self._baseline_checked_number_restore(entity, previous)
                 if skipped is not None and not previous:
-                    return False, skipped
+                    return False, skipped, None
 
         landed = False
+        failure: Optional[dict] = None
         try:
             if entity_type == "channel" and previous:
                 await self.client.update_channel(entity_id, previous)
                 landed = True
                 logger.info("[AUTO-CREATE-ENGINE] Restored channel %s to previous state", entity_id)
         except Exception as e:
+            failure = self._failure_reason(e, "restore_failed")
             logger.error(
                 "[AUTO-CREATE-ENGINE] Failed to restore %s %s: %s",
                 entity_type, entity_id, redact_log_diagnostic(str(e)),
             )
-        return landed, skipped
+        return landed, skipped, failure
+
+    #: ``streams_not_restored`` reasons a retry can still fix. A stream
+    #: Dispatcharr deleted (``stream_deleted``), a deleted channel
+    #: (``channel_deleted``) or a refused write (``rejected``,
+    #: ``remove_rejected``) cannot be fixed by a retry, so it is reported but
+    #: does not hold the run open (bead hjtln.17, DI-6 review F-2).
+    _RETRYABLE_STREAM_REASONS = frozenset({
+        "restore_failed", "remove_failed", "stream_lookup_failed",
+    })
+
+    #: ``entities_not_reverted`` reasons a retry can still fix. A deleted
+    #: channel (``channel_deleted``) or a refused write (``rejected``) is
+    #: reported but does not hold the run open (DI-6 review F-2).
+    _RETRYABLE_ENTITY_REASONS = frozenset({"delete_failed", "restore_failed"})
+
+    @classmethod
+    def _rollback_incomplete(
+        cls, streams_not_restored: list[dict],
+        entities_not_reverted: list[dict] | tuple = (),
+    ) -> bool:
+        """True when a revert step failed in a way a retry can still fix."""
+        return any(
+            item.get("reason") in cls._RETRYABLE_ENTITY_REASONS
+            for item in entities_not_reverted
+        ) or any(
+            item.get("reason") in cls._RETRYABLE_STREAM_REASONS
+            for item in streams_not_restored
+        )
+
+    @staticmethod
+    def _incomplete_rollback_fields(execution_id: int) -> dict:
+        """The fields an incomplete rollback adds to its result (bead hjtln.17)."""
+        return {
+            "retryable": True,
+            "error": (
+                f"Rollback of execution {execution_id} is incomplete: some "
+                f"changes could not be reverted (listed in the response). "
+                f"The run was not marked rolled back; retry the rollback."
+            ),
+        }
+
+    @staticmethod
+    def _entity_not_reverted(entity: dict, failure: dict) -> dict:
+        """One ``entities_not_reverted`` line (bead hjtln.17)."""
+        return {
+            "entityType": entity.get("type"),
+            "entityId": entity.get("id"),
+            "entityName": entity.get("name"),
+            **failure,
+        }
+
+    @staticmethod
+    def _number_already_restored(skip: dict) -> bool:
+        """True for a skip whose channel is already on its pre-run number.
+
+        A retried rollback finds the numbers its first attempt put back off
+        the run's baseline, so they read as ``changed_since_run``. Nothing was
+        left as found, so they are not reported (bead hjtln.17).
+        """
+        return (
+            skip.get("reason") == "changed_since_run"
+            and "serverNumber" in skip
+            and numbers_match_baseline(skip.get("serverNumber"), skip.get("previousNumber"))
+        )
 
     @staticmethod
     def _one_skip_per_channel(skips: list[dict]) -> list[dict]:
@@ -7620,7 +7837,14 @@ class ChannelPipelineEngine:
         cannot be put back (the whole write would be rejected): it is left
         out and appended to ``report`` with reason ``stream_deleted``. Other
         streams not put back are reported as ``stream_lookup_failed`` or
-        ``restore_failed``. Channels in ``skip_channel_ids`` were created by
+        ``restore_failed``. When the channel read or write fails, every
+        stream the run added that is still on the channel (all of them, if
+        the channel could not be read) is reported as ``remove_failed``
+        (bead hjtln.17). When Dispatcharr answered with a permanent 4xx
+        (DI-6 review F-2), a 404 reports the removed streams as
+        ``channel_deleted`` (the added ones went with the channel) and any
+        other reports ``rejected`` / ``remove_rejected``, each with its
+        ``statusCode``; none of these hold the run open. Channels in ``skip_channel_ids`` were created by
         the run and deleted by this rollback: they are not touched or
         reported (review F6). Returns the number of channels written.
         """
@@ -7634,15 +7858,22 @@ class ChannelPipelineEngine:
                 continue
             # Streams this channel still has to get back; None until known.
             pending: Optional[list] = None
+            # The channel's live stream list; None until it has been read.
+            current: Optional[list] = None
+            # True once a stream write got a 400 (confirmation review F-A).
+            write_refused = False
 
-            def not_restored(stream_ids, reason, name=change["name"], cid=channel_id):
+            def not_restored(stream_ids, reason, name=change["name"], cid=channel_id, status=None):
                 if report is None:
                     return
                 for sid in stream_ids:
-                    report.append({
+                    line = {
                         "channelId": cid, "channelName": name,
                         "streamId": sid, "reason": reason,
-                    })
+                    }
+                    if status is not None:
+                        line["statusCode"] = status
+                    report.append(line)
 
             try:
                 # Fetch the CURRENT live stream list (not the snapshot) so a
@@ -7686,8 +7917,27 @@ class ChannelPipelineEngine:
                     )
                     pending = readd
                 if remaining != current:
-                    await self.client.update_channel(channel_id, {"streams": remaining})
-                    channels_touched += 1
+                    wrote = True
+                    try:
+                        await self.client.update_channel(channel_id, {"streams": remaining})
+                    except Exception as write_error:
+                        status = getattr(getattr(write_error, "response", None), "status_code", None)
+                        if status != 400:
+                            raise
+                        # Confirmation review F-A: Dispatcharr refuses the
+                        # whole stream-list PATCH with 400 when one stream in
+                        # it no longer exists, and a refresh can delete one
+                        # after the lookup above. Whatever happens next, this
+                        # failure is not treated as permanent.
+                        write_refused = True
+                        remaining, pending = await self._drop_vanished_streams(
+                            channel_id, remaining, pending, not_restored, write_error,
+                        )
+                        wrote = remaining != current
+                        if wrote:
+                            await self.client.update_channel(channel_id, {"streams": remaining})
+                    if wrote:
+                        channels_touched += 1
                     logger.info(
                         "[AUTO-CREATE-ENGINE] Surgical unmerge: channel %s now has %d "
                         "stream(s), %d put back (concurrent edits preserved)",
@@ -7698,9 +7948,54 @@ class ChannelPipelineEngine:
                     "[AUTO-CREATE-ENGINE] Surgical unmerge failed for channel %s: %s",
                     channel_id, redact_log_diagnostic(str(e)),
                 )
-                not_restored(removed if pending is None else pending, "restore_failed")
+                unrestored = removed if pending is None else pending
+                still_added = (
+                    sorted(added) if current is None
+                    else [sid for sid in current if sid in added]
+                )
+                permanent = None if write_refused else _permanent_rollback_failure(e)
+                if permanent is None:
+                    not_restored(unrestored, "restore_failed")
+                    not_restored(still_added, "remove_failed")
+                elif permanent[0] == "channel_deleted":
+                    # The channel is gone, and the streams the run added went
+                    # with it; only the removed ones are left unreverted.
+                    not_restored(unrestored, "channel_deleted", status=permanent[1])
+                else:
+                    not_restored(unrestored, "rejected", status=permanent[1])
+                    not_restored(still_added, "remove_rejected", status=permanent[1])
 
         return channels_touched
+
+    async def _drop_vanished_streams(
+        self, channel_id, streams: list, pending: list, not_restored, write_error,
+    ) -> tuple[list, list]:
+        """Look the stream list up again after a 400 and drop what is gone.
+
+        Confirmation review F-A (bead hjtln.17). A stream the rollback was
+        putting back that no longer exists is reported as ``stream_deleted``;
+        any other vanished stream is simply dropped (Dispatcharr has already
+        taken it off). Returns the new ``(streams, pending)``. Re-raises
+        ``write_error`` when nothing vanished, since the 400 is then about
+        something else; the caller still treats it as retryable.
+        """
+        found = await self.client.get_streams_by_ids(list(streams))
+        existing = {s.get("id") for s in (found or []) if isinstance(s, dict)}
+        vanished = [sid for sid in streams if sid not in existing]
+        if not vanished:
+            raise write_error
+        gone = [sid for sid in pending if sid in vanished]
+        if gone:
+            logger.warning(
+                "[AUTO-CREATE-ENGINE] Not putting back stream(s) %s on channel %s: "
+                "deleted from Dispatcharr during the rollback",
+                gone, channel_id,
+            )
+            not_restored(gone, "stream_deleted")
+        return (
+            [sid for sid in streams if sid not in vanished],
+            [sid for sid in pending if sid not in vanished],
+        )
 
     async def _journal_driven_unmerge(
         self, execution_id: int, report: Optional[list] = None,

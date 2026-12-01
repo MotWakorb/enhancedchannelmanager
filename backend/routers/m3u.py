@@ -25,7 +25,7 @@ from config import (
 )
 from channel_group_delete import group_delete_failure_detail
 from dispatcharr_client import get_client, upstream_http_exception
-from log_utils import redact_exception, redact_log_diagnostic
+from log_utils import journal_url_origin, redact_exception, redact_log_diagnostic
 from alert_methods import send_alert
 from tasks.m3u_digest import send_immediate_digest
 from tasks.m3u_refresh import (
@@ -51,6 +51,14 @@ import journal_residue
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/m3u", tags=["M3U"])
+
+# The request-body keys a journal row may carry (enhancedchannelmanager-f88y3.20).
+# An allowlist, not a denylist: the account body also carries the password,
+# the username and a server URL with credentials, and a new credential field
+# must not reach the journal by default. DEFAULTED (PO to review): the PATCH
+# row records the two fields its description names.
+_M3U_ACCOUNT_PATCH_JOURNAL_KEYS = ("name", "is_active")
+_SERVER_GROUP_JOURNAL_KEYS = ("name", "account_ids")
 
 # Polling configuration for manual refresh endpoints. The completion rule and
 # its 900s bound are shared with the scheduled task (bead hjtln.12).
@@ -632,14 +640,19 @@ async def create_m3u_account(request: Request, _admin=RequireAdminIfEnabled):
         result = await client.create_m3u_account(data)
         elapsed_ms = (time.time() - start) * 1000
 
-        # Log to journal
+        # Log to journal. Only where the URL points (scheme://host[:port]): a
+        # provider can put the credentials in the query, the path or userinfo
+        # (enhancedchannelmanager-f88y3.20, SEC-10 S10-1).
         journaled = journal.log_entry(
             category="m3u",
             action_type="create",
             entity_id=result.get("id"),
             entity_name=result.get("name", data.get("name", "Unknown")),
             description=f"Created M3U account '{result.get('name', data.get('name'))}'",
-            after_value={"name": result.get("name"), "server_url": data.get("server_url")},
+            after_value={
+                "name": result.get("name"),
+                "server_url": journal_url_origin(data.get("server_url")),
+            },
         )
 
         logger.info("[M3U] Created M3U account id=%s name='%s' in %.1fms", result.get("id"), result.get("name"), elapsed_ms)
@@ -789,7 +802,10 @@ async def patch_m3u_account(account_id: int, request: Request, _admin=RequireAdm
                 entity_name=result.get("name", before_account.get("name", "Unknown")),
                 description=f"M3U account {', '.join(changes)}",
                 before_value={"is_active": before_account.get("is_active")},
-                after_value=data,
+                # Only the fields this row describes; the body can carry the
+                # password, username and a credential URL
+                # (enhancedchannelmanager-f88y3.20).
+                after_value=journal.allowed_fields(data, _M3U_ACCOUNT_PATCH_JOURNAL_KEYS),
             ))
 
         return journal_residue.respond(
@@ -2085,7 +2101,7 @@ async def update_server_group(group_id: int, request: Request, _admin=RequireAdm
                 entity_name=new_name,
                 description=f"Updated server group: {', '.join(changes)}",
                 before_value={"name": before_name, "account_ids": before_group.get("account_ids", [])},
-                after_value=data,
+                after_value=journal.allowed_fields(data, _SERVER_GROUP_JOURNAL_KEYS),
             ))
 
         return journal_residue.respond(

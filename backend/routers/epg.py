@@ -30,6 +30,8 @@ from log_utils import (
     redact_exception,
     redact_exception_text,
     redact_stored_credentials,
+    redact_log_diagnostic,
+    journal_url_origin,
     stored_exception_text,
 )
 from epg_matching import (
@@ -60,6 +62,22 @@ from security.ssrf import (
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/epg", tags=["EPG"])
+
+# The PATCH body keys an EPG source journal row may carry
+# (enhancedchannelmanager-f88y3.20). An allowlist: a Schedules Direct source's
+# body carries ``username`` and ``api_key`` / ``password``. ``url`` is journaled
+# as its origin only (SEC-10 S10-1). DEFAULTED (PO to review): the operator-visible
+# scalar settings, no credential field.
+_EPG_SOURCE_PATCH_JOURNAL_KEYS = (
+    "name", "is_active", "enabled", "priority", "refresh_interval", "source_type", "url",
+)
+
+
+def _epg_source_journal_fields(data) -> dict:
+    fields = journal.allowed_fields(data, _EPG_SOURCE_PATCH_JOURNAL_KEYS)
+    if "url" in fields:
+        fields["url"] = journal_url_origin(fields["url"])
+    return fields
 
 # Polling configuration for EPG refresh background tasks
 REFRESH_POLL_INTERVAL_SECONDS = 5
@@ -162,7 +180,13 @@ async def create_epg_source(request: Request):
             entity_id=result.get("id"),
             entity_name=result.get("name", data.get("name", "Unknown")),
             description=f"Created EPG source '{result.get('name', data.get('name'))}'",
-            after_value={"name": result.get("name"), "url": data.get("url")},
+            # Only where the URL points (scheme://host[:port]): an Xtream
+            # Codes guide URL carries the pair, and other providers put it in
+            # the path (enhancedchannelmanager-f88y3.20, SEC-10 S10-1).
+            after_value={
+                "name": result.get("name"),
+                "url": journal_url_origin(data.get("url")),
+            },
         )
 
         logger.info("[EPG] Created EPG source id=%s name='%s' in %.1fms", result.get("id"), result.get("name"), elapsed_ms)
@@ -205,7 +229,7 @@ async def update_epg_source(source_id: int, request: Request):
             entity_name=result.get("name", before_source.get("name", "Unknown")),
             description=f"Updated EPG source '{result.get('name', before_source.get('name'))}'",
             before_value={"name": before_source.get("name"), "enabled": before_source.get("enabled")},
-            after_value=data,
+            after_value=_epg_source_journal_fields(data),
         )
 
         # Bust cached /match responses (bd-41pcv): the cache key is derived

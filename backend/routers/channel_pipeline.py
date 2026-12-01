@@ -3031,7 +3031,10 @@ async def rollback_auto_creation_execution(
       * 400 — other guard failures (already rolled back, dry-run, nothing to
         undo).
       * 200 — rollback performed (legacy or restore shape; on the restore path
-        ``success`` is False with ``failed_channels`` when any channel failed).
+        ``success`` is False with ``failed_channels`` when any channel failed;
+        on the journal-driven paths ``success`` is False with
+        ``retryable: true`` when a write failed, and the run stays open for a
+        retry; bead hjtln.17).
     """
     logger.debug(
         "[AUTO-CREATE] POST /executions/%s/rollback (confirm=%s)",
@@ -3058,9 +3061,11 @@ async def rollback_auto_creation_execution(
             if result.get("requires_confirm"):
                 raise HTTPException(status_code=409, detail=result.get("error"))
             # A restore that was ATTEMPTED returns counts even when success is
-            # False (partial failure) — let that fall through to 200. Only
-            # pre-attempt guard failures (no counts) become 400.
-            if "restored_channels" not in result:
+            # False (partial failure), and so does a journal-driven rollback
+            # left ``retryable`` (bead hjtln.17) — let those fall through to
+            # 200 so the caller sees what was not reverted. Only pre-attempt
+            # guard failures become 400.
+            if "restored_channels" not in result and not result.get("retryable"):
                 raise HTTPException(
                     status_code=400, detail=result.get("error", "Rollback failed"),
                 )
@@ -3087,9 +3092,18 @@ async def rollback_auto_creation_execution(
                 removed = result.get("entities_removed", 0)
                 restored = result.get("entities_restored", 0)
                 skipped_numbers = len(result.get("skipped_number_restores") or [])
-                streams_not_restored = len(result.get("streams_not_restored") or [])
+                not_reverted = result.get("streams_not_restored") or []
+                streams_not_removed = sum(
+                    1 for item in not_reverted
+                    if item.get("reason") in ("remove_failed", "remove_rejected")
+                )
+                streams_not_restored = len(not_reverted) - streams_not_removed
+                entities_not_reverted = len(result.get("entities_not_reverted") or [])
+                # Bead hjtln.17: a rollback with failed writes is not marked
+                # rolled back, and the journal says it needs a retry.
+                verb = "Rolled back" if result.get("success") else "Partially rolled back"
                 description = (
-                    f"Rolled back '{rule_name}': removed {removed} channel(s), "
+                    f"{verb} '{rule_name}': removed {removed} channel(s), "
                     f"restored {restored} entit{'y' if restored == 1 else 'ies'}"
                     # Bead wbqlf: a number changed since the run is left alone.
                     + (f", left {skipped_numbers} channel number(s) as found"
@@ -3097,6 +3111,11 @@ async def rollback_auto_creation_execution(
                     # Bead hjtln.9: a removed stream that could not be put back.
                     + (f", could not put back {streams_not_restored} removed stream(s)"
                        if streams_not_restored else "")
+                    + (f", could not take off {streams_not_removed} added stream(s)"
+                       if streams_not_removed else "")
+                    + (f", could not revert {entities_not_reverted} channel(s) or group(s)"
+                       if entities_not_reverted else "")
+                    + ("; retry the rollback" if not result.get("success") else "")
                 )
             journaled = journal.log_entry(
                 category="auto_creation",
