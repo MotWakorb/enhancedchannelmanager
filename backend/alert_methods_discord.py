@@ -8,7 +8,9 @@ import logging
 from typing import Dict, Any
 
 from alert_methods import AlertMethod, AlertMessage, register_method
+from credential_sentinel import credential_is_present
 from discord_markdown import escape_to_fit, no_mentions
+from notification_validation import DISCORD_WEBHOOK_ERROR, is_valid_discord_webhook
 
 logger = logging.getLogger(__name__)
 
@@ -44,6 +46,20 @@ class DiscordWebhookMethod(AlertMethod):
         "error": 0xEF4444,    # Red
     }
 
+    @classmethod
+    def validate_config(cls, config: Dict[str, Any]) -> tuple[bool, str]:
+        """Require a webhook URL on an allowlisted Discord host (GH #1026).
+
+        The URL is POSTed verbatim, so this is the same SSRF guard the shared
+        settings webhook had on save. It also rejects the ``'********'`` mask.
+        """
+        is_valid, error = super().validate_config(config)
+        if not is_valid:
+            return is_valid, error
+        if not is_valid_discord_webhook(config.get("webhook_url")):
+            return False, DISCORD_WEBHOOK_ERROR
+        return True, ""
+
     def _build_embed(self, message: AlertMessage) -> Dict[str, Any]:
         """Render an alert as a Discord embed with its text escaped and bounded.
 
@@ -54,6 +70,10 @@ class DiscordWebhookMethod(AlertMethod):
         metadata keys, which an authenticated caller of POST /api/notifications
         chooses, so they are escaped too. The footer is ECM's own source label,
         and Discord does not render markdown in footers.
+
+        Since GH #1026 every Discord destination, including the old shared
+        webhook, is sent through here, so this is the one place the escaping
+        has to hold.
         """
         embed: Dict[str, Any] = {
             "color": self.EMBED_COLORS.get(message.notification_type, 0x808080),
@@ -70,9 +90,11 @@ class DiscordWebhookMethod(AlertMethod):
         if message.source:
             embed["footer"] = {"text": f"Source: {message.source}"[:EMBED_FOOTER_LIMIT]}
 
+        # Discord rejects an empty field value, so blank values are left out
+        # rather than sent (GH #1026).
         fields = []
         for key, value in (message.metadata or {}).items():
-            if isinstance(value, (str, int, float, bool)):
+            if isinstance(value, (str, int, float, bool)) and str(value):
                 fields.append({
                     "name": escape_to_fit(key.replace("_", " ").title(), EMBED_FIELD_NAME_LIMIT),
                     "value": escape_to_fit(value, EMBED_FIELD_VALUE_LIMIT),
@@ -109,6 +131,11 @@ class DiscordWebhookMethod(AlertMethod):
         if not webhook_url:
             logger.error("[ALERTS-DISCORD] Discord method %s: No webhook URL configured", self.name)
             return False
+        # Rows written before the allowlist existed (or restored from an old
+        # backup) are re-checked here, so a non-Discord URL is never POSTed.
+        if not is_valid_discord_webhook(webhook_url):
+            logger.error("[ALERTS-DISCORD] Discord method %s: Webhook URL is not on an allowlisted Discord host", self.name)
+            return False
 
         embed = self._build_embed(message)
 
@@ -116,9 +143,11 @@ class DiscordWebhookMethod(AlertMethod):
         # account names), so the payload never allows a ping.
         payload: Dict[str, Any] = {"embeds": [embed], "allowed_mentions": no_mentions()}
 
-        # Add optional username and avatar
+        # A standard backup scrubs alert-method usernames to the redaction
+        # placeholder; a row restored from one posts under the webhook's own
+        # name rather than as "***REDACTED***".
         username = self.config.get("username")
-        if username:
+        if credential_is_present(username):
             payload["username"] = username
 
         avatar_url = self.config.get("avatar_url")
@@ -167,9 +196,8 @@ class DiscordWebhookMethod(AlertMethod):
             logger.debug("[ALERTS-DISCORD] Test failed: no webhook_url for %s", self.name)
             return False, "No webhook URL configured"
 
-        # Validate webhook URL format
-        if not webhook_url.startswith("https://discord.com/api/webhooks/") and \
-           not webhook_url.startswith("https://discordapp.com/api/webhooks/"):
+        # Validate webhook URL format (same allowlist as validate_config)
+        if not is_valid_discord_webhook(webhook_url):
             logger.debug("[ALERTS-DISCORD] Test failed: invalid webhook URL format for %s", self.name)
             return False, "Invalid Discord webhook URL format"
 
@@ -189,4 +217,12 @@ class DiscordWebhookMethod(AlertMethod):
             else:
                 return False, "Failed to send test message"
         except Exception as e:
-            return False, f"Error during test: {str(e)}"
+            # The exception text can carry the webhook URL, which is the
+            # secret (security review F3): fixed message out, scrubbed log.
+            from log_utils import redact_log_diagnostic
+
+            logger.warning(
+                "[ALERTS-DISCORD] Connection test for %s failed: %s: %s",
+                self.name, type(e).__name__, redact_log_diagnostic(str(e)),
+            )
+            return False, "Unexpected error while testing Discord; see the backend log"

@@ -13,6 +13,7 @@ import pytest
 
 from alert_methods import AlertMessage
 from alert_methods_discord import DiscordWebhookMethod
+from tests._alert_dispatch_harness import alert_dispatch  # noqa: F401 -- fixture
 
 FAKE_WEBHOOK = "https://discord.com/api/webhooks/" + "0000/" + "x" * 12
 HOSTILE = "@everyone <@123> <@&456> [x](http://evil)"
@@ -59,35 +60,44 @@ class TestDiscordAlertMethod:
         assert payload["embeds"][0]["description"] == f"Stream {HOSTILE_ESC} is down"
 
 
-class TestLegacyNotificationDiscord:
+class TestNotificationDispatchDiscord:
+    """``_dispatch_to_alert_channels`` used to post to the shared settings
+    webhook itself. Since GH #1026 it reaches Discord only through the alert
+    manager and ``DiscordWebhookMethod``, so this drives that real path: a
+    migrated shared webhook must still never ping, singly or in a digest."""
+
     @pytest.mark.asyncio
-    async def test_dispatch_payload_suppresses_mentions(self):
-        settings = MagicMock()
-        settings.is_discord_configured.return_value = True
-        settings.is_telegram_configured.return_value = False
-        settings.is_smtp_configured.return_value = False
-        settings.discord_webhook_url = FAKE_WEBHOOK
-        session = _mock_session()
+    async def test_dispatch_payload_suppresses_mentions(self, alert_dispatch):
+        alert_dispatch.add_discord(FAKE_WEBHOOK)
 
-        with patch("services.notification_service.get_settings", return_value=settings), \
-             patch("services.notification_service.get_session", side_effect=RuntimeError("no db")), \
-             patch("aiohttp.ClientSession", return_value=session):
-            from services.notification_service import _dispatch_to_alert_channels
-
-            results = await _dispatch_to_alert_channels(
-                title="M3U refresh failed",
-                message=f"Account {HOSTILE} returned an error",
-                notification_type="error",
-                source="test",
-                metadata=None,
-            )
+        results = await alert_dispatch.dispatch(
+            title="M3U refresh failed",
+            message=f"Account {HOSTILE} returned an error",
+            notification_type="error",
+            source="test",
+        )
 
         assert results["discord"] is True
-        session.post.assert_called_once()
-        assert session.post.call_args.args[0] == FAKE_WEBHOOK
-        payload = session.post.call_args.kwargs["json"]
+        assert alert_dispatch.outbox.urls() == [FAKE_WEBHOOK]
+        [payload] = alert_dispatch.outbox.payloads_to(FAKE_WEBHOOK)
         assert payload["allowed_mentions"] == {"parse": []}
-        assert f"Account {HOSTILE_ESC} returned an error" in payload["content"]
+        assert payload["embeds"][0]["description"] == f"Account {HOSTILE_ESC} returned an error"
+
+    @pytest.mark.asyncio
+    async def test_batched_digest_payload_suppresses_mentions(self, alert_dispatch):
+        alert_dispatch.add_discord(FAKE_WEBHOOK)
+        from services.notification_service import _dispatch_to_alert_channels
+
+        for i in range(3):
+            await _dispatch_to_alert_channels(
+                title=f"Refresh {i}", message=f"Account {HOSTILE}",
+                notification_type="error", source="test", metadata=None,
+            )
+        await alert_dispatch.flush()
+
+        [payload] = alert_dispatch.outbox.payloads_to(FAKE_WEBHOOK)
+        assert payload["allowed_mentions"] == {"parse": []}
+        assert "@everyone" not in payload["embeds"][0]["description"]
 
 
 class TestSettingsTestDiscord:

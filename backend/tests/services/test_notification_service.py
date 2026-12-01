@@ -6,10 +6,12 @@ Tests: create_notification_internal, update_notification_internal,
 Mocks: database sessions (via main.get_session), alert channel dispatch.
 """
 import json
+import re
 
 import pytest
 from unittest.mock import AsyncMock, MagicMock, patch
 
+from tests._alert_dispatch_harness import alert_dispatch  # noqa: F401 -- fixture
 from tests.conftest import closing_create_task_mock
 
 
@@ -306,17 +308,16 @@ class TestDispatchToAlertChannels:
     """Tests for _dispatch_to_alert_channels()."""
 
     @pytest.mark.asyncio
-    async def test_dispatch_skips_when_no_channels_configured(self):
-        """Does nothing when no alert channels are configured."""
+    async def test_dispatch_skips_when_no_channels_configured(self, test_session):
+        """Does nothing when no SMTP server and no alert method is configured."""
         mock_settings = MagicMock()
-        mock_settings.is_discord_configured.return_value = False
-        mock_settings.is_telegram_configured.return_value = False
         mock_settings.is_smtp_configured.return_value = False
 
-        with patch("services.notification_service.get_settings", return_value=mock_settings):
+        with patch("services.notification_service.get_settings", return_value=mock_settings), \
+             patch("services.notification_service.get_session", return_value=test_session), \
+             patch("alert_methods.send_alert", new_callable=AsyncMock) as send:
             from services.notification_service import _dispatch_to_alert_channels
 
-            # Should not raise
             results = await _dispatch_to_alert_channels(
                 title="Test",
                 message="Hello",
@@ -324,33 +325,34 @@ class TestDispatchToAlertChannels:
                 source="test",
                 metadata=None,
             )
-        assert results["email"] is None
-        assert results["discord"] is None
-        assert results["telegram"] is None
+        send.assert_not_awaited()
+        assert results == {"email": None, "discord": None, "telegram": None, "ntfy": None}
+
+    @staticmethod
+    def _add_method(test_session, method_type, config, enabled=True):
+        from models import AlertMethod
+        test_session.add(AlertMethod(
+            name=method_type.title(),
+            method_type=method_type,
+            enabled=enabled,
+            config=json.dumps(config),
+        ))
+        test_session.commit()
 
     @pytest.mark.asyncio
-    async def test_dispatch_sends_to_discord(self):
-        """Sends to Discord when configured."""
+    async def test_dispatch_queues_discord_and_telegram_methods(self, test_session):
+        """GH #1026: Discord and Telegram are alert methods, so they are queued
+        through the alert manager (which applies each row's filters) instead
+        of being posted directly from shared settings."""
         mock_settings = MagicMock()
-        mock_settings.is_discord_configured.return_value = True
-        mock_settings.is_telegram_configured.return_value = False
         mock_settings.is_smtp_configured.return_value = False
-        mock_settings.discord_webhook_url = "https://discord.com/api/webhooks/test"
-
-        # Mock the aiohttp session
-        mock_response = AsyncMock()
-        mock_response.status = 204
-        mock_session_ctx = AsyncMock()
-        mock_session_ctx.__aenter__ = AsyncMock(return_value=mock_response)
-        mock_session_ctx.__aexit__ = AsyncMock(return_value=False)
-
-        mock_aiohttp_session = MagicMock()
-        mock_aiohttp_session.post.return_value = mock_session_ctx
-        mock_aiohttp_session.__aenter__ = AsyncMock(return_value=mock_aiohttp_session)
-        mock_aiohttp_session.__aexit__ = AsyncMock(return_value=False)
+        self._add_method(test_session, "discord", {"webhook_url": "https://discord.com/api/webhooks/1/x"})
+        self._add_method(test_session, "telegram", {"bot_token": "1:" + "x", "chat_id": "-1"})
 
         with patch("services.notification_service.get_settings", return_value=mock_settings), \
-             patch("aiohttp.ClientSession", return_value=mock_aiohttp_session):
+             patch("services.notification_service.get_session", return_value=test_session), \
+             patch("alert_methods.send_alert", new_callable=AsyncMock) as send, \
+             patch("aiohttp.ClientSession") as direct_http:
             from services.notification_service import _dispatch_to_alert_channels
 
             results = await _dispatch_to_alert_channels(
@@ -358,65 +360,39 @@ class TestDispatchToAlertChannels:
                 message="Hello World",
                 notification_type="success",
                 source="test",
-                metadata=None,
+                metadata={"task_name": "EPG Refresh", "duration_seconds": 12.5},
+                alert_category="task_results",
             )
 
-        # Verify Discord was called
-        mock_aiohttp_session.post.assert_called_once()
-        call_args = mock_aiohttp_session.post.call_args
-        assert call_args[0][0] == "https://discord.com/api/webhooks/test"
+        direct_http.assert_not_called()
+        send.assert_awaited_once()
+        kwargs = send.await_args.kwargs
+        assert kwargs["channel_settings"] == {
+            "send_to_email": False,
+            "send_to_discord": True,
+            "send_to_telegram": True,
+            "send_to_ntfy": False,
+        }
+        assert kwargs["alert_category"] == "task_results"
+        # Task metadata travels with the alert; the methods render it.
+        assert kwargs["metadata"] == {"task_name": "EPG Refresh", "duration_seconds": 12.5}
         assert results["discord"] is True
-
-    @pytest.mark.asyncio
-    async def test_dispatch_sends_to_telegram(self):
-        """Sends to Telegram when configured."""
-        mock_settings = MagicMock()
-        mock_settings.is_discord_configured.return_value = False
-        mock_settings.is_telegram_configured.return_value = True
-        mock_settings.is_smtp_configured.return_value = False
-        mock_settings.telegram_bot_token = "bot123"
-        mock_settings.telegram_chat_id = "chat456"
-
-        mock_response = AsyncMock()
-        mock_response.status = 200
-        mock_session_ctx = AsyncMock()
-        mock_session_ctx.__aenter__ = AsyncMock(return_value=mock_response)
-        mock_session_ctx.__aexit__ = AsyncMock(return_value=False)
-
-        mock_aiohttp_session = MagicMock()
-        mock_aiohttp_session.post.return_value = mock_session_ctx
-        mock_aiohttp_session.__aenter__ = AsyncMock(return_value=mock_aiohttp_session)
-        mock_aiohttp_session.__aexit__ = AsyncMock(return_value=False)
-
-        with patch("services.notification_service.get_settings", return_value=mock_settings), \
-             patch("aiohttp.ClientSession", return_value=mock_aiohttp_session):
-            from services.notification_service import _dispatch_to_alert_channels
-
-            results = await _dispatch_to_alert_channels(
-                title="Test",
-                message="Hello",
-                notification_type="info",
-                source="test",
-                metadata=None,
-            )
-
-        mock_aiohttp_session.post.assert_called_once()
-        call_args = mock_aiohttp_session.post.call_args
-        assert "bot123" in call_args[0][0]
         assert results["telegram"] is True
 
     @pytest.mark.asyncio
-    async def test_dispatch_respects_channel_settings(self):
-        """channel_settings can disable specific channels."""
+    async def test_dispatch_respects_channel_settings(self, test_session):
+        """Per-task toggles switch a whole method type off: with Discord and
+        Telegram disabled for the task, nothing is queued for them."""
         mock_settings = MagicMock()
-        mock_settings.is_discord_configured.return_value = True
-        mock_settings.is_telegram_configured.return_value = True
         mock_settings.is_smtp_configured.return_value = False
+        self._add_method(test_session, "discord", {"webhook_url": "https://discord.com/api/webhooks/1/x"})
+        self._add_method(test_session, "telegram", {"bot_token": "1:" + "x", "chat_id": "-1"})
 
-        with patch("services.notification_service.get_settings", return_value=mock_settings):
+        with patch("services.notification_service.get_settings", return_value=mock_settings), \
+             patch("services.notification_service.get_session", return_value=test_session), \
+             patch("alert_methods.send_alert", new_callable=AsyncMock) as send:
             from services.notification_service import _dispatch_to_alert_channels
 
-            # Disable both discord and telegram via channel_settings
             results = await _dispatch_to_alert_channels(
                 title="Test",
                 message="Hello",
@@ -424,61 +400,49 @@ class TestDispatchToAlertChannels:
                 source="test",
                 metadata=None,
                 channel_settings={
+                    "send_to_email": False,
                     "send_to_discord": False,
                     "send_to_telegram": False,
                 },
             )
 
-        # Neither should have been called since channels are disabled
-        # (no aiohttp.ClientSession should have been created)
+        send.assert_not_awaited()
         assert results["discord"] is None
         assert results["telegram"] is None
 
     @pytest.mark.asyncio
-    async def test_dispatch_includes_metadata_in_message(self):
-        """Metadata fields (task_name, duration) are included in alert message."""
+    async def test_dispatch_skips_types_without_an_enabled_method(self, test_session):
+        """A per-task Discord toggle with no enabled Discord method queues
+        nothing for Discord (and reports it as not attempted)."""
         mock_settings = MagicMock()
-        mock_settings.is_discord_configured.return_value = True
-        mock_settings.is_telegram_configured.return_value = False
         mock_settings.is_smtp_configured.return_value = False
-        mock_settings.discord_webhook_url = "https://discord.com/api/webhooks/test"
-
-        mock_response = AsyncMock()
-        mock_response.status = 204
-        mock_session_ctx = AsyncMock()
-        mock_session_ctx.__aenter__ = AsyncMock(return_value=mock_response)
-        mock_session_ctx.__aexit__ = AsyncMock(return_value=False)
-
-        mock_aiohttp_session = MagicMock()
-        mock_aiohttp_session.post.return_value = mock_session_ctx
-        mock_aiohttp_session.__aenter__ = AsyncMock(return_value=mock_aiohttp_session)
-        mock_aiohttp_session.__aexit__ = AsyncMock(return_value=False)
+        self._add_method(test_session, "discord", {"webhook_url": "https://discord.com/api/webhooks/1/x"}, enabled=False)
+        self._add_method(test_session, "telegram", {"bot_token": "1:" + "x", "chat_id": "-1"})
 
         with patch("services.notification_service.get_settings", return_value=mock_settings), \
-             patch("aiohttp.ClientSession", return_value=mock_aiohttp_session):
+             patch("services.notification_service.get_session", return_value=test_session), \
+             patch("alert_methods.send_alert", new_callable=AsyncMock) as send:
             from services.notification_service import _dispatch_to_alert_channels
 
             results = await _dispatch_to_alert_channels(
-                title="Task Complete",
-                message="EPG refresh done",
-                notification_type="success",
-                source="task",
-                metadata={"task_name": "EPG Refresh", "duration_seconds": 12.5},
+                title="Test",
+                message="Hello",
+                notification_type="info",
+                source="test",
+                metadata=None,
+                channel_settings={"send_to_email": False, "send_to_discord": True, "send_to_telegram": True},
             )
 
-        call_args = mock_aiohttp_session.post.call_args
-        payload = call_args[1]["json"]
-        assert "EPG Refresh" in payload["content"]
-        assert "12.5" in payload["content"]
-        assert results["discord"] is True
+        assert send.await_args.kwargs["channel_settings"]["send_to_discord"] is False
+        assert send.await_args.kwargs["channel_settings"]["send_to_telegram"] is True
+        assert results["discord"] is None
+        assert results["telegram"] is True
 
     @pytest.mark.asyncio
     async def test_dispatch_queues_email_via_alert_methods_when_smtp_method_configured(self, test_session):
         """Queues an SMTP alert method when email is enabled and SMTP is configured."""
         # Shared SMTP is configured, but delivery uses Alert Methods for recipients.
         mock_settings = MagicMock()
-        mock_settings.is_discord_configured.return_value = False
-        mock_settings.is_telegram_configured.return_value = False
         mock_settings.is_smtp_configured.return_value = True
 
         # Create an enabled SMTP alert method in the DB (recipients live in its config).
@@ -531,8 +495,6 @@ class TestDispatchToAlertChannels:
     async def test_dispatch_email_returns_false_when_smtp_not_configured(self):
         """Email branch returns False when shared SMTP settings are not configured."""
         mock_settings = MagicMock()
-        mock_settings.is_discord_configured.return_value = False
-        mock_settings.is_telegram_configured.return_value = False
         mock_settings.is_smtp_configured.return_value = False
 
         with patch("services.notification_service.get_settings", return_value=mock_settings), \
@@ -555,8 +517,6 @@ class TestDispatchToAlertChannels:
     async def test_dispatch_email_returns_false_when_no_enabled_smtp_method(self, test_session):
         """Email branch returns False when no enabled SMTP method exists."""
         mock_settings = MagicMock()
-        mock_settings.is_discord_configured.return_value = False
-        mock_settings.is_telegram_configured.return_value = False
         mock_settings.is_smtp_configured.return_value = True
 
         with patch("services.notification_service.get_settings", return_value=mock_settings), \
@@ -580,8 +540,6 @@ class TestDispatchToAlertChannels:
     async def test_dispatch_email_returns_false_when_send_alert_raises(self, test_session):
         """Email branch returns False when alert-method dispatch raises."""
         mock_settings = MagicMock()
-        mock_settings.is_discord_configured.return_value = False
-        mock_settings.is_telegram_configured.return_value = False
         mock_settings.is_smtp_configured.return_value = True
 
         from models import AlertMethod
@@ -619,8 +577,6 @@ class TestDispatchToAlertChannels:
     async def test_dispatch_ntfy_only_configuration_queues_generic_alert(self, test_session):
         """An enabled ntfy method bypasses legacy global-channel early returns."""
         mock_settings = MagicMock()
-        mock_settings.is_discord_configured.return_value = False
-        mock_settings.is_telegram_configured.return_value = False
         mock_settings.is_smtp_configured.return_value = False
 
         from models import AlertMethod
@@ -662,8 +618,6 @@ class TestDispatchToAlertChannels:
     @pytest.mark.asyncio
     async def test_dispatch_generic_selection_prevents_smtp_ntfy_duplicates(self, test_session):
         mock_settings = MagicMock()
-        mock_settings.is_discord_configured.return_value = False
-        mock_settings.is_telegram_configured.return_value = False
         mock_settings.is_smtp_configured.return_value = True
 
         from models import AlertMethod
@@ -693,8 +647,6 @@ class TestDispatchToAlertChannels:
     @pytest.mark.asyncio
     async def test_dispatch_skips_disabled_ntfy_method(self, test_session):
         mock_settings = MagicMock()
-        mock_settings.is_discord_configured.return_value = False
-        mock_settings.is_telegram_configured.return_value = False
         mock_settings.is_smtp_configured.return_value = False
 
         from models import AlertMethod
@@ -716,8 +668,6 @@ class TestDispatchToAlertChannels:
     @pytest.mark.asyncio
     async def test_dispatch_ntfy_exception_is_contained(self, test_session):
         mock_settings = MagicMock()
-        mock_settings.is_discord_configured.return_value = False
-        mock_settings.is_telegram_configured.return_value = False
         mock_settings.is_smtp_configured.return_value = False
 
         from models import AlertMethod
@@ -740,82 +690,127 @@ class TestDispatchTelegramHtmlEscaping:
     """bead j28qs: the Telegram HTML payload must escape interpolated values.
 
     Unescaped <, > or & makes Telegram reject the sendMessage call, silently
-    losing the alert. Markup the code adds itself (<b>) must stay markup.
+    losing the alert. Markup the code adds itself (<b>, <i>) must stay markup.
+
+    Since GH #1026 the shared bot is a Telegram alert-method row and these
+    drive the real path: ``_dispatch_to_alert_channels`` -> alert manager ->
+    ``TelegramBotMethod``, with only aiohttp recorded
+    (tests/_alert_dispatch_harness.py). Before that they called the removed
+    direct-send branch with a mocked settings object.
     """
 
-    @staticmethod
-    def _telegram_session():
-        mock_response = AsyncMock()
-        mock_response.status = 200
-        mock_session_ctx = AsyncMock()
-        mock_session_ctx.__aenter__ = AsyncMock(return_value=mock_response)
-        mock_session_ctx.__aexit__ = AsyncMock(return_value=False)
-        session = MagicMock()
-        session.post.return_value = mock_session_ctx
-        session.__aenter__ = AsyncMock(return_value=session)
-        session.__aexit__ = AsyncMock(return_value=False)
-        return session
+    # The tags TelegramBotMethod writes itself. Anything else in the text is
+    # unescaped input, and Telegram rejects the whole sendMessage call.
+    _OWN_TAGS = {"<b>", "</b>", "<i>", "</i>"}
+
+    @classmethod
+    def _assert_only_own_markup(cls, text):
+        stray = [tag for tag in re.findall(r"<[^>]*>", text) if tag not in cls._OWN_TAGS]
+        assert stray == [], f"unescaped markup would make Telegram drop the message: {stray}"
 
     @staticmethod
-    def _settings():
-        s = MagicMock()
-        s.is_discord_configured.return_value = False
-        s.is_telegram_configured.return_value = True
-        s.is_smtp_configured.return_value = False
-        s.telegram_bot_token = "tok"
-        s.telegram_chat_id = "123"
-        return s
+    def _body(text):
+        """The text without its timestamp footer (the last paragraph)."""
+        body, footer = text.rsplit("\n\n", 1)
+        assert footer.startswith("<i>") and footer.endswith(" UTC</i>")
+        return body
 
     @pytest.mark.asyncio
-    async def test_title_message_and_metadata_are_escaped(self):
-        session = self._telegram_session()
-        with patch("services.notification_service.get_settings", return_value=self._settings()), \
-             patch("aiohttp.ClientSession", return_value=session):
-            from services.notification_service import _dispatch_to_alert_channels
+    async def test_title_message_and_metadata_are_escaped(self, alert_dispatch):
+        alert_dispatch.add_telegram()
 
-            results = await _dispatch_to_alert_channels(
-                title="Sports & Entertainment <down>",
-                message="Stream a<b & c>d failed",
-                notification_type="error",
-                source="test",
-                metadata={"task_name": "Probe <all> & more", "duration_seconds": 1.25},
-            )
-
-        assert results["telegram"] is True
-        payload = session.post.call_args.kwargs["json"]
-        assert payload["parse_mode"] == "HTML"
-        assert payload["text"] == (
-            "❌ <b>Sports &amp; Entertainment &lt;down&gt;</b>\n\n"
-            "Stream a&lt;b &amp; c&gt;d failed"
-            "\n\n<b>Task:</b> Probe &lt;all&gt; &amp; more"
-            "\n<b>Duration:</b> 1.2s"
+        results = await alert_dispatch.dispatch(
+            title="Sports & Entertainment <down>",
+            message="Stream a<b & c>d failed",
+            notification_type="error",
+            source="test",
+            metadata={"task_name": "Probe <all> & more", "duration_seconds": 1.25},
         )
 
-    @pytest.mark.asyncio
-    async def test_plain_text_is_unchanged(self):
-        session = self._telegram_session()
-        with patch("services.notification_service.get_settings", return_value=self._settings()), \
-             patch("aiohttp.ClientSession", return_value=session):
-            from services.notification_service import _dispatch_to_alert_channels
-
-            await _dispatch_to_alert_channels(
-                title="Hello", message="World", notification_type="info",
-                source="test", metadata=None,
-            )
-
-        assert session.post.call_args.kwargs["json"]["text"] == "ℹ️ <b>Hello</b>\n\nWorld"
+        assert results["telegram"] is True
+        [payload] = alert_dispatch.outbox.telegram_payloads()
+        assert payload["parse_mode"] == "HTML"
+        assert self._body(payload["text"]) == (
+            "❌ <b>Sports &amp; Entertainment &lt;down&gt;</b>\n\n"
+            "Stream a&lt;b &amp; c&gt;d failed"
+            "\n\n<b>Task Name:</b> Probe &lt;all&gt; &amp; more"
+            "\n<b>Duration Seconds:</b> 1.25"
+        )
+        self._assert_only_own_markup(payload["text"])
 
     @pytest.mark.asyncio
-    async def test_non_string_task_name_does_not_raise(self):
-        session = self._telegram_session()
-        with patch("services.notification_service.get_settings", return_value=self._settings()), \
-             patch("aiohttp.ClientSession", return_value=session):
-            from services.notification_service import _dispatch_to_alert_channels
+    async def test_plain_text_is_unchanged(self, alert_dispatch):
+        alert_dispatch.add_telegram()
 
-            results = await _dispatch_to_alert_channels(
-                title="T", message="M", notification_type="info",
-                source="test", metadata={"task_name": 42},
-            )
+        await alert_dispatch.dispatch(
+            title="Hello", message="World", notification_type="info", source="test",
+        )
+
+        [payload] = alert_dispatch.outbox.telegram_payloads()
+        assert self._body(payload["text"]) == "ℹ️ <b>Hello</b>\n\nWorld"
+
+    @pytest.mark.asyncio
+    async def test_non_string_task_name_does_not_raise(self, alert_dispatch):
+        alert_dispatch.add_telegram()
+
+        results = await alert_dispatch.dispatch(
+            title="T", message="M", notification_type="info",
+            source="test", metadata={"task_name": 42},
+        )
 
         assert results["telegram"] is True
-        assert session.post.call_args.kwargs["json"]["text"].endswith("<b>Task:</b> 42")
+        [payload] = alert_dispatch.outbox.telegram_payloads()
+        assert self._body(payload["text"]).endswith("<b>Task Name:</b> 42")
+
+    @pytest.mark.asyncio
+    async def test_metadata_label_is_escaped(self, alert_dispatch):
+        """#1027 review finding 5: the label comes from a metadata KEY, which
+        an authenticated caller of POST /api/notifications chooses. It went
+        into the HTML unescaped."""
+        alert_dispatch.add_telegram()
+
+        await alert_dispatch.notify(
+            notification_type="warning", title="T", message="M", source="api",
+            metadata={"K<I>Ey": "v<1>", "a&b": "c"},
+        )
+
+        [payload] = alert_dispatch.outbox.telegram_payloads()
+        self._assert_only_own_markup(payload["text"])
+        body = self._body(payload["text"])
+        assert "<b>K&lt;I&gt;Ey:</b> v&lt;1&gt;" in body
+        assert "<b>A&amp;B:</b> c" in body
+
+    @pytest.mark.asyncio
+    async def test_bad_metadata_key_does_not_drop_a_batched_digest(self, alert_dispatch):
+        """Three alerts in one digest window, one carrying the hostile key:
+        one sendMessage whose text Telegram can parse, naming all three."""
+        alert_dispatch.add_telegram()
+        from services.notification_service import _dispatch_to_alert_channels
+
+        for i, metadata in enumerate([None, {"K<I>Ey": "<x>"}, {"task_name": "ok"}]):
+            await _dispatch_to_alert_channels(
+                title=f"Alert {i}", message=f"body {i} <&>", notification_type="error",
+                source="test", metadata=metadata,
+            )
+        await alert_dispatch.flush()
+
+        [payload] = alert_dispatch.outbox.telegram_payloads()
+        self._assert_only_own_markup(payload["text"])
+        for i in range(3):
+            assert f"Alert {i}: body {i} &lt;&amp;&gt;" in payload["text"]
+
+    @pytest.mark.asyncio
+    async def test_markdown_mode_escapes_metadata_label(self, alert_dispatch):
+        alert_dispatch.add_method(
+            "telegram",
+            {"bot_token": "123456789:" + "AAEabcdefghijklmno" + "pqrstuvwxyz012345",
+             "chat_id": "-1001", "parse_mode": "MarkdownV2"},
+        )
+
+        await alert_dispatch.dispatch(
+            title="T", message="M", notification_type="error", source="test",
+            metadata={"a*b[c]": "v"},
+        )
+
+        [payload] = alert_dispatch.outbox.telegram_payloads()
+        assert "*A\\*B\\[C\\]:* v" in payload["text"]

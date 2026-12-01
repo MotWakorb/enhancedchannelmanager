@@ -18,6 +18,23 @@ from alert_methods import (
     _method_registry,
 )
 
+@pytest.fixture(autouse=True)
+def _restore_method_registry():
+    """Put the global method registry back after each test.
+
+    Several tests here call ``_method_registry.clear()``. A method module
+    registers its class once, at first import, so a cleared registry stayed
+    empty for every later test file in the same process: with the shipped
+    method modules already imported (GH #1026 tests import all four at
+    collection), a router suite run after this one found no ``smtp`` or
+    ``ntfy`` type.
+    """
+    saved = dict(_method_registry)
+    yield
+    _method_registry.clear()
+    _method_registry.update(saved)
+
+
 # Type used by probe_failures threshold tests. Other tests call ``_method_registry.clear()``;
 # importing SMTP does not repopulate the registry, so these tests register their own stub.
 _PROBE_FAILURES_THRESHOLD_TEST_TYPE = "probe_failures_threshold_test"

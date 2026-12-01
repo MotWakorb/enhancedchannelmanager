@@ -121,7 +121,12 @@ class EntityType(str, Enum):
     # ``categories/settings.yaml`` had no importer at all. Same report-only,
     # never-ledgered shape as SETTINGS.
     ECM_SETTINGS = "ecm_settings"
-    USER = "user"                          # …-l1p4p (crown-jewel, opt-in)
+    # ECM's OWN alert methods (#1027 review finding 3): the Discord, Telegram,
+    # email and ntfy destinations. Since GH #1026 the shared Discord webhook and
+    # Telegram bot are rows here instead of settings.json fields. ECM-local like
+    # ECM_SETTINGS: written to journal.db, never ledgered, never synced.
+    ALERT_METHOD = "alert_method"
+    USER = "user"                        # …-l1p4p (crown-jewel, opt-in)
     LOGO = "logo"                          # …-0i2vt.15 (streaming upload; 3-tier match)
 
 
