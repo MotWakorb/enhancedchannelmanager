@@ -13,6 +13,7 @@ from pydantic import BaseModel, model_validator
 from auth import ResolveIsAdminIfEnabled, ResolveIsMcpServicePrincipalIfEnabled
 from database import get_session
 from dispatcharr_client import get_client
+from log_utils import redact_exception, redact_exception_text
 
 logger = logging.getLogger(__name__)
 
@@ -459,7 +460,7 @@ async def get_engine_status():
         engine = get_engine()
         return engine.get_status()
     except Exception as e:
-        logger.exception("[TASKS] Failed to get engine status: %s", e)
+        logger.error("[TASKS] Failed to get engine status: %s", redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -473,7 +474,7 @@ async def get_all_task_history(limit: int = 100, offset: int = 0):
         history = engine.get_task_history(task_id=None, limit=limit, offset=offset)
         return {"history": history}
     except Exception as e:
-        logger.exception("[TASKS] Failed to get all task history: %s", e)
+        logger.error("[TASKS] Failed to get all task history: %s", redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -567,7 +568,7 @@ async def list_tasks():
         )
         return {"tasks": tasks}
     except Exception as e:
-        logger.exception("[TASKS] Failed to list tasks: %s", e)
+        logger.error("[TASKS] Failed to list tasks: %s", redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -640,7 +641,7 @@ async def get_task(task_id: str):
     except HTTPException:
         raise
     except Exception as e:
-        logger.exception("[TASKS] Failed to get task %s: %s", task_id, e)
+        logger.error("[TASKS] Failed to get task %s: %s", task_id, redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -701,7 +702,7 @@ async def update_task(
     except ValueError as e:
         raise HTTPException(status_code=422, detail=str(e)) from e
     except Exception as e:
-        logger.exception("[TASKS] Failed to update task %s: %s", task_id, e)
+        logger.error("[TASKS] Failed to update task %s: %s", task_id, redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -718,7 +719,7 @@ def _validate_run_parameters(task_id: str, parameters: Optional[dict]) -> None:
             logger.error(
                 "[TASKS] Cannot validate privileged task run parameters for %s: %s",
                 task_id,
-                e,
+                redact_exception_text(e),
             )
             raise HTTPException(
                 status_code=503,
@@ -727,7 +728,10 @@ def _validate_run_parameters(task_id: str, parameters: Optional[dict]) -> None:
                     "task registry is unavailable"
                 ),
             ) from e
-        logger.debug("[TASKS] Could not validate run parameters for %s: %s", task_id, e)
+        logger.debug(
+            "[TASKS] Could not validate run parameters for %s: %s",
+            task_id, redact_exception_text(e),
+        )
         return
     # An unregistered task (task_class None) is not refused here: the engine
     # resolves its instance from the same registry and returns 404 without
@@ -785,7 +789,7 @@ async def run_task(
     except HTTPException:
         raise
     except Exception as e:
-        logger.exception("[TASKS] Failed to run task %s: %s", task_id, e)
+        logger.error("[TASKS] Failed to run task %s: %s", task_id, redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -818,7 +822,7 @@ async def cancel_task(
     except HTTPException:
         raise
     except Exception as e:
-        logger.exception("[TASKS] Failed to cancel task %s: %s", task_id, e)
+        logger.error("[TASKS] Failed to cancel task %s: %s", task_id, redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -832,7 +836,9 @@ async def get_task_history(task_id: str, limit: int = 50, offset: int = 0):
         history = engine.get_task_history(task_id=task_id, limit=limit, offset=offset)
         return {"history": history}
     except Exception as e:
-        logger.exception("[TASKS] Failed to get history for task %s: %s", task_id, e)
+        logger.error(
+            "[TASKS] Failed to get history for task %s: %s", task_id, redact_exception(e)
+        )
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -846,7 +852,9 @@ def _run_parameter_schema(task_id: str) -> Optional[dict]:
         from task_registry import get_registry
         task_class = get_registry().get_task_class(task_id)
     except Exception as e:  # pragma: no cover — registry lookup is best-effort
-        logger.debug("[TASKS] Could not read run parameters for %s: %s", task_id, e)
+        logger.debug(
+            "[TASKS] Could not read run parameters for %s: %s", task_id, redact_exception_text(e)
+        )
         return None
     schema = getattr(task_class, "run_parameter_schema", None) if task_class else None
     if not schema or not schema.get("parameters"):
@@ -860,7 +868,10 @@ def _schedule_parameter_schema(task_id: str) -> Optional[dict]:
         from task_registry import get_registry
         task_class = get_registry().get_task_class(task_id)
     except Exception as e:  # pragma: no cover - registry lookup is best-effort
-        logger.debug("[TASKS] Could not read schedule parameters for %s: %s", task_id, e)
+        logger.debug(
+            "[TASKS] Could not read schedule parameters for %s: %s",
+            task_id, redact_exception_text(e),
+        )
         return None
     schema = (
         getattr(task_class, "schedule_parameter_schema", None)
@@ -893,7 +904,7 @@ def _validate_schedule_parameters(task_id: str, parameters: Optional[dict]) -> N
             logger.error(
                 "[TASKS] Cannot validate privileged task schedule for %s: %s",
                 task_id,
-                e,
+                redact_exception_text(e),
             )
             raise HTTPException(
                 status_code=503,
@@ -902,7 +913,10 @@ def _validate_schedule_parameters(task_id: str, parameters: Optional[dict]) -> N
                     "task registry is unavailable"
                 ),
             ) from e
-        logger.debug("[TASKS] Could not validate schedule parameters for %s: %s", task_id, e)
+        logger.debug(
+            "[TASKS] Could not validate schedule parameters for %s: %s",
+            task_id, redact_exception_text(e),
+        )
         return
     if task_class is None and is_privileged_task_id(task_id):
         raise HTTPException(
@@ -1002,7 +1016,7 @@ async def get_cron_presets():
         from cron_parser import get_preset_list
         return {"presets": get_preset_list()}
     except Exception as e:
-        logger.exception("[TASKS] Failed to get cron presets: %s", e)
+        logger.error("[TASKS] Failed to get cron presets: %s", redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -1030,7 +1044,7 @@ async def validate_cron(request: CronValidateRequest):
             "next_runs": [t.isoformat() + "Z" for t in next_times],
         }
     except Exception as e:
-        logger.exception("[TASKS] Failed to validate cron expression: %s", e)
+        logger.error("[TASKS] Failed to validate cron expression: %s", redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -1063,7 +1077,10 @@ async def list_task_schedules(task_id: str):
                     client = get_client()
                     current_groups_data = await client.get_channel_groups()
                 except Exception as e:
-                    logger.debug("[TASKS] Could not fetch current groups for validation: %s", e)
+                    logger.debug(
+                        "[TASKS] Could not fetch current groups for validation: %s",
+                        redact_exception_text(e),
+                    )
 
             result = []
             schedules_fixed = False
@@ -1135,7 +1152,9 @@ async def list_task_schedules(task_id: str):
     except HTTPException:
         raise
     except Exception as e:
-        logger.exception("[TASKS] Failed to list schedules for task %s: %s", task_id, e)
+        logger.error(
+            "[TASKS] Failed to list schedules for task %s: %s", task_id, redact_exception(e)
+        )
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -1231,7 +1250,9 @@ async def create_task_schedule(
     except HTTPException:
         raise
     except Exception as e:
-        logger.exception("[TASKS] Failed to create schedule for task %s: %s", task_id, e)
+        logger.error(
+            "[TASKS] Failed to create schedule for task %s: %s", task_id, redact_exception(e)
+        )
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -1369,7 +1390,10 @@ async def update_task_schedule(
     except HTTPException:
         raise
     except Exception as e:
-        logger.exception("[TASKS] Failed to update schedule %s for task %s: %s", schedule_id, task_id, e)
+        logger.error(
+            "[TASKS] Failed to update schedule %s for task %s: %s",
+            schedule_id, task_id, redact_exception(e),
+        )
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -1410,7 +1434,10 @@ async def delete_task_schedule(
     except HTTPException:
         raise
     except Exception as e:
-        logger.exception("[TASKS] Failed to delete schedule %s for task %s: %s", schedule_id, task_id, e)
+        logger.error(
+            "[TASKS] Failed to delete schedule %s for task %s: %s",
+            schedule_id, task_id, redact_exception(e),
+        )
         raise HTTPException(status_code=500, detail="Internal server error")
 
 

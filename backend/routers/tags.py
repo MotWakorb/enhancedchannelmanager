@@ -14,7 +14,7 @@ from pydantic import BaseModel, Field
 
 from auth import RequireAdminIfEnabled
 from database import get_session
-from log_utils import redact_exception, redact_log_diagnostic
+from log_utils import redact_exception, redact_exception_text
 from yaml_safety import (
     IMPORT_MAX_CHARS,
     IMPORT_MAX_NODES,
@@ -86,7 +86,7 @@ async def list_tag_groups():
         finally:
             session.close()
     except Exception as e:
-        logger.exception("[TAGS] Failed to list tag groups")
+        logger.error("[TAGS] Failed to list tag groups: %s", redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -118,7 +118,7 @@ async def create_tag_group(request: CreateTagGroupRequest, _admin=RequireAdminIf
     except HTTPException:
         raise
     except Exception as e:
-        logger.exception("[TAGS] Failed to create tag group")
+        logger.error("[TAGS] Failed to create tag group: %s", redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -140,7 +140,7 @@ async def get_tag_group(group_id: int):
     except HTTPException:
         raise
     except Exception as e:
-        logger.exception("[TAGS] Failed to get tag group %s", group_id)
+        logger.error("[TAGS] Failed to get tag group %s: %s", group_id, redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -184,7 +184,7 @@ async def update_tag_group(
     except HTTPException:
         raise
     except Exception as e:
-        logger.exception("[TAGS] Failed to update tag group %s", group_id)
+        logger.error("[TAGS] Failed to update tag group %s: %s", group_id, redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -217,7 +217,7 @@ async def delete_tag_group(group_id: int, _admin=RequireAdminIfEnabled):
     except HTTPException:
         raise
     except Exception as e:
-        logger.exception("[TAGS] Failed to delete tag group %s", group_id)
+        logger.error("[TAGS] Failed to delete tag group %s: %s", group_id, redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -280,7 +280,9 @@ async def add_tags_to_group(
     except HTTPException:
         raise
     except Exception as e:
-        logger.exception("[TAGS] Failed to add tags to group %s", group_id)
+        logger.error(
+            "[TAGS] Failed to add tags to group %s: %s", group_id, redact_exception(e)
+        )
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -319,7 +321,7 @@ async def update_tag(
     except HTTPException:
         raise
     except Exception as e:
-        logger.exception("[TAGS] Failed to update tag %s", tag_id)
+        logger.error("[TAGS] Failed to update tag %s: %s", tag_id, redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -355,7 +357,7 @@ async def delete_tag(group_id: int, tag_id: int, _admin=RequireAdminIfEnabled):
     except HTTPException:
         raise
     except Exception as e:
-        logger.exception("[TAGS] Failed to delete tag %s", tag_id)
+        logger.error("[TAGS] Failed to delete tag %s: %s", tag_id, redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -408,7 +410,7 @@ async def test_tags(request: TestTagsRequest):
     except HTTPException:
         raise
     except Exception as e:
-        logger.exception("[TAGS] Failed to test tags")
+        logger.error("[TAGS] Failed to test tags: %s", redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -460,7 +462,7 @@ async def export_tags():
         finally:
             session.close()
     except Exception as e:
-        logger.exception("[TAGS] Failed to export tags")
+        logger.error("[TAGS] Failed to export tags: %s", redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -480,7 +482,7 @@ async def import_tags(request: ImportTagsRequest, _admin=RequireAdminIfEnabled):
             safe_load_bounded, request.yaml_content, max_nodes=IMPORT_MAX_NODES
         )
     except YamlSafetyError as e:
-        logger.warning("[TAGS] Import refused: %s", redact_log_diagnostic(str(e)))
+        logger.warning("[TAGS] Import refused: %s", redact_exception_text(e))
         raise HTTPException(status_code=400, detail=limit_message("Tag import", "import", e))
     except yaml.YAMLError as e:
         # Problem plus line and column only: the quoted snippet can carry a

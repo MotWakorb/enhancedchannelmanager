@@ -53,6 +53,28 @@ GUARDED_MODULES = sorted([
     # ``logger.exception("Task error")`` was the line a failing task reaches.
     "task_scheduler.py",
     "database.py",
+    # f88y3.15 slice B1: the five routers with the most hits under the
+    # widened guard (SEC-7).
+    "routers/epg.py",
+    "routers/tasks.py",
+    "routers/stats.py",
+    "routers/normalization.py",
+    "routers/channel_groups.py",
+    # f88y3.15 slice B2: the other 14 routers SEC-7 reported (132 hits).
+    "routers/stream_stats.py",
+    "routers/settings.py",
+    "routers/channel_merges.py",
+    "routers/event_sync_reviews.py",
+    "routers/tags.py",
+    "routers/cloud_targets.py",
+    "routers/profiles.py",
+    "routers/streams.py",
+    "routers/alert_methods.py",
+    "routers/sync_targets.py",
+    "routers/health.py",
+    "routers/event_sync_exclusions.py",
+    "routers/client_errors.py",
+    "routers/m3u_digest.py",
 ] + [
     str(path.relative_to(BACKEND))
     for path in (BACKEND / "dbas" / "importers").glob("*.py")

@@ -1008,7 +1008,7 @@
     {
       "executable": false,
       "path": "backend/log_utils.py",
-      "sha256": "3693d259cc097513485a6eefa224f27e5fff59c844e83fe6765a6049efbc3920",
+      "sha256": "a484a8b02345662e237608b299b72b209e5958d814cd11ceafc3132f86d2b244",
       "type": "file"
     },
     {
@@ -1032,7 +1032,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "214b9a1157be8ea10fefabaf76487b2f0e2cb5d58cf12169b69d73f55747b19f",
+      "sha256": "39f6552f41083473269ddca2589ada771548af40767f1dc5d6972f27306fce24",
       "type": "file"
     },
     {
@@ -1080,7 +1080,7 @@
     {
       "executable": false,
       "path": "backend/obfuscate.py",
-      "sha256": "8dcdb950efe6464e00638efb59799009aaef89ab5921fdef3953ea4d40639267",
+      "sha256": "19400187cd8e7062b5de5c984746da6ebb77b98d34072f2012f709ffb0deeacd",
       "type": "file"
     },
     {
@@ -1170,25 +1170,25 @@
     {
       "executable": false,
       "path": "backend/routers/alert_methods.py",
-      "sha256": "7e829d1fe17e8ee03b23bbcb7f0356930457637fc11a4a7a2bb5dd9f981d3338",
+      "sha256": "5dad2f2167ee447ea863d40eb1bcd8459040c0fe64ab65cb94e43445fc1a8632",
       "type": "file"
     },
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "73621a94024904d9d8903d42fb4a07eb4675c891d79337b9fe67d3ad87fb6945",
+      "sha256": "55b6339a6feef39ab4bcbbedf6f26c940817a38f7eed4eb769288bf2a3fcc6bb",
       "type": "file"
     },
     {
       "executable": false,
       "path": "backend/routers/channel_groups.py",
-      "sha256": "e6dc82a3867e21079a662e12e5b3d4b11e2302dd4e902467a25ce0812bf6604e",
+      "sha256": "300ed0dfb749711b3fffad10ad6bac2677aa99c639285271463306d4c8981f82",
       "type": "file"
     },
     {
       "executable": false,
       "path": "backend/routers/channel_merges.py",
-      "sha256": "33b60a90f83b720f94e484f450f1b588e686416b8035812cc5d1a2631e58debb",
+      "sha256": "f683660e8496462f600071c850fc996b32262e543ebdc2966becbfcbf91c67b2",
       "type": "file"
     },
     {
@@ -1206,13 +1206,13 @@
     {
       "executable": false,
       "path": "backend/routers/client_errors.py",
-      "sha256": "f169b0dda93f0d58ceb3554c4b3743618243d1237b7a435917ce77fb0c7a1f0c",
+      "sha256": "a578b6c689d7293f09108c55afc4bc896a2e1eee0ff178b339a0f1b1d0e8c1dd",
       "type": "file"
     },
     {
       "executable": false,
       "path": "backend/routers/cloud_targets.py",
-      "sha256": "4a79b7eab0a2b65b3bad0790ea4f920048bccdfe84347ad448ead200b1392eba",
+      "sha256": "525008fabaecd48261820c23d10c2d98a23d14910c266eb351cd06db83ff93f6",
       "type": "file"
     },
     {
@@ -1230,7 +1230,7 @@
     {
       "executable": false,
       "path": "backend/routers/epg.py",
-      "sha256": "f39c6f755407551c839fb54872a467b64b8f7a88d615620480a0917fcba13edf",
+      "sha256": "04c7aa222d5efbc1d1083ee9ffc000f4f8586b071d9db3fc113cbbf564c24577",
       "type": "file"
     },
     {
@@ -1242,19 +1242,19 @@
     {
       "executable": false,
       "path": "backend/routers/event_sync_exclusions.py",
-      "sha256": "56eb156461dc92939b4eaa1983ec30542aebcac5a8f3f829cfd43c47dabc6398",
+      "sha256": "f12dacdc5670cb17940c288d7001354d483d1ad1648db8bd2d28070e8b7c8807",
       "type": "file"
     },
     {
       "executable": false,
       "path": "backend/routers/event_sync_reviews.py",
-      "sha256": "73ba48155494e454cbce30966cf4478a4c4033f3da664b01b056ea9dfeb77d6d",
+      "sha256": "3e918e7b7047c476db9c1b5a7830150822251cf46f8aa0b2567bf98a18bde850",
       "type": "file"
     },
     {
       "executable": false,
       "path": "backend/routers/health.py",
-      "sha256": "bbb20edc51116653738987052f0b5eecf553ba34e6a16ec0ec3b7a194b4b855d",
+      "sha256": "6c95019a8d79bf6fe5c436be4535ff454fa0f5791ed85eddbe446d96aeb5da10",
       "type": "file"
     },
     {
@@ -1272,13 +1272,13 @@
     {
       "executable": false,
       "path": "backend/routers/m3u_digest.py",
-      "sha256": "d2efb1bcc0c0fd8d4e20bd641d4023157c514d74f1d2271a6eea6935518ead76",
+      "sha256": "71f4b6f36c1c7e012ad7dc55bf923dd81a50c69d336e28fd0a8c289ff3a28228",
       "type": "file"
     },
     {
       "executable": false,
       "path": "backend/routers/normalization.py",
-      "sha256": "777df67f382a116713c763e296963bddb82fa5793b906deb2bf64e83fb076400",
+      "sha256": "0cb484e9242d5d0a71db0f42d673d9159dd4fff18c9965b29dbbd79db1a2bdac",
       "type": "file"
     },
     {
@@ -1296,7 +1296,7 @@
     {
       "executable": false,
       "path": "backend/routers/profiles.py",
-      "sha256": "a0f59700e377f4f73bda7b7162356e5e14a612a7a17447ecad7f704bc324f8fa",
+      "sha256": "d210d16bc6b38b6cb995efa6330cb252e1be24633f595846829dae57bdf7a3b4",
       "type": "file"
     },
     {
@@ -1308,13 +1308,13 @@
     {
       "executable": false,
       "path": "backend/routers/settings.py",
-      "sha256": "f3d8e8e5e13cacdf61b19348daa0ed4bae015bb5eb3b25162a1caed6f7407fef",
+      "sha256": "f1053829e459c8c1926fae893fb795a0c2daaec19fa2c7aa07843b14d0333c97",
       "type": "file"
     },
     {
       "executable": false,
       "path": "backend/routers/stats.py",
-      "sha256": "00414a14d163efb37b7d11c38d610aba8d1f2c15e86aa74deee5e4612dc064e3",
+      "sha256": "d61e0a09307fd6b46194a0fdd77f705c07d3027d463b4269e5d35647ace6eb09",
       "type": "file"
     },
     {
@@ -1326,31 +1326,31 @@
     {
       "executable": false,
       "path": "backend/routers/stream_stats.py",
-      "sha256": "d556b309fb3ba109562c2933bb24f3a99f508d327b61aadee77bdfa0ea676879",
+      "sha256": "78b428afcb44cb676a1e4806996b4bc3034ccad8ac57d9a356a1e53159ad83f6",
       "type": "file"
     },
     {
       "executable": false,
       "path": "backend/routers/streams.py",
-      "sha256": "5a7af02577d07324ba1d4e69b19e2b6d25f5094ab9541c677c4bb7555e1df39b",
+      "sha256": "4dd0428238c23eee13d885f92d3ddcca3fc410254e6c89ea8db8070b4d38b0a7",
       "type": "file"
     },
     {
       "executable": false,
       "path": "backend/routers/sync_targets.py",
-      "sha256": "475520a136d8b5461985edcb56982974ddd28eba5583de9b9a70d6a1bebf1027",
+      "sha256": "ba17fb987c169af472878ee2f08d2b99ef54cac72cb131058e22b3f3afac6ef2",
       "type": "file"
     },
     {
       "executable": false,
       "path": "backend/routers/tags.py",
-      "sha256": "7446896071ba24ae99451e08cbafe150a6177116632e23eb453ffa0c8b0d4deb",
+      "sha256": "cc4a8f8faeb1550e128effafd5e5660c733b1d71b532794e293b75df3833f573",
       "type": "file"
     },
     {
       "executable": false,
       "path": "backend/routers/tasks.py",
-      "sha256": "27ee3f6e9cd723b6dd51d8066fadd13b2f104a49e9992162d6ea963d75d36400",
+      "sha256": "fc8ba6d15d89944c0abe6b8027d9c7aa932f1ea7121234ab55a64823d42b06d5",
       "type": "file"
     },
     {
@@ -1710,7 +1710,7 @@
     {
       "executable": false,
       "path": "backend/tasks/m3u_refresh.py",
-      "sha256": "d641b06185cfe1378173fae2aae198e35e0434b725f5a6a4aa19f1faddb1209c",
+      "sha256": "85b1cb3d168dd769e0110796ec57ccd395f23b3f9f187a57d3d03f1d55df0792",
       "type": "file"
     },
     {
@@ -1884,7 +1884,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "beb8b35f26d02dae295a2e6b2f68e987a70b2a2555f0f33a8c21a405bd1575a8",
+      "sha256": "4c905f65764ccfdc44530ba62285aa102776c7ac3b1212bae979ac6b55c87689",
       "type": "file"
     },
     {
@@ -8591,5 +8591,44 @@
     "previous_manifest_sha256": "aa258ca6ad75401b1ca49123d7f4b40e4c810c213c6285c5050158b56d3c6035",
     "scope": "No credentials in journal before/after values and a retryable Channel Pipeline rollback (enhancedchannelmanager-f88y3.20, enhancedchannelmanager-hjtln.17): journal writes record only the fields an entry describes, reduce M3U/EPG source URLs to scheme://host[:port], mask credential-named keys and unregistered credential shapes in journal text, GET /api/journal applies the same scrub to earlier entries, and a one-time startup step rewrites stored entries (backend/journal.py, backend/log_utils.py, backend/models.py, backend/database.py, backend/routers/epg.py, backend/routers/m3u.py); a Channel Pipeline rollback whose Dispatcharr writes fail stays retryable and names every change it did not revert (backend/channel_pipeline_engine.py, backend/routers/channel_pipeline.py, mcp-server/tools/channel_pipeline.py, frontend/src/components/channelPipeline/ChannelPipelineTab.tsx and types); the version touchpoints move; the tests, the CHANGELOG and the SBOM are outside the inventoried trees or unaffected.",
     "version": "0.18.2-0135"
+  },
+  "router_log_redaction_update": {
+    "added_files": [],
+    "base_commit": "4dce33953b2dab3ae155c76b7c6b6e1f17948cbf",
+    "beads": [
+      "enhancedchannelmanager-f88y3.15",
+      "enhancedchannelmanager-f88y3.21",
+      "enhancedchannelmanager-hjtln.15"
+    ],
+    "changed_files": {
+      "backend/log_utils.py": "3693d259cc097513485a6eefa224f27e5fff59c844e83fe6765a6049efbc3920",
+      "backend/main.py": "214b9a1157be8ea10fefabaf76487b2f0e2cb5d58cf12169b69d73f55747b19f",
+      "backend/obfuscate.py": "8dcdb950efe6464e00638efb59799009aaef89ab5921fdef3953ea4d40639267",
+      "backend/routers/alert_methods.py": "7e829d1fe17e8ee03b23bbcb7f0356930457637fc11a4a7a2bb5dd9f981d3338",
+      "backend/routers/backup.py": "73621a94024904d9d8903d42fb4a07eb4675c891d79337b9fe67d3ad87fb6945",
+      "backend/routers/channel_groups.py": "e6dc82a3867e21079a662e12e5b3d4b11e2302dd4e902467a25ce0812bf6604e",
+      "backend/routers/channel_merges.py": "33b60a90f83b720f94e484f450f1b588e686416b8035812cc5d1a2631e58debb",
+      "backend/routers/client_errors.py": "f169b0dda93f0d58ceb3554c4b3743618243d1237b7a435917ce77fb0c7a1f0c",
+      "backend/routers/cloud_targets.py": "4a79b7eab0a2b65b3bad0790ea4f920048bccdfe84347ad448ead200b1392eba",
+      "backend/routers/epg.py": "f39c6f755407551c839fb54872a467b64b8f7a88d615620480a0917fcba13edf",
+      "backend/routers/event_sync_exclusions.py": "56eb156461dc92939b4eaa1983ec30542aebcac5a8f3f829cfd43c47dabc6398",
+      "backend/routers/event_sync_reviews.py": "73ba48155494e454cbce30966cf4478a4c4033f3da664b01b056ea9dfeb77d6d",
+      "backend/routers/health.py": "bbb20edc51116653738987052f0b5eecf553ba34e6a16ec0ec3b7a194b4b855d",
+      "backend/routers/m3u_digest.py": "d2efb1bcc0c0fd8d4e20bd641d4023157c514d74f1d2271a6eea6935518ead76",
+      "backend/routers/normalization.py": "777df67f382a116713c763e296963bddb82fa5793b906deb2bf64e83fb076400",
+      "backend/routers/profiles.py": "a0f59700e377f4f73bda7b7162356e5e14a612a7a17447ecad7f704bc324f8fa",
+      "backend/routers/settings.py": "f3d8e8e5e13cacdf61b19348daa0ed4bae015bb5eb3b25162a1caed6f7407fef",
+      "backend/routers/stats.py": "00414a14d163efb37b7d11c38d610aba8d1f2c15e86aa74deee5e4612dc064e3",
+      "backend/routers/stream_stats.py": "d556b309fb3ba109562c2933bb24f3a99f508d327b61aadee77bdfa0ea676879",
+      "backend/routers/streams.py": "5a7af02577d07324ba1d4e69b19e2b6d25f5094ab9541c677c4bb7555e1df39b",
+      "backend/routers/sync_targets.py": "475520a136d8b5461985edcb56982974ddd28eba5583de9b9a70d6a1bebf1027",
+      "backend/routers/tags.py": "7446896071ba24ae99451e08cbafe150a6177116632e23eb453ffa0c8b0d4deb",
+      "backend/routers/tasks.py": "27ee3f6e9cd723b6dd51d8066fadd13b2f104a49e9992162d6ea963d75d36400",
+      "backend/tasks/m3u_refresh.py": "d641b06185cfe1378173fae2aae198e35e0434b725f5a6a4aa19f1faddb1209c",
+      "frontend/package.json": "beb8b35f26d02dae295a2e6b2f68e987a70b2a2555f0f33a8c21a405bd1575a8"
+    },
+    "previous_manifest_sha256": "73b25fc58bc7e256bc074251fe32c00de576181886ea789c9cb4497a2927910d",
+    "scope": "Router log redaction and scheduled M3U group capture (enhancedchannelmanager-f88y3.15, enhancedchannelmanager-f88y3.21, enhancedchannelmanager-hjtln.15): routers no longer log or return raw exception text or stored credentials (redact_exception, redact_exception_text and redact_stored_credentials in backend/log_utils.py applied across backend/routers, plus the diagnostic and error bodies of seven further endpoints), (backend/log_utils.py, backend/obfuscate.py and 19 routers), and the scheduled m3u_refresh task records the channel groups a refresh creates in its change capture (backend/tasks/m3u_refresh.py); the version touchpoints move; the tests, the CHANGELOG and the SBOM are outside the inventoried trees or unaffected.",
+    "version": "0.18.2-0136"
   }
 }

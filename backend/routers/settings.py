@@ -10,7 +10,7 @@ from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy.orm import Session
-from urllib.parse import urlparse, urlunparse
+from urllib.parse import urlparse, urlsplit, urlunparse
 
 import journal
 import journal_residue
@@ -61,7 +61,14 @@ from media_connection_errors import media_connection_error, redact_media_diagnos
 from cache import get_cache
 from database import get_session
 from discord_markdown import no_mentions
-from log_utils import get_persistent_log_policy
+from log_utils import (
+    get_persistent_log_policy,
+    redact_exception,
+    redact_exception_text,
+    redact_log_diagnostic,
+    redact_stored_credentials,
+)
+from obfuscate import redact_url_credentials, scrub_credential_values
 from profile_recovery import recovery_destination
 from notification_validation import (
     TELEGRAM_BOT_TOKEN_ERROR,
@@ -924,7 +931,12 @@ async def update_settings(
     Telegram destinations are Alert Methods since GH #1026; an old client that
     still sends their fields here has them ignored.
     """
-    logger.debug("[SETTINGS] POST /api/settings - URL: %s, username: %s", request.url, request.username)
+    # The typed URL can carry userinfo or a token query value, and the
+    # Dispatcharr username is a credential half; neither is logged
+    # (enhancedchannelmanager-f88y3.21).
+    logger.debug(
+        "[SETTINGS] POST /api/settings - URL: %s", redact_stored_credentials(request.url)
+    )
     current_settings = get_settings()
 
     # kgz3k field-level admin gate — reject a non-admin (or MCP key) trying to
@@ -1686,13 +1698,21 @@ async def test_connection(
                 "message": f"Authentication failed: {response.status_code}",
             }
     except httpx.ConnectError as e:
-        logger.error("[SETTINGS-TEST] Connection test failed - could not connect to %s: %s", parsed.hostname, e)
+        logger.error(
+            "[SETTINGS-TEST] Connection test failed - could not connect to %s: %s",
+            parsed.hostname, redact_exception_text(e),
+        )
         return {"success": False, "message": "Could not connect to server"}
     except httpx.TimeoutException as e:
-        logger.error("[SETTINGS-TEST] Connection test failed - timeout connecting to %s: %s", parsed.hostname, e)
+        logger.error(
+            "[SETTINGS-TEST] Connection test failed - timeout connecting to %s: %s",
+            parsed.hostname, redact_exception_text(e),
+        )
         return {"success": False, "message": "Connection timed out"}
     except Exception as e:
-        logger.exception("[SETTINGS-TEST] Connection test failed - unexpected error: %s", e)
+        logger.error(
+            "[SETTINGS-TEST] Connection test failed - unexpected error: %s", redact_exception(e)
+        )
         return {"success": False, "message": "Unexpected error during connection test"}
 
 
@@ -1789,20 +1809,79 @@ You can now use email features like M3U Digest reports.
             server.quit()
 
     except smtplib.SMTPAuthenticationError as e:
-        logger.error("[SETTINGS-TEST] SMTP test failed - authentication error: %s", e)
+        logger.error(
+            "[SETTINGS-TEST] SMTP test failed - authentication error: %s", redact_exception_text(e)
+        )
         return {"success": False, "message": "Authentication failed - check username and password"}
     except smtplib.SMTPConnectError as e:
-        logger.error("[SETTINGS-TEST] SMTP test failed - connection error: %s", e)
+        logger.error(
+            "[SETTINGS-TEST] SMTP test failed - connection error: %s", redact_exception_text(e)
+        )
         return {"success": False, "message": f"Could not connect to {request.smtp_host}:{request.smtp_port}"}
     except smtplib.SMTPRecipientsRefused as e:
-        logger.error("[SETTINGS-TEST] SMTP test failed - recipient refused: %s", e)
+        logger.error(
+            "[SETTINGS-TEST] SMTP test failed - recipient refused: %s", redact_exception_text(e)
+        )
         return {"success": False, "message": "Recipient email was refused by the server"}
     except TimeoutError:
         logger.error("[SETTINGS-TEST] SMTP test failed - timeout connecting to %s", request.smtp_host)
         return {"success": False, "message": f"Connection timed out to {request.smtp_host}:{request.smtp_port}"}
     except Exception as e:
-        logger.exception("[SETTINGS-TEST] SMTP test failed - unexpected error: %s", e)
+        logger.error(
+            "[SETTINGS-TEST] SMTP test failed - unexpected error: %s", redact_exception(e)
+        )
         return {"success": False, "message": "Unexpected error during SMTP test"}
+
+
+# How much of a failed Discord response body the log keeps (f88y3.21).
+_DISCORD_BODY_LOG_CHARS = 300
+# Input cut before the scrub, so a hostile body cannot make it expensive. Far
+# past the log cap, so nothing cut here could reach the logged head.
+_DISCORD_BODY_SCRUB_CHARS = 16000
+
+
+# Discord's webhook suffixes (``/api/webhooks/<id>/<token>/slack``); the
+# literal words are not secret and are left so prose using them stays readable.
+_DISCORD_WEBHOOK_SUFFIXES = frozenset({"slack", "github"})
+
+
+def _discord_webhook_secrets(webhook_url: str) -> frozenset:
+    """The path segments after ``/api/webhooks/<id>/`` that may be the token.
+
+    Every segment after the id is taken, not just the last one: the validator
+    accepts ``/<token>/slack`` and ``/<token>/github``, where the token is not
+    last (review S21-2). The id is not secret and is kept; segments under four
+    characters are left to the structural rules by ``scrub_credential_values``.
+    """
+    segments = [s for s in urlsplit(webhook_url).path.split("/") if s]
+    try:
+        start = segments.index("webhooks") + 2  # skip "webhooks" and the id
+    except ValueError:
+        return frozenset()
+    return frozenset(
+        s for s in segments[start:] if s.lower() not in _DISCORD_WEBHOOK_SUFFIXES
+    )
+
+
+def _discord_body_for_log(text: str, webhook_url: str) -> str:
+    """A failed Discord response body, safe and short enough to log.
+
+    The body is upstream output: it can echo the webhook token (which is not
+    registered, since the URL is unsaved) or anything else. The token, in any
+    encoding, is swept first, then the shared log scrub runs (URLs, IPs,
+    registered values), line breaks are flattened, and the result is capped
+    at ``_DISCORD_BODY_LOG_CHARS``. Fails closed (enhancedchannelmanager-f88y3.21).
+    """
+    try:
+        body = (text or "")[:_DISCORD_BODY_SCRUB_CHARS]
+        body = scrub_credential_values(body, secrets=_discord_webhook_secrets(webhook_url))
+        body = redact_log_diagnostic(body)
+        body = " ".join(body.split())
+        if len(body) > _DISCORD_BODY_LOG_CHARS:
+            body = body[:_DISCORD_BODY_LOG_CHARS] + "..."
+        return body
+    except Exception:  # noqa: BLE001 - a log helper must not leak or raise
+        return "(body unavailable)"
 
 
 @router.post("/test-discord")
@@ -1856,14 +1935,21 @@ async def test_discord_webhook(
                     return {"success": False, "message": "Rate limited - try again later"}
                 else:
                     text = await response.text()
-                    logger.error("[SETTINGS-TEST] Discord test failed: %s - %s", response.status, text)
+                    logger.error(
+                        "[SETTINGS-TEST] Discord test failed: %s - %s",
+                        response.status, _discord_body_for_log(text, webhook_url),
+                    )
                     return {"success": False, "message": f"Discord returned error: {response.status}"}
 
     except aiohttp.ClientError as e:
-        logger.error("[SETTINGS-TEST] Discord test failed - connection error: %s", e)
+        logger.error(
+            "[SETTINGS-TEST] Discord test failed - connection error: %s", redact_exception_text(e)
+        )
         return {"success": False, "message": "Connection error during Discord test"}
     except Exception as e:
-        logger.exception("[SETTINGS-TEST] Discord test failed - unexpected error: %s", e)
+        logger.error(
+            "[SETTINGS-TEST] Discord test failed - unexpected error: %s", redact_exception(e)
+        )
         return {"success": False, "message": "Unexpected error during Discord test"}
 
 
@@ -1929,10 +2015,14 @@ async def test_telegram_bot(
                     return {"success": False, "message": f"Telegram returned error: {error_desc}"}
 
     except aiohttp.ClientError as e:
-        logger.error("[SETTINGS-TEST] Telegram test failed - connection error: %s", e)
+        logger.error(
+            "[SETTINGS-TEST] Telegram test failed - connection error: %s", redact_exception_text(e)
+        )
         return {"success": False, "message": "Connection error during Telegram test"}
     except Exception as e:
-        logger.exception("[SETTINGS-TEST] Telegram test failed - unexpected error: %s", e)
+        logger.error(
+            "[SETTINGS-TEST] Telegram test failed - unexpected error: %s", redact_exception(e)
+        )
         return {"success": False, "message": "Unexpected error during Telegram test"}
 
 
@@ -2107,9 +2197,10 @@ async def test_emby_connection(
         # Release the underlying httpx connection pool so the per-request
         # client doesn't leak sockets.
         await client.close()
+    # ``_sanitize_base_url`` keeps ``user:pass@``; the log drops it (f88y3.21).
     logger.info(
         "[SETTINGS-TEST] Emby connection test successful - base_url=%s",
-        base_url,
+        redact_url_credentials(base_url),
     )
     return {"ok": True}
 
@@ -2151,7 +2242,7 @@ async def test_plex_connection(
         await client.close()
     logger.info(
         "[SETTINGS-TEST] Plex connection test successful - base_url=%s",
-        base_url,
+        redact_url_credentials(base_url),
     )
     return {"ok": True}
 
@@ -2192,7 +2283,7 @@ async def test_jellyfin_connection(
         await client.close()
     logger.info(
         "[SETTINGS-TEST] Jellyfin connection test successful - base_url=%s",
-        base_url,
+        redact_url_credentials(base_url),
     )
     return {"ok": True}
 
@@ -2221,7 +2312,8 @@ async def _rebuild_background_services_after_settings_change(settings: Dispatcha
             )
     except Exception as e:
         logger.warning(
-            "[SETTINGS] Failed to rebuild background services after Dispatcharr connection change: %s", e
+            "[SETTINGS] Failed to rebuild background services after Dispatcharr connection change: %s",
+            redact_exception_text(e),
         )
 
 
@@ -2357,14 +2449,16 @@ async def _restart_background_services(settings: DispatcharrSettings) -> dict:
                         task_instance.set_prober(new_prober)
                         logger.info("[SETTINGS] Connected new StreamProber to %s", tid)
             except Exception as e:
-                logger.warning("[SETTINGS] Failed to connect prober to task: %s", e)
+                logger.warning(
+                    "[SETTINGS] Failed to connect prober to task: %s", redact_exception_text(e)
+                )
 
             await new_prober.start()
             logger.info("[SETTINGS] Restarted stream prober with updated settings")
 
             return {"success": True, "message": "Services restarted with new settings"}
         except Exception as e:
-            logger.exception("[SETTINGS] Failed to restart services: %s", e)
+            logger.error("[SETTINGS] Failed to restart services: %s", redact_exception(e))
             return {"success": False, "message": "Failed to restart services"}
 
 
@@ -2456,7 +2550,7 @@ async def reset_stats(_admin=RequireHumanAdminForStatisticsReset):
                 }
             }
     except Exception as e:
-        logger.exception("[SETTINGS] Failed to reset stats: %s", e)
+        logger.error("[SETTINGS] Failed to reset stats: %s", redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -2689,11 +2783,12 @@ async def get_mcp_status():
             r = await client.get(mcp_url)
             r.raise_for_status()
             return {"reachable": True, **r.json()}
-    except Exception as e:  # noqa: F841 — exception class accessed via type(e)
+    except Exception as e:
         # CodeQL py/stack-trace-exposure (#1415, bd-m8i9q): log the full
-        # exception for operator diagnosis but only return the exception
-        # class to the client. ADR-005 disallows "won't fix" dismissal.
-        # Trailing "return {'status': 'revoked'}" was unreachable and
-        # removed (bd-kdsn3 py/unreachable-statement at original L1058).
-        logger.exception("[SETTINGS] MCP health check failed")
+        # exception (scrubbed, f88y3.15) for operator diagnosis but only
+        # return the exception class to the client. ADR-005 disallows "won't
+        # fix" dismissal. Trailing "return {'status': 'revoked'}" was
+        # unreachable and removed (bd-kdsn3 py/unreachable-statement at
+        # original L1058).
+        logger.error("[SETTINGS] MCP health check failed: %s", redact_exception(e))
         return {"reachable": False, "error": type(e).__name__}

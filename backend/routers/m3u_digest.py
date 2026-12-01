@@ -13,6 +13,7 @@ from pydantic import BaseModel
 
 from auth import RequireAdminIfEnabled, RequireHumanAdminForOutboundTest
 from database import get_session
+from log_utils import redact_exception
 from m3u_change_exclusions import (
     M3UChangeExclusionsUpdate, list_exclusions, list_groups, update_exclusions, visible_changes,
 )
@@ -459,7 +460,7 @@ async def send_test_m3u_digest(_admin=RequireHumanAdminForOutboundTest):
     except HTTPException:
         raise
     except Exception as e:
-        logger.exception("[M3U-DIGEST] Failed to send test digest")
+        logger.error("[M3U-DIGEST] Failed to send test digest: %s", redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
     finally:
         db.close()

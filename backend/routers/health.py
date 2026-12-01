@@ -33,6 +33,7 @@ from config import get_settings
 from container_diagnostics import container_metadata
 from database import get_session
 from dispatcharr_client import get_client
+from log_utils import redact_exception, redact_exception_text
 from observability import get_metric
 
 logger = logging.getLogger(__name__)
@@ -74,7 +75,7 @@ async def _check_database() -> dict:
         # response is unauthenticated. Log the full exception for operators;
         # return only the class name so DB credentials, internal paths, or
         # connection strings embedded in DBAPIError messages cannot leak.
-        logger.exception("[HEALTH] Database readiness check failed")
+        logger.error("[HEALTH] Database readiness check failed: %s", redact_exception(e))
         return {"status": "fail", "detail": type(e).__name__}
 
 
@@ -115,7 +116,7 @@ async def _ping_dispatcharr() -> dict:
         # CodeQL py/stack-trace-exposure (#1414): /api/health/ready is
         # AUTH-EXEMPT — return only the exception class so Dispatcharr URL
         # connection error text does not echo back unauthenticated.
-        logger.exception("[HEALTH] Dispatcharr readiness ping failed")
+        logger.error("[HEALTH] Dispatcharr readiness ping failed: %s", redact_exception(e))
         return {"status": "fail", "detail": type(e).__name__}
 
 
@@ -197,7 +198,9 @@ def _observe_check(check_name: str, duration_seconds: float) -> None:
             check=check_name
         ).observe(duration_seconds)
     except Exception as exc:  # pragma: no cover — never let metrics break health
-        logger.warning("[HEALTH] Metric emit for %s failed: %s", check_name, exc)
+        logger.warning(
+            "[HEALTH] Metric emit for %s failed: %s", check_name, redact_exception_text(exc)
+        )
 
 
 # ============================================================================
@@ -327,7 +330,9 @@ async def readiness_check(response: Response) -> dict:
     try:
         get_metric("health_ready_ok").set(1 if is_ready else 0)
     except Exception as exc:  # pragma: no cover — never let metrics break health
-        logger.warning("[HEALTH] Metric emit for health_ready_ok failed: %s", exc)
+        logger.warning(
+            "[HEALTH] Metric emit for health_ready_ok failed: %s", redact_exception_text(exc)
+        )
 
     payload: dict[str, Any] = {
         "status": "ready" if is_ready else "not_ready",
@@ -372,8 +377,10 @@ async def schema_version() -> dict:
                 jm_row = conn.execute(text("PRAGMA journal_mode")).fetchone()
                 fk_enabled = bool(fk_row[0]) if fk_row else None
                 journal_mode = jm_row[0] if jm_row else None
-    except Exception:
-        logger.warning("[HEALTH] Could not query SQLite PRAGMA state", exc_info=True)
+    except Exception as pragma_err:
+        logger.warning(
+            "[HEALTH] Could not query SQLite PRAGMA state: %s", redact_exception(pragma_err)
+        )
 
     return {
         "current_revision": current_rev,
