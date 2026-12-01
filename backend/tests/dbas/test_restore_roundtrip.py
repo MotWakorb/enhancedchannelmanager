@@ -2235,14 +2235,18 @@ async def test_an_importer_skipped_channel_is_not_a_would_replace():
 
 @pytest.mark.asyncio
 async def test_an_importer_skipped_channel_is_never_named_as_a_would_replace():
-    """Under PRESERVE too, nothing is reported as a destructive replacement.
+    """Under PRESERVE too, the skipped channel is in neither half of the split.
 
-    This channel IS counted in ``preserved_channels``, deliberately: the restore
-    leaves it exactly as it is, the partition runs before any resolution so the
-    apply reaches the same number, and the reassuring half over-counting by one
-    is harmless. What must never happen is the DESTRUCTIVE half claiming it, or
-    the operator seeing one of their channel names in a list of channels this
-    restore would overwrite. That is what this pins.
+    What must never happen is the DESTRUCTIVE half claiming it, or the operator
+    seeing one of their channel names in a list of channels this restore would
+    overwrite.
+
+    This channel used to be counted in ``preserved_channels`` and named there,
+    as one of the operator's own channels "left alone", although the importer
+    had declined to identify it with any destination channel. OVERWRITE already
+    kept it out. Bead ``…-o742t`` (PO: make both modes count the same way)
+    resolves the CHANNEL remap before deciding "preserved", so the reassuring
+    half no longer counts it either: 1 became 0, by decision.
     """
     from dbas.restore_contracts import ChannelReattachMode
     from dbas.restore_orchestrator import run_dry_run
@@ -2260,6 +2264,6 @@ async def test_an_importer_skipped_channel_is_never_named_as_a_would_replace():
     assert pop.existing_channels_named == []
     assert pop.created_channels == 0
     assert dry.epg_links_unrestored == 0
-    # And the reassuring half, pinned as documented above rather than left to
-    # drift: 1, not 0. Changing this to 0 is a real product decision, not a fix.
-    assert pop.preserved_channels == 1
+    # And the reassuring half, pinned as documented above (bead …-o742t).
+    assert pop.preserved_channels == 0
+    assert pop.preserved_channels_named == []

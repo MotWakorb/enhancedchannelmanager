@@ -228,6 +228,7 @@ def _is_preserved(
     *,
     mode: ChannelReattachMode,
     created_source_ids: set[int] | None,
+    remap: IdRemapTable,
 ) -> bool:
     """Whether this archived channel must be left alone by a reattach pass.
 
@@ -252,12 +253,23 @@ def _is_preserved(
       information at all. This is now only reachable from a test that passes it
       explicitly; the parameter is required on both passes precisely so a
       forgotten argument cannot silently disable a safety default.
+
+    And a third (bead ``…-o742t``): the channel has no ``CHANNEL`` remap entry.
+    Only a channel the channels importer REFUSED gets here that way (the
+    ambiguous null-``channel_number`` CONFLICT, or ``DEPENDENCY_UNRESOLVED``);
+    a matched or created channel is always remapped. Such a row was never
+    identified with any destination channel, so "left your existing channel
+    alone" would name a channel that may not exist. Returning False sends it
+    down the same path OVERWRITE takes: out of the split, and on an apply a
+    counted, named miss.
     """
     if mode is not ChannelReattachMode.PRESERVE:
         return False
     if created_source_ids is None:
         return False
     if source_channel_id is None:
+        return False
+    if remap.resolve(EntityType.CHANNEL, source_channel_id) is None:
         return False
     return source_channel_id not in created_source_ids
 
@@ -503,7 +515,10 @@ async def reattach_channel_logos(
         )
 
         if _is_preserved(
-            source_channel_id, mode=mode, created_source_ids=created_source_ids
+            source_channel_id,
+            mode=mode,
+            created_source_ids=created_source_ids,
+            remap=remap,
         ):
             population.name_preserved(label)
             continue
@@ -836,7 +851,10 @@ async def reattach_epg_links(
     for archive_channel in wanted:
         source_channel_id = _as_int(archive_channel.get("id"))
         if _is_preserved(
-            source_channel_id, mode=mode, created_source_ids=created_source_ids
+            source_channel_id,
+            mode=mode,
+            created_source_ids=created_source_ids,
+            remap=remap,
         ):
             population.name_preserved(_channel_label(archive_channel))
             continue
