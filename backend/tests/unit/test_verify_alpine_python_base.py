@@ -319,6 +319,272 @@ def test_empty_runtime_directory_additions_are_explicit_not_silently_excluded(
     assert "usr/local/unattributed-directory" in result["additional_directories"]
 
 
+# --- Bead f88y3.6: the one accepted base deviation is pip's removal. ---
+
+SITE = "usr/local/lib/python3.12/site-packages/"
+BUNDLED = "usr/local/lib/python3.12/ensurepip/_bundled/"
+
+
+def _row(root, path):
+    stat = path.lstat()
+    row = {
+        "path": path.relative_to(root).as_posix(),
+        "mode": stat.st_mode & 0o7777,
+        "uid": stat.st_uid,
+        "gid": stat.st_gid,
+    }
+    if path.is_symlink():
+        row.update(type="symlink", linkname=path.readlink().as_posix())
+    elif path.is_dir():
+        row["type"] = "directory"
+    else:
+        row.update(
+            type="file",
+            size=stat.st_size,
+            sha256=hashlib.sha256(path.read_bytes()).hexdigest(),
+        )
+    return row
+
+
+def _write(root, relative, data, mode=0o644):
+    path = root / relative
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(data)
+    path.chmod(mode)
+    return path
+
+
+@pytest.fixture
+def pip_removed(verifier, installed, monkeypatch):
+    """A base whose bundled pip was removed exactly as the image recipe does.
+
+    The base rows hold a miniature pip 25.0.1 (symlinked ``pip`` launcher,
+    versioned scripts, package, dist-info and the ensurepip seed wheel) next
+    to non-pip neighbours that must stay. The installed tree lacks only pip.
+    """
+    root, rows = installed
+    files = [
+        _write(root, "usr/local/bin/pip3", b"#!/usr/local/bin/python3.12\n", 0o755),
+        _write(root, "usr/local/bin/pip3.12", b"#!/usr/local/bin/python3.12\n", 0o755),
+        _write(root, SITE + "pip/__init__.py", b"__version__ = '25.0.1'\n"),
+        _write(root, SITE + "pip/_vendor/vendor.txt", b"setuptools==70.3.0\n"),
+        _write(root, SITE + "pip-25.0.1.dist-info/RECORD", b"record\n"),
+        _write(root, BUNDLED + "pip-25.0.1-py3-none-any.whl", b"seed wheel"),
+    ]
+    neighbours = [
+        _write(root, SITE + "README.txt", b"site-packages readme\n"),
+        _write(root, "usr/local/lib/python3.12/ensurepip/__init__.py", b"ensurepip\n"),
+    ]
+    launcher = root / "usr/local/bin/pip"
+    launcher.symlink_to("pip3")
+    pip_dirs = [
+        root / SITE / "pip",
+        root / SITE / "pip/_vendor",
+        root / SITE / "pip-25.0.1.dist-info",
+    ]
+    kept_dirs = [root / SITE.rstrip("/"), root / BUNDLED.rstrip("/")]
+    for path in pip_dirs + kept_dirs:
+        path.chmod(0o755)
+    base = rows + [
+        _row(root, path) for path in [launcher, *files, *neighbours, *pip_dirs, *kept_dirs]
+    ]
+    removed = [row for row in base if verifier.pip_removal(row["path"])]
+    monkeypatch.setattr(verifier, "PIP_REMOVED_COUNT", len(removed))
+    monkeypatch.setattr(verifier, "PIP_REMOVED_SHA256", verifier.rows_sha256(removed))
+    for path in [launcher, *files]:
+        path.unlink()
+    for path in reversed(pip_dirs):
+        path.rmdir()
+    return root, base, len(removed)
+
+
+def test_exact_pip_removal_is_the_one_accepted_deviation(verifier, pip_removed):
+    root, base, removed = pip_removed
+    assert removed == 10  # 6 files, 3 directories, the launcher symlink.
+    result = verifier.installed_files(root, base, pip_removed=True)
+    # python3.12, its link and the two non-pip neighbours remain verified.
+    assert result["verified_base_files"] == 4
+    assert result["removed_pip_entries"] == removed
+    assert result["additional_paths"] == []
+
+
+def test_pip_removal_is_rejected_unless_explicitly_requested(verifier, pip_removed):
+    root, base, _removed = pip_removed
+    with pytest.raises(verifier.InputError, match="missing original Python base file"):
+        verifier.installed_files(root, base)
+
+
+@pytest.mark.parametrize(
+    "leftover",
+    [
+        "usr/local/bin/pip3",
+        SITE + "pip/_vendor/vendor.txt",
+        SITE + "pip-25.0.1.dist-info/RECORD",
+        BUNDLED + "pip-25.0.1-py3-none-any.whl",
+    ],
+)
+def test_partial_pip_removal_fails(verifier, pip_removed, leftover):
+    root, base, _removed = pip_removed
+    _write(root, leftover, b"left behind")
+    with pytest.raises(verifier.InputError, match="pip"):
+        verifier.installed_files(root, base, pip_removed=True)
+
+
+def test_an_empty_leftover_pip_directory_fails(verifier, pip_removed):
+    root, base, _removed = pip_removed
+    (root / SITE / "pip").mkdir()
+    with pytest.raises(verifier.InputError, match="pip"):
+        verifier.installed_files(root, base, pip_removed=True)
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        SITE + "pip-26.3.dist-info/METADATA",
+        SITE + "pip/__pycache__/__init__.cpython-312.pyc",
+        BUNDLED + "pip-26.3-py3-none-any.whl",
+    ],
+)
+def test_a_replacement_pip_is_not_an_accepted_removal(verifier, pip_removed, extra):
+    root, base, _removed = pip_removed
+    _write(root, extra, b"another pip")
+    with pytest.raises(verifier.InputError, match="pip"):
+        verifier.installed_files(root, base, pip_removed=True)
+
+
+@pytest.mark.parametrize(
+    "shape",
+    [
+        SITE + "pip.py",
+        SITE + "pip.pth",
+        SITE + "PIP/__init__.py",
+        SITE + "pip-25.0.1.egg-info/PKG-INFO",
+        "usr/local/lib/python3.12/pip/__init__.py",
+        "usr/local/lib/python3.12/pip.pyc",
+        "usr/local/bin/pip3.13",
+        "usr/local/bin/Pip",
+        "opt/venv/lib/python3.12/site-packages/pip/__init__.py",
+        "opt/venv/lib/python3.12/site-packages/pip.py",
+        "opt/venv/lib/python3.12/site-packages/pip-25.0.1.dist-info/RECORD",
+        "opt/venv/bin/pip",
+        BUNDLED + "PIP-26.3-py3-none-any.whl",
+    ],
+)
+def test_a_relocated_or_renamed_pip_is_not_an_accepted_removal(
+    verifier, pip_removed, shape
+):
+    """Security review S1: any importable or launchable pip must fail, not
+    merely be reported as an additional path."""
+    root, base, _removed = pip_removed
+    _write(root, shape, b"pip by another name")
+    with pytest.raises(verifier.InputError, match="pip"):
+        verifier.installed_files(root, base, pip_removed=True)
+
+
+def test_a_symlinked_pip_scan_location_fails(verifier, pip_removed, tmp_path):
+    root, base, _removed = pip_removed
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    (root / "opt/venv/lib/python3.12").mkdir(parents=True)
+    (root / "opt/venv/lib/python3.12/site-packages").symlink_to(
+        elsewhere, target_is_directory=True
+    )
+    with pytest.raises(verifier.InputError, match="pip"):
+        verifier.installed_files(root, base, pip_removed=True)
+
+
+def test_non_pip_names_beside_the_scan_locations_are_not_pip(verifier, pip_removed):
+    root, base, _removed = pip_removed
+    for path in [
+        "usr/local/lib/python3.12/pipes.py",
+        SITE + "pip_tools/__init__.py",
+        SITE + "pipx/__init__.py",
+        "opt/venv/lib/python3.12/site-packages/uvicorn/__init__.py",
+        "opt/venv/bin/uvicorn",
+    ]:
+        _write(root, path, b"not pip")
+    result = verifier.installed_files(root, base, pip_removed=True)
+    assert SITE + "pip_tools/__init__.py" in result["additional_paths"]
+
+
+@pytest.mark.parametrize(
+    "mutation", ["missing", "changed", "mode", "link", "neighbour", "ensurepip"]
+)
+def test_non_pip_base_mutations_still_fail_alongside_pip_removal(
+    verifier, pip_removed, mutation
+):
+    root, base, _removed = pip_removed
+    file = root / "usr/local/bin/python3.12"
+    if mutation == "missing":
+        file.unlink()
+    elif mutation == "changed":
+        file.write_bytes(b"Exact base fixture ELF bytes")
+    elif mutation == "mode":
+        file.chmod(0o777)
+    elif mutation == "link":
+        file.with_name("python").unlink()
+        file.with_name("python").symlink_to("/operator/python")
+    elif mutation == "neighbour":
+        (root / SITE / "README.txt").unlink()
+    else:
+        (root / "usr/local/lib/python3.12/ensurepip/__init__.py").write_bytes(b"other\n")
+    with pytest.raises(verifier.InputError):
+        verifier.installed_files(root, base, pip_removed=True)
+
+
+def test_the_removed_set_must_be_the_pinned_original_pip(
+    verifier, pip_removed, monkeypatch
+):
+    root, base, removed = pip_removed
+    changed = [dict(row) for row in base]
+    for row in changed:
+        if row["path"] == "usr/local/bin/pip3":
+            row["sha256"] = "0" * 64
+    with pytest.raises(verifier.InputError, match="pip"):
+        verifier.installed_files(root, changed, pip_removed=True)
+    monkeypatch.setattr(verifier, "PIP_REMOVED_COUNT", removed + 1)
+    with pytest.raises(verifier.InputError, match="pip"):
+        verifier.installed_files(root, base, pip_removed=True)
+
+
+def test_pip_removal_namespace_is_exactly_pip_its_launchers_and_seed_wheel(verifier):
+    for path in [
+        "usr/local/bin/pip",
+        "usr/local/bin/pip3",
+        "usr/local/bin/pip3.12",
+        SITE + "pip",
+        SITE + "pip/_internal/cli/main.py",
+        SITE + "pip-25.0.1.dist-info",
+        SITE + "pip-26.3.dist-info/RECORD",
+        BUNDLED + "pip-25.0.1-py3-none-any.whl",
+    ]:
+        assert verifier.pip_removal(path), path
+    for path in [
+        "usr/local/bin/pipx",
+        "usr/local/bin/pip3.11",
+        "usr/local/bin/python3.12",
+        SITE,
+        SITE + "pipx",
+        SITE + "pip_tools/__init__.py",
+        SITE + "README.txt",
+        BUNDLED.rstrip("/"),
+        BUNDLED + "setuptools-80.0.0-py3-none-any.whl",
+        "usr/local/lib/python3.12/ensurepip/__init__.py",
+        "usr/local/lib/python3.12/pipes.py",
+        "opt/venv/lib/python3.12/site-packages/pip/__init__.py",
+    ]:
+        assert not verifier.pip_removal(path), path
+
+
+def test_pinned_removal_is_pip_25_0_1_and_its_seed_wheel_only(verifier):
+    # 442 files, 103 directories and the bin/pip symlink of the pinned base's
+    # pip 25.0.1, identical on both architectures, plus the ensurepip wheel.
+    assert verifier.PIP_REMOVED_COUNT == 547
+    assert verifier.PIP_REMOVED_SHA256 == (
+        "ec10edfd0b774ce7183dd28747093b912eed6b55f07f1d96959ef3bca1857cb6"
+    )
+
+
 def test_an_arbitrary_source_archive_cannot_replace_the_pinned_release(
     verifier, tmp_path
 ):
