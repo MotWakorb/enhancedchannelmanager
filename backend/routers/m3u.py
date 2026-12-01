@@ -34,6 +34,7 @@ from tasks.m3u_refresh import (
     REFRESH_COMPLETE,
     REFRESH_FAILED,
     classify_refresh_poll,
+    refresh_is_running,
     invalidate_refreshed_stream_caches,
 )
 from services.m3u_group_state import (
@@ -330,7 +331,9 @@ def _invalidate_refreshed_stream_caches() -> None:
     invalidate_refreshed_stream_caches(get_cache())
 
 
-async def _poll_m3u_refresh_completion(account_id: int, account_name: str, initial_updated):
+async def _poll_m3u_refresh_completion(
+    account_id: int, account_name: str, initial_updated, initial_status=None,
+):
     """
     Background task to poll Dispatcharr until M3U refresh completes.
 
@@ -348,6 +351,7 @@ async def _poll_m3u_refresh_completion(account_id: int, account_name: str, initi
 
     client = get_client()
     wait_start = datetime.utcnow()
+    seen_running = False
 
     try:
         while True:
@@ -381,7 +385,11 @@ async def _poll_m3u_refresh_completion(account_id: int, account_name: str, initi
 
             # The completion rule is shared with the scheduled refresh task
             # (bead hjtln.12), so the two cannot drift.
-            outcome = classify_refresh_poll(current_account, initial_updated, elapsed)
+            seen_running = seen_running or refresh_is_running(current_account)
+            outcome = classify_refresh_poll(
+                current_account, initial_updated, elapsed,
+                initial_status=initial_status, seen_running=seen_running,
+            )
 
             if outcome is None:
                 logger.debug(
@@ -1086,7 +1094,10 @@ async def refresh_m3u_account(account_id: int):
 
         # Spawn background task to poll for completion and send notification
         asyncio.create_task(
-            _poll_m3u_refresh_completion(account_id, account_name, initial_updated)
+            _poll_m3u_refresh_completion(
+                account_id, account_name, initial_updated,
+                initial_status=account.get("status"),
+            )
         )
 
         logger.info("[M3U-REFRESH] Triggered refresh for '%s', polling for completion in background", account_name)

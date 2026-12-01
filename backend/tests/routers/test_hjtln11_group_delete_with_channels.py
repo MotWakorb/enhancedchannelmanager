@@ -260,9 +260,86 @@ class TestADeletableGroupDeletesBoth:
         assert [r["entity_id"] for r in deletes] == [10]
 
 
+class TestAChannelSomeoneElseDeletedIsGone:
+    """A 404 on a member's DELETE means another client deleted it between the
+    re-read and the DELETE. The channel is gone, which is what was asked for,
+    so the operation carries on rather than aborting with the group intact."""
+
+    @pytest.mark.asyncio
+    async def test_a_404_on_a_member_delete_does_not_abort(self, async_client):
+        client = _client()
+        journal_double = _journal_double()
+
+        async def _delete_channel(channel_id):
+            client.live_group.pop(channel_id, None)
+            if channel_id == 10:
+                request = httpx.Request("DELETE", "http://dispatcharr/api/channels/channels/10/")
+                raise httpx.HTTPStatusError(
+                    "404", request=request,
+                    response=httpx.Response(404, json={"detail": "Not found."}, request=request),
+                )
+
+        client.delete_channel.side_effect = _delete_channel
+
+        with patch("routers.channel_groups.get_client", return_value=client), \
+             patch("routers.channels.journal", journal_double):
+            response = await async_client.delete(
+                f"/api/channel-groups/{GROUP_ID}", params={"delete_channels": "true"}
+            )
+
+        assert response.status_code == 200, response.text
+        body = response.json()
+        assert body["status"] == "deleted"
+        # Only the deletion THIS request made is counted and journalled.
+        assert body["channels_deleted"] == 1
+        client.delete_channel_group.assert_awaited_once_with(GROUP_ID)
+        deletes = [r for r in _rows(journal_double) if r["action_type"] == "delete"]
+        assert [r["entity_id"] for r in deletes] == [11]
+
+    @pytest.mark.asyncio
+    async def test_any_other_member_delete_failure_still_aborts(self, async_client):
+        client = _client()
+
+        async def _delete_channel(channel_id):
+            request = httpx.Request("DELETE", "http://dispatcharr/api/channels/channels/10/")
+            raise httpx.HTTPStatusError(
+                "500", request=request, response=httpx.Response(500, request=request),
+            )
+
+        client.delete_channel.side_effect = _delete_channel
+
+        with patch("routers.channel_groups.get_client", return_value=client):
+            response = await async_client.delete(
+                f"/api/channel-groups/{GROUP_ID}", params={"delete_channels": "true"}
+            )
+
+        assert response.status_code >= 400
+        client.delete_channel_group.assert_not_awaited()
+
+
 class TestDeletingChannelsNeedsAdmin:
     """The per-channel delete route is admin-only; the group route must not be
     a way around it."""
+
+    def test_the_conditional_gate_is_the_plain_admin_gate_on_the_route(self):
+        """Pin the gate itself, so swapping or dropping it fails here and not
+        only in a behavioural test that a changed mock could satisfy."""
+        from fastapi.routing import APIRoute
+
+        from main import app
+        from routers.channel_groups import _admin_when_deleting_channels
+        from tests.test_admin_gate_inventory import _gate_kind
+
+        route = next(
+            r for r in app.routes
+            if isinstance(r, APIRoute) and r.path == "/api/channel-groups/{group_id}"
+            and "DELETE" in r.methods
+        )
+        calls = {dep.call for dep in route.dependant.dependencies}
+        assert _admin_when_deleting_channels in calls
+        # The plain tier: admin required, MCP principal admitted (the
+        # delete_channel_group tool sends delete_channels=true).
+        assert _gate_kind(_admin_when_deleting_channels.conditional_admin_gate) == "admitted"
 
     @pytest.mark.asyncio
     async def test_non_admin_cannot_delete_channels_through_the_group_route(self, async_client):

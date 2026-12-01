@@ -4,7 +4,7 @@ import logging
 from mcp.server.fastmcp import FastMCP
 
 from _endpoint_contracts import ENDPOINTS
-from ecm_client import get_ecm_client
+from ecm_client import LONG_TIMEOUT, get_ecm_client
 
 logger = logging.getLogger(__name__)
 
@@ -150,10 +150,14 @@ def register(mcp: FastMCP):
             # group, so the channels were gone and the group stayed. The route
             # runs its association guard first and deletes channels only when
             # it is going on to delete the group.
+            # One upstream request per member channel (a delete or a move), so
+            # a large group runs far past the 30s default; the agent would see
+            # an error while the backend kept going.
             delete_response = await client.call_endpoint(
                 ENDPOINTS["groups_delete"],
                 path_args={"group_id": group_id},
                 query={"delete_channels": True} if delete_channels else None,
+                timeout=LONG_TIMEOUT,
             )
             response = delete_response if isinstance(delete_response, dict) else {}
 
@@ -192,17 +196,29 @@ def register(mcp: FastMCP):
                     f"WARNING: requested deletion of channel group {group_id} but it "
                     f"still appears in the channel-group list (delete may not have applied)."
                 )
+            moved = response.get("channels_moved")
+            # A member the backend could not confirm before deleting is moved
+            # to the fallback group instead, so a moved count rides along with
+            # the deleted one whenever it is nonzero.
+            moved_note = (
+                f" Moved {moved} channel(s) to the fallback group instead of deleting them."
+                if isinstance(moved, int) and moved else ""
+            )
             if delete_channels:
                 deleted_count = response.get("channels_deleted")
                 if isinstance(deleted_count, int):
-                    return f"Channel group {group_id} deleted with {deleted_count} channels."
+                    return f"Channel group {group_id} deleted with {deleted_count} channels.{moved_note}"
                 # A backend that predates ``delete_channels`` ignores it and
                 # moves the channels instead. Say what actually happened.
-                moved = response.get("channels_moved")
                 return (
                     f"Channel group {group_id} deleted. The backend did not delete its "
                     f"channels; it moved {moved if isinstance(moved, int) else 'them'} "
                     f"to the fallback group instead."
+                )
+            if moved_note:
+                return (
+                    f"Channel group {group_id} deleted. Moved {moved} channel(s) "
+                    f"to the fallback group."
                 )
             return f"Channel group {group_id} deleted."
         except Exception as e:

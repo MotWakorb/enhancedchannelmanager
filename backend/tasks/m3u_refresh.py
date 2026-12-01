@@ -23,13 +23,14 @@ logger = logging.getLogger(__name__)
 # Refresh completion: ONE rule for the scheduled task and the manual-refresh
 # poller in ``routers.m3u`` (beads 3p7jg, hjtln.12).
 #
-# Dispatcharr saves the account when a refresh STARTS (status ``fetching``), so
-# a moved ``updated_at`` alone is not completion. A refresh is finished when
-# the timestamp has moved AND the status has left ``fetching``/``parsing``. An
-# ``error`` status after the move is a refresh that ended and FAILED. An
-# account with no ``status`` field completes on the timestamp alone, and one
-# with no timestamp at all is assumed complete after a grace period, as long
-# as it does not report itself as still running.
+# A refresh is finished when the timestamp has moved AND the status has left
+# ``fetching``/``parsing``. In Dispatcharr 9914e65 ``updated_at`` is written
+# only on success, so an ``error`` status is a refresh that ended and FAILED
+# whether or not the timestamp moved (unless it is the stale status from
+# before the trigger; see ``classify_refresh_poll``). An account with no
+# ``status`` field completes on the timestamp alone, and one with no timestamp
+# at all is assumed complete after a grace period, as long as it does not
+# report itself as still running.
 #
 # It lives here rather than in its own module so the router can share it
 # without a new application file; ``routers.m3u`` already imports from
@@ -69,16 +70,43 @@ def account_refresh_timestamp(account: dict):
     return account.get("updated_at") or account.get("last_refresh")
 
 
-def classify_refresh_poll(account: dict, initial_updated, elapsed: float) -> Optional[str]:
-    """One poll reading of an account under refresh: an outcome, or None to keep waiting."""
+def refresh_is_running(account: dict) -> bool:
+    """Whether this reading shows a refresh in progress."""
+    return account.get("status") in REFRESH_IN_PROGRESS_STATUSES
+
+
+def classify_refresh_poll(
+    account: dict,
+    initial_updated,
+    elapsed: float,
+    *,
+    initial_status: Optional[str] = None,
+    seen_running: bool = False,
+) -> Optional[str]:
+    """One poll reading of an account under refresh: an outcome, or None to keep waiting.
+
+    AN ERROR IS READ FROM THE STATUS ALONE (review of bead hjtln.12). In
+    Dispatcharr (9914e65, ``apps/m3u/tasks.py``) ``updated_at`` is written
+    only on SUCCESS; every error path saves just ``status`` and
+    ``last_message``. Requiring the timestamp to move before believing an
+    ``error`` meant a failed refresh waited out the whole bound.
+
+    An ``error`` reading is this refresh's error unless it may be the previous
+    one: when the account was already in ``error`` before the trigger
+    (``initial_status``) and this refresh has not yet been seen running
+    (``seen_running``, which the caller accumulates over its readings), the
+    reading is the stale status and the wait goes on.
+    """
     current_updated = account_refresh_timestamp(account)
     status = account.get("status")
     still_running = status in REFRESH_IN_PROGRESS_STATUSES
     moved = bool(current_updated) and current_updated != initial_updated
-    if moved and still_running:
+    if still_running:
         return None
-    if moved and status == "error":
+    if status == "error" and (moved or seen_running or initial_status != "error"):
         return REFRESH_FAILED
+    if status == "error":
+        return None
     if moved:
         return REFRESH_COMPLETE
     if elapsed > NO_TIMESTAMP_GRACE_SECONDS and not initial_updated and not still_running:
@@ -107,13 +135,17 @@ async def wait_for_refresh_completion(
     max_wait: float,
     poll_interval: float,
     should_stop: Optional[Callable[[], bool]] = None,
+    initial_status: Optional[str] = None,
 ) -> RefreshWait:
     """Poll ``account_id`` until its refresh finishes, fails, or ``max_wait`` passes.
 
-    A failure to read the account propagates; the caller decides what that
-    means (the router stops quietly, the task counts the account as failed).
+    ``initial_status`` is the account's status read before the trigger; see
+    :func:`classify_refresh_poll`. A failure to read the account propagates;
+    the caller decides what that means (the router stops quietly, the task
+    counts the account as failed).
     """
     start = _clock()
+    seen_running = False
     while True:
         elapsed = _clock() - start
         if elapsed >= max_wait:
@@ -122,7 +154,11 @@ async def wait_for_refresh_completion(
             return RefreshWait(REFRESH_CANCELLED, None, elapsed)
         await asyncio.sleep(poll_interval)
         account = await client.get_m3u_account(account_id)
-        outcome = classify_refresh_poll(account, initial_updated, elapsed)
+        seen_running = seen_running or refresh_is_running(account)
+        outcome = classify_refresh_poll(
+            account, initial_updated, elapsed,
+            initial_status=initial_status, seen_running=seen_running,
+        )
         if outcome is not None:
             return RefreshWait(outcome, account, _clock() - start)
 
@@ -541,6 +577,7 @@ class M3URefreshTask(TaskScheduler):
             failed_count = 0
             refreshed = []
             errors = []
+            timed_out: list[str] = []
 
             for i, account in enumerate(accounts_to_refresh):
                 if self._cancel_requested:
@@ -573,6 +610,7 @@ class M3URefreshTask(TaskScheduler):
                         max_wait=MAX_WAIT_SECONDS,
                         poll_interval=POLL_INTERVAL_SECONDS,
                         should_stop=lambda: self._cancel_requested,
+                        initial_status=initial_account.get("status"),
                     )
                     if wait.outcome == REFRESH_CANCELLED:
                         break
@@ -583,7 +621,9 @@ class M3URefreshTask(TaskScheduler):
 
                     if wait.outcome == REFRESH_TIMED_OUT:
                         # Change capture and the watermark are skipped: the data
-                        # may be mid-refresh (review S1 on bead 3p7jg).
+                        # may be mid-refresh (review S1 on bead 3p7jg). The
+                        # whole run's watermark is held too; see below.
+                        timed_out.append(account_name)
                         logger.warning(
                             "[%s] Timeout waiting for %s refresh after %.0fs",
                             self.task_id, account_name, wait.elapsed,
@@ -676,8 +716,21 @@ class M3URefreshTask(TaskScheduler):
                 # refresh — advance the watermark so auto-creation picks it up.
                 # Decoupling means a single failed account no longer suppresses
                 # auto-creation for the rest of the batch (the GH #473 coupling).
-                if success_count > 0:
+                #
+                # EXCEPT a timeout (bead hjtln.12, DEFAULTED for PO review). A
+                # timed-out account may still be importing, and advancing would
+                # let the run-on-refresh pipeline fire against its half-imported
+                # streams. An ERROR is a finished refresh and keeps ADR-011's
+                # partial-success rule. The next run that completes advances it.
+                if success_count > 0 and not timed_out:
                     _advance_refresh_watermark()
+                elif success_count > 0:
+                    logger.warning(
+                        "[%s] Holding the refresh watermark: %s timed out and may "
+                        "still be importing (ADR-011 partial success does not "
+                        "apply to a timeout)",
+                        self.task_id, ", ".join(timed_out),
+                    )
                 return TaskResult(
                     success=success_count > 0,
                     message=f"Refreshed {success_count} M3U accounts, {failed_count} failed",

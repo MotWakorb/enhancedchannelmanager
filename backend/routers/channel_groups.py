@@ -924,6 +924,12 @@ async def _admin_when_deleting_channels(
     return None
 
 
+# Declared for ``tests/test_admin_gate_inventory.py``, whose walker classifies
+# gates by the dependency tree and cannot see a gate called conditionally. It
+# records this route under ``CONDITIONALLY_ADMITTED`` from this attribute.
+_admin_when_deleting_channels.conditional_admin_gate = _check_admin
+
+
 def _delete_failure_detail(
     error: Exception, channels_moved: int, channels_deleted: int = 0,
 ) -> str:

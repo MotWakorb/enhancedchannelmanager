@@ -146,17 +146,48 @@ class TestErrorAndTimeoutAreNotCompletion:
 
     @pytest.mark.asyncio
     async def test_an_error_status_is_a_failed_refresh(self):
-        result, mocks, _seen, _client, cache = await _run([
-            _account("2026-08-02T10:00:05Z", "fetching"),
-            _account("2026-08-02T10:00:30Z", "error"),
+        """The real upstream shape (Dispatcharr 9914e65, apps/m3u/tasks.py):
+        ``updated_at`` is written only on SUCCESS; every error path saves only
+        ``status`` and ``last_message``. So the timestamp does NOT move on an
+        error, and the error has to be read from the status alone."""
+        result, mocks, _seen, client, cache = await _run([
+            _account(INITIAL, "fetching"),
+            _account(INITIAL, "error"),
         ])
 
+        assert client.get_m3u_account.await_count == 3  # did not wait out the bound
         mocks["capture"].assert_not_awaited()
         mocks["watermark"].assert_not_called()
         mocks["digest"].assert_not_awaited()
         assert sorted(cache._cache.keys()) == ["unrelated"]
         assert result.success is False
         assert result.failed_count == 1
+
+    @pytest.mark.asyncio
+    async def test_an_error_read_straight_after_the_trigger_fails_too(self):
+        """Error with no in-progress reading seen, from a non-error start."""
+        result, mocks, _seen, client, _ = await _run([_account(INITIAL, "error")])
+
+        assert client.get_m3u_account.await_count == 2
+        mocks["capture"].assert_not_awaited()
+        assert result.failed_count == 1
+
+    @pytest.mark.asyncio
+    async def test_a_stale_error_from_the_previous_refresh_is_not_this_ones(self):
+        """The account was already in ``error`` before the trigger. Until this
+        refresh is seen running, an ``error`` reading is the old one."""
+        result, mocks, seen, client, _ = await _run(
+            [
+                _account(INITIAL, "error"),
+                _account(INITIAL, "fetching"),
+                _account("2026-08-02T10:01:10Z", "success"),
+            ],
+            initial=_account(INITIAL, "error"),
+        )
+
+        assert client.get_m3u_account.await_count == 4
+        mocks["capture"].assert_awaited_once()
+        assert result.success is True
 
     @pytest.mark.asyncio
     async def test_a_timeout_drops_the_caches_but_captures_nothing(self):
@@ -199,3 +230,92 @@ class TestTheDigestFollowsTheCapture:
         )
 
         mocks["digest"].assert_not_awaited()
+
+
+async def _run_two_accounts(outcome_by_account):
+    """Run the task over accounts 1 and 2, each wait ending as given."""
+    from tasks.m3u_refresh import M3URefreshTask, RefreshWait
+    import tasks.m3u_refresh as task_module
+
+    client = MagicMock()
+    client.get_m3u_accounts = AsyncMock(return_value=[
+        {"id": 1, "name": "A", "is_active": True},
+        {"id": 2, "name": "B", "is_active": True},
+    ])
+    client.get_channel_groups = AsyncMock(return_value=[])
+    client.refresh_m3u_account = AsyncMock(return_value=None)
+    client.get_m3u_account = AsyncMock(side_effect=lambda aid: _account(INITIAL, "success"))
+
+    async def wait(_client, account_id, _initial_updated, **_kwargs):
+        outcome = outcome_by_account[account_id]
+        account = _account("2026-08-02T10:01:10Z", "success") if outcome == "complete" else None
+        return RefreshWait(outcome, account, 1.0)
+
+    watermark = MagicMock()
+    with patch.object(task_module, "get_client", return_value=client), \
+         patch.object(task_module, "get_cache", return_value=Cache(default_ttl=300)), \
+         patch.object(task_module, "wait_for_refresh_completion", side_effect=wait), \
+         patch.object(task_module, "capture_m3u_changes", AsyncMock(return_value=None)), \
+         patch.object(task_module, "_advance_refresh_watermark", watermark), \
+         patch.object(task_module, "send_immediate_digest", AsyncMock()):
+        result = await M3URefreshTask().execute()
+    return result, watermark
+
+
+class TestTheWatermarkIsHeldWhileAnAccountMayStillBeImporting:
+    """DEFAULTED (PO to review), refining ADR-011's partial-success rule.
+
+    ADR-011 advances the refresh watermark when at least one account
+    completed, so one FAILED account does not suppress the run-on-refresh
+    pipeline for the rest. A TIMED-OUT account is different: it may still be
+    importing, and the pipeline would run against its half-imported streams.
+    So a timeout anywhere in the run holds the watermark; an error does not."""
+
+    @pytest.mark.asyncio
+    async def test_a_timeout_holds_the_watermark_even_when_another_account_completed(self):
+        result, watermark = await _run_two_accounts({1: "complete", 2: "timed_out"})
+
+        watermark.assert_not_called()
+        assert result.success_count == 1 and result.failed_count == 1
+
+    @pytest.mark.asyncio
+    async def test_an_error_still_follows_adr_011_partial_success(self):
+        _result, watermark = await _run_two_accounts({1: "complete", 2: "failed"})
+
+        watermark.assert_called_once()
+
+    @pytest.mark.asyncio
+    async def test_all_complete_advances_the_watermark(self):
+        _result, watermark = await _run_two_accounts({1: "complete", 2: "complete"})
+
+        watermark.assert_called_once()
+
+
+class TestTheRouterPollerUsesTheSameErrorRule:
+    """The manual-refresh poller shares ``classify_refresh_poll``, so an error
+    that leaves ``updated_at`` untouched ends its wait too, with an error
+    alert and none of the completion work."""
+
+    @pytest.mark.asyncio
+    async def test_an_error_with_an_unchanged_timestamp_ends_the_wait(self):
+        from routers import m3u as m3u_router
+
+        reads = iter([_account(INITIAL, "fetching"), _account(INITIAL, "error")])
+        client = MagicMock()
+        client.get_m3u_account = AsyncMock(side_effect=lambda _id: next(reads))
+        alert, capture, watermark = AsyncMock(), AsyncMock(), MagicMock()
+        with patch.object(m3u_router, "get_client", return_value=client), \
+             patch.object(m3u_router, "get_cache", return_value=Cache(default_ttl=300)), \
+             patch.object(m3u_router, "send_alert", new=alert), \
+             patch.object(m3u_router, "_capture_m3u_changes_after_refresh", new=capture), \
+             patch.object(m3u_router, "_advance_refresh_watermark", watermark), \
+             patch.object(m3u_router.asyncio, "sleep", new=AsyncMock()):
+            await m3u_router._poll_m3u_refresh_completion(
+                1, "Prov", INITIAL, initial_status="success",
+            )
+
+        assert client.get_m3u_account.await_count == 2
+        alert.assert_awaited_once()
+        assert alert.await_args.kwargs["notification_type"] == "error"
+        capture.assert_not_awaited()
+        watermark.assert_not_called()

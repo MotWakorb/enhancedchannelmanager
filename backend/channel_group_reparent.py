@@ -20,6 +20,8 @@ destination — or say up front that there isn't one.
 import logging
 from typing import Callable, Optional
 
+import httpx
+
 logger = logging.getLogger(__name__)
 
 #: Called once per channel that has actually been moved, immediately after its
@@ -316,7 +318,19 @@ async def delete_group_channels(
             assume_member_without_evidence=False, verb="delete",
         ):
             continue
-        await client.delete_channel(channel_id)
+        try:
+            await client.delete_channel(channel_id)
+        except httpx.HTTPStatusError as exc:
+            if exc.response is None or exc.response.status_code != 404:
+                raise
+            # Another client deleted it between the re-read and this DELETE.
+            # It is gone, which is what was asked for; it is not THIS run's
+            # deletion, so it is neither counted nor journalled.
+            logger.info(
+                "%s Channel %s of group %s was already deleted by someone else",
+                log_prefix, channel_id, group_id,
+            )
+            continue
         deleted += 1
         if on_channel_deleted is not None:
             on_channel_deleted(channel_id, member["name"], member["channel_number"])

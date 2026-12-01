@@ -101,6 +101,43 @@ class TestTheRouteOwnsTheChannelDeletes:
         assert "deleted with 3 channels" in text
 
     @pytest.mark.asyncio
+    async def test_the_group_delete_gets_the_long_timeout(self):
+        """Deleting or moving a large group's channels is one request per
+        channel; the 30s default ran out while the backend kept going."""
+        from ecm_client import LONG_TIMEOUT
+
+        for args in ({"delete_channels": True}, {}):
+            _text, calls = await _call({"status": "deleted", "channels_moved": 0}, **args)
+            delete_call = next(kw for name, kw in calls if name == "groups_delete")
+            assert delete_call["timeout"] == LONG_TIMEOUT
+
+    @pytest.mark.asyncio
+    async def test_moved_channels_are_reported_alongside_the_deleted_count(self):
+        """A member that could not be re-read is moved, not deleted; say so."""
+        text, _calls = await _call(
+            {"status": "deleted", "channels_moved": 1, "channels_deleted": 3},
+            delete_channels=True,
+        )
+
+        assert "deleted with 3 channels" in text
+        assert "1" in text and "moved" in text.lower()
+
+    @pytest.mark.asyncio
+    async def test_a_plain_delete_reports_the_moved_count(self):
+        text, _calls = await _call({"status": "deleted", "channels_moved": 4})
+
+        assert "moved 4" in text.lower()
+
+    @pytest.mark.asyncio
+    async def test_no_moves_no_moved_clause(self):
+        text, _calls = await _call(
+            {"status": "deleted", "channels_moved": 0, "channels_deleted": 3},
+            delete_channels=True,
+        )
+
+        assert "moved" not in text.lower()
+
+    @pytest.mark.asyncio
     async def test_an_older_backend_that_moved_the_channels_says_moved(self):
         """A backend without the parameter reparents instead; say so, truthfully."""
         text, _calls = await _call(

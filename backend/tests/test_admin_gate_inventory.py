@@ -805,16 +805,30 @@ def _walk(dependant):
     kind = _gate_kind(dependant.call)
     if kind:
         kinds.add(kind)
+    # A route dependency that applies a gate only for some requests declares
+    # the gate it calls as ``conditional_admin_gate`` (bead hjtln.11). It is
+    # classified on its own axis, so a conditional gate can never be mistaken
+    # for an unconditional one in either set above.
+    conditional = getattr(dependant.call, "conditional_admin_gate", None)
+    if conditional is not None:
+        conditional_kind = _gate_kind(conditional)
+        assert conditional_kind is not None, (
+            f"{dependant.call!r} declares a conditional_admin_gate that is not an admin gate"
+        )
+        kinds.add(f"conditional_{conditional_kind}")
     for sub in dependant.dependencies:
         kinds |= _walk(sub)
     return kinds
 
 
 def _inventory():
-    """Return ``{"admitted": {...}, "denied": {...}}`` of (METHOD, path)."""
+    """Return ``{"admitted": {...}, "denied": {...}, "conditional_*": {...}}``."""
     from main import app
 
-    found = {"admitted": set(), "denied": set()}
+    found = {
+        "admitted": set(), "denied": set(),
+        "conditional_admitted": set(), "conditional_denied": set(),
+    }
     for route in app.routes:
         if not isinstance(route, APIRoute):
             continue
@@ -907,6 +921,27 @@ def test_mcp_admitted_routes_match_the_recorded_verdicts():
         "newly admitted": sorted(admitted - MCP_ADMITTED),
         "no longer admitted": sorted(MCP_ADMITTED - admitted),
     }
+
+
+# bead enhancedchannelmanager-hjtln.11: ``DELETE /api/channel-groups/{group_id}``
+# takes the plain admin gate ONLY when ``delete_channels=true``, because that
+# form deletes channels and ``DELETE /api/channels/{channel_id}`` is admin-only.
+# The MCP principal is admitted: the ``delete_channel_group`` tool sends it.
+# Without the parameter the route keeps whatever gate it otherwise carries,
+# which is classified in the two sets above like any other route.
+CONDITIONALLY_ADMITTED: frozenset = frozenset({
+    ("DELETE", "/api/channel-groups/{group_id}"),
+})
+
+
+def test_conditionally_gated_routes_match_the_recorded_verdicts():
+    """Every route whose admin gate applies only to some requests, and only those."""
+    inventory = _inventory()
+    assert inventory["conditional_admitted"] == CONDITIONALLY_ADMITTED, {
+        "newly conditional": sorted(inventory["conditional_admitted"] - CONDITIONALLY_ADMITTED),
+        "no longer conditional": sorted(CONDITIONALLY_ADMITTED - inventory["conditional_admitted"]),
+    }
+    assert inventory["conditional_denied"] == set()
 
 
 @pytest.mark.parametrize(
