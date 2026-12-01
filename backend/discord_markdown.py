@@ -144,3 +144,61 @@ def no_mentions() -> dict:
         mutable state.
     """
     return {"parse": []}
+
+
+# How much of a failed Discord response body the log keeps (f88y3.21).
+_DISCORD_BODY_LOG_CHARS = 300
+# Input cut before the scrub, so a hostile body cannot make it expensive. Far
+# past the log cap, so nothing cut here could reach the logged head.
+_DISCORD_BODY_SCRUB_CHARS = 16000
+
+# Discord's webhook suffixes (``/api/webhooks/<id>/<token>/slack``); the
+# literal words are not secret and are left so prose using them stays readable.
+_DISCORD_WEBHOOK_SUFFIXES = frozenset({"slack", "github"})
+
+
+def _discord_webhook_secrets(webhook_url: str) -> frozenset:
+    """The path segments after ``/api/webhooks/<id>/`` that may be the token.
+
+    Every segment after the id is taken, not just the last one: the validator
+    accepts ``/<token>/slack`` and ``/<token>/github``, where the token is not
+    last (review S21-2). The id is not secret and is kept; segments under four
+    characters are left to the structural rules by ``scrub_credential_values``.
+    """
+    from urllib.parse import urlsplit
+
+    segments = [s for s in urlsplit(webhook_url).path.split("/") if s]
+    try:
+        start = segments.index("webhooks") + 2  # skip "webhooks" and the id
+    except ValueError:
+        return frozenset()
+    return frozenset(
+        s for s in segments[start:] if s.lower() not in _DISCORD_WEBHOOK_SUFFIXES
+    )
+
+
+def discord_body_for_log(text: str, webhook_url: str) -> str:
+    """A failed Discord response body, safe and short enough to log.
+
+    The body is upstream output: it can echo the webhook token (which is not
+    registered when the URL is unsaved) or anything else. The token, in any
+    encoding, is swept first, then the shared log scrub runs (URLs, IPs,
+    registered values), line breaks are flattened, and the result is capped
+    at ``_DISCORD_BODY_LOG_CHARS``. Fails closed (enhancedchannelmanager-f88y3.21).
+
+    Shared by the settings test endpoint and the Discord alert method
+    (moved here from ``routers/settings.py`` by f88y3.16).
+    """
+    try:
+        from log_utils import redact_log_diagnostic
+        from obfuscate import scrub_credential_values
+
+        body = (text or "")[:_DISCORD_BODY_SCRUB_CHARS]
+        body = scrub_credential_values(body, secrets=_discord_webhook_secrets(webhook_url))
+        body = redact_log_diagnostic(body)
+        body = " ".join(body.split())
+        if len(body) > _DISCORD_BODY_LOG_CHARS:
+            body = body[:_DISCORD_BODY_LOG_CHARS] + "..."
+        return body
+    except Exception:  # noqa: BLE001 - a log helper must not leak or raise
+        return "(body unavailable)"

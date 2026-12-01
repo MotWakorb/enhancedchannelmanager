@@ -64,8 +64,11 @@ from log_utils import (  # noqa: E402
     install_persistent_json_logging,
     install_ring_buffer,
     install_safe_logging,
+    redact_exception,
+    redact_exception_text,
     register_sensitive_values_from_object,
 )
+from obfuscate import redact_url_credentials  # noqa: E402
 install_safe_logging()
 install_ring_buffer()
 
@@ -359,7 +362,9 @@ async def observability_middleware(request: Request, call_next):
                         endpoint=path_label, granularity=granularity
                     ).observe(duration)
             except Exception as metric_exc:  # pragma: no cover — never block requests
-                logger.warning("[OBSERVABILITY] Metric emit failed: %s", metric_exc)
+                logger.warning(
+                    "[OBSERVABILITY] Metric emit failed: %s", redact_exception_text(metric_exc)
+                )
             # Emit one structured line per request while the trace id is
             # still bound. This is the log line operators grep for when
             # they have a user report of "this failed" — the trace id on
@@ -852,8 +857,11 @@ async def actor_source_middleware(request: Request, call_next):
             raw_batch = request.headers.get("X-ECM-Batch-Id")
             if raw_batch:
                 batch_token = _journal.set_request_batch_id(raw_batch[:50])
-        except Exception:  # never let attribution break the request
-            logger.warning("[JOURNAL] Failed to resolve request mutation source", exc_info=True)
+        except Exception as attribution_err:  # never let attribution break the request
+            logger.warning(
+                "[JOURNAL] Failed to resolve request mutation source: %s",
+                redact_exception(attribution_err),
+            )
     try:
         return await call_next(request)
     finally:
@@ -1160,7 +1168,7 @@ async def validation_exception_handler(request: Request, exc: RequestValidationE
             request.headers.get("content-type", "unset"),
         )
     except Exception as e:
-        logger.error("[VALIDATION-ERROR] Could not read body: %s", e)
+        logger.error("[VALIDATION-ERROR] Could not read body: %s", redact_exception_text(e))
 
     logged_errors = _redact_validation_errors(exc.errors())
     logger.error("[VALIDATION-ERROR] Validation errors: %s", logged_errors)
@@ -1356,7 +1364,10 @@ async def startup_event():
         from observability import update_task_schedule_null_count
         update_task_schedule_null_count()
     except Exception as _null_count_err:  # pragma: no cover — best-effort
-        logger.debug("[MAIN] task_schedule null-count publish failed: %s", _null_count_err)
+        logger.debug(
+            "[MAIN] task_schedule null-count publish failed: %s",
+            redact_exception_text(_null_count_err),
+        )
 
     # bd-ygoqr: publish the DB file size onto the ecm_database_size_bytes /
     # ecm_database_wal_size_bytes gauges so operators see a value as soon as
@@ -1365,7 +1376,9 @@ async def startup_event():
         from observability import update_database_size_metrics
         update_database_size_metrics()
     except Exception as _db_size_err:  # pragma: no cover — best-effort
-        logger.debug("[MAIN] DB size metric publish failed: %s", _db_size_err)
+        logger.debug(
+            "[MAIN] DB size metric publish failed: %s", redact_exception_text(_db_size_err)
+        )
 
     # Seed the ecm_pending_merges_queue_depth gauge on startup (bd-wvr1d).
     # This ensures the gauge reflects the actual queue depth immediately
@@ -1380,7 +1393,10 @@ async def startup_event():
         finally:
             _gauge_seed_sess.close()
     except Exception as _gauge_seed_err:
-        logger.warning("[MAIN] Failed to seed pending_merges queue-depth gauge: %s", _gauge_seed_err)
+        logger.warning(
+            "[MAIN] Failed to seed pending_merges queue-depth gauge: %s",
+            redact_exception_text(_gauge_seed_err),
+        )
 
     # Probe the credential-bearing config files' integrity at startup (bead
     # m40pn for the cloud-backup Fernet key, extended by bead 2owpi to
@@ -1400,7 +1416,7 @@ async def startup_event():
     except Exception as _key_probe_err:
         logger.error(
             "[MAIN] Config secret-file integrity startup probe crashed: %s",
-            _key_probe_err,
+            redact_exception_text(_key_probe_err),
         )
 
     # Surface the public-base-URL posture at boot (bead ...-qsqfv). The call
@@ -1412,11 +1428,14 @@ async def startup_event():
         from config import get_public_base_url
         _public_base_url = get_public_base_url()
         if _public_base_url:
-            logger.info("[MAIN] Public base URL for outbound links: %s", _public_base_url)
+            logger.info(
+                "[MAIN] Public base URL for outbound links: %s",
+                redact_url_credentials(_public_base_url),
+            )
     except Exception as _public_base_url_err:
         logger.warning(
             "[MAIN] Could not resolve the public base URL at startup: %s",
-            _public_base_url_err,
+            redact_exception_text(_public_base_url_err),
         )
 
     # Purge all expired user sessions
@@ -1433,7 +1452,7 @@ async def startup_event():
         finally:
             sess.close()
     except Exception as e:
-        logger.warning("[MAIN] Failed to purge expired sessions: %s", e)
+        logger.warning("[MAIN] Failed to purge expired sessions: %s", redact_exception_text(e))
 
     # Remove directional suffixes from Timezone Tags (East/West affect EPG timing)
     try:
@@ -1446,7 +1465,7 @@ async def startup_event():
         finally:
             session.close()
     except Exception as e:
-        logger.warning("[MAIN] Could not apply timezone tags fix: %s", e)
+        logger.warning("[MAIN] Could not apply timezone tags fix: %s", redact_exception_text(e))
 
     # Ensure Provider Tags normalization rule exists for existing installations
     try:
@@ -1459,7 +1478,7 @@ async def startup_event():
         finally:
             session.close()
     except Exception as e:
-        logger.warning("[MAIN] Could not ensure Provider Tags rule: %s", e)
+        logger.warning("[MAIN] Could not ensure Provider Tags rule: %s", redact_exception_text(e))
 
     # Ensure State/Province Tags normalization rule exists for existing installations
     try:
@@ -1472,7 +1491,9 @@ async def startup_event():
         finally:
             session.close()
     except Exception as e:
-        logger.warning("[MAIN] Could not ensure Strip State/Province Tags rule: %s", e)
+        logger.warning(
+            "[MAIN] Could not ensure Strip State/Province Tags rule: %s", redact_exception_text(e)
+        )
 
     # Ensure Title Case normalization rule exists for existing installations
     try:
@@ -1485,7 +1506,7 @@ async def startup_event():
         finally:
             session.close()
     except Exception as e:
-        logger.warning("[MAIN] Could not ensure Title Case rule: %s", e)
+        logger.warning("[MAIN] Could not ensure Title Case rule: %s", redact_exception_text(e))
 
     # Backfill tag_group_id on strip rules that were never wired (znc76.3).
     # Pre-existing installs have tag_group rules with NULL tag_group_id, so the
@@ -1504,7 +1525,9 @@ async def startup_event():
         finally:
             session.close()
     except Exception as e:
-        logger.warning("[MAIN] Could not backfill tag_group rule ids: %s", e)
+        logger.warning(
+            "[MAIN] Could not backfill tag_group rule ids: %s", redact_exception_text(e)
+        )
 
     # Require a strong delimiter on the league strip rule (bd-0emgo.2) so brands
     # like "NFL RedZone" / "NFL Network" are preserved while "NFL: Buffalo Bills"
@@ -1534,7 +1557,10 @@ async def startup_event():
                             heal["updated"],
                         )
     except Exception as e:
-        logger.warning("[MAIN] Could not apply league strip require_delimiter heal: %s", e)
+        logger.warning(
+            "[MAIN] Could not apply league strip require_delimiter heal: %s",
+            redact_exception_text(e),
+        )
 
     # GH #1026: move the legacy shared Discord / Telegram settings into Alert
     # Methods rows before the task engine starts, so the first alerts already
@@ -1547,7 +1573,10 @@ async def startup_event():
             allow_settings_write=_settings_file_allows_startup_writes,
         )
     except Exception as e:
-        logger.warning("[MAIN] Could not migrate legacy Discord/Telegram settings: %s", e)
+        logger.warning(
+            "[MAIN] Could not migrate legacy Discord/Telegram settings: %s",
+            redact_exception_text(e),
+        )
 
     # Ensure US/UK/EU are in Abbreviation Tags so Title Case preserves them
     # (otherwise US -> Us). Companion repair to the tag_group_id backfill.
@@ -1564,7 +1593,9 @@ async def startup_event():
         finally:
             session.close()
     except Exception as e:
-        logger.warning("[MAIN] Could not ensure Abbreviation Tags acronyms: %s", e)
+        logger.warning(
+            "[MAIN] Could not ensure Abbreviation Tags acronyms: %s", redact_exception_text(e)
+        )
 
     # Repair duplicate auto-creation rule priorities
     try:
@@ -1583,7 +1614,9 @@ async def startup_event():
         finally:
             sess.close()
     except Exception as e:
-        logger.warning("[MAIN] Could not check auto-creation rule priorities: %s", e)
+        logger.warning(
+            "[MAIN] Could not check auto-creation rule priorities: %s", redact_exception_text(e)
+        )
 
     # Scan existing rule rows for pathological regex patterns (bd-eio04.7).
     # Read-only diagnostic pass — findings are written to rule_lint_findings
@@ -1602,7 +1635,7 @@ async def startup_event():
         finally:
             sess.close()
     except Exception as e:
-        logger.warning("[MAIN] Rule lint scan failed (non-fatal): %s", e)
+        logger.warning("[MAIN] Rule lint scan failed (non-fatal): %s", redact_exception_text(e))
 
     logger.info("[MAIN] CONFIG_DIR: %s", CONFIG_DIR)
     logger.info("[MAIN] CONFIG_FILE: %s", CONFIG_FILE)
@@ -1614,13 +1647,14 @@ async def startup_event():
             contents = list(CONFIG_DIR.iterdir())
             logger.info("[MAIN] CONFIG_DIR contents: %s", [str(p) for p in contents])
         except Exception as e:
-            logger.exception("[MAIN] Failed to list CONFIG_DIR: %s", e)
+            logger.error("[MAIN] Failed to list CONFIG_DIR: %s", redact_exception(e))
 
     # Load settings to log status and apply log level from settings
     settings = get_settings()
     logger.info("[MAIN] Settings configured: %s", settings.is_configured())
     if settings.url:
-        logger.info("[MAIN] Dispatcharr URL: %s", settings.url)
+        # The configured URL can carry userinfo; the host stays visible.
+        logger.info("[MAIN] Dispatcharr URL: %s", redact_url_credentials(settings.url))
 
     # Apply log level from settings (overrides environment variable)
     if settings.backend_log_level:
@@ -1642,7 +1676,7 @@ async def startup_event():
             await tracker.start()
             logger.info("[MAIN] Bandwidth tracker started successfully")
         except Exception as e:
-            logger.error("[MAIN] Failed to start bandwidth tracker: %s", e, exc_info=True)
+            logger.error("[MAIN] Failed to start bandwidth tracker: %s", redact_exception(e))
 
         # Always create stream prober for on-demand probing support
         # Note: Scheduled probing is now controlled by the Task Engine (StreamProbeTask)
@@ -1702,7 +1736,7 @@ async def startup_event():
 
             logger.info("[MAIN] Stream prober initialized (scheduled probing via Task Engine)")
         except Exception as e:
-            logger.error("[MAIN] Failed to initialize stream prober: %s", e, exc_info=True)
+            logger.error("[MAIN] Failed to initialize stream prober: %s", redact_exception(e))
             logger.error("[MAIN] Stream probing will not be available!")
 
     # Start the task execution engine
@@ -1768,9 +1802,11 @@ async def startup_event():
                 else:
                     logger.warning("[MAIN] BlackScreenScanTask not found in registry")
             except Exception as e:
-                logger.warning("[MAIN] Failed to connect prober to task: %s", e)
+                logger.warning(
+                    "[MAIN] Failed to connect prober to task: %s", redact_exception_text(e)
+                )
     except Exception as e:
-        logger.error("[MAIN] Failed to start task engine: %s", e, exc_info=True)
+        logger.error("[MAIN] Failed to start task engine: %s", redact_exception(e))
         logger.error("[MAIN] Scheduled tasks will not be available!")
 
     # Schedule a background auto-sync for channel groups in probe schedules
@@ -1830,7 +1866,9 @@ async def startup_event():
             finally:
                 sess.close()
         except Exception as e:
-            logger.debug("[MAIN] Stale groups startup check skipped: %s", e)
+            logger.debug(
+                "[MAIN] Stale groups startup check skipped: %s", redact_exception_text(e)
+            )
 
     asyncio.create_task(_check_stale_groups_on_startup())
 
@@ -1845,7 +1883,9 @@ async def startup_event():
         start_version_check_loop()
         logger.info("[MAIN] Update-availability check scheduled (every 24 hours)")
     except Exception as e:
-        logger.warning("[MAIN] Failed to start update-availability check: %s", e)
+        logger.warning(
+            "[MAIN] Failed to start update-availability check: %s", redact_exception_text(e)
+        )
 
     # Break-glass visibility (bead 04c0u.9 remediation). The environment form
     # of the escape hatch is read on every cookie issue and was previously
@@ -1864,7 +1904,10 @@ async def startup_event():
                 "it and restart ECM once HTTPS is reachable."
             )
     except Exception as e:
-        logger.warning("[MAIN] Failed to check session-cookie break-glass state: %s", e)
+        logger.warning(
+            "[MAIN] Failed to check session-cookie break-glass state: %s",
+            redact_exception_text(e),
+        )
 
     # Start TLS certificate renewal manager
     try:
@@ -1877,14 +1920,14 @@ async def startup_event():
         else:
             logger.info("[MAIN] TLS auto-renewal not enabled, skipping renewal manager")
     except Exception as e:
-        logger.warning("[MAIN] Failed to start TLS renewal manager: %s", e)
+        logger.warning("[MAIN] Failed to start TLS renewal manager: %s", redact_exception_text(e))
 
     # Start HTTPS server if TLS is configured
     try:
         from tls.https_server import start_https_if_configured
         await start_https_if_configured()
     except Exception as e:
-        logger.warning("[MAIN] Failed to start HTTPS server: %s", e)
+        logger.warning("[MAIN] Failed to start HTTPS server: %s", redact_exception_text(e))
 
     logger.info("=" * 60)
 
@@ -1900,14 +1943,16 @@ async def shutdown_event():
         await stop_https_server()
         logger.info("[MAIN] HTTPS server stopped")
     except Exception as e:
-        logger.error("[MAIN] Error stopping HTTPS server: %s", e)
+        logger.error("[MAIN] Error stopping HTTPS server: %s", redact_exception_text(e))
 
     # Stop the update-availability check
     try:
         from services.version_check import stop_version_check_loop
         stop_version_check_loop()
     except Exception as e:
-        logger.warning("[MAIN] Error stopping update-availability check: %s", e)
+        logger.warning(
+            "[MAIN] Error stopping update-availability check: %s", redact_exception_text(e)
+        )
 
     # Stop TLS renewal manager
     try:
@@ -1915,7 +1960,7 @@ async def shutdown_event():
         renewal_manager.stop()
         logger.info("[MAIN] TLS renewal manager stopped")
     except Exception as e:
-        logger.error("[MAIN] Error stopping TLS renewal manager: %s", e)
+        logger.error("[MAIN] Error stopping TLS renewal manager: %s", redact_exception_text(e))
 
     # Stop task engine
     try:
@@ -1923,7 +1968,7 @@ async def shutdown_event():
         await stop_engine()
         logger.info("[MAIN] Task execution engine stopped")
     except Exception as e:
-        logger.error("[MAIN] Error stopping task engine: %s", e)
+        logger.error("[MAIN] Error stopping task engine: %s", redact_exception_text(e))
 
     # Stop bandwidth tracker
     tracker = get_tracker()
@@ -1941,7 +1986,7 @@ async def shutdown_event():
         from alert_methods import flush_pending_alerts
         await flush_pending_alerts()
     except Exception as e:
-        logger.warning("[MAIN] Error flushing pending alerts: %s", e)
+        logger.warning("[MAIN] Error flushing pending alerts: %s", redact_exception_text(e))
 
     # Shut down the CPU-bound thread pool (bd-w3z4h)
     try:
@@ -1949,7 +1994,7 @@ async def shutdown_event():
         shutdown_cpu_pool(wait=False)
         logger.info("[MAIN] CPU-bound thread pool shut down")
     except Exception as e:
-        logger.warning("[MAIN] Error shutting down CPU pool: %s", e)
+        logger.warning("[MAIN] Error shutting down CPU pool: %s", redact_exception_text(e))
 
 
 # Serve static files in production

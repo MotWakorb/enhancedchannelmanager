@@ -14,6 +14,8 @@ import re
 
 import safe_regex
 import journal
+from log_utils import redact_exception, redact_exception_text
+from obfuscate import redact_url_credentials
 from channel_number import (
     CHANNEL_NUMBER_TICKS_PER_UNIT,
     InvalidChannelNumberError,
@@ -41,10 +43,14 @@ logger = logging.getLogger(__name__)
 
 
 def _url_host_for_log(url: str) -> str:
-    """The host part of a URL for log lines; never its path or query."""
+    """The host part of a URL for log lines; never its userinfo, path or query.
+
+    ``netloc`` includes ``user:password@``, so only what follows the last
+    ``@`` is kept (f88y3.16).
+    """
     try:
         from urllib.parse import urlsplit
-        return urlsplit(url).netloc or "<no-host>"
+        return urlsplit(url).netloc.rsplit("@", 1)[-1] or "<no-host>"
     except Exception:  # noqa: BLE001 - logging helper
         return "<unparseable>"
 
@@ -66,7 +72,7 @@ def _action_error(
     a ``raise_for_status`` call it is httpx text naming the internal
     Dispatcharr URL. Both reach ``failed_actions``, the persisted execution
     log and ``error_message``. The exception is logged here, scrubbed by
-    ``redact_log_diagnostic``.
+    ``redact_exception_text``.
 
     Args:
         exc: The caught exception.
@@ -91,9 +97,8 @@ def _action_error(
         ``"<failure>; see the server log for details."``.
     """
     from dispatcharr_client import upstream_error_detail
-    from log_utils import redact_exception, redact_log_diagnostic
 
-    diagnostic = redact_exception(exc) if with_traceback else redact_log_diagnostic(str(exc))
+    diagnostic = redact_exception(exc) if with_traceback else redact_exception_text(exc)
     (log or logger).log(level, "%s %s: %s", log_tag, failure, diagnostic)
     try:
         detail = upstream_error_detail(exc) if isinstance(exc, Exception) else None
@@ -700,7 +705,10 @@ class ActionExecutor:
                             self._normalized_name_candidates,
                             result.normalized.lower(), c)
                 except Exception as e:
-                    logger.warning("[AUTO-CREATE-EXEC] Normalization failed for channel '%s': %s", c.get("name", ""), e)
+                    logger.warning(
+                        "[AUTO-CREATE-EXEC] Normalization failed for channel '%s': %s",
+                        c.get("name", ""), redact_exception_text(e),
+                    )
 
         # Pre-populate core-name mapping so merge_streams can fall back
         # to tag-group-based stripping (country prefix + quality suffix)
@@ -715,7 +723,10 @@ class ActionExecutor:
                         self._core_name_to_channel.setdefault(core.lower(), c)
                         self._add_candidate(self._core_name_candidates, core.lower(), c)
                 except Exception as e:
-                    logger.warning("[AUTO-CREATE-EXEC] Core name extraction failed for channel '%s': %s", c.get("name", ""), e)
+                    logger.warning(
+                        "[AUTO-CREATE-EXEC] Core name extraction failed for channel '%s': %s",
+                        c.get("name", ""), redact_exception_text(e),
+                    )
 
         # Index deparenthesized variants of core names so that
         # "Bravo (East)" also matches channel "Bravo East" and vice versa.
@@ -741,7 +752,10 @@ class ActionExecutor:
                     if cs:
                         self._callsign_to_channel.setdefault(cs, c)
                 except Exception as e:
-                    logger.warning("[AUTO-CREATE-EXEC] Call sign extraction failed for channel '%s': %s", c.get("name", ""), e)
+                    logger.warning(
+                        "[AUTO-CREATE-EXEC] Call sign extraction failed for channel '%s': %s",
+                        c.get("name", ""), redact_exception_text(e),
+                    )
 
         self._logo_cache = {}  # logo_url -> logo_id
 
@@ -1145,7 +1159,7 @@ class ActionExecutor:
             except Exception as e:
                 logger.warning(
                     "[AUTO-CREATE-EXEC] Failed to normalize {normalized_name} for '%s': %s",
-                    stream_ctx.stream_name, e)
+                    stream_ctx.stream_name, redact_exception_text(e))
         normalized_name = normalized_name or stream_ctx.stream_name
         normalized_name = self._preferred_names.get(stream_ctx.stream_name.casefold(), normalized_name)
 
@@ -1283,17 +1297,19 @@ class ActionExecutor:
 
         # Check cache first
         if logo_url in self._logo_cache:
-            logger.debug("[AUTO-CREATE-EXEC] Cache hit for '%s' -> id=%s", logo_url[:60], self._logo_cache[logo_url])
+            # Credentials out before the cut, so the cut cannot split one.
+            logger.debug(
+                "[AUTO-CREATE-EXEC] Cache hit for '%s' -> id=%s",
+                redact_url_credentials(logo_url)[:60], self._logo_cache[logo_url],
+            )
             return self._logo_cache[logo_url]
 
         try:
             existing = await self.client.find_logo_by_url(logo_url)
         except Exception as lookup_err:  # noqa: BLE001 - fall through to create
-            from log_utils import redact_log_diagnostic
-
             logger.warning(
                 "[AUTO-CREATE-EXEC] Logo lookup by URL failed, will try to create: %s",
-                redact_log_diagnostic(str(lookup_err)),
+                redact_exception_text(lookup_err),
             )
             existing = None
         if existing and existing.get("id"):
@@ -1323,20 +1339,16 @@ class ActionExecutor:
                         self._logo_cache[logo_url] = logo_id
                         return logo_id
                 except Exception as search_err:
-                    from log_utils import redact_log_diagnostic
-
                     logger.warning(
                         "[AUTO-CREATE-EXEC] Failed to find existing logo by URL: %s",
-                        redact_log_diagnostic(str(search_err)),
+                        redact_exception_text(search_err),
                     )
             else:
-                from log_utils import redact_log_diagnostic
-
                 # Host only: a logo URL path or query can carry provider
                 # credentials, and the upstream error can echo that URL.
                 logger.warning(
                     "[AUTO-CREATE-EXEC] Failed to create logo from host '%s': %s",
-                    _url_host_for_log(logo_url), redact_log_diagnostic(str(e)),
+                    _url_host_for_log(logo_url), redact_exception_text(e),
                 )
         return None
 
@@ -1421,7 +1433,7 @@ class ActionExecutor:
                 # upstream data), so its text is kept for the operator.
                 logger.warning(
                     "[AUTO-CREATE-EXEC] Failed to normalize channel name '%s': %s",
-                    channel_name, normalize_error,
+                    channel_name, redact_exception_text(normalize_error),
                 )
                 # The channel is still created, under the un-normalized name.
                 # Say so in the execution log: a warning in the container log
@@ -1676,11 +1688,11 @@ class ActionExecutor:
                 group_id=group_id,
                 exec_ctx=exec_ctx,
             )
-        except Exception:
+        except Exception as hook_err:
             logger.warning(
                 "[DEDUP] Hook failed for stream=%s group_id=%s; falling through "
-                "to channel creation (pre-BD-F behavior)",
-                channel_name, group_id, exc_info=True,
+                "to channel creation (pre-BD-F behavior): %s",
+                channel_name, group_id, redact_exception(hook_err),
             )
             dedup_skip = None
         if dedup_skip is not None:
@@ -1768,8 +1780,10 @@ class ActionExecutor:
                 get_metric("auto_creation_channels_created_total").labels(
                     normalized=normalized_label
                 ).inc()
-            except Exception:  # pragma: no cover
-                logger.debug("[AUTO-CREATE-EXEC] metric increment failed", exc_info=True)
+            except Exception as metric_err:  # pragma: no cover
+                logger.debug(
+                    "[AUTO-CREATE-EXEC] metric increment failed: %s", redact_exception(metric_err)
+                )
 
             # Track the new channel. enhancedchannelmanager-orzck (W1): the
             # engine just auto-created it, so mark auto_created=True regardless of
@@ -1856,7 +1870,10 @@ class ActionExecutor:
                 sum(v for k, v in self._channel_m3u_counts.items() if k[0] == channel_id)
             )
         except Exception as e:
-            logger.debug("[AUTO-CREATE-EXEC] Failed to fetch streams for channel %s: %s", channel_id, e)
+            logger.debug(
+                "[AUTO-CREATE-EXEC] Failed to fetch streams for channel %s: %s",
+                channel_id, redact_exception_text(e),
+            )
 
     async def _add_stream_to_channel(self, channel: dict, stream_ctx: StreamContext,
                                       exec_ctx: ExecutionContext,
@@ -2422,7 +2439,9 @@ class ActionExecutor:
                         if channel:
                             logger.debug("[AUTO-CREATE-EXEC] Core name matched '%s' (id=%s)", channel.get('name'), channel.get('id'))
                 except Exception as e:
-                    logger.debug("[AUTO-CREATE-EXEC] Core name fallback failed: %s", e)
+                    logger.debug(
+                        "[AUTO-CREATE-EXEC] Core name fallback failed: %s", redact_exception_text(e)
+                    )
 
             # Call-sign fallback (LEGACY FUZZY — bd-0emgo.1): match local
             # affiliates by FCC call sign (W/K + 2-3 letters) extracted from both
@@ -2437,7 +2456,9 @@ class ActionExecutor:
                         if channel:
                             logger.debug("[AUTO-CREATE-EXEC] Call sign matched '%s' (id=%s)", channel.get('name'), channel.get('id'))
                 except Exception as e:
-                    logger.debug("[AUTO-CREATE-EXEC] Call sign fallback failed: %s", e)
+                    logger.debug(
+                        "[AUTO-CREATE-EXEC] Call sign fallback failed: %s", redact_exception_text(e)
+                    )
 
             # enhancedchannelmanager-orzck (W1): post-resolution MANUAL-channel
             # reject. The name-keyed and fuzzy paths above — name_regex, tvg_id,
@@ -3135,7 +3156,7 @@ class ActionExecutor:
             except Exception as e:
                 logger.warning(
                     "[AUTO-CREATE-EXEC] EPG verify failed for channel %s: %s",
-                    channel_id, e
+                    channel_id, redact_exception_text(e),
                 )
                 failed += 1
 
@@ -3584,7 +3605,7 @@ class ActionExecutor:
             except Exception as e:  # noqa: BLE001
                 logger.warning(
                     "[CHANNEL-PIPELINE-EXEC] could not fetch group settings for the "
-                    "assign_channel_profile lock: %s", e,
+                    "assign_channel_profile lock: %s", redact_exception_text(e),
                 )
                 exec_ctx.group_settings_cache = None
         channel = self._channel_by_id.get(channel_id) or {}
@@ -4592,7 +4613,7 @@ class ActionExecutor:
                 except Exception as e:
                     logger.warning(
                         "[AUTO-CREATE-EXEC] Failed to fetch channel %s for merge prune: %s",
-                        channel_id, e,
+                        channel_id, redact_exception_text(e),
                     )
                     continue
 
@@ -4886,7 +4907,7 @@ class ActionExecutor:
             except Exception as e:
                 logger.warning(
                     "[AUTO-CREATE-EXEC] Failed to update profile %s for channel %s: %s",
-                    pid, channel_id, e,
+                    pid, channel_id, redact_exception_text(e),
                 )
                 failed_profile_ids.append(pid)
 
@@ -4928,7 +4949,7 @@ class ActionExecutor:
             except Exception as e:
                 logger.warning(
                     "[AUTO-CREATE-EXEC] Failed to remove channel %s from profile %s: %s",
-                    channel_id, profile_id, e,
+                    channel_id, profile_id, redact_exception_text(e),
                 )
                 failed_profile_ids.append(profile_id)
         if self._channel_profile_membership is not None:
@@ -5001,7 +5022,7 @@ class ActionExecutor:
                 "[CHANNEL-PIPELINE-EXEC] channel %s: fresh custom_properties read "
                 "FAILED (%s) — SKIPPING the ownership marker write rather than "
                 "writing from stale cache; precedence not established this run",
-                channel_id, e,
+                channel_id, redact_exception_text(e),
             )
             return False
         current_cp = fresh.get("custom_properties") if isinstance(fresh, dict) else None
@@ -5040,7 +5061,7 @@ class ActionExecutor:
                 "SUCCEEDED but the pipeline-ownership marker write FAILED (%s) — "
                 "precedence is NOT established; a group Auto-Sync selection may "
                 "move this channel until the next pipeline run re-stamps it",
-                channel_id, e,
+                channel_id, redact_exception_text(e),
             )
             return False
         # Keep the in-run cache consistent so a later action in the same run
@@ -6401,7 +6422,10 @@ class ActionExecutor:
                 norm = self._normalization_engine.normalize(name, resolve_mapping=resolve_mapping)
                 norm_lower = (norm.normalized or "").strip().lower()
             except Exception as e:
-                logger.warning("[AUTO-CREATE-EXEC] Normalization of lookup name '%s' failed: %s", name, e)
+                logger.warning(
+                    "[AUTO-CREATE-EXEC] Normalization of lookup name '%s' failed: %s",
+                    name, redact_exception_text(e),
+                )
                 norm_lower = ""
             if norm_lower and norm_lower != name_lower:
                 legacy = (
@@ -6429,7 +6453,10 @@ class ActionExecutor:
                 core = self._normalization_engine.extract_core_name(name)
                 core_lower = (core or "").strip().lower()
             except Exception as e:
-                logger.warning("[AUTO-CREATE-EXEC] Core-name extraction for lookup '%s' failed: %s", name, e)
+                logger.warning(
+                    "[AUTO-CREATE-EXEC] Core-name extraction for lookup '%s' failed: %s",
+                    name, redact_exception_text(e),
+                )
                 core_lower = ""
             if core_lower and core_lower != name_lower:
                 cand = _pick(self._core_name_to_channel.get(core_lower),
@@ -6561,11 +6588,11 @@ class ActionExecutor:
         try:
             settings = get_settings()
             threshold = float(getattr(settings, "dedup_threshold", 0.80))
-        except Exception:
+        except Exception as settings_err:
             logger.warning(
                 "[DEDUP] Failed to read dedup_threshold from settings; "
-                "falling back to 0.80",
-                exc_info=True,
+                "falling back to 0.80: %s",
+                redact_exception(settings_err),
             )
             threshold = 0.80
 

@@ -9,7 +9,8 @@ from typing import Dict, Any
 
 from alert_methods import AlertMethod, AlertMessage, register_method
 from credential_sentinel import credential_is_present
-from discord_markdown import escape_to_fit, no_mentions
+from discord_markdown import discord_body_for_log, escape_to_fit, no_mentions
+from log_utils import redact_exception, redact_exception_text
 from notification_validation import DISCORD_WEBHOOK_ERROR, is_valid_discord_webhook
 
 logger = logging.getLogger(__name__)
@@ -174,18 +175,25 @@ class DiscordWebhookMethod(AlertMethod):
                         )
                         return False
                     else:
+                        # Upstream output: it can echo the webhook token.
                         text = await response.text()
                         logger.error(
                             "[ALERTS-DISCORD] Discord method %s: Failed with status %s: %s",
-                            self.name, response.status, text,
+                            self.name, response.status, discord_body_for_log(text, webhook_url),
                         )
                         return False
 
         except aiohttp.ClientError as e:
-            logger.error("[ALERTS-DISCORD] Discord method %s: Connection error: %s", self.name, e)
+            logger.error(
+                "[ALERTS-DISCORD] Discord method %s: Connection error: %s",
+                self.name, redact_exception_text(e),
+            )
             return False
         except Exception as e:
-            logger.exception("[ALERTS-DISCORD] Discord method %s: Unexpected error: %s", self.name, e)
+            logger.error(
+                "[ALERTS-DISCORD] Discord method %s: Unexpected error: %s",
+                self.name, redact_exception(e),
+            )
             return False
 
     async def test_connection(self) -> tuple[bool, str]:
@@ -219,10 +227,8 @@ class DiscordWebhookMethod(AlertMethod):
         except Exception as e:
             # The exception text can carry the webhook URL, which is the
             # secret (security review F3): fixed message out, scrubbed log.
-            from log_utils import redact_log_diagnostic
-
             logger.warning(
                 "[ALERTS-DISCORD] Connection test for %s failed: %s: %s",
-                self.name, type(e).__name__, redact_log_diagnostic(str(e)),
+                self.name, type(e).__name__, redact_exception_text(e),
             )
             return False, "Unexpected error while testing Discord; see the backend log"

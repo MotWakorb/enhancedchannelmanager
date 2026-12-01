@@ -45,7 +45,9 @@ from dataclasses import dataclass
 
 import httpx
 
+from log_utils import redact_exception_text
 from media_connection_errors import redact_media_diagnostic
+from obfuscate import redact_url_credentials
 
 logger = logging.getLogger(__name__)
 
@@ -267,13 +269,14 @@ class JellyfinClient:
         if not user_id or not item_id:
             return None
         url = f"{self.base_url}/Users/{user_id}/Items/{item_id}"
-        logger.debug("[JELLYFIN] GET %s", url)
+        # The base URL can carry userinfo; the host stays visible.
+        logger.debug("[JELLYFIN] GET %s", redact_url_credentials(url))
         try:
             response = await self._client.request("GET", url)
         except httpx.HTTPError as exc:
             logger.warning(
                 "[JELLYFIN] /Users/%s/Items/%s request failed: %s",
-                user_id, item_id, exc,
+                user_id, item_id, redact_exception_text(exc),
             )
             return None
         if response.status_code != 200:
@@ -287,7 +290,7 @@ class JellyfinClient:
         except Exception as exc:  # pragma: no cover — Jellyfin always sends JSON
             logger.warning(
                 "[JELLYFIN] /Users/%s/Items/%s JSON decode failed: %s",
-                user_id, item_id, exc,
+                user_id, item_id, redact_exception_text(exc),
             )
             return None
 
