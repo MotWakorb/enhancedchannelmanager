@@ -137,6 +137,7 @@ from dbas.restore_contracts import (
     SkipReason,
 )
 from dispatcharr_client import DispatcharrClient, logo_was_reused
+from log_utils import redact_log_diagnostic
 
 logger = logging.getLogger(__name__)
 
@@ -1115,8 +1116,19 @@ def _safe_content_type(archive_logo: dict, data: bytes = b"") -> str:
 
 
 def _safe_failure_log(exc: Exception) -> str:
-    """A path-free string for a best-effort WARN log (list/delete failures)."""
-    return _sanitize_failure(exc)
+    """A path-free, scrubbed string for a best-effort WARN log (list/delete failures).
+
+    ``_sanitize_failure`` only drops text that carries a path/url marker, and
+    returns a ``DestinationReadError`` as-is; neither sweeps registered secrets,
+    so an upstream body such as ``{"detail":"bad api key <key>"}`` reached the
+    log (enhancedchannelmanager-f88y3.13, review item S7-1). Never raises: an
+    exception whose ``__str__`` raises falls back to its type name.
+    """
+    try:
+        text = _sanitize_failure(exc)
+    except Exception:  # noqa: BLE001 - an unprintable exception must not abort the log line
+        return "%s (message unavailable)" % type(exc).__name__
+    return redact_log_diagnostic(text)
 
 
 def _skip(

@@ -38,10 +38,39 @@ backup export. Two rules close that:
   inspection (``isinstance`` and friends), and not a module function (followed
   above). Each one must carry ``# exception-handoff: <reason>`` on one of the
   call's lines.
+
+WIDENED (bead enhancedchannelmanager-f88y3.13). Five more shapes, each pinned
+by a bite test in ``test_channels_router_log_redaction``:
+
+* ``sys.exc_info()`` / ``sys.exception()`` are exception expressions (index
+  ``[0]``, the type, is not), and so is a name unpacked from one
+  (``_, err, _ = sys.exc_info()``).
+* ``traceback`` renderers are found under any import spelling:
+  ``import traceback as tb`` and ``from traceback import format_exc [as f]``.
+* TEXT NAMES: a name assigned (``=``, ``+=``, annotated) from an expression
+  that renders exception text or carries a text name or a wrapped exception
+  (``msg = str(e)``, ``line = f"...{msg}"``, ``ctx = {"error": e}``). Logging
+  one is logging the text.
+* WRAPPED: an exception expression reached through list, tuple, set, dict,
+  starred or conditional-expression nodes (``[e]``, ``{"error": e}``).
+* Any logger receiver: ``logger``-ish names (``audit_logger``, ``_LOG``,
+  ``self._log``), a name or attribute assigned from ``logging.getLogger(...)``
+  (or ``.getChild``), a ``getLogger(...)`` call itself, and an aliased
+  ``logging`` module. A logger CALL is one of the standard logging methods on
+  such a receiver.
+
+Exceptions that never pass an ``except`` (review item S7-2): ``task.exception()``
+/ ``fut.exception()`` (no arguments, not on a logger) is an exception
+expression, and so is a name assigned ``[await] gather(...,
+return_exceptions=True)``, an element of it (``tail[0]``) and a loop target that
+takes its elements (``for r in tail``, ``enumerate(tail)``, ``zip(..., tail)``).
+An ``isinstance(r, BaseException)`` narrowing is not followed, so the non-error
+branch counts too.
 """
 from __future__ import annotations
 
 import ast
+import re
 
 REDACTORS = frozenset({
     "redact_exception",
@@ -55,6 +84,7 @@ REDACTORS = frozenset({
     "yaml_error_detail",
     "limit_message",
     "redact_secrets",
+    "redact_media_diagnostic",
 })
 LOCAL_TEXT_MARKER = "# local-exception-text:"
 HANDOFF_MARKER = "# exception-handoff:"
@@ -65,10 +95,21 @@ TYPE_INSPECTORS = frozenset({
 EXCEPTION_TEXT_ATTRS = frozenset({"args", "__cause__", "__context__"})
 LOGGER_NAMES = frozenset({"logger", "log", "_logger", "_log", "logging"})
 LOGGER_ATTRS = frozenset({"logger", "_logger", "log"})
+# ``log``/``logger`` as a whole word of a snake_case name (``_LOG``,
+# ``task_log``) or ``logger`` anywhere (``audit_logger``, ``LOGGER``). Not
+# ``catalog`` or ``dialog``.
+LOGGER_NAME_RE = re.compile(r"(?i)(?:^|_)log(?:_|$)|logger")
+LOG_METHODS = frozenset({
+    "debug", "info", "warning", "warn", "error", "exception", "critical",
+    "fatal", "log",
+})
+GETLOGGER_CALLS = frozenset({"getLogger", "getChild"})
 TRACEBACK_RENDERERS = frozenset({
     "format_exc", "format_exception", "format_exception_only", "format_tb",
     "format_stack", "print_exc", "print_exception",
 })
+# Containers an exception can ride inside a log argument without rendering.
+WRAPPERS = (ast.List, ast.Tuple, ast.Set, ast.Dict, ast.Starred, ast.IfExp)
 
 
 def call_name(node: ast.Call) -> str | None:
@@ -79,11 +120,44 @@ def call_name(node: ast.Call) -> str | None:
     return None
 
 
-def is_logger(expr: ast.AST) -> bool:
-    """``logger``, ``log``, ``logging`` and ``self.logger``-style receivers."""
+def _is_logger_name(expr: ast.AST) -> bool:
+    """A receiver spelled like a logger, without module context."""
     if isinstance(expr, ast.Name):
-        return expr.id in LOGGER_NAMES
-    return isinstance(expr, ast.Attribute) and expr.attr in LOGGER_ATTRS
+        return expr.id in LOGGER_NAMES or bool(LOGGER_NAME_RE.search(expr.id))
+    if isinstance(expr, ast.Attribute):
+        return expr.attr in LOGGER_ATTRS or bool(LOGGER_NAME_RE.search(expr.attr))
+    return False
+
+
+def is_task_exception_call(expr: ast.AST) -> bool:
+    """``task.exception()`` / ``fut.exception()``: returns the exception. A
+    logger's ``.exception(...)`` takes a message, so it never matches."""
+    return (isinstance(expr, ast.Call) and isinstance(expr.func, ast.Attribute)
+            and expr.func.attr == "exception" and not expr.args and not expr.keywords
+            and not _is_logger_name(expr.func.value))
+
+
+def is_gather_with_exceptions(expr: ast.AST) -> bool:
+    """``[await] asyncio.gather(..., return_exceptions=True)``: its results
+    include the exceptions themselves."""
+    if isinstance(expr, ast.Await):
+        expr = expr.value
+    return isinstance(expr, ast.Call) and call_name(expr) == "gather" and any(
+        kw.arg == "return_exceptions" and isinstance(kw.value, ast.Constant)
+        and bool(kw.value.value)
+        for kw in expr.keywords
+    )
+
+
+def is_exc_info_call(expr: ast.AST) -> bool:
+    """``sys.exc_info()``, ``exc_info()`` (imported) or ``sys.exception()``."""
+    if not isinstance(expr, ast.Call):
+        return False
+    func = expr.func
+    if isinstance(func, ast.Name):
+        return func.id == "exc_info"
+    return (isinstance(func, ast.Attribute) and isinstance(func.value, ast.Name)
+            and func.value.id == "sys" and func.attr in ("exc_info", "exception"))
 
 
 class Module:
@@ -95,7 +169,9 @@ class Module:
         for parent in ast.walk(self.tree):
             for child in ast.iter_child_nodes(parent):
                 self.parents[child] = parent
+        self._collect_aliases()
         self._rebinds: dict[int, set[str]] = {}
+        self._texts: dict[int, set[str]] = {}
         # Module-level functions by name, and the parameters of each that some
         # call site in this module hands an exception (see "HELPERS" above).
         self.functions: dict[str, list[ast.AST]] = {}
@@ -104,6 +180,82 @@ class Module:
                 self.functions.setdefault(node.name, []).append(node)
         self._tainted: dict[int, set[str]] = {}
         self._propagate_into_helpers()
+
+    # -- imports and loggers ------------------------------------------
+    def _collect_aliases(self) -> None:
+        self.traceback_modules = {"traceback"}
+        self.traceback_functions: dict[str, str] = {}
+        self.logging_modules = {"logging"}
+        self.getlogger_names = set(GETLOGGER_CALLS)
+        for node in ast.walk(self.tree):
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    if alias.name == "traceback":
+                        self.traceback_modules.add(alias.asname or alias.name)
+                    elif alias.name == "logging":
+                        self.logging_modules.add(alias.asname or alias.name)
+            elif isinstance(node, ast.ImportFrom) and node.module == "traceback":
+                for alias in node.names:
+                    if alias.name in TRACEBACK_RENDERERS:
+                        self.traceback_functions[alias.asname or alias.name] = alias.name
+            elif isinstance(node, ast.ImportFrom) and node.module == "logging":
+                for alias in node.names:
+                    if alias.name == "getLogger":
+                        self.getlogger_names.add(alias.asname or alias.name)
+        # Names and attributes assigned a logger (``audit = getLogger(...)``,
+        # ``self.out = logging.getLogger(...)``).
+        self.logger_names: set[str] = set()
+        self.logger_attrs: set[str] = set()
+        for node in ast.walk(self.tree):
+            if isinstance(node, ast.Assign):
+                targets, value = node.targets, node.value
+            elif isinstance(node, ast.AnnAssign) and node.value is not None:
+                targets, value = [node.target], node.value
+            else:
+                continue
+            if not self._is_getlogger_call(value):
+                continue
+            for target in targets:
+                if isinstance(target, ast.Name):
+                    self.logger_names.add(target.id)
+                elif isinstance(target, ast.Attribute):
+                    self.logger_attrs.add(target.attr)
+
+    def _is_getlogger_call(self, expr: ast.AST) -> bool:
+        if not isinstance(expr, ast.Call):
+            return False
+        if isinstance(expr.func, ast.Name):
+            return expr.func.id in self.getlogger_names
+        return (isinstance(expr.func, ast.Attribute)
+                and expr.func.attr in GETLOGGER_CALLS)
+
+    def is_logger(self, expr: ast.AST) -> bool:
+        """A logger receiver: see "WIDENED" in the module docstring."""
+        if isinstance(expr, ast.Name):
+            return (expr.id in LOGGER_NAMES or expr.id in self.logging_modules
+                    or expr.id in self.logger_names
+                    or bool(LOGGER_NAME_RE.search(expr.id)))
+        if isinstance(expr, ast.Attribute):
+            return (expr.attr in LOGGER_ATTRS or expr.attr in self.logger_attrs
+                    or bool(LOGGER_NAME_RE.search(expr.attr)))
+        return self._is_getlogger_call(expr)
+
+    def is_logger_call(self, node: ast.AST) -> bool:
+        return (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+                and node.func.attr in LOG_METHODS and self.is_logger(node.func.value))
+
+    def traceback_renderer(self, node: ast.AST) -> str | None:
+        """The real ``traceback`` function name ``node`` calls, if any."""
+        if not isinstance(node, ast.Call):
+            return None
+        func = node.func
+        if isinstance(func, ast.Attribute) and isinstance(func.value, ast.Name) \
+                and func.value.id in self.traceback_modules \
+                and func.attr in TRACEBACK_RENDERERS:
+            return func.attr
+        if isinstance(func, ast.Name):
+            return self.traceback_functions.get(func.id)
+        return None
 
     # -- helpers -------------------------------------------------------
     @staticmethod
@@ -123,9 +275,9 @@ class Module:
             changed = False
             self._rebinds.clear()
             for call in calls:
+                # No early exit on an empty ``bound``: ``sys.exc_info()[1]``
+                # needs no ``except ... as`` name.
                 bound = self.bound_at(call)
-                if not bound:
-                    continue
                 for function in self.functions[call.func.id]:
                     positional, names = self._params(function)
                     tainted = self._tainted.setdefault(id(function), set())
@@ -165,12 +317,35 @@ class Module:
         while changed:
             changed = False
             for node in ast.walk(function):
-                if not (isinstance(node, ast.Assign) and len(node.targets) == 1
-                        and isinstance(node.targets[0], ast.Name)):
+                if isinstance(node, (ast.For, ast.AsyncFor)) \
+                        and self.enclosing_function(node) is function:
+                    for target in self._loop_bindings(node, names) - names:
+                        names.add(target)
+                        changed = True
+                    continue
+                if not (isinstance(node, ast.Assign) and len(node.targets) == 1):
                     continue
                 if self.enclosing_function(node) is not function:
                     continue
-                target = node.targets[0].id
+                target_node = node.targets[0]
+                # ``tail = await gather(..., return_exceptions=True)``: the
+                # result list, and each element, can be an exception (S7-2).
+                if isinstance(target_node, ast.Name) and target_node.id not in names \
+                        and is_gather_with_exceptions(node.value):
+                    names.add(target_node.id)
+                    changed = True
+                    continue
+                # ``_, err, _ = sys.exc_info()``: the middle element.
+                if isinstance(target_node, ast.Tuple) and is_exc_info_call(node.value) \
+                        and len(target_node.elts) >= 2 \
+                        and isinstance(target_node.elts[1], ast.Name) \
+                        and target_node.elts[1].id not in names:
+                    names.add(target_node.elts[1].id)
+                    changed = True
+                    continue
+                if not isinstance(target_node, ast.Name):
+                    continue
+                target = target_node.id
                 if target in names:
                     continue
                 handlers = self._handler_names(node)
@@ -178,6 +353,102 @@ class Module:
                     names.add(target)
                     changed = True
         return names
+
+    @staticmethod
+    def _loop_bindings(loop: ast.AST, names: set[str]) -> set[str]:
+        """Loop targets that take an element of a bound result list:
+        ``for r in tail``, ``for i, r in enumerate(tail)``,
+        ``for p, r in zip(pages, tail)``."""
+        def results(expr: ast.AST) -> bool:
+            return isinstance(expr, ast.Name) and expr.id in names
+
+        it, target = loop.iter, loop.target
+        if results(it) and isinstance(target, ast.Name):
+            return {target.id}
+        if not (isinstance(it, ast.Call) and isinstance(it.func, ast.Name)
+                and isinstance(target, ast.Tuple)):
+            return set()
+        elts = target.elts
+        if it.func.id == "enumerate" and it.args and results(it.args[0]) \
+                and len(elts) == 2 and isinstance(elts[1], ast.Name):
+            return {elts[1].id}
+        if it.func.id == "zip" and len(it.args) == len(elts):
+            return {
+                elt.id for arg, elt in zip(it.args, elts)
+                if results(arg) and isinstance(elt, ast.Name)
+            }
+        return set()
+
+    def text_names(self, function: ast.AST) -> set[str]:
+        """Names in ``function`` assigned exception TEXT (see "WIDENED")."""
+        key = id(function)
+        if key in self._texts:
+            return self._texts[key]
+        names: set[str] = set()
+        self._texts[key] = names
+        changed = True
+        while changed:
+            changed = False
+            for node in ast.walk(function):
+                if isinstance(node, ast.Assign) and len(node.targets) == 1:
+                    target, value = node.targets[0], node.value
+                elif isinstance(node, (ast.AugAssign, ast.AnnAssign)) and node.value is not None:
+                    target, value = node.target, node.value
+                else:
+                    continue
+                if not isinstance(target, ast.Name) or target.id in names:
+                    continue
+                if self.enclosing_function(node) is not function:
+                    continue
+                if self.carries_text(value, names):
+                    names.add(target.id)
+                    changed = True
+        return names
+
+    def carries_text(self, expr: ast.AST, texts: set[str]) -> bool:
+        bound = self.bound_at(expr)
+        if self.is_exception_expr(expr, bound):
+            return False  # a re-bound exception, reported as ``bare`` instead
+        if self.unsafe_renderings(expr):
+            return True
+        if self.wrapped_exceptions(expr, bound):
+            return True
+        return any(
+            isinstance(node, ast.Name) and node.id in texts and not self.is_safe(node)
+            for node in ast.walk(expr)
+        )
+
+    def text_name_uses(self, expr: ast.AST) -> list[str]:
+        """Unredacted uses of a text name inside ``expr``."""
+        texts = self.text_names(self.enclosing_function(expr))
+        if not texts:
+            return []
+        return [
+            node.id for node in ast.walk(expr)
+            if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load)
+            and node.id in texts and not self.is_safe(node)
+        ]
+
+    def wrapped_exceptions(self, expr: ast.AST, bound: set[str]) -> list[ast.AST]:
+        """Exception expressions inside ``expr`` (not ``expr`` itself) reached
+        only through container nodes, so they reach the log unrendered."""
+        found = []
+        for node in ast.walk(expr):
+            if node is expr or not self.is_exception_expr(node, bound):
+                continue
+            if self.rendering(node) is not None or self.is_safe(node):
+                continue
+            current, wrapped = node, True
+            while current is not expr:
+                parent = self.parents[current]
+                if not isinstance(parent, WRAPPERS) or (
+                        isinstance(parent, ast.IfExp) and current is parent.test):
+                    wrapped = False
+                    break
+                current = parent
+            if wrapped:
+                found.append(node)
+        return found
 
     def _handler_names(self, node: ast.AST) -> set[str]:
         return {
@@ -196,10 +467,18 @@ class Module:
         if isinstance(expr, ast.Name):
             return expr.id in bound
         if isinstance(expr, ast.Subscript):
+            # ``sys.exc_info()[0]`` is the exception TYPE, not its text.
+            if is_exc_info_call(expr.value) and isinstance(expr.slice, ast.Constant) \
+                    and expr.slice.value == 0:
+                return False
             return Module.is_exception_expr(expr.value, bound)
         if isinstance(expr, ast.Attribute) and expr.attr in EXCEPTION_TEXT_ATTRS:
             return Module.is_exception_expr(expr.value, bound)
-        return False
+        # ``None if task.cancelled() else task.exception()``: either branch.
+        if isinstance(expr, ast.IfExp):
+            return (Module.is_exception_expr(expr.body, bound)
+                    or Module.is_exception_expr(expr.orelse, bound))
+        return is_exc_info_call(expr) or is_task_exception_call(expr)
 
     def is_safe(self, node: ast.AST) -> bool:
         lineno = getattr(node, "lineno", None)
@@ -212,17 +491,15 @@ class Module:
 
     def rendering(self, node: ast.AST) -> str | None:
         """Label ``node`` if it renders exception text, else ``None``."""
-        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) \
-                and isinstance(node.func.value, ast.Name) \
-                and node.func.value.id == "traceback" \
-                and node.func.attr in TRACEBACK_RENDERERS:
-            return f"traceback.{node.func.attr}()"
+        renderer = self.traceback_renderer(node)
+        if renderer is not None:
+            return f"traceback.{renderer}()"
         if isinstance(node, (ast.FormattedValue, ast.Call, ast.BinOp, ast.keyword,
                              ast.Attribute)):
+            # No early exit on an empty ``bound``: ``sys.exc_info()[1]`` needs
+            # no ``except ... as`` name (f88y3.13).
             bound = self.bound_at(node)
         else:
-            return None
-        if not bound:
             return None
         exc = lambda expr: self.is_exception_expr(expr, bound)  # noqa: E731
         if isinstance(node, ast.FormattedValue) and exc(node.value):
@@ -267,9 +544,7 @@ class Module:
             return True
         if isinstance(parent, ast.Call):
             name = call_name(parent)
-            if name in ("str", "repr", "format") or (
-                isinstance(parent.func, ast.Attribute) and is_logger(parent.func.value)
-            ):
+            if name in ("str", "repr", "format") or self.is_logger_call(parent):
                 return True
         if isinstance(parent, ast.BinOp) and isinstance(parent.op, ast.Mod):
             return True
@@ -297,8 +572,6 @@ class Module:
             if not isinstance(node, ast.Call):
                 continue
             bound = self.bound_at(node)
-            if not bound:
-                continue
             exc = lambda expr: self.is_exception_expr(expr, bound)  # noqa: E731
             hits = [
                 ast.unparse(arg) for arg in node.args
@@ -312,7 +585,7 @@ class Module:
             name = call_name(node)
             if name in REDACTORS or name in TYPE_INSPECTORS:
                 continue
-            if isinstance(node.func, ast.Attribute) and is_logger(node.func.value):
+            if self.is_logger_call(node):
                 continue
             if isinstance(node.func, ast.Name) and name in self.functions:
                 continue  # followed: its parameter is an exception expression

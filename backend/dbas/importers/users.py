@@ -102,6 +102,7 @@ from dbas.restore_contracts import (
     SkipReason,
 )
 from dispatcharr_client import DispatcharrClient
+from log_utils import redact_exception_text
 
 logger = logging.getLogger(__name__)
 
@@ -370,7 +371,10 @@ async def _assert_capability(client: DispatcharrClient) -> set[str]:
     try:
         write_fields = await client.get_user_schema_write_fields()
     except Exception as exc:  # pragma: no cover - defensive; schema fetch error
-        logger.warning("[DBAS-USERS] Could not read User schema for capability check: %s", exc)
+        logger.warning(
+            "[DBAS-USERS] Could not read User schema for capability check: %s",
+            redact_exception_text(exc),
+        )
         raise UsersCapabilityError(
             "Cannot confirm Dispatcharr User schema is safe for restore "
             "(schema unavailable); failing the dispatcharr_users category closed."
@@ -482,7 +486,9 @@ async def import_users(
     try:
         existing = await client.get_users()
     except Exception as exc:
-        logger.warning("[DBAS-USERS] Could not list existing users: %s", exc)
+        logger.warning(
+            "[DBAS-USERS] Could not list existing users: %s", redact_exception_text(exc)
+        )
         existing = []
     existing_usernames = {
         u.get("username")

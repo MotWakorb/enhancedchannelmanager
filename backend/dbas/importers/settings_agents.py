@@ -127,6 +127,7 @@ from dbas.restore_contracts import (
     SkipReason,
 )
 from dispatcharr_client import DispatcharrClient
+from log_utils import redact_exception_text
 
 logger = logging.getLogger(__name__)
 
@@ -405,7 +406,9 @@ async def import_user_agents(
     try:
         existing = await client.get_user_agents()
     except Exception as exc:
-        logger.warning("[DBAS-SETTINGS] Could not list existing user agents: %s", exc)
+        logger.warning(
+            "[DBAS-SETTINGS] Could not list existing user agents: %s", redact_exception_text(exc)
+        )
         existing = []
     existing_by_name = _index_existing_by_name(existing)
 
@@ -651,7 +654,9 @@ async def import_dvr_rules(
     try:
         existing = await client.get_dvr_rules()
     except Exception as exc:
-        logger.warning("[DBAS-SETTINGS] Could not list existing DVR rules: %s", exc)
+        logger.warning(
+            "[DBAS-SETTINGS] Could not list existing DVR rules: %s", redact_exception_text(exc)
+        )
         existing = []
     # Both indexes are a SNAPSHOT of the destination taken once, before the loop,
     # and are never updated as this run creates rows — the same pre-existing
@@ -911,7 +916,9 @@ async def import_upcoming_recordings(
     try:
         existing = await client.get_recordings()
     except Exception as exc:
-        logger.warning("[DBAS-SETTINGS] Could not list existing recordings: %s", exc)
+        logger.warning(
+            "[DBAS-SETTINGS] Could not list existing recordings: %s", redact_exception_text(exc)
+        )
         existing = []
     existing_by_identity = _index_existing_recordings(existing)
 

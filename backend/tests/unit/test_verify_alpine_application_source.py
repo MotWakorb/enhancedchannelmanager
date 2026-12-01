@@ -321,6 +321,74 @@ EDITMODE_JOURNAL_ADDED_FILES = frozenset(
 )
 
 
+CAPTURE_REDACTION_CHANGED_FILES = frozenset(
+    {
+        *VERSION_TOUCHPOINTS,
+        "backend/config.py",
+        "backend/database.py",
+        "backend/dbas/importers/channels.py",
+        "backend/dbas/importers/epg_sources.py",
+        "backend/dbas/importers/groups_profiles.py",
+        "backend/dbas/importers/logos.py",
+        "backend/dbas/importers/m3u_accounts.py",
+        "backend/dbas/importers/settings_agents.py",
+        "backend/dbas/importers/users.py",
+        "backend/dbas/placeholder_rebind.py",
+        "backend/dispatcharr_client.py",
+        "backend/m3u_change_detector.py",
+        "backend/media_connection_errors.py",
+        "backend/notification_migration.py",
+        "backend/routers/channel_pipeline.py",
+        "backend/routers/channels.py",
+        "backend/routers/m3u.py",
+        "backend/task_engine.py",
+        "backend/task_scheduler.py",
+        "backend/tasks/dbas_backup.py",
+        "backend/tasks/dbas_restore.py",
+        "backend/tasks/dbas_sync.py",
+        "backend/tasks/m3u_change_monitor.py",
+        "backend/tasks/m3u_refresh.py",
+        "backend/tasks/yaml_backup.py",
+    }
+)
+
+
+def _before_capture_redaction(manifest):
+    key = "capture_redaction_update"
+    update = manifest[key]
+    assert update["base_commit"] == "9c265f548905e742ebbab58538a22cb0edbcf307"
+    assert update["bead"] == "enhancedchannelmanager-hjtln.18"
+    assert update["version"] == "0.18.2-0132"
+    assert update["previous_manifest_sha256"] == (
+        "0266c11cf8bfefae0075591b34104fa030d94a3546ec8b6f8ff1ef16ab2abd7f"
+    )
+    assert update["added_files"] == []
+    assert set(update["changed_files"]) == CAPTURE_REDACTION_CHANGED_FILES
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1155
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_capture_redaction_update_preserves_exact_prior_manifest(verifier):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_capture_redaction(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert result["capture_redaction_update"] == manifest["capture_redaction_update"]
+
+
 INTEGRITY_LOGGING_CHANGED_FILES = frozenset(
     {
         *VERSION_TOUCHPOINTS,
@@ -340,6 +408,7 @@ INTEGRITY_LOGGING_CHANGED_FILES = frozenset(
 
 
 def _before_integrity_logging(manifest):
+    manifest = _before_capture_redaction(manifest)
     key = "integrity_logging_update"
     update = manifest[key]
     assert update["base_commit"] == "bc0b55bc6942e2b586293fa1e5f62d392f1c8b00"

@@ -59,6 +59,7 @@ from pathlib import Path
 from typing import NamedTuple, Optional
 
 from dbas.restore_contracts import ChannelReattachMode
+from log_utils import redact_exception, redact_exception_text
 from task_registry import register_task
 from task_scheduler import ScheduleConfig, ScheduleType, TaskResult, TaskScheduler
 
@@ -383,7 +384,10 @@ class DbasRestoreTask(TaskScheduler):
         try:
             artifact_crypto.read_header(artifact_path)
         except artifact_crypto.UnsupportedArtifactFormatError as exc:
-            logger.warning("[DBAS-RESTORE] Encrypted artifact rejected pre-decrypt: %s", exc)
+            logger.warning(
+                "[DBAS-RESTORE] Encrypted artifact rejected pre-decrypt: %s",
+                redact_exception_text(exc),
+            )
             return artifact_path, None, self._fail(started_at, "Unsupported backup version")
 
         if not self.passphrase:
@@ -522,7 +526,10 @@ class DbasRestoreTask(TaskScheduler):
                     logo_content_provider=logo_content_provider(zf),
                 )
         except Exception as exc:  # noqa: BLE001 - any orchestration error is a sanitized failure
-            logger.exception("[DBAS-RESTORE] Restore orchestration failed: %s", exc)
+            # A Dispatcharr error can quote a provider URL with credentials:
+            # the scrubbed chain, never logger.exception's raw traceback
+            # (enhancedchannelmanager-f88y3.13).
+            logger.error("[DBAS-RESTORE] Restore orchestration failed: %s", redact_exception(exc))
             return self._fail(started_at, "Restore failed during orchestration")
         finally:
             zf.close()

@@ -441,6 +441,7 @@ from dbas.restore_contracts import (
 )
 from dbas.stream_matcher import MatchTier, match_stream
 from dispatcharr_client import DispatcharrClient
+from log_utils import redact_exception_text
 
 logger = logging.getLogger(__name__)
 
@@ -521,7 +522,10 @@ async def _fetch_all(client: DispatcharrClient, fetch, **kwargs) -> list[dict]:
         try:
             resp = await fetch(page=page, page_size=_STREAM_PAGE_SIZE, **kwargs)
         except Exception as exc:  # noqa: BLE001 - best-effort cleanup pass
-            logger.warning("[DBAS-REBIND] Paginated fetch failed on page %d: %s", page, exc)
+            logger.warning(
+                "[DBAS-REBIND] Paginated fetch failed on page %d: %s",
+                page, redact_exception_text(exc),
+            )
             return out
         if isinstance(resp, dict):
             results = resp.get("results") or []
@@ -589,7 +593,7 @@ async def _synthetic_account_ids(
     except Exception as exc:  # noqa: BLE001 - best-effort cleanup pass
         logger.warning(
             "[DBAS-REBIND] Could not list M3U accounts; the residue sweep will "
-            "consider only the account this run created: %s", exc,
+            "consider only the account this run created: %s", redact_exception_text(exc),
         )
         return ids
     for account in accounts or []:
@@ -728,7 +732,7 @@ async def _rebind_one_channel(
     except Exception as exc:  # noqa: BLE001 - best-effort cleanup pass
         logger.warning(
             "[DBAS-REBIND] Could not rebind channel '%s' (id=%s): %s",
-            label, dest_channel_id, exc,
+            label, dest_channel_id, redact_exception_text(exc),
         )
         outcome.final_ids = list(current_ids)
         outcome.rebound = 0
@@ -1066,7 +1070,7 @@ async def _rebind_from_archive(
         except Exception as exc:  # noqa: BLE001 - 404 == already gone; both fine
             logger.warning(
                 "[DBAS-REBIND] Could not delete orphaned placeholder stream id=%s: %s",
-                stream_id, exc,
+                stream_id, redact_exception_text(exc),
             )
             continue
         result.placeholders_deleted += 1
@@ -1260,7 +1264,8 @@ async def rebind_placeholders_after_refresh(
         except Exception as exc:  # noqa: BLE001 - never fail a refresh over hygiene
             logger.warning(
                 "[DBAS-REBIND] Post-refresh placeholder rebind (%s) hit an error "
-                "and was abandoned; nothing was rolled back: %s", trigger, exc,
+                "and was abandoned; nothing was rolled back: %s",
+                trigger, redact_exception_text(exc),
             )
             return RebindResult()
 
@@ -1495,7 +1500,7 @@ async def _sweep_orphaned_placeholders(
             logger.warning(
                 "[DBAS-REBIND] Could not sweep orphaned placeholder stream "
                 "id=%s ('%s'): %s",
-                stream_id, _stream_name(stream), exc,
+                stream_id, _stream_name(stream), redact_exception_text(exc),
             )
             continue
         swept.add(stream_id)
@@ -1569,7 +1574,7 @@ async def _drop_empty_synthetic_account(
             logger.warning(
                 "[DBAS-REBIND] Could not delete the synthetic custom-stream "
                 "account id=%s: %s",
-                account_id, exc,
+                account_id, redact_exception_text(exc),
             )
             continue
         deleted_any = True

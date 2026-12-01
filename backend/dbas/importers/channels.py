@@ -122,6 +122,7 @@ from dbas.restore_contracts import (
 )
 from dbas.stream_matcher import MatchTier, match_stream
 from dispatcharr_client import DispatcharrClient
+from log_utils import redact_exception_text
 
 logger = logging.getLogger(__name__)
 
@@ -403,7 +404,9 @@ async def import_channels(
             if isinstance(ch, dict):
                 existing_by_key[_existing_channel_key(ch)] = ch
     except Exception as exc:
-        logger.warning("[DBAS-CHANNELS] Could not list existing channels: %s", exc)
+        logger.warning(
+            "[DBAS-CHANNELS] Could not list existing channels: %s", redact_exception_text(exc)
+        )
 
     # A preview does not match streams, so an existing channel it reports as
     # identical may still have its stream list rewritten by the apply.
@@ -675,7 +678,7 @@ async def _fetch_candidate_streams(client: DispatcharrClient) -> list[dict]:
         logger.warning(
             "[DBAS-CHANNELS] Could not list destination streams for matching; "
             "every archived stream will route to the custom-stream fallback: %s",
-            exc,
+            redact_exception_text(exc),
         )
         return []
     logger.info(

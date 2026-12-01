@@ -13,6 +13,7 @@ import logging
 from typing import Optional
 from config import get_settings, DispatcharrSettings
 from concurrency import run_cpu_bound
+from log_utils import redact_exception, redact_exception_text
 
 logger = logging.getLogger(__name__)
 
@@ -92,8 +93,10 @@ def _invalidate_epg_match_cache() -> None:
     try:
         from cache import get_cache
         get_cache().invalidate_prefix("epg_match:")
-    except Exception:  # pragma: no cover - defensive
-        logger.warning("[DISPATCHARR] Could not invalidate EPG match cache", exc_info=True)
+    except Exception as exc:  # pragma: no cover - defensive
+        logger.warning(
+            "[DISPATCHARR] Could not invalidate EPG match cache: %s", redact_exception(exc)
+        )
 
 
 def _generic_upstream_detail(status_code: int) -> str:
@@ -2124,7 +2127,10 @@ class DispatcharrClient:
                 await self.refresh_epg_source(source["id"])
                 refreshed.append(source["name"])
             except Exception as e:
-                logger.error("[DISPATCHARR] EPG refresh failed for %s: %s", source['name'], e)
+                logger.error(
+                    "[DISPATCHARR] EPG refresh failed for %s: %s",
+                    source['name'], redact_exception_text(e),
+                )
                 errors.append(source['name'])
 
         if errors:

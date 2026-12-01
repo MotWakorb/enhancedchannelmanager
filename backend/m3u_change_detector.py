@@ -116,6 +116,8 @@ class M3UChangeDetector:
         total_streams: int,
         dispatcharr_updated_at: Optional[str] = None,
         stream_names_by_group: Optional[Dict[str, List[str]]] = None,
+        *,
+        commit: bool = True,
     ) -> M3USnapshot:
         """
         Create a new M3U snapshot from current state.
@@ -127,6 +129,8 @@ class M3UChangeDetector:
             dispatcharr_updated_at: Dispatcharr's updated_at timestamp (for change monitoring)
             stream_names_by_group: Optional dict mapping group names to stream name lists
                                    (stored in snapshot to enable removed stream tracking)
+            commit: False flushes instead, leaving the caller to commit the
+                snapshot together with its change log (bead hjtln.18).
 
         Returns:
             The created M3USnapshot
@@ -160,8 +164,11 @@ class M3UChangeDetector:
         snapshot.set_groups_data({"groups": enriched_groups})
 
         self.db.add(snapshot)
-        self.db.commit()
-        self.db.refresh(snapshot)
+        if commit:
+            self.db.commit()
+            self.db.refresh(snapshot)
+        else:
+            self.db.flush()  # assigns snapshot.id for the change set
 
         logger.info(
             "[M3U-CHANGE] Created snapshot %s for account %s: %s groups, %s streams",
@@ -198,6 +205,8 @@ class M3UChangeDetector:
         current_total_streams: int,
         stream_names_by_group: Optional[Dict[str, List[str]]] = None,
         dispatcharr_updated_at: Optional[str] = None,
+        *,
+        commit: bool = True,
     ) -> M3UChangeSet:
         """
         Detect changes between current M3U state and previous snapshot.
@@ -209,6 +218,7 @@ class M3UChangeDetector:
             stream_names_by_group: Optional dict mapping group names to stream name lists
                                    (enables detailed stream-level change detection)
             dispatcharr_updated_at: Dispatcharr's updated_at timestamp (for change monitoring)
+            commit: passed to :meth:`create_snapshot`.
 
         Returns:
             M3UChangeSet with all detected changes
@@ -223,6 +233,7 @@ class M3UChangeDetector:
             total_streams=current_total_streams,
             dispatcharr_updated_at=dispatcharr_updated_at,
             stream_names_by_group=stream_names_by_group,
+            commit=commit,
         )
 
         change_set = M3UChangeSet(
@@ -466,12 +477,13 @@ class M3UChangeDetector:
 
         return change_set
 
-    def persist_changes(self, change_set: M3UChangeSet) -> List[M3UChangeLog]:
+    def persist_changes(self, change_set: M3UChangeSet, *, commit: bool = True) -> List[M3UChangeLog]:
         """
         Persist detected changes to the database.
 
         Args:
             change_set: The detected changes to persist
+            commit: False flushes instead, leaving the caller to commit.
 
         Returns:
             List of created M3UChangeLog entries
@@ -539,7 +551,10 @@ class M3UChangeDetector:
             self.db.add(log)
             logs.append(log)
 
-        self.db.commit()
+        if commit:
+            self.db.commit()
+        else:
+            self.db.flush()
 
         logger.info("[M3U-CHANGE] Persisted %s change log entries for account %s", len(logs), change_set.m3u_account_id)
 

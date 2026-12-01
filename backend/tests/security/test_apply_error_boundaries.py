@@ -355,21 +355,22 @@ async def test_refresh_trigger_notification_carries_no_upstream_text(
 
 
 @pytest.mark.asyncio
-async def test_change_capture_stream_fetch_failure_scrubs_log(log_outputs):
+async def test_change_capture_stream_pull_failure_scrubs_log(log_outputs):
+    # Bead hjtln.16: the manual refresh runs the shared capture, whose single
+    # bulk pull replaced the per-group fetch loop (and its per-group log
+    # line). A failed pull now fails the capture, logged by the router.
     from routers import m3u
 
     client = AsyncMock()
     client.get_m3u_account.return_value = _account(11, 1304, [12])
     client.get_channel_groups.return_value = [{"id": 1304, "name": "News"}]
-    client.get_stream_groups_with_counts.return_value = []
     client.get_streams.side_effect = upstream_error("runtime")
     with (
-        patch("routers.m3u.get_client", return_value=client),
-        patch("routers.m3u.get_session", MagicMock()),
+        patch("tasks.m3u_refresh.get_client", return_value=client),
         patch("m3u_change_detector.M3UChangeDetector", MagicMock()),
     ):
         await m3u._capture_m3u_changes_after_refresh(11, "Account 11")
-    assert_safe_logs(log_outputs, "[M3U-CHANGE] Could not fetch streams for group 'News'")
+    assert_safe_logs(log_outputs, "[M3U-CHANGE] Failed to capture changes for Account 11")
 
 
 @pytest.mark.asyncio
@@ -378,7 +379,8 @@ async def test_change_capture_failure_scrubs_log(log_outputs):
 
     client = AsyncMock()
     client.get_m3u_account.side_effect = upstream_error("runtime")
-    with patch("routers.m3u.get_client", return_value=client):
+    # Bead hjtln.16: the shared capture reads its client in tasks.m3u_refresh.
+    with patch("tasks.m3u_refresh.get_client", return_value=client):
         await m3u._capture_m3u_changes_after_refresh(11, "Account 11")
     assert_safe_logs(log_outputs, "[M3U-CHANGE] Failed to capture changes for Account 11")
 

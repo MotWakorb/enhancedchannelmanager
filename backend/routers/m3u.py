@@ -8,6 +8,7 @@ import asyncio
 import logging
 import re
 import time
+from typing import Optional
 
 import httpx
 from fastapi import APIRouter, HTTPException, Request, UploadFile, File
@@ -22,7 +23,6 @@ from config import (
     save_settings,
     validate_url_scheme,
 )
-from database import get_session
 from channel_group_delete import group_delete_failure_detail
 from dispatcharr_client import get_client, upstream_http_exception
 from log_utils import redact_exception, redact_log_diagnostic
@@ -34,6 +34,8 @@ from tasks.m3u_refresh import (
     REFRESH_COMPLETE,
     LAST_MESSAGE_UNREAD,
     REFRESH_FAILED,
+    account_refresh_timestamp,
+    capture_m3u_changes,
     classify_refresh_poll,
     refresh_is_running,
     invalidate_refreshed_stream_caches,
@@ -60,127 +62,36 @@ M3U_REFRESH_MAX_WAIT_SECONDS = _SHARED_M3U_REFRESH_MAX_WAIT_SECONDS
 # Helper functions (used only by M3U refresh endpoints)
 # -------------------------------------------------------------------------
 
-async def _capture_m3u_changes_after_refresh(account_id: int, account_name: str):
+async def _capture_m3u_changes_after_refresh(
+    account_id: int, account_name: str, account: Optional[dict] = None,
+) -> Optional[dict]:
+    """Capture M3U state changes after a manual refresh finished.
+
+    Runs the shared ``capture_m3u_changes`` (bead hjtln.16), so a manual
+    refresh is captured exactly as the scheduled task and the change monitor
+    capture one: under the per-account lock, keyed on the refresh's timestamp
+    (a refresh already captured is skipped), never over a running or errored
+    refresh, and with the same data collection. ``account`` is the poll
+    reading that showed the refresh finished; its timestamp is recorded on the
+    snapshot so the change monitor does not capture this refresh again.
+
+    Returns the change set when changes were found, None otherwise, including
+    on failure: a failed capture writes nothing, so the change monitor retries
+    it. Best-effort; never raises.
     """
-    Capture M3U state changes after a refresh.
-
-    Fetches current groups/streams for the account, compares with previous
-    snapshot, and persists any detected changes.
-
-    IMPORTANT: Gets ALL groups from the M3U source (not just enabled ones) by:
-    1. Getting the M3U account which has channel_groups with group IDs
-    2. Getting all channel groups to build ID -> name mapping
-    3. Getting actual stream counts per group (only available for enabled groups)
-    4. Merging: all groups get names, stream counts where available
-    """
-    from m3u_change_detector import M3UChangeDetector
-
     try:
-        api_client = get_client()
-
-        # Get the M3U account - channel_groups contains ALL groups from this M3U source
-        account_data = await api_client.get_m3u_account(account_id)
-        account_channel_groups = account_data.get("channel_groups", [])
-
-        # Get all channel groups to build ID -> name mapping
-        all_channel_groups = await api_client.get_channel_groups()
-        group_lookup = {
-            g["id"]: g["name"]
-            for g in all_channel_groups
-        }
-
-        # Get actual stream counts (only available for enabled groups with imported streams)
-        stream_counts = await api_client.get_stream_groups_with_counts(m3u_account_id=account_id)
-        stream_count_lookup = {
-            g["name"]: g["count"]
-            for g in stream_counts
-        }
-
-        # Build list of all group names to fetch stream names for
-        all_group_names = []
-        for acg in account_channel_groups:
-            group_id = acg.get("channel_group")
-            if group_id and group_id in group_lookup:
-                all_group_names.append(group_lookup[group_id])
-
-        # Fetch stream names for all groups (limit to first 500 per group)
-        stream_names_by_group = {}
-        MAX_STREAM_NAMES = 500
-        logger.info("[M3U-CHANGE] Fetching stream names for %s groups: %s%s", len(all_group_names), all_group_names[:5], '...' if len(all_group_names) > 5 else '')
-        for group_name in all_group_names:
-            try:
-                streams_response = await api_client.get_streams(
-                    page=1,
-                    page_size=MAX_STREAM_NAMES,
-                    channel_group_name=group_name,
-                    m3u_account=account_id,
-                )
-                results = streams_response.get("results", [])
-                stream_names = [s.get("name", "") for s in results]
-                logger.debug("[M3U-CHANGE] Group '%s': got %s streams, %s names", group_name, len(results), len(stream_names))
-                if stream_names:
-                    stream_names_by_group[group_name] = stream_names
-            except Exception as e:
-                logger.warning("[M3U-CHANGE] Could not fetch streams for group '%s': %s", group_name, redact_log_diagnostic(str(e)))
-
-        logger.info("[M3U-CHANGE] Captured stream names for %s groups", len(stream_names_by_group))
-
-        # Match up: for each group in this M3U account, get name and stream count
-        current_groups = []
-        total_streams = 0
-
-        for acg in account_channel_groups:
-            group_id = acg.get("channel_group")
-            if group_id and group_id in group_lookup:
-                group_name = group_lookup[group_id]
-                # Get stream count if available (only for enabled groups), otherwise 0
-                stream_count = stream_count_lookup.get(group_name, 0)
-                enabled = acg.get("enabled", False)
-                current_groups.append({
-                    "name": group_name,
-                    "stream_count": stream_count,
-                    "enabled": enabled,
-                })
-                total_streams += stream_count
-
-        logger.info(
-            "[M3U-CHANGE] Capturing state for account %s (%s): "
-            "%s groups, %s streams (all groups from M3U)",
-            account_id, account_name,
-            len(current_groups), total_streams
+        return await capture_m3u_changes(
+            account_id,
+            account_name,
+            dispatcharr_updated_at=account_refresh_timestamp(account) if account else None,
+            account_data=account,
         )
-
-        # Use change detector to compare and persist
-        db = get_session()
-        try:
-            detector = M3UChangeDetector(db)
-            change_set = detector.detect_changes(
-                m3u_account_id=account_id,
-                current_groups=current_groups,
-                current_total_streams=total_streams,
-                stream_names_by_group=stream_names_by_group,
-            )
-
-            if change_set.has_changes:
-                # Persist the changes
-                detector.persist_changes(change_set)
-                logger.info(
-                    "[M3U-CHANGE] Detected and persisted changes for %s: "
-                    "+%s groups, -%s groups, "
-                    "+%s streams, "
-                    "-%s streams",
-                    account_name,
-                    len(change_set.groups_added), len(change_set.groups_removed),
-                    sum(s.count for s in change_set.streams_added),
-                    sum(s.count for s in change_set.streams_removed)
-                )
-            else:
-                logger.debug("[M3U-CHANGE] No changes detected for %s", account_name)
-        finally:
-            db.close()
-
     except Exception as e:  # noqa: BLE001 - best-effort; log the scrubbed chain
-        logger.error("[M3U-CHANGE] Failed to capture changes for %s: %s", account_name, redact_exception(e))
+        logger.warning(
+            "[M3U-CHANGE] Failed to capture changes for %s; the change monitor will retry: %s",
+            account_name, redact_exception(e),
+        )
+        return None
 
 
 def _advance_refresh_watermark() -> None:
@@ -428,8 +339,11 @@ async def _poll_m3u_refresh_completion(
                 # the UI picks up the refreshed inventory.
                 _invalidate_refreshed_stream_caches()
 
-                # Capture M3U changes after refresh
-                await _capture_m3u_changes_after_refresh(account_id, account_name)
+                # Capture M3U changes after refresh, through the shared
+                # capture (bead hjtln.16), recording this reading's timestamp.
+                change_set = await _capture_m3u_changes_after_refresh(
+                    account_id, account_name, current_account,
+                )
 
                 # Bead …-2o0cz residual: the streams this refresh just
                 # materialized are the first thing a leftover restore
@@ -441,11 +355,14 @@ async def _poll_m3u_refresh_completion(
                 # of every auto-sync group's channel_profile_ids selection.
                 reconcile_incomplete = await _reconcile_profiles_after_refresh(client, account_name)
 
-                # Send immediate digest if configured
-                try:
-                    await send_immediate_digest(account_id)
-                except Exception as e:
-                    logger.warning("[M3U-REFRESH] Failed to send immediate digest for '%s': %s", account_name, redact_log_diagnostic(str(e)))
+                # Send the immediate digest (if configured) only when this
+                # capture found changes, as the scheduled task and the
+                # change monitor do (bead hjtln.16).
+                if change_set:
+                    try:
+                        await send_immediate_digest(account_id)
+                    except Exception as e:
+                        logger.warning("[M3U-REFRESH] Failed to send immediate digest for '%s': %s", account_name, redact_log_diagnostic(str(e)))
 
                 # The refresh landed upstream and nobody is waiting on a
                 # response: a lost row amends this path's own alert below
@@ -496,8 +413,11 @@ async def _poll_m3u_refresh_completion(
 
                 _invalidate_refreshed_stream_caches()
 
-                # Capture M3U changes after refresh
-                await _capture_m3u_changes_after_refresh(account_id, account_name)
+                # Capture M3U changes after refresh (shared capture, bead
+                # hjtln.16). This reading has no timestamp to record.
+                change_set = await _capture_m3u_changes_after_refresh(
+                    account_id, account_name, current_account,
+                )
 
                 # Bead …-2o0cz residual: the streams this refresh just
                 # materialized are the first thing a leftover restore
@@ -509,11 +429,12 @@ async def _poll_m3u_refresh_completion(
                 # of every auto-sync group's channel_profile_ids selection.
                 reconcile_incomplete = await _reconcile_profiles_after_refresh(client, account_name)
 
-                # Send immediate digest if configured
-                try:
-                    await send_immediate_digest(account_id)
-                except Exception as e:
-                    logger.warning("[M3U-REFRESH] Failed to send immediate digest for '%s': %s", account_name, redact_log_diagnostic(str(e)))
+                # Immediate digest only for real changes (bead hjtln.16).
+                if change_set:
+                    try:
+                        await send_immediate_digest(account_id)
+                    except Exception as e:
+                        logger.warning("[M3U-REFRESH] Failed to send immediate digest for '%s': %s", account_name, redact_log_diagnostic(str(e)))
 
                 refresh_journaled = journal_residue.note(
                     journal.log_entry(
