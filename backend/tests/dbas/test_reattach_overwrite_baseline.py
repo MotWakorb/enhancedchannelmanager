@@ -104,6 +104,43 @@ def _assert_channel_updated_once(report: RestoreReport) -> None:
 
 
 # ---------------------------------------------------------------------------
+# The plan read is REQUIRED (coordinator decision on the zyp63 default)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("reattach", [reattach_channel_logos, reattach_epg_links])
+async def test_a_call_without_the_plan_read_fails(reattach):
+    """A forgotten argument must not silently turn the baseline check off.
+
+    Same discipline as ``created_source_ids``: no default, and ``None`` must be
+    passed explicitly to mean "no plan read".
+    """
+    with pytest.raises(TypeError, match="matched_existing_channels"):
+        await reattach(
+            client=_client(), report=RestoreReport(is_dry_run=False),
+            remap=_remap(), archive_channels=[_LOGO_CHANNEL],
+            created_source_ids=set(), mode=OVERWRITE,
+        )
+
+
+@pytest.mark.asyncio
+async def test_an_explicit_none_writes_without_a_baseline():
+    client = _client()
+    report = RestoreReport(is_dry_run=False)
+
+    await reattach_channel_logos(
+        client=client, report=report, remap=_remap(),
+        archive_channels=[_LOGO_CHANNEL],
+        created_source_ids=set(), mode=OVERWRITE,
+        matched_existing_channels=None,
+    )
+
+    client.get_channel.assert_not_awaited()
+    client.update_channel.assert_awaited_once_with(201, {"logo_id": 955})
+
+
+# ---------------------------------------------------------------------------
 # Logos
 # ---------------------------------------------------------------------------
 

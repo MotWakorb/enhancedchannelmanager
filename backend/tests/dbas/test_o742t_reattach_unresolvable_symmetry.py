@@ -73,6 +73,7 @@ async def test_logo_pass_keeps_an_unresolvable_channel_out_of_the_split(
         client=_client(), report=report, remap=_remap(),
         archive_channels=[{**_REFUSED, "logo_id": 55}],
         created_source_ids=set(), mode=mode, is_dry_run=is_dry_run,
+            matched_existing_channels=None,
     )
 
     assert _split(report.logo_reattach) == (0, 0, 0, [], [])
@@ -98,6 +99,7 @@ async def test_epg_pass_keeps_an_unresolvable_channel_out_of_the_split(
             {**_REFUSED, "epg_data_id": 7, ARCHIVE_EPG_TVG_ID_KEY: "a.us"},
         ],
         created_source_ids=set(), mode=mode, is_dry_run=is_dry_run,
+            matched_existing_channels=None,
     )
 
     assert _split(report.epg_link_reattach) == (0, 0, 0, [], [])
@@ -121,11 +123,13 @@ async def test_both_modes_count_a_mixed_population_the_same_way(is_dry_run):
             client=client, report=report, remap=remap,
             archive_channels=archived,
             created_source_ids=set(), mode=mode, is_dry_run=is_dry_run,
+            matched_existing_channels=None,
         )
         await reattach_channel_logos(
             client=client, report=report, remap=remap,
             archive_channels=archived,
             created_source_ids=set(), mode=mode, is_dry_run=is_dry_run,
+            matched_existing_channels=None,
         )
         for pop in (report.epg_link_reattach, report.logo_reattach):
             totals.setdefault(mode, []).append(

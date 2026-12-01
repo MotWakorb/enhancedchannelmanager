@@ -1283,6 +1283,7 @@ async def test_channel_ends_up_on_the_dispatcharr_bytes_not_a_stale_local_copy(t
         # Predates the mode: no population information, so nothing
         # is preserved and the pass behaves as it always did.
         created_source_ids=None,
+        matched_existing_channels=None,
         client=client, report=report, remap=remap,
         archive_channels=archive_channels,
     )
@@ -1400,6 +1401,7 @@ async def test_epg_link_round_trips_when_the_channel_carries_no_tvg_id(tmp_path)
         # Predates the mode: no population information, so nothing
         # is preserved and the pass behaves as it always did.
         created_source_ids=None,
+        matched_existing_channels=None,
         client=client, report=report, remap=remap,
         archive_channels=archive_channels,
     )
@@ -1455,6 +1457,7 @@ async def test_unresolvable_epg_row_degrades_to_a_counted_named_miss(tmp_path):
         # Predates the mode: no population information, so nothing
         # is preserved and the pass behaves as it always did.
         created_source_ids=None,
+        matched_existing_channels=None,
         client=client, report=report, remap=remap,
         archive_channels=archive_channels,
     )
@@ -1817,6 +1820,7 @@ async def test_resolved_key_matches_the_destination_case_insensitively(tmp_path)
         archive_channels=archive_channels,
         mode=ChannelReattachMode.OVERWRITE,
         created_source_ids={101},
+        matched_existing_channels=None,
     )
 
     assert relinked == 1

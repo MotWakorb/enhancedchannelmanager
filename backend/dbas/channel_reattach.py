@@ -430,10 +430,10 @@ async def reattach_channel_logos(
     remap: IdRemapTable,
     archive_channels: list[dict],
     created_source_ids: set[int] | None,
+    matched_existing_channels: dict[int, dict] | None,
     mode: ChannelReattachMode = ChannelReattachMode.PRESERVE,
     is_dry_run: bool = False,
     would_create_logo_source_ids: set[int] | None = None,
-    matched_existing_channels: dict[int, dict] | None = None,
 ) -> int:
     """Put each restored channel's archived logo back on it.
 
@@ -492,7 +492,10 @@ async def reattach_channel_logos(
             logo, left as found when its logo changed after that read, and
             counted as a CHANNEL update when it really is rewritten. ``None``
             means the caller has no plan read, and the pass writes as it did
-            before the check existed. Both production callers pass it.
+            before the check existed. REQUIRED, and deliberately not
+            defaulted, for the same reason as ``created_source_ids``: a
+            forgotten argument must not silently turn the check off. Pass
+            ``None`` explicitly to mean "no plan read".
 
     Returns:
         The number of channels whose logo was reattached (0 on a dry run).
@@ -776,10 +779,10 @@ async def reattach_epg_links(
     remap: IdRemapTable,
     archive_channels: list[dict],
     created_source_ids: set[int] | None,
+    matched_existing_channels: dict[int, dict] | None,
     mode: ChannelReattachMode = ChannelReattachMode.PRESERVE,
     is_dry_run: bool = False,
     allow_channel_tvg_id_fallback: bool = True,
-    matched_existing_channels: dict[int, dict] | None = None,
 ) -> int:
     """Reconnect each restored channel to its EPG row via the archived tvg_id.
 
@@ -829,7 +832,8 @@ async def reattach_epg_links(
             never resolves the guide row (see above), so its ``existing`` count
             is an upper bound: the apply may report some of those channels as
             ``unchanged_channels`` instead. ``None`` means no plan read; the
-            pass writes as it did before the check existed.
+            pass writes as it did before the check existed. REQUIRED and not
+            defaulted, like ``created_source_ids``; pass ``None`` explicitly.
 
     Returns:
         The number of channels relinked (the WOULD-BE number on a dry run).
