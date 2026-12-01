@@ -310,7 +310,10 @@ async def capture_m3u_changes(
     Args:
         account_id: The M3U account ID
         account_name: The account name (for logging)
-        dispatcharr_updated_at: Dispatcharr's updated_at timestamp (for change monitoring)
+        dispatcharr_updated_at: Dispatcharr's updated_at timestamp (for change monitoring).
+            Keys the already-captured check; the snapshot itself is tagged
+            with the timestamp of the account read the data was pulled
+            against, which can be newer (review F-C on bead hjtln.18).
         account_data: Pre-fetched M3U account dict (from get_m3u_account). When
             None, it is fetched here. Lets a caller that already has the account
             (e.g. the refresh task) avoid a redundant fetch.
@@ -370,6 +373,23 @@ def _already_captured(account_id: int, dispatcharr_updated_at: Optional[str]) ->
     return latest is not None and latest[0] == dispatcharr_updated_at
 
 
+#: Consecutive captures per account that ran but recorded nothing because the
+#: inventory was unsafe to diff: discarded after the pull, or deferred for an
+#: ``error`` status (review F-B on bead hjtln.18). Reset by a capture that
+#: records a snapshot. A running refresh is not counted here; the change
+#: monitor warns about a status stuck at fetching/parsing separately.
+_UNCAPTURED_STREAKS: Dict[int, int] = {}
+
+
+def uncaptured_streak(account_id: int) -> int:
+    """How many captures of this account in a row recorded nothing as unsafe."""
+    return _UNCAPTURED_STREAKS.get(account_id, 0)
+
+
+def _note_uncaptured(account_id: int) -> None:
+    _UNCAPTURED_STREAKS[account_id] = _UNCAPTURED_STREAKS.get(account_id, 0) + 1
+
+
 def _inventory_unsafe_to_diff(account: dict) -> Optional[str]:
     """The status that makes this account's inventory unsafe to diff, or None.
 
@@ -426,6 +446,8 @@ async def _capture_m3u_changes_locked(
             "[M3U-CHANGE] %s: account status is %s, deferring capture",
             account_name, unsafe_status,
         )
+        if not refresh_is_running(account_data):
+            _note_uncaptured(account_id)  # an ``error`` deferral (review F-B)
         return None
     pulled_from_timestamp = account_refresh_timestamp(account_data)
     account_channel_groups = account_data.get("channel_groups", [])
@@ -472,6 +494,7 @@ async def _capture_m3u_changes_locked(
             "(status %s, timestamp %s -> %s), discarding this capture",
             account_name, after_pull.get("status"), pulled_from_timestamp, moved_to,
         )
+        _note_uncaptured(account_id)
         return None
 
     # Match up: for each group in this M3U account, get name and stream count
@@ -517,7 +540,12 @@ async def _capture_m3u_changes_locked(
             current_groups=current_groups,
             current_total_streams=total_streams,
             stream_names_by_group=stream_names_by_group,
-            dispatcharr_updated_at=dispatcharr_updated_at,
+            # The timestamp the data was pulled against (review F-C). The
+            # change monitor passes the account LIST's timestamp, which is
+            # older when a refresh finished between the list and the read
+            # above; tagging the newer data with it would make the monitor
+            # capture the same inventory again.
+            dispatcharr_updated_at=pulled_from_timestamp,
             commit=False,
         )
         if change_set.has_changes:
@@ -528,6 +556,7 @@ async def _capture_m3u_changes_locked(
         raise
     finally:
         db.close()
+    _UNCAPTURED_STREAKS.pop(account_id, None)
 
     if not change_set.has_changes:
         logger.debug("[M3U-CHANGE] No changes detected for %s", account_name)

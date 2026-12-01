@@ -23,7 +23,6 @@ from config import (
     save_settings,
     validate_url_scheme,
 )
-from database import get_session
 from channel_group_delete import group_delete_failure_detail
 from dispatcharr_client import get_client, upstream_http_exception
 from log_utils import redact_exception, redact_log_diagnostic

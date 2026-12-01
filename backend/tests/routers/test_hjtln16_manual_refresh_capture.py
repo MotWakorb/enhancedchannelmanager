@@ -127,7 +127,6 @@ async def _run_poller(client, session_factory):
     mocks = {"alert": AsyncMock(), "digest": AsyncMock(), "watermark": MagicMock()}
     with patch.object(m3u_router, "get_client", return_value=client), \
          patch.object(refresh_module, "get_client", return_value=client), \
-         patch.object(m3u_router, "get_session", side_effect=session_factory), \
          patch("database.get_session", side_effect=session_factory), \
          patch.object(m3u_router, "send_alert", new=mocks["alert"]), \
          patch.object(m3u_router, "send_immediate_digest", new=mocks["digest"]), \

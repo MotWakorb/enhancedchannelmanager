@@ -26,6 +26,13 @@ logger = logging.getLogger(__name__)
 #: pull, which a persistent failure used to repeat on every poll.
 CAPTURE_BACKOFF_MAX_SKIPPED_POLLS = 12
 
+#: Review F-B on bead hjtln.18 (DEFAULTED for PO review): warn, and count a
+#: task warning, once this many captures of an account in a row recorded
+#: nothing because the inventory was unsafe to diff (discarded after the pull,
+#: or deferred for an ``error`` status). Covers a Dispatcharr refresh interval
+#: shorter than the pull and an account stuck in ``error``.
+UNCAPTURED_STREAK_WARN_LIMIT = 6
+
 
 def _clock() -> float:
     """Monotonic seconds; a seam so a test can move time without sleeping."""
@@ -94,6 +101,7 @@ class M3UChangeMonitorTask(TaskScheduler):
             M3U_REFRESH_MAX_WAIT_SECONDS,
             capture_m3u_changes,
             refresh_is_running,
+            uncaptured_streak,
         )
         from tasks.m3u_digest import send_immediate_digest
 
@@ -142,6 +150,7 @@ class M3UChangeMonitorTask(TaskScheduler):
             capture_failures = 0  # Honesty finding (B2): counted as task warnings
             captures_backing_off = 0  # hjtln.18: still failing, attempt skipped
             stuck_refreshing = 0  # hjtln.18: fetching/parsing past the bound
+            repeatedly_uncaptured = 0  # hjtln.18 F-B: discards/error deferrals
             changed_accounts = []
             now = _clock()
 
@@ -229,6 +238,19 @@ class M3UChangeMonitorTask(TaskScheduler):
                             )
                             self._consecutive_capture_failures.pop(account_id, None)
                             self._capture_polls_to_skip.pop(account_id, None)
+
+                            # Review F-B: a discard or an ``error`` deferral
+                            # is right once, silent if it never ends.
+                            streak = uncaptured_streak(account_id)
+                            if streak >= UNCAPTURED_STREAK_WARN_LIMIT:
+                                repeatedly_uncaptured += 1
+                                logger.warning(
+                                    "[%s] %s: changes not captured %s consecutive times "
+                                    "(the account was in error, or a refresh overlapped "
+                                    "the stream pull each time); check the account and its "
+                                    "refresh interval in Dispatcharr",
+                                    self.task_id, account_name, streak,
+                                )
 
                             if change_set:
                                 changes_detected += 1
@@ -360,7 +382,7 @@ class M3UChangeMonitorTask(TaskScheduler):
             # captured, so they read as warnings too.
             failed_count = (
                 reconcile_warnings + normalize_failed + capture_failures
-                + captures_backing_off + stuck_refreshing
+                + captures_backing_off + stuck_refreshing + repeatedly_uncaptured
                 + (1 if reconcile_deferred else 0)
             )
             # The deferred sweep is itself a unit of work accounted for this pass,
@@ -389,6 +411,8 @@ class M3UChangeMonitorTask(TaskScheduler):
                 )
             if stuck_refreshing:
                 warn_bits.append(f"{stuck_refreshing} account(s) stuck refreshing in Dispatcharr")
+            if repeatedly_uncaptured:
+                warn_bits.append(f"{repeatedly_uncaptured} account(s) repeatedly not captured")
             if reconcile_deferred:
                 warn_bits.append("profile reconcile deferred (another sweep in progress)")
             recon_suffix = f" ({', '.join(warn_bits)})" if warn_bits else ""

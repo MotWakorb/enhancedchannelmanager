@@ -83,6 +83,19 @@ def _broken_client(account):
     return client
 
 
+@pytest.fixture(autouse=True)
+def _fresh_uncaptured_streaks():
+    """The per-account discard/deferral count is process state (review F-B)."""
+    import tasks.m3u_refresh as refresh_module
+
+    streaks = getattr(refresh_module, "_UNCAPTURED_STREAKS", None)
+    if streaks is not None:
+        streaks.clear()
+    yield
+    if streaks is not None:
+        streaks.clear()
+
+
 @pytest.fixture
 def session_factory(test_engine):
     return sessionmaker(bind=test_engine, autoflush=False, expire_on_commit=False)
@@ -360,6 +373,131 @@ class TestMonitorBackoff:
         retry = _broken_client(_account(T3))
         await _poll_monitor(task, retry, session_factory)
         retry.get_streams.assert_awaited()
+
+    @pytest.mark.asyncio
+    async def test_a_capture_by_another_path_clears_the_backoff(
+        self, session_factory, baseline, caplog,
+    ):
+        """Review F-A: the monitor fails twice (so it would skip the next
+        poll), then the scheduled refresh captures the account. With nothing
+        left to capture the backoff is cleared, so the next new refresh is
+        attempted at once and a fresh failure counts as failure 1."""
+        from tasks.m3u_change_monitor import M3UChangeMonitorTask
+
+        caplog.set_level(logging.INFO)
+        task = M3UChangeMonitorTask()
+        await _poll_monitor(task, _broken_client(_account(T2)), session_factory)
+        await _poll_monitor(task, _broken_client(_account(T2)), session_factory)
+
+        # The scheduled refresh task captures T2 through the shared capture.
+        assert await _capture(
+            _client(_account(T2)), session_factory, dispatcharr_updated_at=T2,
+        ) is not None
+
+        # Nothing to capture on this poll.
+        idle = _client(_account(T2))
+        result = await _poll_monitor(task, idle, session_factory)
+        idle.get_streams.assert_not_awaited()
+        assert result.failed_count == 0
+
+        # A new refresh: attempted on the very next poll, not skipped.
+        caplog.clear()
+        fresh = _broken_client(_account(T3))
+        await _poll_monitor(task, fresh, session_factory)
+        fresh.get_streams.assert_awaited()
+        assert any("(1 consecutive failure(s)" in w for w in _monitor_warnings(caplog)), \
+            _monitor_warnings(caplog)
+
+
+class TestRepeatedDiscardsWarn:
+    """Review F-B (DEFAULTED, PO to review): a capture discarded mid-pull or
+    deferred for an ``error`` status records nothing, which is right once but
+    silent forever if it keeps happening (a Dispatcharr refresh interval
+    shorter than the pull, or an account stuck in ``error``). After 6 in a row
+    the monitor warns and counts a task warning; a capture resets the count."""
+
+    @pytest.mark.asyncio
+    async def test_an_account_stuck_in_error_warns_after_six_deferrals(
+        self, session_factory, baseline, caplog,
+    ):
+        from tasks.m3u_change_monitor import M3UChangeMonitorTask
+
+        caplog.set_level(logging.INFO)
+        task = M3UChangeMonitorTask()
+        for poll in range(1, 7):
+            caplog.clear()
+            result = await _poll_monitor(task, _client(_account(T2, "error")), session_factory)
+            warned = [w for w in _monitor_warnings(caplog) if "consecutive" in w and "not captured" in w]
+            if poll < 6:
+                assert warned == [] and result.failed_count == 0, (poll, warned)
+            else:
+                assert len(warned) == 1 and "Prov" in warned[0], warned
+                assert result.failed_count == 1
+                assert "repeatedly not captured" in result.message
+
+    @pytest.mark.asyncio
+    async def test_refreshes_overlapping_every_pull_warn_after_six_discards(
+        self, session_factory, baseline, caplog,
+    ):
+        from tasks.m3u_change_monitor import M3UChangeMonitorTask
+
+        caplog.set_level(logging.INFO)
+        task = M3UChangeMonitorTask()
+        results = []
+        for poll in range(6):
+            account = _account(f"2026-12-01T10:{poll:02d}:00Z")
+            # Each pull is overtaken by the next refresh.
+            client = _client(
+                account,
+                during_pull=lambda live, poll=poll: live.update(updated_at=f"2026-12-01T10:{poll:02d}:30Z"),
+            )
+            results.append(await _poll_monitor(task, client, session_factory))
+
+        assert [r.failed_count for r in results] == [0, 0, 0, 0, 0, 1]
+        assert _snapshot_timestamps(session_factory) == [T1]
+
+    @pytest.mark.asyncio
+    async def test_a_capture_resets_the_count(self, session_factory, baseline, caplog):
+        from tasks.m3u_change_monitor import M3UChangeMonitorTask
+
+        caplog.set_level(logging.INFO)
+        task = M3UChangeMonitorTask()
+        for _ in range(5):
+            await _poll_monitor(task, _client(_account(T2, "error")), session_factory)
+        await _poll_monitor(task, _client(_account(T2)), session_factory)  # captured
+        results = [
+            await _poll_monitor(task, _client(_account(T3, "error")), session_factory)
+            for _ in range(5)
+        ]
+
+        assert [r.failed_count for r in results] == [0] * 5
+        assert not any("not captured" in w for w in _monitor_warnings(caplog))
+
+
+class TestSnapshotCarriesThePulledTimestamp:
+
+    @pytest.mark.asyncio
+    async def test_the_snapshot_is_tagged_with_the_timestamp_the_data_was_pulled_at(
+        self, session_factory, baseline,
+    ):
+        """Review F-C: the monitor passes the account LIST's timestamp, but the
+        capture re-reads the account before pulling. When a refresh finished
+        in between, the data belongs to the newer timestamp."""
+        from tasks.m3u_change_monitor import M3UChangeMonitorTask
+
+        task = M3UChangeMonitorTask()
+        client = _client(_account(T3))
+        client.get_m3u_accounts = AsyncMock(return_value=[_account(T2)])
+
+        await _poll_monitor(task, client, session_factory)
+
+        assert _snapshot_timestamps(session_factory) == [T1, T3]
+
+        # The list now shows T3: already captured, no second pull.
+        again = _client(_account(T3))
+        await _poll_monitor(task, again, session_factory)
+        again.get_streams.assert_not_awaited()
+        assert _snapshot_timestamps(session_factory) == [T1, T3]
 
 
 class TestStuckRefreshStatus:
