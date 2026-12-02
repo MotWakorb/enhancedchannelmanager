@@ -243,6 +243,42 @@ describe('App: Revert to this checkpoint in Edit Mode', () => {
     expect(upstreamWrites()).toEqual([]);
   });
 
+  it('says so when a channel cannot go back to a group staged for deletion', async () => {
+    const alert = vi.fn();
+    vi.stubGlobal('alert', alert);
+    await mountApp();
+    await enterEditMode();
+    act(() => props().onCreateSavePoint('Start'));
+    act(() => props().onStageUpdateChannel(ESPN.id, { channel_group_id: 2 }, 'Move ESPN'));
+    act(() => props().onStageDeleteChannelGroup(1, 'Delete group 1'));
+
+    await act(async () => { await props().onRevertToSavePoint(checkpointId('Start')); });
+
+    expect(alert).toHaveBeenCalledWith(expect.stringMatching(/1 channel was left in its current group/));
+    expect(upstreamWrites()).toEqual([]);
+  });
+
+  it('Delete checkpoint in Edit Mode removes the staged checkpoint (mutant M4)', async () => {
+    await mountApp();
+    await enterEditMode();
+    act(() => props().onCreateSavePoint('Start'));
+    expect(props().savePoints.map((sp) => sp.name)).toEqual(['Start']);
+
+    act(() => props().onDeleteSavePoint(checkpointId('Start')));
+
+    expect(props().savePoints).toEqual([]);
+  });
+
+  it('the unsaved-changes marker in Edit Mode follows the staged work (mutant M5)', async () => {
+    await mountApp();
+    await enterEditMode();
+    expect(props().hasUnsavedChanges).toBe(false);
+    act(() => props().onStageUpdateChannel(ESPN.id, { name: 'ESPN HD' }, 'Rename ESPN'));
+    expect(props().hasUnsavedChanges).toBe(true);
+    act(() => props().onCreateSavePoint('Renamed'));
+    expect(props().hasUnsavedChanges).toBe(false);
+  });
+
   it('a checkpoint left over from an earlier Edit Mode session cannot write upstream', async () => {
     // The path the bead described: a checkpoint survives an Edit Mode exit
     // with nothing staged, a change is then made outside Edit Mode, and the

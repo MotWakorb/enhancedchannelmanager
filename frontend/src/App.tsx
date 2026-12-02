@@ -533,6 +533,14 @@ function App() {
       }
     },
     onError: setError,
+    // A reconcile or a part-applied Apply re-bases the session on the server,
+    // and a checkpoint from before that could overwrite somebody else's change,
+    // so they are dropped (bead 62ja6). Said with an alert for the reason
+    // `handleLocalRevertToSavePoint` gives.
+    onSavePointsDropped: (count) => alert(
+      `${count} checkpoint${count !== 1 ? 's were' : ' was'} removed because the staged changes were `
+      + 'checked against the server again. Your staged changes are kept. Create a new checkpoint to mark this point.',
+    ),
   });
 
   useLayoutEffect(() => {
@@ -832,13 +840,22 @@ function App() {
   const handleLocalRevertToSavePoint = useCallback((savePointId: string) => {
     const outcome = localRevertToSavePoint(savePointId);
     const missing = outcome?.missingChannelIds.length ?? 0;
+    const skippedGroups = outcome?.skippedGroupChannelIds.length ?? 0;
+    const lines: string[] = [];
     if (missing > 0) {
-      alert(
+      lines.push(
         `${missing} channel${missing !== 1 ? 's' : ''} in this checkpoint ${missing !== 1 ? 'are' : 'is'} `
-        + 'no longer in the staged lineup and could not be reverted. If a staged deletion removed '
-        + `${missing !== 1 ? 'them' : 'it'}, Undo that deletion and revert again.`,
+        + 'no longer in the staged lineup and could not be reverted: staged for deletion, or removed '
+        + 'on the server. To restore a staged deletion, Undo it and revert again.',
       );
     }
+    if (skippedGroups > 0) {
+      lines.push(
+        `${skippedGroups} channel${skippedGroups !== 1 ? 's were' : ' was'} left in ${skippedGroups !== 1 ? 'their' : 'its'} `
+        + 'current group, because the group in the checkpoint is staged for deletion or no longer staged.',
+      );
+    }
+    if (lines.length > 0) alert(lines.join('\n\n'));
   }, [localRevertToSavePoint]);
 
   // The ONE cancel path. The three handlers above all navigate through to the

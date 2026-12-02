@@ -99,9 +99,9 @@ function materialise(server: Channel[], operations: WireOperation[]): Channel[] 
   return channels;
 }
 
-function setup() {
+function setup(onSavePointsDropped?: (count: number) => void) {
   const view = renderHook(() =>
-    useEditMode({ channels: CHANNELS, onChannelsChange: vi.fn(), operatorKey: 'test#1' }),
+    useEditMode({ channels: CHANNELS, onChannelsChange: vi.fn(), operatorKey: 'test#1', onSavePointsDropped }),
   );
   act(() => view.result.current.enterEditMode());
   return view;
@@ -222,7 +222,7 @@ describe('reverting to a checkpoint in Edit Mode', () => {
     let outcome: ReturnType<typeof view.result.current.localRevertToSavePoint> = null;
     act(() => { outcome = view.result.current.localRevertToSavePoint(savePointId(view, 'Start')); });
 
-    expect(outcome).toEqual({ channelsReverted: 1, missingChannelIds: [2] });
+    expect(outcome).toEqual({ channelsReverted: 1, missingChannelIds: [2], skippedGroupChannelIds: [] });
     expect(view.result.current.displayChannels.find((channel) => channel.id === 1)?.name).toBe('Alpha');
     expect(view.result.current.displayChannels.some((channel) => channel.id === 2)).toBe(false);
   });
@@ -240,10 +240,65 @@ describe('reverting to a checkpoint in Edit Mode', () => {
     act(() => view.result.current.localUndo());
     act(() => view.result.current.stageUpdateChannel(1, { name: 'Alpha 3' }, 'Rename Alpha again'));
 
-    act(() => { view.result.current.localRevertToSavePoint(savePointId(view, 'In Sports')); });
+    let outcome: ReturnType<typeof view.result.current.localRevertToSavePoint> = null;
+    act(() => { outcome = view.result.current.localRevertToSavePoint(savePointId(view, 'In Sports')); });
 
     const alpha = view.result.current.displayChannels.find((channel) => channel.id === 1);
     expect(alpha).toMatchObject({ name: 'Alpha', channel_group_id: 1 });
+    // Said, not silent (review finding 3).
+    expect(outcome).toMatchObject({ skippedGroupChannelIds: [1] });
+  });
+
+  it('does not point a channel back at a real group staged for deletion, and says so', async () => {
+    // Review finding 2 (probe B). The backend runs the group delete before the
+    // channel move, so the move would fail half-way through Apply.
+    const view = setup();
+    act(() => view.result.current.localCreateSavePoint('Start'));
+    act(() => view.result.current.stageUpdateChannel(1, { channel_group_id: 2 }, 'Move Alpha to 2'));
+    act(() => view.result.current.stageDeleteChannelGroup(1, 'Delete group 1'));
+
+    let outcome: ReturnType<typeof view.result.current.localRevertToSavePoint> = null;
+    act(() => { outcome = view.result.current.localRevertToSavePoint(savePointId(view, 'Start')); });
+    await act(async () => { await view.result.current.commit(); });
+
+    expect(outcome).toEqual({ channelsReverted: 0, missingChannelIds: [], skippedGroupChannelIds: [1] });
+    expect(sentOperations().filter((op) => op.type === 'updateChannel')).toEqual([
+      expect.objectContaining({ type: 'updateChannel', channelId: 1, data: { channel_group_id: 2 } }),
+    ]);
+  });
+
+  it('puts back only fields staged since the checkpoint; a stream removal alone needs no reorder', async () => {
+    // Mutant M6: dropping the removals must fail this.
+    const view = setup();
+    act(() => view.result.current.localCreateSavePoint('Start'));
+    act(() => view.result.current.stageAddStream(1, 13, 'Add stream 13'));
+
+    act(() => { view.result.current.localRevertToSavePoint(savePointId(view, 'Start')); });
+    await act(async () => { await view.result.current.commit(); });
+
+    expect(sentOperations()).toEqual([
+      { type: 'addStreamToChannel', channelId: 1, streamId: 13 },
+      { type: 'removeStreamFromChannel', channelId: 1, streamId: 13 },
+    ]);
+  });
+
+  it('two reverts in one render stage the compensation once', async () => {
+    // Review finding 4 (probe C).
+    const view = setup();
+    act(() => view.result.current.localCreateSavePoint('Start'));
+    act(() => view.result.current.stageRemoveStream(1, 11, 'Remove stream 11'));
+    const id = savePointId(view, 'Start');
+
+    act(() => {
+      view.result.current.localRevertToSavePoint(id);
+      view.result.current.localRevertToSavePoint(id);
+    });
+    expect(view.result.current.stagedOperationCount).toBe(2);
+    await act(async () => { await view.result.current.commit(); });
+
+    expect(sentOperations().filter((op) => op.type === 'addStreamToChannel')).toEqual([
+      { type: 'addStreamToChannel', channelId: 1, streamId: 11 },
+    ]);
   });
 
   it('stages nothing when the working copy already matches the checkpoint', () => {
@@ -254,7 +309,7 @@ describe('reverting to a checkpoint in Edit Mode', () => {
     let outcome: ReturnType<typeof view.result.current.localRevertToSavePoint> = null;
     act(() => { outcome = view.result.current.localRevertToSavePoint(savePointId(view, 'Start')); });
 
-    expect(outcome).toEqual({ channelsReverted: 0, missingChannelIds: [] });
+    expect(outcome).toEqual({ channelsReverted: 0, missingChannelIds: [], skippedGroupChannelIds: [] });
     expect(view.result.current.stagedOperationCount).toBe(count);
   });
 
@@ -365,5 +420,123 @@ describe('checkpoint bookkeeping in Edit Mode', () => {
     expect(numberWrites[numberWrites.length - 1]).toMatchObject({
       data: { channel_number: 2 }, acknowledgedDuplicate: acknowledgement,
     });
+  });
+
+  it('does not carry consent given to a different number', async () => {
+    // Mutant M21: the consent for 3 must not ride on the write that restores 2.
+    const view = setup();
+    act(() => view.result.current.localCreateSavePoint('Start'));
+    act(() => view.result.current.stageUpdateChannel(
+      1, { channel_number: 3 }, 'Share 3', { acknowledgedDuplicate: { number: 3, occupantChannelIds: [3] } },
+    ));
+    act(() => { view.result.current.localRevertToSavePoint(savePointId(view, 'Start')); });
+
+    const staged = view.result.current.displayChannels.find((channel) => channel.id === 1);
+    expect(staged?.channel_number).toBe(1);
+    await act(async () => { await view.result.current.commit(); });
+    const numberWrites = sentOperations().filter(
+      (op) => op.type === 'updateChannel' && op.channelId === 1 && op.data.channel_number !== undefined,
+    );
+    const last = numberWrites[numberWrites.length - 1] as Record<string, unknown>;
+    expect(last).toMatchObject({ data: { channel_number: 1 } });
+    expect(last.acknowledgedDuplicate).toBeUndefined();
+  });
+});
+
+describe('only what this session staged since the checkpoint is put back (review finding 1)', () => {
+  it('a channel removed on the server, which nothing staged touched, is not reported missing', () => {
+    const view = renderHook(
+      ({ channels }) => useEditMode({ channels, onChannelsChange: vi.fn(), operatorKey: 'test#1' }),
+      { initialProps: { channels: CHANNELS } },
+    );
+    act(() => view.result.current.enterEditMode());
+    act(() => view.result.current.localCreateSavePoint('Start'));
+    act(() => view.result.current.stageUpdateChannel(1, { name: 'Alpha 2' }, 'Rename Alpha'));
+    // Bravo is deleted upstream; the working-copy sync drops it.
+    view.rerender({ channels: [CHANNELS[0]] });
+    expect(view.result.current.displayChannels.some((channel) => channel.id === 2)).toBe(false);
+
+    let outcome: ReturnType<typeof view.result.current.localRevertToSavePoint> = null;
+    act(() => { outcome = view.result.current.localRevertToSavePoint(view.result.current.localSavePoints[0].id); });
+
+    expect(outcome).toEqual({ channelsReverted: 1, missingChannelIds: [], skippedGroupChannelIds: [] });
+  });
+
+  it('a take-theirs reconcile drops the checkpoints, tells the caller, and Apply sends nothing', async () => {
+    // The reviewer's probe A: before the fix a revert here sent
+    // updateChannel 1 {channel_number: 1}, updateChannel 2 {name: "Bravo"},
+    // removeStream 2 22 and addStream 2 21, overwriting another operator.
+    const dropped = vi.fn();
+    const view = setup(dropped);
+    act(() => view.result.current.localCreateSavePoint('Start'));
+    const id = savePointId(view, 'Start');
+    act(() => view.result.current.stageUpdateChannel(1, { channel_number: 7 }, 'Move Alpha'));
+    const server = [{ ...CHANNELS[0], channel_number: 8 }, { ...CHANNELS[1], name: 'Bravo (theirs)', streams: [22] }];
+    vi.mocked(api.getChannels).mockResolvedValue({
+      results: server, next: null, count: server.length,
+    } as unknown as Awaited<ReturnType<typeof api.getChannels>>);
+    act(() => { view.result.current.reconcileNumberingConflicts(
+      [{ channelId: 1, choice: 'take-theirs', baselineNumber: 1, serverNumber: 8 }], server); });
+
+    expect(view.result.current.localSavePoints).toEqual([]);
+    expect(dropped).toHaveBeenCalledWith(1);
+    let outcome: ReturnType<typeof view.result.current.localRevertToSavePoint> = { channelsReverted: -1, missingChannelIds: [], skippedGroupChannelIds: [] };
+    act(() => { outcome = view.result.current.localRevertToSavePoint(id); });
+    expect(outcome).toBeNull();
+
+    await act(async () => { await view.result.current.commit(); });
+    expect(sentOperations()).toEqual([]);
+  });
+
+  it('a keep-mine reconcile drops the checkpoints too, so Apply sends only the kept change', async () => {
+    const dropped = vi.fn();
+    const view = setup(dropped);
+    act(() => view.result.current.localCreateSavePoint('Start'));
+    const id = savePointId(view, 'Start');
+    act(() => view.result.current.stageUpdateChannel(1, { channel_number: 7 }, 'Move Alpha'));
+    const server = [{ ...CHANNELS[0], channel_number: 8 }, { ...CHANNELS[1], name: 'Bravo (theirs)', streams: [22] }];
+    vi.mocked(api.getChannels).mockResolvedValue({
+      results: server, next: null, count: server.length,
+    } as unknown as Awaited<ReturnType<typeof api.getChannels>>);
+    act(() => { view.result.current.reconcileNumberingConflicts(
+      [{ channelId: 1, choice: 'keep-mine', baselineNumber: 1, serverNumber: 8 }], server); });
+    act(() => { view.result.current.localRevertToSavePoint(id); });
+
+    expect(dropped).toHaveBeenCalledWith(1);
+    await act(async () => { await view.result.current.commit(); });
+    expect(sentOperations()).toEqual([
+      expect.objectContaining({ type: 'updateChannel', channelId: 1, data: { channel_number: 7 } }),
+    ]);
+  });
+
+  it('a partial Apply drops the checkpoints and tells the caller', async () => {
+    const dropped = vi.fn();
+    const view = setup(dropped);
+    act(() => view.result.current.localCreateSavePoint('Start'));
+    act(() => {
+      view.result.current.stageCreateChannel('Charlie', 30);
+      view.result.current.stageUpdateChannel(1, { name: 'Alpha 2' }, 'Rename Alpha');
+    });
+    vi.mocked(api.bulkCommit).mockImplementation(async (request: api.BulkCommitRequest) => {
+      const creates = request.operations.filter((op) => op.type === 'createChannel');
+      if (creates.length > 0) {
+        return {
+          success: true, operationsApplied: creates.length, operationsFailed: 0, errors: [],
+          tempIdMap: Object.fromEntries(creates.map((op, index) => [op.tempId as number, 500 + index])),
+          groupIdMap: {},
+        };
+      }
+      return {
+        success: false, operationsApplied: 0, operationsFailed: request.operations.length,
+        errors: [{ operationId: 'op-0-updateChannel', operationType: 'updateChannel', error: 'refused' }],
+        tempIdMap: {}, groupIdMap: {}, settledOperationIndexes: [],
+      };
+    });
+
+    await act(async () => { await view.result.current.commit(); });
+
+    expect(view.result.current.isEditMode).toBe(true);
+    expect(view.result.current.localSavePoints).toEqual([]);
+    expect(dropped).toHaveBeenCalledWith(1);
   });
 });
