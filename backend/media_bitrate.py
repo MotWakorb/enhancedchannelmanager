@@ -25,7 +25,8 @@ of more than one second is a discontinuity: the bytes and time across it are
 excluded and measurement continues in a new segment. Within each segment the
 span is cut to whole GOPs (first to last random-access point) when those cover
 at least half of it, so one large keyframe at either edge does not skew a
-short sample.
+short sample; if the aligned spans then fall below the caller's media floor
+(a long GOP), the unaligned spans are used instead.
 
 Limitations: MPEG-TS only (an HLS playlist, MP4 or FLV body yields no
 estimate); one sample is one window of a VBR stream, not a long-run average;
@@ -108,9 +109,9 @@ class _Segment:
     def seconds(self) -> float:
         return (self.last.ticks - self.first.ticks) / PTS_CLOCK_HZ
 
-    def window(self) -> tuple[_Point, _Point, bool]:
+    def window(self, *, align: bool = True) -> tuple[_Point, _Point, bool]:
         """The measured range: whole GOPs when they cover at least half the segment."""
-        if self.first_key is not None and self.last_key is not None:
+        if align and self.first_key is not None and self.last_key is not None:
             key_ticks = self.last_key.ticks - self.first_key.ticks
             if key_ticks > 0 and 2 * key_ticks >= self.last.ticks - self.first.ticks:
                 return self.first_key, self.last_key, True
@@ -267,14 +268,27 @@ class TsMediaBitrateEstimator:
         self._segments.append(segment)
 
     def result(self, *, min_media_seconds: float) -> MediaBitrate | None:
-        """The measurement, or None when it covers less than ``min_media_seconds``."""
+        """The measurement, or None when it covers less than ``min_media_seconds``.
+
+        GOP alignment is preferred, but only when the aligned spans still
+        clear ``min_media_seconds``: a long GOP can cut 8.5 s of media to a
+        4.5 s aligned span, and then the unaligned spans are used instead
+        (review P-1).
+        """
         if self._overflowed or not self._segments:
             return None
+        for align in (True, False):
+            measured = self._measure(align=align)
+            if measured is not None and measured.media_seconds >= min_media_seconds:
+                return measured
+        return None
+
+    def _measure(self, *, align: bool) -> MediaBitrate | None:
         ticks = video = total = 0
         aligned_all = True
         used = 0
         for segment in self._segments:
-            start, stop, aligned = segment.window()
+            start, stop, aligned = segment.window(align=align)
             span = stop.ticks - start.ticks
             if span <= 0:
                 continue
@@ -284,7 +298,7 @@ class TsMediaBitrateEstimator:
             aligned_all = aligned_all and aligned
             used += 1
         seconds = ticks / PTS_CLOCK_HZ
-        if used == 0 or seconds < min_media_seconds or video <= 0:
+        if used == 0 or video <= 0:
             return None
         return MediaBitrate(
             video_bps=int(video * 8 / seconds),

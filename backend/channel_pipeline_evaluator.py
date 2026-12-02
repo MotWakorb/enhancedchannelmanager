@@ -52,6 +52,9 @@ class StreamContext:
     audio_codec: Optional[str] = None
     audio_tracks: int = 1
     bitrate: Optional[int] = None
+    video_bitrate: Optional[int] = None
+    # Media-time measured (StreamStats.bitrate_media_seconds set), GH-1029 P-3.
+    bitrate_measured: bool = False
 
     # Channel association
     channel_id: Optional[int] = None  # Existing channel this stream belongs to
@@ -109,6 +112,8 @@ class StreamContext:
             audio_codec=stream_stats.get("audio_codec") if stream_stats else None,
             audio_tracks=stream_stats.get("audio_channels", 1) if stream_stats else 1,
             bitrate=stream_stats.get("bitrate") if stream_stats else None,
+            video_bitrate=stream_stats.get("video_bitrate") if stream_stats else None,
+            bitrate_measured=bool(stream_stats) and stream_stats.get("bitrate_media_seconds") is not None,
             m3u_position=stream.get("id", 0),
             stream_chno=stream.get("stream_chno"),
         )

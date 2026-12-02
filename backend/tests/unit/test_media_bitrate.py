@@ -148,6 +148,28 @@ def test_below_the_media_floor_gives_no_estimate():
     assert estimate(data, min_media_seconds=3.0) is not None
 
 
+def test_long_gop_falls_back_to_the_unaligned_span_when_alignment_misses_the_floor():
+    """Review P-1: 8.5 s of media with a 4.5 s GOP aligns to only 4.5 s.
+
+    The aligned span covers more than half the segment but is under the 5 s
+    floor, so the estimate must use the whole 8.5 s rather than return None.
+    """
+    profile = synth.Profile("long gop", video_bps=3_000_000, audio_bps=0, gop_seconds=4.5)
+    result = estimate(synth.mux(synth.frames_for(profile, 8.5)).data, min_media_seconds=5.0)
+    assert result is not None
+    assert result.keyframe_aligned is False
+    assert result.media_seconds == pytest.approx(8.47, abs=0.05)
+    # Two I-frames in an unaligned 8.5 s window: within a GOP's weight of the rate.
+    assert result.video_bps == pytest.approx(3_000_000, rel=0.15)
+
+
+def test_alignment_is_kept_when_it_clears_the_floor():
+    profile = synth.Profile("short gop", video_bps=3_000_000, audio_bps=0, gop_seconds=2.0)
+    result = estimate(synth.mux(synth.frames_for(profile, 8.5)).data, min_media_seconds=5.0)
+    assert result.keyframe_aligned is True
+    assert result.media_seconds == pytest.approx(8.008, abs=0.01)
+
+
 def test_null_packets_count_in_total_only():
     profile = synth.Profile("nulls", video_bps=2_000_000, audio_bps=0)
     frames = synth.frames_for(profile, 12.1)

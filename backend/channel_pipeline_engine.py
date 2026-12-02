@@ -56,6 +56,7 @@ from channel_number_apply import numbers_match_baseline
 from log_utils import redact_exception, redact_log_diagnostic, stored_exception_text
 from smart_sort_evaluator import (
     StreamFacts,
+    bitrate_rank,
     health_deprioritization_category,
     health_deprioritization_label,
     health_deprioritization_reason,
@@ -8371,6 +8372,7 @@ def _pipeline_stream_facts(
             stats.get("video_bitrate") if stats else None
         ),
         bitrate=_normalized_smart_sort_number(stats.get("bitrate") if stats else None),
+        bitrate_measured=bool(stats) and stats.get("bitrate_media_seconds") is not None,
         framerate=_normalized_smart_sort_number(
             stats.get("fps") if stats else None,
             parse_string=True,
@@ -8813,8 +8815,11 @@ def _sort_key(stream: StreamContext, sort_field: str, sort_regex=None):
                     return (0, 0, captured)
         return (-1, 0, "")
     elif sort_field == "smart_sort":
-        # Sort by resolution (descending), then bitrate, then audio tracks
-        return (-(stream.resolution_height or 0), -(stream.bitrate or 0), -(stream.audio_tracks or 0))
+        # Sort by resolution (descending), then bitrate, then audio tracks.
+        # Bitrate ranks media-time measurements above metadata-only values
+        # (review P-3), the same rule as the Smart Sort Bitrate criterion.
+        measured, rate = bitrate_rank(stream.bitrate_measured, stream.video_bitrate, stream.bitrate)
+        return (-(stream.resolution_height or 0), -measured, -rate, -(stream.audio_tracks or 0))
     return stream.stream_name.lower()
 
 

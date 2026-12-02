@@ -233,6 +233,8 @@ FPS_DECIMAL_PLACES = 3
 # Log (debug) when r_frame_rate and avg_frame_rate differ by more than this
 # fraction of the average, so odd streams can be diagnosed (GH-1028).
 FPS_DIVERGENCE_LOG_RATIO = 0.01
+# A rate above this is treated as unusable, like 0/0 (review L-1).
+MAX_PLAUSIBLE_FPS = 300
 _FRAME_RATE_PATTERN = re.compile(r"(\d{1,12})/(\d{1,12})")
 
 
@@ -251,7 +253,10 @@ def _parse_frame_rate(value) -> Fraction | None:
     numerator, denominator = int(match.group(1)), int(match.group(2))
     if numerator <= 0 or denominator <= 0:
         return None
-    return Fraction(numerator, denominator)
+    rate = Fraction(numerator, denominator)
+    if rate > MAX_PLAUSIBLE_FPS:
+        return None  # e.g. 90000/1, a timebase misread as a rate
+    return rate
 
 
 def _resolution_height(resolution) -> int | None:
@@ -297,6 +302,9 @@ def _prober_stream_facts(
         resolution_height=_resolution_height(getattr(stat, "resolution", None)),
         video_bitrate=_normalized_number(getattr(stat, "video_bitrate", None)),
         bitrate=_normalized_number(getattr(stat, "bitrate", None)),
+        bitrate_measured=(
+            stats_available and getattr(stat, "bitrate_media_seconds", None) is not None
+        ),
         framerate=_normalized_number(getattr(stat, "fps", None), parse_string=True),
         video_codec=getattr(stat, "video_codec", None),
         m3u_priority=(
@@ -2397,11 +2405,13 @@ class StreamProber:
     ) -> dict:
         """Parse ffprobe output and save to database.
 
-        On success, ``video_bitrate`` and ``bitrate`` come only from this
-        probe: the measured media-time sample first, then ffprobe metadata,
-        else None. A value from an earlier probe is never carried forward,
-        so a re-probe always replaces an old wall-clock figure (GH-1029).
-        Failed and timed-out probes leave stored measurements untouched.
+        On success, ``video_bitrate`` and ``bitrate`` come from this probe:
+        the measured media-time sample first, then ffprobe metadata, else
+        None, so a re-probe replaces an old wall-clock figure (GH-1029). One
+        exception: when ``measured_bitrate`` is None (the bitrate request
+        failed) and the row holds a media-time measurement
+        (``bitrate_media_seconds`` set), that measurement is kept (review
+        P-2). Failed and timed-out probes leave stored measurements untouched.
         """
         if measured_bitrate is not None and not isinstance(measured_bitrate, BitrateSample):
             raise TypeError("measured_bitrate must be a BitrateSample or None")
@@ -2436,9 +2446,28 @@ class StreamProber:
                 if self.black_screen_detection_enabled and is_black_screen is not None:
                     stats.is_black_screen = is_black_screen
 
+            # Review P-2: measured_bitrate None on success means the bitrate
+            # request itself failed (403/509 from a one-connection provider, a
+            # timeout), not that the stream was measured and had no usable
+            # timestamps (that is a BitrateSample with empty media fields).
+            # A refused request says nothing new about the stream, so a prior
+            # media-time measurement is kept. Rows without one (metadata only,
+            # or a pre-GH-1029 wall-clock value) are cleared as before.
+            kept_measurement = None
+            if (
+                status == "success"
+                and measured_bitrate is None
+                and stats.bitrate_media_seconds is not None
+            ):
+                kept_measurement = (
+                    stats.video_bitrate, stats.bitrate,
+                    stats.download_throughput_bps, stats.bitrate_media_seconds,
+                )
+
             if status == "success":
                 stats.video_bitrate = None
                 stats.bitrate = None
+                stats.bitrate_media_seconds = None
                 stats.download_throughput_bps = (
                     measured_bitrate.download_throughput_bps if measured_bitrate else None
                 )
@@ -2471,9 +2500,21 @@ class StreamProber:
                     stats.video_bitrate = measured_bitrate.video_bps
                 if measured_bitrate.total_bps is not None:
                     stats.bitrate = measured_bitrate.total_bps
+                stats.bitrate_media_seconds = (
+                    measured_bitrate.media_seconds
+                    if measured_bitrate.video_bps is not None else None
+                )
                 logger.debug(
                     "[STREAM-PROBE] Applied measured bitrate: video %s bps, total %s bps",
                     measured_bitrate.video_bps, measured_bitrate.total_bps,
+                )
+
+            if kept_measurement is not None:
+                (stats.video_bitrate, stats.bitrate,
+                 stats.download_throughput_bps, stats.bitrate_media_seconds) = kept_measurement
+                logger.info(
+                    "[STREAM-PROBE] Bitrate request failed for stream %s; keeping the "
+                    "previous media-time measurement", stream_id,
                 )
 
             session.commit()

@@ -309,6 +309,11 @@ class StreamStats(Base):
     # bitrate sample. A delivery rate that includes any provider connect
     # burst; diagnostic only, never used for sorting or health (GH-1029).
     download_throughput_bps = Column(BigInteger, nullable=True)
+    # Media seconds the bitrates above were measured over. Set only together
+    # with a media-time measurement, so NOT NULL means "bitrate is measured";
+    # NULL means metadata, nothing, or a row stored before GH-1029. Smart Sort
+    # ranks measured bitrates above unmeasured ones (review P-3).
+    bitrate_media_seconds = Column(Float, nullable=True)
     probe_status = Column(String(20), nullable=False, default="pending")  # success, failed, pending, timeout
     error_message = Column(Text, nullable=True)  # Error details for failed probes
     last_probed = Column(DateTime, nullable=True)  # Last probe timestamp
@@ -339,6 +344,7 @@ class StreamStats(Base):
             "bitrate": self.bitrate,
             "video_bitrate": self.video_bitrate,
             "download_throughput_bps": self.download_throughput_bps,
+            "bitrate_media_seconds": self.bitrate_media_seconds,
             "probe_status": self.probe_status,
             "error_message": self.error_message,
             "last_probed": self.last_probed.isoformat() + "Z" if self.last_probed else None,

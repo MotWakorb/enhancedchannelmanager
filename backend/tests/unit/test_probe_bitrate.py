@@ -12,6 +12,7 @@ import asyncio
 from contextlib import asynccontextmanager
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import httpx
 import pytest
 from sqlalchemy.orm import sessionmaker
 
@@ -356,3 +357,85 @@ def test_bare_integer_measurement_is_rejected(prober):
 
 def test_serialization_default_is_none():
     assert StreamStats(stream_id=1).to_dict()["download_throughput_bps"] is None
+    assert StreamStats(stream_id=1).to_dict()["bitrate_media_seconds"] is None
+
+
+# --------------------------------------------------------------- review P-2: request failure
+
+def refusing_provider(status: int):
+    """A provider that refuses the separate bitrate GET (e.g. 509 on a one-connection account)."""
+
+    @asynccontextmanager
+    async def context(url, **_kwargs):
+        class Response:
+            def raise_for_status(self):
+                request = httpx.Request("GET", "https://provider.invalid/refused")
+                raise httpx.HTTPStatusError(
+                    "refused", request=request, response=httpx.Response(status, request=request)
+                )
+
+        yield Response()
+
+    return context
+
+
+def _row(test_engine, stream_id):
+    session = sessionmaker(bind=test_engine)()
+    try:
+        return session.query(StreamStats).filter_by(stream_id=stream_id).one()
+    finally:
+        session.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", [509, 403])
+async def test_request_failure_keeps_a_media_time_measurement(
+    prober, two_providers, monkeypatch, test_engine, status
+):
+    first = await probe(prober, 2, "https://b.invalid/2.ts")
+    assert first["bitrate_media_seconds"] >= SAMPLE_SECONDS
+
+    monkeypatch.setattr("stream_prober.stream_request", refusing_provider(status))
+    assert await prober._measure_stream_bitrate("https://b.invalid/2.ts", user_agent="VLC") is None
+    second = await probe(prober, 2, "https://b.invalid/2.ts")
+
+    assert second["probe_status"] == "success"
+    for field in ("video_bitrate", "bitrate", "download_throughput_bps", "bitrate_media_seconds"):
+        assert second[field] == first[field], field
+    assert _row(test_engine, 2).video_bitrate == first["video_bitrate"]
+
+
+@pytest.mark.asyncio
+async def test_request_failure_clears_a_pre_fix_wall_clock_value(prober, monkeypatch, test_engine):
+    """An old row (wall-clock video_bitrate, no throughput, no media span) is not kept."""
+    session = sessionmaker(bind=test_engine)()
+    try:
+        session.add(StreamStats(stream_id=8, probe_status="success", video_bitrate=14_980_000))
+        session.commit()
+    finally:
+        session.close()
+    prober._run_ffprobe = AsyncMock(return_value=FFPROBE_1080P)
+    prober._push_stats_to_dispatcharr = AsyncMock()
+    monkeypatch.setattr("stream_prober.stream_request", refusing_provider(509))
+
+    saved = await probe(prober, 8, "https://b.invalid/8.ts")
+
+    assert saved["video_bitrate"] is None
+    assert saved["bitrate_media_seconds"] is None
+
+
+@pytest.mark.asyncio
+async def test_unusable_sample_clears_a_media_time_measurement(prober, two_providers, monkeypatch):
+    """Bytes arrived but carried no usable timestamps: the old value is cleared, as before."""
+    first = await probe(prober, 2, "https://b.invalid/2.ts")
+    assert first["video_bitrate"] is not None
+    playlist = b"#EXTM3U\n#EXTINF:6.0,\nseg.ts\n" * 6000  # several 64 kB chunks
+    attach(prober, monkeypatch, {"https://b.invalid/2.ts": FakeProvider(
+        playlist, Schedule(len(playlist), 10, ttfb=0.2), prober._bitrate_clock)})
+
+    second = await probe(prober, 2, "https://b.invalid/2.ts")
+
+    assert second["video_bitrate"] is None
+    assert second["bitrate"] is None
+    assert second["bitrate_media_seconds"] is None
+    assert second["download_throughput_bps"] is not None

@@ -199,6 +199,32 @@
             }
         },
         {
+            "id": "avg_implausible_falls_back",
+            "provenance": "representative: an average above 300 fps is not a broadcast rate (review L-1)",
+            "expected_fps": 25.0,
+            "expected_source": "r_frame_rate",
+            "ffprobe": {
+                "streams": [
+                    {"index": 0, "codec_name": "h264", "codec_type": "video", "width": 1920, "height": 1080,
+                     "r_frame_rate": "25/1", "avg_frame_rate": "90000/1", "time_base": "1/90000"}
+                ],
+                "format": {"format_name": "mpegts", "nb_streams": 1}
+            }
+        },
+        {
+            "id": "only_implausible_rates",
+            "provenance": "representative: both rates above 300 fps, so no FPS is recorded (review L-1)",
+            "expected_fps": null,
+            "expected_source": null,
+            "ffprobe": {
+                "streams": [
+                    {"index": 0, "codec_name": "h264", "codec_type": "video", "width": 1920, "height": 1080,
+                     "r_frame_rate": "90000/1", "avg_frame_rate": "1000/1", "time_base": "1/90000"}
+                ],
+                "format": {"format_name": "mpegts", "nb_streams": 1}
+            }
+        },
+        {
             "id": "both_rates_unusable",
             "provenance": "representative: neither rate is usable, so no FPS is recorded",
             "expected_fps": null,
