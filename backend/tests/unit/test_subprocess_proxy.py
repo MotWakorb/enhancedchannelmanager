@@ -11,7 +11,8 @@ import pytest
 from tls.subprocess_proxy import subprocess_proxy_middleware, _should_forward
 
 
-def _request(method: str, path: str, query: str = ""):
+def _request(method: str, path: str, query: str = "", *, raw_path: bytes | None = None,
+             extra_headers=(), client=None):
     from starlette.requests import Request
 
     async def _receive():
@@ -23,8 +24,13 @@ def _request(method: str, path: str, query: str = ""):
             (b"authorization", b"Bearer tok"),
             (b"content-type", b"application/json"),
             (b"host", b"example:443"),
+            *extra_headers,
         ],
     }
+    if raw_path is not None:
+        scope["raw_path"] = raw_path
+    if client is not None:
+        scope["client"] = client
     return Request(scope, _receive)
 
 
@@ -231,6 +237,105 @@ def test_no_allowlist_entry_matches_ids_with_digits_only():
 
     offenders = [p.pattern for _, p in _FORWARD_ALLOWLIST if r"\d" in p.pattern]
     assert offenders == []
+
+
+# Every allowlist entry with a [^/]+ segment, as (method, template).
+_WIDENED_ROUTES = [
+    *_INT_PARAM_ROUTES,
+    *[("POST", f"/api/{mount}/executions/{{id}}/{action}")
+      for mount in ("channel-pipeline", "auto-creation")
+      for action in ("rollback", "restore-snapshot")],
+    ("POST", "/api/tasks/{id}/run"),
+    ("POST", "/api/tasks/{id}/cancel"),
+]
+
+
+async def _forward(request):
+    """Run the middleware in subprocess mode; return (call_next, client)."""
+    factory, http_client = _fake_httpx()
+    call_next = AsyncMock(return_value="LOCAL")
+    with patch("tls.https_server.is_https_subprocess", return_value=True), \
+         patch("config.get_http_port", return_value=6100), \
+         patch("tls.subprocess_proxy.httpx.AsyncClient", factory):
+        await subprocess_proxy_middleware(request, call_next)
+    return call_next, http_client
+
+
+@pytest.mark.parametrize("segment", [".", ".."])
+@pytest.mark.parametrize("method,template", _WIDENED_ROUTES)
+def test_a_dot_segment_is_never_forwarded(method, template, segment):
+    # TLS-1: httpx removes dot-segments, so /api/m3u/refresh/. would reach
+    # main's refresh-all and rules/../run the full /run. Served locally
+    # instead, where it fails as before (422/404).
+    assert not _should_forward(method, template.format(id=segment))
+
+
+@pytest.mark.parametrize("raw_id,decoded_id", [
+    ("12", "12"), ("+12", "+12"), ("%2012", " 12"), ("12%20", "12 "), ("1_2", "1_2"),
+])
+@pytest.mark.parametrize("method,template", _WIDENED_ROUTES)
+@pytest.mark.asyncio
+async def test_main_receives_the_path_bytes_the_client_sent(method, template, raw_id, decoded_id):
+    raw = template.format(id=raw_id)
+    call_next, http_client = await _forward(_request(
+        method, template.format(id=decoded_id), query="confirm=true",
+        raw_path=raw.encode(),
+    ))
+
+    call_next.assert_not_awaited()
+    assert http_client.request.await_args.args[1] == f"http://127.0.0.1:6100{raw}?confirm=true"
+
+
+@pytest.mark.asyncio
+async def test_an_encoded_percent_is_not_decoded_twice():
+    # TLS-1: the client sent %252F (a literal "%2F" id). Re-encoding the
+    # decoded path handed main "%2F", which it decodes to "/".
+    call_next, http_client = await _forward(_request(
+        "POST", "/api/m3u/refresh/%2F", raw_path=b"/api/m3u/refresh/%252F",
+    ))
+
+    call_next.assert_not_awaited()
+    assert http_client.request.await_args.args[1] == "http://127.0.0.1:6100/api/m3u/refresh/%252F"
+
+
+@pytest.mark.parametrize("method,template", _WIDENED_ROUTES + [
+    ("POST", "/api/channel-pipeline/run"),
+    ("POST", "/api/{id}/run/commit"),
+])
+def test_a_prefixed_path_is_not_forwarded(method, template):
+    # TLS-4: pins the start anchor.
+    path = template.format(id="channel-pipeline" if "{id}/run/commit" in template else "12")
+    assert _should_forward(method, path)
+    assert not _should_forward(method, "/x" + path)
+
+
+@pytest.mark.asyncio
+async def test_forwarded_headers_come_from_this_process_not_the_client():
+    # TLS-2: main's uvicorn trusts X-Forwarded-* from loopback, which is
+    # where every forwarded request comes from. A client's own values must
+    # not reach it; main gets the real peer and the real scheme.
+    _, http_client = await _forward(_request(
+        "POST", "/api/m3u/refresh/5",
+        extra_headers=[
+            (b"x-forwarded-for", b"6.6.6.6"),
+            (b"x-forwarded-proto", b"http"),
+            (b"x-forwarded-host", b"evil.example"),
+            (b"x-forwarded-port", b"80"),
+            (b"forwarded", b"for=6.6.6.6;proto=http"),
+            (b"cookie", b"session=s3cret"),
+        ],
+        client=("203.0.113.9", 51234),
+    ))
+
+    sent = {k.lower(): v for k, v in http_client.request.await_args.kwargs["headers"].items()}
+    assert sent["x-forwarded-for"] == "203.0.113.9"
+    assert sent["x-forwarded-proto"] == "https"
+    assert "x-forwarded-host" not in sent
+    assert "x-forwarded-port" not in sent
+    assert "forwarded" not in sent
+    assert sent["authorization"] == "Bearer tok"
+    assert sent["cookie"] == "session=s3cret"
+    assert "host" not in sent
 
 
 @pytest.mark.parametrize("path", _REVERT_ROUTES)

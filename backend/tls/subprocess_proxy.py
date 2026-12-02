@@ -36,6 +36,7 @@ from __future__ import annotations
 
 import logging
 import re
+from urllib.parse import quote
 
 import httpx
 from starlette.requests import Request
@@ -102,7 +103,23 @@ _STRIP_REQUEST_HEADERS = {"host", "content-length", "connection", "transfer-enco
 _STRIP_RESPONSE_HEADERS = {"content-length", "connection", "transfer-encoding", "content-encoding"}
 
 
+def _is_client_forwarding_header(name: str) -> bool:
+    """X-Forwarded-* and Forwarded, which main's uvicorn trusts from loopback.
+
+    Every forwarded request reaches main from loopback, so a client's own
+    values would be believed there. This process sets its own instead.
+    """
+    name = name.lower()
+    return name == "forwarded" or name.startswith("x-forwarded-")
+
+
 def _should_forward(method: str, path: str) -> bool:
+    # A "." or ".." segment matches [^/]+, but httpx removes dot-segments
+    # from the URL it sends, so /api/m3u/refresh/. would reach main as the
+    # refresh-all route and rules/../run as the full /run. Serve those here,
+    # where they fail as they always did (422/404).
+    if any(segment in (".", "..") for segment in path.split("/")):
+        return False
     for m, pattern in _FORWARD_ALLOWLIST:
         if method == m and pattern.match(path):
             return True
@@ -119,15 +136,25 @@ async def subprocess_proxy_middleware(request: Request, call_next):
         return await call_next(request)
 
     from config import get_http_port
-    target = f"http://127.0.0.1:{get_http_port()}{request.url.path}"
-    if request.url.query:
-        target += f"?{request.url.query}"
+    # Forward the path exactly as the client sent it. Re-encoding the decoded
+    # path would decode it twice in main (%252F -> %2F -> "/"). httpx keeps
+    # percent-escapes in a raw path as they are; dot-segments, which it does
+    # remove, never reach here (_should_forward).
+    raw_path = request.scope.get("raw_path")
+    path = raw_path.decode("latin-1") if raw_path else quote(request.url.path)
+    target = f"http://127.0.0.1:{get_http_port()}{path}"
+    query = request.scope.get("query_string", b"")
+    if query:
+        target += f"?{query.decode('latin-1')}"
 
     body = await request.body()
     fwd_headers = {
         k: v for k, v in request.headers.items()
-        if k.lower() not in _STRIP_REQUEST_HEADERS
+        if k.lower() not in _STRIP_REQUEST_HEADERS and not _is_client_forwarding_header(k)
     }
+    if request.client is not None:
+        fwd_headers["x-forwarded-for"] = request.client.host
+    fwd_headers["x-forwarded-proto"] = "https"
     try:
         # timeout=None (finding 2): the MAIN process's request-timeout middleware
         # is authoritative — it 504s non-exempt routes at its budget and EXEMPTS
