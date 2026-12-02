@@ -2875,7 +2875,7 @@ class StreamProber:
                     changed += 1
             session.commit()
         except Exception as e:
-            logger.error("[STREAM-PROBE] Failed to reclassify unstable streams: %s", e)
+            logger.error("[STREAM-PROBE] Failed to reclassify unstable streams: %s", redact_exception_text(e))
             session.rollback()
             raise
         finally:

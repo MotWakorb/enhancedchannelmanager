@@ -46,6 +46,7 @@ import httpx
 
 from bandwidth_tracker import BandwidthTracker
 from database import get_session
+from log_utils import redact_exception
 from models import StreamStats
 from security.stream_outbound import validated_subprocess_input
 from stream_prober import (
@@ -451,7 +452,7 @@ class PlaybackProbeTask(TaskScheduler):
                 streams = {s["id"]: s for s in await prober.client.get_channel_streams(channel["id"])}
             except Exception as e:
                 logger.warning("[%s] Failed to fetch streams for channel %s: %s",
-                               self.task_id, channel.get("id"), e)
+                               self.task_id, channel.get("id"), redact_exception(e))
                 continue
             for sid in wanted:
                 stream = streams.get(sid)
