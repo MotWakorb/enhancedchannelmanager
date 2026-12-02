@@ -1257,6 +1257,107 @@ class TestAttemptRecording:
 
         _assert_nothing_stored(env)
 
+    # Confirmation review: a provider drop caused by a viewer starting between
+    # two polls must not count as a failed start; ffmpeg exits, then one
+    # final bounded status read decides.
+    _DIES_AFTER_RECONNECT = "[http @ 0x2] Will reconnect at 2048 in 1 second(s)\\n"
+
+    async def test_exit_with_a_new_viewer_on_the_account_is_a_viewer_abort(self, env, monkeypatch):
+        _probed(env, 101)
+        monkeypatch.setenv("FAKE_FFMPEG_STDERR", self._DIES_AFTER_RECONNECT)
+        monkeypatch.setenv("FAKE_FFMPEG_EXIT", "1")
+        prober = _make_prober(accounts=[_account(max_streams=2)], streams=[LEAD])
+        # Channel check, shared admission, then the final read after ffmpeg exits.
+        prober.client.get_channel_stats = _status_sequence(
+            [], [], [{"channel_id": "uuid-other", "m3u_profile_id": 11}],
+        )
+        before = datetime.utcnow()
+        result = await asyncio.wait_for(_make_task(prober).execute(), timeout=10)
+
+        assert result.details["incomplete_streams"] == [{"id": 101, "name": "NPO 1 HD", "reason": "viewer"}]
+        assert result.details["error_streams"] == []
+        _assert_attempt_stamped_only(env, before)
+
+    async def test_exit_with_unreadable_status_is_status_unavailable(self, env, monkeypatch):
+        _probed(env, 101)
+        monkeypatch.setenv("FAKE_FFMPEG_STDERR", self._DIES_AFTER_RECONNECT)
+        monkeypatch.setenv("FAKE_FFMPEG_EXIT", "1")
+        prober = _make_prober(streams=[LEAD])
+        prober.client.get_channel_stats = _status_sequence([], [], httpx.ConnectError("down"))
+        before = datetime.utcnow()
+        result = await asyncio.wait_for(_make_task(prober).execute(), timeout=10)
+
+        assert result.details["incomplete_streams"] == [
+            {"id": 101, "name": "NPO 1 HD", "reason": "status_unavailable"}
+        ]
+        _assert_attempt_stamped_only(env, before)
+
+    async def test_exit_without_a_new_viewer_still_counts_as_failed(self, env, monkeypatch):
+        _probed(env, 101)
+        monkeypatch.setenv("FAKE_FFMPEG_STDERR", self._DIES_AFTER_RECONNECT)
+        monkeypatch.setenv("FAKE_FFMPEG_EXIT", "1")
+        prober = _make_prober(accounts=[_account(max_streams=2)], streams=[LEAD])
+        before = datetime.utcnow()
+        result = await asyncio.wait_for(_make_task(prober).execute(), timeout=10)
+
+        assert [e["error"].split(":")[0] for e in result.details["error_streams"]] == ["failed"]
+        _assert_counted_as_start_failure(env, before)
+        # The final read happened: check, admission, final poll.
+        assert prober.client.get_channel_stats.await_count == 3
+
+    async def test_final_status_read_is_bounded(self, env, monkeypatch):
+        _probed(env, 101)
+        monkeypatch.setenv("FAKE_FFMPEG_STDERR", self._DIES_AFTER_RECONNECT)
+        monkeypatch.setenv("FAKE_FFMPEG_EXIT", "1")
+        monkeypatch.setattr(playback_probe, "VIEWER_POLL_TIMEOUT_SECONDS", 0.2)
+        prober = _make_prober(streams=[LEAD])
+        reads = []
+
+        async def status():
+            reads.append(1)
+            if len(reads) >= 3:
+                await asyncio.Event().wait()  # Dispatcharr never answers
+            return {"channels": []}
+
+        prober.client.get_channel_stats = status
+        loop = asyncio.get_running_loop()
+        started = loop.time()
+        result = await asyncio.wait_for(_make_task(prober).execute(), timeout=10)
+
+        assert loop.time() - started < 5
+        assert result.details["incomplete_streams"] == [
+            {"id": 101, "name": "NPO 1 HD", "reason": "status_unavailable"}
+        ]
+
+    async def test_probe_cancel_action_mid_sample_writes_nothing(self, env, monkeypatch):
+        """cancel_probe cancels the sample's task at once, so no outcome is recorded."""
+        _probed(env, 101)
+        monkeypatch.setenv("FAKE_FFMPEG_SLEEP", "30")
+        prober = _make_prober(streams=[LEAD])
+        run = asyncio.create_task(_make_task(prober).execute())
+        await _wait_for(env["marker"].exists)
+
+        prober.cancel_probe()
+        result = await asyncio.wait_for(run, timeout=5)
+
+        assert result.details["incomplete_streams"] == [{"id": 101, "name": "NPO 1 HD", "reason": "cancelled"}]
+        _assert_nothing_stored(env)
+
+    async def test_task_stop_seen_at_a_poll_mid_sample_stamps_the_attempt(self, env, monkeypatch):
+        """A stop noticed at the next status poll (task cancel, probe reset) ends ffmpeg there: stamp only."""
+        _probed(env, 101)
+        monkeypatch.setenv("FAKE_FFMPEG_SLEEP", "30")
+        task = _make_task(_make_prober(streams=[LEAD]))
+        before = datetime.utcnow()
+        run = asyncio.create_task(task.execute())
+        await _wait_for(env["marker"].exists)
+
+        task._cancel_requested = True
+        result = await asyncio.wait_for(run, timeout=5)
+
+        assert result.details["incomplete_streams"] == [{"id": 101, "name": "NPO 1 HD", "reason": "cancelled"}]
+        _assert_attempt_stamped_only(env, before)
+
     async def test_streams_that_keep_ending_early_become_unstable(self, env, monkeypatch):
         _probed(env, 101)
         monkeypatch.setattr(playback_probe, "SAMPLE_DEADLINE_GRACE_SECONDS", 30)

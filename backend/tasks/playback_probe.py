@@ -65,6 +65,12 @@ logger = logging.getLogger(__name__)
 
 # How often a running sample re-reads the channel status for a new viewer.
 VIEWER_POLL_SECONDS = 5
+# Upper bound on one channel status read during or right after a sample
+# (the same 10 s bound shared admission uses for its status read).
+VIEWER_POLL_TIMEOUT_SECONDS = 10
+# Outcomes that may be the provider dropping ECM's connection because a viewer
+# took the account's slot; one more status read decides before they count.
+_EXIT_OUTCOMES_CHECKED_FOR_VIEWER = frozenset({"failed_start", "failed", "ended_early"})
 # Headroom over the sample length for relay startup and ffmpeg buffering. A
 # clean exit more than this short of the sample length counts as ended early.
 SAMPLE_DEADLINE_GRACE_SECONDS = 30
@@ -152,15 +158,21 @@ class PlaybackSample:
       retrying at the deadline (``timed_out``).
     - ``failed``: ffmpeg exited nonzero after an in-place reconnect.
     - ``ended_early``: ffmpeg exited 0 well before ``-t``.
-    - ``viewer``: a channel on the same account started.
-    - ``status_unavailable``: the channel status could not be re-read.
-    - ``cancelled``, or ``deadline`` when ffmpeg did not exit within the
-      wall-clock budget.
+    - ``viewer``: a channel on the same account started (seen at a poll, or
+      at the final status read after ffmpeg exited ``failed_start``,
+      ``failed`` or ``ended_early``: the provider may have dropped ECM's
+      connection for that viewer, which is not the stream failing).
+    - ``status_unavailable``: the channel status could not be re-read
+      (including at that final read).
+    - ``cancelled`` (a stop noticed at a poll), or ``deadline`` when ffmpeg
+      did not exit within the wall-clock budget.
 
     Only complete samples enter the window. ``failed_start``, ``failed`` and
     ``ended_early`` increment the stream's start-failure count. Every outcome
-    except ``unsupported_transport`` stamps ``last_playback_probed``; a
+    here except ``unsupported_transport`` stamps ``last_playback_probed``; a
     ``deadline`` only stamps it (a hung ffmpeg is no evidence of clean play).
+    A sample cancelled by the probe Cancel action returns no outcome and
+    records nothing.
     """
 
     outcome: str
@@ -422,9 +434,11 @@ class PlaybackProbeTask(TaskScheduler):
                     # stream that keeps dying is classified unstable.
                     self._record_start_failure(stream_id, prober)
                 else:
-                    # deadline, viewer, status_unavailable, cancelled: ffmpeg
-                    # ran, so the attempt starts the retest clock and moves the
-                    # stream behind streams not tried yet; no verdict input.
+                    # deadline, viewer, status_unavailable, cancelled at a poll:
+                    # ffmpeg ran, so the attempt starts the retest clock and
+                    # moves the stream behind streams not tried yet; no
+                    # verdict input. (A probe Cancel action returns status
+                    # "cancelled" above and records nothing.)
                     self._record_attempt(stream_id)
             except Exception as e:
                 detail = operator_safe_detail(e) or "Playback sample failed"
@@ -662,15 +676,20 @@ class PlaybackProbeTask(TaskScheduler):
         return None, account_id, baseline
 
     async def _poll_viewer(self, prober, account_id: int, baseline: set[str],
-                           account_map: _AccountMap) -> Optional[str]:
+                           account_map: _AccountMap, *, timeout: Optional[float] = None) -> Optional[str]:
         """Return ``viewer`` or ``status_unavailable`` to abort the sample, else None.
 
         Compares channel ids rather than counts, so a viewer that replaces
         another between two polls is still seen. A connection that cannot be
         attributed to an account aborts the sample as ``status_unavailable``.
+        The read is bounded by ``timeout`` (default ``VIEWER_POLL_TIMEOUT_SECONDS``);
+        a read that does not answer in time is ``status_unavailable``.
         """
         try:
-            status = await prober.client.get_channel_stats()
+            status = await asyncio.wait_for(
+                prober.client.get_channel_stats(),
+                timeout=VIEWER_POLL_TIMEOUT_SECONDS if timeout is None else timeout,
+            )
             channels = status.get("channels", [])
             current = self._account_channel_ids(channels, account_id, account_map)
         except Exception as e:  # noqa: BLE001 - unknown status ends the sample
@@ -770,6 +789,16 @@ class PlaybackProbeTask(TaskScheduler):
                 outcome = "ended_early"
             else:
                 outcome = "complete"
+        if outcome in _EXIT_OUTCOMES_CHECKED_FOR_VIEWER and not timed_out:
+            # ffmpeg exited between polls. A viewer that started on the same
+            # account can make the provider drop ECM's connection; that is
+            # not the stream failing. One last status read, bounded by the
+            # poll timeout and by what is left of the sample's deadline.
+            budget = min(VIEWER_POLL_TIMEOUT_SECONDS, max(0.0, deadline - (time.monotonic() - started)))
+            abort = await self._poll_viewer(prober, account_id, baseline, account_map or _AccountMap(),
+                                            timeout=budget)
+            if abort:
+                outcome = abort
         return PlaybackSample(
             outcome=outcome,
             seconds=min(int(elapsed), sample_seconds),
@@ -794,7 +823,11 @@ class PlaybackProbeTask(TaskScheduler):
         """Stamp an attempt that reached the provider without a verdict input.
 
         Used for deadline, viewer, status_unavailable and cancelled outcomes
-        and for an admitted sample that raised: the retest clock runs and the
+        and for an admitted sample that raised. ``cancelled`` here is a stop
+        noticed at a status poll while ffmpeg ran (task cancel, probe reset);
+        the probe Cancel action (``cancel_probe``) cancels the sample's task
+        at once, returns no outcome and records nothing, like a cancel
+        before media: the retest clock runs and the
         stream moves behind streams not tried yet, so it cannot hold the
         front of the queue; window, counters and is_unstable are unchanged.
         """

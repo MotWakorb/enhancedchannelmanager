@@ -222,7 +222,9 @@ In **Settings > Maintenance > Stream Probing**, two thresholds decide the
 - A stream is unstable when consecutive failed starts reach **Playback
   start-failure threshold** (default 2), regardless of exposure. A sample
   that dies or ends early after it started counts as a failed start; one
-  stopped for a viewer or by its deadline does not.
+  stopped for a viewer or by its deadline does not, and neither does an
+  exit that coincides with a new viewer on the same account (checked with
+  one more status read when ffmpeg exits).
 - Otherwise, streams with under 10 minutes sampled stay unclassified, unless
   they failed to start repeatedly, and sort as healthy. Playback Probe's
   minimum Sample Length of 4 minutes makes sure three samples reach the
