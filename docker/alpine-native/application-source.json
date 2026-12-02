@@ -1038,7 +1038,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "46fb42c87eff30f38c7f71629f27fafd52abebf34f3aec47fbb84e35f5c0e85b",
+      "sha256": "58aa32d286a5aeb4d11bdff2498aeee171b40908a51af8dc49676a019e98e9b6",
       "type": "file"
     },
     {
@@ -1188,7 +1188,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "c0088ffa0a427cf67e32aba9406e8af3098ba2a8afc58305ab889c309ed63ff4",
+      "sha256": "06b2fe9964d90951d0e590fe0569fec4c708ea2b404f4f27a859d0e5f07f8191",
       "type": "file"
     },
     {
@@ -1896,7 +1896,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "5c7689517cbd9eba899c8d0925ba1e4b6dd0672bf2a740ffc2afc2408824c573",
+      "sha256": "ab888ee338cd2c4b5af895baef8173a8ff1d98751739309ef6cce74af804bea8",
       "type": "file"
     },
     {
@@ -3299,14 +3299,20 @@
     },
     {
       "executable": false,
+      "path": "frontend/src/components/SettingsModal.apiKeyHelp.test.tsx",
+      "sha256": "8c2ee1552c007f62e0874c1c6839f994737426e651842f739225fe06e0b17ed6",
+      "type": "file"
+    },
+    {
+      "executable": false,
       "path": "frontend/src/components/SettingsModal.css",
-      "sha256": "7bb77246f9491ce9b70ae6dbba4d8e887ac9dc0703962cf829df59ce352e27a2",
+      "sha256": "cf4a2b65b2d4675f9f7dc1e4a45e20ac7b69fc66b5361c0c570b407e499e45ee",
       "type": "file"
     },
     {
       "executable": false,
       "path": "frontend/src/components/SettingsModal.tsx",
-      "sha256": "2bf8d72e2d8eace002e2a8aa355be527499e840ad909f59d4b71321aec726ea6",
+      "sha256": "dc86dd6655702a560d966aebc9f09836cfe047e847d618b7ed558184a9a23a7a",
       "type": "file"
     },
     {
@@ -4758,7 +4764,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/tabs/EnhancedStatsPanel.css",
-      "sha256": "5a32104fdaaa7ad20a69c438692e637a6a4663324b957cef0a53f2eaab457049",
+      "sha256": "a568d69a67983cd739b55fc642792c9c8bc71f758a7e52dc791f7d5ec7a13c7f",
       "type": "file"
     },
     {
@@ -5185,6 +5191,12 @@
       "executable": false,
       "path": "frontend/src/contexts/NotificationContext.tsx",
       "sha256": "d6e2619b3fd4cac4a5668a1fc3bc9023cfec88253584faf50724d35ee7a23260",
+      "type": "file"
+    },
+    {
+      "executable": false,
+      "path": "frontend/src/cssAudits/contrastHardcodedColor.audit.test.ts",
+      "sha256": "4849f81164874a92a7f974e7eaacc188d8aa4aa98383a778fc992d604b3a7889",
       "type": "file"
     },
     {
@@ -8768,5 +8780,27 @@
     "previous_manifest_sha256": "15807020044f383c7a57348c381595216c6d46c9a93658d552cf4e948bff26bc",
     "scope": "Probe accuracy and the Channel Pipeline revert/run mutex (enhancedchannelmanager-0m06f.6.3, enhancedchannelmanager-0m06f.6.4, enhancedchannelmanager-hjtln.26, enhancedchannelmanager-hjtln.28 part 1): stream probes store the measured average frame rate and a bitrate measured in media time, recorded in a new nullable column with migration 0058 and a new bitrate helper that Smart Sort reads (backend/stream_prober.py, backend/media_bitrate.py, backend/models.py, backend/alembic/versions/20261201_1200_0058_stream_download_throughput.py, backend/smart_sort_evaluator.py, backend/channel_pipeline_evaluator.py), a Channel Pipeline rollback or restore and a pipeline run can no longer overlap, with a pipeline-wide lock and 409 refusals (backend/channel_pipeline_engine.py, backend/routers/channel_pipeline.py, backend/tasks/channel_pipeline.py, mcp-server/tools/channel_pipeline.py), and the HTTPS forwarding allowlist runs /run-selected in the main process (backend/tls/subprocess_proxy.py); the version touchpoints move; the added files are the bitrate helper, the migration and an MCP test; the backend tests, the CHANGELOG, the docs and the SBOM are outside the inventoried trees or unaffected.",
     "version": "0.18.2-0139"
+  },
+  "ux_contrast_and_copy_update": {
+    "added_files": [
+      "frontend/src/components/SettingsModal.apiKeyHelp.test.tsx",
+      "frontend/src/cssAudits/contrastHardcodedColor.audit.test.ts"
+    ],
+    "base_commit": "2639b61ed13a330250016eb2d9bab91439f31ce6",
+    "beads": [
+      "enhancedchannelmanager-l3und.1",
+      "enhancedchannelmanager-ys384"
+    ],
+    "changed_files": {
+      "backend/main.py": "46fb42c87eff30f38c7f71629f27fafd52abebf34f3aec47fbb84e35f5c0e85b",
+      "backend/routers/backup.py": "c0088ffa0a427cf67e32aba9406e8af3098ba2a8afc58305ab889c309ed63ff4",
+      "frontend/package.json": "5c7689517cbd9eba899c8d0925ba1e4b6dd0672bf2a740ffc2afc2408824c573",
+      "frontend/src/components/SettingsModal.css": "7bb77246f9491ce9b70ae6dbba4d8e887ac9dc0703962cf829df59ce352e27a2",
+      "frontend/src/components/SettingsModal.tsx": "2bf8d72e2d8eace002e2a8aa355be527499e840ad909f59d4b71321aec726ea6",
+      "frontend/src/components/tabs/EnhancedStatsPanel.css": "5a32104fdaaa7ad20a69c438692e637a6a4663324b957cef0a53f2eaab457049"
+    },
+    "previous_manifest_sha256": "dcb46334416ebe11236486583d87ec3b8e17d015f1e264f6772556b94bd10c5f",
+    "scope": "UI contrast and copy (enhancedchannelmanager-l3und.1, enhancedchannelmanager-ys384): the first-run Authentication Method selector and the Stats error text take theme tokens instead of fixed colours, so they meet WCAG AA contrast in every theme (frontend/src/components/SettingsModal.css, frontend/src/components/tabs/EnhancedStatsPanel.css), and the Dispatcharr connection dialog's API Key help text names the real place to generate a key (frontend/src/components/SettingsModal.tsx); the version touchpoints move; the added files are two frontend tests, a contrast audit and an API key help copy test; the backend tests, the CHANGELOG, the docs and the SBOM are outside the inventoried trees or unaffected.",
+    "version": "0.18.2-0140"
   }
 }
