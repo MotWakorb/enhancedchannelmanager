@@ -289,7 +289,8 @@ def test_guide_example_payloads_match_the_schema():
     blocks = re.findall(r"```json\n(.*?)\n```", GUIDE_PATH.read_text(), re.S)
     examples = [json.loads(block) for block in blocks]
     examples = [example for example in examples if "schema_version" in example]
-    assert len(examples) == 2  # the M3U refresh alert and the digest
+    # The M3U refresh alert, the digest and the M3U change digest (0m06f.7.2).
+    assert len(examples) == 3
     for example in examples:
         assert set(example) == set(schema["required"])
         _check_against_schema(example, schema)

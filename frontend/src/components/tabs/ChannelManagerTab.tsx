@@ -3,7 +3,7 @@ import { SplitPane, ChannelsPane, StreamsPane } from '../';
 import { PendingMergesPage } from './PendingMergesPage';
 import * as api from '../../services/api';
 import { logger } from '../../utils/logger';
-import type { Channel, ChannelGroup, ChannelProfile, Stream, StreamGroupInfo, M3UAccount, Logo, EPGData, EPGSource, StreamProfile, M3UGroupSetting, ChannelListFilterSettings, ChangeInfo, SavePoint, ChangeRecord, StagedSideEffects, StageUpdateChannelOptions } from '../../types';
+import type { Channel, ChannelGroup, ChannelProfile, Stream, StreamGroupInfo, M3UAccount, Logo, EPGData, EPGSource, StreamProfile, M3UGroupSetting, ChannelListFilterSettings, ChangeInfo, SavePointSummary, ChangeRecord, StagedSideEffects, StageUpdateChannelOptions } from '../../types';
 import type { TimezonePreference, NumberSeparator, PrefixOrder, ResolvedCreateChannelNames } from '../../services/api';
 import type { BulkCreateFromGroupResult, ChannelDefaults } from '../StreamsPane';
 import type { DedupDropReport } from '../../hooks/useDedupOnDrop';
@@ -117,7 +117,7 @@ export interface ChannelManagerTabProps {
   undoCount: number;
   redoCount: number;
   lastChange: ChangeRecord | null;
-  savePoints: SavePoint[];
+  savePoints: SavePointSummary[];
   hasUnsavedChanges: boolean;
   isOperationPending: boolean;
   onUndo: () => void;

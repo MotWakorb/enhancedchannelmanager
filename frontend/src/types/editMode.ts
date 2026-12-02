@@ -287,6 +287,47 @@ export interface EditModeSummary {
 /**
  * Core edit mode state
  */
+/**
+ * A checkpoint of the Edit Mode working copy (bead
+ * enhancedchannelmanager-62ja6).
+ *
+ * Not the server history's `SavePoint`: that one indexes changes already
+ * applied upstream, and reverting to it writes. This one captures what the
+ * operator was looking at in the staged working copy, and reverting to it
+ * stages the difference, so nothing reaches the server until Apply.
+ */
+export interface LocalSavePoint {
+  id: string;
+  name: string;
+  timestamp: number;
+  /** The captured fields (number, name, group, streams) of every channel shown. */
+  channelSnapshot: ChannelSnapshot[];
+  /**
+   * The staged operations at capture. Comparing them with the operations
+   * staged now tells which channels and fields THIS session changed since the
+   * checkpoint, which is all a revert may put back.
+   */
+  stagedOperations: StagedOperation[];
+}
+
+/** What a revert to a {@link LocalSavePoint} staged. */
+export interface LocalSavePointRevert {
+  /** How many captured channels had fields put back. */
+  channelsReverted: number;
+  /**
+   * Captured channels changed since the checkpoint that are no longer in the
+   * working copy (staged for deletion, or gone from the server), which a
+   * revert cannot bring back.
+   */
+  missingChannelIds: number[];
+  /**
+   * Captured channels whose checkpoint group no longer exists in the staged
+   * plan (a staged group since undone, or a group staged for deletion), so
+   * their group was left as it is.
+   */
+  skippedGroupChannelIds: number[];
+}
+
 export interface EditModeState {
   // Whether edit mode is active
   isActive: boolean;
@@ -335,6 +376,21 @@ export interface EditModeState {
     description: string;
     operations: StagedOperation[];
   } | null;
+
+  /**
+   * Checkpoints of the staged working copy taken in this session (bead
+   * enhancedchannelmanager-62ja6). Session-scoped like the undo stacks:
+   * entering, leaving, discarding and restoring a ledger all start with none.
+   */
+  savePoints: LocalSavePoint[];
+
+  /**
+   * Checkpoints dropped because the session was re-based on the server (a
+   * numbering reconcile, or an Apply that landed in part), not yet reported to
+   * the operator. Reported once nothing is committing, so a complete Apply,
+   * which ends the session, never reports it.
+   */
+  droppedSavePointCount: number;
 
   // NOTE: the groups this session will create are NOT held here. They are
   // derived from `stagedOperations` by `deriveStagedGroups`, alongside
@@ -559,6 +615,19 @@ export interface UseEditModeReturn {
   // Local undo/redo (within edit session)
   localUndo: () => void;
   localRedo: () => void;
+
+  // Local checkpoints (within edit session, bead enhancedchannelmanager-62ja6)
+  localSavePoints: LocalSavePoint[];
+  /** Whether anything was staged or undone since the latest local checkpoint. */
+  localHasChangesSinceSavePoint: boolean;
+  localCreateSavePoint: (name?: string) => void;
+  /**
+   * Stage, as ONE undo step, whatever puts back to the checkpoint the fields
+   * this session changed since it. Writes nothing to the server. Null when
+   * this session holds no checkpoint with that id.
+   */
+  localRevertToSavePoint: (savePointId: string) => LocalSavePointRevert | null;
+  localDeleteSavePoint: (savePointId: string) => void;
 
   // Batch operations - groups multiple operations into a single undo entry
   startBatch: (description: string) => void;

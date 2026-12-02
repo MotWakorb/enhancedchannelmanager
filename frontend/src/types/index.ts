@@ -1080,6 +1080,7 @@ export interface M3UDigestSettings {
   show_detailed_list: boolean;
   min_changes_threshold: number;
   send_to_discord: boolean;  // Send digest to every Discord alert method that accepts Info / M3U refreshes
+  send_to_webhook: boolean;  // Send digest (ecm.alert.v1, category m3u_digest) to every generic webhook that accepts Info / M3U refreshes
   exclude_group_patterns: string[];  // Regex patterns to exclude groups from digest
   exclude_stream_patterns: string[];  // Regex patterns to exclude streams from digest
   // M3U account IDs to include in digest NOTIFICATIONS (GH #496). DB change
@@ -1101,6 +1102,7 @@ export interface M3UDigestSettingsUpdate {
   show_detailed_list?: boolean;
   min_changes_threshold?: number;
   send_to_discord?: boolean;
+  send_to_webhook?: boolean;
   exclude_group_patterns?: string[];
   exclude_stream_patterns?: string[];
   account_ids?: number[];

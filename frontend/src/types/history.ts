@@ -83,6 +83,13 @@ export interface SavePoint {
   channelSnapshot: ChannelSnapshot[]; // Full snapshot of all channels
 }
 
+/**
+ * What the History toolbar lists of a checkpoint. Outside Edit Mode that is a
+ * {@link SavePoint}; in Edit Mode it is the staged working copy's
+ * `LocalSavePoint` (bead enhancedchannelmanager-62ja6).
+ */
+export type SavePointSummary = Pick<SavePoint, 'id' | 'name' | 'timestamp'>;
+
 // The complete history state
 export interface HistoryState {
   // Session baseline - initial state when page loaded

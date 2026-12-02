@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect } from 'react';
-import type { ChangeRecord, SavePoint } from '../types';
+import type { ChangeRecord, SavePointSummary } from '../types';
 import { ModalOverlay } from './ModalOverlay';
 import { useOwnedDialog } from '../hooks/useOwnedDialog';
 import { getDateLocale } from '../utils/formatting';
@@ -11,7 +11,7 @@ interface HistoryToolbarProps {
   undoCount: number;
   redoCount: number;
   lastChange: ChangeRecord | null;
-  savePoints: SavePoint[];
+  savePoints: SavePointSummary[];
   hasUnsavedChanges: boolean;
   isOperationPending: boolean;
   onUndo: () => void;

@@ -618,6 +618,7 @@ class TaskRegistry:
         send_to_email: Optional[bool] = None,
         send_to_discord: Optional[bool] = None,
         send_to_telegram: Optional[bool] = None,
+        send_to_webhook: Optional[bool] = None,
         show_notifications: Optional[bool] = None,
     ) -> Optional[dict]:
         """
@@ -640,6 +641,7 @@ class TaskRegistry:
             send_to_email: Send alerts via email
             send_to_discord: Send alerts via Discord
             send_to_telegram: Send alerts via Telegram
+            send_to_webhook: Send alerts to every generic webhook alert method
             show_notifications: Show in NotificationCenter (bell icon)
 
         Returns:
@@ -702,7 +704,8 @@ class TaskRegistry:
 
         # Update alert configuration in database (stored on ScheduledTask, not instance)
         alert_fields = [send_alerts, alert_on_success, alert_on_warning, alert_on_error,
-                        alert_on_info, send_to_email, send_to_discord, send_to_telegram, show_notifications]
+                        alert_on_info, send_to_email, send_to_discord, send_to_telegram,
+                        send_to_webhook, show_notifications]
         if any(x is not None for x in alert_fields):
             try:
                 session = get_session()
@@ -727,6 +730,8 @@ class TaskRegistry:
                             db_task.send_to_discord = send_to_discord
                         if send_to_telegram is not None:
                             db_task.send_to_telegram = send_to_telegram
+                        if send_to_webhook is not None:
+                            db_task.send_to_webhook = send_to_webhook
                         if show_notifications is not None:
                             db_task.show_notifications = show_notifications
                         session.commit()

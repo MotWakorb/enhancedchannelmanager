@@ -190,6 +190,7 @@ const settingsBase = {
   smtp_use_ssl: false,
   discord_configured: false,
   telegram_configured: false,
+  webhook_configured: false,
   mcp_api_key_configured: false,
   telemetry_client_errors_enabled: true,
   dedup_threshold: 0.80,
@@ -228,6 +229,7 @@ function makeDigestSettings(overrides: Partial<M3UDigestSettings> = {}): M3UDige
     show_detailed_list: true,
     min_changes_threshold: 1,
     send_to_discord: false,
+    send_to_webhook: false,
     exclude_group_patterns: [],
     exclude_stream_patterns: [],
     account_ids: [],
@@ -393,5 +395,53 @@ describe('SettingsTab M3U Digest — account filter (GH #496)', () => {
       );
     });
     expect(api.sendTestM3UDigest).toHaveBeenCalled();
+  });
+});
+
+// Bead 0m06f.7.2: the digest can also go to generic webhook destinations.
+describe('SettingsTab M3U Digest — webhook delivery', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(api.getSettings).mockResolvedValue(makeSettings({ webhook_configured: true }));
+    vi.mocked(api.getChannelProfiles).mockResolvedValue([]);
+    vi.mocked(api.listAlertMethods).mockResolvedValue([]);
+    vi.mocked(api.getM3UAccounts).mockResolvedValue(mockAccounts);
+    vi.mocked(api.getM3UDigestSettings).mockResolvedValue(makeDigestSettings());
+    vi.mocked(api.updateM3UDigestSettings).mockImplementation(async (data) => makeDigestSettings(data));
+  });
+
+  it('saves the operator turning webhook delivery on', async () => {
+    renderOnM3UDigest();
+
+    const box = await screen.findByRole('checkbox', { name: 'Send digest to webhooks' });
+    expect(box).not.toBeChecked();
+    fireEvent.click(box);
+    fireEvent.click(screen.getByRole('button', { name: /save digest settings/i }));
+
+    await waitFor(() => {
+      expect(api.updateM3UDigestSettings).toHaveBeenCalledWith(
+        expect.objectContaining({ send_to_webhook: true })
+      );
+    });
+  });
+
+  it('allows a test send when webhooks are the only destination', async () => {
+    vi.mocked(api.getSettings).mockResolvedValue(makeSettings({ webhook_configured: true, smtp_configured: false }));
+    vi.mocked(api.getM3UDigestSettings).mockResolvedValue(
+      makeDigestSettings({ email_recipients: [], send_to_webhook: true })
+    );
+    renderOnM3UDigest();
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /send test digest/i })).toBeEnabled();
+    });
+  });
+
+  it('disables the box and points to Alert Methods when no webhook destination is enabled', async () => {
+    vi.mocked(api.getSettings).mockResolvedValue(makeSettings({ webhook_configured: false }));
+    renderOnM3UDigest();
+
+    expect(await screen.findByRole('checkbox', { name: 'Send digest to webhooks' })).toBeDisabled();
+    expect(screen.getByText(/no webhook destination is enabled/i)).toBeInTheDocument();
   });
 });

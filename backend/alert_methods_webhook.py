@@ -226,9 +226,10 @@ def build_payload(
     """The ``ecm.alert.v1`` document for one alert.
 
     ``category`` is the alert's category key (``alert_methods.ALERT_CATEGORIES``;
-    ``other`` when uncategorised), or ``digest`` / ``test``. ``subject`` is
+    ``other`` when uncategorised), or ``digest`` / ``test`` / ``m3u_digest``
+    (the M3U change digest, ``tasks.m3u_digest``). ``subject`` is
     ``(source, entity_id)``, derived by :func:`derive_subject` unless the
-    caller supplies it, as the digest does. ``metadata`` is the redacted alert
+    caller supplies it, as the digests do. ``metadata`` is the redacted alert
     metadata unless a caller supplies its own (already redacted) object.
     """
     category = category or _category(message)
@@ -476,6 +477,15 @@ class WebhookMethod(AlertMethod):
 
     async def send(self, message: AlertMessage) -> bool:
         return await self._post(build_payload(message))
+
+    async def deliver(self, payload: Dict[str, Any]) -> bool:
+        """POST a caller-built ``ecm.alert.v1`` document (the M3U digest).
+
+        The same path as :meth:`send`: shape check, SSRF-pinned transport, no
+        redirects, one deadline. The caller builds ``payload`` with
+        :func:`build_payload` and :func:`redact_details`.
+        """
+        return await self._post(payload)
 
     async def send_digest(self, messages: List[AlertMessage]) -> bool:
         """One delivery for the digest window: a ``digest`` event nesting each alert."""

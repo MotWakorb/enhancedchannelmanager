@@ -178,7 +178,8 @@ class TestRollbackSkippedNumberRestores:
 
     @pytest.mark.asyncio
     async def test_a_merge_rollback_says_numbers_are_not_restored(self):
-        """Review S2 (wbqlf): the merge-unmerge path restores no numbers."""
+        """Review S2 (wbqlf); since bead hjtln.8 sent only for a merged run's
+        number record saved before build 0121, which is left as found."""
         from tools.channel_pipeline import register
         from mcp.server.fastmcp import FastMCP
 

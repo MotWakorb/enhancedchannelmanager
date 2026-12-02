@@ -933,13 +933,21 @@ class TestChannelPipelineEngineRollback:
         assert result["entities_restored"] == 2
 
     @patch("channel_pipeline_engine.get_session")
-    def test_a_merge_rollback_reports_the_numbers_it_does_not_restore(self, mock_get_session):
-        """Review S2 (wbqlf), DEFAULTED. A run that merged streams rolls back
-        through the journal-driven unmerge, which restores stream lists only.
-        Its channel numbers are listed as not restored, and entities_restored
-        counts the unmerge's landed writes, not every recorded entity."""
+    def test_a_merge_rollback_restores_the_numbers_after_the_unmerge(self, mock_get_session):
+        """Bead hjtln.8 (PO decision 2026-12-02; replaces review S2's
+        not_restored_merge_rollback). A run that merged streams rolls back
+        through the journal-driven unmerge, then restores its channel numbers
+        with the same baseline check as any other run. Only the number is
+        written from each record (the stream lists are the unmerge's), and
+        entities_restored counts the unmerge's landed writes plus the number
+        writes that landed.
+
+        Channel 5 was recorded before the baseline existed (no ``written``).
+        Before hjtln.8 this path wrote no numbers, and wbqlf keeps today's
+        behaviour for such records, so it is neither read nor written and is
+        listed with the old reason (hjtln.8 data-integrity review, DEFAULTED)."""
         self.engine._journal_driven_unmerge = AsyncMock(return_value=(True, 1))
-        self.client.get_channel = AsyncMock()
+        self.client.get_channel = AsyncMock(return_value={"id": 3, "channel_number": 120})
         result = _roll_back_entities(self.engine, mock_get_session, [
             {"type": "channel", "id": 3, "name": "CNN",
              "previous": {"channel_number": 7}, "written": {"channel_number": 120}},
@@ -947,12 +955,12 @@ class TestChannelPipelineEngineRollback:
             {"type": "channel", "id": 4, "name": "TNT", "previous": {"streams": [1]}},
         ])
         assert result["success"] is True
-        self.client.get_channel.assert_not_awaited()
-        self.client.update_channel.assert_not_awaited()
-        assert result["entities_restored"] == 1
+        self.client.get_channel.assert_awaited_once_with(3)
+        assert [c.args for c in self.client.update_channel.await_args_list] == [
+            (3, {"channel_number": 7}),
+        ]
+        assert result["entities_restored"] == 2
         assert result["skipped_number_restores"] == [
-            {"channelId": 3, "channelName": "CNN", "previousNumber": 7,
-             "baselineNumber": 120, "reason": "not_restored_merge_rollback"},
             {"channelId": 5, "channelName": "BBC", "previousNumber": 9,
              "reason": "not_restored_merge_rollback"},
         ]
@@ -1073,16 +1081,21 @@ class TestChannelPipelineEngineRollback:
 
     @patch("channel_pipeline_engine.get_session")
     def test_a_merge_rollback_reports_a_channel_once(self, mock_get_session):
+        """Bead hjtln.8: a merged run's channel numbered twice and then moved
+        by somebody else is left as found and listed once, as on the unmerged
+        path."""
         self.engine._journal_driven_unmerge = AsyncMock(return_value=(True, 0))
+        self.client.get_channel = AsyncMock(return_value={"id": 3, "channel_number": 555})
         result = _roll_back_entities(self.engine, mock_get_session, [
             {"type": "channel", "id": 3, "name": "CNN",
              "previous": {"channel_number": 7}, "written": {"channel_number": 120}},
             {"type": "channel", "id": 3, "name": "CNN",
              "previous": {"channel_number": 120}, "written": {"channel_number": 130}},
         ])
+        self.client.update_channel.assert_not_awaited()
         assert result["skipped_number_restores"] == [{
             "channelId": 3, "channelName": "CNN", "previousNumber": 7,
-            "baselineNumber": 130, "reason": "not_restored_merge_rollback",
+            "baselineNumber": 130, "serverNumber": 555, "reason": "changed_since_run",
         }]
 
     @patch("channel_pipeline_engine.get_session")

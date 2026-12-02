@@ -794,7 +794,7 @@ class TaskEngine:
             # Check task-level notification and alert settings
             should_send_alert = True
             should_show_notification = True
-            channel_settings = None  # Per-task channel settings (email, discord, telegram)
+            channel_settings = None  # Per-task channel settings (email, discord, telegram, webhook)
             try:
                 session = get_session()
                 try:
@@ -804,7 +804,7 @@ class TaskEngine:
                     if scheduled_task:
                         logger.info(
                             "[%s] Alert settings: type=%s send_alerts=%s on_success=%s on_warning=%s on_error=%s on_info=%s "
-                            "to_email=%s to_discord=%s to_telegram=%s show_notifications=%s",
+                            "to_email=%s to_discord=%s to_telegram=%s to_webhook=%s show_notifications=%s",
                             task_id, notification_type,
                             scheduled_task.send_alerts,
                             scheduled_task.alert_on_success,
@@ -814,6 +814,7 @@ class TaskEngine:
                             scheduled_task.send_to_email,
                             scheduled_task.send_to_discord,
                             scheduled_task.send_to_telegram,
+                            scheduled_task.send_to_webhook,
                             scheduled_task.show_notifications,
                         )
                         # Check if notifications should appear in NotificationCenter
@@ -844,6 +845,7 @@ class TaskEngine:
                                 "send_to_email": scheduled_task.send_to_email,
                                 "send_to_discord": scheduled_task.send_to_discord,
                                 "send_to_telegram": scheduled_task.send_to_telegram,
+                                "send_to_webhook": scheduled_task.send_to_webhook,
                             }
                 finally:
                     session.close()

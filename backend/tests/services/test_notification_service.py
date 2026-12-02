@@ -372,6 +372,7 @@ class TestDispatchToAlertChannels:
             "send_to_discord": True,
             "send_to_telegram": True,
             "send_to_ntfy": False,
+            "send_to_webhook": False,
         }
         assert kwargs["alert_category"] == "task_results"
         # Task metadata travels with the alert; the methods render it.
@@ -487,6 +488,7 @@ class TestDispatchToAlertChannels:
                 "send_to_discord": False,
                 "send_to_telegram": False,
                 "send_to_ntfy": False,
+                "send_to_webhook": False,
             },
         )
         assert results["email"] is True
@@ -611,6 +613,7 @@ class TestDispatchToAlertChannels:
                 "send_to_discord": False,
                 "send_to_telegram": False,
                 "send_to_ntfy": True,
+                "send_to_webhook": False,
             },
         )
         assert results["ntfy"] is True
