@@ -14,6 +14,7 @@ from sqlalchemy import or_
 from auth import ResolveIsAdminIfEnabled
 from config import get_settings, stream_sort_point_rules_for_evaluator
 from database import get_session
+from log_utils import redact_exception, redact_exception_text
 from dispatcharr_client import get_client
 from services.notification_service import task_start_alerts_enabled
 from stream_prober import StreamProber, ensure_prober
@@ -83,7 +84,7 @@ async def get_all_stream_stats():
     try:
         return StreamProber.get_all_stats()
     except Exception as e:
-        logger.exception("[STREAM-STATS] Failed to get stream stats: %s", e)
+        logger.error("[STREAM-STATS] Failed to get stream stats: %s", redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -94,7 +95,9 @@ async def get_stream_stats_summary():
     try:
         return StreamProber.get_stats_summary()
     except Exception as e:
-        logger.exception("[STREAM-STATS] Failed to get stream stats summary: %s", e)
+        logger.error(
+            "[STREAM-STATS] Failed to get stream stats summary: %s", redact_exception(e)
+        )
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -158,7 +161,7 @@ async def get_struck_out_streams():
 
         return {"streams": result, "threshold": threshold, "enabled": True}
     except Exception as e:
-        logger.exception("[STREAM-STATS] Failed to get struck-out streams: %s", e)
+        logger.error("[STREAM-STATS] Failed to get struck-out streams: %s", redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
     finally:
         session.close()
@@ -213,7 +216,9 @@ async def remove_struck_out_streams(request: RemoveStruckOutRequest):
             "stream_ids": request.stream_ids,
         }
     except Exception as e:
-        logger.exception("[STREAM-STATS] Failed to remove struck-out streams: %s", e)
+        logger.error(
+            "[STREAM-STATS] Failed to remove struck-out streams: %s", redact_exception(e)
+        )
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -352,7 +357,7 @@ async def get_stale_streams(days: int = 7):
 
         return {"streams": result, "threshold_days": days}
     except Exception as e:
-        logger.exception("[STREAM-STATS] Failed to get stale streams: %s", e)
+        logger.error("[STREAM-STATS] Failed to get stale streams: %s", redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
     finally:
         session.close()
@@ -445,7 +450,10 @@ async def compute_sort(request: ComputeSortRequest):
                 if needs_catchup and s.get("is_catchup"):
                     catchup_stream_ids.add(int(stream_id))
         except Exception as e:
-            logger.warning("[STREAM-STATS-SORT] Failed to fetch stream data for sort: %s", e)
+            logger.warning(
+                "[STREAM-STATS-SORT] Failed to fetch stream data for sort: %s",
+                redact_exception_text(e),
+            )
 
     # Sort each channel
     results = []
@@ -503,7 +511,9 @@ async def get_dismissed_stream_stats():
         stream_ids = [s.stream_id for s in dismissed]
         return {"dismissed_stream_ids": stream_ids, "count": len(stream_ids)}
     except Exception as e:
-        logger.exception("[STREAM-STATS] Failed to get dismissed stream stats: %s", e)
+        logger.error(
+            "[STREAM-STATS] Failed to get dismissed stream stats: %s", redact_exception(e)
+        )
         raise HTTPException(status_code=500, detail="Internal server error")
     finally:
         session.close()
@@ -521,7 +531,9 @@ async def get_stream_stats_by_id(stream_id: int):
     except HTTPException:
         raise
     except Exception as e:
-        logger.exception("[STREAM-STATS] Failed to get stream stats for %s: %s", stream_id, e)
+        logger.error(
+            "[STREAM-STATS] Failed to get stream stats for %s: %s", stream_id, redact_exception(e)
+        )
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -536,7 +548,9 @@ async def get_stream_stats_by_ids(request: BulkStreamIdsRequest):
     try:
         return StreamProber.get_stats_by_stream_ids(request.stream_ids)
     except Exception as e:
-        logger.error("[STREAM-STATS] Failed to get stream stats by IDs: %s", e)
+        logger.error(
+            "[STREAM-STATS] Failed to get stream stats by IDs: %s", redact_exception_text(e)
+        )
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -753,7 +767,7 @@ async def dismiss_stream_stats(request: DismissStatsRequest):
         return {"dismissed": updated, "stream_ids": request.stream_ids}
     except Exception as e:
         session.rollback()
-        logger.exception("[STREAM-STATS] Failed to dismiss stream stats: %s", e)
+        logger.error("[STREAM-STATS] Failed to dismiss stream stats: %s", redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
     finally:
         session.close()
@@ -782,7 +796,7 @@ async def clear_stream_stats(request: ClearStatsRequest):
         return {"cleared": deleted, "stream_ids": request.stream_ids}
     except Exception as e:
         session.rollback()
-        logger.exception("[STREAM-STATS] Failed to clear stream stats: %s", e)
+        logger.error("[STREAM-STATS] Failed to clear stream stats: %s", redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
     finally:
         session.close()
@@ -806,7 +820,9 @@ async def clear_all_stream_stats():
         return {"cleared": deleted}
     except Exception as e:
         session.rollback()
-        logger.exception("[STREAM-STATS] Failed to clear all stream stats: %s", e)
+        logger.error(
+            "[STREAM-STATS] Failed to clear all stream stats: %s", redact_exception(e)
+        )
         raise HTTPException(status_code=500, detail="Internal server error")
     finally:
         session.close()
@@ -841,7 +857,10 @@ async def probe_single_stream(stream_id: int):
     except HTTPException:
         raise
     except Exception as e:
-        logger.error("[STREAM-STATS-PROBE] Failed to probe stream %s: %s", stream_id, e)
+        logger.error(
+            "[STREAM-STATS-PROBE] Failed to probe stream %s: %s",
+            stream_id, redact_exception_text(e),
+        )
         raise HTTPException(status_code=500, detail="Internal server error")
 
     logger.info("[STREAM-STATS-PROBE] Single stream probe completed for %s", stream_id)

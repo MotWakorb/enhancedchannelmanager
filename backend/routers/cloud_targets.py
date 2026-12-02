@@ -24,8 +24,128 @@ from database import get_session
 from export_models import CloudStorageTarget
 import journal
 import journal_residue
+from credential_sentinel import collect_credential_values
+from log_utils import exception_type_text, redact_exception, redact_exception_text
+from obfuscate import redact_text_url_credentials, scrub_credential_values
 
 logger = logging.getLogger(__name__)
+
+
+def _credential_strings(value, out: set) -> set:
+    """Every string leaf of a credentials value (nested dicts and lists too)."""
+    if isinstance(value, str):
+        out.add(value)
+    elif isinstance(value, dict):
+        for item in value.values():
+            _credential_strings(item, out)
+    elif isinstance(value, (list, tuple)):
+        for item in value:
+            _credential_strings(item, out)
+    return out
+
+
+# Cloud adapter credential keys that ``credential_sentinel``'s canonical lists
+# do not name (they cover ``password``, ``client_secret``, ``access_token``
+# and ``username``, but not S3's or Dropbox's key names, the Google service
+# account blob or the OneDrive tenant and client ids). Without them the client
+# message would return an S3 secret key (review S21-3). Read from
+# ``cloud_storage/*_adapter.py``.
+_CLOUD_SECRET_KEYS = frozenset({
+    "access_key_id",       # s3
+    "secret_access_key",   # s3
+    "service_account_json",  # gdrive
+    "app_key",             # dropbox
+    "app_secret",          # dropbox
+    "client_id",           # onedrive
+    "tenant_id",           # onedrive (S15-5 names tenant ids)
+})
+
+
+def _client_secret_values(creds) -> frozenset:
+    """The values swept from a message returned to the client.
+
+    ``credential_sentinel.collect_credential_values`` (secret and identity
+    keys) plus :data:`_CLOUD_SECRET_KEYS`. Region, bucket, endpoint, WebDAV
+    base URL and folder id are not secret and stay readable (review S21-3).
+    """
+    secrets, identities = collect_credential_values(creds)
+    extra: set = set()
+
+    def walk(node) -> None:
+        if isinstance(node, dict):
+            for key, value in node.items():
+                if isinstance(key, str) and key.lower() in _CLOUD_SECRET_KEYS and isinstance(value, str):
+                    extra.add(value)
+                walk(value)
+        elif isinstance(node, (list, tuple)):
+            for item in node:
+                walk(item)
+
+    walk(creds)
+    return frozenset(secrets | identities | extra)
+
+
+def _redact_request_credentials(text: str, creds, *, client: bool = False) -> str:
+    """Remove the request's own credential values from ``text``.
+
+    A connection test's credentials are never registered as sensitive values
+    (the inline test's are not even saved), so the shared log scrub cannot
+    know them, and an SDK error can quote a tenant id, key id or token
+    fragment (enhancedchannelmanager-f88y3.21, review item S15-5). The values
+    are replaced in the spellings ``obfuscate.scrub_credential_values`` knows
+    (raw, percent-, JSON- and CSV-escaped).
+
+    For the log (the default) every string value is swept. For a message
+    returned to the client (``client=True``) only the secret and identity
+    values of :func:`_client_secret_values` are, so the operator still reads
+    the region, bucket and endpoint (review S21-3). Fails closed.
+
+    Known limits (review S21-4/S21-5); none of these is caught here:
+
+    * a case variant of a value (the match is exact);
+    * a value the SDK re-encodes in a spelling not listed above, such as
+      base64 (an HTTP Basic header);
+    * a single field inside a JSON-string blob (``service_account_json``):
+      the whole blob is swept, but an error quoting only its ``private_key``
+      or ``client_email`` is not;
+    * a value under four characters, which is left so that it does not
+      rewrite unrelated text;
+    * the sweep is a substring replace, so a value that is part of a longer
+      word (a username ``admin`` in ``administrator``) masks that part of the
+      word. Cosmetic only: nothing is revealed.
+    """
+    try:
+        values = _client_secret_values(creds) if client else frozenset(
+            _credential_strings(creds, set())
+        )
+        return scrub_credential_values(text, secrets=values)
+    except Exception:  # noqa: BLE001 - a scrub failure must not leak the text
+        return "***REDACTED***"
+
+
+def _test_result_body(result, creds) -> dict:
+    """The response for an adapter's ``ConnectionTestResult``.
+
+    A failure message is adapter text built from the SDK error, so the
+    request's secret and identity values are swept from it. A success message is
+    ECM's own (``Connected to bucket '<name>'``) and is returned as is, so a
+    bucket or folder name that is also a credential value still reads back.
+    """
+    message = result.message
+    if not result.success:
+        message = _redact_request_credentials(message, creds, client=True)
+        # The client sweep keeps ``endpoint_url`` readable, but botocore quotes
+        # it whole, user-info included. Strip URL credentials and keep the
+        # host (review S21-6). Fails closed.
+        try:
+            message = redact_text_url_credentials(message)
+        except Exception:  # noqa: BLE001 - a scrub failure must not leak the text
+            message = "***REDACTED***"
+    return {
+        "success": result.success,
+        "message": message,
+        "provider_info": result.provider_info,
+    }
 
 router = APIRouter(prefix="/api/cloud-targets", tags=["Backup"])
 
@@ -250,8 +370,12 @@ async def create_cloud_target(
         raise
     except Exception as e:
         db.rollback()
-        logger.warning("[CLOUD-TARGETS] Failed to create cloud target: %s", e)
-        raise HTTPException(status_code=500, detail=str(e))
+        logger.warning("[CLOUD-TARGETS] Failed to create cloud target: %s", redact_exception(e))
+        # Fixed text: the exception can quote a credential (f88y3.21).
+        raise HTTPException(
+            status_code=500,
+            detail="Failed to create cloud target: %s" % exception_type_text(e),
+        )
     finally:
         db.close()
 
@@ -317,7 +441,7 @@ async def update_cloud_target(
             logger.warning(
                 "[CLOUD-TARGETS] Could not decrypt credentials for target %s for masked echo: %s",
                 target_id,
-                decrypt_err,
+                redact_exception_text(decrypt_err),
             )
         logger.info("[CLOUD-TARGETS] Updated cloud target id=%s", target_id)
         return journal_residue.respond(
@@ -327,8 +451,14 @@ async def update_cloud_target(
         raise
     except Exception as e:
         db.rollback()
-        logger.warning("[CLOUD-TARGETS] Failed to update cloud target %s: %s", target_id, e)
-        raise HTTPException(status_code=500, detail=str(e))
+        logger.warning(
+            "[CLOUD-TARGETS] Failed to update cloud target %s: %s",
+            target_id, redact_exception(e),
+        )
+        raise HTTPException(
+            status_code=500,
+            detail="Failed to update cloud target: %s" % exception_type_text(e),
+        )
     finally:
         db.close()
 
@@ -379,8 +509,14 @@ async def delete_cloud_target(
         raise
     except Exception as e:
         db.rollback()
-        logger.warning("[CLOUD-TARGETS] Failed to delete cloud target %s: %s", target_id, e)
-        raise HTTPException(status_code=500, detail=str(e))
+        logger.warning(
+            "[CLOUD-TARGETS] Failed to delete cloud target %s: %s",
+            target_id, redact_exception(e),
+        )
+        raise HTTPException(
+            status_code=500,
+            detail="Failed to delete cloud target: %s" % exception_type_text(e),
+        )
     finally:
         db.close()
 
@@ -423,7 +559,9 @@ def _audit_insecure_test(
             log_tag="CLOUD-TARGETS",
         )
     except Exception as e:  # pragma: no cover — journal best-effort
-        logger.warning("[CLOUD-TARGETS] Failed to journal insecure-test audit: %s", e)
+        logger.warning(
+            "[CLOUD-TARGETS] Failed to journal insecure-test audit: %s", redact_exception_text(e)
+        )
 
 
 def _adapter_credentials(creds: dict, insecure: bool) -> dict:
@@ -506,28 +644,32 @@ async def test_cloud_target(
     try:
         adapter = get_adapter(provider_type, creds)
         result = await adapter.test_connection()
-        return {
-            "success": result.success,
-            "message": result.message,
-            "provider_info": result.provider_info,
-        }
+        return _test_result_body(result, creds)
     except ImportError as e:
         # CodeQL py/stack-trace-exposure (#1350): the missing-module name
         # alone (e.g. "msal", "boto3") is operational hint, not a stack trace.
         # Sanitize via ImportError.name so the only field returned is the
         # adapter dep name; do not echo the full str(e) which can include
         # interpreter paths on some platforms.
-        logger.exception("[CLOUD-TARGETS] Cloud target test missing dependency")
+        logger.error(
+            "[CLOUD-TARGETS] Cloud target test missing dependency: %s",
+            _redact_request_credentials(redact_exception(e), creds),
+        )
         missing = getattr(e, "name", None) or "unknown"
         return {
             "success": False,
             "message": f"Missing dependency: {missing}",
         }
     except Exception as e:
-        # CodeQL py/stack-trace-exposure (#1351): log full exception for
-        # operator diagnosis; return generic message + class to client. Cloud
-        # adapter errors can include URLs, tenant IDs, or token fragments.
-        logger.exception("[CLOUD-TARGETS] Cloud target test failed")
+        # CodeQL py/stack-trace-exposure (#1351): log the full exception
+        # (scrubbed, f88y3.15) for operator diagnosis; return generic message
+        # + class to client. Cloud adapter errors can include URLs, tenant
+        # IDs, or token fragments; the request's own values are swept too
+        # (f88y3.21).
+        logger.error(
+            "[CLOUD-TARGETS] Cloud target test failed: %s",
+            _redact_request_credentials(redact_exception(e), creds),
+        )
         return {
             "success": False,
             "message": f"Connection test failed ({type(e).__name__})",
@@ -564,14 +706,13 @@ async def test_cloud_target_inline(
     try:
         adapter = get_adapter(req.provider_type, creds)
         result = await adapter.test_connection()
-        return {
-            "success": result.success,
-            "message": result.message,
-            "provider_info": result.provider_info,
-        }
+        return _test_result_body(result, creds)
     except ImportError as e:
         # CodeQL py/stack-trace-exposure (#1352): see test_cloud_target above.
-        logger.exception("[CLOUD-TARGETS] Inline cloud target test missing dependency")
+        logger.error(
+            "[CLOUD-TARGETS] Inline cloud target test missing dependency: %s",
+            _redact_request_credentials(redact_exception(e), creds),
+        )
         missing = getattr(e, "name", None) or "unknown"
         return {
             "success": False,
@@ -579,7 +720,10 @@ async def test_cloud_target_inline(
         }
     except Exception as e:
         # CodeQL py/stack-trace-exposure (#1353): see test_cloud_target above.
-        logger.exception("[CLOUD-TARGETS] Inline cloud target test failed")
+        logger.error(
+            "[CLOUD-TARGETS] Inline cloud target test failed: %s",
+            _redact_request_credentials(redact_exception(e), creds),
+        )
         return {
             "success": False,
             "message": f"Connection test failed ({type(e).__name__})",

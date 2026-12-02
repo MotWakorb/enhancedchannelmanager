@@ -68,6 +68,7 @@ import journal_residue
 from auth import RequireAdminIfEnabled, RequireAuthIfEnabled
 from database import get_session
 from dispatcharr_client import get_client
+from log_utils import redact_exception, redact_exception_text
 from models import ChannelPipelineRule, EventSyncReview
 from services.event_sync_review import (
     REVIEW_STATUS_ACCEPTED,
@@ -316,7 +317,7 @@ async def _verify_and_attach(row: EventSyncReview, evidence: dict) -> AcceptRevi
             return outcome
         logger.warning(
             "[EVENT-SYNC] review accept: channel lookup failed for "
-            "review=%s channel=%s: %s", row.id, channel_id, e,
+            "review=%s channel=%s: %s", row.id, channel_id, redact_exception_text(e),
         )
         outcome.attach_deferred_reason = (
             "Dispatcharr channel lookup failed; the next pipeline run "
@@ -326,7 +327,7 @@ async def _verify_and_attach(row: EventSyncReview, evidence: dict) -> AcceptRevi
     except Exception as e:  # noqa: BLE001 — degrade, never fail the accept
         logger.warning(
             "[EVENT-SYNC] review accept: channel lookup raised for "
-            "review=%s channel=%s: %s", row.id, channel_id, e,
+            "review=%s channel=%s: %s", row.id, channel_id, redact_exception_text(e),
         )
         outcome.attach_deferred_reason = (
             "Dispatcharr channel lookup failed; the next pipeline run "
@@ -356,7 +357,7 @@ async def _verify_and_attach(row: EventSyncReview, evidence: dict) -> AcceptRevi
             "[EVENT-SYNC] review accept: snapshot stream %s lookup failed "
             "(review=%s): %s — attach deferred (stream ids churn on "
             "refresh; the fingerprint re-resolves next run)",
-            stream_id, row.id, e,
+            stream_id, row.id, redact_exception_text(e),
         )
         outcome.attach_deferred_reason = (
             "snapshot stream id no longer resolves (provider refresh); "
@@ -384,7 +385,8 @@ async def _verify_and_attach(row: EventSyncReview, evidence: dict) -> AcceptRevi
     except Exception as e:  # noqa: BLE001
         logger.warning(
             "[EVENT-SYNC] review accept: attach write failed for review=%s "
-            "channel=%s stream=%s: %s", row.id, channel_id, stream_id, e,
+            "channel=%s stream=%s: %s", row.id, channel_id, stream_id,
+            redact_exception_text(e),
         )
         outcome.attach_deferred_reason = (
             "Dispatcharr update failed; the next pipeline run attaches "
@@ -563,10 +565,10 @@ async def bulk_discard_event_sync_reviews(
         db.commit()
     except Exception as e:  # noqa: BLE001
         db.rollback()
-        logger.exception(
+        logger.error(
             "[EVENT-SYNC] bulk review discard failed requested=%s: %s",
             request.review_ids,
-            e,
+            redact_exception(e),
         )
         raise HTTPException(
             status_code=http_status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -672,9 +674,9 @@ async def accept_event_sync_review(
         db.commit()
     except Exception as e:  # noqa: BLE001
         db.rollback()
-        logger.exception(
+        logger.error(
             "[EVENT-SYNC] review accept failed to persist decision "
-            "(id=%s): %s", review_id, e,
+            "(id=%s): %s", review_id, redact_exception(e),
         )
         raise HTTPException(
             status_code=http_status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -751,9 +753,9 @@ async def reject_event_sync_review(
         db.commit()
     except Exception as e:  # noqa: BLE001
         db.rollback()
-        logger.exception(
+        logger.error(
             "[EVENT-SYNC] review reject failed to persist decision "
-            "(id=%s): %s", review_id, e,
+            "(id=%s): %s", review_id, redact_exception(e),
         )
         raise HTTPException(
             status_code=http_status.HTTP_500_INTERNAL_SERVER_ERROR,

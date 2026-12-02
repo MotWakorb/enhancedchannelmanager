@@ -28,6 +28,8 @@ from config import validate_url_scheme
 from dispatcharr_client import get_client, upstream_error_detail, upstream_http_exception
 from log_utils import (
     redact_exception,
+    redact_exception_text,
+    redact_stored_credentials,
     redact_log_diagnostic,
     journal_url_origin,
     stored_exception_text,
@@ -198,9 +200,9 @@ async def create_epg_source(request: Request):
         # request body) instead of masking it as a generic 500 (bd-1wq7z.22).
         mapped = upstream_http_exception(e)
         if mapped is not None:
-            logger.warning("[EPG] Create EPG source rejected by Dispatcharr: %s", redact_log_diagnostic(str(e)))
+            logger.warning("[EPG] Create EPG source rejected by Dispatcharr: %s", redact_exception_text(e))
             raise mapped
-        logger.exception("[EPG] Failed to create EPG source: %s", e)
+        logger.error("[EPG] Failed to create EPG source: %s", redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -248,9 +250,9 @@ async def update_epg_source(source_id: int, request: Request):
         # to a clean 4xx instead of an opaque 500 (bd-lq38l.4).
         mapped = upstream_http_exception(e)
         if mapped is not None:
-            logger.warning("[EPG] Update EPG source %s rejected by Dispatcharr: %s", source_id, redact_log_diagnostic(str(e)))
+            logger.warning("[EPG] Update EPG source %s rejected by Dispatcharr: %s", source_id, redact_exception_text(e))
             raise mapped
-        logger.exception("[EPG] Failed to update EPG source %s: %s", source_id, e)
+        logger.error("[EPG] Failed to update EPG source %s: %s", source_id, redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -294,9 +296,9 @@ async def delete_epg_source(source_id: int):
         # (bd-lq38l.4).
         mapped = upstream_http_exception(e)
         if mapped is not None:
-            logger.warning("[EPG] Delete EPG source %s rejected by Dispatcharr: %s", source_id, redact_log_diagnostic(str(e)))
+            logger.warning("[EPG] Delete EPG source %s rejected by Dispatcharr: %s", source_id, redact_exception_text(e))
             raise mapped
-        logger.exception("[EPG] Failed to delete EPG source %s: %s", source_id, e)
+        logger.error("[EPG] Failed to delete EPG source %s: %s", source_id, redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -329,9 +331,9 @@ async def get_sd_lineups(source_id: int):
     except Exception as e:
         mapped = upstream_http_exception(e)
         if mapped is not None:
-            logger.warning("[EPG] SD lineups list for %s rejected by Dispatcharr: %s", source_id, redact_log_diagnostic(str(e)))
+            logger.warning("[EPG] SD lineups list for %s rejected by Dispatcharr: %s", source_id, redact_exception_text(e))
             raise mapped
-        logger.exception("[EPG] Failed to list SD lineups for %s: %s", source_id, e)
+        logger.error("[EPG] Failed to list SD lineups for %s: %s", source_id, redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -357,9 +359,9 @@ async def add_sd_lineup(source_id: int, request: SDLineupRequest):
     except Exception as e:
         mapped = upstream_http_exception(e)
         if mapped is not None:
-            logger.warning("[EPG] SD lineup add for %s rejected by Dispatcharr: %s", source_id, redact_log_diagnostic(str(e)))
+            logger.warning("[EPG] SD lineup add for %s rejected by Dispatcharr: %s", source_id, redact_exception_text(e))
             raise mapped
-        logger.exception("[EPG] Failed to add SD lineup for %s: %s", source_id, e)
+        logger.error("[EPG] Failed to add SD lineup for %s: %s", source_id, redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -385,9 +387,9 @@ async def delete_sd_lineup(source_id: int, request: SDLineupRequest):
     except Exception as e:
         mapped = upstream_http_exception(e)
         if mapped is not None:
-            logger.warning("[EPG] SD lineup remove for %s rejected by Dispatcharr: %s", source_id, redact_log_diagnostic(str(e)))
+            logger.warning("[EPG] SD lineup remove for %s rejected by Dispatcharr: %s", source_id, redact_exception_text(e))
             raise mapped
-        logger.exception("[EPG] Failed to remove SD lineup for %s: %s", source_id, e)
+        logger.error("[EPG] Failed to remove SD lineup for %s: %s", source_id, redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -403,9 +405,9 @@ async def search_sd_lineups(source_id: int, request: SDLineupSearchRequest):
     except Exception as e:
         mapped = upstream_http_exception(e)
         if mapped is not None:
-            logger.warning("[EPG] SD lineup search for %s rejected by Dispatcharr: %s", source_id, redact_log_diagnostic(str(e)))
+            logger.warning("[EPG] SD lineup search for %s rejected by Dispatcharr: %s", source_id, redact_exception_text(e))
             raise mapped
-        logger.exception("[EPG] Failed to search SD lineups for %s: %s", source_id, e)
+        logger.error("[EPG] Failed to search SD lineups for %s: %s", source_id, redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -421,9 +423,9 @@ async def get_program_poster(program_id: int):
     except Exception as e:
         mapped = upstream_http_exception(e)
         if mapped is not None:
-            logger.warning("[EPG] Program poster %s rejected by Dispatcharr: %s", program_id, redact_log_diagnostic(str(e)))
+            logger.warning("[EPG] Program poster %s rejected by Dispatcharr: %s", program_id, redact_exception_text(e))
             raise mapped
-        logger.exception("[EPG] Failed to fetch program poster %s: %s", program_id, e)
+        logger.error("[EPG] Failed to fetch program poster %s: %s", program_id, redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -466,7 +468,10 @@ async def _poll_epg_refresh_completion(source_id: int, source_name: str, initial
                 current_source = await client.get_epg_source(source_id)
             except Exception as e:
                 # Source may have been deleted during refresh
-                logger.warning("[EPG-REFRESH] Could not fetch source %s during polling: %s", source_id, e)
+                logger.warning(
+                    "[EPG-REFRESH] Could not fetch source %s during polling: %s",
+                    source_id, redact_exception_text(e),
+                )
                 return
 
             current_updated = current_source.get("updated_at") or current_source.get("last_updated")
@@ -550,7 +555,10 @@ async def _poll_epg_refresh_completion(source_id: int, source_name: str, initial
                 return
 
     except Exception as e:
-        logger.exception("[EPG-REFRESH] Error polling for '%s' completion: %s", source_name, e)
+        logger.error(
+            "[EPG-REFRESH] Error polling for '%s' completion: %s",
+            source_name, redact_exception(e),
+        )
 
 
 @router.post("/sources/{source_id}/refresh")
@@ -601,7 +609,7 @@ async def refresh_epg_source(source_id: int):
         # (bd-lq38l.4).
         mapped = upstream_http_exception(e)
         if mapped is not None:
-            logger.warning("[EPG-REFRESH] Refresh EPG source %s rejected by Dispatcharr: %s", source_id, redact_log_diagnostic(str(e)))
+            logger.warning("[EPG-REFRESH] Refresh EPG source %s rejected by Dispatcharr: %s", source_id, redact_exception_text(e))
             raise mapped
         logger.error(
             "[EPG-REFRESH] Failed to refresh EPG source %s: %s", source_id, redact_exception(e)
@@ -618,7 +626,7 @@ async def trigger_epg_import():
     try:
         result = await client.trigger_epg_import()
     except Exception as e:
-        logger.error("[EPG] EPG import failed: %s", e)
+        logger.error("[EPG] EPG import failed: %s", redact_exception_text(e))
         raise HTTPException(status_code=500, detail="Internal server error")
     elapsed_ms = (time.time() - start) * 1000
     logger.info("[EPG] Triggered EPG import in %.1fms", elapsed_ms)
@@ -706,7 +714,7 @@ async def get_epg_grid(start: Optional[str] = None, end: Optional[str] = None):
         # (enhancedchannelmanager-0tdde).
         raise HTTPException(status_code=e.response.status_code, detail=upstream_error_detail(e))
     except Exception as e:
-        logger.exception("[EPG] Error fetching EPG grid: %s", e)
+        logger.error("[EPG] Error fetching EPG grid: %s", redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -788,9 +796,12 @@ async def get_epg_lcn_by_tvg_id(tvg_id: str):
                 url = source.get("url")
                 if not url:
                     continue
+                # The stored source URL can carry userinfo or credential query
+                # values; log only this form (enhancedchannelmanager-f88y3.21).
+                log_url = redact_stored_credentials(url)
 
                 try:
-                    logger.debug("[EPG-LCN] Checking EPG XML from %s for LCN lookup...", url)
+                    logger.debug("[EPG-LCN] Checking EPG XML from %s for LCN lookup...", log_url)
 
                     # Check file size first
                     head_response = await http_client.head(url)
@@ -802,7 +813,7 @@ async def get_epg_lcn_by_tvg_id(tvg_id: str):
                         response = await http_client.get(url)
                         response.raise_for_status()
                         content = response.content
-                        logger.debug("[EPG-LCN] Downloaded %s bytes from %s", len(content), url)
+                        logger.debug("[EPG-LCN] Downloaded %s bytes from %s", len(content), log_url)
 
                         # Decompress if gzipped
                         if url.endswith('.gz') or response.headers.get('content-encoding') == 'gzip':
@@ -848,7 +859,10 @@ async def get_epg_lcn_by_tvg_id(tvg_id: str):
                                 if result:
                                     return result
                             except Exception as e:
-                                logger.warning("[EPG-LCN] Failed to decompress partial %s: %s", url, e)
+                                logger.warning(
+                                    "[EPG-LCN] Failed to decompress partial %s: %s",
+                                    log_url, redact_exception_text(e),
+                                )
                         else:
                             # Non-gzipped large file - just download first portion
                             headers = {"Range": f"bytes=0-{MAX_STREAM_BYTES}"}
@@ -865,13 +879,22 @@ async def get_epg_lcn_by_tvg_id(tvg_id: str):
                                 return result
 
                 except httpx.HTTPError as e:
-                    logger.warning("[EPG-LCN] Failed to fetch EPG XML from %s: %s", url, e)
+                    logger.warning(
+                        "[EPG-LCN] Failed to fetch EPG XML from %s: %s",
+                        log_url, redact_exception_text(e),
+                    )
                     continue
                 except ET.ParseError as e:
-                    logger.warning("[EPG-LCN] Failed to parse EPG XML from %s: %s", url, e)
+                    logger.warning(
+                        "[EPG-LCN] Failed to parse EPG XML from %s: %s",
+                        log_url, redact_exception_text(e),
+                    )
                     continue
                 except Exception as e:
-                    logger.warning("[EPG-LCN] Error processing EPG XML from %s: %s", url, e)
+                    logger.warning(
+                        "[EPG-LCN] Error processing EPG XML from %s: %s",
+                        log_url, redact_exception_text(e),
+                    )
                     continue
 
         # Not found in any source
@@ -883,7 +906,7 @@ async def get_epg_lcn_by_tvg_id(tvg_id: str):
     except HTTPException:
         raise
     except Exception as e:
-        logger.exception("[EPG-LCN] Error fetching LCN for %s: %s", tvg_id, e)
+        logger.error("[EPG-LCN] Error fetching LCN for %s: %s", tvg_id, redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -993,6 +1016,8 @@ async def get_epg_lcn_batch(request: BatchLCNRequest):
                     url = source.get("url")
                     if not url:
                         continue
+                    # Log only the credential-free form (f88y3.21).
+                    log_url = redact_stored_credentials(url)
 
                     # Stop early if all found for this source group
                     if not remaining:
@@ -1009,7 +1034,7 @@ async def get_epg_lcn_batch(request: BatchLCNRequest):
                             response = await http_client.get(url)
                             response.raise_for_status()
                             content = response.content
-                            logger.info("[EPG-LCN] Batch: Downloaded %s bytes from %s", len(content), url)
+                            logger.info("[EPG-LCN] Batch: Downloaded %s bytes from %s", len(content), log_url)
 
                             if url.endswith('.gz') or response.headers.get('content-encoding') == 'gzip':
                                 try:
@@ -1046,7 +1071,10 @@ async def get_epg_lcn_batch(request: BatchLCNRequest):
                                     if found:
                                         logger.info("[EPG-LCN] Batch: Found %s LCNs in %s (partial)", len(found), source.get('name'))
                                 except Exception as e:
-                                    logger.warning("[EPG-LCN] Batch: Failed to decompress partial %s: %s", url, e)
+                                    logger.warning(
+                                        "[EPG-LCN] Batch: Failed to decompress partial %s: %s",
+                                        log_url, redact_exception_text(e),
+                                    )
                             else:
                                 headers = {"Range": f"bytes=0-{MAX_STREAM_BYTES}"}
                                 response = await http_client.get(url, headers=headers)
@@ -1063,20 +1091,26 @@ async def get_epg_lcn_batch(request: BatchLCNRequest):
                                     logger.info("[EPG-LCN] Batch: Found %s LCNs in %s (partial)", len(found), source.get('name'))
 
                     except httpx.HTTPError as e:
-                        logger.warning("[EPG-LCN] Batch: Failed to fetch %s: %s", url, e)
+                        logger.warning(
+                            "[EPG-LCN] Batch: Failed to fetch %s: %s", log_url, redact_exception_text(e)
+                        )
                         continue
                     except ET.ParseError as e:
-                        logger.warning("[EPG-LCN] Batch: Failed to parse %s: %s", url, e)
+                        logger.warning(
+                            "[EPG-LCN] Batch: Failed to parse %s: %s", log_url, redact_exception_text(e)
+                        )
                         continue
                     except Exception as e:
-                        logger.warning("[EPG-LCN] Batch: Error processing %s: %s", url, e)
+                        logger.warning(
+                            "[EPG-LCN] Batch: Error processing %s: %s", log_url, redact_exception_text(e)
+                        )
                         continue
 
         logger.info("[EPG-LCN] Batch LCN lookup complete: %s/%s found", len(results), len(request.items))
         return {"results": results}
 
     except Exception as e:
-        logger.exception("[EPG-LCN] Batch LCN error: %s", e)
+        logger.error("[EPG-LCN] Batch LCN error: %s", redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -1529,7 +1563,7 @@ async def preview_guide_migration(
     except HTTPException:
         raise
     except Exception as exc:
-        logger.exception("[EPG-MIGRATION] Preview failed: %s", exc)
+        logger.error("[EPG-MIGRATION] Preview failed: %s", redact_exception(exc))
         raise HTTPException(status_code=500, detail="Guide migration preview failed")
 
 
@@ -1596,7 +1630,7 @@ async def apply_guide_migration(
         except Exception as exc:
             job.status = "failed"
             job.error = "Guide migration failed."
-            logger.exception("[EPG-MIGRATION] Job %s failed", batch_id)
+            logger.error("[EPG-MIGRATION] Job %s failed: %s", batch_id, redact_exception(exc))
         finally:
             job.completed_at = time.time()
             if _ACTIVE_GUIDE_MIGRATION_JOB_ID == batch_id:
@@ -1809,11 +1843,12 @@ async def _run_guide_migration(
                         after_value={"epg_data_id": item.target_epg_data_id},
                         batch_id=batch_id,
                     )
-                except Exception:
-                    logger.exception(
+                except Exception as journal_exc:
+                    logger.error(
                         "[EPG-MIGRATION] Journal write raised after channel=%s "
-                        "was already updated",
+                        "was already updated: %s",
                         item.channel_id,
+                        redact_exception(journal_exc),
                     )
                     entry = None
                 if entry is None:
@@ -1829,10 +1864,11 @@ async def _run_guide_migration(
                         {"channel_id": item.channel_id, "status": "updated"}
                     )
                     updated += 1
-            except Exception:
-                logger.exception(
-                    "[EPG-MIGRATION] Channel update failed channel=%s",
+            except Exception as update_exc:
+                logger.error(
+                    "[EPG-MIGRATION] Channel update failed channel=%s: %s",
                     item.channel_id,
+                    redact_exception(update_exc),
                 )
                 results.append({"channel_id": item.channel_id, "status": "failed"})
                 failed += 1
@@ -1869,7 +1905,7 @@ async def _run_guide_migration(
     except HTTPException:
         raise
     except Exception as exc:
-        logger.exception("[EPG-MIGRATION] Apply failed: %s", exc)
+        logger.error("[EPG-MIGRATION] Apply failed: %s", redact_exception(exc))
         raise HTTPException(status_code=500, detail="Guide migration failed")
     finally:
         _GUIDE_MIGRATION_APPLY_LOCK.release()
@@ -1906,7 +1942,9 @@ async def match_channels_to_epg(request: EPGMatchRequest):
     try:
         epg_sources = await client.get_epg_sources()
     except Exception as e:
-        logger.warning("[EPG-MATCH] Failed to fetch EPG sources for priority: %s", e)
+        logger.warning(
+            "[EPG-MATCH] Failed to fetch EPG sources for priority: %s", redact_exception_text(e)
+        )
         epg_sources = []
     source_order = build_source_priority_order(epg_sources)
 
@@ -2085,7 +2123,7 @@ async def match_channels_to_epg(request: EPGMatchRequest):
         return response
 
     except Exception as e:
-        logger.exception("[EPG-MATCH] Failed: %s", e)
+        logger.error("[EPG-MATCH] Failed: %s", redact_exception(e))
         raise HTTPException(status_code=500, detail="EPG matching failed")
 
 
@@ -2117,7 +2155,8 @@ async def audit_epg_duplicates():
             epg_data = await client.get_epg_data()
         except Exception as e:
             logger.warning(
-                "[EPG-AUDIT] Could not fetch EPG data for enrichment: %s", e
+                "[EPG-AUDIT] Could not fetch EPG data for enrichment: %s",
+                redact_exception_text(e),
             )
             epg_data = []
 
@@ -2133,7 +2172,7 @@ async def audit_epg_duplicates():
         return result
 
     except Exception as e:
-        logger.exception("[EPG-AUDIT] Failed: %s", e)
+        logger.error("[EPG-AUDIT] Failed: %s", redact_exception(e))
         raise HTTPException(status_code=500, detail="EPG duplicate audit failed")
 
 
@@ -2204,7 +2243,7 @@ async def link_channel_to_epg(channel_id: int, request: EPGLinkRequest):
     except Exception as e:
         mapped = upstream_http_exception(e)
         if mapped is not None:
-            logger.warning("[EPG-LINK] Link rejected by Dispatcharr: %s", redact_log_diagnostic(str(e)))
+            logger.warning("[EPG-LINK] Link rejected by Dispatcharr: %s", redact_exception_text(e))
             raise mapped
-        logger.exception("[EPG-LINK] Failed to link channel %s: %s", channel_id, e)
+        logger.error("[EPG-LINK] Failed to link channel %s: %s", channel_id, redact_exception(e))
         raise HTTPException(status_code=500, detail="EPG link failed")

@@ -24,6 +24,7 @@ from auth import (
 )
 from auth.dependencies import require_admin_if_enabled
 from database import get_session
+from log_utils import redact_exception
 
 logger = logging.getLogger(__name__)
 
@@ -183,7 +184,7 @@ async def get_alert_method_types(_admin=RequireAdminIfEnabled):
         logger.debug("[ALERTS] Found %s alert method types: %s", len(types), [t['type'] for t in types])
         return types
     except Exception as e:
-        logger.exception("[ALERTS] Failed to fetch alert method types")
+        logger.error("[ALERTS] Failed to fetch alert method types: %s", redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -238,7 +239,7 @@ async def list_alert_methods(_admin=RequireAdminIfEnabled):
         logger.debug("[ALERTS] Found %s alert methods in database", len(methods))
         return [m.to_dict(include_sensitive=False) for m in methods]
     except Exception as e:
-        logger.exception("[ALERTS] Failed to list alert methods")
+        logger.error("[ALERTS] Failed to list alert methods: %s", redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
     finally:
         session.close()
@@ -331,7 +332,7 @@ async def create_alert_method(
     except HTTPException:
         raise
     except Exception as e:
-        logger.exception("[ALERTS] Failed to create alert method")
+        logger.error("[ALERTS] Failed to create alert method: %s", redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
     finally:
         if session:
@@ -380,7 +381,9 @@ async def get_alert_method(
     except HTTPException:
         raise
     except Exception as e:
-        logger.exception("[ALERTS] Failed to get alert method %s", method_id)
+        logger.error(
+            "[ALERTS] Failed to get alert method %s: %s", method_id, redact_exception(e)
+        )
         raise HTTPException(status_code=500, detail="Internal server error")
     finally:
         session.close()
@@ -461,7 +464,9 @@ async def update_alert_method(
     except HTTPException:
         raise
     except Exception as e:
-        logger.exception("[ALERTS] Failed to update alert method %s", method_id)
+        logger.error(
+            "[ALERTS] Failed to update alert method %s: %s", method_id, redact_exception(e)
+        )
         raise HTTPException(status_code=500, detail="Internal server error")
     finally:
         session.close()
@@ -503,7 +508,9 @@ async def delete_alert_method(
     except HTTPException:
         raise
     except Exception as e:
-        logger.exception("[ALERTS] Failed to delete alert method %s", method_id)
+        logger.error(
+            "[ALERTS] Failed to delete alert method %s: %s", method_id, redact_exception(e)
+        )
         raise HTTPException(status_code=500, detail="Internal server error")
     finally:
         session.close()
@@ -562,7 +569,9 @@ async def test_alert_method(
     except HTTPException:
         raise
     except Exception as e:
-        logger.exception("[ALERTS] Failed to test alert method %s", method_id)
+        logger.error(
+            "[ALERTS] Failed to test alert method %s: %s", method_id, redact_exception(e)
+        )
         raise HTTPException(status_code=500, detail="Internal server error")
     finally:
         session.close()

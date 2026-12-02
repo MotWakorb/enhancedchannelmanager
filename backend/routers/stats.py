@@ -22,6 +22,7 @@ from bandwidth_tracker import (
 from cache import get_cache
 from database import get_session
 from dispatcharr_client import get_client, validate_stop_identifier
+from log_utils import redact_exception, redact_exception_text
 from models import SessionTelemetry, UniqueClientConnection, User
 from observability import get_metric
 from routers.streams import _get_stream_channel_index
@@ -662,7 +663,7 @@ async def _enrich_one_source(
         except Exception as exc:  # pragma: no cover — resolver never raises
             logger.debug(
                 "[STATS] %s singular resolver raised for ip=%s stream=%r: %s",
-                source_label.upper(), ip, stream_name, exc,
+                source_label.upper(), ip, stream_name, redact_exception_text(exc),
             )
             single_result = None
         try:
@@ -674,7 +675,7 @@ async def _enrich_one_source(
         except Exception as exc:  # pragma: no cover — resolver never raises
             logger.debug(
                 "[STATS] %s plural resolver raised for ip=%s stream=%r: %s",
-                source_label.upper(), ip, stream_name, exc,
+                source_label.upper(), ip, stream_name, redact_exception_text(exc),
             )
             plural_result = []
 
@@ -892,7 +893,7 @@ async def get_channel_stats():
                         if uid and str(uid) in user_map:
                             c["username"] = user_map[str(uid)]
             except Exception as e:
-                logger.warning("[STATS] Failed to resolve usernames: %s", e)
+                logger.warning("[STATS] Failed to resolve usernames: %s", redact_exception_text(e))
 
         # bd-ox5q8: live stream-identity enrichment for the Active
         # Channels view. Build the snapshot shape ``resolve_active_
@@ -929,7 +930,8 @@ async def get_channel_stats():
                 # bug). Best-effort enrichment: log + degrade gracefully
                 # so the Active Channels view still renders.
                 logger.warning(
-                    "[STATS] live stream-identity resolver raised: %s", e
+                    "[STATS] live stream-identity resolver raised: %s",
+                    redact_exception_text(e),
                 )
                 resolutions = {}
 
@@ -1003,7 +1005,7 @@ async def get_channel_stats():
 
         return result
     except Exception as e:
-        logger.exception("[STATS] Failed to get channel stats")
+        logger.error("[STATS] Failed to get channel stats: %s", redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -1022,7 +1024,9 @@ async def get_channel_stats_detail(channel_id: int):
         logger.debug("[STATS] get_channel_stats_detail for %s completed in %.1fms", channel_id, elapsed_ms)
         return result
     except Exception as e:
-        logger.exception("[STATS] Failed to get channel stats for %s", channel_id)
+        logger.error(
+            "[STATS] Failed to get channel stats for %s: %s", channel_id, redact_exception(e)
+        )
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -1126,12 +1130,15 @@ async def get_system_events(
         try:
             _enrich_system_events_with_usernames(result, db)
         except Exception as enrich_err:
-            logger.warning("[STATS] Failed to enrich system events with usernames: %s", enrich_err)
+            logger.warning(
+                "[STATS] Failed to enrich system events with usernames: %s",
+                redact_exception_text(enrich_err),
+            )
         elapsed_ms = (time.time() - start) * 1000
         logger.debug("[STATS] get_system_events completed in %.1fms", elapsed_ms)
         return result
     except Exception as e:
-        logger.exception("[STATS] Failed to get system events")
+        logger.error("[STATS] Failed to get system events: %s", redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -1152,7 +1159,7 @@ async def stop_channel(channel_id: str):
         logger.info("[STATS] Stopped channel id=%s", channel_id)
         return result
     except Exception as e:
-        logger.exception("[STATS] Failed to stop channel %s", channel_id)
+        logger.error("[STATS] Failed to stop channel %s: %s", channel_id, redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -1173,7 +1180,9 @@ async def stop_client(channel_id: str):
         logger.info("[STATS] Stopped client for channel id=%s", channel_id)
         return result
     except Exception as e:
-        logger.exception("[STATS] Failed to stop client for channel %s", channel_id)
+        logger.error(
+            "[STATS] Failed to stop client for channel %s: %s", channel_id, redact_exception(e)
+        )
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -1184,7 +1193,7 @@ async def get_bandwidth_stats():
     try:
         return BandwidthTracker.get_bandwidth_summary()
     except Exception as e:
-        logger.exception("[STATS] Failed to get bandwidth stats")
+        logger.error("[STATS] Failed to get bandwidth stats: %s", redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -1195,7 +1204,7 @@ async def get_top_watched_channels(limit: int = 10, sort_by: str = "views"):
     try:
         return BandwidthTracker.get_top_watched_channels(limit=limit, sort_by=sort_by)
     except Exception as e:
-        logger.exception("[STATS] Failed to get top watched channels")
+        logger.error("[STATS] Failed to get top watched channels: %s", redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -1218,7 +1227,7 @@ async def get_unique_viewers_summary(days: int = 7, group_by: str = "ip"):
     try:
         return BandwidthTracker.get_unique_viewers_summary(days=days, group_by=group_by)
     except Exception as e:
-        logger.exception("[STATS] Failed to get unique viewers summary")
+        logger.error("[STATS] Failed to get unique viewers summary: %s", redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -1229,7 +1238,7 @@ async def get_channel_bandwidth_stats(days: int = 7, limit: int = 20, sort_by: s
     try:
         return BandwidthTracker.get_channel_bandwidth_stats(days=days, limit=limit, sort_by=sort_by)
     except Exception as e:
-        logger.exception("[STATS] Failed to get channel bandwidth stats")
+        logger.error("[STATS] Failed to get channel bandwidth stats: %s", redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -1247,7 +1256,7 @@ async def get_unique_viewers_by_channel(days: int = 7, limit: int = 20, group_by
     try:
         return BandwidthTracker.get_unique_viewers_by_channel(days=days, limit=limit, group_by=group_by)
     except Exception as e:
-        logger.exception("[STATS] Failed to get unique viewers by channel")
+        logger.error("[STATS] Failed to get unique viewers by channel: %s", redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -1347,7 +1356,7 @@ async def get_watch_history(
         finally:
             session.close()
     except Exception as e:
-        logger.exception("[STATS] Failed to get watch history")
+        logger.error("[STATS] Failed to get watch history: %s", redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -1364,7 +1373,7 @@ async def get_popularity_rankings(limit: int = 50, offset: int = 0):
         from popularity_calculator import PopularityCalculator
         return PopularityCalculator.get_rankings(limit=limit, offset=offset)
     except Exception as e:
-        logger.exception("[STATS] Failed to get popularity rankings")
+        logger.error("[STATS] Failed to get popularity rankings: %s", redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -1381,7 +1390,7 @@ async def get_channel_popularity(channel_id: str):
     except HTTPException:
         raise
     except Exception as e:
-        logger.exception("[STATS] Failed to get channel popularity")
+        logger.error("[STATS] Failed to get channel popularity: %s", redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -1395,7 +1404,7 @@ async def get_trending_channels(direction: str = "up", limit: int = 10):
         from popularity_calculator import PopularityCalculator
         return PopularityCalculator.get_trending_channels(direction=direction, limit=limit)
     except Exception as e:
-        logger.exception("[STATS] Failed to get trending channels")
+        logger.error("[STATS] Failed to get trending channels: %s", redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -1416,7 +1425,7 @@ async def calculate_popularity_scores(
         logger.info("[STATS] Completed popularity calculation for %s days", period_days)
         return result
     except Exception as e:
-        logger.exception("[STATS] Failed to calculate popularity")
+        logger.error("[STATS] Failed to calculate popularity: %s", redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -1609,8 +1618,8 @@ async def get_watch_time_by_user(
         return _build_envelope(data, from_ms=from_ms, to_ms=to_ms, group_by=group_by)
     except HTTPException:
         raise
-    except Exception:
-        logger.exception("[STATS] Failed to get watch-time totals")
+    except Exception as e:
+        logger.error("[STATS] Failed to get watch-time totals: %s", redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -1832,10 +1841,11 @@ def _per_user_breakdown_by_channel(
         return _build_envelope(data, from_ms=from_ms, to_ms=to_ms, group_by="channel")
     except HTTPException:
         raise
-    except Exception:
-        logger.exception(
-            "[STATS] Failed to get per-user watch-time breakdown (source=%s)",
+    except Exception as e:
+        logger.error(
+            "[STATS] Failed to get per-user watch-time breakdown (source=%s): %s",
             source,
+            redact_exception(e),
         )
         raise HTTPException(status_code=500, detail="Internal server error")
 
@@ -2561,8 +2571,8 @@ async def get_providers_buffering(
         )
     except HTTPException:
         raise
-    except Exception:
-        logger.exception("[STATS] Failed to get provider buffering stats")
+    except Exception as e:
+        logger.error("[STATS] Failed to get provider buffering stats: %s", redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -2620,8 +2630,8 @@ async def get_providers_watch_time(
         )
     except HTTPException:
         raise
-    except Exception:
-        logger.exception("[STATS] Failed to get provider watch-time stats")
+    except Exception as e:
+        logger.error("[STATS] Failed to get provider watch-time stats: %s", redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -2742,8 +2752,8 @@ async def get_providers_channel_heatmap(
         )
     except HTTPException:
         raise
-    except Exception:
-        logger.exception("[STATS] Failed to get provider channel-heatmap")
+    except Exception as e:
+        logger.error("[STATS] Failed to get provider channel-heatmap: %s", redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -2824,8 +2834,8 @@ async def get_providers_bitrate(
         )
     except HTTPException:
         raise
-    except Exception:
-        logger.exception("[STATS] Failed to get provider bitrate stats")
+    except Exception as e:
+        logger.error("[STATS] Failed to get provider bitrate stats: %s", redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -2905,10 +2915,10 @@ async def get_provider_stream_usage(bypass_cache: bool = False):
             try:
                 result = await client.get_streams(m3u_account=pid, page_size=1)
                 providers[pid]["total_streams"] = result.get("count", 0) or 0
-            except Exception:
+            except Exception as e:
                 logger.warning(
-                    "[STATS] Failed to fetch stream count for provider %s (%s)",
-                    pid, acc.get("name"), exc_info=True,
+                    "[STATS] Failed to fetch stream count for provider %s (%s): %s",
+                    pid, acc.get("name"), redact_exception(e),
                 )
 
         # Reuse the cached reverse stream->channel index (routers.streams)
@@ -2925,10 +2935,10 @@ async def get_provider_stream_usage(bypass_cache: bool = False):
             batch = assigned_ids[i:i + 100]
             try:
                 stream_details = await client.get_streams_by_ids(batch)
-            except Exception:
+            except Exception as e:
                 logger.warning(
-                    "[STATS] Failed to resolve provider for a stream batch",
-                    exc_info=True,
+                    "[STATS] Failed to resolve provider for a stream batch: %s",
+                    redact_exception(e),
                 )
                 continue
             for s in stream_details:
@@ -2969,6 +2979,6 @@ async def get_provider_stream_usage(bypass_cache: bool = False):
         }
         cache.set(PROVIDER_STREAM_USAGE_CACHE_KEY, envelope)
         return envelope
-    except Exception:
-        logger.exception("[STATS] Failed to get provider stream usage")
+    except Exception as e:
+        logger.error("[STATS] Failed to get provider stream usage: %s", redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
