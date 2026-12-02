@@ -250,7 +250,7 @@ Do **not** use it to force a one-off rename of a single channel. Edit the channe
 1. Settings → Channel Normalization → **Apply to existing channels**.
 2. The modal opens in **dry-run** mode by default. ECM computes the diff and shows one row per channel with a proposed new name.
 
-   ![Apply Normalization to Existing Channels modal with the rule-trace drawer expanded on the first row, showing current_name, proposed name, rules-fired count, and a trace panel explaining the diff cause (in this case Unicode normalization only)](images/normalization/apply-to-channels-dry-run.png)
+   ![Apply Normalization to Existing Channels modal with the rule-trace drawer expanded on the first row, showing the current name, proposed name, rules-fired count, and a trace panel listing each rule that fired with its input and output](images/normalization/apply-to-channels-dry-run.png)
 
 3. For each row you see:
    - `current_name`: what's stored today.

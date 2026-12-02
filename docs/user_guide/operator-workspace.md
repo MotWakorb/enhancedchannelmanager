@@ -124,8 +124,9 @@ page you were reading. Because the sidebar holds the Settings sections while
 you are in Settings, reach another destination by selecting **Back** first.
 
 Links beside a task take you directly to the relevant subsection;
-for example, **Channel default settings** in Channel Manager opens
-`#settings/channel-defaults`. Use those contextual links instead of hunting
+for example, **Channel Pipeline settings** in Channel Pipeline opens
+`#settings/channel-pipeline`, and **M3U digest settings** in M3U Changes opens
+`#settings/m3u-digest`. Use those contextual links instead of hunting
 through every Settings section.
 
 Each section names itself in the page header rather than repeating a heading

@@ -215,6 +215,14 @@ async function openDeterministicOperatorShell(page: Page) {
     status: 204,
     body: '',
   }))
+  // Without this the review queue request reaches the backend-less preview
+  // server, fails, and opens "Profile conflict review" over the workspace
+  // (blocking clicks and adding a second banner landmark).
+  await page.route(/\/api\/profile-conflict-reviews(?:\/|\?|$)/, (route) => route.fulfill({
+    status: 200,
+    contentType: 'application/json',
+    body: JSON.stringify({ reviews: [], total: 0 }),
+  }))
 
   await page.goto('/', { waitUntil: 'domcontentloaded' })
   await Promise.all([authStatusFulfilled, setupStatusFulfilled])

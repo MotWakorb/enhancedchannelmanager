@@ -56,8 +56,9 @@ available to match against, not ECM channels you've created yet.
 Most providers organize streams into groups (Sports, News, Movies, and so
 on). You rarely want every group synced.
 
-1. Back on **M3U Manager**, find your account's row and click the **Manage
-   Groups** (folder) icon.
+1. Back on **M3U Manager**, find your account's row, open its **More
+   actions** (three-dot) menu at the end of the row, and choose **Manage
+   Groups**.
 2. In the **Manage Groups** modal, toggle **Enabled** per group. Turn off any
    placeholder or unwanted groups (a provider's `Default Group` is a common
    one to leave off).
@@ -88,7 +89,7 @@ step whenever you want to re-sync later without touching group selection:
 click the **Refresh account** (circular arrow) icon on the account's row at
 any time to pull the latest stream list from your provider.
 
-![M3U Accounts table row after a refresh, showing an updated stream-processing summary, a reduced groups count, and a fresh Last Updated timestamp](../../images/user_guide/getting-started/6-refresh-m3u.png)
+![M3U Accounts table after a refresh, with the Ready status, a reduced groups count on the new account's row, and a fresh Last Updated timestamp](../../images/user_guide/getting-started/6-refresh-m3u.png)
 
 **Result:** **Last Updated** advances to the refresh time. The row itself
 doesn't print how many streams were created, updated, or removed; hover the
@@ -117,7 +118,8 @@ re-login, so you shouldn't need to reselect it each time you come back.
 4. Enter a **Channel Name** and a **Starting Channel Number**. Pick a
    number range you know is unused (check the existing channel list first).
    You can also set the **Channel Group** right here if the group already
-   exists.
+   exists: expand the **Channel Group** section of the dialog and pick it
+   under **Select existing group**.
 5. Click **Create Channel**. Repeat for each channel you want.
 
 ![Channel Manager with Edit Mode just enabled, showing the new Create new channel and Create new channel group icons in the toolbar](../../images/user_guide/getting-started/7-edit-mode-on.png)
@@ -169,7 +171,8 @@ actually wires a channel up to content.
    each channel.
 4. When you're done creating channels, groups, and stream assignments,
    click **Done** next to Edit Mode. ECM shows a summary of everything
-   that's staged (for example, "3 new channels created"). Click **Apply
+   that's staged (for example, "1 stream added", "3 new channels created"
+   and "2 new groups created"). Click **Apply
    All** to push it all to Dispatcharr in one commit, **Keep Editing** to
    go back, or **Discard** to throw the staged changes away.
 
