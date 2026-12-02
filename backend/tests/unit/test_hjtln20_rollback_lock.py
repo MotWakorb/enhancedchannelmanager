@@ -10,7 +10,8 @@ channel numbers to Dispatcharr at the same time.
 A rollback or snapshot restore now claims its execution first. A second
 attempt on the same execution, while the first is still running, is refused
 before it reads anything or writes to Dispatcharr; the routes answer it with
-HTTP 409. Rollbacks of different executions do not wait for each other.
+HTTP 409. Since bead hjtln.26, a revert of a different execution is refused
+too, with its own 409.
 
 These tests go through the real ``rollback_execution`` and
 ``restore_snapshot`` against the test database. Only Dispatcharr is faked,
@@ -342,10 +343,13 @@ class TestTheFirstAttemptsMarksSurvive:
         assert _stored_marks(db, execution_id) == {7: True, 8: True, 9: False}
 
 
-class TestDifferentRunsDoNotWaitForEachOther:
+class TestARollbackOfAnotherRunWaits:
+    """Contract changed by bead hjtln.26 (pipeline-wide mutex): reverts of
+    different executions used to run side by side; now the second is refused
+    with its own 409 and retried after the first finishes."""
 
     @pytest.mark.asyncio
-    async def test_a_rollback_of_another_run_finishes_while_the_first_is_held(self, db):
+    async def test_a_rollback_of_another_run_is_refused_while_the_first_is_held(self, db):
         held_run = _renumbered_run(db)
         other_run = _record_run(db, modified=[_number_record(8, 60, 2002)])
         client = NumberedDispatcharr({7: [], 8: [], 900: []}, existing_streams=set(),
@@ -359,13 +363,17 @@ class TestDifferentRunsDoNotWaitForEachOther:
 
         other = await asyncio.wait_for(engine.rollback_execution(other_run), WAIT)
 
-        assert other["success"] is True
-        assert client.numbers[8] == 60
-        assert _status(db, other_run) == "rolled_back"
+        assert other["success"] is False
+        assert other["other_revert_in_progress"] is True
+        assert client.numbers[8] == 2002
+        assert _status(db, other_run) == "completed"
         assert not first.done()
 
         gate.release[0].set()
         assert (await asyncio.wait_for(first, WAIT))["success"] is True
+        retry = await asyncio.wait_for(engine.rollback_execution(other_run), WAIT)
+        assert retry["success"] is True
+        assert client.numbers[8] == 60
 
 
 class TestTheClaimIsReleased:
