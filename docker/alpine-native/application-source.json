@@ -476,6 +476,12 @@
     },
     {
       "executable": false,
+      "path": "backend/alembic/versions/20261201_1200_0058_stream_download_throughput.py",
+      "sha256": "4bd1f795e424a3b826c9a5a969c5ef5ac277b40b72dc63addbb01a750e3d77ea",
+      "type": "file"
+    },
+    {
+      "executable": false,
       "path": "backend/alert_methods.py",
       "sha256": "bdae214c661d75bfdff9b9b5504fe0418a0001609a85ab6cb4400f272f38552a",
       "type": "file"
@@ -627,13 +633,13 @@
     {
       "executable": false,
       "path": "backend/channel_pipeline_engine.py",
-      "sha256": "beb6efb4316cd265ce35434df2a1b5f5c4d82a77c55124d855bd5e3144ba4954",
+      "sha256": "ae0993b84348bdd06a9f9751eedb894e41711537f7814e4afcb3fe8a4f41f33d",
       "type": "file"
     },
     {
       "executable": false,
       "path": "backend/channel_pipeline_evaluator.py",
-      "sha256": "e8d14d32f64626fa584cc3db7915486648fdd02f19729afc944fcf25f46985e7",
+      "sha256": "bf5b4f6afe1f03a3a1d2cdce7927eb9e063e15d7db052a69b0f45dcf91709327",
       "type": "file"
     },
     {
@@ -1032,13 +1038,19 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "3b48a19fae5fa0491e7a2a154bfbb33149af514425b3c0548a946a320e11f8c7",
+      "sha256": "46fb42c87eff30f38c7f71629f27fafd52abebf34f3aec47fbb84e35f5c0e85b",
       "type": "file"
     },
     {
       "executable": false,
       "path": "backend/match_fold.py",
       "sha256": "3bbd9c8518445f786c614c058e1f1fa591a3a12ba2f1aec863ee7df902969e01",
+      "type": "file"
+    },
+    {
+      "executable": false,
+      "path": "backend/media_bitrate.py",
+      "sha256": "71a6a080cd8bf23ac7f5cdcd6e7c2740dae4ce14cda16dd35c61707cc8b9e2ba",
       "type": "file"
     },
     {
@@ -1050,7 +1062,7 @@
     {
       "executable": false,
       "path": "backend/models.py",
-      "sha256": "224f59b354df723d7bbef405c72a56acd28c6e612acbea13be0e75002e9532ee",
+      "sha256": "7efb6b17191c3ff6b1ac5941cfdae357f78d32a6449e6e50fc8b2647f1c7b9e8",
       "type": "file"
     },
     {
@@ -1176,7 +1188,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "0aa41dbcabe3ab69e86d40b21d04467aa3d05d8b4d9313da16eeb1e550c80a9d",
+      "sha256": "c0088ffa0a427cf67e32aba9406e8af3098ba2a8afc58305ab889c309ed63ff4",
       "type": "file"
     },
     {
@@ -1194,7 +1206,7 @@
     {
       "executable": false,
       "path": "backend/routers/channel_pipeline.py",
-      "sha256": "95467d4016034fa0780935f002cf0e5db9caf2d6955ff4e7404d07e41adf5af3",
+      "sha256": "e3665f5c52e8d73ada0fc87ea62aa2b01dca9516b52f8025ab592a2f1bcca411",
       "type": "file"
     },
     {
@@ -1572,7 +1584,7 @@
     {
       "executable": false,
       "path": "backend/smart_sort_evaluator.py",
-      "sha256": "3a85f5088e4c255916c36ff8b14112b57912631ed32e06bd94fc82c004b28d8a",
+      "sha256": "e822467fb4fe37c25b27f8d8d74428ff19ad1d13b46e61a0e6daab2a42a9568f",
       "type": "file"
     },
     {
@@ -1584,7 +1596,7 @@
     {
       "executable": false,
       "path": "backend/stream_prober.py",
-      "sha256": "baab94455571e1ff175f6a0dc1d3f669494e5da0361aac48c5a6a69e5ce430a9",
+      "sha256": "2e437b3801e4cffd01fc5bcfef0e79fb10cd242b31eceec968f97a775f374641",
       "type": "file"
     },
     {
@@ -1626,7 +1638,7 @@
     {
       "executable": false,
       "path": "backend/tasks/channel_pipeline.py",
-      "sha256": "c8648cba1b222e924470a824adb19e0fff655c5a4595fc0d692a39c012074b93",
+      "sha256": "5c59c7ab697c40de934da76f2a136a999e379d9035a84d8a322989145a0cf46b",
       "type": "file"
     },
     {
@@ -1842,7 +1854,7 @@
     {
       "executable": false,
       "path": "backend/tls/subprocess_proxy.py",
-      "sha256": "a383a39746b68f579bcdcba401aed9b8c9f18ee62d9e367fc301cb8cd01300e1",
+      "sha256": "6c6c9b55bf6129422c964d888f75704dadf3e6f33cffe9a8d0dd80cd17241eff",
       "type": "file"
     },
     {
@@ -1884,7 +1896,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "0575cbf15f6610b0a1ccb358ba6faa021219b9ecaf271a4654c324cf5a290737",
+      "sha256": "5c7689517cbd9eba899c8d0925ba1e4b6dd0672bf2a740ffc2afc2408824c573",
       "type": "file"
     },
     {
@@ -6673,6 +6685,12 @@
     },
     {
       "executable": false,
+      "path": "mcp-server/tests/test_hjtln26_revert_run_mutex_messages.py",
+      "sha256": "588343e0f8870f76fd5f09618a7ae7936f5a5f635b6e17ef83ca7e51011ecd00",
+      "type": "file"
+    },
+    {
+      "executable": false,
       "path": "mcp-server/tests/test_hjtln7_journal_residue_note.py",
       "sha256": "40f6e5f582160ebe5bb3ddffb97ddb1b9638b429249421546fff8bd3ae638f96",
       "type": "file"
@@ -6932,7 +6950,7 @@
     {
       "executable": false,
       "path": "mcp-server/tools/channel_pipeline.py",
-      "sha256": "834e93882acca16670ef18d6ef425187da6d0d172238ee0d5ad1c18f0e97df00",
+      "sha256": "fbbbfaed5d94a95a5c01e144afb7d4dfb057da7aa3f82ba22675812c6b2b8558",
       "type": "file"
     },
     {
@@ -8719,5 +8737,36 @@
     "previous_manifest_sha256": "766ed83aa7ec882c0deddea4a0942f1efc892ab1e9d58be0596500ce677226fc",
     "scope": "Log redaction, Channel Pipeline run failure handling and HTTPS forwarding (enhancedchannelmanager-f88y3.16 slice C1, enhancedchannelmanager-f88y3.24, enhancedchannelmanager-hjtln.23, enhancedchannelmanager-hjtln.25, enhancedchannelmanager-hjtln.27, enhancedchannelmanager-f88y3.23): startup, the stream prober, the bandwidth tracker, the pipeline executor, the Jellyfin and Plex clients and the Discord alert method no longer log raw exception text or credential URLs, and the log scrubber masks Xtream Codes credentials in more URL shapes (backend/log_utils.py, backend/alert_methods_discord.py, backend/bandwidth_tracker.py, backend/channel_pipeline_executor.py, backend/jellyfin_client.py, backend/plex_client.py, backend/stream_prober.py, backend/main.py, backend/discord_markdown.py, backend/routers/settings.py), a Channel Pipeline run that fails or is cancelled no longer stays running and a planned-run commit is exempt from the request timeout (backend/channel_pipeline_engine.py, backend/routers/channel_pipeline.py, backend/services/pipeline_write_plan.py, backend/main.py, frontend/src/components/channelPipeline/ChannelPipelineTab.tsx, frontend/src/hooks/useChannelPipelineExecution.ts), the MCP rollback tool can roll back a run that has a pre-run snapshot (mcp-server/tools/channel_pipeline.py, mcp-server/_endpoint_contracts.py), and the HTTPS forwarding allowlist runs every id spelling and the planned run in the main process while ignoring client forwarding headers (backend/tls/subprocess_proxy.py); the version touchpoints move; the added files are MCP tests; the backend tests, the CHANGELOG, the docs and the SBOM are outside the inventoried trees or unaffected.",
     "version": "0.18.2-0138"
+  },
+  "probe_accuracy_and_mutex_update": {
+    "added_files": [
+      "backend/alembic/versions/20261201_1200_0058_stream_download_throughput.py",
+      "backend/media_bitrate.py",
+      "mcp-server/tests/test_hjtln26_revert_run_mutex_messages.py"
+    ],
+    "base_commit": "115be481a626dabdb4ff131a71769d28c40edddb",
+    "beads": [
+      "enhancedchannelmanager-0m06f.6.3",
+      "enhancedchannelmanager-0m06f.6.4",
+      "enhancedchannelmanager-hjtln.26",
+      "enhancedchannelmanager-hjtln.28"
+    ],
+    "changed_files": {
+      "backend/channel_pipeline_engine.py": "beb6efb4316cd265ce35434df2a1b5f5c4d82a77c55124d855bd5e3144ba4954",
+      "backend/channel_pipeline_evaluator.py": "e8d14d32f64626fa584cc3db7915486648fdd02f19729afc944fcf25f46985e7",
+      "backend/main.py": "3b48a19fae5fa0491e7a2a154bfbb33149af514425b3c0548a946a320e11f8c7",
+      "backend/models.py": "224f59b354df723d7bbef405c72a56acd28c6e612acbea13be0e75002e9532ee",
+      "backend/routers/backup.py": "0aa41dbcabe3ab69e86d40b21d04467aa3d05d8b4d9313da16eeb1e550c80a9d",
+      "backend/routers/channel_pipeline.py": "95467d4016034fa0780935f002cf0e5db9caf2d6955ff4e7404d07e41adf5af3",
+      "backend/smart_sort_evaluator.py": "3a85f5088e4c255916c36ff8b14112b57912631ed32e06bd94fc82c004b28d8a",
+      "backend/stream_prober.py": "baab94455571e1ff175f6a0dc1d3f669494e5da0361aac48c5a6a69e5ce430a9",
+      "backend/tasks/channel_pipeline.py": "c8648cba1b222e924470a824adb19e0fff655c5a4595fc0d692a39c012074b93",
+      "backend/tls/subprocess_proxy.py": "a383a39746b68f579bcdcba401aed9b8c9f18ee62d9e367fc301cb8cd01300e1",
+      "frontend/package.json": "0575cbf15f6610b0a1ccb358ba6faa021219b9ecaf271a4654c324cf5a290737",
+      "mcp-server/tools/channel_pipeline.py": "834e93882acca16670ef18d6ef425187da6d0d172238ee0d5ad1c18f0e97df00"
+    },
+    "previous_manifest_sha256": "15807020044f383c7a57348c381595216c6d46c9a93658d552cf4e948bff26bc",
+    "scope": "Probe accuracy and the Channel Pipeline revert/run mutex (enhancedchannelmanager-0m06f.6.3, enhancedchannelmanager-0m06f.6.4, enhancedchannelmanager-hjtln.26, enhancedchannelmanager-hjtln.28 part 1): stream probes store the measured average frame rate and a bitrate measured in media time, recorded in a new nullable column with migration 0058 and a new bitrate helper that Smart Sort reads (backend/stream_prober.py, backend/media_bitrate.py, backend/models.py, backend/alembic/versions/20261201_1200_0058_stream_download_throughput.py, backend/smart_sort_evaluator.py, backend/channel_pipeline_evaluator.py), a Channel Pipeline rollback or restore and a pipeline run can no longer overlap, with a pipeline-wide lock and 409 refusals (backend/channel_pipeline_engine.py, backend/routers/channel_pipeline.py, backend/tasks/channel_pipeline.py, mcp-server/tools/channel_pipeline.py), and the HTTPS forwarding allowlist runs /run-selected in the main process (backend/tls/subprocess_proxy.py); the version touchpoints move; the added files are the bitrate helper, the migration and an MCP test; the backend tests, the CHANGELOG, the docs and the SBOM are outside the inventoried trees or unaffected.",
+    "version": "0.18.2-0139"
   }
 }
