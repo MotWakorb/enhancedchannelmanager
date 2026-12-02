@@ -369,6 +369,47 @@ PROBE_ACCURACY_AND_MUTEX_CHANGED_FILES = frozenset(
 )
 
 
+DOCS_SCREENSHOTS_CHANGED_FILES = frozenset(VERSION_TOUCHPOINTS)
+
+
+def _before_docs_screenshots(manifest):
+    key = "docs_screenshots_update"
+    update = manifest[key]
+    assert update["base_commit"] == "fd125aeeb01aba51b92a924adbf67abeee2fd651"
+    assert update["beads"] == ["enhancedchannelmanager-gk4d0"]
+    assert update["version"] == "0.18.2-0142"
+    assert update["previous_manifest_sha256"] == (
+        "ef443cfb723c8a3111d4534f45e70c96c399e39dca8e5d811427c554dd8f5d27"
+    )
+    assert update["added_files"] == []
+    assert set(update["changed_files"]) == DOCS_SCREENSHOTS_CHANGED_FILES
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        if row["path"] in update["added_files"]:
+            continue
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1164
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_docs_screenshots_update_preserves_exact_prior_manifest(verifier):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_docs_screenshots(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert result["docs_screenshots_update"] == manifest["docs_screenshots_update"]
+
+
 ALERT_WEBHOOK_AND_DOCS_CHANGED_FILES = frozenset(
     {
         *VERSION_TOUCHPOINTS,
@@ -388,6 +429,7 @@ ALERT_WEBHOOK_AND_DOCS_CHANGED_FILES = frozenset(
 
 
 def _before_alert_webhook_and_docs(manifest):
+    manifest = _before_docs_screenshots(manifest)
     key = "alert_webhook_and_docs_update"
     update = manifest[key]
     assert update["base_commit"] == "b62c0c0ecfdd34e3edf91fa3012f60bafe59ce5c"

@@ -1044,7 +1044,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "4bf127a6082d082a79809ffd87075791816e014891694b81d339e8586c21f9d1",
+      "sha256": "4b95f36f62157a27fa7a21ad71c910a0b12e201ac9066cfd9ae68fbd9b87d6ed",
       "type": "file"
     },
     {
@@ -1194,7 +1194,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "4c96aab1856de2d14334f2e8976b022449dbab30af8749bec3b0ca4dc55f06a5",
+      "sha256": "11b1454ecfda7c6337a90a838451cee29f160f0f042d416b297f817aba9ee7a6",
       "type": "file"
     },
     {
@@ -1902,7 +1902,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "6633effe03a1ee65f3a919a575e1cb1e5641bf351e216cf7c8c05cb121dd1f61",
+      "sha256": "c940b582a2a8adbd108ec9d36cc488899e4f68a9c3637697aebc21e8429ce106",
       "type": "file"
     },
     {
@@ -8837,5 +8837,20 @@
     "previous_manifest_sha256": "3d202d49c88dc78c3e4bb87750f1a7f273a98c4ca4795b7869b4f8cb02384908",
     "scope": "Generic JSON webhook alert method (enhancedchannelmanager-8hatb, #1026 part 2): a new webhook alert method type that posts an ecm.alert.v1 JSON document to any HTTP receiver (backend/alert_methods_webhook.py added; backend/alert_methods.py, backend/models.py, backend/routers/alert_methods.py, backend/services/notification_service.py, backend/credential_sentinel.py and backend/dbas/importers/alert_methods.py carry it through dispatch, the API, credential masking and backup restore; frontend/src/components/settings/AlertMethodModal.css, AlertMethodModal.tsx and AlertMethodsSection.tsx add the settings UI, with two changed frontend tests); the Event Sync screenshots recapture (enhancedchannelmanager-qguc7) is documentation, images and an e2e spec outside the inventoried trees; the version touchpoints move; the backend tests, the CHANGELOG, the docs and the SBOM are outside the inventoried trees or unaffected.",
     "version": "0.18.2-0141"
+  },
+  "docs_screenshots_update": {
+    "added_files": [],
+    "base_commit": "fd125aeeb01aba51b92a924adbf67abeee2fd651",
+    "beads": [
+      "enhancedchannelmanager-gk4d0"
+    ],
+    "changed_files": {
+      "backend/main.py": "4bf127a6082d082a79809ffd87075791816e014891694b81d339e8586c21f9d1",
+      "backend/routers/backup.py": "4c96aab1856de2d14334f2e8976b022449dbab30af8749bec3b0ca4dc55f06a5",
+      "frontend/package.json": "6633effe03a1ee65f3a919a575e1cb1e5641bf351e216cf7c8c05cb121dd1f61"
+    },
+    "previous_manifest_sha256": "ef443cfb723c8a3111d4534f45e70c96c399e39dca8e5d811427c554dd8f5d27",
+    "scope": "Getting Started, Normalization and Operator Workspace user guide screenshots recaptured against the current UI (enhancedchannelmanager-gk4d0): the images, the docs pages, the e2e capture specs and fixture, the root package.json capture scripts and the CHANGELOG are all outside the inventoried trees (backend, frontend, mcp-server); only the three version touchpoints move, and nothing is added.",
+    "version": "0.18.2-0142"
   }
 }
