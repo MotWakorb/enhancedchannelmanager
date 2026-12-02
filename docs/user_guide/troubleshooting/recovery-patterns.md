@@ -49,8 +49,9 @@ current browser session.
 
 The visible toolbar carrying these controls, along with **Create checkpoint** and
 a **Checkpoints** list you can revert to, appears **only while Edit Mode is on**.
-Outside Edit Mode the history still works, but only through the keyboard
-shortcuts.
+There, Undo, Redo and reverting to a checkpoint all act on your staged changes
+and send nothing to Dispatcharr until **Apply All**. Outside Edit Mode the
+history still works, but only through the keyboard shortcuts.
 
 Two limits matter:
 
