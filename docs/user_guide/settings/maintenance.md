@@ -99,6 +99,76 @@ it still feeds the Framerate sort and the Low FPS flag. To refresh:
 A scheduled Stream Probe also refreshes each stream it probes. Streams it
 does not reach keep their old values.
 
+### What the probed bitrate means
+
+ECM measures bitrate in media time: the bytes of a sample divided by
+the playback time they carry, read from the stream's own MPEG-TS
+timestamps (video DTS). How fast the provider sends those bytes does not
+change the result. Many IPTV providers send several seconds of buffered
+video at full link speed when a client connects, and ECM used to divide
+bytes by wall-clock time, so that burst read as extra bitrate. One
+report measured the inflation at +6% to +90% at the default 10-second
+sample, with the largest errors on the providers that burst most.
+
+A probe stores three numbers, all in bits per second:
+
+| Field | Shown as | Meaning |
+| --- | --- | --- |
+| `video_bitrate` | The stream's bitrate badge; Smart Sort **Bitrate**; the Low Bitrate check | Video elementary-stream bytes divided by the video timestamp span. Audio and container overhead are excluded. |
+| `bitrate` | Smart Sort **Bitrate** when there is no video bitrate | Every transport-stream byte (video, audio, headers, padding) divided by the same span. This is what a client must download per second of playback. |
+| `download_throughput_bps` | API only | Bytes received divided by wall-clock seconds from the first byte to the end of the sample. It includes any connect burst, so it describes delivery, not the stream. Nothing sorts or classifies on it. |
+
+How the sample is taken:
+
+- The bitrate sample uses one connection, as before. The ffprobe metadata
+  read before it uses its own. **Bitrate measurement duration**
+  sets both the media target and a wall-clock limit. ECM stops reading
+  when it has that many seconds of media, or when that many seconds have
+  passed since the request started, whichever comes first. A provider
+  that bursts is released early. A slow provider is cut off on time.
+- The measured span runs from keyframe to keyframe when possible, so one
+  large keyframe at either edge does not skew a short sample.
+- Timestamp jumps (a backward step, or a forward step of more than one
+  second) are discontinuities. The bytes and time across a jump are left
+  out, and measurement continues after it. The 33-bit timestamp rollover
+  is handled.
+- With less than 5 seconds of media (or less than the configured duration,
+  if that is shorter), ECM stores no measured bitrate.
+
+Limitations:
+
+- **MPEG-TS only.** HLS playlists, MP4, FLV and other containers carry no
+  transport-stream timestamps that ECM reads. For these, ECM stores
+  ffprobe's bitrate metadata when there is any, and otherwise none. ECM
+  no longer stores the download rate of a playlist file as the stream's
+  bitrate.
+- **One sample is one window.** A variable-bitrate stream legitimately
+  varies from one 10-second window to the next. A probe reports the
+  window it saw, not a long-run average, so a near tie between two
+  streams can still swap places between probes.
+- **Packets lost in transit** cost at most their own bytes. A stream
+  whose timestamps are missing or unusable gets no measured bitrate.
+
+### Refresh bitrates stored by an older ECM
+
+Bitrates that an older ECM stored are the burst-inflated wall-clock
+figure. They are not recalculated automatically. Each stream keeps its
+old value until it is probed again, and until then the old value still
+feeds Smart Sort and is shown on the stream. The steps are the same as
+in [Refresh frame rates stored by an older
+ECM](#refresh-frame-rates-stored-by-an-older-ecm). Run the Stream Probe
+task, or probe the affected streams. Then run Smart Sort again, unless
+automatic reordering after a probe is on. After a re-probe,
+`GET /api/stream-stats/{stream_id}` shows `download_throughput_bps` next
+to the media bitrates. A throughput far above `bitrate` means that
+provider bursts on connect.
+
+A successful probe replaces both stored bitrates. If the new probe
+cannot measure media time and ffprobe reports no bitrate either, the
+stored bitrate becomes empty. The old wall-clock value is not kept.
+The **Low Bitrate** flag of a stream is reclassified only when that
+stream is probed again.
+
 ### Recover from a stuck probe
 
 1. Go to **Settings → Maintenance**.

@@ -33,6 +33,7 @@ from security.stream_outbound import (
 )
 
 from database import get_session
+from media_bitrate import BitrateSample, TsMediaBitrateEstimator
 from models import StreamStats
 from resdet_lock import RESDET_PIPELINE_LOCK_PATH, ResdetLockError, ResdetPipelineLock
 from stream_user_agent import StreamUserAgentError, StreamUserAgentResolver
@@ -142,6 +143,12 @@ def operator_safe_detail(exc: BaseException) -> Optional[str]:
 # Default configuration
 DEFAULT_PROBE_TIMEOUT = 30  # seconds
 BITRATE_SAMPLE_DURATION = 8  # seconds to sample stream for bitrate measurement
+# GH-1029: a media-time bitrate needs at least this much media (or the whole
+# configured sample, if shorter). The reporter found 3 s of media within 8% of
+# truth on 9 of 10 streams but -51% on the tenth.
+MIN_BITRATE_MEDIA_SECONDS = 5.0
+# Shortest first-byte-to-end window for which download throughput is reported.
+MIN_THROUGHPUT_WINDOW_SECONDS = 0.5
 
 # Restrict ffprobe/ffmpeg to safe network protocols only — blocks file://, data://,
 # concat:, subfile:, etc. URLs fed to these invocations come from Dispatcharr stream
@@ -533,6 +540,9 @@ class StreamProber:
         self._resdet_lock_path = _resdet_lock_path
         self.user_timezone = user_timezone
         self.bitrate_sample_duration = bitrate_sample_duration
+        # Wall clock for the bitrate sample's time cap and throughput figure.
+        # Monotonic so a system clock step cannot stretch or cut a sample.
+        self._bitrate_clock: Callable[[], float] = time.monotonic
         self.parallel_probing_enabled = parallel_probing_enabled
         self.max_concurrent_probes = max(1, min(16, max_concurrent_probes))  # Clamp to 1-16
         self.profile_distribution_strategy = profile_distribution_strategy
@@ -2151,18 +2161,31 @@ class StreamProber:
         if required_size > RESDET_FRAME_MAX_BYTES or len(frame_data) != required_size:
             raise ResolutionDetectionError("resdet returned an invalid frame")
 
-    async def _measure_stream_bitrate(self, url: str, *, user_agent: str | None = None) -> Optional[int]:
-        """
-        Measure actual stream bitrate by downloading data for a few seconds.
-        This is how Dispatcharr gets real bitrate - by measuring throughput.
+    async def _measure_stream_bitrate(
+        self, url: str, *, user_agent: str | None = None
+    ) -> Optional[BitrateSample]:
+        """Sample the stream on one connection and measure its media-time bitrate.
 
-        Returns bitrate in bits per second, or None if measurement fails.
+        GH-1029: the bitrate is MPEG-TS bytes over the media time (video DTS
+        span) they carry, so a provider's connect burst or slow start cannot
+        move it (see ``media_bitrate``). The connection closes as soon as
+        ``bitrate_sample_duration`` seconds of media have arrived, and never
+        later than ``bitrate_sample_duration`` wall seconds after the request
+        started; a bursting provider is released early, a slow one is cut off
+        on time with whatever media arrived. Wall-clock delivery rate is kept
+        only as ``download_throughput_bps``.
+
+        Returns None if the request fails; otherwise a sample whose media
+        fields are None when the bytes carried no usable MPEG-TS timestamps.
         """
         try:
             logger.debug("[STREAM-PROBE] Starting bitrate measurement for %ss...", self.bitrate_sample_duration)
 
-            bytes_downloaded = 0
-            start_time = time.time()
+            estimator = TsMediaBitrateEstimator()
+            bytes_received = 0
+            clock = self._bitrate_clock
+            started = clock()
+            first_byte_at = None
 
             # Stream download with timeout (all four parameters required by httpx.Timeout)
             timeout = httpx.Timeout(
@@ -2183,25 +2206,46 @@ class StreamProber:
             ) as response:
                 response.raise_for_status()
 
-                # Download stream data for the sample duration
                 async for chunk in response.aiter_bytes(chunk_size=65536):  # 64KB chunks
-                    bytes_downloaded += len(chunk)
-                    elapsed = time.time() - start_time
-
-                    # Stop after sample duration
-                    if elapsed >= self.bitrate_sample_duration:
+                    now = clock()
+                    if first_byte_at is None:
+                        first_byte_at = now
+                    bytes_received += len(chunk)
+                    estimator.feed(chunk)
+                    if (
+                        estimator.media_seconds >= self.bitrate_sample_duration
+                        or now - started >= self.bitrate_sample_duration
+                    ):
                         break
 
-            elapsed = time.time() - start_time
-
-            # Calculate bitrate (bits per second)
-            if elapsed > 0:
-                bitrate_bps = int((bytes_downloaded * 8) / elapsed)
-                logger.info("[STREAM-PROBE] Measured bitrate: %d bytes in %.2fs = %d bps (%.2f Mbps)", bytes_downloaded, elapsed, bitrate_bps, bitrate_bps/1000000)
-                return bitrate_bps
+            finished = clock()
+            media = estimator.result(
+                min_media_seconds=min(MIN_BITRATE_MEDIA_SECONDS, self.bitrate_sample_duration)
+            )
+            throughput = None
+            if first_byte_at is not None and finished - first_byte_at >= MIN_THROUGHPUT_WINDOW_SECONDS:
+                throughput = int(bytes_received * 8 / (finished - first_byte_at))
+            sample = BitrateSample(
+                video_bps=media.video_bps if media else None,
+                total_bps=media.total_bps if media else None,
+                download_throughput_bps=throughput,
+                media_seconds=media.media_seconds if media else None,
+            )
+            if media:
+                logger.info(
+                    "[STREAM-PROBE] Measured media bitrate over %.2fs of media "
+                    "(%d segment(s), keyframe-aligned=%s): video %d bps, total %d bps; "
+                    "download throughput %s bps",
+                    media.media_seconds, media.segments, media.keyframe_aligned,
+                    media.video_bps, media.total_bps, throughput,
+                )
             else:
-                logger.warning("[STREAM-PROBE] Bitrate measurement: elapsed time is zero")
-                return None
+                logger.info(
+                    "[STREAM-PROBE] No media-time bitrate (%d bytes, no usable MPEG-TS "
+                    "timestamps over %.2fs of media); download throughput %s bps",
+                    bytes_received, estimator.media_seconds, throughput,
+                )
+            return sample
 
         except httpx.HTTPStatusError as e:
             logger.warning("[STREAM-PROBE] HTTP error during bitrate measurement: %s", e.response.status_code)
@@ -2348,10 +2392,19 @@ class StreamProber:
         ffprobe_data: Optional[dict],
         status: str,
         error_message: Optional[str],
-        measured_bitrate: Optional[int] = None,
+        measured_bitrate: Optional[BitrateSample] = None,
         is_black_screen: Optional[bool] = None,
     ) -> dict:
-        """Parse ffprobe output and save to database."""
+        """Parse ffprobe output and save to database.
+
+        On success, ``video_bitrate`` and ``bitrate`` come only from this
+        probe: the measured media-time sample first, then ffprobe metadata,
+        else None. A value from an earlier probe is never carried forward,
+        so a re-probe always replaces an old wall-clock figure (GH-1029).
+        Failed and timed-out probes leave stored measurements untouched.
+        """
+        if measured_bitrate is not None and not isinstance(measured_bitrate, BitrateSample):
+            raise TypeError("measured_bitrate must be a BitrateSample or None")
         session = get_session()
         try:
             # Get or create stats record
@@ -2383,6 +2436,13 @@ class StreamProber:
                 if self.black_screen_detection_enabled and is_black_screen is not None:
                     stats.is_black_screen = is_black_screen
 
+            if status == "success":
+                stats.video_bitrate = None
+                stats.bitrate = None
+                stats.download_throughput_bps = (
+                    measured_bitrate.download_throughput_bps if measured_bitrate else None
+                )
+
             if ffprobe_data and status == "success":
                 self._parse_ffprobe_data(stats, ffprobe_data)
 
@@ -2398,15 +2458,23 @@ class StreamProber:
             elif status == "success":
                 stats.is_low_fps = False
 
+            measured_video_bps = measured_bitrate.video_bps if measured_bitrate else None
             stats.is_low_bitrate = (
                 status == "success"
-                and self._is_low_bitrate(ffprobe_data, measured_bitrate)
+                and self._is_low_bitrate(ffprobe_data, measured_video_bps)
             )
 
-            # Apply measured bitrate if available (overrides ffprobe metadata)
-            if measured_bitrate is not None:
-                stats.video_bitrate = measured_bitrate
-                logger.debug("[STREAM-PROBE] Applied measured bitrate: %s bps", measured_bitrate)
+            # A media-time measurement overrides ffprobe's metadata estimate.
+            # Download throughput never stands in for either (GH-1029).
+            if status == "success" and measured_bitrate is not None:
+                if measured_bitrate.video_bps is not None:
+                    stats.video_bitrate = measured_bitrate.video_bps
+                if measured_bitrate.total_bps is not None:
+                    stats.bitrate = measured_bitrate.total_bps
+                logger.debug(
+                    "[STREAM-PROBE] Applied measured bitrate: video %s bps, total %s bps",
+                    measured_bitrate.video_bps, measured_bitrate.total_bps,
+                )
 
             session.commit()
             result = stats.to_dict()

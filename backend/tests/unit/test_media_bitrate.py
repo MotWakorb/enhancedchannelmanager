@@ -1,0 +1,177 @@
+"""GH-1029: media-time bitrate estimator over MPEG-TS bytes.
+
+The estimator divides bytes by the video DTS span they cover, so how fast the
+provider delivered them (a connect burst, a slow start) cannot move the
+result. Fixtures come from ``tests/fixtures/mpegts_synth.py`` parameterised by
+the reporter's measurements in ``tests/fixtures/gh1029_bitrate_measurements.json``;
+ground truth uses the issue's methodology (ES bytes over the media DTS span,
+rolling 10 s windows for the VBR range).
+"""
+
+import random
+
+import pytest
+
+from media_bitrate import (
+    MAX_TIMESTAMP_SEGMENTS,
+    TsMediaBitrateEstimator,
+)
+from tests.fixtures import mpegts_synth as synth
+
+ROWS = synth.load_measurements()
+
+
+def estimate(data: bytes, *, chunk: int = 65536, min_media_seconds: float = 5.0):
+    estimator = TsMediaBitrateEstimator()
+    for offset in range(0, len(data), chunk):
+        estimator.feed(data[offset:offset + chunk])
+    return estimator.result(min_media_seconds=min_media_seconds)
+
+
+def test_constant_rate_is_exact_for_video_and_total():
+    profile = synth.Profile("cbr", video_bps=4_000_000, audio_bps=128_000)
+    frames = synth.frames_for(profile, 12.1)
+    muxed = synth.mux(frames)
+    result = estimate(muxed.data)
+
+    assert result is not None
+    assert result.keyframe_aligned is True
+    assert result.segments == 1
+    # Whole GOPs: video ES bytes over the keyframe-to-keyframe DTS span.
+    assert result.video_bps == pytest.approx(4_000_000, rel=0.005)
+    # Total is every TS byte between the same keyframes: video + audio + PES/TS
+    # framing + PSI. It must exceed video + audio and stay within TS overhead.
+    keys = [i for i, f in enumerate(frames) if f.kind == "video" and f.key]
+    first, last = keys[0], keys[-1]
+    span = (frames[last].dts - frames[first].dts) / synth.CLOCK_HZ
+    expected_total = (muxed.positions[last] - muxed.positions[first]) * 8 / span
+    assert result.total_bps == pytest.approx(expected_total, rel=0.005)
+    assert 4_128_000 < result.total_bps < 4_128_000 * 1.08
+    assert result.media_seconds == pytest.approx(span, abs=0.001)
+
+
+@pytest.mark.parametrize("stream_id", sorted(ROWS))
+def test_vbr_estimate_lands_in_the_streams_own_10s_range(stream_id):
+    """Issue methodology: a 10 s media-time sample sits inside the 10 s window range."""
+    frames = synth.frames_for(synth.profile_from_measurement(ROWS[stream_id]), 120)
+    lo, hi = synth.rolling_window_range(frames, 10, kind="video")
+    first_ten = [f for f in frames if f.dts < frames[0].dts + 10.2 * synth.CLOCK_HZ]
+    result = estimate(synth.mux(first_ten).data)
+
+    assert result is not None
+    assert lo * 0.98 <= result.video_bps <= hi * 1.02
+    assert result.total_bps > result.video_bps
+
+
+@pytest.mark.parametrize("chunk", [1, 187, 188, 189, 4096, 65536])
+def test_result_is_independent_of_chunk_boundaries(chunk):
+    frames = synth.frames_for(synth.Profile("chunks", video_bps=300_000, audio_bps=32_000), 6.1)
+    data = synth.mux(frames).data
+    reference = estimate(data)
+    assert estimate(data, chunk=chunk) == reference
+
+
+def test_media_seconds_grows_as_bytes_arrive():
+    frames = synth.frames_for(synth.Profile("growth", video_bps=1_000_000), 8.1)
+    data = synth.mux(frames).data
+    estimator = TsMediaBitrateEstimator()
+    seen = []
+    for offset in range(0, len(data), 65536):
+        estimator.feed(data[offset:offset + 65536])
+        seen.append(estimator.media_seconds)
+    assert seen == sorted(seen)
+    assert seen[-1] == pytest.approx(8.0, abs=0.05)
+
+
+def test_all_timestamps_missing_gives_no_estimate():
+    frames = synth.strip_timestamps(synth.frames_for(synth.Profile("bare", video_bps=2_000_000), 12))
+    assert estimate(synth.mux(frames).data) is None
+
+
+def test_some_timestamps_missing_keeps_bytes_attributed():
+    """A PES without PTS/DTS still counts its bytes between the timestamped ones."""
+    profile = synth.Profile("partial", video_bps=3_000_000, audio_bps=0)
+    frames = synth.strip_timestamps(synth.frames_for(profile, 12.1), every=3)
+    result = estimate(synth.mux(frames).data)
+    assert result is not None
+    assert result.video_bps == pytest.approx(3_000_000, rel=0.02)
+
+
+@pytest.mark.parametrize("delta", [3600 * synth.CLOCK_HZ, -40 * synth.CLOCK_HZ, 2 * synth.CLOCK_HZ])
+def test_discontinuity_gap_is_excluded_from_the_span(delta):
+    """A forward jump over 1 s, or any backward jump, starts a new segment."""
+    profile = synth.Profile("jump", video_bps=3_000_000, audio_bps=0)
+    frames = synth.frames_for(profile, 14.1)
+    frames = synth.shift_after(frames, frames[0].dts + 7 * synth.CLOCK_HZ, delta)
+    result = estimate(synth.mux(frames).data)
+    assert result is not None
+    assert result.segments == 2
+    assert result.video_bps == pytest.approx(3_000_000, rel=0.03)
+    assert result.media_seconds < 14.1
+
+
+def test_33_bit_timestamp_wrap_is_unwrapped():
+    profile = synth.Profile(
+        "wrap", video_bps=3_000_000, audio_bps=0,
+        start_dts=synth.PTS_WRAP - 5 * synth.CLOCK_HZ,
+    )
+    result = estimate(synth.mux(synth.frames_for(profile, 12.1)).data)
+    assert result is not None
+    assert result.segments == 1
+    assert result.video_bps == pytest.approx(3_000_000, rel=0.005)
+
+
+def test_resynchronises_after_junk_bytes():
+    profile = synth.Profile("junk", video_bps=3_000_000, audio_bps=0)
+    data = synth.mux(synth.frames_for(profile, 12.1)).data
+    cut = 188 * 3000 + 57
+    damaged = data[:cut] + bytes(random.Random(5).randrange(256) for _ in range(1000)) + data[cut:]
+    result = estimate(damaged)
+    assert result is not None
+    assert result.video_bps == pytest.approx(3_000_000, rel=0.03)
+
+
+@pytest.mark.parametrize("payload", [
+    b"#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:6\n#EXTINF:6.0,\nseg1.ts\n" * 3,
+    bytes(random.Random(7).randrange(256) for _ in range(200_000)),
+    b"\x47" + b"\0" * 65535,
+    b"",
+])
+def test_non_ts_input_gives_no_estimate(payload):
+    assert estimate(payload, min_media_seconds=0.01) is None
+
+
+def test_below_the_media_floor_gives_no_estimate():
+    frames = synth.frames_for(synth.Profile("short", video_bps=2_000_000), 4.1)
+    data = synth.mux(frames).data
+    assert estimate(data, min_media_seconds=5.0) is None
+    assert estimate(data, min_media_seconds=3.0) is not None
+
+
+def test_null_packets_count_in_total_only():
+    profile = synth.Profile("nulls", video_bps=2_000_000, audio_bps=0)
+    frames = synth.frames_for(profile, 12.1)
+    plain = estimate(synth.mux(frames).data)
+    padded_data = synth.mux(frames, null_every=5).data
+    padded = estimate(padded_data)
+    null_packets = sum(
+        1 for i in range(0, len(padded_data), 188) if padded_data[i + 1:i + 3] == b"\x1f\xff"
+    )
+    assert null_packets > 100
+    assert padded.video_bps == plain.video_bps
+    assert padded.total_bps > plain.total_bps
+
+
+def test_timestamp_chaos_is_bounded():
+    """Every frame its own segment: give up instead of growing without bound."""
+    profile = synth.Profile("chaos", video_bps=1_000_000, audio_bps=0, fps=10)
+    frames = synth.frames_for(profile, 60)
+    chaotic = [
+        synth.Frame(f.kind, f.dts + (i % 2) * 10 * synth.CLOCK_HZ, f.size, f.key)
+        for i, f in enumerate(frames)
+    ]
+    assert len(chaotic) > MAX_TIMESTAMP_SEGMENTS
+    estimator = TsMediaBitrateEstimator()
+    estimator.feed(synth.mux(chaotic).data)
+    assert estimator.result(min_media_seconds=0.01) is None
+    assert estimator.segment_count <= MAX_TIMESTAMP_SEGMENTS + 1

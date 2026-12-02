@@ -13,6 +13,7 @@ import pytest
 from tests.conftest import unlimited_probe_stream as accountless_probe_stream  # legacy call-site alias; real unlimited admission
 from aiohttp import ClientPayloadError, ClientSession
 
+from media_bitrate import BitrateSample
 from models import StreamStats
 from security import stream_outbound as outbound
 from security.ssrf import DNSResolutionError, SSRFError
@@ -171,7 +172,7 @@ async def test_optional_network_failure_preserves_success_and_prior_black_state(
     prober = probes.StreamProber(MagicMock(), black_screen_detection_enabled=True)
     assert await prober._detect_black_screen(URL, user_agent="UA") is None
     prober._run_ffprobe = AsyncMock(return_value=METADATA)
-    prober._measure_stream_bitrate = AsyncMock(return_value=5_000_000)
+    prober._measure_stream_bitrate = AsyncMock(return_value=BitrateSample(video_bps=5_000_000))
     prober._push_stats_to_dispatcharr = AsyncMock()
     saved = await prober.probe_stream(7, URL, "Test", stream=accountless_probe_stream(prober, 7, URL))
     persisted = test_session.query(StreamStats).filter_by(stream_id=7).one()
@@ -355,7 +356,7 @@ async def test_optional_sampling_cancellation_does_not_save_or_increment_strikes
     monkeypatch.setattr(probes, "validated_subprocess_input", cancelled)
     prober = probes.StreamProber(MagicMock(), black_screen_detection_enabled=True)
     prober._run_ffprobe = AsyncMock(return_value=METADATA)
-    prober._measure_stream_bitrate = AsyncMock(return_value=5_000_000)
+    prober._measure_stream_bitrate = AsyncMock(return_value=BitrateSample(video_bps=5_000_000))
     prober._save_probe_result = MagicMock()
     with pytest.raises(asyncio.CancelledError):
         await prober.probe_stream(7, URL, "Test", stream=accountless_probe_stream(prober, 7, URL))
@@ -570,7 +571,7 @@ async def test_optional_later_resource_failure_persistence(
     else:
         assert await prober._detect_black_screen(HLS_URL, user_agent="UA") is None
     prober._run_ffprobe = AsyncMock(return_value=METADATA)
-    prober._measure_stream_bitrate = AsyncMock(return_value=5_000_000)
+    prober._measure_stream_bitrate = AsyncMock(return_value=BitrateSample(video_bps=5_000_000))
     prober._push_stats_to_dispatcharr = AsyncMock()
     saved = await prober.probe_stream(7, HLS_URL, "Test", stream=accountless_probe_stream(prober, 7, HLS_URL))
     persisted = test_session.query(StreamStats).filter_by(stream_id=7).one()
