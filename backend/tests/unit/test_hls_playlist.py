@@ -209,18 +209,68 @@ def test_zero_durations_fall_back_to_the_cap():
 NEAR_CAP = hls_playlist.MAX_PLAYLIST_BYTES - 64
 
 
-def timed(call):
-    started = time.perf_counter()
-    result = call()
-    return result, time.perf_counter() - started
+# The timing bounds are HOST-RELATIVE, not absolute wall-clock. An absolute
+# `< 1.0` s bound failed on the slow Alpine native CI runner (1.29 s for a
+# linear-time parse of a ~2 MiB line), which says nothing about the parser.
+# Each hostile case is instead compared with a same-host baseline: the time to
+# parse a benign playlist of the same byte size. The H-1 regression
+# (quadratic `_ATTRIBUTE_RE`: 20k chars ~0.84 s, 2 MiB ~hours) is orders of
+# magnitude beyond K x baseline on any host, while a merely slow host scales
+# the baseline and the hostile run together and stays inside the bound.
+TIMING_K = 20        # linear hostile parse costs ~1x baseline; quadratic costs >1000x
+TIMING_FLOOR = 0.5   # seconds; guards a near-zero baseline on a very fast host
+TIMING_REPS = 3      # min-of-N to shed scheduler noise
+
+
+def _best_of(call, reps=TIMING_REPS):
+    best = float("inf")
+    for _ in range(reps):
+        started = time.perf_counter()
+        call()
+        best = min(best, time.perf_counter() - started)
+    return best
+
+
+def _benign_playlist(target_bytes=hls_playlist.MAX_PLAYLIST_BYTES - 64):
+    """A realistic media playlist of ~target_bytes, kept under the entry cap by
+    giving each segment a long tokenised URI (as signed CDN URLs are)."""
+    entries = hls_playlist.MAX_PLAYLIST_ENTRIES // 2
+    head = b"#EXTM3U\n#EXT-X-TARGETDURATION:6\n"
+    per = (target_bytes - len(head)) // entries
+    lines = []
+    for i in range(entries):
+        uri = f"seg{i}.ts?token="
+        uri += "t" * max(0, per - len(b"#EXTINF:6.0,\n") - len(uri) - 1)
+        lines.append(f"#EXTINF:6.0,\n{uri}\n")
+    return head + "".join(lines).encode()
+
+
+def _baseline():
+    body = _benign_playlist()
+    assert len(parse_playlist(body, BASE).segments) > 0
+    return _best_of(lambda: parse_playlist(body, BASE))
+
+
+def assert_host_relative(call):
+    """Assert `call` is not super-linear: best-of-N time under max(K*baseline, FLOOR)."""
+    baseline = _baseline()
+    elapsed = _best_of(call)
+    bound = max(TIMING_K * baseline, TIMING_FLOOR)
+    assert elapsed < bound, f"{elapsed:.4f}s vs bound {bound:.4f}s (baseline {baseline:.4f}s)"
+
+
+def _swallow_unmeasurable(call):
+    def run():
+        with pytest.raises(HlsUnmeasurable):
+            call()
+    return run
 
 
 @pytest.mark.parametrize("run", ["A" * NEAR_CAP, "A," * (NEAR_CAP // 2), "-" * NEAR_CAP,
                                  "A9-" * (NEAR_CAP // 3), '",A="' * (NEAR_CAP // 5)])
 def test_attribute_parsing_is_linear_on_long_runs(run):
-    attributes, seconds = timed(lambda: hls_playlist._attributes(run))
-    assert seconds < 1.0
-    assert "BANDWIDTH" not in attributes
+    assert_host_relative(lambda: hls_playlist._attributes(run))
+    assert "BANDWIDTH" not in hls_playlist._attributes(run)
 
 
 def test_anchored_attributes_still_parse_quoted_commas():
@@ -235,10 +285,9 @@ def test_anchored_attributes_still_parse_quoted_commas():
 def test_near_cap_attribute_line_is_refused_quickly(tag):
     body = f"#EXTM3U\n#EXT-X-TARGETDURATION:6\n{tag}{'A' * NEAR_CAP}\nv.m3u8\n".encode()
     assert len(body) <= hls_playlist.MAX_PLAYLIST_BYTES
-    started = time.perf_counter()
     with pytest.raises(HlsUnmeasurable, match="tag line"):
         parse_playlist(body, BASE)
-    assert time.perf_counter() - started < 1.0
+    assert_host_relative(_swallow_unmeasurable(lambda: parse_playlist(body, BASE)))
 
 
 def test_any_over_cap_tag_line_is_unmeasurable():
@@ -258,10 +307,9 @@ def test_a_tag_line_at_the_cap_is_still_parsed():
 def test_an_entry_dense_playlist_is_refused_quickly():
     """About a million one-byte URI lines took 3.8 s of event-loop time to resolve."""
     body = b"#EXTM3U\n#EXT-X-TARGETDURATION:6\n" + b"a\n" * (NEAR_CAP // 2)
-    started = time.perf_counter()
     with pytest.raises(HlsUnmeasurable, match="entries"):
         parse_playlist(body, BASE)
-    assert time.perf_counter() - started < 1.0
+    assert_host_relative(_swallow_unmeasurable(lambda: parse_playlist(body, BASE)))
 
 
 def test_a_playlist_at_the_entry_cap_is_parsed():
@@ -273,10 +321,10 @@ def test_long_non_tag_lines_are_linear():
     """A near-cap URI line, and a near-cap run of blank-ish lines, parse in linear time."""
     uri = "a" * NEAR_CAP
     body = f"#EXTM3U\n#EXT-X-TARGETDURATION:6\n#EXTINF:6,\n{uri}\n".encode()
-    parsed, seconds = timed(lambda: parse_playlist(body, BASE))
-    assert seconds < 1.0 and len(parsed.segments) == 1
+    assert len(parse_playlist(body, BASE).segments) == 1
+    assert_host_relative(lambda: parse_playlist(body, BASE))
     body = b"#EXTM3U\n#EXT-X-TARGETDURATION:6\n" + b"#\n" * (NEAR_CAP // 2)
-    started = time.perf_counter()
+    capped = body[: hls_playlist.MAX_PLAYLIST_BYTES]
     with pytest.raises(HlsUnmeasurable):
-        parse_playlist(body[: hls_playlist.MAX_PLAYLIST_BYTES], BASE)
-    assert time.perf_counter() - started < 1.0
+        parse_playlist(capped, BASE)
+    assert_host_relative(_swallow_unmeasurable(lambda: parse_playlist(capped, BASE)))
