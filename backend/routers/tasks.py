@@ -449,6 +449,18 @@ TASK_PARAMETER_SCHEMAS = {
                 "min": 1,
                 "max": 90,
             },
+            {
+                "name": "run_budget_minutes",
+                "type": "number",
+                "label": "Run Budget (minutes)",
+                "description": (
+                    "Wall-clock limit for one run. A sample starts only if it fits in what is left; "
+                    "streams not reached are sampled first on the next run"
+                ),
+                "default": 60,
+                "min": 1,
+                "max": 720,
+            },
         ],
     },
     "yaml_backup": {

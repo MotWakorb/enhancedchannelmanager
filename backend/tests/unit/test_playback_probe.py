@@ -1140,3 +1140,83 @@ class TestSampleWindow:
         row = env["session"].query(StreamStats).filter_by(stream_id=101).one()
         assert row.playback_start_failures == 2
         assert row.is_unstable is True
+
+
+class TestRunBudget:
+    """Run-wide wall-clock budget (maintainer fix-up, enhancedchannelmanager-0m06f.6.5).
+
+    The budget guards provider connections: no sample starts unless it fits
+    in what is left of the budget, and streams not reached go first next run.
+    """
+
+    @staticmethod
+    def _clock(task, *readings):
+        values = list(readings)
+
+        def now():
+            return values.pop(0) if len(values) > 1 else values[0]
+
+        task._now = now
+
+    def _two_due_streams(self, env):
+        _probed(env, 101)
+        env["session"].add(StreamStats(
+            stream_id=102, stream_name="NPO 1 FHD", playback_samples="[]",
+            last_playback_probed=datetime.utcnow() - timedelta(days=8),
+        ))
+        env["session"].commit()
+
+    async def test_a_sample_that_would_overrun_the_budget_is_not_started(self, env):
+        self._two_due_streams(env)
+        task = _make_task(_make_prober(), run_budget_minutes=10, sample_minutes=5, playback_retest_days=7)
+        # Run start, then before each stream: the second would end at 700 s > 600 s.
+        self._clock(task, 0, 0, 400)
+        result = await task.execute()
+
+        assert [s["id"] for s in result.details["sampled_streams"]] == [101]
+        assert result.details["not_reached_streams"] == [{"id": 102, "name": "NPO 1 FHD"}]
+        assert result.details["run_budget_seconds"] == 600
+        assert "1 not reached within the run budget" in result.message
+        assert result.success is True
+        assert len(env["marker"].read_text().split()) == 1
+
+    async def test_streams_not_reached_are_sampled_first_on_the_next_run(self, env):
+        self._two_due_streams(env)
+        first = _make_task(_make_prober(), run_budget_minutes=5, sample_minutes=5, playback_retest_days=7)
+        self._clock(first, 0, 0, 1)
+        result = await first.execute()
+        assert [s["id"] for s in result.details["sampled_streams"]] == [101]
+
+        second = _make_task(_make_prober(), run_budget_minutes=5, sample_minutes=5, playback_retest_days=7)
+        self._clock(second, 0, 0, 1)
+        result = await second.execute()
+        assert [s["id"] for s in result.details["sampled_streams"]] == [102]
+        assert result.details["not_reached_streams"] == [{"id": 101, "name": "NPO 1 HD"}]
+
+    async def test_budget_defaults_to_60_minutes(self, env):
+        _probed(env, 101)
+        result = await _make_task(_make_prober(streams=[LEAD])).execute()
+
+        assert result.details["run_budget_seconds"] == 3600
+        assert result.details["not_reached_streams"] == []
+
+    def test_budget_is_a_schedule_parameter_defaulting_to_60(self):
+        from routers.tasks import TASK_PARAMETER_SCHEMAS
+
+        [budget] = [p for p in TASK_PARAMETER_SCHEMAS["playback_probe"]["parameters"]
+                    if p["name"] == "run_budget_minutes"]
+        assert (budget["default"], budget["min"], budget["max"]) == (60, 1, 720)
+
+    def test_budget_round_trips_through_task_config(self):
+        task = PlaybackProbeTask()
+        task.update_config({"run_budget_minutes": 45})
+        assert task.get_config()["run_budget_minutes"] == 45
+
+
+def test_playback_probe_has_the_same_privilege_tier_as_the_other_probe_tasks():
+    """ECM is admin-only; the PO asked for the existing probe-task tier, not a new one."""
+    from routers.tasks import is_privileged_task_id, requires_admin_task_id
+
+    for task_id in ("stream_probe", "black_screen_scan", "failed_stream_reprobe"):
+        assert is_privileged_task_id("playback_probe") == is_privileged_task_id(task_id)
+        assert requires_admin_task_id("playback_probe") == requires_admin_task_id(task_id)

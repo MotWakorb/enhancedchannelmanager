@@ -69,6 +69,8 @@ VIEWER_POLL_SECONDS = 5
 SAMPLE_DEADLINE_GRACE_SECONDS = 30
 # Number of complete samples kept per stream; the sum columns cover this window.
 WINDOW_SIZE = 3
+# Run-wide wall-clock budget; defaults keep 10 channels x 5 minutes inside it.
+DEFAULT_RUN_BUDGET_MINUTES = 60
 
 DISCONTINUITY_MARKER = "timestamp discontinuity"
 RECONNECT_RE = re.compile(r"Will reconnect at (\d+) in")
@@ -184,12 +186,14 @@ class PlaybackProbeTask(TaskScheduler):
         self._top_channels: Optional[int] = None
         self._sample_minutes: Optional[int] = None
         self._playback_retest_days: Optional[int] = None
+        self._run_budget_minutes: Optional[int] = None
 
     def get_config(self) -> dict:
         return {
             "top_channels": self._top_channels,
             "sample_minutes": self._sample_minutes,
             "playback_retest_days": self._playback_retest_days,
+            "run_budget_minutes": self._run_budget_minutes,
         }
 
     def update_config(self, config: dict) -> None:
@@ -199,8 +203,16 @@ class PlaybackProbeTask(TaskScheduler):
             self._sample_minutes = config["sample_minutes"]
         if "playback_retest_days" in config:
             self._playback_retest_days = config["playback_retest_days"]
-        logger.info("[%s] Config updated: top_channels=%s, sample_minutes=%s, playback_retest_days=%s",
-                    self.task_id, self._top_channels, self._sample_minutes, self._playback_retest_days)
+        if "run_budget_minutes" in config:
+            self._run_budget_minutes = config["run_budget_minutes"]
+        logger.info("[%s] Config updated: top_channels=%s, sample_minutes=%s, playback_retest_days=%s, "
+                    "run_budget_minutes=%s", self.task_id, self._top_channels, self._sample_minutes,
+                    self._playback_retest_days, self._run_budget_minutes)
+
+    @staticmethod
+    def _now() -> float:
+        """Monotonic clock for the run budget (patched in tests)."""
+        return time.monotonic()
 
     def set_prober(self, prober):
         """Set the StreamProber instance that owns run ownership and shared admission."""
@@ -256,6 +268,8 @@ class PlaybackProbeTask(TaskScheduler):
         top_channels = _clamp(self._top_channels, 10, 1, 100)
         sample_seconds = _clamp(self._sample_minutes, 5, 1, 30) * 60
         retest_days = _clamp(self._playback_retest_days, 7, 1, 90)
+        budget_seconds = _clamp(self._run_budget_minutes, DEFAULT_RUN_BUDGET_MINUTES, 1, 720) * 60
+        run_started = self._now()
 
         self._set_progress(status="starting", current_item="Finding top watched channels...")
         work_items = await self._build_work_items(prober, top_channels, retest_days)
@@ -282,10 +296,22 @@ class PlaybackProbeTask(TaskScheduler):
         incomplete = []
         skipped = []
         errors = []
+        not_reached = []
 
         for index, item in enumerate(work_items):
             await self._wait_while_paused(prober, owner)
             if self._stop_requested(prober, owner):
+                break
+            if self._now() - run_started + sample_seconds > budget_seconds:
+                # The budget guards provider connections: never start a sample
+                # that would run past it. Work items are ordered least recently
+                # sampled first, so these streams lead the next run.
+                not_reached = [
+                    {"id": left.stream["id"], "name": left.stream.get("name") or f"Stream {left.stream['id']}"}
+                    for left in work_items[index:]
+                ]
+                logger.info("[%s] Run budget of %ss reached; %d streams roll to the next run",
+                            self.task_id, budget_seconds, len(not_reached))
                 break
             stream = item.stream
             stream_id = stream["id"]
@@ -378,7 +404,9 @@ class PlaybackProbeTask(TaskScheduler):
             "incomplete_streams": incomplete[:50],
             "skipped_streams": skipped[:50],
             "error_streams": errors[:50],
+            "not_reached_streams": not_reached[:50],
             "sample_seconds": sample_seconds,
+            "run_budget_seconds": budget_seconds,
         }
         result = dict(
             started_at=started_at,
@@ -386,15 +414,16 @@ class PlaybackProbeTask(TaskScheduler):
             total_items=total,
             success_count=len(sampled),
             failed_count=len(errors),
-            skipped_count=len(skipped) + len(incomplete),
+            skipped_count=len(skipped) + len(incomplete) + len(not_reached),
             details=details,
         )
         if cancelled:
             return TaskResult(success=False, message="Playback probe cancelled", error="CANCELLED", **result)
+        budget_note = f", {len(not_reached)} not reached within the run budget" if not_reached else ""
         return TaskResult(
             success=True,
             message=(f"Sampled {len(sampled)} of {total} streams: {len(incomplete)} incomplete, "
-                     f"{len(skipped)} skipped, {len(errors)} errors"),
+                     f"{len(skipped)} skipped, {len(errors)} errors{budget_note}"),
             **result,
         )
 
@@ -463,7 +492,27 @@ class PlaybackProbeTask(TaskScheduler):
                         channel_name=channel.get("name") or f"Channel {channel['id']}",
                         stream=stream,
                     ))
-        return items
+        return self._least_recently_sampled_first(items)
+
+    @staticmethod
+    def _least_recently_sampled_first(items: list[_WorkItem]) -> list[_WorkItem]:
+        """Never-sampled streams first, then oldest sample first; ties keep rank order.
+
+        A run that stops at its budget leaves the streams it did not reach
+        with the oldest timestamps, so the next run starts with them.
+        """
+        if not items:
+            return items
+        session = get_session()
+        try:
+            last = dict(session.query(StreamStats.stream_id, StreamStats.last_playback_probed).filter(
+                StreamStats.stream_id.in_([item.stream["id"] for item in items]),
+            ).all())
+        finally:
+            session.close()
+        return sorted(items, key=lambda item: (
+            last.get(item.stream["id"]) is not None, last.get(item.stream["id"]) or datetime.min,
+        ))
 
     async def _profile_account_map(self, prober) -> Optional[_AccountMap]:
         """Profile id -> account id from one M3U accounts read, or None.
