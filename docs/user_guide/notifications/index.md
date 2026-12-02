@@ -24,7 +24,7 @@ A scheduled task fires an alert (success / warning / error / info). Whether anyt
 
 1. **The task's `send_alerts` master toggle.** If off, no external alert is sent regardless of channel configuration.
 2. **The task's per-severity toggle** (`alert_on_success`, `alert_on_warning`, `alert_on_error`, `alert_on_info`). The fired alert's severity must be enabled.
-3. **Channel routing.** Email, Discord, and Telegram each have a task-level channel toggle, and each toggle covers every destination of that type. ntfy and generic webhooks have no per-task toggle.
+3. **Channel routing.** Email, Discord, Telegram and generic webhooks each have a task-level channel toggle, and each toggle covers every destination of that type. ntfy has no per-task toggle.
 
 If gate 1 or 2 blocks, nothing is sent anywhere. If gate 3 blocks for a type, every destination of that type is skipped; others still fire.
 
@@ -244,7 +244,7 @@ The same migration runs after restoring a backup (ZIP, YAML, or a DBAS ECM-setti
 
 ## How scheduled tasks dispatch external alerts
 
-Each scheduled task has its own copy of the four notify-on-* gates and the three per-type channel toggles. They live on the task, not on the alert method. ntfy and generic webhooks do not add a task-level channel toggle.
+Each scheduled task has its own copy of the four notify-on-* gates and the four per-type channel toggles. They live on the task, not on the alert method. ntfy does not add a task-level channel toggle.
 
 **Per-task settings (Settings → Scheduled Tasks → Edit task):**
 
@@ -258,11 +258,11 @@ Each scheduled task has its own copy of the four notify-on-* gates and the three
 | `send_to_email` | Send this task's alerts to Email destinations. Requires SMTP + at least one recipient. |
 | `send_to_discord` | Send this task's alerts to every enabled Discord destination in Alert Methods. |
 | `send_to_telegram` | Send this task's alerts to every enabled Telegram destination in Alert Methods. |
+| `send_to_webhook` | Send this task's alerts to every enabled generic webhook destination in Alert Methods. On by default, including for tasks that existed before the setting was added, so webhooks keep receiving what they received before. |
 | ntfy | There is no per-task ntfy setting. Every enabled ntfy method is considered after the task master and severity gates pass. |
-| Generic webhook | There is no per-task webhook setting either; it behaves like ntfy. |
 | `show_notifications` | Show alerts in the in-app Notification Center (independent of the external channels). |
 
-In the task editor the three channel toggles sit under **Notification Channels (all destinations of each type)**.
+In the task editor the four channel toggles (**Email**, **Discord**, **Telegram**, **Webhook**) sit under **Notification Channels (all destinations of each type)**.
 
 TaskEngine owns scheduled `stream_probe` and `failed_stream_reprobe` completion
 alerts. They follow this task-level flow and each destination's **Stream
@@ -291,8 +291,8 @@ task fires alert (severity=error, say)
   │
   ├─ for each enabled destination in Alert Methods:
   │     ├─ task toggle for its type on? ── no ──> skip this destination
-  │     │     (send_to_email / send_to_discord / send_to_telegram;
-  │     │      ntfy has no task toggle)
+  │     │     (send_to_email / send_to_discord / send_to_telegram /
+  │     │      send_to_webhook; ntfy has no task toggle)
   │     ├─ its Errors severity ticked? ── no ──> skip this destination
   │     ├─ its alert categories let the alert through? ── no ──> skip
   │     └─ hold for 30 s, then send one digest per destination

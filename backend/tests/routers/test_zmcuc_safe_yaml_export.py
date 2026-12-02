@@ -400,7 +400,7 @@ def _seed_every_legacy_db_section(session) -> None:
         config='{"timeout": 45, "batch": [1, 2]}', send_alerts=False,
         alert_on_success=False, alert_on_warning=False, alert_on_error=False,
         alert_on_info=True, send_to_email=False, send_to_discord=False,
-        send_to_telegram=True, show_notifications=False,
+        send_to_telegram=True, send_to_webhook=False, show_notifications=False,
     ))
     session.add(TaskSchedule(
         task_id="stream_probe", name="Nightly", enabled=False, schedule_type="weekly",

@@ -65,6 +65,33 @@ DISCORD_MAX_POSTS_PER_MESSAGE_IN_RUN = 3
 _MIN_RETRY_AFTER_SECONDS = 1.0
 
 
+# The generic webhook copy of the digest (bead 0m06f.7.2): one ecm.alert.v1
+# document of this category per accepting webhook destination, routed by the
+# same Info / M3U refreshes rule as the Discord copy.
+WEBHOOK_DIGEST_CATEGORY = "m3u_digest"
+
+# Bounds on that document's metadata, so a run that loads MAX_DIGEST_CHANGES
+# rows still posts a bounded body: measured at about 86 KB with maximal ASCII
+# names and about 264 KB when every character is a 4-byte UTF-8 one (httpx
+# sends compact UTF-8 JSON), not megabytes. The change list
+# keeps the newest changes; the per-change name list and name length match
+# what the Discord digest shows (5 names, 100 characters). Everything past a
+# bound is counted in the matching *_omitted field, never silently dropped.
+WEBHOOK_DIGEST_MAX_CHANGES = 100
+WEBHOOK_DIGEST_MAX_STREAM_NAMES = 5
+WEBHOOK_DIGEST_MAX_NAME_LENGTH = 100
+WEBHOOK_DIGEST_MAX_ACCOUNTS = 50
+
+# change_type -> (totals key, counts the rows' ``count`` rather than 1), the
+# same arithmetic as M3UDigestTemplate._get_summary.
+_WEBHOOK_TOTALS = {
+    "group_added": ("groups_added", False),
+    "group_removed": ("groups_removed", False),
+    "streams_added": ("streams_added", True),
+    "streams_removed": ("streams_removed", True),
+}
+
+
 def _retry_after_seconds(header_value) -> float:
     """Parse a Retry-After header as seconds, floored at one second."""
     try:
@@ -83,6 +110,139 @@ def _discord_truncation_notice(remaining: int) -> str:
         "**M3U Changes (truncated)**\n"
         f"_...digest truncated: {remaining} more message{plural} not sent. "
         "See M3U Changes in ECM for the full digest._"
+    )
+
+
+@dataclass
+class WebhookDigest:
+    """The webhook copy of one digest run, built off the event loop.
+
+    ``metadata`` is already JSON-safe and credential-scrubbed
+    (``alert_methods_webhook.redact_details``). Each destination gets its own
+    ``ecm.alert.v1`` document from it at send time, so every delivery has its
+    own ``event_id``.
+    """
+
+    title: str
+    message: str
+    metadata: Dict
+    entity_id: Optional[str]
+
+
+def _webhook_text(value) -> Optional[str]:
+    """A provider-supplied name, scrubbed, then cut to the length cap.
+
+    Scrubbing comes first: a cut credential (half a ``password=`` value, a
+    URL with its ``@host`` cut off) is no longer recognisable to the
+    scrubber, so truncating first could publish part of a secret.
+    """
+    if value is None:
+        return None
+    from alert_methods import truncate_text
+    from log_utils import redact_stored_credentials
+
+    return truncate_text(redact_stored_credentials(str(value)), WEBHOOK_DIGEST_MAX_NAME_LENGTH)
+
+
+def _iso_utc(moment: Optional[datetime]) -> Optional[str]:
+    if moment is None:
+        return None
+    return moment.replace(microsecond=0, tzinfo=None).isoformat() + "Z"
+
+
+def _plural(count: int, word: str) -> str:
+    return f"{count} {word}{'' if count == 1 else 's'}"
+
+
+def _webhook_change(change) -> Dict:
+    names = change.get_stream_names()
+    if not isinstance(names, list):
+        names = []
+    return {
+        "account_id": change.m3u_account_id,
+        "change_type": change.change_type,
+        "group_name": _webhook_text(change.group_name),
+        "count": change.count,
+        "enabled": change.enabled,
+        "change_time": _iso_utc(change.change_time),
+        "stream_names": [_webhook_text(name) for name in names[:WEBHOOK_DIGEST_MAX_STREAM_NAMES]],
+        "stream_names_omitted": max(len(names) - WEBHOOK_DIGEST_MAX_STREAM_NAMES, 0),
+    }
+
+
+def build_webhook_digest(
+    changes: List, since: Optional[datetime], *, show_detailed_list: bool = True,
+) -> WebhookDigest:
+    """The webhook copy of a digest: summary title and message, bounded metadata.
+
+    ``changes`` are the run's filtered changes, newest first; none means a
+    test send. The metadata holds the per-type totals for every change, a
+    per-account breakdown (at most ``WEBHOOK_DIGEST_MAX_ACCOUNTS``) and, when
+    ``show_detailed_list`` is on, the newest ``WEBHOOK_DIGEST_MAX_CHANGES``
+    changes. ``entity_id`` is the M3U account id when every change is from
+    one account; the account name is not stored with a change, so there is no
+    ``source``.
+    """
+    from alert_methods_webhook import redact_details
+
+    changes = list(changes or [])
+    totals = {key: 0 for key, _ in _WEBHOOK_TOTALS.values()}
+    accounts: Dict[int, Dict] = {}
+    for change in changes:
+        account = accounts.setdefault(change.m3u_account_id, {
+            "account_id": change.m3u_account_id, "change_count": 0,
+            **{key: 0 for key in totals},
+        })
+        account["change_count"] += 1
+        key, by_count = _WEBHOOK_TOTALS.get(change.change_type, (None, False))
+        if key is not None:
+            amount = (change.count or 0) if by_count else 1
+            totals[key] += amount
+            account[key] += amount
+
+    account_ids = sorted(accounts)
+    listed = [_webhook_change(c) for c in changes[:WEBHOOK_DIGEST_MAX_CHANGES]] if show_detailed_list else []
+    metadata = {
+        "since": _iso_utc(since),
+        "is_test": not changes,
+        "detailed": bool(show_detailed_list),
+        "change_count": len(changes),
+        "account_count": len(account_ids),
+        "totals": totals,
+        "accounts": [accounts[i] for i in account_ids[:WEBHOOK_DIGEST_MAX_ACCOUNTS]],
+        "accounts_omitted": max(len(account_ids) - WEBHOOK_DIGEST_MAX_ACCOUNTS, 0),
+        "changes": listed,
+        "changes_omitted": len(changes) - len(listed),
+    }
+
+    if not changes:
+        return WebhookDigest(
+            title="M3U Digest Test",
+            message=(
+                "This is a test M3U change digest from Enhanced Channel Manager. If your "
+                "receiver got it, M3U digest delivery to this webhook is configured correctly."
+            ),
+            metadata=redact_details(metadata),
+            entity_id=None,
+        )
+
+    if len(account_ids) == 1:
+        title = f"M3U Digest: {_plural(len(changes), 'change')} detected"
+    else:
+        title = f"M3U Digest: {_plural(len(changes), 'change')} across {len(account_ids)} accounts"
+    since_text = f" since {since.strftime('%Y-%m-%d %H:%M')} UTC" if since else ""
+    message = (
+        f"{_plural(len(changes), 'change')}{since_text} across {_plural(len(account_ids), 'M3U account')}: "
+        f"{_plural(totals['groups_added'], 'group')} added, "
+        f"{_plural(totals['groups_removed'], 'group')} removed, "
+        f"{_plural(totals['streams_added'], 'stream')} added, "
+        f"{_plural(totals['streams_removed'], 'stream')} removed."
+    )
+    return WebhookDigest(
+        title=title,
+        message=message,
+        metadata=redact_details(metadata),
+        entity_id=str(account_ids[0]) if len(account_ids) == 1 else None,
     )
 
 
@@ -106,11 +266,13 @@ class _DigestPayload:
     html_content: Optional[str] = None
     plain_content: Optional[str] = None
     discord_content: Optional[List[str]] = None
+    webhook_digest: Optional[WebhookDigest] = None
 
     # Delivery context carried back to the event loop.
     changes: List = field(default_factory=list)
     recipients: List[str] = field(default_factory=list)
     send_to_discord: bool = False
+    send_to_webhook: bool = False
     is_test: bool = False
     since: Optional[datetime] = None
 
@@ -336,11 +498,13 @@ class M3UDigestTask(TaskScheduler):
 
             recipients = payload.recipients
             send_to_discord = payload.send_to_discord
+            send_to_webhook = payload.send_to_webhook
             changes = payload.changes
 
             # Track delivery results
             email_success = False
             discord_success = False
+            webhook_success = False
             delivery_methods = []
 
             # Send email if recipients configured
@@ -366,8 +530,15 @@ class M3UDigestTask(TaskScheduler):
                 if discord_success:
                     delivery_methods.append("Discord")
 
+            # Send to generic webhooks if enabled (the 8hatb send path)
+            if send_to_webhook and payload.webhook_digest is not None:
+                self._set_progress(status="sending_webhook")
+                webhook_success = await self._send_digest_webhooks(changes, payload.webhook_digest)
+                if webhook_success:
+                    delivery_methods.append("webhook")
+
             # Check if at least one delivery succeeded
-            if email_success or discord_success:
+            if email_success or discord_success or webhook_success:
                 # Update last digest time (only for real digests, not tests).
                 # Single-row UPDATE+commit — negligible vs the offloaded body,
                 # so it stays on the loop in its own short-lived session.
@@ -397,8 +568,10 @@ class M3UDigestTask(TaskScheduler):
                         "changes_count": len(changes),
                         "recipients": recipients,
                         "discord_enabled": send_to_discord,
+                        "webhook_enabled": send_to_webhook,
                         "email_success": email_success,
                         "discord_success": discord_success,
+                        "webhook_success": webhook_success,
                         "since": payload.since.isoformat() if changes else None,
                         "is_test": payload.is_test,
                     },
@@ -409,6 +582,8 @@ class M3UDigestTask(TaskScheduler):
                     failed_methods.append("email")
                 if send_to_discord and not discord_success:
                     failed_methods.append("Discord")
+                if send_to_webhook and not webhook_success:
+                    failed_methods.append("webhook")
 
                 return TaskResult(
                     success=False,
@@ -467,11 +642,12 @@ class M3UDigestTask(TaskScheduler):
             # Check for at least one delivery method
             recipients = settings.get_email_recipients()
             send_to_discord = getattr(settings, 'send_to_discord', False)
+            send_to_webhook = bool(getattr(settings, 'send_to_webhook', False))
 
-            if not recipients and not send_to_discord:
+            if not recipients and not send_to_discord and not send_to_webhook:
                 return _DigestPayload(early_result=TaskResult(
                     success=False,
-                    message="No delivery methods configured (no email recipients and Discord disabled)",
+                    message="No delivery methods configured (no email recipients, Discord and webhook disabled)",
                     started_at=started_at,
                     completed_at=datetime.utcnow(),
                     total_items=0,
@@ -597,14 +773,24 @@ This is a test email from Enhanced Channel Manager.
                     if send_to_discord else None
                 )
 
+            webhook_digest = (
+                build_webhook_digest(
+                    changes, since,
+                    show_detailed_list=getattr(settings, 'show_detailed_list', True),
+                )
+                if send_to_webhook else None
+            )
+
             return _DigestPayload(
                 subject=subject,
                 html_content=html_content,
                 plain_content=plain_content,
                 discord_content=discord_content,
+                webhook_digest=webhook_digest,
                 changes=changes,
                 recipients=recipients,
                 send_to_discord=send_to_discord,
+                send_to_webhook=send_to_webhook,
                 is_test=not bool(changes),
                 since=since,
             )
@@ -853,6 +1039,111 @@ This is a test email from Enhanced Channel Manager.
                 db.close()
         except Exception as e:
             logger.warning("[%s] Failed to look up Discord alert methods: %s", self.task_id, e)
+        return destinations
+
+    async def _send_digest_webhooks(self, changes: List, digest: WebhookDigest) -> bool:
+        """Send the digest to every generic webhook destination whose filters accept it.
+
+        Routed like the Discord copy (:meth:`_send_digest_discord`): an
+        enabled webhook row receives it when its Info toggle is on and its
+        M3U refreshes filter accepts at least one account in the digest. Each
+        destination gets one ``ecm.alert.v1`` document of category
+        :data:`WEBHOOK_DIGEST_CATEGORY`, sent through
+        :meth:`alert_methods_webhook.WebhookMethod.deliver`, so the SSRF
+        check, the pinned transport, the no-redirect rule and the delivery
+        deadline all apply. Destinations are sent one after another, each
+        within its own deadline.
+
+        Returns True only when at least one destination accepted the digest
+        and every one that did received it.
+        """
+        from alert_methods import AlertMessage
+        from alert_methods_webhook import build_payload
+
+        destinations = self._digest_webhook_destinations(changes)
+        if not destinations:
+            logger.warning(
+                "[%s] No enabled webhook alert method accepts the M3U digest "
+                "(Info severity, M3U refreshes category)",
+                self.task_id,
+            )
+            return False
+
+        message = AlertMessage(
+            title=digest.title,
+            message=digest.message,
+            notification_type=DIGEST_ALERT_SEVERITY,
+            source="M3U Digest",
+            alert_category=DIGEST_ALERT_CATEGORY,
+        )
+        delivered = 0
+        for name, method in destinations:
+            if method is None:
+                logger.warning("[%s] Webhook method '%s' has an unreadable configuration; skipped", self.task_id, name)
+                continue
+            payload = build_payload(
+                message, category=WEBHOOK_DIGEST_CATEGORY,
+                subject=(None, digest.entity_id), metadata=digest.metadata,
+            )
+            if await method.deliver(payload):
+                delivered += 1
+            else:
+                # last_error is fixed, operator-safe text (8hatb).
+                logger.warning(
+                    "[%s] M3U digest was not delivered to webhook method '%s': %s",
+                    self.task_id, name, method.last_error,
+                )
+        logger.info(
+            "[%s] M3U digest delivered to %s of %s webhook method(s)",
+            self.task_id, delivered, len(destinations),
+        )
+        return delivered == len(destinations)
+
+    def _digest_webhook_destinations(self, changes: List) -> List[tuple]:
+        """``(name, WebhookMethod or None)`` of every enabled webhook row that accepts the digest.
+
+        Built through ``alert_methods.create_method``, the factory every
+        stored method is loaded with, which also registers the row's URL and
+        header secrets with the log scrubber. None marks a row whose config
+        cannot be read.
+        """
+        import json
+
+        import alert_methods_webhook  # noqa: F401 -- registers the webhook type
+        from alert_methods import create_method, method_accepts
+        from models import AlertMethod
+
+        account_ids = sorted({
+            change.m3u_account_id for change in (changes or [])
+            if getattr(change, "m3u_account_id", None)
+        })
+        destinations = []
+        try:
+            db = get_session()
+            try:
+                rows = db.query(AlertMethod).filter(
+                    AlertMethod.method_type == "webhook",
+                    AlertMethod.enabled == True,  # noqa: E712 -- SQLAlchemy column comparison
+                ).order_by(AlertMethod.id).all()
+                for row in rows:
+                    if not method_accepts(row, DIGEST_ALERT_SEVERITY, DIGEST_ALERT_CATEGORY, account_ids):
+                        logger.debug("[%s] Webhook method '%s' filters out the M3U digest", self.task_id, row.name)
+                        continue
+                    try:
+                        config = json.loads(row.config) if isinstance(row.config, str) else row.config
+                    except (json.JSONDecodeError, TypeError):
+                        config = None
+                    method = (
+                        create_method("webhook", row.id, row.name, config)
+                        if isinstance(config, dict) else None
+                    )
+                    destinations.append((row.name, method))
+            finally:
+                db.close()
+        except Exception as e:
+            logger.warning(
+                "[%s] Failed to look up webhook alert methods: %s", self.task_id, redact_exception(e),
+            )
         return destinations
 
     async def _post_digest_to_webhook(

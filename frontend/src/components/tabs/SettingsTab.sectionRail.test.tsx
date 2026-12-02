@@ -165,6 +165,8 @@ describe('Settings section rail — complete from first paint (bead b32co)', () 
       ['Exclude Patterns', 'settings-m3u-digest-section-exclude-patterns'],
       ['Email Recipients', 'settings-m3u-digest-section-email-recipients'],
       ['Discord Notification', 'settings-m3u-digest-section-discord-notification'],
+      // Bead 0m06f.7.2: the digest can also go to generic webhooks.
+      ['Webhook Notification', 'settings-m3u-digest-section-webhook-notification'],
       // PO decision 2026-11-29 (bead ue130): listed before any digest exists.
       ['Last Digest', 'settings-m3u-digest-section-last-digest'],
     ]);

@@ -606,13 +606,14 @@ class AlertMethodManager:
             elif "streams_failed" in metadata:
                 failed_count = _coerce_failure_count("streams_failed")
 
-        # Map channel_settings keys to method_type values
-        # send_to_email -> smtp, send_to_discord -> discord, send_to_telegram -> telegram
+        # Map channel_settings keys to method_type values. A key missing from
+        # channel_settings admits that type.
         channel_type_map = {
             "send_to_email": "smtp",
             "send_to_discord": "discord",
             "send_to_telegram": "telegram",
             "send_to_ntfy": "ntfy",
+            "send_to_webhook": "webhook",
         }
 
         try:

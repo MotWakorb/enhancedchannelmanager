@@ -26,6 +26,7 @@ def _scheduled_task(**overrides):
         "send_to_email": False,
         "send_to_discord": False,
         "send_to_telegram": False,
+        "send_to_webhook": False,
         "show_notifications": True,
     }
     values.update(overrides)
@@ -55,6 +56,7 @@ async def test_scheduled_task_passes_legacy_channels_without_an_ntfy_toggle():
         "send_to_email": False,
         "send_to_discord": False,
         "send_to_telegram": False,
+        "send_to_webhook": False,
     }
 
 

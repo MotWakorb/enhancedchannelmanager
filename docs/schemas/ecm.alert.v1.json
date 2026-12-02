@@ -41,7 +41,7 @@
     },
     "category": {
       "type": "string",
-      "description": "The alert category key. Known values: epg_refresh, m3u_refresh, probe_failures, task_results, channel_pipeline, dbas_backup, dbas_sync, emby, profile_conflicts, other, plus digest (several alerts in one delivery) and test (Send test). New categories may appear; treat unknown values as other."
+      "description": "The alert category key. Known values: epg_refresh, m3u_refresh, probe_failures, task_results, channel_pipeline, dbas_backup, dbas_sync, emby, profile_conflicts, other, plus digest (several alerts in one delivery), m3u_digest (the scheduled M3U change digest) and test (Send test). New categories may appear; treat unknown values as other."
     },
     "source": {
       "type": ["string", "null"],
@@ -49,7 +49,7 @@
     },
     "entity_id": {
       "type": ["string", "null"],
-      "description": "The id of that item, as a string: the EPG source id, the M3U account id or the scheduled task id. It is unique only within its category. Null when there is no single item. May be set while source is null (for example a refresh that failed before the name was known)."
+      "description": "The id of that item, as a string: the EPG source id, the M3U account id or the scheduled task id. For category m3u_digest it is the M3U account id when every change in the digest is from one account. It is unique only within its category. Null when there is no single item. May be set while source is null (for example a refresh that failed before the name was known)."
     },
     "title": {
       "type": "string",
@@ -61,7 +61,7 @@
     },
     "metadata": {
       "type": "object",
-      "description": "Structured context for the alert, varying by category. It keeps the values source and entity_id were read from. Credential-named keys carry ***REDACTED*** and credentials in URLs are masked. For category digest it holds message_count, counts (per severity), events (each with severity, category, source, entity_id, title, message and metadata; at most 50) and events_omitted."
+      "description": "Structured context for the alert, varying by category. It keeps the values source and entity_id were read from. Credential-named keys carry ***REDACTED*** and credentials in URLs are masked. For category digest it holds message_count, counts (per severity), events (each with severity, category, source, entity_id, title, message and metadata; at most 50) and events_omitted. For category m3u_digest it holds since, is_test, detailed, change_count, account_count, totals (groups_added, groups_removed, streams_added, streams_removed), accounts (per-account counts by account_id; at most 50) with accounts_omitted, and changes (account_id, change_type, group_name, count, enabled, change_time, stream_names of at most 5 names and stream_names_omitted; newest first, at most 100) with changes_omitted."
     },
     "ecm_version": {
       "type": "string",

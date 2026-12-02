@@ -606,6 +606,8 @@ class SettingsResponse(BaseModel):
     # Whether an enabled Discord / Telegram alert method exists (GH #1026)
     discord_configured: bool
     telegram_configured: bool
+    # Whether an enabled generic webhook alert method exists (0m06f.7.2)
+    webhook_configured: bool = False
     # Stream preview mode
     stream_preview_mode: str
     stream_user_agent: StreamUserAgent = "dispatcharr"
@@ -770,8 +772,8 @@ async def get_current_settings(
     token, the SMTP password, the MCP key) is reduced to its ``*_configured``
     boolean for every caller. The Discord and Telegram credentials are not on
     this contract at all since GH #1026 (they are Alert Methods rows);
-    ``discord_configured`` / ``telegram_configured`` report whether an enabled
-    method of that type exists.
+    ``discord_configured`` / ``telegram_configured`` / ``webhook_configured``
+    report whether an enabled method of that type exists.
 
     ``_resolve_settings_admin`` is kept as a dependency for its authentication
     side: in auth-enabled mode it raises 401 for a missing or invalid token.
@@ -876,6 +878,7 @@ async def get_current_settings(
         # GH #1026: Discord / Telegram destinations are Alert Methods rows.
         discord_configured=_has_discord_alert_method(),
         telegram_configured=_has_telegram_alert_method(),
+        webhook_configured=_has_enabled_alert_method("webhook"),
         stream_preview_mode=settings.stream_preview_mode,
         stream_user_agent=settings.stream_user_agent,
         auto_creation_excluded_terms=settings.auto_creation_excluded_terms,

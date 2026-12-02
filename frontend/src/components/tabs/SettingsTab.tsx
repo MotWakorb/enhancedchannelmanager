@@ -448,6 +448,7 @@ const M3U_DIGEST_SECTIONS = {
   excludePatterns: { icon: 'filter_alt', label: 'Exclude Patterns' },
   emailRecipients: { icon: 'mail', label: 'Email Recipients' },
   discord: { icon: 'forum', label: 'Discord Notification' },
+  webhook: { icon: 'webhook', label: 'Webhook Notification' },
   lastDigest: { icon: 'history', label: 'Last Digest' },
 } as const satisfies Record<string, SettingsSectionMeta>;
 
@@ -459,6 +460,7 @@ const M3U_DIGEST_ALWAYS_PRESENT: readonly SettingsSectionMeta[] = [
   M3U_DIGEST_SECTIONS.excludePatterns,
   M3U_DIGEST_SECTIONS.emailRecipients,
   M3U_DIGEST_SECTIONS.discord,
+  M3U_DIGEST_SECTIONS.webhook,
   M3U_DIGEST_SECTIONS.lastDigest,
 ];
 
@@ -794,8 +796,11 @@ export function SettingsTab({ onSaved, onThemeChange, channelProfiles = [], onPr
   // adding or disabling a Discord destination updates the digest page without
   // a reload.
   const [discordConfigured, setDiscordConfigured] = useState(false);
+  // The same for generic webhooks, which the digest can also go to (0m06f.7.2).
+  const [webhookConfigured, setWebhookConfigured] = useState(false);
   const handleAlertMethodsChanged = useCallback((methods: api.AlertMethod[]) => {
     setDiscordConfigured(methods.some((m) => m.method_type === 'discord' && m.enabled));
+    setWebhookConfigured(methods.some((m) => m.method_type === 'webhook' && m.enabled));
   }, []);
 
   // Stream probe settings (scheduled probing is controlled by Task Engine)
@@ -1324,6 +1329,7 @@ export function SettingsTab({ onSaved, onThemeChange, channelProfiles = [], onPr
       setSmtpUseSsl(settings.smtp_use_ssl ?? false);
       setSmtpConfigured(settings.smtp_configured ?? false);
       setDiscordConfigured(settings.discord_configured ?? false);
+      setWebhookConfigured(settings.webhook_configured ?? false);
       setNeedsRestart(false);
 
       // Load SMTP alert recipients from Alert Methods (used by task email alerts).
@@ -1940,6 +1946,7 @@ export function SettingsTab({ onSaved, onThemeChange, channelProfiles = [], onPr
         show_detailed_list: digestSettings.show_detailed_list,
         min_changes_threshold: digestSettings.min_changes_threshold,
         send_to_discord: digestSettings.send_to_discord,
+        send_to_webhook: digestSettings.send_to_webhook,
         exclude_group_patterns: digestSettings.exclude_group_patterns,
         exclude_stream_patterns: digestSettings.exclude_stream_patterns,
         account_ids: digestSettings.account_ids,
@@ -1967,6 +1974,7 @@ export function SettingsTab({ onSaved, onThemeChange, channelProfiles = [], onPr
         show_detailed_list: digestSettings.show_detailed_list,
         min_changes_threshold: digestSettings.min_changes_threshold,
         send_to_discord: digestSettings.send_to_discord,
+        send_to_webhook: digestSettings.send_to_webhook,
         exclude_group_patterns: digestSettings.exclude_group_patterns,
         exclude_stream_patterns: digestSettings.exclude_stream_patterns,
         account_ids: digestSettings.account_ids,
@@ -5096,6 +5104,43 @@ export function SettingsTab({ onSaved, onThemeChange, channelProfiles = [], onPr
             </div>
           </div>
 
+          {/* Generic webhook Notification Section (0m06f.7.2) */}
+          <div className="settings-section">
+            <SettingsSectionHeader section={M3U_DIGEST_SECTIONS.webhook} />
+
+            {!webhookConfigured && (
+              <div className="warning-banner">
+                <span className="material-icons">warning</span>
+                <span>
+                  No webhook destination is enabled. Add a generic webhook under Alert Methods in{' '}
+                  <button
+                    className="link-button"
+                    onClick={() => setActivePage('email')}
+                  >
+                    Notification Settings
+                  </button>{' '}
+                  before enabling webhook delivery.
+                </span>
+              </div>
+            )}
+
+            <div className="settings-group">
+              <div className="checkbox-group">
+                <input
+                  id="sendToWebhook"
+                  type="checkbox"
+                  checked={digestSettings.send_to_webhook ?? false}
+                  onChange={(e) => handleDigestSettingChange('send_to_webhook', e.target.checked)}
+                  disabled={!webhookConfigured}
+                />
+                <div className="checkbox-content">
+                  <label htmlFor="sendToWebhook">Send digest to webhooks</label>
+                  <p>Send the M3U change digest as one JSON document (ecm.alert.v1, category m3u_digest) to every enabled generic webhook destination in Alert Methods that takes Info alerts in the M3U refreshes category, chosen the same way as for Discord.</p>
+                </div>
+              </div>
+            </div>
+          </div>
+
           {/* Last Digest Info */}
           <div className="settings-section">
             <SettingsSectionHeader section={M3U_DIGEST_SECTIONS.lastDigest} />
@@ -5111,7 +5156,11 @@ export function SettingsTab({ onSaved, onThemeChange, channelProfiles = [], onPr
             <button
               className="btn-secondary"
               onClick={handleSendTestDigest}
-              disabled={digestSaving || ((!smtpConfigured || digestSettings.email_recipients.length === 0) && (!discordConfigured || !digestSettings.send_to_discord))}
+              disabled={digestSaving || (
+                (!smtpConfigured || digestSettings.email_recipients.length === 0)
+                && (!discordConfigured || !digestSettings.send_to_discord)
+                && (!webhookConfigured || !digestSettings.send_to_webhook)
+              )}
             >
               <span className="material-icons">send</span>
               Send Test Digest

@@ -849,7 +849,7 @@ ENDPOINTS: dict[str, Endpoint] = {
             "enabled", "frequency", "email_recipients",
             "include_group_changes", "include_stream_changes",
             "show_detailed_list", "min_changes_threshold", "send_to_discord",
-            "exclude_group_patterns", "exclude_stream_patterns", "account_ids",
+            "send_to_webhook", "exclude_group_patterns", "exclude_stream_patterns", "account_ids",
         }),
     ),
     # -- normalization domain ---------------------------------------------
