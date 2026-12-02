@@ -76,8 +76,8 @@ async def test_each_destination_applies_its_own_severity_and_category_filters(we
 
 
 async def test_task_with_every_legacy_channel_off_still_reaches_webhooks(webhooks):
-    # Like ntfy, a webhook has no per-task toggle: the task-level channel
-    # switches (email / Discord / Telegram) do not silence it.
+    # The email / Discord / Telegram switches do not silence a webhook; only
+    # its own send_to_webhook toggle does (0m06f.7.1), and a missing key is on.
     dispatch, received = webhooks
     dispatch.add_method("webhook", {"webhook_url": ALL_URL})
     await dispatch.dispatch(

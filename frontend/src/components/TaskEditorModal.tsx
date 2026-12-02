@@ -50,6 +50,7 @@ export function TaskEditorModal({ task, onClose, onSaved, openAddSchedule }: Tas
   const [sendToEmail, setSendToEmail] = useState(task.send_to_email ?? true);
   const [sendToDiscord, setSendToDiscord] = useState(task.send_to_discord ?? true);
   const [sendToTelegram, setSendToTelegram] = useState(task.send_to_telegram ?? true);
+  const [sendToWebhook, setSendToWebhook] = useState(task.send_to_webhook ?? true);
   const [showNotifications, setShowNotifications] = useState(task.show_notifications ?? true);
 
   // Schedules state
@@ -270,6 +271,7 @@ export function TaskEditorModal({ task, onClose, onSaved, openAddSchedule }: Tas
         send_to_email: sendToEmail,
         send_to_discord: sendToDiscord,
         send_to_telegram: sendToTelegram,
+        send_to_webhook: sendToWebhook,
         show_notifications: showNotifications,
       };
 
@@ -689,7 +691,8 @@ export function TaskEditorModal({ task, onClose, onSaved, openAddSchedule }: Tas
                   </div>
                   <div className="alert-subsection">
                     {/* GH #1026: each toggle covers every Alert Methods
-                        destination of that type; ntfy has no per-task toggle. */}
+                        destination of that type (Webhook: every generic
+                        webhook, 0m06f.7.1); ntfy has no per-task toggle. */}
                     <div className="alert-subsection-label">Notification Channels (all destinations of each type)</div>
                     <div className="alert-type-toggles">
                       <label className="alert-toggle">
@@ -715,6 +718,14 @@ export function TaskEditorModal({ task, onClose, onSaved, openAddSchedule }: Tas
                           onChange={(e) => setSendToTelegram(e.target.checked)}
                         />
                         <span>Telegram</span>
+                      </label>
+                      <label className="alert-toggle">
+                        <input
+                          type="checkbox"
+                          checked={sendToWebhook}
+                          onChange={(e) => setSendToWebhook(e.target.checked)}
+                        />
+                        <span>Webhook</span>
                       </label>
                     </div>
                   </div>

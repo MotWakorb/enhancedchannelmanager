@@ -549,8 +549,8 @@ export function AlertMethodModal({ method, onClose, onSaved }: AlertMethodModalP
           <div className="modal-section">
             <h4 className="modal-section-title">Alert categories</h4>
             <p className="form-hint alert-method-modal-note">
-              Untick a category to stop it reaching this destination. Per-task Email / Discord / Telegram
-              toggles still apply on top, to every destination of that type; ntfy and webhook destinations
+              Untick a category to stop it reaching this destination. Per-task Email / Discord / Telegram /
+              Webhook toggles still apply on top, to every destination of that type; ntfy destinations
               have no per-task toggle.
             </p>
             {ALERT_CATEGORIES.map((category) => {

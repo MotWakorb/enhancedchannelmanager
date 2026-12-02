@@ -146,6 +146,7 @@ class TaskConfigUpdate(BaseModel):
     send_to_email: Optional[bool] = None  # Send alerts via email
     send_to_discord: Optional[bool] = None  # Send alerts via Discord
     send_to_telegram: Optional[bool] = None  # Send alerts via Telegram
+    send_to_webhook: Optional[bool] = None  # Send alerts to every generic webhook alert method
     show_notifications: Optional[bool] = None  # Show in NotificationCenter (bell icon)
 
 
@@ -514,6 +515,7 @@ async def list_tasks():
                         task['send_to_email'] = db_task.send_to_email
                         task['send_to_discord'] = db_task.send_to_discord
                         task['send_to_telegram'] = db_task.send_to_telegram
+                        task['send_to_webhook'] = db_task.send_to_webhook
                         task['show_notifications'] = db_task.show_notifications
 
                     # Get schedules
@@ -600,6 +602,7 @@ async def get_task(task_id: str):
                 status['send_to_email'] = db_task.send_to_email
                 status['send_to_discord'] = db_task.send_to_discord
                 status['send_to_telegram'] = db_task.send_to_telegram
+                status['send_to_webhook'] = db_task.send_to_webhook
                 status['show_notifications'] = db_task.show_notifications
 
             # Get schedules
@@ -690,6 +693,7 @@ async def update_task(
             send_to_email=config.send_to_email,
             send_to_discord=config.send_to_discord,
             send_to_telegram=config.send_to_telegram,
+            send_to_webhook=config.send_to_webhook,
             show_notifications=config.show_notifications,
         )
 

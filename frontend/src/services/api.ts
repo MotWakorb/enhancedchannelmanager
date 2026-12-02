@@ -3146,6 +3146,7 @@ export interface TaskStatus {
   send_to_email?: boolean;  // Send alerts via email
   send_to_discord?: boolean;  // Send alerts via Discord
   send_to_telegram?: boolean;  // Send alerts via Telegram
+  send_to_webhook?: boolean;  // Send alerts to every generic webhook (missing = on)
   show_notifications?: boolean;  // Show in NotificationCenter (bell icon)
 }
 
@@ -3196,6 +3197,7 @@ export interface TaskConfigUpdate {
   send_to_email?: boolean;  // Send alerts via email
   send_to_discord?: boolean;  // Send alerts via Discord
   send_to_telegram?: boolean;  // Send alerts via Telegram
+  send_to_webhook?: boolean;  // Send alerts to every generic webhook
   show_notifications?: boolean;  // Show in NotificationCenter (bell icon)
 }
 

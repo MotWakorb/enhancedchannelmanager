@@ -390,6 +390,10 @@ class ScheduledTask(Base):
     send_to_email = Column(Boolean, default=True, nullable=False)  # Send alerts via email (if SMTP configured)
     send_to_discord = Column(Boolean, default=True, nullable=False)  # Send alerts via Discord (if webhook configured)
     send_to_telegram = Column(Boolean, default=True, nullable=False)  # Send alerts via Telegram (if bot configured)
+    # Every generic webhook alert method (0m06f.7.1, revision 0059). On by
+    # default: before this column webhooks received every task result the
+    # task-level gates let through, so existing rows keep that.
+    send_to_webhook = Column(Boolean, default=True, server_default=sa_text("1"), nullable=False)
     show_notifications = Column(Boolean, default=True, nullable=False)  # Show in NotificationCenter (bell icon)
     # Timestamps
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
@@ -425,6 +429,7 @@ class ScheduledTask(Base):
             "send_to_email": self.send_to_email,
             "send_to_discord": self.send_to_discord,
             "send_to_telegram": self.send_to_telegram,
+            "send_to_webhook": self.send_to_webhook,
             "show_notifications": self.show_notifications,
             "created_at": self.created_at.isoformat() + "Z" if self.created_at else None,
             "updated_at": self.updated_at.isoformat() + "Z" if self.updated_at else None,

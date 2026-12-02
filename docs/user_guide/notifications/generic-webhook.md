@@ -128,4 +128,4 @@ The **Webhook URL** and every **header value** are stored as secrets:
 
 ## Per-task toggles
 
-A webhook has no per-task toggle, like ntfy: a scheduled task's **Email / Discord / Telegram** boxes do not affect it. Use the destination's **Severities** and **Alert categories** to choose what it receives.
+A scheduled task's **Webhook** box (**Settings → Scheduled Tasks → Edit**, under **Notification Channels**) decides whether that task's results go to webhook destinations at all. It covers every webhook destination, the way the **Discord** box covers every Discord destination, and it is ticked by default, including on tasks that existed before the box was added. The task's **Email / Discord / Telegram** boxes do not affect webhooks. Within what the task lets through, use each destination's **Severities** and **Alert categories** to choose what it receives.

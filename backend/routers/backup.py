@@ -7004,6 +7004,7 @@ def _restore_scheduled_tasks(items: list) -> dict:
                 send_to_email=item.get("send_to_email", True),
                 send_to_discord=item.get("send_to_discord", True),
                 send_to_telegram=item.get("send_to_telegram", True),
+                send_to_webhook=item.get("send_to_webhook", True),
                 show_notifications=item.get("show_notifications", True),
             )
             session.add(task)
