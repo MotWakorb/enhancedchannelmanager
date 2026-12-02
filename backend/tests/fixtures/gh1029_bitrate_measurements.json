@@ -1,0 +1,15 @@
+{
+    "_provenance": "GH-1029 reporter measurements, transcribed from the issue table. Ten live MPEG-TS streams (five channels, two providers), direct HTTPS, no HLS, no DTS discontinuities. truth_mbps = total ES bytes over the media DTS span of a 120 s `ffmpeg -c copy` capture; window = min/max of rolling 10 s windows of that capture; ecm_10s_mbps = mean of three runs of ECM's wall-clock method at the default 10 s sample; burst_media_s = media seconds delivered in the first second after the first byte; ttfb_s is the reporter's per-provider range midpoint (A 0.9-1.8 s, B 0.3 s). The test suite does not replay provider bytes: tests/fixtures/mpegts_synth.py synthesizes MPEG-TS with these rates, VBR ranges, bursts and TTFBs. No live provider is contacted.",
+    "streams": [
+        {"id": "cnn_a",  "provider": "A", "truth_mbps": 3.47, "window_lo_mbps": 3.03, "window_hi_mbps": 3.93, "ecm_10s_mbps": 5.17,  "burst_media_s": 4.1,  "ttfb_s": 1.35},
+        {"id": "cnn_b",  "provider": "B", "truth_mbps": 8.28, "window_lo_mbps": 7.55, "window_hi_mbps": 9.14, "ecm_10s_mbps": 14.98, "burst_media_s": 12.5, "ttfb_s": 0.3},
+        {"id": "espn_a", "provider": "A", "truth_mbps": 4.95, "window_lo_mbps": 3.00, "window_hi_mbps": 5.81, "ecm_10s_mbps": 6.02,  "burst_media_s": 5.6,  "ttfb_s": 1.35},
+        {"id": "espn_b", "provider": "B", "truth_mbps": 5.11, "window_lo_mbps": 3.25, "window_hi_mbps": 5.91, "ecm_10s_mbps": 8.30,  "burst_media_s": 13.2, "ttfb_s": 0.3},
+        {"id": "fs1_a",  "provider": "A", "truth_mbps": 4.59, "window_lo_mbps": 3.50, "window_hi_mbps": 5.55, "ecm_10s_mbps": 4.88,  "burst_media_s": 5.6,  "ttfb_s": 1.35},
+        {"id": "fs1_b",  "provider": "B", "truth_mbps": 5.60, "window_lo_mbps": 5.09, "window_hi_mbps": 6.12, "ecm_10s_mbps": 10.57, "burst_media_s": 12.5, "ttfb_s": 0.3},
+        {"id": "tnt_a",  "provider": "A", "truth_mbps": 3.59, "window_lo_mbps": 3.27, "window_hi_mbps": 3.90, "ecm_10s_mbps": 4.96,  "burst_media_s": 5.6,  "ttfb_s": 1.35},
+        {"id": "tnt_b",  "provider": "B", "truth_mbps": 7.55, "window_lo_mbps": 5.35, "window_hi_mbps": 8.36, "ecm_10s_mbps": 12.94, "burst_media_s": 12.0, "ttfb_s": 0.3},
+        {"id": "cbs_a",  "provider": "A", "truth_mbps": 6.09, "window_lo_mbps": 4.82, "window_hi_mbps": 7.23, "ecm_10s_mbps": 8.20,  "burst_media_s": 5.5,  "ttfb_s": 1.35},
+        {"id": "cbs_b",  "provider": "B", "truth_mbps": 8.34, "window_lo_mbps": 7.85, "window_hi_mbps": 8.90, "ecm_10s_mbps": 15.83, "burst_media_s": 11.6, "ttfb_s": 0.3}
+    ]
+}

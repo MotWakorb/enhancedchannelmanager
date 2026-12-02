@@ -1856,6 +1856,16 @@ class TestSmartBootstrapFastPath:
                     "ALTER TABLE stream_stats "
                     "ADD COLUMN is_low_bitrate BOOLEAN NOT NULL DEFAULT 0"
                 ))
+                # 0058 (enhancedchannelmanager-0m06f.6.4): probe download
+                # throughput, separate from the media-time bitrate columns.
+                conn.execute(text(
+                    "ALTER TABLE stream_stats "
+                    "ADD COLUMN download_throughput_bps BIGINT"
+                ))
+                conn.execute(text(
+                    "ALTER TABLE stream_stats "
+                    "ADD COLUMN bitrate_media_seconds FLOAT"
+                ))
 
             # Sanity: alembic_version is still at 0005 (create_all does not
             # touch the version row), but every model table is now present.

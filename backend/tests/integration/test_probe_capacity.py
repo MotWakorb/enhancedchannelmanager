@@ -19,6 +19,7 @@ from urllib.parse import urlsplit
 import pytest
 from config import DispatcharrSettings
 from dispatcharr_client import DispatcharrClient
+from media_bitrate import BitrateSample
 from security.stream_outbound import stream_request
 from stream_prober import StreamProber
 
@@ -110,7 +111,8 @@ async def integrated_probe(upstream, async_client, tmp_path, monkeypatch):
     monkeypatch.setattr("stream_prober.get_prober", lambda: prober)
     # Lock prior health in the actual disposable DB before refusing admission.
     prober._save_probe_result(
-        7, "Prior healthy measurement", {"streams": []}, "success", None, 1234
+        7, "Prior healthy measurement", {"streams": []}, "success", None,
+        BitrateSample(video_bps=1234),
     )
     try:
         yield prober

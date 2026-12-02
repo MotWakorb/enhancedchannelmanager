@@ -309,7 +309,12 @@ class ChannelPipelineTask(TaskScheduler):
         if self._invocation_schedule_id is not None:
             return await self._run_selected_schedule()
 
-        from channel_pipeline_engine import get_channel_pipeline_engine, init_channel_pipeline_engine
+        from channel_pipeline_engine import (
+            claim_pipeline_run,
+            get_channel_pipeline_engine,
+            init_channel_pipeline_engine,
+            release_pipeline_run,
+        )
         from database import get_session
         from models import ChannelPipelineRule
 
@@ -446,36 +451,91 @@ class ChannelPipelineTask(TaskScheduler):
                 started_at=started_at, completed_at=datetime.utcnow(), total_items=0,
             )
 
-        # All guard conditions hold — CONSUME the watermark BEFORE running, so a
-        # crash or an overlapping tick cannot re-fire against the same refresh.
+        # Bead hjtln.26: no run starts while a rollback is in flight. Claimed
+        # BEFORE the watermark is consumed, so a refused tick leaves the
+        # refresh pending and the next tick runs it once the revert is done.
+        claim = claim_pipeline_run("post-refresh run")
+        if claim is None:
+            return self._refused_for_revert(started_at, deferred=True)
         try:
-            settings.last_auto_creation_consumed_refresh_at = refresh_at
-            save_settings(settings)
-        except Exception as e:  # pragma: no cover — best-effort, must not block the run
-            logger.warning("[%s] Failed to advance consumed-refresh watermark: %s", self.task_id, e)
+            # All guard conditions hold — CONSUME the watermark BEFORE running,
+            # so a crash or an overlapping tick cannot re-fire against the same
+            # refresh.
+            try:
+                settings.last_auto_creation_consumed_refresh_at = refresh_at
+                save_settings(settings)
+            except Exception as e:  # pragma: no cover — best-effort, must not block the run
+                logger.warning("[%s] Failed to advance consumed-refresh watermark: %s", self.task_id, e)
 
-        logger.info(
-            "[%s] Auto-firing %s run_on_refresh rule(s) for refresh watermark %s",
-            self.task_id, len(rule_ids), refresh_at,
+            logger.info(
+                "[%s] Auto-firing %s run_on_refresh rule(s) for refresh watermark %s",
+                self.task_id, len(rule_ids), refresh_at,
+            )
+            return await self._run_post_refresh_pipeline(rule_ids, rule_names, started_at)
+        finally:
+            release_pipeline_run(claim)
+
+    def _refused_for_revert(self, started_at: datetime, *, deferred: bool, details=None) -> TaskResult:
+        """The skip a scheduled run records while a rollback is in flight.
+
+        Bead hjtln.26. Logged at WARNING, never raised into the scheduler. A
+        post-refresh run is ``deferred``: its refresh stays pending and the
+        next tick runs it, so it is a success that did nothing yet. A broad or
+        selected schedule's run is dropped until its next scheduled time, so
+        it is recorded as failed (``ROLLBACK_IN_PROGRESS``), the way the task
+        engine records an overlapping run (``ALREADY_RUNNING``).
+        """
+        from channel_pipeline_engine import ROLLBACK_BLOCKS_RUN_DETAIL
+
+        logger.warning(
+            "[%s] Channel Pipeline run skipped%s: %s", self.task_id,
+            " (the refresh stays pending for the next tick)" if deferred else "",
+            ROLLBACK_BLOCKS_RUN_DETAIL,
         )
-        return await self._run_post_refresh_pipeline(rule_ids, rule_names, started_at)
+        return TaskResult(
+            success=deferred,
+            message=ROLLBACK_BLOCKS_RUN_DETAIL,
+            error=None if deferred else "ROLLBACK_IN_PROGRESS",
+            started_at=started_at,
+            completed_at=datetime.utcnow(),
+            total_items=0,
+            details={
+                **(details or {}),
+                "skipped": True,
+                "reason": "rollback_in_progress",
+                "deferred": deferred,
+            },
+        )
 
     async def _run_broad_schedule(self) -> TaskResult:
         """Explicit operator schedule, not the legacy refresh-watermark poll."""
-        from channel_pipeline_engine import get_channel_pipeline_engine, init_channel_pipeline_engine
+        from channel_pipeline_engine import (
+            claim_pipeline_run,
+            get_channel_pipeline_engine,
+            init_channel_pipeline_engine,
+            release_pipeline_run,
+        )
 
         started_at = datetime.utcnow()
-        self._set_progress(status="running_pipeline")
-        triggered_by = "scheduled_all" if self._run_trigger == "scheduled" else self._run_trigger
-        engine = get_channel_pipeline_engine()
-        if not engine:
-            engine = await init_channel_pipeline_engine(get_client())
-        result = await engine.run_pipeline(
-            dry_run=False,
-            triggered_by=triggered_by,
-            m3u_account_ids=self.m3u_account_ids or None,
-            rule_ids=None,
-        )
+        # Bead hjtln.26: claimed before the first await; skipped while a
+        # rollback is in flight.
+        claim = claim_pipeline_run("scheduled broad run")
+        if claim is None:
+            return self._refused_for_revert(started_at, deferred=False)
+        try:
+            self._set_progress(status="running_pipeline")
+            triggered_by = "scheduled_all" if self._run_trigger == "scheduled" else self._run_trigger
+            engine = get_channel_pipeline_engine()
+            if not engine:
+                engine = await init_channel_pipeline_engine(get_client())
+            result = await engine.run_pipeline(
+                dry_run=False,
+                triggered_by=triggered_by,
+                m3u_account_ids=self.m3u_account_ids or None,
+                rule_ids=None,
+            )
+        finally:
+            release_pipeline_run(claim)
         status = result.get("status")
         return TaskResult(
             success=bool(result.get("success")),
@@ -503,6 +563,31 @@ class ChannelPipelineTask(TaskScheduler):
     async def _run_selected_schedule(self) -> TaskResult:
         """Execute one stored schedule's exact rule scope without widening."""
         from channel_pipeline_engine import (
+            claim_pipeline_run,
+            release_pipeline_run,
+        )
+
+        started_at = datetime.utcnow()
+        origin = {
+            "scheduled_task_id": self.task_id,
+            "schedule_id": self._invocation_schedule_id,
+        }
+        # Bead hjtln.26: claimed before the first await, and before the
+        # execution row; skipped while a rollback is in flight.
+        claim = claim_pipeline_run("scheduled selected run")
+        if claim is None:
+            return self._refused_for_revert(
+                started_at, deferred=False,
+                details={**origin, "selected_rule_ids": list(self.rule_ids)},
+            )
+        try:
+            return await self._run_selected_schedule_claimed(started_at, origin)
+        finally:
+            release_pipeline_run(claim)
+
+    async def _run_selected_schedule_claimed(self, started_at, origin) -> TaskResult:
+        """:meth:`_run_selected_schedule` while it holds its run claim."""
+        from channel_pipeline_engine import (
             get_channel_pipeline_engine,
             init_channel_pipeline_engine,
         )
@@ -511,13 +596,8 @@ class ChannelPipelineTask(TaskScheduler):
             load_selected_rule_snapshots,
         )
 
-        started_at = datetime.utcnow()
         requested_ids = list(self.rule_ids)
         canonical_ids = requested_ids
-        origin = {
-            "scheduled_task_id": self.task_id,
-            "schedule_id": self._invocation_schedule_id,
-        }
         engine = get_channel_pipeline_engine()
         if not engine:
             engine = await init_channel_pipeline_engine(get_client())

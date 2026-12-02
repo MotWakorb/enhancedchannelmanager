@@ -10,6 +10,7 @@ The main orchestrator for the auto-creation pipeline. Coordinates:
 - Conflict detection and resolution
 """
 import asyncio
+import itertools
 import json
 import logging
 import math
@@ -53,9 +54,10 @@ from channel_pipeline_executor import (
 )
 from channel_pipeline_sort import sort_channels_by_name
 from channel_number_apply import numbers_match_baseline
-from log_utils import redact_exception, redact_log_diagnostic
+from log_utils import redact_exception, redact_log_diagnostic, stored_exception_text
 from smart_sort_evaluator import (
     StreamFacts,
+    bitrate_rank,
     health_deprioritization_category,
     health_deprioritization_label,
     health_deprioritization_reason,
@@ -489,17 +491,121 @@ def _scrub_operator_reason(text: str) -> str:
 #: main (tls/subprocess_proxy.py _FORWARD_ALLOWLIST).
 _REVERTS_IN_PROGRESS: set[int] = set()
 
+#: Pipeline runs in flight, claim id -> a label for the logs (bead hjtln.26).
+#: The other half of the pipeline-wide revert/run mutex: a revert is refused
+#: while this holds anything, and a run is not started while
+#: ``_REVERTS_IN_PROGRESS`` holds anything. Runs do not exclude each other.
+#: A run claims at the point it decides to start (the route handler before it
+#: creates the execution row, the scheduled task before its first await) and
+#: releases when it ends, however it ends. Same single-process premise as
+#: ``_REVERTS_IN_PROGRESS``: every route that starts a run is served by main
+#: (tls/subprocess_proxy.py _FORWARD_ALLOWLIST), as is the scheduler.
+_RUNS_IN_FLIGHT: dict[int, str] = {}
+_RUN_CLAIM_IDS = itertools.count(1)
 
-def _claim_revert(execution_id: int) -> bool:
-    """Claim ``execution_id`` for one revert; False if one is already running.
+#: The refusal a run gets while a revert is in flight: the routes' 409 detail,
+#: and the scheduled tasks' skip message. The MCP tools match "a rollback is
+#: in progress"; it must never contain the hjtln.20 or hjtln.22 phrases
+#: ("already in progress", "is still running").
+ROLLBACK_BLOCKS_RUN_DETAIL = (
+    "Refused: a rollback is in progress, so this Channel Pipeline run was not "
+    "started and nothing was changed. Try again after it finishes."
+)
 
-    The check and the add run with no ``await`` between them, so on the one
-    event loop no other attempt can claim the same id in between.
+
+def claim_pipeline_run(label: str) -> int | None:
+    """Register a pipeline run as in flight; None while a revert is in flight.
+
+    Synchronous, and the check and the add have no ``await`` between them,
+    so on the one event loop no revert can claim in between (and
+    :func:`_claim_revert` does the same in the other direction). Pass the
+    returned id to :func:`release_pipeline_run` when the run ends.
+    """
+    if _REVERTS_IN_PROGRESS:
+        return None
+    claim = next(_RUN_CLAIM_IDS)
+    _RUNS_IN_FLIGHT[claim] = label
+    return claim
+
+
+def release_pipeline_run(claim: int | None) -> None:
+    """End a run's claim from :func:`claim_pipeline_run`; safe to repeat."""
+    if claim is not None:
+        _RUNS_IN_FLIGHT.pop(claim, None)
+
+
+def _compensation_in_flight() -> bool:
+    """True while a planned run's replay compensation is still writing.
+
+    A cancelled ``/run/commit`` releases its run claim while its shielded
+    compensation (bead hjtln.25) may still be writing Dispatcharr.
+    """
+    from services.pipeline_write_plan import _COMPENSATION_TASKS
+
+    return any(not task.done() for task in _COMPENSATION_TASKS)
+
+
+def _pipeline_run_in_flight_result() -> dict:
+    """The refusal a revert gets while any pipeline run is in flight."""
+    return {
+        "success": False,
+        "pipeline_run_in_progress": True,
+        "error": (
+            "Refused: a pipeline run is in progress, so this rollback changed "
+            "nothing. Try the rollback after the run finishes."
+        ),
+    }
+
+
+def _compensation_in_flight_result() -> dict:
+    """The refusal a revert gets while a replay compensation is writing."""
+    return {
+        "success": False,
+        "compensation_in_progress": True,
+        "error": (
+            "Refused: a planned run's replay compensation is still writing to "
+            "Dispatcharr, so this rollback changed nothing. Try the rollback "
+            "after it finishes."
+        ),
+    }
+
+
+def _other_revert_in_progress_result(other_execution_id: int) -> dict:
+    """The refusal a revert gets while a revert of another execution is in
+    flight (bead hjtln.26). Distinct from the same-execution refusal: the MCP
+    tools match "already in progress" for that one, so this never says it."""
+    return {
+        "success": False,
+        "other_revert_in_progress": True,
+        "revert_execution_id": other_execution_id,
+        "error": (
+            f"Refused: another rollback (execution {other_execution_id}) is in "
+            f"progress, so this rollback changed nothing. Try again after it "
+            f"finishes."
+        ),
+    }
+
+
+def _claim_revert(execution_id: int) -> dict | None:
+    """Claim ``execution_id`` for one revert; the refusal dict if it cannot.
+
+    Refused while a revert of the same execution is in flight (bead
+    hjtln.20, wording unchanged), while a revert of any other execution is
+    in flight, while any pipeline run is in flight, or while a replay
+    compensation is writing (bead hjtln.26): at most one revert runs at a
+    time. The checks and the add run with no ``await`` between them, so on
+    the one event loop no other revert or run can claim in between.
     """
     if execution_id in _REVERTS_IN_PROGRESS:
-        return False
+        return _revert_in_progress_result(execution_id)
+    if _REVERTS_IN_PROGRESS:
+        return _other_revert_in_progress_result(min(_REVERTS_IN_PROGRESS))
+    if _RUNS_IN_FLIGHT:
+        return _pipeline_run_in_flight_result()
+    if _compensation_in_flight():
+        return _compensation_in_flight_result()
     _REVERTS_IN_PROGRESS.add(execution_id)
-    return True
+    return None
 
 
 def _revert_in_progress_result(execution_id: int) -> dict:
@@ -620,7 +726,106 @@ class ChannelPipelineEngine:
 
         Returns:
             Dict with execution summary and results
+
+        A row this method creates itself (no ``execution_id`` given, or the
+        given one was deleted) is marked ``failed`` if the run then raises or
+        is cancelled, and the exception re-raised (bead hjtln.25). Callers
+        such as the scheduled and post-refresh tasks never learn that row's
+        id, and a row left ``running`` cannot be rolled back (bead hjtln.22).
+        A row the caller supplied stays the caller's to finalize: the router
+        supervisor and the selected schedule do, and the selected schedule
+        needs it still ``running`` to record its per-rule outcomes.
         """
+        own_row: list[int] = []
+        try:
+            return await self._run_pipeline(
+                own_row,
+                dry_run=dry_run,
+                triggered_by=triggered_by,
+                m3u_account_ids=m3u_account_ids,
+                rule_ids=rule_ids,
+                execution_id=execution_id,
+                record_execution=record_execution,
+                plan_only=plan_only,
+                skip_prerefresh=skip_prerefresh,
+                require_all_rule_ids=require_all_rule_ids,
+                execution_origin=execution_origin,
+            )
+        except BaseException as error:
+            if own_row:
+                self._fail_own_execution(own_row[0], error)
+            raise
+
+    def _fail_own_execution(self, execution_id: int, error: BaseException) -> None:
+        """Mark a row :meth:`run_pipeline` created ``failed``; never raises.
+
+        Synchronous, so a cancellation cannot interrupt it. Leaves a row that
+        already reached a terminal status alone. A failure to write is logged
+        at WARNING; the run's own exception is the one the caller sees.
+        """
+        try:
+            session = get_session()
+            try:
+                execution = session.query(ChannelPipelineExecution).filter(
+                    ChannelPipelineExecution.id == execution_id
+                ).first()
+                if execution is None:
+                    return
+                # The guard is a conditional UPDATE (bead hjtln.25 DI25-1): a
+                # run whose finalization committed (say 'completed') and THEN
+                # raised, e.g. _update_rule_stats hitting "database is locked",
+                # keeps its status. It takes the write lock first, so no
+                # finalization can commit between the check and this commit.
+                claimed = session.query(ChannelPipelineExecution).filter(
+                    ChannelPipelineExecution.id == execution_id,
+                    ChannelPipelineExecution.status.in_(_UNFINISHED_RUN_STATUSES),
+                ).update({"status": "failed"}, synchronize_session=False)
+                if not claimed:
+                    session.rollback()
+                    return
+                now = datetime.utcnow()
+                execution.completed_at = now
+                execution.duration_seconds = (
+                    (now - execution.started_at).total_seconds()
+                    if execution.started_at else 0.0
+                )
+                execution.status = "failed"
+                execution.error_message = (
+                    "Run was cancelled before it finished (CancelledError)"
+                    if isinstance(error, asyncio.CancelledError)
+                    else stored_exception_text(error)
+                )
+                session.commit()
+            finally:
+                session.close()
+            logger.warning(
+                "[AUTO-CREATE-ENGINE] Execution %s raised before it finalized "
+                "and was marked failed: %s", execution_id, redact_exception(error),
+            )
+        except Exception as mark_error:  # noqa: BLE001 - must not mask the run's error
+            logger.warning(
+                "[AUTO-CREATE-ENGINE] Could not mark execution %s failed (%s); it "
+                "stays 'running', and cannot be rolled back, until the next "
+                "restart abandons it", execution_id, redact_exception(mark_error),
+            )
+
+    async def _run_pipeline(
+        self,
+        own_row: list[int],
+        *,
+        dry_run: bool,
+        triggered_by: str,
+        m3u_account_ids: list[int] | None,
+        rule_ids: list[int] | None,
+        execution_id: int | None,
+        record_execution: bool,
+        plan_only: bool,
+        skip_prerefresh: bool,
+        require_all_rule_ids: bool,
+        execution_origin: dict | None,
+    ) -> dict:
+        """The body of :meth:`run_pipeline`. Appends the id of an execution
+        row it creates itself to ``own_row``."""
         started_at = datetime.utcnow()
         self._stream_fetch_facts = {
             "rule_fetch_successes": {}, "rule_fetch_failures": {},
@@ -808,11 +1013,13 @@ class ChannelPipelineEngine:
                     mode="dry_run" if dry_run else "execute",
                     triggered_by=triggered_by,
                 )
+                own_row.append(execution.id)
         else:
             execution = await self._create_execution(
                 mode="dry_run" if dry_run else "execute",
                 triggered_by=triggered_by
             )
+            own_row.append(execution.id)
 
         # ADR-010 §D2: capture a pre-run snapshot of the manual
         # (non-Dispatcharr-auto-created) channel<->stream state BEFORE any
@@ -1142,19 +1349,27 @@ class ChannelPipelineEngine:
         (bead hjtln.20). While one is in flight, another attempt on the same
         execution is refused before it reads or writes anything:
         ``success`` False, ``rollback_in_progress`` True and an ``error``
-        (the routes answer HTTP 409). Rollbacks of different executions do
-        not wait for each other.
+        (the routes answer HTTP 409). A revert of a different execution in
+        flight refuses it too (bead hjtln.26): ``other_revert_in_progress``
+        True, ``revert_execution_id`` naming the one in flight, HTTP 409.
 
         A run that has not finished (status ``running`` or ``pending``) is
         not reverted either (bead hjtln.22): ``success`` False,
         ``run_in_progress`` True, also HTTP 409, before any Dispatcharr call.
+
+        Pipeline-wide (bead hjtln.26): while any pipeline run is in flight
+        the rollback is refused with ``pipeline_run_in_progress`` True, and
+        while a planned run's replay compensation is still writing, with
+        ``compensation_in_progress`` True. Both HTTP 409, nothing read or
+        written. While this rollback is in flight no run starts.
         """
-        if not _claim_revert(execution_id):
+        refusal = _claim_revert(execution_id)
+        if refusal is not None:
             logger.warning(
-                "[AUTO-CREATE-ENGINE] Refusing rollback of execution %s: a "
-                "rollback of it is already in progress", execution_id,
+                "[AUTO-CREATE-ENGINE] Refusing rollback of execution %s: %s",
+                execution_id, refusal["error"],
             )
-            return _revert_in_progress_result(execution_id)
+            return refusal
         try:
             return await self._rollback_execution_claimed(
                 execution_id, rolled_back_by=rolled_back_by, confirm=confirm,
@@ -1661,14 +1876,16 @@ class ChannelPipelineEngine:
         hjtln.20): while a rollback or restore of the execution is in flight,
         this is refused with ``rollback_in_progress`` True before it reads or
         writes anything. A run that has not finished is refused with
-        ``run_in_progress`` True (bead hjtln.22).
+        ``run_in_progress`` True (bead hjtln.22). It shares the pipeline-wide
+        run mutex too (bead hjtln.26; see :meth:`rollback_execution`).
         """
-        if not _claim_revert(execution_id):
+        refusal = _claim_revert(execution_id)
+        if refusal is not None:
             logger.warning(
-                "[AUTO-CREATE-ENGINE] Refusing snapshot restore of execution "
-                "%s: a rollback of it is already in progress", execution_id,
+                "[AUTO-CREATE-ENGINE] Refusing snapshot restore of execution %s: %s",
+                execution_id, refusal["error"],
             )
-            return _revert_in_progress_result(execution_id)
+            return refusal
         try:
             return await self._restore_snapshot_claimed(execution_id, restored_by=restored_by)
         finally:
@@ -8270,6 +8487,7 @@ def _pipeline_stream_facts(
             stats.get("video_bitrate") if stats else None
         ),
         bitrate=_normalized_smart_sort_number(stats.get("bitrate") if stats else None),
+        bitrate_measured=bool(stats) and stats.get("bitrate_media_seconds") is not None,
         framerate=_normalized_smart_sort_number(
             stats.get("fps") if stats else None,
             parse_string=True,
@@ -8712,8 +8930,11 @@ def _sort_key(stream: StreamContext, sort_field: str, sort_regex=None):
                     return (0, 0, captured)
         return (-1, 0, "")
     elif sort_field == "smart_sort":
-        # Sort by resolution (descending), then bitrate, then audio tracks
-        return (-(stream.resolution_height or 0), -(stream.bitrate or 0), -(stream.audio_tracks or 0))
+        # Sort by resolution (descending), then bitrate, then audio tracks.
+        # Bitrate ranks media-time measurements above metadata-only values
+        # (review P-3), the same rule as the Smart Sort Bitrate criterion.
+        measured, rate = bitrate_rank(stream.bitrate_measured, stream.video_bitrate, stream.bitrate)
+        return (-(stream.resolution_height or 0), -measured, -rate, -(stream.audio_tracks or 0))
     return stream.stream_name.lower()
 
 

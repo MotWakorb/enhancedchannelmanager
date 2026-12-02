@@ -70,6 +70,10 @@ class StreamFacts:
     resolution_height: int | float | None = None
     video_bitrate: int | float | None = None
     bitrate: int | float | None = None
+    # True when the bitrates were measured in media time by the probe
+    # (StreamStats.bitrate_media_seconds IS NOT NULL); False for ffprobe
+    # metadata, no value, or a row stored before GH-1029.
+    bitrate_measured: bool = False
     framerate: int | float | None = None
     video_codec: str | None = None
     m3u_priority: int | float | None = None
@@ -119,6 +123,36 @@ def _bitrate(facts: StreamFacts) -> Real | None:
     if video_bitrate:
         return video_bitrate
     return _number(facts.bitrate)
+
+
+def bitrate_rank(measured: bool, video_bitrate: object, bitrate: object) -> tuple[int, Real]:
+    """Bitrate ordering key, larger is better: measured first, then the rate.
+
+    A media-time measurement (GH-1029) is an average; ffprobe metadata is
+    often a declared peak, so the two are not comparable. Every measured
+    stream ranks above every unmeasured one; within each group streams
+    compare on video bitrate, falling back to overall bitrate (review P-3).
+    Shared by the Bitrate criterion and the Channel Pipeline ``smart_sort``
+    tie-breaker.
+    """
+    video = _number(video_bitrate)
+    value = video if video else _number(bitrate)
+    return (1 if measured else 0, value or 0)
+
+
+def _priority_key_parts(
+    facts: StreamFacts,
+    criterion: str,
+    *,
+    include_probe_facts: bool,
+) -> tuple[Real, ...]:
+    """Negated key components for one criterion (ascending sort, best first)."""
+    if criterion == "bitrate":
+        if not include_probe_facts:
+            return (0, 0)
+        measured, value = bitrate_rank(facts.bitrate_measured, facts.video_bitrate, facts.bitrate)
+        return (-measured, -value)
+    return (-_priority_value(facts, criterion, include_probe_facts=include_probe_facts),)
 
 
 def _priority_value(
@@ -236,12 +270,13 @@ def _priority_sort_key(
     )
     include_probe_facts = facts.probe_succeeded or bucket is not None
     criterion_key = tuple(
-        -_priority_value(
+        part
+        for criterion in criteria
+        for part in _priority_key_parts(
             facts,
             criterion,
             include_probe_facts=include_probe_facts,
         )
-        for criterion in criteria
     )
     health_key = (0, 0) if bucket is None else (1, bucket)
     return health_key + criterion_key + (facts.stream_id,)

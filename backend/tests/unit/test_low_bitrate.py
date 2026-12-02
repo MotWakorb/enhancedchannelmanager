@@ -11,6 +11,7 @@ from pydantic import ValidationError
 from sqlalchemy.orm import sessionmaker
 
 from config import DispatcharrSettings, StreamSortPointRule
+from media_bitrate import BitrateSample
 from models import StreamStats
 from smart_sort_evaluator import PointRule, StreamFacts, evaluate_points, sort_streams
 from stream_prober import StreamProber
@@ -29,18 +30,23 @@ def metadata(width=1920, height=1080, **video):
                          "height": height, **video}]}
 
 
+def measured(video_bps):
+    """A probe's media-time video bitrate measurement (GH-1029 sample shape)."""
+    return None if video_bps is None else BitrateSample(video_bps=video_bps)
+
+
 @pytest.mark.parametrize("size", [(640, 480), (1920, 1080), (3840, 2160)])
 @pytest.mark.parametrize("delta,expected", [(-1, True), (0, False), (1, False)])
 @pytest.mark.parametrize("fps", ["10/1", "60/1"])
 def test_resolution_floor_strict_boundary_independent_of_fps(prober, size, delta, expected, fps):
     width, height = size
     result = prober._save_probe_result(1, "local", metadata(width, height, r_frame_rate=fps),
-                                       "success", None, width * height + delta)
+                                       "success", None, measured(width * height + delta))
     assert result["probe_status"] == "success"
     assert result["is_low_bitrate"] is expected
 
 
-@pytest.mark.parametrize("data,measured,expected", [
+@pytest.mark.parametrize("data,measured_bps,expected", [
     (metadata(bit_rate="100"), 3000000, False),
     (metadata(bit_rate="3000000"), 100, True),
     (metadata(bit_rate="100"), None, True),
@@ -59,15 +65,15 @@ def test_resolution_floor_strict_boundary_independent_of_fps(prober, size, delta
     (metadata(bit_rate="-1"), None, False),
     (metadata(), float("nan"), False),
 ])
-def test_fresh_inputs_not_persisted_fields(prober, data, measured, expected):
+def test_fresh_inputs_not_persisted_fields(prober, data, measured_bps, expected):
     prober._save_probe_result(1, "local", metadata(bit_rate="100"), "success", None)
-    result = prober._save_probe_result(1, "local", data, "success", None, measured)
+    result = prober._save_probe_result(1, "local", data, "success", None, measured(measured_bps))
     assert result["is_low_bitrate"] is expected
 
 
 @pytest.mark.parametrize("status", ["failed", "timeout", "pending", "success"])
 def test_unknown_or_failure_clears_previous_flag(prober, status):
-    assert prober._save_probe_result(1, "local", metadata(), "success", None, 100)["is_low_bitrate"]
+    assert prober._save_probe_result(1, "local", metadata(), "success", None, measured(100))["is_low_bitrate"]
     assert not prober._save_probe_result(1, "local", None, status, None)["is_low_bitrate"]
 
 
@@ -87,7 +93,7 @@ async def test_resdet_effective_dimensions_reach_classifier(prober):
     prober.use_resdet_for_resolution = True
     prober._run_ffprobe = AsyncMock(return_value=metadata())
     prober._run_resdet = AsyncMock(return_value=(640, 480))
-    prober._measure_stream_bitrate = AsyncMock(return_value=400000)
+    prober._measure_stream_bitrate = AsyncMock(return_value=measured(400000))
     prober._push_stats_to_dispatcharr = AsyncMock()
     result = await prober.probe_stream(1, "https://provider.example/local.ts", "local", stream=accountless_probe_stream(prober, 1, "https://provider.example/local.ts"))
     assert result["resolution"] == "640x480"
@@ -106,7 +112,7 @@ def test_defaults_and_saved_custom_order():
 def test_classification_does_not_depend_on_sort_switches(prober, enabled):
     prober.deprioritize_failed_streams = enabled
     prober.deprioritize_low_bitrate = enabled
-    assert prober._save_probe_result(1, "local", metadata(), "success", None, 100)["is_low_bitrate"] is True
+    assert prober._save_probe_result(1, "local", metadata(), "success", None, measured(100))["is_low_bitrate"] is True
 
 
 @pytest.mark.parametrize("threshold", [0, -1, float("nan"), float("inf")])
@@ -121,7 +127,7 @@ def test_threshold_has_no_arbitrary_upper_bound():
 
 def test_finite_arithmetic_guard(prober):
     prober.low_bitrate_threshold = 1e308
-    assert not prober._save_probe_result(1, "local", metadata(), "success", None, 100)["is_low_bitrate"]
+    assert not prober._save_probe_result(1, "local", metadata(), "success", None, measured(100))["is_low_bitrate"]
 
 
 def test_direct_quality_and_numeric_bitrate_sort_ignore_low_bitrate_flag():
@@ -138,7 +144,7 @@ def test_direct_quality_and_numeric_bitrate_sort_ignore_low_bitrate_flag():
 
 @pytest.mark.asyncio
 async def test_persisted_classification_serializes_through_stats_api(prober, async_client):
-    prober._save_probe_result(1, "local", metadata(), "success", None, 100)
+    prober._save_probe_result(1, "local", metadata(), "success", None, measured(100))
     response = await async_client.get("/api/stream-stats/1")
     assert response.status_code == 200
     assert response.json()["is_low_bitrate"] is True
@@ -231,7 +237,7 @@ async def test_probe_all_envelope_tracks_low_bitrate(prober, parallel):
     prober._fetch_all_streams = AsyncMock(return_value=[stream])
     prober.client.get_stream = AsyncMock(return_value=prober._fetch_all_streams.return_value[0])
     prober._run_ffprobe = AsyncMock(return_value=metadata())
-    prober._measure_stream_bitrate = AsyncMock(return_value=100)
+    prober._measure_stream_bitrate = AsyncMock(return_value=measured(100))
     prober._push_stats_to_dispatcharr = AsyncMock()
     result = await prober.probe_all_streams(skip_m3u_refresh=True)
     assert result["status"] == "completed"
@@ -246,7 +252,7 @@ async def test_bulk_probe_persists_flag_and_history_independent_of_toggle(prober
     prober._fetch_all_streams = AsyncMock(return_value=[stream])
     prober.client.get_stream = AsyncMock(return_value=prober._fetch_all_streams.return_value[0])
     prober._run_ffprobe = AsyncMock(return_value=metadata())
-    prober._measure_stream_bitrate = AsyncMock(return_value=100)
+    prober._measure_stream_bitrate = AsyncMock(return_value=measured(100))
     prober._push_stats_to_dispatcharr = AsyncMock()
     await prober.probe_streams_by_ids([1])
     assert prober.get_probe_results()["success_count"] == 1
@@ -255,7 +261,7 @@ async def test_bulk_probe_persists_flag_and_history_independent_of_toggle(prober
     assert prober.get_probe_progress()["low_bitrate_count"] == 1
     assert prober._probe_history[0]["low_bitrate_count"] == 1
     assert prober._probe_history[0]["low_bitrate_streams"][0]["id"] == 1
-    prober._measure_stream_bitrate = AsyncMock(return_value=3000000)
+    prober._measure_stream_bitrate = AsyncMock(return_value=measured(3000000))
     await prober.probe_streams_by_ids([1])
     assert prober.get_probe_results()["low_bitrate_count"] == 0
 

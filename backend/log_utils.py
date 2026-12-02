@@ -202,13 +202,18 @@ def _redact_persistent_string(value: str, min_form_length: int = 0) -> str:
     registered or not, keeping its host (enhancedchannelmanager-hbdsf). The
     path rules stay out of ``redact_secrets`` itself: cloud-upload messages
     call it directly, and the Xtream Codes rule would rewrite an object path
-    such as ``<dir>/<dir>/<digits>.zip``. Registered values are swept last.
+    such as ``<dir>/<dir>/<digits>.zip``. The Xtream Codes shapes those URL
+    rules cannot see (no scheme, a relative redirect, a non-canonical tail, a
+    percent-encoded inner URL) are masked next by :func:`_redact_xc_path_shapes`,
+    which is anchored on a stream-kind segment and so leaves such object paths
+    alone (enhancedchannelmanager-f88y3.24). Registered values are swept last.
     """
     try:
         import obfuscate
         from cloud_storage.upload_security import redact_secrets
 
         redacted = obfuscate.redact_text_url_credentials(redact_secrets(value))
+        redacted = _redact_xc_path_shapes(redacted)
         for form in get_registered_sensitive_value_forms():
             if len(form) >= min_form_length:
                 redacted = redacted.replace(form, "***REDACTED***")
@@ -545,6 +550,206 @@ def _mask_schemeless_xc_pair(match) -> str:
     if "://" in token or "/" not in token:
         return token
     return _XC_PAIR_RE.sub(r"/\1/***REDACTED***/***REDACTED***", token, count=1)
+
+
+# Xtream Codes credential shapes on the log path (enhancedchannelmanager-f88y3.24,
+# security review S16-3). The URL rules in ``obfuscate`` only see a URL with a
+# scheme and only its canonical ``/<kind>/<user>/<pass>/<id>.<ext>`` tail. This
+# pass runs on every ``_URL_TOKEN_RE`` token, with or without a scheme, so a
+# relative redirect target, a scheme-less ``host/live/...`` and a URL quoted
+# percent-encoded inside another URL's query are covered too.
+#
+# Linear by construction, like ``_mask_schemeless_xc_pair``: the text is split
+# into tokens first, each token is split once at a ``/`` or a once-encoded
+# ``%2F`` (a two-way alternation of fixed strings), one backward pass records
+# the next non-empty segment after each segment, and every other test is a set
+# lookup or a ``match`` on one segment with no nested repetition. Each segment
+# is visited once.
+#
+# Shapes, with the thresholds DEFAULTED (PO to review). A masked pair keeps its
+# segments, so over-masking costs readability, never the shape of the line.
+# Empty segments (``/live//<user>/<pass>/1.ts``) are skipped when locating the
+# user, password and id.
+#
+# * ``/<kind>/<user>/<pass>/<id>...`` at any depth, where ``kind`` is a stream
+#   kind (``live``, ``movie``, ``series``), ``timeshift`` or ``hls`` in any case,
+#   and the segment after the pair STARTS with a numeric id: ``123``,
+#   ``123.ts``, ``123-1.ts``, ``123.ts.tmp``, and a URL quoted in prose whose
+#   id is followed by ``:``, ``,``, ``.``, ``)`` or ``]`` (review S24-1).
+#   Anything after the id may follow (``/123/index.m3u8``). Without the id the
+#   pair is kept: ``/live/<a>/<b>`` alone is too common outside Xtream Codes.
+#   A ``?`` or ``#`` in the user or password ends the path, so the pair is kept;
+#   ``&`` is ordinary path data and is masked with the rest (S24-2).
+# * A password holding an encoded slash (``/live/<u>/PA%2FSS/123.ts``): when
+#   the segment after the pair is not an id, is joined to the password by
+#   ``%2F``, is followed by a literal ``/`` and an id, and the path before the
+#   kind uses a literal ``/``, both pieces are the password (S24-2). In a fully
+#   encoded inner URL every slash is ``%2F``, so this extension does not apply
+#   there.
+# * ``/playlist/<user>/<pass>[/<anything>]`` (``m3u_plus``, ``m3u8``, or no type
+#   at all, or ``?output=ts`` straight after the password; the query is kept),
+#   unless ``playlist`` follows ``api``, ``output`` or an API version
+#   (``/api/playlist/123/items``), the same parent rule as ``m3u`` below.
+# * ``/m3u/<token>[/]`` where the token is the last path segment (trailing
+#   slashes and a query allowed) and ``m3u`` does not follow ``api``,
+#   ``output`` or an API version: ECM's own ``/api/m3u/accounts`` and
+#   Dispatcharr's ``/output/m3u/<profile>`` keep their names.
+#
+# Known limits, DEFAULTED (PO to review); each still falls to the
+# registered-value sweep when the credential belongs to a configured account:
+# a JSON-escaped ``\/`` separator; a double-encoded ``%252F``; the
+# scheme-less short form with no kind (``host:port/<user>/<pass>/123``); a
+# credential split by a quote or a space (the tokenizer ends there); and
+# Unicode slash look-alikes (``∕``, ``／``).
+_PATH_SEPARATOR_RE = re.compile(r"(/|%2[Ff])")
+# A numeric id at the start of a segment: a run of digits, raw or
+# percent-encoded (``%31%32%33.ts``, review S24-6), then not a letter or digit
+# (``123_1.ts`` and ``123-1.ts`` are ids; ``123abc`` and ``1080p`` are not).
+# The two alternatives start with different characters (a digit, ``%``), so
+# there is one way to match each character, and the lookahead is one
+# character: ``match`` is linear.
+_XC_ID_PREFIX_RE = re.compile(r"(?:[0-9]|%3[0-9])+(?![A-Za-z0-9])")
+# Where a path ends inside a segment: the query or the fragment.
+_PATH_END_RE = re.compile(r"[?#]")
+_API_VERSION_RE = re.compile(r"[Vv][0-9]{1,4}")
+_XC_PAIR_EXTRA_KINDS = frozenset({"timeshift", "hls"})
+_M3U_TOKEN_EXCLUDED_PARENTS = frozenset({"api", "output"})
+_XC_SHAPE_KEYWORDS = ("live", "movie", "series", "timeshift", "hls", "playlist", "m3u")
+
+
+def _is_xc_id_segment(segment: str) -> bool:
+    """Whether a segment starts with a numeric stream id.
+
+    Matched on the raw segment, with encoded digits accepted by the pattern:
+    an encoded query or comma after the digits (``123%3Fx``, ``1.ts%2C``) is
+    not an encoded digit, so it ends the id.
+    """
+    return _XC_ID_PREFIX_RE.match(segment) is not None
+
+
+def _pair_already_masked(user: str, password: str) -> bool:
+    """A pair the URL rules already blanked (``user``/``pass``) or masked."""
+    return user in ("user", REDACTION_SENTINEL) and password in ("pass", REDACTION_SENTINEL)
+
+
+def _follows_api_parent(parts: list, idx: int) -> bool:
+    """Whether segment ``idx`` follows ``api``, ``output`` or an API version.
+
+    ``/api/m3u/accounts``, ``/api/playlist/123/items`` and Dispatcharr's
+    ``/output/m3u/<profile>`` are API routes, not provider credential paths.
+    """
+    if idx < 2:
+        return False
+    parent = parts[idx - 2].lower()
+    return parent in _M3U_TOKEN_EXCLUDED_PARENTS or _API_VERSION_RE.fullmatch(parent) is not None
+
+
+def _next_non_empty_segments(parts: list) -> list:
+    """For each segment index, the index of the next non-empty segment, or None."""
+    following = [None] * len(parts)
+    upcoming = None
+    for idx in range(len(parts) - 1, -1, -2):
+        following[idx] = upcoming
+        if parts[idx]:
+            upcoming = idx
+    return following
+
+
+def _xc_pair_end(parts: list, following: list, kind_idx: int, pass_idx: int):
+    """Locate the id after a stream-kind pair.
+
+    Returns ``(last password segment index, id index)``, or ``None`` when no
+    id follows. The password normally ends at ``pass_idx``; it spans one
+    encoded slash under the conditions in the comment block above.
+    """
+    id_idx = following[pass_idx]
+    if id_idx is None:
+        return None
+    if _is_xc_id_segment(parts[id_idx]):
+        return pass_idx, id_idx
+    after_idx = following[id_idx]
+    if (
+        after_idx is not None
+        and kind_idx >= 1
+        and parts[kind_idx - 1] == "/"
+        and id_idx == pass_idx + 2
+        and parts[pass_idx + 1] != "/"
+        and after_idx == id_idx + 2
+        and parts[id_idx + 1] == "/"
+        and not _PATH_END_RE.search(parts[id_idx])
+        and _is_xc_id_segment(parts[after_idx])
+    ):
+        return id_idx, after_idx
+    return None
+
+
+def _mask_xc_path_token(match) -> str:
+    token = match.group(0)
+    if "/" not in token and "%2" not in token:
+        return token
+    from obfuscate import _XC_KINDS
+
+    pair_kinds = _XC_KINDS | _XC_PAIR_EXTRA_KINDS
+    # Even indexes are segments, odd indexes the separators between them.
+    parts = _PATH_SEPARATOR_RE.split(token)
+    following = _next_non_empty_segments(parts)
+    last = len(parts) - 1
+    changed = False
+    i = 0
+    while i <= last:
+        name = parts[i].lower()
+        if name in pair_kinds or name == "playlist":
+            user_idx = following[i]
+            pass_idx = following[user_idx] if user_idx is not None else None
+            if pass_idx is not None and not _PATH_END_RE.search(parts[user_idx]):
+                user = parts[user_idx]
+                if name == "playlist":
+                    if _follows_api_parent(parts, i):
+                        i += 2
+                        continue
+                    password = _PATH_END_RE.split(parts[pass_idx], 1)[0]
+                    if password and not _pair_already_masked(user, password):
+                        parts[user_idx] = REDACTION_SENTINEL
+                        parts[pass_idx] = REDACTION_SENTINEL + parts[pass_idx][len(password):]
+                        changed = True
+                        i = pass_idx + 2
+                        continue
+                elif not _PATH_END_RE.search(parts[pass_idx]):
+                    span = _xc_pair_end(parts, following, i, pass_idx)
+                    if span is not None:
+                        pass_end, id_idx = span
+                        if pass_end != pass_idx or not _pair_already_masked(
+                            user, parts[pass_idx]
+                        ):
+                            parts[user_idx] = parts[pass_idx] = REDACTION_SENTINEL
+                            for idx in range(pass_idx + 1, pass_end + 1):
+                                parts[idx] = ""
+                            changed = True
+                        i = id_idx
+                        continue
+        elif name == "m3u" and i >= 2:
+            token_idx = following[i]
+            if token_idx is not None:
+                segment = parts[token_idx]
+                head = _PATH_END_RE.split(segment, 1)[0]
+                if (
+                    head
+                    and (head != segment or following[token_idx] is None)
+                    and head != REDACTION_SENTINEL
+                    and not _follows_api_parent(parts, i)
+                ):
+                    parts[token_idx] = REDACTION_SENTINEL + segment[len(head):]
+                    changed = True
+        i += 2
+    return "".join(parts) if changed else token
+
+
+def _redact_xc_path_shapes(text: str) -> str:
+    """Apply :func:`_mask_xc_path_token` to every token of ``text``."""
+    lowered = text.lower()
+    if not any(keyword in lowered for keyword in _XC_SHAPE_KEYWORDS):
+        return text
+    return _URL_TOKEN_RE.sub(_mask_xc_path_token, text)
 
 
 def redact_exception(error: BaseException) -> str:

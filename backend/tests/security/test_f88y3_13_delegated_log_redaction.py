@@ -75,6 +75,16 @@ GUARDED_MODULES = sorted([
     "routers/event_sync_exclusions.py",
     "routers/client_errors.py",
     "routers/m3u_digest.py",
+    # f88y3.16 slice C1: the non-router modules with the most hits under the
+    # widened guard (SEC-7 S7-5), plus the media clients and the Discord
+    # alert method. Stream URLs reach stream_prober's logs.
+    "main.py",
+    "stream_prober.py",
+    "bandwidth_tracker.py",
+    "channel_pipeline_executor.py",
+    "jellyfin_client.py",
+    "plex_client.py",
+    "alert_methods_discord.py",
 ] + [
     str(path.relative_to(BACKEND))
     for path in (BACKEND / "dbas" / "importers").glob("*.py")

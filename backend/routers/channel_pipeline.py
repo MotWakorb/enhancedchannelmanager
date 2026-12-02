@@ -1838,58 +1838,161 @@ def _mark_execution_failed(
                 execution_id,
             )
             return
-        # Only finalize if still running (don't clobber a completed/rolled_back row)
-        if execution.status == "running":
-            now = datetime.utcnow()
-            execution.completed_at = now
-            execution.duration_seconds = (
-                (now - execution.started_at).total_seconds()
-                if execution.started_at else 0.0
-            )
-            execution.status = "failed"
-            execution.error_message = _safe_failure_message(error)
-            selected_state = execution.get_selected_rule_outcome_state()
-            if selected_state["integrity"] == "valid":
-                terminal = {
-                    "completed", "completed_with_errors", "skipped", "capped",
-                    "failed", "interrupted", "not_run", "abandoned",
+        # Only finalize if still running (don't clobber a completed/rolled_back
+        # row). The guard is the conditional UPDATE (bead hjtln.25 DI25-1): it
+        # takes the write lock first, so no finalization can commit between
+        # the check and this transaction's commit. 0 rows means the run
+        # already reached a terminal status, and there is nothing to mark.
+        claimed = session.query(ChannelPipelineExecution).filter(
+            ChannelPipelineExecution.id == execution_id,
+            ChannelPipelineExecution.status == "running",
+        ).update({"status": "failed"}, synchronize_session=False)
+        if not claimed:
+            session.rollback()
+            return
+        now = datetime.utcnow()
+        execution.completed_at = now
+        execution.duration_seconds = (
+            (now - execution.started_at).total_seconds()
+            if execution.started_at else 0.0
+        )
+        execution.status = "failed"
+        execution.error_message = _safe_failure_message(error)
+        selected_state = execution.get_selected_rule_outcome_state()
+        if selected_state["integrity"] == "valid":
+            terminal = {
+                "completed", "completed_with_errors", "skipped", "capped",
+                "failed", "interrupted", "not_run", "abandoned",
+            }
+            execution.set_selected_rule_outcomes([
+                outcome if outcome["status"] in terminal else {
+                    **outcome,
+                    "status": (
+                        "interrupted"
+                        if outcome["status"] == "running"
+                        else "not_run"
+                    ),
                 }
-                execution.set_selected_rule_outcomes([
-                    outcome if outcome["status"] in terminal else {
-                        **outcome,
-                        "status": (
-                            "interrupted"
-                            if outcome["status"] == "running"
-                            else "not_run"
-                        ),
-                    }
-                    for outcome in selected_state["outcomes"]
-                ])
-            if partial_replay is not None:
-                execution.set_execution_log([{
-                    "type": "partial_replay_failure",
-                    **partial_replay,
-                }])
-                from models import ChannelPipelineSnapshot
-                snapshot = session.query(ChannelPipelineSnapshot).filter(
-                    ChannelPipelineSnapshot.execution_id == execution_id
-                ).first()
-                if snapshot is not None:
-                    evidence = snapshot.get_channels_data()
-                    evidence["partial_replay"] = partial_replay
-                    snapshot.set_channels_data(evidence)
-            session.commit()
+                for outcome in selected_state["outcomes"]
+            ])
+        if partial_replay is not None:
+            execution.set_execution_log([{
+                "type": "partial_replay_failure",
+                **partial_replay,
+            }])
+            from models import ChannelPipelineSnapshot
+            snapshot = session.query(ChannelPipelineSnapshot).filter(
+                ChannelPipelineSnapshot.execution_id == execution_id
+            ).first()
+            if snapshot is not None:
+                evidence = snapshot.get_channels_data()
+                evidence["partial_replay"] = partial_replay
+                snapshot.set_channels_data(evidence)
+        session.commit()
     finally:
         session.close()
 
 
-def _supervise_background_pipeline(coro, *, execution_id: int, label: str) -> asyncio.Task:
+#: How many times a run's failed-marking is tried, and the backoff before each
+#: retry (bead hjtln.25). The write fails mostly on SQLite's "database is
+#: locked" while another writer holds the database, which clears quickly.
+_MARK_FAILED_ATTEMPTS = 4
+_MARK_FAILED_RETRY_DELAYS = (0.25, 0.5, 1.0)
+
+
+async def _mark_execution_failed_with_retry(
+    execution_id: int, error: BaseException, *,
+    partial_replay: dict | None = None, attempts_done: int = 0,
+) -> bool:
+    """``_mark_execution_failed``, retried with a short backoff.
+
+    A run left ``running`` cannot be rolled back (bead hjtln.22) until the
+    next restart abandons it, so one failed write is not the end. After
+    ``_MARK_FAILED_ATTEMPTS`` the failure is logged at WARNING and False
+    returned; this never raises. The first attempt (``attempts_done=0``)
+    runs before any await, so a cancellation cannot skip it.
+    """
+    last_error: Exception | None = None
+    for attempt in range(attempts_done, _MARK_FAILED_ATTEMPTS):
+        if attempt:
+            await asyncio.sleep(_MARK_FAILED_RETRY_DELAYS[attempt - 1])
+        try:
+            _mark_execution_failed(execution_id, error, partial_replay=partial_replay)
+            return True
+        except Exception as mark_error:  # noqa: BLE001 - retried, then logged
+            last_error = mark_error
+    logger.warning(
+        "[AUTO-CREATE] Could not mark execution %s failed after %s attempts "
+        "(%s); it stays 'running', and cannot be rolled back, until the next "
+        "restart abandons it",
+        execution_id, _MARK_FAILED_ATTEMPTS, redact_exception(last_error),
+    )
+    return False
+
+
+def _mark_execution_failed_now_or_retry(
+    execution_id: int, error: BaseException, *, partial_replay: dict | None = None,
+) -> None:
+    """Mark the run failed now, synchronously; retry in the background if that fails.
+
+    For callers that must not await: a cancelled request handler (an await
+    there may be cancelled again) and a task done-callback.
+    """
+    try:
+        _mark_execution_failed(execution_id, error, partial_replay=partial_replay)
+        return
+    except Exception as mark_error:  # noqa: BLE001 - retried below
+        logger.warning(
+            "[AUTO-CREATE] Marking execution %s failed raised (%s); retrying",
+            execution_id, redact_exception(mark_error),
+        )
+    task = asyncio.get_running_loop().create_task(
+        _mark_execution_failed_with_retry(
+            execution_id, error, partial_replay=partial_replay, attempts_done=1,
+        ),
+        name=f"auto-creation-mark-failed-exec-{execution_id}",
+    )
+    _BACKGROUND_TASKS.add(task)
+    task.add_done_callback(_BACKGROUND_TASKS.discard)
+
+
+def _claim_run_or_409(route: str) -> int:
+    """Register a run about to start, or 409 while a revert is in flight.
+
+    The pipeline-wide revert/run mutex (bead hjtln.26). Synchronous: the
+    handler calls it before its first await, so no revert can claim between
+    the check and the registration. The caller owns the claim until it hands
+    it to :func:`_supervise_background_pipeline` (or releases it itself).
+    """
+    from channel_pipeline_engine import ROLLBACK_BLOCKS_RUN_DETAIL, claim_pipeline_run
+
+    claim = claim_pipeline_run(f"POST {route}")
+    if claim is None:
+        logger.warning("[AUTO-CREATE] POST %s refused: %s", route, ROLLBACK_BLOCKS_RUN_DETAIL)
+        raise HTTPException(status_code=409, detail=ROLLBACK_BLOCKS_RUN_DETAIL)
+    return claim
+
+
+def _release_run_claim(claim: int | None) -> None:
+    from channel_pipeline_engine import release_pipeline_run
+
+    release_pipeline_run(claim)
+
+
+def _supervise_background_pipeline(
+    coro, *, execution_id: int, label: str, run_claim: int | None = None,
+) -> asyncio.Task:
     """Schedule a coroutine as a supervised background task.
 
     Wraps the coroutine in a try/except so any failure is captured to the
     pre-created execution row (status='failed' + error_message) — no silent
     fire-and-forget. Holds a strong reference to the task so the GC cannot
     cancel it mid-run.
+
+    ``run_claim`` (bead hjtln.26) passes to the task once it is created: a
+    done-callback releases it however the task ends, including a task
+    cancelled before its first step, which never enters the runner. When
+    scheduling fails, it stays with the caller.
     """
     async def _runner():
         try:
@@ -1897,14 +2000,16 @@ def _supervise_background_pipeline(coro, *, execution_id: int, label: str) -> as
             logger.info("[AUTO-CREATE] Background %s execution=%s completed", label, execution_id)
         except asyncio.CancelledError:
             logger.warning("[AUTO-CREATE] Background %s execution=%s cancelled", label, execution_id)
-            _mark_execution_failed(execution_id, RuntimeError("Background task cancelled"))
+            await _mark_execution_failed_with_retry(
+                execution_id, RuntimeError("Background task cancelled"),
+            )
             raise
         except Exception as e:  # noqa: BLE001 — supervisor must catch broadly
             logger.error(
                 "[AUTO-CREATE] Background %s execution=%s failed: %s",
                 label, execution_id, redact_exception(e),
             )
-            _mark_execution_failed(execution_id, e)
+            await _mark_execution_failed_with_retry(execution_id, e)
 
     runner = _runner()
     try:
@@ -1927,6 +2032,8 @@ def _supervise_background_pipeline(coro, *, execution_id: int, label: str) -> as
         safe_error = RuntimeError("Background task scheduling failed")
         _mark_execution_failed(execution_id, safe_error)
         raise safe_error from None
+    if run_claim is not None:
+        task.add_done_callback(lambda _task: _release_run_claim(run_claim))
     _BACKGROUND_TASKS.add(task)
     task.add_done_callback(_BACKGROUND_TASKS.discard)
     return task
@@ -2037,6 +2144,9 @@ async def run_auto_creation_pipeline(
                 ),
             })
         scoped_to_refresh_rules = True
+    # 409 while a revert is in flight (bead hjtln.26); a dry run is a run too.
+    claim = _claim_run_or_409("/run")
+    handed_off = False
     try:
         engine = await _ensure_engine()
         execution_id = _create_pending_execution(
@@ -2053,7 +2163,9 @@ async def run_auto_creation_pipeline(
             ),
             execution_id=execution_id,
             label="run_pipeline",
+            run_claim=claim,
         )
+        handed_off = True
         content = {
             "execution_id": execution_id,
             "status": "running",
@@ -2069,6 +2181,9 @@ async def run_auto_creation_pipeline(
             "[AUTO-CREATE] Failed to enqueue auto-creation pipeline: %s", redact_exception(e)
         )
         raise HTTPException(status_code=500, detail="Internal server error")
+    finally:
+        if not handed_off:
+            _release_run_claim(claim)
 
 
 @router.post("/run-selected", status_code=202)
@@ -2116,6 +2231,9 @@ async def run_selected_auto_creation_rules(
         )
 
     triggered_by = request.preview_trigger or "api"
+    # 409 while a revert is in flight (bead hjtln.26).
+    claim = _claim_run_or_409("/run-selected")
+    handed_off = False
     try:
         engine = await _ensure_engine()
         execution_id = _create_pending_execution(
@@ -2134,7 +2252,9 @@ async def run_selected_auto_creation_rules(
             ),
             execution_id=execution_id,
             label="run_selected_rules",
+            run_claim=claim,
         )
+        handed_off = True
         return JSONResponse(status_code=202, content={
             "execution_id": execution_id,
             "status": "running",
@@ -2148,6 +2268,9 @@ async def run_selected_auto_creation_rules(
             "[AUTO-CREATE] Failed to enqueue selected rules: %s", redact_exception(error)
         )
         raise HTTPException(status_code=500, detail="Internal server error")
+    finally:
+        if not handed_off:
+            _release_run_claim(claim)
 
 
 def _plan_principal(principal) -> str:
@@ -2354,15 +2477,144 @@ async def prepare_auto_creation_pipeline(request: RunPipelineRequest, _admin=Req
     return await _materialize_pipeline_plan(request, _plan_principal(_admin))
 
 
+class _CommitRun:
+    """What a ``/run/commit`` has created so far, for its failure handler."""
+
+    def __init__(self) -> None:
+        self.execution_id: int | None = None
+        self.replay_outcome = None
+
+
 @router.post("/run/commit", status_code=202)
 async def commit_auto_creation_pipeline(request: CommitPipelinePlanRequest, _admin=RequireAdminIfEnabled):
-    """Validate drift, consume once, then execute the prepared pipeline scope."""
+    """Validate drift, consume once, then execute the prepared pipeline scope.
+
+    Exempt from the request timeout (main.py ``_TIMEOUT_EXEMPT_ROUTES``, bead
+    hjtln.25). A run that ends any other way than the handled 409/424 paths,
+    including a cancelled handler (on this stack, event-loop teardown at
+    shutdown; a client disconnect does not cancel it), is marked ``failed``
+    here rather than left ``running``, which no rollback could touch until
+    the next restart (bead hjtln.22).
+
+    The execute phase is a pipeline run for the revert/run mutex (bead
+    hjtln.26): 409 while a revert is in flight, checked before the plan is
+    consumed so the same plan can be committed afterwards; and while it
+    runs, reverts are refused. The refresh phase writes no channel and does
+    not take part. A replay compensation that outlives this handler keeps
+    reverts refused on its own (``_COMPENSATION_TASKS``).
+    """
+    claim = _claim_run_or_409("/run/commit") if request.phase == "execute" else None
+    run = _CommitRun()
+    try:
+        return await _commit_planned_pipeline(request, _admin, run)
+    except HTTPException:
+        # Every HTTPException raised after the run row exists (409 drift, 424
+        # partial replay) has already marked the run failed with its evidence.
+        raise
+    except BaseException as error:
+        if run.execution_id is not None:
+            _fail_interrupted_commit(run, error)
+        raise
+    finally:
+        _release_run_claim(claim)
+
+
+def _fail_interrupted_commit(run: _CommitRun, error: BaseException) -> None:
+    """Mark a commit's run failed, after its replay compensation has finished.
+
+    Synchronous on purpose: an await in a cancelled handler can be cancelled
+    again. A row the handler already finalized (an error after its commit to
+    'completed') is left as it is; ``_mark_execution_failed`` touches only a
+    ``running`` row. When the replay's compensation task is still running
+    (the request was cancelled twice), the row stays ``running`` until it is
+    done, so a rollback (refused while running, bead hjtln.22) cannot overlap
+    the compensation's own Dispatcharr writes; a done-callback marks it then.
+    """
+    execution_id = run.execution_id
+    compensation = getattr(run.replay_outcome, "compensation", None)
+    cancelled = isinstance(error, asyncio.CancelledError)
+
+    def finalize(task) -> None:
+        # Built from the compensation's actual outcome, once it is done
+        # (review DI25-5), not guessed while it may still be running.
+        partial_replay = None
+        if task is None:
+            note = ""
+        elif task.cancelled():
+            note = "; its replay compensation was cancelled before it finished"
+        elif task.exception() is not None:
+            note = "; its replay compensation failed (see the server log)"
+            logger.error(
+                "[AUTO-CREATE] Commit execution=%s replay compensation raised: %s",
+                execution_id, redact_exception(task.exception()),
+            )
+        else:
+            note = "; its replay compensation ran"
+            partial_replay = _partial_replay_evidence(task.result())
+        cause = (
+            RuntimeError(
+                "The /run/commit request was cancelled before the run finished" + note
+            )
+            if cancelled else error
+        )
+        _mark_execution_failed_now_or_retry(
+            execution_id, cause, partial_replay=partial_replay,
+        )
+
+    if compensation is not None and not compensation.done():
+        logger.warning(
+            "[AUTO-CREATE] Commit execution=%s interrupted while its replay "
+            "compensation is still running; it is marked failed when that ends",
+            execution_id,
+        )
+        compensation.add_done_callback(finalize)
+        return
+    finalize(compensation)
+
+
+def _partial_replay_evidence(exc) -> dict:
+    """The durable record of how far a planned replay got (GH #1009)."""
+    return {
+        "failed_index": exc.failed_index,
+        "failed_write": exc.failed_write,
+        "failed_outcome": exc.failed_outcome,
+        "completed_targets": exc.completed,
+        "not_applied": exc.not_applied,
+        "pre_mutation": exc.pre_mutation,
+        "compensation_errors": exc.compensation_errors,
+    }
+
+
+_COMPENSATION_STILL_WRITING = (
+    "a previous commit's compensation is still writing; retry shortly"
+)
+
+
+def _refuse_while_compensation_runs() -> None:
+    """409 while an earlier commit's replay compensation is still running.
+
+    A cancelled commit releases ``_MCP_PLANNED_RUN_LOCK`` while its shielded
+    compensation may still be writing Dispatcharr (bead hjtln.25, review
+    DI25-2); a new replay must not run alongside it.
+    """
+    from services.pipeline_write_plan import _COMPENSATION_TASKS
+
+    if any(not task.done() for task in _COMPENSATION_TASKS):
+        logger.warning("[AUTO-CREATE] POST /run/commit refused: %s", _COMPENSATION_STILL_WRITING)
+        raise HTTPException(status_code=409, detail=_COMPENSATION_STILL_WRITING)
+
+
+async def _commit_planned_pipeline(request: CommitPipelinePlanRequest, _admin, run: _CommitRun):
     from services.mutation_plan_store import mutation_plan_store
     from services.pipeline_write_plan import (
         PipelineWritePlan, PlannedWrite, PartialReplayError, ReplayOutcome,
         replay_write_plan, validate_read_set,
         journal_entries_for_plan,
     )
+    if request.phase == "execute":
+        # Checked before the plan is consumed, so the caller can retry the
+        # same plan; checked again under the lock below.
+        _refuse_while_compensation_runs()
     try:
         operation = "channel_pipeline_refresh" if request.phase == "refresh" else "channel_pipeline"
         plan = mutation_plan_store.consume(
@@ -2398,6 +2650,10 @@ async def commit_auto_creation_pipeline(request: CommitPipelinePlanRequest, _adm
         profile_preconditions=raw.get("profile_preconditions", {}),
     )
     async with _MCP_PLANNED_RUN_LOCK:
+        # Only a lock holder starts a compensation, so once this commit holds
+        # the lock none can start before its own replay. The plan is already
+        # consumed here, like the drift 409s below.
+        _refuse_while_compensation_runs()
         engine = await _ensure_engine()
         from services.mutation_plan_store import canonical_hash
         original_decision_hash = canonical_hash(_canonical_pipeline_decision(plan.payload))
@@ -2425,7 +2681,10 @@ async def commit_auto_creation_pipeline(request: CommitPipelinePlanRequest, _adm
             await validate_read_set(engine.client, write_plan)
         except ValueError as exc:
             raise HTTPException(status_code=409, detail=f"pipeline state drifted: {exc}") from exc  # local-exception-text: validate_read_set names only ECM ids
-        execution_id = _create_pending_execution(mode="execute", triggered_by="api")
+        execution_id = run.execution_id = _create_pending_execution(
+            mode="execute", triggered_by="api",
+        )
+        replay_outcome = run.replay_outcome = ReplayOutcome()
         started = time.time()
         # Durable recovery evidence is committed immediately before the first
         # external write while the same planned-run lock is held.  Store both
@@ -2466,27 +2725,19 @@ async def commit_auto_creation_pipeline(request: CommitPipelinePlanRequest, _adm
         try:
             await validate_read_set(engine.client, write_plan)
         except ValueError as exc:
-            _mark_execution_failed(execution_id, exc)
+            _mark_execution_failed_now_or_retry(execution_id, exc)
             raise HTTPException(status_code=409, detail=f"pipeline state drifted: {exc}") from exc  # local-exception-text: validate_read_set names only ECM ids
         try:
             replay_options = {"read_set_validated": True}
             if any(write.event_sync for write in write_plan.writes):
                 replay_options["execution_id"] = execution_id
-            replay_outcome = ReplayOutcome()
             _, remap = await replay_write_plan(
                 engine.client, write_plan, outcome=replay_outcome, **replay_options
             )
         except PartialReplayError as exc:
-            partial_replay = {
-                "failed_index": exc.failed_index,
-                "failed_write": exc.failed_write,
-                "failed_outcome": exc.failed_outcome,
-                "completed_targets": exc.completed,
-                "not_applied": exc.not_applied,
-                "pre_mutation": exc.pre_mutation,
-                "compensation_errors": exc.compensation_errors,
-            }
-            _mark_execution_failed(execution_id, exc, partial_replay=partial_replay)
+            _mark_execution_failed_now_or_retry(
+                execution_id, exc, partial_replay=_partial_replay_evidence(exc),
+            )
             # 424 Failed Dependency, not 502 (GH #1009): the failure is ECM's
             # own, recorded on the execution row, and the body says exactly
             # what was and was not applied. A 502/504 is what proxies emit and
@@ -2622,6 +2873,9 @@ async def run_auto_creation_rule(rule_id: int, dry_run: bool = False, _admin=Req
     See ``run_auto_creation_pipeline`` for the 202 + poll contract.
     """
     logger.debug("[AUTO-CREATE] POST /rules/%s/run - dry_run=%s", rule_id, dry_run)
+    # 409 while a revert is in flight (bead hjtln.26).
+    claim = _claim_run_or_409("/rules/{rule_id}/run")
+    handed_off = False
     try:
         engine = await _ensure_engine()
         # Verify the rule exists before enqueuing — otherwise the pre-created
@@ -2656,7 +2910,9 @@ async def run_auto_creation_rule(rule_id: int, dry_run: bool = False, _admin=Req
             ),
             execution_id=execution_id,
             label="run_rule",
+            run_claim=claim,
         )
+        handed_off = True
         return JSONResponse(
             status_code=202,
             content={
@@ -2674,6 +2930,9 @@ async def run_auto_creation_rule(rule_id: int, dry_run: bool = False, _admin=Req
             rule_id, redact_exception(e),
         )
         raise HTTPException(status_code=500, detail="Internal server error")
+    finally:
+        if not handed_off:
+            _release_run_claim(claim)
 
 
 @router.get("/circuit-breaker")
@@ -2993,6 +3252,20 @@ async def get_auto_creation_execution_snapshot(execution_id: int):
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
+#: Engine result flags of a revert refused before it read or wrote anything.
+_REVERT_REFUSAL_FLAGS = (
+    "rollback_in_progress",        # bead hjtln.20: same execution
+    "other_revert_in_progress",    # bead hjtln.26: another execution's revert
+    "run_in_progress",             # bead hjtln.22: that run is still running
+    "pipeline_run_in_progress",    # bead hjtln.26: any run in flight
+    "compensation_in_progress",    # bead hjtln.26: replay compensation writing
+)
+
+
+def _revert_refused_before_start(result: dict) -> bool:
+    return any(result.get(flag) for flag in _REVERT_REFUSAL_FLAGS)
+
+
 @router.post("/executions/{execution_id}/rollback")
 async def rollback_auto_creation_execution(
     execution_id: int,
@@ -3029,8 +3302,10 @@ async def rollback_auto_creation_execution(
     Status codes:
       * 409 — the execution has a snapshot and ``confirm`` was not set, a
         rollback or snapshot restore of this execution is already in
-        progress (bead hjtln.20), or the run is still running (bead
-        hjtln.22). In the last two cases nothing was changed or journaled.
+        progress (bead hjtln.20), the run is still running (bead
+        hjtln.22), or another execution's revert, any pipeline run or a
+        replay compensation is in flight (bead hjtln.26). In all but the
+        first case nothing was changed or journaled.
       * 400 — other guard failures (already rolled back, dry-run, nothing to
         undo).
       * 200 — rollback performed (legacy or restore shape; on the restore path
@@ -3058,9 +3333,11 @@ async def rollback_auto_creation_execution(
 
         if not result["success"]:
             # Another rollback or restore of this execution is in flight
-            # (bead hjtln.20), or the run itself is still running (bead
-            # hjtln.22): nothing was read or written; 409, no journal.
-            if result.get("rollback_in_progress") or result.get("run_in_progress"):
+            # (bead hjtln.20), the run itself is still running (bead
+            # hjtln.22), or another execution's revert, any pipeline run or
+            # a replay compensation is in flight (bead hjtln.26): nothing was
+            # read or written; 409, no journal.
+            if _revert_refused_before_start(result):
                 raise HTTPException(status_code=409, detail=result.get("error"))
             # Snapshot present + no confirm → 409 (acknowledge the overwrite,
             # uc51o.5). The restore path still returns success=False WITH
@@ -3185,8 +3462,10 @@ async def restore_auto_creation_snapshot(
         a dry-run / already reverted.
       * 404 — no snapshot for this execution (use ``/rollback`` instead).
       * 409 — a rollback or snapshot restore of this execution is already in
-        progress (bead hjtln.20), or the run is still running (bead
-        hjtln.22); nothing was changed, nothing journaled.
+        progress (bead hjtln.20), the run is still running (bead
+        hjtln.22), or another execution's revert, any pipeline run or a
+        replay compensation is in flight (bead hjtln.26); nothing was
+        changed, nothing journaled.
       * 200 — restore attempted. ``success`` is False (with the failures
         listed) when any channel failed; True when all succeeded.
     """
@@ -3218,10 +3497,9 @@ async def restore_auto_creation_snapshot(
 
         result = await engine.restore_snapshot(execution_id, restored_by="api")
 
-        # Another rollback or restore of this execution is in flight
-        # (bead hjtln.20), or the run itself is still running (bead
-        # hjtln.22): nothing was read or written; 409, no journal.
-        if result.get("rollback_in_progress") or result.get("run_in_progress"):
+        # Refused before it started (beads hjtln.20, hjtln.22, hjtln.26):
+        # nothing was read or written; 409, no journal.
+        if _revert_refused_before_start(result):
             raise HTTPException(status_code=409, detail=result.get("error"))
 
         # No snapshot → 404 with guidance to use /rollback (ADR-010 §D8 step 1).

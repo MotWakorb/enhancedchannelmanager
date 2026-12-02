@@ -11,6 +11,7 @@ import shutil
 import tempfile
 import time
 from datetime import datetime, timedelta
+from fractions import Fraction
 from numbers import Real
 from typing import Callable, Optional
 from pathlib import Path
@@ -19,7 +20,7 @@ import re
 
 import journal
 import journal_residue
-from log_utils import redact_exception, stored_exception_text
+from log_utils import redact_exception, redact_exception_text, stored_exception_text
 import safe_regex
 
 import httpx
@@ -32,6 +33,7 @@ from security.stream_outbound import (
 )
 
 from database import get_session
+from media_bitrate import BitrateSample, TsMediaBitrateEstimator
 from models import StreamStats
 from resdet_lock import RESDET_PIPELINE_LOCK_PATH, ResdetLockError, ResdetPipelineLock
 from stream_user_agent import StreamUserAgentError, StreamUserAgentResolver
@@ -141,6 +143,12 @@ def operator_safe_detail(exc: BaseException) -> Optional[str]:
 # Default configuration
 DEFAULT_PROBE_TIMEOUT = 30  # seconds
 BITRATE_SAMPLE_DURATION = 8  # seconds to sample stream for bitrate measurement
+# GH-1029: a media-time bitrate needs at least this much media (or the whole
+# configured sample, if shorter). The reporter found 3 s of media within 8% of
+# truth on 9 of 10 streams but -51% on the tenth.
+MIN_BITRATE_MEDIA_SECONDS = 5.0
+# Shortest first-byte-to-end window for which download throughput is reported.
+MIN_THROUGHPUT_WINDOW_SECONDS = 0.5
 
 # Restrict ffprobe/ffmpeg to safe network protocols only — blocks file://, data://,
 # concat:, subfile:, etc. URLs fed to these invocations come from Dispatcharr stream
@@ -219,6 +227,38 @@ def _normalized_number(value, *, parse_string: bool = False) -> int | float | No
     return None
 
 
+# Stored FPS precision. Three places keep 24000/1001 distinct from 24 and from
+# 23.98 while staying inside StreamStats.fps (String(20)).
+FPS_DECIMAL_PLACES = 3
+# Log (debug) when r_frame_rate and avg_frame_rate differ by more than this
+# fraction of the average, so odd streams can be diagnosed (GH-1028).
+FPS_DIVERGENCE_LOG_RATIO = 0.01
+# A rate above this is treated as unusable, like 0/0 (review L-1).
+MAX_PLAUSIBLE_FPS = 300
+_FRAME_RATE_PATTERN = re.compile(r"(\d{1,12})/(\d{1,12})")
+
+
+def _parse_frame_rate(value) -> Fraction | None:
+    """Parse an ffprobe ``N/D`` rate exactly; None when missing, zero or malformed.
+
+    ffprobe writes rates as non-negative integer rationals and uses ``0/0`` for
+    "unknown". Anything else (text, a bare number, a zero or negative value, a
+    zero denominator) is unusable rather than an error.
+    """
+    if not isinstance(value, str):
+        return None
+    match = _FRAME_RATE_PATTERN.fullmatch(value.strip())
+    if match is None:
+        return None
+    numerator, denominator = int(match.group(1)), int(match.group(2))
+    if numerator <= 0 or denominator <= 0:
+        return None
+    rate = Fraction(numerator, denominator)
+    if rate > MAX_PLAUSIBLE_FPS:
+        return None  # e.g. 90000/1, a timebase misread as a rate
+    return rate
+
+
 def _resolution_height(resolution) -> int | None:
     if not isinstance(resolution, str):
         return None
@@ -226,7 +266,9 @@ def _resolution_height(resolution) -> int | None:
         parts = resolution.split("x")
         return int(parts[1]) if len(parts) == 2 else None
     except (ValueError, IndexError) as exc:
-        logger.debug("[STREAM-PROBE] Suppressed resolution parse error: %s", exc)
+        logger.debug(
+            "[STREAM-PROBE] Suppressed resolution parse error: %s", redact_exception_text(exc)
+        )
         return None
 
 
@@ -260,6 +302,9 @@ def _prober_stream_facts(
         resolution_height=_resolution_height(getattr(stat, "resolution", None)),
         video_bitrate=_normalized_number(getattr(stat, "video_bitrate", None)),
         bitrate=_normalized_number(getattr(stat, "bitrate", None)),
+        bitrate_measured=(
+            stats_available and getattr(stat, "bitrate_media_seconds", None) is not None
+        ),
         framerate=_normalized_number(getattr(stat, "fps", None), parse_string=True),
         video_codec=getattr(stat, "video_codec", None),
         m3u_priority=(
@@ -503,6 +548,9 @@ class StreamProber:
         self._resdet_lock_path = _resdet_lock_path
         self.user_timezone = user_timezone
         self.bitrate_sample_duration = bitrate_sample_duration
+        # Wall clock for the bitrate sample's time cap and throughput figure.
+        # Monotonic so a system clock step cannot stretch or cut a sample.
+        self._bitrate_clock: Callable[[], float] = time.monotonic
         self.parallel_probing_enabled = parallel_probing_enabled
         self.max_concurrent_probes = max(1, min(16, max_concurrent_probes))  # Clamp to 1-16
         self.profile_distribution_strategy = profile_distribution_strategy
@@ -629,7 +677,10 @@ class StreamProber:
             else:
                 logger.info("[STREAM-PROBE] No probe history file found at %s, starting fresh", PROBE_HISTORY_FILE)
         except Exception as e:
-            logger.error("[STREAM-PROBE] Failed to load probe history from %s: %s", PROBE_HISTORY_FILE, e)
+            logger.error(
+                "[STREAM-PROBE] Failed to load probe history from %s: %s",
+                PROBE_HISTORY_FILE, redact_exception_text(e),
+            )
             self._probe_history = []
 
     def update_probing_settings(self, parallel_probing_enabled: bool, max_concurrent_probes: int,
@@ -815,7 +866,9 @@ class StreamProber:
                 logger.debug("[STREAM-PROBE] Created probe notification: %s", self._probe_notification_id)
                 return result["id"]
         except Exception as e:
-            logger.error("[STREAM-PROBE] Failed to create probe notification: %s", e)
+            logger.error(
+                "[STREAM-PROBE] Failed to create probe notification: %s", redact_exception_text(e)
+            )
         return None
 
     async def _update_probe_notification(self, force: bool = False) -> None:
@@ -861,7 +914,9 @@ class StreamProber:
             self._last_notification_update = current_time
             logger.debug("[STREAM-PROBE] Updated probe notification: %s/%s", self._probe_progress_current, self._probe_progress_total)
         except Exception as e:
-            logger.error("[STREAM-PROBE] Failed to update probe notification: %s", e)
+            logger.error(
+                "[STREAM-PROBE] Failed to update probe notification: %s", redact_exception_text(e)
+            )
 
     async def _finalize_probe_notification(self, send_alerts: bool = True) -> None:
         """Update the notification with final probe results, or delete if cancelled."""
@@ -1018,11 +1073,16 @@ class StreamProber:
                     )
                     residue_reported = True
                 except Exception as alert_err:
-                    logger.error("[STREAM-PROBE] Failed to dispatch probe alert: %s", alert_err)
+                    logger.error(
+                        "[STREAM-PROBE] Failed to dispatch probe alert: %s",
+                        redact_exception_text(alert_err),
+                    )
                     # The amended alert did not go out; say it once instead.
                     await raise_residue_once()
         except Exception as e:
-            logger.error("[STREAM-PROBE] Failed to finalize probe notification: %s", e)
+            logger.error(
+                "[STREAM-PROBE] Failed to finalize probe notification: %s", redact_exception_text(e)
+            )
             # A callback failed before the residue reached anyone (the update
             # or delete shares the locked database): report it exactly once.
             await raise_residue_once()
@@ -1039,7 +1099,10 @@ class StreamProber:
                 json.dump(self._probe_history, f, indent=2)
             logger.debug("[STREAM-PROBE] Persisted %s probe history entries to %s", len(self._probe_history), PROBE_HISTORY_FILE)
         except Exception as e:
-            logger.error("[STREAM-PROBE] Failed to persist probe history to %s: %s", PROBE_HISTORY_FILE, e)
+            logger.error(
+                "[STREAM-PROBE] Failed to persist probe history to %s: %s",
+                PROBE_HISTORY_FILE, redact_exception_text(e),
+            )
 
     def _init_account_ramp(self, account_id: int):
         """Initialize ramp-up state for an account if not already present."""
@@ -2106,18 +2169,31 @@ class StreamProber:
         if required_size > RESDET_FRAME_MAX_BYTES or len(frame_data) != required_size:
             raise ResolutionDetectionError("resdet returned an invalid frame")
 
-    async def _measure_stream_bitrate(self, url: str, *, user_agent: str | None = None) -> Optional[int]:
-        """
-        Measure actual stream bitrate by downloading data for a few seconds.
-        This is how Dispatcharr gets real bitrate - by measuring throughput.
+    async def _measure_stream_bitrate(
+        self, url: str, *, user_agent: str | None = None
+    ) -> Optional[BitrateSample]:
+        """Sample the stream on one connection and measure its media-time bitrate.
 
-        Returns bitrate in bits per second, or None if measurement fails.
+        GH-1029: the bitrate is MPEG-TS bytes over the media time (video DTS
+        span) they carry, so a provider's connect burst or slow start cannot
+        move it (see ``media_bitrate``). The connection closes as soon as
+        ``bitrate_sample_duration`` seconds of media have arrived, and never
+        later than ``bitrate_sample_duration`` wall seconds after the request
+        started; a bursting provider is released early, a slow one is cut off
+        on time with whatever media arrived. Wall-clock delivery rate is kept
+        only as ``download_throughput_bps``.
+
+        Returns None if the request fails; otherwise a sample whose media
+        fields are None when the bytes carried no usable MPEG-TS timestamps.
         """
         try:
             logger.debug("[STREAM-PROBE] Starting bitrate measurement for %ss...", self.bitrate_sample_duration)
 
-            bytes_downloaded = 0
-            start_time = time.time()
+            estimator = TsMediaBitrateEstimator()
+            bytes_received = 0
+            clock = self._bitrate_clock
+            started = clock()
+            first_byte_at = None
 
             # Stream download with timeout (all four parameters required by httpx.Timeout)
             timeout = httpx.Timeout(
@@ -2138,25 +2214,46 @@ class StreamProber:
             ) as response:
                 response.raise_for_status()
 
-                # Download stream data for the sample duration
                 async for chunk in response.aiter_bytes(chunk_size=65536):  # 64KB chunks
-                    bytes_downloaded += len(chunk)
-                    elapsed = time.time() - start_time
-
-                    # Stop after sample duration
-                    if elapsed >= self.bitrate_sample_duration:
+                    now = clock()
+                    if first_byte_at is None:
+                        first_byte_at = now
+                    bytes_received += len(chunk)
+                    estimator.feed(chunk)
+                    if (
+                        estimator.media_seconds >= self.bitrate_sample_duration
+                        or now - started >= self.bitrate_sample_duration
+                    ):
                         break
 
-            elapsed = time.time() - start_time
-
-            # Calculate bitrate (bits per second)
-            if elapsed > 0:
-                bitrate_bps = int((bytes_downloaded * 8) / elapsed)
-                logger.info("[STREAM-PROBE] Measured bitrate: %d bytes in %.2fs = %d bps (%.2f Mbps)", bytes_downloaded, elapsed, bitrate_bps, bitrate_bps/1000000)
-                return bitrate_bps
+            finished = clock()
+            media = estimator.result(
+                min_media_seconds=min(MIN_BITRATE_MEDIA_SECONDS, self.bitrate_sample_duration)
+            )
+            throughput = None
+            if first_byte_at is not None and finished - first_byte_at >= MIN_THROUGHPUT_WINDOW_SECONDS:
+                throughput = int(bytes_received * 8 / (finished - first_byte_at))
+            sample = BitrateSample(
+                video_bps=media.video_bps if media else None,
+                total_bps=media.total_bps if media else None,
+                download_throughput_bps=throughput,
+                media_seconds=media.media_seconds if media else None,
+            )
+            if media:
+                logger.info(
+                    "[STREAM-PROBE] Measured media bitrate over %.2fs of media "
+                    "(%d segment(s), keyframe-aligned=%s): video %d bps, total %d bps; "
+                    "download throughput %s bps",
+                    media.media_seconds, media.segments, media.keyframe_aligned,
+                    media.video_bps, media.total_bps, throughput,
+                )
             else:
-                logger.warning("[STREAM-PROBE] Bitrate measurement: elapsed time is zero")
-                return None
+                logger.info(
+                    "[STREAM-PROBE] No media-time bitrate (%d bytes, no usable MPEG-TS "
+                    "timestamps over %.2fs of media); download throughput %s bps",
+                    bytes_received, estimator.media_seconds, throughput,
+                )
+            return sample
 
         except httpx.HTTPStatusError as e:
             logger.warning("[STREAM-PROBE] HTTP error during bitrate measurement: %s", e.response.status_code)
@@ -2303,10 +2400,21 @@ class StreamProber:
         ffprobe_data: Optional[dict],
         status: str,
         error_message: Optional[str],
-        measured_bitrate: Optional[int] = None,
+        measured_bitrate: Optional[BitrateSample] = None,
         is_black_screen: Optional[bool] = None,
     ) -> dict:
-        """Parse ffprobe output and save to database."""
+        """Parse ffprobe output and save to database.
+
+        On success, ``video_bitrate`` and ``bitrate`` come from this probe:
+        the measured media-time sample first, then ffprobe metadata, else
+        None, so a re-probe replaces an old wall-clock figure (GH-1029). One
+        exception: when ``measured_bitrate`` is None (the bitrate request
+        failed) and the row holds a media-time measurement
+        (``bitrate_media_seconds`` set), that measurement is kept (review
+        P-2). Failed and timed-out probes leave stored measurements untouched.
+        """
+        if measured_bitrate is not None and not isinstance(measured_bitrate, BitrateSample):
+            raise TypeError("measured_bitrate must be a BitrateSample or None")
         session = get_session()
         try:
             # Get or create stats record
@@ -2338,6 +2446,32 @@ class StreamProber:
                 if self.black_screen_detection_enabled and is_black_screen is not None:
                     stats.is_black_screen = is_black_screen
 
+            # Review P-2: measured_bitrate None on success means the bitrate
+            # request itself failed (403/509 from a one-connection provider, a
+            # timeout), not that the stream was measured and had no usable
+            # timestamps (that is a BitrateSample with empty media fields).
+            # A refused request says nothing new about the stream, so a prior
+            # media-time measurement is kept. Rows without one (metadata only,
+            # or a pre-GH-1029 wall-clock value) are cleared as before.
+            kept_measurement = None
+            if (
+                status == "success"
+                and measured_bitrate is None
+                and stats.bitrate_media_seconds is not None
+            ):
+                kept_measurement = (
+                    stats.video_bitrate, stats.bitrate,
+                    stats.download_throughput_bps, stats.bitrate_media_seconds,
+                )
+
+            if status == "success":
+                stats.video_bitrate = None
+                stats.bitrate = None
+                stats.bitrate_media_seconds = None
+                stats.download_throughput_bps = (
+                    measured_bitrate.download_throughput_bps if measured_bitrate else None
+                )
+
             if ffprobe_data and status == "success":
                 self._parse_ffprobe_data(stats, ffprobe_data)
 
@@ -2353,22 +2487,42 @@ class StreamProber:
             elif status == "success":
                 stats.is_low_fps = False
 
+            measured_video_bps = measured_bitrate.video_bps if measured_bitrate else None
             stats.is_low_bitrate = (
                 status == "success"
-                and self._is_low_bitrate(ffprobe_data, measured_bitrate)
+                and self._is_low_bitrate(ffprobe_data, measured_video_bps)
             )
 
-            # Apply measured bitrate if available (overrides ffprobe metadata)
-            if measured_bitrate is not None:
-                stats.video_bitrate = measured_bitrate
-                logger.debug("[STREAM-PROBE] Applied measured bitrate: %s bps", measured_bitrate)
+            # A media-time measurement overrides ffprobe's metadata estimate.
+            # Download throughput never stands in for either (GH-1029).
+            if status == "success" and measured_bitrate is not None:
+                if measured_bitrate.video_bps is not None:
+                    stats.video_bitrate = measured_bitrate.video_bps
+                if measured_bitrate.total_bps is not None:
+                    stats.bitrate = measured_bitrate.total_bps
+                stats.bitrate_media_seconds = (
+                    measured_bitrate.media_seconds
+                    if measured_bitrate.video_bps is not None else None
+                )
+                logger.debug(
+                    "[STREAM-PROBE] Applied measured bitrate: video %s bps, total %s bps",
+                    measured_bitrate.video_bps, measured_bitrate.total_bps,
+                )
+
+            if kept_measurement is not None:
+                (stats.video_bitrate, stats.bitrate,
+                 stats.download_throughput_bps, stats.bitrate_media_seconds) = kept_measurement
+                logger.info(
+                    "[STREAM-PROBE] Bitrate request failed for stream %s; keeping the "
+                    "previous media-time measurement", stream_id,
+                )
 
             session.commit()
             result = stats.to_dict()
             logger.debug("[STREAM-PROBE] Saved probe result for stream %s: %s", stream_id, status)
             return result
         except Exception as e:
-            logger.error("[STREAM-PROBE] Failed to save probe result: %s", e)
+            logger.error("[STREAM-PROBE] Failed to save probe result: %s", redact_exception_text(e))
             session.rollback()
             raise
         finally:
@@ -2462,7 +2616,7 @@ class StreamProber:
             except Exception as e:
                 logger.warning(
                     "[STREAM-PROBE] Could not fetch stream %s for stats push (skipping): %s",
-                    stream_id, e,
+                    stream_id, redact_exception_text(e),
                 )
                 return
 
@@ -2480,7 +2634,7 @@ class StreamProber:
         except Exception as e:
             logger.warning(
                 "[STREAM-PROBE] Failed to push stream_stats to Dispatcharr for stream %s: %s",
-                stream_id, e,
+                stream_id, redact_exception_text(e),
             )
 
     def _parse_ffprobe_data(self, stats: StreamStats, data: dict):
@@ -2548,29 +2702,41 @@ class StreamProber:
             try:
                 stats.bitrate = int(bit_rate)
             except (ValueError, TypeError, OverflowError) as e:
-                logger.debug("[STREAM-PROBE] Suppressed bitrate parse error: %s", e)
+                logger.debug(
+                    "[STREAM-PROBE] Suppressed bitrate parse error: %s", redact_exception_text(e)
+                )
 
     def _parse_fps(self, video_stream: dict) -> Optional[float]:
-        """Parse FPS from various ffprobe fields."""
-        # Try r_frame_rate first (most reliable)
-        r_frame_rate = video_stream.get("r_frame_rate")
-        if r_frame_rate and "/" in r_frame_rate:
-            try:
-                num, den = r_frame_rate.split("/")
-                if float(den) > 0:
-                    return round(float(num) / float(den), 2)
-            except (ValueError, ZeroDivisionError) as e:
-                logger.debug("[STREAM-PROBE] Suppressed r_frame_rate parse error: %s", e)
+        """Return the stream's frame rate, preferring ffprobe's measured average.
 
-        # Try avg_frame_rate
-        avg_frame_rate = video_stream.get("avg_frame_rate")
-        if avg_frame_rate and "/" in avg_frame_rate:
-            try:
-                num, den = avg_frame_rate.split("/")
-                if float(den) > 0:
-                    return round(float(num) / float(den), 2)
-            except (ValueError, ZeroDivisionError) as e:
-                logger.debug("[STREAM-PROBE] Suppressed avg_frame_rate parse error: %s", e)
+        ``avg_frame_rate`` is the mean rate of the frames ffprobe read.
+        ``r_frame_rate`` is the lowest rate that represents every timestamp
+        exactly; on live IPTV it is often a multiple of the real rate (100 or
+        240) or the interlaced field rate (50 for 1080i25), so it is only the
+        fallback when the average is missing, zero or malformed (GH-1028).
+        The rational is evaluated exactly and rounded once, to
+        ``FPS_DECIMAL_PLACES``, so 24000/1001 stays 23.976.
+        """
+        raw_avg = video_stream.get("avg_frame_rate")
+        raw_nominal = video_stream.get("r_frame_rate")
+        average = _parse_frame_rate(raw_avg)
+        nominal = _parse_frame_rate(raw_nominal)
+
+        if average is not None:
+            if nominal is not None and abs(nominal - average) > average * FPS_DIVERGENCE_LOG_RATIO:
+                logger.debug(
+                    "[STREAM-PROBE] Frame rates diverge (r_frame_rate=%s, avg_frame_rate=%s); "
+                    "using the measured average",
+                    raw_nominal, raw_avg,
+                )
+            return round(float(average), FPS_DECIMAL_PLACES)
+
+        if nominal is not None:
+            logger.debug(
+                "[STREAM-PROBE] avg_frame_rate unusable (%r); falling back to r_frame_rate=%s",
+                raw_avg, raw_nominal,
+            )
+            return round(float(nominal), FPS_DECIMAL_PLACES)
 
         return None
 
@@ -2615,7 +2781,11 @@ class StreamProber:
                     )
                     break
             except Exception as e:
-                logger.error("[STREAM-PROBE] Failed to fetch streams page %s: %s", page, e)
+                # The client error can quote a stream URL with an Xtream pair.
+                logger.error(
+                    "[STREAM-PROBE] Failed to fetch streams page %s: %s",
+                    page, redact_exception_text(e),
+                )
                 break
         return all_streams
 
@@ -2719,8 +2889,10 @@ class StreamProber:
         while True:
             try:
                 result = await self.client.get_channels(page=page, page_size=500)
-            except Exception:
-                logger.exception("[STREAM-PROBE] Failed to fetch channels page %s", page)
+            except Exception as e:
+                logger.error(
+                    "[STREAM-PROBE] Failed to fetch channels page %s: %s", page, redact_exception(e)
+                )
                 raise
             channels = result.get("results", [])
             for channel in channels:
@@ -2799,7 +2971,9 @@ class StreamProber:
                     counts[account_id] = counts.get(account_id, 0) + 1
             return counts
         except Exception as e:
-            logger.warning("[STREAM-PROBE] Failed to fetch M3U connection counts: %s", e)
+            logger.warning(
+                "[STREAM-PROBE] Failed to fetch M3U connection counts: %s", redact_exception_text(e)
+            )
             # Return empty dict on failure - allows probes to proceed (fail-open)
             return {}
 
@@ -2844,7 +3018,10 @@ class StreamProber:
             self._dispatcharr_conns_cache_time = now
             return counts
         except Exception as e:
-            logger.warning("[STREAM-PROBE] Failed to fetch profile connection counts: %s", e)
+            logger.warning(
+                "[STREAM-PROBE] Failed to fetch profile connection counts: %s",
+                redact_exception_text(e),
+            )
             return getattr(self, '_dispatcharr_conns_cache', {})
 
     def _profile_has_capacity(self, profile: dict, dispatcharr_profile_conns: dict,
@@ -3058,7 +3235,10 @@ class StreamProber:
                             "Channel pagination exceeded the 50-page safety limit"
                         )
                 except Exception as e:
-                    logger.error("[STREAM-PROBE] Failed to fetch channels page %s for auto-reorder: %s", page, e)
+                    logger.error(
+                        "[STREAM-PROBE] Failed to fetch channels page %s for auto-reorder: %s",
+                        page, redact_exception_text(e),
+                    )
                     raise
 
             logger.info("[STREAM-PROBE-SORT] Found %s channels to potentially reorder", len(channels_to_reorder))
@@ -3191,7 +3371,10 @@ class StreamProber:
                                 await self.client.update_channel(channel_id, {"streams": sorted_stream_ids})
                                 logger.debug("[STREAM-PROBE-SORT] Successfully reordered channel %s (%s)", channel_id, channel_name)
                             except Exception as update_err:
-                                logger.error("[STREAM-PROBE-SORT] Failed to update channel %s (%s): %s", channel_id, channel_name, update_err)
+                                logger.error(
+                                    "[STREAM-PROBE-SORT] Failed to update channel %s (%s): %s",
+                                    channel_id, channel_name, redact_exception_text(update_err),
+                                )
                                 raise  # Re-raise to be caught by outer exception handler
 
                             deprioritized = _priority_deprioritized_streams(
@@ -3246,11 +3429,16 @@ class StreamProber:
                             logger.debug("[STREAM-PROBE-SORT] Channel %s (%s) - No reorder needed (already in correct order)", channel_id, channel_name)
 
                 except Exception as e:
-                    logger.error("[STREAM-PROBE] Failed to reorder channel %s: %s", channel.get('id', 'unknown'), e)
+                    logger.error(
+                        "[STREAM-PROBE] Failed to reorder channel %s: %s",
+                        channel.get('id', 'unknown'), redact_exception_text(e),
+                    )
                     continue
 
         except Exception as e:
-            logger.error("[STREAM-PROBE] Auto-reorder channels failed: %s", e)
+            logger.error(
+                "[STREAM-PROBE] Auto-reorder channels failed: %s", redact_exception_text(e)
+            )
             await self._report_reorder_residue()
             raise
 
@@ -3285,7 +3473,10 @@ class StreamProber:
                 if page > 50:  # Safety limit
                     break
             except Exception as e:
-                logger.error("[STREAM-PROBE-SORT] Failed to fetch channels page %s for bulk reorder: %s", page, e)
+                logger.error(
+                    "[STREAM-PROBE-SORT] Failed to fetch channels page %s for bulk reorder: %s",
+                    page, redact_exception_text(e),
+                )
                 break
 
         affected = [
@@ -3332,7 +3523,10 @@ class StreamProber:
                     if catchup_active and s.get("is_catchup"):
                         catchup_stream_ids.add(int(sid))
         except Exception as e:
-            logger.warning("[STREAM-PROBE-SORT] Failed to fetch M3U data for bulk reorder: %s", e)
+            logger.warning(
+                "[STREAM-PROBE-SORT] Failed to fetch M3U data for bulk reorder: %s",
+                redact_exception_text(e),
+            )
 
         for ch in affected:
             channel_id = ch["id"]
@@ -3355,7 +3549,10 @@ class StreamProber:
             try:
                 await self.client.update_channel(channel_id, {"streams": sorted_ids})
             except Exception as e:
-                logger.error("[STREAM-PROBE-SORT] Failed to update channel %s during bulk reorder: %s", channel_id, e)
+                logger.error(
+                    "[STREAM-PROBE-SORT] Failed to update channel %s during bulk reorder: %s",
+                    channel_id, redact_exception_text(e),
+                )
                 continue
 
             deprioritized = _priority_deprioritized_streams(
@@ -3561,7 +3758,9 @@ class StreamProber:
                     await asyncio.sleep(60)
                     logger.info("[STREAM-PROBE] M3U refresh wait period completed")
                 except Exception as e:
-                    logger.warning("[STREAM-PROBE] Failed to refresh M3U accounts: %s", e)
+                    logger.warning(
+                        "[STREAM-PROBE] Failed to refresh M3U accounts: %s", redact_exception_text(e)
+                    )
                     logger.info("[STREAM-PROBE] Continuing with probe despite refresh failure")
             elif skip_m3u_refresh:
                 logger.info("[STREAM-PROBE] Skipping M3U refresh (on-demand probe)")
@@ -3614,7 +3813,9 @@ class StreamProber:
                            len(m3u_accounts_map), len(self._profile_to_account_map),
                            sum(len(v) for v in self._account_profiles.values()))
             except Exception as e:
-                logger.warning("[STREAM-PROBE] Failed to fetch M3U accounts: %s", e)
+                logger.warning(
+                    "[STREAM-PROBE] Failed to fetch M3U accounts: %s", redact_exception_text(e)
+                )
 
             # Fetch all streams
             logger.info("[STREAM-PROBE] Fetching stream details...")
@@ -3853,7 +4054,9 @@ class StreamProber:
                             except asyncio.CancelledError:
                                 logger.debug("[STREAM-PROBE] Probe task cancelled")
                             except Exception as e:
-                                logger.error("[STREAM-PROBE] Probe task failed: %s", e)
+                                logger.error(
+                                    "[STREAM-PROBE] Probe task failed: %s", redact_exception_text(e)
+                                )
                                 probed_count += 1
                                 self._probe_progress_current = probed_count
                                 await self._update_probe_notification()
@@ -3904,7 +4107,7 @@ class StreamProber:
                     )
                     logger.info("[STREAM-PROBE-SORT] Auto-reordered %s channels", len(reordered_channels))
                 except Exception as e:
-                    logger.error("[STREAM-PROBE] Auto-reorder failed: %s", e)
+                    logger.error("[STREAM-PROBE] Auto-reorder failed: %s", redact_exception_text(e))
                     raise
 
             # Publish reprobe scope only after the complete scheduled run succeeds.
@@ -4139,7 +4342,9 @@ class StreamProber:
                     reordered_channels = await self._auto_reorder_channels_for_streams(stream_ids)
                     logger.info("[STREAM-PROBE-SORT] Bulk probe auto-reordered %s channels", len(reordered_channels))
                 except Exception as e:
-                    logger.error("[STREAM-PROBE] Bulk probe auto-reorder failed: %s", e)
+                    logger.error(
+                        "[STREAM-PROBE] Bulk probe auto-reorder failed: %s", redact_exception_text(e)
+                    )
             # Match probe-all: cancellation during reorder remains terminally
             # cancelled, while history retains any returned, already-landed work.
             self._probe_progress_status = self._probe_terminal_status()
@@ -4467,7 +4672,10 @@ class StreamProber:
             session.commit()
             return deleted > 0
         except Exception as e:
-            logger.error("[STREAM-PROBE] Failed to delete stats for stream %s: %s", stream_id, e)
+            logger.error(
+                "[STREAM-PROBE] Failed to delete stats for stream %s: %s",
+                stream_id, redact_exception_text(e),
+            )
             session.rollback()
             return False
         finally:
@@ -4488,7 +4696,7 @@ class StreamProber:
             if deleted > 0:
                 logger.info("[STREAM-PROBE] Purged %s old stream stats", deleted)
         except Exception as e:
-            logger.error("[STREAM-PROBE] Failed to purge old stats: %s", e)
+            logger.error("[STREAM-PROBE] Failed to purge old stats: %s", redact_exception_text(e))
             session.rollback()
         finally:
             session.close()
@@ -4578,9 +4786,11 @@ def ensure_prober() -> Optional[StreamProber]:
                 delete_by_source_callback=delete_notifications_by_source_internal,
             )
         except Exception as e:
-            logger.warning("[STREAM-PROBE] Could not set notification callbacks: %s", e)
+            logger.warning(
+                "[STREAM-PROBE] Could not set notification callbacks: %s", redact_exception_text(e)
+            )
 
         return _prober
     except Exception as e:
-        logger.error("[STREAM-PROBE] Failed to auto-create prober: %s", e)
+        logger.error("[STREAM-PROBE] Failed to auto-create prober: %s", redact_exception_text(e))
         return None
