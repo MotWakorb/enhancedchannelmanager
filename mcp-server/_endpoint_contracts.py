@@ -432,6 +432,9 @@ ENDPOINTS: dict[str, Endpoint] = {
         name="ac_rollback",
         method="POST",
         path="/api/channel-pipeline/executions/{execution_id}/rollback",
+        # ``confirm`` is REQUIRED by the backend only when the execution has a
+        # pre-run snapshot (409 without it; bead hjtln.23).
+        query_params=frozenset({"confirm"}),
     ),
     # ADR-010 §D8 / uc51o.4 — full whole-run snapshot restore. ``confirm`` is a
     # QUERY param (FastAPI ``Query``), the API-level acknowledgement of the §D5
