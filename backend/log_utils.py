@@ -22,7 +22,7 @@ import threading
 import traceback
 from dataclasses import dataclass
 from pathlib import Path
-from urllib.parse import quote, quote_plus, urlsplit, urlunsplit
+from urllib.parse import quote, quote_plus, unquote, urlsplit, urlunsplit
 
 from credential_sentinel import REDACTION_SENTINEL, collect_credential_values
 
@@ -202,13 +202,18 @@ def _redact_persistent_string(value: str, min_form_length: int = 0) -> str:
     registered or not, keeping its host (enhancedchannelmanager-hbdsf). The
     path rules stay out of ``redact_secrets`` itself: cloud-upload messages
     call it directly, and the Xtream Codes rule would rewrite an object path
-    such as ``<dir>/<dir>/<digits>.zip``. Registered values are swept last.
+    such as ``<dir>/<dir>/<digits>.zip``. The Xtream Codes shapes those URL
+    rules cannot see (no scheme, a relative redirect, a non-canonical tail, a
+    percent-encoded inner URL) are masked next by :func:`_redact_xc_path_shapes`,
+    which is anchored on a stream-kind segment and so leaves such object paths
+    alone (enhancedchannelmanager-f88y3.24). Registered values are swept last.
     """
     try:
         import obfuscate
         from cloud_storage.upload_security import redact_secrets
 
         redacted = obfuscate.redact_text_url_credentials(redact_secrets(value))
+        redacted = _redact_xc_path_shapes(redacted)
         for form in get_registered_sensitive_value_forms():
             if len(form) >= min_form_length:
                 redacted = redacted.replace(form, "***REDACTED***")
@@ -545,6 +550,108 @@ def _mask_schemeless_xc_pair(match) -> str:
     if "://" in token or "/" not in token:
         return token
     return _XC_PAIR_RE.sub(r"/\1/***REDACTED***/***REDACTED***", token, count=1)
+
+
+# Xtream Codes credential shapes on the log path (enhancedchannelmanager-f88y3.24,
+# security review S16-3). The URL rules in ``obfuscate`` only see a URL with a
+# scheme and only its canonical ``/<kind>/<user>/<pass>/<id>.<ext>`` tail. This
+# pass runs on every ``_URL_TOKEN_RE`` token, with or without a scheme, so a
+# relative redirect target, a scheme-less ``host/live/...`` and a URL quoted
+# percent-encoded inside another URL's query are covered too.
+#
+# Linear by construction, like ``_mask_schemeless_xc_pair``: the text is split
+# into tokens first, each token is split once at a ``/`` or a once-encoded
+# ``%2F`` (a two-way alternation of fixed strings), and every other test is a
+# set lookup or a ``fullmatch`` on one segment.
+#
+# Shapes, with the thresholds DEFAULTED (PO to review). A masked pair keeps its
+# segments, so over-masking costs readability, never the shape of the line:
+#
+# * ``/<kind>/<user>/<pass>/<id>...`` at any depth, where ``kind`` is a stream
+#   kind (``live``, ``movie``, ``series``), ``timeshift`` or ``hls``, and the
+#   segment after the pair is a numeric id (``123``, ``123.ts``). Anything after
+#   the id may follow (``/123/index.m3u8``). Without the id the pair is kept:
+#   ``/live/<a>/<b>`` alone is too common outside Xtream Codes.
+# * ``/playlist/<user>/<pass>/<anything>`` (``m3u_plus``, ``m3u8``): the type
+#   segment varies by panel, so any non-empty one counts.
+# * ``/m3u/<token>`` where the token is the LAST segment and ``m3u`` does not
+#   follow ``api``, ``output`` or an API version: ECM's own ``/api/m3u/accounts``
+#   and Dispatcharr's ``/output/m3u/<profile>`` keep their names.
+_PATH_SEPARATOR_RE = re.compile(r"(/|%2[Ff])")
+_XC_NUMERIC_ID_RE = re.compile(r"[0-9]+(?:\.[A-Za-z0-9]+)?")
+_SEGMENT_QUERY_RE = re.compile(r"[?#&]")
+_API_VERSION_RE = re.compile(r"[Vv][0-9]{1,4}")
+_XC_PAIR_EXTRA_KINDS = frozenset({"timeshift", "hls"})
+_M3U_TOKEN_EXCLUDED_PARENTS = frozenset({"api", "output"})
+_XC_SHAPE_KEYWORDS = ("live", "movie", "series", "timeshift", "hls", "playlist", "m3u")
+
+
+def _segment_path_part(segment: str) -> str:
+    """The part of a segment before any query, fragment or ``&`` (decoded once)."""
+    return _SEGMENT_QUERY_RE.split(unquote(segment), 1)[0]
+
+
+def _pair_already_masked(user: str, password: str) -> bool:
+    """A pair the URL rules already blanked (``user``/``pass``) or masked."""
+    return user in ("user", REDACTION_SENTINEL) and password in ("pass", REDACTION_SENTINEL)
+
+
+def _mask_xc_path_token(match) -> str:
+    token = match.group(0)
+    if "/" not in token and "%2" not in token:
+        return token
+    from obfuscate import _XC_KINDS
+
+    pair_kinds = _XC_KINDS | _XC_PAIR_EXTRA_KINDS
+    # Even indexes are segments, odd indexes the separators between them.
+    parts = _PATH_SEPARATOR_RE.split(token)
+    last = len(parts) - 1
+    changed = False
+    i = 0
+    while i <= last:
+        name = parts[i].lower()
+        if name in pair_kinds or name == "playlist":
+            if i + 6 <= last:
+                user, password, tail = parts[i + 2], parts[i + 4], parts[i + 6]
+                tail_path = _segment_path_part(tail)
+                if (
+                    user
+                    and password
+                    and not _SEGMENT_QUERY_RE.search(user)
+                    and not _SEGMENT_QUERY_RE.search(password)
+                    and (
+                        tail_path
+                        if name == "playlist"
+                        else _XC_NUMERIC_ID_RE.fullmatch(tail_path)
+                    )
+                    and not _pair_already_masked(user, password)
+                ):
+                    parts[i + 2] = parts[i + 4] = REDACTION_SENTINEL
+                    changed = True
+                    i += 6
+                    continue
+        elif name == "m3u" and i + 2 == last and i >= 2:
+            parent = parts[i - 2].lower()
+            token_segment = parts[last]
+            head = _SEGMENT_QUERY_RE.split(token_segment, 1)[0]
+            if (
+                head
+                and head != REDACTION_SENTINEL
+                and parent not in _M3U_TOKEN_EXCLUDED_PARENTS
+                and not _API_VERSION_RE.fullmatch(parent)
+            ):
+                parts[last] = REDACTION_SENTINEL + token_segment[len(head):]
+                changed = True
+        i += 2
+    return "".join(parts) if changed else token
+
+
+def _redact_xc_path_shapes(text: str) -> str:
+    """Apply :func:`_mask_xc_path_token` to every token of ``text``."""
+    lowered = text.lower()
+    if not any(keyword in lowered for keyword in _XC_SHAPE_KEYWORDS):
+        return text
+    return _URL_TOKEN_RE.sub(_mask_xc_path_token, text)
 
 
 def redact_exception(error: BaseException) -> str:
