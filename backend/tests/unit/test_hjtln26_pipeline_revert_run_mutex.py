@@ -736,13 +736,120 @@ class TestARevertWaitsForCompensation:
 
 
 # ---------------------------------------------------------------------------
+# Reverts of different executions exclude each other too
+# ---------------------------------------------------------------------------
+
+OTHER_REVERT = "another rollback"
+
+
+class TestRevertsOfDifferentExecutionsExcludeEachOther:
+
+    @pytest.mark.asyncio
+    async def test_a_revert_of_another_execution_is_refused_and_writes_nothing(self, db):
+        other_run = _record_run(db, modified=[_number_record(8, 60, 2002)])
+        other_client = NumberedDispatcharr({8: []}, existing_streams=set(), numbers={8: 2002})
+        other = ChannelPipelineEngine(other_client)
+        async with HeldRollback(db) as held:
+            rollback = await other.rollback_execution(other_run)
+            restore = await other.restore_snapshot(other_run)
+            for refused in (rollback, restore):
+                assert refused["success"] is False
+                assert refused["other_revert_in_progress"] is True
+                assert OTHER_REVERT in refused["error"].lower()
+                assert f"execution {held.execution_id}" in refused["error"]
+                assert "already in progress" not in refused["error"]
+            assert _writes(other_client) == 0
+            assert _status(db, other_run) == "completed"
+            assert channel_pipeline_engine._REVERTS_IN_PROGRESS == {held.execution_id}
+            assert (await held.finish())["success"] is True
+        assert (await other.rollback_execution(other_run))["success"] is True
+        assert other_client.numbers[8] == 60
+
+    @pytest.mark.asyncio
+    async def test_the_same_execution_keeps_its_hjtln20_response(self, db):
+        async with HeldRollback(db) as held:
+            again = await held.engine.rollback_execution(held.execution_id)
+        assert again["rollback_in_progress"] is True
+        assert "already in progress" in again["error"]
+        assert "other_revert_in_progress" not in again
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("second", ["rollback", "restore"])
+    async def test_two_reverts_started_together_one_wins(self, db, second):
+        first_run = _revertable_run(db)
+        other_run = _record_run(db, modified=[_number_record(8, 60, 2002)])
+        client = _suspending(NumberedDispatcharr(
+            {7: [], 8: [], 900: []}, existing_streams=set(), numbers={7: 2001, 8: 2002},
+        ))
+        engine = ChannelPipelineEngine(client)
+        other_call = (engine.rollback_execution(other_run) if second == "rollback"
+                      else engine.restore_snapshot(other_run))
+
+        first, other = await asyncio.wait_for(asyncio.gather(
+            engine.rollback_execution(first_run), other_call,
+        ), WAIT)
+
+        assert first["success"] is True
+        assert other["other_revert_in_progress"] is True
+        assert client.numbers[8] == 2002  # the refused revert wrote nothing
+        assert _status(db, other_run) == "completed"
+        assert channel_pipeline_engine._REVERTS_IN_PROGRESS == set()
+
+    @pytest.mark.asyncio
+    async def test_a_revert_that_raises_releases_the_claim_for_others(self, db):
+        first_run = _revertable_run(db)
+        other_run = _record_run(db, modified=[_number_record(8, 60, 2002)])
+        client = NumberedDispatcharr({7: [], 8: [], 900: []}, existing_streams=set(),
+                                     numbers={7: 2001, 8: 2002})
+        failing = ChannelPipelineEngine(client)
+
+        async def boom(*args, **kwargs):
+            raise RuntimeError("database is locked")
+
+        failing._rollback_execution_claimed = boom
+        with pytest.raises(RuntimeError):
+            await failing.rollback_execution(first_run)
+        assert channel_pipeline_engine._REVERTS_IN_PROGRESS == set()
+
+        result = await asyncio.wait_for(
+            ChannelPipelineEngine(client).rollback_execution(other_run), WAIT,
+        )
+        assert result["success"] is True
+
+    @pytest.mark.asyncio
+    async def test_the_routes_answer_409(self, async_client, factory):
+        other_run = _record_run(factory, modified=[_number_record(8, 60, 2002)])
+        other_client = NumberedDispatcharr({8: []}, existing_streams=set(), numbers={8: 2002})
+        engine = ChannelPipelineEngine(other_client)
+        async with HeldRollback(factory):
+            with patch("channel_pipeline_engine.get_channel_pipeline_engine",
+                       return_value=engine), \
+                 patch("routers.channel_pipeline.journal", MagicMock()) as journal:
+                for path in ("rollback", "restore-snapshot"):
+                    response = await async_client.post(
+                        f"/api/channel-pipeline/executions/{other_run}/{path}?confirm=true"
+                    )
+                    assert response.status_code == 409, path
+                    assert OTHER_REVERT in response.json()["detail"].lower()
+        assert _writes(other_client) == 0
+        journal.log_entry.assert_not_called()
+
+
+# ---------------------------------------------------------------------------
 # Messages stay distinct from the other revert 409s
 # ---------------------------------------------------------------------------
 
 def test_refusal_texts_do_not_collide_with_the_older_409s():
     run_refused = channel_pipeline_engine._pipeline_run_in_flight_result()["error"]
     compensating = channel_pipeline_engine._compensation_in_flight_result()["error"]
-    for text in (run_refused, compensating, channel_pipeline_engine.ROLLBACK_BLOCKS_RUN_DETAIL):
+    other_revert = channel_pipeline_engine._other_revert_in_progress_result(42)["error"]
+    assert OTHER_REVERT in other_revert.lower() and "execution 42" in other_revert
+    # The MCP tools tell these refusals apart by phrase, so the newest one
+    # must not carry any other refusal's phrase.
+    for phrase in (REVERT_REFUSED, COMPENSATING, RUN_REFUSED):
+        assert phrase not in other_revert.lower()
+    for text in (run_refused, compensating, other_revert,
+                 channel_pipeline_engine.ROLLBACK_BLOCKS_RUN_DETAIL):
         # The MCP tools tell the hjtln.20 and hjtln.22 refusals apart by these.
         assert "already in progress" not in text
         assert "is still running" not in text

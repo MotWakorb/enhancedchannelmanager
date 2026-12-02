@@ -61,6 +61,40 @@ async def test_a_revert_during_compensation_says_so(tool, args, path):
     assert not text.startswith("Error")
 
 
+OTHER_REVERT = (
+    "Refused: another rollback (execution 9) is in progress, so this "
+    "rollback of execution 5 changed nothing. Try again after it finishes."
+)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("tool,args,path", REVERT_TOOLS)
+async def test_a_revert_during_another_executions_revert_says_so(tool, args, path):
+    text = await _call(
+        tool, args, _conflict(f"/api/channel-pipeline/executions/5/{path}", OTHER_REVERT),
+    )
+    assert "another rollback (execution 9) is in progress; try again after it finishes" in (
+        text.lower()
+    )
+    assert "changed nothing" in text
+    assert "already in progress" not in text
+    assert not text.startswith("Error")
+
+
+@pytest.mark.asyncio
+async def test_another_revert_result_dict_is_reported_too():
+    text = await _call(
+        "rollback_channel_pipeline", {"execution_id": 5},
+        [{"success": False, "other_revert_in_progress": True,
+          "revert_execution_id": 9, "error": OTHER_REVERT}],
+    )
+    assert "another rollback (execution 9) is in progress; try again after it finishes" in (
+        text.lower()
+    )
+    assert "already in progress" not in text
+    assert not text.startswith("Cannot roll back")
+
+
 @pytest.mark.asyncio
 async def test_a_refusal_result_dict_is_reported_too():
     text = await _call(

@@ -569,18 +569,36 @@ def _compensation_in_flight_result() -> dict:
     }
 
 
+def _other_revert_in_progress_result(other_execution_id: int) -> dict:
+    """The refusal a revert gets while a revert of another execution is in
+    flight (bead hjtln.26). Distinct from the same-execution refusal: the MCP
+    tools match "already in progress" for that one, so this never says it."""
+    return {
+        "success": False,
+        "other_revert_in_progress": True,
+        "revert_execution_id": other_execution_id,
+        "error": (
+            f"Refused: another rollback (execution {other_execution_id}) is in "
+            f"progress, so this rollback changed nothing. Try again after it "
+            f"finishes."
+        ),
+    }
+
+
 def _claim_revert(execution_id: int) -> dict | None:
     """Claim ``execution_id`` for one revert; the refusal dict if it cannot.
 
     Refused while a revert of the same execution is in flight (bead
-    hjtln.20), while any pipeline run is in flight, or while a replay
-    compensation is writing (bead hjtln.26). Different executions' reverts do
-    not exclude each other. The checks and the add run with no ``await``
-    between them, so on the one event loop no other revert or run can claim
-    in between.
+    hjtln.20, wording unchanged), while a revert of any other execution is
+    in flight, while any pipeline run is in flight, or while a replay
+    compensation is writing (bead hjtln.26): at most one revert runs at a
+    time. The checks and the add run with no ``await`` between them, so on
+    the one event loop no other revert or run can claim in between.
     """
     if execution_id in _REVERTS_IN_PROGRESS:
         return _revert_in_progress_result(execution_id)
+    if _REVERTS_IN_PROGRESS:
+        return _other_revert_in_progress_result(min(_REVERTS_IN_PROGRESS))
     if _RUNS_IN_FLIGHT:
         return _pipeline_run_in_flight_result()
     if _compensation_in_flight():
@@ -1330,8 +1348,9 @@ class ChannelPipelineEngine:
         (bead hjtln.20). While one is in flight, another attempt on the same
         execution is refused before it reads or writes anything:
         ``success`` False, ``rollback_in_progress`` True and an ``error``
-        (the routes answer HTTP 409). Rollbacks of different executions do
-        not wait for each other.
+        (the routes answer HTTP 409). A revert of a different execution in
+        flight refuses it too (bead hjtln.26): ``other_revert_in_progress``
+        True, ``revert_execution_id`` naming the one in flight, HTTP 409.
 
         A run that has not finished (status ``running`` or ``pending``) is
         not reverted either (bead hjtln.22): ``success`` False,

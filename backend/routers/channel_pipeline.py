@@ -3255,6 +3255,7 @@ async def get_auto_creation_execution_snapshot(execution_id: int):
 #: Engine result flags of a revert refused before it read or wrote anything.
 _REVERT_REFUSAL_FLAGS = (
     "rollback_in_progress",        # bead hjtln.20: same execution
+    "other_revert_in_progress",    # bead hjtln.26: another execution's revert
     "run_in_progress",             # bead hjtln.22: that run is still running
     "pipeline_run_in_progress",    # bead hjtln.26: any run in flight
     "compensation_in_progress",    # bead hjtln.26: replay compensation writing
@@ -3302,9 +3303,9 @@ async def rollback_auto_creation_execution(
       * 409 — the execution has a snapshot and ``confirm`` was not set, a
         rollback or snapshot restore of this execution is already in
         progress (bead hjtln.20), the run is still running (bead
-        hjtln.22), or any pipeline run or replay compensation is in flight
-        (bead hjtln.26). In all but the first case nothing was changed or
-        journaled.
+        hjtln.22), or another execution's revert, any pipeline run or a
+        replay compensation is in flight (bead hjtln.26). In all but the
+        first case nothing was changed or journaled.
       * 400 — other guard failures (already rolled back, dry-run, nothing to
         undo).
       * 200 — rollback performed (legacy or restore shape; on the restore path
@@ -3333,9 +3334,9 @@ async def rollback_auto_creation_execution(
         if not result["success"]:
             # Another rollback or restore of this execution is in flight
             # (bead hjtln.20), the run itself is still running (bead
-            # hjtln.22), or any pipeline run or replay compensation is in
-            # flight (bead hjtln.26): nothing was read or written; 409, no
-            # journal.
+            # hjtln.22), or another execution's revert, any pipeline run or
+            # a replay compensation is in flight (bead hjtln.26): nothing was
+            # read or written; 409, no journal.
             if _revert_refused_before_start(result):
                 raise HTTPException(status_code=409, detail=result.get("error"))
             # Snapshot present + no confirm → 409 (acknowledge the overwrite,
@@ -3462,8 +3463,9 @@ async def restore_auto_creation_snapshot(
       * 404 — no snapshot for this execution (use ``/rollback`` instead).
       * 409 — a rollback or snapshot restore of this execution is already in
         progress (bead hjtln.20), the run is still running (bead
-        hjtln.22), or any pipeline run or replay compensation is in flight
-        (bead hjtln.26); nothing was changed, nothing journaled.
+        hjtln.22), or another execution's revert, any pipeline run or a
+        replay compensation is in flight (bead hjtln.26); nothing was
+        changed, nothing journaled.
       * 200 — restore attempted. ``success`` is False (with the failures
         listed) when any channel failed; True when all succeeded.
     """

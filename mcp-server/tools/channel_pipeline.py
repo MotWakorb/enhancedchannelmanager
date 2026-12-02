@@ -11,6 +11,7 @@ import asyncio
 import json
 import json
 import logging
+import re
 
 from mcp.server.fastmcp import FastMCP
 
@@ -85,6 +86,28 @@ def _revert_blocked_by_compensation_text(execution_id: int) -> str:
     )
 
 
+_OTHER_REVERT_RE = re.compile(r"another rollback \(execution (\d+)\) is in progress")
+
+
+def _other_revert_id(error: Exception):
+    """The execution id named by the 409 a revert gets while another
+    execution's revert is in flight (bead hjtln.26), or None for other
+    errors. Its wording never says "already in progress" (hjtln.20)."""
+    text = str(error)
+    if "HTTP 409" not in text:
+        return None
+    match = _OTHER_REVERT_RE.search(text)
+    return int(match.group(1)) if match else None
+
+
+def _other_revert_text(execution_id: int, other_execution_id) -> str:
+    other = f" (execution {other_execution_id})" if other_execution_id is not None else ""
+    return (
+        f"Another rollback{other} is in progress; try again after it finishes. "
+        f"This call changed nothing for execution {execution_id}."
+    )
+
+
 def _revert_refusal_text(execution_id: int, error=None, result=None) -> str | None:
     """What to tell the caller when the backend refused a revert before it
     started, from the HTTP error or the result dict; None otherwise."""
@@ -93,6 +116,8 @@ def _revert_refusal_text(execution_id: int, error=None, result=None) -> str | No
             return None
         if result.get("rollback_in_progress"):
             return _revert_in_progress_text(execution_id)
+        if result.get("other_revert_in_progress"):
+            return _other_revert_text(execution_id, result.get("revert_execution_id"))
         if result.get("run_in_progress"):
             return _run_still_running_text(execution_id)
         if result.get("pipeline_run_in_progress"):
@@ -102,6 +127,9 @@ def _revert_refusal_text(execution_id: int, error=None, result=None) -> str | No
         return None
     if _is_revert_in_progress(error):
         return _revert_in_progress_text(execution_id)
+    other_id = _other_revert_id(error)
+    if other_id is not None:
+        return _other_revert_text(execution_id, other_id)
     if _is_run_still_running(error):
         return _run_still_running_text(execution_id)
     if _is_revert_blocked_by_run(error):
@@ -1504,8 +1532,9 @@ def register(mcp: FastMCP):
         and calling this tool again retries it. A retry is safe to repeat: it
         works from each channel's live state, and an already-deleted channel
         counts as deleted. One rollback or snapshot restore of an execution
-        runs at a time: a call made while another is still running changes
-        nothing and says so; wait for the other to finish before retrying.
+        runs at a time, and since hjtln.26 one revert of any execution: a
+        call made while another is still running changes nothing and says
+        so; wait for the other to finish before retrying.
         A run that is still running cannot be rolled back yet: the call
         changes nothing and says so; retry once the run has finished. No
         rollback starts while ANY pipeline run is in flight, and no run
