@@ -137,6 +137,7 @@ nav:
       - Manage the Email Alert Recipients List: user_guide/notifications/email-recipients-deep-dive.md
       - What ECM Posts to Discord, and What You Can Change: user_guide/notifications/discord-webhook-customization.md
       - Set Up the Telegram Bot: user_guide/notifications/telegram-bot-setup.md
+      - Send Alerts to Any Tool with a Generic Webhook: user_guide/notifications/generic-webhook.md
       - Route Alerts to the Right Channel: user_guide/notifications/alert-routing-patterns.md
   - Stats:
       - user_guide/stats/index.md

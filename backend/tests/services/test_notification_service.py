@@ -326,7 +326,7 @@ class TestDispatchToAlertChannels:
                 metadata=None,
             )
         send.assert_not_awaited()
-        assert results == {"email": None, "discord": None, "telegram": None, "ntfy": None}
+        assert results == {"email": None, "discord": None, "telegram": None, "ntfy": None, "webhook": None}
 
     @staticmethod
     def _add_method(test_session, method_type, config, enabled=True):

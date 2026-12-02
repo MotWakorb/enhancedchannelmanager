@@ -21,16 +21,19 @@ import './AlertMethodModal.css';
 /**
  * Add or edit one alert destination (GH #1026).
  *
- * Creates Discord and Telegram destinations, and edits any alert method's
- * name, enabled state, severities and alert categories. Email recipients and
- * ntfy targets are created by their own forms; their connection settings are
- * not edited here.
+ * Creates Discord, Telegram and generic JSON webhook destinations, and edits
+ * any alert method's name, enabled state, severities and alert categories.
+ * Email recipients and ntfy targets are created by their own forms; their
+ * connection settings are not edited here.
  *
  * Secrets are never shown. GET /api/alert-methods masks the Discord webhook
- * URL and the Telegram bot token and chat id to "********", so an edit starts
- * with those boxes empty. The masked value is sent back for any box left
- * empty, and PATCH keeps the stored secret for a blank or masked Discord /
- * Telegram value (routers/alert_methods.py ``_PRESERVED_ON_UPDATE``).
+ * URL, the Telegram bot token and chat id, and a generic webhook's URL and
+ * every header value to "********", so an edit starts with those boxes empty
+ * (webhook header NAMES are listed). The masked value is sent back for any box
+ * left empty, and PATCH keeps the stored secret for a blank or masked value
+ * (routers/alert_methods.py ``_PRESERVED_ON_UPDATE``). A webhook header value
+ * is kept only while the URL is unchanged, so a new URL needs the header
+ * values typed again (``_preserve_webhook_headers``).
  */
 
 // Types this dialog can create. Email rows come from Email Alert Recipients
@@ -38,6 +41,7 @@ import './AlertMethodModal.css';
 const TYPE_OPTIONS = [
   { value: 'discord', label: 'Discord webhook' },
   { value: 'telegram', label: 'Telegram bot' },
+  { value: 'webhook', label: 'Generic webhook (JSON)' },
 ];
 
 const FILTER_MODE_OPTIONS = [
@@ -68,6 +72,44 @@ const TELEGRAM_TOKEN_PATTERN = /^\d+:[A-Za-z0-9_-]+$/;
 const MASKED = '********';
 const KEEP_PLACEHOLDER = 'Saved — leave blank to keep';
 
+// Client-side copies of backend alert_methods_webhook rules. The backend
+// re-checks on save, including the SSRF address policy this form cannot see.
+const HEADER_NAME_PATTERN = /^[!#$%&'*+.^_`|~0-9A-Za-z-]{1,64}$/;
+const HEADER_VALUE_PATTERN = /^[\t\x20-\x7e]{1,1024}$/;
+const FORBIDDEN_HEADERS = new Set([
+  'host', 'content-length', 'content-type', 'transfer-encoding', 'connection',
+  'keep-alive', 'te', 'trailer', 'upgrade', 'expect', 'proxy-authorization',
+  'proxy-connection',
+]);
+const MAX_HEADERS = 10;
+const DEFAULT_TIMEOUT_SECONDS = 10;
+
+interface HeaderRow {
+  key: number;
+  name: string;
+  value: string;
+  /** The row came from the saved destination, so a blank value keeps it. */
+  stored: boolean;
+}
+
+function webhookUrlProblem(url: string, hasHeaders: boolean): string | null {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return 'Webhook URL must be an absolute http:// or https:// URL';
+  }
+  if (!['http:', 'https:'].includes(parsed.protocol)) {
+    return 'Webhook URL must be an absolute http:// or https:// URL';
+  }
+  if (parsed.username || parsed.password) {
+    return 'Put credentials in a header, not in the webhook URL';
+  }
+  if (parsed.hash) return 'Remove the #fragment from the webhook URL';
+  if (hasHeaders && parsed.protocol !== 'https:') return 'Custom headers require an https:// webhook URL';
+  return null;
+}
+
 interface AlertMethodModalProps {
   /** The method to edit, or null to create a Discord / Telegram destination. */
   method: api.AlertMethod | null;
@@ -97,13 +139,34 @@ export function AlertMethodModal({ method, onClose, onSaved }: AlertMethodModalP
   const [username, setUsername] = useState(isEditing ? storedUsername : 'ECM Alerts');
   const [botToken, setBotToken] = useState('');
   const [chatId, setChatId] = useState('');
+  const [headerRows, setHeaderRows] = useState<HeaderRow[]>(() => {
+    const stored = method?.method_type === 'webhook' ? method.config.headers : null;
+    if (!stored || typeof stored !== 'object') return [];
+    return Object.keys(stored).map((headerName, index) => ({ key: index, name: headerName, value: '', stored: true }));
+  });
+  const [nextHeaderKey, setNextHeaderKey] = useState(() => headerRows.length);
+  const storedTimeout = method?.method_type === 'webhook' && typeof method.config.timeout_seconds === 'number'
+    ? method.config.timeout_seconds
+    : DEFAULT_TIMEOUT_SECONDS;
+  const [timeoutSeconds, setTimeoutSeconds] = useState(storedTimeout);
 
   const [epgSources, setEpgSources] = useState<GroupMultiSelectOption[]>([]);
   const [m3uAccounts, setM3uAccounts] = useState<GroupMultiSelectOption[]>([]);
   const [saving, setSaving] = useState(false);
   const [testing, setTesting] = useState(false);
 
-  const hasCredentials = methodType === 'discord' || methodType === 'telegram';
+  const hasCredentials = methodType === 'discord' || methodType === 'telegram' || methodType === 'webhook';
+
+  const updateHeader = (key: number, patch: Partial<HeaderRow>) => {
+    setHeaderRows((rows) => rows.map((row) => (row.key === key ? { ...row, ...patch } : row)));
+  };
+  const addHeader = () => {
+    setHeaderRows((rows) => [...rows, { key: nextHeaderKey, name: '', value: '', stored: false }]);
+    setNextHeaderKey((key) => key + 1);
+  };
+  const removeHeader = (key: number) => {
+    setHeaderRows((rows) => rows.filter((row) => row.key !== key));
+  };
 
   useEffect(() => {
     let cancelled = false;
@@ -145,6 +208,42 @@ export function AlertMethodModal({ method, onClose, onSaved }: AlertMethodModalP
       if (!isEditing && (!botToken || !chatId)) return 'Bot token and chat ID are required';
       if (botToken && !TELEGRAM_TOKEN_PATTERN.test(botToken)) return 'Bot token must look like 123456789:ABC...';
     }
+    if (methodType === 'webhook') return webhookProblem();
+    return null;
+  };
+
+  /** Header rows the operator kept (a row with no name is ignored). */
+  const namedHeaders = () => headerRows.filter((row) => row.name.trim());
+
+  const webhookProblem = (): string | null => {
+    if (!webhookUrl && !isEditing) return 'Webhook URL is required';
+    const headers = namedHeaders();
+    if (webhookUrl) {
+      const problem = webhookUrlProblem(webhookUrl, headers.length > 0);
+      if (problem) return problem;
+    }
+    if (headers.length > MAX_HEADERS) return `Use at most ${MAX_HEADERS} custom headers`;
+    const seen = new Set<string>();
+    for (const row of headers) {
+      const headerName = row.name.trim();
+      const lowered = headerName.toLowerCase();
+      if (!HEADER_NAME_PATTERN.test(headerName)) return `Invalid header name "${headerName}": use letters, digits and -`;
+      if (FORBIDDEN_HEADERS.has(lowered)) return `Header ${headerName} cannot be set on a webhook; ECM sets it itself`;
+      if (seen.has(lowered)) return `Header ${headerName} is set more than once`;
+      seen.add(lowered);
+      if (!row.value && !row.stored) return `Enter a value for header ${headerName}`;
+      if (row.value && !HEADER_VALUE_PATTERN.test(row.value)) {
+        return `Header ${headerName}: use printable characters only, no line breaks`;
+      }
+      if (!row.value && webhookUrl) {
+        return `You changed the URL, so type the header values again (header ${headerName}); saved values stay with the old URL`;
+      }
+    }
+    if (!Number.isInteger(timeoutSeconds) || timeoutSeconds < 1 || timeoutSeconds > 30) {
+      return 'Timeout must be a whole number of seconds from 1 to 30';
+    }
+    // With the URL left blank on an edit, the stored URL is kept and the
+    // backend checks it (including that headers need https).
     return null;
   };
 
@@ -156,6 +255,12 @@ export function AlertMethodModal({ method, onClose, onSaved }: AlertMethodModalP
       base.webhook_url = webhookUrl || (isEditing ? MASKED : '');
       if (username.trim()) base.username = username.trim();
       else delete base.username;
+    } else if (methodType === 'webhook') {
+      base.webhook_url = webhookUrl || (isEditing ? MASKED : '');
+      base.headers = Object.fromEntries(
+        namedHeaders().map((row) => [row.name.trim(), row.value || (row.stored ? MASKED : '')]),
+      );
+      base.timeout_seconds = timeoutSeconds;
     } else {
       base.bot_token = botToken || (isEditing ? MASKED : '');
       base.chat_id = chatId.trim() || (isEditing ? MASKED : '');
@@ -168,6 +273,19 @@ export function AlertMethodModal({ method, onClose, onSaved }: AlertMethodModalP
     if (problem) {
       notifications.error(problem, 'Alert Methods');
       return;
+    }
+    if (methodType === 'webhook') {
+      // A webhook is tested only as saved: the backend sends with the stored
+      // URL and header values, through the same SSRF-checked path alerts use.
+      const typedSomething = webhookUrl !== '' || headerRows.some((row) => row.value !== '' || !row.stored);
+      if (!method) {
+        notifications.error('Add the webhook first, then send a test from its row or this dialog.', 'Alert Methods');
+        return;
+      }
+      if (typedSomething) {
+        notifications.error('Save your changes first, then send a test.', 'Alert Methods');
+        return;
+      }
     }
     setTesting(true);
     try {
@@ -329,6 +447,81 @@ export function AlertMethodModal({ method, onClose, onSaved }: AlertMethodModalP
             </div>
           )}
 
+          {methodType === 'webhook' && (
+            <div className="modal-section">
+              <h4 className="modal-section-title">Generic webhook</h4>
+              <div className="modal-form-group">
+                <label htmlFor="alert-method-webhook">Webhook URL</label>
+                <input
+                  id="alert-method-webhook"
+                  type="password"
+                  autoComplete="off"
+                  value={webhookUrl}
+                  onChange={(e) => setWebhookUrl(e.target.value.trim())}
+                  placeholder={isEditing ? KEEP_PLACEHOLDER : 'https://example.com/hooks/ecm'}
+                />
+                <p className="form-hint">
+                  ECM POSTs one JSON document per alert (schema ecm.alert.v1) to this URL. Redirects are
+                  not followed, and the address must pass the outbound address policy in Settings.
+                </p>
+              </div>
+              <div className="modal-form-group">
+                <span className="alert-webhook-headers-label">Headers (optional)</span>
+                {headerRows.map((row, index) => (
+                  <div key={row.key} className="alert-webhook-header-row">
+                    <input
+                      type="text"
+                      autoComplete="off"
+                      aria-label={`Header ${index + 1} name`}
+                      value={row.name}
+                      onChange={(e) => updateHeader(row.key, { name: e.target.value })}
+                      placeholder="Authorization"
+                    />
+                    <input
+                      type="password"
+                      autoComplete="off"
+                      aria-label={`Header ${index + 1} value`}
+                      value={row.value}
+                      onChange={(e) => updateHeader(row.key, { value: e.target.value })}
+                      placeholder={row.stored ? KEEP_PLACEHOLDER : 'Bearer …'}
+                    />
+                    <button
+                      type="button"
+                      className="btn-icon btn-icon-danger"
+                      onClick={() => removeHeader(row.key)}
+                      aria-label={`Remove header ${index + 1}`}
+                      title="Remove header"
+                    >
+                      <span className="material-icons" aria-hidden="true">delete</span>
+                    </button>
+                  </div>
+                ))}
+                {headerRows.length < MAX_HEADERS && (
+                  <button type="button" className="modal-btn modal-btn-secondary" onClick={addHeader}>
+                    <span className="material-icons" aria-hidden="true">add</span>
+                    Add header
+                  </button>
+                )}
+                <p className="form-hint">
+                  For example an Authorization bearer token. Header values are stored as secrets and never
+                  shown again; headers need an https:// URL.
+                </p>
+              </div>
+              <div className="modal-form-group">
+                <label htmlFor="alert-method-webhook-timeout">Timeout (seconds)</label>
+                <input
+                  id="alert-method-webhook-timeout"
+                  type="number"
+                  min={1}
+                  max={30}
+                  step={1}
+                  value={timeoutSeconds}
+                  onChange={(e) => setTimeoutSeconds(Math.floor(Number(e.target.value)) || 0)}
+                />
+              </div>
+            </div>
+          )}
+
           {method && !hasCredentials && (
             <p className="form-hint alert-method-modal-note">
               {method.method_type === 'smtp'
@@ -357,7 +550,8 @@ export function AlertMethodModal({ method, onClose, onSaved }: AlertMethodModalP
             <h4 className="modal-section-title">Alert categories</h4>
             <p className="form-hint alert-method-modal-note">
               Untick a category to stop it reaching this destination. Per-task Email / Discord / Telegram
-              toggles still apply on top, to every destination of that type.
+              toggles still apply on top, to every destination of that type; ntfy and webhook destinations
+              have no per-task toggle.
             </p>
             {ALERT_CATEGORIES.map((category) => {
               const entry = draft[category.key];

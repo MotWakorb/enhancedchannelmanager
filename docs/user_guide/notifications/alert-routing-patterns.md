@@ -96,7 +96,7 @@ Each destination has its own severities, so this is a per-destination
 setting rather than a per-task one.
 
 1. Under **Alert Methods**, click **Edit** on the Discord destination for
-   the errors channel (or **Add Discord or Telegram** to create it).
+   the errors channel (or **Add Discord, Telegram or webhook** to create it).
 2. Under **Severities**, tick only **Errors**. Click **Save changes**.
 3. Click **Edit** on the Telegram destination and tick **Errors**,
    **Warnings**, **Successes** and **Info**. Click **Save changes**.
@@ -226,7 +226,7 @@ to keep. The full schema is in
 | All channels silent for one severity | The **Alert Types** checkbox for that severity |
 | Info alerts reach one destination but not another | Expected when **Info** is ticked on one and not the other. Gate 4 above |
 | EPG or M3U refresh alerts reach a destination you did not expect | Expected. Every destination receives them unless that category is unticked on it |
-| A scheduled task reaches ntfy even with all three channel boxes off | Expected. ntfy has no per-task channel toggle; the task master/severity gates and method filters still apply |
+| A scheduled task reaches ntfy or a generic webhook even with all three channel boxes off | Expected. ntfy and webhooks have no per-task channel toggle; the task master/severity gates and method filters still apply |
 | Alerts arrive late or merged | Expected. The 30-second digest window, on every destination type |
 
 Dispatch decisions are logged. A task logs its full alert configuration

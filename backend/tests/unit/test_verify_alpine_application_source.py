@@ -108,7 +108,7 @@ def test_real_recorded_application_map_retains_date_and_container_adaptations(
     manifest = verifier.load_manifest(
         ROOT / "docker/alpine-native/application-source.json"
     )
-    assert len(manifest["files"]) == 1163
+    assert len(manifest["files"]) == 1164
     assert (
         manifest["baseline_application_commit"]
         == "06cc4bf5a1b9eb1f6ef29f617513d237cda2f531"
@@ -369,6 +369,67 @@ PROBE_ACCURACY_AND_MUTEX_CHANGED_FILES = frozenset(
 )
 
 
+ALERT_WEBHOOK_AND_DOCS_CHANGED_FILES = frozenset(
+    {
+        *VERSION_TOUCHPOINTS,
+        "backend/alert_methods.py",
+        "backend/credential_sentinel.py",
+        "backend/dbas/importers/alert_methods.py",
+        "backend/models.py",
+        "backend/routers/alert_methods.py",
+        "backend/services/notification_service.py",
+        "frontend/src/components/settings/AlertMethodModal.css",
+        "frontend/src/components/settings/AlertMethodModal.test.tsx",
+        "frontend/src/components/settings/AlertMethodModal.tsx",
+        "frontend/src/components/settings/AlertMethodsSection.test.tsx",
+        "frontend/src/components/settings/AlertMethodsSection.tsx",
+    }
+)
+
+
+def _before_alert_webhook_and_docs(manifest):
+    key = "alert_webhook_and_docs_update"
+    update = manifest[key]
+    assert update["base_commit"] == "b62c0c0ecfdd34e3edf91fa3012f60bafe59ce5c"
+    assert update["beads"] == [
+        "enhancedchannelmanager-8hatb",
+        "enhancedchannelmanager-qguc7",
+    ]
+    assert update["version"] == "0.18.2-0141"
+    assert update["previous_manifest_sha256"] == (
+        "3d202d49c88dc78c3e4bb87750f1a7f273a98c4ca4795b7869b4f8cb02384908"
+    )
+    assert update["added_files"] == ["backend/alert_methods_webhook.py"]
+    assert set(update["changed_files"]) == ALERT_WEBHOOK_AND_DOCS_CHANGED_FILES
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        if row["path"] in update["added_files"]:
+            continue
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1163
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_alert_webhook_and_docs_update_preserves_exact_prior_manifest(verifier):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_alert_webhook_and_docs(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert result["alert_webhook_and_docs_update"] == manifest[
+        "alert_webhook_and_docs_update"
+    ]
+
+
 UX_CONTRAST_AND_COPY_CHANGED_FILES = frozenset(
     {
         *VERSION_TOUCHPOINTS,
@@ -380,6 +441,7 @@ UX_CONTRAST_AND_COPY_CHANGED_FILES = frozenset(
 
 
 def _before_ux_contrast_and_copy(manifest):
+    manifest = _before_alert_webhook_and_docs(manifest)
     key = "ux_contrast_and_copy_update"
     update = manifest[key]
     assert update["base_commit"] == "2639b61ed13a330250016eb2d9bab91439f31ce6"

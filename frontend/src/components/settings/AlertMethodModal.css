@@ -15,6 +15,27 @@
   margin: 0 0 0.75rem;
 }
 
+/* Generic webhook headers: name, value, remove. The inputs take their chrome
+   from .modal-form-group input[type=...] (ModalBase.css). Label role, like
+   .modal-form-group label, for the group heading (not a <label>: the inputs
+   carry their own aria-labels). */
+.alert-webhook-headers-label {
+  display: block;
+  margin-bottom: 0.35rem;
+  font-size: var(--type-label-size);
+  font-weight: var(--type-label-weight);
+  line-height: var(--type-label-line-height);
+  color: var(--text-secondary, #888);
+}
+
+.alert-webhook-header-row {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr) auto;
+  gap: 0.5rem;
+  align-items: center;
+  margin-bottom: 0.5rem;
+}
+
 .alert-category-row {
   padding: 0.6rem 0;
   border-top: 1px solid var(--border-primary);

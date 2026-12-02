@@ -12,7 +12,7 @@ article picks up once it is saved.
 ## The fields, and what ECM checks before storing them
 
 A Discord destination is one row under **Settings → Notification Settings →
-Alert Methods**, added with **Add Discord or Telegram**. Besides the name,
+Alert Methods**, added with **Add Discord, Telegram or webhook**. Besides the name,
 severities and categories every destination has, it has two Discord fields:
 **Webhook URL** and **Post as**.
 

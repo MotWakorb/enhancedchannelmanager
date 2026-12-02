@@ -4,7 +4,7 @@ This index covers the operator workflow end-to-end: configuring each channel and
 
 ## Section purpose
 
-Show operators how to configure ECM's external notification channels: **Email (SMTP)**, **Discord**, **Telegram**, and **ntfy**. Also show how those channels actually get used by **Scheduled Tasks**.
+Show operators how to configure ECM's external notification channels: **Email (SMTP)**, **Discord**, **Telegram**, **ntfy**, and the **generic JSON webhook**. Also show how those channels actually get used by **Scheduled Tasks**.
 
 The most common operator question this section answers: *"I enabled email alerts on a scheduled task and nothing arrived. Why?"* The short answer is that two things must both be configured: the channel itself (under **Settings → Notification Settings**), and the task's per-channel toggle (under **Settings → Scheduled Tasks → Edit**). The rest of this page walks through both.
 
@@ -15,6 +15,7 @@ The most common operator question this section answers: *"I enabled email alerts
 | [Manage the Email Alert Recipients List](email-recipients-deep-dive.md) | RFC 5322 edge cases, paste normalization rules, the Alert Methods data model behind the scenes, migrating from older free-text recipient fields. |
 | [What ECM Posts to Discord, and What You Can Change](discord-webhook-customization.md) | Embed formatting, mentioning roles in alerts, splitting alerts across several Discord destinations. |
 | [Set Up the Telegram Bot](telegram-bot-setup.md) | Step-by-step BotFather walk-through, locating chat IDs in groups vs. channels vs. supergroups, bot privacy mode caveats. |
+| [Send Alerts to Any Tool with a Generic Webhook](generic-webhook.md) | The `ecm.alert.v1` JSON payload contract with examples, digests, which URLs are allowed, how header secrets are kept. |
 | [Route Alerts to the Right Channel](alert-routing-patterns.md) | Worked examples: "errors only to one Discord channel, everything to Telegram," "stop EPG refresh noise on one destination," "info alerts for one task only," etc. |
 
 ## How alerts get delivered (the short version)
@@ -23,7 +24,7 @@ A scheduled task fires an alert (success / warning / error / info). Whether anyt
 
 1. **The task's `send_alerts` master toggle.** If off, no external alert is sent regardless of channel configuration.
 2. **The task's per-severity toggle** (`alert_on_success`, `alert_on_warning`, `alert_on_error`, `alert_on_info`). The fired alert's severity must be enabled.
-3. **Channel routing.** Email, Discord, and Telegram each have a task-level channel toggle, and each toggle covers every destination of that type. ntfy has no per-task toggle.
+3. **Channel routing.** Email, Discord, and Telegram each have a task-level channel toggle, and each toggle covers every destination of that type. ntfy and generic webhooks have no per-task toggle.
 
 If gate 1 or 2 blocks, nothing is sent anywhere. If gate 3 blocks for a type, every destination of that type is skipped; others still fire.
 
@@ -100,14 +101,15 @@ The **Configured / Unconfigured** badge next to the *Email Alert Recipients* hea
 
 ## Settings → Notification Settings → Alert Methods
 
-The **Alert Methods** section lists every external destination ECM sends alerts to, one row per destination: Email (SMTP), Discord, Telegram, and ntfy. You can have as many Discord and Telegram destinations as you want, for example one Discord channel that receives only errors and another that receives everything. Each destination chooses which severities and which alert categories it receives.
+The **Alert Methods** section lists every external destination ECM sends alerts to, one row per destination: Email (SMTP), Discord, Telegram, ntfy, and generic webhooks. You can have as many Discord, Telegram and webhook destinations as you want, for example one Discord channel that receives only errors and another that receives everything. Each destination chooses which severities and which alert categories it receives.
 
 How each type gets into the list:
 
 | Type | How you add it |
 |-|-|
-| Discord | The **Add Discord or Telegram** button in the section header |
+| Discord | The **Add Discord, Telegram or webhook** button in the section header |
 | Telegram | The same button |
+| Generic webhook (JSON) | The same button; see [Send Alerts to Any Tool with a Generic Webhook](generic-webhook.md) |
 | Email (SMTP) | Saving at least one address in **Email Alert Recipients** (above). This creates one row, named `Email` |
 | ntfy | The **Add ntfy target** form below the section header |
 
@@ -123,7 +125,7 @@ Discord uses an **incoming webhook URL**: no bot, no API key, no OAuth.
 
 **To add it in ECM:**
 
-1. Under **Alert Methods**, click **Add Discord or Telegram**. The **Add alert destination** dialog opens.
+1. Under **Alert Methods**, click **Add Discord, Telegram or webhook**. The **Add alert destination** dialog opens.
 2. Enter a **Name** you will recognize in the list, for example `Errors to #alerts`.
 3. Leave **Type** on **Discord webhook**.
 4. Paste the URL into **Webhook URL**. Optionally change **Post as**, the display name the messages are posted under. It defaults to `ECM Alerts`; an empty box posts under the webhook's own name from Discord.
@@ -151,7 +153,7 @@ Telegram requires two pieces of information: a **bot token** and a **chat ID**.
 
 **To add it in ECM:**
 
-1. Under **Alert Methods**, click **Add Discord or Telegram**, enter a **Name**, and set **Type** to **Telegram bot**.
+1. Under **Alert Methods**, click **Add Discord, Telegram or webhook**, enter a **Name**, and set **Type** to **Telegram bot**.
 2. Paste the token into **Bot token** and the chat ID into **Chat ID**.
 3. Choose **Severities** and **Alert categories** and leave **Enabled** ticked.
 4. Click **Send test**, then **Add destination**.
@@ -159,6 +161,10 @@ Telegram requires two pieces of information: a **bot token** and a **chat ID**.
 The bot token must have the shape `<digits>:<letters, digits, _ or ->`. Anything else is refused before ECM contacts Telegram.
 
 **Verifying it works:** **Send test** posts a test message to the chat and surfaces a success toast. The most common failures are *"Chat not found - check your chat ID"* (the bot is not in the group, or the chat ID is wrong) and *"Invalid bot token - unauthorized"* (the token is wrong).
+
+### Add a generic webhook destination
+
+Pick **Generic webhook (JSON)** as the **Type** to POST each alert as a versioned JSON document (`ecm.alert.v1`) to Home Assistant, n8n or any other HTTP receiver, optionally with headers such as an `Authorization` bearer token. The URL must pass ECM's outbound address policy when you save and on every send, and redirects are never followed. The payload contract, examples and the rules for header secrets are in [Send Alerts to Any Tool with a Generic Webhook](generic-webhook.md).
 
 ### Choose what each destination receives
 
@@ -187,8 +193,8 @@ The categories sit underneath the per-task toggles; they do not replace them. A 
 
 Each row shows the destination's name, type, an **Enabled/Disabled** badge, and a one-line summary of what it receives, for example `Errors, warnings, successes · all categories` or `All severities · 1 category off · 1 filtered`. Each row has three icon buttons:
 
-- **Edit** opens the same dialog, titled **Edit** followed by the destination's name. Secrets are never shown: the **Webhook URL**, **Bot token** and **Chat ID** boxes start empty with the placeholder *Saved — leave blank to keep*. Leaving a box blank keeps the stored value; typing in it replaces the value. For **Email (SMTP)** and **ntfy** rows the dialog edits the name, **Enabled**, severities and categories only. Email recipients are still set in **Email Alert Recipients**, and an ntfy target's server, topic and token cannot be edited: delete it and add it again.
-- **Send test** sends a real test message to the stored destination. In the dialog, **Send test** tests what you have typed (the webhook URL, or both Telegram fields) before you save; with nothing typed on an existing destination, it tests the saved destination. For Telegram, typing only one of the token and the chat ID is refused: enter both, or neither.
+- **Edit** opens the same dialog, titled **Edit** followed by the destination's name. Secrets are never shown: the **Webhook URL**, **Bot token**, **Chat ID** and webhook header value boxes start empty with the placeholder *Saved — leave blank to keep*. Leaving a box blank keeps the stored value; typing in it replaces the value. A generic webhook keeps a saved header value only while its URL is unchanged. For **Email (SMTP)** and **ntfy** rows the dialog edits the name, **Enabled**, severities and categories only. Email recipients are still set in **Email Alert Recipients**, and an ntfy target's server, topic and token cannot be edited: delete it and add it again.
+- **Send test** sends a real test message to the stored destination. In the dialog, **Send test** tests what you have typed (the Discord webhook URL, or both Telegram fields) before you save; with nothing typed on an existing destination, it tests the saved destination. For Telegram, typing only one of the token and the chat ID is refused: enter both, or neither. A generic webhook is tested only as saved: save your changes first.
 - **Delete** asks you to type the destination's name to confirm.
 
 The list updates as soon as you add, edit or delete a destination, and after you add an ntfy target.
@@ -238,7 +244,7 @@ The same migration runs after restoring a backup (ZIP, YAML, or a DBAS ECM-setti
 
 ## How scheduled tasks dispatch external alerts
 
-Each scheduled task has its own copy of the four notify-on-* gates and the three per-type channel toggles. They live on the task, not on the alert method. ntfy does not add a fourth task-level channel toggle.
+Each scheduled task has its own copy of the four notify-on-* gates and the three per-type channel toggles. They live on the task, not on the alert method. ntfy and generic webhooks do not add a task-level channel toggle.
 
 **Per-task settings (Settings → Scheduled Tasks → Edit task):**
 
@@ -253,6 +259,7 @@ Each scheduled task has its own copy of the four notify-on-* gates and the three
 | `send_to_discord` | Send this task's alerts to every enabled Discord destination in Alert Methods. |
 | `send_to_telegram` | Send this task's alerts to every enabled Telegram destination in Alert Methods. |
 | ntfy | There is no per-task ntfy setting. Every enabled ntfy method is considered after the task master and severity gates pass. |
+| Generic webhook | There is no per-task webhook setting either; it behaves like ntfy. |
 | `show_notifications` | Show alerts in the in-app Notification Center (independent of the external channels). |
 
 In the task editor the three channel toggles sit under **Notification Channels (all destinations of each type)**.

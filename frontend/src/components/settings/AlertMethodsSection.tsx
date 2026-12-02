@@ -10,7 +10,7 @@ const METHOD_TYPE_LABELS: Record<string, string> = {
   smtp: 'Email (SMTP)',
   discord: 'Discord',
   telegram: 'Telegram',
-  webhook: 'Webhook',
+  webhook: 'Webhook (JSON)',
   ntfy: 'ntfy',
 };
 
@@ -23,8 +23,8 @@ function methodTypeLabel(type: string): string {
  * (enhancedchannelmanager-p4qt8, GH #1026).
  *
  * Since GH #1026 every external destination is an alert method row, and
- * each row chooses its own severities and alert categories. Discord and
- * Telegram destinations are added and edited in AlertMethodModal; the Email
+ * each row chooses its own severities and alert categories. Discord, Telegram
+ * and generic webhook destinations are added and edited in AlertMethodModal; the Email
  * row is created by the Email Alert Recipients field on this page; ntfy keeps
  * its create-only form below because its access token must not survive a
  * server change through the update endpoint (the modal still edits an ntfy
@@ -198,13 +198,14 @@ export function AlertMethodsSection({ isAdmin, onMethodsChanged }: AlertMethodsS
           onClick={() => setEditorTarget(null)}
         >
           <span className="material-icons" aria-hidden="true">add</span>
-          Add Discord or Telegram
+          Add Discord, Telegram or webhook
         </button>
       </div>
       <p className="section-description">
         Every destination ECM sends alerts to. Each one chooses which severities and alert
         categories it receives, so you can, for example, send only errors to one Discord channel
-        and everything to Telegram.
+        and everything to Telegram. A generic webhook POSTs each alert as JSON for tools such as
+        Home Assistant or n8n.
       </p>
 
       <form className="ntfy-create-form" onSubmit={handleCreateNtfy}>

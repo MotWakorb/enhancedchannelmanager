@@ -11,7 +11,7 @@ fields ECM needs and how to fill them correctly.
 ## The two fields ECM needs
 
 A Telegram destination is one row under **Settings → Notification Settings
-→ Alert Methods**. Click **Add Discord or Telegram**, set **Type** to
+→ Alert Methods**. Click **Add Discord, Telegram or webhook**, set **Type** to
 **Telegram bot**, and the dialog asks for a **Bot token** and a **Chat ID**.
 That is the whole Telegram configuration. ECM does not use a Telegram user
 account, a phone number, an API id, or an API hash.

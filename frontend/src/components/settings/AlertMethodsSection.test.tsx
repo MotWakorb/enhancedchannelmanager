@@ -226,7 +226,7 @@ describe('AlertMethodsSection', () => {
     render(<AlertMethodsSection isAdmin />);
     await screen.findByText(/no alert methods configured/i);
 
-    fireEvent.click(screen.getByRole('button', { name: /Add Discord or Telegram/ }));
+    fireEvent.click(screen.getByRole('button', { name: /Add Discord, Telegram or webhook/ }));
 
     expect(await screen.findByRole('dialog', { name: 'Add alert destination' })).toBeInTheDocument();
   });
@@ -337,7 +337,7 @@ describe('AlertMethodsSection', () => {
     render(<AlertMethodsSection isAdmin={false} />);
 
     expect(screen.getByRole('heading', { level: 3, name: 'Alert Methods' })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /Add Discord or Telegram/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Add Discord, Telegram or webhook/ })).not.toBeInTheDocument();
     expect(
       screen.getByText(/Only administrators can view or manage alert methods\./),
     ).toBeInTheDocument();

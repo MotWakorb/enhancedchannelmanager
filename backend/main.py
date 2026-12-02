@@ -46,6 +46,7 @@ import alert_methods_discord  # noqa: F401
 import alert_methods_ntfy  # noqa: F401
 import alert_methods_smtp  # noqa: F401
 import alert_methods_telegram  # noqa: F401
+import alert_methods_webhook  # noqa: F401
 
 # Configure logging
 # Start with environment variable, will be updated from settings in startup
@@ -163,7 +164,7 @@ handle authentication automatically when accessed through the web UI.
 Login endpoints are rate-limited to 5 requests per minute per IP address.
     """,
 
-    version="0.18.2-0140",
+    version="0.18.2-0141",
     openapi_tags=tags_metadata,
     docs_url="/api/docs",
     redoc_url="/api/redoc",
