@@ -203,6 +203,36 @@ def test_every_id_fastapi_reads_as_an_int_is_forwarded(execution_id, mount, acti
     assert not _should_forward("POST", path + "/extra")
 
 
+# Bead f88y3.23: the other forwarded routes with an int path param. Each
+# handler declares that param as ``int`` (account_id, rule_id, review_id), so
+# FastAPI serves every spelling in _INT_LOOKALIKE_IDS as the same id. A \d+
+# pattern let those spellings run in this process instead of main, outside
+# main's in-process lock for that route.
+_INT_PARAM_ROUTES = [
+    ("PATCH", "/api/m3u/accounts/{id}/group-settings"),
+    ("POST", "/api/m3u/refresh/{id}"),
+    ("POST", "/api/channel-pipeline/rules/{id}/run"),
+    ("POST", "/api/auto-creation/rules/{id}/run"),
+    ("POST", "/api/profile-conflict-reviews/{id}/accept"),
+]
+
+
+@pytest.mark.parametrize("raw_id", ["12", *_INT_LOOKALIKE_IDS])
+@pytest.mark.parametrize("method,template", _INT_PARAM_ROUTES)
+def test_every_int_param_spelling_is_forwarded(method, template, raw_id):
+    path = template.format(id=raw_id)
+    assert _should_forward(method, path)
+    assert not _should_forward(method, path + "/extra")
+
+
+def test_no_allowlist_entry_matches_ids_with_digits_only():
+    # Any future \d-based id segment reopens the gap above.
+    from tls.subprocess_proxy import _FORWARD_ALLOWLIST
+
+    offenders = [p.pattern for _, p in _FORWARD_ALLOWLIST if r"\d" in p.pattern]
+    assert offenders == []
+
+
 @pytest.mark.parametrize("path", _REVERT_ROUTES)
 @pytest.mark.asyncio
 async def test_a_forwarded_rollback_relays_main_409_verbatim(path):

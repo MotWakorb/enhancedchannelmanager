@@ -56,31 +56,33 @@ logger = logging.getLogger(__name__)
 #     subprocess run of m3u_change_monitor would sweep and channel_pipeline would
 #     write membership — with a per-process _active_tasks that can't see main's
 #     scheduled run of the same task; tasks are background work for main only)
+#
+# Every id segment is [^/]+, Starlette's own match for a {param}, never \d+.
+# FastAPI reads "+12", "12.0", "1_2", " 12" and "12 " as the int 12, so a \d+
+# segment would let those spellings run here, outside main's in-process lock
+# for that route (review DI20-7, bead f88y3.23). Over-forwarding a non-int id
+# is harmless: main answers 404/422.
 _FORWARD_ALLOWLIST = [
-    ("PATCH", re.compile(r"^/api/m3u/accounts/\d+/group-settings$")),
-    ("POST", re.compile(r"^/api/m3u/refresh/\d+$")),
+    ("PATCH", re.compile(r"^/api/m3u/accounts/[^/]+/group-settings$")),
+    ("POST", re.compile(r"^/api/m3u/refresh/[^/]+$")),
     # channel_pipeline_router is dual-mounted: the canonical /api/channel-pipeline
     # AND the deprecated alias /api/auto-creation (main.py). BOTH run the same
     # reconcile/assign-profile handler, so BOTH must be forwarded (1a).
     ("POST", re.compile(r"^/api/channel-pipeline/run$")),
-    ("POST", re.compile(r"^/api/channel-pipeline/rules/\d+/run$")),
+    ("POST", re.compile(r"^/api/channel-pipeline/rules/[^/]+/run$")),
     ("POST", re.compile(r"^/api/auto-creation/run$")),
-    ("POST", re.compile(r"^/api/auto-creation/rules/\d+/run$")),
+    ("POST", re.compile(r"^/api/auto-creation/rules/[^/]+/run$")),
     # Rollback and snapshot restore of an execution (bead hjtln.20): the
     # one-revert-per-execution claim (_REVERTS_IN_PROGRESS in
     # channel_pipeline_engine) is in-process, so every revert must run in
     # main, or an HTTPS rollback could overlap an HTTP one. Both mounts.
-    # The id segment is [^/]+, Starlette's own match for a {param}: FastAPI
-    # reads "+12", "12.0", "1_2" and " 12" as the int 12, and \d+ would let
-    # those run here against this process's claim set (review DI20-7).
-    # Over-forwarding a non-int id is harmless: main answers 404/422.
     ("POST", re.compile(r"^/api/channel-pipeline/executions/[^/]+/(?:rollback|restore-snapshot)$")),
     ("POST", re.compile(r"^/api/auto-creation/executions/[^/]+/(?:rollback|restore-snapshot)$")),
     # Task run AND cancel — both must hit the SAME (main) engine, else a
     # forwarded run cannot be cancelled from HTTPS (per-process _active_tasks).
     ("POST", re.compile(r"^/api/tasks/[^/]+/run$")),
     ("POST", re.compile(r"^/api/tasks/[^/]+/cancel$")),
-    ("POST", re.compile(r"^/api/profile-conflict-reviews/\d+/accept$")),
+    ("POST", re.compile(r"^/api/profile-conflict-reviews/[^/]+/accept$")),
 ]
 
 # Hop-by-hop / length headers that must NOT be copied verbatim (httpx / the
