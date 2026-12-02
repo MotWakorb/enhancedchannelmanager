@@ -52,7 +52,7 @@ This is an M3U refresh alert:
 | `event_id` | string (UUID) | Random id for this delivery, for de-duplication and logs |
 | `timestamp` | string | When ECM sent it, ISO 8601 UTC, whole seconds, `Z` suffix |
 | `severity` | string | `info`, `success`, `warning` or `error` |
-| `category` | string | The alert category: `epg_refresh`, `m3u_refresh`, `probe_failures`, `task_results`, `channel_pipeline`, `dbas_backup`, `dbas_sync`, `emby`, `profile_conflicts`, `other`; or `digest` or `test` (below) |
+| `category` | string | The alert category: `epg_refresh`, `m3u_refresh`, `probe_failures`, `task_results`, `channel_pipeline`, `dbas_backup`, `dbas_sync`, `emby`, `profile_conflicts`, `other`; or `digest`, `m3u_digest` or `test` (below) |
 | `source` | string or null | The name of the one item the alert is about (see below). Credentials in it are masked. `null` when there is no single item |
 | `entity_id` | string or null | That item's id, as a string. `null` when there is no single item |
 | `title` | string | Short headline; may be empty |
@@ -104,6 +104,58 @@ Like every destination, a webhook receives alerts in batches: ECM holds alerts f
 ```
 
 `events` holds at most 50 alerts; `events_omitted` counts the rest.
+
+### The M3U change digest
+
+The scheduled M3U change digest (**Settings → M3U Digest**) can also go to webhooks. Tick **Send digest to webhooks** under **Webhook Notification**. It is off by default, and saved digest settings from before this option keep it off. Like the Discord copy, each enabled webhook destination receives the digest when its **Info** severity is ticked and its **M3U refreshes** category accepts at least one account in the digest. **Send Test Digest** sends to the same destinations.
+
+Each such destination gets one document per digest, separate from the 30-second alert batching above, with `"category": "m3u_digest"` and severity `info`. `entity_id` is the M3U account id when every change in the digest is from one account, otherwise `null`; `source` is always `null`, because ECM does not store the account name with a change. This example was produced by ECM's own digest builder:
+
+```json
+{
+  "schema_version": "ecm.alert.v1",
+  "event_id": "5d0c2a8e-6f1b-4f3e-9b8a-2c4d6e8f0a1b",
+  "timestamp": "2026-12-02T09:00:03Z",
+  "severity": "info",
+  "category": "m3u_digest",
+  "source": null,
+  "entity_id": null,
+  "title": "M3U Digest: 3 changes across 2 accounts",
+  "message": "3 changes since 2026-12-01 08:00 UTC across 2 M3U accounts: 1 group added, 1 group removed, 3 streams added, 0 streams removed.",
+  "metadata": {
+    "since": "2026-12-01T08:00:00Z",
+    "is_test": false,
+    "detailed": true,
+    "change_count": 3,
+    "account_count": 2,
+    "totals": {"groups_added": 1, "groups_removed": 1, "streams_added": 3, "streams_removed": 0},
+    "accounts": [
+      {"account_id": 7, "change_count": 2, "groups_added": 0, "groups_removed": 1, "streams_added": 3, "streams_removed": 0},
+      {"account_id": 9, "change_count": 1, "groups_added": 1, "groups_removed": 0, "streams_added": 0, "streams_removed": 0}
+    ],
+    "accounts_omitted": 0,
+    "changes": [
+      {"account_id": 7, "change_type": "streams_added", "group_name": "UK Sports", "count": 3, "enabled": true, "change_time": "2026-12-02T08:41:07Z", "stream_names": ["Sky Sports Main Event", "Sky Sports F1", "TNT Sports 1"], "stream_names_omitted": 0},
+      {"account_id": 7, "change_type": "group_removed", "group_name": "Test Channels", "count": 2, "enabled": true, "change_time": "2026-12-02T08:40:55Z", "stream_names": [], "stream_names_omitted": 0},
+      {"account_id": 9, "change_type": "group_added", "group_name": "US News", "count": 12, "enabled": true, "change_time": "2026-12-02T07:15:00Z", "stream_names": [], "stream_names_omitted": 0}
+    ],
+    "changes_omitted": 0
+  },
+  "ecm_version": "0.18.2-0141"
+}
+```
+
+| `metadata` field | Meaning |
+|-|-|
+| `since` | Start of the period the digest covers, UTC |
+| `is_test` | `true` for **Send Test Digest** with no changes to report; the counts are then 0 and the lists empty |
+| `detailed` | The digest's **Show detailed list** setting. When it is off, `changes` is empty |
+| `change_count`, `account_count` | Changes and M3U accounts in the digest, after its content filters and exclude patterns |
+| `totals` | Groups added and removed (one per change), and streams added and removed (the changes' counts), over every change |
+| `accounts` | The same counts per M3U account, by account id; at most 50, with `accounts_omitted` counting the rest |
+| `changes` | The newest changes, at most 100, with `changes_omitted` counting the rest. `change_type` is `group_added`, `group_removed`, `streams_added` or `streams_removed`. `stream_names` holds at most 5 names, with `stream_names_omitted` counting the rest |
+
+Group and stream names are cut to 100 characters. Credentials in them (a URL with a user name and password, a `password=` value) are masked before they are cut, so a cut never leaves part of a secret behind. The digest's delivery uses the same address checks, no-redirect rule and timeout as every other webhook delivery. A delivery that fails is not retried; the digest run reports which delivery methods failed.
 
 ## Which URLs are allowed
 

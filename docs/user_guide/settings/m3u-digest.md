@@ -2,10 +2,10 @@
 
 M3U Change Digest, under **Notifications & Reports** in the Settings
 navigation, is a scheduled report layered on top of the transport
-(SMTP/Discord) configured on the **Notification Settings** page. This
-article covers the digest's own settings: frequency, filters, and
-recipients. For setting up the SMTP server or the Discord destination the
-digest sends through, see [Notifications & Alert
+(SMTP, Discord or a generic webhook) configured on the **Notification
+Settings** page. This article covers the digest's own settings: frequency,
+filters, and recipients. For setting up the SMTP server or the Discord or
+webhook destination the digest sends through, see [Notifications & Alert
 Methods](../notifications/index.md). Both are configured there and shared
 with scheduled-task alerts.
 
@@ -121,6 +121,31 @@ is reached, ECM stops posting that digest, logs a warning naming the limit
 (`Discord retry cap`, `Discord attempt cap` or `Discord rate-limit wait
 budget`) with how many messages were sent, and reports the Discord
 delivery as failed.
+
+### Send the digest to a webhook
+
+1. Add a **Generic webhook (JSON)** destination under **Settings →
+   Notification Settings → Alert Methods**
+   ([how](../notifications/generic-webhook.md#add-a-webhook-destination)).
+   As for Discord, tick **Info** under its **Severities** and leave
+   **M3U refreshes** on under **Alert categories**. Until a webhook
+   destination is enabled, **Send digest to webhooks** is disabled and the
+   page shows *"No webhook destination is enabled."*
+2. Go to **Settings → M3U Digest**.
+3. Under **Webhook Notification**, check **Send digest to webhooks**. It is
+   off by default, including for digest settings saved before the option
+   existed.
+4. Save.
+
+**Result:** each enabled webhook destination whose filters accept the
+digest (the same rules as for Discord, above) receives one JSON document per
+digest, with `"category": "m3u_digest"`. It carries a summary title and
+message plus the change counts and the newest changes as structured data;
+the fields are described in
+[The M3U change digest](../notifications/generic-webhook.md#the-m3u-change-digest).
+A failed delivery is not retried, and the run reports webhook delivery as
+failed. As with Discord, the run counts as delivered to webhooks only when
+every destination that accepted the digest received it.
 
 ## Going deeper
 

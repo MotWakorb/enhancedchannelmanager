@@ -574,7 +574,7 @@ def register(mcp: FastMCP):
 
     @mcp.tool()
     async def get_m3u_digest_settings() -> str:
-        """Get M3U digest email/Discord notification settings.
+        """Get M3U digest email/Discord/webhook notification settings.
 
         The digest reports M3U change-tracking events (groups/streams
         added/removed) on a schedule. Distinct from the per-account M3U
@@ -594,6 +594,7 @@ def register(mcp: FastMCP):
                 f"  Frequency: {s.get('frequency', 'daily')}",
                 f"  Email recipients: {', '.join(recipients) if recipients else 'none'}",
                 f"  Send to Discord: {s.get('send_to_discord', False)}",
+                f"  Send to webhooks: {s.get('send_to_webhook', False)}",
                 f"  Include group changes: {s.get('include_group_changes', True)}",
                 f"  Include stream changes: {s.get('include_stream_changes', True)}",
                 f"  Show detailed list: {s.get('show_detailed_list', True)}",
@@ -627,8 +628,9 @@ def register(mcp: FastMCP):
         exclude_group_patterns: list[str] | None = None,
         exclude_stream_patterns: list[str] | None = None,
         account_ids: list[int] | None = None,
+        send_to_webhook: bool | None = None,
     ) -> str:
-        """Update M3U digest email/Discord notification settings.
+        """Update M3U digest email/Discord/webhook notification settings.
 
         Only the fields you pass are changed — every parameter left at its
         default (None) is left untouched server-side (PATCH-like semantics
@@ -657,6 +659,10 @@ def register(mcp: FastMCP):
                 Change-log DB entries are recorded for every account
                 regardless of this filter; it only scopes what's emailed/
                 Discorded.
+            send_to_webhook: Also send the digest to every enabled generic
+                webhook alert method that takes Info alerts in the M3U
+                refreshes category, as an ecm.alert.v1 document with
+                category m3u_digest. Off by default.
         """
         payload: dict = {}
         if enabled is not None:
@@ -675,6 +681,8 @@ def register(mcp: FastMCP):
             payload["min_changes_threshold"] = min_changes_threshold
         if send_to_discord is not None:
             payload["send_to_discord"] = send_to_discord
+        if send_to_webhook is not None:
+            payload["send_to_webhook"] = send_to_webhook
         if exclude_group_patterns is not None:
             payload["exclude_group_patterns"] = exclude_group_patterns
         if exclude_stream_patterns is not None:
@@ -697,6 +705,8 @@ def register(mcp: FastMCP):
                 f"enabled={s.get('enabled', False)}, "
                 f"frequency={s.get('frequency', 'daily')}, "
                 f"recipients={', '.join(recipients) if recipients else 'none'}, "
+                f"Discord={s.get('send_to_discord', False)}, "
+                f"webhook={s.get('send_to_webhook', False)}, "
                 f"account filter={', '.join(str(a) for a in account_filter) if account_filter else 'all accounts'}"
             )
         except Exception as e:

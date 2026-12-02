@@ -1209,6 +1209,11 @@ class M3UDigestSettings(Base):
     # Send digest to Discord: every enabled Discord alert method whose filters
     # take Info alerts in the M3U refreshes category (tasks/m3u_digest.py)
     send_to_discord = Column(Boolean, default=False, nullable=False)
+    # Send digest to every enabled generic webhook alert method whose filters
+    # take Info alerts in the M3U refreshes category, as an ecm.alert.v1
+    # document of category m3u_digest (0m06f.7.2, revision 0060). Off by
+    # default, so existing digest settings deliver as before.
+    send_to_webhook = Column(Boolean, default=False, server_default=sa_text("0"), nullable=False)
     # JSON arrays of regex patterns for excluding groups/streams from digest
     exclude_group_patterns = Column(Text, nullable=True)
     exclude_stream_patterns = Column(Text, nullable=True)
@@ -1291,6 +1296,7 @@ class M3UDigestSettings(Base):
             "show_detailed_list": self.show_detailed_list,
             "min_changes_threshold": self.min_changes_threshold,
             "send_to_discord": self.send_to_discord,
+            "send_to_webhook": self.send_to_webhook,
             "exclude_group_patterns": self.get_exclude_group_patterns(),
             "exclude_stream_patterns": self.get_exclude_stream_patterns(),
             "account_ids": self.get_account_ids(),

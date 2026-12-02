@@ -1076,8 +1076,8 @@ MCP mirror: `list_event_sync_exclusions` / `create_event_sync_exclusion` / `dele
 | `GET /api/m3u/changes/exclusions` | Read shared exact account/name view exclusions |
 | `PATCH /api/m3u/changes/exclusions` | Apply atomic `add`/`remove` identity deltas, or `clear: true` alone; admin required when auth is enabled; MCP permitted |
 | `GET /api/m3u/digest/settings` | Get digest email settings |
-| `PUT /api/m3u/digest/settings` | Update digest email settings. Admin-only when auth is enabled (bead f88y3.10); the MCP service principal passes |
-| `POST /api/m3u/digest/test` | Send a test digest email, over the stored SMTP credentials and Discord webhook. Admin-only when auth is enabled; the MCP service key is refused (bead 9kwzp.6). |
+| `PUT /api/m3u/digest/settings` | Update digest email settings. `send_to_discord` and `send_to_webhook` (default `false`) send the digest to every enabled Discord / generic webhook alert method that takes Info alerts in the M3U refreshes category; a webhook receives one `ecm.alert.v1` document of category `m3u_digest` (`docs/user_guide/notifications/generic-webhook.md`). Admin-only when auth is enabled (bead f88y3.10); the MCP service principal passes |
+| `POST /api/m3u/digest/test` | Send a test digest email, over the stored SMTP credentials, Discord destinations and webhook destinations. Admin-only when auth is enabled; the MCP service key is refused (bead 9kwzp.6). |
 
 Changes list/summary responses omit saved view exclusions by default; pass
 `include_excluded=true` to either endpoint for unfiltered retained history.
@@ -1216,7 +1216,7 @@ result.
 
 | Endpoint | Description |
 |-|-|
-| `GET /api/settings` | Get current settings. Secrets are never returned: API keys, tokens and passwords are reduced to `*_configured` booleans for every caller. Discord and Telegram destinations are [Alert Methods](#alert-methods) since GH #1026, so `discord_webhook_url`, `telegram_bot_token` and `telegram_chat_id` are no longer returned; `discord_configured` / `telegram_configured` remain and report whether an enabled Discord / Telegram alert method exists. Includes the admin-only persistent-log policy fields `backend_log_file_max_bytes` (1-100 MiB) and `backend_log_file_backup_count` (1-9). |
+| `GET /api/settings` | Get current settings. Secrets are never returned: API keys, tokens and passwords are reduced to `*_configured` booleans for every caller. Discord and Telegram destinations are [Alert Methods](#alert-methods) since GH #1026, so `discord_webhook_url`, `telegram_bot_token` and `telegram_chat_id` are no longer returned; `discord_configured` / `telegram_configured` remain and report whether an enabled Discord / Telegram alert method exists, and `webhook_configured` reports the same for generic webhook methods (it gates the M3U Digest page's webhook option). Includes the admin-only persistent-log policy fields `backend_log_file_max_bytes` (1-100 MiB) and `backend_log_file_backup_count` (1-9). |
 | `POST /api/settings` | Update settings. Admin-only fields are gated per field. `discord_webhook_url`, `telegram_bot_token` and `telegram_chat_id` are ignored if a client still sends them; create or edit a Discord / Telegram alert method instead. `public_base_url` is admin-only, validated as a bare `scheme://host[:port]` origin (400 otherwise) and normalized before storage; omitting the field keeps the stored value, an explicit empty string clears it. Persistent-log policy changes are saved immediately but applied after process restart; `restart_required` remains `true` on later saves while saved values differ from the live handler. |
 | `POST /api/settings/test` | Test Dispatcharr connection. Admin-only when auth is enabled; the MCP service key is refused (bead i4qrp). |
 | `POST /api/settings/test-smtp` | Test SMTP connection. Same gate as `/test`. |

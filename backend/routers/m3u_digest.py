@@ -40,6 +40,7 @@ class M3UDigestSettingsUpdate(BaseModel):
     show_detailed_list: Optional[bool] = None  # Show detailed list vs just summary
     min_changes_threshold: Optional[int] = None
     send_to_discord: Optional[bool] = None  # Send digest to every Discord alert method that accepts Info / M3U refreshes
+    send_to_webhook: Optional[bool] = None  # Send digest to every generic webhook alert method that accepts Info / M3U refreshes
     exclude_group_patterns: Optional[List[str]] = None  # Regex patterns to exclude groups
     exclude_stream_patterns: Optional[List[str]] = None  # Regex patterns to exclude streams
     account_ids: Optional[List[int]] = None  # M3U accounts to include in digest notifications; empty = all
@@ -367,6 +368,9 @@ async def update_m3u_digest_settings(
         if request.send_to_discord is not None:
             settings.send_to_discord = request.send_to_discord
 
+        if request.send_to_webhook is not None:
+            settings.send_to_webhook = request.send_to_webhook
+
         if request.exclude_group_patterns is not None:
             # Validate via safe_regex.compile so the write-time check enforces
             # the same length cap (DEFAULT_MAX_PATTERN_LEN=500) and uniform
@@ -443,10 +447,14 @@ async def send_test_m3u_digest(_admin=RequireHumanAdminForOutboundTest):
 
         has_email = bool(settings.get_email_recipients())
         has_discord = bool(settings.send_to_discord)
-        if not has_email and not has_discord:
+        has_webhook = bool(settings.send_to_webhook)
+        if not has_email and not has_discord and not has_webhook:
             raise HTTPException(
                 status_code=400,
-                detail="No notification targets configured. Please add email recipients or enable Discord."
+                detail=(
+                    "No notification targets configured. Please add email recipients "
+                    "or enable Discord or webhook delivery."
+                ),
             )
 
         task = M3UDigestTask()

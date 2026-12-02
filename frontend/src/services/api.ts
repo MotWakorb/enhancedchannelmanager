@@ -1321,6 +1321,8 @@ export interface SettingsResponse {
   // Whether an enabled Discord / Telegram alert method exists (GH #1026)
   discord_configured: boolean;
   telegram_configured: boolean;
+  // Whether an enabled generic webhook alert method exists (0m06f.7.2)
+  webhook_configured?: boolean;
   // Stream preview mode: "passthrough", "transcode", or "video_only"
   stream_preview_mode: StreamPreviewMode;
   stream_user_agent?: StreamUserAgent;

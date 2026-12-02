@@ -237,6 +237,7 @@ function makeDigestSettings(): M3UDigestSettings {
     show_detailed_list: true,
     min_changes_threshold: 1,
     send_to_discord: false,
+    send_to_webhook: false,
     exclude_group_patterns: [],
     exclude_stream_patterns: [],
     account_ids: [],

@@ -1872,6 +1872,12 @@ class TestSmartBootstrapFastPath:
                     "ALTER TABLE scheduled_tasks "
                     "ADD COLUMN send_to_webhook BOOLEAN NOT NULL DEFAULT 1"
                 ))
+                # 0060 (enhancedchannelmanager-0m06f.7.2): M3U digest
+                # delivery to generic webhooks.
+                conn.execute(text(
+                    "ALTER TABLE m3u_digest_settings "
+                    "ADD COLUMN send_to_webhook BOOLEAN NOT NULL DEFAULT 0"
+                ))
 
             # Sanity: alembic_version is still at 0005 (create_all does not
             # touch the version row), but every model table is now present.
