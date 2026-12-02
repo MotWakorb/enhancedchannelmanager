@@ -130,6 +130,8 @@ While Edit Mode is on:
 
 ![Create Checkpoint dialog with a pre-filled "Checkpoint 1" name field and Cancel/Create buttons](../../images/user_guide/channels-streams/4-create-checkpoint.png)
 
+- **Revert** (in the **Checkpoints** list, next to each checkpoint) puts the staged lineup back to how it looked when you took that checkpoint. Like Undo, it changes only your staged work: nothing is sent to Dispatcharr until you click **Apply All**, and **Cancel** still throws everything away. What it puts back is each channel's number, name, group and streams, for the channels that existed when you took the checkpoint. Work the checkpoint never saw is left alone: a channel you created afterwards stays, and so do staged profile, group and stream-stat changes. The revert is one step in your change count, so **Undo** takes it back if it was the wrong checkpoint. A channel you have staged for deletion since the checkpoint cannot be brought back by a revert; ECM tells you how many were skipped, and undoing the deletion first lets the revert restore it. Checkpoints belong to the session: leaving Edit Mode, a completed Apply, or discarding clears them.
+
 **Result:** Undo, redo, and checkpoints all operate on the current staged batch only. Once you click **Apply All**, that batch is committed and there's nothing left in the undo stack to step through. A fresh Edit Mode session starts with a clean history.
 
 ### Undo and redo outside Edit Mode

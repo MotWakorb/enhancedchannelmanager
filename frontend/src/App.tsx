@@ -502,6 +502,11 @@ function App() {
     reconcileNumberingConflicts,
     localUndo,
     localRedo,
+    localSavePoints,
+    localHasChangesSinceSavePoint,
+    localCreateSavePoint,
+    localRevertToSavePoint,
+    localDeleteSavePoint,
     startBatch,
     endBatch,
   } = useEditMode({
@@ -817,6 +822,24 @@ function App() {
     // Carry the operator wherever they were trying to go — or sign them out
     completeDeferredExit();
   }, [discard, clearHistory, completeDeferredExit]);
+
+  // Revert to an Edit Mode checkpoint stages the difference and writes nothing
+  // (bead enhancedchannelmanager-62ja6). A captured channel that is no longer
+  // in the working copy cannot be brought back that way, and has to be said:
+  // a revert that quietly skips a channel looks like a revert that worked.
+  // An alert, as the bulk-create staging notice in this file uses, not `setError`:
+  // that one only reaches the header's service pill, and turns it "Offline".
+  const handleLocalRevertToSavePoint = useCallback((savePointId: string) => {
+    const outcome = localRevertToSavePoint(savePointId);
+    const missing = outcome?.missingChannelIds.length ?? 0;
+    if (missing > 0) {
+      alert(
+        `${missing} channel${missing !== 1 ? 's' : ''} in this checkpoint ${missing !== 1 ? 'are' : 'is'} `
+        + 'no longer in the staged lineup and could not be reverted. If a staged deletion removed '
+        + `${missing !== 1 ? 'them' : 'it'}, Undo that deletion and revert again.`,
+      );
+    }
+  }, [localRevertToSavePoint]);
 
   // The ONE cancel path. The three handlers above all navigate through to the
   // pending route, so `onCancel` must not fire from any of them: this is the
@@ -3386,14 +3409,17 @@ function App() {
               undoCount={isEditMode ? stagedOperationCount : undoCount}
               redoCount={isEditMode ? 0 : redoCount}
               lastChange={lastChange}
-              savePoints={savePoints}
-              hasUnsavedChanges={hasUnsavedChanges}
+              // In Edit Mode the checkpoint controls act on the staged working
+              // copy, as Undo and Redo do; the server history's would write
+              // upstream underneath staged work (bead 62ja6).
+              savePoints={isEditMode ? localSavePoints : savePoints}
+              hasUnsavedChanges={isEditMode ? localHasChangesSinceSavePoint : hasUnsavedChanges}
               isOperationPending={isOperationPending}
               onUndo={isEditMode ? localUndo : undo}
               onRedo={isEditMode ? localRedo : redo}
-              onCreateSavePoint={createSavePoint}
-              onRevertToSavePoint={revertToSavePoint}
-              onDeleteSavePoint={deleteSavePoint}
+              onCreateSavePoint={isEditMode ? localCreateSavePoint : createSavePoint}
+              onRevertToSavePoint={isEditMode ? handleLocalRevertToSavePoint : revertToSavePoint}
+              onDeleteSavePoint={isEditMode ? localDeleteSavePoint : deleteSavePoint}
 
               // Logos
               logos={logos}

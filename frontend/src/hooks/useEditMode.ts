@@ -16,6 +16,9 @@ import type {
   StagedSideEffects,
   StageUpdateChannelOptions,
   StagedProfileIntent,
+  LocalSavePoint,
+  LocalSavePointRevert,
+  DuplicateNumberAcknowledgement,
 } from '../types';
 import { EMPTY_STAGED_SIDE_EFFECTS, profileMembershipKey } from '../types/editMode';
 import {
@@ -28,6 +31,7 @@ import {
   applyReconcileDecisions,
   detectNumberingConflicts,
   expectedServerNumber,
+  numbersAgree,
   type ReconcileDecision,
   type ReconcileResult,
 } from '../utils/channelNumberConcurrency';
@@ -260,7 +264,123 @@ function createInitialState(): EditModeState {
     nextTempId: -1,
     tempIdMap: new Map(),
     currentBatch: null,
+    savePoints: [],
   };
+}
+
+/** Stable empty list, so a consumer outside Edit Mode does not re-render on it. */
+const EMPTY_LOCAL_SAVE_POINTS: LocalSavePoint[] = [];
+
+/** One staged operation a checkpoint revert needs, before it is staged. */
+interface PlannedRevertOperation {
+  apiCall: ApiCallSpec;
+  description: string;
+}
+
+/**
+ * The staged operations that put the working copy back to `savePoint`, field
+ * by field (bead enhancedchannelmanager-62ja6).
+ *
+ * FIELD-SCOPED, per the PO decision of 2026-09-13: for every channel the
+ * checkpoint captured, its captured fields (number, name, group, streams) win.
+ * Everything the checkpoint did not capture is left alone: a channel created
+ * since, a staged profile, group or stream-stat change, and any field outside
+ * the snapshot. Compensating operations are APPENDED rather than earlier ones
+ * removed, so the operation queue stays the single source of truth and the
+ * revert is undone by the same `localUndo` as any other staged step.
+ *
+ * A captured channel no longer in the working copy (staged for deletion since,
+ * or gone from the server) cannot be brought back by staging a field change;
+ * it is reported in `missingChannelIds` instead. A captured group that is a
+ * staged group no longer staged is not restored either, because Apply would
+ * refuse a reference to a group nothing creates.
+ *
+ * A restored number keeps the duplicate-number consent the operator gave it:
+ * the latest staged write of that same number to that channel carries the
+ * acknowledgement Apply's final-state check needs.
+ */
+export function planSavePointRevert(
+  savePoint: LocalSavePoint,
+  workingCopy: Channel[],
+  stagedOperations: StagedOperation[],
+  stagedGroupIds: ReadonlySet<number>,
+): { operations: PlannedRevertOperation[]; result: LocalSavePointRevert } {
+  const operations: PlannedRevertOperation[] = [];
+  const missingChannelIds: number[] = [];
+  let channelsReverted = 0;
+
+  for (const snapshot of savePoint.channelSnapshot) {
+    const channel = workingCopy.find((ch) => ch.id === snapshot.id);
+    if (!channel) {
+      missingChannelIds.push(snapshot.id);
+      continue;
+    }
+    const description = `Revert "${snapshot.name}" to checkpoint "${savePoint.name}"`;
+    const before = operations.length;
+
+    const data: Partial<Channel> = {};
+    if (channel.name !== snapshot.name) data.name = snapshot.name;
+    if (!numbersAgree(channel.channel_number ?? null, snapshot.channel_number ?? null)) {
+      data.channel_number = snapshot.channel_number;
+    }
+    const group = snapshot.channel_group_id;
+    const groupStillExists = group === null || group >= 0 || stagedGroupIds.has(group);
+    if (channel.channel_group_id !== group && groupStillExists) {
+      data.channel_group_id = group;
+    }
+    if (Object.keys(data).length > 0) {
+      let acknowledgedDuplicate: DuplicateNumberAcknowledgement | undefined;
+      if (data.channel_number !== undefined) {
+        for (let index = stagedOperations.length - 1; index >= 0; index -= 1) {
+          const { apiCall } = stagedOperations[index];
+          if (
+            apiCall.type === 'updateChannel'
+            && apiCall.channelId === snapshot.id
+            && apiCall.acknowledgedDuplicate !== undefined
+            && apiCall.data.channel_number !== undefined
+            && numbersAgree(apiCall.data.channel_number ?? null, snapshot.channel_number ?? null)
+          ) {
+            acknowledgedDuplicate = apiCall.acknowledgedDuplicate;
+            break;
+          }
+        }
+      }
+      operations.push({
+        apiCall: {
+          type: 'updateChannel',
+          channelId: snapshot.id,
+          data,
+          ...(acknowledgedDuplicate && { acknowledgedDuplicate }),
+        },
+        description,
+      });
+    }
+
+    // Streams on the channel and not in the snapshot come off; the reverse go
+    // on, at the end, as an add always lands. The order is then put back only
+    // if it still differs, and by then the list is a permutation of the
+    // snapshot's, which is what a reorder of a staged channel must be.
+    const target = snapshot.streams;
+    const removing = channel.streams.filter((streamId) => !target.includes(streamId));
+    const adding = target.filter((streamId) => !channel.streams.includes(streamId));
+    for (const streamId of removing) {
+      operations.push({ apiCall: { type: 'removeStreamFromChannel', channelId: snapshot.id, streamId }, description });
+    }
+    for (const streamId of adding) {
+      operations.push({ apiCall: { type: 'addStreamToChannel', channelId: snapshot.id, streamId }, description });
+    }
+    const resulting = [...channel.streams.filter((streamId) => target.includes(streamId)), ...adding];
+    if (resulting.some((streamId, index) => streamId !== target[index])) {
+      operations.push({
+        apiCall: { type: 'reorderChannelStreams', channelId: snapshot.id, streamIds: [...target] },
+        description,
+      });
+    }
+
+    if (operations.length > before) channelsReverted += 1;
+  }
+
+  return { operations, result: { channelsReverted, missingChannelIds } };
 }
 
 export interface UseEditModeOptions {
@@ -405,6 +525,7 @@ export function useEditMode({
       nextTempId: -1,
       tempIdMap: new Map(),
       currentBatch: null,
+      savePoints: [],
     });
   }, [channels]);
 
@@ -682,6 +803,9 @@ export function useEditMode({
       nextTempId: lowestTempChannelId - 1,
       tempIdMap: new Map(),
       currentBatch: null,
+      // Checkpoints are not in the persisted ledger: a restored session
+      // starts with none, as a freshly entered one does.
+      savePoints: [],
     });
   }, [channels, replayStagedOperations]);
 
@@ -1239,6 +1363,57 @@ export function useEditMode({
       };
     });
   }, [applyOperationToWorkingCopy]);
+
+  // Checkpoints of the staged working copy (bead enhancedchannelmanager-62ja6).
+  // The History toolbar's checkpoint controls use these in Edit Mode, as its
+  // Undo and Redo use `localUndo` and `localRedo`: nothing here writes to the
+  // server, so nothing reaches it until Apply.
+  const localCreateSavePoint = useCallback((name?: string) => {
+    const id = generateId();
+    const timestamp = Date.now();
+    setState((prev) => {
+      if (!prev.isActive) return prev;
+      const savePoint: LocalSavePoint = {
+        id,
+        name: name || `Checkpoint ${prev.savePoints.length + 1}`,
+        timestamp,
+        channelSnapshot: prev.workingCopy.map(createSnapshot),
+        stagedOperationIds: prev.stagedOperations.map((operation) => operation.id),
+      };
+      return { ...prev, savePoints: [...prev.savePoints, savePoint] };
+    });
+  }, []);
+
+  /**
+   * Stage, as one undo step, what puts the working copy back to a checkpoint.
+   * See {@link planSavePointRevert} for what is and is not put back.
+   *
+   * Planned from this render's state, as `reconcileNumberingConflicts` is,
+   * because the caller needs the outcome synchronously and a `setState`
+   * updater can run twice.
+   */
+  const localRevertToSavePoint = useCallback((savePointId: string): LocalSavePointRevert | null => {
+    if (!state.isActive) return null;
+    const savePoint = state.savePoints.find((sp) => sp.id === savePointId);
+    if (!savePoint) return null;
+    const { operations, result } = planSavePointRevert(
+      savePoint,
+      state.workingCopy,
+      state.stagedOperations,
+      new Set(stagedGroupsMap.keys()),
+    );
+    if (operations.length > 0) {
+      stageOperations(operations, `Revert to checkpoint "${savePoint.name}"`);
+    }
+    return result;
+  }, [state.isActive, state.savePoints, state.workingCopy, state.stagedOperations, stagedGroupsMap, stageOperations]);
+
+  const localDeleteSavePoint = useCallback((savePointId: string) => {
+    setState((prev) => ({
+      ...prev,
+      savePoints: prev.savePoints.filter((sp) => sp.id !== savePointId),
+    }));
+  }, []);
 
   // Get summary of changes
   const getSummary = useCallback((): EditModeSummary => {
@@ -2878,6 +3053,17 @@ export function useEditMode({
     [state.isActive, state.stagedOperations],
   );
 
+  // The History toolbar's "changed since the last checkpoint" marker, for the
+  // staged work. Compared by operation id, so undoing back to the checkpoint
+  // clears it again.
+  const localHasChangesSinceSavePoint = useMemo(() => {
+    if (!state.isActive) return false;
+    const latest = state.savePoints[state.savePoints.length - 1];
+    if (!latest) return state.stagedOperations.length > 0;
+    return latest.stagedOperationIds.length !== state.stagedOperations.length
+      || state.stagedOperations.some((operation, index) => operation.id !== latest.stagedOperationIds[index]);
+  }, [state.isActive, state.savePoints, state.stagedOperations]);
+
   return {
     // State
     isEditMode: state.isActive,
@@ -2921,6 +3107,13 @@ export function useEditMode({
     // Local undo/redo
     localUndo,
     localRedo,
+
+    // Local checkpoints
+    localSavePoints: state.isActive ? state.savePoints : EMPTY_LOCAL_SAVE_POINTS,
+    localHasChangesSinceSavePoint,
+    localCreateSavePoint,
+    localRevertToSavePoint,
+    localDeleteSavePoint,
 
     // Batch operations
     startBatch,
