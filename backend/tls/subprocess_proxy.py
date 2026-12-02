@@ -50,6 +50,8 @@ logger = logging.getLogger(__name__)
 #   - the M3U group-settings save (cascade + instant reconcile)
 #   - the single-account M3U refresh (spawns the post-refresh poll -> full sweep)
 #   - the Channel Pipeline run endpoints (an assign_channel_profile action)
+#   - the Channel Pipeline planned run, prepare and commit (the plan store and
+#     the planned-run lock are in-process; bead hjtln.27)
 #   - the Channel Pipeline rollback / restore-snapshot endpoints (the
 #     per-execution revert claim is in-process; bead hjtln.20)
 #   - ANY task run (the task registry IS populated in the subprocess, so a
@@ -72,6 +74,15 @@ _FORWARD_ALLOWLIST = [
     ("POST", re.compile(r"^/api/channel-pipeline/rules/[^/]+/run$")),
     ("POST", re.compile(r"^/api/auto-creation/run$")),
     ("POST", re.compile(r"^/api/auto-creation/rules/[^/]+/run$")),
+    # The planned run (bead hjtln.27): prepare stores its plan in the
+    # in-memory mutation_plan_store, and commit consumes it under
+    # _MCP_PLANNED_RUN_LOCK and refuses while _COMPENSATION_TASKS is busy.
+    # All three are per-process, so both routes run in main, where the MCP
+    # sidecar's HTTP calls run. Forward them together: a commit forwarded
+    # without its prepare could never find a plan prepared here. Main's
+    # request-timeout exemption for /run/commit (hjtln.25) also applies to
+    # this process's timeout middleware, which wraps this proxy.
+    ("POST", re.compile(r"^/api/(?:channel-pipeline|auto-creation)/run/(?:prepare|commit)$")),
     # Rollback and snapshot restore of an execution (bead hjtln.20): the
     # one-revert-per-execution claim (_REVERTS_IN_PROGRESS in
     # channel_pipeline_engine) is in-process, so every revert must run in
@@ -120,8 +131,9 @@ async def subprocess_proxy_middleware(request: Request, call_next):
     try:
         # timeout=None (finding 2): the MAIN process's request-timeout middleware
         # is authoritative — it 504s non-exempt routes at its budget and EXEMPTS
-        # long-running task runs (/api/tasks/, /api/backup/) and pipeline
-        # rollback/restore-snapshot (main._TIMEOUT_EXEMPT_ROUTES). A proxy ceiling
+        # long-running task runs (/api/tasks/, /api/backup/), pipeline
+        # rollback/restore-snapshot and /run/commit (main._TIMEOUT_EXEMPT_ROUTES).
+        # A proxy ceiling
         # would cut a legitimately long forwarded task run to a false 502 while
         # it keeps running in main. So we impose no ceiling and relay whatever
         # main returns (including main's own 504).
