@@ -13,7 +13,7 @@ import time
 from datetime import datetime, timedelta
 from fractions import Fraction
 from numbers import Real
-from typing import Callable, Optional
+from typing import Awaitable, Callable, Optional
 from pathlib import Path
 import os
 import re
@@ -660,7 +660,6 @@ class StreamProber:
         self._probe_cancelled = False  # Controls cancellation of in-progress probe
         self._probe_paused = False  # Controls pausing of in-progress probe
         self._probing_in_progress = False
-        self._probe_guard_token: Optional[object] = None  # Owner of a try_acquire_probe_guard claim
         self._bulk_probe_tasks: set[asyncio.Task] = set()
         # Lifecycle ownership is independent of the batch progress envelope.
         # Register before the first await, including control-plane waiters.
@@ -1375,42 +1374,69 @@ class StreamProber:
         if cancelled:
             raise asyncio.CancelledError
 
-    def try_acquire_probe_guard(self) -> Optional[object]:
-        """Claim the shared probing guard for a task that opens provider connections.
+    def claim_probe_run(self, label: str) -> asyncio.Task | None:
+        """Claim run ownership for a task-engine holder that opens provider media.
 
-        Returns an owner token, or None when another probe or scan already
-        holds the guard. The caller passes the token to ``release_probe_guard``
-        in ``finally``. While held, the guard is visible to ``cancel_probe``,
-        ``pause_probe`` and ``force_reset_probe_state``, so holders stop when
-        ``probe_guard_cancelled`` returns True and wait while ``_probe_paused``
-        is set.
+        Black Screen Scan and Playback Probe take the same ownership
+        ``probe_all_streams`` takes (``_probe_run_task``), so they are refused
+        while any probe run owns the prober, after retirement, and while a
+        force-reset owner is still unwinding. The claim sets a non-terminal
+        progress status, so ``cancel_probe`` reaches the holder even after a
+        previous run left ``completed`` behind, and ``stop()`` cancels and joins
+        it. Media runs through ``probe_stream_in_run``. Returns the owner task,
+        or None when refused.
         """
-        if self._probing_in_progress:
+        owner = asyncio.current_task()
+        if owner is None or self._probe_run_rejection(owner) is not None:
             return None
+        self._probe_run_task = owner
         self._probing_in_progress = True
         self._probe_cancelled = False
         self._probe_paused = False
-        self._probe_guard_token = object()
-        return self._probe_guard_token
+        self._probe_progress_status = "probing"
+        self._probe_progress_current = 0
+        self._probe_progress_total = 0
+        self._probe_progress_current_stream = label
+        return owner
 
-    def release_probe_guard(self, token: object) -> None:
-        """Release the guard if ``token`` still owns it.
+    def release_probe_run(self, owner: asyncio.Task | None) -> None:
+        """Release a claim; a stale owner (already released) is a no-op."""
+        if owner is None or self._probe_run_task is not owner:
+            return
+        self._probe_run_task = None
+        self._probing_in_progress = False
+        self._probe_progress_status = "cancelled" if self._probe_cancelled else "completed"
+        self._probe_progress_current_stream = ""
 
-        ``force_reset_probe_state`` revokes the current token, so a stale
-        holder finishing late cannot release a later holder's guard.
+    def probe_run_cancelled(self, owner: asyncio.Task | None) -> bool:
+        """True when the holder must stop: cancel, reset, retirement or lost ownership."""
+        return self._stopped or self._probe_cancelled or owner is None or self._probe_run_task is not owner
+
+    async def probe_stream_in_run(self, stream_id: int, url: Optional[str], name: Optional[str] = None,
+                                  **kwargs) -> dict:
+        """``probe_stream`` as a cancellable child of a claimed run.
+
+        The child is a bulk probe task, so ``pause_probe`` holds it in
+        admission (never while holding a reservation) and ``cancel_probe``
+        cancels it; probe_stream joins media cleanup before releasing the
+        reservation. A child cancelled by ``cancel_probe`` returns
+        ``probe_status == "cancelled"``; cancellation of the holder itself
+        (task engine, ``stop()``) propagates after the join.
         """
-        if token is not None and token is self._probe_guard_token:
-            self._probe_guard_token = None
-            self._probing_in_progress = False
-
-    def probe_guard_cancelled(self, token: object) -> bool:
-        """True when the holder of ``token`` must stop.
-
-        That is when a cancel is pending, or when ``token`` no longer owns the
-        guard because ``force_reset_probe_state`` revoked it; a later acquire
-        clears ``_probe_cancelled`` but cannot make a revoked token current.
-        """
-        return self._probe_cancelled or token is not self._probe_guard_token
+        child = asyncio.create_task(self.probe_stream(stream_id, url, name, **kwargs))
+        self._bulk_probe_tasks.add(child)
+        try:
+            return await child
+        except asyncio.CancelledError:
+            if asyncio.current_task().cancelling() or not child.cancelled():
+                raise
+            return {"stream_id": stream_id, "stream_name": name,
+                    "probe_status": "cancelled", "error_message": "Probe cancelled"}
+        finally:
+            try:
+                await self._cancel_and_join_probe_tasks((child,))
+            finally:
+                self._bulk_probe_tasks.discard(child)
 
     def cancel_probe(self) -> dict:
         """Cancel an in-progress probe operation.
@@ -1470,7 +1496,6 @@ class StreamProber:
         logger.warning("[STREAM-PROBE] Force resetting probe state (was_in_progress=%s)", was_in_progress)
 
         self._probing_in_progress = False
-        self._probe_guard_token = None  # A stale holder's release becomes a no-op
         self._probe_cancelled = True  # Signal any running probe to stop
         self._probe_paused = False  # Reset paused state
         self._probe_progress_status = "idle"
@@ -1486,11 +1511,20 @@ class StreamProber:
         *, stream: dict | None = None, black_screen_only: bool = False,
         _media_semaphore: asyncio.Semaphore | None = None,
         _cancel_check: Callable[[], bool] | None = None,
+        _media_operation: Callable[[int, str, dict], Awaitable[dict]] | None = None,
+        _capacity_wait_timeout: float | None = None,
     ) -> dict:
         """Admit every probe entrypoint before opening direct provider media.
 
         Reservations coordinate this ECM process, not Dispatcharr viewers. See
         docs/probe-capacity.md for the remaining read/admit race (GH1032).
+
+        ``_media_operation(stream_id, media_url, fresh_stream)`` replaces the
+        ffprobe measurement for callers that open other media (Playback
+        Probe): it runs on the admitted, freshly validated and rewritten URL
+        under the same reservation, cancellation and cleanup join.
+        ``_capacity_wait_timeout`` overrides ``probe_capacity_wait_timeout``
+        for this call (0 = one immediate admission attempt).
         """
         if self._stopped:
             return {"stream_id": stream_id, "stream_name": name,
@@ -1503,7 +1537,7 @@ class StreamProber:
                 try:
                     stream, reservation = await self._wait_for_probe_capacity(
                         stream_id, url, stream, media_semaphore=_media_semaphore,
-                        cancel_check=_cancel_check,
+                        cancel_check=_cancel_check, wait_timeout=_capacity_wait_timeout,
                     )
                     url = stream.get("_probe_media_url", url)
                 except Exception as exc:  # noqa: BLE001 - unknown upstream failures must refuse admission
@@ -1528,7 +1562,14 @@ class StreamProber:
             # The owner may receive multiple cancellation requests (API,
             # scheduler, shutdown). Isolate media cleanup from those requests
             # and join it before the reservation's finally block can run.
-            media = asyncio.create_task(self._probe_stream_admitted(stream_id, url, name, stream=stream, black_screen_only=black_screen_only))
+            if _media_operation is not None:
+                if not url or reservation is None:
+                    return {"stream_id": stream_id, "stream_name": name, "probe_status": "skipped",
+                            "error_message": "Probe skipped: account capacity could not be verified"}
+                operation = _media_operation(stream_id, url, stream)
+            else:
+                operation = self._probe_stream_admitted(stream_id, url, name, stream=stream, black_screen_only=black_screen_only)
+            media = asyncio.create_task(operation)
             try:
                 return await asyncio.shield(media)
             except asyncio.CancelledError:
@@ -1553,6 +1594,7 @@ class StreamProber:
         self, stream_id: int, url: str, cached: dict | None, *,
         media_semaphore: asyncio.Semaphore | None = None,
         cancel_check: Callable[[], bool] | None = None,
+        wait_timeout: float | None = None,
     ) -> tuple[dict, tuple[int, tuple[int, ...]]]:
         """Wait without holding a global media slot or a provider reservation.
 
@@ -1560,7 +1602,8 @@ class StreamProber:
         reservation across a route reassignment. The deadline includes control
         reads and lock waits, but is separate from the actual media timeout.
         """
-        deadline = self._capacity_now() + self.probe_capacity_wait_timeout
+        wait = self.probe_capacity_wait_timeout if wait_timeout is None else wait_timeout
+        deadline = self._capacity_now() + wait
         reason = "Probe skipped: account capacity could not be verified"
         first = True
         while first or self._capacity_now() < deadline:
@@ -1575,7 +1618,7 @@ class StreamProber:
                 # A zero wait budget means one immediate admission attempt,
                 # still with bounded upstream reads (useful for API clients).
                 budget = max(0, deadline - self._capacity_now())
-                async with asyncio.timeout(budget if self.probe_capacity_wait_timeout else 30):
+                async with asyncio.timeout(budget if wait else 30):
                     fresh = await asyncio.wait_for(self.client.get_stream(stream_id), timeout=10)
                     stream = self._validated_probe_stream(stream_id, fresh, cached=cached)
                     reservation = await self._reserve_probe_capacity(stream, url=url, media_semaphore=media_semaphore)

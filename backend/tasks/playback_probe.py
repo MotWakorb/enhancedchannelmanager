@@ -197,7 +197,7 @@ class PlaybackProbeTask(TaskScheduler):
         return True, ""
 
     def _stop_requested(self, prober, guard: object) -> bool:
-        return self._cancel_requested or prober.probe_guard_cancelled(guard)
+        return self._cancel_requested or prober.probe_run_cancelled(guard)
 
     async def _wait_while_paused(self, prober, guard: object) -> None:
         while prober._probe_paused and not self._stop_requested(prober, guard):
@@ -221,7 +221,7 @@ class PlaybackProbeTask(TaskScheduler):
                 completed_at=datetime.utcnow(),
             )
 
-        guard = prober.try_acquire_probe_guard()
+        guard = prober.claim_probe_run(self.task_name)
         if guard is None:
             return TaskResult(
                 success=False,
@@ -234,7 +234,7 @@ class PlaybackProbeTask(TaskScheduler):
         try:
             return await self._run(prober, guard, started_at)
         finally:
-            prober.release_probe_guard(guard)
+            prober.release_probe_run(guard)
 
     async def _run(self, prober, guard: object, started_at: datetime) -> TaskResult:
         top_channels = _clamp(self._top_channels, 10, 1, 100)

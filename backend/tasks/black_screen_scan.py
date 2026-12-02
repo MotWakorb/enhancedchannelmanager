@@ -90,7 +90,11 @@ class BlackScreenScanTask(TaskScheduler):
         """Execute the black screen scan.
 
         The prober is captured once, so a settings restart that installs a new
-        one with ``set_prober`` cannot move the guard or the cancel flag mid-run.
+        one with ``set_prober`` cannot move the claim or the cancel flag mid-run.
+        The scan claims the prober's run ownership (``claim_probe_run``), the
+        same ownership a stream probe takes, so neither runs beside the other,
+        ``cancel_probe`` cancels an in-flight detection and ``stop()`` joins its
+        ffmpeg before returning.
         """
         started_at = datetime.utcnow()
         prober = self._prober
@@ -104,8 +108,8 @@ class BlackScreenScanTask(TaskScheduler):
                 completed_at=datetime.utcnow(),
             )
 
-        guard = prober.try_acquire_probe_guard()
-        if guard is None:
+        owner = prober.claim_probe_run(self.task_name)
+        if owner is None:
             return TaskResult(
                 success=False,
                 message="A probe is already in progress — cannot run black screen scan concurrently",
@@ -115,15 +119,15 @@ class BlackScreenScanTask(TaskScheduler):
             )
 
         try:
-            return await self._scan(prober, guard, started_at)
+            return await self._scan(prober, owner, started_at)
         finally:
-            prober.release_probe_guard(guard)
+            prober.release_probe_run(owner)
 
-    async def _scan(self, prober, guard: object, started_at: datetime) -> TaskResult:
-        """Scan probed streams while the caller holds the probe guard.
+    async def _scan(self, prober, owner, started_at: datetime) -> TaskResult:
+        """Scan probed streams while the caller holds the prober's run claim.
 
-        Pause takes effect between streams: a running detection is not
-        interrupted, and the next one starts after resume.
+        Pause holds each stream in shared admission, before any provider
+        connection is reserved; a running detection is not interrupted.
         """
         self._set_progress(status="starting", current_item="Finding probed streams...")
 
@@ -212,17 +216,20 @@ class BlackScreenScanTask(TaskScheduler):
         black_streams = []
         error_streams = []
 
+        def stop_requested() -> bool:
+            return self._cancel_requested or prober.probe_run_cancelled(owner)
+
         async def scan_one(stream_id: int, name: str, url: str):
             nonlocal black_count, clear_count, error_count, completed, deferred_count
-            while prober._probe_paused and not (self._cancel_requested or prober.probe_guard_cancelled(guard)):
-                await asyncio.sleep(1)
-            if not (self._cancel_requested or prober.probe_guard_cancelled(guard)):
+            if not stop_requested():
                 try:
-                    result = await prober.probe_stream(
+                    result = await prober.probe_stream_in_run(
                         stream_id, url, name, black_screen_only=True,
                         _media_semaphore=semaphore,
-                        _cancel_check=lambda: self._cancel_requested or prober.probe_guard_cancelled(guard),
+                        _cancel_check=stop_requested,
                     )
+                    if result.get("probe_status") == "cancelled":
+                        return
                     if result.get("probe_status") == "skipped":
                         deferred_count += 1
                         return
@@ -313,7 +320,7 @@ class BlackScreenScanTask(TaskScheduler):
             self._channel_groups = None
             self._auto_sync_groups = False
 
-        cancelled = self._cancel_requested or prober.probe_guard_cancelled(guard)
+        cancelled = stop_requested()
         status = "cancelled" if cancelled else "deferred" if deferred_count else "completed"
         self._set_progress(
             status=status,

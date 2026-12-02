@@ -10,7 +10,9 @@ import json
 import os
 import stat
 from contextlib import asynccontextmanager
+from copy import deepcopy
 from datetime import datetime, timedelta
+from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 
 import httpx
@@ -109,15 +111,42 @@ def _assert_nothing_stored(env):
     assert (row.playback_samples, row.playback_start_failures, row.last_playback_probed) == (None, 0, None)
 
 
+# Recorded Dispatcharr 0.27.2 account response; ids, names and limits below are
+# test variations of that shape (dev's shared admission validates it strictly).
+RECORDED_ACCOUNT = json.loads(
+    (Path(__file__).parents[1] / "fixtures/bd_igqcy/dispatcharr_v0272_m3u_account.json").read_text()
+)
+
+
+def _account(account_id=1, name="Provider", max_streams=0, profiles=None):
+    """An M3U account in the recorded shape; one default profile unless given."""
+    account = deepcopy(RECORDED_ACCOUNT)
+    template = account.pop("profiles")[0]
+    account.update(id=account_id, name=name, max_streams=max_streams)
+    if profiles is None:
+        profiles = [{"id": account_id * 10 + 1, "name": "Main", "max_streams": max_streams,
+                     "is_default": True, "is_active": True}]
+    account["profiles"] = [
+        {**deepcopy(template), "account": {**template["account"], "id": account_id, "name": name}, **profile}
+        for profile in profiles
+    ]
+    return account
+
+
 def _make_prober(accounts=None, active_channels=None, streams=None):
     client = MagicMock()
-    client.get_m3u_accounts = AsyncMock(return_value=accounts if accounts is not None else [
-        {"id": 1, "name": "Provider", "max_streams": 0, "profiles": []},
-    ])
+    client.get_m3u_accounts = AsyncMock(return_value=accounts if accounts is not None else [_account()])
     client.get_channel_stats = AsyncMock(return_value={"channels": active_channels or []})
     client.get_channels = AsyncMock(return_value={"results": [CHANNEL], "next": None})
     client.get_channel_streams = AsyncMock(return_value=streams or [LEAD, BACKUP])
-    return StreamProber(client)
+    known = {stream["id"]: stream for stream in (streams or [LEAD, BACKUP])}
+
+    async def get_stream(stream_id):
+        # Shared admission re-reads each stream before it opens media.
+        return deepcopy(known[stream_id])
+
+    client.get_stream = AsyncMock(side_effect=get_stream)
+    return StreamProber(client, probe_capacity_wait_timeout=0)
 
 
 def _make_task(prober, **config):
@@ -126,6 +155,11 @@ def _make_task(prober, **config):
     if config:
         task.update_config(config)
     return task
+
+
+async def _claim(prober, label="Other holder"):
+    """Claim the prober's run from a separate task, as a second scan would."""
+    return prober.claim_probe_run(label)
 
 
 async def _wait_for(predicate, timeout=5.0):
@@ -303,7 +337,7 @@ class TestLoginGuard:
 class TestProbeGuard:
     async def test_already_running_when_another_holder_has_the_guard(self, env):
         prober = _make_prober()
-        assert prober.try_acquire_probe_guard() is not None
+        assert prober.claim_probe_run("Black Screen Scan") is not None
 
         result = await _make_task(prober).execute()
 
@@ -391,6 +425,72 @@ class TestProbeGuard:
         assert scan_result.error == "CANCELLED"
         assert prober._probing_in_progress is False
 
+    async def test_cancel_probe_stops_black_screen_scan_after_a_completed_prior_run(self, env, monkeypatch):
+        """Review blocker: cancel_probe answered no_probe_running once any earlier run had completed."""
+        from tasks import black_screen_scan
+
+        monkeypatch.setattr(black_screen_scan, "get_session", lambda: env["session"])
+        _probed(env, 101)
+        prober = _make_prober()
+        prober._probe_progress_status = "completed"
+        prober._fetch_all_streams = AsyncMock(return_value=[LEAD])
+        detecting = asyncio.Event()
+
+        async def endless_detect(url, stream_id=None):
+            detecting.set()
+            await asyncio.Event().wait()
+
+        prober._detect_black_screen = endless_detect
+        scan = black_screen_scan.BlackScreenScanTask()
+        scan.set_prober(prober)
+        scan_run = asyncio.create_task(scan.execute())
+        await asyncio.wait_for(detecting.wait(), timeout=5)
+
+        assert prober.cancel_probe()["status"] == "cancelling"
+        scan_result = await asyncio.wait_for(scan_run, timeout=5)
+
+        assert scan_result.error == "CANCELLED"
+        assert prober._probing_in_progress is False
+        assert not prober._probe_account_connections
+
+    async def test_stop_waits_for_black_screen_ffmpeg_to_be_reaped(self, env, monkeypatch):
+        """Review blocker: stop() returned while the scan's ffmpeg was still running."""
+        import sys
+
+        from tasks import black_screen_scan
+
+        monkeypatch.setattr(black_screen_scan, "get_session", lambda: env["session"])
+        _probed(env, 101)
+        prober = _make_prober()
+        prober._fetch_all_streams = AsyncMock(return_value=[LEAD])
+        spawned = {}
+        started = asyncio.Event()
+
+        async def detect_with_child(url, stream_id=None):
+            process = await asyncio.create_subprocess_exec(sys.executable, "-c", "import time; time.sleep(60)")
+            spawned["process"] = process
+            started.set()
+            try:
+                await process.wait()
+            finally:
+                if process.returncode is None:
+                    process.kill()
+                await asyncio.shield(process.wait())
+
+        prober._detect_black_screen = detect_with_child
+        scan = black_screen_scan.BlackScreenScanTask()
+        scan.set_prober(prober)
+        scan_run = asyncio.create_task(scan.execute())
+        await asyncio.wait_for(started.wait(), timeout=5)
+
+        await asyncio.wait_for(prober.stop(), timeout=5)
+
+        assert spawned["process"].returncode is not None
+        with pytest.raises(ProcessLookupError):
+            os.kill(spawned["process"].pid, 0)
+        await asyncio.gather(scan_run, return_exceptions=True)
+        assert not prober._probe_account_connections
+
     async def test_scan_failure_releases_guard(self, env, monkeypatch):
         from tasks import black_screen_scan
 
@@ -465,7 +565,10 @@ class TestProbeGuard:
         assert result.details["incomplete_streams"] == [{"id": 101, "name": "NPO 1 HD", "reason": "cancelled"}]
         assert prober._probing_in_progress is False
 
-    async def test_stale_holder_release_after_force_reset_keeps_new_guard(self, env, monkeypatch):
+    # Dev's ownership model (enhancedchannelmanager-0m06f.6.5 fix-up): a force
+    # reset stops the holder, but no other run can claim the prober until the
+    # old holder has unwound, so a stale release can never free a newer claim.
+    async def test_force_reset_stops_the_run_and_no_new_claim_until_it_exits(self, env, monkeypatch):
         _probed(env, 101)
         monkeypatch.setenv("FAKE_FFMPEG_SLEEP", "30")
         prober = _make_prober(streams=[LEAD])
@@ -474,23 +577,27 @@ class TestProbeGuard:
         await _wait_for(env["marker"].exists)
 
         prober.force_reset_probe_state()
-        assert prober.try_acquire_probe_guard() is not None
-        # The new acquire clears the cancel flag; the revoked token alone stops the run.
+        assert await asyncio.create_task(_claim(prober)) is None
         result = await asyncio.wait_for(run, timeout=5)
 
         assert result.error == "CANCELLED"
+        assert prober._probe_run_task is None
+        owner = await asyncio.create_task(_claim(prober))
+        assert owner is not None
         assert prober._probing_in_progress is True
 
-    async def test_revoked_token_reads_cancelled_after_reacquire(self, env):
+    async def test_reset_owner_reads_cancelled_and_a_later_claim_does_not(self, env):
         prober = _make_prober()
-        first = prober.try_acquire_probe_guard()
+        first = await asyncio.create_task(_claim(prober))
         prober.force_reset_probe_state()
-        second = prober.try_acquire_probe_guard()
+        assert prober.probe_run_cancelled(first) is True
+        prober.release_probe_run(first)
+        second = await asyncio.create_task(_claim(prober))
 
-        assert prober.probe_guard_cancelled(first) is True
-        assert prober.probe_guard_cancelled(second) is False
+        assert prober.probe_run_cancelled(first) is True
+        assert prober.probe_run_cancelled(second) is False
 
-    async def test_force_reset_stops_black_screen_scan_after_reacquire(self, env, monkeypatch):
+    async def test_force_reset_stops_black_screen_scan_and_no_new_claim_until_it_exits(self, env, monkeypatch):
         from tasks import black_screen_scan
 
         monkeypatch.setattr(black_screen_scan, "get_session", lambda: env["session"])
@@ -519,13 +626,14 @@ class TestProbeGuard:
         await asyncio.wait_for(detecting.wait(), timeout=5)
 
         prober.force_reset_probe_state()
-        assert prober.try_acquire_probe_guard() is not None
+        assert await asyncio.create_task(_claim(prober)) is None
         resume.set()
         scan_result = await asyncio.wait_for(scan_run, timeout=5)
 
         assert scan_result.error == "CANCELLED"
         assert len(detected) == 1
-        assert prober._probing_in_progress is True
+        assert prober._probe_run_task is None
+        assert await asyncio.create_task(_claim(prober)) is not None
 
     async def test_set_prober_mid_sample_keeps_run_on_its_prober(self, env, monkeypatch):
         _probed(env, 101)
@@ -537,7 +645,7 @@ class TestProbeGuard:
 
         second = _make_prober(streams=[LEAD])
         task.set_prober(second)
-        assert second.try_acquire_probe_guard() is not None
+        assert second.claim_probe_run("Black Screen Scan") is not None
         first.cancel_probe()
         result = await asyncio.wait_for(run, timeout=5)
 
@@ -647,7 +755,7 @@ class TestSampleOutcomes:
         loop = asyncio.get_running_loop()
         started = loop.time()
         sample = await task._sample_stream(
-            prober, "http://provider.example/101.ts", guard=prober.try_acquire_probe_guard(),
+            prober, "http://provider.example/101.ts", guard=prober.claim_probe_run("Playback Probe"),
             user_agent="TestAgent/1.0", sample_seconds=0, account_id=1, baseline=set(),
         )
 
