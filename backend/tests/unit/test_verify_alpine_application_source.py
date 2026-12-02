@@ -108,7 +108,7 @@ def test_real_recorded_application_map_retains_date_and_container_adaptations(
     manifest = verifier.load_manifest(
         ROOT / "docker/alpine-native/application-source.json"
     )
-    assert len(manifest["files"]) == 1170
+    assert len(manifest["files"]) == 1171
     assert (
         manifest["baseline_application_commit"]
         == "06cc4bf5a1b9eb1f6ef29f617513d237cda2f531"
@@ -369,6 +369,61 @@ PROBE_ACCURACY_AND_MUTEX_CHANGED_FILES = frozenset(
 )
 
 
+HLS_SEGMENT_BITRATE_ADDED_FILES = frozenset(
+    {
+        "backend/hls_playlist.py",
+    }
+)
+
+HLS_SEGMENT_BITRATE_CHANGED_FILES = frozenset(
+    {
+        *VERSION_TOUCHPOINTS,
+        "backend/stream_prober.py",
+    }
+)
+
+
+def _before_hls_segment_bitrate(manifest):
+    key = "hls_segment_bitrate_update"
+    update = manifest[key]
+    assert update["base_commit"] == "e1c048f3ccc53558b2552b91d77655a1052d4644"
+    assert update["beads"] == ["enhancedchannelmanager-0m06f.6.8"]
+    assert update["version"] == "0.18.2-0145"
+    assert update["previous_manifest_sha256"] == (
+        "ffcd6b67efa33aacb4e14495c06c095cd6fb2e2a98d37abff1f0774e5c3535e9"
+    )
+    assert set(update["added_files"]) == HLS_SEGMENT_BITRATE_ADDED_FILES
+    assert set(update["changed_files"]) == HLS_SEGMENT_BITRATE_CHANGED_FILES
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        if row["path"] in update["added_files"]:
+            continue
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1170
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_hls_segment_bitrate_update_preserves_exact_prior_manifest(verifier):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_hls_segment_bitrate(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert (
+        result["hls_segment_bitrate_update"]
+        == manifest["hls_segment_bitrate_update"]
+    )
+
+
 WEBHOOK_CHECKPOINT_ROLLBACK_ADDED_FILES = frozenset(
     {
         "backend/alembic/versions/20261202_1200_0059_task_send_to_webhook.py",
@@ -421,6 +476,7 @@ WEBHOOK_CHECKPOINT_ROLLBACK_CHANGED_FILES = frozenset(
 
 
 def _before_webhook_checkpoint_rollback(manifest):
+    manifest = _before_hls_segment_bitrate(manifest)
     key = "webhook_checkpoint_rollback_update"
     update = manifest[key]
     assert update["base_commit"] == "825d7dfdf00dbf86a9bd056c5caa93e1a30ed46d"

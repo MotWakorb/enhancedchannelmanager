@@ -1007,6 +1007,12 @@
     },
     {
       "executable": false,
+      "path": "backend/hls_playlist.py",
+      "sha256": "abefd59f9e93a8dca9e5d34d4ebbf4c4f2be7f928797e2c59742846434137ef0",
+      "type": "file"
+    },
+    {
+      "executable": false,
       "path": "backend/jellyfin_client.py",
       "sha256": "18f478ba9fd0bdca01711b76c096191da4cad0b641e1fc72e923f672a967bb15",
       "type": "file"
@@ -1056,7 +1062,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "e61e268b13e21d96497f9cb375a2993223c0309f4c9dfa50e5dfabbe6c4d3dec",
+      "sha256": "2877dfd897093983d556be7827b6062b4a1b36ee71a08b7fdf58387805723fee",
       "type": "file"
     },
     {
@@ -1206,7 +1212,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "35a141ea1a7e4bed66c779680f15f7153385cb0a48590bbb8dcdac922507a2dd",
+      "sha256": "04692d640d8b1027ed5b161584520c8d7db331948ee8d92d892b91cea362a59c",
       "type": "file"
     },
     {
@@ -1614,7 +1620,7 @@
     {
       "executable": false,
       "path": "backend/stream_prober.py",
-      "sha256": "2e437b3801e4cffd01fc5bcfef0e79fb10cd242b31eceec968f97a775f374641",
+      "sha256": "e722802bc64cfd6419b669871d2f247371142edc910be7b3f48166b349bc982b",
       "type": "file"
     },
     {
@@ -1914,7 +1920,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "1ff76256507c0585dc3b0cc44953b3bbf566473803c2d3d08f7933c567105e41",
+      "sha256": "71aefffba234e2c4cea22395acb7883374c3197d19b328576c77b6debc02b393",
       "type": "file"
     },
     {
@@ -8961,5 +8967,23 @@
     "previous_manifest_sha256": "6cad7763900aa0d82e4d3cea69ace25571fe3e3592e9cda95cd0a733dedc2c34",
     "scope": "Per-task and M3U digest generic webhook delivery (enhancedchannelmanager-0m06f.7.1, enhancedchannelmanager-0m06f.7.2: alembic migrations 0059 and 0060, task and digest code, settings and MCP changes, frontend toggles), Edit Mode checkpoint revert of the staged copy only (enhancedchannelmanager-62ja6), Channel Pipeline merge rollback restoring channel numbers (enhancedchannelmanager-hjtln.8), and the frontend/CLAUDE.md Node v22.22.2 pointer (enhancedchannelmanager-wf6dq.6). Changed and added inventoried files are listed explicitly; backend/tests is not inventoried, so only the migrations, MCP and frontend tests count as added.",
     "version": "0.18.2-0144"
+  },
+  "hls_segment_bitrate_update": {
+    "added_files": [
+      "backend/hls_playlist.py"
+    ],
+    "base_commit": "e1c048f3ccc53558b2552b91d77655a1052d4644",
+    "beads": [
+      "enhancedchannelmanager-0m06f.6.8"
+    ],
+    "changed_files": {
+      "backend/main.py": "e61e268b13e21d96497f9cb375a2993223c0309f4c9dfa50e5dfabbe6c4d3dec",
+      "backend/routers/backup.py": "35a141ea1a7e4bed66c779680f15f7153385cb0a48590bbb8dcdac922507a2dd",
+      "backend/stream_prober.py": "2e437b3801e4cffd01fc5bcfef0e79fb10cd242b31eceec968f97a775f374641",
+      "frontend/package.json": "1ff76256507c0585dc3b0cc44953b3bbf566473803c2d3d08f7933c567105e41"
+    },
+    "previous_manifest_sha256": "ffcd6b67efa33aacb4e14495c06c095cd6fb2e2a98d37abff1f0774e5c3535e9",
+    "scope": "HLS stream bitrate measured from segments in media time (enhancedchannelmanager-0m06f.6.8: new backend/hls_playlist.py playlist parser and segment chooser, backend/stream_prober.py segment sampling through the existing guarded request helper). No migration and no API change. Changed and added inventoried files are listed explicitly; backend/tests is not inventoried, so only backend/hls_playlist.py counts as added.",
+    "version": "0.18.2-0145"
   }
 }
