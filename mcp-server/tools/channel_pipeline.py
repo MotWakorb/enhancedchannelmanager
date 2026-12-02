@@ -56,6 +56,75 @@ def _run_still_running_text(execution_id: int) -> str:
     )
 
 
+def _is_revert_blocked_by_run(error: Exception) -> bool:
+    """True for the 409 a rollback or restore gets while any pipeline run is
+    in flight (bead hjtln.26, the pipeline-wide revert/run mutex)."""
+    text = str(error)
+    return "HTTP 409" in text and "a pipeline run is in progress" in text
+
+
+def _revert_blocked_by_run_text(execution_id: int) -> str:
+    return (
+        f"A pipeline run is in progress; try the rollback after it finishes. "
+        f"This call changed nothing for execution {execution_id}."
+    )
+
+
+def _is_revert_blocked_by_compensation(error: Exception) -> bool:
+    """True for the 409 a rollback or restore gets while a planned run's
+    replay compensation is still writing (bead hjtln.26)."""
+    text = str(error)
+    return "HTTP 409" in text and "compensation is still writing" in text
+
+
+def _revert_blocked_by_compensation_text(execution_id: int) -> str:
+    return (
+        f"A planned run's replay compensation is still writing to Dispatcharr; "
+        f"try the rollback after it finishes. This call changed nothing for "
+        f"execution {execution_id}."
+    )
+
+
+def _revert_refusal_text(execution_id: int, error=None, result=None) -> str | None:
+    """What to tell the caller when the backend refused a revert before it
+    started, from the HTTP error or the result dict; None otherwise."""
+    if result is not None:
+        if not isinstance(result, dict):
+            return None
+        if result.get("rollback_in_progress"):
+            return _revert_in_progress_text(execution_id)
+        if result.get("run_in_progress"):
+            return _run_still_running_text(execution_id)
+        if result.get("pipeline_run_in_progress"):
+            return _revert_blocked_by_run_text(execution_id)
+        if result.get("compensation_in_progress"):
+            return _revert_blocked_by_compensation_text(execution_id)
+        return None
+    if _is_revert_in_progress(error):
+        return _revert_in_progress_text(execution_id)
+    if _is_run_still_running(error):
+        return _run_still_running_text(execution_id)
+    if _is_revert_blocked_by_run(error):
+        return _revert_blocked_by_run_text(execution_id)
+    if _is_revert_blocked_by_compensation(error):
+        return _revert_blocked_by_compensation_text(execution_id)
+    return None
+
+
+def _is_run_blocked_by_revert(error: Exception) -> bool:
+    """True for the 409 a run start or planned commit gets while a rollback
+    is in flight (bead hjtln.26)."""
+    text = str(error)
+    return "HTTP 409" in text and "a rollback is in progress" in text
+
+
+_RUN_BLOCKED_BY_REVERT_TEXT = (
+    "A rollback is in progress; try again after it finishes. The run was not "
+    "started and nothing was changed (a planned run's plan was not used, so "
+    "the same plan can be committed afterwards, until it expires)."
+)
+
+
 #: How long the rollback and restore tools wait for the backend. The backend
 #: does not cut these routes off (bead hjtln.24), so this is the only cap.
 _REVERT_TIMEOUT_SECONDS = 300.0
@@ -680,6 +749,9 @@ def register(mcp: FastMCP):
 
             return "\n".join(lines)
         except Exception as e:
+            if _is_run_blocked_by_revert(e):
+                logger.warning("[MCP] run_channel_pipeline refused: a rollback is in progress")
+                return _RUN_BLOCKED_BY_REVERT_TEXT
             logger.error("[MCP] run_channel_pipeline failed: %s", e)
             return f"Error running auto-creation: {e}"
 
@@ -1435,7 +1507,10 @@ def register(mcp: FastMCP):
         runs at a time: a call made while another is still running changes
         nothing and says so; wait for the other to finish before retrying.
         A run that is still running cannot be rolled back yet: the call
-        changes nothing and says so; retry once the run has finished.
+        changes nothing and says so; retry once the run has finished. No
+        rollback starts while ANY pipeline run is in flight, and no run
+        starts while a rollback is in flight: the refused call changes
+        nothing and says to try again after the other finishes.
 
         Caveat — no restore data: an execution that recorded NEITHER created NOR
         modified entities (a legacy run from before entity tracking, or a run
@@ -1475,10 +1550,9 @@ def register(mcp: FastMCP):
             # success False and retryable True. It changed some things and
             # left the run open for a retry, so it is reported in full below,
             # not as a refusal.
-            if isinstance(result, dict) and result.get("rollback_in_progress"):
-                return _revert_in_progress_text(execution_id)
-            if isinstance(result, dict) and result.get("run_in_progress"):
-                return _run_still_running_text(execution_id)
+            refusal = _revert_refusal_text(execution_id, result=result)
+            if refusal is not None:
+                return refusal
             incomplete = isinstance(result, dict) and result.get("retryable") is True
             if not incomplete and isinstance(result, dict) and (
                 result.get("success") is False or result.get("error")
@@ -1565,10 +1639,9 @@ def register(mcp: FastMCP):
             if isinstance(e, TimeoutError):
                 logger.warning("[MCP] rollback_channel_pipeline timed out: %s", e)
                 return _revert_timed_out_text(execution_id)
-            if _is_revert_in_progress(e):
-                return _revert_in_progress_text(execution_id)
-            if _is_run_still_running(e):
-                return _run_still_running_text(execution_id)
+            refusal = _revert_refusal_text(execution_id, error=e)
+            if refusal is not None:
+                return refusal
             logger.error("[MCP] rollback_channel_pipeline failed: %s", e)
             return f"Error rolling back execution {execution_id}: {e}"
 
@@ -1687,10 +1760,9 @@ def register(mcp: FastMCP):
             if isinstance(e, TimeoutError):
                 logger.warning("[MCP] restore_channel_pipeline_snapshot timed out: %s", e)
                 return _revert_timed_out_text(execution_id)
-            if _is_revert_in_progress(e):
-                return _revert_in_progress_text(execution_id)
-            if _is_run_still_running(e):
-                return _run_still_running_text(execution_id)
+            refusal = _revert_refusal_text(execution_id, error=e)
+            if refusal is not None:
+                return refusal
             # 404 → no snapshot: point at the narrower rollback path (§D8 step 1).
             if "404" in str(e) or "no snapshot" in str(e).lower():
                 return (

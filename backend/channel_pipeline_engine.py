@@ -10,6 +10,7 @@ The main orchestrator for the auto-creation pipeline. Coordinates:
 - Conflict detection and resolution
 """
 import asyncio
+import itertools
 import json
 import logging
 import math
@@ -489,17 +490,103 @@ def _scrub_operator_reason(text: str) -> str:
 #: main (tls/subprocess_proxy.py _FORWARD_ALLOWLIST).
 _REVERTS_IN_PROGRESS: set[int] = set()
 
+#: Pipeline runs in flight, claim id -> a label for the logs (bead hjtln.26).
+#: The other half of the pipeline-wide revert/run mutex: a revert is refused
+#: while this holds anything, and a run is not started while
+#: ``_REVERTS_IN_PROGRESS`` holds anything. Runs do not exclude each other.
+#: A run claims at the point it decides to start (the route handler before it
+#: creates the execution row, the scheduled task before its first await) and
+#: releases when it ends, however it ends. Same single-process premise as
+#: ``_REVERTS_IN_PROGRESS``: every route that starts a run is served by main
+#: (tls/subprocess_proxy.py _FORWARD_ALLOWLIST), as is the scheduler.
+_RUNS_IN_FLIGHT: dict[int, str] = {}
+_RUN_CLAIM_IDS = itertools.count(1)
 
-def _claim_revert(execution_id: int) -> bool:
-    """Claim ``execution_id`` for one revert; False if one is already running.
+#: The refusal a run gets while a revert is in flight: the routes' 409 detail,
+#: and the scheduled tasks' skip message. The MCP tools match "a rollback is
+#: in progress"; it must never contain the hjtln.20 or hjtln.22 phrases
+#: ("already in progress", "is still running").
+ROLLBACK_BLOCKS_RUN_DETAIL = (
+    "Refused: a rollback is in progress, so this Channel Pipeline run was not "
+    "started and nothing was changed. Try again after it finishes."
+)
 
-    The check and the add run with no ``await`` between them, so on the one
-    event loop no other attempt can claim the same id in between.
+
+def claim_pipeline_run(label: str) -> int | None:
+    """Register a pipeline run as in flight; None while a revert is in flight.
+
+    Synchronous, and the check and the add have no ``await`` between them,
+    so on the one event loop no revert can claim in between (and
+    :func:`_claim_revert` does the same in the other direction). Pass the
+    returned id to :func:`release_pipeline_run` when the run ends.
+    """
+    if _REVERTS_IN_PROGRESS:
+        return None
+    claim = next(_RUN_CLAIM_IDS)
+    _RUNS_IN_FLIGHT[claim] = label
+    return claim
+
+
+def release_pipeline_run(claim: int | None) -> None:
+    """End a run's claim from :func:`claim_pipeline_run`; safe to repeat."""
+    if claim is not None:
+        _RUNS_IN_FLIGHT.pop(claim, None)
+
+
+def _compensation_in_flight() -> bool:
+    """True while a planned run's replay compensation is still writing.
+
+    A cancelled ``/run/commit`` releases its run claim while its shielded
+    compensation (bead hjtln.25) may still be writing Dispatcharr.
+    """
+    from services.pipeline_write_plan import _COMPENSATION_TASKS
+
+    return any(not task.done() for task in _COMPENSATION_TASKS)
+
+
+def _pipeline_run_in_flight_result() -> dict:
+    """The refusal a revert gets while any pipeline run is in flight."""
+    return {
+        "success": False,
+        "pipeline_run_in_progress": True,
+        "error": (
+            "Refused: a pipeline run is in progress, so this rollback changed "
+            "nothing. Try the rollback after the run finishes."
+        ),
+    }
+
+
+def _compensation_in_flight_result() -> dict:
+    """The refusal a revert gets while a replay compensation is writing."""
+    return {
+        "success": False,
+        "compensation_in_progress": True,
+        "error": (
+            "Refused: a planned run's replay compensation is still writing to "
+            "Dispatcharr, so this rollback changed nothing. Try the rollback "
+            "after it finishes."
+        ),
+    }
+
+
+def _claim_revert(execution_id: int) -> dict | None:
+    """Claim ``execution_id`` for one revert; the refusal dict if it cannot.
+
+    Refused while a revert of the same execution is in flight (bead
+    hjtln.20), while any pipeline run is in flight, or while a replay
+    compensation is writing (bead hjtln.26). Different executions' reverts do
+    not exclude each other. The checks and the add run with no ``await``
+    between them, so on the one event loop no other revert or run can claim
+    in between.
     """
     if execution_id in _REVERTS_IN_PROGRESS:
-        return False
+        return _revert_in_progress_result(execution_id)
+    if _RUNS_IN_FLIGHT:
+        return _pipeline_run_in_flight_result()
+    if _compensation_in_flight():
+        return _compensation_in_flight_result()
     _REVERTS_IN_PROGRESS.add(execution_id)
-    return True
+    return None
 
 
 def _revert_in_progress_result(execution_id: int) -> dict:
@@ -1249,13 +1336,20 @@ class ChannelPipelineEngine:
         A run that has not finished (status ``running`` or ``pending``) is
         not reverted either (bead hjtln.22): ``success`` False,
         ``run_in_progress`` True, also HTTP 409, before any Dispatcharr call.
+
+        Pipeline-wide (bead hjtln.26): while any pipeline run is in flight
+        the rollback is refused with ``pipeline_run_in_progress`` True, and
+        while a planned run's replay compensation is still writing, with
+        ``compensation_in_progress`` True. Both HTTP 409, nothing read or
+        written. While this rollback is in flight no run starts.
         """
-        if not _claim_revert(execution_id):
+        refusal = _claim_revert(execution_id)
+        if refusal is not None:
             logger.warning(
-                "[AUTO-CREATE-ENGINE] Refusing rollback of execution %s: a "
-                "rollback of it is already in progress", execution_id,
+                "[AUTO-CREATE-ENGINE] Refusing rollback of execution %s: %s",
+                execution_id, refusal["error"],
             )
-            return _revert_in_progress_result(execution_id)
+            return refusal
         try:
             return await self._rollback_execution_claimed(
                 execution_id, rolled_back_by=rolled_back_by, confirm=confirm,
@@ -1762,14 +1856,16 @@ class ChannelPipelineEngine:
         hjtln.20): while a rollback or restore of the execution is in flight,
         this is refused with ``rollback_in_progress`` True before it reads or
         writes anything. A run that has not finished is refused with
-        ``run_in_progress`` True (bead hjtln.22).
+        ``run_in_progress`` True (bead hjtln.22). It shares the pipeline-wide
+        run mutex too (bead hjtln.26; see :meth:`rollback_execution`).
         """
-        if not _claim_revert(execution_id):
+        refusal = _claim_revert(execution_id)
+        if refusal is not None:
             logger.warning(
-                "[AUTO-CREATE-ENGINE] Refusing snapshot restore of execution "
-                "%s: a rollback of it is already in progress", execution_id,
+                "[AUTO-CREATE-ENGINE] Refusing snapshot restore of execution %s: %s",
+                execution_id, refusal["error"],
             )
-            return _revert_in_progress_result(execution_id)
+            return refusal
         try:
             return await self._restore_snapshot_claimed(execution_id, restored_by=restored_by)
         finally:

@@ -58,6 +58,27 @@ def _isolate_registered_sensitive_values():
             log_utils._sensitive_value_forms.update(before)
 
 
+@pytest.fixture(autouse=True)
+def _isolate_pipeline_revert_run_mutex():
+    """Start and end every test with no pipeline run or revert in flight.
+
+    The revert/run mutex (beads hjtln.20, hjtln.26) is process-lifetime
+    state in ``channel_pipeline_engine``. A test whose event loop closes with
+    a supervised background run never stepped would leave its claim behind,
+    and every later revert test would get a 409. Only touches the module
+    when a test already imported it.
+    """
+    engine = sys.modules.get("channel_pipeline_engine")
+    if engine is not None:
+        engine._RUNS_IN_FLIGHT.clear()
+        engine._REVERTS_IN_PROGRESS.clear()
+    yield
+    engine = sys.modules.get("channel_pipeline_engine")
+    if engine is not None:
+        engine._RUNS_IN_FLIGHT.clear()
+        engine._REVERTS_IN_PROGRESS.clear()
+
+
 def pytest_sessionfinish(session, exitstatus):
     """Clean up only the uniquely marked directory this process created."""
     del session, exitstatus
