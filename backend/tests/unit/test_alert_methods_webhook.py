@@ -22,9 +22,11 @@ DNS is pinned with ``tests.conftest.patch_ssrf_dns`` and the network is an
 SSRF layer under test is the production one.
 """
 import json
+import re
 import uuid
 from datetime import datetime
 from pathlib import Path
+from urllib.parse import urlsplit
 from unittest.mock import patch
 
 import httpx
@@ -249,7 +251,9 @@ class TestPayloadContract:
         assert metadata["nested"]["api_key"] == "***REDACTED***"
         assert metadata["nested"]["ok"] == [1, "two"]
         assert "<synthetic-pass>" not in metadata["playlist"]
-        assert "provider.example" in metadata["playlist"]
+        playlist_urls = re.findall(r'https?://[^\s")]+', metadata["playlist"])
+        assert len(playlist_urls) == 1, metadata["playlist"]
+        assert urlsplit(playlist_urls[0]).hostname == "provider.example", metadata["playlist"]
         assert metadata["when"] == "2026-01-02 00:00:00"
         assert metadata["ratio"] is None
         json.dumps(payload, allow_nan=False)
@@ -374,7 +378,13 @@ def test_credential_bearing_source_name_is_scrubbed():
     assert "synthSrcPass1" not in source
     assert "synthQuery1" not in source
     assert source.startswith("Guide (http://")
-    assert "epg.example.com" in source
+    # Parse the URL out of the source and compare its host instead of a
+    # substring test.
+    urls = re.findall(r'https?://[^\s")]+', source)
+    assert len(urls) == 1, source
+    parsed = urlsplit(urls[0])
+    assert parsed.hostname == "epg.example.com", source
+    assert parsed.password != "synthSrcPass1", source
     # The copy in metadata gets the same scrubbing.
     payload = build_payload(AlertMessage("t", "m", metadata={"source_id": 4, "source_name": name},
                                          alert_category="epg_refresh"))
@@ -388,7 +398,9 @@ def test_xtream_path_pair_in_account_name_is_scrubbed():
     assert entity_id == "2"
     assert "synthXcPass1" not in source
     assert "synthXcUser1" not in source
-    assert "provider.example" in source
+    urls = re.findall(r'https?://[^\s")]+', source)
+    assert len(urls) == 1, source
+    assert urlsplit(urls[0]).hostname == "provider.example", source
 
 
 def test_registered_secret_inside_a_source_name_is_scrubbed():
