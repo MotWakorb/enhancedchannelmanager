@@ -587,7 +587,9 @@ def _mask_schemeless_xc_pair(match) -> str:
 #   encoded inner URL every slash is ``%2F``, so this extension does not apply
 #   there.
 # * ``/playlist/<user>/<pass>[/<anything>]`` (``m3u_plus``, ``m3u8``, or no type
-#   at all, or ``?output=ts`` straight after the password; the query is kept).
+#   at all, or ``?output=ts`` straight after the password; the query is kept),
+#   unless ``playlist`` follows ``api``, ``output`` or an API version
+#   (``/api/playlist/123/items``), the same parent rule as ``m3u`` below.
 # * ``/m3u/<token>[/]`` where the token is the last path segment (trailing
 #   slashes and a query allowed) and ``m3u`` does not follow ``api``,
 #   ``output`` or an API version: ECM's own ``/api/m3u/accounts`` and
@@ -600,10 +602,13 @@ def _mask_schemeless_xc_pair(match) -> str:
 # credential split by a quote or a space (the tokenizer ends there); and
 # Unicode slash look-alikes (``∕``, ``／``).
 _PATH_SEPARATOR_RE = re.compile(r"(/|%2[Ff])")
-# A numeric id at the start of a segment: a digit run, then not a letter or
-# digit (``123_1.ts`` and ``123-1.ts`` are ids; ``123abc`` is not). One
-# lookahead character, so ``match`` is linear.
-_XC_ID_PREFIX_RE = re.compile(r"[0-9]+(?![A-Za-z0-9])")
+# A numeric id at the start of a segment: a run of digits, raw or
+# percent-encoded (``%31%32%33.ts``, review S24-6), then not a letter or digit
+# (``123_1.ts`` and ``123-1.ts`` are ids; ``123abc`` and ``1080p`` are not).
+# The two alternatives start with different characters (a digit, ``%``), so
+# there is one way to match each character, and the lookahead is one
+# character: ``match`` is linear.
+_XC_ID_PREFIX_RE = re.compile(r"(?:[0-9]|%3[0-9])+(?![A-Za-z0-9])")
 # Where a path ends inside a segment: the query or the fragment.
 _PATH_END_RE = re.compile(r"[?#]")
 _API_VERSION_RE = re.compile(r"[Vv][0-9]{1,4}")
@@ -615,8 +620,9 @@ _XC_SHAPE_KEYWORDS = ("live", "movie", "series", "timeshift", "hls", "playlist",
 def _is_xc_id_segment(segment: str) -> bool:
     """Whether a segment starts with a numeric stream id.
 
-    Matched on the raw segment: an encoded query or comma after the digits
-    (``123%3Fx``, ``1.ts%2C``) starts with ``%``, which already ends the id.
+    Matched on the raw segment, with encoded digits accepted by the pattern:
+    an encoded query or comma after the digits (``123%3Fx``, ``1.ts%2C``) is
+    not an encoded digit, so it ends the id.
     """
     return _XC_ID_PREFIX_RE.match(segment) is not None
 
@@ -624,6 +630,18 @@ def _is_xc_id_segment(segment: str) -> bool:
 def _pair_already_masked(user: str, password: str) -> bool:
     """A pair the URL rules already blanked (``user``/``pass``) or masked."""
     return user in ("user", REDACTION_SENTINEL) and password in ("pass", REDACTION_SENTINEL)
+
+
+def _follows_api_parent(parts: list, idx: int) -> bool:
+    """Whether segment ``idx`` follows ``api``, ``output`` or an API version.
+
+    ``/api/m3u/accounts``, ``/api/playlist/123/items`` and Dispatcharr's
+    ``/output/m3u/<profile>`` are API routes, not provider credential paths.
+    """
+    if idx < 2:
+        return False
+    parent = parts[idx - 2].lower()
+    return parent in _M3U_TOKEN_EXCLUDED_PARENTS or _API_VERSION_RE.fullmatch(parent) is not None
 
 
 def _next_non_empty_segments(parts: list) -> list:
@@ -686,6 +704,9 @@ def _mask_xc_path_token(match) -> str:
             if pass_idx is not None and not _PATH_END_RE.search(parts[user_idx]):
                 user = parts[user_idx]
                 if name == "playlist":
+                    if _follows_api_parent(parts, i):
+                        i += 2
+                        continue
                     password = _PATH_END_RE.split(parts[pass_idx], 1)[0]
                     if password and not _pair_already_masked(user, password):
                         parts[user_idx] = REDACTION_SENTINEL
@@ -711,13 +732,11 @@ def _mask_xc_path_token(match) -> str:
             if token_idx is not None:
                 segment = parts[token_idx]
                 head = _PATH_END_RE.split(segment, 1)[0]
-                parent = parts[i - 2].lower()
                 if (
                     head
                     and (head != segment or following[token_idx] is None)
                     and head != REDACTION_SENTINEL
-                    and parent not in _M3U_TOKEN_EXCLUDED_PARENTS
-                    and not _API_VERSION_RE.fullmatch(parent)
+                    and not _follows_api_parent(parts, i)
                 ):
                     parts[token_idx] = REDACTION_SENTINEL + segment[len(head):]
                     changed = True

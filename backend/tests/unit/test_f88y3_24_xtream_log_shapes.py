@@ -261,9 +261,64 @@ def test_case_variants_are_masked(text):
     _assert_masked_everywhere(text, USER, PW)
 
 
+# ---------------------------------------------------------------------------
+# Review round 2 (S24-6, S24-7, playlist parent guard).
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize(
+    "text",
+    [f"GET /live/{USER}/{PW}/%31%32%33.ts", f"GET /live/{USER}/{PW}/%31"],
+    ids=["encoded-digits-ext", "encoded-single-digit"],
+)
+def test_percent_encoded_digit_id_is_masked(text):
+    # S24-6: masked at 50bbdb9c (the id was decoded), leaked at d72eb16d.
+    _assert_masked_everywhere(text, USER, PW)
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["GET /live/a/b/1080p returned 404", "GET /live/a/b%2Fc/x returned 404"],
+    ids=["resolution-not-id", "encoded-slash-no-id"],
+)
+def test_non_id_tail_stays_readable_on_the_log_path(text):
+    # S24-7. The stored-text rule masks ``/live/<a>/<b>`` regardless, so
+    # these hold on the log path only.
+    assert redact_log_diagnostic(text) == text
+    assert redact_exception_text(Exception(text)) == text
+
+
+def test_known_limit_encoded_slash_password_at_token_start_is_not_masked():
+    # S24-7, DEFAULTED known limit: the encoded-slash password extension
+    # needs a literal ``/`` before the kind, which a token starting with the
+    # kind does not have. Pins today's behaviour so a change is deliberate.
+    text = "GET live/USERQ/PA%2FSS/1 failed"
+    assert redact_log_diagnostic(text) == text
+
+
+def test_known_limit_password_with_two_encoded_slashes_is_not_masked():
+    # S24-7, DEFAULTED known limit: the extension spans one encoded slash.
+    text = "GET /live/USERQ/PA%2FS%2FS/1 failed"
+    assert redact_log_diagnostic(text) == text
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "GET /api/playlist/123/items returned 500",
+        "GET /output/playlist/abc/def returned 500",
+        "GET /api/v2/playlist/abc/def returned 500",
+    ],
+)
+def test_playlist_under_an_api_parent_is_unchanged(text):
+    assert redact_log_diagnostic(text) == text
+    assert redact_exception_text(Exception(text)) == text
+    assert redact_stored_credentials(text) == text
+
+
 _ADVERSARIAL_UNITS = [
     "/", "a/", "%2F", "live/", ":", "live%2F", "m3u/", "/live/a/b/",
     "playlist/a/b/", "live//", "/live/a/b%2Fc/", "/live/a/b/1/", "m3u//",
+    "%31", "%3", "/live/a/b/%31",
 ]
 
 
