@@ -86,12 +86,16 @@ class AlertMessage:
         notification_type: str = "info",
         source: Optional[str] = None,
         metadata: Optional[Dict[str, Any]] = None,
+        alert_category: Optional[str] = None,
     ):
         self.title = title
         self.message = message
         self.notification_type = notification_type  # info, success, warning, error
         self.source = source
         self.metadata = metadata or {}
+        # The ALERT_CATEGORIES key the manager filed this alert under; the
+        # generic webhook publishes it as ``source`` (GH #1026 part 2).
+        self.alert_category = alert_category
         self.timestamp = datetime.utcnow()
 
     def to_dict(self) -> dict:
@@ -563,6 +567,7 @@ class AlertMethodManager:
             notification_type=notification_type,
             source=source,
             metadata=metadata,
+            alert_category=alert_category,
         )
 
         results = {}

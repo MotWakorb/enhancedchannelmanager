@@ -60,7 +60,11 @@ import json
 import logging
 from typing import Any, Optional
 
-from credential_sentinel import credential_is_present, is_redaction_sentinel
+from credential_sentinel import (
+    credential_is_present,
+    is_redaction_sentinel,
+    merge_redacted_webhook_config,
+)
 from dbas.restore_contracts import (
     EntityType,
     FailureDetail,
@@ -90,6 +94,7 @@ def _method_classes() -> dict:
     import alert_methods_ntfy  # noqa: F401
     import alert_methods_smtp  # noqa: F401
     import alert_methods_telegram  # noqa: F401
+    import alert_methods_webhook  # noqa: F401
 
     return dict(alert_methods._method_registry)
 
@@ -129,6 +134,11 @@ def _merge_config(method_type: str, archived: Any, local_row) -> dict:
     if is_redaction_sentinel(archived):
         return dict(local) if same_type and method_type != "ntfy" else {}
     config = dict(archived) if isinstance(archived, dict) else {}
+    if method_type == "webhook":
+        # URL and header values only for the same destination; see
+        # credential_sentinel.merge_redacted_webhook_config.
+        merged, _unresolved = merge_redacted_webhook_config(config, local if same_type else None)
+        return merged
     if not same_type:
         return config
     if method_type == "ntfy":
@@ -262,6 +272,20 @@ async def import_alert_methods(
             unresolved = sorted(key for key, value in config.items() if is_redaction_sentinel(value))
             for key in unresolved:
                 config.pop(key)
+            # A webhook header the archive could not resolve is dropped and
+            # reported by name; the destination is restored switched off, since
+            # posting without the operator's auth header is half a config.
+            header_gaps: list[str] = []
+            if method_type == "webhook" and isinstance(config.get("headers"), dict):
+                header_gaps = [
+                    "headers.%s" % name for name, value in config["headers"].items()
+                    if is_redaction_sentinel(value)
+                ]
+                config["headers"] = {
+                    name: value for name, value in config["headers"].items()
+                    if not is_redaction_sentinel(value)
+                }
+                unresolved = sorted(unresolved + header_gaps)
             if is_redaction_sentinel(record.get("config")) and not config:
                 unresolved = list(method_class.required_config_fields)
 
@@ -296,6 +320,8 @@ async def import_alert_methods(
                     if not is_dry_run:
                         cat.failed += 1
                     continue
+            if header_gaps:
+                enabled = False
 
             values = {
                 "enabled": enabled,

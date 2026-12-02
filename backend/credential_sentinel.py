@@ -216,6 +216,14 @@ def collect_credential_values(
                 topic = node["config"].get("topic")
                 if isinstance(topic, str) and topic and topic != REDACTION_SENTINEL:
                     secrets.add(topic)
+            if node.get("method_type") == "webhook" and isinstance(node.get("config"), dict):
+                # Every custom header VALUE of a generic webhook is a secret
+                # (an Authorization bearer, an X-Api-Key); the names are not.
+                headers = node["config"].get("headers")
+                if isinstance(headers, dict):
+                    for value in headers.values():
+                        if isinstance(value, str) and value and value != REDACTION_SENTINEL:
+                            secrets.add(value)
             for key, value in node.items():
                 key_lower = key.lower() if isinstance(key, str) else None
                 if (
@@ -234,6 +242,73 @@ def collect_credential_values(
 
     walk(obj)
     return frozenset(secrets), frozenset(identities - secrets)
+
+
+def merge_redacted_webhook_config(archived: dict, local: object) -> tuple[dict, list[str]]:
+    """Fill a restored webhook's redacted URL and header values from the local row.
+
+    The generic webhook alert method (GH #1026 part 2) keeps its secrets in
+    ``webhook_url`` and in every value of its ``headers`` object. A standard
+    backup carries the sentinel for each. Both restore paths (the legacy ZIP
+    merge-back by row id and the DBAS importer by type and name) share this
+    rule, so they cannot drift:
+
+    * A header value is filled from the local row only for the SAME
+      destination: the archived URL is redacted (and so becomes the local
+      one) or equals the local URL. A crafted artifact therefore cannot pair
+      this instance's bearer token with a URL it chose.
+    * A redacted URL is filled from the local row only when every archived
+      header value is redacted or equal to the local one, so it cannot pair
+      this instance's URL with headers it chose either.
+    * Header names match case-insensitively. Anything that stays redacted is
+      left as the sentinel (fail closed: the sender refuses the placeholder)
+      and is listed by field NAME (``webhook_url``, ``headers.<Name>``).
+
+    Args:
+        archived: The restored config, a JSON object.
+        local: The same destination's current config on this instance, or
+            anything else when there is none (or it is another type).
+
+    Returns:
+        ``(merged, unresolved)``: a new dict, and the names still redacted.
+    """
+    cfg = dict(archived)
+    local_cfg = local if isinstance(local, dict) else {}
+    local_url = local_cfg.get("webhook_url")
+    raw_local_headers = local_cfg.get("headers")
+    local_headers = {
+        str(name).lower(): value
+        for name, value in (raw_local_headers.items() if isinstance(raw_local_headers, dict) else ())
+        if credential_is_present(value)
+    }
+    headers = cfg.get("headers")
+    header_items = list(headers.items()) if isinstance(headers, dict) else []
+
+    url = cfg.get("webhook_url")
+    if is_redaction_sentinel(url):
+        same_destination = credential_is_present(local_url) and all(
+            is_redaction_sentinel(value) or local_headers.get(str(name).lower()) == value
+            for name, value in header_items
+        )
+        if same_destination:
+            cfg["webhook_url"] = local_url
+    else:
+        same_destination = credential_is_present(local_url) and url == local_url
+
+    unresolved: list[str] = []
+    if isinstance(headers, dict):
+        merged_headers = {}
+        for name, value in header_items:
+            key = str(name).lower()
+            if is_redaction_sentinel(value) and same_destination and key in local_headers:
+                value = local_headers[key]
+            if is_redaction_sentinel(value):
+                unresolved.append(f"headers.{name}")
+            merged_headers[name] = value
+        cfg["headers"] = merged_headers
+    if is_redaction_sentinel(cfg.get("webhook_url")):
+        unresolved.insert(0, "webhook_url")
+    return cfg, unresolved
 
 
 def strip_redaction_sentinels(payload: dict) -> tuple[dict, list[str]]:

@@ -1,0 +1,418 @@
+"""The generic JSON webhook alert method (GH #1026 part 2, bead 8hatb).
+
+Contracts under test, by seam:
+
+* **Validation** (``WebhookMethod.validate_config``): only http(s); no
+  userinfo or fragment; the shared SSRF chokepoint (``security.ssrf``) refuses
+  private, loopback-in-public-only, link-local / cloud-metadata addresses and a
+  DNS name that resolves to one; headers are bounded, CRLF-free, never a
+  framing header, and require https; the mask placeholder is never accepted
+  as a value.
+* **Payload contract** (``build_payload``): exactly the ``ecm.alert.v1`` keys
+  the published JSON schema (``docs/schemas/ecm.alert.v1.json``) requires,
+  ``details`` redacted, digest events nested.
+* **Delivery** (``WebhookMethod.send``): goes through the pinned SSRF
+  transport (connects to the validated IP, keeps the hostname as ``Host``),
+  re-validates DNS at send time (rebinding), never follows a redirect, caps
+  the response read, and records failures as fixed, secret-free text.
+
+DNS is pinned with ``tests.conftest.patch_ssrf_dns`` and the network is an
+``httpx.MockTransport`` placed UNDER the real ``SSRFPinnedTransport``, so the
+SSRF layer under test is the production one.
+"""
+import json
+import uuid
+from datetime import datetime
+from pathlib import Path
+from unittest.mock import patch
+
+import httpx
+import pytest
+
+import alert_methods
+from alert_methods import AlertMessage, create_method
+import alert_methods_webhook
+from alert_methods_webhook import (
+    MAX_RESPONSE_BYTES,
+    SCHEMA_ID,
+    WebhookMethod,
+    build_payload,
+)
+from security import ssrf
+from security.ssrf import SSRFMode
+from security.stream_outbound import SSRFPinnedTransport
+from tests.conftest import patch_ssrf_dns
+
+PUBLIC_IP = "93.184.216.34"
+URL = "https://hooks.example.com/api/webhook/<synthetic-hook-id>"
+BEARER = "Bearer <synthetic-webhook-bearer>"
+SCHEMA_PATH = Path(__file__).resolve().parents[3] / "docs" / "schemas" / "ecm.alert.v1.json"
+
+
+def _valid(config, mode=SSRFMode.LAN_FRIENDLY, ips=(PUBLIC_IP,)):
+    with patch_ssrf_dns(*ips), patch.object(ssrf, "get_ssrf_mode", return_value=mode):
+        return WebhookMethod.validate_config(config)
+
+
+# ---------------------------------------------------------------------------
+# Validation
+# ---------------------------------------------------------------------------
+class TestValidation:
+    def test_accepts_https_url_with_bearer_header_and_timeout(self):
+        assert _valid({
+            "webhook_url": URL,
+            "headers": {"Authorization": BEARER, "X-Source": "ecm"},
+            "timeout_seconds": 5,
+        }) == (True, "")
+
+    def test_accepts_plain_http_lan_receiver_without_headers(self):
+        # Home Assistant on the LAN: http, private address, no headers. The
+        # shared SSRF policy allows RFC1918 in LAN-friendly mode.
+        assert _valid(
+            {"webhook_url": "http://homeassistant.local:8123/api/webhook/<id>"},
+            ips=("192.168.1.20",),
+        ) == (True, "")
+
+    @pytest.mark.parametrize("url", [
+        None, 42, "", "hooks.example.com/x", "/relative", "ftp://hooks.example.com/x",
+        "file:///etc/passwd", "gopher://hooks.example.com/", "https://",
+        "https://user:pass@hooks.example.com/x", "https://hooks.example.com/x#frag",
+        "https://hooks.example.com/has space", "https://hooks.example.com:bad/x",
+        "https://hooks.example.com/" + "a" * 2100,
+    ])
+    def test_rejects_malformed_or_non_http_urls(self, url):
+        valid, error = _valid({"webhook_url": url})
+        assert valid is False
+        assert error
+
+    @pytest.mark.parametrize("ip", [
+        "169.254.169.254",          # cloud metadata (IMDS)
+        "169.254.10.1",             # link-local
+        "0.0.0.0",
+        "224.0.0.1",                # multicast
+        "fd00::1",                  # IPv6 ULA
+        "::ffff:169.254.169.254",   # IPv4-mapped IMDS
+    ])
+    def test_rejects_always_denied_literal_ips_in_lan_mode(self, ip):
+        host = f"[{ip}]" if ":" in ip else ip
+        valid, error = _valid({"webhook_url": f"https://{host}/hook"})
+        assert valid is False
+        assert "outbound address policy" in error
+
+    @pytest.mark.parametrize("ip", ["10.0.0.5", "192.168.1.1", "172.16.0.9", "127.0.0.1"])
+    def test_rejects_private_and_loopback_in_public_only_mode(self, ip):
+        valid, error = _valid({"webhook_url": f"https://{ip}/hook"}, mode=SSRFMode.PUBLIC_ONLY)
+        assert valid is False
+        assert "outbound address policy" in error
+
+    def test_rejects_dns_name_resolving_to_metadata_address(self):
+        valid, error = _valid({"webhook_url": URL}, ips=("169.254.169.254",))
+        assert valid is False
+        assert "outbound address policy" in error
+
+    def test_rejects_dns_name_with_any_private_record_in_public_only_mode(self):
+        # One public and one private record: the chokepoint rejects the whole
+        # name (cherry-picking the public one is the rebinding bypass).
+        valid, _ = _valid({"webhook_url": URL}, mode=SSRFMode.PUBLIC_ONLY, ips=(PUBLIC_IP, "10.1.2.3"))
+        assert valid is False
+
+    def test_rejects_unresolvable_host_fail_closed(self):
+        def _boom(host, port):
+            raise OSError("no such host")
+
+        with patch.object(ssrf, "_resolve", _boom), \
+                patch.object(ssrf, "get_ssrf_mode", return_value=SSRFMode.LAN_FRIENDLY):
+            valid, error = WebhookMethod.validate_config({"webhook_url": URL})
+        assert valid is False
+        assert "resolve" in error
+
+    @pytest.mark.parametrize("value", ["********", "***REDACTED***"])
+    def test_rejects_mask_placeholders_as_url(self, value):
+        valid, _ = _valid({"webhook_url": value})
+        assert valid is False
+
+    @pytest.mark.parametrize("headers, fragment", [
+        ("not-a-dict", "headers"),
+        ({"Bad Name": "x"}, "header name"),
+        ({"X-Ok": "line\r\nInjected: 1"}, "header value"),
+        ({"X-Ok": "nul\x00"}, "header value"),
+        ({"X-Ok": ""}, "header value"),
+        ({"X-Ok": 5}, "header value"),
+        ({"X-Ok": "v" * 1025}, "header value"),
+        ({"Host": "evil.example"}, "cannot be set"),
+        ({"content-length": "1"}, "cannot be set"),
+        ({"Content-Type": "text/plain"}, "cannot be set"),
+        ({"Transfer-Encoding": "chunked"}, "cannot be set"),
+        ({"X-A": "1", "x-a": "2"}, "more than once"),
+        ({f"X-H{i}": "v" for i in range(11)}, "at most"),
+        ({"Authorization": "********"}, "masked"),
+        ({"Authorization": "***REDACTED***"}, "masked"),
+    ])
+    def test_rejects_bad_headers(self, headers, fragment):
+        valid, error = _valid({"webhook_url": URL, "headers": headers})
+        assert valid is False
+        assert fragment in error
+
+    def test_headers_require_https(self):
+        valid, error = _valid(
+            {"webhook_url": "http://hooks.example.com/x", "headers": {"Authorization": BEARER}},
+        )
+        assert valid is False
+        assert "https" in error
+
+    @pytest.mark.parametrize("timeout", [0, 31, -1, 2.5, True, "10", None])
+    def test_rejects_out_of_range_timeout(self, timeout):
+        valid, error = _valid({"webhook_url": URL, "timeout_seconds": timeout})
+        assert valid is False
+        assert "timeout_seconds" in error
+
+    def test_rejects_unknown_config_keys(self):
+        valid, error = _valid({"webhook_url": URL, "method": "PUT"})
+        assert valid is False
+        assert "method" in error
+
+
+# ---------------------------------------------------------------------------
+# Payload contract
+# ---------------------------------------------------------------------------
+class TestPayloadContract:
+    def _message(self, **overrides):
+        values = dict(
+            title="EPG refresh failed",
+            message="Source Guide A returned 502",
+            notification_type="error",
+            source="EPG Refresh",
+            metadata={"source_id": 4, "duration_seconds": 1.5},
+            alert_category="epg_refresh",
+        )
+        values.update(overrides)
+        return AlertMessage(**values)
+
+    def test_exact_v1_shape(self):
+        sent_at = datetime(2026, 12, 1, 12, 30, 0)
+        payload = build_payload(
+            self._message(),
+            event_id="2b0f4f0e-7a3c-4d43-9a8b-3b9a1e0c2d11",
+            sent_at=sent_at,
+            version="0.18.2-0137",
+        )
+        assert payload == {
+            "schema": "ecm.alert.v1",
+            "event_id": "2b0f4f0e-7a3c-4d43-9a8b-3b9a1e0c2d11",
+            "sent_at": "2026-12-01T12:30:00Z",
+            "severity": "error",
+            "source": "epg_refresh",
+            "title": "EPG refresh failed",
+            "message": "Source Guide A returned 502",
+            "details": {"source_id": 4, "duration_seconds": 1.5},
+            "ecm_version": "0.18.2-0137",
+        }
+        assert SCHEMA_ID == "ecm.alert.v1"
+
+    def test_defaults_fill_event_id_time_and_version(self):
+        payload = build_payload(self._message())
+        uuid.UUID(payload["event_id"])
+        assert payload["sent_at"].endswith("Z")
+        datetime.fromisoformat(payload["sent_at"][:-1])
+        assert isinstance(payload["ecm_version"], str) and payload["ecm_version"]
+        json.dumps(payload, allow_nan=False)
+
+    def test_uncategorised_alert_is_other_and_unknown_severity_is_info(self):
+        payload = build_payload(self._message(alert_category=None, notification_type="weird"))
+        assert payload["source"] == "other"
+        assert payload["severity"] == "info"
+
+    def test_details_are_redacted_and_json_safe(self):
+        payload = build_payload(self._message(metadata={
+            "password": "<synthetic-password>",
+            "nested": {"api_key": "<synthetic-key>", "ok": [1, "two"]},
+            "playlist": "http://provider.example/get.php?username=u1&password=<synthetic-pass>",
+            "when": datetime(2026, 1, 2),
+            "ratio": float("nan"),
+        }))
+        details = payload["details"]
+        assert details["password"] == "***REDACTED***"
+        assert details["nested"]["api_key"] == "***REDACTED***"
+        assert details["nested"]["ok"] == [1, "two"]
+        assert "<synthetic-pass>" not in details["playlist"]
+        assert "provider.example" in details["playlist"]
+        assert details["when"] == "2026-01-02 00:00:00"
+        assert details["ratio"] is None
+        json.dumps(payload, allow_nan=False)
+
+    def test_payload_matches_published_schema(self):
+        schema = json.loads(SCHEMA_PATH.read_text())
+        payload = build_payload(self._message())
+        assert schema["properties"]["schema"]["const"] == SCHEMA_ID
+        assert set(schema["required"]) == set(payload)
+        assert set(schema["properties"]) == set(payload)
+        # Additive evolution: consumers must ignore fields they do not know.
+        assert schema.get("additionalProperties", True) is True
+        type_map = {"string": str, "object": dict}
+        for key, spec in schema["properties"].items():
+            assert isinstance(payload[key], type_map[spec["type"]]), key
+        assert payload["severity"] in schema["properties"]["severity"]["enum"]
+
+
+# ---------------------------------------------------------------------------
+# Delivery
+# ---------------------------------------------------------------------------
+class _Recorder:
+    def __init__(self, responder=None):
+        self.requests = []
+        self._responder = responder or (lambda request: httpx.Response(204))
+
+    def __call__(self, request):
+        self.requests.append(request)
+        return self._responder(request)
+
+
+@pytest.fixture
+def network(monkeypatch):
+    """Real SSRFPinnedTransport over a recording MockTransport."""
+    holder = {"recorder": _Recorder(), "mode": SSRFMode.LAN_FRIENDLY}
+
+    def _transport():
+        return SSRFPinnedTransport(
+            inner=httpx.MockTransport(holder["recorder"]), mode=holder["mode"],
+        )
+
+    monkeypatch.setattr(alert_methods_webhook, "_transport", _transport)
+    # Other suites clear the process-global registry without restoring it.
+    monkeypatch.setitem(alert_methods._method_registry, "webhook", WebhookMethod)
+    return holder
+
+
+def _method(**config):
+    """Built the production way: create_method registers the secrets with the log scrubber."""
+    values = {"webhook_url": URL, "headers": {"Authorization": BEARER}}
+    values.update(config)
+    method = create_method("webhook", 3, "Home Assistant", values)
+    assert isinstance(method, WebhookMethod)
+    return method
+
+
+def test_production_transport_is_the_ssrf_pinned_one():
+    # The delivery tests below swap the INNER network for a recorder; this
+    # pins that the transport production builds is the SSRF-pinned one.
+    with patch.object(ssrf, "get_ssrf_mode", return_value=SSRFMode.PUBLIC_ONLY):
+        transport = alert_methods_webhook._transport()
+    assert isinstance(transport, SSRFPinnedTransport)
+    assert transport._mode is SSRFMode.PUBLIC_ONLY
+
+
+class TestDelivery:
+    async def test_posts_contract_json_to_pinned_ip_with_headers(self, network):
+        with patch_ssrf_dns(PUBLIC_IP):
+            ok = await _method().send(AlertMessage(
+                "Probe done", "3 failed", "warning", "Stream Probe",
+                {"failed_count": 3}, alert_category="probe_failures",
+            ))
+        assert ok is True
+        [request] = network["recorder"].requests
+        assert request.method == "POST"
+        assert request.url.host == PUBLIC_IP          # connected by validated IP
+        assert request.headers["host"] == "hooks.example.com"
+        assert request.extensions["sni_hostname"] == "hooks.example.com"
+        assert request.headers["authorization"] == BEARER
+        assert request.headers["content-type"] == "application/json"
+        body = json.loads(request.content)
+        assert body["schema"] == "ecm.alert.v1"
+        assert body["severity"] == "warning"
+        assert body["source"] == "probe_failures"
+        assert body["details"] == {"failed_count": 3}
+
+    async def test_dns_rebinding_to_metadata_at_send_time_is_refused(self, network):
+        # Saved while the name resolved publicly; now it answers IMDS.
+        with patch_ssrf_dns("169.254.169.254"):
+            method = _method()
+            ok = await method.send(AlertMessage("t", "m"))
+        assert ok is False
+        assert network["recorder"].requests == []
+        assert "outbound address policy" in method.last_error
+
+    async def test_private_target_refused_at_send_time_in_public_only_mode(self, network):
+        network["mode"] = SSRFMode.PUBLIC_ONLY
+        with patch_ssrf_dns("10.0.0.7"):
+            ok = await _method().send(AlertMessage("t", "m"))
+        assert ok is False
+        assert network["recorder"].requests == []
+
+    async def test_redirect_is_not_followed(self, network):
+        network["recorder"] = _Recorder(lambda request: httpx.Response(
+            302, headers={"Location": "http://169.254.169.254/latest/meta-data/"},
+        ))
+        with patch_ssrf_dns(PUBLIC_IP):
+            method = _method()
+            ok = await method.send(AlertMessage("t", "m"))
+        assert ok is False
+        assert len(network["recorder"].requests) == 1
+        assert "redirect" in method.last_error
+
+    async def test_response_body_read_is_capped(self, network):
+        consumed = {"bytes": 0}
+
+        class _Endless(httpx.AsyncByteStream):
+            async def __aiter__(self):
+                for _ in range(1024):
+                    consumed["bytes"] += 1024
+                    yield b"x" * 1024
+
+        network["recorder"] = _Recorder(lambda request: httpx.Response(200, stream=_Endless()))
+        with patch_ssrf_dns(PUBLIC_IP):
+            ok = await _method().send(AlertMessage("t", "m"))
+        assert ok is True
+        assert consumed["bytes"] <= MAX_RESPONSE_BYTES + 1024
+
+    async def test_non_2xx_fails_with_status_only(self, network):
+        network["recorder"] = _Recorder(lambda request: httpx.Response(401, text=BEARER))
+        with patch_ssrf_dns(PUBLIC_IP):
+            method = _method()
+            ok = await method.send(AlertMessage("t", "m"))
+        assert ok is False
+        assert method.last_error == "The webhook answered HTTP 401"
+
+    async def test_transport_error_is_stored_as_fixed_text(self, network, caplog):
+        def _fail(request):
+            raise httpx.ConnectError(f"connect failed for {URL} with {BEARER}")
+
+        network["recorder"] = _Recorder(_fail)
+        with patch_ssrf_dns(PUBLIC_IP):
+            method = _method()
+            ok = await method.send(AlertMessage("t", "m"))
+        assert ok is False
+        assert method.last_error == "ConnectError (see the server log for details)"
+        assert "<synthetic-hook-id>" not in caplog.text
+        assert "<synthetic-webhook-bearer>" not in caplog.text
+
+    async def test_invalid_stored_config_never_sends(self, network):
+        with patch_ssrf_dns(PUBLIC_IP):
+            ok = await _method(headers={"Host": "x"}).send(AlertMessage("t", "m"))
+        assert ok is False
+        assert network["recorder"].requests == []
+
+    async def test_digest_is_one_event_with_nested_events(self, network):
+        messages = [
+            AlertMessage("A", "one", "error", "EPG Refresh", {"source_id": 1}, alert_category="epg_refresh"),
+            AlertMessage("B", "two", "success", "M3U Refresh", None, alert_category="m3u_refresh"),
+        ]
+        with patch_ssrf_dns(PUBLIC_IP):
+            ok = await _method().send_digest(messages)
+        assert ok is True
+        [request] = network["recorder"].requests
+        body = json.loads(request.content)
+        assert body["source"] == "digest"
+        assert body["severity"] == "error"
+        assert body["details"]["message_count"] == 2
+        assert [event["source"] for event in body["details"]["events"]] == ["epg_refresh", "m3u_refresh"]
+        assert body["details"]["events"][0]["details"] == {"source_id": 1}
+        assert body["details"]["events"][0]["severity"] == "error"
+
+    async def test_test_connection_reports_stored_error(self, network):
+        network["recorder"] = _Recorder(lambda request: httpx.Response(500))
+        with patch_ssrf_dns(PUBLIC_IP):
+            ok, message = await _method().test_connection()
+        assert ok is False
+        assert message == "Test failed: The webhook answered HTTP 500"
+        body = json.loads(network["recorder"].requests[0].content)
+        assert body["source"] == "test"

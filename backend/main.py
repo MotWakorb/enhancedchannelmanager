@@ -46,6 +46,7 @@ import alert_methods_discord  # noqa: F401
 import alert_methods_ntfy  # noqa: F401
 import alert_methods_smtp  # noqa: F401
 import alert_methods_telegram  # noqa: F401
+import alert_methods_webhook  # noqa: F401
 
 # Configure logging
 # Start with environment variable, will be updated from settings in startup

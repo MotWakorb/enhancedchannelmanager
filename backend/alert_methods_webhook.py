@@ -1,0 +1,399 @@
+"""Generic JSON webhook alert method (GH #1026 part 2, bead ``8hatb``).
+
+POSTs one documented, versioned JSON document per alert to an operator-chosen
+URL, so ECM alerts can feed Home Assistant, n8n, Gotify and similar tools. The
+contract is ``ecm.alert.v1``: the JSON schema is
+``docs/schemas/ecm.alert.v1.json`` and the operator guide is
+``docs/user_guide/notifications/generic-webhook.md``. Evolution is additive
+only: a new field may appear in v1, so receivers must ignore keys they do not
+know; removing or retyping a field needs ``ecm.alert.v2``.
+
+Security posture (the URL is operator-supplied, so it is an SSRF primitive):
+
+* **Save time.** :meth:`WebhookMethod.validate_config` runs the shared SSRF
+  chokepoint, :func:`security.ssrf.validate_outbound_url`: http/https only,
+  the always-on denylist (IMDS, link-local, multicast, ULA), the
+  LAN-friendly / public-only band, and every DNS record of a hostname.
+* **Send time.** Every POST goes through
+  :class:`security.stream_outbound.SSRFPinnedTransport`, which resolves and
+  validates again and connects to the validated IP (DNS rebinding), with the
+  hostname kept for SNI and ``Host``. Redirects are never followed: a 3xx is a
+  failed delivery.
+* **Secrets.** The URL is stored as ``webhook_url`` so it joins the existing
+  alert-method credential vocabulary
+  (``credential_sentinel.ALERT_METHOD_CREDENTIAL_KEYS``): masked in API reads,
+  redacted in backups, merged back on restore and registered with the log
+  scrubber exactly as a Discord webhook URL is. Every custom header VALUE is a
+  secret too; the per-type handling for ``headers`` lives beside the Discord /
+  ntfy rules in ``models.AlertMethod.to_dict``,
+  ``credential_sentinel.collect_credential_values``,
+  ``routers.alert_methods._preserve_stored_secrets``,
+  ``routers.backup._scrub_alert_method_config`` /
+  ``_merge_alert_method_creds_after_restore`` and
+  ``dbas.importers.alert_methods``.
+* Logs never carry the URL or a header. Failures are kept as fixed text
+  (:func:`log_utils.stored_exception_text`) on :attr:`WebhookMethod.last_error`.
+"""
+from __future__ import annotations
+
+import logging
+import math
+import re
+import uuid
+from datetime import datetime
+from typing import Any, Dict, List, Optional, Tuple
+from urllib.parse import urlsplit
+
+# The only outbound path here is the SSRF-pinned transport built by
+# _transport(); httpx is imported to drive it.
+import httpx  # ssrf-ok: every request goes through security.stream_outbound.SSRFPinnedTransport
+
+from alert_methods import AlertMessage, AlertMethod, DEFAULT_ALERT_CATEGORY, register_method
+from credential_sentinel import CREDENTIAL_SECRET_KEYS, REDACTION_SENTINEL
+from log_utils import redact_exception_text, redact_stored_credentials, stored_exception_text
+from security import ssrf
+from security.stream_outbound import SSRFPinnedTransport
+
+logger = logging.getLogger(__name__)
+
+SCHEMA_ID = "ecm.alert.v1"
+
+# The mask GET /api/alert-methods substitutes for a secret; an edit form sends
+# it back for a value the operator did not retype.
+MASKED_VALUE = "********"
+
+DEFAULT_TIMEOUT_SECONDS = 10
+MIN_TIMEOUT_SECONDS = 1
+MAX_TIMEOUT_SECONDS = 30
+MAX_URL_LENGTH = 2048
+MAX_HEADERS = 10
+MAX_HEADER_VALUE_LENGTH = 1024
+# Bytes of a response body read before the connection is dropped. The body is
+# never logged; reading a little lets keep-alive receivers finish cleanly.
+MAX_RESPONSE_BYTES = 4096
+# Events nested in one digest delivery; the rest are counted, not sent.
+MAX_DIGEST_EVENTS = 50
+_MAX_DETAIL_DEPTH = 8
+
+SEVERITIES = ("info", "success", "warning", "error")
+
+_CONFIG_KEYS = frozenset({"webhook_url", "headers", "timeout_seconds"})
+# RFC 9110 token characters.
+_HEADER_NAME_RE = re.compile(r"[!#$%&'*+.^_`|~0-9A-Za-z-]{1,64}")
+# Visible ASCII, space and tab: no CR, LF or NUL (header injection).
+_HEADER_VALUE_RE = re.compile(r"[\t\x20-\x7e]{1,%d}" % MAX_HEADER_VALUE_LENGTH)
+# Framing and routing headers ECM sets itself, or that would let a header
+# rewrite where or how the request goes.
+FORBIDDEN_HEADER_NAMES = frozenset({
+    "host", "content-length", "content-type", "transfer-encoding", "connection",
+    "keep-alive", "te", "trailer", "upgrade", "expect", "proxy-authorization",
+    "proxy-connection",
+})
+
+
+# ---------------------------------------------------------------------------
+# Payload contract
+# ---------------------------------------------------------------------------
+def _ecm_version() -> str:
+    try:
+        from services.version_check import current_version
+
+        return current_version()
+    except Exception:  # noqa: BLE001 - a version lookup must never block an alert
+        return "unknown"
+
+
+def _json_safe(value: Any, depth: int = 0) -> Any:
+    if depth > _MAX_DETAIL_DEPTH:
+        return REDACTION_SENTINEL
+    if value is None or isinstance(value, (bool, int)):
+        return value
+    if isinstance(value, float):
+        return value if math.isfinite(value) else None
+    if isinstance(value, str):
+        return redact_stored_credentials(value)
+    if isinstance(value, dict):
+        out: Dict[str, Any] = {}
+        for key, item in value.items():
+            name = str(key)
+            if name.lower() in CREDENTIAL_SECRET_KEYS and item not in (None, ""):
+                out[name] = REDACTION_SENTINEL
+            else:
+                out[name] = _json_safe(item, depth + 1)
+        return out
+    if isinstance(value, (list, tuple, set, frozenset)):
+        return [_json_safe(item, depth + 1) for item in value]
+    # datetime, Decimal, enums and the rest: their text, scrubbed.
+    return redact_stored_credentials(str(value))
+
+
+def redact_details(metadata: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    """An alert's metadata as a JSON-safe object with credentials removed.
+
+    Credential-named keys (``credential_sentinel.CREDENTIAL_SECRET_KEYS``)
+    carry the redaction sentinel; every string goes through
+    :func:`log_utils.redact_stored_credentials`, the helper ECM uses for the
+    notification and journal text it stores (URL userinfo, credential query
+    values, Xtream Codes path pairs and registered secrets). Non-finite floats
+    become null so the body is strict JSON.
+    """
+    if not isinstance(metadata, dict):
+        return {}
+    return _json_safe(metadata)
+
+
+def _severity(value: Any) -> str:
+    return value if value in SEVERITIES else "info"
+
+
+def _iso_utc(moment: datetime) -> str:
+    return moment.replace(microsecond=0, tzinfo=None).isoformat() + "Z"
+
+
+def build_payload(
+    message: AlertMessage,
+    *,
+    event_id: Optional[str] = None,
+    sent_at: Optional[datetime] = None,
+    version: Optional[str] = None,
+    source: Optional[str] = None,
+    details: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """The ``ecm.alert.v1`` document for one alert.
+
+    ``source`` is the alert's category key (``alert_methods.ALERT_CATEGORIES``;
+    ``other`` when uncategorised), or ``digest`` / ``test``. ``details`` is the
+    redacted metadata unless a caller supplies its own (already redacted)
+    object, as the digest does.
+    """
+    return {
+        "schema": SCHEMA_ID,
+        "event_id": event_id or str(uuid.uuid4()),
+        "sent_at": _iso_utc(sent_at or datetime.utcnow()),
+        "severity": _severity(message.notification_type),
+        "source": source or getattr(message, "alert_category", None) or DEFAULT_ALERT_CATEGORY,
+        "title": message.title or "",
+        "message": message.message or "",
+        "details": details if details is not None else redact_details(message.metadata),
+        "ecm_version": version or _ecm_version(),
+    }
+
+
+def _transport() -> httpx.AsyncBaseTransport:
+    """The SSRF-pinned transport every webhook POST uses (patched in tests)."""
+    return SSRFPinnedTransport(mode=ssrf.get_ssrf_mode())
+
+
+# ---------------------------------------------------------------------------
+# The method
+# ---------------------------------------------------------------------------
+def _check_url(url: Any) -> Tuple[bool, str]:
+    if not isinstance(url, str) or not url:
+        return False, "webhook_url is required"
+    if url in (MASKED_VALUE, REDACTION_SENTINEL):
+        return False, "webhook_url still holds the masked placeholder; enter the URL again"
+    if len(url) > MAX_URL_LENGTH:
+        return False, f"webhook_url must be at most {MAX_URL_LENGTH} characters"
+    if any(char.isspace() for char in url) or "\\" in url:
+        return False, "Invalid webhook URL"
+    try:
+        parts = urlsplit(url)
+        _ = parts.port
+    except ValueError:
+        return False, "Invalid webhook URL"
+    if parts.scheme not in ("http", "https") or not parts.hostname:
+        return False, "Invalid webhook URL: use an absolute http:// or https:// URL"
+    if parts.username is not None or parts.password is not None:
+        return False, "Invalid webhook URL: put credentials in a header, not in the URL"
+    if parts.fragment:
+        return False, "Invalid webhook URL: a #fragment is not sent to the server"
+    return True, ""
+
+
+def _check_headers(headers: Any, scheme: str) -> Tuple[bool, str]:
+    if headers is None:
+        return True, ""
+    if not isinstance(headers, dict):
+        return False, "headers must be an object of header name to value"
+    if len(headers) > MAX_HEADERS:
+        return False, f"Use at most {MAX_HEADERS} custom headers"
+    seen = set()
+    for name, value in headers.items():
+        if not isinstance(name, str) or not _HEADER_NAME_RE.fullmatch(name):
+            return False, "Invalid header name: use letters, digits and - (for example X-Api-Key)"
+        lowered = name.lower()
+        if lowered in seen:
+            return False, f"Header {name} is set more than once"
+        seen.add(lowered)
+        if lowered in FORBIDDEN_HEADER_NAMES:
+            return False, f"Header {name} cannot be set on a webhook; ECM sets it itself"
+        if value in (MASKED_VALUE, REDACTION_SENTINEL):
+            return False, (
+                f"Header {name} still holds the masked placeholder; type its value again "
+                "(saved header values are kept only while the URL is unchanged)"
+            )
+        if not isinstance(value, str) or not _HEADER_VALUE_RE.fullmatch(value):
+            return False, (
+                f"Invalid header value for {name}: 1-{MAX_HEADER_VALUE_LENGTH} printable "
+                "ASCII characters, no line breaks"
+            )
+    if headers and scheme != "https":
+        return False, "Custom headers require an https:// webhook URL"
+    return True, ""
+
+
+@register_method
+class WebhookMethod(AlertMethod):
+    """POST the ``ecm.alert.v1`` JSON contract to an operator's URL."""
+
+    method_type = "webhook"
+    display_name = "Generic webhook (JSON)"
+    required_config_fields = ["webhook_url"]
+    optional_config_fields = {"headers": {}, "timeout_seconds": DEFAULT_TIMEOUT_SECONDS}
+
+    def __init__(self, method_id: int, name: str, config: Dict[str, Any]):
+        super().__init__(method_id, name, config)
+        #: Operator-safe text of the last failed delivery, or None.
+        self.last_error: Optional[str] = None
+
+    @classmethod
+    def check_shape(cls, config: Any) -> Tuple[bool, str]:
+        """Every rule except the SSRF / DNS check (no network)."""
+        if not isinstance(config, dict):
+            return False, "webhook config must be an object"
+        unknown = sorted(str(key) for key in config if key not in _CONFIG_KEYS)
+        if unknown:
+            return False, f"Unknown webhook config key(s): {', '.join(unknown)}"
+        ok, error = _check_url(config.get("webhook_url"))
+        if not ok:
+            return ok, error
+        ok, error = _check_headers(config.get("headers"), urlsplit(config["webhook_url"]).scheme)
+        if not ok:
+            return ok, error
+        if "timeout_seconds" in config:
+            timeout = config["timeout_seconds"]
+            if (
+                not isinstance(timeout, int) or isinstance(timeout, bool)
+                or not MIN_TIMEOUT_SECONDS <= timeout <= MAX_TIMEOUT_SECONDS
+            ):
+                return False, (
+                    f"timeout_seconds must be a whole number from {MIN_TIMEOUT_SECONDS} "
+                    f"to {MAX_TIMEOUT_SECONDS}"
+                )
+        return True, ""
+
+    @classmethod
+    def validate_config(cls, config: Dict[str, Any]) -> Tuple[bool, str]:
+        """Shape rules, then the shared SSRF chokepoint (resolves DNS; blocking)."""
+        ok, error = cls.check_shape(config)
+        if not ok:
+            return ok, error
+        try:
+            ssrf.validate_outbound_url(config["webhook_url"], ssrf.get_ssrf_mode())
+        except ssrf.DNSResolutionError:
+            return False, "The webhook host could not be resolved; check the URL"
+        except ssrf.SSRFError as exc:
+            return False, f"The webhook URL is refused by the outbound address policy: {exc}"
+        return True, ""
+
+    def _headers(self) -> Dict[str, str]:
+        headers = dict(self.config.get("headers") or {})
+        headers["Content-Type"] = "application/json"
+        headers.setdefault("User-Agent", f"EnhancedChannelManager/{_ecm_version()} (ecm.alert.v1)")
+        return headers
+
+    async def _post(self, payload: Dict[str, Any]) -> bool:
+        self.last_error = None
+        ok, error = self.check_shape(self.config)
+        if not ok:
+            self.last_error = f"Invalid webhook configuration: {error}"
+            logger.error("[ALERTS-WEBHOOK] Webhook method %s has an invalid configuration", self.name)
+            return False
+        timeout = self.config.get("timeout_seconds", DEFAULT_TIMEOUT_SECONDS)
+        try:
+            async with httpx.AsyncClient(
+                transport=_transport(), follow_redirects=False, timeout=httpx.Timeout(timeout),
+            ) as client:
+                async with client.stream(
+                    "POST", self.config["webhook_url"], json=payload, headers=self._headers(),
+                ) as response:
+                    # Raw (undecoded) bytes, so a compressed body cannot
+                    # inflate past the cap. A body already held in memory
+                    # (a transport that pre-read it) needs no read at all.
+                    read = 0
+                    if not response.is_stream_consumed:
+                        async for chunk in response.aiter_raw():
+                            read += len(chunk)
+                            if read >= MAX_RESPONSE_BYTES:
+                                break
+                    status = response.status_code
+        except ssrf.SSRFError as exc:
+            self.last_error = (
+                "The webhook destination is refused by the outbound address policy "
+                "(see the server log)"
+            )
+            logger.error(
+                "[ALERTS-WEBHOOK] Webhook method %s: destination refused by the SSRF guard: %s",
+                self.name, redact_exception_text(exc),
+            )
+            return False
+        except Exception as exc:  # noqa: BLE001 - one destination must not break the flush
+            self.last_error = stored_exception_text(exc)
+            logger.error(
+                "[ALERTS-WEBHOOK] Webhook method %s: delivery failed: %s: %s",
+                self.name, type(exc).__name__, redact_exception_text(exc),
+            )
+            return False
+
+        if 200 <= status < 300:
+            logger.debug("[ALERTS-WEBHOOK] Delivered via %s (HTTP %s)", self.name, status)
+            return True
+        if 300 <= status < 400:
+            self.last_error = f"The webhook answered with a redirect (HTTP {status}); redirects are not followed"
+        else:
+            self.last_error = f"The webhook answered HTTP {status}"
+        logger.warning("[ALERTS-WEBHOOK] Webhook method %s: HTTP %s", self.name, status)
+        return False
+
+    async def send(self, message: AlertMessage) -> bool:
+        return await self._post(build_payload(message))
+
+    async def send_digest(self, messages: List[AlertMessage]) -> bool:
+        """One delivery for the digest window: a ``digest`` event nesting each alert."""
+        if not messages:
+            return True
+        if len(messages) == 1:
+            return await self.send(messages[0])
+        summary = self._build_digest(messages)
+        events = [
+            {
+                "severity": _severity(msg.notification_type),
+                "source": getattr(msg, "alert_category", None) or DEFAULT_ALERT_CATEGORY,
+                "title": msg.title or "",
+                "message": msg.message or "",
+                "details": redact_details(msg.metadata),
+            }
+            for msg in messages[:MAX_DIGEST_EVENTS]
+        ]
+        details = {
+            "message_count": len(messages),
+            "counts": summary.metadata.get("counts", {}),
+            "events": events,
+            "events_omitted": max(len(messages) - MAX_DIGEST_EVENTS, 0),
+        }
+        return await self._post(build_payload(summary, source="digest", details=details))
+
+    async def test_connection(self) -> Tuple[bool, str]:
+        test_message = AlertMessage(
+            title="Connection Test",
+            message=(
+                "This is a test alert from Enhanced Channel Manager. If your receiver "
+                "got it, this webhook is configured correctly."
+            ),
+            notification_type="info",
+            source="ECM Alert Test",
+            alert_category="test",
+        )
+        if await self._post(build_payload(test_message, source="test")):
+            return True, "Test alert delivered"
+        return False, f"Test failed: {self.last_error or 'unknown error'}"

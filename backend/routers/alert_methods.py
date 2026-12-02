@@ -3,6 +3,7 @@ Alert methods router — alert method CRUD and testing endpoints.
 
 Extracted from main.py (Phase 2 of v0.13.0 backend refactor).
 """
+import asyncio
 import json
 import logging
 from typing import Optional
@@ -34,14 +35,19 @@ _require_ntfy_write_admin = require_admin_if_enabled(
     reject_mcp_service_principal=True,
     enforce_when_auth_disabled=True,
     mcp_denial_detail=(
-        "The MCP service principal cannot write ntfy alert destinations. "
+        "The MCP service principal cannot write ntfy or webhook alert destinations. "
         "Persisting an outbound destination must be driven by a human operator admin."
     ),
 )
 
+# Types whose config names an arbitrary operator-chosen outbound host, so a
+# write needs a signed-in human admin even on an owned auth-disabled instance.
+# The generic webhook joined ntfy here (GH #1026 part 2).
+_OUTBOUND_DESTINATION_TYPES = frozenset({"ntfy", "webhook"})
+
 
 async def _enforce_ntfy_write_admin(request: Request, method_type: str) -> None:
-    if method_type != "ntfy":
+    if method_type not in _OUTBOUND_DESTINATION_TYPES:
         return
     session = get_session()
     try:
@@ -111,6 +117,9 @@ def _normalize_smtp_config_for_persist(method_type: str, config: dict) -> dict:
 _PRESERVED_ON_UPDATE: dict[str, tuple[str, ...]] = {
     "discord": ("webhook_url",),
     "telegram": ("bot_token", "chat_id"),
+    # Generic webhook: the URL as Discord's; its header values follow the
+    # stricter same-URL rule in _preserve_webhook_headers.
+    "webhook": ("webhook_url",),
 }
 _MASKED_CONFIG_VALUE = "********"
 
@@ -125,7 +134,42 @@ def _preserve_stored_secrets(method_type: str, stored_config: dict, new_config: 
         incoming = merged.get(key)
         if (incoming is None or incoming == "" or incoming == _MASKED_CONFIG_VALUE) and stored_config.get(key):
             merged[key] = stored_config[key]
+    if method_type == "webhook":
+        merged = _preserve_webhook_headers(stored_config, merged)
     return merged
+
+
+def _preserve_webhook_headers(stored_config: dict, merged: dict) -> dict:
+    """Keep a masked webhook header's stored value, only for the same URL.
+
+    A header value (an Authorization bearer, an API key) is a credential for
+    the host it was entered against. It is carried over only while the stored
+    ``webhook_url`` is unchanged; with a new URL a masked header stays the
+    mask, which ``WebhookMethod.validate_config`` refuses, so the operator
+    retypes it. The same credential-harvesting reasoning keeps ntfy out of
+    :data:`_PRESERVED_ON_UPDATE` entirely. Names match case-insensitively.
+    """
+    headers = merged.get("headers")
+    stored_headers = stored_config.get("headers")
+    if not isinstance(headers, dict) or not isinstance(stored_headers, dict):
+        return merged
+    if merged.get("webhook_url") != stored_config.get("webhook_url"):
+        return merged
+    stored_by_name = {
+        str(name).lower(): value for name, value in stored_headers.items()
+        if isinstance(value, str) and value
+    }
+    return {
+        **merged,
+        "headers": {
+            name: (
+                stored_by_name[str(name).lower()]
+                if value == _MASKED_CONFIG_VALUE and str(name).lower() in stored_by_name
+                else value
+            )
+            for name, value in headers.items()
+        },
+    }
 
 
 def validate_alert_sources(alert_sources: Optional[dict]) -> Optional[str]:
@@ -291,7 +335,8 @@ async def create_alert_method(
         # Validate config
         method = create_method(data.method_type, 0, data.name, config)
         if method:
-            is_valid, error = method.validate_config(config)
+            # Off the event loop: the webhook check resolves DNS (SSRF guard).
+            is_valid, error = await asyncio.to_thread(method.validate_config, config)
             if not is_valid:
                 logger.warning("[ALERTS] Invalid config for method %s: %s", data.name, error)
                 raise HTTPException(status_code=400, detail=error)
@@ -431,7 +476,7 @@ async def update_alert_method(
             # Validate new config
             method_instance = create_method(method.method_type, method.id, method.name, new_config)
             if method_instance:
-                is_valid, error = method_instance.validate_config(new_config)
+                is_valid, error = await asyncio.to_thread(method_instance.validate_config, new_config)
                 if not is_valid:
                     logger.warning("[ALERTS] Invalid config for method %s: %s", method_id, error)
                     raise HTTPException(status_code=400, detail=error)

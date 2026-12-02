@@ -63,6 +63,7 @@ from credential_sentinel import (
     URL_CREDENTIAL_QUERY_KEYS as _URL_CREDENTIAL_QUERY_KEYS,
     collect_credential_values,
     credential_is_present,
+    merge_redacted_webhook_config,
     rewrite_known_credential_segments as _rewrite_known_credential_segments,
     strip_redaction_sentinels,
 )
@@ -1261,6 +1262,13 @@ def _scrub_alert_method_config(method_type: Optional[str], cfg: dict) -> bool:
         if cfg.get("topic"):
             cfg["topic"] = REDACTED
             changed = True
+    if method_type == "webhook" and isinstance(cfg.get("headers"), dict):
+        # Generic webhook (GH #1026 part 2): every header VALUE is a secret.
+        # The names stay so the restore can say which ones to re-enter.
+        for name, value in list(cfg["headers"].items()):
+            if value:
+                cfg["headers"][name] = REDACTED
+                changed = True
     for key in _ALERT_METHOD_PROTECTED_KEYS:
         if key in cfg and cfg[key]:
             cfg[key] = REDACTED
@@ -3873,7 +3881,11 @@ def _merge_alert_method_creds_after_restore(
             if raw == REDACTED:
                 # Whole-blob sentinel: the producer could not parse this row and
                 # refused to ship it. Reinstate the destination's own config.
-                if prior_cfg and method_type != "ntfy" and prior_type != "ntfy":
+                # A webhook takes its config only from a local webhook row.
+                if (
+                    prior_cfg and method_type != "ntfy" and prior_type != "ntfy"
+                    and (method_type != "webhook" or prior_type == "webhook")
+                ):
                     cur.execute(
                         "UPDATE alert_methods SET config=? WHERE id=?",
                         (json.dumps(prior_cfg), row_id),
@@ -3949,6 +3961,21 @@ def _merge_alert_method_creds_after_restore(
                     (json.dumps(cfg), row_id),
                 )
                 merged_count += 1
+                continue
+
+            if method_type == "webhook":
+                # Generic webhook (GH #1026 part 2): the URL and header values
+                # come back only from a local webhook row with the same
+                # destination (credential_sentinel.merge_redacted_webhook_config).
+                merged_cfg, _unresolved = merge_redacted_webhook_config(
+                    cfg, prior_cfg if prior_type == "webhook" else None,
+                )
+                if merged_cfg != cfg:
+                    cur.execute(
+                        "UPDATE alert_methods SET config=? WHERE id=?",
+                        (json.dumps(merged_cfg), row_id),
+                    )
+                    merged_count += 1
                 continue
 
             # A colliding ntfy row never supplies protected values to another type.

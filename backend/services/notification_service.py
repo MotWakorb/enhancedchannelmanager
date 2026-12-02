@@ -250,17 +250,18 @@ async def _dispatch_to_alert_channels(
     Args:
         channel_settings: Per-task channel toggles (send_to_email /
             send_to_discord / send_to_telegram). Each one covers every
-            destination of that type. ntfy has no per-task toggle, so enabled
-            ntfy methods receive any alert the task-level gates let through.
+            destination of that type. ntfy and generic webhooks have no
+            per-task toggle, so enabled ntfy and webhook methods receive any
+            alert the task-level gates let through.
 
     Returns:
-        ``{"email"|"discord"|"telegram"|"ntfy": None|bool}``: None when the
+        ``{"email"|"discord"|"telegram"|"ntfy"|"webhook": None|bool}``: None when the
         channel was not attempted, True when the alert was handed to the alert
         manager (which may still filter it per destination), False when a
         requested channel could not be used.
     """
     settings = get_settings()
-    results = {"email": None, "discord": None, "telegram": None, "ntfy": None}
+    results = {"email": None, "discord": None, "telegram": None, "ntfy": None, "webhook": None}
     alert_title = title or "ECM Notification"
 
     # Determine which channels are enabled
@@ -287,10 +288,14 @@ async def _dispatch_to_alert_channels(
         logger.error("[NOTIFY-SVC] Failed to read enabled alert methods: %s", e)
 
     has_ntfy_method = "ntfy" in enabled_method_types
+    has_webhook_method = "webhook" in enabled_method_types
     has_smtp_method = "smtp" in enabled_method_types
 
     # If caller explicitly disabled all channels, do nothing.
-    if channel_settings and not send_email and not send_discord and not send_telegram and not has_ntfy_method:
+    if (
+        channel_settings and not send_email and not send_discord and not send_telegram
+        and not has_ntfy_method and not has_webhook_method
+    ):
         return results
 
     # If nothing is configured, do nothing (prevents noisy "failed" logs).
@@ -304,9 +309,10 @@ async def _dispatch_to_alert_channels(
     queue_telegram = send_telegram and "telegram" in enabled_method_types
 
     logger.info(
-        "[NOTIFY-SVC] Dispatching alerts: type=%s title=%s category=%s channels=[email=%s discord=%s telegram=%s ntfy=%s]",
+        "[NOTIFY-SVC] Dispatching alerts: type=%s title=%s category=%s "
+        "channels=[email=%s discord=%s telegram=%s ntfy=%s webhook=%s]",
         notification_type, alert_title, alert_category,
-        send_email, queue_discord, queue_telegram, has_ntfy_method,
+        send_email, queue_discord, queue_telegram, has_ntfy_method, has_webhook_method,
     )
 
     # Send to Email if enabled.
@@ -332,6 +338,7 @@ async def _dispatch_to_alert_channels(
         "discord": queue_discord,
         "telegram": queue_telegram,
         "ntfy": has_ntfy_method,
+        "webhook": has_webhook_method,
     }
     if any(queued_channels.values()):
         try:
@@ -341,6 +348,7 @@ async def _dispatch_to_alert_channels(
             import alert_methods_ntfy  # noqa: F401
             import alert_methods_smtp  # noqa: F401
             import alert_methods_telegram  # noqa: F401
+            import alert_methods_webhook  # noqa: F401
             from alert_methods import send_alert as send_alert_via_methods
 
             await send_alert_via_methods(
@@ -356,6 +364,8 @@ async def _dispatch_to_alert_channels(
                     "send_to_discord": queue_discord,
                     "send_to_telegram": queue_telegram,
                     "send_to_ntfy": has_ntfy_method,
+                    # No send_to_webhook key: a webhook has no per-task toggle,
+                    # and the manager admits a type missing from this map.
                 },
             )
             for channel, queued in queued_channels.items():

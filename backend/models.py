@@ -868,6 +868,7 @@ class AlertMethod(Base):
     # Telegram: bot_token, chat_id
     # SMTP: to_emails (the server settings are shared, in settings.json)
     # ntfy: server_url, topic (+ optional access_token)
+    # webhook: webhook_url (+ optional headers {name: value}, timeout_seconds)
     config = Column(Text, nullable=False)
     # Filter settings - which notification types to send
     notify_info = Column(Boolean, default=False, nullable=False)
@@ -912,6 +913,13 @@ class AlertMethod(Base):
                     self.method_type == "telegram" and key == "chat_id"
                 ):
                     masked_config[key] = '********' if value else None
+                elif self.method_type == "webhook" and key == "headers" and isinstance(value, dict):
+                    # Generic webhook (GH #1026 part 2): every header VALUE is
+                    # a credential; the names stay so the edit form can list them.
+                    masked_config[key] = {
+                        name: '********' if header_value else None
+                        for name, header_value in value.items()
+                    }
                 else:
                     masked_config[key] = value
             config = masked_config
