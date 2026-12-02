@@ -108,7 +108,7 @@ def test_real_recorded_application_map_retains_date_and_container_adaptations(
     manifest = verifier.load_manifest(
         ROOT / "docker/alpine-native/application-source.json"
     )
-    assert len(manifest["files"]) == 1161
+    assert len(manifest["files"]) == 1163
     assert (
         manifest["baseline_application_commit"]
         == "06cc4bf5a1b9eb1f6ef29f617513d237cda2f531"
@@ -369,7 +369,64 @@ PROBE_ACCURACY_AND_MUTEX_CHANGED_FILES = frozenset(
 )
 
 
+UX_CONTRAST_AND_COPY_CHANGED_FILES = frozenset(
+    {
+        *VERSION_TOUCHPOINTS,
+        "frontend/src/components/SettingsModal.css",
+        "frontend/src/components/SettingsModal.tsx",
+        "frontend/src/components/tabs/EnhancedStatsPanel.css",
+    }
+)
+
+
+def _before_ux_contrast_and_copy(manifest):
+    key = "ux_contrast_and_copy_update"
+    update = manifest[key]
+    assert update["base_commit"] == "2639b61ed13a330250016eb2d9bab91439f31ce6"
+    assert update["beads"] == [
+        "enhancedchannelmanager-l3und.1",
+        "enhancedchannelmanager-ys384",
+    ]
+    assert update["version"] == "0.18.2-0140"
+    assert update["previous_manifest_sha256"] == (
+        "dcb46334416ebe11236486583d87ec3b8e17d015f1e264f6772556b94bd10c5f"
+    )
+    assert update["added_files"] == [
+        "frontend/src/components/SettingsModal.apiKeyHelp.test.tsx",
+        "frontend/src/cssAudits/contrastHardcodedColor.audit.test.ts",
+    ]
+    assert set(update["changed_files"]) == UX_CONTRAST_AND_COPY_CHANGED_FILES
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        if row["path"] in update["added_files"]:
+            continue
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1161
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_ux_contrast_and_copy_update_preserves_exact_prior_manifest(verifier):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_ux_contrast_and_copy(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert result["ux_contrast_and_copy_update"] == manifest[
+        "ux_contrast_and_copy_update"
+    ]
+
+
 def _before_probe_accuracy_and_mutex(manifest):
+    manifest = _before_ux_contrast_and_copy(manifest)
     key = "probe_accuracy_and_mutex_update"
     update = manifest[key]
     assert update["base_commit"] == "115be481a626dabdb4ff131a71769d28c40edddb"
