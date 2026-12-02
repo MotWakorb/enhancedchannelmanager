@@ -171,6 +171,62 @@ async def test_subprocess_forwards_task_cancel_to_main_not_local():
     assert resp.status_code == 200
 
 
+_REVERT_ROUTES = [
+    f"/api/{mount}/executions/12/{action}"
+    for mount in ("channel-pipeline", "auto-creation")
+    for action in ("rollback", "restore-snapshot")
+]
+
+
+@pytest.mark.parametrize("path", _REVERT_ROUTES)
+def test_allowlist_forwards_rollback_and_restore_on_both_mounts(path):
+    # Bead hjtln.20 (review DI20-6): the one-revert-per-execution claim is
+    # held in memory, so every rollback and snapshot restore must run in the
+    # main process, wherever the request arrived.
+    assert _should_forward("POST", path)
+    assert not _should_forward("GET", path)
+    assert not _should_forward("POST", path + "/extra")
+
+
+# FastAPI parses ``execution_id: int`` from each of these as 12. Starlette
+# hands the middleware the percent-decoded path, so ``%2012`` arrives as
+# `` 12`` and ``12%20`` as ``12 `` (review DI20-7).
+_INT_LOOKALIKE_IDS = ["+12", "12.0", "1_2", " 12", "12 "]
+
+
+@pytest.mark.parametrize("execution_id", _INT_LOOKALIKE_IDS)
+@pytest.mark.parametrize("mount", ["channel-pipeline", "auto-creation"])
+@pytest.mark.parametrize("action", ["rollback", "restore-snapshot"])
+def test_every_id_fastapi_reads_as_an_int_is_forwarded(execution_id, mount, action):
+    path = f"/api/{mount}/executions/{execution_id}/{action}"
+    assert _should_forward("POST", path)
+    assert not _should_forward("POST", path + "/extra")
+
+
+@pytest.mark.parametrize("path", _REVERT_ROUTES)
+@pytest.mark.asyncio
+async def test_a_forwarded_rollback_relays_main_409_verbatim(path):
+    """A second rollback refused in main (bead hjtln.20) reaches the HTTPS
+    caller as the same 409 with the same body, the query string (confirm)
+    is forwarded, and the local handler does not run."""
+    body = b'{"detail":"A rollback of execution 12 is already in progress."}'
+    factory, http_client = _fake_httpx(status=409, content=body)
+    call_next = AsyncMock()
+
+    with patch("tls.https_server.is_https_subprocess", return_value=True), \
+         patch("config.get_http_port", return_value=6100), \
+         patch("tls.subprocess_proxy.httpx.AsyncClient", factory):
+        resp = await subprocess_proxy_middleware(
+            _request("POST", path, query="confirm=true"), call_next
+        )
+
+    call_next.assert_not_awaited()
+    assert http_client.request.await_args.args[1] == f"http://127.0.0.1:6100{path}?confirm=true"
+    assert resp.status_code == 409
+    assert resp.body == body
+    assert factory.call_args.kwargs.get("timeout", "MISSING") is None
+
+
 @pytest.mark.asyncio
 async def test_proxy_imposes_no_timeout_ceiling_on_forwarded_run():
     """Finding 2: the proxy imposes NO timeout ceiling (httpx timeout=None) — main's

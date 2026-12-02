@@ -3027,7 +3027,10 @@ async def rollback_auto_creation_execution(
       carries ``entities_removed`` / ``entities_restored``.
 
     Status codes:
-      * 409 — the execution has a snapshot and ``confirm`` was not set.
+      * 409 — the execution has a snapshot and ``confirm`` was not set, a
+        rollback or snapshot restore of this execution is already in
+        progress (bead hjtln.20), or the run is still running (bead
+        hjtln.22). In the last two cases nothing was changed or journaled.
       * 400 — other guard failures (already rolled back, dry-run, nothing to
         undo).
       * 200 — rollback performed (legacy or restore shape; on the restore path
@@ -3054,6 +3057,11 @@ async def rollback_auto_creation_execution(
         )
 
         if not result["success"]:
+            # Another rollback or restore of this execution is in flight
+            # (bead hjtln.20), or the run itself is still running (bead
+            # hjtln.22): nothing was read or written; 409, no journal.
+            if result.get("rollback_in_progress") or result.get("run_in_progress"):
+                raise HTTPException(status_code=409, detail=result.get("error"))
             # Snapshot present + no confirm → 409 (acknowledge the overwrite,
             # uc51o.5). The restore path still returns success=False WITH
             # restore counts on a partial failure; that is handled below as a
@@ -3176,6 +3184,9 @@ async def restore_auto_creation_snapshot(
       * 400 — ``confirm`` not set (warning unacknowledged), or the execution is
         a dry-run / already reverted.
       * 404 — no snapshot for this execution (use ``/rollback`` instead).
+      * 409 — a rollback or snapshot restore of this execution is already in
+        progress (bead hjtln.20), or the run is still running (bead
+        hjtln.22); nothing was changed, nothing journaled.
       * 200 — restore attempted. ``success`` is False (with the failures
         listed) when any channel failed; True when all succeeded.
     """
@@ -3206,6 +3217,12 @@ async def restore_auto_creation_snapshot(
             engine = await init_channel_pipeline_engine(client)
 
         result = await engine.restore_snapshot(execution_id, restored_by="api")
+
+        # Another rollback or restore of this execution is in flight
+        # (bead hjtln.20), or the run itself is still running (bead
+        # hjtln.22): nothing was read or written; 409, no journal.
+        if result.get("rollback_in_progress") or result.get("run_in_progress"):
+            raise HTTPException(status_code=409, detail=result.get("error"))
 
         # No snapshot → 404 with guidance to use /rollback (ADR-010 §D8 step 1).
         if result.get("no_snapshot"):

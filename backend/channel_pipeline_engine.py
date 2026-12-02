@@ -476,6 +476,69 @@ def _scrub_operator_reason(text: str) -> str:
     text = _SECRET_ASSIGNMENT_RE.sub(lambda m: f"{m.group(1)}{m.group(2)}{_REDACTED}", text)
     return text
 
+#: Executions with a rollback or snapshot restore under way (bead hjtln.20).
+#: Each attempt reads the run's modified entities when it starts and saves
+#: its number_restored marks when it ends, so two overlapping attempts on one
+#: run would overwrite each other's marks and interleave their Dispatcharr
+#: writes. An execution id is claimed before any read and removed when the
+#: attempt ends, however it ends, so the set holds only attempts in flight.
+#: In-process state. It holds because exactly one process serves these
+#: routes: the main uvicorn process runs with --workers 1
+#: (backend/entrypoint.sh), and with TLS on, the HTTPS subprocess (also
+#: --workers 1) forwards /executions/{id}/rollback and /restore-snapshot to
+#: main (tls/subprocess_proxy.py _FORWARD_ALLOWLIST).
+_REVERTS_IN_PROGRESS: set[int] = set()
+
+
+def _claim_revert(execution_id: int) -> bool:
+    """Claim ``execution_id`` for one revert; False if one is already running.
+
+    The check and the add run with no ``await`` between them, so on the one
+    event loop no other attempt can claim the same id in between.
+    """
+    if execution_id in _REVERTS_IN_PROGRESS:
+        return False
+    _REVERTS_IN_PROGRESS.add(execution_id)
+    return True
+
+
+def _revert_in_progress_result(execution_id: int) -> dict:
+    """The refusal a second, overlapping revert of one execution gets."""
+    return {
+        "success": False,
+        "rollback_in_progress": True,
+        "error": (
+            f"A rollback of execution {execution_id} is already in progress. "
+            f"Nothing was changed; wait for it to finish, then check the "
+            f"execution's status before retrying."
+        ),
+    }
+
+
+#: ChannelPipelineExecution statuses of a run that has not finished
+#: (models.py lists them as transient; every other status is terminal). A
+#: revert of such a run would overlap it: read its entities while the run is
+#: still working and write Dispatcharr alongside it (bead hjtln.22). A run
+#: that died without finalizing does not stay here: task_engine's startup
+#: reconciliation (_abandon_orphaned_auto_creation_executions) moves every
+#: row left 'pending' or 'running' to the terminal 'abandoned'.
+_UNFINISHED_RUN_STATUSES = frozenset({"pending", "running"})
+
+
+def _run_still_running_result(execution_id: int) -> dict:
+    """The refusal a revert gets while the run it would revert is running."""
+    return {
+        "success": False,
+        "run_in_progress": True,
+        "error": (
+            f"Execution {execution_id} is still running. Nothing was changed; "
+            f"wait for the run to finish, then retry. A run interrupted by a "
+            f"restart is marked abandoned when ECM starts, and can then be "
+            f"rolled back."
+        ),
+    }
+
+
 class ChannelPipelineEngine:
     """
     Main orchestrator for the auto-creation pipeline.
@@ -1072,8 +1135,42 @@ class ChannelPipelineEngine:
         rolled_back_by: str = "manual",
         confirm: bool = False,
     ) -> dict:
+        """Rollback changes from a specific execution; see
+        :meth:`_rollback_execution_claimed` for what a rollback does.
+
+        Only one rollback or snapshot restore of an execution runs at a time
+        (bead hjtln.20). While one is in flight, another attempt on the same
+        execution is refused before it reads or writes anything:
+        ``success`` False, ``rollback_in_progress`` True and an ``error``
+        (the routes answer HTTP 409). Rollbacks of different executions do
+        not wait for each other.
+
+        A run that has not finished (status ``running`` or ``pending``) is
+        not reverted either (bead hjtln.22): ``success`` False,
+        ``run_in_progress`` True, also HTTP 409, before any Dispatcharr call.
+        """
+        if not _claim_revert(execution_id):
+            logger.warning(
+                "[AUTO-CREATE-ENGINE] Refusing rollback of execution %s: a "
+                "rollback of it is already in progress", execution_id,
+            )
+            return _revert_in_progress_result(execution_id)
+        try:
+            return await self._rollback_execution_claimed(
+                execution_id, rolled_back_by=rolled_back_by, confirm=confirm,
+            )
+        finally:
+            _REVERTS_IN_PROGRESS.discard(execution_id)
+
+    async def _rollback_execution_claimed(
+        self,
+        execution_id: int,
+        rolled_back_by: str = "manual",
+        confirm: bool = False,
+    ) -> dict:
         """
         Rollback changes from a specific execution (ADR-010 §D8, uc51o.5).
+        The caller holds the execution's revert claim (bead hjtln.20).
 
         UNIFIED REVERT. This is the single revert entry point and chooses its
         behaviour from whether the execution has a pre-run snapshot:
@@ -1139,6 +1236,13 @@ class ChannelPipelineEngine:
 
             if not execution:
                 return {"success": False, "error": "Execution not found"}
+
+            if execution.status in _UNFINISHED_RUN_STATUSES:
+                logger.warning(
+                    "[AUTO-CREATE-ENGINE] Refusing rollback of execution %s: "
+                    "the run is still %s", execution_id, execution.status,
+                )
+                return _run_still_running_result(execution_id)
 
             if execution.status == "rolled_back":
                 return {"success": False, "error": "Execution already rolled back"}
@@ -1258,7 +1362,8 @@ class ChannelPipelineEngine:
                     execution_id,
                 )
                 session.close()
-                return await self.restore_snapshot(
+                # The claim this rollback holds covers the restore.
+                return await self._restore_snapshot_claimed(
                     execution_id, restored_by=rolled_back_by
                 )
 
@@ -1549,7 +1654,29 @@ class ChannelPipelineEngine:
             session.close()
 
     async def restore_snapshot(self, execution_id: int, restored_by: str = "manual") -> dict:
+        """Whole-run revert from the pre-run snapshot; see
+        :meth:`_restore_snapshot_claimed` for what a restore does.
+
+        Shares the per-execution claim with :meth:`rollback_execution` (bead
+        hjtln.20): while a rollback or restore of the execution is in flight,
+        this is refused with ``rollback_in_progress`` True before it reads or
+        writes anything. A run that has not finished is refused with
+        ``run_in_progress`` True (bead hjtln.22).
+        """
+        if not _claim_revert(execution_id):
+            logger.warning(
+                "[AUTO-CREATE-ENGINE] Refusing snapshot restore of execution "
+                "%s: a rollback of it is already in progress", execution_id,
+            )
+            return _revert_in_progress_result(execution_id)
+        try:
+            return await self._restore_snapshot_claimed(execution_id, restored_by=restored_by)
+        finally:
+            _REVERTS_IN_PROGRESS.discard(execution_id)
+
+    async def _restore_snapshot_claimed(self, execution_id: int, restored_by: str = "manual") -> dict:
         """Whole-run revert via the pre-run ChannelPipelineSnapshot (ADR-010 §D8).
+        The caller holds the execution's revert claim (bead hjtln.20).
 
         SAFETY-CRITICAL: this mutates live Dispatcharr channels. It performs an
         OPTIMISTIC OVERWRITE (ADR-010 §D5) — it unconditionally writes the
@@ -1609,6 +1736,14 @@ class ChannelPipelineEngine:
             if not execution:
                 return {"success": False, "error": "Execution not found"}
 
+            if execution.status in _UNFINISHED_RUN_STATUSES:
+                logger.warning(
+                    "[AUTO-CREATE-ENGINE] Refusing snapshot restore of "
+                    "execution %s: the run is still %s",
+                    execution_id, execution.status,
+                )
+                return _run_still_running_result(execution_id)
+
             if execution.mode == "dry_run":
                 # A dry run mutates nothing and has no snapshot anyway.
                 return {
@@ -1624,7 +1759,10 @@ class ChannelPipelineEngine:
 
             if any("cleanup" in summary for summary in execution.get_event_sync_summary()):
                 session.close()
-                return await self.rollback_execution(execution_id, rolled_back_by=restored_by, confirm=True)
+                # The claim this restore holds covers the rollback.
+                return await self._rollback_execution_claimed(
+                    execution_id, rolled_back_by=restored_by, confirm=True,
+                )
 
             snapshot = session.query(ChannelPipelineSnapshot).filter(
                 ChannelPipelineSnapshot.execution_id == execution_id

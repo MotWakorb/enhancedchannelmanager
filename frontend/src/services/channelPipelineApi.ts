@@ -341,6 +341,15 @@ export async function getExecutionDetails(
 
 /**
  * Rollback an execution.
+ *
+ * Status codes:
+ *   - 200 — rollback performed (``success: false`` with ``retryable: true``
+ *     when some changes could not be reverted; call again to retry).
+ *   - 400 — guard failure (already rolled back, dry-run, nothing to undo).
+ *   - 409 — the execution has a pre-run snapshot and ``confirm`` was not set,
+ *     a rollback or snapshot restore of this execution is already in
+ *     progress (bead hjtln.20), or the run is still running (bead hjtln.22).
+ *     In the last two cases nothing was changed.
  */
 export async function rollbackChannelPipelineExecution(id: number): Promise<RollbackResponse> {
   return fetchJson<RollbackResponse>(`${API_BASE}/channel-pipeline/executions/${id}/rollback`, {
@@ -366,6 +375,9 @@ export async function rollbackChannelPipelineExecution(id: number): Promise<Roll
  *   - 200 — restore attempted (check ``success`` and ``failed_channels``).
  *   - 400 — ``confirm`` not set, or the execution is a dry-run / already reverted.
  *   - 404 — no snapshot for this execution (use ``/rollback`` instead).
+ *   - 409 — a rollback or snapshot restore of this execution is already in
+ *     progress (bead hjtln.20), or the run is still running (bead hjtln.22);
+ *     nothing was changed.
  */
 export async function restoreChannelPipelineSnapshot(id: number): Promise<RestoreSnapshotResponse> {
   return fetchJson<RestoreSnapshotResponse>(

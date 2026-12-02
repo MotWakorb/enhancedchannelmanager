@@ -299,7 +299,7 @@ def _abandon_orphaned_auto_creation_executions(session=None) -> int:
             When None, a fresh session is opened and closed here.
 
     Returns:
-        Count of rows transitioned 'running' -> 'abandoned'.
+        Count of rows transitioned 'pending' or 'running' -> 'abandoned'.
     """
     from models import ChannelPipelineExecution
 
@@ -307,16 +307,26 @@ def _abandon_orphaned_auto_creation_executions(session=None) -> int:
     if owns_session:
         session = get_session()
     try:
+        # 'pending' too (bead hjtln.22, review DI22-2): rollback and restore
+        # refuse both unfinished statuses, so a row left in either must not
+        # survive a restart or it could never be reverted.
         orphaned = session.query(ChannelPipelineExecution).filter(
-            ChannelPipelineExecution.status == "running"
+            ChannelPipelineExecution.status.in_(("pending", "running"))
         ).all()
         abandoned_count = len(orphaned)
+        # Only a row that was 'running' is evidence of a run killed mid-way,
+        # which is what the circuit breaker is for. A 'pending' row never
+        # started, so on its own it does not trip the breaker.
+        interrupted_count = sum(1 for e in orphaned if e.status == "running")
         for execution in orphaned:
+            was_running = execution.status == "running"
             execution.status = "abandoned"
             execution.completed_at = datetime.utcnow()
             execution.error_message = (
                 "Abandoned: run was interrupted by a system restart "
                 "(likely an out-of-memory kill). See GH #473."
+                if was_running else
+                "Abandoned: run never started before a system restart."
             )
             selected_state = execution.get_selected_rule_outcome_state()
             if selected_state["integrity"] == "valid":
@@ -332,14 +342,21 @@ def _abandon_orphaned_auto_creation_executions(session=None) -> int:
                 ])
         session.commit()
 
-        if abandoned_count > 0:
+        if interrupted_count > 0:
             logger.warning(
                 "[TASK-ENGINE] Abandoned %s orphaned auto-creation execution(s) "
                 "left 'running' by a hard restart — tripping the run-on-refresh "
                 "circuit breaker (bd-exo4j / GH #473)",
-                abandoned_count,
+                interrupted_count,
             )
             _trip_run_on_refresh_circuit_breaker()
+        if abandoned_count > interrupted_count:
+            logger.warning(
+                "[TASK-ENGINE] Abandoned %s auto-creation execution(s) left "
+                "'pending' (never started) at restart; circuit breaker not "
+                "tripped for these (bead hjtln.22)",
+                abandoned_count - interrupted_count,
+            )
 
         return abandoned_count
     except Exception as e:

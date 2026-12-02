@@ -100,6 +100,10 @@ class HTTPSServerManager:
         return [
             sys.executable, "-m", "uvicorn",
             "main:app",
+            # One process (bead hjtln.20): the subprocess inherits
+            # os.environ, and uvicorn would otherwise take a worker count
+            # from $WEB_CONCURRENCY.
+            "--workers", "1",
             "--host", "0.0.0.0",
             "--port", safe_port,
             # Pin the event loop (bead wadu3): uvicorn's "auto" policy

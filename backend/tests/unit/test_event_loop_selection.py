@@ -122,6 +122,15 @@ class TestHTTPSSubprocessCommand:
         idx = cmd.index("--loop")
         assert cmd[idx + 1] == "uvloop"
 
+    def test_command_pins_one_worker_even_with_web_concurrency_set(self):
+        # Bead hjtln.20 (review DI20-6): the subprocess inherits os.environ,
+        # and uvicorn takes --workers from $WEB_CONCURRENCY when the flag is
+        # absent. Its per-process state must stay in one process.
+        with patch.dict("os.environ", {"WEB_CONCURRENCY": "4"}):
+            cmd = self._command()
+        assert cmd.count("--workers") == 1
+        assert cmd[cmd.index("--workers") + 1] == "1"
+
 
 class TestEntrypointScript:
     """Behavioral guard: run the real launch logic from entrypoint.sh and
@@ -132,6 +141,15 @@ class TestEntrypointScript:
         assert argv[0] == "uvicorn"
         assert _loop_value(argv) == "asyncio"
         assert warnings == []
+
+    def test_one_worker_is_pinned_even_with_web_concurrency_set(self):
+        # Bead hjtln.20 (review DI20-2): ECM keeps per-process state, such as
+        # the rollback claim and the planned-run lock, that is only correct
+        # in one process. uvicorn takes --workers from $WEB_CONCURRENCY when
+        # the flag is absent, so the exec line pins it.
+        argv, _ = _run_entrypoint_launch_logic(None, {"WEB_CONCURRENCY": "4"})
+        assert argv.count("--workers") == 1
+        assert _arg_value(argv, "--workers") == "1"
 
     def test_env_override_uvloop(self):
         argv, warnings = _run_entrypoint_launch_logic("uvloop")
