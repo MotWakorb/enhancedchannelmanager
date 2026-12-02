@@ -86,6 +86,10 @@ REDACTED_URL = "[REDACTED stream URL]"
 # Skip reason for a stream whose input is not HTTP(S): ffmpeg's reconnect
 # options, which the counts rely on, exist only for HTTP through the relay.
 UNSUPPORTED_TRANSPORT = "unsupported_transport"
+# Outcomes counted toward playback_start_failures: ffmpeg could not start, or
+# started and then died (nonzero exit after a reconnect, or a clean exit well
+# short of the sample length).
+STARTED_AND_DIED_OUTCOMES = frozenset({"failed_start", "failed", "ended_early"})
 
 
 def _is_http_url(url: Optional[str]) -> bool:
@@ -153,8 +157,10 @@ class PlaybackSample:
     - ``cancelled``, or ``deadline`` when ffmpeg did not exit within the
       wall-clock budget.
 
-    Only complete samples are stored; a failed start increments the stream's
-    start-failure count.
+    Only complete samples enter the window. ``failed_start``, ``failed`` and
+    ``ended_early`` increment the stream's start-failure count. Every outcome
+    except ``unsupported_transport`` stamps ``last_playback_probed``; a
+    ``deadline`` only stamps it (a hung ffmpeg is no evidence of clean play).
     """
 
     outcome: str
@@ -363,6 +369,7 @@ class PlaybackProbeTask(TaskScheduler):
                 unsupported += 1
                 continue
 
+            admitted: dict = {}  # set once shared admission hands over the stream
             try:
                 skip_reason, account_id, baseline = await self._check_channel(prober, item, account_map)
                 if not skip_reason and not self._has_stats(stream_id):
@@ -377,6 +384,7 @@ class PlaybackProbeTask(TaskScheduler):
                     # Runs under the prober's reservation on the admitted,
                     # freshly validated and (for a non-default profile)
                     # require_match-rewritten URL.
+                    admitted["stream_id"] = admitted_id
                     user_agent = await StreamUserAgentResolver(prober.client).resolve(stream, stream_id=admitted_id)
                     sample = await self._sample_stream(
                         prober, media_url, owner=owner, user_agent=user_agent,
@@ -409,12 +417,27 @@ class PlaybackProbeTask(TaskScheduler):
                     continue
                 if sample.outcome == "complete":
                     self._record_sample(stream_id, sample, prober)
-                elif sample.outcome == "failed_start":
+                elif sample.outcome in STARTED_AND_DIED_OUTCOMES:
+                    # A post-start death counts like a failed start, so a
+                    # stream that keeps dying is classified unstable.
                     self._record_start_failure(stream_id, prober)
+                else:
+                    # deadline, viewer, status_unavailable, cancelled: ffmpeg
+                    # ran, so the attempt starts the retest clock and moves the
+                    # stream behind streams not tried yet; no verdict input.
+                    self._record_attempt(stream_id)
             except Exception as e:
                 detail = operator_safe_detail(e) or "Playback sample failed"
                 logger.warning("[%s] Playback sample failed for stream %s: %s", self.task_id, stream_id, detail)
                 errors.append({"id": stream_id, "name": name, "error": detail})
+                if admitted:
+                    # Admitted (a provider connection was attempted) but the
+                    # sample raised, e.g. the relay could not open the stream.
+                    try:
+                        self._record_attempt(stream_id)
+                    except Exception as stamp_error:  # noqa: BLE001 - report the original failure
+                        logger.warning("[%s] Could not record the attempt for stream %s (%s)",
+                                       self.task_id, stream_id, type(stamp_error).__name__)
                 continue
 
             if sample.outcome == "complete":
@@ -766,8 +789,25 @@ class PlaybackProbeTask(TaskScheduler):
         finally:
             session.close()
 
+    @staticmethod
+    def _record_attempt(stream_id: int) -> None:
+        """Stamp an attempt that reached the provider without a verdict input.
+
+        Used for deadline, viewer, status_unavailable and cancelled outcomes
+        and for an admitted sample that raised: the retest clock runs and the
+        stream moves behind streams not tried yet, so it cannot hold the
+        front of the queue; window, counters and is_unstable are unchanged.
+        """
+        session = get_session()
+        try:
+            stats = session.query(StreamStats).filter_by(stream_id=stream_id).one()
+            stats.last_playback_probed = datetime.utcnow()
+            session.commit()
+        finally:
+            session.close()
+
     def _record_start_failure(self, stream_id: int, prober) -> None:
-        """Count a failed start without touching the sample window.
+        """Count a failed start (or a post-start death) without touching the window.
 
         The attempt time goes into ``last_playback_probed`` so the stream's
         retest clock runs: a stream demoted for failed starts is retested

@@ -70,11 +70,13 @@ def fake_ffmpeg(tmp_path, monkeypatch):
 @pytest.fixture
 def relay(monkeypatch):
     """Replace the SSRF relay; records the URLs it was asked to open."""
-    state = {"urls": [], "failure": None}
+    state = {"urls": [], "failure": None, "open_error": None}
 
     @asynccontextmanager
     async def fake_input(url, **kwargs):
         state["urls"].append(url)
+        if state["open_error"] is not None:
+            raise state["open_error"]
         yield _FakeRelayInput(state["failure"], is_http_relay=url.split(":", 1)[0].lower() in ("http", "https"))
 
     monkeypatch.setattr(playback_probe, "validated_subprocess_input", fake_input)
@@ -111,6 +113,21 @@ def _probed(env, *stream_ids):
 def _assert_nothing_stored(env):
     row = env["session"].query(StreamStats).filter_by(stream_id=101).one()
     assert (row.playback_samples, row.playback_start_failures, row.last_playback_probed) == (None, 0, None)
+
+
+# Review round 1 (M3/F4, maintainer fix-up for 0m06f.6.5): every attempt that
+# reached ffmpeg stamps last_playback_probed, so failing streams move to the
+# back of the queue; post-start deaths also count toward start failures.
+def _assert_attempt_stamped_only(env, before):
+    row = env["session"].query(StreamStats).filter_by(stream_id=101).one()
+    assert (row.playback_samples, row.playback_start_failures) == (None, 0)
+    assert before <= row.last_playback_probed <= datetime.utcnow()
+
+
+def _assert_counted_as_start_failure(env, before):
+    row = env["session"].query(StreamStats).filter_by(stream_id=101).one()
+    assert (row.playback_samples, row.playback_start_failures) == (None, 1)
+    assert before <= row.last_playback_probed <= datetime.utcnow()
 
 
 # Recorded Dispatcharr 0.27.2 account response; ids, names and limits below are
@@ -807,6 +824,7 @@ class TestSampleOutcomes:
         prober.client.get_channel_stats = _status_sequence(
             [], [{"channel_id": "uuid-other", "m3u_profile_id": 11}],
         )
+        before = datetime.utcnow()
         result = await asyncio.wait_for(_make_task(prober).execute(), timeout=10)
 
         assert result.success is True
@@ -815,7 +833,9 @@ class TestSampleOutcomes:
         row = env["session"].query(StreamStats).filter_by(stream_id=101).one()
         assert json.loads(row.playback_samples) == window
         assert (row.playback_seconds, row.playback_discontinuities, row.playback_reconnects) == (300, 2, 1)
-        assert row.last_playback_probed == datetime(2026, 10, 1)
+        assert row.playback_start_failures == 0
+        # The attempt reached ffmpeg, so it stamps the retest clock (review M3/F4).
+        assert before <= row.last_playback_probed <= datetime.utcnow()
 
     async def test_viewer_on_other_account_does_not_abort(self, env, monkeypatch):
         _probed(env, 101)
@@ -851,12 +871,13 @@ class TestSampleOutcomes:
         prober = _make_prober(streams=[LEAD])
         # Channel check, shared admission, then the first poll fails.
         prober.client.get_channel_stats = _status_sequence([], [], httpx.ConnectError("down"))
+        before = datetime.utcnow()
         result = await asyncio.wait_for(_make_task(prober).execute(), timeout=10)
 
         assert result.details["incomplete_streams"] == [
             {"id": 101, "name": "NPO 1 HD", "reason": "status_unavailable"}
         ]
-        _assert_nothing_stored(env)
+        _assert_attempt_stamped_only(env, before)
 
     async def test_deadline_kills_hung_ffmpeg(self, env, monkeypatch):
         monkeypatch.setenv("FAKE_FFMPEG_SLEEP", "30")
@@ -919,11 +940,13 @@ class TestSampleOutcomes:
             return await sample_stream(*args, **{**kwargs, "sample_seconds": 0})
 
         monkeypatch.setattr(task, "_sample_stream", short_sample)
+        before = datetime.utcnow()
         result = await asyncio.wait_for(task.execute(), timeout=10)
 
         [error] = result.details["error_streams"]
         assert error["error"].startswith("ffmpeg did not exit within")
-        _assert_nothing_stored(env)
+        # DEFAULTED (review M3/F4): a deadline only stamps the attempt.
+        _assert_attempt_stamped_only(env, before)
 
     async def test_poll_error_reaps_ffmpeg(self, env, monkeypatch):
         _probed(env, 101)
@@ -986,18 +1009,21 @@ class TestSampleOutcomes:
             "[http @ 0x2] Failed to open http://127.0.0.1:1/resource/token: Connection refused\\n"
         ))
         monkeypatch.setenv("FAKE_FFMPEG_EXIT", "1")
+        before = datetime.utcnow()
         result = await _make_task(_make_prober(streams=[LEAD])).execute()
 
         assert result.details["error_streams"] == [{
             "id": 101, "name": "NPO 1 HD",
             "error": "failed: [http @ 0x2] Failed to open [REDACTED stream URL]: Connection refused",
         }]
-        _assert_nothing_stored(env)
+        # A post-start death counts like a failed start (review M3/F4).
+        _assert_counted_as_start_failure(env, before)
 
     async def test_clean_exit_before_sample_length_is_ended_early(self, env, monkeypatch):
         _probed(env, 101)
         monkeypatch.setenv("FAKE_FFMPEG_SLEEP", "1")
         monkeypatch.setattr(playback_probe, "SAMPLE_DEADLINE_GRACE_SECONDS", 30)
+        before = datetime.utcnow()
         result = await asyncio.wait_for(
             _make_task(_make_prober(streams=[LEAD]), sample_minutes=1).execute(), timeout=10,
         )
@@ -1006,7 +1032,7 @@ class TestSampleOutcomes:
         assert result.details["error_streams"] == [
             {"id": 101, "name": "NPO 1 HD", "error": "ended_early: no ffmpeg output"}
         ]
-        _assert_nothing_stored(env)
+        _assert_counted_as_start_failure(env, before)
 
 
 class TestSampleWindow:
@@ -1200,6 +1226,70 @@ class TestTransport:
 
         assert sample.outcome == "unsupported_transport"
         assert not env["marker"].exists()
+
+
+class TestAttemptRecording:
+    """Review round 1, M3/F4: what each outcome writes.
+
+    Only complete samples and failed starts used to write anything, so the
+    worst streams (dying after start, ending early, hanging) stayed unknown,
+    sorted as healthy and, never stamped, stayed first in the queue.
+    """
+
+    async def test_relay_failure_after_admission_stamps_the_attempt(self, env):
+        _probed(env, 101)
+        env["relay"]["open_error"] = httpx.ConnectError("provider refused")
+        before = datetime.utcnow()
+        result = await _make_task(_make_prober(streams=[LEAD])).execute()
+
+        assert [e["id"] for e in result.details["error_streams"]] == [101]
+        assert not env["marker"].exists()
+        _assert_attempt_stamped_only(env, before)
+
+    async def test_not_admitted_stream_stores_nothing(self, env):
+        _probed(env, 101)
+        prober = _make_prober(
+            accounts=[_account(max_streams=1)],
+            active_channels=[{"channel_id": "uuid-other", "m3u_profile_id": 11}],
+            streams=[LEAD],
+        )
+        await _make_task(prober).execute()
+
+        _assert_nothing_stored(env)
+
+    async def test_streams_that_keep_ending_early_become_unstable(self, env, monkeypatch):
+        _probed(env, 101)
+        monkeypatch.setattr(playback_probe, "SAMPLE_DEADLINE_GRACE_SECONDS", 30)
+        prober = _make_prober(streams=[LEAD])
+        prober.playback_start_failure_threshold = 2
+        for _ in range(2):
+            await _make_task(prober).execute()
+
+        row = env["session"].query(StreamStats).filter_by(stream_id=101).one()
+        assert row.playback_start_failures == 2
+        assert row.is_unstable is True
+
+    async def test_failing_streams_do_not_hold_the_front_of_the_queue(self, env, monkeypatch):
+        """Starvation: a stream that dies every run must not be first again next run."""
+        _probed(env, 101)
+        env["session"].add(StreamStats(
+            stream_id=102, stream_name="NPO 1 FHD", probe_status="success", playback_start_failures=1,
+        ))
+        env["session"].commit()
+        monkeypatch.setattr(playback_probe, "SAMPLE_DEADLINE_GRACE_SECONDS", 30)  # sleep 0 => ended_early
+
+        def run_with_room_for_one():
+            task = _make_task(_make_prober(), run_budget_minutes=5, sample_minutes=4, playback_retest_days=7)
+            TestRunBudget._clock(task, 0, 0, 400)
+            return task.execute()
+
+        first = await run_with_room_for_one()
+        assert [e["id"] for e in first.details["error_streams"]] == [101]
+        assert [s["id"] for s in first.details["not_reached_streams"]] == [102]
+
+        second = await run_with_room_for_one()
+        assert [e["id"] for e in second.details["error_streams"]] == [102]
+        assert [s["id"] for s in second.details["not_reached_streams"]] == [101]
 
 
 class TestFailedStartRetest:
