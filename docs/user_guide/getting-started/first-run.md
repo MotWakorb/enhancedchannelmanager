@@ -127,10 +127,9 @@ password of an account that already exists.
 
 ![ECM's sign-in screen: title, "Sign in to continue," empty Username and Password fields, a Forgot password link, and a Sign In button](../../images/user_guide/getting-started/1-login-screen.png)
 
-This screenshot **is** a live capture (an unauthenticated browser session
-against the running verification instance). Unlike the setup screen above,
-this screen is reachable at any time and doesn't depend on wiping an
-existing account.
+This screenshot is the real sign-in screen, captured from the current build
+with no session. Unlike the setup screen above, this screen is reachable at
+any time and doesn't depend on wiping an existing account.
 
 ## Going deeper
 
