@@ -41,6 +41,7 @@ import time
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Optional
+from urllib.parse import urlsplit
 
 import httpx
 from sqlalchemy import or_
@@ -51,7 +52,6 @@ from log_utils import redact_exception
 from models import StreamStats
 from security.stream_outbound import validated_subprocess_input
 from stream_prober import (
-    FFPROBE_PROTOCOL_WHITELIST,
     PROBE_SCHEME_DOWNGRADE,
     RELAY_PROTOCOL_WHITELIST,
     extract_m3u_account_id,
@@ -76,6 +76,13 @@ DEFAULT_RUN_BUDGET_MINUTES = 60
 DISCONTINUITY_MARKER = "timestamp discontinuity"
 RECONNECT_RE = re.compile(r"Will reconnect at (\d+) in")
 REDACTED_URL = "[REDACTED stream URL]"
+# Skip reason for a stream whose input is not HTTP(S): ffmpeg's reconnect
+# options, which the counts rely on, exist only for HTTP through the relay.
+UNSUPPORTED_TRANSPORT = "unsupported_transport"
+
+
+def _is_http_url(url: Optional[str]) -> bool:
+    return isinstance(url, str) and urlsplit(url).scheme.lower() in ("http", "https")
 
 
 def parse_ffmpeg_stderr(text: str) -> tuple[int, int, int]:
@@ -298,6 +305,7 @@ class PlaybackProbeTask(TaskScheduler):
         skipped = []
         errors = []
         not_reached = []
+        unsupported = 0
 
         for index, item in enumerate(work_items):
             await self._wait_while_paused(prober, owner)
@@ -320,6 +328,16 @@ class PlaybackProbeTask(TaskScheduler):
             self._set_progress(current=index, current_item=f"{item.channel_name}: {name}",
                                success_count=len(sampled), failed_count=len(errors),
                                skipped_count=len(skipped) + len(incomplete))
+
+            if not _is_http_url(stream.get("url")):
+                # Reconnect counting relies on ffmpeg's HTTP reconnect options
+                # through the ECM relay; direct udp/rtp/rtmp inputs would
+                # refuse them and read as failed starts. Not a measurement.
+                logger.info("[%s] Skipping stream %s (%s): %s", self.task_id, stream_id, name,
+                            UNSUPPORTED_TRANSPORT)
+                skipped.append({"id": stream_id, "name": name, "reason": UNSUPPORTED_TRANSPORT})
+                unsupported += 1
+                continue
 
             try:
                 skip_reason, account_id, baseline = await self._check_channel(prober, item, account_map)
@@ -360,6 +378,11 @@ class PlaybackProbeTask(TaskScheduler):
                     skipped.append({"id": stream_id, "name": name, "reason": reason})
                     continue
                 sample = result["sample"]
+                if sample.outcome == UNSUPPORTED_TRANSPORT:
+                    # The admitted (rewritten) route is not HTTP; nothing ran.
+                    skipped.append({"id": stream_id, "name": name, "reason": UNSUPPORTED_TRANSPORT})
+                    unsupported += 1
+                    continue
                 if sample.outcome == "complete":
                     self._record_sample(stream_id, sample, prober)
                 elif sample.outcome == "failed_start":
@@ -406,6 +429,7 @@ class PlaybackProbeTask(TaskScheduler):
             "skipped_streams": skipped[:50],
             "error_streams": errors[:50],
             "not_reached_streams": not_reached[:50],
+            "unsupported_transport_count": unsupported,
             "sample_seconds": sample_seconds,
             "run_budget_seconds": budget_seconds,
         }
@@ -618,22 +642,26 @@ class PlaybackProbeTask(TaskScheduler):
         the relay again, so each reconnect line is one upstream drop, and
         ``-reconnect_at_eof`` makes a clean upstream close a reconnect too.
         The relay's recorded failure names the cause of the last drop.
+
+        Only HTTP(S) is sampled: the reconnect options are ffmpeg HTTP
+        options, and a direct (non-relay) input returns
+        ``unsupported_transport`` without spawning ffmpeg.
         """
+        if not _is_http_url(url):
+            return PlaybackSample(outcome=UNSUPPORTED_TRANSPORT, seconds=0, discontinuities=0, reconnects=0)
         deadline = sample_seconds + SAMPLE_DEADLINE_GRACE_SECONDS
         async with validated_subprocess_input(
             url, headers={"User-Agent": user_agent}, scheme_downgrade=PROBE_SCHEME_DOWNGRADE,
             timeout=prober._subprocess_http_timeout(deadline),
             startup_timeout=30.0,
         ) as subprocess_input:
+            if not subprocess_input.is_http_relay:
+                return PlaybackSample(outcome=UNSUPPORTED_TRANSPORT, seconds=0, discontinuities=0, reconnects=0)
             cmd = [
                 "ffmpeg",
                 "-nostats",
                 "-loglevel", "warning",
-                "-protocol_whitelist", (
-                    RELAY_PROTOCOL_WHITELIST
-                    if subprocess_input.is_http_relay
-                    else FFPROBE_PROTOCOL_WHITELIST
-                ),
+                "-protocol_whitelist", RELAY_PROTOCOL_WHITELIST,
                 "-timeout", "15000000",
                 "-reconnect", "1",
                 "-reconnect_streamed", "1",

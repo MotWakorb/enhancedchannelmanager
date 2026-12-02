@@ -29,6 +29,7 @@ BACKUP = {"id": 102, "name": "NPO 1 FHD", "url": "http://provider.example/102.ts
 
 FAKE_FFMPEG = """#!/bin/sh
 [ -n "$FAKE_FFMPEG_MARKER" ] && echo $$ >> "$FAKE_FFMPEG_MARKER"
+[ -n "$FAKE_FFMPEG_ARGV" ] && printf '%s\\n' "$@" > "$FAKE_FFMPEG_ARGV"
 printf '%b' "$FAKE_FFMPEG_STDERR" >&2
 if [ "${FAKE_FFMPEG_EXIT:-0}" = 0 ]; then
     exec sleep "${FAKE_FFMPEG_SLEEP:-0}"
@@ -40,10 +41,11 @@ exit "$FAKE_FFMPEG_EXIT"
 
 class _FakeRelayInput:
     argument = "http://127.0.0.1:1/resource/token"
-    is_http_relay = True
 
-    def __init__(self, failure=None):
+    def __init__(self, failure=None, is_http_relay=True):
         self._failure = failure
+        # Like validated_subprocess_input: only HTTP(S) goes through the relay.
+        self.is_http_relay = is_http_relay
 
     async def raise_for_relay_failure(self):
         if self._failure is not None:
@@ -73,7 +75,7 @@ def relay(monkeypatch):
     @asynccontextmanager
     async def fake_input(url, **kwargs):
         state["urls"].append(url)
-        yield _FakeRelayInput(state["failure"])
+        yield _FakeRelayInput(state["failure"], is_http_relay=url.split(":", 1)[0].lower() in ("http", "https"))
 
     monkeypatch.setattr(playback_probe, "validated_subprocess_input", fake_input)
     return state
@@ -1145,6 +1147,59 @@ class TestSampleWindow:
         row = env["session"].query(StreamStats).filter_by(stream_id=101).one()
         assert row.playback_start_failures == 2
         assert row.is_unstable is True
+
+
+class TestTransport:
+    """Review round 1, F1: reconnect counting only exists for the HTTP relay.
+
+    ffmpeg's -reconnect* options belong to its HTTP protocol; a direct
+    udp/rtp/rtmp input would refuse them, exit 1 and be misread as a failed
+    start, so non-HTTP streams are skipped and never spawn ffmpeg.
+    """
+
+    async def test_http_relay_argv_carries_the_reconnect_flags(self, env, tmp_path, monkeypatch):
+        _probed(env, 101)
+        argv_file = tmp_path / "argv"
+        monkeypatch.setenv("FAKE_FFMPEG_ARGV", str(argv_file))
+        result = await _make_task(_make_prober(streams=[LEAD])).execute()
+
+        assert result.success_count == 1
+        argv = argv_file.read_text().split("\n")
+        for flag in ("-reconnect", "-reconnect_streamed", "-reconnect_on_network_error",
+                     "-reconnect_at_eof", "-reconnect_delay_max"):
+            assert flag in argv
+        assert argv[argv.index("-i") + 1] == _FakeRelayInput.argument
+
+    @pytest.mark.parametrize("url", [
+        "udp://239.0.0.1:1234", "rtmp://provider.example/live/101", "rtp://239.0.0.2:5004",
+    ])
+    async def test_non_http_stream_is_skipped_without_spawning_ffmpeg(self, env, url):
+        _probed(env, 101)
+        stream = {**LEAD, "url": url}
+        prober = _make_prober(streams=[stream])
+        result = await _make_task(prober).execute()
+
+        assert result.success is True
+        assert result.details["skipped_streams"] == [
+            {"id": 101, "name": "NPO 1 HD", "reason": "unsupported_transport"}
+        ]
+        assert result.details["unsupported_transport_count"] == 1
+        assert result.details["error_streams"] == []
+        assert env["relay"]["urls"] == []
+        assert not env["marker"].exists()
+        prober.client.get_stream.assert_not_awaited()
+        _assert_nothing_stored(env)
+
+    async def test_non_relay_input_after_admission_never_spawns_ffmpeg(self, env):
+        prober = _make_prober()
+        task = _make_task(prober)
+        sample = await task._sample_stream(
+            prober, "rtmp://provider.example/live/101", owner=prober.claim_probe_run("Playback Probe"),
+            user_agent="TestAgent/1.0", sample_seconds=60, account_id=1, baseline=set(),
+        )
+
+        assert sample.outcome == "unsupported_transport"
+        assert not env["marker"].exists()
 
 
 class TestFailedStartRetest:

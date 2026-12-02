@@ -213,7 +213,8 @@ minutes. It counts ffmpeg in-place reconnects (ffmpeg's
 `Will reconnect at <offset>` with a non-zero offset), the signature of a
 provider replaying its buffer after a connection reset, and failed starts.
 Timestamp discontinuities are recorded for information only and never
-count toward the rate.
+count toward the rate. Reconnect counting applies to HTTP(S) streams only;
+UDP, RTP and RTMP streams are not sampled and stay unclassified.
 
 In **Settings > Maintenance > Stream Probing**, two thresholds decide the
 **Unstable Playback** flag:
