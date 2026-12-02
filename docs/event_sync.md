@@ -129,20 +129,30 @@ kind chooser (not Standard rule: Event Sync rules carry a JSON config
 instead of conditions/actions and never run in a Standard rule's engine
 path):
 
-![Create Rule modal with two kind options: Standard rule (conditions + actions) and Event Sync rule (one channel per live event across providers, preview-only in this phase)](images/event_sync/1-kind-chooser.png)
+![Create Rule modal with two kind options: Standard rule (conditions + actions) and Event Sync rule (one channel per live event across providers; preview first, manual runs attach)](images/event_sync/1-kind-chooser.png)
 
 ### 4. Configure master + secondary groups
 
-Name the rule, then pick the master group and the secondary group(s) from
-the dropdowns. The editor shows **live** auto-sync status per group and
-warns immediately if the master is OFF or a secondary is still ON:
+The editor is a four-step wizard: **Scope**, **Matching**, **Behavior** and
+**Review**. A strip of numbered step buttons runs across the top and you can
+jump to any step at any time; **Back** and **Next** sit at the bottom, and the
+right-hand panel keeps a plain-language summary of what the rule will do, the
+impact of the current step and the **Preview matches** button in view on every
+step.
 
-![Create Event Sync Rule editor: Master group dropdown showing "USA | Peacock Events (auto-sync OFF)" with a warning banner explaining Dispatcharr creates no master channels until auto_channel_sync is enabled](images/event_sync/2-editor-master-guidance.png)
+On **Scope**, name the rule, then pick the master group (one radio button) and
+the secondary group(s) (checkboxes) from the two group lists. Each row shows
+its provider, its **live** auto-sync status and its stream count, and flags a
+mismatch immediately: a master with auto-sync OFF, or a secondary with it still
+ON, gets a warning with a **Fix: turn auto-sync ON/OFF for …** button right
+under the row:
+
+![Create Event Sync Rule editor, Scope step: the Master group list with "Example PPV Events" selected, its "Auto-sync OFF" badge flagged, and a warning under the row explaining that a master needs auto-sync ON so Dispatcharr owns the channels, with a Fix button; the right-hand panel shows the rule summary and a disabled Preview matches button](images/event_sync/2-editor-master-guidance.png)
 
 Fix any warning here before moving on. The same checks re-run as
 [pre-flight](#pre-flight-checks) on every preview.
 
-Both dropdowns list only groups **enabled** on their M3U/provider account by
+Both group lists show only groups **enabled** on their M3U/provider account by
 default. A real instance can have hundreds of groups, and most are not
 relevant to this rule. Check **Show all groups** above the pickers to reveal
 disabled groups too (useful for a temporarily-disabled group, or one with no
@@ -153,23 +163,30 @@ selection.
 
 ### 5. Keep the shipped default pattern
 
-The **Parse patterns** section ships with the two built-in patterns
-pre-selected (`slot-title-day-first-date`, `slot-title-month-first-date`).
-These cover the most common live-stream shape: optional two-digit slot
-prefix, title, `@ <date> <time>`. Most rules never need a custom
+On the **Matching** step, the **Parse patterns** section ships with the three
+built-in patterns pre-selected (`slot-title-day-first-date`,
+`slot-title-month-first-date`, `slot-title-numeric-date`). These cover the
+most common live-stream shapes: optional two-digit slot prefix, title,
+`@ <date> <time>`. Most rules never need a custom
 regex. See the [pattern cookbook](#pattern-cookbook) below if your
 provider's names don't fit.
 
 ### 6. Use Test Patterns
 
-Before trusting a pattern selection, expand **Test patterns against sample
-names**, paste (or fetch live) sample stream names from your groups, and
-run the test. It shows exactly what title / date / time each pattern
+Before trusting a pattern selection, still on the **Matching** step, expand
+**Test patterns against sample names**, paste (or fetch live) sample stream
+names from your groups, and click **Test patterns**. It shows one table per
+selected pattern, with exactly what title / date / time each pattern
 extracts per name, using the *same* server-side extraction machinery the
 matcher uses at preview time, so a green row here is a green row in the
 preview, not a guess:
 
-![Test Patterns table showing raw names against Title/Date/Time columns and a Parse status column: several "Fubo Sports Network NN :" placeholder rows flagged "Incomplete date/time" next to one fully "Parsed" row](images/event_sync/3-test-patterns.png)
+![Matching step with the "Test patterns against sample names" panel open: the "Title @ Month-first date (built-in)" table lists raw names against Title, Date and Time columns and a Parse status column; the two month-first names show "Parsed" while a day-first name shows "Incomplete date/time"](images/event_sync/3-test-patterns.png)
+
+Each table tests one pattern against every sample, so a name written in
+another pattern's date shape is flagged in this table and parsed in that
+pattern's own. What matters is that every real name is **Parsed** by at least
+one selected pattern.
 
 A row flagged **Incomplete date/time** means Event Sync will never guess
 that name's start time. It will show up as a `parse_failed` stream in
@@ -186,10 +203,15 @@ is a real calendar date before it ever compares times.
 
 ### 7. Read the Preview
 
-Click **Preview matches**. The response is a zero-write dry run against
-live Dispatcharr data:
+Click **Preview matches** (in the right-hand panel; it is available from every
+step, and the **Review** step shows the full detail rather than just the
+summary line). The response is a zero-write dry run against live Dispatcharr
+data:
 
-![Event Sync preview: a pre-flight warning banner for a master group with auto-sync OFF, a summary line "0 would attach, 0 ambiguous (skipped), 11 unmatched, 55 parse failures · 0 master channels", and per-stream match cards](images/event_sync/4-preview-summary.png)
+![Review step with the preview run: the right-hand panel shows the summary line "3 would attach, 1 ambiguous (skipped), 3 unmatched, 7 parse failures · 6 master channels" followed by the first match card, a secondary stream with the master channel it would attach to](images/event_sync/4-preview-summary.png)
+
+Change a setting after running a preview and the panel marks the result
+"Settings changed — re-run" until you run it again.
 
 Read it top to bottom:
 
@@ -210,11 +232,13 @@ it with a **manual pipeline Run**. See
 [Running the attach path](#running-the-attach-path-phase-1b). Preview
 itself never writes; the attach only happens on a run you trigger.
 
-Saved Event Sync rules carry a badge in the rule list. Their per-rule
-**Run** / **Dry Run** icons remain hidden in this phase (execute them via
-the pipeline-level manual Run, or the single-rule run API):
+Saved Event Sync rules carry a badge in the rule list. Like every rule, they
+have per-rule **Run** (play) and **Test** (eye, dry run) icons in the Actions
+column. Test is a dry run; Run attaches streams, so it asks you to confirm
+first. (You can also run the rule from the pipeline-level manual Run, or the
+single-rule run API.)
 
-![Channel Pipeline rule list showing a "Live Events (multi-provider)" rule with an "Event Sync" badge, and no play/eye/dry-run icons in its Actions column (only edit, duplicate, delete)](images/event_sync/7-rule-list-badge.png)
+![Channel Pipeline rule list showing a "Live Events (multi-provider)" rule with an "Event Sync" badge and the same Run, Test, enable/disable, edit, duplicate and delete icons in its Actions column as the standard rules](images/event_sync/7-rule-list-badge.png)
 
 ## Pattern cookbook
 
@@ -264,8 +288,8 @@ Peacock 14: Mercury vs. Aces @ 11 Jul 06:00 PM ET
 
 Parses to title `Mercury vs. Aces`, start `11 Jul 06:00 PM ET`. This is
 the **`slot-title-day-first-date`** built-in, also pre-selected by
-default; the two built-ins run in order and the first complete match
-wins, so most rules can leave both on and cover both date shapes without
+default; the built-ins run in order and the first complete match
+wins, so most rules can leave them all on and cover every date shape without
 any per-provider configuration.
 
 ```
@@ -759,7 +783,7 @@ report the current state.
    cookbook](#pattern-cookbook) and verify with [Test
    Patterns](#6-use-test-patterns) before assuming the matcher is broken:
 
-   ![Parse failures panel listing "NFL Game Pass" and "CA | Fubo Sports Network" groups with per-name bullet lists and a (no_parsed_time) reason tag next to each group heading](images/event_sync/6-parse-failure-panel.png)
+   ![Parse failures panel listing the "Sample Network Events" and "Demo Cable Events" groups with per-name bullet lists and a (no_parsed_time) reason tag next to each group heading](images/event_sync/6-parse-failure-panel.png)
 
 ### Events missing entirely (master-as-ceiling)
 
@@ -772,7 +796,7 @@ Dispatcharr does, from the master group. Every preview reports these
 streams explicitly in the **unmatched secondary streams** list so you
 have visibility into how much coverage you're losing:
 
-![Unmatched secondary streams table: stream name, provider, parsed title, parsed start, and a "Best candidate: None in time window" column for each row](images/event_sync/5-unmatched-parse-failures.png)
+![Unmatched secondary streams table in the Review step's preview panel: stream name and provider columns visible, with the parsed title, parsed start and "Best candidate" columns reachable by scrolling the table sideways, followed by the start of the Parse failures section](images/event_sync/5-unmatched-parse-failures.png)
 
 If this list is large and consistently the same events, you have two
 options: pick a different (broader) master group, or opt into
