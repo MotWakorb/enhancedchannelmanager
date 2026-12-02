@@ -12,8 +12,11 @@
 > config fields/helpers, the consent UI, and the OAuth-only tests were deleted.
 > The security-critical `looks_like_jwt` no-fail-cascade guard was kept (it still
 > rejects JWT-shaped Bearers so they can never reach the static-key compare). This
-> ADR is **retained for decision history** only. The supported MCP authentication
-> method is the static `?api_key=` path. See the Revision History entry for
+> ADR is **retained for decision history** only. Its references to a static
+> `?api_key=` query-string path are historical: the MCP server now rejects
+> `?api_key=` with a 400, and the only supported method is the static
+> `Authorization: Bearer <mcp_api_key>` header (see
+> `docs/user_guide/integrations/mcp.md`). See the Revision History entry for
 > 2026-05-21 (`9axgc`) and `docs/security/threat_model_mcp_oauth.md`
 > (also marked Superseded).
 

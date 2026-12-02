@@ -1044,7 +1044,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "4b95f36f62157a27fa7a21ad71c910a0b12e201ac9066cfd9ae68fbd9b87d6ed",
+      "sha256": "af2f0e57996e08ea2efec595b155fb62b71e275c28b5f90f90470f7c39e29c16",
       "type": "file"
     },
     {
@@ -1194,7 +1194,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "11b1454ecfda7c6337a90a838451cee29f160f0f042d416b297f817aba9ee7a6",
+      "sha256": "498ec018306cfcd6f79f648cee52dde424fd7c1177d9ec88b66271b39d28f9bb",
       "type": "file"
     },
     {
@@ -1902,7 +1902,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "c940b582a2a8adbd108ec9d36cc488899e4f68a9c3637697aebc21e8429ce106",
+      "sha256": "b7d010f7928929a2fcf6cee8ffa616c8e25518393be35d05f25db9e7032457d3",
       "type": "file"
     },
     {
@@ -8852,5 +8852,21 @@
     "previous_manifest_sha256": "ef443cfb723c8a3111d4534f45e70c96c399e39dca8e5d811427c554dd8f5d27",
     "scope": "Getting Started, Normalization and Operator Workspace user guide screenshots recaptured against the current UI (enhancedchannelmanager-gk4d0): the images, the docs pages, the e2e capture specs and fixture, the root package.json capture scripts and the CHANGELOG are all outside the inventoried trees (backend, frontend, mcp-server); only the three version touchpoints move, and nothing is added.",
     "version": "0.18.2-0142"
+  },
+  "docs_node_and_auth_banner_update": {
+    "added_files": [],
+    "base_commit": "fb770f9af63ae524a0692fe4ba9fc668bf15150f",
+    "beads": [
+      "enhancedchannelmanager-wf6dq.6",
+      "enhancedchannelmanager-04c0u.12"
+    ],
+    "changed_files": {
+      "backend/main.py": "4b95f36f62157a27fa7a21ad71c910a0b12e201ac9066cfd9ae68fbd9b87d6ed",
+      "backend/routers/backup.py": "11b1454ecfda7c6337a90a838451cee29f160f0f042d416b297f817aba9ee7a6",
+      "frontend/package.json": "c940b582a2a8adbd108ec9d36cc488899e4f68a9c3637697aebc21e8429ce106"
+    },
+    "previous_manifest_sha256": "879cf3434b40be5406265a237d4c3f9cf495d2f53db0a396c1ccdcd5b45ca264",
+    "scope": "Developer docs Node v22.22.2 pointers (enhancedchannelmanager-wf6dq.6) and the retired-OAuth banners marked historical with Bearer guidance (enhancedchannelmanager-04c0u.12): both are documentation (docs/shipping.md, scripts/worktree-bootstrap.sh hint, the MCP OAuth threat model and ADR-009) outside the inventoried trees (backend, frontend, mcp-server); only the three version touchpoints move, and nothing is added.",
+    "version": "0.18.2-0143"
   }
 }

@@ -358,7 +358,7 @@ of `npm run`:
 You also need `node` on `PATH`. The correct fnm path on this system is:
 
 ```bash
-export PATH="$HOME/.local/share/fnm/node-versions/v24.13.0/installation/bin:./frontend/node_modules/.bin:$PATH"
+export PATH="$HOME/.local/share/fnm/node-versions/v22.22.2/installation/bin:./frontend/node_modules/.bin:$PATH"
 ```
 
 Note: the fnm root is `$HOME/.local/share/fnm/` (NOT `$HOME/.fnm/`, which does
