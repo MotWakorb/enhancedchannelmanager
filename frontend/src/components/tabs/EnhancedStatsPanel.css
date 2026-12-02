@@ -376,7 +376,7 @@
 }
 
 .enhanced-stats-panel .error-state {
-  color: #f87171;
+  color: var(--danger-text);
 }
 
 /* Responsive */
