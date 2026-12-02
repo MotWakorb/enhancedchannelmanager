@@ -413,3 +413,38 @@ async def test_main_process_never_forwards():
     call_next.assert_awaited_once()
     http_client.request.assert_not_awaited()
     assert result == "LOCAL"
+
+
+# Bead hjtln.28 (part 1): POST /run-selected runs the same pipeline as the
+# forwarded /run, and takes part in the in-process revert/run mutex (bead
+# hjtln.26). Served by the HTTPS process, a run started there would not see
+# a rollback in flight in main, and the reverse.
+_RUN_SELECTED = ["/api/channel-pipeline/run-selected", "/api/auto-creation/run-selected"]
+
+
+@pytest.mark.parametrize("path", _RUN_SELECTED)
+def test_run_selected_is_forwarded_on_both_mounts(path):
+    assert _should_forward("POST", path)
+    assert not _should_forward("GET", path)
+    assert not _should_forward("POST", path + "/x")
+    assert not _should_forward("POST", "/prefix" + path)
+
+
+@pytest.mark.parametrize("path", _RUN_SELECTED)
+@pytest.mark.asyncio
+async def test_run_selected_runs_in_main_and_its_409_is_relayed(path):
+    detail = b'{"detail":"Refused: a rollback is in progress"}'
+    factory, http_client = _fake_httpx(status=409, content=detail)
+    call_next = AsyncMock()  # the local handler must NOT start a run here
+
+    with patch("tls.https_server.is_https_subprocess", return_value=True), \
+         patch("config.get_http_port", return_value=6100), \
+         patch("tls.subprocess_proxy.httpx.AsyncClient", factory):
+        resp = await subprocess_proxy_middleware(_request("POST", path), call_next)
+
+    call_next.assert_not_awaited()
+    assert http_client.request.await_args.args[0] == "POST"
+    assert http_client.request.await_args.args[1] == f"http://127.0.0.1:6100{path}"
+    assert http_client.request.await_args.kwargs["content"] == b'{"x":1}'
+    assert resp.status_code == 409
+    assert resp.body == detail

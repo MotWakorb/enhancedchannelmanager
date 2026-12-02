@@ -50,7 +50,8 @@ logger = logging.getLogger(__name__)
 # per-effective-group lock is authoritative and the scheduler runs):
 #   - the M3U group-settings save (cascade + instant reconcile)
 #   - the single-account M3U refresh (spawns the post-refresh poll -> full sweep)
-#   - the Channel Pipeline run endpoints (an assign_channel_profile action)
+#   - the Channel Pipeline run endpoints, /run-selected included (an
+#     assign_channel_profile action; the in-process revert/run mutex)
 #   - the Channel Pipeline planned run, prepare and commit (the plan store and
 #     the planned-run lock are in-process; bead hjtln.27)
 #   - the Channel Pipeline rollback / restore-snapshot endpoints (the
@@ -75,6 +76,11 @@ _FORWARD_ALLOWLIST = [
     ("POST", re.compile(r"^/api/channel-pipeline/rules/[^/]+/run$")),
     ("POST", re.compile(r"^/api/auto-creation/run$")),
     ("POST", re.compile(r"^/api/auto-creation/rules/[^/]+/run$")),
+    # /run-selected runs the same pipeline as /run (bead hjtln.28), and every
+    # run takes part in the in-process revert/run mutex (_RUNS_IN_FLIGHT in
+    # channel_pipeline_engine, bead hjtln.26): served here, a run would not
+    # see a rollback in flight in main, nor a rollback here a run there.
+    ("POST", re.compile(r"^/api/(?:channel-pipeline|auto-creation)/run-selected$")),
     # The planned run (bead hjtln.27): prepare stores its plan in the
     # in-memory mutation_plan_store, and commit consumes it under
     # _MCP_PLANNED_RUN_LOCK and refuses while _COMPENSATION_TASKS is busy.
