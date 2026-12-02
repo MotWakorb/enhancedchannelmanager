@@ -228,6 +228,12 @@ In **Settings > Maintenance > Stream Probing**, two thresholds decide the
 
 Changing either threshold re-classifies every sampled stream immediately.
 
+An unstable stream that sinks off the lead is not forgotten: Playback Probe
+retests a channel's other streams that have a sample or a failed start once
+their last attempt is older than the task's **Retest After (days)** (default
+7), so a source that recovers can rise again. A complete sample clears the
+failed-start count.
+
 - **Deprioritize Unstable Streams** (off by default): in Priority mode, move
   unstable streams below working streams when Deprioritize Failed Streams is
   on; drag **Unstable Playback** in the category order to choose where they

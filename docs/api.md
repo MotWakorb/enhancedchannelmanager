@@ -1312,8 +1312,8 @@ Operator team-alias dictionary for the Event Sync matcher's team-token layer (be
 | `GET /api/stream-stats/probe/progress` | Get probe progress |
 | `GET /api/stream-stats/probe/results` | Get results of last probe-all operation |
 | `GET /api/stream-stats/probe/history` | Get probe run history |
-| `POST /api/stream-stats/probe/cancel` | Cancel running probe |
-| `POST /api/stream-stats/probe/reset` | Force reset stuck probe state |
+| `POST /api/stream-stats/probe/cancel` | Cancel the running probe, Black Screen Scan or Playback Probe (both tasks own the prober while they run) |
+| `POST /api/stream-stats/probe/reset` | Force reset stuck probe state. A running Black Screen Scan or Playback Probe stops; no new probe starts until it has |
 | `POST /api/stream-stats/dismiss` | Dismiss probe failures for streams |
 | `GET /api/stream-stats/dismissed` | Get list of dismissed stream IDs |
 | `POST /api/stream-stats/clear` | Clear probe stats for specific streams |
