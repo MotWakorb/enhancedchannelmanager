@@ -258,6 +258,16 @@ describe('AlertMethodModal', () => {
       expect(api.testDiscordWebhook).not.toHaveBeenCalled();
     });
 
+    it('sends no config for an ntfy destination', async () => {
+      renderModal(makeMethod({ name: 'Phone', method_type: 'ntfy', config: { server_url: 'https://ntfy.sh', topic: '********' } }));
+
+      fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+
+      await waitFor(() => expect(api.updateAlertMethod).toHaveBeenCalled());
+      const [, payload] = vi.mocked(api.updateAlertMethod).mock.calls[0];
+      expect(payload).not.toHaveProperty('config');
+    });
+
     it('will not test a half-typed Telegram pair', () => {
       renderModal(makeMethod({ method_type: 'telegram', config: { bot_token: '********', chat_id: '********' } }));
 
@@ -267,6 +277,124 @@ describe('AlertMethodModal', () => {
       expect(api.testTelegramBot).not.toHaveBeenCalled();
       expect(api.testAlertMethod).not.toHaveBeenCalled();
       expect(mockError).toHaveBeenCalledWith(expect.stringMatching(/Enter both/), 'Alert Methods');
+    });
+  });
+
+  describe('generic webhook', () => {
+    const HOOK = 'https://hooks.example.com/api/webhook/abc';
+
+    function webhookMethod(config: Record<string, unknown> = {}): api.AlertMethod {
+      return makeMethod({
+        name: 'Home Assistant',
+        method_type: 'webhook',
+        config: { webhook_url: '********', headers: { Authorization: '********' }, timeout_seconds: 10, ...config },
+      });
+    }
+
+    it('adds a webhook with headers and a timeout', async () => {
+      renderModal(null);
+
+      fireEvent.change(screen.getByLabelText('Type'), { target: { value: 'webhook' } });
+      fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'n8n' } });
+      fireEvent.change(screen.getByLabelText('Webhook URL'), { target: { value: HOOK } });
+      fireEvent.click(screen.getByRole('button', { name: /Add header/ }));
+      fireEvent.change(screen.getByLabelText('Header 1 name'), { target: { value: 'Authorization' } });
+      fireEvent.change(screen.getByLabelText('Header 1 value'), { target: { value: 'Bearer s3cret' } });
+      fireEvent.change(screen.getByLabelText('Timeout (seconds)'), { target: { value: '5' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Add destination' }));
+
+      await waitFor(() => expect(api.createAlertMethod).toHaveBeenCalledWith(expect.objectContaining({
+        name: 'n8n',
+        method_type: 'webhook',
+        config: { webhook_url: HOOK, headers: { Authorization: 'Bearer s3cret' }, timeout_seconds: 5 },
+      })));
+    });
+
+    it('masks header values: the edit form lists names but never holds a value', async () => {
+      renderModal(webhookMethod());
+
+      expect(screen.getByLabelText('Webhook URL')).toHaveValue('');
+      expect(screen.getByLabelText('Header 1 name')).toHaveValue('Authorization');
+      const value = screen.getByLabelText('Header 1 value');
+      expect(value).toHaveValue('');
+      expect(value).toHaveAttribute('type', 'password');
+      expect(value).toHaveAttribute('placeholder', 'Saved — leave blank to keep');
+
+      fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+
+      await waitFor(() => expect(api.updateAlertMethod).toHaveBeenCalledWith(7, expect.objectContaining({
+        config: { webhook_url: '********', headers: { Authorization: '********' }, timeout_seconds: 10 },
+      })));
+    });
+
+    it('removes a header row', async () => {
+      renderModal(webhookMethod());
+
+      fireEvent.click(screen.getByRole('button', { name: 'Remove header 1' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+
+      await waitFor(() => expect(api.updateAlertMethod).toHaveBeenCalledWith(7, expect.objectContaining({
+        config: { webhook_url: '********', headers: {}, timeout_seconds: 10 },
+      })));
+    });
+
+    it('asks for saved header values again when the URL changes', () => {
+      renderModal(webhookMethod());
+
+      fireEvent.change(screen.getByLabelText('Webhook URL'), { target: { value: 'https://other.example.com/x' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+
+      expect(api.updateAlertMethod).not.toHaveBeenCalled();
+      expect(mockError).toHaveBeenCalledWith(expect.stringMatching(/type the header values again/), 'Alert Methods');
+    });
+
+    it.each([
+      ['ftp://hooks.example.com/x', /http:\/\/ or https:\/\//],
+      ['https://user:pw@hooks.example.com/x', /credentials/],
+      ['not a url', /http:\/\/ or https:\/\//],
+    ])('refuses the URL %s', (url, message) => {
+      renderModal(null);
+
+      fireEvent.change(screen.getByLabelText('Type'), { target: { value: 'webhook' } });
+      fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'x' } });
+      fireEvent.change(screen.getByLabelText('Webhook URL'), { target: { value: url } });
+      fireEvent.click(screen.getByRole('button', { name: 'Add destination' }));
+
+      expect(api.createAlertMethod).not.toHaveBeenCalled();
+      expect(mockError).toHaveBeenCalledWith(expect.stringMatching(message), 'Alert Methods');
+    });
+
+    it('refuses headers on a plain http URL and framing headers', () => {
+      renderModal(null);
+
+      fireEvent.change(screen.getByLabelText('Type'), { target: { value: 'webhook' } });
+      fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'x' } });
+      fireEvent.change(screen.getByLabelText('Webhook URL'), { target: { value: 'http://ha.local:8123/api/webhook/x' } });
+      fireEvent.click(screen.getByRole('button', { name: /Add header/ }));
+      fireEvent.change(screen.getByLabelText('Header 1 name'), { target: { value: 'X-Token' } });
+      fireEvent.change(screen.getByLabelText('Header 1 value'), { target: { value: 'v' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Add destination' }));
+      expect(mockError).toHaveBeenLastCalledWith(expect.stringMatching(/https/), 'Alert Methods');
+
+      fireEvent.change(screen.getByLabelText('Webhook URL'), { target: { value: HOOK } });
+      fireEvent.change(screen.getByLabelText('Header 1 name'), { target: { value: 'Host' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Add destination' }));
+      expect(mockError).toHaveBeenLastCalledWith(expect.stringMatching(/cannot be set/), 'Alert Methods');
+      expect(api.createAlertMethod).not.toHaveBeenCalled();
+    });
+
+    it('tests the saved webhook, and asks to save typed changes first', async () => {
+      vi.mocked(api.testAlertMethod).mockResolvedValue({ success: true, message: 'Test alert delivered' });
+      renderModal(webhookMethod());
+
+      fireEvent.click(screen.getByRole('button', { name: /Send test/ }));
+      await waitFor(() => expect(api.testAlertMethod).toHaveBeenCalledWith(7));
+
+      fireEvent.change(screen.getByLabelText('Webhook URL'), { target: { value: HOOK } });
+      fireEvent.change(screen.getByLabelText('Header 1 value'), { target: { value: 'Bearer new' } });
+      fireEvent.click(screen.getByRole('button', { name: /Send test/ }));
+      expect(api.testAlertMethod).toHaveBeenCalledTimes(1);
+      expect(mockError).toHaveBeenCalledWith(expect.stringMatching(/Save your changes/), 'Alert Methods');
     });
   });
 });
