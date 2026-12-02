@@ -116,6 +116,18 @@ NEGATIVES = [
     "GET /output/m3u/default returned 500",
     "GET /api/v1/m3u/accounts returned 500",
     "playlist live/stream m3u/ entries: 12",
+    # A literal slash after the pair is a path separator, not part of a
+    # password, so a non-numeric segment there still keeps the pair.
+    "GET /live/news/sports/today/1 returned 404",
+    # A ``?`` or ``#`` inside the would-be pair ends the path (S24-5 M9).
+    "GET /live/abc?ref=x/y/1 returned 404",
+    "GET /live/abc#frag/y/1 returned 404",
+    "GET /live/abc/def?ref=x/1 returned 404",
+    # ``/m3u/<segment>`` that is not the last path segment (S24-5 M8).
+    "GET /m3u/abc/def returned 404",
+    # A fully encoded inner path with no id: the encoded-slash password
+    # extension only applies when the path around it uses literal slashes.
+    "url=http%3A%2F%2Fprov%2Flive%2Fnews%2Fsports%2Ftoday",
 ]
 
 
@@ -135,11 +147,124 @@ _STORED_RULE_MASKS = frozenset(
         "GET /live/abc/def returned 404",
         "GET /live/news/sports/today returned 404",
         "GET /movie/details/cast/top returned 404",
+        "GET /live/news/sports/today/1 returned 404",
+        "GET /live/abc?ref=x/y/1 returned 404",
+        "GET /live/abc#frag/y/1 returned 404",
+        "GET /live/abc/def?ref=x/1 returned 404",
     }
 )
 
 
-_ADVERSARIAL_UNITS = ["/", "a/", "%2F", "live/", ":", "live%2F", "m3u/", "/live/a/b/"]
+# ---------------------------------------------------------------------------
+# Review round 1 (S24-1, S24-2, S24-3, S24-5).
+# ---------------------------------------------------------------------------
+
+def _assert_masked_everywhere(text, *secrets):
+    for out in (
+        redact_log_diagnostic(text),
+        redact_exception_text(Exception(text)),
+        redact_stored_credentials(text),
+    ):
+        for secret in secrets:
+            assert secret not in out, out
+
+
+# S24-1: punctuation after the id (a URL quoted in prose) ended the match.
+PUNCTUATED = {
+    "colon-scheme": f"Could not fetch http://prov.example:8080/live/{USER}/{PW}/123.ts: connection refused",
+    "colon-schemeless": f"prov.example/live/{USER}/{PW}/123: timeout",
+    "period-relative": f"Redirected to /live/{USER}/{PW}/123.ts.",
+    "parens": f"(http://prov.example/hls/{USER}/{PW}/123)",
+    "brackets": f"[http://prov.example/live/{USER}/{PW}/123.ts]",
+    "comma": f"tried http://prov.example/live/{USER}/{PW}/123.ts, giving up",
+    "encoded-comma": f"url=http%3A%2F%2Fprov%2Flive%2F{USER}%2F{PW}%2F1.ts%2C",
+    "dash-id": f"GET /live/{USER}/{PW}/123-1.ts",
+    "underscore-id": f"GET /live/{USER}/{PW}/123_1.ts",
+    "double-ext": f"GET /live/{USER}/{PW}/123.ts.tmp",
+    "encoded-query-id": f"GET /live/{USER}/{PW}/123%3Fx",
+}
+
+
+@pytest.mark.parametrize("text", PUNCTUATED.values(), ids=PUNCTUATED.keys())
+def test_punctuation_after_the_id_does_not_defeat_the_rule(text):
+    _assert_masked_everywhere(text, USER, PW)
+
+
+@pytest.mark.parametrize("punct", [": ", ",", ".", ")", "]"])
+def test_url_followed_by_punctuation_keeps_the_rest(punct):
+    lead = {")": "(", "]": "["}.get(punct, "")
+    text = f"at {lead}http://prov.example/live/{USER}/{PW}/123.ts{punct} end"
+    out = redact_log_diagnostic(text)
+    assert USER not in out and PW not in out
+    assert out.endswith(f"/123.ts{punct} end")
+
+
+# S24-2: ``&`` is ordinary in a path; an encoded slash can sit in a password.
+def test_ampersand_in_password_is_masked():
+    _assert_masked_everywhere("prov.example/live/USERX/PA&SSY/123.ts", "USERX", "PA&SSY", "SSY")
+
+
+def test_encoded_slash_in_password_is_masked():
+    _assert_masked_everywhere("GET http://prov.example/live/USERX/PA%2FSSY/123.ts", "USERX", "SSY")
+    _assert_masked_everywhere("prov.example/live/USERX/PA%2FSSY/123.ts", "USERX", "SSY")
+
+
+# S24-3: empty segments, short playlist forms, trailing slash on /m3u/.
+@pytest.mark.parametrize(
+    "text",
+    [
+        f"GET /live//{USER}/{PW}/1.ts",
+        f"GET /live/{USER}//{PW}/1.ts",
+        f"GET http://prov.example/playlist/{USER}/{PW}",
+        f"GET /playlist/{USER}/{PW}?output=ts",
+    ],
+    ids=["empty-before-user", "empty-before-pass", "playlist-no-type", "playlist-query"],
+)
+def test_cheap_shape_variants_are_masked(text):
+    _assert_masked_everywhere(text, USER, PW)
+
+
+def test_m3u_token_with_trailing_slash_is_masked():
+    _assert_masked_everywhere(f"GET http://prov.example/m3u/{PW}/", PW)
+    assert redact_log_diagnostic(f"GET /m3u/{PW}/ failed") == "GET /m3u/***REDACTED***/ failed"
+
+
+def test_playlist_query_keeps_the_query():
+    assert (
+        redact_log_diagnostic(f"GET /playlist/{USER}/{PW}?output=ts")
+        == "GET /playlist/***REDACTED***/***REDACTED***?output=ts"
+    )
+
+
+# S24-5: tests that pin specific mutants.
+@pytest.mark.parametrize(
+    "text, secret",
+    [("GET /live/user/REALPASS9/1 failed", "REALPASS9"), ("GET /live/REALUSER9/pass/1 failed", "REALUSER9")],
+    ids=["user-blanked-pass-real", "user-real-pass-blanked"],
+)
+def test_half_blanked_pair_is_still_masked(text, secret):
+    out = redact_log_diagnostic(text)
+    assert secret not in out
+    assert out == "GET /live/***REDACTED***/***REDACTED***/1 failed"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        f"GET /LIVE/{USER}/{PW}/1",
+        f"GET /Live/{USER}/{PW}/1.ts",
+        f"url=http%3a%2f%2fprov%2flive%2f{USER}%2f{PW}%2f1.ts",
+    ],
+    ids=["upper-kind", "mixed-kind", "lowercase-encoded-separators"],
+)
+def test_case_variants_are_masked(text):
+    _assert_masked_everywhere(text, USER, PW)
+
+
+_ADVERSARIAL_UNITS = [
+    "/", "a/", "%2F", "live/", ":", "live%2F", "m3u/", "/live/a/b/",
+    "playlist/a/b/", "live//", "/live/a/b%2Fc/", "/live/a/b/1/", "m3u//",
+]
 
 
 @pytest.mark.parametrize("unit", _ADVERSARIAL_UNITS)
