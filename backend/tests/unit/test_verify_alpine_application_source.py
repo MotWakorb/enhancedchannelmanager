@@ -369,10 +369,58 @@ PROBE_ACCURACY_AND_MUTEX_CHANGED_FILES = frozenset(
 )
 
 
+DOCS_NODE_AND_AUTH_BANNER_CHANGED_FILES = frozenset(VERSION_TOUCHPOINTS)
+
+
+def _before_docs_node_and_auth_banner(manifest):
+    key = "docs_node_and_auth_banner_update"
+    update = manifest[key]
+    assert update["base_commit"] == "fb770f9af63ae524a0692fe4ba9fc668bf15150f"
+    assert update["beads"] == [
+        "enhancedchannelmanager-wf6dq.6",
+        "enhancedchannelmanager-04c0u.12",
+    ]
+    assert update["version"] == "0.18.2-0143"
+    assert update["previous_manifest_sha256"] == (
+        "879cf3434b40be5406265a237d4c3f9cf495d2f53db0a396c1ccdcd5b45ca264"
+    )
+    assert update["added_files"] == []
+    assert set(update["changed_files"]) == DOCS_NODE_AND_AUTH_BANNER_CHANGED_FILES
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        if row["path"] in update["added_files"]:
+            continue
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1164
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_docs_node_and_auth_banner_update_preserves_exact_prior_manifest(verifier):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_docs_node_and_auth_banner(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert (
+        result["docs_node_and_auth_banner_update"]
+        == manifest["docs_node_and_auth_banner_update"]
+    )
+
+
 DOCS_SCREENSHOTS_CHANGED_FILES = frozenset(VERSION_TOUCHPOINTS)
 
 
 def _before_docs_screenshots(manifest):
+    manifest = _before_docs_node_and_auth_banner(manifest)
     key = "docs_screenshots_update"
     update = manifest[key]
     assert update["base_commit"] == "fd125aeeb01aba51b92a924adbf67abeee2fd651"
