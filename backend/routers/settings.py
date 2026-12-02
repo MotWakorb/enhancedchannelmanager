@@ -10,7 +10,7 @@ from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy.orm import Session
-from urllib.parse import urlparse, urlsplit, urlunparse
+from urllib.parse import urlparse, urlunparse
 
 import journal
 import journal_residue
@@ -60,15 +60,14 @@ from plex_client import PlexClient
 from media_connection_errors import media_connection_error, redact_media_diagnostic
 from cache import get_cache
 from database import get_session
-from discord_markdown import no_mentions
+from discord_markdown import discord_body_for_log, no_mentions
 from log_utils import (
     get_persistent_log_policy,
     redact_exception,
     redact_exception_text,
-    redact_log_diagnostic,
     redact_stored_credentials,
 )
-from obfuscate import redact_url_credentials, scrub_credential_values
+from obfuscate import redact_url_credentials
 from profile_recovery import recovery_destination
 from notification_validation import (
     TELEGRAM_BOT_TOKEN_ERROR,
@@ -1833,57 +1832,6 @@ You can now use email features like M3U Digest reports.
         return {"success": False, "message": "Unexpected error during SMTP test"}
 
 
-# How much of a failed Discord response body the log keeps (f88y3.21).
-_DISCORD_BODY_LOG_CHARS = 300
-# Input cut before the scrub, so a hostile body cannot make it expensive. Far
-# past the log cap, so nothing cut here could reach the logged head.
-_DISCORD_BODY_SCRUB_CHARS = 16000
-
-
-# Discord's webhook suffixes (``/api/webhooks/<id>/<token>/slack``); the
-# literal words are not secret and are left so prose using them stays readable.
-_DISCORD_WEBHOOK_SUFFIXES = frozenset({"slack", "github"})
-
-
-def _discord_webhook_secrets(webhook_url: str) -> frozenset:
-    """The path segments after ``/api/webhooks/<id>/`` that may be the token.
-
-    Every segment after the id is taken, not just the last one: the validator
-    accepts ``/<token>/slack`` and ``/<token>/github``, where the token is not
-    last (review S21-2). The id is not secret and is kept; segments under four
-    characters are left to the structural rules by ``scrub_credential_values``.
-    """
-    segments = [s for s in urlsplit(webhook_url).path.split("/") if s]
-    try:
-        start = segments.index("webhooks") + 2  # skip "webhooks" and the id
-    except ValueError:
-        return frozenset()
-    return frozenset(
-        s for s in segments[start:] if s.lower() not in _DISCORD_WEBHOOK_SUFFIXES
-    )
-
-
-def _discord_body_for_log(text: str, webhook_url: str) -> str:
-    """A failed Discord response body, safe and short enough to log.
-
-    The body is upstream output: it can echo the webhook token (which is not
-    registered, since the URL is unsaved) or anything else. The token, in any
-    encoding, is swept first, then the shared log scrub runs (URLs, IPs,
-    registered values), line breaks are flattened, and the result is capped
-    at ``_DISCORD_BODY_LOG_CHARS``. Fails closed (enhancedchannelmanager-f88y3.21).
-    """
-    try:
-        body = (text or "")[:_DISCORD_BODY_SCRUB_CHARS]
-        body = scrub_credential_values(body, secrets=_discord_webhook_secrets(webhook_url))
-        body = redact_log_diagnostic(body)
-        body = " ".join(body.split())
-        if len(body) > _DISCORD_BODY_LOG_CHARS:
-            body = body[:_DISCORD_BODY_LOG_CHARS] + "..."
-        return body
-    except Exception:  # noqa: BLE001 - a log helper must not leak or raise
-        return "(body unavailable)"
-
-
 @router.post("/test-discord")
 async def test_discord_webhook(
     request: DiscordTestRequest,
@@ -1937,7 +1885,7 @@ async def test_discord_webhook(
                     text = await response.text()
                     logger.error(
                         "[SETTINGS-TEST] Discord test failed: %s - %s",
-                        response.status, _discord_body_for_log(text, webhook_url),
+                        response.status, discord_body_for_log(text, webhook_url),
                     )
                     return {"success": False, "message": f"Discord returned error: {response.status}"}
 

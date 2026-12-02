@@ -66,6 +66,7 @@ from datetime import datetime, timezone
 
 import httpx
 
+from log_utils import redact_exception_text
 from media_connection_errors import redact_media_diagnostic
 
 logger = logging.getLogger(__name__)
@@ -339,7 +340,7 @@ class PlexClient:
                 # multi-DVR operators.
                 logger.warning(
                     "[PLEX] EPG sweep: section list failed for dvr=%s: %s",
-                    dvr_key, exc,
+                    dvr_key, redact_exception_text(exc),
                 )
                 continue
             for section_key in section_keys:
@@ -351,7 +352,7 @@ class PlexClient:
                     logger.warning(
                         "[PLEX] EPG sweep: airings failed for "
                         "dvr=%s section=%s: %s",
-                        dvr_key, section_key, exc,
+                        dvr_key, section_key, redact_exception_text(exc),
                     )
                     continue
                 for entry in entries:
@@ -385,7 +386,7 @@ class PlexClient:
             root = ET.fromstring(xml)
         except ET.ParseError as exc:
             logger.warning(
-                "[PLEX] /livetv/dvrs returned malformed XML: %s", exc,
+                "[PLEX] /livetv/dvrs returned malformed XML: %s", redact_exception_text(exc),
             )
             raise PlexClientError(
                 f"Plex /livetv/dvrs returned malformed XML: {exc}",
@@ -420,7 +421,9 @@ class PlexClient:
         try:
             root = ET.fromstring(xml)
         except ET.ParseError as exc:
-            logger.warning("[PLEX] %s returned malformed XML: %s", path, exc)
+            logger.warning(
+                "[PLEX] %s returned malformed XML: %s", path, redact_exception_text(exc),
+            )
             raise PlexClientError(
                 f"Plex {path} returned malformed XML: {exc}",
             ) from exc
@@ -588,7 +591,9 @@ def _parse_sessions_xml(xml_text: str) -> list[PlexSession]:
     try:
         root = ET.fromstring(xml_text)
     except ET.ParseError as exc:
-        logger.warning("[PLEX] Failed to parse /status/sessions XML: %s", exc)
+        logger.warning(
+            "[PLEX] Failed to parse /status/sessions XML: %s", redact_exception_text(exc),
+        )
         raise PlexClientError(f"Plex /status/sessions returned malformed XML: {exc}") from exc
 
     sessions: list[PlexSession] = []
@@ -680,7 +685,7 @@ def _parse_epg_xml(xml_text: str) -> list[PlexEpgEntry]:
         root = ET.fromstring(xml_text)
     except ET.ParseError as exc:
         logger.warning(
-            "[PLEX] Failed to parse EPG section XML: %s", exc,
+            "[PLEX] Failed to parse EPG section XML: %s", redact_exception_text(exc),
         )
         raise PlexClientError(
             f"Plex EPG section returned malformed XML: {exc}",

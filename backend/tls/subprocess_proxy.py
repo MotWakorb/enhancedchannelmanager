@@ -36,6 +36,7 @@ from __future__ import annotations
 
 import logging
 import re
+from urllib.parse import quote
 
 import httpx
 from starlette.requests import Request
@@ -50,37 +51,50 @@ logger = logging.getLogger(__name__)
 #   - the M3U group-settings save (cascade + instant reconcile)
 #   - the single-account M3U refresh (spawns the post-refresh poll -> full sweep)
 #   - the Channel Pipeline run endpoints (an assign_channel_profile action)
+#   - the Channel Pipeline planned run, prepare and commit (the plan store and
+#     the planned-run lock are in-process; bead hjtln.27)
 #   - the Channel Pipeline rollback / restore-snapshot endpoints (the
 #     per-execution revert claim is in-process; bead hjtln.20)
 #   - ANY task run (the task registry IS populated in the subprocess, so a
 #     subprocess run of m3u_change_monitor would sweep and channel_pipeline would
 #     write membership — with a per-process _active_tasks that can't see main's
 #     scheduled run of the same task; tasks are background work for main only)
+#
+# Every id segment is [^/]+, Starlette's own match for a {param}, never \d+.
+# FastAPI reads "+12", "12.0", "1_2", " 12" and "12 " as the int 12, so a \d+
+# segment would let those spellings run here, outside main's in-process lock
+# for that route (review DI20-7, bead f88y3.23). Over-forwarding a non-int id
+# is harmless: main answers 404/422.
 _FORWARD_ALLOWLIST = [
-    ("PATCH", re.compile(r"^/api/m3u/accounts/\d+/group-settings$")),
-    ("POST", re.compile(r"^/api/m3u/refresh/\d+$")),
+    ("PATCH", re.compile(r"^/api/m3u/accounts/[^/]+/group-settings$")),
+    ("POST", re.compile(r"^/api/m3u/refresh/[^/]+$")),
     # channel_pipeline_router is dual-mounted: the canonical /api/channel-pipeline
     # AND the deprecated alias /api/auto-creation (main.py). BOTH run the same
     # reconcile/assign-profile handler, so BOTH must be forwarded (1a).
     ("POST", re.compile(r"^/api/channel-pipeline/run$")),
-    ("POST", re.compile(r"^/api/channel-pipeline/rules/\d+/run$")),
+    ("POST", re.compile(r"^/api/channel-pipeline/rules/[^/]+/run$")),
     ("POST", re.compile(r"^/api/auto-creation/run$")),
-    ("POST", re.compile(r"^/api/auto-creation/rules/\d+/run$")),
+    ("POST", re.compile(r"^/api/auto-creation/rules/[^/]+/run$")),
+    # The planned run (bead hjtln.27): prepare stores its plan in the
+    # in-memory mutation_plan_store, and commit consumes it under
+    # _MCP_PLANNED_RUN_LOCK and refuses while _COMPENSATION_TASKS is busy.
+    # All three are per-process, so both routes run in main, where the MCP
+    # sidecar's HTTP calls run. Forward them together: a commit forwarded
+    # without its prepare could never find a plan prepared here. Main's
+    # request-timeout exemption for /run/commit (hjtln.25) also applies to
+    # this process's timeout middleware, which wraps this proxy.
+    ("POST", re.compile(r"^/api/(?:channel-pipeline|auto-creation)/run/(?:prepare|commit)$")),
     # Rollback and snapshot restore of an execution (bead hjtln.20): the
     # one-revert-per-execution claim (_REVERTS_IN_PROGRESS in
     # channel_pipeline_engine) is in-process, so every revert must run in
     # main, or an HTTPS rollback could overlap an HTTP one. Both mounts.
-    # The id segment is [^/]+, Starlette's own match for a {param}: FastAPI
-    # reads "+12", "12.0", "1_2" and " 12" as the int 12, and \d+ would let
-    # those run here against this process's claim set (review DI20-7).
-    # Over-forwarding a non-int id is harmless: main answers 404/422.
     ("POST", re.compile(r"^/api/channel-pipeline/executions/[^/]+/(?:rollback|restore-snapshot)$")),
     ("POST", re.compile(r"^/api/auto-creation/executions/[^/]+/(?:rollback|restore-snapshot)$")),
     # Task run AND cancel — both must hit the SAME (main) engine, else a
     # forwarded run cannot be cancelled from HTTPS (per-process _active_tasks).
     ("POST", re.compile(r"^/api/tasks/[^/]+/run$")),
     ("POST", re.compile(r"^/api/tasks/[^/]+/cancel$")),
-    ("POST", re.compile(r"^/api/profile-conflict-reviews/\d+/accept$")),
+    ("POST", re.compile(r"^/api/profile-conflict-reviews/[^/]+/accept$")),
 ]
 
 # Hop-by-hop / length headers that must NOT be copied verbatim (httpx / the
@@ -89,7 +103,23 @@ _STRIP_REQUEST_HEADERS = {"host", "content-length", "connection", "transfer-enco
 _STRIP_RESPONSE_HEADERS = {"content-length", "connection", "transfer-encoding", "content-encoding"}
 
 
+def _is_client_forwarding_header(name: str) -> bool:
+    """X-Forwarded-* and Forwarded, which main's uvicorn trusts from loopback.
+
+    Every forwarded request reaches main from loopback, so a client's own
+    values would be believed there. This process sets its own instead.
+    """
+    name = name.lower()
+    return name == "forwarded" or name.startswith("x-forwarded-")
+
+
 def _should_forward(method: str, path: str) -> bool:
+    # A "." or ".." segment matches [^/]+, but httpx removes dot-segments
+    # from the URL it sends, so /api/m3u/refresh/. would reach main as the
+    # refresh-all route and rules/../run as the full /run. Serve those here,
+    # where they fail as they always did (422/404).
+    if any(segment in (".", "..") for segment in path.split("/")):
+        return False
     for m, pattern in _FORWARD_ALLOWLIST:
         if method == m and pattern.match(path):
             return True
@@ -106,20 +136,31 @@ async def subprocess_proxy_middleware(request: Request, call_next):
         return await call_next(request)
 
     from config import get_http_port
-    target = f"http://127.0.0.1:{get_http_port()}{request.url.path}"
-    if request.url.query:
-        target += f"?{request.url.query}"
+    # Forward the path exactly as the client sent it. Re-encoding the decoded
+    # path would decode it twice in main (%252F -> %2F -> "/"). httpx keeps
+    # percent-escapes in a raw path as they are; dot-segments, which it does
+    # remove, never reach here (_should_forward).
+    raw_path = request.scope.get("raw_path")
+    path = raw_path.decode("latin-1") if raw_path else quote(request.url.path)
+    target = f"http://127.0.0.1:{get_http_port()}{path}"
+    query = request.scope.get("query_string", b"")
+    if query:
+        target += f"?{query.decode('latin-1')}"
 
     body = await request.body()
     fwd_headers = {
         k: v for k, v in request.headers.items()
-        if k.lower() not in _STRIP_REQUEST_HEADERS
+        if k.lower() not in _STRIP_REQUEST_HEADERS and not _is_client_forwarding_header(k)
     }
+    if request.client is not None:
+        fwd_headers["x-forwarded-for"] = request.client.host
+    fwd_headers["x-forwarded-proto"] = "https"
     try:
         # timeout=None (finding 2): the MAIN process's request-timeout middleware
         # is authoritative — it 504s non-exempt routes at its budget and EXEMPTS
-        # long-running task runs (/api/tasks/, /api/backup/) and pipeline
-        # rollback/restore-snapshot (main._TIMEOUT_EXEMPT_ROUTES). A proxy ceiling
+        # long-running task runs (/api/tasks/, /api/backup/), pipeline
+        # rollback/restore-snapshot and /run/commit (main._TIMEOUT_EXEMPT_ROUTES).
+        # A proxy ceiling
         # would cut a legitimately long forwarded task run to a false 502 while
         # it keeps running in main. So we impose no ceiling and relay whatever
         # main returns (including main's own 504).

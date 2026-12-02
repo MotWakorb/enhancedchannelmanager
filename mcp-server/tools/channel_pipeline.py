@@ -56,9 +56,47 @@ def _run_still_running_text(execution_id: int) -> str:
     )
 
 
+def _is_rollback_confirm_gate(error: Exception) -> bool:
+    """True for the 409 /rollback gives a run with a pre-run snapshot when
+    ``confirm`` was not sent (bead hjtln.23). Check the hjtln.20 and
+    hjtln.22 409s first: this match is looser."""
+    text = str(error)
+    return (
+        "HTTP 409" in text and "pre-run snapshot" in text and "confirm=true" in text
+    )
+
+
+def _rollback_confirm_text(execution_id: int) -> str:
+    """What the caller is told when a snapshot run's rollback needs confirm."""
+    return (
+        f"CONFIRMATION REQUIRED — rollback NOT performed.\n\n"
+        f"Execution {execution_id} has a pre-run snapshot, so rolling it back "
+        f"performs a FULL restore: it will OVERWRITE the current stream "
+        f"assignments of every channel in the snapshot with the pre-run state. "
+        f"Any changes made after the run (manual edits, Dispatcharr drift) "
+        f"WILL BE LOST. Nothing was changed.\n\n"
+        f"To proceed, call again with confirm=true: "
+        f"rollback_channel_pipeline(execution_id={execution_id}, confirm=true)"
+    )
+
+
 #: How long the rollback and restore tools wait for the backend. The backend
 #: does not cut these routes off (bead hjtln.24), so this is the only cap.
 _REVERT_TIMEOUT_SECONDS = 300.0
+#: How long run_channel_pipeline waits for a planned-run commit. The backend
+#: does not cut /run/commit off either (bead hjtln.25, review DI25-3), so it
+#: keeps replaying and commits after a shorter client wait gives up.
+_COMMIT_TIMEOUT_SECONDS = 300.0
+
+
+def _commit_timed_out_text() -> str:
+    """What the caller is told when this client stopped waiting for a commit."""
+    return (
+        f"The planned-run commit timed out after {_COMMIT_TIMEOUT_SECONDS:g}s; "
+        f"it may still be running or partly applied. Check the execution's "
+        f"status with list_channel_pipeline_executions before retrying (the "
+        f"plan is already used: prepare a new one if the run did not happen)."
+    )
 
 
 def _revert_timed_out_text(execution_id: int) -> str:
@@ -488,10 +526,15 @@ def register(mcp: FastMCP):
 
             # Kick off the run. Backend returns 202 + execution_id immediately.
             if plan_id and plan_hash:
-                kickoff = await client.call_endpoint(
-                    ENDPOINTS["ac_commit_run"],
-                    body={"plan_id": plan_id, "plan_hash": plan_hash, "phase": plan_phase},
-                )
+                try:
+                    kickoff = await client.call_endpoint(
+                        ENDPOINTS["ac_commit_run"],
+                        body={"plan_id": plan_id, "plan_hash": plan_hash, "phase": plan_phase},
+                        timeout=_COMMIT_TIMEOUT_SECONDS,
+                    )
+                except TimeoutError as e:
+                    logger.warning("[MCP] run_channel_pipeline commit timed out: %s", e)
+                    return _commit_timed_out_text()
             elif dry_run:
                 prepared = await client.call_endpoint(
                     ENDPOINTS["ac_prepare_run"], body={"dry_run": False}
@@ -1393,7 +1436,9 @@ def register(mcp: FastMCP):
         return await list_channel_pipeline_executions(limit)
 
     @mcp.tool()
-    async def rollback_channel_pipeline(execution_id: int) -> str:
+    async def rollback_channel_pipeline(
+        execution_id: int, confirm: bool = False
+    ) -> str:
         """Rollback an auto-creation execution.
 
         Undoes everything the run did:
@@ -1438,13 +1483,24 @@ def register(mcp: FastMCP):
         so its numbers are left as found and listed too. Runs recorded before
         this check restore the old number as before (off the merge path).
 
+        SAFETY — snapshot runs need confirmation: a run with a pre-run snapshot
+        is rolled back by a FULL restore that OVERWRITES the current stream
+        assignments of every snapshot channel; changes made after the run are
+        LOST. For such a run confirm=False (default) changes NOTHING and the
+        tool says so and tells you to call again with confirm=true. A run with
+        no snapshot ignores confirm.
+
         Args:
             execution_id: The execution ID to rollback
+            confirm: Set true to acknowledge the overwrite when the run has a
+                pre-run snapshot. Defaults to false, which only returns the
+                warning for such a run.
         """
         try:
             client = get_ecm_client()
             result = await client.call_endpoint(
                 ENDPOINTS["ac_rollback"], path_args={"execution_id": execution_id},
+                query={"confirm": True} if confirm else None,
                 timeout=_REVERT_TIMEOUT_SECONDS,
             )
             # Defensive: if the engine refusal (or any failure) reaches us as a
@@ -1550,11 +1606,15 @@ def register(mcp: FastMCP):
                 return _revert_in_progress_text(execution_id)
             if _is_run_still_running(e):
                 return _run_still_running_text(execution_id)
+            if _is_rollback_confirm_gate(e):
+                return _rollback_confirm_text(execution_id)
             logger.error("[MCP] rollback_channel_pipeline failed: %s", e)
             return f"Error rolling back execution {execution_id}: {e}"
 
     @mcp.tool()
-    async def rollback_auto_creation(execution_id: int) -> str:
+    async def rollback_auto_creation(
+        execution_id: int, confirm: bool = False
+    ) -> str:
         """[DEPRECATED — use rollback_channel_pipeline instead] Rollback an auto-creation execution.
 
         This alias forwards every argument through unchanged — see
@@ -1564,8 +1624,10 @@ def register(mcp: FastMCP):
 
         Args:
             execution_id: The execution ID to rollback
+            confirm: Set true to acknowledge the overwrite when the run has a
+                pre-run snapshot (see rollback_channel_pipeline).
         """
-        return await rollback_channel_pipeline(execution_id)
+        return await rollback_channel_pipeline(execution_id, confirm=confirm)
 
     @mcp.tool()
     async def restore_channel_pipeline_snapshot(

@@ -1,6 +1,7 @@
 """Record and replay exact Dispatcharr writes for channel-pipeline plans."""
 from __future__ import annotations
 
+import asyncio
 import copy
 import logging
 from dataclasses import dataclass, field
@@ -117,6 +118,17 @@ class ReplayOutcome:
 
     skipped: list[dict[str, Any]] = field(default_factory=list)
     reused: list[int] = field(default_factory=list)
+    #: The task running this replay's compensation, once a write failed or the
+    #: replay was cancelled; its result is the :class:`PartialReplayError`
+    #: describing what was applied. ``None`` while nothing has gone wrong. It
+    #: can outlive the replay's own task (bead hjtln.25), so a caller that
+    #: records the failure waits for it to be done.
+    compensation: asyncio.Task | None = None
+
+
+# Strong references to compensation tasks still running, so the event loop
+# cannot garbage-collect one whose replay was cancelled before it finished.
+_COMPENSATION_TASKS: set[asyncio.Task] = set()
 
 
 class PartialReplayError(RuntimeError):
@@ -513,69 +525,109 @@ async def replay_write_plan(
                 next_temp -= 1
             results.append(result)
             completed.append((index, write, args, result))
-    except Exception as exc:
-        compensation_errors: list[str] = []
-        if any(write.event_sync for write in plan.writes):
-            from services.event_sync_cleanup import rollback_batch
-            recovery = await rollback_batch(client, str(execution_id))
-            if not recovery["success"]:
-                compensation_errors.append(recovery["error"])
-        # Best effort for reversible writes. Deletes and profile membership are
-        # explicitly not recreated because upstream cannot preserve their IDs.
-        for _, done, args, result in reversed(completed):
-            if done.event_sync:
-                continue
-            try:
-                if done.method == "create_channel":
-                    await client.delete_channel(result["id"])
-                elif done.method == "create_channel_group":
-                    await client.delete_channel_group(result["id"])
-                elif done.method == "update_channel" and args[0] > 0:
-                    before = plan.channel_preconditions.get(str(args[0]))
-                    if before:
-                        if any(write.event_sync and write.event_sync["channel_id"] == args[0] for write in plan.writes):
-                            compensation_errors.append(
-                                f"update_channel:{args[0]} overlaps Event Sync recovery; full preimage refused"
-                            )
-                            continue
-                        await client.update_channel(args[0], {
-                            key: value for key, value in before.items() if key != "id"
-                        })
-            except Exception as compensation_exc:  # noqa: BLE001
-                compensation_errors.append(
-                    _safe_compensation_error(done.method, compensation_exc)
-                )
-        completed_targets = [
-            describe_write_target(
-                item[1], item[0], remap,
-                created_id=(
-                    item[3].get("id") if item[1].method.startswith("create_")
-                    and isinstance(item[3], dict) else None
-                ),
+    except (Exception, asyncio.CancelledError) as exc:
+        # Compensation runs in its own task, awaited through shield (bead
+        # hjtln.25). A cancelled replay must still undo what it already wrote.
+        # On this uvicorn/Starlette stack a client disconnect does not cancel
+        # a handler; event-loop teardown at shutdown does (and, before
+        # /run/commit was exempted, the request timeout did). Under an anyio
+        # cancel scope a cancelled task is re-cancelled at every await, so
+        # compensation awaited inline would stop at its first Dispatcharr call.
+        # The shield stops a cancellation of THIS task, first or repeated,
+        # from reaching the compensation task; this task still ends on it.
+        # ``outcome.compensation`` lets the caller record the result once the
+        # compensation is done, even if this task has already gone.
+        compensation = asyncio.ensure_future(
+            _compensate_failed_replay(
+                client, plan, exc, completed, remap,
+                failed_index=failed_index, attempted=attempted,
+                execution_id=execution_id,
             )
-            for item in completed
-        ]
-        failed_write = (
-            describe_write_target(plan.writes[failed_index], failed_index, remap)
-            if failed_index < len(plan.writes) else ""
         )
-        # Writes AFTER the failed one were never attempted. The failed write
-        # itself is classified separately (rejected vs unknown), never as
-        # "not applied": a lost response may have landed upstream.
-        not_applied = [
-            describe_write_target(write, position, remap)
-            for position, write in enumerate(plan.writes)
-            if position > failed_index
-        ]
-        rejected = (not attempted) or _failure_precludes_mutation(exc)
-        raise PartialReplayError(
-            failed_index, completed_targets, compensation_errors,
-            failed_write=failed_write,
-            not_applied=not_applied,
-            failed_outcome=FAILED_OUTCOME_REJECTED if rejected else FAILED_OUTCOME_UNKNOWN,
-            pre_mutation=(not completed and not compensation_errors and rejected),
-        ) from exc
+        _COMPENSATION_TASKS.add(compensation)
+        compensation.add_done_callback(_COMPENSATION_TASKS.discard)
+        outcome.compensation = compensation
+        report = await asyncio.shield(compensation)
+        if isinstance(exc, asyncio.CancelledError):
+            # Never turn a cancellation into an ordinary error: the canceller
+            # (asyncio.timeout, an anyio scope) relies on seeing it.
+            raise
+        raise report from exc
     return results, remap
+
+
+async def _compensate_failed_replay(
+    client, plan: PipelineWritePlan, exc: BaseException,
+    completed: list[tuple[int, PlannedWrite, list[Any], Any]],
+    remap: dict[int, int | None], *, failed_index: int, attempted: bool,
+    execution_id: int | None,
+) -> PartialReplayError:
+    """Undo a failed or cancelled replay's reversible writes; describe the rest.
+
+    Returns (never raises) the :class:`PartialReplayError` the replay reports.
+    """
+    compensation_errors: list[str] = []
+    if any(write.event_sync for write in plan.writes):
+        from services.event_sync_cleanup import rollback_batch
+        recovery = await rollback_batch(client, str(execution_id))
+        if not recovery["success"]:
+            compensation_errors.append(recovery["error"])
+    # Best effort for reversible writes. Deletes and profile membership are
+    # explicitly not recreated because upstream cannot preserve their IDs.
+    for _, done, args, result in reversed(completed):
+        if done.event_sync:
+            continue
+        try:
+            if done.method == "create_channel":
+                await client.delete_channel(result["id"])
+            elif done.method == "create_channel_group":
+                await client.delete_channel_group(result["id"])
+            elif done.method == "update_channel" and args[0] > 0:
+                before = plan.channel_preconditions.get(str(args[0]))
+                if before:
+                    if any(write.event_sync and write.event_sync["channel_id"] == args[0] for write in plan.writes):
+                        compensation_errors.append(
+                            f"update_channel:{args[0]} overlaps Event Sync recovery; full preimage refused"
+                        )
+                        continue
+                    await client.update_channel(args[0], {
+                        key: value for key, value in before.items() if key != "id"
+                    })
+        except Exception as compensation_exc:  # noqa: BLE001
+            compensation_errors.append(
+                _safe_compensation_error(done.method, compensation_exc)
+            )
+    completed_targets = [
+        describe_write_target(
+            item[1], item[0], remap,
+            created_id=(
+                item[3].get("id") if item[1].method.startswith("create_")
+                and isinstance(item[3], dict) else None
+            ),
+        )
+        for item in completed
+    ]
+    failed_write = (
+        describe_write_target(plan.writes[failed_index], failed_index, remap)
+        if failed_index < len(plan.writes) else ""
+    )
+    # Writes AFTER the failed one were never attempted. The failed write
+    # itself is classified separately (rejected vs unknown), never as
+    # "not applied": a lost response may have landed upstream. A write
+    # interrupted by a cancellation is "unknown": its call was in flight.
+    not_applied = [
+        describe_write_target(write, position, remap)
+        for position, write in enumerate(plan.writes)
+        if position > failed_index
+    ]
+    rejected = (not attempted) or _failure_precludes_mutation(exc)
+    return PartialReplayError(
+        failed_index, completed_targets, compensation_errors,
+        failed_write=failed_write,
+        not_applied=not_applied,
+        failed_outcome=FAILED_OUTCOME_REJECTED if rejected else FAILED_OUTCOME_UNKNOWN,
+        pre_mutation=(not completed and not compensation_errors and rejected),
+    )
 
 
 def journal_entries_for_plan(

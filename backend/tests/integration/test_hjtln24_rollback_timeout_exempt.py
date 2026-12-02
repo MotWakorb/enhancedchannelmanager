@@ -148,7 +148,9 @@ class TestTheExemptionIsNarrow:
         ("GET", "/api/channel-pipeline/executions"),
         ("POST", "/api/channel-pipeline/rules/12/rollback"),
         ("POST", "/api/auto-creation/run"),
-        ("POST", "/api/channel-pipeline/run/commit"),
+        # /run/commit itself became exempt in bead hjtln.25
+        # (test_hjtln25_commit_cancellation.py); its neighbours did not.
+        ("POST", "/api/channel-pipeline/run/commit/extra"),
         # Not a pipeline mount.
         ("POST", "/api/channels/executions/12/rollback"),
         ("POST", "/api/channel-pipeline-x/executions/12/rollback"),

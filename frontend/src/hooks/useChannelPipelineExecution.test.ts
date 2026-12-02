@@ -604,6 +604,75 @@ describe('useChannelPipelineExecution', () => {
       expect(result.current.canRollback(execution.id)).toBe(true);
     });
 
+    // hjtln.25 (DI22-1): "restart, then roll back the abandoned run" is the
+    // escape for a run stuck running, and a capped run recorded the channels
+    // it created, so both are revertible.
+    it.each(['abandoned', 'capped'] as const)(
+      'returns true for %s execute mode execution with a snapshot',
+      async (status) => {
+        const execution = createMockChannelPipelineExecution({
+          status, mode: 'execute', has_snapshot: true,
+        });
+        mockDataStore.channelPipelineExecutions.push(execution);
+
+        const { result } = renderHook(() => useChannelPipelineExecution());
+
+        await act(async () => {
+          await result.current.fetchExecutions();
+        });
+
+        expect(result.current.canRollback(execution.id)).toBe(true);
+      },
+    );
+
+    // DI25-4: an abandoned run recorded no entities, so without a snapshot
+    // nothing can be rolled back. A capped run did record them.
+    it('returns false for an abandoned execution with no snapshot', async () => {
+      const execution = createMockChannelPipelineExecution({
+        status: 'abandoned', mode: 'execute', has_snapshot: false,
+      });
+      mockDataStore.channelPipelineExecutions.push(execution);
+
+      const { result } = renderHook(() => useChannelPipelineExecution());
+
+      await act(async () => {
+        await result.current.fetchExecutions();
+      });
+
+      expect(result.current.canRollback(execution.id)).toBe(false);
+    });
+
+    it('returns true for a capped execution with no snapshot', async () => {
+      const execution = createMockChannelPipelineExecution({
+        status: 'capped', mode: 'execute', has_snapshot: false,
+      });
+      mockDataStore.channelPipelineExecutions.push(execution);
+
+      const { result } = renderHook(() => useChannelPipelineExecution());
+
+      await act(async () => {
+        await result.current.fetchExecutions();
+      });
+
+      expect(result.current.canRollback(execution.id)).toBe(true);
+    });
+
+    it('returns false for an abandoned dry_run execution', async () => {
+      const execution = createMockChannelPipelineExecution({
+        status: 'abandoned',
+        mode: 'dry_run',
+      });
+      mockDataStore.channelPipelineExecutions.push(execution);
+
+      const { result } = renderHook(() => useChannelPipelineExecution());
+
+      await act(async () => {
+        await result.current.fetchExecutions();
+      });
+
+      expect(result.current.canRollback(execution.id)).toBe(false);
+    });
+
     it('returns false for dry_run execution', async () => {
       const execution = createMockChannelPipelineExecution({
         status: 'completed',

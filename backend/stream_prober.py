@@ -19,7 +19,7 @@ import re
 
 import journal
 import journal_residue
-from log_utils import redact_exception, stored_exception_text
+from log_utils import redact_exception, redact_exception_text, stored_exception_text
 import safe_regex
 
 import httpx
@@ -226,7 +226,9 @@ def _resolution_height(resolution) -> int | None:
         parts = resolution.split("x")
         return int(parts[1]) if len(parts) == 2 else None
     except (ValueError, IndexError) as exc:
-        logger.debug("[STREAM-PROBE] Suppressed resolution parse error: %s", exc)
+        logger.debug(
+            "[STREAM-PROBE] Suppressed resolution parse error: %s", redact_exception_text(exc)
+        )
         return None
 
 
@@ -629,7 +631,10 @@ class StreamProber:
             else:
                 logger.info("[STREAM-PROBE] No probe history file found at %s, starting fresh", PROBE_HISTORY_FILE)
         except Exception as e:
-            logger.error("[STREAM-PROBE] Failed to load probe history from %s: %s", PROBE_HISTORY_FILE, e)
+            logger.error(
+                "[STREAM-PROBE] Failed to load probe history from %s: %s",
+                PROBE_HISTORY_FILE, redact_exception_text(e),
+            )
             self._probe_history = []
 
     def update_probing_settings(self, parallel_probing_enabled: bool, max_concurrent_probes: int,
@@ -815,7 +820,9 @@ class StreamProber:
                 logger.debug("[STREAM-PROBE] Created probe notification: %s", self._probe_notification_id)
                 return result["id"]
         except Exception as e:
-            logger.error("[STREAM-PROBE] Failed to create probe notification: %s", e)
+            logger.error(
+                "[STREAM-PROBE] Failed to create probe notification: %s", redact_exception_text(e)
+            )
         return None
 
     async def _update_probe_notification(self, force: bool = False) -> None:
@@ -861,7 +868,9 @@ class StreamProber:
             self._last_notification_update = current_time
             logger.debug("[STREAM-PROBE] Updated probe notification: %s/%s", self._probe_progress_current, self._probe_progress_total)
         except Exception as e:
-            logger.error("[STREAM-PROBE] Failed to update probe notification: %s", e)
+            logger.error(
+                "[STREAM-PROBE] Failed to update probe notification: %s", redact_exception_text(e)
+            )
 
     async def _finalize_probe_notification(self, send_alerts: bool = True) -> None:
         """Update the notification with final probe results, or delete if cancelled."""
@@ -1018,11 +1027,16 @@ class StreamProber:
                     )
                     residue_reported = True
                 except Exception as alert_err:
-                    logger.error("[STREAM-PROBE] Failed to dispatch probe alert: %s", alert_err)
+                    logger.error(
+                        "[STREAM-PROBE] Failed to dispatch probe alert: %s",
+                        redact_exception_text(alert_err),
+                    )
                     # The amended alert did not go out; say it once instead.
                     await raise_residue_once()
         except Exception as e:
-            logger.error("[STREAM-PROBE] Failed to finalize probe notification: %s", e)
+            logger.error(
+                "[STREAM-PROBE] Failed to finalize probe notification: %s", redact_exception_text(e)
+            )
             # A callback failed before the residue reached anyone (the update
             # or delete shares the locked database): report it exactly once.
             await raise_residue_once()
@@ -1039,7 +1053,10 @@ class StreamProber:
                 json.dump(self._probe_history, f, indent=2)
             logger.debug("[STREAM-PROBE] Persisted %s probe history entries to %s", len(self._probe_history), PROBE_HISTORY_FILE)
         except Exception as e:
-            logger.error("[STREAM-PROBE] Failed to persist probe history to %s: %s", PROBE_HISTORY_FILE, e)
+            logger.error(
+                "[STREAM-PROBE] Failed to persist probe history to %s: %s",
+                PROBE_HISTORY_FILE, redact_exception_text(e),
+            )
 
     def _init_account_ramp(self, account_id: int):
         """Initialize ramp-up state for an account if not already present."""
@@ -2368,7 +2385,7 @@ class StreamProber:
             logger.debug("[STREAM-PROBE] Saved probe result for stream %s: %s", stream_id, status)
             return result
         except Exception as e:
-            logger.error("[STREAM-PROBE] Failed to save probe result: %s", e)
+            logger.error("[STREAM-PROBE] Failed to save probe result: %s", redact_exception_text(e))
             session.rollback()
             raise
         finally:
@@ -2462,7 +2479,7 @@ class StreamProber:
             except Exception as e:
                 logger.warning(
                     "[STREAM-PROBE] Could not fetch stream %s for stats push (skipping): %s",
-                    stream_id, e,
+                    stream_id, redact_exception_text(e),
                 )
                 return
 
@@ -2480,7 +2497,7 @@ class StreamProber:
         except Exception as e:
             logger.warning(
                 "[STREAM-PROBE] Failed to push stream_stats to Dispatcharr for stream %s: %s",
-                stream_id, e,
+                stream_id, redact_exception_text(e),
             )
 
     def _parse_ffprobe_data(self, stats: StreamStats, data: dict):
@@ -2548,7 +2565,9 @@ class StreamProber:
             try:
                 stats.bitrate = int(bit_rate)
             except (ValueError, TypeError, OverflowError) as e:
-                logger.debug("[STREAM-PROBE] Suppressed bitrate parse error: %s", e)
+                logger.debug(
+                    "[STREAM-PROBE] Suppressed bitrate parse error: %s", redact_exception_text(e)
+                )
 
     def _parse_fps(self, video_stream: dict) -> Optional[float]:
         """Parse FPS from various ffprobe fields."""
@@ -2560,7 +2579,10 @@ class StreamProber:
                 if float(den) > 0:
                     return round(float(num) / float(den), 2)
             except (ValueError, ZeroDivisionError) as e:
-                logger.debug("[STREAM-PROBE] Suppressed r_frame_rate parse error: %s", e)
+                logger.debug(
+                    "[STREAM-PROBE] Suppressed r_frame_rate parse error: %s",
+                    redact_exception_text(e),
+                )
 
         # Try avg_frame_rate
         avg_frame_rate = video_stream.get("avg_frame_rate")
@@ -2570,7 +2592,10 @@ class StreamProber:
                 if float(den) > 0:
                     return round(float(num) / float(den), 2)
             except (ValueError, ZeroDivisionError) as e:
-                logger.debug("[STREAM-PROBE] Suppressed avg_frame_rate parse error: %s", e)
+                logger.debug(
+                    "[STREAM-PROBE] Suppressed avg_frame_rate parse error: %s",
+                    redact_exception_text(e),
+                )
 
         return None
 
@@ -2615,7 +2640,11 @@ class StreamProber:
                     )
                     break
             except Exception as e:
-                logger.error("[STREAM-PROBE] Failed to fetch streams page %s: %s", page, e)
+                # The client error can quote a stream URL with an Xtream pair.
+                logger.error(
+                    "[STREAM-PROBE] Failed to fetch streams page %s: %s",
+                    page, redact_exception_text(e),
+                )
                 break
         return all_streams
 
@@ -2719,8 +2748,10 @@ class StreamProber:
         while True:
             try:
                 result = await self.client.get_channels(page=page, page_size=500)
-            except Exception:
-                logger.exception("[STREAM-PROBE] Failed to fetch channels page %s", page)
+            except Exception as e:
+                logger.error(
+                    "[STREAM-PROBE] Failed to fetch channels page %s: %s", page, redact_exception(e)
+                )
                 raise
             channels = result.get("results", [])
             for channel in channels:
@@ -2799,7 +2830,9 @@ class StreamProber:
                     counts[account_id] = counts.get(account_id, 0) + 1
             return counts
         except Exception as e:
-            logger.warning("[STREAM-PROBE] Failed to fetch M3U connection counts: %s", e)
+            logger.warning(
+                "[STREAM-PROBE] Failed to fetch M3U connection counts: %s", redact_exception_text(e)
+            )
             # Return empty dict on failure - allows probes to proceed (fail-open)
             return {}
 
@@ -2844,7 +2877,10 @@ class StreamProber:
             self._dispatcharr_conns_cache_time = now
             return counts
         except Exception as e:
-            logger.warning("[STREAM-PROBE] Failed to fetch profile connection counts: %s", e)
+            logger.warning(
+                "[STREAM-PROBE] Failed to fetch profile connection counts: %s",
+                redact_exception_text(e),
+            )
             return getattr(self, '_dispatcharr_conns_cache', {})
 
     def _profile_has_capacity(self, profile: dict, dispatcharr_profile_conns: dict,
@@ -3058,7 +3094,10 @@ class StreamProber:
                             "Channel pagination exceeded the 50-page safety limit"
                         )
                 except Exception as e:
-                    logger.error("[STREAM-PROBE] Failed to fetch channels page %s for auto-reorder: %s", page, e)
+                    logger.error(
+                        "[STREAM-PROBE] Failed to fetch channels page %s for auto-reorder: %s",
+                        page, redact_exception_text(e),
+                    )
                     raise
 
             logger.info("[STREAM-PROBE-SORT] Found %s channels to potentially reorder", len(channels_to_reorder))
@@ -3191,7 +3230,10 @@ class StreamProber:
                                 await self.client.update_channel(channel_id, {"streams": sorted_stream_ids})
                                 logger.debug("[STREAM-PROBE-SORT] Successfully reordered channel %s (%s)", channel_id, channel_name)
                             except Exception as update_err:
-                                logger.error("[STREAM-PROBE-SORT] Failed to update channel %s (%s): %s", channel_id, channel_name, update_err)
+                                logger.error(
+                                    "[STREAM-PROBE-SORT] Failed to update channel %s (%s): %s",
+                                    channel_id, channel_name, redact_exception_text(update_err),
+                                )
                                 raise  # Re-raise to be caught by outer exception handler
 
                             deprioritized = _priority_deprioritized_streams(
@@ -3246,11 +3288,16 @@ class StreamProber:
                             logger.debug("[STREAM-PROBE-SORT] Channel %s (%s) - No reorder needed (already in correct order)", channel_id, channel_name)
 
                 except Exception as e:
-                    logger.error("[STREAM-PROBE] Failed to reorder channel %s: %s", channel.get('id', 'unknown'), e)
+                    logger.error(
+                        "[STREAM-PROBE] Failed to reorder channel %s: %s",
+                        channel.get('id', 'unknown'), redact_exception_text(e),
+                    )
                     continue
 
         except Exception as e:
-            logger.error("[STREAM-PROBE] Auto-reorder channels failed: %s", e)
+            logger.error(
+                "[STREAM-PROBE] Auto-reorder channels failed: %s", redact_exception_text(e)
+            )
             await self._report_reorder_residue()
             raise
 
@@ -3285,7 +3332,10 @@ class StreamProber:
                 if page > 50:  # Safety limit
                     break
             except Exception as e:
-                logger.error("[STREAM-PROBE-SORT] Failed to fetch channels page %s for bulk reorder: %s", page, e)
+                logger.error(
+                    "[STREAM-PROBE-SORT] Failed to fetch channels page %s for bulk reorder: %s",
+                    page, redact_exception_text(e),
+                )
                 break
 
         affected = [
@@ -3332,7 +3382,10 @@ class StreamProber:
                     if catchup_active and s.get("is_catchup"):
                         catchup_stream_ids.add(int(sid))
         except Exception as e:
-            logger.warning("[STREAM-PROBE-SORT] Failed to fetch M3U data for bulk reorder: %s", e)
+            logger.warning(
+                "[STREAM-PROBE-SORT] Failed to fetch M3U data for bulk reorder: %s",
+                redact_exception_text(e),
+            )
 
         for ch in affected:
             channel_id = ch["id"]
@@ -3355,7 +3408,10 @@ class StreamProber:
             try:
                 await self.client.update_channel(channel_id, {"streams": sorted_ids})
             except Exception as e:
-                logger.error("[STREAM-PROBE-SORT] Failed to update channel %s during bulk reorder: %s", channel_id, e)
+                logger.error(
+                    "[STREAM-PROBE-SORT] Failed to update channel %s during bulk reorder: %s",
+                    channel_id, redact_exception_text(e),
+                )
                 continue
 
             deprioritized = _priority_deprioritized_streams(
@@ -3561,7 +3617,9 @@ class StreamProber:
                     await asyncio.sleep(60)
                     logger.info("[STREAM-PROBE] M3U refresh wait period completed")
                 except Exception as e:
-                    logger.warning("[STREAM-PROBE] Failed to refresh M3U accounts: %s", e)
+                    logger.warning(
+                        "[STREAM-PROBE] Failed to refresh M3U accounts: %s", redact_exception_text(e)
+                    )
                     logger.info("[STREAM-PROBE] Continuing with probe despite refresh failure")
             elif skip_m3u_refresh:
                 logger.info("[STREAM-PROBE] Skipping M3U refresh (on-demand probe)")
@@ -3614,7 +3672,9 @@ class StreamProber:
                            len(m3u_accounts_map), len(self._profile_to_account_map),
                            sum(len(v) for v in self._account_profiles.values()))
             except Exception as e:
-                logger.warning("[STREAM-PROBE] Failed to fetch M3U accounts: %s", e)
+                logger.warning(
+                    "[STREAM-PROBE] Failed to fetch M3U accounts: %s", redact_exception_text(e)
+                )
 
             # Fetch all streams
             logger.info("[STREAM-PROBE] Fetching stream details...")
@@ -3853,7 +3913,9 @@ class StreamProber:
                             except asyncio.CancelledError:
                                 logger.debug("[STREAM-PROBE] Probe task cancelled")
                             except Exception as e:
-                                logger.error("[STREAM-PROBE] Probe task failed: %s", e)
+                                logger.error(
+                                    "[STREAM-PROBE] Probe task failed: %s", redact_exception_text(e)
+                                )
                                 probed_count += 1
                                 self._probe_progress_current = probed_count
                                 await self._update_probe_notification()
@@ -3904,7 +3966,7 @@ class StreamProber:
                     )
                     logger.info("[STREAM-PROBE-SORT] Auto-reordered %s channels", len(reordered_channels))
                 except Exception as e:
-                    logger.error("[STREAM-PROBE] Auto-reorder failed: %s", e)
+                    logger.error("[STREAM-PROBE] Auto-reorder failed: %s", redact_exception_text(e))
                     raise
 
             # Publish reprobe scope only after the complete scheduled run succeeds.
@@ -4139,7 +4201,9 @@ class StreamProber:
                     reordered_channels = await self._auto_reorder_channels_for_streams(stream_ids)
                     logger.info("[STREAM-PROBE-SORT] Bulk probe auto-reordered %s channels", len(reordered_channels))
                 except Exception as e:
-                    logger.error("[STREAM-PROBE] Bulk probe auto-reorder failed: %s", e)
+                    logger.error(
+                        "[STREAM-PROBE] Bulk probe auto-reorder failed: %s", redact_exception_text(e)
+                    )
             # Match probe-all: cancellation during reorder remains terminally
             # cancelled, while history retains any returned, already-landed work.
             self._probe_progress_status = self._probe_terminal_status()
@@ -4467,7 +4531,10 @@ class StreamProber:
             session.commit()
             return deleted > 0
         except Exception as e:
-            logger.error("[STREAM-PROBE] Failed to delete stats for stream %s: %s", stream_id, e)
+            logger.error(
+                "[STREAM-PROBE] Failed to delete stats for stream %s: %s",
+                stream_id, redact_exception_text(e),
+            )
             session.rollback()
             return False
         finally:
@@ -4488,7 +4555,7 @@ class StreamProber:
             if deleted > 0:
                 logger.info("[STREAM-PROBE] Purged %s old stream stats", deleted)
         except Exception as e:
-            logger.error("[STREAM-PROBE] Failed to purge old stats: %s", e)
+            logger.error("[STREAM-PROBE] Failed to purge old stats: %s", redact_exception_text(e))
             session.rollback()
         finally:
             session.close()
@@ -4578,9 +4645,11 @@ def ensure_prober() -> Optional[StreamProber]:
                 delete_by_source_callback=delete_notifications_by_source_internal,
             )
         except Exception as e:
-            logger.warning("[STREAM-PROBE] Could not set notification callbacks: %s", e)
+            logger.warning(
+                "[STREAM-PROBE] Could not set notification callbacks: %s", redact_exception_text(e)
+            )
 
         return _prober
     except Exception as e:
-        logger.error("[STREAM-PROBE] Failed to auto-create prober: %s", e)
+        logger.error("[STREAM-PROBE] Failed to auto-create prober: %s", redact_exception_text(e))
         return None

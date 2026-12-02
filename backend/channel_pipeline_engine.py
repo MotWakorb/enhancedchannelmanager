@@ -53,7 +53,7 @@ from channel_pipeline_executor import (
 )
 from channel_pipeline_sort import sort_channels_by_name
 from channel_number_apply import numbers_match_baseline
-from log_utils import redact_exception, redact_log_diagnostic
+from log_utils import redact_exception, redact_log_diagnostic, stored_exception_text
 from smart_sort_evaluator import (
     StreamFacts,
     health_deprioritization_category,
@@ -620,7 +620,106 @@ class ChannelPipelineEngine:
 
         Returns:
             Dict with execution summary and results
+
+        A row this method creates itself (no ``execution_id`` given, or the
+        given one was deleted) is marked ``failed`` if the run then raises or
+        is cancelled, and the exception re-raised (bead hjtln.25). Callers
+        such as the scheduled and post-refresh tasks never learn that row's
+        id, and a row left ``running`` cannot be rolled back (bead hjtln.22).
+        A row the caller supplied stays the caller's to finalize: the router
+        supervisor and the selected schedule do, and the selected schedule
+        needs it still ``running`` to record its per-rule outcomes.
         """
+        own_row: list[int] = []
+        try:
+            return await self._run_pipeline(
+                own_row,
+                dry_run=dry_run,
+                triggered_by=triggered_by,
+                m3u_account_ids=m3u_account_ids,
+                rule_ids=rule_ids,
+                execution_id=execution_id,
+                record_execution=record_execution,
+                plan_only=plan_only,
+                skip_prerefresh=skip_prerefresh,
+                require_all_rule_ids=require_all_rule_ids,
+                execution_origin=execution_origin,
+            )
+        except BaseException as error:
+            if own_row:
+                self._fail_own_execution(own_row[0], error)
+            raise
+
+    def _fail_own_execution(self, execution_id: int, error: BaseException) -> None:
+        """Mark a row :meth:`run_pipeline` created ``failed``; never raises.
+
+        Synchronous, so a cancellation cannot interrupt it. Leaves a row that
+        already reached a terminal status alone. A failure to write is logged
+        at WARNING; the run's own exception is the one the caller sees.
+        """
+        try:
+            session = get_session()
+            try:
+                execution = session.query(ChannelPipelineExecution).filter(
+                    ChannelPipelineExecution.id == execution_id
+                ).first()
+                if execution is None:
+                    return
+                # The guard is a conditional UPDATE (bead hjtln.25 DI25-1): a
+                # run whose finalization committed (say 'completed') and THEN
+                # raised, e.g. _update_rule_stats hitting "database is locked",
+                # keeps its status. It takes the write lock first, so no
+                # finalization can commit between the check and this commit.
+                claimed = session.query(ChannelPipelineExecution).filter(
+                    ChannelPipelineExecution.id == execution_id,
+                    ChannelPipelineExecution.status.in_(_UNFINISHED_RUN_STATUSES),
+                ).update({"status": "failed"}, synchronize_session=False)
+                if not claimed:
+                    session.rollback()
+                    return
+                now = datetime.utcnow()
+                execution.completed_at = now
+                execution.duration_seconds = (
+                    (now - execution.started_at).total_seconds()
+                    if execution.started_at else 0.0
+                )
+                execution.status = "failed"
+                execution.error_message = (
+                    "Run was cancelled before it finished (CancelledError)"
+                    if isinstance(error, asyncio.CancelledError)
+                    else stored_exception_text(error)
+                )
+                session.commit()
+            finally:
+                session.close()
+            logger.warning(
+                "[AUTO-CREATE-ENGINE] Execution %s raised before it finalized "
+                "and was marked failed: %s", execution_id, redact_exception(error),
+            )
+        except Exception as mark_error:  # noqa: BLE001 - must not mask the run's error
+            logger.warning(
+                "[AUTO-CREATE-ENGINE] Could not mark execution %s failed (%s); it "
+                "stays 'running', and cannot be rolled back, until the next "
+                "restart abandons it", execution_id, redact_exception(mark_error),
+            )
+
+    async def _run_pipeline(
+        self,
+        own_row: list[int],
+        *,
+        dry_run: bool,
+        triggered_by: str,
+        m3u_account_ids: list[int] | None,
+        rule_ids: list[int] | None,
+        execution_id: int | None,
+        record_execution: bool,
+        plan_only: bool,
+        skip_prerefresh: bool,
+        require_all_rule_ids: bool,
+        execution_origin: dict | None,
+    ) -> dict:
+        """The body of :meth:`run_pipeline`. Appends the id of an execution
+        row it creates itself to ``own_row``."""
         started_at = datetime.utcnow()
         self._stream_fetch_facts = {
             "rule_fetch_successes": {}, "rule_fetch_failures": {},
@@ -808,11 +907,13 @@ class ChannelPipelineEngine:
                     mode="dry_run" if dry_run else "execute",
                     triggered_by=triggered_by,
                 )
+                own_row.append(execution.id)
         else:
             execution = await self._create_execution(
                 mode="dry_run" if dry_run else "execute",
                 triggered_by=triggered_by
             )
+            own_row.append(execution.id)
 
         # ADR-010 §D2: capture a pre-run snapshot of the manual
         # (non-Dispatcharr-auto-created) channel<->stream state BEFORE any

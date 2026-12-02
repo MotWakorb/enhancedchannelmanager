@@ -16,6 +16,31 @@ import * as api from '../services/channelPipelineApi';
 // inside pollExecutionUntilTerminal) and at type-position; keeping a single
 // type-only import is fine because TS erases the array element type at runtime.
 
+/**
+ * Statuses of an execute-mode run that the UI offers to revert (Rollback on a
+ * no-snapshot run, Undo / Recover from snapshot on a snapshot-backed one).
+ *
+ * - completed_with_errors (y3m6o.1): some actions succeeded and mutated channels.
+ * - capped: the run created channels up to the cap and recorded them (and any
+ *   it modified) like a completed run, so a rollback has them to revert.
+ * - abandoned (hjtln.25 / DI22-1): a run killed mid-flight, moved here by the
+ *   startup reaper. "Restart, then roll back the abandoned run" is the
+ *   documented escape for a run stuck 'running' (hjtln.22), so the UI must
+ *   offer it. Its created/modified entities are written only with a terminal
+ *   status, so it never has any: only its snapshot can restore it, and the
+ *   legacy per-run Rollback is not offered (LEGACY_ROLLBACK_STATUSES, DI25-4).
+ *
+ * 'failed' is revertible only through its snapshot (see ChannelPipelineTab).
+ */
+export const REVERTIBLE_EXECUTION_STATUSES: readonly ExecutionStatus[] = [
+  'completed', 'completed_with_errors', 'capped', 'abandoned',
+];
+
+/** Statuses whose run recorded the entities the legacy (no-snapshot) Rollback reverts. */
+export const LEGACY_ROLLBACK_STATUSES: readonly ExecutionStatus[] = [
+  'completed', 'completed_with_errors', 'capped',
+];
+
 export interface UseChannelPipelineExecutionOptions {
   /** Auto-refresh interval in milliseconds (0 to disable) */
   autoRefreshInterval?: number;
@@ -255,13 +280,11 @@ export function useChannelPipelineExecution(
   const canRollback = useCallback((id: number): boolean => {
     const execution = executions.find(e => e.id === id);
     if (!execution) return false;
-    // y3m6o.1 (0152): completed_with_errors runs still mutated channels (some
-    // actions succeeded), so they are rollbackable — matches the rollback
-    // button gating in ChannelPipelineTab.
+    // Matches the rollback button gating in ChannelPipelineTab.
     return (
       execution.mode === 'execute' &&
-      (execution.status === 'completed' ||
-        execution.status === 'completed_with_errors')
+      (execution.has_snapshot ? REVERTIBLE_EXECUTION_STATUSES : LEGACY_ROLLBACK_STATUSES)
+        .includes(execution.status)
     );
   }, [executions]);
 
