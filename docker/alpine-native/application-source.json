@@ -483,7 +483,7 @@
     {
       "executable": false,
       "path": "backend/alert_methods.py",
-      "sha256": "bdae214c661d75bfdff9b9b5504fe0418a0001609a85ab6cb4400f272f38552a",
+      "sha256": "8a755294e211581bda492695bca67f5dbfaffa8555914f68c19ae7543b313ed2",
       "type": "file"
     },
     {
@@ -508,6 +508,12 @@
       "executable": false,
       "path": "backend/alert_methods_telegram.py",
       "sha256": "e79cff86d4acbc637f3729e7f219c2c415e90a86deb9ce28e021d5947c22a6b9",
+      "type": "file"
+    },
+    {
+      "executable": false,
+      "path": "backend/alert_methods_webhook.py",
+      "sha256": "11d41d93eed63a6d06c7823f89ce4fec4c7db8b4da6f37f8feee642bc4400f44",
       "type": "file"
     },
     {
@@ -759,7 +765,7 @@
     {
       "executable": false,
       "path": "backend/credential_sentinel.py",
-      "sha256": "32ee1e485d5e0bc20ce7e48a5c005e817c798255a5f2b4461e3ee294ddcb6220",
+      "sha256": "85b5392ad08ee68bf7f0e3dd363543a1cba14d5bc165882163e331644c729d04",
       "type": "file"
     },
     {
@@ -840,7 +846,7 @@
     {
       "executable": false,
       "path": "backend/dbas/importers/alert_methods.py",
-      "sha256": "ab5742bffe13b088eb7482dad9e8190f7d83b63af861e09b81f266f965b5ccf8",
+      "sha256": "59fe3c9eadcd9a7548bf37b303a1e4634fa173f910d437a2b05dfd34f346bb20",
       "type": "file"
     },
     {
@@ -1038,7 +1044,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "58aa32d286a5aeb4d11bdff2498aeee171b40908a51af8dc49676a019e98e9b6",
+      "sha256": "4bf127a6082d082a79809ffd87075791816e014891694b81d339e8586c21f9d1",
       "type": "file"
     },
     {
@@ -1062,7 +1068,7 @@
     {
       "executable": false,
       "path": "backend/models.py",
-      "sha256": "7efb6b17191c3ff6b1ac5941cfdae357f78d32a6449e6e50fc8b2647f1c7b9e8",
+      "sha256": "cb664cf9b0bb56ead33d3c6484805c75a37a1dfcf823c99969a6fe03fa6aa7eb",
       "type": "file"
     },
     {
@@ -1182,13 +1188,13 @@
     {
       "executable": false,
       "path": "backend/routers/alert_methods.py",
-      "sha256": "5dad2f2167ee447ea863d40eb1bcd8459040c0fe64ab65cb94e43445fc1a8632",
+      "sha256": "9defb3b9692b094632233c5454cd5db7e4aaf33b0c1899762d7d9fd78da669c4",
       "type": "file"
     },
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "06b2fe9964d90951d0e590fe0569fec4c708ea2b404f4f27a859d0e5f07f8191",
+      "sha256": "4c96aab1856de2d14334f2e8976b022449dbab30af8749bec3b0ca4dc55f06a5",
       "type": "file"
     },
     {
@@ -1536,7 +1542,7 @@
     {
       "executable": false,
       "path": "backend/services/notification_service.py",
-      "sha256": "010491332649e8e4f174e1fb5004c2341d796121133fcac818cdc5c313c32829",
+      "sha256": "7b763f18aa0c176b32ecf63273fc2a8af46a5117ff245fd591c8031eb6b0ad34",
       "type": "file"
     },
     {
@@ -1896,7 +1902,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "ab888ee338cd2c4b5af895baef8173a8ff1d98751739309ef6cce74af804bea8",
+      "sha256": "6633effe03a1ee65f3a919a575e1cb1e5641bf351e216cf7c8c05cb121dd1f61",
       "type": "file"
     },
     {
@@ -4278,19 +4284,19 @@
     {
       "executable": false,
       "path": "frontend/src/components/settings/AlertMethodModal.css",
-      "sha256": "b89960f831972bc5491e1a03db7e92093c873dc9271ec05699115708323d1d5f",
+      "sha256": "6a88184538abee60b47e656d4fae35f892bc355e862bfa28c8723d02ae0a8b3c",
       "type": "file"
     },
     {
       "executable": false,
       "path": "frontend/src/components/settings/AlertMethodModal.test.tsx",
-      "sha256": "9cde19f48ae1061a3eeb61ee415f690fe70bf17a232943978f6a7e70b7431deb",
+      "sha256": "b98cdbe643a6d036fe33867665f162b3824d2a5fd1ff2498960bb0e70e2175ad",
       "type": "file"
     },
     {
       "executable": false,
       "path": "frontend/src/components/settings/AlertMethodModal.tsx",
-      "sha256": "c03afbb5519cc13d49a9c9923870c54db31ec20a4a174661b2242ea9f4e8f6e0",
+      "sha256": "1ec43f724eac8e08868aa634fa28f50d17933e54723a86f47652d1dee1d107d5",
       "type": "file"
     },
     {
@@ -4302,13 +4308,13 @@
     {
       "executable": false,
       "path": "frontend/src/components/settings/AlertMethodsSection.test.tsx",
-      "sha256": "c0eeff38dd51f935c90e5959d552c03ba75a5faa8571d77b6a6e15d83a958b06",
+      "sha256": "ebbe16f19b8bbbfc114053a7c5f9a825d1cbeb4e3c899cbdb192638463d7511c",
       "type": "file"
     },
     {
       "executable": false,
       "path": "frontend/src/components/settings/AlertMethodsSection.tsx",
-      "sha256": "ef55b4fbc72fad1e743885ac480c165cbafbd56d5c5380b8f8ee75e5e6af29bb",
+      "sha256": "749b50a588bcaf87aaf7cae99c3525bba9558ca9883d6b62bedd6d1054ae031f",
       "type": "file"
     },
     {
@@ -8802,5 +8808,34 @@
     "previous_manifest_sha256": "dcb46334416ebe11236486583d87ec3b8e17d015f1e264f6772556b94bd10c5f",
     "scope": "UI contrast and copy (enhancedchannelmanager-l3und.1, enhancedchannelmanager-ys384): the first-run Authentication Method selector and the Stats error text take theme tokens instead of fixed colours, so they meet WCAG AA contrast in every theme (frontend/src/components/SettingsModal.css, frontend/src/components/tabs/EnhancedStatsPanel.css), and the Dispatcharr connection dialog's API Key help text names the real place to generate a key (frontend/src/components/SettingsModal.tsx); the version touchpoints move; the added files are two frontend tests, a contrast audit and an API key help copy test; the backend tests, the CHANGELOG, the docs and the SBOM are outside the inventoried trees or unaffected.",
     "version": "0.18.2-0140"
+  },
+  "alert_webhook_and_docs_update": {
+    "added_files": [
+      "backend/alert_methods_webhook.py"
+    ],
+    "base_commit": "b62c0c0ecfdd34e3edf91fa3012f60bafe59ce5c",
+    "beads": [
+      "enhancedchannelmanager-8hatb",
+      "enhancedchannelmanager-qguc7"
+    ],
+    "changed_files": {
+      "backend/alert_methods.py": "bdae214c661d75bfdff9b9b5504fe0418a0001609a85ab6cb4400f272f38552a",
+      "backend/credential_sentinel.py": "32ee1e485d5e0bc20ce7e48a5c005e817c798255a5f2b4461e3ee294ddcb6220",
+      "backend/dbas/importers/alert_methods.py": "ab5742bffe13b088eb7482dad9e8190f7d83b63af861e09b81f266f965b5ccf8",
+      "backend/main.py": "58aa32d286a5aeb4d11bdff2498aeee171b40908a51af8dc49676a019e98e9b6",
+      "backend/models.py": "7efb6b17191c3ff6b1ac5941cfdae357f78d32a6449e6e50fc8b2647f1c7b9e8",
+      "backend/routers/alert_methods.py": "5dad2f2167ee447ea863d40eb1bcd8459040c0fe64ab65cb94e43445fc1a8632",
+      "backend/routers/backup.py": "06b2fe9964d90951d0e590fe0569fec4c708ea2b404f4f27a859d0e5f07f8191",
+      "backend/services/notification_service.py": "010491332649e8e4f174e1fb5004c2341d796121133fcac818cdc5c313c32829",
+      "frontend/package.json": "ab888ee338cd2c4b5af895baef8173a8ff1d98751739309ef6cce74af804bea8",
+      "frontend/src/components/settings/AlertMethodModal.css": "b89960f831972bc5491e1a03db7e92093c873dc9271ec05699115708323d1d5f",
+      "frontend/src/components/settings/AlertMethodModal.test.tsx": "9cde19f48ae1061a3eeb61ee415f690fe70bf17a232943978f6a7e70b7431deb",
+      "frontend/src/components/settings/AlertMethodModal.tsx": "c03afbb5519cc13d49a9c9923870c54db31ec20a4a174661b2242ea9f4e8f6e0",
+      "frontend/src/components/settings/AlertMethodsSection.test.tsx": "c0eeff38dd51f935c90e5959d552c03ba75a5faa8571d77b6a6e15d83a958b06",
+      "frontend/src/components/settings/AlertMethodsSection.tsx": "ef55b4fbc72fad1e743885ac480c165cbafbd56d5c5380b8f8ee75e5e6af29bb"
+    },
+    "previous_manifest_sha256": "3d202d49c88dc78c3e4bb87750f1a7f273a98c4ca4795b7869b4f8cb02384908",
+    "scope": "Generic JSON webhook alert method (enhancedchannelmanager-8hatb, #1026 part 2): a new webhook alert method type that posts an ecm.alert.v1 JSON document to any HTTP receiver (backend/alert_methods_webhook.py added; backend/alert_methods.py, backend/models.py, backend/routers/alert_methods.py, backend/services/notification_service.py, backend/credential_sentinel.py and backend/dbas/importers/alert_methods.py carry it through dispatch, the API, credential masking and backup restore; frontend/src/components/settings/AlertMethodModal.css, AlertMethodModal.tsx and AlertMethodsSection.tsx add the settings UI, with two changed frontend tests); the Event Sync screenshots recapture (enhancedchannelmanager-qguc7) is documentation, images and an e2e spec outside the inventoried trees; the version touchpoints move; the backend tests, the CHANGELOG, the docs and the SBOM are outside the inventoried trees or unaffected.",
+    "version": "0.18.2-0141"
   }
 }
