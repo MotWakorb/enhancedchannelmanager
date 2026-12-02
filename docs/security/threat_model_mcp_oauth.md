@@ -7,8 +7,13 @@
 > path, the OAuth config fields/helpers, the consent UI, and the OAuth-only tests
 > are gone. The `looks_like_jwt` no-fail-cascade guard was kept (JWT-shaped
 > Bearers are still rejected, never compared to the static key). This threat model
-> is **retained for security-audit history** only. The supported MCP authentication
-> method is the static `?api_key=` path. See ADR-009 (Superseded).
+> is **retained for security-audit history** only. Everything below, including its
+> references to a static `?api_key=` query-string path, describes the design as it
+> stood then and is not current guidance: the MCP server now rejects `?api_key=`
+> with a 400. The only supported MCP authentication method is the static
+> `Authorization: Bearer <mcp_api_key>` header; see
+> `docs/user_guide/integrations/mcp.md` for the current setup. See also ADR-009
+> (Superseded).
 
 # STRIDE Threat Model: MCP OAuth 2.1 (ECM as Authorization Server, MCP as Resource Server)
 
