@@ -1878,7 +1878,8 @@ class TestSmartBootstrapFastPath:
                     "ALTER TABLE m3u_digest_settings "
                     "ADD COLUMN send_to_webhook BOOLEAN NOT NULL DEFAULT 0"
                 ))
-                # 0057: Playback Probe window columns on stream_stats.
+                # 0061 (enhancedchannelmanager-0m06f.6.5): Playback Probe
+                # window columns on stream_stats.
                 for column_ddl in (
                     "playback_samples TEXT",
                     "playback_seconds INTEGER NOT NULL DEFAULT 0",
@@ -1886,7 +1887,7 @@ class TestSmartBootstrapFastPath:
                     "playback_reconnects INTEGER NOT NULL DEFAULT 0",
                     "playback_start_failures INTEGER NOT NULL DEFAULT 0",
                     "last_playback_probed DATETIME",
-                    # 0058: nullable playback-stability flag.
+                    # 0062: nullable playback-stability flag.
                     "is_unstable BOOLEAN",
                 ):
                     conn.execute(text(

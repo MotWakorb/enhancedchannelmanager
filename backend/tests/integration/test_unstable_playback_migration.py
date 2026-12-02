@@ -13,11 +13,19 @@ def _columns(engine):
     return {column["name"]: column for column in inspect(engine).get_columns("stream_stats")}
 
 
+def test_unstable_revision_chains_after_playback_stability():
+    from alembic.script import ScriptDirectory
+
+    script = ScriptDirectory.from_config(Config(str(Path(database.ALEMBIC_INI_PATH))))
+    assert script.get_revision("0062").down_revision == "0061"
+    assert script.get_heads() == ["0062"]
+
+
 def test_unstable_migration_upgrade_downgrade_and_bootstrap(tmp_path):
     url = f"sqlite:///{tmp_path / 'unstable.db'}"
     config = Config(str(Path(database.ALEMBIC_INI_PATH)))
     config.set_main_option("sqlalchemy.url", url)
-    command.upgrade(config, "0057")
+    command.upgrade(config, "0061")
     engine = create_engine(url)
     assert "is_unstable" not in _columns(engine)
     with engine.begin() as connection:
@@ -25,14 +33,14 @@ def test_unstable_migration_upgrade_downgrade_and_bootstrap(tmp_path):
             "INSERT INTO stream_stats (stream_id, probe_status, created_at, consecutive_failures, "
             "is_black_screen, is_low_fps, is_low_bitrate) VALUES (1, 'success', CURRENT_TIMESTAMP, 0, 0, 0, 0)"
         ))
-    command.upgrade(config, "0058")
+    command.upgrade(config, "0062")
     assert database._schema_matches_head(engine) is True
     assert _columns(engine)["is_unstable"]["nullable"] is True
     with engine.connect() as connection:
         assert connection.execute(text("SELECT is_unstable FROM stream_stats WHERE stream_id=1")).scalar_one() is None
-    command.downgrade(config, "0057")
+    command.downgrade(config, "0061")
     assert "is_unstable" not in _columns(engine)
-    command.upgrade(config, "0058")
+    command.upgrade(config, "0062")
     engine.dispose()
 
     bootstrap_url = f"sqlite:///{tmp_path / 'bootstrap.db'}"
@@ -40,8 +48,8 @@ def test_unstable_migration_upgrade_downgrade_and_bootstrap(tmp_path):
     StreamStats.__table__.create(bootstrap)
     assert "is_unstable" in _columns(bootstrap)
     config.set_main_option("sqlalchemy.url", bootstrap_url)
-    command.stamp(config, "0057")
-    command.upgrade(config, "0058")
+    command.stamp(config, "0061")
+    command.upgrade(config, "0062")
     assert "is_unstable" in _columns(bootstrap)
     bootstrap.dispose()
 

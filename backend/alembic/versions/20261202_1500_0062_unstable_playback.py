@@ -1,13 +1,16 @@
 """Persist the playback-stability classification derived from Playback Probe samples.
 
-Revision ID: 0058
-Revises: 0057
+Contributed as 0058 in GH #1036; renumbered to chain after dev's 0060
+(enhancedchannelmanager-0m06f.6.5).
+
+Revision ID: 0062
+Revises: 0061
 """
 from alembic import op
 import sqlalchemy as sa
 
-revision = "0058"
-down_revision = "0057"
+revision = "0062"
+down_revision = "0061"
 branch_labels = None
 depends_on = None
 

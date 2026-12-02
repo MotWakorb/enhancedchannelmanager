@@ -1,13 +1,16 @@
 """Persist the Playback Probe sample window on stream_stats.
 
-Revision ID: 0057
-Revises: 0056
+Contributed as 0057 in GH #1035; renumbered to chain after dev's 0060
+(enhancedchannelmanager-0m06f.6.5).
+
+Revision ID: 0061
+Revises: 0060
 """
 from alembic import op
 import sqlalchemy as sa
 
-revision = "0057"
-down_revision = "0056"
+revision = "0061"
+down_revision = "0060"
 branch_labels = None
 depends_on = None
 
