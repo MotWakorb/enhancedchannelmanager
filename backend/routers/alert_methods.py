@@ -16,6 +16,7 @@ from alert_methods import (
     ENTITY_FILTER_ALERT_CATEGORIES,
     create_method,
     get_alert_manager,
+    register_alert_method_secrets,
     get_method_types,
 )
 from auth import (
@@ -333,7 +334,7 @@ async def create_alert_method(
         config = _normalize_smtp_config_for_persist(data.method_type, data.config)
 
         # Validate config
-        method = create_method(data.method_type, 0, data.name, config)
+        method = create_method(data.method_type, 0, data.name, config, register_secrets=False)
         if method:
             # Off the event loop: the webhook check resolves DNS (SSRF guard).
             is_valid, error = await asyncio.to_thread(method.validate_config, config)
@@ -363,6 +364,9 @@ async def create_alert_method(
         session.add(method_model)
         session.commit()
         session.refresh(method_model)
+        # Validated and saved: only now do its secrets reach the log scrubber
+        # (security review W-1; also covers a row saved disabled).
+        register_alert_method_secrets(data.method_type, config)
 
         # Reload the manager to pick up the new method
         get_alert_manager().reload_method(method_model.id)
@@ -474,7 +478,9 @@ async def update_alert_method(
             # Canonicalize SMTP to_emails to list[str] before validation/persistence (bd-9vz32).
             new_config = _normalize_smtp_config_for_persist(method.method_type, new_config)
             # Validate new config
-            method_instance = create_method(method.method_type, method.id, method.name, new_config)
+            method_instance = create_method(
+                method.method_type, method.id, method.name, new_config, register_secrets=False,
+            )
             if method_instance:
                 is_valid, error = await asyncio.to_thread(method_instance.validate_config, new_config)
                 if not is_valid:
@@ -500,6 +506,9 @@ async def update_alert_method(
             method.alert_sources = json.dumps(data.alert_sources) if data.alert_sources else None
 
         session.commit()
+        if data.config is not None:
+            # Validated and saved: register now, never before (security review W-1).
+            register_alert_method_secrets(method.method_type, new_config)
 
         # Reload the manager to pick up the changes
         get_alert_manager().reload_method(method_id)

@@ -36,6 +36,7 @@ Security posture (the URL is operator-supplied, so it is an SSRF primitive):
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 import math
 import re
@@ -310,7 +311,8 @@ class WebhookMethod(AlertMethod):
             logger.error("[ALERTS-WEBHOOK] Webhook method %s has an invalid configuration", self.name)
             return False
         timeout = self.config.get("timeout_seconds", DEFAULT_TIMEOUT_SECONDS)
-        try:
+
+        async def _exchange() -> int:
             async with httpx.AsyncClient(
                 transport=_transport(), follow_redirects=False, timeout=httpx.Timeout(timeout),
             ) as client:
@@ -318,15 +320,32 @@ class WebhookMethod(AlertMethod):
                     "POST", self.config["webhook_url"], json=payload, headers=self._headers(),
                 ) as response:
                     # Raw (undecoded) bytes, so a compressed body cannot
-                    # inflate past the cap. A body already held in memory
-                    # (a transport that pre-read it) needs no read at all.
+                    # inflate past the cap, in chunks of at most the cap, so
+                    # the read stops at the first chunk boundary past it. A
+                    # body already held in memory (a transport that pre-read
+                    # it) needs no read at all.
                     read = 0
                     if not response.is_stream_consumed:
-                        async for chunk in response.aiter_raw():
+                        async for chunk in response.aiter_raw(chunk_size=MAX_RESPONSE_BYTES):
                             read += len(chunk)
                             if read >= MAX_RESPONSE_BYTES:
                                 break
-                    status = response.status_code
+                    return response.status_code
+
+        try:
+            # ONE deadline over the whole delivery (security review W-2):
+            # httpx.Timeout is per phase, so a receiver dripping a byte at a
+            # time never trips it, and deliveries run one after another under
+            # the manager's buffer lock, so one such receiver stalled every
+            # destination.
+            status = await asyncio.wait_for(_exchange(), timeout)
+        except asyncio.TimeoutError:
+            self.last_error = f"The webhook did not finish within {timeout} seconds"
+            logger.warning(
+                "[ALERTS-WEBHOOK] Webhook method %s: delivery exceeded its %ss deadline",
+                self.name, timeout,
+            )
+            return False
         except ssrf.SSRFError as exc:
             self.last_error = (
                 "The webhook destination is refused by the outbound address policy "

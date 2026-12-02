@@ -195,6 +195,36 @@ def credential_is_present(value: object) -> bool:
     return bool(value) and not is_redaction_sentinel(value)
 
 
+# Generic webhook header names whose value is a credential however short it
+# is. Exact names, then substrings (``X-Auth-Token``, ``X-Api-Key``,
+# ``X-Hub-Signature``). Proxy-Authorization is a forbidden webhook header.
+_WEBHOOK_SECRET_HEADER_NAMES = frozenset({"authorization", "cookie"})
+_WEBHOOK_SECRET_HEADER_PARTS = (
+    "token", "key", "secret", "auth", "signature", "password", "apikey",
+)
+# DEFAULTED (PO to review, security review W-1): a header value at least this
+# long is treated as a credential whatever its name. Shorter values under an
+# ordinary name (``Priority: 4``, ``Tags: warning``) are routine data, and
+# registering them made the scrubber rewrite ordinary log and journal text.
+WEBHOOK_SECRET_HEADER_MIN_LENGTH = 16
+
+
+def webhook_header_value_is_secret(name: object, value: object) -> bool:
+    """Whether a generic webhook header value goes to the log scrubber.
+
+    Only the scrubber harvest narrows on this. API reads, backups and the
+    restore merge treat EVERY header value as a secret.
+    """
+    if not isinstance(value, str) or not value:
+        return False
+    lowered = str(name).lower()
+    if lowered in _WEBHOOK_SECRET_HEADER_NAMES or any(
+        part in lowered for part in _WEBHOOK_SECRET_HEADER_PARTS
+    ):
+        return True
+    return len(value) >= WEBHOOK_SECRET_HEADER_MIN_LENGTH
+
+
 def collect_credential_values(
     obj: object,
 ) -> tuple[frozenset[str], frozenset[str]]:
@@ -217,12 +247,18 @@ def collect_credential_values(
                 if isinstance(topic, str) and topic and topic != REDACTION_SENTINEL:
                     secrets.add(topic)
             if node.get("method_type") == "webhook" and isinstance(node.get("config"), dict):
-                # Every custom header VALUE of a generic webhook is a secret
-                # (an Authorization bearer, an X-Api-Key); the names are not.
+                # A generic webhook's header values are masked in reads and
+                # backups ALL of them, but only credential-looking ones are
+                # harvested here (security review W-1): this set feeds the
+                # process-wide scrubber, whose persistent sweep has no minimum
+                # length, so ``Priority: 4`` rewrote every "4" in the log.
                 headers = node["config"].get("headers")
                 if isinstance(headers, dict):
-                    for value in headers.values():
-                        if isinstance(value, str) and value and value != REDACTION_SENTINEL:
+                    for name, value in headers.items():
+                        if (
+                            isinstance(value, str) and value and value != REDACTION_SENTINEL
+                            and webhook_header_value_is_secret(name, value)
+                        ):
                             secrets.add(value)
             for key, value in node.items():
                 key_lower = key.lower() if isinstance(key, str) else None

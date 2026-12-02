@@ -175,6 +175,52 @@ class TestOwnedInstanceWriteGate:
         assert response.status_code == 401
 
 
+class TestLogScrubberRegistration:
+    """Security review W-1: header values reach the process-wide scrubber
+    only after a successful save, and only when they look like credentials.
+
+    The persistent-log sweep has no minimum length, so registering
+    ``Priority: 4`` rewrote every ``4`` in the log, notifications and journal.
+    API reads and backups still mask EVERY header value (TestCreate)."""
+
+    @staticmethod
+    def _forms():
+        import log_utils
+
+        return set(log_utils.get_registered_sensitive_value_forms())
+
+    async def test_refused_save_registers_nothing(self, async_client):
+        bearer = "Bearer <synthetic-refused-bearer>"
+        with patch_ssrf_dns("169.254.169.254"):
+            response = await async_client.post("/api/alert-methods", json=_body(
+                webhook_url="https://refused.example.com/<synthetic-refused-path>",
+                headers={"Authorization": bearer, "Priority": "4"},
+            ))
+        assert response.status_code == 400
+        forms = self._forms()
+        assert bearer not in forms
+        assert "https://refused.example.com/<synthetic-refused-path>" not in forms
+        assert "4" not in forms
+
+    async def test_short_plain_headers_are_not_swept_but_auth_is(self, async_client):
+        import log_utils
+        from log_utils import redact_stored_credentials
+
+        with patch_ssrf_dns(PUBLIC_IP):
+            response = await async_client.post("/api/alert-methods", json=_body(
+                headers={"Authorization": "Bearer x", "Priority": "4", "Tags": "warning"},
+            ))
+        assert response.status_code == 200, response.text
+        forms = self._forms()
+        assert "4" not in forms and "warning" not in forms
+        assert "Bearer x" in forms
+
+        text = "M3U refresh warning: 4 streams"
+        assert redact_stored_credentials(text) == text
+        assert log_utils._redact_persistent_string(text) == text
+        assert "Bearer x" not in log_utils._redact_persistent_string("sent Bearer x to hook")
+
+
 class TestSendTest:
     async def test_test_endpoint_reports_the_webhook_result(self, async_client, test_session):
         row = _row(test_session, {"webhook_url": URL, "headers": {"Authorization": BEARER}})

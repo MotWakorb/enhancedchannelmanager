@@ -10,7 +10,7 @@ A webhook destination is an alert method like Discord or Telegram: it has its ow
 2. Enter a **Name**, for example `Home Assistant`, and set **Type** to **Generic webhook (JSON)**.
 3. Paste the receiver's URL into **Webhook URL**.
 4. Optional: click **Add header** for each HTTP header the receiver needs, for example `Authorization` with the value `Bearer <token>`. Headers need an `https://` URL.
-5. Optional: change **Timeout (seconds)** (1 to 30, default 10).
+5. Optional: change **Timeout (seconds)** (1 to 30, default 10). This is the limit for the whole delivery, from connecting to reading the answer; a receiver that has not finished by then counts as a failed delivery.
 6. Choose **Severities** and **Alert categories** ([how these work](index.md#choose-what-each-destination-receives)) and leave **Enabled** ticked.
 7. Click **Add destination**, then use the row's send icon to send a test alert.
 
@@ -105,7 +105,7 @@ The **Webhook URL** and every **header value** are stored as secrets:
 - The list and the API return them as `********`; header names stay visible.
 - When you edit the destination, the URL box and each header value start empty. Leave a box empty to keep the saved value. If you change the URL, type the header values again: a saved header value is only ever sent to the URL it was entered for.
 - A standard backup stores `***REDACTED***` instead; a restore onto this instance fills them back in for the same destination (same URL). Otherwise they are not restored: after a DBAS restore the destination comes back switched off and the restore result lists the fields to re-enter (`webhook_url`, `headers.<Name>`); after a ZIP restore the destination refuses to send until you edit it and re-enter them. A saved header value is never paired with a URL from a backup that differs from this instance's.
-- They are written to the log as `***REDACTED***`.
+- The URL, and any header value that looks like a credential, are written to the log as `***REDACTED***`. A header counts as a credential when its name is `Authorization` or `Cookie` or contains `token`, `key`, `secret`, `auth`, `signature` or `password`, or when its value is 16 characters or longer. Short ordinary values such as `Priority: 4` are left alone, so they do not blank out matching text elsewhere in the log. Values are only registered once the destination has been saved.
 
 ## Per-task toggles
 

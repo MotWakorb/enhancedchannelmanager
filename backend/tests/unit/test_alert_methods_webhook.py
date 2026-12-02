@@ -292,6 +292,33 @@ def _method(**config):
     return method
 
 
+@pytest.mark.parametrize("name, value, registered", [
+    ("Authorization", "Bearer x", True),
+    ("Cookie", "s=1", True),
+    ("X-Api-Key", "abc", True),
+    ("X-Auth-Token", "t", True),
+    ("X-Hub-Signature", "sha=1", True),
+    ("X-Secret", "s", True),
+    ("X-Password", "p", True),
+    ("Priority", "4", False),
+    ("Tags", "warning", False),
+    ("X-Source", "ecm", False),
+    ("X-Opaque", "0123456789abcdef", True),     # 16 characters: treated as a secret
+    ("X-Opaque", "0123456789abcde", False),     # 15 characters: not
+])
+def test_scrubber_harvests_only_credential_like_header_values(name, value, registered):
+    """Security review W-1: the log scrubber gets a header value only when it
+    looks like a credential (auth-style name, or at least 16 characters)."""
+    from credential_sentinel import collect_credential_values
+
+    secrets, identities = collect_credential_values(
+        {"method_type": "webhook", "config": {"webhook_url": URL, "headers": {name: value}}},
+    )
+    assert (value in secrets) is registered
+    assert value not in identities
+    assert URL in secrets
+
+
 def test_production_transport_is_the_ssrf_pinned_one():
     # The delivery tests below swap the INNER network for a recorder; this
     # pins that the transport production builds is the SSRF-pinned one.
@@ -416,3 +443,57 @@ class TestDelivery:
         assert message == "Test failed: The webhook answered HTTP 500"
         body = json.loads(network["recorder"].requests[0].content)
         assert body["source"] == "test"
+
+
+class TestTotalDeadline:
+    """Security review W-2: ``timeout_seconds`` bounds the WHOLE delivery.
+
+    httpx timeouts are per phase, so a receiver that drips one byte every
+    0.2 s never trips a 1 s read timeout. Deliveries run one after another
+    under the manager's buffer lock, so one such receiver stalled every
+    destination (reproduced at 35.7 s with timeout_seconds=1). This uses a
+    real local socket and the production pinned transport (127.0.0.1 is
+    allowed in LAN-friendly mode)."""
+
+    async def test_drip_receiver_fails_within_the_deadline(self, monkeypatch):
+        import asyncio
+        import time
+
+        drips = []
+
+        async def _drip(reader, writer):
+            async def _send():
+                try:
+                    await reader.readuntil(b"\r\n\r\n")
+                    response = b"HTTP/1.1 200 OK\r\nContent-Length: 100000\r\n\r\n" + b"x" * 100000
+                    for byte in response:
+                        writer.write(bytes([byte]))
+                        await writer.drain()
+                        await asyncio.sleep(0.2)
+                except (ConnectionError, asyncio.CancelledError):
+                    pass
+                finally:
+                    writer.close()
+
+            drips.append(asyncio.ensure_future(_send()))
+
+        server = await asyncio.start_server(_drip, "127.0.0.1", 0)
+        port = server.sockets[0].getsockname()[1]
+        monkeypatch.setattr(ssrf, "get_ssrf_mode", lambda: SSRFMode.LAN_FRIENDLY)
+        monkeypatch.setitem(alert_methods._method_registry, "webhook", WebhookMethod)
+        method = create_method("webhook", 9, "drip", {
+            "webhook_url": f"http://127.0.0.1:{port}/hook", "timeout_seconds": 1,
+        })
+        try:
+            started = time.monotonic()
+            ok = await asyncio.wait_for(method.send(AlertMessage("t", "m")), 5)
+            elapsed = time.monotonic() - started
+        finally:
+            for task in drips:
+                task.cancel()
+            server.close()
+            await server.wait_closed()
+
+        assert ok is False
+        assert elapsed < 1.5
+        assert method.last_error == "The webhook did not finish within 1 seconds"

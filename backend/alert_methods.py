@@ -318,14 +318,26 @@ def register_alert_method_secrets(method_type: str, config: Any) -> None:
         logger.warning("[ALERTS] Could not register alert-method credentials with the log scrubber: %s", type(e).__name__)
 
 
-def create_method(method_type: str, method_id: int, name: str, config: Dict[str, Any]) -> Optional[AlertMethod]:
+def create_method(
+    method_type: str,
+    method_id: int,
+    name: str,
+    config: Dict[str, Any],
+    *,
+    register_secrets: bool = True,
+) -> Optional[AlertMethod]:
     """Create an alert method instance from type and config.
 
-    Every path that loads, creates, updates or tests a method builds it here,
-    so this is where its credentials are registered with the log scrubber.
+    Every path that loads or tests a stored method builds it here, so this is
+    where its credentials are registered with the log scrubber. The create and
+    update routes pass ``register_secrets=False`` because they build the
+    instance only to validate a config that may yet be refused, and register
+    after the save succeeds (security review W-1): registration is permanent
+    for the process, so a refused value must never reach it.
     """
     logger.debug("[ALERTS] Creating method instance: type=%s, id=%s, name=%s", method_type, method_id, name)
-    register_alert_method_secrets(method_type, config)
+    if register_secrets:
+        register_alert_method_secrets(method_type, config)
     method_class = _method_registry.get(method_type)
     if not method_class:
         logger.error("[ALERTS] Unknown alert method type: %s. Available types: %s", method_type, list(_method_registry.keys()))
