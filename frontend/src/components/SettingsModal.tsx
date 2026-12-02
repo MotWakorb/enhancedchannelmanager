@@ -279,7 +279,7 @@ export const SettingsModal = memo(function SettingsModal({ isOpen, onClose, onSa
                 </div>
                 <span className="setup-hint">
                   {authMethod === 'api_key'
-                    ? 'Recommended for Dispatcharr 0.23.0+. Generate a key in Dispatcharr under Account → API Keys.'
+                    ? 'Recommended for Dispatcharr 0.23.0+. In Dispatcharr, click your username at the bottom of the sidebar to open the User dialog, select the API & XC tab, and click Generate API Key.'
                     : 'Legacy mode. Dispatcharr 0.23.0+ limits logins to 3/min per IP — API key auth is unaffected.'}
                 </span>
               </div>
