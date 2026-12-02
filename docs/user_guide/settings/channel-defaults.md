@@ -222,7 +222,9 @@ In **Settings > Maintenance > Stream Probing**, two thresholds decide the
 - A stream is unstable when consecutive failed starts reach **Playback
   start-failure threshold** (default 2), regardless of exposure.
 - Otherwise, streams with under 10 minutes sampled stay unclassified, unless
-  they failed to start repeatedly, and sort as healthy.
+  they failed to start repeatedly, and sort as healthy. Playback Probe's
+  minimum Sample Length of 4 minutes makes sure three samples reach the
+  10 minutes.
 - Otherwise, a stream is unstable when in-place reconnects per played hour,
   over its last three complete samples, reach **Playback reconnect threshold**
   (default 4).

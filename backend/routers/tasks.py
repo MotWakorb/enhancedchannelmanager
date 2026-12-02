@@ -435,9 +435,12 @@ TASK_PARAMETER_SCHEMAS = {
                 "name": "sample_minutes",
                 "type": "number",
                 "label": "Sample Length (minutes)",
-                "description": "How long to play each stream; streams are sampled one at a time",
+                "description": (
+                    "How long to play each stream (at least 4 minutes, so three samples reach the "
+                    "10 minutes needed to classify a stream); streams are sampled one at a time"
+                ),
                 "default": 5,
-                "min": 1,
+                "min": 4,
                 "max": 30,
             },
             {
@@ -931,6 +934,36 @@ def _schedule_parameter_schema(task_id: str) -> Optional[dict]:
     return schema
 
 
+def _validate_playback_probe_parameters(parameters: dict) -> None:
+    """Refuse Playback Probe schedule values the task cannot use as given.
+
+    Sample Length below 4 minutes cannot reach the unstable classifier's
+    10-minute minimum exposure within the three-sample window (bead
+    enhancedchannelmanager-0m06f.6.5). Stored older values are clamped at
+    runtime by the task instead.
+    """
+    def whole_number(name):
+        value = parameters.get(name)
+        if value is None:
+            return None
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or value != int(value):
+            raise HTTPException(status_code=422, detail=f"{name} must be a whole number")
+        return int(value)
+
+    sample = whole_number("sample_minutes")
+    if sample is not None and not 4 <= sample <= 30:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                "Sample Length must be at least 4 minutes (and at most 30): three samples must reach "
+                "the 10 minutes of playback needed to classify a stream"
+            ),
+        )
+    budget = whole_number("run_budget_minutes")
+    if budget is not None and not 1 <= budget <= 720:
+        raise HTTPException(status_code=422, detail="Run Budget must be between 1 and 720 minutes")
+
+
 def _validate_schedule_parameters(task_id: str, parameters: Optional[dict]) -> None:
     """Apply task-specific invariants before a schedule can be persisted."""
     if (
@@ -943,6 +976,8 @@ def _validate_schedule_parameters(task_id: str, parameters: Optional[dict]) -> N
             status_code=422,
             detail="allow_reorder_after_probe must be a boolean",
         )
+    if task_id == "playback_probe" and parameters:
+        _validate_playback_probe_parameters(parameters)
 
     try:
         from task_registry import get_registry

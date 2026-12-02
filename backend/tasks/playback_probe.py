@@ -72,6 +72,13 @@ SAMPLE_DEADLINE_GRACE_SECONDS = 30
 WINDOW_SIZE = 3
 # Run-wide wall-clock budget; defaults keep 10 channels x 5 minutes inside it.
 DEFAULT_RUN_BUDGET_MINUTES = 60
+# Shortest sample: WINDOW_SIZE complete samples of this length must reach the
+# unstable classifier's minimum exposure (StreamProber.PLAYBACK_MIN_EXPOSURE_SECONDS,
+# 600 s) even when each ends up to SAMPLE_DEADLINE_GRACE_SECONDS short;
+# shorter samples would leave a stream unclassified forever.
+MIN_SAMPLE_MINUTES = 4
+MAX_SAMPLE_MINUTES = 30
+DEFAULT_SAMPLE_MINUTES = 5
 
 DISCONTINUITY_MARKER = "timestamp discontinuity"
 RECONNECT_RE = re.compile(r"Will reconnect at (\d+) in")
@@ -217,6 +224,23 @@ class PlaybackProbeTask(TaskScheduler):
                     "run_budget_minutes=%s", self.task_id, self._top_channels, self._sample_minutes,
                     self._playback_retest_days, self._run_budget_minutes)
 
+    def _effective_sample_minutes(self) -> int:
+        """Configured sample length, clamped to the supported range.
+
+        Schedules saved before the 4-minute minimum existed may still hold
+        1-3 minutes; those are raised at runtime (and logged) rather than
+        refused, so the schedule keeps running and can classify streams.
+        """
+        minutes = _clamp(self._sample_minutes, DEFAULT_SAMPLE_MINUTES, 1, MAX_SAMPLE_MINUTES)
+        if minutes < MIN_SAMPLE_MINUTES:
+            logger.warning(
+                "[%s] Sample Length %s min raised to the %s-minute minimum: three shorter samples "
+                "cannot reach the 10 minutes needed to classify a stream",
+                self.task_id, minutes, MIN_SAMPLE_MINUTES,
+            )
+            minutes = MIN_SAMPLE_MINUTES
+        return minutes
+
     @staticmethod
     def _now() -> float:
         """Monotonic clock for the run budget (patched in tests)."""
@@ -274,7 +298,7 @@ class PlaybackProbeTask(TaskScheduler):
 
     async def _run(self, prober, owner, started_at: datetime) -> TaskResult:
         top_channels = _clamp(self._top_channels, 10, 1, 100)
-        sample_seconds = _clamp(self._sample_minutes, 5, 1, 30) * 60
+        sample_seconds = self._effective_sample_minutes() * 60
         retest_days = _clamp(self._playback_retest_days, 7, 1, 90)
         budget_seconds = _clamp(self._run_budget_minutes, DEFAULT_RUN_BUDGET_MINUTES, 1, 720) * 60
         run_started = self._now()
