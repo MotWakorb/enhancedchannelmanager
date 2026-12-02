@@ -108,7 +108,7 @@ def test_real_recorded_application_map_retains_date_and_container_adaptations(
     manifest = verifier.load_manifest(
         ROOT / "docker/alpine-native/application-source.json"
     )
-    assert len(manifest["files"]) == 1158
+    assert len(manifest["files"]) == 1161
     assert (
         manifest["baseline_application_commit"]
         == "06cc4bf5a1b9eb1f6ef29f617513d237cda2f531"
@@ -353,6 +353,71 @@ CAPTURE_REDACTION_CHANGED_FILES = frozenset(
 )
 
 
+PROBE_ACCURACY_AND_MUTEX_CHANGED_FILES = frozenset(
+    {
+        *VERSION_TOUCHPOINTS,
+        "backend/channel_pipeline_engine.py",
+        "backend/channel_pipeline_evaluator.py",
+        "backend/models.py",
+        "backend/routers/channel_pipeline.py",
+        "backend/smart_sort_evaluator.py",
+        "backend/stream_prober.py",
+        "backend/tasks/channel_pipeline.py",
+        "backend/tls/subprocess_proxy.py",
+        "mcp-server/tools/channel_pipeline.py",
+    }
+)
+
+
+def _before_probe_accuracy_and_mutex(manifest):
+    key = "probe_accuracy_and_mutex_update"
+    update = manifest[key]
+    assert update["base_commit"] == "115be481a626dabdb4ff131a71769d28c40edddb"
+    assert update["beads"] == [
+        "enhancedchannelmanager-0m06f.6.3",
+        "enhancedchannelmanager-0m06f.6.4",
+        "enhancedchannelmanager-hjtln.26",
+        "enhancedchannelmanager-hjtln.28",
+    ]
+    assert update["version"] == "0.18.2-0139"
+    assert update["previous_manifest_sha256"] == (
+        "15807020044f383c7a57348c381595216c6d46c9a93658d552cf4e948bff26bc"
+    )
+    assert update["added_files"] == [
+        "backend/alembic/versions/20261201_1200_0058_stream_download_throughput.py",
+        "backend/media_bitrate.py",
+        "mcp-server/tests/test_hjtln26_revert_run_mutex_messages.py",
+    ]
+    assert set(update["changed_files"]) == PROBE_ACCURACY_AND_MUTEX_CHANGED_FILES
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        if row["path"] in update["added_files"]:
+            continue
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1158
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_probe_accuracy_and_mutex_update_preserves_exact_prior_manifest(verifier):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_probe_accuracy_and_mutex(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert result["probe_accuracy_and_mutex_update"] == manifest[
+        "probe_accuracy_and_mutex_update"
+    ]
+
+
 LOGGING_AND_FORWARDING_CHANGED_FILES = frozenset(
     {
         *VERSION_TOUCHPOINTS,
@@ -380,6 +445,7 @@ LOGGING_AND_FORWARDING_CHANGED_FILES = frozenset(
 
 
 def _before_logging_and_forwarding(manifest):
+    manifest = _before_probe_accuracy_and_mutex(manifest)
     key = "logging_and_forwarding_update"
     update = manifest[key]
     assert update["base_commit"] == "cab3353aab560618d5f8e2ce7a1e09136021f3a6"

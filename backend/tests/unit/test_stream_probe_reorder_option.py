@@ -5,6 +5,7 @@ import pytest
 from sqlalchemy.orm import sessionmaker
 
 import stream_prober
+from media_bitrate import BitrateSample
 from models import StreamStats
 from stream_prober import StreamProber
 from tasks.stream_probe import StreamProbeTask
@@ -170,7 +171,7 @@ async def test_probe_all_reorder_gate_preserves_metadata_and_channel_order(
     ), patch.object(
         prober, "_run_ffprobe", AsyncMock(return_value=ffprobe_data)
     ), patch.object(
-        prober, "_measure_stream_bitrate", AsyncMock(return_value=5_000_000)
+        prober, "_measure_stream_bitrate", AsyncMock(return_value=BitrateSample(video_bps=5_000_000))
     ), patch.object(
         prober, "_push_stats_to_dispatcharr", AsyncMock()
     ), patch.object(

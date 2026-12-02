@@ -154,8 +154,8 @@ conditions support **Equals (=)** only.
 | Condition | Rule value and units | Implemented meaning |
 | --- | --- | --- |
 | Resolution | Vertical pixels, for example `1080` or `2160` | Probed video height. |
-| Bitrate | Kilobits per second (kbps) | Probed video bitrate when available; otherwise overall bitrate. The saved and displayed value remains in kbps. |
-| Framerate | Frames per second (FPS) | Probed frame rate; decimals such as `59.94` are supported. |
+| Bitrate | Kilobits per second (kbps) | Probed video bitrate when available; otherwise overall bitrate. For MPEG-TS streams both are measured in media time, so a provider's connect burst does not raise them. In Priority mode a measured stream ranks above any stream with only ffprobe metadata (often a declared peak); see [What the probed bitrate means](maintenance.md#what-the-probed-bitrate-means). Download throughput is not used. The saved and displayed value remains in kbps. |
+| Framerate | Frames per second (FPS) | Probed average frame rate (ffprobe `avg_frame_rate`, falling back to `r_frame_rate` only when no average is available); decimals such as `59.94` and `23.976` are supported. Values stored before this behavior are not updated until the stream is probed again; see [What the probed frame rate means](maintenance.md#what-the-probed-frame-rate-means). |
 | Video Codec | Codec name | Compared by this quality rank: AV1, HEVC/H.265, VP9, H.264/AVC, VP8, MPEG-2 Video. Aliases at the same rank compare as equal. |
 | M3U Priority | Unitless priority value | The configured priority for the stream's M3U account; an account without a configured value uses 0. |
 | Audio Channels | Channel count | Probed audio-channel count, for example 2 or 6. |
@@ -182,8 +182,10 @@ A probe is flagged when its fresh bitrate in bits/second is strictly less than
 formula. At `1.0`, the floors are 307,200 bps for 640x480, 2,073,600 bps for
 1920x1080, and 8,294,400 bps for 3840x2160. At `0.5`, those floors halve.
 
-The probe prefers measured throughput (including connection time), then video
-bitrate metadata, then overall bitrate metadata. Dimensions come from that
+The probe prefers its measured media-time video bitrate (see [What the
+probed bitrate means](maintenance.md#what-the-probed-bitrate-means)), then
+video bitrate metadata, then overall bitrate metadata. Download throughput is
+never used. Dimensions come from that
 probe, including resdet's effective dimensions when opted in. Stale saved
 measurements are not used for this flag. Missing or invalid measurements,
 failure, and timeout clear the flag to `False`. Thus `Low Bitrate = False`

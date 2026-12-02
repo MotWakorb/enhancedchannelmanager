@@ -1956,13 +1956,43 @@ def _mark_execution_failed_now_or_retry(
     task.add_done_callback(_BACKGROUND_TASKS.discard)
 
 
-def _supervise_background_pipeline(coro, *, execution_id: int, label: str) -> asyncio.Task:
+def _claim_run_or_409(route: str) -> int:
+    """Register a run about to start, or 409 while a revert is in flight.
+
+    The pipeline-wide revert/run mutex (bead hjtln.26). Synchronous: the
+    handler calls it before its first await, so no revert can claim between
+    the check and the registration. The caller owns the claim until it hands
+    it to :func:`_supervise_background_pipeline` (or releases it itself).
+    """
+    from channel_pipeline_engine import ROLLBACK_BLOCKS_RUN_DETAIL, claim_pipeline_run
+
+    claim = claim_pipeline_run(f"POST {route}")
+    if claim is None:
+        logger.warning("[AUTO-CREATE] POST %s refused: %s", route, ROLLBACK_BLOCKS_RUN_DETAIL)
+        raise HTTPException(status_code=409, detail=ROLLBACK_BLOCKS_RUN_DETAIL)
+    return claim
+
+
+def _release_run_claim(claim: int | None) -> None:
+    from channel_pipeline_engine import release_pipeline_run
+
+    release_pipeline_run(claim)
+
+
+def _supervise_background_pipeline(
+    coro, *, execution_id: int, label: str, run_claim: int | None = None,
+) -> asyncio.Task:
     """Schedule a coroutine as a supervised background task.
 
     Wraps the coroutine in a try/except so any failure is captured to the
     pre-created execution row (status='failed' + error_message) — no silent
     fire-and-forget. Holds a strong reference to the task so the GC cannot
     cancel it mid-run.
+
+    ``run_claim`` (bead hjtln.26) passes to the task once it is created: a
+    done-callback releases it however the task ends, including a task
+    cancelled before its first step, which never enters the runner. When
+    scheduling fails, it stays with the caller.
     """
     async def _runner():
         try:
@@ -2002,6 +2032,8 @@ def _supervise_background_pipeline(coro, *, execution_id: int, label: str) -> as
         safe_error = RuntimeError("Background task scheduling failed")
         _mark_execution_failed(execution_id, safe_error)
         raise safe_error from None
+    if run_claim is not None:
+        task.add_done_callback(lambda _task: _release_run_claim(run_claim))
     _BACKGROUND_TASKS.add(task)
     task.add_done_callback(_BACKGROUND_TASKS.discard)
     return task
@@ -2112,6 +2144,9 @@ async def run_auto_creation_pipeline(
                 ),
             })
         scoped_to_refresh_rules = True
+    # 409 while a revert is in flight (bead hjtln.26); a dry run is a run too.
+    claim = _claim_run_or_409("/run")
+    handed_off = False
     try:
         engine = await _ensure_engine()
         execution_id = _create_pending_execution(
@@ -2128,7 +2163,9 @@ async def run_auto_creation_pipeline(
             ),
             execution_id=execution_id,
             label="run_pipeline",
+            run_claim=claim,
         )
+        handed_off = True
         content = {
             "execution_id": execution_id,
             "status": "running",
@@ -2144,6 +2181,9 @@ async def run_auto_creation_pipeline(
             "[AUTO-CREATE] Failed to enqueue auto-creation pipeline: %s", redact_exception(e)
         )
         raise HTTPException(status_code=500, detail="Internal server error")
+    finally:
+        if not handed_off:
+            _release_run_claim(claim)
 
 
 @router.post("/run-selected", status_code=202)
@@ -2191,6 +2231,9 @@ async def run_selected_auto_creation_rules(
         )
 
     triggered_by = request.preview_trigger or "api"
+    # 409 while a revert is in flight (bead hjtln.26).
+    claim = _claim_run_or_409("/run-selected")
+    handed_off = False
     try:
         engine = await _ensure_engine()
         execution_id = _create_pending_execution(
@@ -2209,7 +2252,9 @@ async def run_selected_auto_creation_rules(
             ),
             execution_id=execution_id,
             label="run_selected_rules",
+            run_claim=claim,
         )
+        handed_off = True
         return JSONResponse(status_code=202, content={
             "execution_id": execution_id,
             "status": "running",
@@ -2223,6 +2268,9 @@ async def run_selected_auto_creation_rules(
             "[AUTO-CREATE] Failed to enqueue selected rules: %s", redact_exception(error)
         )
         raise HTTPException(status_code=500, detail="Internal server error")
+    finally:
+        if not handed_off:
+            _release_run_claim(claim)
 
 
 def _plan_principal(principal) -> str:
@@ -2447,7 +2495,15 @@ async def commit_auto_creation_pipeline(request: CommitPipelinePlanRequest, _adm
     shutdown; a client disconnect does not cancel it), is marked ``failed``
     here rather than left ``running``, which no rollback could touch until
     the next restart (bead hjtln.22).
+
+    The execute phase is a pipeline run for the revert/run mutex (bead
+    hjtln.26): 409 while a revert is in flight, checked before the plan is
+    consumed so the same plan can be committed afterwards; and while it
+    runs, reverts are refused. The refresh phase writes no channel and does
+    not take part. A replay compensation that outlives this handler keeps
+    reverts refused on its own (``_COMPENSATION_TASKS``).
     """
+    claim = _claim_run_or_409("/run/commit") if request.phase == "execute" else None
     run = _CommitRun()
     try:
         return await _commit_planned_pipeline(request, _admin, run)
@@ -2459,6 +2515,8 @@ async def commit_auto_creation_pipeline(request: CommitPipelinePlanRequest, _adm
         if run.execution_id is not None:
             _fail_interrupted_commit(run, error)
         raise
+    finally:
+        _release_run_claim(claim)
 
 
 def _fail_interrupted_commit(run: _CommitRun, error: BaseException) -> None:
@@ -2815,6 +2873,9 @@ async def run_auto_creation_rule(rule_id: int, dry_run: bool = False, _admin=Req
     See ``run_auto_creation_pipeline`` for the 202 + poll contract.
     """
     logger.debug("[AUTO-CREATE] POST /rules/%s/run - dry_run=%s", rule_id, dry_run)
+    # 409 while a revert is in flight (bead hjtln.26).
+    claim = _claim_run_or_409("/rules/{rule_id}/run")
+    handed_off = False
     try:
         engine = await _ensure_engine()
         # Verify the rule exists before enqueuing — otherwise the pre-created
@@ -2849,7 +2910,9 @@ async def run_auto_creation_rule(rule_id: int, dry_run: bool = False, _admin=Req
             ),
             execution_id=execution_id,
             label="run_rule",
+            run_claim=claim,
         )
+        handed_off = True
         return JSONResponse(
             status_code=202,
             content={
@@ -2867,6 +2930,9 @@ async def run_auto_creation_rule(rule_id: int, dry_run: bool = False, _admin=Req
             rule_id, redact_exception(e),
         )
         raise HTTPException(status_code=500, detail="Internal server error")
+    finally:
+        if not handed_off:
+            _release_run_claim(claim)
 
 
 @router.get("/circuit-breaker")
@@ -3186,6 +3252,20 @@ async def get_auto_creation_execution_snapshot(execution_id: int):
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
+#: Engine result flags of a revert refused before it read or wrote anything.
+_REVERT_REFUSAL_FLAGS = (
+    "rollback_in_progress",        # bead hjtln.20: same execution
+    "other_revert_in_progress",    # bead hjtln.26: another execution's revert
+    "run_in_progress",             # bead hjtln.22: that run is still running
+    "pipeline_run_in_progress",    # bead hjtln.26: any run in flight
+    "compensation_in_progress",    # bead hjtln.26: replay compensation writing
+)
+
+
+def _revert_refused_before_start(result: dict) -> bool:
+    return any(result.get(flag) for flag in _REVERT_REFUSAL_FLAGS)
+
+
 @router.post("/executions/{execution_id}/rollback")
 async def rollback_auto_creation_execution(
     execution_id: int,
@@ -3222,8 +3302,10 @@ async def rollback_auto_creation_execution(
     Status codes:
       * 409 — the execution has a snapshot and ``confirm`` was not set, a
         rollback or snapshot restore of this execution is already in
-        progress (bead hjtln.20), or the run is still running (bead
-        hjtln.22). In the last two cases nothing was changed or journaled.
+        progress (bead hjtln.20), the run is still running (bead
+        hjtln.22), or another execution's revert, any pipeline run or a
+        replay compensation is in flight (bead hjtln.26). In all but the
+        first case nothing was changed or journaled.
       * 400 — other guard failures (already rolled back, dry-run, nothing to
         undo).
       * 200 — rollback performed (legacy or restore shape; on the restore path
@@ -3251,9 +3333,11 @@ async def rollback_auto_creation_execution(
 
         if not result["success"]:
             # Another rollback or restore of this execution is in flight
-            # (bead hjtln.20), or the run itself is still running (bead
-            # hjtln.22): nothing was read or written; 409, no journal.
-            if result.get("rollback_in_progress") or result.get("run_in_progress"):
+            # (bead hjtln.20), the run itself is still running (bead
+            # hjtln.22), or another execution's revert, any pipeline run or
+            # a replay compensation is in flight (bead hjtln.26): nothing was
+            # read or written; 409, no journal.
+            if _revert_refused_before_start(result):
                 raise HTTPException(status_code=409, detail=result.get("error"))
             # Snapshot present + no confirm → 409 (acknowledge the overwrite,
             # uc51o.5). The restore path still returns success=False WITH
@@ -3378,8 +3462,10 @@ async def restore_auto_creation_snapshot(
         a dry-run / already reverted.
       * 404 — no snapshot for this execution (use ``/rollback`` instead).
       * 409 — a rollback or snapshot restore of this execution is already in
-        progress (bead hjtln.20), or the run is still running (bead
-        hjtln.22); nothing was changed, nothing journaled.
+        progress (bead hjtln.20), the run is still running (bead
+        hjtln.22), or another execution's revert, any pipeline run or a
+        replay compensation is in flight (bead hjtln.26); nothing was
+        changed, nothing journaled.
       * 200 — restore attempted. ``success`` is False (with the failures
         listed) when any channel failed; True when all succeeded.
     """
@@ -3411,10 +3497,9 @@ async def restore_auto_creation_snapshot(
 
         result = await engine.restore_snapshot(execution_id, restored_by="api")
 
-        # Another rollback or restore of this execution is in flight
-        # (bead hjtln.20), or the run itself is still running (bead
-        # hjtln.22): nothing was read or written; 409, no journal.
-        if result.get("rollback_in_progress") or result.get("run_in_progress"):
+        # Refused before it started (beads hjtln.20, hjtln.22, hjtln.26):
+        # nothing was read or written; 409, no journal.
+        if _revert_refused_before_start(result):
             raise HTTPException(status_code=409, detail=result.get("error"))
 
         # No snapshot → 404 with guidance to use /rollback (ADR-010 §D8 step 1).
