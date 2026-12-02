@@ -118,6 +118,9 @@ bytes by wall-clock time, so that burst read as extra bitrate. One
 report measured the inflation at +6% to +90% at the default 10-second
 sample, with the largest errors on the providers that burst most.
 
+HLS streams are measured the same way, from their segments: see [How an
+HLS stream is sampled](#how-an-hls-stream-is-sampled).
+
 A probe stores these fields:
 
 | Field | Shown as | Meaning |
@@ -128,7 +131,8 @@ A probe stores these fields:
 | `download_throughput_bps` | API only | Bytes received divided by wall-clock seconds from the first byte to the end of the sample. It includes any connect burst, so it describes delivery, not the stream. Nothing sorts or classifies on it. |
 
 How Smart Sort ranks bitrate. ffprobe's bitrate metadata, which is all
-ECM has for HLS and other non-transport-stream sources, is often the
+ECM has for a stream it cannot measure (for example an encrypted or
+fMP4 HLS stream, MP4 or FLV), is often the
 stream's declared peak rather than its average. The two are not
 comparable, so the **Bitrate** criterion, and the bitrate step of the
 Channel Pipeline **Smart Sort** stream order, rank every stream with a
@@ -167,13 +171,67 @@ How the sample is taken:
 - With less than 5 seconds of media (or less than the configured duration,
   if that is shorter), ECM stores no measured bitrate.
 
+#### How an HLS stream is sampled
+
+An HLS stream URL returns a playlist, a text file, so the bytes of the
+sample carry no timestamps. ECM reads the playlist and measures a short
+run of its MPEG-TS segments instead, with the same media-time method as
+a transport stream. Before this, an HLS stream only had ffprobe's
+metadata (often the playlist's declared peak `BANDWIDTH`), so it ranked
+below every measured stream.
+
+- **Variant.** When the stream URL is a master playlist, ECM follows its
+  first listed variant, once. That is the variant ffprobe's first video
+  stream describes, so the stored resolution and the measured bitrate
+  belong to the same rendition. A variant that is itself a master
+  playlist is not followed.
+- **Segments.** For a live playlist, ECM takes the newest segments whose
+  listed durations cover **Bitrate measurement duration**, plus one. For
+  a playlist that has ended (`#EXT-X-ENDLIST`), it takes them from the
+  start. It fetches them one at a time, oldest first, and stops as soon
+  as it has enough media. Segment URLs are resolved against the address
+  the playlist was actually served from, after redirects.
+- **Bounds.** At most 16 segments and 64 MB of segment data. The
+  wall-clock limit is the same as for a transport stream and covers the
+  playlist and the segments together. A server that stops sending
+  mid-segment is cut off 5 seconds after that limit. Cancelling a probe
+  stops the segment download in progress, and no further segment is
+  requested.
+- **One connection at a time.** Playlists and segments are fetched one
+  after another, never in parallel, so the probe still holds one
+  provider connection.
+- **The same checks as the stream URL.** Every playlist and segment
+  request goes through the same address checks, redirect limit and
+  scheme rules as the stream URL itself. A playlist that names anything
+  other than an `http` or `https` address is not sampled at all. A
+  playlist larger than 2 MB is not read.
+- **The timestamps decide the bitrate.** The `#EXTINF` durations in the
+  playlist only choose how many segments to fetch. They are declared and
+  often rounded, so the bitrate is always bytes over the video timestamp
+  span inside the segments.
+
+ECM does not measure, and keeps ffprobe's metadata (usually the declared
+peak), when:
+
+- the playlist is encrypted (`#EXT-X-KEY` with a method other than
+  `NONE`). Keys are never requested.
+- the segments are fMP4/CMAF (`#EXT-X-MAP`) or byte ranges
+  (`#EXT-X-BYTERANGE`), or the segment bytes carry no MPEG-TS timestamps.
+- the response is not an HLS playlist. A media playlist must contain
+  `#EXT-X-TARGETDURATION`, which also keeps an M3U channel list from being
+  read as one.
+- fewer than 5 seconds of media arrived in time.
+
+Audio in a separate rendition (`#EXT-X-MEDIA`) is not fetched, so for
+those streams `bitrate` covers the video variant's own segments only.
+
 Limitations:
 
-- **MPEG-TS only.** HLS playlists, MP4, FLV and other containers carry no
-  transport-stream timestamps that ECM reads. For these, ECM stores
-  ffprobe's bitrate metadata when there is any, and otherwise none. ECM
-  no longer stores the download rate of a playlist file as the stream's
-  bitrate.
+- **MPEG-TS and HLS with MPEG-TS segments only.** MP4, FLV, fMP4 HLS and
+  other containers carry no transport-stream timestamps that ECM reads.
+  For these, ECM stores ffprobe's bitrate metadata when there is any, and
+  otherwise none. ECM never stores the download rate of a playlist file
+  as the stream's bitrate.
 - **One sample is one window.** A variable-bitrate stream legitimately
   varies from one 10-second window to the next. A probe reports the
   window it saw, not a long-run average, so a near tie between two
@@ -201,12 +259,15 @@ What a successful probe does to the stored bitrates:
 
 - **The bitrate sample measured media time:** both bitrates are
   replaced with the new measurement.
-- **Bytes arrived but carried no usable timestamps** (HLS, MP4, under 5
-  seconds of media): both bitrates are replaced with ffprobe's metadata,
-  or left empty if there is none. A previous measurement is not kept.
+- **Bytes arrived but carried no usable timestamps** (MP4, an encrypted
+  or fMP4 HLS stream, under 5 seconds of media): both bitrates are
+  replaced with ffprobe's metadata, or left empty if there is none. A
+  previous measurement is not kept.
 - **The bitrate request itself failed** (for example, a provider that
   allows one connection refuses the second request with 403 or 509, or
-  the request timed out): a previous media-time measurement is kept,
+  the request timed out). For an HLS stream this includes a refused
+  variant playlist or segment request, unless enough media had already
+  arrived to measure. A previous media-time measurement is kept,
   together with its `bitrate_media_seconds` and
   `download_throughput_bps`. A refused request says nothing new about the
   stream. A wall-clock value stored by an older ECM is not kept. It is

@@ -228,6 +228,69 @@ def mux(frames: list[Frame], *, psi_every: int = 40, null_every: int = 0) -> Mux
     return Muxed(bytes(muxer.out), positions)
 
 
+# --------------------------------------------------------------- HLS (bead 0m06f.6.8)
+
+def split_segments(frames: list[Frame], segment_seconds: float) -> list[list[Frame]]:
+    """Cut ``frames`` into HLS segments at video keyframes, as a packager does.
+
+    A segment closes at the first keyframe at or after each
+    ``segment_seconds`` boundary; audio follows the video cut by DTS.
+    """
+    video = [f for f in frames if f.kind == "video"]
+    if not video:
+        return [list(frames)]
+    start = video[0].dts
+    step = round(segment_seconds * CLOCK_HZ)
+    cuts = []
+    boundary = start + step
+    for frame in video:
+        if frame.key and frame.dts >= boundary:
+            cuts.append(frame.dts)
+            while boundary <= frame.dts:
+                boundary += step
+    segments: list[list[Frame]] = [[] for _ in range(len(cuts) + 1)]
+    for frame in frames:
+        index = sum(1 for cut in cuts if frame.dts >= cut)
+        segments[index].append(frame)
+    return [segment for segment in segments if segment]
+
+
+def hls_segments(frames: list[Frame], segment_seconds: float) -> list[tuple[bytes, float]]:
+    """Each segment muxed on its own (PAT/PMT first) with its EXTINF duration."""
+    groups = split_segments(frames, segment_seconds)
+    starts = [min(f.dts for f in group if f.kind == "video") for group in groups]
+    video = [f for f in frames if f.kind == "video"]
+    frame_ticks = (video[-1].dts - video[0].dts) / max(1, len(video) - 1)
+    ends = starts[1:] + [video[-1].dts + frame_ticks]
+    return [
+        (mux(group).data, (end - begin) / CLOCK_HZ)
+        for group, begin, end in zip(groups, starts, ends)
+    ]
+
+
+def media_playlist(
+    entries: list[tuple[str, float]], *, endlist: bool = False,
+    header_tags: tuple[str, ...] = (), media_sequence: int = 0,
+) -> bytes:
+    """A media playlist: ``entries`` are (URI line, EXTINF seconds)."""
+    target = max((math.ceil(duration) for _, duration in entries), default=1)
+    lines = ["#EXTM3U", "#EXT-X-VERSION:3", f"#EXT-X-TARGETDURATION:{target}",
+             f"#EXT-X-MEDIA-SEQUENCE:{media_sequence}", *header_tags]
+    for uri, duration in entries:
+        lines += [f"#EXTINF:{duration:.3f},", uri]
+    if endlist:
+        lines.append("#EXT-X-ENDLIST")
+    return ("\n".join(lines) + "\n").encode()
+
+
+def master_playlist(variants: list[tuple[str, int]], *, header_tags: tuple[str, ...] = ()) -> bytes:
+    """A master playlist: ``variants`` are (URI line, BANDWIDTH)."""
+    lines = ["#EXTM3U", *header_tags]
+    for uri, bandwidth in variants:
+        lines += [f'#EXT-X-STREAM-INF:BANDWIDTH={bandwidth},CODECS="avc1.640028,mp4a.40.2"', uri]
+    return ("\n".join(lines) + "\n").encode()
+
+
 # --------------------------------------------------------------- ground truth
 
 def _segments(video: list[Frame]) -> list[tuple[int, int]]:
