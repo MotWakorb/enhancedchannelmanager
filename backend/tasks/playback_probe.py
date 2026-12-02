@@ -12,26 +12,33 @@ counts as a failed start. Timestamp discontinuities are recorded for
 information only: ffmpeg prints one per track per event and also prints them
 during failed starts.
 
-One stream is sampled at a time. A sample starts only when the channel is not
-playing and its M3U account has a free login in the same fresh channel status
-read; when that status or the M3U accounts cannot be read, nothing is sampled.
-While a sample runs, the task re-reads the channel status every
-``VIEWER_POLL_SECONDS`` and aborts the sample within one status poll (about
-5 s) when a viewer starts on the same account; it narrows, not closes, the
-race in #1032.
+One stream is sampled at a time. A fresh channel status read skips a channel
+that is playing and records which channels already hold the stream's M3U
+account. The sample is then admitted by the stream prober's shared probe
+admission (``StreamProber.probe_stream``, the path every stream probe takes):
+it re-reads the stream and the M3U accounts, validates the route, defers
+server-group accounts, picks a profile with a free connection (rewriting the
+URL with ``require_match``) and holds a local reservation until ffmpeg has
+exited. One admission attempt is made; a busy account is skipped and comes
+round again on a later run. While a sample runs, the task re-reads the
+channel status every ``VIEWER_POLL_SECONDS`` and aborts the sample within one
+status poll (about 5 s) when a viewer starts on the same account; it narrows,
+not closes, the race in #1032.
 
 A stream without a stats row from an earlier metadata probe is skipped; this
 task never creates one.
 
-Pause takes effect between streams: a running sample is not interrupted, and
-the next one starts after resume.
+The run claims the prober's run ownership, so it never runs beside a stream
+probe or Black Screen Scan; ``cancel_probe`` and ``stop()`` cancel the
+running sample and wait for its ffmpeg to exit. Pause holds the next stream
+before admission; a running sample is not interrupted.
 """
 import asyncio
 import json
 import logging
 import re
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Optional
 
@@ -142,6 +149,14 @@ class PlaybackSample:
 
 
 @dataclass
+class _AccountMap:
+    """Run-local account attribution read once per run (never the prober's maps)."""
+
+    profile_accounts: dict[int, int] = field(default_factory=dict)
+    account_ids: set[int] = field(default_factory=set)
+
+
+@dataclass
 class _WorkItem:
     channel_uuid: str
     channel_name: str
@@ -187,7 +202,7 @@ class PlaybackProbeTask(TaskScheduler):
                     self.task_id, self._top_channels, self._sample_minutes, self._playback_retest_days)
 
     def set_prober(self, prober):
-        """Set the StreamProber instance that owns the probe guard and login maps."""
+        """Set the StreamProber instance that owns run ownership and shared admission."""
         self._prober = prober
         logger.info("[%s] Prober set", self.task_id)
 
@@ -196,18 +211,18 @@ class PlaybackProbeTask(TaskScheduler):
             return False, "StreamProber not initialized"
         return True, ""
 
-    def _stop_requested(self, prober, guard: object) -> bool:
-        return self._cancel_requested or prober.probe_run_cancelled(guard)
+    def _stop_requested(self, prober, owner) -> bool:
+        return self._cancel_requested or prober.probe_run_cancelled(owner)
 
-    async def _wait_while_paused(self, prober, guard: object) -> None:
-        while prober._probe_paused and not self._stop_requested(prober, guard):
+    async def _wait_while_paused(self, prober, owner) -> None:
+        while prober._probe_paused and not self._stop_requested(prober, owner):
             await asyncio.sleep(1)
 
     async def execute(self) -> TaskResult:
         """Execute the playback probe.
 
         The prober is captured once, so a settings restart that installs a new
-        one with ``set_prober`` cannot move the guard or the cancel flag mid-run.
+        one with ``set_prober`` cannot move the claim or the cancel flag mid-run.
         """
         started_at = datetime.utcnow()
         prober = self._prober
@@ -221,8 +236,8 @@ class PlaybackProbeTask(TaskScheduler):
                 completed_at=datetime.utcnow(),
             )
 
-        guard = prober.claim_probe_run(self.task_name)
-        if guard is None:
+        owner = prober.claim_probe_run(self.task_name)
+        if owner is None:
             return TaskResult(
                 success=False,
                 message="A probe is already in progress",
@@ -232,21 +247,22 @@ class PlaybackProbeTask(TaskScheduler):
             )
 
         try:
-            return await self._run(prober, guard, started_at)
+            return await self._run(prober, owner, started_at)
         finally:
-            prober.release_probe_run(guard)
+            prober.release_probe_run(owner)
 
-    async def _run(self, prober, guard: object, started_at: datetime) -> TaskResult:
+    async def _run(self, prober, owner, started_at: datetime) -> TaskResult:
         top_channels = _clamp(self._top_channels, 10, 1, 100)
         sample_seconds = _clamp(self._sample_minutes, 5, 1, 30) * 60
         retest_days = _clamp(self._playback_retest_days, 7, 1, 90)
 
         self._set_progress(status="starting", current_item="Finding top watched channels...")
         work_items = await self._build_work_items(prober, top_channels, retest_days)
-        m3u_accounts_map, m3u_max_streams = await prober._load_m3u_account_profiles()
-        if not m3u_max_streams:
-            # The loader swallows fetch errors; without the account caps no
-            # free login can be proven, so nothing is sampled.
+        account_map = await self._profile_account_map(prober)
+        if account_map is None:
+            # Without the accounts no viewer on a stream's account can be
+            # recognised while it plays, so nothing is sampled. Capacity
+            # itself is decided per stream by the prober's shared admission.
             return TaskResult(
                 success=False,
                 message="M3U accounts unavailable; no stream was sampled",
@@ -267,8 +283,8 @@ class PlaybackProbeTask(TaskScheduler):
         errors = []
 
         for index, item in enumerate(work_items):
-            await self._wait_while_paused(prober, guard)
-            if self._stop_requested(prober, guard):
+            await self._wait_while_paused(prober, owner)
+            if self._stop_requested(prober, owner):
                 break
             stream = item.stream
             stream_id = stream["id"]
@@ -278,9 +294,7 @@ class PlaybackProbeTask(TaskScheduler):
                                skipped_count=len(skipped) + len(incomplete))
 
             try:
-                skip_reason, profile, account_id, baseline = await self._check_login(
-                    prober, item, m3u_accounts_map, m3u_max_streams
-                )
+                skip_reason, account_id, baseline = await self._check_channel(prober, item, account_map)
                 if not skip_reason and not self._has_stats(stream_id):
                     skip_reason = "no probe stats yet"
                 if skip_reason:
@@ -288,15 +302,36 @@ class PlaybackProbeTask(TaskScheduler):
                     skipped.append({"id": stream_id, "name": name, "reason": skip_reason})
                     continue
 
-                url = stream.get("url")
-                if profile:
-                    url = prober._rewrite_url_for_profile(url, profile)
+                async def sample_admitted(admitted_id: int, media_url: str, _fresh: dict, *,
+                                          stream=stream, account_id=account_id, baseline=baseline) -> dict:
+                    # Runs under the prober's reservation on the admitted,
+                    # freshly validated and (for a non-default profile)
+                    # require_match-rewritten URL.
+                    user_agent = await StreamUserAgentResolver(prober.client).resolve(stream, stream_id=admitted_id)
+                    sample = await self._sample_stream(
+                        prober, media_url, owner=owner, user_agent=user_agent,
+                        sample_seconds=sample_seconds, account_id=account_id, baseline=baseline,
+                        account_map=account_map,
+                    )
+                    return {"stream_id": admitted_id, "probe_status": "sampled", "sample": sample}
 
-                user_agent = await StreamUserAgentResolver(prober.client).resolve(stream, stream_id=stream_id)
-                sample = await self._sample_stream(
-                    prober, url, guard=guard, user_agent=user_agent,
-                    sample_seconds=sample_seconds, account_id=account_id, baseline=baseline,
+                # One immediate admission attempt: a busy account rolls the
+                # stream to a later run instead of holding the run open.
+                result = await prober.probe_stream_in_run(
+                    stream_id, stream.get("url"), name, stream=stream,
+                    _media_operation=sample_admitted, _capacity_wait_timeout=0,
+                    _cancel_check=lambda: self._stop_requested(prober, owner),
                 )
+                status = result.get("probe_status")
+                if status == "cancelled" or (status == "skipped" and self._stop_requested(prober, owner)):
+                    incomplete.append({"id": stream_id, "name": name, "reason": "cancelled"})
+                    continue
+                if status == "skipped":
+                    reason = result.get("error_message") or "Probe skipped"
+                    logger.info("[%s] Skipping stream %s (%s): %s", self.task_id, stream_id, name, reason)
+                    skipped.append({"id": stream_id, "name": name, "reason": reason})
+                    continue
+                sample = result["sample"]
                 if sample.outcome == "complete":
                     self._record_sample(stream_id, sample, prober)
                 elif sample.outcome == "failed_start":
@@ -327,7 +362,7 @@ class PlaybackProbeTask(TaskScheduler):
             else:
                 incomplete.append({"id": stream_id, "name": name, "reason": sample.outcome})
 
-        cancelled = self._stop_requested(prober, guard)
+        cancelled = self._stop_requested(prober, owner)
         self._set_progress(
             status="cancelled" if cancelled else "completed",
             current=len(sampled) + len(incomplete) + len(skipped) + len(errors),
@@ -429,79 +464,101 @@ class PlaybackProbeTask(TaskScheduler):
                     ))
         return items
 
+    async def _profile_account_map(self, prober) -> Optional[_AccountMap]:
+        """Profile id -> account id from one M3U accounts read, or None.
+
+        A run-local map used only to attribute live channels to accounts
+        while sampling; the prober's own profile maps are left alone.
+        """
+        try:
+            accounts = await prober.client.get_m3u_accounts()
+        except Exception as e:  # noqa: BLE001 - an unreadable control plane samples nothing
+            logger.warning("[%s] Failed to read M3U accounts (%s)", self.task_id, type(e).__name__)
+            return None
+        if not isinstance(accounts, list) or not accounts:
+            return None
+        account_map = _AccountMap()
+        for account in accounts:
+            if not isinstance(account, dict) or type(account.get("id")) is not int:
+                return None
+            account_map.account_ids.add(account["id"])
+            for profile in account.get("profiles") or []:
+                if not isinstance(profile, dict) or type(profile.get("id")) is not int:
+                    return None
+                account_map.profile_accounts[profile["id"]] = account["id"]
+        return account_map
+
     @staticmethod
-    def _account_channel_ids(prober, channels: list[dict], account_id: int) -> set[str]:
-        """Ids of the playing channels whose connection belongs to ``account_id``."""
-        account_map = prober._profile_to_account_map
-        return {
-            str(ch.get("channel_id")) for ch in channels
-            if ch.get("m3u_profile_id")
-            and account_map.get(ch["m3u_profile_id"], ch["m3u_profile_id"]) == account_id
-        }
+    def _account_channel_ids(channels, account_id: int, account_map: _AccountMap) -> set[str]:
+        """Ids of the playing channels whose connection belongs to ``account_id``.
 
-    async def _check_login(self, prober, item: _WorkItem, m3u_accounts_map: dict,
-                           m3u_max_streams: dict) -> tuple[Optional[str], Optional[dict], Optional[int], set[str]]:
-        """Return (skip_reason, profile, account_id, account channel ids) for one item.
+        Raises ``LookupError`` for a channel whose profile cannot be attributed
+        to an account: an unattributable connection may be on this account.
+        """
+        if not isinstance(channels, list):
+            raise LookupError("channel status has no channel list")
+        ids = set()
+        for channel in channels:
+            if not isinstance(channel, dict):
+                raise ValueError("malformed channel status entry")
+            profile_id = channel.get("m3u_profile_id")
+            if type(profile_id) is not int or profile_id not in account_map.profile_accounts:
+                raise LookupError("channel profile not attributable")
+            if account_map.profile_accounts[profile_id] == account_id:
+                ids.add(str(channel.get("channel_id")))
+        return ids
 
-        The playing check and the login counts come from one fresh channel
-        status read, and every gap fails closed: an unreadable status or an
-        unknown M3U account skips the item rather than risk a viewer's login.
+    async def _check_channel(self, prober, item: _WorkItem,
+                             account_map: _AccountMap) -> tuple[Optional[str], Optional[int], set[str]]:
+        """Return (skip_reason, account_id, account channel ids) for one item.
+
+        One fresh status read decides whether the channel is playing and
+        which channels already hold the stream's account; that set is the
+        baseline the viewer poll compares against. Free capacity is decided
+        afterwards by the prober's shared admission, not here.
         """
         try:
             status = await prober.client.get_channel_stats()
-        except Exception as e:
-            logger.warning("[%s] Failed to read channel status: %s", self.task_id, e)
-            return "channel status unavailable", None, None, set()
-        channels = status.get("channels", [])
-        if item.channel_uuid in {str(ch.get("channel_id")) for ch in channels}:
-            return "channel is playing", None, None, set()
+        except Exception as e:  # noqa: BLE001 - an unreadable status samples nothing
+            logger.warning("[%s] Failed to read channel status (%s)", self.task_id, type(e).__name__)
+            return "channel status unavailable", None, set()
+        channels = status.get("channels", []) if isinstance(status, dict) else None
+        if isinstance(channels, list) and item.channel_uuid in {
+            str(ch.get("channel_id")) for ch in channels if isinstance(ch, dict)
+        }:
+            return "channel is playing", None, set()
 
         account_id = extract_m3u_account_id(item.stream.get("m3u_account"))
-        if not account_id or account_id not in m3u_max_streams:
-            return "M3U account unknown", None, None, set()
+        if not account_id or account_id not in account_map.account_ids:
+            return "M3U account unknown", None, set()
+        try:
+            baseline = self._account_channel_ids(channels, account_id, account_map)
+        except LookupError:
+            return "channel status unavailable", None, set()
+        return None, account_id, baseline
 
-        profile_conns: dict[int, int] = {}
-        for ch in channels:
-            profile_id = ch.get("m3u_profile_id")
-            if profile_id:
-                profile_conns[profile_id] = profile_conns.get(profile_id, 0) + 1
-        account_channels = self._account_channel_ids(prober, channels, account_id)
-        account_conns = len(account_channels)
-        max_streams = m3u_max_streams[account_id]
-
-        if prober._account_profiles.get(account_id):
-            profile = prober._select_probe_profile(
-                account_id, profile_conns, {}, max_streams, account_conns
-            )
-            if profile:
-                return None, profile, account_id, account_channels
-        elif max_streams <= 0 or account_conns < max_streams:
-            return None, None, account_id, account_channels
-
-        m3u_name = m3u_accounts_map.get(account_id, f"M3U {account_id}")
-        if max_streams > 0:
-            reason = f"M3U '{m3u_name}' at max connections ({account_conns}/{max_streams})"
-        else:
-            reason = f"M3U '{m3u_name}' has no profile with a free connection"
-        return reason, None, account_id, account_channels
-
-    async def _poll_viewer(self, prober, account_id: int, baseline: set[str]) -> Optional[str]:
+    async def _poll_viewer(self, prober, account_id: int, baseline: set[str],
+                           account_map: _AccountMap) -> Optional[str]:
         """Return ``viewer`` or ``status_unavailable`` to abort the sample, else None.
 
         Compares channel ids rather than counts, so a viewer that replaces
-        another between two polls is still seen.
+        another between two polls is still seen. A connection that cannot be
+        attributed to an account aborts the sample as ``status_unavailable``.
         """
         try:
             status = await prober.client.get_channel_stats()
-        except Exception as e:
-            logger.warning("[%s] Failed to read channel status during a sample: %s", self.task_id, e)
+            channels = status.get("channels", [])
+            current = self._account_channel_ids(channels, account_id, account_map)
+        except Exception as e:  # noqa: BLE001 - unknown status ends the sample
+            logger.warning("[%s] Channel status unusable during a sample (%s)", self.task_id, type(e).__name__)
             return "status_unavailable"
-        if self._account_channel_ids(prober, status.get("channels", []), account_id) - baseline:
+        if current - baseline:
             return "viewer"
         return None
 
-    async def _sample_stream(self, prober, url: str, *, guard: object, user_agent: str,
-                             sample_seconds: int, account_id: int, baseline: set[str]) -> PlaybackSample:
+    async def _sample_stream(self, prober, url: str, *, owner, user_agent: str,
+                             sample_seconds: int, account_id: int, baseline: set[str],
+                             account_map: Optional[_AccountMap] = None) -> PlaybackSample:
         """Play ``url`` for ``sample_seconds`` through the SSRF relay.
 
         The relay does not reconnect upstream; ffmpeg's ``-reconnect`` asks
@@ -551,10 +608,10 @@ class PlaybackProbeTask(TaskScheduler):
                     await asyncio.wait({communicate}, timeout=min(VIEWER_POLL_SECONDS, remaining))
                     if communicate.done():
                         break
-                    if self._stop_requested(prober, guard):
+                    if self._stop_requested(prober, owner):
                         outcome = "cancelled"
                         break
-                    outcome = await self._poll_viewer(prober, account_id, baseline)
+                    outcome = await self._poll_viewer(prober, account_id, baseline, account_map or _AccountMap())
                     if outcome:
                         break
                 elapsed = time.monotonic() - started

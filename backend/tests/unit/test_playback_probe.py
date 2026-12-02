@@ -207,17 +207,28 @@ def _status_sequence(*snapshots):
 
 
 class TestLoginGuard:
-    @pytest.mark.parametrize("profiles, active_profile_id", [
+    # Maintainer fix-up (0m06f.6.5): capacity is now decided by dev's shared
+    # admission, so the skip reasons are the prober's; an account without a
+    # default profile cannot be associated with a route and is never opened.
+    @pytest.mark.parametrize("profiles, active_channels, reason", [
         pytest.param(
             [{"id": 11, "name": "Main", "max_streams": 1, "is_default": True, "is_active": True}],
-            11, id="profile-map",
+            [{"channel_id": "uuid-other", "m3u_profile_id": 11}],
+            "Probe skipped: profile capacity is full (profile 11: 1/1 connections)",
+            id="profile-map",
         ),
-        pytest.param([], 1, id="empty-profile-map"),
+        pytest.param(
+            [], [],
+            "Probe skipped: profile capacity cannot be associated with the media route",
+            id="empty-profile-map",
+        ),
     ])
-    async def test_skips_when_account_has_no_free_login(self, env, profiles, active_profile_id):
+    async def test_skips_when_account_has_no_free_login(self, env, profiles, active_channels, reason):
+        _probed(env, 101, 102)
         prober = _make_prober(
-            accounts=[{"id": 1, "name": "Provider", "max_streams": 1, "profiles": profiles}],
-            active_channels=[{"channel_id": "uuid-other", "m3u_profile_id": active_profile_id}],
+            accounts=[_account(max_streams=1, profiles=profiles)],
+            active_channels=active_channels,
+            streams=[LEAD],
         )
         # A stale cached count must not admit the sample; the fresh snapshot decides.
         prober._get_profile_active_connections = AsyncMock(return_value={})
@@ -225,7 +236,7 @@ class TestLoginGuard:
 
         assert result.success is True
         assert result.details["skipped_streams"] == [
-            {"id": 101, "name": "NPO 1 HD", "reason": "M3U 'Provider' at max connections (1/1)"}
+            {"id": 101, "name": "NPO 1 HD", "reason": reason}
         ]
         assert env["relay"]["urls"] == []
         assert not env["marker"].exists()
@@ -251,18 +262,21 @@ class TestLoginGuard:
         assert not env["marker"].exists()
 
     async def test_unlimited_account_still_samples_through_a_profile(self, env):
+        # Dev's admission requires exactly one default profile and, with
+        # fill_first, prefers it while it has room: the unlimited default route.
         _probed(env, 101)
         prober = _make_prober(
-            accounts=[{"id": 1, "name": "Provider", "max_streams": 0, "profiles": [
+            accounts=[_account(max_streams=0, profiles=[
+                {"id": 11, "name": "Main", "max_streams": 0, "is_default": True, "is_active": True},
                 {"id": 12, "name": "Second", "max_streams": 0, "is_default": False, "is_active": True,
                  "search_pattern": "provider.example", "replace_pattern": "second.example"},
-            ]}],
+            ])],
             streams=[LEAD],
         )
         result = await _make_task(prober).execute()
 
         assert result.success_count == 1
-        assert env["relay"]["urls"] == ["http://second.example/101.ts"]
+        assert env["relay"]["urls"] == [LEAD["url"]]
 
     async def test_user_agent_resolves_from_the_listed_stream(self, env):
         _probed(env, 101)
@@ -273,11 +287,11 @@ class TestLoginGuard:
     async def test_samples_through_free_profile_with_rewritten_url(self, env):
         _probed(env, 101)
         prober = _make_prober(
-            accounts=[{"id": 1, "name": "Provider", "max_streams": 2, "profiles": [
+            accounts=[_account(max_streams=2, profiles=[
                 {"id": 11, "name": "Main", "max_streams": 1, "is_default": True, "is_active": True},
                 {"id": 12, "name": "Second", "max_streams": 1, "is_default": False, "is_active": True,
                  "search_pattern": "provider.example", "replace_pattern": "second.example"},
-            ]}],
+            ])],
             active_channels=[{"channel_id": "uuid-other", "m3u_profile_id": 11}],
             streams=[LEAD],
         )
@@ -676,6 +690,104 @@ class TestProbeGuard:
         assert [s["id"] for s in result.details["sampled_streams"]] == [101, 102]
 
 
+class TestSharedAdmission:
+    """Playback samples go through dev's shared probe admission (0m06f.6.2/88yso).
+
+    Added by the maintainer fix-up for enhancedchannelmanager-0m06f.6.5; each
+    test pins one blocker from the review of GH #1035.
+    """
+
+    async def test_account_max_streams_is_not_a_cap_over_independent_profiles(self, env):
+        # Dispatcharr copies account.max_streams to the DEFAULT profile; a
+        # rewritten profile is a separate login with its own limit.
+        _probed(env, 101)
+        prober = _make_prober(
+            accounts=[_account(max_streams=1, profiles=[
+                {"id": 11, "name": "Main", "max_streams": 1, "is_default": True, "is_active": True},
+                {"id": 12, "name": "Second", "max_streams": 1, "is_default": False, "is_active": True,
+                 "search_pattern": "provider.example", "replace_pattern": "second.example"},
+            ])],
+            active_channels=[{"channel_id": "uuid-other", "m3u_profile_id": 11}],
+            streams=[LEAD],
+        )
+        result = await _make_task(prober).execute()
+
+        assert result.success_count == 1
+        assert env["relay"]["urls"] == ["http://second.example/101.ts"]
+
+    async def test_sample_holds_a_local_reservation_until_ffmpeg_exits(self, env, monkeypatch):
+        _probed(env, 101)
+        monkeypatch.setenv("FAKE_FFMPEG_SLEEP", "30")
+        prober = _make_prober(accounts=[_account(max_streams=1)], streams=[LEAD])
+        task = _make_task(prober)
+        run = asyncio.create_task(task.execute())
+        await _wait_for(env["marker"].exists)
+
+        assert prober._probe_account_connections == {1: 1}
+        assert prober._probe_profile_connections == {11: 1}
+        # Another ECM probe on the same one-login account is refused meanwhile.
+        other = await prober.probe_stream(102, BACKUP["url"], "NPO 1 FHD", stream=BACKUP)
+        assert other["probe_status"] == "skipped"
+
+        task._cancel_requested = True
+        await asyncio.wait_for(run, timeout=5)
+        assert not prober._probe_account_connections
+        assert not prober._probe_profile_connections
+
+    async def test_server_group_account_is_deferred_without_media(self, env):
+        _probed(env, 101)
+        account = _account()
+        account["server_group"] = 3
+        result = await _make_task(_make_prober(accounts=[account], streams=[LEAD])).execute()
+
+        assert result.details["skipped_streams"] == [{
+            "id": 101, "name": "NPO 1 HD",
+            "reason": "Probe skipped: shared server-group capacity cannot be verified",
+        }]
+        assert env["relay"]["urls"] == []
+        assert not env["marker"].exists()
+
+    async def test_stream_reassigned_since_listing_is_not_opened(self, env):
+        _probed(env, 101)
+        prober = _make_prober(streams=[LEAD])
+        prober.client.get_stream = AsyncMock(return_value={**LEAD, "url": "http://moved.example/101.ts"})
+        result = await _make_task(prober).execute()
+
+        assert result.details["skipped_streams"] == [{
+            "id": 101, "name": "NPO 1 HD",
+            "reason": "Probe skipped: stream route capacity could not be verified",
+        }]
+        assert env["relay"]["urls"] == []
+
+    async def test_profile_whose_pattern_does_not_match_is_never_used_unrewritten(self, env):
+        _probed(env, 101)
+        prober = _make_prober(
+            accounts=[_account(max_streams=1, profiles=[
+                {"id": 11, "name": "Main", "max_streams": 1, "is_default": True, "is_active": True},
+                {"id": 12, "name": "Second", "max_streams": 1, "is_default": False, "is_active": True,
+                 "search_pattern": "no-such-host", "replace_pattern": "second.example"},
+            ])],
+            active_channels=[{"channel_id": "uuid-other", "m3u_profile_id": 11}],
+            streams=[LEAD],
+        )
+        result = await _make_task(prober).execute()
+
+        assert [s["id"] for s in result.details["skipped_streams"]] == [101]
+        assert env["relay"]["urls"] == []
+        assert not env["marker"].exists()
+
+    async def test_run_does_not_rebuild_the_probers_profile_maps(self, env):
+        _probed(env, 101)
+        prober = _make_prober(streams=[LEAD])
+        sentinel = {99: 9}
+        prober._profile_to_account_map = sentinel
+        prober._load_m3u_account_profiles = AsyncMock(side_effect=AssertionError("must not be called"))
+        result = await _make_task(prober).execute()
+
+        assert result.success_count == 1
+        assert prober._profile_to_account_map is sentinel
+
+
 class TestSampleOutcomes:
     async def test_viewer_arrival_aborts_and_leaves_stored_window(self, env, monkeypatch):
         monkeypatch.setenv("FAKE_FFMPEG_SLEEP", "30")
@@ -687,12 +799,11 @@ class TestSampleOutcomes:
         ))
         env["session"].commit()
 
-        prober = _make_prober(
-            accounts=[{"id": 1, "name": "Provider", "max_streams": 2, "profiles": []}], streams=[LEAD],
-        )
-        # Baseline read at the login check, then a viewer on the same account.
+        prober = _make_prober(accounts=[_account(max_streams=2)], streams=[LEAD])
+        # Baseline read at the channel check, then a viewer on the same account
+        # (seen by shared admission, which still has a free login, and the polls).
         prober.client.get_channel_stats = _status_sequence(
-            [], [{"channel_id": "uuid-other", "m3u_profile_id": 1}],
+            [], [{"channel_id": "uuid-other", "m3u_profile_id": 11}],
         )
         result = await asyncio.wait_for(_make_task(prober).execute(), timeout=10)
 
@@ -708,11 +819,11 @@ class TestSampleOutcomes:
         _probed(env, 101)
         monkeypatch.setenv("FAKE_FFMPEG_SLEEP", "0.3")
         prober = _make_prober(accounts=[
-            {"id": 1, "name": "Provider", "max_streams": 2, "profiles": []},
-            {"id": 2, "name": "Other", "max_streams": 2, "profiles": []},
+            _account(1, "Provider", max_streams=2),
+            _account(2, "Other", max_streams=2),
         ], streams=[LEAD])
         prober.client.get_channel_stats = AsyncMock(
-            return_value={"channels": [{"channel_id": "uuid-x", "m3u_profile_id": 2}]}
+            return_value={"channels": [{"channel_id": "uuid-x", "m3u_profile_id": 21}]}
         )
         result = await _make_task(prober).execute()
 
@@ -722,13 +833,11 @@ class TestSampleOutcomes:
     async def test_viewer_replacing_another_aborts(self, env, monkeypatch):
         _probed(env, 101)
         monkeypatch.setenv("FAKE_FFMPEG_SLEEP", "30")
-        prober = _make_prober(
-            accounts=[{"id": 1, "name": "Provider", "max_streams": 2, "profiles": []}], streams=[LEAD],
-        )
+        prober = _make_prober(accounts=[_account(max_streams=2)], streams=[LEAD])
         # The account's connection count stays at one, but the channel changes.
         prober.client.get_channel_stats = _status_sequence(
-            [{"channel_id": "uuid-a", "m3u_profile_id": 1}],
-            [{"channel_id": "uuid-b", "m3u_profile_id": 1}],
+            [{"channel_id": "uuid-a", "m3u_profile_id": 11}],
+            [{"channel_id": "uuid-b", "m3u_profile_id": 11}],
         )
         result = await asyncio.wait_for(_make_task(prober).execute(), timeout=10)
 
@@ -738,7 +847,8 @@ class TestSampleOutcomes:
         _probed(env, 101)
         monkeypatch.setenv("FAKE_FFMPEG_SLEEP", "30")
         prober = _make_prober(streams=[LEAD])
-        prober.client.get_channel_stats = _status_sequence([], httpx.ConnectError("down"))
+        # Channel check, shared admission, then the first poll fails.
+        prober.client.get_channel_stats = _status_sequence([], [], httpx.ConnectError("down"))
         result = await asyncio.wait_for(_make_task(prober).execute(), timeout=10)
 
         assert result.details["incomplete_streams"] == [
@@ -755,7 +865,7 @@ class TestSampleOutcomes:
         loop = asyncio.get_running_loop()
         started = loop.time()
         sample = await task._sample_stream(
-            prober, "http://provider.example/101.ts", guard=prober.claim_probe_run("Playback Probe"),
+            prober, "http://provider.example/101.ts", owner=prober.claim_probe_run("Playback Probe"),
             user_agent="TestAgent/1.0", sample_seconds=0, account_id=1, baseline=set(),
         )
 
@@ -987,11 +1097,9 @@ class TestSampleWindow:
             playback_seconds=900, playback_reconnects=0,
         ))
         env["session"].commit()
-        prober = _make_prober(
-            accounts=[{"id": 1, "name": "Provider", "max_streams": 2, "profiles": []}], streams=[LEAD],
-        )
+        prober = _make_prober(accounts=[_account(max_streams=2)], streams=[LEAD])
         prober.client.get_channel_stats = _status_sequence(
-            [], [{"channel_id": "uuid-other", "m3u_profile_id": 1}],
+            [], [{"channel_id": "uuid-other", "m3u_profile_id": 11}],
         )
         result = await asyncio.wait_for(_make_task(prober).execute(), timeout=10)
 
