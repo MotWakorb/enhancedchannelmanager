@@ -1,0 +1,61 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/MotWakorb/enhancedchannelmanager/blob/dev/docs/schemas/ecm.alert.v1.json",
+  "title": "ECM alert (generic webhook payload), version 1",
+  "description": "The JSON document Enhanced Channel Manager POSTs to a generic webhook alert method, one per delivery. Version 1 evolves additively: new fields may be added without changing the schema id, so receivers must ignore fields they do not recognise. Removing or retyping a field requires ecm.alert.v2.",
+  "type": "object",
+  "required": [
+    "schema",
+    "event_id",
+    "sent_at",
+    "severity",
+    "source",
+    "title",
+    "message",
+    "details",
+    "ecm_version"
+  ],
+  "additionalProperties": true,
+  "properties": {
+    "schema": {
+      "type": "string",
+      "const": "ecm.alert.v1",
+      "description": "Contract identifier. Route on this before reading anything else."
+    },
+    "event_id": {
+      "type": "string",
+      "format": "uuid",
+      "description": "Random UUID for this delivery. Use it to de-duplicate if your receiver retries or logs."
+    },
+    "sent_at": {
+      "type": "string",
+      "format": "date-time",
+      "description": "When ECM sent the delivery, ISO 8601 UTC with a Z suffix and whole seconds."
+    },
+    "severity": {
+      "type": "string",
+      "enum": ["info", "success", "warning", "error"],
+      "description": "The alert's severity. A digest carries the most severe of its events."
+    },
+    "source": {
+      "type": "string",
+      "description": "The alert category key. Known values: epg_refresh, m3u_refresh, probe_failures, task_results, channel_pipeline, dbas_backup, dbas_sync, emby, profile_conflicts, other, plus digest (several alerts in one delivery) and test (Send test). New categories may appear; treat unknown values as other."
+    },
+    "title": {
+      "type": "string",
+      "description": "Short headline. May be empty."
+    },
+    "message": {
+      "type": "string",
+      "description": "The alert text, plain text with line breaks."
+    },
+    "details": {
+      "type": "object",
+      "description": "Structured context for the alert, varying by source. Credential-named keys carry ***REDACTED*** and credentials in URLs are masked. For source=digest it holds message_count, counts (per severity), events (each with severity, source, title, message, details; at most 50) and events_omitted."
+    },
+    "ecm_version": {
+      "type": "string",
+      "description": "The ECM build that sent the delivery, or unknown."
+    }
+  }
+}
