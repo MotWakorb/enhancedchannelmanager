@@ -108,7 +108,7 @@ def test_real_recorded_application_map_retains_date_and_container_adaptations(
     manifest = verifier.load_manifest(
         ROOT / "docker/alpine-native/application-source.json"
     )
-    assert len(manifest["files"]) == 1155
+    assert len(manifest["files"]) == 1156
     assert (
         manifest["baseline_application_commit"]
         == "06cc4bf5a1b9eb1f6ef29f617513d237cda2f531"
@@ -353,6 +353,67 @@ CAPTURE_REDACTION_CHANGED_FILES = frozenset(
 )
 
 
+ROLLBACK_SAFETY_CHANGED_FILES = frozenset(
+    {
+        *VERSION_TOUCHPOINTS,
+        "backend/channel_pipeline_engine.py",
+        "backend/entrypoint.sh",
+        "backend/models.py",
+        "backend/routers/channel_pipeline.py",
+        "backend/task_engine.py",
+        "backend/tls/https_server.py",
+        "backend/tls/subprocess_proxy.py",
+        "frontend/src/services/channelPipelineApi.ts",
+        "mcp-server/tools/channel_pipeline.py",
+    }
+)
+
+
+def _before_rollback_safety(manifest):
+    key = "rollback_safety_update"
+    update = manifest[key]
+    assert update["base_commit"] == "a54b502dcc0f8b47117ac64e06696fa2b05a5bcb"
+    assert update["beads"] == [
+        "enhancedchannelmanager-f88y3.22",
+        "enhancedchannelmanager-hjtln.20",
+        "enhancedchannelmanager-hjtln.22",
+        "enhancedchannelmanager-hjtln.24",
+    ]
+    assert update["version"] == "0.18.2-0137"
+    assert update["previous_manifest_sha256"] == (
+        "2d98aa56cfd3d58b8765bfa343d7740dd63d6eb2077e0e5073c9a92dc6248b5d"
+    )
+    assert update["added_files"] == [
+        "mcp-server/tests/test_hjtln20_rollback_in_progress.py"
+    ]
+    assert set(update["changed_files"]) == ROLLBACK_SAFETY_CHANGED_FILES
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        if row["path"] in update["added_files"]:
+            continue
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1155
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_rollback_safety_update_preserves_exact_prior_manifest(verifier):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_rollback_safety(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert result["rollback_safety_update"] == manifest["rollback_safety_update"]
+
+
 ROUTER_LOG_REDACTION_CHANGED_FILES = frozenset(
     {
         *VERSION_TOUCHPOINTS,
@@ -383,6 +444,7 @@ ROUTER_LOG_REDACTION_CHANGED_FILES = frozenset(
 
 
 def _before_router_log_redaction(manifest):
+    manifest = _before_rollback_safety(manifest)
     key = "router_log_redaction_update"
     update = manifest[key]
     assert update["base_commit"] == "4dce33953b2dab3ae155c76b7c6b6e1f17948cbf"
