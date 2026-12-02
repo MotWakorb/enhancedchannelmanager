@@ -10,7 +10,8 @@ Contracts under test, by seam:
   as a value.
 * **Payload contract** (``build_payload``): exactly the ``ecm.alert.v1`` keys
   the published JSON schema (``docs/schemas/ecm.alert.v1.json``) requires,
-  ``details`` redacted, digest events nested.
+  ``metadata`` redacted, ``source`` / ``entity_id`` derived from the real
+  producers' metadata (``derive_subject``), digest events nested.
 * **Delivery** (``WebhookMethod.send``): goes through the pinned SSRF
   transport (connects to the validated IP, keeps the hostname as ``Host``),
   re-validates DNS at send time (rebinding), never follows a redirect, caps
@@ -37,6 +38,7 @@ from alert_methods_webhook import (
     SCHEMA_ID,
     WebhookMethod,
     build_payload,
+    derive_subject,
 )
 from security import ssrf
 from security.ssrf import SSRFMode
@@ -189,40 +191,52 @@ class TestPayloadContract:
         return AlertMessage(**values)
 
     def test_exact_v1_shape(self):
-        sent_at = datetime(2026, 12, 1, 12, 30, 0)
+        # PO decision 2026-12-02 (option b): the reporter's field names from
+        # #1026 (schema_version, timestamp, category, source, entity_id,
+        # metadata), keeping event_id and ecm_version as extras. This replaced
+        # the earlier schema / sent_at / source(=category) / details names.
+        timestamp = datetime(2026, 12, 1, 12, 30, 0)
         payload = build_payload(
-            self._message(),
+            self._message(metadata={"source_id": 4, "source_name": "Guide A", "duration_seconds": 1.5}),
             event_id="2b0f4f0e-7a3c-4d43-9a8b-3b9a1e0c2d11",
-            sent_at=sent_at,
+            timestamp=timestamp,
             version="0.18.2-0137",
         )
         assert payload == {
-            "schema": "ecm.alert.v1",
+            "schema_version": "ecm.alert.v1",
             "event_id": "2b0f4f0e-7a3c-4d43-9a8b-3b9a1e0c2d11",
-            "sent_at": "2026-12-01T12:30:00Z",
+            "timestamp": "2026-12-01T12:30:00Z",
             "severity": "error",
-            "source": "epg_refresh",
+            "category": "epg_refresh",
+            "source": "Guide A",
+            "entity_id": "4",
             "title": "EPG refresh failed",
             "message": "Source Guide A returned 502",
-            "details": {"source_id": 4, "duration_seconds": 1.5},
+            "metadata": {"source_id": 4, "source_name": "Guide A", "duration_seconds": 1.5},
             "ecm_version": "0.18.2-0137",
         }
         assert SCHEMA_ID == "ecm.alert.v1"
 
+    def test_exact_key_set(self):
+        assert set(build_payload(self._message())) == {
+            "schema_version", "event_id", "timestamp", "severity", "category", "source",
+            "entity_id", "title", "message", "metadata", "ecm_version",
+        }
+
     def test_defaults_fill_event_id_time_and_version(self):
         payload = build_payload(self._message())
         uuid.UUID(payload["event_id"])
-        assert payload["sent_at"].endswith("Z")
-        datetime.fromisoformat(payload["sent_at"][:-1])
+        assert payload["timestamp"].endswith("Z")
+        datetime.fromisoformat(payload["timestamp"][:-1])
         assert isinstance(payload["ecm_version"], str) and payload["ecm_version"]
         json.dumps(payload, allow_nan=False)
 
     def test_uncategorised_alert_is_other_and_unknown_severity_is_info(self):
         payload = build_payload(self._message(alert_category=None, notification_type="weird"))
-        assert payload["source"] == "other"
+        assert payload["category"] == "other"
         assert payload["severity"] == "info"
 
-    def test_details_are_redacted_and_json_safe(self):
+    def test_metadata_is_redacted_and_json_safe(self):
         payload = build_payload(self._message(metadata={
             "password": "<synthetic-password>",
             "nested": {"api_key": "<synthetic-key>", "ok": [1, "two"]},
@@ -230,28 +244,164 @@ class TestPayloadContract:
             "when": datetime(2026, 1, 2),
             "ratio": float("nan"),
         }))
-        details = payload["details"]
-        assert details["password"] == "***REDACTED***"
-        assert details["nested"]["api_key"] == "***REDACTED***"
-        assert details["nested"]["ok"] == [1, "two"]
-        assert "<synthetic-pass>" not in details["playlist"]
-        assert "provider.example" in details["playlist"]
-        assert details["when"] == "2026-01-02 00:00:00"
-        assert details["ratio"] is None
+        metadata = payload["metadata"]
+        assert metadata["password"] == "***REDACTED***"
+        assert metadata["nested"]["api_key"] == "***REDACTED***"
+        assert metadata["nested"]["ok"] == [1, "two"]
+        assert "<synthetic-pass>" not in metadata["playlist"]
+        assert "provider.example" in metadata["playlist"]
+        assert metadata["when"] == "2026-01-02 00:00:00"
+        assert metadata["ratio"] is None
         json.dumps(payload, allow_nan=False)
 
     def test_payload_matches_published_schema(self):
         schema = json.loads(SCHEMA_PATH.read_text())
-        payload = build_payload(self._message())
-        assert schema["properties"]["schema"]["const"] == SCHEMA_ID
-        assert set(schema["required"]) == set(payload)
-        assert set(schema["properties"]) == set(payload)
+        assert schema["properties"]["schema_version"]["const"] == SCHEMA_ID
         # Additive evolution: consumers must ignore fields they do not know.
         assert schema.get("additionalProperties", True) is True
-        type_map = {"string": str, "object": dict}
-        for key, spec in schema["properties"].items():
-            assert isinstance(payload[key], type_map[spec["type"]]), key
-        assert payload["severity"] in schema["properties"]["severity"]["enum"]
+        for message in (
+            self._message(metadata={"source_id": 4, "source_name": "Guide A"}),   # source/entity_id set
+            self._message(alert_category="probe_failures", metadata={"failed_count": 2}),  # both null
+        ):
+            payload = build_payload(message)
+            assert set(schema["required"]) == set(payload)
+            assert set(schema["properties"]) == set(payload)
+            _check_against_schema(payload, schema)
+
+    def test_schema_types_source_and_entity_id_as_nullable_strings(self):
+        schema = json.loads(SCHEMA_PATH.read_text())
+        for key in ("source", "entity_id"):
+            assert sorted(schema["properties"][key]["type"]) == ["null", "string"], key
+
+
+GUIDE_PATH = SCHEMA_PATH.parents[1] / "user_guide" / "notifications" / "generic-webhook.md"
+
+
+def test_guide_example_payloads_match_the_schema():
+    """Every JSON example in the operator guide uses the current field names."""
+    import re
+
+    schema = json.loads(SCHEMA_PATH.read_text())
+    blocks = re.findall(r"```json\n(.*?)\n```", GUIDE_PATH.read_text(), re.S)
+    examples = [json.loads(block) for block in blocks]
+    examples = [example for example in examples if "schema_version" in example]
+    assert len(examples) == 2  # the M3U refresh alert and the digest
+    for example in examples:
+        assert set(example) == set(schema["required"])
+        _check_against_schema(example, schema)
+        for event in example["metadata"].get("events", []):
+            assert set(event) == {
+                "severity", "category", "source", "entity_id", "title", "message", "metadata",
+            }
+
+
+# The backend venv has no jsonschema, so this checks the subset of JSON Schema
+# the ecm.alert.v1 document uses: type (single or list), const and enum.
+_JSON_TYPES = {"string": str, "object": dict, "null": type(None)}
+
+
+def _check_against_schema(payload, schema):
+    for key, spec in schema["properties"].items():
+        types = spec["type"] if isinstance(spec["type"], list) else [spec["type"]]
+        assert isinstance(payload[key], tuple(_JSON_TYPES[t] for t in types)), key
+        if "const" in spec:
+            assert payload[key] == spec["const"], key
+        if "enum" in spec:
+            assert payload[key] in spec["enum"], key
+
+
+# ---------------------------------------------------------------------------
+# source / entity_id derivation (PO decision 2026-12-02)
+# ---------------------------------------------------------------------------
+# Each case is the metadata a real producer sends (grepped at the call site).
+_SUBJECT_CASES = [
+    # routers/epg.py: refresh success / timeout carry the id and the name.
+    ("epg_refresh", {"source_id": 4, "source_name": "Guide A", "duration": 2.0}, ("Guide A", "4")),
+    # routers/epg.py: trigger failure carries only the id.
+    ("epg_refresh", {"source_id": 4, "error": "x"}, (None, "4")),
+    # routers/m3u.py: refresh success / timeout / error.
+    ("m3u_refresh", {"account_id": 7, "account_name": "Provider B", "timeout": True}, ("Provider B", "7")),
+    # routers/m3u.py: trigger failure.
+    ("m3u_refresh", {"account_id": 7, "error": "refresh trigger failed"}, (None, "7")),
+    # task_engine._notify_task_result: one scheduled task, any task category.
+    ("task_results", {"task_id": "cleanup", "task_name": "Cleanup", "duration_seconds": 3}, ("Cleanup", "cleanup")),
+    ("probe_failures", {"task_id": "stream_probe", "task_name": "Stream Probe", "streams_failed": 2},
+     ("Stream Probe", "stream_probe")),
+    ("channel_pipeline", {"task_id": "auto_creation", "task_name": "Channel Pipeline"},
+     ("Channel Pipeline", "auto_creation")),
+    ("dbas_backup", {"task_id": "dbas_backup", "task_name": "DBAS Backup"}, ("DBAS Backup", "dbas_backup")),
+    # stream_prober.py manual probe: covers many streams, no single item.
+    ("probe_failures", {"total": 10, "failed_count": 2, "failure_breakdown": {}}, (None, None)),
+    # task_scheduler progress / journal residue / pipeline skips: no item keys.
+    ("task_results", {"progress": {"current": 0}}, (None, None)),
+    ("channel_pipeline", {}, (None, None)),
+    # profile_conflict_review: a review row, not a named item (DEFAULTED).
+    ("profile_conflicts", {"review_id": 3, "fingerprint": "abc"}, (None, None)),
+    # version_check / the notifications API: nothing to name.
+    ("other", {"latest_version": "1.0", "current_version": "0.9"}, (None, None)),
+    ("other", None, (None, None)),
+    # Category-specific keys only count in their own category: an account id
+    # in an EPG alert is not that alert's subject.
+    ("epg_refresh", {"account_id": 7, "account_name": "Provider B"}, (None, None)),
+    ("task_results", {"source_id": 4, "source_name": "Guide A"}, (None, None)),
+    # Never invent: wrong types and empty values are null.
+    ("epg_refresh", {"source_id": True, "source_name": ""}, (None, None)),
+    ("epg_refresh", {"source_id": 4.5, "source_name": 12}, (None, None)),
+    ("m3u_refresh", {"account_id": "", "account_name": "   "}, (None, None)),
+    ("m3u_refresh", {"account_id": "9", "account_name": "Provider C"}, ("Provider C", "9")),
+]
+
+
+@pytest.mark.parametrize("category, metadata, expected", _SUBJECT_CASES)
+def test_derive_subject(category, metadata, expected):
+    assert derive_subject(category, metadata) == expected
+
+
+@pytest.mark.parametrize("category, metadata, expected", _SUBJECT_CASES)
+def test_payload_carries_derived_subject_and_keeps_metadata(category, metadata, expected):
+    payload = build_payload(AlertMessage("t", "m", metadata=metadata, alert_category=category))
+    assert (payload["source"], payload["entity_id"]) == expected
+    # The values stay in metadata too.
+    assert payload["metadata"] == (metadata or {})
+
+
+def test_credential_bearing_source_name_is_scrubbed():
+    # Synthetic values without angle brackets: those are not valid userinfo
+    # characters, so a URL holding them is not parsed as a URL at all.
+    name = "Guide (http://alice:synthSrcPass1@epg.example.com/xmltv.php?username=alice&password=synthQuery1)"
+    source, entity_id = derive_subject("epg_refresh", {"source_id": 4, "source_name": name})
+    assert entity_id == "4"
+    assert "synthSrcPass1" not in source
+    assert "synthQuery1" not in source
+    assert source.startswith("Guide (http://")
+    assert "epg.example.com" in source
+    # The copy in metadata gets the same scrubbing.
+    payload = build_payload(AlertMessage("t", "m", metadata={"source_id": 4, "source_name": name},
+                                         alert_category="epg_refresh"))
+    assert payload["source"] == source
+    assert payload["metadata"]["source_name"] == source
+
+
+def test_xtream_path_pair_in_account_name_is_scrubbed():
+    name = "http://provider.example:8080/live/synthXcUser1/synthXcPass1/1.ts"
+    source, entity_id = derive_subject("m3u_refresh", {"account_id": 2, "account_name": name})
+    assert entity_id == "2"
+    assert "synthXcPass1" not in source
+    assert "synthXcUser1" not in source
+    assert "provider.example" in source
+
+
+def test_registered_secret_inside_a_source_name_is_scrubbed():
+    # A name containing a value ECM registered as a secret (for example a
+    # webhook header token) is swept like any stored text. tests/conftest.py
+    # isolates the process-lifetime registry per test.
+    import log_utils
+
+    token = "synthRegisteredToken0123456789"
+    log_utils.register_sensitive_values(token)
+    source, _ = derive_subject("m3u_refresh", {"account_id": 2, "account_name": f"Acct {token}"})
+    assert token not in source
+    assert source.startswith("Acct ")
 
 
 # ---------------------------------------------------------------------------
@@ -344,10 +494,11 @@ class TestDelivery:
         assert request.headers["authorization"] == BEARER
         assert request.headers["content-type"] == "application/json"
         body = json.loads(request.content)
-        assert body["schema"] == "ecm.alert.v1"
+        assert body["schema_version"] == "ecm.alert.v1"
         assert body["severity"] == "warning"
-        assert body["source"] == "probe_failures"
-        assert body["details"] == {"failed_count": 3}
+        assert body["category"] == "probe_failures"
+        assert (body["source"], body["entity_id"]) == (None, None)
+        assert body["metadata"] == {"failed_count": 3}
 
     async def test_dns_rebinding_to_metadata_at_send_time_is_refused(self, network):
         # Saved while the name resolved publicly; now it answers IMDS.
@@ -428,12 +579,51 @@ class TestDelivery:
         assert ok is True
         [request] = network["recorder"].requests
         body = json.loads(request.content)
-        assert body["source"] == "digest"
+        assert body["category"] == "digest"
         assert body["severity"] == "error"
-        assert body["details"]["message_count"] == 2
-        assert [event["source"] for event in body["details"]["events"]] == ["epg_refresh", "m3u_refresh"]
-        assert body["details"]["events"][0]["details"] == {"source_id": 1}
-        assert body["details"]["events"][0]["severity"] == "error"
+        # The events are about different items, so the digest has no subject.
+        assert (body["source"], body["entity_id"]) == (None, None)
+        assert body["metadata"]["message_count"] == 2
+        events = body["metadata"]["events"]
+        assert [event["category"] for event in events] == ["epg_refresh", "m3u_refresh"]
+        assert events[0] == {
+            "severity": "error", "category": "epg_refresh", "source": None, "entity_id": "1",
+            "title": "A", "message": "one", "metadata": {"source_id": 1},
+        }
+        assert (events[1]["source"], events[1]["entity_id"], events[1]["metadata"]) == (None, None, {})
+        _check_against_schema(body, json.loads(SCHEMA_PATH.read_text()))
+
+    async def test_digest_of_one_item_carries_its_subject(self, network):
+        meta = {"account_id": 7, "account_name": "Provider B"}
+        messages = [
+            AlertMessage("M3U Refresh: Provider B", "timed out", "warning", "M3U Refresh", dict(meta),
+                         alert_category="m3u_refresh"),
+            AlertMessage("M3U Refresh: Provider B", "done", "success", "M3U Refresh", dict(meta, duration=4.0),
+                         alert_category="m3u_refresh"),
+        ]
+        with patch_ssrf_dns(PUBLIC_IP):
+            assert await _method().send_digest(messages) is True
+        body = json.loads(network["recorder"].requests[0].content)
+        assert (body["category"], body["source"], body["entity_id"]) == ("digest", "Provider B", "7")
+        assert [(e["source"], e["entity_id"]) for e in body["metadata"]["events"]] == [("Provider B", "7")] * 2
+
+    async def test_digest_subject_needs_the_same_category_too(self, network):
+        # EPG source 3 and M3U account 3 share an id but are different items.
+        messages = [
+            AlertMessage("a", "a", metadata={"source_id": 3, "source_name": "Same"}, alert_category="epg_refresh"),
+            AlertMessage("b", "b", metadata={"account_id": 3, "account_name": "Same"}, alert_category="m3u_refresh"),
+        ]
+        with patch_ssrf_dns(PUBLIC_IP):
+            assert await _method().send_digest(messages) is True
+        body = json.loads(network["recorder"].requests[0].content)
+        assert (body["source"], body["entity_id"]) == (None, None)
+
+    async def test_digest_subject_ignores_a_shared_null(self, network):
+        messages = [AlertMessage("a", "a", alert_category="other"), AlertMessage("b", "b", alert_category="other")]
+        with patch_ssrf_dns(PUBLIC_IP):
+            assert await _method().send_digest(messages) is True
+        body = json.loads(network["recorder"].requests[0].content)
+        assert (body["source"], body["entity_id"]) == (None, None)
 
     async def test_test_connection_reports_stored_error(self, network):
         network["recorder"] = _Recorder(lambda request: httpx.Response(500))
@@ -442,7 +632,8 @@ class TestDelivery:
         assert ok is False
         assert message == "Test failed: The webhook answered HTTP 500"
         body = json.loads(network["recorder"].requests[0].content)
-        assert body["source"] == "test"
+        assert body["category"] == "test"
+        assert (body["source"], body["entity_id"]) == (None, None)
 
 
 class TestTotalDeadline:

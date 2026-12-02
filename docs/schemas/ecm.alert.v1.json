@@ -5,19 +5,21 @@
   "description": "The JSON document Enhanced Channel Manager POSTs to a generic webhook alert method, one per delivery. Version 1 evolves additively: new fields may be added without changing the schema id, so receivers must ignore fields they do not recognise. Removing or retyping a field requires ecm.alert.v2.",
   "type": "object",
   "required": [
-    "schema",
+    "schema_version",
     "event_id",
-    "sent_at",
+    "timestamp",
     "severity",
+    "category",
     "source",
+    "entity_id",
     "title",
     "message",
-    "details",
+    "metadata",
     "ecm_version"
   ],
   "additionalProperties": true,
   "properties": {
-    "schema": {
+    "schema_version": {
       "type": "string",
       "const": "ecm.alert.v1",
       "description": "Contract identifier. Route on this before reading anything else."
@@ -27,7 +29,7 @@
       "format": "uuid",
       "description": "Random UUID for this delivery. Use it to de-duplicate if your receiver retries or logs."
     },
-    "sent_at": {
+    "timestamp": {
       "type": "string",
       "format": "date-time",
       "description": "When ECM sent the delivery, ISO 8601 UTC with a Z suffix and whole seconds."
@@ -37,9 +39,17 @@
       "enum": ["info", "success", "warning", "error"],
       "description": "The alert's severity. A digest carries the most severe of its events."
     },
-    "source": {
+    "category": {
       "type": "string",
       "description": "The alert category key. Known values: epg_refresh, m3u_refresh, probe_failures, task_results, channel_pipeline, dbas_backup, dbas_sync, emby, profile_conflicts, other, plus digest (several alerts in one delivery) and test (Send test). New categories may appear; treat unknown values as other."
+    },
+    "source": {
+      "type": ["string", "null"],
+      "description": "Human-readable name of the single item the alert is about: the EPG source name (category epg_refresh), the M3U account name (m3u_refresh) or the scheduled task name (a scheduled task's result). Credentials in it are masked. Null when the alert is not about one named item, for example a manual stream probe over many streams, or when the name is not known. For category digest it is set only when every alert in the digest has the same category, source and entity_id."
+    },
+    "entity_id": {
+      "type": ["string", "null"],
+      "description": "The id of that item, as a string: the EPG source id, the M3U account id or the scheduled task id. It is unique only within its category. Null when there is no single item. May be set while source is null (for example a refresh that failed before the name was known)."
     },
     "title": {
       "type": "string",
@@ -49,9 +59,9 @@
       "type": "string",
       "description": "The alert text, plain text with line breaks."
     },
-    "details": {
+    "metadata": {
       "type": "object",
-      "description": "Structured context for the alert, varying by source. Credential-named keys carry ***REDACTED*** and credentials in URLs are masked. For source=digest it holds message_count, counts (per severity), events (each with severity, source, title, message, details; at most 50) and events_omitted."
+      "description": "Structured context for the alert, varying by category. It keeps the values source and entity_id were read from. Credential-named keys carry ***REDACTED*** and credentials in URLs are masked. For category digest it holds message_count, counts (per severity), events (each with severity, category, source, entity_id, title, message and metadata; at most 50) and events_omitted."
     },
     "ecm_version": {
       "type": "string",

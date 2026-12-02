@@ -61,7 +61,7 @@ async def test_each_destination_applies_its_own_severity_and_category_filters(we
         alert_category="epg_refresh", entity_id=4,
     )
     assert results["webhook"] is True
-    assert [b["source"] for b in _to(received, "errors.example.com")] == ["epg_refresh"]
+    assert [b["category"] for b in _to(received, "errors.example.com")] == ["epg_refresh"]
     assert _to(received, "all.example.com") == []
 
     received.clear()
@@ -70,7 +70,7 @@ async def test_each_destination_applies_its_own_severity_and_category_filters(we
     )
     assert _to(received, "errors.example.com") == []
     [body] = _to(received, "all.example.com")
-    assert (body["schema"], body["severity"], body["source"], body["title"]) == (
+    assert (body["schema_version"], body["severity"], body["category"], body["title"]) == (
         "ecm.alert.v1", "info", "task_results", "Task done",
     )
 
@@ -99,9 +99,11 @@ async def test_direct_send_alert_path_honours_entity_filter(webhooks):
     )
     await alert_methods.send_alert(
         title="M3U", message="account 7", notification_type="error",
-        alert_category="m3u_refresh", entity_id=7, metadata={"account_id": 7},
+        alert_category="m3u_refresh", entity_id=7,
+        metadata={"account_id": 7, "account_name": "Provider B"},
     )
     await dispatch.flush()
     [body] = _to(received, "all.example.com")
-    assert body["source"] == "m3u_refresh"
-    assert body["details"] == {"account_id": 7}
+    assert body["category"] == "m3u_refresh"
+    assert (body["source"], body["entity_id"]) == ("Provider B", "7")
+    assert body["metadata"] == {"account_id": 7, "account_name": "Provider B"}

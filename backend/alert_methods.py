@@ -94,7 +94,7 @@ class AlertMessage:
         self.source = source
         self.metadata = metadata or {}
         # The ALERT_CATEGORIES key the manager filed this alert under; the
-        # generic webhook publishes it as ``source`` (GH #1026 part 2).
+        # generic webhook publishes it as ``category`` (GH #1026 part 2).
         self.alert_category = alert_category
         self.timestamp = datetime.utcnow()
 

@@ -14,7 +14,7 @@ A webhook destination is an alert method like Discord or Telegram: it has its ow
 6. Choose **Severities** and **Alert categories** ([how these work](index.md#choose-what-each-destination-receives)) and leave **Enabled** ticked.
 7. Click **Add destination**, then use the row's send icon to send a test alert.
 
-**Verifying it works:** the test alert arrives at your receiver with `"source": "test"`. A failure toast gives a short reason, for example *"The webhook answered HTTP 401"* (check the header), *"The webhook answered with a redirect … redirects are not followed"* (use the final URL), or *"refused by the outbound address policy"* (see [Which URLs are allowed](#which-urls-are-allowed)).
+**Verifying it works:** the test alert arrives at your receiver with `"category": "test"`. A failure toast gives a short reason, for example *"The webhook answered HTTP 401"* (check the header), *"The webhook answered with a redirect … redirects are not followed"* (use the final URL), or *"refused by the outbound address policy"* (see [Which URLs are allowed](#which-urls-are-allowed)).
 
 ### Examples
 
@@ -28,59 +28,78 @@ A webhook destination is an alert method like Discord or Telegram: it has its ow
 
 Every delivery is an HTTP `POST` with `Content-Type: application/json` and this body:
 
+This is an M3U refresh alert:
+
 ```json
 {
-  "schema": "ecm.alert.v1",
+  "schema_version": "ecm.alert.v1",
   "event_id": "2b0f4f0e-7a3c-4d43-9a8b-3b9a1e0c2d11",
-  "sent_at": "2026-12-01T12:30:00Z",
-  "severity": "error",
-  "source": "epg_refresh",
-  "title": "EPG refresh failed",
-  "message": "Source Guide A returned HTTP 502",
-  "details": {"source_id": 4},
-  "ecm_version": "0.18.2-0138"
+  "timestamp": "2026-12-02T09:15:42Z",
+  "severity": "success",
+  "category": "m3u_refresh",
+  "source": "Provider B",
+  "entity_id": "7",
+  "title": "M3U Refresh: Provider B",
+  "message": "Successfully refreshed M3U account 'Provider B' in 12.4s",
+  "metadata": {"account_id": 7, "account_name": "Provider B", "duration": 12.4},
+  "ecm_version": "0.18.2-0139"
 }
 ```
 
 | Field | Type | Meaning |
 |-|-|-|
-| `schema` | string | Always `ecm.alert.v1`. Check it before reading anything else |
+| `schema_version` | string | Always `ecm.alert.v1`. Check it before reading anything else |
 | `event_id` | string (UUID) | Random id for this delivery, for de-duplication and logs |
-| `sent_at` | string | When ECM sent it, ISO 8601 UTC, whole seconds, `Z` suffix |
+| `timestamp` | string | When ECM sent it, ISO 8601 UTC, whole seconds, `Z` suffix |
 | `severity` | string | `info`, `success`, `warning` or `error` |
-| `source` | string | The alert category: `epg_refresh`, `m3u_refresh`, `probe_failures`, `task_results`, `channel_pipeline`, `dbas_backup`, `dbas_sync`, `emby`, `profile_conflicts`, `other`; or `digest` or `test` (below) |
+| `category` | string | The alert category: `epg_refresh`, `m3u_refresh`, `probe_failures`, `task_results`, `channel_pipeline`, `dbas_backup`, `dbas_sync`, `emby`, `profile_conflicts`, `other`; or `digest` or `test` (below) |
+| `source` | string or null | The name of the one item the alert is about (see below). Credentials in it are masked. `null` when there is no single item |
+| `entity_id` | string or null | That item's id, as a string. `null` when there is no single item |
 | `title` | string | Short headline; may be empty |
 | `message` | string | The alert text, plain text with line breaks |
-| `details` | object | Extra context, which varies by source. Credential-named keys carry `***REDACTED***`, and credentials inside URLs are masked |
+| `metadata` | object | Extra context, which varies by category. Credential-named keys carry `***REDACTED***`, and credentials inside URLs are masked |
 | `ecm_version` | string | The ECM build that sent it, or `unknown` |
+
+**`source` and `entity_id`.** ECM fills these only from values the alert already carries, and the same values stay in `metadata`:
+
+| Alert | `source` | `entity_id` |
+|-|-|-|
+| EPG refresh (`epg_refresh`) | The EPG source name | The EPG source id |
+| M3U refresh (`m3u_refresh`) | The M3U account name | The M3U account id |
+| A scheduled task's result, whatever its category | The task name, for example `Stream Probe` | The task id, for example `stream_probe` |
+| Everything else, including a manual stream probe over many streams | `null` | `null` |
+
+An id is unique only within its category: EPG source `4` and M3U account `4` are different items. `entity_id` can be set while `source` is `null`, for example when a refresh failed to start before ECM knew the source's name.
 
 The machine-readable JSON Schema is [`docs/schemas/ecm.alert.v1.json`](https://github.com/MotWakorb/enhancedchannelmanager/blob/dev/docs/schemas/ecm.alert.v1.json).
 
-**Versioning.** `ecm.alert.v1` only grows. A later ECM may add fields or new `source` values without changing `schema`, so your receiver must ignore fields it does not know and treat an unknown `source` like `other`. Removing or changing the type of a field would ship as `ecm.alert.v2`.
+**Versioning.** `ecm.alert.v1` only grows. A later ECM may add fields, new `category` values, or fill `source` and `entity_id` for more kinds of alert, without changing `schema_version`. Your receiver must ignore fields it does not know and treat an unknown `category` like `other`. Removing or changing the type of a field would ship as `ecm.alert.v2`.
 
 ### Digests
 
-Like every destination, a webhook receives alerts in batches: ECM holds alerts for 30 seconds from the first one, then sends one delivery. A single alert is sent as shown above. Several alerts arrive as one document with `"source": "digest"`, the most severe event's severity, and the individual alerts inside `details`:
+Like every destination, a webhook receives alerts in batches: ECM holds alerts for 30 seconds from the first one, then sends one delivery. A single alert is sent as shown above. Several alerts arrive as one document with `"category": "digest"`, the most severe event's severity, and the individual alerts inside `metadata`. Each event has the same `severity`, `category`, `source`, `entity_id`, `title`, `message` and `metadata` fields as a single alert. The digest's own `source` and `entity_id` are set only when every alert in it is about the same item (same category, name and id); otherwise they are `null`:
 
 ```json
 {
-  "schema": "ecm.alert.v1",
+  "schema_version": "ecm.alert.v1",
   "event_id": "a7e3c0d2-1f4b-4c39-8d0e-5b6a7c8d9e0f",
-  "sent_at": "2026-12-01T12:31:00Z",
-  "severity": "error",
-  "source": "digest",
-  "title": "ECM Digest (1 succeeded, 1 failed)",
-  "message": "❌ EPG refresh failed: Source Guide A returned HTTP 502\n✅ M3U refresh complete: 1,204 streams",
-  "details": {
+  "timestamp": "2026-12-02T09:16:12Z",
+  "severity": "warning",
+  "category": "digest",
+  "source": null,
+  "entity_id": null,
+  "title": "ECM Digest (1 succeeded, 1 warnings)",
+  "message": "⚠️ EPG Refresh: Guide A: EPG refresh for 'Guide A' timed out after 600s - refresh may still be in progress\n✅ M3U Refresh: Provider B: Successfully refreshed M3U account 'Provider B' in 12.4s",
+  "metadata": {
     "message_count": 2,
-    "counts": {"success": 1, "error": 1, "warning": 0, "info": 0},
+    "counts": {"success": 1, "error": 0, "warning": 1, "info": 0},
     "events": [
-      {"severity": "error", "source": "epg_refresh", "title": "EPG refresh failed", "message": "Source Guide A returned HTTP 502", "details": {"source_id": 4}},
-      {"severity": "success", "source": "m3u_refresh", "title": "M3U refresh complete", "message": "1,204 streams", "details": {}}
+      {"severity": "warning", "category": "epg_refresh", "source": "Guide A", "entity_id": "4", "title": "EPG Refresh: Guide A", "message": "EPG refresh for 'Guide A' timed out after 600s - refresh may still be in progress", "metadata": {"source_id": 4, "source_name": "Guide A", "timeout": true}},
+      {"severity": "success", "category": "m3u_refresh", "source": "Provider B", "entity_id": "7", "title": "M3U Refresh: Provider B", "message": "Successfully refreshed M3U account 'Provider B' in 12.4s", "metadata": {"account_id": 7, "account_name": "Provider B", "duration": 12.4}}
     ],
     "events_omitted": 0
   },
-  "ecm_version": "0.18.2-0138"
+  "ecm_version": "0.18.2-0139"
 }
 ```
 

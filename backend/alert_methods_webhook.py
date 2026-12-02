@@ -143,8 +143,70 @@ def redact_details(metadata: Optional[Dict[str, Any]]) -> Dict[str, Any]:
     return _json_safe(metadata)
 
 
+Subject = Tuple[Optional[str], Optional[str]]
+
+# The metadata keys that name the ONE item an alert is about, per category, as
+# the producers really send them: routers/epg.py (``source_id`` /
+# ``source_name``) and routers/m3u.py (``account_id`` / ``account_name``).
+_CATEGORY_SUBJECT_KEYS: Dict[str, Tuple[str, str]] = {
+    "epg_refresh": ("source_id", "source_name"),
+    "m3u_refresh": ("account_id", "account_name"),
+}
+# task_engine._notify_task_result puts these on every scheduled-task result,
+# whatever category the task files under (task_results, probe_failures,
+# channel_pipeline, dbas_backup): the item is the task.
+_TASK_SUBJECT_KEYS: Tuple[str, str] = ("task_id", "task_name")
+
+
+def _subject_id(value: Any) -> Optional[str]:
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return str(value)
+    if isinstance(value, str) and value.strip():
+        return redact_stored_credentials(value)
+    return None
+
+
+def _subject_name(value: Any) -> Optional[str]:
+    if isinstance(value, str) and value.strip():
+        # Names can hold a URL with credentials in it (an M3U account named
+        # after its playlist URL): the same scrubbing as every metadata string.
+        return redact_stored_credentials(value)
+    return None
+
+
+def derive_subject(category: Optional[str], metadata: Any) -> Subject:
+    """``(source, entity_id)``: the name and id of the single item an alert is about.
+
+    Read only from keys the producers actually set (``_CATEGORY_SUBJECT_KEYS``
+    for the alert's own category, then the scheduled-task pair). Nothing is
+    invented: an alert about several items (a manual stream probe), an
+    unmapped category, or a missing, empty or non-scalar value gives ``None``.
+    The id is published as a string; the name goes through
+    :func:`log_utils.redact_stored_credentials`, the helper that scrubs the
+    copy kept in ``metadata``. Both values also stay in ``metadata``.
+    """
+    if not isinstance(metadata, dict):
+        return None, None
+    candidates = []
+    if category in _CATEGORY_SUBJECT_KEYS:
+        candidates.append(_CATEGORY_SUBJECT_KEYS[category])
+    candidates.append(_TASK_SUBJECT_KEYS)
+    for id_key, name_key in candidates:
+        entity_id = _subject_id(metadata.get(id_key))
+        source = _subject_name(metadata.get(name_key))
+        if entity_id is not None or source is not None:
+            return source, entity_id
+    return None, None
+
+
 def _severity(value: Any) -> str:
     return value if value in SEVERITIES else "info"
+
+
+def _category(message: AlertMessage) -> str:
+    return getattr(message, "alert_category", None) or DEFAULT_ALERT_CATEGORY
 
 
 def _iso_utc(moment: datetime) -> str:
@@ -155,29 +217,67 @@ def build_payload(
     message: AlertMessage,
     *,
     event_id: Optional[str] = None,
-    sent_at: Optional[datetime] = None,
+    timestamp: Optional[datetime] = None,
     version: Optional[str] = None,
-    source: Optional[str] = None,
-    details: Optional[Dict[str, Any]] = None,
+    category: Optional[str] = None,
+    subject: Optional[Subject] = None,
+    metadata: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """The ``ecm.alert.v1`` document for one alert.
 
-    ``source`` is the alert's category key (``alert_methods.ALERT_CATEGORIES``;
-    ``other`` when uncategorised), or ``digest`` / ``test``. ``details`` is the
-    redacted metadata unless a caller supplies its own (already redacted)
-    object, as the digest does.
+    ``category`` is the alert's category key (``alert_methods.ALERT_CATEGORIES``;
+    ``other`` when uncategorised), or ``digest`` / ``test``. ``subject`` is
+    ``(source, entity_id)``, derived by :func:`derive_subject` unless the
+    caller supplies it, as the digest does. ``metadata`` is the redacted alert
+    metadata unless a caller supplies its own (already redacted) object.
     """
+    category = category or _category(message)
+    source, entity_id = subject if subject is not None else derive_subject(category, message.metadata)
     return {
-        "schema": SCHEMA_ID,
+        "schema_version": SCHEMA_ID,
         "event_id": event_id or str(uuid.uuid4()),
-        "sent_at": _iso_utc(sent_at or datetime.utcnow()),
+        "timestamp": _iso_utc(timestamp or datetime.utcnow()),
         "severity": _severity(message.notification_type),
-        "source": source or getattr(message, "alert_category", None) or DEFAULT_ALERT_CATEGORY,
+        "category": category,
+        "source": source,
+        "entity_id": entity_id,
         "title": message.title or "",
         "message": message.message or "",
-        "details": details if details is not None else redact_details(message.metadata),
+        "metadata": metadata if metadata is not None else redact_details(message.metadata),
         "ecm_version": version or _ecm_version(),
     }
+
+
+def _digest_event(message: AlertMessage) -> Dict[str, Any]:
+    """One alert nested in a digest: the per-alert fields of the top level."""
+    category = _category(message)
+    source, entity_id = derive_subject(category, message.metadata)
+    return {
+        "severity": _severity(message.notification_type),
+        "category": category,
+        "source": source,
+        "entity_id": entity_id,
+        "title": message.title or "",
+        "message": message.message or "",
+        "metadata": redact_details(message.metadata),
+    }
+
+
+def _shared_subject(messages: List[AlertMessage]) -> Subject:
+    """The digest's subject: set only when every alert is about the same item.
+
+    "Same item" is the same category, name and id, so EPG source 3 and M3U
+    account 3 never count as one. Every alert counts, including those past
+    ``MAX_DIGEST_EVENTS``.
+    """
+    keys = {
+        (_category(msg),) + derive_subject(_category(msg), msg.metadata)
+        for msg in messages
+    }
+    if len(keys) != 1:
+        return None, None
+    _category_key, source, entity_id = next(iter(keys))
+    return source, entity_id
 
 
 def _transport() -> httpx.AsyncBaseTransport:
@@ -384,23 +484,15 @@ class WebhookMethod(AlertMethod):
         if len(messages) == 1:
             return await self.send(messages[0])
         summary = self._build_digest(messages)
-        events = [
-            {
-                "severity": _severity(msg.notification_type),
-                "source": getattr(msg, "alert_category", None) or DEFAULT_ALERT_CATEGORY,
-                "title": msg.title or "",
-                "message": msg.message or "",
-                "details": redact_details(msg.metadata),
-            }
-            for msg in messages[:MAX_DIGEST_EVENTS]
-        ]
-        details = {
+        metadata = {
             "message_count": len(messages),
             "counts": summary.metadata.get("counts", {}),
-            "events": events,
+            "events": [_digest_event(msg) for msg in messages[:MAX_DIGEST_EVENTS]],
             "events_omitted": max(len(messages) - MAX_DIGEST_EVENTS, 0),
         }
-        return await self._post(build_payload(summary, source="digest", details=details))
+        return await self._post(build_payload(
+            summary, category="digest", subject=_shared_subject(messages), metadata=metadata,
+        ))
 
     async def test_connection(self) -> Tuple[bool, str]:
         test_message = AlertMessage(
@@ -413,6 +505,6 @@ class WebhookMethod(AlertMethod):
             source="ECM Alert Test",
             alert_category="test",
         )
-        if await self._post(build_payload(test_message, source="test")):
+        if await self._post(build_payload(test_message, category="test")):
             return True, "Test alert delivered"
         return False, f"Test failed: {self.last_error or 'unknown error'}"
