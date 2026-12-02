@@ -4,9 +4,13 @@ Pure parsing and selection, no I/O. Playlists are synthetic
 (``tests/fixtures/mpegts_synth.py``); nothing contacts a provider.
 """
 
+import time
+
 import pytest
 
+import hls_playlist
 from hls_playlist import (
+    MAX_TAG_LINE_BYTES,
     HlsUnmeasurable,
     MasterPlaylist,
     MediaPlaylist,
@@ -196,3 +200,83 @@ def test_zero_durations_fall_back_to_the_cap():
     body = b"#EXTM3U\n#EXT-X-TARGETDURATION:1\n" + b"".join(b"#EXTINF:x,\ns%d.ts\n" % i for i in range(40))
     chosen = choose_segments(parse_playlist(body, BASE), target_seconds=10, max_segments=16)
     assert len(chosen) == 16
+
+
+# --------------------------------------------------------------- hostile input (review H-1)
+# The parser runs synchronously on the event loop, so super-linear work on a
+# hostile playlist would stall all of ECM where asyncio.timeout cannot fire.
+
+NEAR_CAP = hls_playlist.MAX_PLAYLIST_BYTES - 64
+
+
+def timed(call):
+    started = time.perf_counter()
+    result = call()
+    return result, time.perf_counter() - started
+
+
+@pytest.mark.parametrize("run", ["A" * NEAR_CAP, "A," * (NEAR_CAP // 2), "-" * NEAR_CAP,
+                                 "A9-" * (NEAR_CAP // 3), '",A="' * (NEAR_CAP // 5)])
+def test_attribute_parsing_is_linear_on_long_runs(run):
+    attributes, seconds = timed(lambda: hls_playlist._attributes(run))
+    assert seconds < 1.0
+    assert "BANDWIDTH" not in attributes
+
+
+def test_anchored_attributes_still_parse_quoted_commas():
+    value = 'BANDWIDTH=6000000,CODECS="avc1.640028,mp4a.40.2",RESOLUTION=1920x1080,X-A-1=v'
+    assert hls_playlist._attributes(value) == {
+        "BANDWIDTH": "6000000", "CODECS": "avc1.640028,mp4a.40.2",
+        "RESOLUTION": "1920x1080", "X-A-1": "v",
+    }
+
+
+@pytest.mark.parametrize("tag", ["#EXT-X-STREAM-INF:", "#EXT-X-KEY:", "#EXT-X-SESSION-KEY:"])
+def test_near_cap_attribute_line_is_refused_quickly(tag):
+    body = f"#EXTM3U\n#EXT-X-TARGETDURATION:6\n{tag}{'A' * NEAR_CAP}\nv.m3u8\n".encode()
+    assert len(body) <= hls_playlist.MAX_PLAYLIST_BYTES
+    started = time.perf_counter()
+    with pytest.raises(HlsUnmeasurable, match="tag line"):
+        parse_playlist(body, BASE)
+    assert time.perf_counter() - started < 1.0
+
+
+def test_any_over_cap_tag_line_is_unmeasurable():
+    line = "#EXT-X-PROGRAM-DATE-TIME:" + "x" * MAX_TAG_LINE_BYTES
+    body = f"#EXTM3U\n#EXT-X-TARGETDURATION:6\n{line}\n#EXTINF:6,\nseg.ts\n".encode()
+    with pytest.raises(HlsUnmeasurable, match="tag line"):
+        parse_playlist(body, BASE)
+
+
+def test_a_tag_line_at_the_cap_is_still_parsed():
+    line = "#EXT-X-STREAM-INF:BANDWIDTH=1,X-PAD=" + "p" * (MAX_TAG_LINE_BYTES - 37)
+    assert len(line.encode()) <= MAX_TAG_LINE_BYTES
+    parsed = parse_playlist(f"#EXTM3U\n{line}\nv.m3u8\n".encode(), BASE)
+    assert parsed.variants[0].bandwidth == 1
+
+
+def test_an_entry_dense_playlist_is_refused_quickly():
+    """About a million one-byte URI lines took 3.8 s of event-loop time to resolve."""
+    body = b"#EXTM3U\n#EXT-X-TARGETDURATION:6\n" + b"a\n" * (NEAR_CAP // 2)
+    started = time.perf_counter()
+    with pytest.raises(HlsUnmeasurable, match="entries"):
+        parse_playlist(body, BASE)
+    assert time.perf_counter() - started < 1.0
+
+
+def test_a_playlist_at_the_entry_cap_is_parsed():
+    body = b"#EXTM3U\n#EXT-X-TARGETDURATION:6\n" + b"#EXTINF:6,\na.ts\n" * hls_playlist.MAX_PLAYLIST_ENTRIES
+    assert len(parse_playlist(body, BASE).segments) == hls_playlist.MAX_PLAYLIST_ENTRIES
+
+
+def test_long_non_tag_lines_are_linear():
+    """A near-cap URI line, and a near-cap run of blank-ish lines, parse in linear time."""
+    uri = "a" * NEAR_CAP
+    body = f"#EXTM3U\n#EXT-X-TARGETDURATION:6\n#EXTINF:6,\n{uri}\n".encode()
+    parsed, seconds = timed(lambda: parse_playlist(body, BASE))
+    assert seconds < 1.0 and len(parsed.segments) == 1
+    body = b"#EXTM3U\n#EXT-X-TARGETDURATION:6\n" + b"#\n" * (NEAR_CAP // 2)
+    started = time.perf_counter()
+    with pytest.raises(HlsUnmeasurable):
+        parse_playlist(body[: hls_playlist.MAX_PLAYLIST_BYTES], BASE)
+    assert time.perf_counter() - started < 1.0

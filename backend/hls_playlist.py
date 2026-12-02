@@ -27,7 +27,9 @@ Rules:
   segments (``#EXT-X-BYTERANGE``), a playlist mixing variants and segments,
   one with no segments, a media playlist without ``#EXT-X-TARGETDURATION``
   (an IPTV channel list also starts ``#EXTM3U``, and its entries are other
-  live streams), and anything not UTF-8.
+  live streams), anything not UTF-8, a tag line over ``MAX_TAG_LINE_BYTES``
+  and more than ``MAX_PLAYLIST_ENTRIES`` entries. Parsing runs on the event
+  loop, so every step is linear and bounded (review H-1).
 * ``#EXTINF`` durations choose how many segments to fetch, never the
   bitrate. The bitrate is always bytes over the video DTS span the segment
   bytes carry, so "measured" keeps one meaning for TS and HLS. EXTINF values
@@ -50,8 +52,20 @@ MAX_SAMPLE_SEGMENTS = 16
 # ... or more than this many segment bytes (about 54 Mbps over 10 s). The
 # probe's wall-clock deadline normally stops it first; this bounds a fast link.
 MAX_SAMPLE_BYTES = 64 * 1024 * 1024
+# A tag line longer than this makes the playlist unmeasurable before any
+# attribute parsing. Real tag lines are well under 1 KiB (review H-1).
+MAX_TAG_LINE_BYTES = 8 * 1024
+# More variants plus segments than this makes the playlist unmeasurable.
+# Parsing is synchronous, and a 2 MiB playlist of one-byte URI lines (about a
+# million entries) took 3.8 s to resolve. 20,000 covers an 11-hour VOD
+# playlist of 2-second segments.
+MAX_PLAYLIST_ENTRIES = 20_000
 
-_ATTRIBUTE_RE = re.compile(r'([A-Z0-9-]+)=("[^"]*"|[^",]*)')
+# Review H-1: the lookbehind stops a match starting inside a run of name
+# characters. Unanchored, findall retried at every position of a long
+# [A-Z0-9-] run with no '=', which is quadratic (20k chars ~1 s, 2 MiB ~hours)
+# and runs on the event loop. Anchored, each run is scanned once.
+_ATTRIBUTE_RE = re.compile(r'(?<![A-Z0-9-])([A-Z0-9-]+)=("[^"]*"|[^",]*)')
 
 
 class HlsUnmeasurable(ValueError):
@@ -130,6 +144,8 @@ def parse_playlist(body: bytes, base_url: str) -> MasterPlaylist | MediaPlaylist
         if not line:
             continue
         if line.startswith("#"):
+            if len(line) > MAX_TAG_LINE_BYTES or len(line.encode()) > MAX_TAG_LINE_BYTES:
+                raise HlsUnmeasurable("HLS playlist has an over-long tag line")
             tag, _, value = line.partition(":")
             if tag in ("#EXT-X-KEY", "#EXT-X-SESSION-KEY"):
                 if _attributes(value).get("METHOD", "NONE").upper() != "NONE":
@@ -147,6 +163,8 @@ def parse_playlist(body: bytes, base_url: str) -> MasterPlaylist | MediaPlaylist
             elif tag == "#EXT-X-TARGETDURATION":
                 target_duration = True
             continue
+        if len(variants) + len(segments) >= MAX_PLAYLIST_ENTRIES:
+            raise HlsUnmeasurable("HLS playlist has too many entries")
         if pending_variant is not None:
             bandwidth = pending_variant.get("BANDWIDTH", "")
             variants.append(Variant(_resolve(base_url, line),
