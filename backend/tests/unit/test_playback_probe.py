@@ -890,6 +890,7 @@ class TestSampleOutcomes:
             return await sample_stream(*args, **{**kwargs, "sample_seconds": 0})
 
         monkeypatch.setattr(task, "_sample_stream", short_sample)
+        before = datetime.utcnow()
         result = await asyncio.wait_for(task.execute(), timeout=10)
 
         [error] = result.details["error_streams"]
@@ -897,7 +898,9 @@ class TestSampleOutcomes:
         row = env["session"].query(StreamStats).filter_by(stream_id=101).one()
         assert row.playback_start_failures == 1
         assert json.loads(row.playback_samples) == window
-        assert row.last_playback_probed == datetime(2026, 10, 1)
+        # Maintainer fix-up (0m06f.6.5): a failed start is a playback attempt
+        # and starts the retest clock, so a start-failed stream is retested.
+        assert before <= row.last_playback_probed <= datetime.utcnow()
 
     async def test_deadline_after_reconnect_is_not_a_failed_start(self, env, monkeypatch):
         _probed(env, 101)
@@ -963,6 +966,7 @@ class TestSampleOutcomes:
             playback_seconds=300, last_playback_probed=datetime(2026, 10, 1),
         ))
         env["session"].commit()
+        before = datetime.utcnow()
         result = await _make_task(_make_prober(streams=[LEAD])).execute()
 
         assert result.success_count == 0
@@ -970,7 +974,8 @@ class TestSampleOutcomes:
         row = env["session"].query(StreamStats).filter_by(stream_id=101).one()
         assert row.playback_start_failures == 1
         assert json.loads(row.playback_samples) == window
-        assert row.last_playback_probed == datetime(2026, 10, 1)
+        # A failed start starts the retest clock (maintainer fix-up, 0m06f.6.5).
+        assert before <= row.last_playback_probed <= datetime.utcnow()
 
     async def test_nonzero_exit_after_reconnect_is_failed_with_redacted_line(self, env, monkeypatch):
         _probed(env, 101)
@@ -1140,6 +1145,47 @@ class TestSampleWindow:
         row = env["session"].query(StreamStats).filter_by(stream_id=101).one()
         assert row.playback_start_failures == 2
         assert row.is_unstable is True
+
+
+class TestFailedStartRetest:
+    """Review finding: a lead demoted for failed starts was never retested.
+
+    The retest query only took streams with a complete-sample window, so a
+    source that never completed a sample stayed unstable forever once Smart
+    Sort moved it off the lead (maintainer fix-up, 0m06f.6.5).
+    """
+
+    async def test_demoted_start_failed_stream_without_a_window_is_retested(self, env):
+        _probed(env, 101)
+        env["session"].add(StreamStats(
+            stream_id=102, stream_name="NPO 1 FHD", probe_status="success",
+            playback_start_failures=2, is_unstable=True,
+        ))
+        env["session"].commit()
+        result = await _make_task(_make_prober(), playback_retest_days=7).execute()
+
+        assert sorted(s["id"] for s in result.details["sampled_streams"]) == [101, 102]
+        row = env["session"].query(StreamStats).filter_by(stream_id=102).one()
+        assert row.playback_start_failures == 0
+        assert row.is_unstable is not True
+
+    async def test_start_failed_stream_is_retested_on_the_retest_cadence(self, env, monkeypatch):
+        _probed(env, 101)
+        env["session"].add(StreamStats(
+            stream_id=102, stream_name="NPO 1 FHD", probe_status="success",
+            playback_start_failures=1, last_playback_probed=datetime.utcnow() - timedelta(days=8),
+        ))
+        env["session"].commit()
+        monkeypatch.setenv("FAKE_FFMPEG_EXIT", "1")
+        monkeypatch.setenv("FAKE_FFMPEG_STDERR", "[tcp @ 0x1] Connection refused\\n")
+
+        first = await _make_task(_make_prober(), playback_retest_days=7).execute()
+        assert sorted(e["id"] for e in first.details["error_streams"]) == [101, 102]
+        assert env["session"].query(StreamStats).filter_by(stream_id=102).one().playback_start_failures == 2
+
+        # Just failed again: not due until the retest interval has passed.
+        second = await _make_task(_make_prober(), playback_retest_days=7).execute()
+        assert [e["id"] for e in second.details["error_streams"]] == [101]
 
 
 class TestRunBudget:

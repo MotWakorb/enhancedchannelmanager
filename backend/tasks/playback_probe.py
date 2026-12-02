@@ -43,6 +43,7 @@ from datetime import datetime, timedelta
 from typing import Optional
 
 import httpx
+from sqlalchemy import or_
 
 from bandwidth_tracker import BandwidthTracker
 from database import get_session
@@ -443,8 +444,10 @@ class PlaybackProbeTask(TaskScheduler):
         """Lead stream of each top channel, plus streams due for a retest.
 
         A non-lead stream is retested when it already has a playback sample
-        older than ``retest_days``, so a source that lost the lead position
-        still gets a fresh measurement.
+        or a failed start, and its last playback attempt is older than
+        ``retest_days`` (or unrecorded), so a source that lost the lead
+        position, including one demoted for failed starts before it ever
+        completed a sample, still gets a fresh measurement.
         """
         top = BandwidthTracker.get_top_watched_channels(limit=top_channels, sort_by="time")
         if not top:
@@ -462,8 +465,8 @@ class PlaybackProbeTask(TaskScheduler):
             due_ids = {
                 row.stream_id for row in session.query(StreamStats).filter(
                     StreamStats.stream_id.in_(candidate_ids),
-                    StreamStats.playback_samples.isnot(None),
-                    StreamStats.last_playback_probed < cutoff,
+                    or_(StreamStats.playback_samples.isnot(None), StreamStats.playback_start_failures > 0),
+                    or_(StreamStats.last_playback_probed.is_(None), StreamStats.last_playback_probed < cutoff),
                 ).all()
             } if candidate_ids else set()
         finally:
@@ -712,11 +715,17 @@ class PlaybackProbeTask(TaskScheduler):
             session.close()
 
     def _record_start_failure(self, stream_id: int, prober) -> None:
-        """Count a failed start without touching the sample window."""
+        """Count a failed start without touching the sample window.
+
+        The attempt time goes into ``last_playback_probed`` so the stream's
+        retest clock runs: a stream demoted for failed starts is retested
+        after ``playback_retest_days`` instead of never.
+        """
         session = get_session()
         try:
             stats = session.query(StreamStats).filter_by(stream_id=stream_id).one()
             stats.playback_start_failures = (stats.playback_start_failures or 0) + 1
+            stats.last_playback_probed = datetime.utcnow()
             stats.is_unstable = prober.classify_unstable(
                 stats.playback_seconds, stats.playback_reconnects, stats.playback_start_failures
             )

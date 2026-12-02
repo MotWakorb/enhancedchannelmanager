@@ -327,7 +327,8 @@ class StreamStats(Base):
     # ({at, seconds, discontinuities, reconnects}) and denormalised window sums
     # for a later Smart Sort input. Reconnects count in-place reconnects only;
     # discontinuities are informational. playback_start_failures counts
-    # failed starts since the last complete sample.
+    # failed starts since the last complete sample. last_playback_probed is
+    # the last complete sample or failed start; it drives the retest interval.
     playback_samples = Column(Text, nullable=True)
     playback_seconds = Column(Integer, default=0, server_default=sa_text("0"), nullable=False)
     playback_discontinuities = Column(Integer, default=0, server_default=sa_text("0"), nullable=False)
