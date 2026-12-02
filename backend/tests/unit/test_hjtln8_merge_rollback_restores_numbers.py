@@ -266,7 +266,9 @@ class TestRetryAndReRollback:
         client = _client({CHANNEL: 120, OTHER: 130})
         update = client.update_channel.side_effect
 
-        async def fail_other_once(cid, payload, _calls={"n": 0}):
+        _calls = {"n": 0}
+
+        async def fail_other_once(cid, payload):
             if cid == OTHER and "channel_number" in payload and _calls["n"] == 0:
                 _calls["n"] += 1
                 raise BAD_GATEWAY
@@ -315,7 +317,9 @@ class TestRetryAndReRollback:
         client = _client({CHANNEL: 0, OTHER: 130})
         update = client.update_channel.side_effect
 
-        async def fail_seven_once(cid, payload, _calls={"n": 0}):
+        _calls = {"n": 0}
+
+        async def fail_seven_once(cid, payload):
             if payload == {"channel_number": 7} and _calls["n"] == 0:
                 _calls["n"] += 1
                 raise BAD_GATEWAY
