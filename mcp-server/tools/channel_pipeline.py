@@ -241,8 +241,9 @@ def _describe_skipped_number_restore(skip: dict) -> str:
             f"still where the run left it ({baseline})"
         )
     if skip.get("reason") == "not_restored_merge_rollback":
-        # Sent only by an ECM from before bead hjtln.8, which restores
-        # merged runs' numbers; kept for a sidecar talking to one.
+        # A merged run's number record saved before build 0121 has no
+        # baseline, so its rollback leaves the number (bead hjtln.8); before
+        # hjtln.8 every merged-run number was reported this way.
         return (
             f"{label}: not put back to {previous}; rolling back a run that "
             f"merged streams restores only the streams"
@@ -1585,7 +1586,9 @@ def register(mcp: FastMCP):
         the run finally left (after its own renumber passes). One that
         somebody else changed since the run, or that cannot be read, is left
         as found, and the output lists each such channel. Runs recorded before
-        this check restore the old number as before.
+        this check have no recorded number to compare with: a run that did
+        not merge streams restores the old number as before, and a run that
+        merged streams leaves it as found and lists it (as it always did).
 
         SAFETY — snapshot runs need confirmation: a run with a pre-run snapshot
         is rolled back by a FULL restore that OVERWRITES the current stream

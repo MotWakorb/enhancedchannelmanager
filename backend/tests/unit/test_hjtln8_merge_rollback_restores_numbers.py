@@ -168,6 +168,38 @@ class TestMergedRunRollbackRestoresNumbers:
         ]
 
 
+class TestRecordsFromBeforeTheBaseline:
+    """hjtln.8 data-integrity review (DEFAULTED): a number record saved
+    before build 0121 has no ``written`` baseline. The unmerged path writes
+    it blind (wbqlf keeps today's behaviour), but on the merged path today's
+    behaviour was no write at all, so it stays that way."""
+
+    @pytest.mark.asyncio
+    async def test_an_old_record_on_a_merged_run_is_reported_not_written(self, db):
+        execution_id = _merged_run(db, [
+            _number_record(CHANNEL, 7, 120),
+            {"type": "channel", "id": OTHER, "name": f"ch-{OTHER}",
+             "previous": {"channel_number": 9}},
+        ])
+        # The operator moved channel 4 to 555 after the run.
+        client = _client({CHANNEL: 120, OTHER: 555})
+
+        result = await ChannelPipelineEngine(client).rollback_execution(execution_id)
+
+        assert result["success"] is True
+        assert client.numbers == {CHANNEL: 7, OTHER: 555}
+        assert OTHER not in [c.args[0] for c in client.get_channel.await_args_list]
+        assert OTHER not in [c.args[0] for c in client.update_channel.await_args_list]
+        assert result["skipped_number_restores"] == [{
+            "channelId": OTHER, "channelName": f"ch-{OTHER}", "previousNumber": 9,
+            "reason": "not_restored_merge_rollback",
+        }]
+        # The unmerge write and channel 3's number write; nothing for 4.
+        assert result["entities_restored"] == 2
+        assert _status(db, execution_id) == "rolled_back"
+        assert _stored_marks(db, execution_id) == [False, True, False]
+
+
 class TestChannelsTheRunCreatedOrThatAreGone:
 
     @pytest.mark.asyncio
@@ -269,6 +301,46 @@ class TestRetryAndReRollback:
         assert [c.args for c in client.update_channel.await_args_list] == [
             (OTHER, {"channel_number": 9}),
         ]
+        assert _status(db, execution_id) == "rolled_back"
+
+    @pytest.mark.asyncio
+    async def test_a_number_chain_left_halfway_resumes_on_the_retry(self, db):
+        """7 -> 120 -> 130 on channel 4. The first attempt puts 120 back and
+        the write of 7 fails. The landed step is marked, so the retry skips
+        it, finds the channel on 120 (the number the earlier step wrote) and
+        finishes the chain without writing 120 again."""
+        execution_id = _merged_run(db, [
+            _number_record(OTHER, 7, 120), _number_record(OTHER, 120, 130),
+        ])
+        client = _client({CHANNEL: 0, OTHER: 130})
+        update = client.update_channel.side_effect
+
+        async def fail_seven_once(cid, payload, _calls={"n": 0}):
+            if payload == {"channel_number": 7} and _calls["n"] == 0:
+                _calls["n"] += 1
+                raise BAD_GATEWAY
+            return await update(cid, payload)
+
+        client.update_channel.side_effect = fail_seven_once
+        engine = ChannelPipelineEngine(client)
+
+        first = await engine.rollback_execution(execution_id)
+
+        assert first["success"] is False
+        assert client.numbers[OTHER] == 120
+        assert _stored_marks(db, execution_id) == [False, False, True]
+        assert _status(db, execution_id) == "completed"
+
+        client.update_channel.reset_mock()
+        second = await engine.rollback_execution(execution_id)
+
+        assert second["success"] is True
+        assert client.numbers[OTHER] == 7
+        assert second["skipped_number_restores"] == []
+        assert [c.args for c in client.update_channel.await_args_list] == [
+            (OTHER, {"channel_number": 7}),
+        ]
+        assert _stored_marks(db, execution_id) == [False, True, True]
         assert _status(db, execution_id) == "rolled_back"
 
     @pytest.mark.asyncio

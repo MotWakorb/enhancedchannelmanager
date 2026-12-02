@@ -7653,7 +7653,10 @@ class ChannelPipelineEngine:
         each channel record and ignores every other record and field: the
         rollback of a run that merged streams, whose stream lists the
         journal-driven unmerge has already put back. The baseline check, the
-        chain, the marks and the reporting are the same either way.
+        chain, the marks and the reporting are the same either way, except
+        that a record with no ``written`` baseline (saved before build 0121)
+        is not written in this mode: it is listed with reason
+        ``not_restored_merge_rollback``, as this path always listed it.
 
         Restore modified entities in REVERSE order (bd-a7okb). Restore is
         last-write-wins: _rollback_modified_entity overwrites the channel
@@ -7699,6 +7702,30 @@ class ChannelPipelineEngine:
                     or not isinstance(previous, dict)
                     or "channel_number" not in previous
                 ):
+                    continue
+                written = entity.get("written")
+                if not isinstance(written, dict) or "channel_number" not in written:
+                    # A record saved before the baseline existed (pre-0121).
+                    # The unmerged path writes these blind, as it always has
+                    # (wbqlf, PO decision 2026-11-29). This path never wrote
+                    # numbers before hjtln.8, so for such a record today's
+                    # behaviour is no write: not read, not written, listed
+                    # with the reason it always had, and it stops the
+                    # channel's earlier records (hjtln.8 data-integrity
+                    # review, DEFAULTED).
+                    skip = {
+                        "channelId": entity_id,
+                        "channelName": entity.get("name"),
+                        "previousNumber": previous.get("channel_number"),
+                        "reason": "not_restored_merge_rollback",
+                    }
+                    if entity_id in deleted_channel_ids:
+                        continue
+                    skipped_number_restores.append(
+                        {**blocked[entity_id], "previousNumber": skip["previousNumber"]}
+                        if entity_id in blocked else skip
+                    )
+                    blocked.setdefault(entity_id, skip)
                     continue
                 previous = {"channel_number": previous["channel_number"]}
                 entity = {**entity, "previous": previous}

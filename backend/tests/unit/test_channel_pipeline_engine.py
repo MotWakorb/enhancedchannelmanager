@@ -940,7 +940,12 @@ class TestChannelPipelineEngineRollback:
         with the same baseline check as any other run. Only the number is
         written from each record (the stream lists are the unmerge's), and
         entities_restored counts the unmerge's landed writes plus the number
-        writes that landed."""
+        writes that landed.
+
+        Channel 5 was recorded before the baseline existed (no ``written``).
+        Before hjtln.8 this path wrote no numbers, and wbqlf keeps today's
+        behaviour for such records, so it is neither read nor written and is
+        listed with the old reason (hjtln.8 data-integrity review, DEFAULTED)."""
         self.engine._journal_driven_unmerge = AsyncMock(return_value=(True, 1))
         self.client.get_channel = AsyncMock(return_value={"id": 3, "channel_number": 120})
         result = _roll_back_entities(self.engine, mock_get_session, [
@@ -950,14 +955,15 @@ class TestChannelPipelineEngineRollback:
             {"type": "channel", "id": 4, "name": "TNT", "previous": {"streams": [1]}},
         ])
         assert result["success"] is True
-        # Channel 5 was recorded before the baseline existed: restored with
-        # no read, as on the unmerged path (PO decision 2026-11-29).
         self.client.get_channel.assert_awaited_once_with(3)
         assert [c.args for c in self.client.update_channel.await_args_list] == [
-            (5, {"channel_number": 9}), (3, {"channel_number": 7}),
+            (3, {"channel_number": 7}),
         ]
-        assert result["entities_restored"] == 3
-        assert result["skipped_number_restores"] == []
+        assert result["entities_restored"] == 2
+        assert result["skipped_number_restores"] == [
+            {"channelId": 5, "channelName": "BBC", "previousNumber": 9,
+             "reason": "not_restored_merge_rollback"},
+        ]
 
     @patch("channel_pipeline_engine.get_session")
     def test_a_restore_whose_write_failed_is_not_counted(self, mock_get_session):
