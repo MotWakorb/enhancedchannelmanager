@@ -227,7 +227,12 @@ In **Settings > Maintenance > Stream Probing**, two thresholds decide the
   over its last three complete samples, reach **Playback reconnect threshold**
   (default 4).
 
-Changing either threshold re-classifies every sampled stream immediately.
+Saving a change to either threshold re-classifies every sampled stream as
+part of the save. If that pass fails (for example, the database is busy),
+the save still succeeds, the error is logged, and the streams are
+re-classified the next time the stream prober starts (ECM startup or a
+service restart, including after a settings restore). Until then the
+stored flags reflect the previous thresholds.
 
 An unstable stream that sinks off the lead is not forgotten: Playback Probe
 retests a channel's other streams that have a sample or a failed start once

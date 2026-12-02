@@ -1263,6 +1263,10 @@ class StreamProber:
         """
         logger.info("[STREAM-PROBE] StreamProber.start() called")
 
+        # Startup and service restarts both start the prober: re-derive the
+        # stored playback verdicts from the current thresholds (best-effort).
+        self.reclassify_unstable_best_effort()
+
         # Check ffprobe availability
         ffprobe_available = check_ffprobe_available()
         logger.info("[STREAM-PROBE] ffprobe availability check: %s", ffprobe_available)
@@ -2881,6 +2885,20 @@ class StreamProber:
         finally:
             session.close()
         return changed
+
+    def reclassify_unstable_best_effort(self) -> int | None:
+        """``reclassify_unstable`` for callers that must not fail on it.
+
+        Used after a threshold change in the settings save and whenever a
+        prober starts or is created, so the stored verdict self-repairs after
+        a failed pass, a save made while no prober existed, or a restore.
+        Returns rows changed, or None when the pass failed (logged, redacted).
+        """
+        try:
+            return self.reclassify_unstable()
+        except Exception as e:  # noqa: BLE001 - verdicts self-repair on the next start
+            logger.error("[STREAM-PROBE] Failed to reclassify unstable streams: %s", redact_exception_text(e))
+            return None
 
     def _is_low_bitrate(self, data: Optional[dict], measured_bitrate: Optional[int]) -> bool:
         """Classify fresh probe inputs, never retained database quality fields."""
@@ -5148,6 +5166,8 @@ def ensure_prober() -> Optional[StreamProber]:
         )
         _prober = prober
         logger.info("[STREAM-PROBE] Auto-created prober instance")
+        # Not started through start(); re-derive stored verdicts here too.
+        prober.reclassify_unstable_best_effort()
 
         # Wire up notification callbacks if available
         try:

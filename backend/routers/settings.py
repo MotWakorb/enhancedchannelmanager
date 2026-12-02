@@ -1474,13 +1474,15 @@ async def update_settings(
         if prober:
             prober.low_bitrate_threshold = new_settings.low_bitrate_threshold
 
-    if (new_settings.playback_reconnect_threshold != current_settings.playback_reconnect_threshold
-            or new_settings.playback_start_failure_threshold != current_settings.playback_start_failure_threshold):
+    playback_thresholds_changed = (
+        new_settings.playback_reconnect_threshold != current_settings.playback_reconnect_threshold
+        or new_settings.playback_start_failure_threshold != current_settings.playback_start_failure_threshold
+    )
+    if playback_thresholds_changed:
         prober = get_prober()
         if prober:
             prober.playback_reconnect_threshold = new_settings.playback_reconnect_threshold
             prober.playback_start_failure_threshold = new_settings.playback_start_failure_threshold
-            prober.reclassify_unstable()
 
     prober = get_prober()
     if prober:
@@ -1525,6 +1527,11 @@ async def update_settings(
             changed.append(f"stream_fetch_page_limit={new_settings.stream_fetch_page_limit}")
         if changed:
             logger.info("[SETTINGS] Updated prober settings: %s", ", ".join(changed))
+        if playback_thresholds_changed:
+            # Last, and best-effort: the settings are already saved and the
+            # live updates above applied. A failed pass is logged and repairs
+            # itself the next time a prober starts or is created.
+            prober.reclassify_unstable_best_effort()
 
     logger.info("[SETTINGS] Settings saved successfully - configured: %s, auth_changed: %s, server_changed: %s", new_settings.is_configured(), auth_changed, server_changed)
     return journal_residue.respond({
