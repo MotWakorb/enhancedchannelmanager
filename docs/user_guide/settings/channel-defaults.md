@@ -155,7 +155,7 @@ conditions support **Equals (=)** only.
 | --- | --- | --- |
 | Resolution | Vertical pixels, for example `1080` or `2160` | Probed video height. |
 | Bitrate | Kilobits per second (kbps) | Probed video bitrate when available; otherwise overall bitrate. The saved and displayed value remains in kbps. |
-| Framerate | Frames per second (FPS) | Probed frame rate; decimals such as `59.94` are supported. |
+| Framerate | Frames per second (FPS) | Probed average frame rate (ffprobe `avg_frame_rate`, falling back to `r_frame_rate` only when no average is available); decimals such as `59.94` and `23.976` are supported. Values stored before this behavior are not updated until the stream is probed again; see [What the probed frame rate means](maintenance.md#what-the-probed-frame-rate-means). |
 | Video Codec | Codec name | Compared by this quality rank: AV1, HEVC/H.265, VP9, H.264/AVC, VP8, MPEG-2 Video. Aliases at the same rank compare as equal. |
 | M3U Priority | Unitless priority value | The configured priority for the stream's M3U account; an account without a configured value uses 0. |
 | Audio Channels | Channel count | Probed audio-channel count, for example 2 or 6. |

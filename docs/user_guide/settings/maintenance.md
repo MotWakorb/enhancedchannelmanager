@@ -62,6 +62,43 @@ time across all stream probers and ECM processes in the container, using
 `/run/ecm/resdet.pipeline.lock`, even when normal stream-probe concurrency is
 higher, to bound native memory use.
 
+### What the probed frame rate means
+
+The **FPS** a probe stores is the stream's measured average frame rate:
+ffprobe's `avg_frame_rate`, the mean rate of the frames it read. ECM
+does not use the nominal `r_frame_rate` when a measured average exists.
+On live IPTV, the nominal rate is often a multiple of the real rate (100
+or 240 for 60 or 29.97 fps content), or the field rate of interlaced
+video (50 for 1080i25), and it can change between probes of the same
+stream.
+
+- ECM falls back to `r_frame_rate` only when ffprobe reports no usable
+  average: the field is missing, `0/0`, zero, or malformed. If neither
+  value is usable, the probe stores no FPS.
+- The rate is kept to three decimal places, so 24000/1001 is stored as
+  `23.976` and 30000/1001 as `29.97`.
+- Interlaced streams report their frame rate, not their field rate. A
+  1080i25 stream stores `25.0`, and a 1080i29.97 stream stores `29.97`.
+- The **Low FPS** flag and the Smart Sort **Framerate** criterion both
+  use this stored value.
+
+### Refresh frame rates stored by an older ECM
+
+Values that an older ECM stored are not changed automatically. A stored
+`240.0` or `100.0` stays until that stream is probed again, and until then
+it still feeds the Framerate sort and the Low FPS flag. To refresh:
+
+1. Go to **Settings → Scheduled Tasks → Stream Probe** and click **Run Now**,
+   or probe the affected streams from wherever your workflow starts a probe.
+2. After the probe finishes, check the stream's FPS badge or
+   `GET /api/stream-stats/{stream_id}`. It now shows the measured rate.
+3. Run **Smart Sort** again on channels whose order depended on the old
+   values. If **Automatically reorder streams in channels after probe
+   completes** is on, the probe does this for you.
+
+A scheduled Stream Probe also refreshes each stream it probes. Streams it
+does not reach keep their old values.
+
 ### Recover from a stuck probe
 
 1. Go to **Settings → Maintenance**.

@@ -11,6 +11,7 @@ import shutil
 import tempfile
 import time
 from datetime import datetime, timedelta
+from fractions import Fraction
 from numbers import Real
 from typing import Callable, Optional
 from pathlib import Path
@@ -217,6 +218,33 @@ def _normalized_number(value, *, parse_string: bool = False) -> int | float | No
             return None
         return parsed if math.isfinite(parsed) else None
     return None
+
+
+# Stored FPS precision. Three places keep 24000/1001 distinct from 24 and from
+# 23.98 while staying inside StreamStats.fps (String(20)).
+FPS_DECIMAL_PLACES = 3
+# Log (debug) when r_frame_rate and avg_frame_rate differ by more than this
+# fraction of the average, so odd streams can be diagnosed (GH-1028).
+FPS_DIVERGENCE_LOG_RATIO = 0.01
+_FRAME_RATE_PATTERN = re.compile(r"(\d{1,12})/(\d{1,12})")
+
+
+def _parse_frame_rate(value) -> Fraction | None:
+    """Parse an ffprobe ``N/D`` rate exactly; None when missing, zero or malformed.
+
+    ffprobe writes rates as non-negative integer rationals and uses ``0/0`` for
+    "unknown". Anything else (text, a bare number, a zero or negative value, a
+    zero denominator) is unusable rather than an error.
+    """
+    if not isinstance(value, str):
+        return None
+    match = _FRAME_RATE_PATTERN.fullmatch(value.strip())
+    if match is None:
+        return None
+    numerator, denominator = int(match.group(1)), int(match.group(2))
+    if numerator <= 0 or denominator <= 0:
+        return None
+    return Fraction(numerator, denominator)
 
 
 def _resolution_height(resolution) -> int | None:
@@ -2570,32 +2598,36 @@ class StreamProber:
                 )
 
     def _parse_fps(self, video_stream: dict) -> Optional[float]:
-        """Parse FPS from various ffprobe fields."""
-        # Try r_frame_rate first (most reliable)
-        r_frame_rate = video_stream.get("r_frame_rate")
-        if r_frame_rate and "/" in r_frame_rate:
-            try:
-                num, den = r_frame_rate.split("/")
-                if float(den) > 0:
-                    return round(float(num) / float(den), 2)
-            except (ValueError, ZeroDivisionError) as e:
-                logger.debug(
-                    "[STREAM-PROBE] Suppressed r_frame_rate parse error: %s",
-                    redact_exception_text(e),
-                )
+        """Return the stream's frame rate, preferring ffprobe's measured average.
 
-        # Try avg_frame_rate
-        avg_frame_rate = video_stream.get("avg_frame_rate")
-        if avg_frame_rate and "/" in avg_frame_rate:
-            try:
-                num, den = avg_frame_rate.split("/")
-                if float(den) > 0:
-                    return round(float(num) / float(den), 2)
-            except (ValueError, ZeroDivisionError) as e:
+        ``avg_frame_rate`` is the mean rate of the frames ffprobe read.
+        ``r_frame_rate`` is the lowest rate that represents every timestamp
+        exactly; on live IPTV it is often a multiple of the real rate (100 or
+        240) or the interlaced field rate (50 for 1080i25), so it is only the
+        fallback when the average is missing, zero or malformed (GH-1028).
+        The rational is evaluated exactly and rounded once, to
+        ``FPS_DECIMAL_PLACES``, so 24000/1001 stays 23.976.
+        """
+        raw_avg = video_stream.get("avg_frame_rate")
+        raw_nominal = video_stream.get("r_frame_rate")
+        average = _parse_frame_rate(raw_avg)
+        nominal = _parse_frame_rate(raw_nominal)
+
+        if average is not None:
+            if nominal is not None and abs(nominal - average) > average * FPS_DIVERGENCE_LOG_RATIO:
                 logger.debug(
-                    "[STREAM-PROBE] Suppressed avg_frame_rate parse error: %s",
-                    redact_exception_text(e),
+                    "[STREAM-PROBE] Frame rates diverge (r_frame_rate=%s, avg_frame_rate=%s); "
+                    "using the measured average",
+                    raw_nominal, raw_avg,
                 )
+            return round(float(average), FPS_DECIMAL_PLACES)
+
+        if nominal is not None:
+            logger.debug(
+                "[STREAM-PROBE] avg_frame_rate unusable (%r); falling back to r_frame_rate=%s",
+                raw_avg, raw_nominal,
+            )
+            return round(float(nominal), FPS_DECIMAL_PLACES)
 
         return None
 

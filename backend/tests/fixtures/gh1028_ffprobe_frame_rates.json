@@ -1,0 +1,215 @@
+{
+    "_provenance": "GH-1028 frame-rate fixture set. Cases whose provenance starts with 'reporter' carry the r_frame_rate/avg_frame_rate pairs the reporter recorded with `ffprobe -show_entries stream=r_frame_rate,avg_frame_rate -of json` against live MPEG-TS streams (issue table, streams A, C and E; B and D duplicate A and C). The remaining cases are representative ffprobe -print_format json shapes for the edge cases the fix must handle; they are not captures. No live provider was contacted to build this file.",
+    "cases": [
+        {
+            "id": "reporter_stream_a_1080p",
+            "provenance": "reporter capture, GH-1028 stream A",
+            "expected_fps": 60.0,
+            "expected_source": "avg_frame_rate",
+            "ffprobe": {
+                "streams": [
+                    {"index": 0, "codec_name": "h264", "codec_type": "video", "width": 1920, "height": 1080,
+                     "r_frame_rate": "100/1", "avg_frame_rate": "60/1", "time_base": "1/90000"},
+                    {"index": 1, "codec_name": "aac", "codec_type": "audio", "channels": 2,
+                     "r_frame_rate": "0/0", "avg_frame_rate": "0/0", "time_base": "1/90000"}
+                ],
+                "format": {"format_name": "mpegts", "nb_streams": 2}
+            }
+        },
+        {
+            "id": "reporter_stream_c_720p",
+            "provenance": "reporter capture, GH-1028 stream C",
+            "expected_fps": 29.97,
+            "expected_source": "avg_frame_rate",
+            "ffprobe": {
+                "streams": [
+                    {"index": 0, "codec_name": "h264", "codec_type": "video", "width": 1280, "height": 720,
+                     "r_frame_rate": "240/1", "avg_frame_rate": "30000/1001", "time_base": "1/90000"}
+                ],
+                "format": {"format_name": "mpegts", "nb_streams": 1}
+            }
+        },
+        {
+            "id": "reporter_stream_e_720p_second_probe",
+            "provenance": "reporter capture, GH-1028 stream E (later ffprobe run; ECM had stored 240)",
+            "expected_fps": 29.97,
+            "expected_source": "avg_frame_rate",
+            "ffprobe": {
+                "streams": [
+                    {"index": 0, "codec_name": "h264", "codec_type": "video", "width": 1280, "height": 720,
+                     "r_frame_rate": "60000/1001", "avg_frame_rate": "30000/1001", "time_base": "1/90000"}
+                ],
+                "format": {"format_name": "mpegts", "nb_streams": 1}
+            }
+        },
+        {
+            "id": "interlaced_1080i25_field_rate",
+            "provenance": "representative: interlaced 1080i25 MPEG-TS, r_frame_rate reports the field rate",
+            "expected_fps": 25.0,
+            "expected_source": "avg_frame_rate",
+            "ffprobe": {
+                "streams": [
+                    {"index": 0, "codec_name": "h264", "codec_type": "video", "width": 1920, "height": 1080,
+                     "field_order": "tt", "r_frame_rate": "50/1", "avg_frame_rate": "25/1", "time_base": "1/90000"}
+                ],
+                "format": {"format_name": "mpegts", "nb_streams": 1}
+            }
+        },
+        {
+            "id": "interlaced_1080i2997_field_rate",
+            "provenance": "representative: interlaced 1080i29.97 MPEG-TS, r_frame_rate reports the field rate",
+            "expected_fps": 29.97,
+            "expected_source": "avg_frame_rate",
+            "ffprobe": {
+                "streams": [
+                    {"index": 0, "codec_name": "mpeg2video", "codec_type": "video", "width": 1920, "height": 1080,
+                     "field_order": "tb", "r_frame_rate": "60000/1001", "avg_frame_rate": "30000/1001", "time_base": "1/90000"}
+                ],
+                "format": {"format_name": "mpegts", "nb_streams": 1}
+            }
+        },
+        {
+            "id": "film_23976_precision",
+            "provenance": "representative: 24000/1001 content; precision must survive (23.976, not 23.98)",
+            "expected_fps": 23.976,
+            "expected_source": "avg_frame_rate",
+            "ffprobe": {
+                "streams": [
+                    {"index": 0, "codec_name": "h264", "codec_type": "video", "width": 1920, "height": 1080,
+                     "r_frame_rate": "24000/1001", "avg_frame_rate": "24000/1001", "time_base": "1/90000"}
+                ],
+                "format": {"format_name": "mpegts", "nb_streams": 1}
+            }
+        },
+        {
+            "id": "vfr_average_below_timebase_rate",
+            "provenance": "representative: variable frame rate; r_frame_rate is the timestamp LCM, avg is the measured mean",
+            "expected_fps": 24.69,
+            "expected_source": "avg_frame_rate",
+            "ffprobe": {
+                "streams": [
+                    {"index": 0, "codec_name": "h264", "codec_type": "video", "width": 1280, "height": 720,
+                     "r_frame_rate": "60/1", "avg_frame_rate": "12345/500", "time_base": "1/90000"}
+                ],
+                "format": {"format_name": "mpegts", "nb_streams": 1}
+            }
+        },
+        {
+            "id": "low_fps_hidden_by_nominal_rate",
+            "provenance": "representative: a genuinely low-rate stream whose nominal rate is inflated",
+            "expected_fps": 15.0,
+            "expected_source": "avg_frame_rate",
+            "ffprobe": {
+                "streams": [
+                    {"index": 0, "codec_name": "h264", "codec_type": "video", "width": 1280, "height": 720,
+                     "r_frame_rate": "240/1", "avg_frame_rate": "15/1", "time_base": "1/90000"}
+                ],
+                "format": {"format_name": "mpegts", "nb_streams": 1}
+            }
+        },
+        {
+            "id": "avg_zero_over_zero_falls_back",
+            "provenance": "representative: ffprobe could not measure an average (0/0)",
+            "expected_fps": 25.0,
+            "expected_source": "r_frame_rate",
+            "ffprobe": {
+                "streams": [
+                    {"index": 0, "codec_name": "h264", "codec_type": "video", "width": 1920, "height": 1080,
+                     "r_frame_rate": "25/1", "avg_frame_rate": "0/0", "time_base": "1/90000"}
+                ],
+                "format": {"format_name": "mpegts", "nb_streams": 1}
+            }
+        },
+        {
+            "id": "avg_zero_numerator_falls_back",
+            "provenance": "representative: zero average (0/1)",
+            "expected_fps": 30.0,
+            "expected_source": "r_frame_rate",
+            "ffprobe": {
+                "streams": [
+                    {"index": 0, "codec_name": "h264", "codec_type": "video", "width": 1280, "height": 720,
+                     "r_frame_rate": "30/1", "avg_frame_rate": "0/1", "time_base": "1/90000"}
+                ],
+                "format": {"format_name": "mpegts", "nb_streams": 1}
+            }
+        },
+        {
+            "id": "avg_missing_falls_back",
+            "provenance": "representative: avg_frame_rate key absent",
+            "expected_fps": 30.0,
+            "expected_source": "r_frame_rate",
+            "ffprobe": {
+                "streams": [
+                    {"index": 0, "codec_name": "h264", "codec_type": "video", "width": 1280, "height": 720,
+                     "r_frame_rate": "30/1", "time_base": "1/90000"}
+                ],
+                "format": {"format_name": "mpegts", "nb_streams": 1}
+            }
+        },
+        {
+            "id": "avg_malformed_text_falls_back",
+            "provenance": "representative: malformed avg_frame_rate",
+            "expected_fps": 25.0,
+            "expected_source": "r_frame_rate",
+            "ffprobe": {
+                "streams": [
+                    {"index": 0, "codec_name": "h264", "codec_type": "video", "width": 1920, "height": 1080,
+                     "r_frame_rate": "25/1", "avg_frame_rate": "abc/def", "time_base": "1/90000"}
+                ],
+                "format": {"format_name": "mpegts", "nb_streams": 1}
+            }
+        },
+        {
+            "id": "avg_zero_denominator_falls_back",
+            "provenance": "representative: malformed avg_frame_rate with a zero denominator",
+            "expected_fps": 25.0,
+            "expected_source": "r_frame_rate",
+            "ffprobe": {
+                "streams": [
+                    {"index": 0, "codec_name": "h264", "codec_type": "video", "width": 1920, "height": 1080,
+                     "r_frame_rate": "25/1", "avg_frame_rate": "30000/0", "time_base": "1/90000"}
+                ],
+                "format": {"format_name": "mpegts", "nb_streams": 1}
+            }
+        },
+        {
+            "id": "avg_negative_falls_back",
+            "provenance": "representative: malformed negative avg_frame_rate",
+            "expected_fps": 25.0,
+            "expected_source": "r_frame_rate",
+            "ffprobe": {
+                "streams": [
+                    {"index": 0, "codec_name": "h264", "codec_type": "video", "width": 1920, "height": 1080,
+                     "r_frame_rate": "25/1", "avg_frame_rate": "-25/1", "time_base": "1/90000"}
+                ],
+                "format": {"format_name": "mpegts", "nb_streams": 1}
+            }
+        },
+        {
+            "id": "avg_non_string_falls_back",
+            "provenance": "representative: non-string avg_frame_rate",
+            "expected_fps": 25.0,
+            "expected_source": "r_frame_rate",
+            "ffprobe": {
+                "streams": [
+                    {"index": 0, "codec_name": "h264", "codec_type": "video", "width": 1920, "height": 1080,
+                     "r_frame_rate": "25/1", "avg_frame_rate": 25, "time_base": "1/90000"}
+                ],
+                "format": {"format_name": "mpegts", "nb_streams": 1}
+            }
+        },
+        {
+            "id": "both_rates_unusable",
+            "provenance": "representative: neither rate is usable, so no FPS is recorded",
+            "expected_fps": null,
+            "expected_source": null,
+            "ffprobe": {
+                "streams": [
+                    {"index": 0, "codec_name": "h264", "codec_type": "video", "width": 1920, "height": 1080,
+                     "r_frame_rate": "0/0", "avg_frame_rate": "0/0", "time_base": "1/90000"}
+                ],
+                "format": {"format_name": "mpegts", "nb_streams": 1}
+            }
+        }
+    ]
+}
