@@ -108,7 +108,7 @@ def test_real_recorded_application_map_retains_date_and_container_adaptations(
     manifest = verifier.load_manifest(
         ROOT / "docker/alpine-native/application-source.json"
     )
-    assert len(manifest["files"]) == 1164
+    assert len(manifest["files"]) == 1170
     assert (
         manifest["baseline_application_commit"]
         == "06cc4bf5a1b9eb1f6ef29f617513d237cda2f531"
@@ -369,10 +369,110 @@ PROBE_ACCURACY_AND_MUTEX_CHANGED_FILES = frozenset(
 )
 
 
+WEBHOOK_CHECKPOINT_ROLLBACK_ADDED_FILES = frozenset(
+    {
+        "backend/alembic/versions/20261202_1200_0059_task_send_to_webhook.py",
+        "backend/alembic/versions/20261202_1300_0060_m3u_digest_send_to_webhook.py",
+        "frontend/src/App.editModeCheckpoint.test.tsx",
+        "frontend/src/components/TaskEditorModal.webhookToggle.test.tsx",
+        "frontend/src/hooks/useEditMode.savePoints.test.ts",
+        "mcp-server/tests/test_0m06f72_digest_webhook_setting.py",
+    }
+)
+
+WEBHOOK_CHECKPOINT_ROLLBACK_CHANGED_FILES = frozenset(
+    {
+        "backend/alert_methods.py",
+        "backend/alert_methods_webhook.py",
+        "backend/channel_pipeline_engine.py",
+        "backend/main.py",
+        "backend/models.py",
+        "backend/routers/backup.py",
+        "backend/routers/m3u_digest.py",
+        "backend/routers/settings.py",
+        "backend/routers/tasks.py",
+        "backend/services/notification_service.py",
+        "backend/task_engine.py",
+        "backend/task_registry.py",
+        "backend/tasks/m3u_digest.py",
+        "frontend/CLAUDE.md",
+        "frontend/package.json",
+        "frontend/src/App.tsx",
+        "frontend/src/components/ChannelsPane.tsx",
+        "frontend/src/components/HistoryToolbar.tsx",
+        "frontend/src/components/TaskEditorModal.tsx",
+        "frontend/src/components/settings/AlertMethodModal.tsx",
+        "frontend/src/components/tabs/ChannelManagerTab.tsx",
+        "frontend/src/components/tabs/SettingsTab.digest.test.tsx",
+        "frontend/src/components/tabs/SettingsTab.digestError.test.tsx",
+        "frontend/src/components/tabs/SettingsTab.sectionRail.test.tsx",
+        "frontend/src/components/tabs/SettingsTab.tsx",
+        "frontend/src/hooks/useEditMode.ts",
+        "frontend/src/services/api.ts",
+        "frontend/src/types/editMode.ts",
+        "frontend/src/types/history.ts",
+        "frontend/src/types/index.ts",
+        "mcp-server/_endpoint_contracts.py",
+        "mcp-server/tests/test_0hjrk_rollback.py",
+        "mcp-server/tools/channel_pipeline.py",
+        "mcp-server/tools/m3u.py",
+    }
+)
+
+
+def _before_webhook_checkpoint_rollback(manifest):
+    key = "webhook_checkpoint_rollback_update"
+    update = manifest[key]
+    assert update["base_commit"] == "825d7dfdf00dbf86a9bd056c5caa93e1a30ed46d"
+    assert update["beads"] == [
+        "enhancedchannelmanager-0m06f.7.1",
+        "enhancedchannelmanager-0m06f.7.2",
+        "enhancedchannelmanager-62ja6",
+        "enhancedchannelmanager-hjtln.8",
+        "enhancedchannelmanager-wf6dq.6",
+    ]
+    assert update["version"] == "0.18.2-0144"
+    assert update["previous_manifest_sha256"] == (
+        "6cad7763900aa0d82e4d3cea69ace25571fe3e3592e9cda95cd0a733dedc2c34"
+    )
+    assert set(update["added_files"]) == WEBHOOK_CHECKPOINT_ROLLBACK_ADDED_FILES
+    assert set(update["changed_files"]) == WEBHOOK_CHECKPOINT_ROLLBACK_CHANGED_FILES
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        if row["path"] in update["added_files"]:
+            continue
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1164
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_webhook_checkpoint_rollback_update_preserves_exact_prior_manifest(verifier):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_webhook_checkpoint_rollback(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert (
+        result["webhook_checkpoint_rollback_update"]
+        == manifest["webhook_checkpoint_rollback_update"]
+    )
+
+
+
 DOCS_NODE_AND_AUTH_BANNER_CHANGED_FILES = frozenset(VERSION_TOUCHPOINTS)
 
 
 def _before_docs_node_and_auth_banner(manifest):
+    manifest = _before_webhook_checkpoint_rollback(manifest)
     key = "docs_node_and_auth_banner_update"
     update = manifest[key]
     assert update["base_commit"] == "fb770f9af63ae524a0692fe4ba9fc668bf15150f"
