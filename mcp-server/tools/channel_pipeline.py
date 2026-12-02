@@ -241,6 +241,9 @@ def _describe_skipped_number_restore(skip: dict) -> str:
             f"still where the run left it ({baseline})"
         )
     if skip.get("reason") == "not_restored_merge_rollback":
+        # A merged run's number record saved before build 0121 has no
+        # baseline, so its rollback leaves the number (bead hjtln.8); before
+        # hjtln.8 every merged-run number was reported this way.
         return (
             f"{label}: not put back to {previous}; rolling back a run that "
             f"merged streams restores only the streams"
@@ -1575,17 +1578,17 @@ def register(mcp: FastMCP):
         unchanged.
 
         Caveat — channel numbers: only the rollback of a run with NO pre-run
-        snapshot that did not merge streams ever writes channel numbers; a run
-        with a snapshot is reverted by the snapshot restore
-        (restore_channel_pipeline_snapshot), which never changes channel
-        numbers. On the no-snapshot path a number
-        the run's set-channel-number action wrote is put back only if the
-        channel is still on the number the run finally left (after its own
-        renumber passes). One that somebody else changed since the run, or
-        that cannot be read, is left as found, and the output lists each such
-        channel. A run that merged streams rolls back its stream lists only,
-        so its numbers are left as found and listed too. Runs recorded before
-        this check restore the old number as before (off the merge path).
+        snapshot ever writes channel numbers; a run with a snapshot is
+        reverted by the snapshot restore (restore_channel_pipeline_snapshot),
+        which never changes channel numbers. On the no-snapshot path, whether
+        or not the run merged streams, a number the run's set-channel-number
+        action wrote is put back only if the channel is still on the number
+        the run finally left (after its own renumber passes). One that
+        somebody else changed since the run, or that cannot be read, is left
+        as found, and the output lists each such channel. Runs recorded before
+        this check have no recorded number to compare with: a run that did
+        not merge streams restores the old number as before, and a run that
+        merged streams leaves it as found and lists it (as it always did).
 
         SAFETY — snapshot runs need confirmation: a run with a pre-run snapshot
         is rolled back by a FULL restore that OVERWRITES the current stream
