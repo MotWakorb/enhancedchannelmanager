@@ -1074,7 +1074,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "a5a51d39e5f74588aeea6464dcbd24d2198ba11c1da55fa106b6222d0ed1db73",
+      "sha256": "b32e932a8c9ba343241d71c5383546ae95441b7b0d604cf94112054ee3b041fb",
       "type": "file"
     },
     {
@@ -1224,7 +1224,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "d37a8249c29f7add0b4fec42c112b9be7d16e8159e50af3733792f52a62867c5",
+      "sha256": "7d42e939a211ab55374292d24ae02fb37cca9c2aeccd448549c5cbdad2314c13",
       "type": "file"
     },
     {
@@ -1632,7 +1632,7 @@
     {
       "executable": false,
       "path": "backend/stream_prober.py",
-      "sha256": "6429496aedd0f66926c6948f5fdc7e50e8f41d6ffd904108f080a540ff003d49",
+      "sha256": "d02b547fdd5c7dc4121181712b9b5de73b0466899981901e62cc3bbcbd6d3c00",
       "type": "file"
     },
     {
@@ -1668,7 +1668,7 @@
     {
       "executable": false,
       "path": "backend/tasks/black_screen_scan.py",
-      "sha256": "a996862ad3d6005615d492f0490c1da0b8392ab49181b352cb7577e797ead01b",
+      "sha256": "de4aa40cc9ab4ff99e750f28b4754a9d3660061ed60c99608775f03c3dc57753",
       "type": "file"
     },
     {
@@ -1938,7 +1938,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "254c297b4d29e6093694acd6b862e307034f87671763fdc44fa84098e1156ddd",
+      "sha256": "ca62a6037093f7c6afb1baa2ccbd290deb5292b279ed13733c8924ecbb71b347",
       "type": "file"
     },
     {
@@ -9065,5 +9065,22 @@
     "previous_manifest_sha256": "49d58e7a6bd94080a3152fbe6eff6f8eec0e4c7c54ab9ce3546d55d4a9dd5962",
     "scope": "Smart Sort ties keep the channel's current order instead of ascending stream ID (enhancedchannelmanager-qjb3e; GH-1065): shared evaluator tie-break, stream prober and Channel Pipeline callers pass the current order, MCP compute-sort description. Changed and added inventoried files are listed explicitly; backend/tests is not inventoried.",
     "version": "0.18.2-0147"
+  },
+  "black_screen_scan_bounded_fanout_update": {
+    "added_files": [],
+    "base_commit": "7207b0512809aadc9f27baaf7b26c6efda333451",
+    "beads": [
+      "enhancedchannelmanager-52lid"
+    ],
+    "changed_files": {
+      "backend/main.py": "a5a51d39e5f74588aeea6464dcbd24d2198ba11c1da55fa106b6222d0ed1db73",
+      "backend/routers/backup.py": "d37a8249c29f7add0b4fec42c112b9be7d16e8159e50af3733792f52a62867c5",
+      "backend/stream_prober.py": "6429496aedd0f66926c6948f5fdc7e50e8f41d6ffd904108f080a540ff003d49",
+      "backend/tasks/black_screen_scan.py": "a996862ad3d6005615d492f0490c1da0b8392ab49181b352cb7577e797ead01b",
+      "frontend/package.json": "254c297b4d29e6093694acd6b862e307034f87671763fdc44fa84098e1156ddd"
+    },
+    "previous_manifest_sha256": "d517d1f25e7992e682f91ea309463adc03595efba9e7f860d0bc81416c7652f3",
+    "scope": "Black Screen Scan bounded per-account probe fan-out stops Dispatcharr connection pool exhaustion (enhancedchannelmanager-52lid; GH-1074), contributed by Steven Coutts via PR #1073 plus maintainer fix-ups: overall cap of 10, run-claim adaptation, shared StreamProber.run_account_queues helper, half-cap per account when several accounts, a provider-saturated account deferred after one window, local limits never mark an account saturated. Changed and added inventoried files are listed explicitly; backend/tests is not inventoried.",
+    "version": "0.18.2-0148"
   }
 }
