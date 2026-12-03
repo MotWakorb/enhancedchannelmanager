@@ -1092,7 +1092,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "03273d7e08f5d056c43c36a366917321f9beb1b2fb4ce407a8314825f514f097",
+      "sha256": "6c96104ad546d84f4d7b9b79fff99a6fc213df5c87a318d0baa705fea03e8c17",
       "type": "file"
     },
     {
@@ -1242,7 +1242,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "2339c1089d31ea96f331358f3b2238390bd6f7ea19aec6fda0577e7b2ca873dd",
+      "sha256": "6774c68f5158dacb3ae87a108dae8f7132969092a1fff9b5e75b6b300fa76008",
       "type": "file"
     },
     {
@@ -1650,7 +1650,7 @@
     {
       "executable": false,
       "path": "backend/stream_prober.py",
-      "sha256": "0dd2ef5b529c43b52db93364ca25bf73e8d0168d010d75d4ba4002bc61417dd7",
+      "sha256": "12af0175ed1299a729861378fcc18e2c3d192daf6a520a035c7a0d688fb6a60a",
       "type": "file"
     },
     {
@@ -1686,7 +1686,7 @@
     {
       "executable": false,
       "path": "backend/tasks/black_screen_scan.py",
-      "sha256": "de4aa40cc9ab4ff99e750f28b4754a9d3660061ed60c99608775f03c3dc57753",
+      "sha256": "b7b69c33313d010deec05c19ef17a042bff781eeafb4a2adfa1b256d3ac943f2",
       "type": "file"
     },
     {
@@ -1956,7 +1956,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "453e954a88d74108b719c331a204445f49939d444aebd317435dca88994d2be8",
+      "sha256": "d9f476f523fc11495c8c9e9c3e89aa0564ead3d0d0926bfa953ff6c2e9da3fdb",
       "type": "file"
     },
     {
@@ -5148,7 +5148,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/tabs/SettingsTab.tsx",
-      "sha256": "9c818b5af3cc29195d82b0b01bf45c2b6d01b6b4b96bce6f7e107f7a83232378",
+      "sha256": "e4b98b0d7d7851c4d63bc453140a0ed210375dcfa1cc4339b986deda2bc1bc85",
       "type": "file"
     },
     {
@@ -9257,5 +9257,24 @@
     "previous_manifest_sha256": "9acf4c008f7eb4294d20000d088286ae04c429c816217d1ed756b7d5b7121072",
     "scope": "DBAS backup and cross-instance sync no longer link a file in ECM's uploads folder to a source logo by a guessed filename match (enhancedchannelmanager-v74pe): backend/dbas/restore_artifact.py links a local logo file only on unambiguous evidence (an old Logo Manager uuid name matched by path; a Dispatcharr /data/logos path only without a filename rival; otherwise a filename unique among logos and local files), ambiguous files get no link and are counted as the informational ambiguous_local_logo_files in the backup task details and message (backend/tasks/dbas_backup.py, backend/tasks/dbas_sync_engine.py, backend/routers/backup.py). No migration. Changed and added inventoried files are listed explicitly; backend/tests is not inventoried.",
     "version": "0.18.2-0153"
+  },
+  "probe_caps_and_health_push_update": {
+    "added_files": [],
+    "base_commit": "86e3a9e4511656f6c4865779cf7ce44fc12042f2",
+    "beads": [
+      "enhancedchannelmanager-2llmm",
+      "enhancedchannelmanager-0tse9"
+    ],
+    "changed_files": {
+      "backend/main.py": "03273d7e08f5d056c43c36a366917321f9beb1b2fb4ce407a8314825f514f097",
+      "backend/routers/backup.py": "2339c1089d31ea96f331358f3b2238390bd6f7ea19aec6fda0577e7b2ca873dd",
+      "backend/stream_prober.py": "0dd2ef5b529c43b52db93364ca25bf73e8d0168d010d75d4ba4002bc61417dd7",
+      "backend/tasks/black_screen_scan.py": "de4aa40cc9ab4ff99e750f28b4754a9d3660061ed60c99608775f03c3dc57753",
+      "frontend/package.json": "453e954a88d74108b719c331a204445f49939d444aebd317435dca88994d2be8",
+      "frontend/src/components/tabs/SettingsTab.tsx": "9c818b5af3cc29195d82b0b01bf45c2b6d01b6b4b96bce6f7e107f7a83232378"
+    },
+    "previous_manifest_sha256": "012c165dbc1b70d2a65dacfd42abb339480fef601186f6c90806d172d1114670",
+    "scope": "Opt-in push of stream health into Dispatcharr stream_stats (enhancedchannelmanager-2llmm, GH #1062): with Reflect stream stats to Dispatcharr on, ECM also merges alive and blank_detected (alive:false only when a stream failure finds the consecutive-failure count at or above the strike threshold and never for ECM or Dispatcharr side errors; change-only writes) in backend/stream_prober.py and backend/tasks/black_screen_scan.py and the setting description in frontend/src/components/tabs/SettingsTab.tsx; and an overall in-flight cap for Stream Probe and bulk probe (enhancedchannelmanager-0tse9, GH #1074 follow-up): PROBE_MAX_IN_FLIGHT=10 streams in probe admission at once with a per-account half-cap, a saturated-account fast path (pacing refusals keep the full wait) and local capacity checked before the account and live-status reads in backend/stream_prober.py. No migration. Changed and added inventoried files are listed explicitly; backend/tests is not inventoried.",
+    "version": "0.18.2-0154"
   }
 }
