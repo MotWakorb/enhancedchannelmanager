@@ -369,6 +369,58 @@ PROBE_ACCURACY_AND_MUTEX_CHANGED_FILES = frozenset(
 )
 
 
+BLACK_SCREEN_FANOUT_ADDED_FILES = frozenset()
+
+BLACK_SCREEN_FANOUT_CHANGED_FILES = frozenset(
+    {
+        *VERSION_TOUCHPOINTS,
+        "backend/stream_prober.py",
+        "backend/tasks/black_screen_scan.py",
+    }
+)
+
+
+def _before_black_screen_fanout(manifest):
+    key = "black_screen_scan_bounded_fanout_update"
+    update = manifest[key]
+    assert update["base_commit"] == "7207b0512809aadc9f27baaf7b26c6efda333451"
+    assert update["beads"] == ["enhancedchannelmanager-52lid"]
+    assert update["version"] == "0.18.2-0148"
+    assert update["previous_manifest_sha256"] == (
+        "d517d1f25e7992e682f91ea309463adc03595efba9e7f860d0bc81416c7652f3"
+    )
+    assert set(update["added_files"]) == BLACK_SCREEN_FANOUT_ADDED_FILES
+    assert set(update["changed_files"]) == BLACK_SCREEN_FANOUT_CHANGED_FILES
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        if row["path"] in update["added_files"]:
+            continue
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1175
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_black_screen_fanout_update_preserves_exact_prior_manifest(verifier):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_black_screen_fanout(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert (
+        result["black_screen_scan_bounded_fanout_update"]
+        == manifest["black_screen_scan_bounded_fanout_update"]
+    )
+
+
 SMART_SORT_TIES_ADDED_FILES = frozenset()
 
 SMART_SORT_TIES_CHANGED_FILES = frozenset(
@@ -383,6 +435,7 @@ SMART_SORT_TIES_CHANGED_FILES = frozenset(
 
 
 def _before_smart_sort_ties(manifest):
+    manifest = _before_black_screen_fanout(manifest)
     key = "smart_sort_current_order_ties_update"
     update = manifest[key]
     assert update["base_commit"] == "6756a170229651c9195b9babb10fc92f2dcf5279"

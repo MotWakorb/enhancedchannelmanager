@@ -18,6 +18,14 @@ from task_registry import register_task
 
 logger = logging.getLogger(__name__)
 
+# Most streams the scan lets inside probe admission at once, across all M3U
+# accounts (capacity wait plus media). At least the 1-10 max_concurrent range,
+# and half the shared Dispatcharr client's 20 connections, so admission reads
+# leave room for the rest of ECM. When several accounts are scanned, one
+# account gets at most half of it (run_account_queues); a single-account scan
+# uses the full max_concurrent.
+SCAN_MAX_IN_FLIGHT = 10
+
 
 @register_task
 class BlackScreenScanTask(TaskScheduler):
@@ -219,18 +227,32 @@ class BlackScreenScanTask(TaskScheduler):
         def stop_requested() -> bool:
             return self._cancel_requested or prober.probe_run_cancelled(owner)
 
+        # Accounts on which a capacity wait has run out because the PROVIDER
+        # account was busy (viewers, tuner, rate-limit backoff, ramp) in this
+        # scan. Their remaining streams are deferred at the first provider
+        # refusal instead of waiting it out, so a saturated account costs
+        # about one wait window, not streams x window, while the scan holds
+        # the run. They still wait normally for ECM's own limits (global probe
+        # capacity, the media semaphore); waits that ran out on those, or on
+        # a failed status read, never mark an account.
+        saturated_accounts: set = set()
+
         async def scan_one(stream_id: int, name: str, url: str):
             nonlocal black_count, clear_count, error_count, completed, deferred_count
             if not stop_requested():
+                account_id = prober._extract_m3u_account_id(stream_map[stream_id].get("m3u_account"))
                 try:
                     result = await prober.probe_stream_in_run(
                         stream_id, url, name, black_screen_only=True,
                         _media_semaphore=semaphore,
                         _cancel_check=stop_requested,
+                        _provider_wait_timeout=0 if account_id in saturated_accounts else None,
                     )
                     if result.get("probe_status") == "cancelled":
                         return
                     if result.get("probe_status") == "skipped":
+                        if result.get("capacity_wait_expired"):
+                            saturated_accounts.add(account_id)
                         deferred_count += 1
                         return
                     is_black = result["is_black_screen"]
@@ -296,8 +318,28 @@ class BlackScreenScanTask(TaskScheduler):
                 )
 
         try:
-            tasks = [scan_one(sid, name, url) for sid, name, url in work_items]
-            await asyncio.gather(*tasks)
+            # Bounded fan-out, mirroring probe_streams_by_ids: a few workers per
+            # M3U account pull streams one at a time. Starting one coroutine per
+            # stream (2000+) made every one of them run probe admission at once,
+            # i.e. thousands of concurrent get_stream/get_channel_stats calls
+            # against a 20-connection Dispatcharr client. Those calls are wrapped
+            # in asyncio.wait_for(timeout=10); cancelling queued/in-flight httpx
+            # requests en masse leaked pool slots until every Dispatcharr call in
+            # ECM failed with PoolTimeout (CLOSE-WAIT sockets) until a restart.
+            #
+            # Bounded per account (max_concurrent, at most half of
+            # SCAN_MAX_IN_FLIGHT when several accounts have work) and overall
+            # (SCAN_MAX_IN_FLIGHT): the overall
+            # cap keeps many accounts from multiplying the per-account bound
+            # back up, and no single saturated account can hold every slot.
+            # Media concurrency stays max_concurrent (the media semaphore).
+            # Workers are joined before this returns, so a cancelled holder
+            # leaves none behind.
+            await prober.run_account_queues(
+                work_items, lambda item: scan_one(*item),
+                account_of=lambda item: stream_map[item[0]].get("m3u_account"),
+                per_account=max_concurrent, total=SCAN_MAX_IN_FLIGHT, stop=stop_requested,
+            )
         except Exception as e:
             logger.error(
                 "[%s] Black screen scan failed: %s", self.task_id, redact_exception(e)
