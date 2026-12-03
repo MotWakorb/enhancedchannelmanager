@@ -1363,9 +1363,11 @@ Points strategy. An unsupported mode returns `400 Bad Request`.
 
 Results follow request channel order. `sorted_stream_ids` is the complete
 computed order for that channel; `changed` compares it with the submitted
-`stream_ids` sequence. Equal Priority values or Points totals use ascending
-numeric stream ID as the final tie-break. Streams without a `StreamStats` row
-are supported and therefore still produce deterministic output. If the request
+`stream_ids` sequence. Streams with equal Priority values (same health
+category and criterion values) or equal Points totals keep their relative order
+in the submitted `stream_ids`, so submit each channel's current order (GH
+#1065). The output is a pure function of the settings, stream facts, and that
+order. Streams without a `StreamStats` row are supported. If the request
 contains no stream IDs, the response is `{ "results": [] }`.
 
 The endpoint reads probe facts from ECM and fetches Dispatcharr metadata only

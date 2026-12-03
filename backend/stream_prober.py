@@ -401,7 +401,9 @@ def smart_sort_streams(
     Pure function — sort stream IDs by quality/priority criteria.
 
     Args:
-        stream_ids: List of stream IDs to sort
+        stream_ids: The channel's stream IDs in their current order. Streams
+            that tie on every chosen criterion keep this order (GH #1065), so
+            pass the channel's list as-is, never a set-derived list.
         stats_map: Map of stream_id -> StreamStats
         stream_m3u_map: Map of stream_id -> m3u_account_id (for M3U priority sorting)
         stream_sort_priority: Priority order for sort criteria
@@ -455,7 +457,7 @@ def smart_sort_streams(
     if stream_sort_strategy == "priority" and not active_criteria:
         logger.warning(
             "[STREAM-PROBE-SORT] Channel '%s': no criteria enabled in Settings → Smart Sort; "
-            "sorting will only use stream id as a tiebreaker",
+            "only health categories can move streams; ties keep their current order",
             safe_name,
         )
     logger.info("[STREAM-PROBE-SORT] Channel '%s': Sorting %s streams", safe_name, len(stream_ids))

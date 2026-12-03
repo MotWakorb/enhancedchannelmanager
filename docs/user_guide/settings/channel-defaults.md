@@ -253,10 +253,19 @@ failed-start count.
 - In Points mode add an **Unstable Playback** rule instead, for example
   `Unstable Playback eq true: -50`.
 
-After the selected strategy has finished, equal streams always sort by numeric
-stream ID in ascending order. This final tie-break makes the result
-deterministic; displayed rule order and the incoming stream order do not break
-ties.
+After the selected strategy has finished, streams that are still equal keep
+their current order in the channel. Equal means the same health category and
+the same value on every enabled criterion in Priority mode, or the same total
+score in Points mode. So when you drag a preferred stream above another stream
+that the chosen criteria cannot tell apart, a later probe, manual Smart Sort,
+or Channel Pipeline Smart Sort leaves your order alone. It moves the stream
+only when a chosen criterion, or its health category, now ranks it
+differently. If nothing changes, the channel is not rewritten.
+
+The result is always the same for the same criteria, stream facts, and current
+order. Displayed rule order does not break ties. Before this behavior (GH
+#1065), equal streams were sorted by stream ID, which undid manual reordering;
+a channel already sorted that way keeps that order until you change it.
 
 #### Worked example: additive scoring
 

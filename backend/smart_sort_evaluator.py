@@ -257,6 +257,32 @@ def _health_bucket(
     return failed_rank.get(category, _DEFAULT_HEALTH_RANK[category])
 
 
+def _current_order_tie_key(
+    streams: list[StreamFacts],
+    current_order: Iterable[int] | None,
+) -> Callable[[StreamFacts], tuple[int, int]]:
+    """Final tie-break: keep the channel's current order (GH #1065).
+
+    Streams that tie on every chosen criterion keep their current relative
+    order, so an admin's manual reorder survives a re-sort. ``current_order``
+    is the channel's stream list; when omitted, the order of ``streams`` is
+    the current order (every caller passes the channel's list as-is). A
+    stream with no current position sorts after the positioned streams it
+    ties with, then by ascending stream ID, so the result stays a pure
+    function of (criteria, stream facts, current order).
+    """
+    order = (
+        [facts.stream_id for facts in streams]
+        if current_order is None
+        else list(current_order)
+    )
+    position: dict[int, int] = {}
+    for index, stream_id in enumerate(order):
+        position.setdefault(stream_id, index)
+    unpositioned = len(order)
+    return lambda facts: (position.get(facts.stream_id, unpositioned), facts.stream_id)
+
+
 def _priority_sort_key(
     facts: StreamFacts,
     criteria: tuple[str, ...],
@@ -268,7 +294,7 @@ def _priority_sort_key(
     deprioritize_low_bitrate: bool,
     deprioritize_unstable: bool,
 ) -> tuple:
-    """Build the legacy lexicographic key with an ascending-ID final tie."""
+    """Build the lexicographic health-then-criteria key (ties broken by caller)."""
     bucket = _health_bucket(
         facts,
         failed_rank,
@@ -289,7 +315,7 @@ def _priority_sort_key(
         )
     )
     health_key = (0, 0) if bucket is None else (1, bucket)
-    return health_key + criterion_key + (facts.stream_id,)
+    return health_key + criterion_key
 
 
 def sort_streams_by_priority(
@@ -302,8 +328,14 @@ def sort_streams_by_priority(
     deprioritize_low_bitrate: bool = False,
     deprioritize_unstable: bool = False,
     failed_stream_sort_order: Iterable[str] | None = None,
+    current_order: Iterable[int] | None = None,
 ) -> list[int]:
-    """Sort normalized facts using current priority-mode semantics."""
+    """Sort normalized facts using current priority-mode semantics.
+
+    Final ties keep the current order; see :func:`_current_order_tie_key`.
+    """
+    streams = list(streams)
+    tie_key = _current_order_tie_key(streams, current_order)
     criteria = tuple(criteria)
     fail_order = (
         list(failed_stream_sort_order)
@@ -327,7 +359,8 @@ def sort_streams_by_priority(
                 deprioritize_low_fps=deprioritize_low_fps,
                 deprioritize_low_bitrate=deprioritize_low_bitrate,
                 deprioritize_unstable=deprioritize_unstable,
-            ),
+            )
+            + tie_key(facts),
         )
     ]
 
@@ -381,15 +414,20 @@ def evaluate_points(facts: StreamFacts, rules: Iterable[PointRule]) -> int:
 
 
 def sort_streams_by_points(
-    streams: Iterable[StreamFacts], rules: Iterable[PointRule]
+    streams: Iterable[StreamFacts],
+    rules: Iterable[PointRule],
+    *,
+    current_order: Iterable[int] | None = None,
 ) -> list[int]:
-    """Sort by total points descending, then by ascending stream ID."""
+    """Sort by total points descending; equal totals keep the current order."""
+    streams = list(streams)
+    tie_key = _current_order_tie_key(streams, current_order)
     rules = tuple(rules)
     return [
         facts.stream_id
         for facts in sorted(
             streams,
-            key=lambda facts: (-evaluate_points(facts, rules), facts.stream_id),
+            key=lambda facts: (-evaluate_points(facts, rules),) + tie_key(facts),
         )
     ]
 
@@ -422,10 +460,17 @@ def sort_streams(
     deprioritize_low_bitrate: bool = False,
     deprioritize_unstable: bool = False,
     failed_stream_sort_order: Iterable[str] | None = None,
+    current_order: Iterable[int] | None = None,
 ) -> list[int]:
-    """Dispatch normalized facts through the explicitly selected strategy."""
+    """Dispatch normalized facts through the explicitly selected strategy.
+
+    ``current_order`` defaults to the order of ``streams``; equal streams keep
+    it (GH #1065).
+    """
     if strategy == "points":
-        return sort_streams_by_points(streams, point_rules)
+        return sort_streams_by_points(
+            streams, point_rules, current_order=current_order
+        )
     if strategy == "priority":
         return sort_streams_by_priority(
             streams,
@@ -436,5 +481,6 @@ def sort_streams(
             deprioritize_low_bitrate=deprioritize_low_bitrate,
             deprioritize_unstable=deprioritize_unstable,
             failed_stream_sort_order=failed_stream_sort_order,
+            current_order=current_order,
         )
     raise ValueError(f"Unknown Smart Sort strategy: {strategy!r}")

@@ -8602,7 +8602,8 @@ def _smart_sort_streams(
     Falls back to resolution-only if settings are unavailable.
 
     Args:
-        stream_ids: Stream IDs to sort
+        stream_ids: The channel's stream IDs in their current order. Streams
+            that tie on every chosen criterion keep this order (GH #1065).
         stats_cache: stream_id -> stats dict (from StreamStats.to_dict())
         stream_m3u_map: stream_id -> m3u_account_id
         channel_name: For logging
