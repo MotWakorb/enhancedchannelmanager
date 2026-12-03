@@ -15,6 +15,7 @@ import { BackupRestoreSection } from '../settings/BackupRestoreSection';
 import { MCPSettingsSection } from '../settings/MCPSettingsSection';
 import { AlertMethodsSection } from '../settings/AlertMethodsSection';
 import { EventSyncTeamAliasesSection } from '../settings/EventSyncTeamAliasesSection';
+import { DigestPatternList } from '../settings/DigestPatternList';
 import {
   SettingsSectionHeader,
   SettingsSectionPlaceholders,
@@ -448,6 +449,7 @@ const M3U_DIGEST_SECTIONS = {
   frequency: { icon: 'schedule', label: 'Frequency' },
   contentFilters: { icon: 'filter_list', label: 'Content Filters' },
   accountFilter: { icon: 'checklist', label: 'Account Filter' },
+  includePatterns: { icon: 'playlist_add_check', label: 'Include Patterns' },
   excludePatterns: { icon: 'filter_alt', label: 'Exclude Patterns' },
   emailRecipients: { icon: 'mail', label: 'Email Recipients' },
   discord: { icon: 'forum', label: 'Discord Notification' },
@@ -460,6 +462,7 @@ const M3U_DIGEST_ALWAYS_PRESENT: readonly SettingsSectionMeta[] = [
   M3U_DIGEST_SECTIONS.frequency,
   M3U_DIGEST_SECTIONS.contentFilters,
   M3U_DIGEST_SECTIONS.accountFilter,
+  M3U_DIGEST_SECTIONS.includePatterns,
   M3U_DIGEST_SECTIONS.excludePatterns,
   M3U_DIGEST_SECTIONS.emailRecipients,
   M3U_DIGEST_SECTIONS.discord,
@@ -1972,6 +1975,8 @@ export function SettingsTab({ onSaved, onThemeChange, channelProfiles = [], onPr
         send_to_webhook: digestSettings.send_to_webhook,
         exclude_group_patterns: digestSettings.exclude_group_patterns,
         exclude_stream_patterns: digestSettings.exclude_stream_patterns,
+        include_group_patterns: digestSettings.include_group_patterns ?? [],
+        include_stream_patterns: digestSettings.include_stream_patterns ?? [],
         account_ids: digestSettings.account_ids,
       });
       setDigestSettings(updated);
@@ -2000,6 +2005,8 @@ export function SettingsTab({ onSaved, onThemeChange, channelProfiles = [], onPr
         send_to_webhook: digestSettings.send_to_webhook,
         exclude_group_patterns: digestSettings.exclude_group_patterns,
         exclude_stream_patterns: digestSettings.exclude_stream_patterns,
+        include_group_patterns: digestSettings.include_group_patterns ?? [],
+        include_stream_patterns: digestSettings.include_stream_patterns ?? [],
         account_ids: digestSettings.account_ids,
       });
       // Now send the test
@@ -2048,6 +2055,10 @@ export function SettingsTab({ onSaved, onThemeChange, channelProfiles = [], onPr
       ...digestSettings,
       exclude_group_patterns: [...digestSettings.exclude_group_patterns, trimmed],
     });
+  };
+
+  const handleInvalidDigestPattern = (pattern: string) => {
+    notifications.error(`Invalid regex: ${pattern}`, 'Invalid Pattern');
   };
 
   const handleRemoveGroupExcludePattern = (pattern: string) => {
@@ -4911,6 +4922,41 @@ export function SettingsTab({ onSaved, onThemeChange, channelProfiles = [], onPr
                   itemLabelPlural="accounts"
                 />
               </div>
+            </div>
+          </div>
+
+          {/* Include Patterns Section (GH #1069) */}
+          <div className="settings-section">
+            <SettingsSectionHeader section={M3U_DIGEST_SECTIONS.includePatterns} />
+
+            <p className="section-description">
+              Limit the digest to the groups and streams you care about. With both lists empty, every
+              group and stream is reported. Once any include pattern is set, only matching changes are
+              reported. Exclude Patterns below still apply and always win. Case-insensitive.
+            </p>
+            <div className="settings-group">
+              <DigestPatternList
+                label="Group Include Patterns"
+                description="Regex patterns for the groups to report. Every change in a matching group is reported: the group being added or removed, and all of its added and removed streams."
+                patterns={digestSettings.include_group_patterns}
+                onChange={(patterns) => handleDigestSettingChange('include_group_patterns', patterns)}
+                onInvalid={handleInvalidDigestPattern}
+                addLabel="Add group include pattern"
+                removeLabel="Remove group include pattern"
+                emptyText="No group include patterns: every group is in scope"
+                placeholder="e.g. ^Sports or ^(News|Weather)$"
+              />
+              <DigestPatternList
+                label="Stream Include Patterns"
+                description="Regex patterns for stream names to report from any other group. Only the matching streams added or removed are listed and counted."
+                patterns={digestSettings.include_stream_patterns}
+                onChange={(patterns) => handleDigestSettingChange('include_stream_patterns', patterns)}
+                onInvalid={handleInvalidDigestPattern}
+                addLabel="Add stream include pattern"
+                removeLabel="Remove stream include pattern"
+                emptyText="No stream include patterns: every stream is in scope"
+                placeholder="e.g. ESPN or Premier League"
+              />
             </div>
           </div>
 

@@ -1084,6 +1084,13 @@ export interface M3UDigestSettings {
   send_to_webhook: boolean;  // Send digest (ecm.alert.v1, category m3u_digest) to every generic webhook that accepts Info / M3U refreshes
   exclude_group_patterns: string[];  // Regex patterns to exclude groups from digest
   exclude_stream_patterns: string[];  // Regex patterns to exclude streams from digest
+  // GH #1069: regex patterns that scope the digest to chosen groups/streams.
+  // Both empty = every group and stream is in scope. When either is set, a
+  // change is reported only if its group matches a group include pattern or
+  // some of its stream names match a stream include pattern; the exclude
+  // patterns still apply on top and win.
+  include_group_patterns: string[];
+  include_stream_patterns: string[];
   // M3U account IDs to include in digest NOTIFICATIONS (GH #496). DB change
   // logging is never filtered by this -- only what gets emailed/Discorded.
   // Empty array = all accounts (default, unchanged behavior).
@@ -1106,6 +1113,8 @@ export interface M3UDigestSettingsUpdate {
   send_to_webhook?: boolean;
   exclude_group_patterns?: string[];
   exclude_stream_patterns?: string[];
+  include_group_patterns?: string[];
+  include_stream_patterns?: string[];
   account_ids?: number[];
 }
 

@@ -240,6 +240,8 @@ function makeDigestSettings(): M3UDigestSettings {
     send_to_webhook: false,
     exclude_group_patterns: [],
     exclude_stream_patterns: [],
+    include_group_patterns: [],
+    include_stream_patterns: [],
     account_ids: [],
     last_digest_at: null,
     created_at: '2026-07-18T00:00:00Z',

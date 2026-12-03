@@ -232,6 +232,8 @@ function makeDigestSettings(overrides: Partial<M3UDigestSettings> = {}): M3UDige
     send_to_webhook: false,
     exclude_group_patterns: [],
     exclude_stream_patterns: [],
+    include_group_patterns: [],
+    include_stream_patterns: [],
     account_ids: [],
     last_digest_at: null,
     created_at: '2026-07-18T00:00:00Z',
@@ -443,5 +445,120 @@ describe('SettingsTab M3U Digest — webhook delivery', () => {
 
     expect(await screen.findByRole('checkbox', { name: 'Send digest to webhooks' })).toBeDisabled();
     expect(screen.getByText(/no webhook destination is enabled/i)).toBeInTheDocument();
+  });
+});
+
+// GH #1069 (bead w17a3): include patterns scope the digest to chosen groups/streams.
+describe('SettingsTab M3U Digest — include patterns', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(api.getSettings).mockResolvedValue(makeSettings());
+    vi.mocked(api.getChannelProfiles).mockResolvedValue([]);
+    vi.mocked(api.listAlertMethods).mockResolvedValue([]);
+    vi.mocked(api.getM3UAccounts).mockResolvedValue(mockAccounts);
+    vi.mocked(api.getM3UDigestSettings).mockResolvedValue(makeDigestSettings());
+    vi.mocked(api.updateM3UDigestSettings).mockImplementation(async (data) => makeDigestSettings(data));
+  });
+
+  function addPattern(inputName: string, value: string, viaEnter = false) {
+    const input = screen.getByRole('textbox', { name: inputName });
+    fireEvent.change(input, { target: { value } });
+    if (viaEnter) {
+      fireEvent.keyDown(input, { key: 'Enter' });
+    } else {
+      fireEvent.click(screen.getByRole('button', { name: inputName }));
+    }
+  }
+
+  it('says every group and stream is in scope while no include pattern is set', async () => {
+    renderOnM3UDigest();
+
+    expect(await screen.findByText('No group include patterns: every group is in scope')).toBeInTheDocument();
+    expect(screen.getByText('No stream include patterns: every stream is in scope')).toBeInTheDocument();
+  });
+
+  it('saves group and stream include patterns the operator adds', async () => {
+    renderOnM3UDigest();
+    await screen.findByRole('textbox', { name: 'Add group include pattern' });
+
+    addPattern('Add group include pattern', '  ^Sports  ');
+    addPattern('Add stream include pattern', 'ESPN\\+', true);
+    expect(screen.getByText('^Sports')).toBeInTheDocument();
+    expect(screen.getByText('ESPN\\+')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /save digest settings/i }));
+
+    await waitFor(() => {
+      expect(api.updateM3UDigestSettings).toHaveBeenCalledWith(
+        expect.objectContaining({
+          include_group_patterns: ['^Sports'],
+          include_stream_patterns: ['ESPN\\+'],
+        })
+      );
+    });
+  });
+
+  it('shows saved include patterns and saves their removal', async () => {
+    vi.mocked(api.getM3UDigestSettings).mockResolvedValue(
+      makeDigestSettings({ include_group_patterns: ['^Sports', 'News'], include_stream_patterns: ['ESPN'] })
+    );
+    renderOnM3UDigest();
+
+    await screen.findByText('^Sports');
+    fireEvent.click(screen.getByRole('button', { name: 'Remove group include pattern ^Sports' }));
+    expect(screen.queryByText('^Sports')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /save digest settings/i }));
+
+    await waitFor(() => {
+      expect(api.updateM3UDigestSettings).toHaveBeenCalledWith(
+        expect.objectContaining({ include_group_patterns: ['News'], include_stream_patterns: ['ESPN'] })
+      );
+    });
+  });
+
+  it('refuses an invalid regex and a duplicate', async () => {
+    vi.mocked(api.getM3UDigestSettings).mockResolvedValue(
+      makeDigestSettings({ include_group_patterns: ['News'] })
+    );
+    renderOnM3UDigest();
+    await screen.findByText('News');
+
+    addPattern('Add group include pattern', '(unclosed');
+    addPattern('Add group include pattern', 'News');
+
+    expect(screen.queryByText('(unclosed')).not.toBeInTheDocument();
+    expect(screen.getAllByText('News')).toHaveLength(1);
+  });
+
+  it('includes the include patterns in the "send test digest" payload', async () => {
+    vi.mocked(api.sendTestM3UDigest).mockResolvedValue({ success: true, message: 'sent' });
+    renderOnM3UDigest();
+    await screen.findByRole('textbox', { name: 'Add group include pattern' });
+
+    addPattern('Add group include pattern', '^Sports');
+    fireEvent.click(screen.getByRole('button', { name: /send test digest/i }));
+
+    await waitFor(() => {
+      expect(api.updateM3UDigestSettings).toHaveBeenCalledWith(
+        expect.objectContaining({ include_group_patterns: ['^Sports'], include_stream_patterns: [] })
+      );
+    });
+  });
+
+  it('treats settings from a backend without include patterns as no include scoping', async () => {
+    const legacy: Partial<M3UDigestSettings> = makeDigestSettings();
+    delete legacy.include_group_patterns;
+    delete legacy.include_stream_patterns;
+    vi.mocked(api.getM3UDigestSettings).mockResolvedValue(legacy as M3UDigestSettings);
+    renderOnM3UDigest();
+
+    expect(await screen.findByText('No group include patterns: every group is in scope')).toBeInTheDocument();
+    addPattern('Add stream include pattern', 'ESPN');
+    fireEvent.click(screen.getByRole('button', { name: /save digest settings/i }));
+
+    await waitFor(() => {
+      expect(api.updateM3UDigestSettings).toHaveBeenCalledWith(
+        expect.objectContaining({ include_group_patterns: [], include_stream_patterns: ['ESPN'] })
+      );
+    });
   });
 });
