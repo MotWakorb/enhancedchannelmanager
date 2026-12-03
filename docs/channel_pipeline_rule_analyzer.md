@@ -169,7 +169,10 @@ endpoint does not currently fetch channel-group counts.
 **Trigger.** A rule with a `create_channel` action whose `if_exists`
 is `merge` or `merge_only`, on a rule whose `match_scope_target_group`
 is **off** (falsy). (`if_exists` is a flat key on the action JSON.
-`Action.to_dict()` spreads the action's params onto the top level.)
+`Action.to_dict()` spreads the action's params onto the top level. A
+legacy nested `{"type": ..., "params": {...}}` action, for example from
+an older debug bundle, is flattened before the checks run, so its
+nested `if_exists` is seen; GH #1055.)
 
 **Why it matters.** With `match_scope_target_group` off, the
 existing-channel name lookup for `create_channel` searches **every**

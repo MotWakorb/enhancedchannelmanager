@@ -12,6 +12,7 @@ import re
 import json
 
 import safe_regex
+from channel_pipeline_action_shape import conflict_message, flatten_action
 from channel_number import CHANNEL_NUMBER_RULE_MESSAGE, is_valid_channel_number
 from regex_lint import lint_replacement_group_refs
 from date_placeholders import expand_date_placeholders
@@ -454,6 +455,16 @@ class Action:
             "name_template": "{stream_name}",
             "channel_number": "auto"
         })
+
+    ``params`` is the in-memory field only. On the wire and in storage an
+    action is FLAT: the parameters sit next to ``type``, as ``to_dict``
+    writes them::
+
+        {"type": "create_channel", "name_template": "{stream_name}", "channel_number": "auto"}
+
+    ``from_dict`` also accepts the nested ``{"type": ..., "params": {...}}``
+    form and flattens it (GH #1055); see ``channel_pipeline_action_shape``
+    for the conflict rule.
     """
     type: str
     params: dict = field(default_factory=dict)
@@ -466,12 +477,24 @@ class Action:
 
     @classmethod
     def from_dict(cls, data: dict) -> "Action":
-        """Create Action from dictionary."""
+        """Create Action from a flat (or legacy nested) action dictionary.
+
+        A dict ``params`` wrapper is merged into the parameters (GH #1055).
+        When a key appears both at the top level and inside ``params`` with
+        different values, the top-level value wins here; write paths reject
+        that case before it is stored (``validate_rule``).
+        """
         if isinstance(data, Action):
             return data
 
-        action_type = data.get("type", "skip")
-        params = {k: v for k, v in data.items() if k != "type"}
+        flat, conflicts = flatten_action(data)
+        if conflicts:
+            logger.debug(
+                "[AUTO-CREATE-SCHEMA] Action %s: kept top-level value for %s over nested 'params'",
+                flat.get("type"), conflicts,
+            )
+        action_type = flat.get("type", "skip")
+        params = {k: v for k, v in flat.items() if k != "type"}
 
         return cls(type=action_type, params=params)
 
@@ -1643,6 +1666,12 @@ def validate_rule(conditions: list, actions: list) -> dict:
         errors.append("Rule must have at least one action")
     else:
         for i, action_data in enumerate(actions):
+            # GH #1055: the same key given flat and inside a nested
+            # ``params`` wrapper with different values is ambiguous; reject
+            # it rather than guess which one the caller meant.
+            _, conflicts = flatten_action(action_data)
+            if conflicts:
+                errors.append(conflict_message(i, conflicts))
             action = Action.from_dict(action_data)
             action_errors = action.validate()
             errors.extend([f"actions[{i}]: {e}" for e in action_errors])

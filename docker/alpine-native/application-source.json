@@ -668,6 +668,12 @@
     },
     {
       "executable": false,
+      "path": "backend/channel_pipeline_action_shape.py",
+      "sha256": "9596fe8aed6729e6361a05220ba8afdb3d0719bfad8f997a1b194fc1cae75fb8",
+      "type": "file"
+    },
+    {
+      "executable": false,
       "path": "backend/channel_pipeline_engine.py",
       "sha256": "4dcd7304ea933606dc1643a7558e8e866966aab9c8b1caa0f9e4c23033789f48",
       "type": "file"
@@ -687,13 +693,13 @@
     {
       "executable": false,
       "path": "backend/channel_pipeline_rule_analyzer.py",
-      "sha256": "324ea7dc75731a9af0eca35a85304880a0789df61a29821e04f72b3ff4b8d243",
+      "sha256": "bde5f3d852f871bca24ecb6119d60332e5fc457bd4bafae57ab0ed27310a82e8",
       "type": "file"
     },
     {
       "executable": false,
       "path": "backend/channel_pipeline_schema.py",
-      "sha256": "20c3ec867a87d8401edcc18c38dae9249cc6b390d8a4a2b9ef0aa612a464d801",
+      "sha256": "403eaf5286cdb1bb57b1502a86983f52c18e37eec25a1fdec8cff08abc423c36",
       "type": "file"
     },
     {
@@ -1080,7 +1086,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "c5cdeeb7a6c3e7989236f2cf36af6fe11fd76cabcd9f87fda0ff8cfecd90d85c",
+      "sha256": "ba3df42711bf9b3384b37e16db6bebd3d3c5337915ec44524960e63f38d6de0d",
       "type": "file"
     },
     {
@@ -1104,7 +1110,7 @@
     {
       "executable": false,
       "path": "backend/models.py",
-      "sha256": "d02637c33eaa7704e375a8ce618fb0dee1bda16d2b6e98135455603a78637176",
+      "sha256": "9722c07d9f8139d96e827d97be280ffb877abcc4530b01fa90a405c2b5491e29",
       "type": "file"
     },
     {
@@ -1176,7 +1182,7 @@
     {
       "executable": false,
       "path": "backend/regex_lint.py",
-      "sha256": "64c57a4373bc722ce77f1b72a3bcc766135e66f6378d345c0b7a9942a0612abe",
+      "sha256": "08618c50270848f828c928ade0de5f91fb96ce86f3924403a3fc46a85b145b56",
       "type": "file"
     },
     {
@@ -1230,7 +1236,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "8cff0e079358c9568211b012423cc2dc83d7ae14bc3e0877d1b6972730489082",
+      "sha256": "927e09afda7a13913dc2fade963aa85b134eb58a7cc7c4c32508873772d568ed",
       "type": "file"
     },
     {
@@ -1248,7 +1254,7 @@
     {
       "executable": false,
       "path": "backend/routers/channel_pipeline.py",
-      "sha256": "bbf2eedbd4505a0cda04f5ddfa9891efccc9253fdf651860d2189990b8a04399",
+      "sha256": "03a8153fe6dae6481434f2769d11d1e4a5a2a88c5df714d014c41ff67d557587",
       "type": "file"
     },
     {
@@ -1944,7 +1950,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "15421c73b222f06af65a0fed8496337262a11b4a25e221c93fb8b0c0244adc7c",
+      "sha256": "3087aaef29d063df77d0fa038a282614850afbc52d3a7783057a177c45b320e8",
       "type": "file"
     },
     {
@@ -6745,6 +6751,12 @@
     },
     {
       "executable": false,
+      "path": "mcp-server/tests/test_gh1055_nested_action_params.py",
+      "sha256": "9999dd6552bccb2ac0ebb30ebd09389b136706e236e3503650d3dae15d40d8ed",
+      "type": "file"
+    },
+    {
+      "executable": false,
       "path": "mcp-server/tests/test_gh600_nested_value_coercion.py",
       "sha256": "ab2cd94b32d0db5a2543f861e3ee88ff68ee4f1459e1fff80e2392f830225437",
       "type": "file"
@@ -7052,7 +7064,7 @@
     {
       "executable": false,
       "path": "mcp-server/tools/channel_pipeline.py",
-      "sha256": "891954d51505b1ad7fe081f8c55d94333ff368ccf28d347434aa79493e35355e",
+      "sha256": "57e1a10887d08815e3883bee2f848f65c1700ad2c0fb04833f23e3d1a0fe6ba9",
       "type": "file"
     },
     {
@@ -9129,5 +9141,29 @@
     "previous_manifest_sha256": "d216cb70d59d4a7946ef638b7d193e1489ed4663f23b5ae6f02a47604c31a45c",
     "scope": "M3U change digest include scoping (enhancedchannelmanager-w17a3; GH-1069, requested by pkads): include group and stream patterns applied before exclusions and the minimum-changes threshold across all digest deliveries; migration 0063 adds nullable include_group_patterns and include_stream_patterns columns to m3u_digest_settings; digest settings API and MCP tools carry both lists; Settings > M3U Digest gains an Include Patterns section (DigestPatternList component). Changed and added inventoried files are listed explicitly; backend/tests is not inventoried.",
     "version": "0.18.2-0149"
+  },
+  "channel_pipeline_nested_params_update": {
+    "added_files": [
+      "backend/channel_pipeline_action_shape.py",
+      "mcp-server/tests/test_gh1055_nested_action_params.py"
+    ],
+    "base_commit": "f478faca6fab21e37d1442967a5bb89f3bd9bc82",
+    "beads": [
+      "enhancedchannelmanager-7f1v1"
+    ],
+    "changed_files": {
+      "backend/channel_pipeline_rule_analyzer.py": "324ea7dc75731a9af0eca35a85304880a0789df61a29821e04f72b3ff4b8d243",
+      "backend/channel_pipeline_schema.py": "20c3ec867a87d8401edcc18c38dae9249cc6b390d8a4a2b9ef0aa612a464d801",
+      "backend/main.py": "c5cdeeb7a6c3e7989236f2cf36af6fe11fd76cabcd9f87fda0ff8cfecd90d85c",
+      "backend/models.py": "d02637c33eaa7704e375a8ce618fb0dee1bda16d2b6e98135455603a78637176",
+      "backend/regex_lint.py": "64c57a4373bc722ce77f1b72a3bcc766135e66f6378d345c0b7a9942a0612abe",
+      "backend/routers/backup.py": "8cff0e079358c9568211b012423cc2dc83d7ae14bc3e0877d1b6972730489082",
+      "backend/routers/channel_pipeline.py": "bbf2eedbd4505a0cda04f5ddfa9891efccc9253fdf651860d2189990b8a04399",
+      "frontend/package.json": "15421c73b222f06af65a0fed8496337262a11b4a25e221c93fb8b0c0244adc7c",
+      "mcp-server/tools/channel_pipeline.py": "891954d51505b1ad7fe081f8c55d94333ff368ccf28d347434aa79493e35355e"
+    },
+    "previous_manifest_sha256": "86547b3ab524dbcb71749707fb2f3d5cfebc6e20fbec711e0d8f7a9ef8e56859",
+    "scope": "Channel Pipeline nested action params (enhancedchannelmanager-7f1v1; GH-1055): actions sent with a nested params object are flattened on read and write by the new backend/channel_pipeline_action_shape.py module, conflicting top-level and nested keys are rejected with 422 on write, stored nested rules are repaired by an idempotent startup pass with one journal entry per rule, and the actions schema, API docs and MCP tool descriptions and coercion describe the flat wire format; no migration. Changed and added inventoried files are listed explicitly; backend/tests is not inventoried.",
+    "version": "0.18.2-0150"
   }
 }

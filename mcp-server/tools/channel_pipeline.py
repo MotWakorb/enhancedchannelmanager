@@ -430,27 +430,36 @@ def _coerce_int_list(v):
     return v
 
 
+def _coerce_action_fields(action: dict) -> dict:
+    """Return a copy of one action dict with its known typed fields coerced.
+
+    A legacy nested ``params`` wrapper (GH #1055) is coerced the same way but
+    left in place: the backend flattens it and owns the rule for a key given
+    both at the top level and inside ``params``.
+    """
+    action = dict(action)
+    for key, value in action.items():
+        if key in _ACTION_BOOL_KEYS:
+            action[key] = _coerce_bool(value)
+        elif key in _ACTION_NUMBER_KEYS:
+            action[key] = _coerce_number(value)
+        elif key in _ACTION_INT_KEYS:
+            action[key] = _coerce_int(value)
+        elif key in _ACTION_INT_LIST_KEYS:
+            action[key] = _coerce_int_list(value)
+    if isinstance(action.get("params"), dict):
+        action["params"] = _coerce_action_fields(action["params"])
+    return action
+
+
 def _coerce_actions(actions):
     """Return ``actions`` with stringified values in known typed params coerced."""
     if not isinstance(actions, list):
         return actions
-    out = []
-    for action in actions:
-        if not isinstance(action, dict):
-            out.append(action)
-            continue
-        action = dict(action)
-        for key, value in action.items():
-            if key in _ACTION_BOOL_KEYS:
-                action[key] = _coerce_bool(value)
-            elif key in _ACTION_NUMBER_KEYS:
-                action[key] = _coerce_number(value)
-            elif key in _ACTION_INT_KEYS:
-                action[key] = _coerce_int(value)
-            elif key in _ACTION_INT_LIST_KEYS:
-                action[key] = _coerce_int_list(value)
-        out.append(action)
-    return out
+    return [
+        _coerce_action_fields(action) if isinstance(action, dict) else action
+        for action in actions
+    ]
 
 
 def _coerce_conditions(conditions):
@@ -1102,7 +1111,13 @@ def register(mcp: FastMCP):
                   Also works on non-regex types, e.g. {"type": "provider_is", "value": 3,
                   "negate": true} means "NOT from M3U account 3".
                 Example: [{"type": "stream_group_contains", "value": "USA | Entertainment", "connector": "and"}]
-            actions: List of action dicts. Each has 'type' and type-specific fields.
+            actions: List of action dicts. Each is FLAT: 'type' plus that type's fields as
+                sibling keys, e.g. {"type": "create_channel", "name_template": "{stream_name}",
+                "group_id": 12, "if_exists": "merge", "channel_number": "1000-1299"}.
+                Do NOT wrap the fields in a "params" object. A nested
+                {"type": ..., "params": {...}} action is accepted and flattened, but a field
+                given both at the top level and inside "params" with different values is
+                rejected. ("params:" below lists each type's fields; it is not a key to send.)
                 Action types:
                   create_group — params: name_template, if_exists (skip/use_existing)
                   create_channel — params: name_template, if_exists (skip/merge/merge_only/update),

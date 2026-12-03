@@ -532,3 +532,32 @@ def test_rename_and_deletion_do_not_rewrite_selected_schedule(editor):
     assert save(client, snapshot, doc, confirm_deletions=True).status_code == 200
     with sessions() as session:
         assert session.get(TaskSchedule, schedule_id).parameters == parameters
+
+
+def test_gh1055_nested_action_params_are_stored_flat(editor):
+    client, sessions, _, _ = editor
+    snapshot, doc = load(client)
+    doc["rules"][0]["actions"] = [{
+        "type": "create_channel",
+        "params": {"name_template": "{stream_name}", "group_id": 10, "if_exists": "merge"},
+    }]
+    response = save(client, snapshot, doc)
+    assert response.status_code == 200, response.text
+    assert json.loads(rows(sessions)[0]["actions"]) == [{
+        "type": "create_channel", "name_template": "{stream_name}",
+        "group_id": 10, "if_exists": "merge",
+    }]
+
+
+def test_gh1055_conflicting_nested_action_params_reject_the_save(editor):
+    client, sessions, _, _ = editor
+    snapshot, doc = load(client)
+    before = rows(sessions)
+    doc["rules"][0]["actions"] = [{
+        "type": "create_channel", "if_exists": "skip",
+        "params": {"if_exists": "merge"},
+    }]
+    response = save(client, snapshot, doc)
+    assert response.status_code == 422, response.text
+    assert "if_exists" in response.text
+    assert rows(sessions) == before

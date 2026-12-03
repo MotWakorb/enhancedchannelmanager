@@ -164,7 +164,7 @@ handle authentication automatically when accessed through the web UI.
 Login endpoints are rate-limited to 5 requests per minute per IP address.
     """,
 
-    version="0.18.2-0149",
+    version="0.18.2-0150",
     openapi_tags=tags_metadata,
     docs_url="/api/docs",
     redoc_url="/api/redoc",
@@ -1670,6 +1670,27 @@ async def startup_event():
     except Exception as e:
         logger.warning(
             "[MAIN] Could not check auto-creation rule priorities: %s", redact_exception_text(e)
+        )
+
+    # GH #1055: flatten Channel Pipeline actions stored with a nested
+    # ``params`` wrapper so the executor and editor see their real values.
+    # Every boot, not once behind a marker: it only rewrites rows that still
+    # carry a wrapper (flat rows are left byte-for-byte), so it is idempotent
+    # and also repairs rules brought back by a database restore. Not an
+    # Alembic data migration: smart-bootstrap stamps past data-only revisions
+    # when the schema already matches (bd-5w6jz). Runs before the regex scan
+    # below so that scan reads the repaired rows.
+    try:
+        from channel_pipeline_action_shape import repair_nested_action_params
+        sess = get_session()
+        try:
+            repair_nested_action_params(sess)
+        finally:
+            sess.close()
+    except Exception as e:
+        logger.warning(
+            "[MAIN] Could not flatten nested Channel Pipeline action params: %s",
+            redact_exception_text(e),
         )
 
     # Scan existing rule rows for pathological regex patterns (bd-eio04.7).

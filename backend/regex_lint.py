@@ -33,6 +33,7 @@ from dataclasses import dataclass, field as _dc_field
 from typing import Any, Iterable, Literal
 
 import safe_regex
+from channel_pipeline_action_shape import flatten_action
 from date_placeholders import expand_date_placeholders
 
 logger = logging.getLogger(__name__)
@@ -840,10 +841,13 @@ def lint_actions_json(actions: list | None, prefix: str = "actions") -> list[Lin
     """
     if not actions:
         return []
+    # GH #1055: a legacy nested ``{"type": ..., "params": {...}}`` action
+    # runs with its nested values, so its patterns must be linted too.
     out: list[LintViolation] = []
     for idx, action in enumerate(actions):
         if not isinstance(action, dict):
             continue
+        action, _ = flatten_action(action)
         atype = action.get("type")
         # set_variable regex modes.
         if atype == "set_variable":
