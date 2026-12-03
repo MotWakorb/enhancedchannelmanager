@@ -278,6 +278,10 @@ class BlackScreenScanTask(TaskScheduler):
                                 db.commit()
                         finally:
                             db.close()
+                        # GH-1062: mirror the definitive result into Dispatcharr's
+                        # stream_stats as blank_detected (opt-in, change-only,
+                        # never raises). Indeterminate results never reach here.
+                        await prober.push_blank_detected_to_dispatcharr(stream_id, is_black)
 
                         if is_black:
                             black_count += 1

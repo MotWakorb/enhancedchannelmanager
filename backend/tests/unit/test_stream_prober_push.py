@@ -142,8 +142,15 @@ async def test_push_omits_none_values_to_avoid_clobbering():
 
 
 @pytest.mark.asyncio
-async def test_push_noop_when_all_fields_none():
+async def test_push_with_all_tech_fields_none_writes_only_alive():
+    """GH-1062 changed this from a no-op: a success always records alive:true.
+
+    With no tech field to push, only the health key is merged in (change-only,
+    see test_stream_prober_push_health.py) and the tech-stats timestamp is not
+    touched, so no existing Dispatcharr value is blanked out or re-dated.
+    """
     client = AsyncMock()
+    client.get_stream.return_value = {"id": 42, "stream_stats": {"resolution": "1280x720"}}
     prober = _make_prober(client)
 
     mock_settings = MagicMock()
@@ -154,8 +161,10 @@ async def test_push_noop_when_all_fields_none():
     with patch("config.get_settings", return_value=mock_settings):
         await prober._push_stats_to_dispatcharr(42, empty)
 
-    client.get_stream.assert_not_called()
-    client.update_stream.assert_not_called()
+    client.get_stream.assert_awaited_once_with(42)
+    client.update_stream.assert_awaited_once_with(
+        42, {"stream_stats": {"resolution": "1280x720", "alive": True}},
+    )
 
 
 @pytest.mark.asyncio

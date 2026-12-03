@@ -274,3 +274,35 @@ Without a configured UA, ECM uses `Dispatcharr/{version}` from the existing
 it explicitly logs and sends `Dispatcharr/unknown`. This is ECM's compatibility
 fallback, not a claim of exact equivalence with an unknown Dispatcharr release
 (older releases such as 0.28.2 could fail when the global default was missing).
+
+## Stream stats push (`stream_stats`)
+
+With **Reflect stream stats to Dispatcharr** (`push_stream_stats_to_dispatcharr`,
+default off) ECM writes into a stream's `stream_stats` JSON with
+`GET /api/channels/streams/{id}/` then `PATCH` of the merged object, so keys
+Dispatcharr wrote itself (`pixel_format`, `audio_bitrate`, ...) are kept. 0.28.x
+has no conditional update (see above), so a Dispatcharr write between the GET and
+the PATCH can be lost. Implementation: `StreamProber._push_stats_to_dispatcharr`.
+
+**Tech keys**, after each successful probe: `resolution`, `width`, `height`,
+`video_codec`, `audio_codec`, `audio_channels`, `ffmpeg_output_bitrate`,
+`source_fps`, `stream_type` (only those ECM measured), plus
+`stream_stats_updated_at`.
+
+**Health keys** (GH #1062), the names Dispatcharr `stats_metric` rules and
+Teamarr's `measured_dead_or_blank` already read:
+
+| Key | Written as | When |
+|-|-|-|
+| `alive` | `true` | Every successful probe. |
+| `alive` | `false` | A failed or timed-out probe once the stream's consecutive failures reach **Strike threshold** (`strike_threshold`, default 3). Below it nothing is written, so one failure never flips a stream. With the strike rule off (0) `alive: false` is never written. |
+| `blank_detected` | `true` / `false` | A successful probe with **Black screen detection** on, or the **Black Screen Scan** task, when detection gave a definitive answer. An indeterminate result (timeout, no video samples) and detection being off write nothing, leaving the previous value. |
+
+Skipped, capacity-deferred and cancelled probes write nothing. A failed probe
+writes only `alive` (not `stream_stats_updated_at`, and no tech keys), and the
+Black Screen Scan writes only `blank_detected`. These health-only writes are
+change-only: ECM skips the `PATCH` when Dispatcharr already holds the values,
+and skips the `GET` too when this ECM process already read or wrote them for
+that stream (memory cleared on restart and whenever the setting is seen off).
+If something else rewrites the keys, ECM rewrites them on the stream's next
+change of state or after a restart. A failed write is retried on the next probe.
