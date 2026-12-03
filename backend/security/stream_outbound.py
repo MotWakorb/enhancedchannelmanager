@@ -269,7 +269,6 @@ class ValidatedSubprocessInput:
                 raise self._relay.failure
 
 
-_HLS_URI_RE = re.compile(r'URI="([^"]+)"')
 _MAX_HLS_MANIFEST_BYTES = 2 * 1024 * 1024
 _MAX_RELAY_RESOURCES = 1024
 # Retain only public media-type hints, never a provider filename/path/query.
@@ -281,6 +280,85 @@ _RELAY_MEDIA_SUFFIXES = frozenset({
     ".mp3", ".mp2", ".flac", ".ogg", ".opus", ".webm", ".mkv",
     ".vtt", ".webvtt", ".ttml",
 })
+# When the upstream path has no known media suffix (extensionless, ``.php``,
+# image-disguised segments), the resource's playlist role supplies the public
+# hint (GH #1151): FFmpeg still checks that the fetched bytes demux as the
+# hinted container, so this satisfies its extension policy without disabling
+# it. Keys and other URI attributes get no hint; FFmpeg does not check them.
+_HLS_PLAYLIST_SUFFIX = ".m3u8"
+_HLS_URI_TAG_SUFFIXES = {
+    "#EXT-X-MEDIA": _HLS_PLAYLIST_SUFFIX,
+    "#EXT-X-I-FRAME-STREAM-INF": _HLS_PLAYLIST_SUFFIX,
+    "#EXT-X-MAP": ".mp4",
+}
+# A body is a playlist when it starts with this marker, whatever its URL or
+# Content-Type says, so every playlist FFmpeg could read is rewritten.
+_HLS_MARKER = b"#EXTM3U"
+_HLS_SNIFF_BYTES = 64
+# The relay reads playlists as bytes, the way FFmpeg's HLS demuxer does
+# (ff_get_line / read_chomp_line, ff_parse_key_value), and validates the
+# rewritten output line by line the same way: it must reference only relay
+# tokens (bead enhancedchannelmanager-yupfg). NUL and C0 controls other than
+# FFmpeg's whitespace are refused rather than emulated. Text is Latin-1
+# decoded so every byte round-trips unchanged; playlist syntax is ASCII.
+_HLS_CONTROL_BYTES_RE = re.compile(rb"[\x00-\x08\x0e-\x1f]")
+_FFMPEG_LINE_BREAK_RE = re.compile(r"\r\n|[\r\n\x00]")
+_FFMPEG_LINE_BREAK_BYTES_RE = re.compile(rb"\r\n|[\r\n\x00]")
+_FFMPEG_LINE_LIMIT = 4095
+_FFMPEG_SPACE = " \t\n\x0b\x0c\r"
+_NON_ASCII_RE = re.compile(r"[\x80-\xff]")
+_HLS_SUBTITLE_SEGMENT_SUFFIX = ".vtt"
+_HLS_PLAYLIST_REFUSED = "Stream playlist refused: malformed or unrelayable resource reference"
+
+
+def _playlist_url(base_url: str, value: str) -> str:
+    """Resolve a playlist URI; non-ASCII bytes are percent-encoded as sent."""
+    value = _NON_ASCII_RE.sub(lambda match: "%{:02X}".format(ord(match.group())), value)
+    return urljoin(base_url, value)
+
+
+def _starts_like_hls(head: bytes) -> bool:
+    return head.removeprefix(b"\xef\xbb\xbf").lstrip().startswith(_HLS_MARKER)
+
+
+def _ffmpeg_attributes(attributes: str):
+    """Yield ``(key, start, end, value)`` the way ff_parse_key_value reads them.
+
+    ``start:end`` spans the raw value including any quotes; ``value`` is the
+    unescaped string FFmpeg would use.
+    """
+    index, length = 0, len(attributes)
+    while True:
+        while index < length and (attributes[index] in _FFMPEG_SPACE or attributes[index] == ","):
+            index += 1
+        if index >= length:
+            return
+        equals = attributes.find("=", index)
+        if equals < 0:
+            return
+        key = attributes[index:equals]
+        start = index = equals + 1
+        value = []
+        if index < length and attributes[index] == '"':
+            index += 1
+            while index < length and attributes[index] != '"':
+                if attributes[index] == "\\":
+                    if index + 1 >= length:
+                        break
+                    value.append(attributes[index + 1])
+                    index += 2
+                else:
+                    value.append(attributes[index])
+                    index += 1
+            if index < length and attributes[index] == '"':
+                index += 1
+        else:
+            while index < length and not (
+                attributes[index] in _FFMPEG_SPACE or attributes[index] == ","
+            ):
+                value.append(attributes[index])
+                index += 1
+        yield key, start, index, "".join(value)
 
 
 class _LocalStreamRelay:
@@ -302,6 +380,8 @@ class _LocalStreamRelay:
         self._scheme_downgrade = scheme_downgrade
         self._targets: dict[str, str] = {}
         self._tokens_by_target: dict[str, str] = {}
+        # Child playlist URL -> segment hint its parent's rendition implies.
+        self._segment_suffix_by_playlist: dict[str, str] = {}
         self._runner: web.AppRunner | None = None
         self._initial_context = None
         self._initial_response = None
@@ -313,7 +393,7 @@ class _LocalStreamRelay:
         # resource fetches must not let a 503 hide a later denial or timeout.
         self.failure = exc if self.failure is None else _preferred_stream_failure(self.failure, exc)
 
-    def _register(self, url: str) -> str:
+    def _register(self, url: str, role_suffix: str = "") -> str:
         existing = self._tokens_by_target.get(url)
         if existing is not None:
             return existing
@@ -321,7 +401,7 @@ class _LocalStreamRelay:
             raise SSRFError("Stream manifest exceeds the relay resource limit")
         suffix = "." + urlsplit(url).path.rsplit(".", 1)[-1].lower()
         if suffix not in _RELAY_MEDIA_SUFFIXES:
-            suffix = ""
+            suffix = role_suffix
         token = secrets.token_hex(16) + suffix
         while token in self._targets:
             token = secrets.token_hex(16) + suffix
@@ -329,7 +409,9 @@ class _LocalStreamRelay:
         self._tokens_by_target[url] = token
         return token
 
-    async def _read_hls_manifest(self, response: httpx.Response) -> bytes:
+    async def _read_hls_manifest(
+        self, response: httpx.Response, head: bytes = b"", chunks=None
+    ) -> bytes:
         content_length = response.headers.get("content-length") or response.headers.get(
             "Content-Length"
         )
@@ -338,8 +420,10 @@ class _LocalStreamRelay:
                 max_size=_MAX_HLS_MANIFEST_BYTES, actual_size=int(content_length)
             )
 
-        body = bytearray()
-        async for chunk in response.aiter_bytes(chunk_size=65536):
+        body = bytearray(head)
+        if chunks is None:
+            chunks = response.aiter_bytes(chunk_size=65536)
+        async for chunk in chunks:
             remaining = _MAX_HLS_MANIFEST_BYTES + 1 - len(body)
             body.extend(chunk[:remaining])
             if len(body) > _MAX_HLS_MANIFEST_BYTES:
@@ -391,32 +475,115 @@ class _LocalStreamRelay:
             if name.lower() != "authorization"
         }
 
-    def _local_url(self, request: web.Request, upstream: str) -> str:
-        token = self._register(upstream)
+    def _local_url(self, request: web.Request, upstream: str, role_suffix: str = "") -> str:
+        token = self._register(upstream, role_suffix)
         return f"{request.scheme}://{request.host}/resource/{token}"
 
-    def _rewrite_hls(self, request: web.Request, body: bytes, base_url: str) -> bytes:
-        text = body.decode("utf-8-sig")
+    def _rewrite_hls(
+        self, request: web.Request, body: bytes, base_url: str, url: str | None = None
+    ) -> bytes:
+        """Rewrite a playlist so FFmpeg can reach only relay tokens, or refuse it.
+
+        ``url`` is the playlist's registered upstream URL, which carries any
+        segment hint its parent rendition implied; it defaults to ``base_url``.
+        """
+        rewritten = None
+        if not _HLS_CONTROL_BYTES_RE.search(body):
+            text = body.removeprefix(b"\xef\xbb\xbf").decode("latin-1")
+            segment_suffix = self._segment_suffix_by_playlist.get(url or base_url)
+            rewritten = self._rewrite_hls_text(
+                request, text, base_url, segment_suffix
+            ).encode("latin-1")
+        if rewritten is None or not self._references_only_relay(request, rewritten):
+            raise SSRFError(_HLS_PLAYLIST_REFUSED)
+        return rewritten
+
+    def _rewrite_hls_text(
+        self, request: web.Request, text: str, base_url: str, segment_suffix: str | None = None
+    ) -> str:
+        source_lines = [
+            line.rstrip(_FFMPEG_SPACE) for line in _FFMPEG_LINE_BREAK_RE.split(text)
+        ]
+        if source_lines and not source_lines[-1]:
+            source_lines.pop()
+        tags = {line.split(":", 1)[0].upper() for line in source_lines}
+        # URI lines are variant playlists in a master playlist and media
+        # segments otherwise; EXT-X-MAP marks fragmented-MP4 segments, and a
+        # subtitle rendition's playlist carries WebVTT segments.
+        if "#EXT-X-STREAM-INF" in tags:
+            line_suffix = _HLS_PLAYLIST_SUFFIX
+        elif "#EXT-X-MAP" in tags:
+            line_suffix = ".m4s"
+        else:
+            line_suffix = segment_suffix or ".ts"
         lines = []
-        for line in text.splitlines():
-            stripped = line.strip()
-            if stripped and not stripped.startswith("#"):
-                line = self._local_url(request, urljoin(base_url, stripped))
-            elif "URI=\"" in line:
-                line = _HLS_URI_RE.sub(
-                    lambda match: f'URI="{self._local_url(request, urljoin(base_url, match.group(1)))}"',
-                    line,
+        for line in source_lines:
+            if line and not line.startswith("#"):
+                line = self._local_url(request, _playlist_url(base_url, line.strip()), line_suffix)
+            elif ":" in line:
+                tag, attributes = line.split(":", 1)
+                tag_suffix = _HLS_URI_TAG_SUFFIXES.get(tag.upper(), "")
+                parsed = list(_ffmpeg_attributes(attributes))
+                subtitles = tag.upper() == "#EXT-X-MEDIA" and any(
+                    key == "TYPE" and value == "SUBTITLES" for key, _s, _e, value in parsed
                 )
+                rewritten, cursor = [], 0
+                for key, start, end, value in parsed:
+                    if key != "URI" or not value:
+                        continue
+                    upstream = _playlist_url(base_url, value)
+                    local = self._local_url(request, upstream, tag_suffix)
+                    if subtitles:
+                        self._segment_suffix_by_playlist[upstream] = _HLS_SUBTITLE_SEGMENT_SUFFIX
+                    rewritten += [attributes[cursor:start], f'"{local}"']
+                    cursor = end
+                line = f"{tag}:{''.join(rewritten)}{attributes[cursor:]}"
             lines.append(line)
-        return ("\n".join(lines) + "\n").encode()
+        return "\n".join(lines) + "\n"
+
+    def _references_only_relay(self, request: web.Request, data: bytes) -> bool:
+        """Read ``data`` line by line as FFmpeg will; every URI must be a relay token.
+
+        FFmpeg takes resources only from URI lines and URI attributes, so
+        other attributes (session data, steering, date ranges) are not read.
+        """
+        prefix = f"{request.scheme}://{request.host}/resource/"
+
+        def is_relay(value: str) -> bool:
+            return value.startswith(prefix) and value[len(prefix):] in self._targets
+
+        for raw in _FFMPEG_LINE_BREAK_BYTES_RE.split(data):
+            line = raw[:_FFMPEG_LINE_LIMIT].decode("latin-1").rstrip(_FFMPEG_SPACE)
+            if not line:
+                continue
+            if not line.startswith("#"):
+                if not is_relay(line):
+                    return False
+                continue
+            if ":" not in line:
+                continue
+            _tag, attributes = line.split(":", 1)
+            for key, _start, _end, value in _ffmpeg_attributes(attributes):
+                if key == "URI" and value and not is_relay(value):
+                    return False
+        return True
 
     async def _serve(self, request: web.Request, response: httpx.Response, url: str):
         content_type = response.headers.get("content-type", "")
         is_hls = urlsplit(url).path.lower().endswith(".m3u8") or "mpegurl" in content_type.lower()
+        chunks = response.aiter_bytes(chunk_size=65536)
+        head = b""
+        if not is_hls:
+            # Undeclared playlists are still playlists to FFmpeg; sniff them.
+            async for chunk in chunks:
+                head += chunk
+                if len(head) >= _HLS_SNIFF_BYTES:
+                    break
+            is_hls = _starts_like_hls(head[:_HLS_SNIFF_BYTES])
         if is_hls:
-            body = await self._read_hls_manifest(response)
+            body = await self._read_hls_manifest(response, head, chunks)
             base_url = str(response.extensions.get("ssrf_logical_url", url))
-            rewritten = self._rewrite_hls(request, body, base_url)
+            rewritten = self._rewrite_hls(request, body, base_url, url)
             return web.Response(body=rewritten, content_type="application/vnd.apple.mpegurl")
 
         downstream = web.StreamResponse(
@@ -428,7 +595,12 @@ class _LocalStreamRelay:
             await downstream.prepare(request)
         except (ConnectionResetError, BrokenPipeError):
             return downstream
-        async for chunk in response.aiter_bytes(chunk_size=65536):
+        if head:
+            try:
+                await downstream.write(head)
+            except (ConnectionResetError, BrokenPipeError):
+                return downstream
+        async for chunk in chunks:
             # Only downstream writes are suppressed. An upstream read failure
             # or cancellation must retain its own failure/cleanup semantics.
             try:

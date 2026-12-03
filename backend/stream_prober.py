@@ -80,18 +80,76 @@ class ResolutionDetectionError(RuntimeError):
     """A resdet failure with a fixed operator-safe message."""
 
 
+class ProbeRelayPolicyError(RuntimeError):
+    """FFmpeg refused probe input under ECM's fixed input policy.
+
+    Raised only with a fixed message from ``_FFPROBE_DIAGNOSTIC_CATEGORIES``,
+    selected by FFmpeg's message shape; ffprobe's text itself is never
+    copied (GH #1151, bead enhancedchannelmanager-yupfg).
+    """
+
+
+class ProbeStreamContentError(RuntimeError):
+    """The provider served a resource that is not the expected media type.
+
+    Stream evidence, unlike :class:`ProbeRelayPolicyError`. Raised only with
+    fixed text from ``_FFPROBE_DIAGNOSTIC_CATEGORIES``.
+    """
+
+
+PROBE_PROTOCOL_REFUSED = (
+    "FFmpeg refused a stream resource protocol (protocol not on whitelist)"
+)
+PROBE_SEGMENT_TYPE_REFUSED = (
+    "FFmpeg refused an HLS segment type (segment extension not allowed)"
+)
+PROBE_SEGMENT_NOT_MEDIA = (
+    "Provider served a segment that is not the expected media type"
+)
+# (FFmpeg's own message shape, fixed ECM message, exception type). Matched per
+# line, after the context-pointer noise below is removed, so provider text
+# elsewhere in a line cannot select a category. Deterministic: never retried.
+_FFPROBE_DIAGNOSTIC_CATEGORIES = (
+    (
+        re.compile(r"^(?:\[[^\]\n]*\] )?Protocol '[a-z0-9+.-]+' not on whitelist '", re.M),
+        PROBE_PROTOCOL_REFUSED,
+        ProbeRelayPolicyError,
+    ),
+    (
+        # The relay URL itself has already been replaced by whitespace.
+        re.compile(r"^\[hls \] URL \s*(?:\S+\s+)?is not in allowed_segment_extensions\b", re.M),
+        PROBE_SEGMENT_TYPE_REFUSED,
+        ProbeRelayPolicyError,
+    ),
+    (
+        re.compile(
+            r"^\[hls \] detected format \S+ extension \S+ mismatches allowed extensions in url ",
+            re.M,
+        ),
+        PROBE_SEGMENT_NOT_MEDIA,
+        ProbeStreamContentError,
+    ),
+)
+# Digits in relay tokens and FFmpeg's "[hls @ 0x...]" context pointers are
+# random; removed before status-code matching so they cannot read as a 502.
+_PROBE_DIAGNOSTIC_NOISE_RE = re.compile(
+    r"http://127\.0\.0\.1:\d+/resource/[0-9a-f]+(?:\.[0-9a-z]+)?| @ 0x[0-9a-f]+"
+)
+
+
 # GH-1062: probe failures that say nothing about the stream itself: ECM's own
 # outbound URL policy (SSRFError, including its DNSResolutionError subclass), a
 # failed or malformed Dispatcharr settings/UA/stream read
-# (StreamUserAgentError), and resdet failing after ffprobe already succeeded
-# (ResolutionDetectionError). Matched by isinstance, through
-# is_probe_stream_evidence (a permanent DNS failure is evidence). They are saved as
-# PROBE_ECM_ERROR_STATUS, never as "failed": the strike count is left exactly as
-# it was (bead enhancedchannelmanager-q7yir), so struck-stream cleanup, the
-# struck filters and Smart Sort's failed category never act on them, and they
-# never become ``alive: false`` in Dispatcharr.
+# (StreamUserAgentError), resdet failing after ffprobe already succeeded
+# (ResolutionDetectionError), and FFmpeg refusing input under ECM's
+# protocol/segment policy (ProbeRelayPolicyError, GH #1151). Matched by
+# isinstance, through is_probe_stream_evidence (a permanent DNS failure is
+# evidence). They are saved as PROBE_ECM_ERROR_STATUS, never as "failed": the
+# strike count is left exactly as it was (bead enhancedchannelmanager-q7yir),
+# so struck-stream cleanup, the struck filters and Smart Sort's failed category
+# never act on them, and they never become ``alive: false`` in Dispatcharr.
 PROBE_NON_STREAM_EVIDENCE_ERRORS: tuple = (
-    SSRFError, StreamUserAgentError, ResolutionDetectionError,
+    SSRFError, StreamUserAgentError, ResolutionDetectionError, ProbeRelayPolicyError,
 )
 
 # probe_status for a probe that ECM could not complete for an ECM-side or
@@ -172,6 +230,8 @@ PROBE_SCHEME_DOWNGRADE = SchemeDowngrade.ALLOW_STREAM_PROBE
 OPERATOR_SAFE_EXCEPTION_TYPES: tuple = (
     SSRFError,               # ECM's own SSRF chokepoint -- fixed guard messages
     ProbeNetworkRouteError,  # raised here, with a fixed message
+    ProbeRelayPolicyError,   # raised here, only with _FFPROBE_DIAGNOSTIC_CATEGORIES text
+    ProbeStreamContentError,  # likewise
     ResolutionDetectionError,
     DNSResolutionError,
     StreamUserAgentError,
@@ -2256,6 +2316,9 @@ class StreamProber:
             # Classify by ORIGIN (operator_safe_detail), not by inspecting the
             # message. Bead enhancedchannelmanager-3dn59.
             detail = operator_safe_detail(e)
+            if detail is None and isinstance(e, httpx.HTTPStatusError):
+                # The integer status only; httpx's message names the URL (GH #1151).
+                detail = f"Provider returned HTTP {int(e.response.status_code)}"
             if detail is not None:
                 logger.error(
                     "[STREAM-PROBE] Stream %s probe failed (%s): %s",
@@ -2388,8 +2451,16 @@ class StreamProber:
             # after a long credential-bearing URL.
             error_text = stderr.decode(errors="replace").strip() if stderr else ""
             error_text = error_text.replace(url, "[REDACTED stream URL]")
+            error_text = _PROBE_DIAGNOSTIC_NOISE_RE.sub(" ", error_text)
             if not error_text:
                 error_text = f"Exit code {process.returncode} (no stderr output)"
+
+            # Deterministic FFmpeg refusals get fixed text and no retry. A
+            # protocol or segment-extension refusal is ECM's input policy; a
+            # segment that is not media is the provider's.
+            for pattern, message, error_type in _FFPROBE_DIAGNOSTIC_CATEGORIES:
+                if pattern.search(error_text):
+                    raise error_type(message)
 
             # Retry only on genuinely transient errors (server errors, connection drops).
             # Do NOT retry 404 (dead stream), connection timeouts (server down), or

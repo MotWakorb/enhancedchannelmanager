@@ -36,6 +36,7 @@ import ipaddress
 import logging
 import socket
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -62,6 +63,8 @@ from stream_prober import (
     OPERATOR_SAFE_EXCEPTION_TYPES,
     PROBE_NETWORK_ROUTE_GUIDANCE,
     ProbeNetworkRouteError,
+    ProbeRelayPolicyError,
+    ProbeStreamContentError,
     ResolutionDetectionError,
     StreamProber,
     operator_safe_detail,
@@ -132,6 +135,8 @@ class TestExceptionOriginClassification:
         assert set(OPERATOR_SAFE_EXCEPTION_TYPES) == {
             SSRFError,
             ProbeNetworkRouteError,
+            ProbeRelayPolicyError,
+            ProbeStreamContentError,
             ResolutionDetectionError,
             DNSResolutionError,
             StreamUserAgentError,
@@ -237,6 +242,11 @@ def _guard_rejections():
         for index in range(2000):
             relay._register(f"{CRED_URL}?segment={index}")
 
+    def relay_playlist_refused():
+        relay = _LocalStreamRelay(CRED_URL, None, None)
+        request = SimpleNamespace(scheme="http", host="127.0.0.1:9")
+        relay._rewrite_hls(request, f"#EXTM3U\n#EXTINF:1,\x00{CRED_URL}\n".encode(), CRED_URL)
+
     return [
         (
             "downgrade-refused",
@@ -308,6 +318,7 @@ def _guard_rejections():
             ),
         ),
         ("relay-resource-cap", relay_over_cap),
+        ("relay-playlist-refused", relay_playlist_refused),
     ]
 
 
