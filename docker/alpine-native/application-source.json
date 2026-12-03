@@ -663,7 +663,7 @@
     {
       "executable": false,
       "path": "backend/channel_pipeline_engine.py",
-      "sha256": "8e7dee15f8321f527b75bb580d4f414ce77669daa3f476209e1319cce9464d9b",
+      "sha256": "4dcd7304ea933606dc1643a7558e8e866966aab9c8b1caa0f9e4c23033789f48",
       "type": "file"
     },
     {
@@ -1074,7 +1074,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "0953f77f136f12d03dcd692d6994c644b72ac6d99305df541f5b1c68af4bd455",
+      "sha256": "a5a51d39e5f74588aeea6464dcbd24d2198ba11c1da55fa106b6222d0ed1db73",
       "type": "file"
     },
     {
@@ -1224,7 +1224,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "d0de11aa4c3c460aed62de1cfef5968d065716fa20730d2a5b3e75179dfe9d14",
+      "sha256": "d37a8249c29f7add0b4fec42c112b9be7d16e8159e50af3733792f52a62867c5",
       "type": "file"
     },
     {
@@ -1620,7 +1620,7 @@
     {
       "executable": false,
       "path": "backend/smart_sort_evaluator.py",
-      "sha256": "a02dc0875ffedd685988315bf093ff81472a15c7b629e4c4d2d80c9991db19f3",
+      "sha256": "03e9676dd6b6d8133ec019f80c4c6107a4cab6f6ca59ed3e8cb4ce0c72ac9394",
       "type": "file"
     },
     {
@@ -1632,7 +1632,7 @@
     {
       "executable": false,
       "path": "backend/stream_prober.py",
-      "sha256": "5b425564f33e5096b6121872966603ff74b643cf3ddd099356d069403392c2fd",
+      "sha256": "6429496aedd0f66926c6948f5fdc7e50e8f41d6ffd904108f080a540ff003d49",
       "type": "file"
     },
     {
@@ -1938,7 +1938,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "52a9346ba596a0271776513069a542d8c26239e9cb4e14b1dcf5214a3ce20975",
+      "sha256": "254c297b4d29e6093694acd6b862e307034f87671763fdc44fa84098e1156ddd",
       "type": "file"
     },
     {
@@ -7118,7 +7118,7 @@
     {
       "executable": false,
       "path": "mcp-server/tools/stats.py",
-      "sha256": "0d6f7fc326b52ab8cc25a2c88f98bd2b727361380f6f634e2282ee5ae873804a",
+      "sha256": "061eed03857ce3986e1fcde7b6cb660cbc48d6cbb0cda189ccf61ca3aa21a449",
       "type": "file"
     },
     {
@@ -9046,5 +9046,24 @@
     "previous_manifest_sha256": "411000b03d15bc7c8be78ed7287e1a297bc68b72b4b914cd7ca745d0911c17f8",
     "scope": "Playback Probe scheduled task and unstable-playback classification with a Smart Sort criterion (enhancedchannelmanager-0m06f.6.5; GH-1034, contributed by Mirabis via #1035 and #1036, carried forward with maintainer fix-ups: shared probe admission, migrations 0061 and 0062, Black Screen Scan run claim, run budget, failed-start retest, HTTP-only sampling, best-effort reclassify, 4-minute minimum sample, attempt recording and viewer-drop check). Changed and added inventoried files are listed explicitly; backend/tests is not inventoried.",
     "version": "0.18.2-0146"
+  },
+  "smart_sort_current_order_ties_update": {
+    "added_files": [],
+    "base_commit": "6756a170229651c9195b9babb10fc92f2dcf5279",
+    "beads": [
+      "enhancedchannelmanager-qjb3e"
+    ],
+    "changed_files": {
+      "backend/channel_pipeline_engine.py": "8e7dee15f8321f527b75bb580d4f414ce77669daa3f476209e1319cce9464d9b",
+      "backend/main.py": "0953f77f136f12d03dcd692d6994c644b72ac6d99305df541f5b1c68af4bd455",
+      "backend/routers/backup.py": "d0de11aa4c3c460aed62de1cfef5968d065716fa20730d2a5b3e75179dfe9d14",
+      "backend/smart_sort_evaluator.py": "a02dc0875ffedd685988315bf093ff81472a15c7b629e4c4d2d80c9991db19f3",
+      "backend/stream_prober.py": "5b425564f33e5096b6121872966603ff74b643cf3ddd099356d069403392c2fd",
+      "frontend/package.json": "52a9346ba596a0271776513069a542d8c26239e9cb4e14b1dcf5214a3ce20975",
+      "mcp-server/tools/stats.py": "0d6f7fc326b52ab8cc25a2c88f98bd2b727361380f6f634e2282ee5ae873804a"
+    },
+    "previous_manifest_sha256": "49d58e7a6bd94080a3152fbe6eff6f8eec0e4c7c54ab9ce3546d55d4a9dd5962",
+    "scope": "Smart Sort ties keep the channel's current order instead of ascending stream ID (enhancedchannelmanager-qjb3e; GH-1065): shared evaluator tie-break, stream prober and Channel Pipeline callers pass the current order, MCP compute-sort description. Changed and added inventoried files are listed explicitly; backend/tests is not inventoried.",
+    "version": "0.18.2-0147"
   }
 }
