@@ -79,6 +79,17 @@ class ResolutionDetectionError(RuntimeError):
     """A resdet failure with a fixed operator-safe message."""
 
 
+# GH-1062: probe failures that say nothing about the stream itself, so they
+# never become ``alive: false`` in Dispatcharr (the local strike count is
+# unchanged): ECM's own outbound URL policy (SSRFError, including its
+# DNSResolutionError subclass), a failed or malformed Dispatcharr
+# settings/UA/stream read (StreamUserAgentError), and resdet failing after
+# ffprobe already succeeded (ResolutionDetectionError). Matched by isinstance.
+PROBE_NON_STREAM_EVIDENCE_ERRORS: tuple = (
+    SSRFError, StreamUserAgentError, ResolutionDetectionError,
+)
+
+
 class ProbeScopeError(ValueError):
     """The requested channel-group scope cannot be resolved safely.
 
@@ -756,6 +767,13 @@ class StreamProber:
         self._notification_delete_by_source_callback = None  # async fn(source) -> int (deleted count)
         self._probe_notification_id = None  # Current probe notification ID
         self._last_notification_update = 0  # Timestamp of last notification update
+
+        # GH-1062: health keys (alive / blank_detected) this process last read
+        # from or wrote to Dispatcharr's stream_stats, per stream, so an
+        # unchanged health-only push costs no GET. See _push_health_to_dispatcharr.
+        # Never pruned per stream (one small dict per pushed stream id); only
+        # cleared wholesale when the setting is seen off or on restart.
+        self._dispatcharr_health_seen: dict[int, dict[str, bool]] = {}
 
         # Load probe history from disk on initialization
         self._load_probe_history()
@@ -2057,8 +2075,8 @@ class StreamProber:
 
         if not url:
             logger.warning("[STREAM-PROBE] Stream %s has no URL, marking as failed", stream_id)
-            return self._save_probe_result(
-                stream_id, name, None, "failed", "No URL available"
+            return await self._save_failed_probe_and_push(
+                stream_id, name, "failed", "No URL available"
             )
 
         if black_screen_only:
@@ -2100,16 +2118,12 @@ class StreamProber:
             )
             # Optionally reflect stats back to Dispatcharr. Fire-and-forget semantics:
             # any failure is logged but never fails the probe.
-            await self._push_stats_to_dispatcharr(stream_id, saved)
+            await self._push_stats_to_dispatcharr(stream_id, saved, blank_detected=is_black)
             return saved
         except asyncio.TimeoutError:
             logger.warning("[STREAM-PROBE] Stream %s probe timed out after %ss", stream_id, self.probe_timeout)
-            return self._save_probe_result(
-                stream_id,
-                name,
-                None,
-                "timeout",
-                PROBE_NETWORK_ROUTE_GUIDANCE
+            return await self._save_failed_probe_and_push(
+                stream_id, name, "timeout", PROBE_NETWORK_ROUTE_GUIDANCE
             )
         except Exception as e:
             # FFmpeg/ffprobe diagnostics can contain the provider URL (including
@@ -2142,7 +2156,27 @@ class StreamProber:
                 public_error = detail
             else:
                 public_error = "Probe failed"
-            return self._save_probe_result(stream_id, name, None, "failed", public_error)
+            return await self._save_failed_probe_and_push(
+                stream_id, name, "failed", public_error,
+                stream_evidence=not isinstance(e, PROBE_NON_STREAM_EVIDENCE_ERRORS),
+            )
+
+    async def _save_failed_probe_and_push(
+        self, stream_id: int, name: str | None, status: str, error_message: str,
+        *, stream_evidence: bool = True,
+    ) -> dict:
+        """Record a failed/timed-out probe, then offer it to the Dispatcharr push.
+
+        The push decides whether the strike threshold makes it ``alive: false``
+        (GH-1062); it never raises, so the saved result is always returned.
+        ``stream_evidence=False`` (an ECM-side or Dispatcharr-side failure, see
+        PROBE_NON_STREAM_EVIDENCE_ERRORS) saves the failure exactly as before
+        but never tells Dispatcharr the stream was measured dead.
+        """
+        saved = self._save_probe_result(stream_id, name, None, status, error_message)
+        if stream_evidence:
+            await self._push_stats_to_dispatcharr(stream_id, saved)
+        return saved
 
     async def _run_ffprobe(self, url: str, _retry_attempt: int = 0, *, user_agent: str | None = None) -> dict:
         """Share one retry budget between relay startup and subprocess failures."""
@@ -3175,7 +3209,9 @@ class StreamProber:
         except OverflowError:
             return False
 
-    async def _push_stats_to_dispatcharr(self, stream_id: int, ecm_stats: dict) -> None:
+    async def _push_stats_to_dispatcharr(
+        self, stream_id: int, ecm_stats: dict, *, blank_detected: Optional[bool] = None,
+    ) -> None:
         """Reflect ECM probe stats back to Dispatcharr via PATCH.
 
         Reads the `push_stream_stats_to_dispatcharr` setting at call time so
@@ -3184,13 +3220,41 @@ class StreamProber:
 
         GET-then-merge-then-PATCH preserves keys Dispatcharr wrote itself
         (e.g. pixel_format, audio_bitrate from playback) that ECM doesn't know.
+
+        GH-1062 health keys, read by Dispatcharr ``stats_metric`` rules and
+        Teamarr's ``measured_dead_or_blank``:
+
+        * success: ``alive: true`` rides with the tech stats, plus
+          ``blank_detected`` when ``blank_detected`` (this probe's own
+          black-screen result) is definitive. ``None`` (detection off or
+          indeterminate) leaves Dispatcharr's value alone; the saved row's
+          ``is_black_screen`` is never used, because it can be stale.
+        * failed / timeout: ``alive: false`` only once ``consecutive_failures``
+          reaches ``strike_threshold`` (the strike rule; 0 disables it, and
+          then nothing is pushed), so one failure never flaps a stream. It is
+          a health-only, change-only write (_push_health_to_dispatcharr).
+        * anything else (skipped, deferred, cancelled): nothing.
         """
         try:
             from config import get_settings
-            if not get_settings().push_stream_stats_to_dispatcharr:
+            settings = get_settings()
+            if not settings.push_stream_stats_to_dispatcharr:
+                self._dispatcharr_health_seen.clear()
                 return
-            if ecm_stats.get("probe_status") != "success":
+            status = ecm_stats.get("probe_status")
+            if status in ("failed", "timeout"):
+                threshold = settings.strike_threshold
+                failures = ecm_stats.get("consecutive_failures")
+                if (type(threshold) is int and threshold > 0
+                        and type(failures) is int and failures >= threshold):
+                    await self._push_health_to_dispatcharr(stream_id, {"alive": False})
                 return
+            if status != "success":
+                return
+
+            health: dict[str, bool] = {"alive": True}
+            if type(blank_detected) is bool:
+                health["blank_detected"] = blank_detected
 
             # Build the payload in Dispatcharr's schema. ECM's "fps" is "source_fps"
             # in Dispatcharr. Omit None values so we don't blank out real data on merge.
@@ -3228,7 +3292,9 @@ class StreamProber:
                 mapped["stream_type"] = ecm_stats["stream_type"]
 
             if not mapped:
+                # No fresh tech stats: the health keys alone, change-only.
                 logger.debug("[STREAM-PROBE] No stats to push for stream %s", stream_id)
+                await self._push_health_to_dispatcharr(stream_id, health)
                 return
 
             # Read existing stream_stats so we merge instead of replace.
@@ -3243,20 +3309,87 @@ class StreamProber:
 
             merged = dict(existing.get("stream_stats") or {})
             merged.update(mapped)
+            merged.update(health)
 
             await self.client.update_stream(stream_id, {
                 "stream_stats": merged,
                 "stream_stats_updated_at": datetime.utcnow().isoformat() + "Z",
             })
+            self._remember_dispatcharr_health(stream_id, merged)
             logger.info(
                 "[STREAM-PROBE] Pushed stream_stats to Dispatcharr for stream %s (keys=%s)",
-                stream_id, sorted(mapped.keys()),
+                stream_id, sorted([*mapped, *health]),
             )
         except Exception as e:
             logger.warning(
                 "[STREAM-PROBE] Failed to push stream_stats to Dispatcharr for stream %s: %s",
                 stream_id, redact_exception_text(e),
             )
+
+    _DISPATCHARR_HEALTH_KEYS = ("alive", "blank_detected")
+
+    def _remember_dispatcharr_health(self, stream_id: int, stream_stats: dict) -> None:
+        self._dispatcharr_health_seen[stream_id] = {
+            key: stream_stats[key] for key in self._DISPATCHARR_HEALTH_KEYS
+            if type(stream_stats.get(key)) is bool
+        }
+
+    async def push_blank_detected_to_dispatcharr(self, stream_id: int, is_black: Optional[bool]) -> None:
+        """Push a Black Screen Scan result as ``blank_detected`` (GH-1062).
+
+        Same setting gate as the probe push. An indeterminate result (None)
+        is never pushed. Never raises.
+        """
+        try:
+            from config import get_settings
+            if not get_settings().push_stream_stats_to_dispatcharr:
+                self._dispatcharr_health_seen.clear()
+                return
+            if type(is_black) is not bool:
+                return
+            await self._push_health_to_dispatcharr(stream_id, {"blank_detected": is_black})
+        except Exception as e:
+            logger.warning(
+                "[STREAM-PROBE] Failed to push blank_detected to Dispatcharr for stream %s: %s",
+                stream_id, redact_exception_text(e),
+            )
+
+    async def _push_health_to_dispatcharr(self, stream_id: int, health: dict[str, bool]) -> None:
+        """Merge health keys into Dispatcharr's stream_stats, only on change.
+
+        Skips the GET when this process already read or wrote these exact
+        values for the stream (``_dispatcharr_health_seen``), and skips the
+        PATCH when Dispatcharr already holds them. Other keys are preserved
+        (GET-merge-PATCH). ``stream_stats_updated_at`` is left alone: no tech
+        stat was measured. A failed PATCH is not remembered, so it is retried
+        by the next push. Callers gate on the setting and catch exceptions.
+
+        The memory is per process and cleared when the setting is seen off.
+        If something else rewrites the keys in Dispatcharr, ECM rewrites them
+        on its next change of state or after a restart.
+        """
+        seen = self._dispatcharr_health_seen.get(stream_id)
+        if seen is not None and all(seen.get(k) is v for k, v in health.items()):
+            return
+        try:
+            existing = await self.client.get_stream(stream_id)
+        except Exception as e:
+            logger.warning(
+                "[STREAM-PROBE] Could not fetch stream %s for health push (skipping): %s",
+                stream_id, redact_exception_text(e),
+            )
+            return
+        current = dict(existing.get("stream_stats") or {})
+        if all(current.get(k) is v for k, v in health.items()):
+            self._remember_dispatcharr_health(stream_id, current)
+            return
+        current.update(health)
+        await self.client.update_stream(stream_id, {"stream_stats": current})
+        self._remember_dispatcharr_health(stream_id, current)
+        logger.info(
+            "[STREAM-PROBE] Pushed health state to Dispatcharr for stream %s (%s)",
+            stream_id, health,
+        )
 
     def _parse_ffprobe_data(self, stats: StreamStats, data: dict):
         """Extract relevant fields from ffprobe JSON output."""

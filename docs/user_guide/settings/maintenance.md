@@ -30,7 +30,25 @@ The screenshot predates the optional resdet and capacity-wait controls described
 
 **Result:** The next probe run uses the updated settings. **Reflect stream
 stats to Dispatcharr**, if enabled, also pushes resolution/codec/fps/bitrate
-back to Dispatcharr after each successful probe.
+back to Dispatcharr after each successful probe, together with the stream's
+health for tools that read it (Dispatcharr stream-ordering rules, Teamarr):
+
+- `alive: true` after every successful probe.
+- `alive: false` once a stream's failed probes in a row reach the **Strike
+  threshold**. One failure alone writes nothing. With the strike rule off (0),
+  ECM never marks a stream dead. Lowering the threshold or setting it to 0 does
+  not undo an `alive: false` already written; only a successful probe does.
+  Failures caused by ECM or Dispatcharr rather than the stream (ECM's URL
+  policy, a failed Dispatcharr settings read, resolution detection) never mark
+  it dead.
+- `blank_detected: true` or `false` when black screen detection (during a probe
+  or from the **Black Screen Scan** task) gives a clear answer. An unclear
+  result leaves the previous value.
+
+Skipped, deferred and cancelled probes write nothing. Failure and Black Screen
+Scan writes happen only when a value changes; a successful probe still updates
+its stats every time, as before. Keys Dispatcharr set itself are kept. Field details are in
+`docs/dispatcharr_api.md` → *Stream stats push*.
 
 ECM checks current provider connections plus its own active probes, and can use
 an eligible secondary profile with independent login capacity when the default
