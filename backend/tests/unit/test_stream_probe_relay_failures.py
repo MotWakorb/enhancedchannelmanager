@@ -576,8 +576,11 @@ async def test_optional_later_resource_failure_persistence(
     saved = await prober.probe_stream(7, HLS_URL, "Test", stream=accountless_probe_stream(prober, 7, HLS_URL))
     persisted = test_session.query(StreamStats).filter_by(stream_id=7).one()
     if failure == "policy":
-        assert saved["probe_status"] == persisted.probe_status == "failed"
-        assert persisted.consecutive_failures == 3
+        # ECM's own URL policy is not stream evidence: saved as "error", with
+        # the strike count and black-screen flag untouched (q7yir).
+        assert saved["probe_status"] == persisted.probe_status == "error"
+        assert persisted.consecutive_failures == 2
+        assert persisted.is_black_screen is True
     else:
         assert saved["probe_status"] == persisted.probe_status == "success"
         assert persisted.consecutive_failures == 0

@@ -182,6 +182,17 @@ export const StreamListItem = memo(function StreamListItem({
             )}
           </span>
         )}
+        {/* ECM-side probe error: not stream evidence, never a strike (q7yir) */}
+        {streamStats?.probe_status === 'error' && (
+          <span
+            className="meta-tag probe-error probe-warning-summary"
+            title={`ECM-side probe error, not counted as a strike: ${streamStats.error_message || 'Unknown error'}`}
+            aria-label={`Probe error (ECM-side, not counted as a strike). ${streamStats.error_message || 'Unknown error'}.`}
+          >
+            <span className="material-icons" aria-hidden="true">report_problem</span>
+            <span>Probe error</span>
+          </span>
+        )}
         {/* Black screen indicator */}
         {streamStats && streamStats.probe_status === 'success' && streamStats.is_black_screen && (
           <span className="meta-tag probe-black-screen" title="Black screen detected">
@@ -254,7 +265,7 @@ export const StreamListItem = memo(function StreamListItem({
           <span className="material-icons" aria-hidden="true">play_circle</span>
         </button>
       )}
-      {onClearStats && streamStats && (streamStats.probe_status === 'failed' || streamStats.probe_status === 'timeout') && (
+      {onClearStats && streamStats && (streamStats.probe_status === 'failed' || streamStats.probe_status === 'timeout' || streamStats.probe_status === 'error') && (
         <button
           className="clear-stats-btn"
           onClick={(e) => {

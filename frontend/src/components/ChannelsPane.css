@@ -2093,6 +2093,16 @@
   padding: 2px 4px;
 }
 
+/* ECM-side probe error (q7yir): not a stream failure, so warning, not red */
+.meta-tag.probe-error {
+  background: var(--warning-bg);
+  color: var(--warning-text);
+  cursor: help;
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 4px;
+}
+
 .meta-tag.stream-stale {
   background: var(--warning-bg);
   color: var(--warning-text);

@@ -24,13 +24,15 @@ class FailedStreamReprobeTask(TaskScheduler):
     """
     Task to re-probe only streams that previously failed or timed out.
 
-    Queries StreamStats for failed/timeout probe_status, then delegates
-    to probe_all_streams(stream_ids_filter=...) for targeted re-probing.
+    Queries StreamStats for failed/timeout probe_status, plus "error" (an
+    ECM-side error such as a failed Dispatcharr read, which a retry can clear;
+    bead enhancedchannelmanager-q7yir), then delegates to
+    probe_all_streams(stream_ids_filter=...) for targeted re-probing.
     """
 
     task_id = "failed_stream_reprobe"
     task_name = "Re-probe Failed Streams"
-    task_description = "Re-probe only streams that previously failed or timed out"
+    task_description = "Re-probe only streams that previously failed, timed out or hit an ECM-side error"
 
     def __init__(self, schedule_config: Optional[ScheduleConfig] = None):
         if schedule_config is None:
@@ -100,7 +102,7 @@ class FailedStreamReprobeTask(TaskScheduler):
         session = get_session()
         try:
             failed_stats = session.query(StreamStats).filter(
-                StreamStats.probe_status.in_(["failed", "timeout"])
+                StreamStats.probe_status.in_(["failed", "timeout", "error"])
             ).all()
             failed_ids = [s.stream_id for s in failed_stats]
         finally:

@@ -80,15 +80,23 @@ class ResolutionDetectionError(RuntimeError):
     """A resdet failure with a fixed operator-safe message."""
 
 
-# GH-1062: probe failures that say nothing about the stream itself, so they
-# never become ``alive: false`` in Dispatcharr (the local strike count is
-# unchanged): ECM's own outbound URL policy (SSRFError, including its
-# DNSResolutionError subclass), a failed or malformed Dispatcharr
-# settings/UA/stream read (StreamUserAgentError), and resdet failing after
-# ffprobe already succeeded (ResolutionDetectionError). Matched by isinstance.
+# GH-1062: probe failures that say nothing about the stream itself: ECM's own
+# outbound URL policy (SSRFError, including its DNSResolutionError subclass), a
+# failed or malformed Dispatcharr settings/UA/stream read
+# (StreamUserAgentError), and resdet failing after ffprobe already succeeded
+# (ResolutionDetectionError). Matched by isinstance. They are saved as
+# PROBE_ECM_ERROR_STATUS, never as "failed": the strike count is left exactly as
+# it was (bead enhancedchannelmanager-q7yir), so struck-stream cleanup, the
+# struck filters and Smart Sort's failed category never act on them, and they
+# never become ``alive: false`` in Dispatcharr.
 PROBE_NON_STREAM_EVIDENCE_ERRORS: tuple = (
     SSRFError, StreamUserAgentError, ResolutionDetectionError,
 )
+
+# probe_status for a probe that ECM could not complete for an ECM-side or
+# Dispatcharr-side reason (PROBE_NON_STREAM_EVIDENCE_ERRORS). Distinct from
+# "failed"/"timeout", which are evidence about the stream and count as strikes.
+PROBE_ECM_ERROR_STATUS = "error"
 
 
 class ProbeScopeError(ValueError):
@@ -2254,22 +2262,27 @@ class StreamProber:
                 public_error = detail
             else:
                 public_error = "Probe failed"
+            if isinstance(e, PROBE_NON_STREAM_EVIDENCE_ERRORS):
+                # Not stream evidence: no strike, no alive:false (q7yir).
+                return await self._save_failed_probe_and_push(
+                    stream_id, name, PROBE_ECM_ERROR_STATUS, public_error,
+                    stream_evidence=False,
+                )
             return await self._save_failed_probe_and_push(
                 stream_id, name, "failed", public_error,
-                stream_evidence=not isinstance(e, PROBE_NON_STREAM_EVIDENCE_ERRORS),
             )
 
     async def _save_failed_probe_and_push(
         self, stream_id: int, name: str | None, status: str, error_message: str,
         *, stream_evidence: bool = True,
     ) -> dict:
-        """Record a failed/timed-out probe, then offer it to the Dispatcharr push.
+        """Record an unsuccessful probe, then offer it to the Dispatcharr push.
 
         The push decides whether the strike threshold makes it ``alive: false``
         (GH-1062); it never raises, so the saved result is always returned.
         ``stream_evidence=False`` (an ECM-side or Dispatcharr-side failure, see
-        PROBE_NON_STREAM_EVIDENCE_ERRORS) saves the failure exactly as before
-        but never tells Dispatcharr the stream was measured dead.
+        PROBE_NON_STREAM_EVIDENCE_ERRORS, saved as PROBE_ECM_ERROR_STATUS)
+        never tells Dispatcharr anything about the stream.
         """
         saved = self._save_probe_result(stream_id, name, None, status, error_message)
         if stream_evidence:
@@ -3091,7 +3104,10 @@ class StreamProber:
             stats.last_probed = datetime.utcnow()
             stats.dismissed_at = None  # Clear dismissal when re-probed
 
-            # Track consecutive failures for strike rule
+            # Track consecutive failures for strike rule. PROBE_ECM_ERROR_STATUS
+            # (an ECM-side error) learned nothing about the stream: the strike
+            # count, measurements and health flags (black screen, low FPS, low
+            # bitrate) are left exactly as they were (q7yir).
             if status in ("failed", "timeout"):
                 stats.consecutive_failures = (stats.consecutive_failures or 0) + 1
                 stats.is_black_screen = False  # Reset on failure (stream state unknown)
@@ -3168,10 +3184,11 @@ class StreamProber:
                 stats.is_low_fps = False
 
             measured_video_bps = measured_bitrate.video_bps if measured_bitrate else None
-            stats.is_low_bitrate = (
-                status == "success"
-                and self._is_low_bitrate(ffprobe_data, measured_video_bps)
-            )
+            if status != PROBE_ECM_ERROR_STATUS:
+                stats.is_low_bitrate = (
+                    status == "success"
+                    and self._is_low_bitrate(ffprobe_data, measured_video_bps)
+                )
 
             # A media-time measurement overrides ffprobe's metadata estimate.
             # Download throughput never stands in for either (GH-1029).
@@ -5543,6 +5560,13 @@ class StreamProber:
                 .scalar()
                 or 0
             )
+            # ECM-side errors (q7yir): not stream failures, counted apart.
+            error = (
+                session.query(func.count(StreamStats.id))
+                .filter(StreamStats.probe_status == PROBE_ECM_ERROR_STATUS)
+                .scalar()
+                or 0
+            )
 
             return {
                 "total": total,
@@ -5550,6 +5574,7 @@ class StreamProber:
                 "failed": failed,
                 "timeout": timeout,
                 "pending": pending,
+                "error": error,
             }
         finally:
             session.close()

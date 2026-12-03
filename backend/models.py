@@ -315,7 +315,7 @@ class StreamStats(Base):
     # NULL means metadata, nothing, or a row stored before GH-1029. Smart Sort
     # ranks measured bitrates above unmeasured ones (review P-3).
     bitrate_media_seconds = Column(Float, nullable=True)
-    probe_status = Column(String(20), nullable=False, default="pending")  # success, failed, pending, timeout
+    probe_status = Column(String(20), nullable=False, default="pending")  # success, failed, pending, timeout, error (ECM-side, no strike)
     error_message = Column(Text, nullable=True)  # Error details for failed probes
     last_probed = Column(DateTime, nullable=True)  # Last probe timestamp
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)

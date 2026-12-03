@@ -77,7 +77,9 @@ after the check can compete with a probe for the last connection. See the
 
 When resdet is enabled, ECM still uses ffprobe for codec, frame rate, audio,
 and format metadata. resdet analyzes one video frame and replaces only the
-resolution. If that analysis fails or times out, ECM marks the probe failed;
+resolution. If that analysis fails or times out, ECM records the probe as
+`error` (an ECM-side error, which never counts as a strike; see
+[the strike rule](#strike-rule)) and keeps the stream's previous measurements;
 it does not silently fall back to ffprobe's displayed dimensions. Leave the
 option disabled to retain the default ffprobe-only behavior. resdet analysis
 accepts frames through DCI 4K (at most 4096x2160 and 8,847,360 pixels); larger
@@ -398,6 +400,19 @@ Manager's group list.
 **Result:** Streams crossing the threshold in future probe runs are
 flagged. The threshold is not retroactive to past probe history until you
 re-scan.
+
+Only failures that are evidence about the stream count as strikes: ffprobe
+failing, a timeout, or the provider connection failing. A probe that ECM could
+not complete for its own reasons is recorded with the status **error** and the
+reason (shown as **Probe error** on the stream), and leaves the stream's strike
+count, previous measurements and health flags exactly as they were. These are:
+ECM's own URL policy refusing the stream URL, a failed or slow Dispatcharr
+settings or user-agent read, and resdet resolution detection failing after
+ffprobe succeeded. They never make a stream struck out, never remove it through
+**Struck Stream Cleanup**, never put it in Smart Sort's failed group and never
+mark it dead in Dispatcharr. A later successful probe clears the status as usual,
+and **Re-probe Failed Streams** retries them. Probe run reports still list them
+among the failed probes, with the reason.
 
 ### Flag streams that haven't been checked recently
 

@@ -222,7 +222,9 @@ export interface StreamStats {
   stream_type: string | null;      // e.g., "HLS", "MPEG-TS"
   bitrate: number | null;          // bits per second (overall stream)
   video_bitrate: number | null;    // bits per second (video stream only)
-  probe_status: 'success' | 'failed' | 'pending' | 'timeout';
+  // 'error': ECM-side probe error (ECM URL policy, Dispatcharr read, resdet);
+  // never a strike and not a stream failure (q7yir).
+  probe_status: 'success' | 'failed' | 'pending' | 'timeout' | 'error';
   error_message: string | null;
   last_probed: string | null;      // ISO timestamp
   created_at: string;
@@ -240,6 +242,7 @@ export interface StreamStatsSummary {
   failed: number;
   timeout: number;
   pending: number;
+  error?: number;                  // ECM-side probe errors (q7yir); older servers omit it
 }
 
 export interface BulkProbeResult {

@@ -225,3 +225,38 @@ describe('StreamListItem — assigned stream row contract (enhancedchannelmanage
     expect(warning).toHaveAttribute('title', 'Probe exceeded the configured 30 second deadline');
   });
 });
+
+describe('StreamListItem — ECM-side probe error (bead enhancedchannelmanager-q7yir)', () => {
+  const errorStats = (consecutive_failures: number) => ({
+    stream_id: 10, stream_name: 'ESPN Feed', resolution: '1280x720', fps: '25',
+    video_codec: 'h264', audio_codec: null, audio_channels: null, stream_type: null,
+    bitrate: null, video_bitrate: null, probe_status: 'error' as const,
+    error_message: 'Dispatcharr stream settings unavailable',
+    last_probed: null, created_at: '2026-06-01T00:00:00Z',
+    consecutive_failures, is_black_screen: false, is_low_fps: false,
+  });
+
+  it('shows a distinct Probe error badge with the reason, not a strike warning', () => {
+    renderItem({ strikeThreshold: 3, streamStats: errorStats(0) });
+    const badge = screen.getByLabelText(
+      'Probe error (ECM-side, not counted as a strike). Dispatcharr stream settings unavailable.',
+    );
+    expect(badge).toHaveTextContent('Probe error');
+    expect(badge).toHaveClass('probe-error');
+    expect(badge).not.toHaveClass('probe-failed');
+    expect(badge).toHaveAttribute(
+      'title', 'ECM-side probe error, not counted as a strike: Dispatcharr stream settings unavailable',
+    );
+    expect(screen.queryByText(/Probe failed/)).not.toBeInTheDocument();
+  });
+
+  it('still shows strikes earned by earlier real failures', () => {
+    const { container } = renderItem({ strikeThreshold: 3, streamStats: errorStats(2) });
+    expect(container.querySelector('.strike-count')).toHaveTextContent('2/3');
+  });
+
+  it('offers the reset action', () => {
+    renderItem({ streamStats: errorStats(0), onClearStats: vi.fn() });
+    expect(screen.getByRole('button', { name: 'Reset probe status' })).toBeInTheDocument();
+  });
+});
