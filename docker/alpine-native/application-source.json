@@ -512,6 +512,12 @@
     },
     {
       "executable": false,
+      "path": "backend/alembic/versions/20261203_1300_0064_stream_stalled.py",
+      "sha256": "53cb41a42a5faea39dba79accfb766b7a41b16ed6a807baad8425cd0ea530280",
+      "type": "file"
+    },
+    {
+      "executable": false,
       "path": "backend/alert_methods.py",
       "sha256": "04ffcee127e95a93930fc62247eeedbb3dbfa085bcf2ff99d627cb206dc3e0f2",
       "type": "file"
@@ -675,7 +681,7 @@
     {
       "executable": false,
       "path": "backend/channel_pipeline_engine.py",
-      "sha256": "4dcd7304ea933606dc1643a7558e8e866966aab9c8b1caa0f9e4c23033789f48",
+      "sha256": "5796f13c42886a867a8294449bb63d383621ba7a4220411edcc57a49064366dd",
       "type": "file"
     },
     {
@@ -789,7 +795,7 @@
     {
       "executable": false,
       "path": "backend/config.py",
-      "sha256": "e2e732629140ffdc84f472f67b1c41e76b545cf3f95212156228c76f6fee1b28",
+      "sha256": "0a6bd3d5d5c04fbc186f1d0ffff1a27411968004d0891f598a75f2b3bb48b51a",
       "type": "file"
     },
     {
@@ -1086,7 +1092,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "8ed53c2a351d0bf9e13b568eb736e8a5efe2e271045681bfd320cec81a9472f5",
+      "sha256": "1a1227537eb6f23906fc360759ee7c637faa3dfe2e0b43c871a97fee3a80699a",
       "type": "file"
     },
     {
@@ -1098,7 +1104,7 @@
     {
       "executable": false,
       "path": "backend/media_bitrate.py",
-      "sha256": "71a6a080cd8bf23ac7f5cdcd6e7c2740dae4ce14cda16dd35c61707cc8b9e2ba",
+      "sha256": "9be7c1c4a8b86e812c968e901fffccdab39f52737b0ef977be1a237ac2bf08d3",
       "type": "file"
     },
     {
@@ -1110,7 +1116,7 @@
     {
       "executable": false,
       "path": "backend/models.py",
-      "sha256": "9722c07d9f8139d96e827d97be280ffb877abcc4530b01fa90a405c2b5491e29",
+      "sha256": "73b60073c98889478f5f3f72e139de0c1fc7565c8ca1ac68aaee3f0a67ea5e2c",
       "type": "file"
     },
     {
@@ -1236,7 +1242,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "a1fa24ec615238c5403e982a42a3e5699135195e73acb9b9fdff8fda055106a2",
+      "sha256": "077d9b577fb8412b29aae5931bf3bfaf2b1c33d17bc38bf4dc409dd9949da300",
       "type": "file"
     },
     {
@@ -1254,7 +1260,7 @@
     {
       "executable": false,
       "path": "backend/routers/channel_pipeline.py",
-      "sha256": "03a8153fe6dae6481434f2769d11d1e4a5a2a88c5df714d014c41ff67d557587",
+      "sha256": "522da89f9dc79f201209374bda6a3eb90a3aaff0774a02fbcd97ff631d346613",
       "type": "file"
     },
     {
@@ -1368,7 +1374,7 @@
     {
       "executable": false,
       "path": "backend/routers/settings.py",
-      "sha256": "788f69f7275ab43bb738c1dc258e3bf1d10b791d8fd6321e0828eec828a63b4d",
+      "sha256": "51b2e366cf82cba3fbd13c934a3919c01881468f91ca6a13f731030d6b6bb66d",
       "type": "file"
     },
     {
@@ -1386,7 +1392,7 @@
     {
       "executable": false,
       "path": "backend/routers/stream_stats.py",
-      "sha256": "161c0e5b2634b061658042373f75ff58fdc3058fb4f50a217ed6b71d61198f4c",
+      "sha256": "c8ace0a567cba77ec7bad59db3cd6dc919e651f055a7f7a0badd9ba9f8e7c6b6",
       "type": "file"
     },
     {
@@ -1632,7 +1638,7 @@
     {
       "executable": false,
       "path": "backend/smart_sort_evaluator.py",
-      "sha256": "03e9676dd6b6d8133ec019f80c4c6107a4cab6f6ca59ed3e8cb4ce0c72ac9394",
+      "sha256": "f773f6a4c8437f75374d2e7890bc8afc4a4d0233b22c79d898fca6bbccfc5573",
       "type": "file"
     },
     {
@@ -1644,7 +1650,7 @@
     {
       "executable": false,
       "path": "backend/stream_prober.py",
-      "sha256": "d02b547fdd5c7dc4121181712b9b5de73b0466899981901e62cc3bbcbd6d3c00",
+      "sha256": "0dd2ef5b529c43b52db93364ca25bf73e8d0168d010d75d4ba4002bc61417dd7",
       "type": "file"
     },
     {
@@ -1950,7 +1956,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "9495bf032e0073f6079e974a346788f0601bee53e074671d4b81c70f62151aef",
+      "sha256": "6037f40aa3443924ae9b213e56cd1bd4937af48417cf2e6eb75709087a1cfa13",
       "type": "file"
     },
     {
@@ -2778,13 +2784,13 @@
     {
       "executable": false,
       "path": "frontend/src/components/GuideMigrationModal.test.tsx",
-      "sha256": "09063f136b775d2b6cb283bc085534f96c456fefd79b5c3189fccb1a00673715",
+      "sha256": "3d7a000bbfe2b6252513fc605648b416506eb90d9a69d0a20e0ff5a0c00ad53e",
       "type": "file"
     },
     {
       "executable": false,
       "path": "frontend/src/components/GuideMigrationModal.tsx",
-      "sha256": "ae030f15f395edc1546ed369b5ca3bdf4b860e94837dd7dcbf5f92d6cdcb5f41",
+      "sha256": "df768548c24b6143227e36067bfe6840eac8b7803e09b4cf2f2e37424477616a",
       "type": "file"
     },
     {
@@ -3510,7 +3516,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/StreamListItem.tsx",
-      "sha256": "24a9f9e7145a3f3b4588dfe199417ff4f99a7c6376f99818e57ff1201de2527a",
+      "sha256": "d7f532581f68c35c8f28f623e4bc4ccd248a8721b2a8b30a1b9934a850b7ed72",
       "type": "file"
     },
     {
@@ -4686,7 +4692,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/settings/SmartSortPointsStrategy.test.tsx",
-      "sha256": "7076380ef0533a088551ad6b01d4517da4385dba5f73ccb2914131699879029a",
+      "sha256": "db37853ffa770a034af2de91464317c2e05e189414cbc2b4cbe3441bae7b4390",
       "type": "file"
     },
     {
@@ -5112,13 +5118,19 @@
     {
       "executable": false,
       "path": "frontend/src/components/tabs/SettingsTab.resdet.test.tsx",
-      "sha256": "f8e0e693714e2dc6d07524bf7d0ebdcd103243561002364033bca61eab6eca00",
+      "sha256": "153f34f1ffbb3c9b22ebe657a07759837c082d93e9b96bf39766ed855262f59d",
       "type": "file"
     },
     {
       "executable": false,
       "path": "frontend/src/components/tabs/SettingsTab.sectionRail.test.tsx",
       "sha256": "4a1c56c8e4d16c5ba792ba494a032106af72dfdb625f3bf7dc004897beaf0903",
+      "type": "file"
+    },
+    {
+      "executable": false,
+      "path": "frontend/src/components/tabs/SettingsTab.stalled.test.tsx",
+      "sha256": "d9108355fb9461f63b308a65cacddc2e9a17ab00bf643e50b63be3e10a5f3830",
       "type": "file"
     },
     {
@@ -5136,13 +5148,13 @@
     {
       "executable": false,
       "path": "frontend/src/components/tabs/SettingsTab.tsx",
-      "sha256": "a2ccbb4c2d394aea2736282636ed02f9a58e3d5ecfde47a44c6fc3de3e569116",
+      "sha256": "9c818b5af3cc29195d82b0b01bf45c2b6d01b6b4b96bce6f7e107f7a83232378",
       "type": "file"
     },
     {
       "executable": false,
       "path": "frontend/src/components/tabs/SettingsTab.unstable.test.tsx",
-      "sha256": "2ff9913af25a8da467de870e2e7185c50f75ea5f334dc73bed5cb256b08fef26",
+      "sha256": "3e84fbe0d02b1bc43908b8ee136f23ce04a3388bdf752cba0441dfc519543458",
       "type": "file"
     },
     {
@@ -5760,7 +5772,7 @@
     {
       "executable": false,
       "path": "frontend/src/services/api.ts",
-      "sha256": "44f863acb95bd6de24267f67735e9a69c88d9a5df16fc18ea90f3353717789fc",
+      "sha256": "5c940289b68ea7438cd420e664dd4bf733a00a40b359fae51c4143a04ff6a3c4",
       "type": "file"
     },
     {
@@ -5982,7 +5994,7 @@
     {
       "executable": false,
       "path": "frontend/src/types/index.ts",
-      "sha256": "a6a3260df8f4ffe3d285814fc97a3fefabef0f7b4a565cbab3e60e0f6adc0846",
+      "sha256": "42dbda1b2b9bcbb48a99c634cbcfa4255c4287a5ebc2309f6c201172901c4b97",
       "type": "file"
     },
     {
@@ -9189,5 +9201,43 @@
     "previous_manifest_sha256": "2731f4683a10570753f431bf3a8a6184948787a62ea29283fc81f0874887205a",
     "scope": "DBAS logo source classification (enhancedchannelmanager-v4bh6; GH-1061): the logo_source_kind classifier in backend/dbas/importers/logos.py sorts logos as remote, hosted (/data prefix) or source-unavailable, and backup, restore (dry run and apply) and cross-instance sync use it so logos Dispatcharr cannot serve are inventoried but not fetched or recreated, are counted in an informational logos_source_unavailable counter that is not a miss or a degradation, and no longer count as channel-logo reattach misses; the restore summary label and frontend API types match; no migration. Changed and added inventoried files are listed explicitly; backend/tests is not inventoried.",
     "version": "0.18.2-0151"
+  },
+  "stall_detection_and_focus_update": {
+    "added_files": [
+      "backend/alembic/versions/20261203_1300_0064_stream_stalled.py",
+      "frontend/src/components/tabs/SettingsTab.stalled.test.tsx"
+    ],
+    "base_commit": "c6806d294be84b71d886e77089aa71104b479dd5",
+    "beads": [
+      "enhancedchannelmanager-c1r3h",
+      "enhancedchannelmanager-8lqg7",
+      "enhancedchannelmanager-l3und.2"
+    ],
+    "changed_files": {
+      "backend/channel_pipeline_engine.py": "4dcd7304ea933606dc1643a7558e8e866966aab9c8b1caa0f9e4c23033789f48",
+      "backend/config.py": "e2e732629140ffdc84f472f67b1c41e76b545cf3f95212156228c76f6fee1b28",
+      "backend/main.py": "8ed53c2a351d0bf9e13b568eb736e8a5efe2e271045681bfd320cec81a9472f5",
+      "backend/media_bitrate.py": "71a6a080cd8bf23ac7f5cdcd6e7c2740dae4ce14cda16dd35c61707cc8b9e2ba",
+      "backend/models.py": "9722c07d9f8139d96e827d97be280ffb877abcc4530b01fa90a405c2b5491e29",
+      "backend/routers/backup.py": "a1fa24ec615238c5403e982a42a3e5699135195e73acb9b9fdff8fda055106a2",
+      "backend/routers/channel_pipeline.py": "03a8153fe6dae6481434f2769d11d1e4a5a2a88c5df714d014c41ff67d557587",
+      "backend/routers/settings.py": "788f69f7275ab43bb738c1dc258e3bf1d10b791d8fd6321e0828eec828a63b4d",
+      "backend/routers/stream_stats.py": "161c0e5b2634b061658042373f75ff58fdc3058fb4f50a217ed6b71d61198f4c",
+      "backend/smart_sort_evaluator.py": "03e9676dd6b6d8133ec019f80c4c6107a4cab6f6ca59ed3e8cb4ce0c72ac9394",
+      "backend/stream_prober.py": "d02b547fdd5c7dc4121181712b9b5de73b0466899981901e62cc3bbcbd6d3c00",
+      "frontend/package.json": "9495bf032e0073f6079e974a346788f0601bee53e074671d4b81c70f62151aef",
+      "frontend/src/components/GuideMigrationModal.test.tsx": "09063f136b775d2b6cb283bc085534f96c456fefd79b5c3189fccb1a00673715",
+      "frontend/src/components/GuideMigrationModal.tsx": "ae030f15f395edc1546ed369b5ca3bdf4b860e94837dd7dcbf5f92d6cdcb5f41",
+      "frontend/src/components/StreamListItem.tsx": "24a9f9e7145a3f3b4588dfe199417ff4f99a7c6376f99818e57ff1201de2527a",
+      "frontend/src/components/settings/SmartSortPointsStrategy.test.tsx": "7076380ef0533a088551ad6b01d4517da4385dba5f73ccb2914131699879029a",
+      "frontend/src/components/tabs/SettingsTab.resdet.test.tsx": "f8e0e693714e2dc6d07524bf7d0ebdcd103243561002364033bca61eab6eca00",
+      "frontend/src/components/tabs/SettingsTab.tsx": "a2ccbb4c2d394aea2736282636ed02f9a58e3d5ecfde47a44c6fc3de3e569116",
+      "frontend/src/components/tabs/SettingsTab.unstable.test.tsx": "2ff9913af25a8da467de870e2e7185c50f75ea5f334dc73bed5cb256b08fef26",
+      "frontend/src/services/api.ts": "44f863acb95bd6de24267f67735e9a69c88d9a5df16fc18ea90f3353717789fc",
+      "frontend/src/types/index.ts": "a6a3260df8f4ffe3d285814fc97a3fefabef0f7b4a565cbab3e60e0f6adc0846"
+    },
+    "previous_manifest_sha256": "baabc66077dc0f0ce4bf1a8a1fa87c36bb02f1281c87626c733c4cad01f0311b",
+    "scope": "Stalled-stream detection and short-burst bitrate ranking (enhancedchannelmanager-c1r3h; GH-1056) and Guide migration dialog focus (enhancedchannelmanager-8lqg7, enhancedchannelmanager-l3und.2): the bitrate sample in backend/stream_prober.py marks a stream stalled after a burst, stored on the new stream_stats.is_stalled column (migration 0064, down_revision 0063) and exposed by the stream-stats API; Smart Sort gains a stalled health category (Deprioritize Stalled Streams, off by default) and a Stalled Points criterion, and the Channel Pipeline Smart Sort uses the same rules; a short sample that showed a burst or a stall stores no bitrate instead of ranking on ffprobe's figure, while a slow-connect healthy stream keeps a prior measurement; the settings tab has the toggle and the stream list a stalled badge; GuideMigrationModal moves focus in effects instead of requestAnimationFrame. Changed and added inventoried files are listed explicitly; backend/tests is not inventoried.",
+    "version": "0.18.2-0152"
   }
 }

@@ -74,12 +74,24 @@ class BitrateSample:
     seconds from first byte to end of sample: delivery rate, including any
     connect burst, and not a property of the stream. ``media_seconds`` is the
     media span the bitrates were measured over.
+
+    GH-1056: ``short_media`` is True when the bytes carried MPEG-TS video
+    timestamps but less media than the measurement floor, so the stream was
+    timed and found too short to measure; ffprobe's metadata bitrate reads the
+    same short burst and must not stand in for a measurement. ``stalled`` is
+    True when delivery fell so far behind real-time playback during the
+    sample that a player would have run dry (rule in ``stream_prober``).
+    ``burst`` is True when media arrived far faster than real time at some
+    point (``BURST_REALTIME_FACTOR``): ffprobe's metadata read a burst.
     """
 
     video_bps: int | None = None
     total_bps: int | None = None
     download_throughput_bps: int | None = None
     media_seconds: float | None = None
+    short_media: bool = False
+    stalled: bool = False
+    burst: bool = False
 
 
 @dataclass
@@ -157,6 +169,16 @@ class TsMediaBitrateEstimator:
     @property
     def segment_count(self) -> int:
         return len(self._segments)
+
+    @property
+    def timed(self) -> bool:
+        """True once video timestamps were seen and the media clock is still trusted.
+
+        False before the first video timestamp, and after timestamps
+        fragmented past ``MAX_TIMESTAMP_SEGMENTS`` (``media_seconds`` stops
+        advancing then, so it no longer says how much media arrived).
+        """
+        return bool(self._segments) and not self._overflowed
 
     def feed(self, data: bytes) -> None:
         if self._overflowed or not data:

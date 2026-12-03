@@ -21,9 +21,10 @@ def test_defaults_and_saved_custom_order():
     assert settings.playback_reconnect_threshold == 4.0
     assert settings.playback_start_failure_threshold == 2
     assert settings.deprioritize_unstable is False
-    assert settings.failed_stream_sort_order[-1] == "unstable"
+    # "stalled" (GH-1056) follows "unstable" in the default order.
+    assert settings.failed_stream_sort_order[-2:] == ["unstable", "stalled"]
     saved = DispatcharrSettings(failed_stream_sort_order=["low_fps", "failed", "black_screen", "low_bitrate"])
-    assert saved.failed_stream_sort_order == ["low_fps", "failed", "black_screen", "low_bitrate", "unstable"]
+    assert saved.failed_stream_sort_order == ["low_fps", "failed", "black_screen", "low_bitrate", "unstable", "stalled"]
     custom = DispatcharrSettings(failed_stream_sort_order=["unstable", "failed", "black_screen", "low_fps", "low_bitrate"])
     assert custom.failed_stream_sort_order[0] == "unstable"
 

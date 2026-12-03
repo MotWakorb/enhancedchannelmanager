@@ -292,6 +292,52 @@ describe('GuideMigrationModal', { timeout: 20_000 }, () => {
     expect(screen.getByRole('button', { name: 'Apply 0 migrations' })).toBeDisabled();
   });
 
+  it('refocuses Preview migration after expiry even if animation frames fire immediately', async () => {
+    // Deterministic stand-in for a loaded runner: a frame that runs before React
+    // commits would focus the still-disabled button and lose focus to <body>.
+    const rafSpy = vi
+      .spyOn(window, 'requestAnimationFrame')
+      .mockImplementation((callback) => {
+        callback(0);
+        return 0;
+      });
+    try {
+      vi.mocked(api.previewGuideMigration).mockResolvedValue(preview);
+      let rejectApply!: (error: Error) => void;
+      vi.mocked(api.applyGuideMigration).mockImplementation(
+        async () =>
+          await new Promise((_, reject) => {
+            rejectApply = reject;
+          })
+      );
+      render(
+        <GuideMigrationModal
+          isOpen
+          sources={sources}
+          onClose={vi.fn()}
+          onApplied={vi.fn()}
+        />
+      );
+      fireEvent.change(screen.getByLabelText('Target EPG source'), {
+        target: { value: '2' },
+      });
+      fireEvent.click(screen.getByRole('button', { name: 'Preview migration' }));
+      await screen.findByText('News SD', undefined, { timeout: PREVIEW_RENDER_TIMEOUT_MS });
+      fireEvent.click(
+        screen.getByLabelText('Change guide assignments for exactly 1 ready channel.')
+      );
+      fireEvent.click(screen.getByRole('button', { name: 'Apply 1 migration' }));
+      await waitFor(() => expect(api.applyGuideMigration).toHaveBeenCalled());
+      rejectApply(new Error('Preview token expired. Preview again.'));
+      expect(await screen.findByRole('alert', undefined, FIND_OPTIONS)).toHaveClass('error-banner');
+      await waitFor(() =>
+        expect(screen.getByRole('button', { name: 'Preview migration' })).toHaveFocus()
+      );
+    } finally {
+      rafSpy.mockRestore();
+    }
+  });
+
   it('focuses a generic polling error and preserves batch progress', async () => {
     vi.mocked(api.previewGuideMigration).mockResolvedValue(preview);
     vi.mocked(api.applyGuideMigration).mockImplementation(async (_preview, progress) => {

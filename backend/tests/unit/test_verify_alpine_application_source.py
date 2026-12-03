@@ -108,7 +108,7 @@ def test_real_recorded_application_map_retains_date_and_container_adaptations(
     manifest = verifier.load_manifest(
         ROOT / "docker/alpine-native/application-source.json"
     )
-    assert len(manifest["files"]) == 1180
+    assert len(manifest["files"]) == 1182
     assert (
         manifest["baseline_application_commit"]
         == "06cc4bf5a1b9eb1f6ef29f617513d237cda2f531"
@@ -369,6 +369,83 @@ PROBE_ACCURACY_AND_MUTEX_CHANGED_FILES = frozenset(
 )
 
 
+STALL_DETECTION_ADDED_FILES = frozenset(
+    {
+        "backend/alembic/versions/20261203_1300_0064_stream_stalled.py",
+        "frontend/src/components/tabs/SettingsTab.stalled.test.tsx",
+    }
+)
+
+STALL_DETECTION_CHANGED_FILES = frozenset(
+    {
+        *VERSION_TOUCHPOINTS,
+        "backend/channel_pipeline_engine.py",
+        "backend/config.py",
+        "backend/media_bitrate.py",
+        "backend/models.py",
+        "backend/routers/channel_pipeline.py",
+        "backend/routers/settings.py",
+        "backend/routers/stream_stats.py",
+        "backend/smart_sort_evaluator.py",
+        "backend/stream_prober.py",
+        "frontend/src/components/GuideMigrationModal.test.tsx",
+        "frontend/src/components/GuideMigrationModal.tsx",
+        "frontend/src/components/StreamListItem.tsx",
+        "frontend/src/components/settings/SmartSortPointsStrategy.test.tsx",
+        "frontend/src/components/tabs/SettingsTab.resdet.test.tsx",
+        "frontend/src/components/tabs/SettingsTab.tsx",
+        "frontend/src/components/tabs/SettingsTab.unstable.test.tsx",
+        "frontend/src/services/api.ts",
+        "frontend/src/types/index.ts",
+    }
+)
+
+
+def _before_stall_detection(manifest):
+    key = "stall_detection_and_focus_update"
+    update = manifest[key]
+    assert update["base_commit"] == "c6806d294be84b71d886e77089aa71104b479dd5"
+    assert update["beads"] == [
+        "enhancedchannelmanager-c1r3h",
+        "enhancedchannelmanager-8lqg7",
+        "enhancedchannelmanager-l3und.2",
+    ]
+    assert update["version"] == "0.18.2-0152"
+    assert update["previous_manifest_sha256"] == (
+        "baabc66077dc0f0ce4bf1a8a1fa87c36bb02f1281c87626c733c4cad01f0311b"
+    )
+    assert set(update["added_files"]) == STALL_DETECTION_ADDED_FILES
+    assert set(update["changed_files"]) == STALL_DETECTION_CHANGED_FILES
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        if row["path"] in update["added_files"]:
+            continue
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1180
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_stall_detection_update_preserves_exact_prior_manifest(verifier):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_stall_detection(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert (
+        result["stall_detection_and_focus_update"]
+        == manifest["stall_detection_and_focus_update"]
+    )
+
+
 DBAS_RELATIVE_LOGO_CHANGED_FILES = frozenset(
     {
         *VERSION_TOUCHPOINTS,
@@ -386,6 +463,7 @@ DBAS_RELATIVE_LOGO_CHANGED_FILES = frozenset(
 
 
 def _before_dbas_relative_logo_urls(manifest):
+    manifest = _before_stall_detection(manifest)
     key = "dbas_relative_logo_urls_update"
     update = manifest[key]
     assert update["base_commit"] == "6da3549ce11d1b23978b2a3598461cfc6ae34c02"
