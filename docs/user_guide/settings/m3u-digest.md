@@ -43,7 +43,10 @@ streams, rather than listing everything you don't want.
      `^(News|Weather)$` for exactly those two groups.
    - **Stream Include Patterns** for stream names to report in any group,
      for example `ESPN` or `Premier League`.
-3. Save.
+3. Or, to pick groups from a list instead of typing patterns, select
+   **Browse groups** next to **Group Include Patterns** (see
+   [Pick groups from a list](#pick-groups-from-a-list)).
+4. Save.
 
 **Result:** Future digests report only changes that match an include
 pattern:
@@ -84,6 +87,29 @@ digests. Change history is still logged for every account regardless of
 this setting. Exclude patterns only scope what gets emailed or posted to
 Discord or a webhook. They are applied after any include patterns, and an
 exclusion always wins.
+
+### Pick groups from a list
+
+**Browse groups** sits next to the **Group Include Patterns** and **Group
+Exclude Patterns** inputs.
+
+1. Select **Browse groups**. A dialog lists the M3U groups ECM has recorded,
+   with the account each belongs to.
+2. Type in **Search groups** to narrow the list (ECM searches all recorded
+   groups, not just the ones on screen). With more than one account, use
+   **Account** to show one account's groups. Select **Load more** for the next
+   page.
+3. Tick a group to add it to the list you opened the dialog from. ECM adds an
+   exact-match pattern, such as `^US: News \(HD\) \[\+1\]$` for the group
+   `US: News (HD) [+1]`: the name is anchored to the whole group name and any
+   special characters are escaped.
+4. Select **Done**. Save to keep the changes.
+
+Groups already matched by an exact pattern in that list show ticked and cannot
+be added twice. Remove a pattern with its **x** button, as for any other
+pattern. The list shows groups recorded when M3U changes were detected; if it
+says "No recorded groups yet", run an M3U refresh and try again once changes
+have been detected. You can still type any regex pattern by hand.
 
 ### Scope the digest to specific M3U accounts
 

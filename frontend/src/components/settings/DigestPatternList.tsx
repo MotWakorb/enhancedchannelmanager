@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { DigestGroupPickerModal } from './DigestGroupPickerModal';
 
 /**
  * An editable list of regex patterns for the M3U digest settings (GH #1069,
@@ -22,12 +23,19 @@ interface DigestPatternListProps {
   removeLabel: string;
   emptyText: string;
   placeholder: string;
+  /**
+   * Adds a "Browse groups" button that picks recorded M3U groups and adds an
+   * exact-match pattern for each (bead enhancedchannelmanager-jdqpf). Only for
+   * group lists. `accountNames` maps M3U account id to display name.
+   */
+  groupPicker?: { accountNames: Record<number, string> };
 }
 
 export function DigestPatternList({
-  label, description, patterns, onChange, onInvalid, addLabel, removeLabel, emptyText, placeholder,
+  label, description, patterns, onChange, onInvalid, addLabel, removeLabel, emptyText, placeholder, groupPicker,
 }: DigestPatternListProps) {
   const [draft, setDraft] = useState('');
+  const [pickerOpen, setPickerOpen] = useState(false);
   const current = patterns ?? [];
 
   const add = () => {
@@ -87,7 +95,28 @@ export function DigestPatternList({
           <span className="material-icons" aria-hidden="true">add</span>
           Add
         </button>
+        {groupPicker && (
+          <button
+            className="btn-secondary"
+            aria-label={`Browse groups for ${label.toLowerCase()}`}
+            onClick={() => setPickerOpen(true)}
+          >
+            <span className="material-icons" aria-hidden="true">list</span>
+            Browse groups
+          </button>
+        )}
       </div>
+      {groupPicker && pickerOpen && (
+        <DigestGroupPickerModal
+          title={`Pick groups: ${label}`}
+          patterns={current}
+          accountNames={groupPicker.accountNames}
+          onAdd={(pattern) => {
+            if (!current.includes(pattern)) onChange([...current, pattern]);
+          }}
+          onClose={() => setPickerOpen(false)}
+        />
+      )}
     </div>
   );
 }
