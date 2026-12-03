@@ -18,7 +18,13 @@ The screenshot predates the optional resdet and capacity-wait controls described
 1. Go to **Settings → Maintenance**.
 2. Under **Stream Probing**, adjust the fields you need: **Probe timeout**,
    **Max concurrent probes** (a global ceiling; ECM adjusts down to available
-   profile capacity), **Capacity wait timeout (seconds)** (default five
+   profile capacity. A Stream Probe run, a bulk probe and a Black Screen Scan
+   also keep at most 10 streams in progress at once, including streams still
+   waiting for a free provider connection, so a setting above 10 plays at most
+   10 streams in those runs; with several M3U accounts one account gets at most
+   5 of those places, and in a Stream Probe or bulk probe the last account
+   with streams left gets its full setting back),
+   **Capacity wait timeout (seconds)** (default five
    minutes), **Profile distribution strategy**, and whether to **Refresh M3Us before probing** or run
    **Black screen detection**. Enable **Use resdet for resolution detection**
    if you want ECM to estimate the source resolution before upscaling instead
@@ -30,7 +36,25 @@ The screenshot predates the optional resdet and capacity-wait controls described
 
 **Result:** The next probe run uses the updated settings. **Reflect stream
 stats to Dispatcharr**, if enabled, also pushes resolution/codec/fps/bitrate
-back to Dispatcharr after each successful probe.
+back to Dispatcharr after each successful probe, together with the stream's
+health for tools that read it (Dispatcharr stream-ordering rules, Teamarr):
+
+- `alive: true` after every successful probe.
+- `alive: false` once a stream's failed probes in a row reach the **Strike
+  threshold**. One failure alone writes nothing. With the strike rule off (0),
+  ECM never marks a stream dead. Lowering the threshold or setting it to 0 does
+  not undo an `alive: false` already written; only a successful probe does.
+  Failures caused by ECM or Dispatcharr rather than the stream (ECM's URL
+  policy, a failed Dispatcharr settings read, resolution detection) never mark
+  it dead.
+- `blank_detected: true` or `false` when black screen detection (during a probe
+  or from the **Black Screen Scan** task) gives a clear answer. An unclear
+  result leaves the previous value.
+
+Skipped, deferred and cancelled probes write nothing. Failure and Black Screen
+Scan writes happen only when a value changes; a successful probe still updates
+its stats every time, as before. Keys Dispatcharr set itself are kept. Field details are in
+`docs/dispatcharr_api.md` → *Stream stats push*.
 
 ECM checks current provider connections plus its own active probes, and can use
 an eligible secondary profile with independent login capacity when the default

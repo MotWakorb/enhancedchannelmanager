@@ -5515,7 +5515,9 @@ export function SettingsTab({ onSaved, onThemeChange, channelProfiles = [], onPr
               </label>
               <span className="form-description">
                 After each successful probe, push resolution, codec, fps, and bitrate back to
-                Dispatcharr so its UI shows them without needing playback. Existing keys set by
+                Dispatcharr so its UI shows them without needing playback. Also records stream
+                health for stream-ordering rules: alive (false once failures reach the strike
+                threshold) and blank_detected (from black screen detection). Existing keys set by
                 Dispatcharr are preserved.
               </span>
             </div>

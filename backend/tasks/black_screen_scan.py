@@ -12,6 +12,7 @@ from typing import Optional
 
 from database import get_session
 from log_utils import redact_exception, stored_exception_text
+from stream_prober import PROBE_MAX_IN_FLIGHT
 from models import StreamStats
 from task_scheduler import TaskScheduler, TaskResult, ScheduleConfig, ScheduleType
 from task_registry import register_task
@@ -23,8 +24,9 @@ logger = logging.getLogger(__name__)
 # and half the shared Dispatcharr client's 20 connections, so admission reads
 # leave room for the rest of ECM. When several accounts are scanned, one
 # account gets at most half of it (run_account_queues); a single-account scan
-# uses the full max_concurrent.
-SCAN_MAX_IN_FLIGHT = 10
+# uses the full max_concurrent. The same cap as probe-all and bulk probe, which
+# share the prober run claim with the scan (stream_prober.PROBE_MAX_IN_FLIGHT).
+SCAN_MAX_IN_FLIGHT = PROBE_MAX_IN_FLIGHT
 
 
 @register_task
@@ -278,6 +280,10 @@ class BlackScreenScanTask(TaskScheduler):
                                 db.commit()
                         finally:
                             db.close()
+                        # GH-1062: mirror the definitive result into Dispatcharr's
+                        # stream_stats as blank_detected (opt-in, change-only,
+                        # never raises). Indeterminate results never reach here.
+                        await prober.push_blank_detected_to_dispatcharr(stream_id, is_black)
 
                         if is_black:
                             black_count += 1
