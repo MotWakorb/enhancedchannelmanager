@@ -100,12 +100,16 @@ class ProbeCapacityError(RuntimeError):
     """Admission refused; messages are fixed text, not upstream diagnostics."""
 
     def __init__(self, message: str, *, retryable: bool = False, provider_scoped: bool = False,
-                 wait_expired: bool = False):
+                 wait_expired: bool = False, pacing: bool = False):
         super().__init__(message)
         self.retryable = retryable
         # The provider account itself is busy (connections held by others,
         # rate-limit backoff, ramp), not an ECM-local limit or a failed read.
         self.provider_scoped = provider_scoped
+        # Provider-scoped, but from ECM's own per-provider pacing (probe ramp,
+        # overload backoff) rather than viewers: a shortened provider wait
+        # never cuts it off (see _wait_for_probe_capacity).
+        self.pacing = pacing
         # True when the wait ran out while the provider account was busy.
         self.wait_expired = wait_expired
 
@@ -1802,8 +1806,9 @@ class StreamProber:
         ``provider_wait_timeout`` (None: same as the wait) is a shorter budget
         for provider-scoped refusals only (``ProbeCapacityError.provider_scoped``):
         0 refuses at the first one, while ECM-local limits (global probe
-        capacity, a caller's media semaphore, own reservations) and failed
-        reads still wait out the full budget. The final refusal carries
+        capacity, a caller's media semaphore, own reservations), ECM's own
+        per-provider pacing (``pacing``: probe ramp, overload backoff) and
+        failed reads still wait out the full budget. The final refusal carries
         ``wait_expired`` only when the last refusal was provider-scoped.
         """
         wait = self.probe_capacity_wait_timeout if wait_timeout is None else wait_timeout
@@ -1841,7 +1846,10 @@ class StreamProber:
                     raise
                 reason = str(exc)  # stored-exception-text: ProbeCapacityError messages are fixed text, not upstream diagnostics
                 provider_busy = exc.provider_scoped
-                if provider_busy and provider_deadline is not None and self._capacity_now() >= provider_deadline:
+                # The shortened provider wait is for viewers; ECM's own pacing
+                # (ramp, overload backoff) keeps the full budget (0tse9 M1).
+                if (provider_busy and not exc.pacing and provider_deadline is not None
+                        and self._capacity_now() >= provider_deadline):
                     raise ProbeCapacityError(reason, provider_scoped=True, wait_expired=True) from None
             except Exception:  # Control-plane errors never authorize media.
                 reason = "Probe skipped: account capacity or live status could not be verified"
@@ -2040,10 +2048,12 @@ class StreamProber:
                 raise ProbeCapacityError("Probe skipped: tuner capacity is full", retryable=True,
                                          provider_scoped=account_active > 0)
             if self._is_account_held(account_id):
-                raise ProbeCapacityError(PROBE_BACKOFF_REASON, retryable=True, provider_scoped=True)
+                raise ProbeCapacityError(PROBE_BACKOFF_REASON, retryable=True, provider_scoped=True,
+                                         pacing=True)
             if (account_id in self._account_ramp_state
                     and local_account >= self._get_account_ramp_limit(account_id, 0, 0)):
-                raise ProbeCapacityError(PROBE_RAMP_FULL_REASON, retryable=True, provider_scoped=True)
+                raise ProbeCapacityError(PROBE_RAMP_FULL_REASON, retryable=True, provider_scoped=True,
+                                         pacing=True)
 
             profiles = sorted((p for p in account["profiles"] if p["is_active"]),
                               key=lambda p: (not p["is_default"], p["id"]))

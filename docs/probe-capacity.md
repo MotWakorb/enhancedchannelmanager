@@ -30,9 +30,15 @@ concurrent probes** above 10 those runs therefore measure at most 10 streams at
 once. Once an account's capacity wait expires on viewer-held connections, these
 runs defer its remaining streams at the first provider refusal; for probe-all
 and bulk probe, an expiry on the probe ramp or overload backoff does not count.
+After marking, only viewer or tuner refusals defer early; ramp and backoff
+refusals (`ProbeCapacityError.pacing`) keep the full wait in every run.
 ECM-local refusals (global media limit, a caller's media semaphore) are checked
 under the admission lock before the account and live-status reads; each attempt
-still refreshes the stream first.
+still refreshes the stream first. So a stream that will always be refused
+(shared server group, missing or inactive account, unprovable route) may first
+wait for a free local slot and, if local capacity stays full for the whole
+window, is reported as "global probe capacity is full" instead of its real
+reason.
 
 ## Profiles and limits
 

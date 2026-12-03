@@ -362,9 +362,63 @@ async def test_ramp_wait_expiry_never_marks_an_account_saturated(run_env, monkey
 
     await asyncio.wait_for(_probe_all(prober), 30)
 
-    ramp = [c for c in state["calls"] if "ramp" in (c["reason"] or "")]
+    ramp = [c for c in state["calls"] if c["reason"] == stream_prober.PROBE_RAMP_FULL_REASON]
     assert ramp and all(c["expired"] for c in ramp)  # waits did run out on the ramp
     assert not any(call["fast"] for call in state["calls"])
+    _assert_released(prober)
+
+
+@pytest.mark.parametrize("kind", RUNS)
+async def test_backoff_wait_expiry_never_marks_an_account_saturated(run_env, monkeypatch, kind):
+    """Overload backoff is ECM pacing too (review L3)."""
+    prober, state, load = run_env
+    streams = load(6, (11,))
+    monkeypatch.setattr(stream_prober, "asyncio", asyncio)
+    prober.probe_capacity_wait_timeout = 0.3
+    # The account stays in its overload hold for the whole run.
+    monkeypatch.setattr(prober, "_is_account_held", lambda account_id: True)
+
+    await asyncio.wait_for(_run(prober, streams, kind), 30)
+
+    backoff = [c for c in state["calls"] if c["reason"] == stream_prober.PROBE_BACKOFF_REASON]
+    assert len(backoff) == 6 and all(c["expired"] for c in backoff)
+    assert not any(call["fast"] for call in state["calls"])
+    _assert_released(prober)
+
+
+async def test_marked_account_is_not_deferred_by_ramp_after_the_viewer_leaves(run_env, monkeypatch):
+    """Review M1: the fast path drops the provider wait, never ECM's own pacing wait.
+
+    A viewer holds the 1-connection account for the first window, marking it.
+    The viewer then leaves; the remaining streams are refused by the probe
+    ramp (starting at RAMP_INITIAL_LIMIT) while they take turns, and must wait
+    for it instead of being deferred at their first ramp refusal.
+    """
+    prober, state, load = run_env
+    prober.max_concurrent_probes = 8
+    load(20, (11,))
+    _saturate(prober, 11, monkeypatch=monkeypatch, wait=0.5)
+    record = prober.probe_stream
+
+    async def leave_after_first_expiry(stream_id, *args, **kwargs):
+        result = await record(stream_id, *args, **kwargs)
+        if result.get("capacity_wait_expired") and prober.client.get_channel_stats.return_value["count"]:
+            prober.client.get_channel_stats.return_value = {"channels": [], "count": 0}
+            prober.probe_capacity_wait_timeout = 30  # the viewer is gone; normal waits
+        return result
+
+    prober.probe_stream = leave_after_first_expiry
+
+    result = await asyncio.wait_for(_probe_all(prober), 60)
+
+    assert any(c["expired"] and "profile capacity is full" in c["reason"] for c in state["calls"])
+    fast = [c for c in state["calls"] if c["fast"]]
+    assert len(fast) >= 10, "the account was marked saturated for the rest of its streams"
+    # Before the fix most of these were deferred with the ramp reason.
+    assert not any(c["skipped"] for c in fast), [c["reason"] for c in fast if c["skipped"]]
+    skipped = sum(c["skipped"] for c in state["calls"])
+    assert state["measured"][11] == 20 - skipped
+    assert result["status"] == "deferred"  # the streams waited out under the viewer
     _assert_released(prober)
 
 
