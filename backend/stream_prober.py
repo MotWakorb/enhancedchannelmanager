@@ -33,6 +33,7 @@ from security.stream_outbound import (
 )
 
 from database import get_session
+import hls_playlist
 from media_bitrate import BitrateSample, TsMediaBitrateEstimator
 from models import StreamStats
 from resdet_lock import RESDET_PIPELINE_LOCK_PATH, ResdetLockError, ResdetPipelineLock
@@ -140,6 +141,41 @@ def operator_safe_detail(exc: BaseException) -> Optional[str]:
     return None
 
 
+def _served_url(response, requested: str) -> str:
+    """The URL a response was served from after redirects (relative URIs resolve against it)."""
+    extensions = getattr(response, "extensions", None) or {}
+    return str(extensions.get("ssrf_logical_url", requested))
+
+
+def _keep_playlist_bytes(kept: bytearray | None, chunk: bytes) -> bytearray | None:
+    """Keep a bitrate-sample body while it may still be an HLS playlist.
+
+    None once the body cannot be one (it does not start ``#EXTM3U``, which a
+    TS stream rules out on its first chunk) or is larger than
+    ``hls_playlist.MAX_PLAYLIST_BYTES``.
+    """
+    if kept is None:
+        return None
+    kept += chunk
+    if len(kept) > hls_playlist.MAX_PLAYLIST_BYTES:
+        return None
+    head = bytes(kept[:64]).removeprefix(b"\xef\xbb\xbf").lstrip()
+    if len(head) >= len(b"#EXTM3U") and not head.startswith(b"#EXTM3U"):
+        return None
+    return kept
+
+
+def _log_hls_request_failure(what: str, exc: BaseException) -> None:
+    """Log an HLS request failure without the URL (only ECM's own guard text)."""
+    detail = operator_safe_detail(exc)
+    if isinstance(exc, httpx.HTTPStatusError):
+        detail = f"HTTP {exc.response.status_code}"
+    if detail is not None:
+        logger.warning("[STREAM-PROBE] HLS %s request failed (%s): %s", what, type(exc).__name__, detail)
+    else:
+        logger.warning("[STREAM-PROBE] HLS %s request failed (%s)", what, type(exc).__name__)
+
+
 # Default configuration
 DEFAULT_PROBE_TIMEOUT = 30  # seconds
 BITRATE_SAMPLE_DURATION = 8  # seconds to sample stream for bitrate measurement
@@ -149,6 +185,11 @@ BITRATE_SAMPLE_DURATION = 8  # seconds to sample stream for bitrate measurement
 MIN_BITRATE_MEDIA_SECONDS = 5.0
 # Shortest first-byte-to-end window for which download throughput is reported.
 MIN_THROUGHPUT_WINDOW_SECONDS = 0.5
+# Bead 0m06f.6.8: HLS segment sampling stops between chunks at the same
+# deadline as a TS sample (bitrate_sample_duration after the request started).
+# A server that stalls mid-chunk is cut off this long after that deadline, in
+# real time, matching the TS read-timeout slack.
+HLS_DEADLINE_GRACE_SECONDS = 5.0
 
 # Restrict ffprobe/ffmpeg to safe network protocols only — blocks file://, data://,
 # concat:, subfile:, etc. URLs fed to these invocations come from Dispatcharr stream
@@ -2183,6 +2224,9 @@ class StreamProber:
         on time with whatever media arrived. Wall-clock delivery rate is kept
         only as ``download_throughput_bps``.
 
+        An HLS playlist body is measured from its segments instead
+        (``_measure_hls_bitrate``, bead 0m06f.6.8), within the same deadline.
+
         Returns None if the request fails; otherwise a sample whose media
         fields are None when the bytes carried no usable MPEG-TS timestamps.
         """
@@ -2194,6 +2238,10 @@ class StreamProber:
             clock = self._bitrate_clock
             started = clock()
             first_byte_at = None
+            # The body, kept only while it may be an HLS playlist (bounded).
+            playlist: bytearray | None = bytearray()
+            playlist_url = url
+            body_complete = False
 
             # Stream download with timeout (all four parameters required by httpx.Timeout)
             timeout = httpx.Timeout(
@@ -2206,13 +2254,9 @@ class StreamProber:
             if user_agent is None:
                 user_agent = await StreamUserAgentResolver(self.client).resolve()
             headers = {"User-Agent": user_agent}
-            async with stream_request(
-                url,
-                timeout=timeout,
-                headers=headers,
-                scheme_downgrade=PROBE_SCHEME_DOWNGRADE,
-            ) as response:
+            async with self._bitrate_request(url, headers=headers, timeout=timeout) as response:
                 response.raise_for_status()
+                playlist_url = _served_url(response, url)
 
                 async for chunk in response.aiter_bytes(chunk_size=65536):  # 64KB chunks
                     now = clock()
@@ -2220,11 +2264,14 @@ class StreamProber:
                         first_byte_at = now
                     bytes_received += len(chunk)
                     estimator.feed(chunk)
+                    playlist = _keep_playlist_bytes(playlist, chunk)
                     if (
                         estimator.media_seconds >= self.bitrate_sample_duration
                         or now - started >= self.bitrate_sample_duration
                     ):
                         break
+                else:
+                    body_complete = True
 
             finished = clock()
             media = estimator.result(
@@ -2239,6 +2286,16 @@ class StreamProber:
                 download_throughput_bps=throughput,
                 media_seconds=media.media_seconds if media else None,
             )
+            if (
+                media is None
+                and body_complete
+                and playlist is not None
+                and hls_playlist.is_playlist(playlist)
+            ):
+                return await self._measure_hls_bitrate(
+                    bytes(playlist), playlist_url, headers=headers, timeout=timeout,
+                    deadline=started + self.bitrate_sample_duration, fallback=sample,
+                )
             if media:
                 logger.info(
                     "[STREAM-PROBE] Measured media bitrate over %.2fs of media "
@@ -2279,6 +2336,158 @@ class StreamProber:
                     type(e).__name__,
                 )
             return None
+
+    @staticmethod
+    def _bitrate_request(url: str, *, headers: dict, timeout: httpx.Timeout):
+        """The bitrate sample's one outbound GET: the stream URL, an HLS
+        variant playlist, and each HLS segment all use it, so every request
+        gets the same SSRF validation, DNS pinning, redirect cap and probe
+        scheme-downgrade policy as the stream URL itself."""
+        return stream_request(
+            url,
+            timeout=timeout,
+            headers=headers,
+            scheme_downgrade=PROBE_SCHEME_DOWNGRADE,
+        )
+
+    async def _read_hls_playlist(
+        self, url: str, *, headers: dict, timeout: httpx.Timeout
+    ) -> tuple[bytes, str]:
+        """Read one playlist, refusing it past ``hls_playlist.MAX_PLAYLIST_BYTES``."""
+        async with self._bitrate_request(url, headers=headers, timeout=timeout) as response:
+            response.raise_for_status()
+            served = _served_url(response, url)
+            body = bytearray()
+            async for chunk in response.aiter_bytes(chunk_size=65536):
+                body += chunk
+                if len(body) > hls_playlist.MAX_PLAYLIST_BYTES:
+                    raise hls_playlist.HlsUnmeasurable("HLS playlist exceeds the size limit")
+        return bytes(body), served
+
+    async def _measure_hls_bitrate(
+        self,
+        playlist: bytes,
+        playlist_url: str,
+        *,
+        headers: dict,
+        timeout: httpx.Timeout,
+        deadline: float,
+        fallback: BitrateSample,
+    ) -> Optional[BitrateSample]:
+        """Measure an HLS stream's media-time bitrate from a bounded run of segments.
+
+        Bead 0m06f.6.8. ``playlist`` is the body already read from the stream
+        URL and ``playlist_url`` the URL it was served from after redirects.
+        A master playlist is followed once, to its first listed variant. The
+        segments ``hls_playlist.choose_segments`` picks are fetched one at a
+        time (never two connections at once, so the probe's one-connection
+        reservation still holds) and fed to the TS estimator, which measures
+        bytes over the video DTS span exactly as for a TS stream.
+
+        Bounds: at most ``hls_playlist.MAX_SAMPLE_SEGMENTS`` segments and
+        ``hls_playlist.MAX_SAMPLE_BYTES`` segment bytes; stops between chunks
+        once ``bitrate_sample_duration`` seconds of media arrived or at
+        ``deadline`` (the TS sample's deadline); a stalled server is cut off
+        ``HLS_DEADLINE_GRACE_SECONDS`` after it. Task cancellation propagates
+        and closes the open segment.
+
+        Returns the measured sample. Returns ``fallback`` (the playlist-only
+        sample, whose media fields are None, so the declared peak stays) when
+        the playlist cannot be sampled, the segments carry no usable MPEG-TS
+        timestamps, or anything unexpected fails. Returns None when a variant
+        or segment request failed before enough media arrived: like a refused
+        TS request, that says nothing new about the stream, so a previous
+        measurement is kept (review P-2).
+        """
+        clock = self._bitrate_clock
+        target = self.bitrate_sample_duration
+        estimator = TsMediaBitrateEstimator()
+        segment_bytes = 0
+        first_byte_at = None
+        request_failed = False
+        fetched = 0
+
+        def done(now: float) -> bool:
+            return (
+                estimator.media_seconds >= target
+                or now >= deadline
+                or segment_bytes >= hls_playlist.MAX_SAMPLE_BYTES
+            )
+
+        try:
+            remaining = deadline - clock()
+            if remaining <= 0:
+                raise hls_playlist.HlsUnmeasurable("no time left in the bitrate sample")
+            async with asyncio.timeout(remaining + HLS_DEADLINE_GRACE_SECONDS):
+                parsed = hls_playlist.parse_playlist(playlist, playlist_url)
+                if isinstance(parsed, hls_playlist.MasterPlaylist):
+                    body, served = await self._read_hls_playlist(
+                        hls_playlist.choose_variant(parsed), headers=headers, timeout=timeout,
+                    )
+                    parsed = hls_playlist.parse_playlist(body, served)
+                    if not isinstance(parsed, hls_playlist.MediaPlaylist):
+                        raise hls_playlist.HlsUnmeasurable("HLS variant is itself a master playlist")
+                segments = hls_playlist.choose_segments(
+                    parsed, target_seconds=target, max_segments=hls_playlist.MAX_SAMPLE_SEGMENTS,
+                )
+                for segment in segments:
+                    if done(clock()):
+                        break
+                    fetched += 1
+                    try:
+                        async with self._bitrate_request(
+                            segment.uri, headers=headers, timeout=timeout,
+                        ) as response:
+                            response.raise_for_status()
+                            async for chunk in response.aiter_bytes(chunk_size=65536):
+                                now = clock()
+                                if first_byte_at is None:
+                                    first_byte_at = now
+                                segment_bytes += len(chunk)
+                                estimator.feed(chunk)
+                                if done(now):
+                                    break
+                    except (httpx.HTTPError, SSRFError) as exc:
+                        request_failed = True
+                        _log_hls_request_failure("segment", exc)
+                        break
+        except TimeoutError:
+            logger.info("[STREAM-PROBE] HLS segment sample reached its time limit")
+        except hls_playlist.HlsUnmeasurable as exc:
+            # Fixed text written in hls_playlist, never a URI.
+            logger.info("[STREAM-PROBE] HLS bitrate not measured: %s", exc.reason)
+            return fallback
+        except (httpx.HTTPError, SSRFError) as exc:
+            _log_hls_request_failure("variant playlist", exc)
+            return None
+        except Exception as exc:  # noqa: BLE001 - HLS sampling must never fail the probe
+            logger.warning("[STREAM-PROBE] HLS bitrate sampling failed (%s)", type(exc).__name__)
+            return fallback
+
+        finished = clock()
+        media = estimator.result(min_media_seconds=min(MIN_BITRATE_MEDIA_SECONDS, target))
+        if media is None:
+            logger.info(
+                "[STREAM-PROBE] No media-time bitrate from HLS segments (%d bytes, "
+                "%.2fs of media)", segment_bytes, estimator.media_seconds,
+            )
+            return None if request_failed else fallback
+        throughput = None
+        if first_byte_at is not None and finished - first_byte_at >= MIN_THROUGHPUT_WINDOW_SECONDS:
+            throughput = int(segment_bytes * 8 / (finished - first_byte_at))
+        logger.info(
+            "[STREAM-PROBE] Measured HLS media bitrate over %.2fs of media "
+            "(%d segment(s) fetched, keyframe-aligned=%s): video %d bps, total %d bps; "
+            "download throughput %s bps",
+            media.media_seconds, fetched, media.keyframe_aligned,
+            media.video_bps, media.total_bps, throughput,
+        )
+        return BitrateSample(
+            video_bps=media.video_bps,
+            total_bps=media.total_bps,
+            download_throughput_bps=throughput,
+            media_seconds=media.media_seconds,
+        )
 
     # YAVG brightness threshold for dark/black screen detection.
     # In YUV TV range, 16 = pure black. Real content typically YAVG > 40.
