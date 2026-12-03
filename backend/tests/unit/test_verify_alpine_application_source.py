@@ -379,6 +379,60 @@ BACKUP_LOGO_COLLISION_CHANGED_FILES = frozenset(
 )
 
 
+ECM_SIDE_PROBE_ERRORS_CHANGED_FILES = frozenset(
+    {
+        *VERSION_TOUCHPOINTS,
+        "backend/models.py",
+        "backend/security/ssrf.py",
+        "backend/stream_prober.py",
+        "backend/tasks/failed_stream_reprobe.py",
+        "frontend/src/components/ChannelsPane.css",
+        "frontend/src/components/StreamListItem.test.tsx",
+        "frontend/src/components/StreamListItem.tsx",
+        "frontend/src/types/index.ts",
+    }
+)
+
+
+def _before_ecm_side_probe_errors(manifest):
+    key = "ecm_side_probe_errors_update"
+    update = manifest[key]
+    assert update["base_commit"] == "ad6be1dde4215db76be0dcead8038b6eb3530c3c"
+    assert update["beads"] == ["enhancedchannelmanager-q7yir"]
+    assert update["version"] == "0.18.2-0156"
+    assert update["previous_manifest_sha256"] == (
+        "3969feba71fd343f28d5c78b8fcb6e45779e5b09b09e6571641e5a8aee640e42"
+    )
+    assert update["added_files"] == []
+    assert set(update["changed_files"]) == ECM_SIDE_PROBE_ERRORS_CHANGED_FILES
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1182
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_ecm_side_probe_errors_update_preserves_exact_prior_manifest(verifier):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_ecm_side_probe_errors(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert (
+        result["ecm_side_probe_errors_update"]
+        == manifest["ecm_side_probe_errors_update"]
+    )
+
+
 RESTORE_LOGO_MATCH_CHANGED_FILES = frozenset(
     {
         *VERSION_TOUCHPOINTS,
@@ -394,6 +448,7 @@ RESTORE_LOGO_MATCH_CHANGED_FILES = frozenset(
 
 
 def _before_restore_logo_match(manifest):
+    manifest = _before_ecm_side_probe_errors(manifest)
     key = "restore_logo_match_ambiguity_update"
     update = manifest[key]
     assert update["base_commit"] == "fa7f9f90c049c74b7e4a7cd890fa425410534cd1"
