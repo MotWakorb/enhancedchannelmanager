@@ -49,18 +49,27 @@ def _ecm_side_errors():
 
     return [
         SSRFError("Blocked by ECM outbound policy"),
-        DNSResolutionError(),
+        # EAI_AGAIN after the outbound DNS retries: the resolver, not the stream.
+        DNSResolutionError(transient=True),
         StreamUserAgentError("Dispatcharr stream settings unavailable"),
         ResolutionDetectionError("resdet resolution detection timed out"),
     ]
 
 
 def _stream_failures():
+    from security.ssrf import DNSResolutionError
+
     return [
         asyncio.TimeoutError(),
         ProbeNetworkRouteError("Provider connection failed"),
         RuntimeError("ffprobe failed: [REDACTED diagnostic]"),
+        # NXDOMAIN / no records: the provider's host is gone (expired or
+        # rotated domain), which is evidence about the stream.
+        DNSResolutionError(transient=False),
     ]
+
+
+STREAM_FAILURE_IDS = ["timeout", "network_route", "ffprobe", "dns_permanent"]
 
 
 def _settings():
@@ -211,7 +220,7 @@ async def test_resdet_failure_after_ffprobe_success_keeps_prior_data_and_strikes
     prober._measure_stream_bitrate.assert_not_awaited()
 
 
-@pytest.mark.parametrize("error", _stream_failures(), ids=["timeout", "network_route", "ffprobe"])
+@pytest.mark.parametrize("error", _stream_failures(), ids=STREAM_FAILURE_IDS)
 async def test_stream_failures_still_count_and_strike(db, error):
     _seed(db, status="success", failures=THRESHOLD - 1)
     client = AsyncMock()
@@ -266,8 +275,8 @@ async def test_stats_summary_counts_ecm_side_errors_separately(db):
 
 
 async def test_status_mapping_is_by_exception_origin():
-    """Membership is the existing GH-1062 tuple; nothing else becomes 'error'."""
+    """The GH-1062 tuple, except a permanent DNS failure, which is evidence."""
     for error in _ecm_side_errors():
-        assert isinstance(error, stream_prober_module.PROBE_NON_STREAM_EVIDENCE_ERRORS)
+        assert not stream_prober_module.is_probe_stream_evidence(error)
     for error in _stream_failures():
-        assert not isinstance(error, stream_prober_module.PROBE_NON_STREAM_EVIDENCE_ERRORS)
+        assert stream_prober_module.is_probe_stream_evidence(error)

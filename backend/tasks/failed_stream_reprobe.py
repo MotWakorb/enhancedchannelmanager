@@ -13,6 +13,7 @@ from typing import Optional
 from database import get_session
 from log_utils import redact_exception, stored_exception_text
 from models import StreamStats
+from stream_prober import PROBE_ECM_ERROR_STATUS
 from task_scheduler import TaskScheduler, TaskResult, ScheduleConfig, ScheduleType
 from task_registry import register_task
 
@@ -102,7 +103,7 @@ class FailedStreamReprobeTask(TaskScheduler):
         session = get_session()
         try:
             failed_stats = session.query(StreamStats).filter(
-                StreamStats.probe_status.in_(["failed", "timeout", "error"])
+                StreamStats.probe_status.in_(["failed", "timeout", PROBE_ECM_ERROR_STATUS])
             ).all()
             failed_ids = [s.stream_id for s in failed_stats]
         finally:

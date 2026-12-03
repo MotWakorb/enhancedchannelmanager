@@ -84,7 +84,8 @@ class ResolutionDetectionError(RuntimeError):
 # outbound URL policy (SSRFError, including its DNSResolutionError subclass), a
 # failed or malformed Dispatcharr settings/UA/stream read
 # (StreamUserAgentError), and resdet failing after ffprobe already succeeded
-# (ResolutionDetectionError). Matched by isinstance. They are saved as
+# (ResolutionDetectionError). Matched by isinstance, through
+# is_probe_stream_evidence (a permanent DNS failure is evidence). They are saved as
 # PROBE_ECM_ERROR_STATUS, never as "failed": the strike count is left exactly as
 # it was (bead enhancedchannelmanager-q7yir), so struck-stream cleanup, the
 # struck filters and Smart Sort's failed category never act on them, and they
@@ -97,6 +98,21 @@ PROBE_NON_STREAM_EVIDENCE_ERRORS: tuple = (
 # Dispatcharr-side reason (PROBE_NON_STREAM_EVIDENCE_ERRORS). Distinct from
 # "failed"/"timeout", which are evidence about the stream and count as strikes.
 PROBE_ECM_ERROR_STATUS = "error"
+
+
+def is_probe_stream_evidence(exc: BaseException) -> bool:
+    """Whether a probe failure says something about the stream itself.
+
+    False for PROBE_NON_STREAM_EVIDENCE_ERRORS, with one exception: a
+    PERMANENT DNS failure (``DNSResolutionError.transient`` False: NXDOMAIN or
+    no records, e.g. an expired or rotated provider domain) is a stream
+    failure like a refused connection, so it strikes and may push
+    ``alive: false``. A transient one (EAI_AGAIN after the outbound retries)
+    is resolver trouble and stays ECM-side.
+    """
+    if isinstance(exc, DNSResolutionError):
+        return not exc.transient
+    return not isinstance(exc, PROBE_NON_STREAM_EVIDENCE_ERRORS)
 
 
 class ProbeScopeError(ValueError):
@@ -2262,7 +2278,7 @@ class StreamProber:
                 public_error = detail
             else:
                 public_error = "Probe failed"
-            if isinstance(e, PROBE_NON_STREAM_EVIDENCE_ERRORS):
+            if not is_probe_stream_evidence(e):
                 # Not stream evidence: no strike, no alive:false (q7yir).
                 return await self._save_failed_probe_and_push(
                     stream_id, name, PROBE_ECM_ERROR_STATUS, public_error,
@@ -3348,7 +3364,9 @@ class StreamProber:
           reaches ``strike_threshold`` (the strike rule; 0 disables it, and
           then nothing is pushed), so one failure never flaps a stream. It is
           a health-only, change-only write (_push_health_to_dispatcharr).
-        * anything else (skipped, deferred, cancelled): nothing.
+        * anything else (error, skipped, deferred, cancelled): nothing. An
+          ``error`` row is an ECM-side failure (PROBE_ECM_ERROR_STATUS, q7yir)
+          and is never offered here in the first place.
         """
         try:
             from config import get_settings

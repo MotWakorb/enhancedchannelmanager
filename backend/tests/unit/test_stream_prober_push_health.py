@@ -393,7 +393,7 @@ def _non_evidence_errors():
 
     return [
         SSRFError("Blocked by ECM outbound policy"),
-        DNSResolutionError(),
+        DNSResolutionError(transient=True),  # resolver trouble, not the stream
         StreamUserAgentError("Dispatcharr stream settings unavailable"),
         ResolutionDetectionError("resdet timed out"),
     ]
@@ -432,7 +432,10 @@ async def test_ecm_side_failure_at_strike_threshold_never_pushes_alive_false(err
     asyncio.TimeoutError(),
     __import__("stream_prober").ProbeNetworkRouteError("Provider connection failed"),
     RuntimeError("ffprobe exited 1"),
-], ids=["timeout", "network_route", "ffprobe"])
+    # Permanent DNS failure (expired/rotated provider domain) is stream
+    # evidence (q7yir review F1).
+    __import__("security.ssrf", fromlist=["DNSResolutionError"]).DNSResolutionError(transient=False),
+], ids=["timeout", "network_route", "ffprobe", "dns_permanent"])
 async def test_stream_failure_at_strike_threshold_pushes_alive_false(error):
     client = _client({"alive": True})
     prober = StreamProber(client=client)
