@@ -556,9 +556,9 @@ class TestDispatcharrHostedLogoBytes:
     def test_stale_local_file_never_shadows_the_fetched_dispatcharr_bytes(self, tmp_path):
         """ONE source logo id must produce exactly ONE archived file, the real one.
 
-        ``_build_source_logo_index`` correlates an ECM-local
-        ``/config/uploads/logos/abc.png`` to a Dispatcharr logo BY BASENAME and
-        stamps that logo's id on it. If the byte fetch then archived the same id
+        ``_SourceLogoIndex.correlate`` correlates an ECM-local
+        ``/config/uploads/logos/abc.png`` to the Dispatcharr logo at
+        ``/data/logos/abc.png`` BY FULL PATH and stamps that logo's id on it. If the byte fetch then archived the same id
         under a second filename, the artifact would carry two entries claiming
         one source id, and the restore cannot tell them apart: the local file
         uploads first (on-disk members are written before fetched ones),
@@ -600,11 +600,17 @@ class TestDispatcharrHostedLogoBytes:
             tmp_path,
             with_logos=True,
             source_logos=[
-                # id 44 correlates to the local abc.png by basename, so it is
-                # NOT hosted (remote URL) and never fetched. id 45 is hosted and
-                # happens to share the basename.
-                {"id": 44, "name": "Remote ABC", "url": "https://cdn.example.com/abc.png"},
-                {"id": 45, "name": "Hosted ABC", "url": "/data/logos/abc.png"},
+                # id 44 correlates to the local abc.png by FULL PATH (ECM's
+                # legacy /uploads/logos/ url), so it is NOT hosted (remote URL)
+                # and never fetched. id 45 is hosted and happens to share the
+                # basename from a different path. (Bead …-v74pe: before it, this
+                # fixture used a CDN url for 44 and relied on the lowest-id
+                # basename tie-break, which is the guess that bead removed; with
+                # 45 at /data/logos/abc.png the local file is now, correctly,
+                # 45's copy and is superseded — the test above.)
+                {"id": 44, "name": "Remote ABC",
+                 "url": "https://ecm.example.com/uploads/logos/abc.png"},
+                {"id": 45, "name": "Hosted ABC", "url": "/data/logos/channels/abc.png"},
             ],
             logo_images={45: PNG_1X1},
         )

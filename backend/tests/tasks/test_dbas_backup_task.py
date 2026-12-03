@@ -1039,3 +1039,49 @@ async def test_a_real_logo_byte_miss_still_warns_beside_source_unavailable_ones(
     assert result.details["logos_source_unavailable"] == 4
     assert result.details["degraded_categories"] == ["logos"]
     assert result.failed_count == 1
+
+
+# Bead …-v74pe: an ECM-local logo file that matched more than one source logo is
+# archived without a source id instead of bound to a guessed one. Nothing is
+# lost, so it is informational, but it must be visible in the task detail.
+@pytest.mark.asyncio
+async def test_ambiguous_local_logo_files_are_named_without_a_warning(
+    _wire_db, _reset_metrics, tmp_path
+):
+    from tasks import dbas_backup
+    from tasks.dbas_backup import DbasBackupTask
+
+    async def _fake_build(dest_dir=None, **_kwargs):
+        artifact = _fake_artifact(dest_dir)
+        artifact.ambiguous_local_logo_files = 3
+        return artifact
+
+    with patch.object(dbas_backup, "BACKUPS_DIR", tmp_path / "backups"), patch.object(
+        dbas_backup, "build_backup_artifact", side_effect=_fake_build
+    ):
+        result = await DbasBackupTask().execute()
+
+    assert result.details["ambiguous_local_logo_files"] == 3
+    assert "3 ECM-local logo file(s) matched more than one source logo" in result.message
+    assert result.success is True
+    assert result.failed_count == 0
+    assert "degraded_categories" not in result.details
+
+
+@pytest.mark.asyncio
+async def test_no_ambiguous_detail_when_nothing_collided(
+    _wire_db, _reset_metrics, tmp_path
+):
+    from tasks import dbas_backup
+    from tasks.dbas_backup import DbasBackupTask
+
+    async def _fake_build(dest_dir=None, **_kwargs):
+        return _fake_artifact(dest_dir)
+
+    with patch.object(dbas_backup, "BACKUPS_DIR", tmp_path / "backups"), patch.object(
+        dbas_backup, "build_backup_artifact", side_effect=_fake_build
+    ):
+        result = await DbasBackupTask().execute()
+
+    assert "ambiguous_local_logo_files" not in result.details
+    assert "matched more than one source logo" not in result.message

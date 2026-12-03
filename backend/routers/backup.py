@@ -1721,6 +1721,14 @@ class BackupArtifact:
             category: INFORMATIONAL, like ``unresolved_epg_links``, because the
             source has no image to give. A restore of this artifact reports the
             same number as "source unavailable", not as logo misses.
+        ambiguous_local_logo_files: How many files in ECM's own
+            ``/config/uploads/logos/`` had candidate source logos but no single
+            unambiguous one (bead …-v74pe): two provider logos sharing a
+            basename such as ``logo.png``, or two local files sharing one. Each
+            is archived WITHOUT a source logo id instead of being bound to a
+            guessed logo, and every candidate logo keeps its normal accounting.
+            INFORMATIONAL like ``logos_source_unavailable``: nothing was lost,
+            a wrong binding was refused.
         unresolved_epg_links: How many archived channels carry an ``epg_data_id``
             whose guide row the producer could not resolve to a ``tvg_id`` (bead
             …-dfkbn, PR review W2). Those links cannot be reattached on restore
@@ -1758,7 +1766,7 @@ class BackupArtifact:
         "unarchived_logo_bytes", "unresolved_epg_links", "epg_index_truncated",
         "recordings_excluded_already_started",
         "recordings_excluded_regenerated_by_a_rule",
-        "logos_source_unavailable",
+        "logos_source_unavailable", "ambiguous_local_logo_files",
     )
 
     def __init__(self, zip_path, sidecar_path, schema_version, sha256, file_count,
@@ -1767,7 +1775,7 @@ class BackupArtifact:
                  epg_index_truncated=False, gathered_categories=0,
                  recordings_excluded_already_started=0,
                  recordings_excluded_regenerated_by_a_rule=0,
-                 logos_source_unavailable=0):
+                 logos_source_unavailable=0, ambiguous_local_logo_files=0):
         self.zip_path = zip_path
         self.sidecar_path = sidecar_path
         self.schema_version = schema_version
@@ -1778,6 +1786,7 @@ class BackupArtifact:
         self.degraded_categories = list(degraded_categories or [])
         self.unarchived_logo_bytes = int(unarchived_logo_bytes or 0)
         self.logos_source_unavailable = int(logos_source_unavailable or 0)
+        self.ambiguous_local_logo_files = int(ambiguous_local_logo_files or 0)
         self.unresolved_epg_links = int(unresolved_epg_links or 0)
         self.epg_index_truncated = bool(epg_index_truncated)
         self.recordings_excluded_already_started = int(
@@ -2234,61 +2243,203 @@ async def _fetch_source_logos(client=None) -> list[dict]:
     return [logo for logo in (logos or []) if isinstance(logo, dict)]
 
 
-def _build_source_logo_index(logos: list[dict]) -> dict[str, dict]:
-    """Index SOURCE Dispatcharr logo rows by URL basename.
+# URL path prefixes under which a SOURCE logo's url names a file by the same
+# relative path a file in ECM's ``/config/uploads/logos/`` has (bead …-v74pe):
+#
+# * ``/uploads/logos/`` — ECM's own legacy Logo Manager (v0.12.2 until commit
+#   275c9b34b) wrote ``<uuid>.<ext>`` into ``/config/uploads/logos`` and
+#   registered the Dispatcharr logo as ``<ecm base url>/uploads/logos/<name>``.
+#   Matched anywhere in the path, because the base url can carry a root path.
+#   This is the only writer that ever put files in that directory.
+# * ``/data/logos/`` — Dispatcharr's own volume. A local copy at the same
+#   relative path is a mirror of that hosted logo.
+_LOCAL_LOGO_URL_MARKER = "/uploads/logos/"
+_HOSTED_LOGO_URL_PREFIX = "/data/logos/"
+
+
+def _logo_url_path(value) -> str | None:
+    """The path part of a logo url/filename, without query or fragment."""
+    if not isinstance(value, str) or not value.strip():
+        return None
+    text = value.strip().replace("\\", "/")
+    if "://" in text:
+        try:
+            text = urlsplit(text).path
+        except ValueError:
+            return None
+    else:
+        text = text.split("?", 1)[0].split("#", 1)[0]
+    return text or None
+
+
+def _logo_local_rel_key(value) -> str | None:
+    """The uploads-dir relative path a logo url corresponds to, lowercased.
+
+    ``None`` unless the url's path sits under one of the prefixes above: only
+    then does the url name a file by the SAME relative path the uploads dir
+    uses, which is evidence of identity a bare basename is not.
+    """
+    path = _logo_url_path(value)
+    if path is None:
+        return None
+    if _LOCAL_LOGO_URL_MARKER in path:
+        rel = path.split(_LOCAL_LOGO_URL_MARKER, 1)[1]
+    elif path.startswith(_HOSTED_LOGO_URL_PREFIX):
+        rel = path[len(_HOSTED_LOGO_URL_PREFIX):]
+    else:
+        return None
+    rel = rel.strip("/").lower()
+    return rel or None
+
+
+class _SourceLogoIndex:
+    """SOURCE Dispatcharr logo rows, indexed for the uploads-dir correlation.
 
     PR #743 review item 1 (cm9bi): the restore importer's affected-channel
     drill-down keys on the SOURCE logo id (archive channels reference logos via
-    ``logo_id``), but an on-disk logo file carries no id. This index joins each
-    archived file to its Dispatcharr logo record by URL basename so the builder
-    can preserve the id in ``binary/metadata.json``. A logo the index cannot
-    resolve carries no ``id`` (never fabricated). On a basename collision the
-    lowest id wins, the same tie-break the importer's file match uses.
+    ``logo_id``), but an on-disk logo file carries no id. :meth:`correlate`
+    joins each archived file to its Dispatcharr logo record so the builder can
+    preserve the id in ``binary/metadata.json``, and the restore then attaches
+    the file's BYTES to that logo. A wrong join therefore gives a logo the wrong
+    image, so the join never guesses (bead …-v74pe):
+
+    1. **Full path.** A url under ``/uploads/logos/`` or ``/data/logos/`` names
+       the file by its relative path; that path must equal the file's.
+    2. **Basename, only when unambiguous.** Used only for a file no url names by
+       full path, and only when exactly ONE source logo and exactly ONE local
+       file carry that basename (query and fragment stripped). A logo whose url
+       already names its file by path is never a basename candidate.
+
+    Anything else, including several logos claiming one full path, is NO match:
+    the file is still archived (uncorrelated), every candidate logo keeps its
+    normal accounting, and the file is reported as ambiguous. Previously the
+    lowest id won, which bound a local ``logo.png`` to whichever provider logo
+    happened to sort first.
     """
-    index: dict[str, dict] = {}
-    for logo in logos or []:
-        if not isinstance(logo, dict):
-            continue
-        logo_id = logo.get("id")
-        if not isinstance(logo_id, int) or isinstance(logo_id, bool):
-            continue
-        key = _logo_basename_key(logo.get("url")) or _logo_basename_key(logo.get("filename"))
-        if key is None:
-            continue
-        existing = index.get(key)
-        if existing is None or logo_id < existing["id"]:
+
+    def __init__(self, logos: Optional[list[dict]] = None):
+        self.by_path: dict[str, list[dict]] = {}
+        self.by_basename: dict[str, list[dict]] = {}
+        for logo in logos or []:
+            if not isinstance(logo, dict):
+                continue
+            logo_id = logo.get("id")
+            if not isinstance(logo_id, int) or isinstance(logo_id, bool):
+                continue
             entry: dict = {"id": logo_id}
             name = logo.get("name")
             if isinstance(name, str) and name.strip():
                 entry["name"] = name
-            index[key] = entry
-    return index
+            url, filename = logo.get("url"), logo.get("filename")
+            path_key = _logo_local_rel_key(url) or _logo_local_rel_key(filename)
+            if path_key is not None:
+                # A url that names its file by path matches by that path only:
+                # a local file of the same basename elsewhere is not it.
+                self.by_path.setdefault(path_key, []).append(entry)
+                continue
+            base_key = (
+                _logo_basename_key(_logo_url_path(url))
+                or _logo_basename_key(_logo_url_path(filename))
+            )
+            if base_key is not None:
+                self.by_basename.setdefault(base_key, []).append(entry)
+
+    def correlate(self, rels: list[str]) -> tuple[dict[str, dict], list[str]]:
+        """Correlate uploads-dir relative paths to source logo entries.
+
+        Returns ``(matches, ambiguous)``: ``matches`` maps each correlated rel to
+        its ``{"id", "name"?}`` entry, and ``ambiguous`` lists, in input order,
+        the rels that had candidate logos but no single unambiguous one. No
+        source id is ever claimed by two files.
+        """
+        matches: dict[str, dict] = {}
+        ambiguous: set[str] = set()
+        claimed: set[int] = set()
+
+        # Tier 1: full relative path. The key is case-folded, so two local files
+        # differing only in case can both hit one logo; neither then wins.
+        path_hits: dict[str, list[dict]] = {
+            rel: self.by_path.get(rel.strip("/").lower(), []) for rel in rels
+        }
+        hits_per_id: dict[int, int] = {}
+        for candidates in path_hits.values():
+            if len(candidates) == 1:
+                logo_id = candidates[0]["id"]
+                hits_per_id[logo_id] = hits_per_id.get(logo_id, 0) + 1
+        for rel, candidates in path_hits.items():
+            if len(candidates) == 1 and hits_per_id[candidates[0]["id"]] == 1:
+                matches[rel] = candidates[0]
+                claimed.add(candidates[0]["id"])
+            elif candidates:
+                ambiguous.add(rel)
+
+        # Tier 2: basename, only when one logo and one local file carry it.
+        local_basenames: dict[str, int] = {}
+        for rel in rels:
+            key = _logo_basename_key(rel)
+            if key is not None:
+                local_basenames[key] = local_basenames.get(key, 0) + 1
+        for rel in rels:
+            if rel in matches or rel in ambiguous:
+                continue
+            key = _logo_basename_key(rel)
+            candidates = [
+                c for c in self.by_basename.get(key or "", [])
+                if c["id"] not in claimed
+            ]
+            if not candidates:
+                continue
+            if len(candidates) == 1 and local_basenames.get(key) == 1:
+                matches[rel] = candidates[0]
+                claimed.add(candidates[0]["id"])
+            else:
+                ambiguous.add(rel)
+
+        ambiguous_in_order = [rel for rel in rels if rel in ambiguous]
+        if ambiguous_in_order:
+            # Counts and ids only: a local path or a source url is a leak class
+            # in the logo helpers.
+            logger.warning(
+                "[BACKUP] %d ECM-local logo file(s) match more than one source "
+                "logo (or share a basename with another local file); ambiguous, "
+                "so archived without a source logo id rather than guessed.",
+                len(ambiguous_in_order),
+            )
+        return matches, ambiguous_in_order
+
+
+def _build_source_logo_index(logos: list[dict]) -> _SourceLogoIndex:
+    """Index SOURCE Dispatcharr logo rows for :meth:`_SourceLogoIndex.correlate`."""
+    return _SourceLogoIndex(logos)
 
 
 def _gather_logo_binary_subtree(
-    source_logo_index: Optional[dict] = None,
-) -> tuple[list[tuple[Path, str]], dict, dict]:
+    source_logo_index: Optional[_SourceLogoIndex] = None,
+) -> tuple[list[tuple[Path, str]], dict, dict, int]:
     """Enumerate logo files for the binary subtree without reading them.
 
-    Returns ``(entries, metadata, url_mappings)`` where:
+    Returns ``(entries, metadata, url_mappings, ambiguous_count)`` where:
       - ``entries`` is a list of ``(source_path, arcname)`` to stream into the
         ZIP one file at a time (D8 streaming-upload model — the builder writes
         each via zf.write(), which streams from disk, never buffering all logos
         in RAM).
       - ``metadata`` is the inventory written to binary/metadata.json. When
-        ``source_logo_index`` (see :func:`_build_source_logo_index`) resolves a
-        file's basename, the entry also carries the SOURCE Dispatcharr logo
+        ``source_logo_index`` (see :class:`_SourceLogoIndex`) correlates a
+        file UNAMBIGUOUSLY, the entry also carries the SOURCE Dispatcharr logo
         ``id`` (+ display ``name``) — the correlation the restore decoder
         attaches to each logo record so the importer's affected-channel lookup
-        works on genuine artifacts (PR #743 item 1). An uncorrelated file
-        carries no ``id`` (never fabricated).
+        works on genuine artifacts (PR #743 item 1). An uncorrelated or
+        ambiguous file carries no ``id`` (never fabricated, never guessed).
       - ``url_mappings`` maps each archived logo filename to its (best-effort)
         source reference for restore-side re-hosting.
+      - ``ambiguous_count`` is how many files had candidate source logos but no
+        single unambiguous one (bead …-v74pe). Informational: the file is still
+        archived and every candidate keeps its normal accounting.
     """
     entries: list[tuple[Path, str]] = []
     files_meta: list[dict] = []
     url_mappings: dict[str, str] = {}
-    logo_index = source_logo_index or {}
+    logo_index = source_logo_index or _SourceLogoIndex()
 
     logos_dir = CONFIG_DIR / "uploads" / "logos"
     if logos_dir.exists() and logos_dir.is_dir():
@@ -2302,24 +2453,28 @@ def _gather_logo_binary_subtree(
                 size = file_path.stat().st_size
             except OSError:
                 size = None
-            file_meta: dict = {"filename": rel, "size_bytes": size}
-            correlated = logo_index.get(_logo_basename_key(rel) or "")
-            if correlated is not None:
-                file_meta["id"] = correlated["id"]
-                if correlated.get("name"):
-                    file_meta["name"] = correlated["name"]
-            files_meta.append(file_meta)
+            files_meta.append({"filename": rel, "size_bytes": size})
             # Local logos are referenced by their on-disk relative path; the
             # restore importer (Phase 2, 0i2vt.15) re-hosts them. Remote logo
             # URL reconstruction is a restore-side concern and out of scope for
             # the builder — record the local path so the mapping is complete.
             url_mappings[rel] = "uploads/logos/%s" % rel
 
+    # Correlated over ALL files at once: whether a basename is unambiguous
+    # depends on every other local file, not just this one.
+    matches, ambiguous = logo_index.correlate([m["filename"] for m in files_meta])
+    for file_meta in files_meta:
+        correlated = matches.get(file_meta["filename"])
+        if correlated is not None:
+            file_meta["id"] = correlated["id"]
+            if correlated.get("name"):
+                file_meta["name"] = correlated["name"]
+
     metadata = {
         "logo_count": len(files_meta),
         "logos": files_meta,
     }
-    return entries, metadata, url_mappings
+    return entries, metadata, url_mappings, len(ambiguous)
 
 
 # ---------------------------------------------------------------------------
@@ -2498,9 +2653,9 @@ def _drop_superseded_local_logos(
 ) -> int:
     """Remove on-disk logo files that a fetched Dispatcharr payload supersedes.
 
-    ``_build_source_logo_index`` correlates a file in ECM's
-    ``/config/uploads/logos/`` to a Dispatcharr logo BY BASENAME and stamps that
-    logo's ``id`` onto its metadata entry. When the byte fetch then archives the
+    ``_SourceLogoIndex.correlate`` correlates a file in ECM's
+    ``/config/uploads/logos/`` to a Dispatcharr logo (full path, else an
+    unambiguous basename) and stamps that logo's ``id`` onto its metadata entry. When the byte fetch then archives the
     same source id, the artifact would carry TWO entries claiming ONE source id
     and the restore has no way to tell them apart:
 
@@ -2900,9 +3055,9 @@ async def build_backup_artifact(
     logo_client = _safe_get_client()
     source_logos = await _fetch_source_logos(logo_client)
     source_logo_index = _build_source_logo_index(source_logos)
-    logo_entries, logo_metadata, url_mappings = _gather_logo_binary_subtree(
-        source_logo_index=source_logo_index
-    )
+    (
+        logo_entries, logo_metadata, url_mappings, ambiguous_local_logo_files,
+    ) = _gather_logo_binary_subtree(source_logo_index=source_logo_index)
 
     zip_handle: Optional[BinaryIO] = None
     owned_paths: list[Path] = []
@@ -2952,7 +3107,7 @@ async def build_backup_artifact(
                 type(e).__name__,
             )
 
-        # An on-disk logo file whose basename correlates to a Dispatcharr logo is
+        # An on-disk logo file that correlates to a Dispatcharr logo is
         # a candidate for supersession, so its filename is NOT reserved: if the
         # fetch succeeds the local copy is dropped and the authoritative bytes
         # take the clean name; if the fetch fails the local copy stays and the
@@ -2991,7 +3146,7 @@ async def build_backup_artifact(
         url_mappings.update(fetched_mappings)
         # Logos the source cannot serve (bead …-v4bh6, GH #1061). Never fetched,
         # never counted in unarchived_logos, never degrade the category. A logo
-        # whose bytes ECM's own uploads dir supplied (correlated by basename) IS
+        # whose bytes ECM's own uploads dir supplied (correlated unambiguously) IS
         # archived and restores by upload, so it is not counted here either —
         # otherwise this number would disagree with the restore report's.
         archived_ids = {
@@ -3135,6 +3290,7 @@ async def build_backup_artifact(
             degraded_categories=degraded_categories,
             unarchived_logo_bytes=unarchived_logos,
             logos_source_unavailable=logos_source_unavailable,
+            ambiguous_local_logo_files=ambiguous_local_logo_files,
             unresolved_epg_links=unresolved_epg_links,
             epg_index_truncated=_EPG_INDEX_TRUNCATED.get(),
             **_recording_exclusion_kwargs(),
