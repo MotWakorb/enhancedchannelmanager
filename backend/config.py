@@ -31,7 +31,12 @@ from credential_sentinel import (
 # ``log_utils`` imports only the leaf ``credential_sentinel`` at module level.
 from log_utils import redact_exception, redact_exception_text
 from pathlib import Path
-from smart_sort_evaluator import CODEC_RANK, PointRule
+from smart_sort_evaluator import (
+    CODEC_RANK,
+    DEFAULT_FAILED_STREAM_SORT_ORDER,
+    PointRule,
+    append_health_categories,
+)
 from stream_user_agent import StreamUserAgent
 
 # Set up logging
@@ -468,7 +473,7 @@ _STREAM_SORT_NUMERIC_CRITERIA = frozenset(
     {"resolution", "bitrate", "framerate", "m3u_priority", "audio_channels"}
 )
 _STREAM_SORT_BOOLEAN_CRITERIA = frozenset(
-    {"custom_streams", "catchup", "failed", "black_screen", "low_fps", "low_bitrate", "unstable"}
+    {"custom_streams", "catchup", "failed", "black_screen", "low_fps", "low_bitrate", "unstable", "stalled"}
 )
 _STREAM_SORT_ORDERED_OPERATORS = frozenset({"eq", "ne", "gt", "gte", "lt", "lte"})
 StreamSortStrategy = Literal["priority", "points"]
@@ -737,17 +742,18 @@ class DispatcharrSettings(BaseModel):
     # is True (if the master toggle is False, nothing is deprioritized).
     deprioritize_black_screen: bool = True
     deprioritize_low_fps: bool = True
+    # GH-1056: streams whose probe bitrate sample stalled (a burst, then too
+    # little media to keep a player going). On by default, like the other
+    # probe-detected defects (black screen, low FPS).
+    deprioritize_stalled: bool = True
     # Order of deprioritized stream categories (first = sorted higher among deprioritized)
-    # Valid values: "failed", "black_screen", "low_fps", "low_bitrate", "unstable"
-    failed_stream_sort_order: list[str] = ["failed", "black_screen", "low_fps", "low_bitrate", "unstable"]
+    # Valid values: "failed", "black_screen", "low_fps", "low_bitrate", "unstable", "stalled"
+    failed_stream_sort_order: list[str] = list(DEFAULT_FAILED_STREAM_SORT_ORDER)
 
     @field_validator("failed_stream_sort_order")
     @classmethod
     def append_health_categories(cls, value: list[str]) -> list[str]:
-        for category in ("low_bitrate", "unstable"):
-            if category not in value:
-                value = [*value, category]
-        return value
+        return append_health_categories(value)
 
     # Strike rule - flag streams with consecutive probe failures (0 = disabled)
     strike_threshold: int = 3

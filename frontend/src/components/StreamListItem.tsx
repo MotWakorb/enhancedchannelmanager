@@ -204,6 +204,11 @@ export const StreamListItem = memo(function StreamListItem({
             <span className="material-icons">sync_problem</span>
           </span>
         )}
+        {streamStats?.probe_status === 'success' && streamStats.is_stalled === true && (
+          <span className="meta-tag probe-low-fps" title="Stalled: delivery stopped during the probe's bitrate sample">
+            <span className="material-icons">hourglass_empty</span>
+          </span>
+        )}
         {/* Strike count badge */}
         {streamStats && streamStats.probe_status !== 'failed' && streamStats.probe_status !== 'timeout' && streamStats.consecutive_failures > 0 && strikeThreshold > 0 && (
           <span

@@ -1889,6 +1889,9 @@ class TestSmartBootstrapFastPath:
                     "last_playback_probed DATETIME",
                     # 0062: nullable playback-stability flag.
                     "is_unstable BOOLEAN",
+                    # 0064 (enhancedchannelmanager-c1r3h, GH #1056): bitrate
+                    # sample stall verdict.
+                    "is_stalled BOOLEAN NOT NULL DEFAULT 0",
                 ):
                     conn.execute(text(
                         f"ALTER TABLE stream_stats ADD COLUMN {column_ddl}"

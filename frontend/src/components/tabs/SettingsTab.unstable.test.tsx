@@ -106,7 +106,8 @@ describe('Unstable playback settings', () => {
     await waitFor(() => expect(api.saveSettings).toHaveBeenCalled());
     const payload = vi.mocked(api.saveSettings).mock.calls[0][0];
     expect(payload.deprioritize_unstable).toBe(true);
-    expect(payload.failed_stream_sort_order).toEqual(['low_fps', 'failed', 'black_screen', 'low_bitrate', 'unstable']);
+    // 'stalled' (GH-1056) is appended to an old order the same way.
+    expect(payload.failed_stream_sort_order).toEqual(['low_fps', 'failed', 'black_screen', 'low_bitrate', 'unstable', 'stalled']);
   });
 
   it('rejects a non-positive threshold before saving', async () => {

@@ -231,6 +231,7 @@ export interface StreamStats {
   is_low_fps: boolean;             // Low FPS detected during probe (< 20 FPS)
   is_low_bitrate?: boolean;
   is_unstable?: boolean | null;
+  is_stalled?: boolean;            // GH-1056: the probe's bitrate sample stalled
 }
 
 export interface StreamStatsSummary {

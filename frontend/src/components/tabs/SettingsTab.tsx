@@ -79,9 +79,12 @@ const FAILED_CATEGORY_CONFIG: Record<FailedStreamCategory, { icon: string; label
   low_fps: { icon: 'slow_motion_video', label: 'Low FPS', description: 'Below FPS threshold' },
   low_bitrate: { icon: 'speed', label: 'Low Bitrate', description: 'Below resolution-based bitrate threshold' },
   unstable: { icon: 'sync_problem', label: 'Unstable Playback', description: 'Frequent in-place reconnects in Playback Probe' },
+  stalled: { icon: 'hourglass_empty', label: 'Stalled', description: 'Delivery stalled during the probe bitrate sample' },
 };
 
-const DEFAULT_FAILED_STREAM_ORDER: FailedStreamCategory[] = ['failed', 'black_screen', 'low_fps', 'low_bitrate', 'unstable'];
+const DEFAULT_FAILED_STREAM_ORDER: FailedStreamCategory[] = ['failed', 'black_screen', 'low_fps', 'low_bitrate', 'unstable', 'stalled'];
+// Categories added after the order was first stored; a saved order without one gets it appended.
+const APPENDED_FAILED_STREAM_CATEGORIES: FailedStreamCategory[] = ['low_bitrate', 'unstable', 'stalled'];
 
 // Emby channel-logo image types for the Clear Logos control (GH #475, bd-v9tp7).
 // Defined locally (not read from the api module at render time) so the
@@ -119,6 +122,7 @@ const ALL_POINT_CRITERIA: StreamSortPointCriterion[] = [
   'low_fps',
   'low_bitrate',
   'unstable',
+  'stalled',
 ];
 
 const POINT_CRITERION_CONFIG: Record<StreamSortPointCriterion, PointCriterionConfig> = {
@@ -135,6 +139,7 @@ const POINT_CRITERION_CONFIG: Record<StreamSortPointCriterion, PointCriterionCon
   low_fps: { label: 'Low FPS', input: 'boolean', defaultValue: true, defaultOperator: 'eq', valueLabel: 'Matches when' },
   low_bitrate: { label: 'Low Bitrate', input: 'boolean', defaultValue: true, defaultOperator: 'eq', valueLabel: 'Matches when' },
   unstable: { label: 'Unstable Playback', input: 'boolean', defaultValue: true, defaultOperator: 'eq', valueLabel: 'Matches when' },
+  stalled: { label: 'Stalled', input: 'boolean', defaultValue: true, defaultOperator: 'eq', valueLabel: 'Matches when' },
 };
 
 const POINT_CRITERION_OPTIONS = ALL_POINT_CRITERIA.map((criterion) => ({
@@ -690,6 +695,7 @@ export function SettingsTab({ onSaved, onThemeChange, channelProfiles = [], onPr
   const [deprioritizeLowFps, setDeprioritizeLowFps] = useState(true);
   const [deprioritizeLowBitrate, setDeprioritizeLowBitrate] = useState(false);
   const [deprioritizeUnstable, setDeprioritizeUnstable] = useState(false);
+  const [deprioritizeStalled, setDeprioritizeStalled] = useState(true);
   const [failedStreamSortOrder, setFailedStreamSortOrder] = useState<FailedStreamCategory[]>(DEFAULT_FAILED_STREAM_ORDER);
   const [strikeThreshold, setStrikeThreshold] = useState(3);
 
@@ -963,7 +969,7 @@ export function SettingsTab({ onSaved, onThemeChange, channelProfiles = [], onPr
     playbackReconnectThreshold, playbackStartFailureThreshold, deprioritizeUnstable,
     streamSortPriority, streamSortEnabled, streamSortStrategy, streamSortPointRules,
     m3uAccountPriorities,
-    deprioritizeFailedStreams, deprioritizeBlackScreen, deprioritizeLowFps,
+    deprioritizeFailedStreams, deprioritizeBlackScreen, deprioritizeLowFps, deprioritizeStalled,
     failedStreamSortOrder, strikeThreshold, publicBaseUrl, smtpHost, smtpPort, smtpUser,
     smtpPassword, smtpFromEmail, smtpFromName, smtpUseTls, smtpUseSsl,
   ]);
@@ -1327,8 +1333,9 @@ export function SettingsTab({ onSaved, onThemeChange, channelProfiles = [], onPr
       setDeprioritizeLowFps(settings.deprioritize_low_fps ?? true);
       setDeprioritizeLowBitrate(settings.deprioritize_low_bitrate ?? false);
       setDeprioritizeUnstable(settings.deprioritize_unstable ?? false);
+      setDeprioritizeStalled(settings.deprioritize_stalled ?? true);
       const failedOrder = settings.failed_stream_sort_order ?? DEFAULT_FAILED_STREAM_ORDER;
-      const withHealth = (['low_bitrate', 'unstable'] as FailedStreamCategory[]).reduce(
+      const withHealth = APPENDED_FAILED_STREAM_CATEGORIES.reduce(
         (order, category) => (order.includes(category) ? order : [...order, category]), failedOrder);
       setFailedStreamSortOrder(withHealth);
       setStrikeThreshold(settings.strike_threshold ?? 3);
@@ -1817,6 +1824,7 @@ export function SettingsTab({ onSaved, onThemeChange, channelProfiles = [], onPr
         deprioritize_failed_streams: deprioritizeFailedStreams,
         deprioritize_black_screen: deprioritizeBlackScreen,
         deprioritize_low_fps: deprioritizeLowFps,
+        deprioritize_stalled: deprioritizeStalled,
         failed_stream_sort_order: failedStreamSortOrder,
         strike_threshold: strikeThreshold,
         // Canonical public origin for emailed links. Always sent (trimmed) so an
@@ -3463,6 +3471,19 @@ export function SettingsTab({ onSaved, onThemeChange, channelProfiles = [], onPr
                   Off by default. In Priority mode, move streams that Playback Probe marked unstable below
                   working streams when Deprioritize Failed Streams is enabled. In Points mode, use an
                   explicit Unstable Playback rule instead.
+                </p>
+              </div>
+
+              <div className="form-group">
+                <label className="checkbox-label">
+                  <input type="checkbox" checked={deprioritizeStalled}
+                    onChange={(e) => setDeprioritizeStalled(e.target.checked)} />
+                  <span>Deprioritize Stalled Streams</span>
+                </label>
+                <p className="form-hint">
+                  On by default. In Priority mode, move streams whose delivery stalled during the probe&apos;s
+                  bitrate sample below working streams when Deprioritize Failed Streams is enabled. In Points
+                  mode, use an explicit Stalled rule instead.
                 </p>
               </div>
 

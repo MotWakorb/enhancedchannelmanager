@@ -3065,6 +3065,7 @@ class ChannelPipelineEngine:
                                     deprioritize_low_fps=settings.deprioritize_low_fps,
                                     deprioritize_low_bitrate=settings.deprioritize_low_bitrate,
                                     deprioritize_unstable=settings.deprioritize_unstable,
+                                    deprioritize_stalled=settings.deprioritize_stalled,
                                 )
                                 reason = health_deprioritization_reason(
                                     facts,
@@ -8533,6 +8534,7 @@ def _pipeline_stream_facts(
     low_fps = stats.get("is_low_fps") if stats else None
     low_bitrate = stats.get("is_low_bitrate") if stats else None
     unstable = stats.get("is_unstable") if stats else None
+    stalled = stats.get("is_stalled") if stats else None
     m3u_account_id = stream_m3u_map.get(stream_id)
     metadata_known = (
         stream_metadata_known_ids is None
@@ -8582,6 +8584,7 @@ def _pipeline_stream_facts(
         low_fps=low_fps if type(low_fps) is bool else None,
         low_bitrate=low_bitrate if type(low_bitrate) is bool else None,
         unstable=unstable if type(unstable) is bool else None,
+        stalled=stalled if type(stalled) is bool else None,
     )
 
 
@@ -8680,6 +8683,7 @@ def _smart_sort_streams(
         deprioritize_low_fps=deprioritize_low_fps,
         deprioritize_low_bitrate=getattr(settings, "deprioritize_low_bitrate", False),
         deprioritize_unstable=getattr(settings, "deprioritize_unstable", False),
+        deprioritize_stalled=getattr(settings, "deprioritize_stalled", True),
         failed_stream_sort_order=fail_order,
     )
 

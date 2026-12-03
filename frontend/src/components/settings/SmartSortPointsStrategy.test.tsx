@@ -272,6 +272,7 @@ describe('Smart Sort Priority and Points strategies', () => {
       'low_fps',
       'low_bitrate',
       'unstable',
+      'stalled',
     ]);
 
     const orderedOperators = ['eq', 'ne', 'gt', 'gte', 'lt', 'lte'];
