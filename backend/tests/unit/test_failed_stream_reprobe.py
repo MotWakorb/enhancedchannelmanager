@@ -77,6 +77,34 @@ class TestFailedStreamReprobeTask:
         assert call_kwargs["skip_m3u_refresh"] is True
 
     @pytest.mark.asyncio
+    async def test_reprobes_ecm_side_errors(self, test_session):
+        """'error' rows (ECM-side errors, q7yir) are retried too; success is not."""
+        from models import StreamStats
+
+        test_session.add(StreamStats(stream_id=10, stream_name="s10", probe_status="failed", consecutive_failures=1))
+        test_session.add(StreamStats(stream_id=50, stream_name="s50", probe_status="error", consecutive_failures=0))
+        test_session.add(StreamStats(stream_id=30, stream_name="s30", probe_status="success", consecutive_failures=0))
+        test_session.commit()
+
+        task = self._make_task()
+        mock_prober = MagicMock()
+        mock_prober._probing_in_progress = False
+        mock_prober._probe_progress_status = "completed"
+        mock_prober._probe_progress_success_count = 2
+        mock_prober._probe_progress_failed_count = 0
+        mock_prober._probe_progress_skipped_count = 0
+        mock_prober._probe_failed_streams = []
+        mock_prober._last_probe_channel_stream_ids = {10, 30, 50}
+        mock_prober.probe_all_streams = AsyncMock()
+        task.set_prober(mock_prober)
+
+        with patch("tasks.failed_stream_reprobe.get_session", return_value=test_session):
+            await task.execute()
+
+        call_kwargs = mock_prober.probe_all_streams.call_args[1]
+        assert set(call_kwargs["stream_ids_filter"]) == {10, 50}
+
+    @pytest.mark.asyncio
     async def test_prober_not_initialized(self):
         """Returns error when prober is not set."""
         task = self._make_task()

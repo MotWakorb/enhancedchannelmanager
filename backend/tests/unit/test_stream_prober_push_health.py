@@ -393,7 +393,7 @@ def _non_evidence_errors():
 
     return [
         SSRFError("Blocked by ECM outbound policy"),
-        DNSResolutionError(),
+        DNSResolutionError(transient=True),  # resolver trouble, not the stream
         StreamUserAgentError("Dispatcharr stream settings unavailable"),
         ResolutionDetectionError("resdet timed out"),
     ]
@@ -404,8 +404,10 @@ def _non_evidence_errors():
 async def test_ecm_side_failure_at_strike_threshold_never_pushes_alive_false(error):
     """ECM policy, Dispatcharr API and resdet failures are not stream evidence.
 
-    The local strike count still moves (the row is saved as failed, as
-    before), but Dispatcharr must not be told the stream was measured dead.
+    The row is saved as "error", which never counts toward the strike rule
+    (q7yir), and Dispatcharr must not be told the stream was measured dead.
+    The saved row is mocked here as a struck failure to prove the push is
+    gated on the error's origin, not only on the saved status.
     """
     client = _client({"alive": True})
     prober = StreamProber(client=client)
@@ -420,6 +422,7 @@ async def test_ecm_side_failure_at_strike_threshold_never_pushes_alive_false(err
 
     assert result["probe_status"] == "failed"
     prober._save_probe_result.assert_called_once()
+    assert prober._save_probe_result.call_args.args[3] == "error"
     client.get_stream.assert_not_called()
     client.update_stream.assert_not_called()
 
@@ -429,7 +432,10 @@ async def test_ecm_side_failure_at_strike_threshold_never_pushes_alive_false(err
     asyncio.TimeoutError(),
     __import__("stream_prober").ProbeNetworkRouteError("Provider connection failed"),
     RuntimeError("ffprobe exited 1"),
-], ids=["timeout", "network_route", "ffprobe"])
+    # Permanent DNS failure (expired/rotated provider domain) is stream
+    # evidence (q7yir review F1).
+    __import__("security.ssrf", fromlist=["DNSResolutionError"]).DNSResolutionError(transient=False),
+], ids=["timeout", "network_route", "ffprobe", "dns_permanent"])
 async def test_stream_failure_at_strike_threshold_pushes_alive_false(error):
     client = _client({"alive": True})
     prober = StreamProber(client=client)

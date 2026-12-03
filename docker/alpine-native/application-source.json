@@ -1092,7 +1092,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "97b516e0c8df401664be1257ef94c6cd3601e428adc7ee5f6de9537255b26803",
+      "sha256": "cc4f09089f4d060863e0a6c6e4a1071a54a4cf12a81afa3f5ef651bd7c3e5332",
       "type": "file"
     },
     {
@@ -1116,7 +1116,7 @@
     {
       "executable": false,
       "path": "backend/models.py",
-      "sha256": "73b60073c98889478f5f3f72e139de0c1fc7565c8ca1ac68aaee3f0a67ea5e2c",
+      "sha256": "c92f0d4a73d4fc91e93283a55df37113935ecb93b6b50b42af95688c7ed9c9d9",
       "type": "file"
     },
     {
@@ -1242,7 +1242,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "5f1afc10a90dc2f9a69fc241dd52238b35421167c03f9b2375ef15bcbf9018e0",
+      "sha256": "b63efb5934f8246ae4d7394471bfd157eda67a2e58f82ff6003339160c92c699",
       "type": "file"
     },
     {
@@ -1452,7 +1452,7 @@
     {
       "executable": false,
       "path": "backend/security/ssrf.py",
-      "sha256": "3b3e354945f5358e7f5da23dc5c63cc9c24f1b4503c7cb4d84b60407d9cf332c",
+      "sha256": "3c4dc4d12d8713132d4b0b8e434bfc2ef7b521ad587f0c091ae4bc820fa677b3",
       "type": "file"
     },
     {
@@ -1650,7 +1650,7 @@
     {
       "executable": false,
       "path": "backend/stream_prober.py",
-      "sha256": "12af0175ed1299a729861378fcc18e2c3d192daf6a520a035c7a0d688fb6a60a",
+      "sha256": "1c6a866054487222bab7dfa4a951485ee4c8ac670953b69fe898f3ceca96644d",
       "type": "file"
     },
     {
@@ -1752,7 +1752,7 @@
     {
       "executable": false,
       "path": "backend/tasks/failed_stream_reprobe.py",
-      "sha256": "ea43680b8b0ee2b992abd57cf2cbb971e256e3c20e8ed29873c0a97eddc421fa",
+      "sha256": "23547400b9c0248e35f22baf94ff2a23449802f1a60048b6656d911c1b6c6075",
       "type": "file"
     },
     {
@@ -1956,7 +1956,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "bcf29ece70a4c74f6ea149933c695a4c42021031cd7fce42be589aa8a1ae82e1",
+      "sha256": "544fa00c4ba5ba3b14da60fdfe693166ed7b6670ef4f7bdacea087187f17531a",
       "type": "file"
     },
     {
@@ -2322,7 +2322,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/ChannelsPane.css",
-      "sha256": "eec9513ec825cacdb2ff2b33f47e296b896338f06c344fd3f5469cfcb2065e8b",
+      "sha256": "5cd1c2a5353866ad1159dd02d153ab2933dbace4ad4b7c1a35af50375b2a55bf",
       "type": "file"
     },
     {
@@ -3510,13 +3510,13 @@
     {
       "executable": false,
       "path": "frontend/src/components/StreamListItem.test.tsx",
-      "sha256": "4774bbda356b354ef56aff5da87b70513e691364caa0212f87f4bca83ead97cd",
+      "sha256": "bde42d53eda8b9a9155d531c9dbb4962a1402eeaae9ee5aac2c79ce0f00c471f",
       "type": "file"
     },
     {
       "executable": false,
       "path": "frontend/src/components/StreamListItem.tsx",
-      "sha256": "d7f532581f68c35c8f28f623e4bc4ccd248a8721b2a8b30a1b9934a850b7ed72",
+      "sha256": "2ffe02cc0ab1aa60f755b6cabc087ab9a254d7b2e8385652dec05427f16bb9c0",
       "type": "file"
     },
     {
@@ -5994,7 +5994,7 @@
     {
       "executable": false,
       "path": "frontend/src/types/index.ts",
-      "sha256": "42dbda1b2b9bcbb48a99c634cbcfa4255c4287a5ebc2309f6c201172901c4b97",
+      "sha256": "407b562b81d3489e6cbf6d1782e331a6cb124b088d03a7eebda35d5e8a54e8ad",
       "type": "file"
     },
     {
@@ -9298,5 +9298,28 @@
     "previous_manifest_sha256": "5208cee921875b1adb6c209830eb40957ee49b4c00c5d6bdc82df13bbf38bcbb",
     "scope": "DBAS restore and cross-instance sync match archived logos to existing destination logos with ordered rules (enhancedchannelmanager-5j4sd): id map, identical URL, identical /data path with compatible name, earlier ECM upload, name plus filename, then unique name or filename; ambiguous matches are treated as new with an informational logos_ambiguous_match count, uploads never reuse an existing filename, later runs recognise ECM own uploads, and sync records carry source URLs (backend/dbas/importers/logos.py, backend/dbas/restore_contracts.py, backend/tasks/dbas_restore.py, backend/tasks/dbas_sync_engine.py); RestoreCompleteSummary.tsx and api.ts surface the new count. No migration. Changed and added inventoried files are listed explicitly; backend/tests is not inventoried.",
     "version": "0.18.2-0155"
+  },
+  "ecm_side_probe_errors_update": {
+    "added_files": [],
+    "base_commit": "ad6be1dde4215db76be0dcead8038b6eb3530c3c",
+    "beads": [
+      "enhancedchannelmanager-q7yir"
+    ],
+    "changed_files": {
+      "backend/main.py": "97b516e0c8df401664be1257ef94c6cd3601e428adc7ee5f6de9537255b26803",
+      "backend/models.py": "73b60073c98889478f5f3f72e139de0c1fc7565c8ca1ac68aaee3f0a67ea5e2c",
+      "backend/routers/backup.py": "5f1afc10a90dc2f9a69fc241dd52238b35421167c03f9b2375ef15bcbf9018e0",
+      "backend/security/ssrf.py": "3b3e354945f5358e7f5da23dc5c63cc9c24f1b4503c7cb4d84b60407d9cf332c",
+      "backend/stream_prober.py": "12af0175ed1299a729861378fcc18e2c3d192daf6a520a035c7a0d688fb6a60a",
+      "backend/tasks/failed_stream_reprobe.py": "ea43680b8b0ee2b992abd57cf2cbb971e256e3c20e8ed29873c0a97eddc421fa",
+      "frontend/package.json": "bcf29ece70a4c74f6ea149933c695a4c42021031cd7fce42be589aa8a1ae82e1",
+      "frontend/src/components/ChannelsPane.css": "eec9513ec825cacdb2ff2b33f47e296b896338f06c344fd3f5469cfcb2065e8b",
+      "frontend/src/components/StreamListItem.test.tsx": "4774bbda356b354ef56aff5da87b70513e691364caa0212f87f4bca83ead97cd",
+      "frontend/src/components/StreamListItem.tsx": "d7f532581f68c35c8f28f623e4bc4ccd248a8721b2a8b30a1b9934a850b7ed72",
+      "frontend/src/types/index.ts": "42dbda1b2b9bcbb48a99c634cbcfa4255c4287a5ebc2309f6c201172901c4b97"
+    },
+    "previous_manifest_sha256": "3969feba71fd343f28d5c78b8fcb6e45779e5b09b09e6571641e5a8aee640e42",
+    "scope": "Probe errors caused by ECM or Dispatcharr (URL policy refusals, transient DNS failures, Dispatcharr user-agent or settings read failures, resolution-detection failures after ffprobe succeeded) are saved with the new probe_status error and no longer count toward the strike rule, so struck-stream cleanup cannot remove working streams; only known-permanent DNS answers count (enhancedchannelmanager-q7yir). The stream list shows a Probe error badge, the stream stats summary counts error, and re-probe retries error rows. No migration. Changed and added inventoried files are listed explicitly; backend/tests is not inventoried.",
+    "version": "0.18.2-0156"
   }
 }

@@ -45,8 +45,10 @@ health for tools that read it (Dispatcharr stream-ordering rules, Teamarr):
   ECM never marks a stream dead. Lowering the threshold or setting it to 0 does
   not undo an `alive: false` already written; only a successful probe does.
   Failures caused by ECM or Dispatcharr rather than the stream (ECM's URL
-  policy, a failed Dispatcharr settings read, resolution detection) never mark
-  it dead.
+  policy, a temporary DNS failure, a failed Dispatcharr settings read,
+  resolution detection) never mark it dead. A permanent DNS failure (the
+  provider's host name does not exist, has no address, or is not a valid
+  name) does count.
 - `blank_detected: true` or `false` when black screen detection (during a probe
   or from the **Black Screen Scan** task) gives a clear answer. An unclear
   result leaves the previous value.
@@ -77,7 +79,9 @@ after the check can compete with a probe for the last connection. See the
 
 When resdet is enabled, ECM still uses ffprobe for codec, frame rate, audio,
 and format metadata. resdet analyzes one video frame and replaces only the
-resolution. If that analysis fails or times out, ECM marks the probe failed;
+resolution. If that analysis fails or times out, ECM records the probe as
+`error` (an ECM-side error, which never counts as a strike; see
+[the strike rule](#strike-rule)) and keeps the stream's previous measurements;
 it does not silently fall back to ffprobe's displayed dimensions. Leave the
 option disabled to retain the default ffprobe-only behavior. resdet analysis
 accepts frames through DCI 4K (at most 4096x2160 and 8,847,360 pixels); larger
@@ -398,6 +402,24 @@ Manager's group list.
 **Result:** Streams crossing the threshold in future probe runs are
 flagged. The threshold is not retroactive to past probe history until you
 re-scan.
+
+Only failures that are evidence about the stream count as strikes: ffprobe
+failing, a timeout, the provider connection failing, or a permanent DNS failure
+(the DNS answer says the provider's host name does not exist or has no
+address, for example an expired or rotated domain, or the name in the URL is
+not a valid host name). A probe that ECM could
+not complete for its own reasons is recorded with the status **error** and the
+reason (shown as **Probe error** on the stream), and leaves the stream's strike
+count, previous measurements and health flags exactly as they were. These are:
+ECM's own URL policy refusing the stream URL, any other DNS failure (the
+resolver did not answer, refused the query or failed, or ECM could not run the
+lookup), a failed or slow Dispatcharr
+settings or user-agent read, and resdet resolution detection failing after
+ffprobe succeeded. They never make a stream struck out, never remove it through
+**Struck Stream Cleanup**, never put it in Smart Sort's failed group and never
+mark it dead in Dispatcharr. A later successful probe clears the status as usual,
+and **Re-probe Failed Streams** retries them. Probe run reports still list them
+among the failed probes, with the reason.
 
 ### Flag streams that haven't been checked recently
 

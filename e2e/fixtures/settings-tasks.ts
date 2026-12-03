@@ -9,7 +9,7 @@ const descriptions = [
   ['dummy_epg_refresh', 'Dummy EPG Refresh', 'Regenerate ECM dummy EPG data and refresh in Dispatcharr'],
   ['epg_event_probe', 'EPG Event Probe', 'Probe every stream on a channel when a matching EPG event starts'],
   ['epg_refresh', 'EPG Refresh', 'Refresh EPG (Electronic Program Guide) data from sources'],
-  ['failed_stream_reprobe', 'Re-probe Failed Streams', 'Re-probe only streams that previously failed or timed out'],
+  ['failed_stream_reprobe', 'Re-probe Failed Streams', 'Re-probe only streams that previously failed, timed out or hit an ECM-side error'],
   ['journal_noise_purge', 'Journal Noise Purge', 'Purge automated-noise journal entries (watch start/stop events, automated Channel Pipeline rule create/delete pairs, run-on-refresh suppression notices, and scheduled-task start/complete rows) older than the retention window. Operator-initiated entries, task cancel/fail/error rows, and all other journal categories are untouched.'],
   ['m3u_change_monitor', 'M3U Change Monitor', 'Monitor M3U playlists for external changes'],
   ['m3u_digest', 'M3U Change Digest', 'Send email digest of M3U playlist changes'],

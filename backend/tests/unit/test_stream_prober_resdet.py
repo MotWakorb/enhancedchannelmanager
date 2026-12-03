@@ -114,8 +114,10 @@ async def test_enabled_resdet_failure_fails_probe_without_ffprobe_fallback():
         7, "https://user:password@provider.example/live.ts", "Test", stream=accountless_probe_stream(prober, 7, "https://user:password@provider.example/live.ts")
     )
 
+    # Still no ffprobe fallback, but resdet failing is ECM-side: saved as
+    # "error", which never counts toward the strike rule (q7yir).
     assert result == {
-        "probe_status": "failed",
+        "probe_status": "error",
         "error_message": "resdet resolution detection failed",
     }
     prober._measure_stream_bitrate.assert_not_awaited()
