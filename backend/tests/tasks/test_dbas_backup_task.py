@@ -106,6 +106,8 @@ def _fake_artifact(
     unresolved_epg_links=0,
     epg_index_truncated=False,
     gathered_categories=_GATHERED_CATEGORIES,
+    logos_source_unavailable=0,
+    unarchived_logo_bytes=0,
 ) -> BackupArtifact:
     """Materialize a fake sealed artifact + sidecar in dest_dir so the
     happy-path assertions can confirm files actually land there."""
@@ -125,6 +127,8 @@ def _fake_artifact(
         degraded_categories=degraded_categories,
         unresolved_epg_links=unresolved_epg_links,
         epg_index_truncated=epg_index_truncated,
+        logos_source_unavailable=logos_source_unavailable,
+        unarchived_logo_bytes=unarchived_logo_bytes,
     )
 
 
@@ -978,3 +982,60 @@ async def test_a_clean_backup_says_nothing_about_epg_links(
 
     assert "unresolved_epg_links" not in result.details
     assert "EPG link" not in result.message
+    assert "logos_source_unavailable" not in result.details
+
+
+# ---------------------------------------------------------------------------
+# Relative-URL logos (bead …-v4bh6, GH #1061). A logo whose url is neither a
+# Dispatcharr ``/data`` path nor an absolute http(s) address cannot be served by
+# the SOURCE Dispatcharr either, so it is named INFORMATIONALLY — the reporter's
+# 298 of them turned every nightly run "Completed with Warnings" and trained the
+# operator to ignore the badge a genuinely missing /data logo depends on.
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_source_unavailable_logos_are_named_without_a_warning(
+    _wire_db, _reset_metrics, tmp_path
+):
+    from tasks import dbas_backup
+    from tasks.dbas_backup import DbasBackupTask
+
+    async def _fake_build(dest_dir=None, **_kwargs):
+        return _fake_artifact(dest_dir, logos_source_unavailable=298)
+
+    with patch.object(dbas_backup, "BACKUPS_DIR", tmp_path / "backups"), patch.object(
+        dbas_backup, "build_backup_artifact", side_effect=_fake_build
+    ):
+        result = await DbasBackupTask().execute()
+
+    assert result.details["logos_source_unavailable"] == 298
+    assert "298 logo(s)" in result.message
+    assert result.success is True
+    assert result.failed_count == 0
+    assert "degraded_categories" not in result.details
+    assert "unarchived_logo_bytes" not in result.details
+
+
+@pytest.mark.asyncio
+async def test_a_real_logo_byte_miss_still_warns_beside_source_unavailable_ones(
+    _wire_db, _reset_metrics, tmp_path
+):
+    from tasks import dbas_backup
+    from tasks.dbas_backup import DbasBackupTask
+
+    async def _fake_build(dest_dir=None, **_kwargs):
+        return _fake_artifact(
+            dest_dir, degraded_categories=["logos"], unarchived_logo_bytes=1,
+            logos_source_unavailable=4,
+        )
+
+    with patch.object(dbas_backup, "BACKUPS_DIR", tmp_path / "backups"), patch.object(
+        dbas_backup, "build_backup_artifact", side_effect=_fake_build
+    ):
+        result = await DbasBackupTask().execute()
+
+    assert result.details["unarchived_logo_bytes"] == 1
+    assert result.details["logos_source_unavailable"] == 4
+    assert result.details["degraded_categories"] == ["logos"]
+    assert result.failed_count == 1

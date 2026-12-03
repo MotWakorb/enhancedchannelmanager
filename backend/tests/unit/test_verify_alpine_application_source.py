@@ -369,6 +369,61 @@ PROBE_ACCURACY_AND_MUTEX_CHANGED_FILES = frozenset(
 )
 
 
+DBAS_RELATIVE_LOGO_CHANGED_FILES = frozenset(
+    {
+        *VERSION_TOUCHPOINTS,
+        "backend/dbas/channel_reattach.py",
+        "backend/dbas/importers/logos.py",
+        "backend/dbas/restore_contracts.py",
+        "backend/tasks/dbas_backup.py",
+        "backend/tasks/dbas_restore.py",
+        "backend/tasks/dbas_sync_engine.py",
+        "frontend/src/components/RestoreCompleteSummary.test.tsx",
+        "frontend/src/components/RestoreCompleteSummary.tsx",
+        "frontend/src/services/api.ts",
+    }
+)
+
+
+def _before_dbas_relative_logo_urls(manifest):
+    key = "dbas_relative_logo_urls_update"
+    update = manifest[key]
+    assert update["base_commit"] == "6da3549ce11d1b23978b2a3598461cfc6ae34c02"
+    assert update["beads"] == ["enhancedchannelmanager-v4bh6"]
+    assert update["version"] == "0.18.2-0151"
+    assert update["previous_manifest_sha256"] == (
+        "2731f4683a10570753f431bf3a8a6184948787a62ea29283fc81f0874887205a"
+    )
+    assert update["added_files"] == []
+    assert set(update["changed_files"]) == DBAS_RELATIVE_LOGO_CHANGED_FILES
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1180
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_dbas_relative_logo_urls_update_preserves_exact_prior_manifest(verifier):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_dbas_relative_logo_urls(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert (
+        result["dbas_relative_logo_urls_update"]
+        == manifest["dbas_relative_logo_urls_update"]
+    )
+
+
 NESTED_PARAMS_ADDED_FILES = frozenset(
     {
         "backend/channel_pipeline_action_shape.py",
@@ -390,6 +445,7 @@ NESTED_PARAMS_CHANGED_FILES = frozenset(
 
 
 def _before_nested_params(manifest):
+    manifest = _before_dbas_relative_logo_urls(manifest)
     key = "channel_pipeline_nested_params_update"
     update = manifest[key]
     assert update["base_commit"] == "f478faca6fab21e37d1442967a5bb89f3bd9bc82"

@@ -105,6 +105,10 @@ const SKIP_REASON_LABELS: Record<RestoreSkipReason, string> = {
   // disk, and the destination would refuse to schedule it either. Sits beside
   // the two no-op reasons above, not beside the shortfall.
   schedule_already_past: 'Scheduled time has passed',
+  // Bead v4bh6 (GH #1061). Says WHY nothing is missing: the source Dispatcharr
+  // could not serve this logo's image either, so there was nothing to bring
+  // back. A no-op beside the two above, never a logo miss.
+  logo_source_unavailable: 'Source logo unavailable (not served by Dispatcharr)',
 };
 
 const FAILURE_REASON_LABELS: Record<RestoreFailureReason, string> = {

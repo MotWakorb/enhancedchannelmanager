@@ -178,6 +178,12 @@ A logo uploaded through ECM's Logo Manager (`POST /api/channels/logos/upload`) i
 
 This matters for operators: a logo uploaded through ECM will not be found anywhere under ECM's own config volume. Look in Dispatcharr's `/data/logos/` instead, or restore the backup to get it back.
 
+### Logos Dispatcharr cannot serve
+
+Dispatcharr can serve a logo image only when the logo's URL starts with `/data` (a file on its own volume) or is an absolute `http://` or `https://` address. A logo whose URL is anything else, typically a relative provider path such as `uefa.europa/Besiktas/Celtic/logo.png?style=1` copied from an EPG icon, has no image that Dispatcharr can serve, and it shows no image in Dispatcharr either.
+
+The backup keeps these logos in the logo list (`categories/logos.yaml`) but doesn't try to fetch their images. They are counted in the backup task's `logos_source_unavailable` detail, and the task message names the count. They don't mark the **Logos** category as degraded and don't make the run **Completed with Warnings**. A `/data` logo whose image can't be fetched is still a miss: it is counted in `unarchived_logo_bytes`, marks **Logos** as degraded, and makes the run **Completed with Warnings**.
+
 ### Schema version and forward compatibility
 
 The `manifest.json` contains a `schema_version` integer (distinct from the ECM app version string). A restore that receives an artifact whose `schema_version` is newer than the running ECM build refuses with "Unsupported backup version" and does not attempt a partial restore of an incompatible artifact.

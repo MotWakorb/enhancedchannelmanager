@@ -518,12 +518,77 @@ def _remote_logo_url(archive_logo: dict) -> str | None:
     return trimmed
 
 
+# The three storage shapes a Dispatcharr logo ``url`` can take, from the point of
+# view of "can the SOURCE instance serve this image?" (bead …-v4bh6, GH #1061).
+LOGO_SOURCE_REMOTE = "remote"
+LOGO_SOURCE_HOSTED = "hosted"
+LOGO_SOURCE_UNSERVEABLE = "unserveable"
+
+# Dispatcharr's own predicate for "a file on my volume" in ``LogoViewSet.cache``
+# (``serve_local_or_remote_image`` on 0.33.0) is ``url.startswith("/data")``.
+_DISPATCHARR_HOSTED_PREFIX = "/data"
+
+
+def logo_source_kind(logo: dict) -> str:
+    """Classify a logo by whether, and how, the SOURCE Dispatcharr can serve it.
+
+    THE ONE RULE the backup producer (:mod:`routers.backup`), this importer and
+    the cross-instance sync gather (:mod:`tasks.dbas_sync_engine`) all consult,
+    so the three surfaces cannot disagree about the same logo.
+
+    Dispatcharr's logo cache endpoint serves exactly two URL shapes: a path
+    starting with ``/data`` (a file on its own volume) and an absolute
+    ``http(s)`` address (a remote it proxies). Anything else raises ``Http404``.
+    ``apply_logos_from_epg_icon_url`` copies an EPG ``icon_url`` verbatim, so a
+    real instance can hold hundreds of logos whose url is a RELATIVE provider
+    path (GH #1061: 298 of 298).
+
+    Returns:
+        * :data:`LOGO_SOURCE_REMOTE` — :func:`remote_logo_url` accepts it. The
+          artifact carries the address and a restore re-creates the row from it.
+        * :data:`LOGO_SOURCE_UNSERVEABLE` — a non-empty, control-character-free
+          url that is neither absolute ``http(s)`` nor ``/data``-prefixed: a
+          relative provider path, a bare basename, ``/media/...``, a
+          protocol-relative ``//host/...`` or a ``file:`` URI. The source cannot
+          serve it either, so there are no bytes to fetch and nothing a restore
+          could point at. Reported as "source unavailable": INFORMATIONAL, never
+          a logo miss, never re-created (PO decision 2026-12-02).
+        * :data:`LOGO_SOURCE_HOSTED` — everything else: bytes only Dispatcharr can
+          supply, so a fetch is attempted and a failure is a COUNTED miss.
+
+    Deliberately biased toward HOSTED, because under-reporting a loss is the
+    defect class this subsystem keeps re-learning (beads ``…-posm1``,
+    ``…-v7d37``). The ``/data`` test is the prefix Dispatcharr itself uses (so
+    ``/datastore/x.png`` is hosted), is applied after trimming, and ignores case
+    (a ``/DATA/...`` url Dispatcharr would 404 is over-reported as a miss rather
+    than risk the reverse). A missing, blank or control-character url is NOT a
+    relative path and keeps the pre-existing hosted treatment: this rule
+    reclassifies only the one shape there is evidence about.
+    """
+    if _remote_logo_url(logo) is not None:
+        return LOGO_SOURCE_REMOTE
+    url = logo.get("url")
+    if not isinstance(url, str):
+        return LOGO_SOURCE_HOSTED
+    trimmed = url.strip()
+    if not trimmed or any(ord(ch) in _CONTROL_BYTES for ch in trimmed):
+        return LOGO_SOURCE_HOSTED
+    if trimmed.lower().startswith(_DISPATCHARR_HOSTED_PREFIX):
+        return LOGO_SOURCE_HOSTED
+    if trimmed.lower().startswith(_REMOTE_URL_SCHEMES):
+        # An http(s) url remote_logo_url refused (it cannot today, but this
+        # must never become "unserveable" if that function grows a new check).
+        return LOGO_SOURCE_HOSTED
+    return LOGO_SOURCE_UNSERVEABLE
+
+
 # Public aliases for the PRODUCER side (``routers.backup``). The backup builder
 # has to make the SAME two judgements this importer makes, and it must make them
 # identically or the artifact it writes is one the restore cannot consume:
 #
 #   * which logos are remotely hosted (those restore from their archived URL and
-#     their bytes are deliberately NOT archived), and
+#     their bytes are deliberately NOT archived), which are Dispatcharr-hosted
+#     and which the source cannot serve at all (:func:`logo_source_kind`), and
 #   * whether a filename is safe (a record whose ``filename`` this validator
 #     rejects is a guaranteed VALIDATION_ERROR on the way back in).
 #
@@ -931,6 +996,28 @@ async def import_logos(
                         result=result,
                         channels_by_logo=channels_by_logo,
                     )
+                continue
+
+            # SOURCE UNAVAILABLE (bead …-v4bh6, GH #1061; PO decision
+            # 2026-12-02). A byte-less record whose url is neither absolute
+            # http(s) nor a Dispatcharr ``/data`` path names an image the SOURCE
+            # instance could not serve either — its own cache endpoint 404s on
+            # it. Re-creating the row would hand the operator a logo that
+            # silently 404s, so it is not re-created; and the replica lacking an
+            # image the source never had is not a loss, so it is not a miss.
+            # Recorded as an informational skip, identically in dry-run and
+            # apply. A ``/data`` record without bytes does NOT come here: it
+            # falls through to the validate path below and is an honest miss.
+            if logo_source_kind(archive_logo) == LOGO_SOURCE_UNSERVEABLE:
+                report.record_logo_source_unavailable(
+                    label=label, source_export_id=source_id, is_dry_run=is_dry_run,
+                )
+                logger.info(
+                    "[DBAS-LOGOS] Logo '%s' (source id=%s) has a source path "
+                    "Dispatcharr cannot serve; reported as source unavailable, "
+                    "not re-created.",
+                    label, source_id,
+                )
                 continue
 
         # MISS — this logo must be uploaded. Hydrate lazily when the record is

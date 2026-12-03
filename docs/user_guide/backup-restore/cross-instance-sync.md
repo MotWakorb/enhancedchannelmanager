@@ -76,6 +76,12 @@ bytes takes precedence. The pass matches by ID, name, then filename, creates onl
 preserves B's existing logo rows, and binds channels to B's corresponding logos. It does not
 bulk-clear B's artwork.
 
+A logo whose URL A's Dispatcharr cannot serve (neither `/data` nor an absolute `http(s)`
+address, such as a relative provider path copied from an EPG icon) is not fetched, not
+created on B, and not counted as a miss. It is reported as **Source logo unavailable**, exactly
+as a restore of the same logo reports it. See
+[Logos Dispatcharr cannot serve](backup-overview.md#logos-dispatcharr-cannot-serve).
+
 ### Never synced
 
 | Category | Why |

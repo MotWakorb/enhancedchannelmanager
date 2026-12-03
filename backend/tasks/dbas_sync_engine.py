@@ -782,7 +782,9 @@ def _remote_logo_records(
             continue
         url = logos_mod.remote_logo_url(logo)
         if url is None:
-            continue  # ECM-local or Dispatcharr-hosted — the other two shapes.
+            # ECM-local, Dispatcharr-hosted, or a url A cannot serve at all
+            # (:func:`_source_unavailable_logo_records`) — the other shapes.
+            continue
         if logo_id in mirrored_ids:
             continue
         name = logo.get("name")
@@ -798,6 +800,50 @@ def _remote_logo_records(
         }
         record["url"] = url
         records.append(record)
+    return records
+
+
+def _source_unavailable_logo_records(
+    source_logos: list[dict], *, mirrored_ids: set[int]
+) -> list[dict]:
+    """Metadata-only records for logos A's Dispatcharr cannot serve (…-v4bh6).
+
+    THE FOURTH URL SHAPE (GH #1061): a url that is neither absolute ``http(s)``
+    nor a Dispatcharr ``/data`` path, typically a relative provider path copied
+    verbatim from an EPG ``icon_url``. A's own cache endpoint 404s on it, so
+    before this bead the gather treated it as HOSTED and spent one doomed fetch
+    per logo inside the per-cycle budget, then reported every one as a miss.
+
+    Each travels as ``{id, name, url}`` with NO ``filename``, the same shape the
+    archive restore decodes from ``categories/logos.yaml`` for the same logo, so
+    the importer reaches the same verdict on both paths through the one
+    classifier (:func:`dbas.importers.logos.logo_source_kind`): "source
+    unavailable", informational, not re-created, not a miss. The url is carried
+    only so the importer can classify it; it is never logged or written to B.
+
+    Args:
+        source_logos: the source Dispatcharr logo rows.
+        mirrored_ids: source ids an ECM-LOCAL file record already claims — those
+            have real bytes in ECM's uploads dir and keep the local record.
+    """
+    records: list[dict] = []
+    for logo in source_logos:
+        logo_id = logo.get("id")
+        if not isinstance(logo_id, int) or isinstance(logo_id, bool):
+            continue
+        if logos_mod.logo_source_kind(logo) != logos_mod.LOGO_SOURCE_UNSERVEABLE:
+            continue
+        if logo_id in mirrored_ids:
+            continue
+        name = logo.get("name")
+        records.append({
+            "id": logo_id,
+            "name": (
+                name if isinstance(name, str) and name.strip()
+                else "logo %d" % logo_id
+            ),
+            "url": logo["url"],
+        })
     return records
 
 
@@ -865,6 +911,12 @@ async def _gather_live_logos() -> list[dict]:
       read only the byte-bearing halves, so on an XC-sourced instance — where
       this is 59 logos in 60 — the LOGO category was very nearly empty.
 
+    A FOURTH shape is carried for REPORTING only (bead …-v4bh6, GH #1061): a url
+    A's own Dispatcharr cannot serve (neither ``/data`` nor absolute http(s)).
+    :func:`_source_unavailable_logo_records` emits it byte-less and
+    filename-less, never fetched, so the importer reports it "source
+    unavailable" exactly as an archive restore of the same logo would.
+
     One Dispatcharr listing serves both concerns (the id correlation and the
     hosted set), the same lifetime the backup builder gives them. A logo whose
     bytes both sources claim resolves to the hosted record
@@ -909,20 +961,23 @@ async def _gather_live_logos() -> list[dict]:
     # with a hosted record; it CAN collide with an ECM-local file that
     # correlates to the same source id by basename, and the local file wins
     # there (see _remote_logo_records' ``mirrored_ids``).
-    remote_records = _remote_logo_records(
-        source_logos,
-        mirrored_ids={
-            record["id"] for record in local_records
-            if isinstance(record.get("id"), int)
-        },
+    mirrored_ids = {
+        record["id"] for record in local_records
+        if isinstance(record.get("id"), int)
+    }
+    remote_records = _remote_logo_records(source_logos, mirrored_ids=mirrored_ids)
+    # Logos A itself cannot serve (bead …-v4bh6): carried so the importer can
+    # REPORT them, never fetched.
+    unavailable_records = _source_unavailable_logo_records(
+        source_logos, mirrored_ids=mirrored_ids
     )
-    records = local_records + hosted_records + remote_records
+    records = local_records + hosted_records + remote_records + unavailable_records
 
     logger.info(
         "[SYNC] Gathered %d source logo record(s) (metadata-only): %d local "
-        "file(s), %d Dispatcharr-hosted, %d remote-url.",
+        "file(s), %d Dispatcharr-hosted, %d remote-url, %d source-unavailable.",
         len(records), len(local_records), len(hosted_records),
-        len(remote_records),
+        len(remote_records), len(unavailable_records),
     )
     return records
 

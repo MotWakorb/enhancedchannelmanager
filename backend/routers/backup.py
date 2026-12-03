@@ -74,7 +74,13 @@ from dbas.archive_keys import (
     as_instant,
     as_int,
 )
-from dbas.importers.logos import MAX_LOGO_BYTES, remote_logo_url, safe_logo_basename
+from dbas.importers.logos import (
+    LOGO_SOURCE_HOSTED,
+    LOGO_SOURCE_UNSERVEABLE,
+    MAX_LOGO_BYTES,
+    logo_source_kind,
+    safe_logo_basename,
+)
 from dbas.restore_contracts import ChannelReattachMode
 from dbas.importers.settings_agents import is_safe_setting_key
 from database import close_db, get_engine, get_session, init_db, JOURNAL_DB_FILE
@@ -146,7 +152,7 @@ LEGACY_RESTORE_DIRS = ["uploads/logos", "tls", "m3u_uploads"]
 # scripts/check_version_consistency.py that used to fail the PR on divergence
 # were removed. Do NOT rename it, change its shape, or repurpose it. It is an INFORMATIONAL human-readable string ("which
 # ECM build produced this artifact") — it is NOT a compatibility gate.
-APP_VERSION = "0.18.2-0150"
+APP_VERSION = "0.18.2-0151"
 
 # DBAS backup-artifact schema version (ADR-008 D1 / ADR-012 D1). This is a
 # DEDICATED, MONOTONIC INTEGER that is DISTINCT from the human-readable
@@ -1707,6 +1713,14 @@ class BackupArtifact:
             artifact WITHOUT their image bytes. Non-zero means a restore will
             report that many logo misses. Reported alongside
             ``degraded_categories`` so the count is visible, not just the fact.
+        logos_source_unavailable: How many source logos carry a url the SOURCE
+            Dispatcharr cannot serve — neither absolute ``http(s)`` nor
+            ``/data``-prefixed, typically a relative provider path copied from
+            an EPG ``icon_url`` (bead …-v4bh6, GH #1061). Inventoried, never
+            fetched, never in ``unarchived_logo_bytes`` and never a degraded
+            category: INFORMATIONAL, like ``unresolved_epg_links``, because the
+            source has no image to give. A restore of this artifact reports the
+            same number as "source unavailable", not as logo misses.
         unresolved_epg_links: How many archived channels carry an ``epg_data_id``
             whose guide row the producer could not resolve to a ``tvg_id`` (bead
             …-dfkbn, PR review W2). Those links cannot be reattached on restore
@@ -1744,6 +1758,7 @@ class BackupArtifact:
         "unarchived_logo_bytes", "unresolved_epg_links", "epg_index_truncated",
         "recordings_excluded_already_started",
         "recordings_excluded_regenerated_by_a_rule",
+        "logos_source_unavailable",
     )
 
     def __init__(self, zip_path, sidecar_path, schema_version, sha256, file_count,
@@ -1751,7 +1766,8 @@ class BackupArtifact:
                  unarchived_logo_bytes=0, unresolved_epg_links=0,
                  epg_index_truncated=False, gathered_categories=0,
                  recordings_excluded_already_started=0,
-                 recordings_excluded_regenerated_by_a_rule=0):
+                 recordings_excluded_regenerated_by_a_rule=0,
+                 logos_source_unavailable=0):
         self.zip_path = zip_path
         self.sidecar_path = sidecar_path
         self.schema_version = schema_version
@@ -1761,6 +1777,7 @@ class BackupArtifact:
         self.gathered_categories = int(gathered_categories or 0)
         self.degraded_categories = list(degraded_categories or [])
         self.unarchived_logo_bytes = int(unarchived_logo_bytes or 0)
+        self.logos_source_unavailable = int(logos_source_unavailable or 0)
         self.unresolved_epg_links = int(unresolved_epg_links or 0)
         self.epg_index_truncated = bool(epg_index_truncated)
         self.recordings_excluded_already_started = int(
@@ -2439,16 +2456,38 @@ def _unique_logo_filename(basename: str, logo_id: int, taken: set[str]) -> Optio
 def _dispatcharr_hosted_logos(source_logos: list[dict]) -> list[dict]:
     """The SOURCE logos whose image bytes only Dispatcharr can supply.
 
-    A logo qualifies when it carries a usable integer id and its ``url`` is NOT
-    an absolute ``http(s)`` address, i.e. it names a path inside Dispatcharr's
-    own volume (``/data/logos/x.png``, what ECM's Logo Manager writes) rather
-    than a CDN a restore can point at again.
+    A logo qualifies when it carries a usable integer id and
+    :func:`~dbas.importers.logos.logo_source_kind` calls it HOSTED: its ``url``
+    names a path inside Dispatcharr's own volume (``/data/logos/x.png``, what
+    ECM's Logo Manager writes) rather than a CDN a restore can point at again.
+
+    A url that is neither absolute ``http(s)`` nor ``/data``-prefixed (a
+    relative provider path copied from an EPG ``icon_url``) is NOT hosted (bead
+    …-v4bh6, GH #1061): Dispatcharr's cache endpoint 404s on it, so fetching it
+    could only ever produce a miss. See :func:`_source_unavailable_logo_ids`.
     """
     return [
         logo for logo in source_logos
         if isinstance(logo.get("id"), int) and not isinstance(logo.get("id"), bool)
-        and remote_logo_url(logo) is None
+        and logo_source_kind(logo) == LOGO_SOURCE_HOSTED
     ]
+
+
+def _source_unavailable_logo_ids(source_logos: list[dict]) -> set[int]:
+    """SOURCE logo ids whose url the source Dispatcharr cannot serve (…-v4bh6).
+
+    Same classifier the restore importer and the sync gather consult
+    (:func:`~dbas.importers.logos.logo_source_kind`), so the backup's count is
+    the count a restore of this artifact reports. These logos are inventoried
+    in ``categories/logos.yaml`` like every other one, but their bytes are never
+    fetched and they are never counted as unarchived: the source has no image
+    to give (PO decision 2026-12-02 — informational, not a miss).
+    """
+    return {
+        logo["id"] for logo in source_logos
+        if isinstance(logo.get("id"), int) and not isinstance(logo.get("id"), bool)
+        and logo_source_kind(logo) == LOGO_SOURCE_UNSERVEABLE
+    }
 
 
 def _drop_superseded_local_logos(
@@ -2950,6 +2989,25 @@ async def build_backup_artifact(
         logo_metadata["logos"].extend(fetched_meta)
         logo_metadata["logo_count"] = len(logo_metadata["logos"])
         url_mappings.update(fetched_mappings)
+        # Logos the source cannot serve (bead …-v4bh6, GH #1061). Never fetched,
+        # never counted in unarchived_logos, never degrade the category. A logo
+        # whose bytes ECM's own uploads dir supplied (correlated by basename) IS
+        # archived and restores by upload, so it is not counted here either —
+        # otherwise this number would disagree with the restore report's.
+        archived_ids = {
+            m["id"] for m in logo_metadata["logos"]
+            if isinstance(m.get("id"), int) and not isinstance(m.get("id"), bool)
+        }
+        logos_source_unavailable = len(
+            _source_unavailable_logo_ids(source_logos) - archived_ids
+        )
+        if logos_source_unavailable:
+            logger.info(
+                "[BACKUP] %d Dispatcharr logo(s) have a source path Dispatcharr "
+                "cannot serve (neither /data nor absolute http(s)); inventoried "
+                "without image bytes, reported as source unavailable.",
+                logos_source_unavailable,
+            )
         if unarchived_logos:
             # zt3kf rule: a backup that gathered less than it should is a
             # WARNING-level run, never a silent clean success. "logos" is a real
@@ -3076,6 +3134,7 @@ async def build_backup_artifact(
             gathered_categories=len(categories),
             degraded_categories=degraded_categories,
             unarchived_logo_bytes=unarchived_logos,
+            logos_source_unavailable=logos_source_unavailable,
             unresolved_epg_links=unresolved_epg_links,
             epg_index_truncated=_EPG_INDEX_TRUNCATED.get(),
             **_recording_exclusion_kwargs(),
