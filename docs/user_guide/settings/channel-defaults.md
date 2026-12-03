@@ -123,6 +123,12 @@ The health controls are evaluated before the enabled criteria:
   also subject to **Deprioritize Failed Streams**. It follows Low Bitrate in
   the default category order and when a stream has several flags. Existing
   custom orders are preserved, with Unstable Playback appended when missing.
+- **Deprioritize Stalled Streams** is on by default. It places streams whose
+  delivery stalled during the probe's bitrate sample (see [Stalled
+  streams](#stalled-streams)) in a lower Priority category, also subject to
+  **Deprioritize Failed Streams**. It is last in the default category order,
+  and a stream that is stalled and also has another flag goes into Stalled.
+  Existing custom orders are preserved, with Stalled appended when missing.
 - **Failed Stream Ordering** controls which lower health category sits closer
   to working streams. The enabled criteria still order streams within the same
   health category.
@@ -139,8 +145,8 @@ and a stream with no matching rules scores 0.
 
 Displayed rule order is organizational only. It does not create precedence or
 change the result. The Priority health controls and health buckets do not apply
-in Points mode; add explicit Failed Streams, Black Screen, Low FPS, Low Bitrate, or Unstable
-Playback rules if health should affect the score.
+in Points mode; add explicit Failed Streams, Black Screen, Low FPS, Low Bitrate, Unstable
+Playback, or Stalled rules if health should affect the score.
 
 Numeric and Video Codec conditions support every operator shown below. Boolean
 conditions support **Equals (=)** only.
@@ -171,6 +177,7 @@ conditions support **Equals (=)** only.
 | Low FPS | `True` or `False` | The saved low-FPS detection result, based on the configured FPS threshold. |
 | Low Bitrate | `True` or `False` | The saved resolution-relative low-bitrate flag. No automatic penalty or default Points rule is added. |
 | Unstable Playback | `True` or `False` | The saved playback-stability flag; unknown below minimum exposure matches neither. No automatic penalty or default Points rule is added. |
+| Stalled | `True` or `False` | The saved stall flag from the last bitrate sample; see [Stalled streams](#stalled-streams). No automatic penalty or default Points rule is added. |
 
 If a stream has no usable value for a Points condition, that rule does not
 match. Unknown is not treated as zero or `False`: for example, a stream with no
@@ -252,6 +259,25 @@ failed-start count.
   land among the other deprioritized categories.
 - In Points mode add an **Unstable Playback** rule instead, for example
   `Unstable Playback eq true: -50`.
+
+#### Stalled streams
+
+Some providers send a burst of buffered video when a client connects and then
+nothing more. The probe now notices when delivery falls far behind playback
+during its bitrate sample and sets the **Stalled** flag; the rule and its
+limits are in [Stalled streams](maintenance.md#stalled-streams). Unlike
+Unstable Playback, this needs no extra task: every Stream Probe checks it,
+for every stream it probes.
+
+- **Deprioritize Stalled Streams** (on by default): in Priority mode, move
+  stalled streams below working streams when Deprioritize Failed Streams is
+  on; drag **Stalled** in the category order to choose where they land.
+- In Points mode add a **Stalled** rule instead, for example
+  `Stalled eq true: -50`.
+- A stalled stream's burst usually carries less than 5 seconds of video. ECM
+  then stores no bitrate for it (not ffprobe's figure, which reads the
+  burst), so even with the toggle off the **Bitrate** criterion ranks it
+  below every measured stream, and no Bitrate points rule matches it.
 
 After the selected strategy has finished, streams that are still equal keep
 their current order in the channel. Equal means the same health category and
