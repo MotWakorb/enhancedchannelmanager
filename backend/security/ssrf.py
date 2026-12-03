@@ -354,6 +354,34 @@ class DNSResolutionError(SSRFError):
         self.transient = transient
 
 
+# getaddrinfo answers that are facts about the HOST: it does not exist
+# (EAI_NONAME) or has no address (EAI_NODATA, not defined on every platform).
+_PERMANENT_DNS_ERRNOS = frozenset(
+    errno for errno in (getattr(socket, "EAI_NONAME", None), getattr(socket, "EAI_NODATA", None))
+    if errno is not None
+)
+
+
+def _dns_failure_is_transient(exc: BaseException) -> bool:
+    """Allow-list of KNOWN-PERMANENT lookup failures; everything else is transient.
+
+    Permanent: the host does not exist or has no address, or the hostname is
+    not encodable (UnicodeError: a fact about the URL). Anything else, such as
+    EAI_AGAIN, EAI_FAIL (glibc's mapping of a resolver answering REFUSED,
+    FORMERR or NOTIMP), EAI_SYSTEM, a bare OSError (e.g. fd exhaustion) or
+    socket.herror, says the resolver or ECM itself is in trouble, not the
+    stream. The stream prober treats a permanent failure as a stream failure
+    that counts toward the strike rule and a transient one as an ECM-side
+    error that does not (bead enhancedchannelmanager-q7yir); transient lookups
+    are also the ones the outbound transport retries.
+    """
+    if isinstance(exc, UnicodeError):
+        return False
+    if isinstance(exc, socket.gaierror) and exc.errno in _PERMANENT_DNS_ERRNOS:
+        return False
+    return True
+
+
 def _resolve(host: str, port: Optional[int]) -> list[_IPAddress]:
     """Resolve ``host`` to a list of IP addresses (ONE lookup).
 
@@ -409,12 +437,11 @@ def _validate_parsed(scheme: str, hostname: str, port: int, url: str,
     except (socket.gaierror, socket.herror, UnicodeError, OSError) as exc:
         # FAIL CLOSED (unlike the media-server validator). An unresolvable or
         # ambiguous host is rejected for the cloud-upload path.
-        raise DNSResolutionError(
-            transient=isinstance(exc, socket.gaierror) and exc.errno == socket.EAI_AGAIN
-        ) from exc
+        raise DNSResolutionError(transient=_dns_failure_is_transient(exc)) from exc
 
     if not records:
-        raise DNSResolutionError()
+        # The resolver answered, with no usable address: a fact about the host.
+        raise DNSResolutionError(transient=False)
 
     # Validate EVERY record; ANY denied → reject the whole request (do not
     # cherry-pick the allowed one — that is the DNS-rebinding bypass).

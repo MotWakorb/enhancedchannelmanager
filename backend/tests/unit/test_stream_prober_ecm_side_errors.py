@@ -242,6 +242,77 @@ async def test_stream_failures_still_count_and_strike(db, error):
     assert sent == {"alive": False}
 
 
+def _resolver_failure(raised):
+    """The DNSResolutionError ECM's real validator builds from a resolver result."""
+    from security.ssrf import DNSResolutionError, SSRFMode, validate_outbound_url
+
+    side_effect = (lambda *_args: []) if raised is None else raised
+    with patch("security.ssrf._resolve", side_effect=side_effect):
+        with pytest.raises(DNSResolutionError) as caught:
+            validate_outbound_url("https://provider.example/live.ts", SSRFMode.PUBLIC_ONLY)
+    return caught.value
+
+
+def _permanent_resolver_failures():
+    import socket
+
+    cases = [(socket.gaierror(socket.EAI_NONAME, "no such host"), "EAI_NONAME")]
+    if hasattr(socket, "EAI_NODATA"):
+        cases.append((socket.gaierror(socket.EAI_NODATA, "no address"), "EAI_NODATA"))
+    cases += [(None, "no_records"), (UnicodeError("label too long"), "UnicodeError")]
+    return [pytest.param(raised, id=name) for raised, name in cases]
+
+
+def _transient_resolver_failures():
+    import socket
+
+    return [
+        pytest.param(socket.gaierror(socket.EAI_AGAIN, "try again"), id="EAI_AGAIN"),
+        # A resolver answering REFUSED/FORMERR/NOTIMP (e.g. an ACL that does
+        # not admit the container network) surfaces as EAI_FAIL.
+        pytest.param(socket.gaierror(socket.EAI_FAIL, "non-recoverable"), id="EAI_FAIL"),
+        pytest.param(socket.gaierror(socket.EAI_SYSTEM, "system error"), id="EAI_SYSTEM"),
+        pytest.param(OSError(24, "Too many open files"), id="OSError"),
+        pytest.param(socket.herror(1, "unknown host"), id="herror"),
+    ]
+
+
+@pytest.mark.parametrize("raised", _permanent_resolver_failures())
+async def test_known_permanent_dns_failure_strikes_and_pushes(db, raised):
+    """Only a definite 'no such host / no address' answer is stream evidence."""
+    error = _resolver_failure(raised)
+    assert error.transient is False
+    _seed(db, status="success", failures=THRESHOLD - 1)
+    client = AsyncMock()
+    client.get_stream.return_value = {"id": STREAM_ID, "stream_stats": {"alive": True}}
+    prober = _prober(client)
+    prober._run_ffprobe = AsyncMock(side_effect=error)
+
+    await _probe(prober)
+
+    row = _row(db)
+    assert (row.probe_status, row.consecutive_failures) == ("failed", THRESHOLD)
+    assert client.update_stream.call_args.args[1]["stream_stats"] == {"alive": False}
+
+
+@pytest.mark.parametrize("raised", _transient_resolver_failures())
+async def test_other_dns_failures_are_ecm_side(db, raised):
+    """Resolver or local trouble must never mass-strike healthy streams."""
+    error = _resolver_failure(raised)
+    assert error.transient is True
+    _seed(db, status="success", failures=THRESHOLD - 1)
+    client = AsyncMock()
+    prober = _prober(client)
+    prober._run_ffprobe = AsyncMock(side_effect=error)
+
+    await _probe(prober)
+
+    row = _row(db)
+    assert (row.probe_status, row.consecutive_failures) == ("error", THRESHOLD - 1)
+    assert (await _struck_everywhere(db))["cleanup"] == 0
+    client.update_stream.assert_not_called()
+
+
 async def test_success_after_ecm_side_error_clears_strikes(db):
     _seed(db, status="error", failures=THRESHOLD - 1)
     client = AsyncMock()

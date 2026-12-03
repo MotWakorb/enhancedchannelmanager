@@ -47,7 +47,8 @@ health for tools that read it (Dispatcharr stream-ordering rules, Teamarr):
   Failures caused by ECM or Dispatcharr rather than the stream (ECM's URL
   policy, a temporary DNS failure, a failed Dispatcharr settings read,
   resolution detection) never mark it dead. A permanent DNS failure (the
-  provider's host name no longer exists) does count.
+  provider's host name does not exist, has no address, or is not a valid
+  name) does count.
 - `blank_detected: true` or `false` when black screen detection (during a probe
   or from the **Black Screen Scan** task) gives a clear answer. An unclear
   result leaves the previous value.
@@ -404,13 +405,15 @@ re-scan.
 
 Only failures that are evidence about the stream count as strikes: ffprobe
 failing, a timeout, the provider connection failing, or a permanent DNS failure
-(the provider's host name does not exist or has no address, for example an
-expired or rotated domain). A probe that ECM could
+(the DNS answer says the provider's host name does not exist or has no
+address, for example an expired or rotated domain, or the name in the URL is
+not a valid host name). A probe that ECM could
 not complete for its own reasons is recorded with the status **error** and the
 reason (shown as **Probe error** on the stream), and leaves the stream's strike
 count, previous measurements and health flags exactly as they were. These are:
-ECM's own URL policy refusing the stream URL, a temporary DNS failure (the
-resolver did not answer), a failed or slow Dispatcharr
+ECM's own URL policy refusing the stream URL, any other DNS failure (the
+resolver did not answer, refused the query or failed, or ECM could not run the
+lookup), a failed or slow Dispatcharr
 settings or user-agent read, and resdet resolution detection failing after
 ffprobe succeeded. They never make a stream struck out, never remove it through
 **Struck Stream Cleanup**, never put it in Smart Sort's failed group and never

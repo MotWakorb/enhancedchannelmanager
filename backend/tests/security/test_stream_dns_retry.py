@@ -50,16 +50,22 @@ async def test_retry_does_not_cherry_pick_a_public_address():
 
 
 @pytest.mark.asyncio
+# Only known-permanent answers (no such host, no address, unencodable name)
+# skip the retries; anything else is resolver/local trouble and is retried
+# (q7yir: an arbitrary OSError used to be treated as permanent).
 @pytest.mark.parametrize("error,count", [
     (socket.gaierror(socket.EAI_AGAIN, "transient"), 3),
+    (socket.gaierror(socket.EAI_FAIL, "resolver refused"), 3),
+    (OSError("arbitrary failure"), 3),
     (socket.gaierror(socket.EAI_NONAME, "permanent"), 1),
-    (OSError("arbitrary failure"), 1),
+    (UnicodeError("label too long"), 1),
 ])
 async def test_dns_failure_is_bounded_and_typed(error, count):
     inner = AsyncMock()
     transport = SSRFPinnedTransport(inner=inner, mode=SSRFMode.PUBLIC_ONLY)
     with patch("security.ssrf._resolve", side_effect=error) as resolve:
-        with pytest.raises(DNSResolutionError):
+        with pytest.raises(DNSResolutionError) as caught:
             await transport.handle_async_request(httpx.Request("GET", "https://provider.example/live.ts"))
     assert resolve.call_count == count
+    assert caught.value.transient is (count > 1)
     inner.handle_async_request.assert_not_awaited()
