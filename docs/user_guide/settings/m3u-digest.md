@@ -102,14 +102,21 @@ Exclude Patterns** inputs.
 3. Tick a group to add it to the list you opened the dialog from. ECM adds an
    exact-match pattern, such as `^US: News \(HD\) \[\+1\]$` for the group
    `US: News (HD) [+1]`: the name is anchored to the whole group name and any
-   special characters are escaped.
+   special characters are escaped. Untick a group to remove its pattern.
 4. Select **Done**. Save to keep the changes.
 
-Groups already matched by an exact pattern in that list show ticked and cannot
-be added twice. Remove a pattern with its **x** button, as for any other
-pattern. The list shows groups recorded when M3U changes were detected; if it
-says "No recorded groups yet", run an M3U refresh and try again once changes
-have been detected. You can still type any regex pattern by hand.
+The pattern matches that group name in every account, ignoring case. It is
+not tied to the account you picked it from, so ticking a group also ticks any
+group with the same name in other accounts. To limit the digest to certain
+accounts, use **Account Filter** (see below).
+
+Groups already matched by an exact pattern in that list show ticked. A group
+whose name would need a pattern longer than 500 characters cannot be added
+from the picker; type a shorter pattern instead. Remove a pattern with its
+**x** button, as for any other pattern. The list shows groups recorded when M3U
+changes were detected; if it says "No recorded groups yet", run an M3U refresh
+and try again once changes have been detected. You can still type any regex
+pattern by hand.
 
 ### Scope the digest to specific M3U accounts
 

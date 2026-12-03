@@ -6,6 +6,7 @@
 import { useState } from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { DigestPatternList } from './DigestPatternList';
 import { escapeRegex, exactGroupPattern } from '../../utils/regexEscape';
 
@@ -101,7 +102,7 @@ describe('Digest group picker', () => {
     expect(includeSpy).not.toHaveBeenCalled();
   });
 
-  it('shows groups already covered by an exact pattern as checked and disabled, and skips duplicates', async () => {
+  it('shows covered groups as checked, adds new ones, and does not add a covered one twice', async () => {
     getGroups.mockResolvedValue(page([
       { m3u_account_id: 1, group_name: 'Sports' },
       { m3u_account_id: 1, group_name: 'News' },
@@ -112,14 +113,125 @@ describe('Digest group picker', () => {
     const dialog = await screen.findByRole('dialog');
     const sports = await within(dialog).findByRole('checkbox', { name: /Sports/ });
     expect(sports).toBeChecked();
-    expect(sports).toBeDisabled();
+    expect(sports).not.toBeDisabled();
     const news = within(dialog).getByRole('checkbox', { name: /News/ });
     expect(news).not.toBeChecked();
-    fireEvent.click(sports);
-    expect(spy).not.toHaveBeenCalled();
     fireEvent.click(news);
     expect(spy).toHaveBeenCalledWith(['^Sports$', '^News$']);
     await waitFor(() => expect(within(dialog).getByRole('checkbox', { name: /News/ })).toBeChecked());
+  });
+
+  it('unticking a covered row removes exactly that pattern', async () => {
+    getGroups.mockResolvedValue(page([{ m3u_account_id: 1, group_name: 'Sports' }]));
+    const spy = vi.fn();
+    render(<Harness initial={['^Sports$', 'custom.*']} onChangeSpy={spy} />);
+    open();
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.click(await within(dialog).findByRole('checkbox', { name: /Sports/ }));
+    expect(spy).toHaveBeenCalledWith(['custom.*']);
+    await waitFor(() => expect(within(dialog).getByRole('checkbox', { name: /Sports/ })).not.toBeChecked());
+  });
+
+  it('keeps focus on the checkbox after Space, and a covered row stays reachable by Tab', async () => {
+    getGroups.mockResolvedValue(page([{ m3u_account_id: 1, group_name: 'Sports' }]));
+    const user = userEvent.setup();
+    render(<Harness />);
+    open();
+    const dialog = await screen.findByRole('dialog');
+    const box = await within(dialog).findByRole('checkbox', { name: /Sports/ });
+    // Let the dialog's initial-focus frame run first, then move focus to the row.
+    await waitFor(() => expect(within(dialog).getByRole('button', { name: 'Close' })).toHaveFocus());
+    box.focus();
+    await user.keyboard(' ');
+    const ticked = within(dialog).getByRole('checkbox', { name: /Sports/ });
+    expect(ticked).toBeChecked();
+    expect(document.activeElement).toBe(ticked);
+    // The covered row is still in the tab order: Tab from the search box lands on it.
+    within(dialog).getByRole('searchbox', { name: /search groups/i }).focus();
+    await user.tab(); // account filter
+    await user.tab();
+    expect(document.activeElement).toBe(ticked);
+    expect(ticked).toHaveAccessibleName(/Sports/);
+  });
+
+  it('marks a name too long for the 500-character pattern limit as not addable', async () => {
+    const long = '('.repeat(260);
+    getGroups.mockResolvedValue(page([{ m3u_account_id: 1, group_name: long }]));
+    const spy = vi.fn();
+    render(<Harness onChangeSpy={spy} />);
+    open();
+    const dialog = await screen.findByRole('dialog');
+    const box = await within(dialog).findByRole('checkbox');
+    expect(box).toHaveAttribute('aria-disabled', 'true');
+    expect(within(dialog).getByText(/too long for an exact pattern/i)).toBeInTheDocument();
+    fireEvent.click(box);
+    expect(spy).not.toHaveBeenCalled();
+  });
+
+  it('limits the search box to the backend maximum of 255 characters', async () => {
+    render(<Harness />);
+    open();
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByRole('searchbox', { name: /search groups/i })).toHaveAttribute('maxLength', '255');
+  });
+
+  it('does not repeat a group that offset paging returns twice', async () => {
+    getGroups
+      .mockResolvedValueOnce(page([{ m3u_account_id: 1, group_name: 'Alpha' }], 3, 2))
+      .mockResolvedValueOnce(page([
+        { m3u_account_id: 1, group_name: 'Alpha' },
+        { m3u_account_id: 2, group_name: 'Alpha' },
+      ], 3, 2));
+    render(<Harness />);
+    open();
+    const dialog = await screen.findByRole('dialog');
+    await within(dialog).findByText('Alpha');
+    fireEvent.click(within(dialog).getByRole('button', { name: /load more/i }));
+    await waitFor(() => expect(within(dialog).getAllByRole('checkbox')).toHaveLength(2));
+  });
+
+  it('replaces the list on a new search after Load more, and Load more follows the new total_pages', async () => {
+    getGroups.mockResolvedValueOnce(page([{ m3u_account_id: 1, group_name: 'Alpha' }], 2, 2));
+    render(<Harness />);
+    open();
+    const dialog = await screen.findByRole('dialog');
+    await within(dialog).findByText('Alpha');
+    getGroups.mockResolvedValueOnce(page([{ m3u_account_id: 1, group_name: 'Beta' }], 2, 2));
+    fireEvent.click(within(dialog).getByRole('button', { name: /load more/i }));
+    await within(dialog).findByText('Beta');
+    expect(within(dialog).queryByRole('button', { name: /load more/i })).toBeNull();
+
+    getGroups.mockResolvedValueOnce(page([{ m3u_account_id: 1, group_name: 'Gamma' }], 9, 3));
+    fireEvent.change(within(dialog).getByRole('searchbox', { name: /search groups/i }), { target: { value: 'g' } });
+    await within(dialog).findByText('Gamma');
+    expect(within(dialog).queryByText('Alpha')).toBeNull();
+    expect(within(dialog).queryByText('Beta')).toBeNull();
+    expect(within(dialog).getByRole('button', { name: /load more/i })).toBeInTheDocument();
+  });
+
+  it('ignores a slow earlier response that resolves after a newer one', async () => {
+    const deferred = <T,>() => {
+      let resolve!: (v: T) => void;
+      const promise = new Promise<T>((r) => { resolve = r; });
+      return { promise, resolve };
+    };
+    type Res = ReturnType<typeof page>;
+    const a = deferred<Res>();
+    const b = deferred<Res>();
+    getGroups.mockReset();
+    getGroups.mockReturnValueOnce(a.promise).mockReturnValueOnce(b.promise);
+    render(<Harness />);
+    open();
+    const dialog = await screen.findByRole('dialog');
+    await waitFor(() => expect(getGroups).toHaveBeenCalledTimes(1));
+    fireEvent.change(within(dialog).getByRole('searchbox', { name: /search groups/i }), { target: { value: 'b' } });
+    await waitFor(() => expect(getGroups).toHaveBeenCalledTimes(2));
+    b.resolve(page([{ m3u_account_id: 1, group_name: 'FromB' }]));
+    await within(dialog).findByText('FromB');
+    a.resolve(page([{ m3u_account_id: 1, group_name: 'FromA' }]));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(within(dialog).queryByText('FromA')).toBeNull();
+    expect(within(dialog).getByText('FromB')).toBeInTheDocument();
   });
 
   it('searches server-side with the debounced query', async () => {

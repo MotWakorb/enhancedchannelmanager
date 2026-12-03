@@ -597,6 +597,7 @@ const RENDERERS = {
         patterns={[]}
         accountNames={{}}
         onAdd={stub.noop}
+        onRemove={stub.noop}
         onClose={stub.noop}
       />
     ),

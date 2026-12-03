@@ -15,7 +15,11 @@ import '../ModalBase.css';
  * disabled.
  */
 const PAGE_SIZE = 50;
+/** Backend `safe_regex` DEFAULT_MAX_PATTERN_LEN, enforced when settings are saved. */
+const MAX_PATTERN_LENGTH = 500;
 const SEARCH_DEBOUNCE_MS = 300;
+
+const groupKey = (g: M3UChangeGroup) => `${g.m3u_account_id}:${g.group_name}`;
 
 interface DigestGroupPickerModalProps {
   title: string;
@@ -24,10 +28,11 @@ interface DigestGroupPickerModalProps {
   /** Account id to display name; also enables the account filter. */
   accountNames: Record<number, string>;
   onAdd: (pattern: string) => void;
+  onRemove: (pattern: string) => void;
   onClose: () => void;
 }
 
-export function DigestGroupPickerModal({ title, patterns, accountNames, onAdd, onClose }: DigestGroupPickerModalProps) {
+export function DigestGroupPickerModal({ title, patterns, accountNames, onAdd, onRemove, onClose }: DigestGroupPickerModalProps) {
   const { titleId, containerRef } = useOwnedDialog();
   const [searchInput, setSearchInput] = useState('');
   const [search, setSearch] = useState('');
@@ -52,7 +57,12 @@ export function DigestGroupPickerModal({ title, patterns, accountNames, onAdd, o
     api.getM3UChangeGroups({ page: targetPage, pageSize: PAGE_SIZE, search, m3uAccountId: accountId })
       .then((res) => {
         if (id !== requestId.current) return;
-        setGroups((prev) => (targetPage === 1 ? res.results : [...prev, ...res.results]));
+        setGroups((prev) => {
+          if (targetPage === 1) return res.results;
+          // Offset paging can repeat a row when groups change between pages.
+          const seen = new Set(prev.map(groupKey));
+          return [...prev, ...res.results.filter((g) => !seen.has(groupKey(g)))];
+        });
         setPage(targetPage);
         setTotalPages(res.total_pages);
       })
@@ -86,14 +96,15 @@ export function DigestGroupPickerModal({ title, patterns, accountNames, onAdd, o
         </div>
         <div className="modal-body">
           <p className="form-description">
-            Choose a group to add an exact-match pattern for it. Groups already matched by an exact
-            pattern in this list are checked.
+            Tick a group to add an exact-match pattern for it; untick to remove it. The pattern
+            matches that group name in every account, ignoring case.
           </p>
           <div className="modal-form-group">
             <label htmlFor="digest-group-search">Search groups</label>
             <input
               id="digest-group-search"
               type="search"
+              maxLength={255}
               value={searchInput}
               onChange={(e) => setSearchInput(e.target.value)}
               placeholder="Part of a group name"
@@ -127,20 +138,26 @@ export function DigestGroupPickerModal({ title, patterns, accountNames, onAdd, o
             {groups.map((group) => {
               const pattern = exactGroupPattern(group.group_name);
               const isCovered = covered.has(pattern);
+              const tooLong = !isCovered && pattern.length > MAX_PATTERN_LENGTH;
               return (
-                <label
-                  key={`${group.m3u_account_id}:${group.group_name}`}
-                  className="modal-checkbox-label"
-                >
+                <label key={groupKey(group)} className="modal-checkbox-label">
                   <input
                     type="checkbox"
                     checked={isCovered}
-                    disabled={isCovered}
-                    onChange={() => { if (!isCovered) onAdd(pattern); }}
+                    aria-disabled={tooLong || undefined}
+                    onChange={() => {
+                      if (isCovered) onRemove(pattern);
+                      else if (!tooLong) onAdd(pattern);
+                    }}
                   />
                   <span>{group.group_name}</span>
                   {accountNames[group.m3u_account_id] && (
                     <span className="form-description">{accountNames[group.m3u_account_id]}</span>
+                  )}
+                  {tooLong && (
+                    <span className="form-description">
+                      Name too long for an exact pattern (limit {MAX_PATTERN_LENGTH} characters). Type a shorter pattern instead.
+                    </span>
                   )}
                 </label>
               );
