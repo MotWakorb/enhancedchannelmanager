@@ -1,102 +1,256 @@
 """Black screen scan must bound probe fan-out, like probe_streams_by_ids.
 
-Regression: the scan started one coroutine per stream (2000+ in production), so
-probe admission ran for all of them at once and flooded the 20-connection
-Dispatcharr client with wait_for-wrapped API calls. Mass cancellation leaked httpx
-pool slots and every Dispatcharr call in ECM then failed with PoolTimeout until
-the container was restarted.
+Regression (GH #1074): the scan started one coroutine per stream (2000+ in
+production), so probe admission ran for all of them at once and flooded the
+20-connection Dispatcharr client with wait_for-wrapped API calls. Mass
+cancellation leaked httpx pool slots and every Dispatcharr call in ECM then
+failed with PoolTimeout until the container was restarted.
+
+The bound has to cover capacity WAITERS, not only media: a stream inside
+probe_stream's shared admission polls get_stream (and the account/status reads)
+until a slot frees. These tests run the real StreamProber admission and run
+claim; account shape is the recorded Dispatcharr 0.27.2 response
+(tests/fixtures/bd_igqcy). No provider traffic: detection is a stub.
 """
 
 import asyncio
-from types import SimpleNamespace
+from copy import deepcopy
 
 import pytest
+import stream_prober
 from models import StreamStats
 from sqlalchemy.orm import sessionmaker
 
-pytestmark = pytest.mark.asyncio
+from tests.unit.test_stream_probe_capacity import unlimited_probe  # noqa: F401 - pytest fixture
 
-ACCOUNTS = (1, 2)
-PER_ACCOUNT = 100
-MAX_CONCURRENT = 3
+pytestmark = [pytest.mark.asyncio, pytest.mark.usefixtures("vlc_stream_user_agent")]
+
+ACCOUNT_IDS = (11, 21, 31, 41)
+
+
+def _enter(state, kind, account):
+    total = state[kind]["total"] = state[kind]["total"] + 1
+    per = state[kind]["per"][account] = state[kind]["per"].get(account, 0) + 1
+    state[kind]["peak_total"] = max(state[kind]["peak_total"], total)
+    state[kind]["peak_per"][account] = max(state[kind]["peak_per"].get(account, 0), per)
+
+
+def _leave(state, kind, account):
+    state[kind]["total"] -= 1
+    state[kind]["per"][account] -= 1
+
+
+def _counter():
+    return {"total": 0, "per": {}, "peak_total": 0, "peak_per": {}}
+
+
+class _YieldingSleepAsyncio:
+    """``asyncio`` for stream_prober only, with every sleep reduced to a yield."""
+
+    _sleep = staticmethod(asyncio.sleep)
+
+    def __getattr__(self, name):
+        return getattr(asyncio, name)
+
+    async def sleep(self, delay, result=None):
+        return await self._sleep(0, result)
 
 
 @pytest.fixture
-def scan_setup(test_engine, monkeypatch):
+def scan_env(unlimited_probe, test_engine, monkeypatch):
+    """A real prober with four unlimited M3U accounts and instrumented reads.
+
+    ``admissions`` counts streams inside probe_stream (capacity wait + media);
+    ``reads`` counts concurrent get_stream status reads against Dispatcharr.
+    """
+    prober, account, _ = unlimited_probe
+    accounts = []
+    for aid in ACCOUNT_IDS:
+        row = deepcopy(account)
+        row["id"] = aid
+        row["profiles"][0]["id"] = aid + 1
+        accounts.append(row)
+    prober.client.get_m3u_accounts.return_value = accounts
+    prober.auto_reorder_after_probe = False
+    # Production waits for a media slot (default budget > 0); the fixture's 0
+    # would turn every busy slot into an immediate skip. Keep the budget real
+    # but make the 0.5 s re-poll sleeps yield-only, for stream_prober alone.
+    prober.probe_capacity_wait_timeout = 300
+    monkeypatch.setattr(stream_prober, "asyncio", _YieldingSleepAsyncio())
     sessions = sessionmaker(bind=test_engine, expire_on_commit=False)
     monkeypatch.setattr("tasks.black_screen_scan.get_session", sessions)
-    streams = []
-    with sessions() as session:
-        for account in ACCOUNTS:
-            for n in range(PER_ACCOUNT):
-                sid = account * 1000 + n
-                streams.append({"id": sid, "name": f"S{sid}", "url": f"http://x/{sid}", "m3u_account": account})
-                session.add(StreamStats(stream_id=sid, stream_name=f"S{sid}", probe_status="success"))
-        session.commit()
 
-    state = {"in_flight": 0, "peak": 0, "calls": 0, "per_account_peak": {}, "per_account": {}}
+    state = {"admissions": _counter(), "reads": _counter(), "detected": {}}
+    known = {}
 
-    async def fetch_all_streams():
+    def load(per_account):
+        streams = [
+            {"id": aid * 1000 + n, "name": f"S{aid}-{n}",
+             "url": f"https://provider.invalid/{aid}/{n}.ts", "m3u_account": aid}
+            for aid in ACCOUNT_IDS for n in range(per_account)
+        ]
+        known.update({s["id"]: s for s in streams})
+        prober._fetch_all_streams.return_value = streams
+        with sessions() as session:
+            session.add_all(
+                StreamStats(stream_id=s["id"], stream_name=s["name"], probe_status="success")
+                for s in streams
+            )
+            session.commit()
         return streams
 
-    async def probe_stream(stream_id, url, name, **kwargs):
-        account = stream_id // 1000
-        state["calls"] += 1
-        state["in_flight"] += 1
-        state["per_account"][account] = state["per_account"].get(account, 0) + 1
-        state["peak"] = max(state["peak"], state["in_flight"])
-        state["per_account_peak"][account] = max(
-            state["per_account_peak"].get(account, 0), state["per_account"][account]
-        )
-        await asyncio.sleep(0)  # let every other started coroutine run
-        state["in_flight"] -= 1
-        state["per_account"][account] -= 1
-        return {"probe_status": "success", "is_black_screen": False}
+    async def get_stream(stream_id):
+        account_id = stream_id // 1000
+        _enter(state, "reads", account_id)
+        try:
+            await asyncio.sleep(0)
+            return deepcopy(known[stream_id])
+        finally:
+            _leave(state, "reads", account_id)
 
-    prober = SimpleNamespace(
-        _probing_in_progress=False,
-        _fetch_all_streams=fetch_all_streams,
-        probe_stream=probe_stream,
-        black_screen_sample_duration=5,
-        auto_reorder_after_probe=False,
-        _extract_m3u_account_id=lambda value: value,
-    )
-    return prober, state
+    prober.client.get_stream.side_effect = get_stream
+
+    original_probe_stream = prober.probe_stream
+
+    async def counted_probe_stream(stream_id, *args, **kwargs):
+        account_id = stream_id // 1000
+        _enter(state, "admissions", account_id)
+        try:
+            return await original_probe_stream(stream_id, *args, **kwargs)
+        finally:
+            _leave(state, "admissions", account_id)
+
+    prober.probe_stream = counted_probe_stream
+
+    async def detect(url, *, stream_id, **kwargs):
+        await asyncio.sleep(0)
+        account_id = stream_id // 1000
+        state["detected"][account_id] = state["detected"].get(account_id, 0) + 1
+        return False
+
+    prober._detect_black_screen = detect
+    return prober, state, load
 
 
-async def test_scan_bounds_concurrent_probes_per_account(scan_setup):
+def _saturate(prober, account_id):
+    """One live upstream channel on a 1-connection account: admission must wait."""
+    for account in prober.client.get_m3u_accounts.return_value:
+        if account["id"] == account_id:
+            account["max_streams"] = account["profiles"][0]["max_streams"] = 1
+    prober.client.get_channel_stats.return_value = {
+        "channels": [{"m3u_profile_id": account_id + 1}], "count": 1,
+    }
+    prober.probe_capacity_wait_timeout = 300
+
+
+def _scan(prober, max_concurrent=None):
     from tasks.black_screen_scan import BlackScreenScanTask
 
-    prober, state = scan_setup
     task = BlackScreenScanTask()
     task.set_prober(prober)
-    task._max_concurrent_override = MAX_CONCURRENT
+    if max_concurrent is not None:
+        task._max_concurrent_override = max_concurrent
+    return task
 
-    result = await task.execute()
+
+async def _until(predicate, timeout=10):
+    async def poll():
+        while not predicate():
+            await asyncio.sleep(0.01)
+
+    await asyncio.wait_for(poll(), timeout)
+
+
+def _assert_released(prober):
+    assert prober._probe_run_task is None
+    assert prober._probing_in_progress is False
+    assert not prober._bulk_probe_tasks
+    assert not prober._probe_tasks
+    assert not prober._probe_account_connections
+    assert not prober._probe_profile_connections
+
+
+def _orphans(before):
+    return {t for t in asyncio.all_tasks() - before if not t.done() and t is not asyncio.current_task()}
+
+
+@pytest.mark.parametrize("max_concurrent", [None, 10])
+async def test_scan_bounds_admissions_and_reads_per_account_and_in_total(scan_env, max_concurrent):
+    from tasks.black_screen_scan import SCAN_MAX_IN_FLIGHT
+
+    prober, state, load = scan_env
+    streams = load(500)  # 2000 streams over four accounts
+    per_account = max_concurrent or 3
+
+    result = await _scan(prober, max_concurrent).execute()
 
     assert result.success, result.message
-    assert state["calls"] == len(ACCOUNTS) * PER_ACCOUNT
-    assert result.success_count == len(ACCOUNTS) * PER_ACCOUNT
-    # Before the fix every stream was in flight at once (peak == 200).
-    assert state["peak"] <= len(ACCOUNTS) * MAX_CONCURRENT
-    assert all(peak <= MAX_CONCURRENT for peak in state["per_account_peak"].values())
+    assert result.total_items == result.success_count == len(streams)
+    assert state["detected"] == {aid: 500 for aid in ACCOUNT_IDS}
+    for kind in ("admissions", "reads"):
+        # Before the fix every stream was inside admission at once (peak 2000).
+        assert state[kind]["peak_total"] <= SCAN_MAX_IN_FLIGHT, kind
+        assert max(state[kind]["peak_per"].values()) <= per_account, kind
+    # Accounts still run side by side, not one at a time.
+    assert state["admissions"]["peak_total"] > per_account or per_account >= SCAN_MAX_IN_FLIGHT
+    assert len(state["admissions"]["peak_per"]) == len(ACCOUNT_IDS)
+    _assert_released(prober)
 
 
-async def test_cancel_stops_remaining_work(scan_setup):
-    from tasks.black_screen_scan import BlackScreenScanTask
+async def test_saturated_account_waiters_are_bounded_and_do_not_starve_others(scan_env):
+    prober, state, load = scan_env
+    load(50)
+    _saturate(prober, 11)
+    before = asyncio.all_tasks()
+    scan = asyncio.create_task(_scan(prober).execute())
 
-    prober, state = scan_setup
-    task = BlackScreenScanTask()
-    task.set_prober(prober)
-    task._max_concurrent_override = MAX_CONCURRENT
-    original = prober.probe_stream
+    # Every unsaturated account finishes while account 11 is still waiting.
+    await _until(lambda: all(state["detected"].get(aid) == 50 for aid in (21, 31, 41)))
+    assert 11 not in state["detected"]
+    assert state["admissions"]["per"][11] <= 3
+    assert state["admissions"]["peak_per"][11] <= 3
 
-    async def probe_then_cancel(*args, **kwargs):
+    assert prober.cancel_probe()["status"] == "cancelling"
+    result = await asyncio.wait_for(scan, 5)
+
+    assert result.error == "CANCELLED"
+    _assert_released(prober)
+    assert not _orphans(before)
+
+
+async def test_task_cancel_stops_remaining_work(scan_env):
+    from tasks.black_screen_scan import SCAN_MAX_IN_FLIGHT
+
+    prober, state, load = scan_env
+    load(100)
+    task = _scan(prober)
+    detect = prober._detect_black_screen
+
+    async def detect_then_cancel(*args, **kwargs):
         task._cancel_requested = True
-        return await original(*args, **kwargs)
+        return await detect(*args, **kwargs)
 
-    prober.probe_stream = probe_then_cancel
-    await task.execute()
+    prober._detect_black_screen = detect_then_cancel
+    before = asyncio.all_tasks()
+    result = await asyncio.wait_for(task.execute(), 5)
 
+    assert result.error == "CANCELLED"
     # Each worker finishes at most the stream it already started.
-    assert state["calls"] <= len(ACCOUNTS) * MAX_CONCURRENT
+    assert sum(state["detected"].values()) <= SCAN_MAX_IN_FLIGHT
+    _assert_released(prober)
+    assert not _orphans(before)
+
+
+async def test_stop_mid_scan_joins_waiting_workers_and_releases_the_claim(scan_env):
+    prober, state, load = scan_env
+    load(50)
+    _saturate(prober, 11)
+    before = asyncio.all_tasks()
+    scan = asyncio.create_task(_scan(prober).execute())
+    await _until(lambda: state["admissions"]["per"].get(11, 0) > 0)
+
+    await asyncio.wait_for(prober.stop(), 5)
+
+    assert scan.done()
+    _assert_released(prober)
+    assert not _orphans(before)

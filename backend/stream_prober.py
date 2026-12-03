@@ -13,7 +13,7 @@ import time
 from datetime import datetime, timedelta
 from fractions import Fraction
 from numbers import Real
-from typing import Awaitable, Callable, Optional
+from typing import Any, Awaitable, Callable, Optional
 from pathlib import Path
 import os
 import re
@@ -1379,6 +1379,62 @@ class StreamProber:
                 cancelled = True
         if cancelled:
             raise asyncio.CancelledError
+
+    async def run_account_queues(
+        self, items, worker: Callable[[Any], Awaitable[Any]], *,
+        account_of: Callable[[Any], Any], per_account: int, total: int | None = None,
+        stop: Callable[[], bool] = lambda: False, track: bool = False,
+    ) -> None:
+        """Run ``worker(item)`` for each item with bounded fan-out (GH #1074).
+
+        At most ``per_account`` items of one M3U account, and at most
+        ``total`` items overall (None: no overall cap), are inside ``worker``
+        at once. The bound covers a probe's shared-admission capacity wait,
+        which polls Dispatcharr until a slot frees, not only its media: one
+        coroutine per stream exhausted the shared client's connection pool.
+        The overall gate is a FIFO semaphore and each account has at most
+        ``per_account`` workers queued on it, so a saturated account cannot
+        starve the others.
+
+        ``stop`` is checked before each item. Workers are tasks, cancelled and
+        joined before this returns or raises. ``track`` adds them to
+        ``_bulk_probe_tasks`` so ``cancel_probe`` cancels them directly; leave
+        it False when each item runs through ``probe_stream_in_run``, whose
+        child is tracked instead.
+        """
+        queues: dict = {}
+        for item in items:
+            queues.setdefault(self._extract_m3u_account_id(account_of(item)), []).append(item)
+        gate = asyncio.Semaphore(total) if total else None
+
+        async def drain(rows):
+            for row in rows:
+                if stop():
+                    return
+                if gate is None:
+                    await worker(row)
+                    continue
+                async with gate:
+                    if stop():
+                        return
+                    await worker(row)
+
+        workers = max(1, per_account)
+        tasks = {
+            asyncio.create_task(drain(rows[offset::workers]))
+            for rows in queues.values()
+            for offset in range(min(workers, len(rows)))
+        }
+        if track:
+            self._bulk_probe_tasks.update(tasks)
+        try:
+            await asyncio.gather(*tasks)
+        finally:
+            try:
+                await self._cancel_and_join_probe_tasks(tasks)
+            finally:
+                if track:
+                    self._bulk_probe_tasks.difference_update(tasks)
 
     def claim_probe_run(self, label: str) -> asyncio.Task | None:
         """Claim run ownership for a task-engine holder that opens provider media.
@@ -4677,34 +4733,16 @@ class StreamProber:
                 # Bound waiters per provider, not globally: a large saturated
                 # playlist must neither starve another provider nor create one
                 # polling task/control-plane request loop per stream.
-                queues = {}
-                for stream in streams_to_probe:
-                    aid = self._extract_m3u_account_id(stream.get("m3u_account"))
-                    queues.setdefault(aid, []).append(stream)
-
-                async def _probe_queue(rows):
-                    for row in rows:
-                        if self._probe_cancelled:
-                            break
-                        await _probe_one(row)
-
                 workers = self.max_concurrent_probes if self.parallel_probing_enabled else 1
-                tasks = {
-                    asyncio.create_task(_probe_queue(rows[offset::workers]))
-                    for rows in queues.values()
-                    for offset in range(min(workers, len(rows)))
-                }
-                self._bulk_probe_tasks.update(tasks)
                 try:
-                    await asyncio.gather(*tasks)
+                    await self.run_account_queues(
+                        streams_to_probe, _probe_one,
+                        account_of=lambda stream: stream.get("m3u_account"),
+                        per_account=workers, stop=lambda: self._probe_cancelled, track=True,
+                    )
                 except asyncio.CancelledError:
                     if not self._probe_cancelled or asyncio.current_task().cancelling():
                         raise
-                finally:
-                    try:
-                        await self._cancel_and_join_probe_tasks(tasks)
-                    finally:
-                        self._bulk_probe_tasks.difference_update(tasks)
 
             self._probe_progress_status = self._probe_terminal_status()
             self._probe_progress_current_stream = ""

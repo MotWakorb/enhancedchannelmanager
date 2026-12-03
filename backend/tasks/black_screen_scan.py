@@ -18,6 +18,12 @@ from task_registry import register_task
 
 logger = logging.getLogger(__name__)
 
+# Most streams the scan lets inside probe admission at once, across all M3U
+# accounts (capacity wait plus media). At least the 1-10 max_concurrent range,
+# so it never lowers media concurrency, and half the shared Dispatcharr
+# client's 20 connections, so admission reads leave room for the rest of ECM.
+SCAN_MAX_IN_FLIGHT = 10
+
 
 @register_task
 class BlackScreenScanTask(TaskScheduler):
@@ -304,23 +310,16 @@ class BlackScreenScanTask(TaskScheduler):
             # in asyncio.wait_for(timeout=10); cancelling queued/in-flight httpx
             # requests en masse leaked pool slots until every Dispatcharr call in
             # ECM failed with PoolTimeout (CLOSE-WAIT sockets) until a restart.
-            queues: dict = {}
-            for sid, name, url in work_items:
-                aid = self._prober._extract_m3u_account_id(stream_map[sid].get("m3u_account"))
-                queues.setdefault(aid, []).append((sid, name, url))
-
-            async def scan_queue(rows):
-                for sid, name, url in rows:
-                    if self._cancel_requested:
-                        break
-                    await scan_one(sid, name, url)
-
-            tasks = [
-                scan_queue(rows[offset::max_concurrent])
-                for rows in queues.values()
-                for offset in range(min(max_concurrent, len(rows)))
-            ]
-            await asyncio.gather(*tasks)
+            #
+            # Bounded per account (max_concurrent) and overall
+            # (SCAN_MAX_IN_FLIGHT): the overall cap keeps many accounts from
+            # multiplying the per-account bound back up. Workers are joined
+            # before this returns, so a cancelled holder leaves none behind.
+            await prober.run_account_queues(
+                work_items, lambda item: scan_one(*item),
+                account_of=lambda item: stream_map[item[0]].get("m3u_account"),
+                per_account=max_concurrent, total=SCAN_MAX_IN_FLIGHT, stop=stop_requested,
+            )
         except Exception as e:
             logger.error(
                 "[%s] Black screen scan failed: %s", self.task_id, redact_exception(e)
