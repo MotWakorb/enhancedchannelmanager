@@ -368,6 +368,74 @@ def apply_exclude_filters(changes, group_patterns_raw, stream_patterns_raw):
     return filtered_changes
 
 
+def _compile_digest_patterns(patterns_raw, kind):
+    """Compile stored digest patterns through ``safe_regex``, skipping bad ones.
+
+    A pattern that no longer compiles (stored before write-time validation,
+    or edited in the database) is logged and skipped, the same contract as
+    ``apply_exclude_filters``.
+    """
+    compiled = []
+    for p in patterns_raw:
+        try:
+            compiled.append(safe_regex.compile(p, flags=re.IGNORECASE))
+        except safe_regex.SafeRegexError as e:
+            logger.debug("[M3U-DIGEST] Suppressed invalid %s regex pattern: %s", kind, e)
+    return compiled
+
+
+def apply_include_filters(changes, group_patterns_raw, stream_patterns_raw):
+    """Scope a list of change rows to the user's include patterns (GH #1069).
+
+    Runs BEFORE ``apply_exclude_filters`` in ``M3UDigestTask``, so an
+    exclusion always wins over an inclusion.
+
+    With no include pattern configured, ``changes`` is returned unchanged
+    (the pre-#1069 behaviour). Otherwise a change is kept only when it
+    matches an include rule, group and stream rules forming a union:
+
+    - its ``group_name`` matches a group include pattern: the whole change
+      is kept, every stream name included; or
+    - it is a ``streams_added`` / ``streams_removed`` change and some of its
+      stream names match a stream include pattern: only the matching names
+      are kept (``_FilteredChange`` when that is a subset).
+
+    Group added/removed changes carry no stream names, so with only stream
+    include patterns set they are out of scope.
+
+    Safety is the exclude filter's: patterns compile via ``safe_regex`` (the
+    500-character cap) and every match goes through ``safe_regex.search``
+    with its per-call ReDoS timeout. A timeout, or a stored pattern that no
+    longer compiles, counts as NOT matched, so a bad pattern can only narrow
+    the digest, never widen it; the timeout is logged as a ``[SAFE_REGEX]``
+    warning. Include scoping stays on whenever a pattern is configured, even
+    if none of them compiles.
+
+    Returns a new list; the input list is not mutated.
+    """
+    if not group_patterns_raw and not stream_patterns_raw:
+        return changes
+
+    group_regexes = _compile_digest_patterns(group_patterns_raw, "group include")
+    stream_regexes = _compile_digest_patterns(stream_patterns_raw, "stream include")
+
+    def _matches(regexes, value):
+        return any(safe_regex.search(rx, value) is not None for rx in regexes)
+
+    scoped = []
+    for change in changes:
+        if group_regexes and change.group_name and _matches(group_regexes, change.group_name):
+            scoped.append(change)
+            continue
+
+        if stream_regexes and change.change_type in ("streams_added", "streams_removed"):
+            names = change.get_stream_names()
+            kept = [n for n in names if _matches(stream_regexes, n)]
+            if kept:
+                scoped.append(change if len(kept) == len(names) else _FilteredChange(change, kept))
+    return scoped
+
+
 def get_or_create_digest_settings(db: Session) -> M3UDigestSettings:
     """Get or create the M3U digest settings singleton."""
     settings = db.query(M3UDigestSettings).first()
@@ -698,8 +766,15 @@ class M3UDigestTask(TaskScheduler):
             if not settings.include_stream_changes:
                 changes = [c for c in changes if c.change_type not in ("streams_added", "streams_removed")]
 
-            # Apply exclude patterns (see apply_exclude_filters for the
-            # safe_regex / graceful-fallback contract).
+            # Scope to the include patterns first (GH #1069; no-op when none
+            # is set), then apply exclude patterns on top so an exclusion
+            # always wins (see apply_include_filters / apply_exclude_filters
+            # for the safe_regex / graceful-fallback contract).
+            changes = apply_include_filters(
+                changes,
+                settings.get_include_group_patterns(),
+                settings.get_include_stream_patterns(),
+            )
             changes = apply_exclude_filters(
                 changes,
                 settings.get_exclude_group_patterns(),

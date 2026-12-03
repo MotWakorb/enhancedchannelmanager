@@ -43,6 +43,10 @@ class M3UDigestSettingsUpdate(BaseModel):
     send_to_webhook: Optional[bool] = None  # Send digest to every generic webhook alert method that accepts Info / M3U refreshes
     exclude_group_patterns: Optional[List[str]] = None  # Regex patterns to exclude groups
     exclude_stream_patterns: Optional[List[str]] = None  # Regex patterns to exclude streams
+    # GH #1069: regex patterns that scope the digest to chosen groups/streams;
+    # empty = no include scoping. Exclude patterns still win over these.
+    include_group_patterns: Optional[List[str]] = None
+    include_stream_patterns: Optional[List[str]] = None
     account_ids: Optional[List[int]] = None  # M3U accounts to include in digest notifications; empty = all
 
 
@@ -398,6 +402,25 @@ async def update_m3u_digest_settings(
                         detail=f"Invalid stream exclude regex '{pattern}': {e}"
                     )
             settings.set_exclude_stream_patterns(request.exclude_stream_patterns)
+
+        # GH #1069 include patterns: the same safe_regex.compile write-time
+        # check as the exclude patterns above (bd-3u6p0).
+        for field, kind, setter in (
+            ("include_group_patterns", "group", settings.set_include_group_patterns),
+            ("include_stream_patterns", "stream", settings.set_include_stream_patterns),
+        ):
+            patterns = getattr(request, field)
+            if patterns is None:
+                continue
+            for pattern in patterns:
+                try:
+                    safe_regex.compile(pattern)
+                except safe_regex.SafeRegexError as e:
+                    raise HTTPException(
+                        status_code=400,
+                        detail=f"Invalid {kind} include regex '{pattern}': {e}"
+                    )
+            setter(patterns)
 
         if request.account_ids is not None:
             settings.set_account_ids(request.account_ids)

@@ -1237,6 +1237,13 @@ class M3UDigestSettings(Base):
     # JSON arrays of regex patterns for excluding groups/streams from digest
     exclude_group_patterns = Column(Text, nullable=True)
     exclude_stream_patterns = Column(Text, nullable=True)
+    # JSON arrays of regex patterns that SCOPE the digest to chosen groups /
+    # streams (GH #1069, revision 0063). Null/empty = no include scoping (the
+    # pre-existing behaviour). When either is set, a change is reported only
+    # if it matches an include rule; the exclude patterns above then apply on
+    # top, so an exclusion always wins (tasks.m3u_digest.apply_include_filters).
+    include_group_patterns = Column(Text, nullable=True)
+    include_stream_patterns = Column(Text, nullable=True)
     # JSON array of M3U account IDs to include in digest NOTIFICATIONS
     # (GH #496). Scopes which accounts' changes are emailed/Discorded —
     # DB logging in M3UChangeLog stays complete for every account
@@ -1291,6 +1298,32 @@ class M3UDigestSettings(Base):
         """Set exclude_stream_patterns from list."""
         self.exclude_stream_patterns = json.dumps(patterns) if patterns else None
 
+    def get_include_group_patterns(self) -> list:
+        """Parse include_group_patterns JSON into list."""
+        if not self.include_group_patterns:
+            return []
+        try:
+            return json.loads(self.include_group_patterns)
+        except (ValueError, TypeError):
+            return []
+
+    def set_include_group_patterns(self, patterns: list) -> None:
+        """Set include_group_patterns from list."""
+        self.include_group_patterns = json.dumps(patterns) if patterns else None
+
+    def get_include_stream_patterns(self) -> list:
+        """Parse include_stream_patterns JSON into list."""
+        if not self.include_stream_patterns:
+            return []
+        try:
+            return json.loads(self.include_stream_patterns)
+        except (ValueError, TypeError):
+            return []
+
+    def set_include_stream_patterns(self, patterns: list) -> None:
+        """Set include_stream_patterns from list."""
+        self.include_stream_patterns = json.dumps(patterns) if patterns else None
+
     def get_account_ids(self) -> list:
         """Parse account_ids JSON into list."""
         if not self.account_ids:
@@ -1319,6 +1352,8 @@ class M3UDigestSettings(Base):
             "send_to_webhook": self.send_to_webhook,
             "exclude_group_patterns": self.get_exclude_group_patterns(),
             "exclude_stream_patterns": self.get_exclude_stream_patterns(),
+            "include_group_patterns": self.get_include_group_patterns(),
+            "include_stream_patterns": self.get_include_stream_patterns(),
             "account_ids": self.get_account_ids(),
             "last_digest_at": self.last_digest_at.isoformat() + "Z" if self.last_digest_at else None,
             "created_at": self.created_at.isoformat() + "Z" if self.created_at else None,
