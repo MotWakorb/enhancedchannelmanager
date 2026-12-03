@@ -10,8 +10,9 @@ A. FUNCTIONAL
         name:{lower(name)}     -> destination logo by lowercased name (fallback 1)
         file:{sanitized_file}  -> destination logo by sanitized basename (fallback 2)
       First tier that hits wins; a miss is reported (feeds RestoreReport.logo_misses).
-      Name and file bind only when unambiguous (bead …-5j4sd; the full rules
-      and their tests are in test_5j4sd_restore_logo_match_ambiguity.py).
+      Name and file bind only when unambiguous, and a file match needs the
+      names not to disagree (bead …-5j4sd; the full rules and their tests are
+      in test_5j4sd_restore_logo_match_ambiguity.py).
    2. Streaming upload (D8 OOM avoidance): the importer reads + decodes + uploads
       ONE logo at a time and releases its bytes before reading the next. Proven by
       a read/upload INTERLEAVE assertion — no all-in-memory accumulation.
@@ -157,13 +158,21 @@ def test_resolve_tier2_name_fallback():
 
 
 def test_resolve_tier3_file_fallback():
-    """Tier 3: sanitized basename equality when src id + name both miss."""
+    """Tier 3: sanitized basename equality when src id + name both miss.
+
+    The destination logo has no name. Until bead …-5j4sd this fixture named it
+    "Other" against an archived "NoNameMatch"; a filename shared by two logos
+    with DIFFERENT names no longer binds (see the second half).
+    """
     remap = IdRemapTable()
-    dest = [{"id": 802, "name": "Other", "url": "http://x/cache/espn-hd.png"}]
+    dest = [{"id": 802, "url": "http://x/cache/espn-hd.png"}]
     logo = _logo(src_id=7, name="NoNameMatch", filename="espn-hd.png")
     dest_id, tier = resolve_logo_match(logo, dest_logos=dest, remap=remap)
     assert dest_id == 802
     assert tier == "file"
+
+    named_otherwise = [{"id": 802, "name": "Other", "url": "http://x/cache/espn-hd.png"}]
+    assert resolve_logo_match(logo, dest_logos=named_otherwise, remap=remap) == (None, "miss")
 
 
 def test_resolve_priority_src_beats_name_and_file():
@@ -180,11 +189,8 @@ def test_resolve_priority_src_beats_name_and_file():
     assert tier == "src"
 
 
-def test_resolve_name_and_file_pointing_at_different_logos_is_ambiguous():
-    """A name match and a file match on two DIFFERENT destination logos bind
-    neither (bead …-5j4sd). This test used to pin "name beats file" (801); that
-    was a guess between conflicting evidence, so the logo is now treated as new.
-    """
+def test_resolve_priority_name_beats_file():
+    """Priority: name match wins over a file match when src id misses."""
     remap = IdRemapTable()
     dest = [
         {"id": 801, "name": "ESPN"},
@@ -192,8 +198,8 @@ def test_resolve_name_and_file_pointing_at_different_logos_is_ambiguous():
     ]
     logo = _logo(src_id=7, name="ESPN", filename="espn.png")
     dest_id, tier = resolve_logo_match(logo, dest_logos=dest, remap=remap)
-    assert dest_id is None
-    assert tier == "ambiguous"
+    assert dest_id == 801
+    assert tier == "name"
 
 
 def test_resolve_miss_returns_none():

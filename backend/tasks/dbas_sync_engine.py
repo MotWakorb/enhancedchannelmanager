@@ -973,6 +973,10 @@ async def _gather_live_logos() -> list[dict]:
     unavailable_records = _source_unavailable_logo_records(
         source_logos, mirrored_ids=mirrored_ids
     )
+    # The byte-bearing records gain their source url, as an archive restore's
+    # do (``restore_artifact._merge_logo_records``), so the importer's match
+    # sees the same evidence on both paths (bead …-5j4sd).
+    _attach_source_urls(local_records + hosted_records, source_logos)
     records = local_records + hosted_records + remote_records + unavailable_records
 
     logger.info(
@@ -982,6 +986,27 @@ async def _gather_live_logos() -> list[dict]:
         len(remote_records), len(unavailable_records),
     )
     return records
+
+
+def _attach_source_urls(records: list[dict], source_logos: list[dict]) -> None:
+    """Give each record with a source id that logo's ``url``, when it has none.
+
+    Mirrors :func:`dbas.restore_artifact._merge_logo_records`, which gives an
+    archive's byte-bearing records their inventory url. The logos importer
+    matches a ``/data`` url exactly against the destination
+    (:func:`dbas.importers.logos.plan_logo_matches`); without it, sync and
+    restore judged the same logo on different evidence. The url is never
+    logged and does not change how the bytes are hydrated. Mutates ``records``.
+    """
+    urls: dict[int, str] = {}
+    for logo in source_logos:
+        logo_id, url = logo.get("id"), logo.get("url")
+        if isinstance(logo_id, int) and not isinstance(logo_id, bool) and isinstance(url, str) and url:
+            urls.setdefault(logo_id, url)
+    for record in records:
+        source_id = record.get("id")
+        if "url" not in record and isinstance(source_id, int) and source_id in urls:
+            record["url"] = urls[source_id]
 
 
 async def _fetch_logo_content_b64(logo_id: int) -> Optional[str]:

@@ -148,6 +148,12 @@ def _name_key(row: dict) -> Optional[str]:
     return _norm_name(row.get("name"))
 
 
+def _logo_url_key(row: dict) -> Optional[str]:
+    """A logo's identity on one instance — its ``url`` (unique in Dispatcharr)."""
+    url = row.get("url")
+    return str(url) if url else None
+
+
 def _channel_key(row: dict) -> tuple:
     """A channel's natural key — (normalized name, channel_number-or-None).
 
@@ -288,9 +294,11 @@ class StatefulDispatcharrFake:
         self.stream_profiles = _Store("stream_profile", _name_key, id_base=id_base + 500)
         self.channels = _Store("channel", _channel_key, id_base=id_base + 600)
         self.streams = _Store("stream", _stream_key, id_base=id_base + 700)
-        # Logos (bead 7ipq2.1): keyed by normalized name — the importer's tier-2
-        # match key, and the natural key upload_logo_file writes under.
-        self.logos = _Store("logo", _name_key, id_base=id_base + 800)
+        # Logos (bead 7ipq2.1): keyed by url, Dispatcharr's own uniqueness
+        # constraint on a logo row. Names may repeat, as on a real instance,
+        # which the logo match's ambiguity rules need to be exercised (bead
+        # …-5j4sd); it was keyed by name until then.
+        self.logos = _Store("logo", _logo_url_key, id_base=id_base + 800)
         # What ``fetch_logo_image`` serves for a HOSTED logo — a real 1x1 PNG,
         # the smallest thing the logos importer's post-decode validator accepts.
         self.hosted_logo_bytes: bytes = _PNG_BYTES

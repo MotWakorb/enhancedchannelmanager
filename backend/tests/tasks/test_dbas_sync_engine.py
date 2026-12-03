@@ -1252,9 +1252,11 @@ async def test_run_sync_logos_apply_uploads_misses_skips_matches(tmp_path):
     path (code-enforced clear_existing=False)."""
     png = _seed_logo_files(tmp_path)
     src = _source_client_with_logos()
-    # B already has the CNN logo (tier-2 name match); espn is a miss.
+    # B already has the CNN logo (same address as A's); espn is a miss. Until
+    # bead …-5j4sd B's row sat at a different address (http://b/...) and was
+    # matched by name alone; a different address is no longer the same logo.
     dest = _dest_client_with_logos(
-        dest_logos=[{"id": 8801, "name": "CNN Logo", "url": "http://b/data/logos/cnn.png"}]
+        dest_logos=[{"id": 8801, "name": "CNN Logo", "url": "http://a/data/logos/cnn.png"}]
     )
     target = _sync_target()
     target.sync_logos = True
@@ -1643,7 +1645,9 @@ async def test_an_ecm_local_mirror_still_wins_over_the_remote_pointer(tmp_path):
     assert [e["id"] for e in entities if e.get("id") == 77] == [77]
     correlated = next(e for e in entities if e.get("id") == 77)
     assert correlated["filename"] == "cnn.png"  # the local FILE, not a pointer
-    assert "url" not in correlated
+    # It carries the source address as match evidence only, as an archive
+    # restore's byte-bearing record does (bead …-5j4sd); bytes still upload.
+    assert correlated["url"] == "http://a/data/logos/cnn.png"
 
 
 # ---------------------------------------------------------------------------

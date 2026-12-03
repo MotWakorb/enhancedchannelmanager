@@ -192,17 +192,21 @@ A logo whose URL is neither an absolute `http(s)` address nor a Dispatcharr `/da
 
 ### How a logo is matched to one the destination already has
 
-Before uploading a logo, the restore checks whether the destination already has it. A matched logo is not uploaded again, and its channels are bound to the existing one. The restore matches a logo only on clear evidence, strongest first:
+Before uploading a logo, the restore checks whether the destination already has it. A matched logo is not uploaded again, and its channels are bound to the existing one. The restore tries these rules in order. For each logo, the first rule that finds any candidate decides, so a weaker match never overrides a stronger one:
 
 1. **The same web address.** The archived logo's `http(s)` URL is exactly the URL of a destination logo.
-2. **The same path, or the same name and filename.** The archived logo's URL is exactly a destination logo's non-web path (such as `/data/logos/espn.png`), or a destination logo has both its name and its filename. This counts only when exactly one destination logo qualifies and no other archived logo points at that same logo.
-3. **The same name, or the same filename.** This counts only when exactly one destination logo has either the name or the filename, and no other archived logo points at that same logo. A name that points at one logo and a filename that points at another match neither.
+2. **The same path.** The archived logo's URL is exactly a destination logo's non-web path (such as `/data/logos/espn.png`), and the names agree. Dispatcharr stores uploads by filename, so two installs can have the same path holding different images; the name check keeps those apart.
+3. **A file an earlier restore or sync uploaded.** A destination logo with the same name whose file is the archived filename with the source logo id added, such as `logo-7.png` or `logo-7-2.png` for logo 7's `logo.png` (see below).
+4. **The same name and the same filename.**
+5. **The same name.** Or the same filename, but only where one of the two logos has no name: a filename shared by two logos with different names, such as ESPN's `logo.png` and Fox's `logo.png`, is not a match.
+
+The first rule matches on its own. Rules 2 to 5 match only when exactly one destination logo fits and no other logo in the backup picks that same one. A logo with its own `http(s)` URL is never matched by rules 2 to 5 to a destination logo at a different `http(s)` URL: it is re-created from its own address, and the next restore or sync matches it by that address.
 
 Names ignore case. Filenames are compared by the last part of the URL, so a provider's `teams/a/logo.png` and `teams/b/logo.png` share the filename `logo.png`.
 
 When several destination logos fit, the restore does not guess. The logo is treated as new: it is uploaded (or re-created from its web address), so its channels get the archived image rather than an unrelated one that happens to share a name or filename. The **Logos** row shows a note with the count, and the restore summary line names it. This is informational: it doesn't raise the red banner or change the outcome. The dry run reports the same count. The cost is that the destination can end up with a second copy of a logo it already had under a shared name.
 
-An uploaded file never takes a filename the destination already uses. If `logo.png` is taken, the upload is named `logo-<source logo id>.png`, so an existing logo's file is never replaced. A later restore or sync recognises that file, under the same logo name, as the same logo and does not upload it again.
+An uploaded file never takes a filename the destination already uses. If `logo.png` is taken, the upload is named `logo-<source logo id>.png`, or `logo-<source logo id>-2.png` and so on if that is taken too, so an existing logo's file is never replaced. A later restore or sync finds that file under rule 3 and does not upload the logo again.
 
 ---
 

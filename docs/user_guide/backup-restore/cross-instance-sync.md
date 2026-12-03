@@ -74,10 +74,12 @@ image bytes; provider addresses travel intact, including provider credentials, s
 same picture without re-hosting it. If two sources describe the same logo, the source with image
 bytes takes precedence. The pass matches logos exactly as a restore does (see
 [How a logo is matched](restore-a-backup.md#how-a-logo-is-matched-to-one-the-destination-already-has)):
-by web address, path, name and filename, and by a name or filename only when exactly one of B's
-logos fits. When several fit, it does not guess: the logo is created on B as new and the
-summary names the count. It creates only missing logos, preserves B's existing logo rows, and
-binds channels to B's corresponding logos. It does not bulk-clear B's artwork.
+by web address, by path with a matching name, by a file an earlier cycle uploaded, then by name
+and filename, and past the web address only when exactly one of B's logos fits. When several
+fit, it does not guess: the logo is created on B as new and the summary names the count. Each
+cycle starts with no memory of the last, so the file it uploaded is how the next cycle finds
+it again rather than adding another copy. It creates only missing logos, preserves B's existing
+logo rows, and binds channels to B's corresponding logos. It does not bulk-clear B's artwork.
 
 A logo whose URL A's Dispatcharr cannot serve (neither `/data` nor an absolute `http(s)`
 address, such as a relative provider path copied from an EPG icon) is not fetched, not
