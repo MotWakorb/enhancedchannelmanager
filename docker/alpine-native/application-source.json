@@ -858,7 +858,7 @@
     {
       "executable": false,
       "path": "backend/dbas/channel_reattach.py",
-      "sha256": "01007c489e74a691bfc1b92ef12f06ee45369e87717c5acdf7a63b4fd0fb514c",
+      "sha256": "55a9a8f29193170af09c2e521c16b6c484c3257c2eb042b86d6f9ec48255c65c",
       "type": "file"
     },
     {
@@ -912,7 +912,7 @@
     {
       "executable": false,
       "path": "backend/dbas/importers/logos.py",
-      "sha256": "3a6928cd330c74592db95dc673413a0f5af14972ec30beb43945259cf4b9f19a",
+      "sha256": "ca5098e3ba0d9451d261dd1b2967fdae42bfef79eb04f28939b61a7e12c5494a",
       "type": "file"
     },
     {
@@ -954,7 +954,7 @@
     {
       "executable": false,
       "path": "backend/dbas/restore_contracts.py",
-      "sha256": "c0120d5f993cfd39ecf391f1fae626d4eb663cf8a7519acbaeca8be8e4154dca",
+      "sha256": "3f605109b86ac87443b10d0440a56c9b20e34453a9d9a214f08bcf5c5d1fc287",
       "type": "file"
     },
     {
@@ -1086,7 +1086,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "ba3df42711bf9b3384b37e16db6bebd3d3c5337915ec44524960e63f38d6de0d",
+      "sha256": "8ed53c2a351d0bf9e13b568eb736e8a5efe2e271045681bfd320cec81a9472f5",
       "type": "file"
     },
     {
@@ -1236,7 +1236,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "927e09afda7a13913dc2fade963aa85b134eb58a7cc7c4c32508873772d568ed",
+      "sha256": "a1fa24ec615238c5403e982a42a3e5699135195e73acb9b9fdff8fda055106a2",
       "type": "file"
     },
     {
@@ -1698,13 +1698,13 @@
     {
       "executable": false,
       "path": "backend/tasks/dbas_backup.py",
-      "sha256": "7a6b91dbbbc9b3bae3ab2194c518ef8e1b3e5cc643a3e9253ac386a69ae2f068",
+      "sha256": "c50d76a4322aa59d274ed70b97dac11362f371d4dec5ef59d9e400160aa5981c",
       "type": "file"
     },
     {
       "executable": false,
       "path": "backend/tasks/dbas_restore.py",
-      "sha256": "b8c47aadd95b83397ff995f7c4b3c9df2b232d5485057e7fcd3fe5f089c0917d",
+      "sha256": "83862bca261a21e0014e83e1d6bb4000c54346911127a05063325c206da234ae",
       "type": "file"
     },
     {
@@ -1722,7 +1722,7 @@
     {
       "executable": false,
       "path": "backend/tasks/dbas_sync_engine.py",
-      "sha256": "8a836a890774aa03a1cf4908844c7c151d0ff4d7a5129d8d9a41ed28ffa0895d",
+      "sha256": "e7569a495d5ccaac461e41e868458dbc64b6c448835406ed6f3ba5035d02d264",
       "type": "file"
     },
     {
@@ -1950,7 +1950,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "3087aaef29d063df77d0fa038a282614850afbc52d3a7783057a177c45b320e8",
+      "sha256": "9495bf032e0073f6079e974a346788f0601bee53e074671d4b81c70f62151aef",
       "type": "file"
     },
     {
@@ -3216,13 +3216,13 @@
     {
       "executable": false,
       "path": "frontend/src/components/RestoreCompleteSummary.test.tsx",
-      "sha256": "36a52749aa2ee7a37cf8cc727f74b681b8d4d9787d4999035aa8c4809761bc8f",
+      "sha256": "93a25118dbda30d3bfdf54dd8710b1b5ca7ac3f8d8dc743362d2cdac13b4136a",
       "type": "file"
     },
     {
       "executable": false,
       "path": "frontend/src/components/RestoreCompleteSummary.tsx",
-      "sha256": "47e31c492af4c9e032fe99b5be7986d4df9a18c7fed06346a0f1b2729ed161ae",
+      "sha256": "8741d415772f434d2ff07f751be80953eb8cda8d86c3b309c050d46a146d67da",
       "type": "file"
     },
     {
@@ -5760,7 +5760,7 @@
     {
       "executable": false,
       "path": "frontend/src/services/api.ts",
-      "sha256": "30a006bddca62dd3d8d768e45655eee28c821938dfa8f43c7ecb04bb1e81dfb5",
+      "sha256": "44f863acb95bd6de24267f67735e9a69c88d9a5df16fc18ea90f3353717789fc",
       "type": "file"
     },
     {
@@ -9165,5 +9165,29 @@
     "previous_manifest_sha256": "86547b3ab524dbcb71749707fb2f3d5cfebc6e20fbec711e0d8f7a9ef8e56859",
     "scope": "Channel Pipeline nested action params (enhancedchannelmanager-7f1v1; GH-1055): actions sent with a nested params object are flattened on read and write by the new backend/channel_pipeline_action_shape.py module, conflicting top-level and nested keys are rejected with 422 on write, stored nested rules are repaired by an idempotent startup pass with one journal entry per rule, and the actions schema, API docs and MCP tool descriptions and coercion describe the flat wire format; no migration. Changed and added inventoried files are listed explicitly; backend/tests is not inventoried.",
     "version": "0.18.2-0150"
+  },
+  "dbas_relative_logo_urls_update": {
+    "added_files": [],
+    "base_commit": "6da3549ce11d1b23978b2a3598461cfc6ae34c02",
+    "beads": [
+      "enhancedchannelmanager-v4bh6"
+    ],
+    "changed_files": {
+      "backend/dbas/channel_reattach.py": "01007c489e74a691bfc1b92ef12f06ee45369e87717c5acdf7a63b4fd0fb514c",
+      "backend/dbas/importers/logos.py": "3a6928cd330c74592db95dc673413a0f5af14972ec30beb43945259cf4b9f19a",
+      "backend/dbas/restore_contracts.py": "c0120d5f993cfd39ecf391f1fae626d4eb663cf8a7519acbaeca8be8e4154dca",
+      "backend/main.py": "ba3df42711bf9b3384b37e16db6bebd3d3c5337915ec44524960e63f38d6de0d",
+      "backend/routers/backup.py": "927e09afda7a13913dc2fade963aa85b134eb58a7cc7c4c32508873772d568ed",
+      "backend/tasks/dbas_backup.py": "7a6b91dbbbc9b3bae3ab2194c518ef8e1b3e5cc643a3e9253ac386a69ae2f068",
+      "backend/tasks/dbas_restore.py": "b8c47aadd95b83397ff995f7c4b3c9df2b232d5485057e7fcd3fe5f089c0917d",
+      "backend/tasks/dbas_sync_engine.py": "8a836a890774aa03a1cf4908844c7c151d0ff4d7a5129d8d9a41ed28ffa0895d",
+      "frontend/package.json": "3087aaef29d063df77d0fa038a282614850afbc52d3a7783057a177c45b320e8",
+      "frontend/src/components/RestoreCompleteSummary.test.tsx": "36a52749aa2ee7a37cf8cc727f74b681b8d4d9787d4999035aa8c4809761bc8f",
+      "frontend/src/components/RestoreCompleteSummary.tsx": "47e31c492af4c9e032fe99b5be7986d4df9a18c7fed06346a0f1b2729ed161ae",
+      "frontend/src/services/api.ts": "30a006bddca62dd3d8d768e45655eee28c821938dfa8f43c7ecb04bb1e81dfb5"
+    },
+    "previous_manifest_sha256": "2731f4683a10570753f431bf3a8a6184948787a62ea29283fc81f0874887205a",
+    "scope": "DBAS logo source classification (enhancedchannelmanager-v4bh6; GH-1061): the logo_source_kind classifier in backend/dbas/importers/logos.py sorts logos as remote, hosted (/data prefix) or source-unavailable, and backup, restore (dry run and apply) and cross-instance sync use it so logos Dispatcharr cannot serve are inventoried but not fetched or recreated, are counted in an informational logos_source_unavailable counter that is not a miss or a degradation, and no longer count as channel-logo reattach misses; the restore summary label and frontend API types match; no migration. Changed and added inventoried files are listed explicitly; backend/tests is not inventoried.",
+    "version": "0.18.2-0151"
   }
 }
