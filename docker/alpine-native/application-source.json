@@ -506,6 +506,12 @@
     },
     {
       "executable": false,
+      "path": "backend/alembic/versions/20261203_1200_0063_m3u_digest_include_patterns.py",
+      "sha256": "6a2088bff78fdde557884ccacd569a030c060a624cb644dad319ab441eab03c6",
+      "type": "file"
+    },
+    {
+      "executable": false,
       "path": "backend/alert_methods.py",
       "sha256": "04ffcee127e95a93930fc62247eeedbb3dbfa085bcf2ff99d627cb206dc3e0f2",
       "type": "file"
@@ -1074,7 +1080,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "b32e932a8c9ba343241d71c5383546ae95441b7b0d604cf94112054ee3b041fb",
+      "sha256": "c5cdeeb7a6c3e7989236f2cf36af6fe11fd76cabcd9f87fda0ff8cfecd90d85c",
       "type": "file"
     },
     {
@@ -1098,7 +1104,7 @@
     {
       "executable": false,
       "path": "backend/models.py",
-      "sha256": "c7a80dd76b73c2ae6e1b7ae5270a26f4801c175711db4762fe1178ff4be28d0e",
+      "sha256": "d02637c33eaa7704e375a8ce618fb0dee1bda16d2b6e98135455603a78637176",
       "type": "file"
     },
     {
@@ -1224,7 +1230,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "7d42e939a211ab55374292d24ae02fb37cca9c2aeccd448549c5cbdad2314c13",
+      "sha256": "8cff0e079358c9568211b012423cc2dc83d7ae14bc3e0877d1b6972730489082",
       "type": "file"
     },
     {
@@ -1320,7 +1326,7 @@
     {
       "executable": false,
       "path": "backend/routers/m3u_digest.py",
-      "sha256": "e5be53f941bec1751eb655f8f87a78ca645dc6c5815813ae0dfb7c91f0dfcaad",
+      "sha256": "856ebe8768be7f54aa5abb5a40711020db026feaf79e7f24e8770ee510b490d0",
       "type": "file"
     },
     {
@@ -1752,7 +1758,7 @@
     {
       "executable": false,
       "path": "backend/tasks/m3u_digest.py",
-      "sha256": "e22e1e6f8549c0703b8dad9344d0b523f8bdf0c4627ba23bdc03ab7c1890b93b",
+      "sha256": "115e6575933cfdadc52160ed72be4974c486df487b87a7b45c99d1e9fe0addd7",
       "type": "file"
     },
     {
@@ -1938,7 +1944,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "ca62a6037093f7c6afb1baa2ccbd290deb5292b279ed13733c8924ecbb71b347",
+      "sha256": "15421c73b222f06af65a0fed8496337262a11b4a25e221c93fb8b0c0244adc7c",
       "type": "file"
     },
     {
@@ -4493,6 +4499,12 @@
     },
     {
       "executable": false,
+      "path": "frontend/src/components/settings/DigestPatternList.tsx",
+      "sha256": "d59909c8fceec9fc32f4342686bad2ce20252e9ef6f536d9f21daf450f4be344",
+      "type": "file"
+    },
+    {
+      "executable": false,
       "path": "frontend/src/components/settings/EmbyIntegrationSection.test.tsx",
       "sha256": "bbfc58dcaed040949d7f47c6ba538c325ce89d840ad4a28eaec92946c74a060c",
       "type": "file"
@@ -5064,13 +5076,13 @@
     {
       "executable": false,
       "path": "frontend/src/components/tabs/SettingsTab.digest.test.tsx",
-      "sha256": "8199e5ee5701c9db540efe9b8e446c16a0568b5abe5f1b90d861e447a2c60ab1",
+      "sha256": "2aebda62f7c14088d23f26aea4269d62d7e5cf9d282ebcc5b7e868d039980fa3",
       "type": "file"
     },
     {
       "executable": false,
       "path": "frontend/src/components/tabs/SettingsTab.digestError.test.tsx",
-      "sha256": "db0831a393ba41c0091f2b098f2510df1863f136bc85f2fe98dc32e984698c90",
+      "sha256": "14d0868d1de8c5fc6be118abe76bb192baa157c5e955a6815dae59cd5910ac0a",
       "type": "file"
     },
     {
@@ -5100,7 +5112,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/tabs/SettingsTab.sectionRail.test.tsx",
-      "sha256": "a13b666018002f61f59973a9775565bf902fee83c279f331a05cd50badc0ed02",
+      "sha256": "4a1c56c8e4d16c5ba792ba494a032106af72dfdb625f3bf7dc004897beaf0903",
       "type": "file"
     },
     {
@@ -5118,7 +5130,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/tabs/SettingsTab.tsx",
-      "sha256": "ea41326660f9e8a6557001e284a73a158ad0c780962727e516b7b6b41592004a",
+      "sha256": "a2ccbb4c2d394aea2736282636ed02f9a58e3d5ecfde47a44c6fc3de3e569116",
       "type": "file"
     },
     {
@@ -5964,7 +5976,7 @@
     {
       "executable": false,
       "path": "frontend/src/types/index.ts",
-      "sha256": "bb6782e9461ac8f755d3662d93e9fa3c62e87bd79f6741d0617347199fc36b64",
+      "sha256": "a6a3260df8f4ffe3d285814fc97a3fefabef0f7b4a565cbab3e60e0f6adc0846",
       "type": "file"
     },
     {
@@ -6476,7 +6488,7 @@
     {
       "executable": false,
       "path": "mcp-server/_endpoint_contracts.py",
-      "sha256": "bb327b09ffd4277a141e0af9b98a91f6514b07696d1a6197b8b39dae2b6ba602",
+      "sha256": "2b4592b5605e900bf6cf5003d1bda267c6058cd460af5e95cc94b47fe1aeede6",
       "type": "file"
     },
     {
@@ -6991,6 +7003,12 @@
     },
     {
       "executable": false,
+      "path": "mcp-server/tests/test_w17a3_digest_include_patterns.py",
+      "sha256": "578bc2374456e55caa3c21af2a4ebfa225715fca723429dad15b9704f4a0f20b",
+      "type": "file"
+    },
+    {
+      "executable": false,
       "path": "mcp-server/tests/test_y3m6o1_pipeline_terminal_status.py",
       "sha256": "80a18a8da628a1a4e4544b63f1e3b48ff9a3ef4ae533bbc4e4f866821756355f",
       "type": "file"
@@ -7094,7 +7112,7 @@
     {
       "executable": false,
       "path": "mcp-server/tools/m3u.py",
-      "sha256": "57019d14c84de129d0f618251088ae2fc5451079198951a6a3df6eafd759e546",
+      "sha256": "d3d0c94e8fa875bc06f210e846efbfc51557f7619682f801ed3b779be9cb0ffd",
       "type": "file"
     },
     {
@@ -9082,5 +9100,34 @@
     "previous_manifest_sha256": "d517d1f25e7992e682f91ea309463adc03595efba9e7f860d0bc81416c7652f3",
     "scope": "Black Screen Scan bounded per-account probe fan-out stops Dispatcharr connection pool exhaustion (enhancedchannelmanager-52lid; GH-1074), contributed by Steven Coutts via PR #1073 plus maintainer fix-ups: overall cap of 10, run-claim adaptation, shared StreamProber.run_account_queues helper, half-cap per account when several accounts, a provider-saturated account deferred after one window, local limits never mark an account saturated. Changed and added inventoried files are listed explicitly; backend/tests is not inventoried.",
     "version": "0.18.2-0148"
+  },
+  "m3u_digest_include_patterns_update": {
+    "added_files": [
+      "backend/alembic/versions/20261203_1200_0063_m3u_digest_include_patterns.py",
+      "frontend/src/components/settings/DigestPatternList.tsx",
+      "mcp-server/tests/test_w17a3_digest_include_patterns.py"
+    ],
+    "base_commit": "cb7bff6de9b70956670e9cb2d581e75cdfb1800a",
+    "beads": [
+      "enhancedchannelmanager-w17a3"
+    ],
+    "changed_files": {
+      "backend/main.py": "b32e932a8c9ba343241d71c5383546ae95441b7b0d604cf94112054ee3b041fb",
+      "backend/models.py": "c7a80dd76b73c2ae6e1b7ae5270a26f4801c175711db4762fe1178ff4be28d0e",
+      "backend/routers/backup.py": "7d42e939a211ab55374292d24ae02fb37cca9c2aeccd448549c5cbdad2314c13",
+      "backend/routers/m3u_digest.py": "e5be53f941bec1751eb655f8f87a78ca645dc6c5815813ae0dfb7c91f0dfcaad",
+      "backend/tasks/m3u_digest.py": "e22e1e6f8549c0703b8dad9344d0b523f8bdf0c4627ba23bdc03ab7c1890b93b",
+      "frontend/package.json": "ca62a6037093f7c6afb1baa2ccbd290deb5292b279ed13733c8924ecbb71b347",
+      "frontend/src/components/tabs/SettingsTab.digest.test.tsx": "8199e5ee5701c9db540efe9b8e446c16a0568b5abe5f1b90d861e447a2c60ab1",
+      "frontend/src/components/tabs/SettingsTab.digestError.test.tsx": "db0831a393ba41c0091f2b098f2510df1863f136bc85f2fe98dc32e984698c90",
+      "frontend/src/components/tabs/SettingsTab.sectionRail.test.tsx": "a13b666018002f61f59973a9775565bf902fee83c279f331a05cd50badc0ed02",
+      "frontend/src/components/tabs/SettingsTab.tsx": "ea41326660f9e8a6557001e284a73a158ad0c780962727e516b7b6b41592004a",
+      "frontend/src/types/index.ts": "bb6782e9461ac8f755d3662d93e9fa3c62e87bd79f6741d0617347199fc36b64",
+      "mcp-server/_endpoint_contracts.py": "bb327b09ffd4277a141e0af9b98a91f6514b07696d1a6197b8b39dae2b6ba602",
+      "mcp-server/tools/m3u.py": "57019d14c84de129d0f618251088ae2fc5451079198951a6a3df6eafd759e546"
+    },
+    "previous_manifest_sha256": "d216cb70d59d4a7946ef638b7d193e1489ed4663f23b5ae6f02a47604c31a45c",
+    "scope": "M3U change digest include scoping (enhancedchannelmanager-w17a3; GH-1069, requested by pkads): include group and stream patterns applied before exclusions and the minimum-changes threshold across all digest deliveries; migration 0063 adds nullable include_group_patterns and include_stream_patterns columns to m3u_digest_settings; digest settings API and MCP tools carry both lists; Settings > M3U Digest gains an Include Patterns section (DigestPatternList component). Changed and added inventoried files are listed explicitly; backend/tests is not inventoried.",
+    "version": "0.18.2-0149"
   }
 }
