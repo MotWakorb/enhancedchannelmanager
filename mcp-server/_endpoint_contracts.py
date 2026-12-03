@@ -850,6 +850,7 @@ ENDPOINTS: dict[str, Endpoint] = {
             "include_group_changes", "include_stream_changes",
             "show_detailed_list", "min_changes_threshold", "send_to_discord",
             "send_to_webhook", "exclude_group_patterns", "exclude_stream_patterns", "account_ids",
+            "include_group_patterns", "include_stream_patterns",
         }),
     ),
     # -- normalization domain ---------------------------------------------
