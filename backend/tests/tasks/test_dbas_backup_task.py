@@ -1041,7 +1041,7 @@ async def test_a_real_logo_byte_miss_still_warns_beside_source_unavailable_ones(
     assert result.failed_count == 1
 
 
-# Bead …-v74pe: an ECM-local logo file that matched more than one source logo is
+# Bead …-v74pe: an ECM-local logo file with no single unambiguous source logo is
 # archived without a source id instead of bound to a guessed one. Nothing is
 # lost, so it is informational, but it must be visible in the task detail.
 @pytest.mark.asyncio
@@ -1062,7 +1062,7 @@ async def test_ambiguous_local_logo_files_are_named_without_a_warning(
         result = await DbasBackupTask().execute()
 
     assert result.details["ambiguous_local_logo_files"] == 3
-    assert "3 ECM-local logo file(s) matched more than one source logo" in result.message
+    assert "3 ECM-local logo file(s) had no single unambiguous source logo" in result.message
     assert result.success is True
     assert result.failed_count == 0
     assert "degraded_categories" not in result.details
@@ -1084,4 +1084,4 @@ async def test_no_ambiguous_detail_when_nothing_collided(
         result = await DbasBackupTask().execute()
 
     assert "ambiguous_local_logo_files" not in result.details
-    assert "matched more than one source logo" not in result.message
+    assert "no single unambiguous source logo" not in result.message

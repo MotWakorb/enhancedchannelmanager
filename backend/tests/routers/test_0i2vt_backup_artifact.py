@@ -558,7 +558,8 @@ class TestDispatcharrHostedLogoBytes:
 
         ``_SourceLogoIndex.correlate`` correlates an ECM-local
         ``/config/uploads/logos/abc.png`` to the Dispatcharr logo at
-        ``/data/logos/abc.png`` BY FULL PATH and stamps that logo's id on it. If the byte fetch then archived the same id
+        ``/data/logos/abc.png`` by that path (no other logo shares the name)
+        and stamps that logo's id on it. If the byte fetch then archived the same id
         under a second filename, the artifact would carry two entries claiming
         one source id, and the restore cannot tell them apart: the local file
         uploads first (on-disk members are written before fetched ones),
@@ -600,17 +601,10 @@ class TestDispatcharrHostedLogoBytes:
             tmp_path,
             with_logos=True,
             source_logos=[
-                # id 44 correlates to the local abc.png by FULL PATH (ECM's
-                # legacy /uploads/logos/ url), so it is NOT hosted (remote URL)
-                # and never fetched. id 45 is hosted and happens to share the
-                # basename from a different path. (Bead …-v74pe: before it, this
-                # fixture used a CDN url for 44 and relied on the lowest-id
-                # basename tie-break, which is the guess that bead removed; with
-                # 45 at /data/logos/abc.png the local file is now, correctly,
-                # 45's copy and is superseded — the test above.)
-                {"id": 44, "name": "Remote ABC",
-                 "url": "https://ecm.example.com/uploads/logos/abc.png"},
-                {"id": 45, "name": "Hosted ABC", "url": "/data/logos/channels/abc.png"},
+                # id 44 (remote URL, never fetched) and id 45 (hosted) both end
+                # in abc.png, so the local abc.png belongs to neither for sure.
+                {"id": 44, "name": "Remote ABC", "url": "https://cdn.example.com/abc.png"},
+                {"id": 45, "name": "Hosted ABC", "url": "/data/logos/abc.png"},
             ],
             logo_images={45: PNG_1X1},
         )
@@ -621,7 +615,10 @@ class TestDispatcharrHostedLogoBytes:
         assert "binary/logos/abc-45.png" in names
         by_filename = {e["filename"]: e for e in meta["logos"]}
         assert by_filename["abc-45.png"]["id"] == 45
-        assert by_filename["abc.png"]["id"] == 44
+        # Bead …-v74pe: this used to assert id 44, the lowest-id basename guess
+        # that bead removed. Two logos claim the name, so the local file is
+        # archived unlinked (and therefore is not dropped as 45's stale copy).
+        assert "id" not in by_filename["abc.png"]
 
     def test_no_spool_files_survive_the_build(self, tmp_path):
         """The fetched bytes live only until they are inside the ZIP."""

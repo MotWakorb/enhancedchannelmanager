@@ -170,25 +170,82 @@ async def test_a_legacy_ecm_upload_url_matches_by_full_path_over_a_colliding_bas
 
 
 @pytest.mark.asyncio
-async def test_a_hosted_data_logo_matches_its_local_copy_by_full_path(tmp_path):
-    """A ``/data/logos/<rel>`` logo whose local copy sits at the same relative
-    path is the right owner of those bytes, even beside a lower-id basename
-    twin. Its fetch fails here, so the local copy is the only image there is."""
-    twin = {"id": 12, "name": "Twin", "url": "teams/drill-logo.png"}
+async def test_a_legacy_uuid_upload_binds_across_host_and_base_path_changes(tmp_path):
+    """The uuid name is the identity, not the host: ECM may since have moved
+    host, port, scheme or root path, and the hex may be upper case."""
+    name = "3f2a9c0e8b7d4e6f9a1b2c3d4e5f6a7b.png"
+    legacy = {
+        "id": 81, "name": "Moved Legacy",
+        "url": "https://new-host.example:8443/ecm/uploads/logos/%s" % name.upper(),
+    }
+    art = await _build_artifact_with_source_logos(
+        tmp_path, [legacy], {}, local_logos={name: _PNG},
+    )
+
+    assert _metadata_by_filename(art)[name]["id"] == 81
+    assert art.ambiguous_local_logo_files == 0
+
+
+@pytest.mark.asyncio
+async def test_a_third_party_uploads_logos_url_is_not_path_evidence(tmp_path, caplog):
+    """Review M1: ``/uploads/logos/`` on some provider's host is not ECM's old
+    Logo Manager unless the name is the uuid that writer produced. A generic
+    ``logo.png`` there is just a basename, with a rival, so it binds nothing."""
+    caplog.set_level(logging.WARNING)
+    provider = {"id": 10, "name": "Provider", "url": "https://provider1.example/uploads/logos/logo.png"}
+    rival = {"id": 11, "name": "Rival", "url": "https://cdn2.example/img/logo.png"}
+    art = await _build_artifact_with_source_logos(
+        tmp_path, [provider, rival], {}, local_logos={"logo.png": _PNG},
+        source_channels=[{"id": 5, "name": "P", "channel_number": 1, "logo_id": 10}],
+    )
+
+    assert "id" not in _metadata_by_filename(art)["logo.png"]
+    assert art.ambiguous_local_logo_files == 1
+    assert any("ambiguous" in r.getMessage().lower() for r in caplog.records)
+    # Logo 10 restores from its own URL; its channel is never bound to the
+    # uploaded local bytes.
+    _applied, client = await _restore(art, is_dry_run=False)
+    client.update_channel.assert_awaited_once_with(505, {"logo_id": 970})
+
+
+@pytest.mark.asyncio
+async def test_a_hosted_data_logo_with_no_basename_rival_binds_its_local_copy(tmp_path):
+    """A ``/data/logos/<rel>`` logo at the file's relative path, with no other
+    source logo sharing the name, owns the file. Its fetch fails here, so the
+    local copy is the only image there is."""
     hosted = {"id": 13, "name": "Drill Uploaded Logo", "url": "/data/logos/drill-logo.png"}
     art = await _build_artifact_with_source_logos(
-        tmp_path, [twin, hosted], {13: None}, local_logos={"drill-logo.png": _PNG},
+        tmp_path, [hosted], {13: None}, local_logos={"drill-logo.png": _PNG},
         source_channels=[{"id": 5, "name": "CNN", "channel_number": 1, "logo_id": 13}],
     )
 
     assert _metadata_by_filename(art)["drill-logo.png"]["id"] == 13
     assert art.ambiguous_local_logo_files == 0
-    assert art.logos_source_unavailable == 1  # the twin
 
     applied, client = await _restore(art, is_dry_run=False)
     client.update_channel.assert_awaited_once_with(505, {"logo_id": 980})
-    assert _unavailable_rows(applied) == [12]
-    assert applied.logo_misses == 0
+
+
+@pytest.mark.asyncio
+async def test_a_hosted_data_logo_with_a_basename_rival_is_ambiguous(tmp_path):
+    """Review M2: nothing ever copied /data into ECM's folder, so a /data path
+    match is weak evidence. With a rival sharing the name it binds nothing, and
+    because nothing binds, a SUCCESSFUL fetch of 45 cannot drop the local file
+    from the artifact as 'superseded' — its bytes stay in the backup."""
+    remote = {"id": 10, "name": "CDN", "url": "https://cdn.example/logo.png"}
+    hosted = {"id": 45, "name": "Hosted", "url": "/data/logos/logo.png"}
+    fetched = _PNG + b"hosted"
+    art = await _build_artifact_with_source_logos(
+        tmp_path, [remote, hosted], {45: fetched}, local_logos={"logo.png": _PNG},
+    )
+
+    meta = _metadata_by_filename(art)
+    assert "id" not in meta["logo.png"]
+    assert art.ambiguous_local_logo_files == 1
+    with zipfile.ZipFile(art.zip_path) as zf:
+        assert zf.read("binary/logos/logo.png") == _PNG  # local bytes kept
+        assert zf.read("binary/logos/logo-45.png") == fetched
+    assert meta["logo-45.png"]["id"] == 45
 
 
 @pytest.mark.asyncio
@@ -269,37 +326,70 @@ def test_correlation_is_deterministic_and_never_guesses():
         {"id": 90, "name": "Solo", "url": "https://cdn.example/solo.png"},
         {"id": 91, "name": "Hosted", "url": "/data/logos/sub/deep.png"},
         {"id": 92, "name": "Other deep", "url": "elsewhere/deep.png"},
+        {"id": 93, "name": "Hosted alone", "url": "/data/logos/sub/only.png"},
+        {"id": 94, "name": "Legacy", "url": "http://ecm/uploads/logos/%s" % _UUID_NAME},
+        {"id": 95, "name": "Legacy twin", "url": "elsewhere/%s" % _UUID_NAME},
     ])
     matches, ambiguous = index.correlate(
-        ["logo.png", "SOLO.png", "sub/deep.png", "unknown.png"]
+        ["logo.png", "SOLO.png", "sub/deep.png", "sub/only.png", _UUID_NAME,
+         "unknown.png"]
     )
 
     assert "logo.png" not in matches
     assert matches["SOLO.png"]["id"] == 90
-    assert matches["sub/deep.png"]["id"] == 91  # full path, not the basename twin
+    # A /data path match with a basename rival (92) is weak evidence: no link.
+    assert "sub/deep.png" not in matches
+    # Without a rival it binds.
+    assert matches["sub/only.png"]["id"] == 93
+    # The legacy uuid path is strong evidence and binds despite its twin.
+    assert matches[_UUID_NAME]["id"] == 94
     assert "unknown.png" not in matches
-    assert ambiguous == ["logo.png"]
+    assert ambiguous == ["logo.png", "sub/deep.png"]
 
 
-def test_a_logo_located_by_path_is_not_a_basename_candidate_elsewhere():
-    """``/data/logos/sub/deep.png`` lives at ``sub/deep.png``; a root
-    ``deep.png`` is not it, so the one remaining candidate is unambiguous."""
+def test_a_hosted_logo_elsewhere_is_still_a_basename_rival():
+    """A /data path is weak evidence (review M2), so ``/data/logos/sub/deep.png``
+    still competes for a root ``deep.png`` with another ``deep.png`` logo."""
     index = backup_mod._build_source_logo_index([
         {"id": 91, "name": "Hosted", "url": "/data/logos/sub/deep.png"},
         {"id": 92, "name": "Other deep", "url": "elsewhere/deep.png"},
     ])
     matches, ambiguous = index.correlate(["deep.png"])
 
-    assert matches["deep.png"]["id"] == 92
-    assert ambiguous == []
+    assert matches == {}
+    assert ambiguous == ["deep.png"]
 
 
-def test_two_logos_claiming_one_full_path_bind_nothing():
+_UUID_NAME = "0123456789abcdef0123456789abcdef.png"
+
+
+def test_two_logos_claiming_one_legacy_uuid_path_bind_nothing():
     index = backup_mod._build_source_logo_index([
-        {"id": 1, "name": "A", "url": "http://ecm-a.local/uploads/logos/x.png"},
-        {"id": 2, "name": "B", "url": "http://ecm-b.local/uploads/logos/x.png"},
+        {"id": 1, "name": "A", "url": "http://ecm-a.local/uploads/logos/%s" % _UUID_NAME},
+        {"id": 2, "name": "B", "url": "http://ecm-b.local/uploads/logos/%s" % _UUID_NAME},
     ])
-    matches, ambiguous = index.correlate(["x.png"])
+    matches, ambiguous = index.correlate([_UUID_NAME])
 
     assert matches == {}
-    assert ambiguous == ["x.png"]
+    assert ambiguous == [_UUID_NAME]
+
+
+@pytest.mark.parametrize("name", [
+    "logo.png",                                   # generic
+    "0123456789abcdef0123456789abcde.png",        # 31 hex
+    "0123456789abcdef0123456789abcdefa.png",      # 33 hex
+    "0123456789abcdef0123456789abcdeg.png",       # non-hex
+    "sub/0123456789abcdef0123456789abcdef.png",   # not at the folder root
+    "0123456789abcdef0123456789abcdef",           # no extension
+])
+def test_only_the_legacy_uuid_shape_is_uploads_path_evidence(name):
+    """Not the uuid shape: the url falls to the basename tier, where a rival
+    makes it ambiguous instead of a path match binding it."""
+    index = backup_mod._build_source_logo_index([
+        {"id": 1, "name": "A", "url": "https://p.example/uploads/logos/%s" % name},
+        {"id": 2, "name": "B", "url": "https://q.example/x/%s" % name.rsplit("/", 1)[-1]},
+    ])
+    matches, ambiguous = index.correlate([name])
+
+    assert matches == {}
+    assert ambiguous == [name]

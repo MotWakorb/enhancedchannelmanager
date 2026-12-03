@@ -853,8 +853,8 @@ def _drop_superseded_local_logos(
     """Drop local records a Dispatcharr-hosted record supersedes.
 
     ``routers.backup._SourceLogoIndex`` correlates a file in ECM's
-    ``/config/uploads/logos/`` to a Dispatcharr logo (full path, else an
-    unambiguous basename) and stamps that logo's ``id`` onto it. If the hosted record for the same id also travels,
+    ``/config/uploads/logos/`` to a Dispatcharr logo (legacy upload name, else an
+    unrivalled /data path or basename) and stamps that logo's ``id`` onto it. If the hosted record for the same id also travels,
     TWO records claim ONE source id: the first to be imported registers the LOGO
     remap, and the second resolves through it and is skipped
     ``ALREADY_EXISTS_IDENTICAL`` — a claim of sameness about bytes that are not
@@ -898,7 +898,8 @@ async def _gather_live_logos() -> list[dict]:
     * the files under ECM's OWN ``/config/uploads/logos/``
       (:func:`routers.backup._gather_logo_binary_subtree`), correlated to the
       source Dispatcharr logo ``id``/``name`` by the backup's own correlation
-      (full path, else an unambiguous basename; bead …-v74pe), and
+      (legacy upload name, else an unrivalled /data path or basename; bead
+      …-v74pe), and
     * every DISPATCHARR-HOSTED logo (:func:`_hosted_logo_records`). Dispatcharr
       is ECM's source of truth for logos, so on a normal install this is where
       the real set lives and ECM's own upload dir holds at most a stale mirror.

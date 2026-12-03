@@ -104,7 +104,7 @@ copied from an EPG ``icon_url`` — is NOT part of that count (bead …-v4bh6, G
 #1061). It is never fetched (the cache endpoint can only 404 on it), it is
 reported as ``details["logos_source_unavailable"]`` plus a message clause, and
 like the EPG case below it never sets ``failed_count`` or degrades ``logos``.
-The same holds for a file in ECM's own uploads dir that matches more than one
+The same holds for a file in ECM's own uploads dir with no single unambiguous
 source logo (bead …-v74pe): it is archived without a source id rather than
 bound to a guessed logo, and named in ``details["ambiguous_local_logo_files"]``.
 
@@ -552,8 +552,9 @@ class DbasBackupTask(TaskScheduler):
             )
             if logos_source_unavailable:
                 details["logos_source_unavailable"] = logos_source_unavailable
-            # bead …-v74pe: files in ECM's own uploads dir that matched more
-            # than one source logo (two provider logos named logo.png, say).
+            # bead …-v74pe: files in ECM's own uploads dir with no single
+            # unambiguous source logo (two provider logos named logo.png, or two
+            # local files of one name).
             # Archived without a source id instead of bound to a guessed logo.
             # INFORMATIONAL: a refused wrong binding is not a loss, so it never
             # sets failed_count, but it must not be silent either.
@@ -628,8 +629,8 @@ class DbasBackupTask(TaskScheduler):
                 )
             if ambiguous_local_logo_files:
                 message += (
-                    "; %d ECM-local logo file(s) matched more than one source "
-                    "logo and were archived without one (informational)"
+                    "; %d ECM-local logo file(s) had no single unambiguous "
+                    "source logo and were archived without one (informational)"
                     % ambiguous_local_logo_files
                 )
             if unresolved_epg_links:

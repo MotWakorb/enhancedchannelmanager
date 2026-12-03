@@ -190,8 +190,9 @@ ECM's own `/config/uploads/logos/` is normally empty. It holds files only on an 
 
 A file is linked to a logo only on clear evidence:
 
-1. **Same path.** The logo's URL names the file by its path in the folder: `…/uploads/logos/<name>` (the old Logo Manager's address) or `/data/logos/<name>` (a Dispatcharr-hosted logo).
-2. **Same filename, and only one candidate.** If no URL names the file by path, its filename is used, but only when exactly one Dispatcharr logo ends in that filename and only one file in the folder has it.
+1. **The old Logo Manager's name.** The logo's URL is `…/uploads/logos/<name>` and `<name>` is the 32-character random name the old Logo Manager gave the file. This links even if ECM's address has changed since, and even if another logo ends in the same name.
+2. **A Dispatcharr-hosted logo at the same path, with no rival.** The logo's URL is `/data/logos/<path>` matching the file's path in the folder, no other Dispatcharr logo ends in the same filename, and no other file in the folder has it. (Nothing copies Dispatcharr's files into this folder, so this match alone isn't enough.)
+3. **Same filename, and only one candidate.** Otherwise the filename is used, but only when exactly one Dispatcharr logo ends in that filename and only one file in the folder has it.
 
 When several logos share a filename (relative provider paths often all end in `logo.png`), or two files in the folder do, the file is linked to **no** logo rather than to a guessed one. It is still archived. Each of those logos keeps its usual treatment: restored from its URL, fetched from Dispatcharr, or counted as source unavailable. The backup task names the count in its `ambiguous_local_logo_files` detail and its message. Like source-unavailable logos, this is information only: it doesn't mark **Logos** as degraded or make the run **Completed with Warnings**. Cross-instance sync links the files the same way.
 

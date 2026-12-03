@@ -468,7 +468,7 @@ def _merge_logo_records(binary_records: list[dict], inventory: list[dict]) -> li
 
     Both describe the SAME logos from different angles, joined on the source
     Dispatcharr logo id (the builder correlates each archived file to its logo
-    record, by full path or an unambiguous basename, and carries the id in
+    record, only on unambiguous evidence (bead …-v74pe), and carries the id in
     ``binary/metadata.json``):
 
     * a logo present in BOTH is emitted ONCE — the binary record wins (it has the

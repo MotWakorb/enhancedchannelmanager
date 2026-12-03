@@ -2243,17 +2243,21 @@ async def _fetch_source_logos(client=None) -> list[dict]:
     return [logo for logo in (logos or []) if isinstance(logo, dict)]
 
 
-# URL path prefixes under which a SOURCE logo's url names a file by the same
-# relative path a file in ECM's ``/config/uploads/logos/`` has (bead …-v74pe):
+# How a SOURCE logo's url can name a file in ECM's ``/config/uploads/logos/`` by
+# path rather than by basename (bead …-v74pe). Two shapes, of different weight:
 #
-# * ``/uploads/logos/`` — ECM's own legacy Logo Manager (v0.12.2 until commit
-#   275c9b34b) wrote ``<uuid>.<ext>`` into ``/config/uploads/logos`` and
-#   registered the Dispatcharr logo as ``<ecm base url>/uploads/logos/<name>``.
-#   Matched anywhere in the path, because the base url can carry a root path.
-#   This is the only writer that ever put files in that directory.
-# * ``/data/logos/`` — Dispatcharr's own volume. A local copy at the same
-#   relative path is a mirror of that hosted logo.
-_LOCAL_LOGO_URL_MARKER = "/uploads/logos/"
+# * STRONG — ECM's own legacy Logo Manager (v0.12.2, commit e69d262a0, until
+#   275c9b34b), the only writer that ever put files in that folder. It saved
+#   ``uuid.uuid4().hex + ext`` at the folder root and registered the Dispatcharr
+#   logo as ``<ecm base url>/uploads/logos/<that name>``. Only that exact name
+#   shape counts: ``/uploads/logos/`` on any other host with any other name is
+#   some provider's path, not ECM's (review M1). The marker is matched anywhere
+#   in the path, because ECM may since have moved host, port or root path.
+# * WEAK — Dispatcharr's own ``/data/logos/<rel>``. Nothing ever copied /data
+#   into ECM's folder, so a same-path file is only probably that logo's copy:
+#   it binds only when no other source logo shares the basename (review M2).
+_LEGACY_UPLOAD_URL_MARKER = "/uploads/logos/"
+_LEGACY_UPLOAD_NAME_RE = re.compile(r"[0-9a-f]{32}\.[a-z0-9]+")
 _HOSTED_LOGO_URL_PREFIX = "/data/logos/"
 
 
@@ -2272,23 +2276,25 @@ def _logo_url_path(value) -> str | None:
     return text or None
 
 
-def _logo_local_rel_key(value) -> str | None:
-    """The uploads-dir relative path a logo url corresponds to, lowercased.
+def _legacy_upload_rel_key(value) -> str | None:
+    """The uploads-folder name a legacy ECM Logo Manager url names, lowercased.
 
-    ``None`` unless the url's path sits under one of the prefixes above: only
-    then does the url name a file by the SAME relative path the uploads dir
-    uses, which is evidence of identity a bare basename is not.
+    ``None`` unless the path holds ``/uploads/logos/`` followed by exactly the
+    ``<32 hex>.<ext>`` name that writer produced (case-insensitive).
     """
     path = _logo_url_path(value)
-    if path is None:
+    if path is None or _LEGACY_UPLOAD_URL_MARKER not in path:
         return None
-    if _LOCAL_LOGO_URL_MARKER in path:
-        rel = path.split(_LOCAL_LOGO_URL_MARKER, 1)[1]
-    elif path.startswith(_HOSTED_LOGO_URL_PREFIX):
-        rel = path[len(_HOSTED_LOGO_URL_PREFIX):]
-    else:
+    rel = path.split(_LEGACY_UPLOAD_URL_MARKER, 1)[1].lower()
+    return rel if _LEGACY_UPLOAD_NAME_RE.fullmatch(rel) else None
+
+
+def _hosted_logo_rel_key(value) -> str | None:
+    """The path under Dispatcharr's ``/data/logos/`` a url names, lowercased."""
+    path = _logo_url_path(value)
+    if path is None or not path.startswith(_HOSTED_LOGO_URL_PREFIX):
         return None
-    rel = rel.strip("/").lower()
+    rel = path[len(_HOSTED_LOGO_URL_PREFIX):].strip("/").lower()
     return rel or None
 
 
@@ -2303,14 +2309,18 @@ class _SourceLogoIndex:
     the file's BYTES to that logo. A wrong join therefore gives a logo the wrong
     image, so the join never guesses (bead …-v74pe):
 
-    1. **Full path.** A url under ``/uploads/logos/`` or ``/data/logos/`` names
-       the file by its relative path; that path must equal the file's.
-    2. **Basename, only when unambiguous.** Used only for a file no url names by
-       full path, and only when exactly ONE source logo and exactly ONE local
-       file carry that basename (query and fragment stripped). A logo whose url
-       already names its file by path is never a basename candidate.
+    1. **Legacy upload name (strong).** A url ``…/uploads/logos/<32 hex>.<ext>``
+       names the file ECM's old Logo Manager wrote; it binds on that name alone,
+       whatever other logo shares the basename. Such a logo is never a basename
+       candidate.
+    2. **Hosted path (weak).** A url ``/data/logos/<rel>`` equal to the file's
+       relative path binds only when no other unclaimed source logo shares the
+       basename and no other local file does.
+    3. **Basename, only when unambiguous.** Exactly ONE unclaimed source logo
+       and exactly ONE local file carry that basename (query and fragment
+       stripped). Hosted logos take part here as ordinary candidates.
 
-    Anything else, including several logos claiming one full path, is NO match:
+    Anything else, including several logos claiming one path, is NO match:
     the file is still archived (uncorrelated), every candidate logo keeps its
     normal accounting, and the file is reported as ambiguous. Previously the
     lowest id won, which bound a local ``logo.png`` to whichever provider logo
@@ -2318,7 +2328,8 @@ class _SourceLogoIndex:
     """
 
     def __init__(self, logos: Optional[list[dict]] = None):
-        self.by_path: dict[str, list[dict]] = {}
+        self.by_legacy_name: dict[str, list[dict]] = {}
+        self.by_hosted_path: dict[str, list[dict]] = {}
         self.by_basename: dict[str, list[dict]] = {}
         for logo in logos or []:
             if not isinstance(logo, dict):
@@ -2331,12 +2342,14 @@ class _SourceLogoIndex:
             if isinstance(name, str) and name.strip():
                 entry["name"] = name
             url, filename = logo.get("url"), logo.get("filename")
-            path_key = _logo_local_rel_key(url) or _logo_local_rel_key(filename)
-            if path_key is not None:
-                # A url that names its file by path matches by that path only:
-                # a local file of the same basename elsewhere is not it.
-                self.by_path.setdefault(path_key, []).append(entry)
+            legacy_key = _legacy_upload_rel_key(url) or _legacy_upload_rel_key(filename)
+            if legacy_key is not None:
+                # Its file is identified by name; it is no other file's logo.
+                self.by_legacy_name.setdefault(legacy_key, []).append(entry)
                 continue
+            hosted_key = _hosted_logo_rel_key(url) or _hosted_logo_rel_key(filename)
+            if hosted_key is not None:
+                self.by_hosted_path.setdefault(hosted_key, []).append(entry)
             base_key = (
                 _logo_basename_key(_logo_url_path(url))
                 or _logo_basename_key(_logo_url_path(filename))
@@ -2356,29 +2369,53 @@ class _SourceLogoIndex:
         ambiguous: set[str] = set()
         claimed: set[int] = set()
 
-        # Tier 1: full relative path. The key is case-folded, so two local files
-        # differing only in case can both hit one logo; neither then wins.
-        path_hits: dict[str, list[dict]] = {
-            rel: self.by_path.get(rel.strip("/").lower(), []) for rel in rels
+        local_basenames: dict[str, int] = {}
+        for rel in rels:
+            key = _logo_basename_key(rel)
+            if key is not None:
+                local_basenames[key] = local_basenames.get(key, 0) + 1
+
+        # Tier 1: legacy upload name (strong). The key is case-folded, so two
+        # local files differing only in case can both hit one logo; neither
+        # then wins.
+        legacy_hits: dict[str, list[dict]] = {
+            rel: self.by_legacy_name.get(rel.strip("/").lower(), []) for rel in rels
         }
         hits_per_id: dict[int, int] = {}
-        for candidates in path_hits.values():
+        for candidates in legacy_hits.values():
             if len(candidates) == 1:
                 logo_id = candidates[0]["id"]
                 hits_per_id[logo_id] = hits_per_id.get(logo_id, 0) + 1
-        for rel, candidates in path_hits.items():
+        for rel, candidates in legacy_hits.items():
             if len(candidates) == 1 and hits_per_id[candidates[0]["id"]] == 1:
                 matches[rel] = candidates[0]
                 claimed.add(candidates[0]["id"])
             elif candidates:
                 ambiguous.add(rel)
 
-        # Tier 2: basename, only when one logo and one local file carry it.
-        local_basenames: dict[str, int] = {}
+        # Tier 2: hosted /data path (weak) — binds only with no basename rival,
+        # on either side.
         for rel in rels:
+            if rel in matches or rel in ambiguous:
+                continue
+            candidates = [
+                c for c in self.by_hosted_path.get(rel.strip("/").lower(), [])
+                if c["id"] not in claimed
+            ]
+            if not candidates:
+                continue
             key = _logo_basename_key(rel)
-            if key is not None:
-                local_basenames[key] = local_basenames.get(key, 0) + 1
+            rivals = [
+                c for c in self.by_basename.get(key or "", [])
+                if c["id"] not in claimed and c is not candidates[0]
+            ]
+            if len(candidates) == 1 and not rivals and local_basenames.get(key) == 1:
+                matches[rel] = candidates[0]
+                claimed.add(candidates[0]["id"])
+            else:
+                ambiguous.add(rel)
+
+        # Tier 3: basename, only when one logo and one local file carry it.
         for rel in rels:
             if rel in matches or rel in ambiguous:
                 continue
@@ -2400,9 +2437,9 @@ class _SourceLogoIndex:
             # Counts and ids only: a local path or a source url is a leak class
             # in the logo helpers.
             logger.warning(
-                "[BACKUP] %d ECM-local logo file(s) match more than one source "
-                "logo (or share a basename with another local file); ambiguous, "
-                "so archived without a source logo id rather than guessed.",
+                "[BACKUP] %d ECM-local logo file(s) had no single unambiguous "
+                "source logo (several logos, or several local files, share the "
+                "name); archived without a source logo id rather than guessed.",
                 len(ambiguous_in_order),
             )
         return matches, ambiguous_in_order
@@ -2654,8 +2691,8 @@ def _drop_superseded_local_logos(
     """Remove on-disk logo files that a fetched Dispatcharr payload supersedes.
 
     ``_SourceLogoIndex.correlate`` correlates a file in ECM's
-    ``/config/uploads/logos/`` to a Dispatcharr logo (full path, else an
-    unambiguous basename) and stamps that logo's ``id`` onto its metadata entry. When the byte fetch then archives the
+    ``/config/uploads/logos/`` to a Dispatcharr logo (legacy upload name, else an
+    unrivalled /data path or basename) and stamps that logo's ``id`` onto its metadata entry. When the byte fetch then archives the
     same source id, the artifact would carry TWO entries claiming ONE source id
     and the restore has no way to tell them apart:
 
