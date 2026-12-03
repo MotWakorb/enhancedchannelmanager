@@ -43,8 +43,11 @@ TECH = {
 
 
 def _settings(push=True, strike_threshold=3):
+    # stream_user_agent: the probe path's UA resolver reads it from the same
+    # patched get_settings(); "vlc" needs no Dispatcharr reads.
     return SimpleNamespace(
         push_stream_stats_to_dispatcharr=push, strike_threshold=strike_threshold,
+        stream_user_agent="vlc",
     )
 
 
@@ -381,6 +384,66 @@ async def test_failed_probe_hands_saved_failure_to_push(error):
 
     assert result is saved
     prober._push_stats_to_dispatcharr.assert_awaited_once_with(42, saved)
+
+
+def _non_evidence_errors():
+    from security.ssrf import DNSResolutionError, SSRFError
+    from stream_prober import ResolutionDetectionError
+    from stream_user_agent import StreamUserAgentError
+
+    return [
+        SSRFError("Blocked by ECM outbound policy"),
+        DNSResolutionError(),
+        StreamUserAgentError("Dispatcharr stream settings unavailable"),
+        ResolutionDetectionError("resdet timed out"),
+    ]
+
+
+@pytest.mark.usefixtures("vlc_stream_user_agent")
+@pytest.mark.parametrize("error", _non_evidence_errors(), ids=lambda e: type(e).__name__)
+async def test_ecm_side_failure_at_strike_threshold_never_pushes_alive_false(error):
+    """ECM policy, Dispatcharr API and resdet failures are not stream evidence.
+
+    The local strike count still moves (the row is saved as failed, as
+    before), but Dispatcharr must not be told the stream was measured dead.
+    """
+    client = _client({"alive": True})
+    prober = StreamProber(client=client)
+    prober._save_probe_result = MagicMock(return_value=_failed(3))
+    prober._measure_stream_bitrate = AsyncMock(return_value=None)
+    prober._run_ffprobe = AsyncMock(side_effect=error)
+
+    with patch("config.get_settings", return_value=_settings(strike_threshold=3)):
+        result = await prober._probe_stream_admitted(
+            42, "https://provider.invalid/live.ts", "S", stream={"id": 42},
+        )
+
+    assert result["probe_status"] == "failed"
+    prober._save_probe_result.assert_called_once()
+    client.get_stream.assert_not_called()
+    client.update_stream.assert_not_called()
+
+
+@pytest.mark.usefixtures("vlc_stream_user_agent")
+@pytest.mark.parametrize("error", [
+    asyncio.TimeoutError(),
+    __import__("stream_prober").ProbeNetworkRouteError("Provider connection failed"),
+    RuntimeError("ffprobe exited 1"),
+], ids=["timeout", "network_route", "ffprobe"])
+async def test_stream_failure_at_strike_threshold_pushes_alive_false(error):
+    client = _client({"alive": True})
+    prober = StreamProber(client=client)
+    status = "timeout" if isinstance(error, asyncio.TimeoutError) else "failed"
+    prober._save_probe_result = MagicMock(return_value=_failed(3, status))
+    prober._measure_stream_bitrate = AsyncMock(return_value=None)
+    prober._run_ffprobe = AsyncMock(side_effect=error)
+
+    with patch("config.get_settings", return_value=_settings(strike_threshold=3)):
+        await prober._probe_stream_admitted(
+            42, "https://provider.invalid/live.ts", "S", stream={"id": 42},
+        )
+
+    assert _sent_stats(client)["stream_stats"] == {"alive": False}
 
 
 async def test_probe_without_url_hands_saved_failure_to_push():

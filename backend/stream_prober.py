@@ -79,6 +79,17 @@ class ResolutionDetectionError(RuntimeError):
     """A resdet failure with a fixed operator-safe message."""
 
 
+# GH-1062: probe failures that say nothing about the stream itself, so they
+# never become ``alive: false`` in Dispatcharr (the local strike count is
+# unchanged): ECM's own outbound URL policy (SSRFError, including its
+# DNSResolutionError subclass), a failed or malformed Dispatcharr
+# settings/UA/stream read (StreamUserAgentError), and resdet failing after
+# ffprobe already succeeded (ResolutionDetectionError). Matched by isinstance.
+PROBE_NON_STREAM_EVIDENCE_ERRORS: tuple = (
+    SSRFError, StreamUserAgentError, ResolutionDetectionError,
+)
+
+
 class ProbeScopeError(ValueError):
     """The requested channel-group scope cannot be resolved safely.
 
@@ -760,6 +771,8 @@ class StreamProber:
         # GH-1062: health keys (alive / blank_detected) this process last read
         # from or wrote to Dispatcharr's stream_stats, per stream, so an
         # unchanged health-only push costs no GET. See _push_health_to_dispatcharr.
+        # Never pruned per stream (one small dict per pushed stream id); only
+        # cleared wholesale when the setting is seen off or on restart.
         self._dispatcharr_health_seen: dict[int, dict[str, bool]] = {}
 
         # Load probe history from disk on initialization
@@ -2143,18 +2156,26 @@ class StreamProber:
                 public_error = detail
             else:
                 public_error = "Probe failed"
-            return await self._save_failed_probe_and_push(stream_id, name, "failed", public_error)
+            return await self._save_failed_probe_and_push(
+                stream_id, name, "failed", public_error,
+                stream_evidence=not isinstance(e, PROBE_NON_STREAM_EVIDENCE_ERRORS),
+            )
 
     async def _save_failed_probe_and_push(
         self, stream_id: int, name: str | None, status: str, error_message: str,
+        *, stream_evidence: bool = True,
     ) -> dict:
         """Record a failed/timed-out probe, then offer it to the Dispatcharr push.
 
         The push decides whether the strike threshold makes it ``alive: false``
         (GH-1062); it never raises, so the saved result is always returned.
+        ``stream_evidence=False`` (an ECM-side or Dispatcharr-side failure, see
+        PROBE_NON_STREAM_EVIDENCE_ERRORS) saves the failure exactly as before
+        but never tells Dispatcharr the stream was measured dead.
         """
         saved = self._save_probe_result(stream_id, name, None, status, error_message)
-        await self._push_stats_to_dispatcharr(stream_id, saved)
+        if stream_evidence:
+            await self._push_stats_to_dispatcharr(stream_id, saved)
         return saved
 
     async def _run_ffprobe(self, url: str, _retry_attempt: int = 0, *, user_agent: str | None = None) -> dict:
