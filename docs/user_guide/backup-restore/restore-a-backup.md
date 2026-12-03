@@ -190,6 +190,20 @@ To resolve: re-upload the missing logos manually in **Settings → Channels**, o
 
 A logo whose URL is neither an absolute `http(s)` address nor a Dispatcharr `/data` path (for example a relative provider path copied from an EPG icon) has no image the source Dispatcharr could serve. See [Logos Dispatcharr cannot serve](backup-overview.md#logos-dispatcharr-cannot-serve). The restore doesn't recreate these logos, because a logo row whose image always fails to load is worse than no row. They aren't logo misses, so they don't raise the red banner or change the outcome. They appear in the **Logos** row as skipped, with the reason **Source logo unavailable (not served by Dispatcharr)**, and the restore summary line names the count. A channel that used one of these logos is restored without a logo. The dry run reports the same logos the same way.
 
+### How a logo is matched to one the destination already has
+
+Before uploading a logo, the restore checks whether the destination already has it. A matched logo is not uploaded again, and its channels are bound to the existing one. The restore matches a logo only on clear evidence, strongest first:
+
+1. **The same web address.** The archived logo's `http(s)` URL is exactly the URL of a destination logo.
+2. **The same path, or the same name and filename.** The archived logo's URL is exactly a destination logo's non-web path (such as `/data/logos/espn.png`), or a destination logo has both its name and its filename. This counts only when exactly one destination logo qualifies and no other archived logo points at that same logo.
+3. **The same name, or the same filename.** This counts only when exactly one destination logo has either the name or the filename, and no other archived logo points at that same logo. A name that points at one logo and a filename that points at another match neither.
+
+Names ignore case. Filenames are compared by the last part of the URL, so a provider's `teams/a/logo.png` and `teams/b/logo.png` share the filename `logo.png`.
+
+When several destination logos fit, the restore does not guess. The logo is treated as new: it is uploaded (or re-created from its web address), so its channels get the archived image rather than an unrelated one that happens to share a name or filename. The **Logos** row shows a note with the count, and the restore summary line names it. This is informational: it doesn't raise the red banner or change the outcome. The dry run reports the same count. The cost is that the destination can end up with a second copy of a logo it already had under a shared name.
+
+An uploaded file never takes a filename the destination already uses. If `logo.png` is taken, the upload is named `logo-<source logo id>.png`, so an existing logo's file is never replaced. A later restore or sync recognises that file, under the same logo name, as the same logo and does not upload it again.
+
 ---
 
 ## Next steps

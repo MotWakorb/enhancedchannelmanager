@@ -10,6 +10,8 @@ A. FUNCTIONAL
         name:{lower(name)}     -> destination logo by lowercased name (fallback 1)
         file:{sanitized_file}  -> destination logo by sanitized basename (fallback 2)
       First tier that hits wins; a miss is reported (feeds RestoreReport.logo_misses).
+      Name and file bind only when unambiguous (bead …-5j4sd; the full rules
+      and their tests are in test_5j4sd_restore_logo_match_ambiguity.py).
    2. Streaming upload (D8 OOM avoidance): the importer reads + decodes + uploads
       ONE logo at a time and releases its bytes before reading the next. Proven by
       a read/upload INTERLEAVE assertion — no all-in-memory accumulation.
@@ -178,8 +180,11 @@ def test_resolve_priority_src_beats_name_and_file():
     assert tier == "src"
 
 
-def test_resolve_priority_name_beats_file():
-    """Priority: name match wins over a file match when src id misses."""
+def test_resolve_name_and_file_pointing_at_different_logos_is_ambiguous():
+    """A name match and a file match on two DIFFERENT destination logos bind
+    neither (bead …-5j4sd). This test used to pin "name beats file" (801); that
+    was a guess between conflicting evidence, so the logo is now treated as new.
+    """
     remap = IdRemapTable()
     dest = [
         {"id": 801, "name": "ESPN"},
@@ -187,8 +192,8 @@ def test_resolve_priority_name_beats_file():
     ]
     logo = _logo(src_id=7, name="ESPN", filename="espn.png")
     dest_id, tier = resolve_logo_match(logo, dest_logos=dest, remap=remap)
-    assert dest_id == 801
-    assert tier == "name"
+    assert dest_id is None
+    assert tier == "ambiguous"
 
 
 def test_resolve_miss_returns_none():

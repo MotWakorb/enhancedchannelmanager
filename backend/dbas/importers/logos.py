@@ -1,4 +1,4 @@
-"""The logos restore importer — streaming upload + 3-tier match + hardened validation.
+"""The logos restore importer — streaming upload + unambiguous match + hardened validation.
 
 Bead ``enhancedchannelmanager-0i2vt.15``. Logos are the LAST entity in the hard
 Phase-2 ordering (``M3U → EPG → Channels → Logos``; ADR-012) and carry both the
@@ -26,19 +26,26 @@ port (rejected by D8). The decode is isolated in :func:`_decode_logo_bytes` so a
 test can prove the read/upload interleave (one decode, one upload, repeat).
 
 ----------------------------------------------------------------------------
-3-TIER MATCH (the logoMap contract — pure resolver :func:`resolve_logo_match`)
+MATCH WITHOUT GUESSING (pure resolver :func:`plan_logo_matches`)
 ----------------------------------------------------------------------------
 
-An archived logo is reconciled against the destination instance's logos by THREE
-strategies, in strict priority order — the first that hits wins:
+An archived logo is reconciled against the destination instance's logos,
+strongest evidence first (bead …-5j4sd; full rules on the function):
 
-* **(1) src** — ``src:{source_id}``: the archived logo's source id resolves
-  through the :class:`IdRemapTable` ``LOGO`` namespace. Strongest signal.
-* **(2) name** — ``name:{lower(original_name)}``: case-insensitive name equality
-  against a destination logo. Tie-break = lowest destination id (deterministic).
-* **(3) file** — ``file:{sanitized_basename}``: the sanitized filename basename
-  equals a destination logo's basename (derived from its ``url``/``filename``).
-  Tie-break = lowest destination id.
+* **strong** — ``src`` (the source id resolves through the
+  :class:`IdRemapTable` ``LOGO`` namespace) or ``url`` (an identical absolute
+  http(s) url). Binds on its own.
+* **combined** — ``path`` (an identical non-remote url, or the same name on
+  the ``<stem>-<source id>.<ext>`` file an earlier run uploaded it as) or
+  ``name_file`` (same name AND same filename). Binds only when unique on both
+  sides.
+* **single key** — ``name`` or ``file`` alone. Binds only when exactly one
+  destination logo matches either key and no other archived logo picks it.
+
+Anything with candidates but no unique one is AMBIGUOUS: never bound, counted
+in :attr:`RestoreReport.logos_ambiguous_match`, and handled as a miss. Until
+this bead the name, then the basename, matched with the LOWEST destination id
+winning, so an archived ``logo.png`` bound to an unrelated destination logo.
 
 A match means the logo already exists on the destination: it is NOT re-uploaded
 (``ALREADY_EXISTS_IDENTICAL``), its ``source->dest`` id is recorded in the remap
@@ -280,62 +287,264 @@ def _basename_key(value) -> str | None:
     return last or None
 
 
+def _int_id(value) -> int | None:
+    """An entity id as an int, or ``None`` when it is absent or not integral."""
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _exact_url(value) -> str | None:
+    """A logo url trimmed for EXACT comparison; ``None`` when unusable."""
+    if not isinstance(value, str):
+        return None
+    trimmed = value.strip()
+    if not trimmed or any(ord(ch) in _CONTROL_BYTES for ch in trimmed):
+        return None
+    return trimmed
+
+
+def _disambiguated_filename(basename: str, source_id) -> str:
+    """``<stem>-<source id>.<ext>``: the upload name used on a filename collision.
+
+    Deterministic, so a later restore or sync cycle recognises the logo an
+    earlier one uploaded under it (see :func:`plan_logo_matches`). Built from an
+    already-safe basename plus digits, so it is still a safe basename.
+    """
+    tag = str(source_id) if _int_id(source_id) is not None else "restored"
+    stem, dot, ext = basename.rpartition(".")
+    if not dot or not stem:
+        return "%s-%s" % (basename, tag)
+    return "%s-%s.%s" % (stem, tag, ext)
+
+
+def _collision_free_upload_name(basename: str, source_id, taken: set[str]) -> str:
+    """An upload filename the destination does not already hold (bead …-5j4sd).
+
+    Dispatcharr stores an upload under ``/data/logos/<filename>``. Uploading a
+    name the destination already holds could replace that unrelated logo's file
+    or be folded into its row, so a colliding name gets the source id appended,
+    then a counter if even that is taken. ``taken`` holds lowercased names.
+    """
+    if basename.lower() not in taken:
+        return basename
+    first = _disambiguated_filename(basename, source_id)
+    stem, dot, ext = first.rpartition(".")
+    candidate, counter = first, 1
+    while candidate.lower() in taken:
+        counter += 1
+        candidate = (
+            "%s-%d.%s" % (stem, counter, ext) if dot and stem else "%s-%d" % (first, counter)
+        )
+    return candidate
+
+
+def _dest_basename(row: dict) -> str | None:
+    """A destination logo's lowercased filename, from its url or filename."""
+    return _basename_key(row.get("url")) or _basename_key(row.get("filename"))
+
+
+class _DestLogo:
+    """One destination logo's match keys."""
+
+    __slots__ = ("id", "name", "base", "url")
+
+    def __init__(self, logo_id: int, row: dict):
+        self.id = logo_id
+        self.name = _norm_name(row.get("name"))
+        self.base = _dest_basename(row)
+        self.url = _exact_url(row.get("url"))
+
+
+def _archived_match_keys(archive_logo: dict) -> dict:
+    """An archived logo's match keys (see :func:`plan_logo_matches`)."""
+    remote = _remote_logo_url(archive_logo)
+    path = None if remote is not None else _exact_url(archive_logo.get("url"))
+    file_key = _basename_key(archive_logo.get("filename"))
+    upload_key = None
+    safe = _safe_basename(archive_logo.get("filename"))
+    if safe is not None and _int_id(archive_logo.get("id")) is not None:
+        upload_key = _disambiguated_filename(safe, archive_logo.get("id")).lower()
+    return {
+        "remote": remote,
+        "path": path,
+        "name": _norm_name(archive_logo.get("name")),
+        "file": file_key,
+        "upload": upload_key,
+    }
+
+
+def plan_logo_matches(
+    archive_logos: list[dict],
+    *,
+    dest_logos: list[dict],
+    remap: IdRemapTable,
+) -> list[tuple[int | None, str]]:
+    """Resolve EVERY archived logo against the destination, without guessing.
+
+    Bead …-5j4sd, the restore-side twin of the backup's
+    ``routers.backup._SourceLogoIndex`` (bead …-v74pe). A match means "the
+    destination already has this image": the logo is not uploaded and its
+    channels are bound to the matched row. A wrong match therefore gives
+    channels the wrong picture, silently. Previously the name, then the
+    basename, matched with the LOWEST destination id winning, so an archived
+    ``logo.png`` bound to whichever unrelated destination logo also ended in
+    ``logo.png``.
+
+    Evidence, strongest first. Each level only considers destination logos no
+    stronger level has bound:
+
+    1. **Strong — binds on its own.** ``src``: the archived id resolves through
+       the ``LOGO`` remap. ``url``: an identical absolute http(s) url (the same
+       address is the same image; several archived logos may share it).
+    2. **Combined — binds when unique on both sides.** ``path``: an identical
+       non-remote url (``/data/logos/...``), or the same name on a destination
+       file named ``<stem>-<source id>.<ext>`` (the name
+       :func:`_collision_free_upload_name` gives an earlier run's upload).
+       ``name_file``: the same name AND the same filename. Binds when exactly one destination logo qualifies and no other
+       archived logo's combined evidence picks that same logo.
+    3. **Single key — binds when unique on both sides.** ``name`` or ``file``:
+       binds only when exactly ONE remaining destination logo matches the name
+       or the filename (so a name and a filename pointing at different logos
+       bind neither) and no other archived logo picks that logo at this level.
+
+    Anything else is ``(None, "ambiguous")`` when there were candidates and
+    ``(None, "miss")`` when there were none. Both take the normal miss path in
+    :func:`import_logos`; an ambiguous one is also counted
+    (:attr:`RestoreReport.logos_ambiguous_match`).
+
+    Returns:
+        One ``(destination_id, tier)`` per archived logo, in input order.
+    """
+    # Index the destination once by each key (a real instance holds thousands
+    # of logos; a scan per archived logo per level would be quadratic).
+    by_url: dict[str, set[int]] = {}
+    by_name: dict[str, set[int]] = {}
+    by_base: dict[str, set[int]] = {}
+    for row in dest_logos:
+        if not isinstance(row, dict):
+            continue
+        logo_id = _int_id(row.get("id"))
+        if logo_id is None:
+            continue
+        dest = _DestLogo(logo_id, row)
+        for index, key in ((by_url, dest.url), (by_name, dest.name), (by_base, dest.base)):
+            if key is not None:
+                index.setdefault(key, set()).add(logo_id)
+
+    def lookup(index: dict[str, set[int]], key: str | None) -> set[int]:
+        return index.get(key, set()) if key is not None else set()
+
+    keys = [_archived_match_keys(a) for a in archive_logos]
+    results: list[tuple[int | None, str] | None] = [None] * len(archive_logos)
+    claimed: set[int] = set()
+
+    # Level 1 — strong.
+    for i, archive_logo in enumerate(archive_logos):
+        source_id = _int_id(archive_logo.get("id"))
+        if source_id is not None:
+            mapped = remap.resolve(EntityType.LOGO, source_id)
+            if mapped is not None:
+                results[i] = (mapped, "src")
+                claimed.add(int(mapped))
+                continue
+        hits = lookup(by_url, keys[i]["remote"])
+        if len(hits) == 1:
+            dest_id = next(iter(hits))
+            results[i] = (dest_id, "url")
+            claimed.add(dest_id)
+        elif hits:
+            results[i] = (None, "ambiguous")
+
+    # Level 2 — combined evidence, unique on both sides. The upload-name key
+    # also needs the name, so an id coincidence from another archive is not
+    # enough on its own.
+    proposals: dict[int, tuple[int, str]] = {}
+    for i in range(len(archive_logos)):
+        if results[i] is not None:
+            continue
+        k = keys[i]
+        named = lookup(by_name, k["name"])
+        path_hits = lookup(by_url, k["path"]) | (lookup(by_base, k["upload"]) & named)
+        both_hits = named & lookup(by_base, k["file"])
+        hits = (path_hits | both_hits) - claimed
+        if len(hits) == 1:
+            dest_id = next(iter(hits))
+            proposals[i] = (dest_id, "path" if dest_id in path_hits else "name_file")
+        elif hits:
+            results[i] = (None, "ambiguous")
+    claimed |= _settle(proposals, results)
+
+    # Level 3 — a single key, unique on both sides.
+    proposals = {}
+    for i in range(len(archive_logos)):
+        if results[i] is not None:
+            continue
+        k = keys[i]
+        named = lookup(by_name, k["name"])
+        hits = (named | lookup(by_base, k["file"])) - claimed
+        if len(hits) == 1:
+            dest_id = next(iter(hits))
+            proposals[i] = (dest_id, "name" if dest_id in named else "file")
+        elif hits:
+            results[i] = (None, "ambiguous")
+    _settle(proposals, results)
+
+    return [r if r is not None else (None, "miss") for r in results]
+
+
+def _settle(
+    proposals: dict[int, tuple[int, str]],
+    results: list,
+) -> set[int]:
+    """Bind each proposal whose destination logo no other archived logo proposed.
+
+    Two archived logos picking the same destination logo at the same level is
+    the archive side of "unique on both sides": neither binds (both become
+    ambiguous). Returns the destination ids bound.
+    """
+    per_dest: dict[int, int] = {}
+    for dest_id, _tier in proposals.values():
+        per_dest[dest_id] = per_dest.get(dest_id, 0) + 1
+    bound: set[int] = set()
+    for i, (dest_id, tier) in proposals.items():
+        if per_dest[dest_id] == 1:
+            results[i] = (dest_id, tier)
+            bound.add(dest_id)
+        else:
+            results[i] = (None, "ambiguous")
+    return bound
+
+
 def resolve_logo_match(
     archive_logo: dict,
     *,
     dest_logos: list[dict],
     remap: IdRemapTable,
+    archive_logos: list[dict] | None = None,
 ) -> tuple[int | None, str]:
-    """Resolve an archived logo to a DESTINATION logo id via the 3-tier match.
+    """Resolve ONE archived logo to a destination logo id.
 
-    Strategies, in strict priority order — the first that hits wins:
-
-    (1) ``src``  — source id through the :class:`IdRemapTable` ``LOGO`` namespace.
-    (2) ``name`` — case-insensitive name equality; tie-break = lowest dest id.
-    (3) ``file`` — sanitized basename equals a destination logo's basename;
-        tie-break = lowest dest id.
-
-    Args:
-        archive_logo: The archived logo record (``id`` / ``name`` / ``filename``).
-        dest_logos: The destination instance's logos (``id`` / ``name`` / ``url``).
-        remap: The shared :class:`IdRemapTable` (read-only here).
+    A convenience over :func:`plan_logo_matches`, which holds the rules. The
+    archive side of "unique on both sides" needs the other archived logos:
+    pass them as ``archive_logos`` (which must contain ``archive_logo``); when
+    omitted, ``archive_logo`` is judged alone.
 
     Returns:
-        ``(destination_id, tier)`` where ``tier`` is one of ``"src"`` / ``"name"``
-        / ``"file"`` on a hit, or ``(None, "miss")`` when no strategy resolved it.
+        ``(destination_id, tier)``: tier ``src`` / ``url`` / ``path`` /
+        ``name_file`` / ``name`` / ``file`` on a hit, ``(None, "ambiguous")``
+        when candidates existed but none was unambiguous, ``(None, "miss")``
+        when there were none.
     """
-    # (1) src — explicit source->dest mapping.
-    source_id = archive_logo.get("id")
-    if source_id is not None:
-        mapped = remap.resolve(EntityType.LOGO, int(source_id))
-        if mapped is not None:
-            return mapped, "src"
-
-    # (2) name — case-insensitive, trimmed; lowest dest id wins.
-    name_key = _norm_name(archive_logo.get("name"))
-    if name_key is not None:
-        matches = [
-            d.get("id")
-            for d in dest_logos
-            if _norm_name(d.get("name")) == name_key and d.get("id") is not None
-        ]
-        if matches:
-            return min(int(m) for m in matches), "name"
-
-    # (3) file — sanitized basename equality; lowest dest id wins.
-    file_key = _basename_key(archive_logo.get("filename"))
-    if file_key is not None:
-        matches = []
-        for d in dest_logos:
-            if d.get("id") is None:
-                continue
-            dest_basename = _basename_key(d.get("url")) or _basename_key(d.get("filename"))
-            if dest_basename == file_key:
-                matches.append(d.get("id"))
-        if matches:
-            return min(int(m) for m in matches), "file"
-
-    return None, "miss"
+    population = archive_logos if archive_logos is not None else [archive_logo]
+    plan = plan_logo_matches(population, dest_logos=dest_logos, remap=remap)
+    for record, outcome in zip(population, plan):
+        if record is archive_logo:
+            return outcome
+    raise ValueError("archive_logos must contain archive_logo")
 
 
 def _decode_logo_bytes(archive_logo: dict) -> bytes:
@@ -826,7 +1035,7 @@ async def import_logos(
     archive_channels: list[dict] | None = None,
     content_provider: Optional[Callable[[dict], Awaitable[Optional[str]]]] = None,
 ) -> LogoImportResult:
-    """Restore the LOGO category: 3-tier match + streaming upload of the misses.
+    """Restore the LOGO category: unambiguous match + streaming upload of the misses.
 
     Args:
         archive_logos: The logo records from the export archive. Each carries the
@@ -901,12 +1110,19 @@ async def import_logos(
     # list its affected channels without rescanning the channel records.
     channels_by_logo = _channels_by_logo_id(archive_channels)
 
-    # Enumerate destination logos ONCE for the 3-tier match (safe: id/name/url).
+    # Enumerate destination logos ONCE for the match (safe: id/name/url).
     try:
         dest_logos = await client.get_all_logos_paginated()
     except Exception as exc:  # noqa: BLE001 - best-effort; match degrades to misses
         logger.warning("[DBAS-LOGOS] Could not list destination logos: %s", _safe_failure_log(exc))
         dest_logos = []
+
+    # Filenames the destination already holds (lowercased), so an upload never
+    # reuses one (bead …-5j4sd). Grows with each upload in this run.
+    taken_upload_names = {
+        key for key in (_dest_basename(d) for d in dest_logos if isinstance(d, dict))
+        if key is not None
+    }
 
     # DESTRUCTIVE bulk-delete pre-step — opt-in, never in dry-run.
     if clear_existing and not is_dry_run:
@@ -915,6 +1131,8 @@ async def import_logos(
             try:
                 await client.bulk_delete_logos(existing_ids)
                 result.deleted_existing = len(existing_ids)
+                # Their files went with them, so the names are free again.
+                taken_upload_names = set()
                 logger.info(
                     "[DBAS-LOGOS] Bulk-delete pre-step cleared %d existing logo(s).",
                     len(existing_ids),
@@ -927,16 +1145,27 @@ async def import_logos(
         # After a clear, nothing remains to match against.
         dest_logos = []
 
+    # Match every archived logo up front: "unique on both sides" needs the whole
+    # archive, not one record at a time (bead …-5j4sd; see plan_logo_matches).
+    match_plan = plan_logo_matches(archive_logos, dest_logos=dest_logos, remap=remap)
+
     # STREAMING loop — process ONE logo at a time: match, validate+decode, upload,
     # release. Never holds more than a single decoded payload in memory (D8).
-    for archive_logo in archive_logos:
+    for archive_logo, (dest_id, tier) in zip(archive_logos, match_plan):
         label = _logo_label(archive_logo)
         source_id = archive_logo.get("id")
 
-        # 3-tier match FIRST — a matched logo already exists; never re-uploaded.
-        dest_id, tier = resolve_logo_match(
-            archive_logo, dest_logos=dest_logos, remap=remap
-        )
+        # A matched logo already exists; never re-uploaded. An AMBIGUOUS one
+        # (several destination logos, or several archived ones, share its name
+        # or filename) is not bound to a guess: it is counted and takes the
+        # normal miss path below, the same in a dry run and an apply.
+        if tier == "ambiguous":
+            report.record_logo_ambiguous_match()
+            logger.warning(
+                "[DBAS-LOGOS] Logo '%s' (source id=%s) has no single unambiguous "
+                "match on the destination; treated as new rather than guessed.",
+                label, source_id,
+            )
         if dest_id is not None:
             _skip(cat, SkipReason.ALREADY_EXISTS_IDENTICAL, label, source_id, is_dry_run)
             if source_id is not None:
@@ -1107,9 +1336,11 @@ async def import_logos(
             continue
 
         content_type = _safe_content_type(archive_logo, data)
+        upload_name = _collision_free_upload_name(basename, source_id, taken_upload_names)
+        taken_upload_names.add(upload_name.lower())
         try:
             created = await client.upload_logo_file(
-                label, basename, data, content_type
+                label, upload_name, data, content_type
             )
         except Exception as exc:  # noqa: BLE001 - per-entity failure, never a crash
             reason_enum = _upstream_reason_for(exc)

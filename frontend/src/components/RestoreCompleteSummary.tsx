@@ -182,7 +182,28 @@ function CountCell({ kind, value, label }: { kind: string; value: number; label:
   );
 }
 
-function CategoryRow({ category, mode }: { category: EntityCategoryReport; mode: RestoreSummaryMode }) {
+/**
+ * The LOGO row's ambiguity note (bead 5j4sd): logos the restore treated as new
+ * instead of binding to a guessed existing logo. Informational, so it reads like
+ * a caveat, not a failure. `null` when there is nothing to say.
+ */
+function logoAmbiguityNote(report: RestoreReport, mode: RestoreSummaryMode): string | null {
+  const count = report.logos_ambiguous_match ?? 0;
+  if (count <= 0) return null;
+  return mode === 'dry-run'
+    ? `${count} logo(s) would not be matched to an existing logo: several share their name or filename, so they would be treated as new.`
+    : `${count} logo(s) were not matched to an existing logo: several share their name or filename, so they were treated as new.`;
+}
+
+function CategoryRow({
+  category,
+  mode,
+  note,
+}: {
+  category: EntityCategoryReport;
+  mode: RestoreSummaryMode;
+  note?: { testId: string; text: string } | null;
+}) {
   const [skipOpen, setSkipOpen] = useState(false);
   const [failureOpen, setFailureOpen] = useState(false);
 
@@ -223,6 +244,12 @@ function CategoryRow({ category, mode }: { category: EntityCategoryReport; mode:
       {category.caveat && (
         <p className="rcs-category-caveat" data-testid="rcs-category-caveat">
           {category.caveat}
+        </p>
+      )}
+
+      {note && (
+        <p className="rcs-category-caveat" data-testid={note.testId}>
+          {note.text}
         </p>
       )}
 
@@ -288,6 +315,7 @@ export function RestoreCompleteSummary({ report, mode, bannerSlot }: RestoreComp
   const presentation = report.outcome ? OUTCOME_PRESENTATION[report.outcome] : null;
   const isResidueIncomplete = report.outcome === 'failed_rollback_incomplete';
   const refusalReasons = preflightRefusalReasons(report);
+  const logoNote = logoAmbiguityNote(report, effectiveMode);
 
   return (
     <div
@@ -418,7 +446,16 @@ export function RestoreCompleteSummary({ report, mode, bannerSlot }: RestoreComp
           </div>
         ) : (
           report.categories.map((cat) => (
-            <CategoryRow key={cat.entity_type} category={cat} mode={effectiveMode} />
+            <CategoryRow
+              key={cat.entity_type}
+              category={cat}
+              mode={effectiveMode}
+              note={
+                cat.entity_type === 'logo' && logoNote
+                  ? { testId: 'rcs-logo-ambiguous-note', text: logoNote }
+                  : null
+              }
+            />
           ))
         )}
       </div>
