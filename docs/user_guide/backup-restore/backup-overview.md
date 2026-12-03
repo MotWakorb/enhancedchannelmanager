@@ -184,6 +184,18 @@ Dispatcharr can serve a logo image only when the logo's URL starts with `/data` 
 
 The backup keeps these logos in the logo list (`categories/logos.yaml`) but doesn't try to fetch their images. They are counted in the backup task's `logos_source_unavailable` detail, and the task message names the count. They don't mark the **Logos** category as degraded and don't make the run **Completed with Warnings**. A `/data` logo whose image can't be fetched is still a miss: it is counted in `unarchived_logo_bytes`, marks **Logos** as degraded, and makes the run **Completed with Warnings**.
 
+### Files in ECM's own logo folder
+
+ECM's own `/config/uploads/logos/` is normally empty. It holds files only on an instance that used the Logo Manager before uploads moved to Dispatcharr (those files are named like `3f2a9c0e….png`), or where someone copied files there by hand. The backup archives every file in it and, where it can, records which Dispatcharr logo each file belongs to, so a restore gives that logo, and the channels that use it, the file's image.
+
+A file is linked to a logo only on clear evidence:
+
+1. **The old Logo Manager's name.** The logo's URL is `…/uploads/logos/<name>` and `<name>` is the 32-character random name the old Logo Manager gave the file. This links even if ECM's address has changed since, and even if another logo ends in the same name.
+2. **A Dispatcharr-hosted logo at the same path, with no rival.** The logo's URL is `/data/logos/<path>` matching the file's path in the folder, no other Dispatcharr logo ends in the same filename, and no other file in the folder has it. (Nothing copies Dispatcharr's files into this folder, so this match alone isn't enough.)
+3. **Same filename, and only one candidate.** Otherwise the filename is used, but only when exactly one Dispatcharr logo ends in that filename and only one file in the folder has it.
+
+When several logos share a filename (relative provider paths often all end in `logo.png`), or two files in the folder do, the file is linked to **no** logo rather than to a guessed one. It is still archived. Each of those logos keeps its usual treatment: restored from its URL, fetched from Dispatcharr, or counted as source unavailable. The backup task names the count in its `ambiguous_local_logo_files` detail and its message. Like source-unavailable logos, this is information only: it doesn't mark **Logos** as degraded or make the run **Completed with Warnings**. Cross-instance sync links the files the same way.
+
 ### Schema version and forward compatibility
 
 The `manifest.json` contains a `schema_version` integer (distinct from the ECM app version string). A restore that receives an artifact whose `schema_version` is newer than the running ECM build refuses with "Unsupported backup version" and does not attempt a partial restore of an incompatible artifact.

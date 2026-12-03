@@ -954,7 +954,7 @@
     {
       "executable": false,
       "path": "backend/dbas/restore_artifact.py",
-      "sha256": "b16f88584e4b4e07d03427c799dac3fa0fc1b145133386d95b4ca493d080ae89",
+      "sha256": "d658aa62d6d9c2418786df574dd96988869907f40dc6140a6b002cbb6f6ae4c0",
       "type": "file"
     },
     {
@@ -1092,7 +1092,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "1a1227537eb6f23906fc360759ee7c637faa3dfe2e0b43c871a97fee3a80699a",
+      "sha256": "03273d7e08f5d056c43c36a366917321f9beb1b2fb4ce407a8314825f514f097",
       "type": "file"
     },
     {
@@ -1242,7 +1242,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "077d9b577fb8412b29aae5931bf3bfaf2b1c33d17bc38bf4dc409dd9949da300",
+      "sha256": "2339c1089d31ea96f331358f3b2238390bd6f7ea19aec6fda0577e7b2ca873dd",
       "type": "file"
     },
     {
@@ -1704,7 +1704,7 @@
     {
       "executable": false,
       "path": "backend/tasks/dbas_backup.py",
-      "sha256": "c50d76a4322aa59d274ed70b97dac11362f371d4dec5ef59d9e400160aa5981c",
+      "sha256": "971ef90c1884dadbf29e20d3c3658833b80d15230db81785303c084e3606fe4f",
       "type": "file"
     },
     {
@@ -1728,7 +1728,7 @@
     {
       "executable": false,
       "path": "backend/tasks/dbas_sync_engine.py",
-      "sha256": "e7569a495d5ccaac461e41e868458dbc64b6c448835406ed6f3ba5035d02d264",
+      "sha256": "3c6ed8c4f8a54841d2c296ad4afb706e67bd38872446356286cb8e27d66dff09",
       "type": "file"
     },
     {
@@ -1956,7 +1956,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "6037f40aa3443924ae9b213e56cd1bd4937af48417cf2e6eb75709087a1cfa13",
+      "sha256": "453e954a88d74108b719c331a204445f49939d444aebd317435dca88994d2be8",
       "type": "file"
     },
     {
@@ -9239,5 +9239,23 @@
     "previous_manifest_sha256": "baabc66077dc0f0ce4bf1a8a1fa87c36bb02f1281c87626c733c4cad01f0311b",
     "scope": "Stalled-stream detection and short-burst bitrate ranking (enhancedchannelmanager-c1r3h; GH-1056) and Guide migration dialog focus (enhancedchannelmanager-8lqg7, enhancedchannelmanager-l3und.2): the bitrate sample in backend/stream_prober.py marks a stream stalled after a burst, stored on the new stream_stats.is_stalled column (migration 0064, down_revision 0063) and exposed by the stream-stats API; Smart Sort gains a stalled health category (Deprioritize Stalled Streams, off by default) and a Stalled Points criterion, and the Channel Pipeline Smart Sort uses the same rules; a short sample that showed a burst or a stall stores no bitrate instead of ranking on ffprobe's figure, while a slow-connect healthy stream keeps a prior measurement; the settings tab has the toggle and the stream list a stalled badge; GuideMigrationModal moves focus in effects instead of requestAnimationFrame. Changed and added inventoried files are listed explicitly; backend/tests is not inventoried.",
     "version": "0.18.2-0152"
+  },
+  "backup_logo_filename_collision_update": {
+    "added_files": [],
+    "base_commit": "5aa809272f791b96f59189709be5af7a277e8e34",
+    "beads": [
+      "enhancedchannelmanager-v74pe"
+    ],
+    "changed_files": {
+      "backend/dbas/restore_artifact.py": "b16f88584e4b4e07d03427c799dac3fa0fc1b145133386d95b4ca493d080ae89",
+      "backend/main.py": "1a1227537eb6f23906fc360759ee7c637faa3dfe2e0b43c871a97fee3a80699a",
+      "backend/routers/backup.py": "077d9b577fb8412b29aae5931bf3bfaf2b1c33d17bc38bf4dc409dd9949da300",
+      "backend/tasks/dbas_backup.py": "c50d76a4322aa59d274ed70b97dac11362f371d4dec5ef59d9e400160aa5981c",
+      "backend/tasks/dbas_sync_engine.py": "e7569a495d5ccaac461e41e868458dbc64b6c448835406ed6f3ba5035d02d264",
+      "frontend/package.json": "6037f40aa3443924ae9b213e56cd1bd4937af48417cf2e6eb75709087a1cfa13"
+    },
+    "previous_manifest_sha256": "9acf4c008f7eb4294d20000d088286ae04c429c816217d1ed756b7d5b7121072",
+    "scope": "DBAS backup and cross-instance sync no longer link a file in ECM's uploads folder to a source logo by a guessed filename match (enhancedchannelmanager-v74pe): backend/dbas/restore_artifact.py links a local logo file only on unambiguous evidence (an old Logo Manager uuid name matched by path; a Dispatcharr /data/logos path only without a filename rival; otherwise a filename unique among logos and local files), ambiguous files get no link and are counted as the informational ambiguous_local_logo_files in the backup task details and message (backend/tasks/dbas_backup.py, backend/tasks/dbas_sync_engine.py, backend/routers/backup.py). No migration. Changed and added inventoried files are listed explicitly; backend/tests is not inventoried.",
+    "version": "0.18.2-0153"
   }
 }

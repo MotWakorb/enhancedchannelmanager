@@ -369,6 +369,55 @@ PROBE_ACCURACY_AND_MUTEX_CHANGED_FILES = frozenset(
 )
 
 
+BACKUP_LOGO_COLLISION_CHANGED_FILES = frozenset(
+    {
+        *VERSION_TOUCHPOINTS,
+        "backend/dbas/restore_artifact.py",
+        "backend/tasks/dbas_backup.py",
+        "backend/tasks/dbas_sync_engine.py",
+    }
+)
+
+
+def _before_backup_logo_collision(manifest):
+    key = "backup_logo_filename_collision_update"
+    update = manifest[key]
+    assert update["base_commit"] == "5aa809272f791b96f59189709be5af7a277e8e34"
+    assert update["beads"] == ["enhancedchannelmanager-v74pe"]
+    assert update["version"] == "0.18.2-0153"
+    assert update["previous_manifest_sha256"] == (
+        "9acf4c008f7eb4294d20000d088286ae04c429c816217d1ed756b7d5b7121072"
+    )
+    assert update["added_files"] == []
+    assert set(update["changed_files"]) == BACKUP_LOGO_COLLISION_CHANGED_FILES
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1182
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_backup_logo_collision_update_preserves_exact_prior_manifest(verifier):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_backup_logo_collision(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert (
+        result["backup_logo_filename_collision_update"]
+        == manifest["backup_logo_filename_collision_update"]
+    )
+
+
 STALL_DETECTION_ADDED_FILES = frozenset(
     {
         "backend/alembic/versions/20261203_1300_0064_stream_stalled.py",
@@ -402,6 +451,7 @@ STALL_DETECTION_CHANGED_FILES = frozenset(
 
 
 def _before_stall_detection(manifest):
+    manifest = _before_backup_logo_collision(manifest)
     key = "stall_detection_and_focus_update"
     update = manifest[key]
     assert update["base_commit"] == "c6806d294be84b71d886e77089aa71104b479dd5"

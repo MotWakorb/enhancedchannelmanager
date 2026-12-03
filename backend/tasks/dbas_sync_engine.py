@@ -852,9 +852,9 @@ def _drop_superseded_local_logos(
 ) -> list[dict]:
     """Drop local records a Dispatcharr-hosted record supersedes.
 
-    ``_build_source_logo_index`` correlates a file in ECM's
-    ``/config/uploads/logos/`` to a Dispatcharr logo BY BASENAME and stamps that
-    logo's ``id`` onto it. If the hosted record for the same id also travels,
+    ``routers.backup._SourceLogoIndex`` correlates a file in ECM's
+    ``/config/uploads/logos/`` to a Dispatcharr logo (legacy upload name, else an
+    unrivalled /data path or basename) and stamps that logo's ``id`` onto it. If the hosted record for the same id also travels,
     TWO records claim ONE source id: the first to be imported registers the LOGO
     remap, and the second resolves through it and is skipped
     ``ALREADY_EXISTS_IDENTICAL`` — a claim of sameness about bytes that are not
@@ -897,7 +897,9 @@ async def _gather_live_logos() -> list[dict]:
 
     * the files under ECM's OWN ``/config/uploads/logos/``
       (:func:`routers.backup._gather_logo_binary_subtree`), correlated to the
-      source Dispatcharr logo ``id``/``name`` by URL basename, and
+      source Dispatcharr logo ``id``/``name`` by the backup's own correlation
+      (legacy upload name, else an unrivalled /data path or basename; bead
+      …-v74pe), and
     * every DISPATCHARR-HOSTED logo (:func:`_hosted_logo_records`). Dispatcharr
       is ECM's source of truth for logos, so on a normal install this is where
       the real set lives and ECM's own upload dir holds at most a stale mirror.
@@ -940,9 +942,9 @@ async def _gather_live_logos() -> list[dict]:
     source_index = backup_mod._build_source_logo_index(source_logos)
 
     try:
-        _entries, metadata, _url_mappings = backup_mod._gather_logo_binary_subtree(
-            source_index
-        )
+        (
+            _entries, metadata, _url_mappings, _ambiguous,
+        ) = backup_mod._gather_logo_binary_subtree(source_index)
     except Exception as exc:  # noqa: BLE001 - fail-soft: no logos rather than crash
         logger.warning("[SYNC] Could not enumerate source logos: %s", exc)
         metadata = {"logos": []}
@@ -959,7 +961,7 @@ async def _gather_live_logos() -> list[dict]:
     hosted_records = _hosted_logo_records(hosted_logos, taken_filenames=taken)
     # The remote set is the complement of the hosted one, so it cannot collide
     # with a hosted record; it CAN collide with an ECM-local file that
-    # correlates to the same source id by basename, and the local file wins
+    # correlates to the same source id, and the local file wins
     # there (see _remote_logo_records' ``mirrored_ids``).
     mirrored_ids = {
         record["id"] for record in local_records
