@@ -64,13 +64,17 @@ def scan_env(unlimited_probe, test_engine, monkeypatch):
     ``reads`` counts concurrent get_stream status reads against Dispatcharr.
     """
     prober, account, _ = unlimited_probe
-    accounts = []
-    for aid in ACCOUNT_IDS:
-        row = deepcopy(account)
-        row["id"] = aid
-        row["profiles"][0]["id"] = aid + 1
-        accounts.append(row)
-    prober.client.get_m3u_accounts.return_value = accounts
+
+    def accounts_for(ids):
+        rows = []
+        for aid in ids:
+            row = deepcopy(account)
+            row["id"] = aid
+            row["profiles"][0]["id"] = aid + 1
+            rows.append(row)
+        return rows
+
+    prober.client.get_m3u_accounts.return_value = accounts_for(ACCOUNT_IDS)
     prober.auto_reorder_after_probe = False
     # Production waits for a media slot (default budget > 0); the fixture's 0
     # would turn every busy slot into an immediate skip. Keep the budget real
@@ -83,11 +87,12 @@ def scan_env(unlimited_probe, test_engine, monkeypatch):
     state = {"admissions": _counter(), "reads": _counter(), "detected": {}}
     known = {}
 
-    def load(per_account):
+    def load(per_account, account_ids=ACCOUNT_IDS):
+        prober.client.get_m3u_accounts.return_value = accounts_for(account_ids)
         streams = [
             {"id": aid * 1000 + n, "name": f"S{aid}-{n}",
              "url": f"https://provider.invalid/{aid}/{n}.ts", "m3u_account": aid}
-            for aid in ACCOUNT_IDS for n in range(per_account)
+            for aid in account_ids for n in range(per_account)
         ]
         known.update({s["id"]: s for s in streams})
         prober._fetch_all_streams.return_value = streams
@@ -132,15 +137,26 @@ def scan_env(unlimited_probe, test_engine, monkeypatch):
     return prober, state, load
 
 
-def _saturate(prober, account_id):
-    """One live upstream channel on a 1-connection account: admission must wait."""
+def _saturate(prober, *account_ids, monkeypatch=None, wait=300):
+    """One live upstream channel on each 1-connection account: admission must wait.
+
+    With ``monkeypatch`` the capacity wait runs in real time (``wait`` seconds,
+    real 0.5 s re-polls), so a waiter really holds its slot for a full window
+    instead of the yield-only stand-in hiding it.
+    """
     for account in prober.client.get_m3u_accounts.return_value:
-        if account["id"] == account_id:
+        if account["id"] in account_ids:
             account["max_streams"] = account["profiles"][0]["max_streams"] = 1
     prober.client.get_channel_stats.return_value = {
-        "channels": [{"m3u_profile_id": account_id + 1}], "count": 1,
+        "channels": [{"m3u_profile_id": aid + 1} for aid in account_ids],
+        "count": len(account_ids),
     }
-    prober.probe_capacity_wait_timeout = 300
+    prober.probe_capacity_wait_timeout = wait
+    if monkeypatch is not None:
+        monkeypatch.setattr(stream_prober, "asyncio", asyncio)
+        # Local caps must not make healthy streams re-poll on the real clock.
+        prober.parallel_probing_enabled = True
+        prober.max_concurrent_probes = 16
 
 
 def _scan(prober, max_concurrent=None):
@@ -180,7 +196,8 @@ async def test_scan_bounds_admissions_and_reads_per_account_and_in_total(scan_en
 
     prober, state, load = scan_env
     streams = load(500)  # 2000 streams over four accounts
-    per_account = max_concurrent or 3
+    # At most half the overall cap per account, so max_concurrent=10 gives 5.
+    per_account = min(max_concurrent or 3, SCAN_MAX_IN_FLIGHT // 2)
 
     result = await _scan(prober, max_concurrent).execute()
 
@@ -254,3 +271,68 @@ async def test_stop_mid_scan_joins_waiting_workers_and_releases_the_claim(scan_e
     assert scan.done()
     _assert_released(prober)
     assert not _orphans(before)
+
+
+# Real-time capacity windows (review M1/M2): a saturated waiter holds its
+# overall slot for the whole wait, so these run the wait on the real clock.
+
+
+async def test_saturated_account_at_max_concurrency_leaves_slots_for_others(scan_env, monkeypatch):
+    """max_concurrent=10 equalled the overall cap: one saturated account took every slot."""
+    prober, state, load = scan_env
+    load(10)
+    wait = 3.0
+    _saturate(prober, 11, monkeypatch=monkeypatch, wait=wait)
+    scan = asyncio.create_task(_scan(prober, max_concurrent=10).execute())
+
+    # Healthy accounts finish well inside the saturated account's first window.
+    await _until(lambda: all(state["detected"].get(aid) == 10 for aid in (21, 31, 41)), timeout=wait * 0.7)
+    assert state["admissions"]["peak_per"][11] <= 5
+
+    result = await asyncio.wait_for(scan, wait * 3)
+    assert result.error == "PROBE_DEFERRED"
+    assert result.skipped_count == 10
+    _assert_released(prober)
+
+
+async def test_saturated_account_defers_its_remaining_streams_after_one_window(scan_env, monkeypatch):
+    """A 1-connection account with a viewer must not hold the run for streams x window."""
+    prober, state, load = scan_env
+    load(40, (11, 21))
+    wait = 1.0
+    _saturate(prober, 11, monkeypatch=monkeypatch, wait=wait)
+    loop = asyncio.get_running_loop()
+    started = loop.time()
+
+    # Before: 40 streams / 3 workers x 1 s windows, about 14 s.
+    result = await asyncio.wait_for(_scan(prober).execute(), wait * 6)
+    elapsed = loop.time() - started
+
+    assert elapsed < wait * 2.5
+    assert result.error == "PROBE_DEFERRED"
+    assert result.skipped_count == 40  # every stream of the saturated account, deferred
+    assert result.success_count == 40
+    assert state["detected"] == {21: 40}
+    _assert_released(prober)
+
+
+async def test_several_saturated_accounts_at_default_concurrency_do_not_stall_healthy_ones(
+    scan_env, monkeypatch,
+):
+    """Four saturated accounts x 3 workers exceed the overall cap of 10."""
+    prober, state, load = scan_env
+    load(10, (11, 21, 31, 41, 51))
+    wait = 1.0
+    _saturate(prober, 11, 21, 31, 41, monkeypatch=monkeypatch, wait=wait)
+    loop = asyncio.get_running_loop()
+    started = loop.time()
+
+    # Before: each saturated account took ceil(10 / 3) = 4 windows in turn.
+    result = await asyncio.wait_for(_scan(prober).execute(), wait * 8)
+    elapsed = loop.time() - started
+
+    assert state["detected"] == {51: 10}
+    assert result.skipped_count == 40
+    assert elapsed < wait * 3.5
+    assert state["admissions"]["peak_total"] <= 10
+    _assert_released(prober)

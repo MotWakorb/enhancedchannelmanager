@@ -96,9 +96,11 @@ def _stored_probe_failure(error: BaseException) -> str:
 class ProbeCapacityError(RuntimeError):
     """Admission refused; messages are fixed text, not upstream diagnostics."""
 
-    def __init__(self, message: str, *, retryable: bool = False):
+    def __init__(self, message: str, *, retryable: bool = False, wait_expired: bool = False):
         super().__init__(message)
         self.retryable = retryable
+        # True when admission gave up because the capacity-wait budget ran out.
+        self.wait_expired = wait_expired
 
 
 PROBE_DEFERRED_REASON = "Probe deferred: provider capacity was unavailable or could not be verified; see skipped stream reasons"
@@ -1392,9 +1394,15 @@ class StreamProber:
         at once. The bound covers a probe's shared-admission capacity wait,
         which polls Dispatcharr until a slot frees, not only its media: one
         coroutine per stream exhausted the shared client's connection pool.
-        The overall gate is a FIFO semaphore and each account has at most
-        ``per_account`` workers queued on it, so a saturated account cannot
-        starve the others.
+
+        A waiter holds its overall slot for its whole capacity wait. So with
+        ``total`` set, one account gets at most ``total // 2`` workers: a
+        single saturated account can never hold every slot. Two or more
+        saturated accounts still can, for as long as their waits last, so a
+        caller with an overall cap must stop waiting on an account once one
+        of its waits has expired (Black Screen Scan tries the rest once with
+        no wait). The gate is a FIFO semaphore, so freed slots go to the
+        longest-waiting worker of any account.
 
         ``stop`` is checked before each item. Workers are tasks, cancelled and
         joined before this returns or raises. ``track`` adds them to
@@ -1420,6 +1428,8 @@ class StreamProber:
                     await worker(row)
 
         workers = max(1, per_account)
+        if total:
+            workers = min(workers, max(1, total // 2))
         tasks = {
             asyncio.create_task(drain(rows[offset::workers]))
             for rows in queues.values()
@@ -1612,7 +1622,8 @@ class StreamProber:
                     # previous successful stats and let batch callers count skips.
                     return {"stream_id": stream_id, "stream_name": name,
                             "probe_status": "skipped", "error_message": reason,
-                            "deferred_reason": reason}
+                            "deferred_reason": reason,
+                            "capacity_wait_expired": getattr(exc, "wait_expired", False)}
             # A control-plane callback can request cancellation without another
             # await before this point. Do not schedule media with a pending
             # cancellation: creating its child first could race that cancellation.
@@ -1699,7 +1710,7 @@ class StreamProber:
             if remaining <= 0:
                 break
             await asyncio.sleep(min(0.5, remaining))
-        raise ProbeCapacityError(reason)
+        raise ProbeCapacityError(reason, wait_expired=True)
 
     @staticmethod
     def _validated_probe_stream(stream_id: int, fresh: dict, *, cached: dict | None) -> dict:
