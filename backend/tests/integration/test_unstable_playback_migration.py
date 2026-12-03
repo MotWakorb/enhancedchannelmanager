@@ -18,7 +18,10 @@ def test_unstable_revision_chains_after_playback_stability():
 
     script = ScriptDirectory.from_config(Config(str(Path(database.ALEMBIC_INI_PATH))))
     assert script.get_revision("0062").down_revision == "0061"
-    assert script.get_heads() == ["0062"]
+    # 0062 was head when written; later revisions (0063, w17a3) build on it,
+    # so assert one linear head that descends from 0062.
+    [head] = script.get_heads()
+    assert "0062" in {rev.revision for rev in script.iterate_revisions(head, "base")}
 
 
 def test_unstable_migration_upgrade_downgrade_and_bootstrap(tmp_path):
@@ -34,10 +37,12 @@ def test_unstable_migration_upgrade_downgrade_and_bootstrap(tmp_path):
             "is_black_screen, is_low_fps, is_low_bitrate) VALUES (1, 'success', CURRENT_TIMESTAMP, 0, 0, 0, 0)"
         ))
     command.upgrade(config, "0062")
-    assert database._schema_matches_head(engine) is True
     assert _columns(engine)["is_unstable"]["nullable"] is True
     with engine.connect() as connection:
         assert connection.execute(text("SELECT is_unstable FROM stream_stats WHERE stream_id=1")).scalar_one() is None
+    # The model matches the schema once the later revisions (0063+) apply too.
+    command.upgrade(config, "head")
+    assert database._schema_matches_head(engine) is True
     command.downgrade(config, "0061")
     assert "is_unstable" not in _columns(engine)
     command.upgrade(config, "0062")
