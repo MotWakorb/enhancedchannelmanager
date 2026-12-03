@@ -96,10 +96,14 @@ def _stored_probe_failure(error: BaseException) -> str:
 class ProbeCapacityError(RuntimeError):
     """Admission refused; messages are fixed text, not upstream diagnostics."""
 
-    def __init__(self, message: str, *, retryable: bool = False, wait_expired: bool = False):
+    def __init__(self, message: str, *, retryable: bool = False, provider_scoped: bool = False,
+                 wait_expired: bool = False):
         super().__init__(message)
         self.retryable = retryable
-        # True when admission gave up because the capacity-wait budget ran out.
+        # The provider account itself is busy (connections held by others,
+        # rate-limit backoff, ramp), not an ECM-local limit or a failed read.
+        self.provider_scoped = provider_scoped
+        # True when the wait ran out while the provider account was busy.
         self.wait_expired = wait_expired
 
 
@@ -1402,8 +1406,8 @@ class StreamProber:
         it gets up to ``total``. The limit is chosen once per call. Two or more
         saturated accounts still can, for as long as their waits last, so a
         caller with an overall cap must stop waiting on an account once one
-        of its waits has expired (Black Screen Scan tries the rest once with
-        no wait). The gate is a FIFO semaphore, so freed slots go to the
+        of its waits has expired on the provider (Black Screen Scan defers the
+        rest at their first provider refusal; ``wait_expired``). The gate is a FIFO semaphore, so freed slots go to the
         longest-waiting worker of any account.
 
         ``stop`` is checked before each item. Workers are tasks, cancelled and
@@ -1589,6 +1593,7 @@ class StreamProber:
         _cancel_check: Callable[[], bool] | None = None,
         _media_operation: Callable[[int, str, dict], Awaitable[dict]] | None = None,
         _capacity_wait_timeout: float | None = None,
+        _provider_wait_timeout: float | None = None,
     ) -> dict:
         """Admit every probe entrypoint before opening direct provider media.
 
@@ -1601,6 +1606,9 @@ class StreamProber:
         under the same reservation, cancellation and cleanup join.
         ``_capacity_wait_timeout`` overrides ``probe_capacity_wait_timeout``
         for this call (0 = one immediate admission attempt).
+        ``_provider_wait_timeout`` limits only the wait on a busy provider
+        account (0 = defer at the first provider-scoped refusal) while ECM's
+        own limits still get the full wait; see ``_wait_for_probe_capacity``.
         """
         if self._stopped:
             return {"stream_id": stream_id, "stream_name": name,
@@ -1614,6 +1622,7 @@ class StreamProber:
                     stream, reservation = await self._wait_for_probe_capacity(
                         stream_id, url, stream, media_semaphore=_media_semaphore,
                         cancel_check=_cancel_check, wait_timeout=_capacity_wait_timeout,
+                        provider_wait_timeout=_provider_wait_timeout,
                     )
                     url = stream.get("_probe_media_url", url)
                 except Exception as exc:  # noqa: BLE001 - unknown upstream failures must refuse admission
@@ -1672,16 +1681,27 @@ class StreamProber:
         media_semaphore: asyncio.Semaphore | None = None,
         cancel_check: Callable[[], bool] | None = None,
         wait_timeout: float | None = None,
+        provider_wait_timeout: float | None = None,
     ) -> tuple[dict, tuple[int, tuple[int, ...]]]:
         """Wait without holding a global media slot or a provider reservation.
 
         Refresh stream identity on each attempt: a queued probe cannot carry a
         reservation across a route reassignment. The deadline includes control
         reads and lock waits, but is separate from the actual media timeout.
+
+        ``provider_wait_timeout`` (None: same as the wait) is a shorter budget
+        for provider-scoped refusals only (``ProbeCapacityError.provider_scoped``):
+        0 refuses at the first one, while ECM-local limits (global probe
+        capacity, a caller's media semaphore, own reservations) and failed
+        reads still wait out the full budget. The final refusal carries
+        ``wait_expired`` only when the last refusal was provider-scoped.
         """
         wait = self.probe_capacity_wait_timeout if wait_timeout is None else wait_timeout
         deadline = self._capacity_now() + wait
+        provider_deadline = (None if provider_wait_timeout is None
+                             else self._capacity_now() + provider_wait_timeout)
         reason = "Probe skipped: account capacity could not be verified"
+        provider_busy = False
         first = True
         while first or self._capacity_now() < deadline:
             first = False
@@ -1691,6 +1711,8 @@ class StreamProber:
                 paused_at = self._capacity_now()
                 await asyncio.sleep(0.1)
                 deadline += self._capacity_now() - paused_at
+                if provider_deadline is not None:
+                    provider_deadline += self._capacity_now() - paused_at
             try:
                 # A zero wait budget means one immediate admission attempt,
                 # still with bounded upstream reads (useful for API clients).
@@ -1708,13 +1730,17 @@ class StreamProber:
                 if not exc.retryable:
                     raise
                 reason = str(exc)  # stored-exception-text: ProbeCapacityError messages are fixed text, not upstream diagnostics
+                provider_busy = exc.provider_scoped
+                if provider_busy and provider_deadline is not None and self._capacity_now() >= provider_deadline:
+                    raise ProbeCapacityError(reason, provider_scoped=True, wait_expired=True) from None
             except Exception:  # Control-plane errors never authorize media.
                 reason = "Probe skipped: account capacity or live status could not be verified"
+                provider_busy = False
             remaining = deadline - self._capacity_now()
             if remaining <= 0:
                 break
             await asyncio.sleep(min(0.5, remaining))
-        raise ProbeCapacityError(reason, wait_expired=True)
+        raise ProbeCapacityError(reason, provider_scoped=provider_busy, wait_expired=provider_busy)
 
     @staticmethod
     def _validated_probe_stream(stream_id: int, fresh: dict, *, cached: dict | None) -> dict:
@@ -1887,12 +1913,15 @@ class StreamProber:
             # unlimited. Do not silently turn HDHomeRun into an IPTV spare login.
             is_tuner = ':5004/' in url or 'hdhomerun' in url.lower()
             if is_tuner and account_active + local_account >= 2:
-                raise ProbeCapacityError("Probe skipped: tuner capacity is full", retryable=True)
+                raise ProbeCapacityError("Probe skipped: tuner capacity is full", retryable=True,
+                                         provider_scoped=account_active > 0)
             if self._is_account_held(account_id):
-                raise ProbeCapacityError("Probe skipped: provider is in rate-limit backoff", retryable=True)
+                raise ProbeCapacityError("Probe skipped: provider is in rate-limit backoff", retryable=True,
+                                         provider_scoped=True)
             if (account_id in self._account_ramp_state
                     and local_account >= self._get_account_ramp_limit(account_id, 0, 0)):
-                raise ProbeCapacityError("Probe skipped: provider probe ramp capacity is full", retryable=True)
+                raise ProbeCapacityError("Probe skipped: provider probe ramp capacity is full", retryable=True,
+                                         provider_scoped=True)
 
             profiles = sorted((p for p in account["profiles"] if p["is_active"]),
                               key=lambda p: (not p["is_default"], p["id"]))
@@ -1910,6 +1939,7 @@ class StreamProber:
             eligible = []
             route_error = None
             full_profiles = {}
+            provider_full = False
             for profile in candidates:
                 try:
                     media_url = (self._rewrite_url_for_profile(stream["url"], profile, require_match=True)
@@ -1948,10 +1978,14 @@ class StreamProber:
                     eligible.append((profile, media_url, routes))
                 else:
                     for p in routes:
-                        used = (account_active + local_account if len(routes) > 1 else
-                                profile_active.get(p["id"], 0) + self._probe_profile_connections.get(p["id"], 0))
+                        others = account_active if len(routes) > 1 else profile_active.get(p["id"], 0)
+                        used = others + (local_account if len(routes) > 1 else
+                                         self._probe_profile_connections.get(p["id"], 0))
                         if limits[p["id"]] > 0 and used >= limits[p["id"]]:
                             full_profiles[p["id"]] = f"profile {p['id']}: {used}/{limits[p['id']]} connections"
+                            # Full only on ECM's own reservations is a local limit.
+                            if others > 0:
+                                provider_full = True
             if not eligible:
                 if route_error and len(candidates) == 1:
                     raise route_error
@@ -1960,7 +1994,7 @@ class StreamProber:
                     reason += " or profile routes cannot be verified"
                 if full_profiles:
                     reason += " (" + "; ".join(list(full_profiles.values())[:8]) + ")"
-                raise ProbeCapacityError(reason, retryable=bool(full_profiles))
+                raise ProbeCapacityError(reason, retryable=bool(full_profiles), provider_scoped=provider_full)
             selected = self._select_probe_profile(account_id, profile_active, self._probe_profile_connections, 0,
                                                   account_active + local_account,
                                                   eligible_profile_ids={item[0]["id"] for item in eligible})

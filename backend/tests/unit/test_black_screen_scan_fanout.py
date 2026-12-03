@@ -333,6 +333,93 @@ async def test_saturated_account_defers_its_remaining_streams_after_one_window(s
     _assert_released(prober)
 
 
+def _record_admissions(prober):
+    """Record each probe_stream call's wait overrides and skip results."""
+    calls = []
+    inner = prober.probe_stream
+
+    async def recorded(stream_id, *args, **kwargs):
+        result = await inner(stream_id, *args, **kwargs)
+        calls.append({
+            "fast": kwargs.get("_capacity_wait_timeout") == 0 or kwargs.get("_provider_wait_timeout") == 0,
+            "skipped": result.get("probe_status") == "skipped",
+            "expired": bool(result.get("capacity_wait_expired")),
+            "reason": result.get("error_message"),
+        })
+        return result
+
+    prober.probe_stream = recorded
+    return calls
+
+
+@pytest.mark.parametrize("parallel,max_probes", [(False, 1), (True, 2)])
+async def test_local_capacity_limits_never_mark_a_healthy_account_saturated(
+    scan_env, monkeypatch, parallel, max_probes,
+):
+    """Review: a wait that ran out on ECM's own limits skipped whole healthy accounts."""
+    prober, state, load = scan_env
+    load(15, (11, 21))
+    monkeypatch.setattr(stream_prober, "asyncio", asyncio)
+    prober.probe_capacity_wait_timeout = 1.0
+    prober.parallel_probing_enabled = parallel
+    prober.max_concurrent_probes = max_probes
+    calls = _record_admissions(prober)
+    detect = prober._detect_black_screen
+
+    async def slow_detect(*args, **kwargs):
+        await asyncio.sleep(0.3)
+        return await detect(*args, **kwargs)
+
+    prober._detect_black_screen = slow_detect
+    result = await asyncio.wait_for(_scan(prober).execute(), 60)
+
+    # Streams may still run out of their own window on a local limit, but
+    # no account is treated as provider-saturated and fast-pathed.
+    assert not any(call["fast"] for call in calls)
+    assert not any(call["expired"] for call in calls)
+    assert result.success_count + result.skipped_count == 30
+    assert result.success_count == sum(state["detected"].values())
+    _assert_released(prober)
+
+
+async def test_live_status_read_failure_does_not_mark_an_account_saturated(scan_env, monkeypatch):
+    prober, state, load = scan_env
+    load(6, (11, 21))
+    _saturate(prober, monkeypatch=monkeypatch, wait=0.5)
+    prober.client.get_channel_stats.side_effect = RuntimeError("status read failed")
+    calls = _record_admissions(prober)
+
+    result = await asyncio.wait_for(_scan(prober).execute(), 30)
+
+    assert result.skipped_count == 12
+    assert not any(call["fast"] for call in calls)
+    assert not any(call["expired"] for call in calls)
+    assert all("live status" in call["reason"] for call in calls)
+    _assert_released(prober)
+
+
+async def test_provider_saturated_account_fast_path_still_waits_for_local_capacity(scan_env, monkeypatch):
+    """A viewer-saturated account is fast-pathed; its no-wait attempt drops only the provider wait."""
+    prober, state, load = scan_env
+    load(12, (11, 21))
+    wait = 1.0
+    _saturate(prober, 11, monkeypatch=monkeypatch, wait=wait)
+    calls = _record_admissions(prober)
+    loop = asyncio.get_running_loop()
+    started = loop.time()
+
+    result = await asyncio.wait_for(_scan(prober).execute(), wait * 6)
+
+    assert loop.time() - started < wait * 2.5
+    assert result.skipped_count == 12 and result.success_count == 12
+    account_11 = [c for c in calls if "profile capacity is full" in (c["reason"] or "")]
+    assert len(account_11) == 12 and all(c["expired"] for c in account_11)
+    assert any(c["fast"] for c in calls)
+    # Healthy account 21 was never fast-pathed.
+    assert state["detected"] == {21: 12}
+    _assert_released(prober)
+
+
 async def test_several_saturated_accounts_at_default_concurrency_do_not_stall_healthy_ones(
     scan_env, monkeypatch,
 ):

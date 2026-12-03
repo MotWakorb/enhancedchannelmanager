@@ -227,10 +227,14 @@ class BlackScreenScanTask(TaskScheduler):
         def stop_requested() -> bool:
             return self._cancel_requested or prober.probe_run_cancelled(owner)
 
-        # Accounts on which a capacity wait has already run out in this scan.
-        # Their remaining streams get one admission attempt with no wait and
-        # are deferred if it fails, so a saturated account costs about one
-        # wait window, not streams x window, while the scan holds the run.
+        # Accounts on which a capacity wait has run out because the PROVIDER
+        # account was busy (viewers, tuner, rate-limit backoff, ramp) in this
+        # scan. Their remaining streams are deferred at the first provider
+        # refusal instead of waiting it out, so a saturated account costs
+        # about one wait window, not streams x window, while the scan holds
+        # the run. They still wait normally for ECM's own limits (global probe
+        # capacity, the media semaphore); waits that ran out on those, or on
+        # a failed status read, never mark an account.
         saturated_accounts: set = set()
 
         async def scan_one(stream_id: int, name: str, url: str):
@@ -242,7 +246,7 @@ class BlackScreenScanTask(TaskScheduler):
                         stream_id, url, name, black_screen_only=True,
                         _media_semaphore=semaphore,
                         _cancel_check=stop_requested,
-                        _capacity_wait_timeout=0 if account_id in saturated_accounts else None,
+                        _provider_wait_timeout=0 if account_id in saturated_accounts else None,
                     )
                     if result.get("probe_status") == "cancelled":
                         return
