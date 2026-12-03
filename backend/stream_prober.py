@@ -1396,8 +1396,10 @@ class StreamProber:
         coroutine per stream exhausted the shared client's connection pool.
 
         A waiter holds its overall slot for its whole capacity wait. So with
-        ``total`` set, one account gets at most ``total // 2`` workers: a
-        single saturated account can never hold every slot. Two or more
+        ``total`` set and more than one account with work, one account gets
+        at most ``total // 2`` workers: a single saturated account can never
+        hold every slot. With only one account there is nobody to starve, so
+        it gets up to ``total``. The limit is chosen once per call. Two or more
         saturated accounts still can, for as long as their waits last, so a
         caller with an overall cap must stop waiting on an account once one
         of its waits has expired (Black Screen Scan tries the rest once with
@@ -1429,7 +1431,9 @@ class StreamProber:
 
         workers = max(1, per_account)
         if total:
-            workers = min(workers, max(1, total // 2))
+            # Fixed for the run: an account left alone after the others
+            # finish keeps the half-cap (no mid-run resizing).
+            workers = min(workers, total if len(queues) == 1 else max(1, total // 2))
         tasks = {
             asyncio.create_task(drain(rows[offset::workers]))
             for rows in queues.values()

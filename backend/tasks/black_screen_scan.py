@@ -21,8 +21,9 @@ logger = logging.getLogger(__name__)
 # Most streams the scan lets inside probe admission at once, across all M3U
 # accounts (capacity wait plus media). At least the 1-10 max_concurrent range,
 # and half the shared Dispatcharr client's 20 connections, so admission reads
-# leave room for the rest of ECM. One account gets at most half of it
-# (run_account_queues), so a single-account scan runs at most 5 media at once.
+# leave room for the rest of ECM. When several accounts are scanned, one
+# account gets at most half of it (run_account_queues); a single-account scan
+# uses the full max_concurrent.
 SCAN_MAX_IN_FLIGHT = 10
 
 
@@ -323,7 +324,8 @@ class BlackScreenScanTask(TaskScheduler):
             # ECM failed with PoolTimeout (CLOSE-WAIT sockets) until a restart.
             #
             # Bounded per account (max_concurrent, at most half of
-            # SCAN_MAX_IN_FLIGHT) and overall (SCAN_MAX_IN_FLIGHT): the overall
+            # SCAN_MAX_IN_FLIGHT when several accounts have work) and overall
+            # (SCAN_MAX_IN_FLIGHT): the overall
             # cap keeps many accounts from multiplying the per-account bound
             # back up, and no single saturated account can hold every slot.
             # Media concurrency stays max_concurrent (the media semaphore).

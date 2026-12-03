@@ -214,6 +214,23 @@ async def test_scan_bounds_admissions_and_reads_per_account_and_in_total(scan_en
     _assert_released(prober)
 
 
+async def test_single_account_library_uses_the_full_concurrency_setting(scan_env):
+    """The half-cap only protects other accounts; with one account there are none."""
+    from tasks.black_screen_scan import SCAN_MAX_IN_FLIGHT
+
+    prober, state, load = scan_env
+    load(500, (11,))
+
+    result = await _scan(prober, max_concurrent=10).execute()
+
+    assert result.success, result.message
+    assert result.success_count == 500
+    assert state["admissions"]["peak_per"][11] == 10
+    assert state["admissions"]["peak_total"] <= SCAN_MAX_IN_FLIGHT
+    assert state["reads"]["peak_total"] <= SCAN_MAX_IN_FLIGHT
+    _assert_released(prober)
+
+
 async def test_saturated_account_waiters_are_bounded_and_do_not_starve_others(scan_env):
     prober, state, load = scan_env
     load(50)
