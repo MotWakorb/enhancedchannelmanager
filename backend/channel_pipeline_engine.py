@@ -8683,7 +8683,7 @@ def _smart_sort_streams(
         deprioritize_low_fps=deprioritize_low_fps,
         deprioritize_low_bitrate=getattr(settings, "deprioritize_low_bitrate", False),
         deprioritize_unstable=getattr(settings, "deprioritize_unstable", False),
-        deprioritize_stalled=getattr(settings, "deprioritize_stalled", True),
+        deprioritize_stalled=getattr(settings, "deprioritize_stalled", False),
         failed_stream_sort_order=fail_order,
     )
 

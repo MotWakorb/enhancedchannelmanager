@@ -436,7 +436,7 @@ class SettingsRequest(BaseModel):
     deprioritize_failed_streams: bool = True  # When enabled, failed/timeout/pending streams sort to bottom
     deprioritize_black_screen: bool = True  # When disabled, black screen streams sort by quality stats
     deprioritize_low_fps: bool = True  # When disabled, low FPS streams sort by quality stats
-    deprioritize_stalled: bool = True  # GH-1056: streams whose bitrate sample stalled
+    deprioritize_stalled: bool = False  # GH-1056: streams whose bitrate sample stalled
     failed_stream_sort_order: list[str] = ["failed", "black_screen", "low_fps", "low_bitrate", "unstable", "stalled"]  # Order of deprioritized categories (first = sorted higher)
     strike_threshold: int = 3  # Consecutive failures before flagging stream (0 = disabled)
     normalization_settings: Optional[NormalizationSettings] = None  # User-configurable normalization tags
@@ -592,7 +592,7 @@ class SettingsResponse(BaseModel):
     deprioritize_failed_streams: bool  # When enabled, failed/timeout/pending streams sort to bottom
     deprioritize_black_screen: bool = True  # When disabled, black screen streams sort by quality stats
     deprioritize_low_fps: bool = True  # When disabled, low FPS streams sort by quality stats
-    deprioritize_stalled: bool = True  # GH-1056: streams whose bitrate sample stalled
+    deprioritize_stalled: bool = False  # GH-1056: streams whose bitrate sample stalled
     failed_stream_sort_order: list[str]  # Order of deprioritized categories (first = sorted higher)
     strike_threshold: int  # Consecutive failures before flagging stream (0 = disabled)
     normalization_settings: NormalizationSettings  # User-configurable normalization tags

@@ -23,7 +23,13 @@ from sqlalchemy.orm import sessionmaker
 from config import DispatcharrSettings
 from media_bitrate import BitrateSample
 from models import StreamStats
-from stream_prober import MIN_BITRATE_MEDIA_SECONDS, STALL_DEFICIT_SECONDS, STALL_REALTIME_FRACTION
+from stream_prober import (
+    BURST_MIN_MEDIA_SECONDS,
+    BURST_REALTIME_FACTOR,
+    MIN_BITRATE_MEDIA_SECONDS,
+    STALL_DEFICIT_SECONDS,
+    STALL_REALTIME_FRACTION,
+)
 from tests.fixtures import mpegts_synth as synth
 from tests.unit.test_probe_bitrate import (  # noqa: F401 - prober is a fixture
     FFPROBE_1080P,
@@ -123,6 +129,7 @@ async def test_reporter_stream_b_is_flagged_stalled_and_unmeasured(prober, deadl
     # Too little media to measure, and the sample knows it saw a timed stream.
     assert sample.video_bps is None and sample.total_bps is None
     assert sample.short_media is True
+    assert sample.burst is True
     # One connection, released at the sample's wall-clock deadline rather
     # than after the HTTP read timeout (sample + 5 s).
     assert provider.opened == provider.closed == 1
@@ -210,7 +217,23 @@ async def test_late_first_byte_is_short_but_not_stalled(prober, deadline_clock, 
 
     assert sample.short_media is True
     assert sample.stalled is False
+    # Real-time delivery from the first byte: no connect burst.
+    assert sample.burst is False
     assert sample.video_bps is None
+
+
+@pytest.mark.asyncio
+async def test_late_short_burst_is_short_with_burst_evidence(prober, deadline_clock, monkeypatch):
+    """First byte 7.5 s in, a 3 s burst, then real time: short, bursty, not stalled."""
+    profile = synth.Profile("late burst", video_bps=4_000_000)
+    _, data, schedule = stream_fixture(profile, ttfb=7.5, burst_media_s=3.0)
+    attach(prober, monkeypatch, {"u": FakeProvider(data, schedule, prober._bitrate_clock)})
+
+    sample = await prober._measure_stream_bitrate("u", user_agent="VLC")
+
+    assert sample.short_media is True
+    assert sample.stalled is False
+    assert sample.burst is True
 
 
 @pytest.mark.asyncio
@@ -230,6 +253,8 @@ async def test_non_ts_body_is_never_stalled_or_short(prober, deadline_clock, mon
 def test_thresholds_are_the_documented_ones():
     assert STALL_DEFICIT_SECONDS == 3.0
     assert STALL_REALTIME_FRACTION == 0.5
+    assert BURST_REALTIME_FACTOR == 2.0
+    assert BURST_MIN_MEDIA_SECONDS == 1.0
 
 
 # --------------------------------------------------------------- persist and rank
@@ -296,6 +321,95 @@ async def test_bitrate_request_failure_keeps_the_previous_stall_verdict(channel_
     assert cleared["is_stalled"] is False
 
 
+# --------------------------------------------------------------- review L2: short sample, no burst
+
+SLOW_URL = "https://c.invalid/9.ts"
+FFPROBE_METADATA_5M = {**FFPROBE_1080P, "format": {"format_name": "mpegts", "bit_rate": "5000000"}}
+
+
+def _attach_one(prober, monkeypatch, url, data, schedule, **provider_kwargs):
+    attach(prober, monkeypatch, {url: FakeProvider(data, schedule, prober._bitrate_clock, **provider_kwargs)})
+
+
+@pytest.fixture
+def slow_connect(prober, deadline_clock, monkeypatch):
+    """A healthy 4 Mbps stream whose first byte arrives 6 s in: under 5 s of media, on time."""
+    prober._push_stats_to_dispatcharr = AsyncMock()
+    prober._run_ffprobe = AsyncMock(return_value=FFPROBE_METADATA_5M)
+    profile = synth.Profile("C, 4 Mbps", video_bps=4_000_000)
+    _, prompt, prompt_schedule = stream_fixture(profile, ttfb=0.5)
+    _, late, late_schedule = stream_fixture(profile, ttfb=6.0)
+
+    async def run(*, first_prompt: bool):
+        first = None
+        if first_prompt:
+            _attach_one(prober, monkeypatch, SLOW_URL, prompt, prompt_schedule)
+            first = await probe(prober, 9, SLOW_URL)
+            assert first["bitrate_media_seconds"] >= MIN_BITRATE_MEDIA_SECONDS
+        _attach_one(prober, monkeypatch, SLOW_URL, late, late_schedule)
+        return first, await probe(prober, 9, SLOW_URL)
+
+    return run
+
+
+@pytest.mark.asyncio
+async def test_slow_connect_keeps_its_previous_media_time_measurement(slow_connect):
+    first, second = await slow_connect(first_prompt=True)
+
+    assert second["probe_status"] == "success"
+    assert second["is_stalled"] is False
+    for field in ("video_bitrate", "bitrate", "bitrate_media_seconds"):
+        assert second[field] == first[field], field
+    assert second["video_bitrate"] == pytest.approx(4_000_000, rel=0.02)
+    # The new sample's delivery rate is still recorded.
+    assert second["download_throughput_bps"] is not None
+
+
+@pytest.mark.asyncio
+async def test_slow_connect_without_a_measurement_keeps_ffprobes_figure(slow_connect):
+    _, second = await slow_connect(first_prompt=False)
+
+    # No burst and no stall: ffprobe's figure is not suspect, so the existing
+    # behaviour holds (stored, ranked as unmeasured).
+    assert second["bitrate"] == 5_000_000
+    assert second["bitrate_media_seconds"] is None
+    assert second["is_stalled"] is False
+
+
+@pytest.mark.asyncio
+async def test_stream_b_shape_drops_a_previous_measurement(prober, deadline_clock, monkeypatch):
+    """A burst-then-silence sample wipes even an earlier media-time measurement."""
+    prober._push_stats_to_dispatcharr = AsyncMock()
+    prober._run_ffprobe = AsyncMock(return_value=FFPROBE_BURST_READING)
+    _, honest, honest_schedule = stream_fixture(synth.Profile("B, honest earlier", video_bps=6_000_000), ttfb=0.5)
+    _attach_one(prober, monkeypatch, SLOW_URL, honest, honest_schedule)
+    first = await probe(prober, 9, SLOW_URL)
+    assert first["bitrate_media_seconds"] is not None
+
+    data, schedule, burst_chunks = stalled_after_burst(STREAM_B, ttfb=1.6, burst_media_s=3.0)
+    _attach_one(prober, monkeypatch, SLOW_URL, data, schedule, stall_after_chunks=burst_chunks)
+    second = await probe(prober, 9, SLOW_URL)
+
+    assert second["is_stalled"] is True
+    assert second["video_bitrate"] is None
+    assert second["bitrate"] is None
+    assert second["bitrate_media_seconds"] is None
+
+
+@pytest.mark.asyncio
+async def test_short_burst_without_stall_stores_no_bitrate(prober, deadline_clock, monkeypatch):
+    """Burst evidence alone is enough: ffprobe read that burst."""
+    prober._push_stats_to_dispatcharr = AsyncMock()
+    prober._run_ffprobe = AsyncMock(return_value=FFPROBE_BURST_READING)
+    _, data, schedule = stream_fixture(synth.Profile("late burst", video_bps=4_000_000), ttfb=7.5, burst_media_s=3.0)
+    _attach_one(prober, monkeypatch, SLOW_URL, data, schedule)
+
+    saved = await probe(prober, 9, SLOW_URL)
+
+    assert saved["is_stalled"] is False
+    assert saved["video_bitrate"] is None and saved["bitrate"] is None
+
+
 async def _compute_sort(async_client, settings, stream_ids, mode="smart"):
     with patch("routers.stream_stats.get_settings", return_value=settings):
         response = await async_client.post("/api/stream-stats/compute-sort", json={
@@ -308,16 +422,17 @@ async def _compute_sort(async_client, settings, stream_ids, mode="smart"):
 @pytest.mark.asyncio
 async def test_stalled_stream_does_not_rank_first_in_priority_mode(channel_with_stalled_stream, async_client):
     await channel_with_stalled_stream()
-    # Default settings: stalled streams are deprioritized, whatever the criteria.
-    assert await _compute_sort(async_client, DispatcharrSettings(), [2, 1]) == [1, 2]
-    assert await _compute_sort(async_client, DispatcharrSettings(), [2, 1], mode="resolution") == [1, 2]
-    # With stall deprioritization off, the bitrate criterion still prefers the
-    # measured stream over an unmeasured one ...
-    off = DispatcharrSettings(deprioritize_stalled=False)
-    assert await _compute_sort(async_client, off, [2, 1]) == [1, 2]
-    assert await _compute_sort(async_client, off, [2, 1], mode="bitrate") == [1, 2]
+    # Default settings (stall deprioritization off): the bitrate criterion
+    # still prefers the measured stream over the unmeasured stalled one ...
+    defaults = DispatcharrSettings()
+    assert await _compute_sort(async_client, defaults, [2, 1]) == [1, 2]
+    assert await _compute_sort(async_client, defaults, [2, 1], mode="bitrate") == [1, 2]
     # ... and on a criterion the two share, ties keep the current order.
-    assert await _compute_sort(async_client, off, [2, 1], mode="resolution") == [2, 1]
+    assert await _compute_sort(async_client, defaults, [2, 1], mode="resolution") == [2, 1]
+    # Enabled, the stalled stream sinks whatever the criteria.
+    on = DispatcharrSettings(deprioritize_stalled=True)
+    assert await _compute_sort(async_client, on, [2, 1]) == [1, 2]
+    assert await _compute_sort(async_client, on, [2, 1], mode="resolution") == [1, 2]
 
 
 @pytest.mark.asyncio

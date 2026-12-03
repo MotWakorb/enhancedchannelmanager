@@ -214,7 +214,7 @@ def health_deprioritization_category(
     deprioritize_low_fps: bool,
     deprioritize_low_bitrate: bool = False,
     deprioritize_unstable: bool = False,
-    deprioritize_stalled: bool = True,
+    deprioritize_stalled: bool = False,
 ) -> str | None:
     """Return the canonical Priority health category used before criteria.
 
@@ -358,7 +358,7 @@ def sort_streams_by_priority(
     deprioritize_low_fps: bool = True,
     deprioritize_low_bitrate: bool = False,
     deprioritize_unstable: bool = False,
-    deprioritize_stalled: bool = True,
+    deprioritize_stalled: bool = False,
     failed_stream_sort_order: Iterable[str] | None = None,
     current_order: Iterable[int] | None = None,
 ) -> list[int]:
@@ -489,7 +489,7 @@ def sort_streams(
     deprioritize_low_fps: bool = True,
     deprioritize_low_bitrate: bool = False,
     deprioritize_unstable: bool = False,
-    deprioritize_stalled: bool = True,
+    deprioritize_stalled: bool = False,
     failed_stream_sort_order: Iterable[str] | None = None,
     current_order: Iterable[int] | None = None,
 ) -> list[int]:

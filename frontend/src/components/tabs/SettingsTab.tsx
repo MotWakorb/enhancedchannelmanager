@@ -695,7 +695,7 @@ export function SettingsTab({ onSaved, onThemeChange, channelProfiles = [], onPr
   const [deprioritizeLowFps, setDeprioritizeLowFps] = useState(true);
   const [deprioritizeLowBitrate, setDeprioritizeLowBitrate] = useState(false);
   const [deprioritizeUnstable, setDeprioritizeUnstable] = useState(false);
-  const [deprioritizeStalled, setDeprioritizeStalled] = useState(true);
+  const [deprioritizeStalled, setDeprioritizeStalled] = useState(false);
   const [failedStreamSortOrder, setFailedStreamSortOrder] = useState<FailedStreamCategory[]>(DEFAULT_FAILED_STREAM_ORDER);
   const [strikeThreshold, setStrikeThreshold] = useState(3);
 
@@ -1333,7 +1333,7 @@ export function SettingsTab({ onSaved, onThemeChange, channelProfiles = [], onPr
       setDeprioritizeLowFps(settings.deprioritize_low_fps ?? true);
       setDeprioritizeLowBitrate(settings.deprioritize_low_bitrate ?? false);
       setDeprioritizeUnstable(settings.deprioritize_unstable ?? false);
-      setDeprioritizeStalled(settings.deprioritize_stalled ?? true);
+      setDeprioritizeStalled(settings.deprioritize_stalled ?? false);
       const failedOrder = settings.failed_stream_sort_order ?? DEFAULT_FAILED_STREAM_ORDER;
       const withHealth = APPENDED_FAILED_STREAM_CATEGORIES.reduce(
         (order, category) => (order.includes(category) ? order : [...order, category]), failedOrder);
@@ -3481,9 +3481,10 @@ export function SettingsTab({ onSaved, onThemeChange, channelProfiles = [], onPr
                   <span>Deprioritize Stalled Streams</span>
                 </label>
                 <p className="form-hint">
-                  On by default. In Priority mode, move streams whose delivery stalled during the probe&apos;s
-                  bitrate sample below working streams when Deprioritize Failed Streams is enabled. In Points
-                  mode, use an explicit Stalled rule instead.
+                  Off by default. In Priority mode, move streams whose delivery stalled during the probe&apos;s
+                  bitrate sample below working streams when Deprioritize Failed Streams is enabled; by default
+                  they sort below failed streams too. A slow connection on ECM&apos;s side can also look like a
+                  stall. In Points mode, use an explicit Stalled rule instead.
                 </p>
               </div>
 

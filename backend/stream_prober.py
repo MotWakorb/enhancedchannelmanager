@@ -204,6 +204,14 @@ MIN_BITRATE_MEDIA_SECONDS = 5.0
 # more media than the sample's wall-clock budget cannot be caught.
 STALL_DEFICIT_SECONDS = 3.0
 STALL_REALTIME_FRACTION = 0.5
+# GH-1056 review L2: "burst evidence" in a bitrate sample. At some point the
+# media received was at least BURST_REALTIME_FACTOR times the wall seconds
+# since the first video data, once at least BURST_MIN_MEDIA_SECONDS of media
+# had arrived: the provider delivered faster than real time, so ffprobe,
+# reading the same start of the stream, read a burst. A stream delivering at
+# real time (a healthy slow connect) never shows it.
+BURST_REALTIME_FACTOR = 2.0
+BURST_MIN_MEDIA_SECONDS = 1.0
 # Shortest first-byte-to-end window for which download throughput is reported.
 MIN_THROUGHPUT_WINDOW_SECONDS = 0.5
 # Bead 0m06f.6.8: HLS segment sampling stops between chunks at the same
@@ -419,7 +427,7 @@ def smart_sort_streams(
     stream_metadata_known_ids: set[int] | None = None,
     deprioritize_low_bitrate: bool = False,
     deprioritize_unstable: bool = False,
-    deprioritize_stalled: bool = True,
+    deprioritize_stalled: bool = False,
 ) -> list[int]:
     """
     Pure function — sort stream IDs by quality/priority criteria.
@@ -562,7 +570,7 @@ def _priority_deprioritized_streams(
             deprioritize_low_fps=sort_settings["deprioritize_low_fps"],
             deprioritize_low_bitrate=sort_settings.get("deprioritize_low_bitrate", False),
             deprioritize_unstable=sort_settings.get("deprioritize_unstable", False),
-            deprioritize_stalled=sort_settings.get("deprioritize_stalled", True),
+            deprioritize_stalled=sort_settings.get("deprioritize_stalled", False),
         )
         reason = health_deprioritization_reason(
             facts, category, getattr(stat, "probe_status", None)
@@ -618,7 +626,7 @@ class StreamProber:
         playback_reconnect_threshold: float = 4.0,
         playback_start_failure_threshold: int = 2,
         deprioritize_unstable: bool = False,
-        deprioritize_stalled: bool = True,
+        deprioritize_stalled: bool = False,
     ):
         self.client = client
         self.probe_timeout = probe_timeout
@@ -2495,6 +2503,7 @@ class StreamProber:
             # STALL_DEFICIT_SECONDS).
             timed_at: float | None = None
             stalled = False
+            burst = False
 
             def note_delivery(now: float) -> None:
                 """Check, at wall time ``now``, the media delivered so far against playback."""
@@ -2508,6 +2517,18 @@ class StreamProber:
                     and media_seconds < STALL_REALTIME_FRACTION * elapsed
                 ):
                     stalled = True
+
+            def note_burst(now: float) -> None:
+                """Check, after feeding a chunk, whether media arrived far faster than real time."""
+                nonlocal burst
+                if timed_at is None or not estimator.timed:
+                    return
+                media_seconds = estimator.media_seconds
+                if (
+                    media_seconds >= BURST_MIN_MEDIA_SECONDS
+                    and media_seconds >= BURST_REALTIME_FACTOR * (now - timed_at)
+                ):
+                    burst = True
 
             # Stream download with timeout (all four parameters required by httpx.Timeout)
             timeout = httpx.Timeout(
@@ -2547,6 +2568,7 @@ class StreamProber:
                     estimator.feed(chunk)
                     if timed_at is None and estimator.timed:
                         timed_at = now
+                    note_burst(now)
                     playlist = _keep_playlist_bytes(playlist, chunk)
                     if estimator.media_seconds >= self.bitrate_sample_duration:
                         break
@@ -2569,6 +2591,7 @@ class StreamProber:
                     and estimator.media_seconds < min_media_seconds
                 ),
                 stalled=stalled,
+                burst=burst,
             )
             if stalled:
                 logger.warning(
@@ -2913,7 +2936,10 @@ class StreamProber:
 
         GH-1056: ``is_stalled`` follows each bitrate sample and, like a
         media-time measurement, is kept when the bitrate request failed. A
-        ``short_media`` sample stores no bitrate at all, not ffprobe's.
+        ``short_media`` sample that also shows a burst or a stall stores no
+        bitrate at all, not ffprobe's and not an older measurement; a short
+        sample without either (a slow connect) keeps a prior media-time
+        measurement, else ffprobe's figure as before (review L2).
         """
         if measured_bitrate is not None and not isinstance(measured_bitrate, BitrateSample):
             raise TypeError("measured_bitrate must be a BitrateSample or None")
@@ -2965,6 +2991,26 @@ class StreamProber:
                     stats.video_bitrate, stats.bitrate,
                     stats.download_throughput_bps, stats.bitrate_media_seconds,
                 )
+            # GH-1056 review L2: a short sample with neither a burst nor a
+            # stall (a healthy stream that connected slowly) says nothing new
+            # about the bitrate either: keep a prior media-time measurement.
+            # The new sample's delivery rate is still recorded.
+            suspect_short = (
+                measured_bitrate is not None
+                and measured_bitrate.short_media
+                and (measured_bitrate.stalled or measured_bitrate.burst)
+            )
+            kept_after_short_sample = None
+            if (
+                status == "success"
+                and measured_bitrate is not None
+                and measured_bitrate.short_media
+                and not suspect_short
+                and stats.bitrate_media_seconds is not None
+            ):
+                kept_after_short_sample = (
+                    stats.video_bitrate, stats.bitrate, stats.bitrate_media_seconds,
+                )
 
             if status == "success":
                 stats.video_bitrate = None
@@ -2999,11 +3045,12 @@ class StreamProber:
             # Download throughput never stands in for either (GH-1029).
             if status == "success" and measured_bitrate is not None:
                 stats.is_stalled = measured_bitrate.stalled
-                if measured_bitrate.short_media:
-                    # GH-1056: the sample timed this MPEG-TS stream and found
-                    # less media than a measurement needs. ffprobe read the
-                    # same short burst, so its metadata figure is not stored:
-                    # the stream is unmeasured for display and for ranking.
+                if suspect_short:
+                    # GH-1056: the sample timed this MPEG-TS stream, found
+                    # less media than a measurement needs, and saw a burst or
+                    # a stall. ffprobe read that same burst, so its metadata
+                    # figure is not stored, and neither is an older
+                    # measurement: the stream is unmeasured for ranking.
                     stats.video_bitrate = None
                     stats.bitrate = None
                 if measured_bitrate.video_bps is not None:
@@ -3025,6 +3072,14 @@ class StreamProber:
                 logger.info(
                     "[STREAM-PROBE] Bitrate request failed for stream %s; keeping the "
                     "previous media-time measurement", stream_id,
+                )
+            if kept_after_short_sample is not None:
+                (stats.video_bitrate, stats.bitrate,
+                 stats.bitrate_media_seconds) = kept_after_short_sample
+                logger.info(
+                    "[STREAM-PROBE] Bitrate sample for stream %s was too short to measure "
+                    "(no burst, no stall); keeping the previous media-time measurement",
+                    stream_id,
                 )
 
             session.commit()

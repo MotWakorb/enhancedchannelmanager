@@ -1484,7 +1484,7 @@ export async function saveSettings(settings: {
   playback_reconnect_threshold?: number;
   playback_start_failure_threshold?: number;
   deprioritize_unstable?: boolean;
-  deprioritize_stalled?: boolean;  // Optional - deprioritize streams whose bitrate sample stalled, defaults to true
+  deprioritize_stalled?: boolean;  // Optional - deprioritize streams whose bitrate sample stalled, defaults to false
   deprioritize_failed_streams?: boolean;  // Optional - deprioritize failed/timeout/pending streams in sort, defaults to true
   deprioritize_black_screen?: boolean;  // Optional - deprioritize black screen streams, defaults to true
   deprioritize_low_fps?: boolean;  // Optional - deprioritize low FPS streams, defaults to true

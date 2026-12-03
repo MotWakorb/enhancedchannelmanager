@@ -1,8 +1,9 @@
 """GH-1056: Smart Sort's stalled health category and points criterion.
 
 A stream whose bitrate sample stalled (``StreamStats.is_stalled``) is a
-Priority health category like black screen or low FPS, on by default, and a
-boolean Points criterion like unstable.
+Priority health category, off by default like low bitrate and unstable (the
+stall rule is throughput-based, so ECM-side slowness can flag a healthy
+stream), and a boolean Points criterion like unstable.
 """
 
 import pytest
@@ -42,11 +43,13 @@ def test_category_and_reason():
     assert health_deprioritization_label("stalled") == "stalled during bitrate sample"
 
 
-def test_category_is_on_by_default():
+def test_category_is_off_by_default():
     defaults = {key: value for key, value in ALL_ON.items() if key != "deprioritize_stalled"}
-    assert health_deprioritization_category(_facts(stream_id=1, stalled=True), **defaults) == "stalled"
+    assert health_deprioritization_category(_facts(stream_id=1, stalled=True), **defaults) is None
     facts = [_facts(stream_id=1, resolution_height=2160, stalled=True), _facts(stream_id=2)]
-    assert sort_streams(facts, strategy="priority", priority_criteria=["resolution"]) == [2, 1]
+    assert sort_streams(facts, strategy="priority", priority_criteria=["resolution"]) == [1, 2]
+    assert sort_streams(facts, strategy="priority", priority_criteria=["resolution"],
+                        deprioritize_stalled=True) == [2, 1]
 
 
 @pytest.mark.parametrize("global_gate,toggle,expected", [
@@ -61,20 +64,21 @@ def test_priority_gates(global_gate, toggle, expected):
 
 
 def test_default_order_places_stalled_last_and_custom_order_moves_it():
+    # When enabled, stalled sits last in the default order, below failed.
     facts = [_facts(stream_id=1, stalled=True), _facts(stream_id=2, failed=True), _facts(stream_id=3)]
-    assert sort_streams(facts, strategy="priority") == [3, 2, 1]
-    assert sort_streams(facts, strategy="priority",
+    assert sort_streams(facts, strategy="priority", deprioritize_stalled=True) == [3, 2, 1]
+    assert sort_streams(facts, strategy="priority", deprioritize_stalled=True,
                         failed_stream_sort_order=["stalled", "failed"]) == [3, 1, 2]
     # A stored order that predates the category gets it appended.
-    assert sort_streams(facts, strategy="priority",
+    assert sort_streams(facts, strategy="priority", deprioritize_stalled=True,
                         failed_stream_sort_order=["failed", "black_screen", "low_fps", "low_bitrate", "unstable"]) == [3, 2, 1]
 
 
 def test_stalled_streams_tie_on_current_order():
     streams = [_facts(stream_id=8, stalled=True), _facts(stream_id=3), _facts(stream_id=6, stalled=True), _facts(stream_id=1)]
-    assert sort_streams(streams, strategy="priority", priority_criteria=["resolution"]) == [3, 1, 8, 6]
     assert sort_streams(streams, strategy="priority", priority_criteria=["resolution"],
-                        deprioritize_stalled=False) == [8, 3, 6, 1]
+                        deprioritize_stalled=True) == [3, 1, 8, 6]
+    assert sort_streams(streams, strategy="priority", priority_criteria=["resolution"]) == [8, 3, 6, 1]
 
 
 @pytest.mark.parametrize("value", [True, False])
@@ -91,7 +95,7 @@ def test_points_mode_never_applies_the_priority_category():
 
 def test_settings_default_and_stored_order_migration():
     settings = DispatcharrSettings()
-    assert settings.deprioritize_stalled is True
+    assert settings.deprioritize_stalled is False
     assert settings.failed_stream_sort_order[-1] == "stalled"
     legacy = DispatcharrSettings(failed_stream_sort_order=["unstable", "failed", "black_screen", "low_fps", "low_bitrate"])
     assert legacy.failed_stream_sort_order == ["unstable", "failed", "black_screen", "low_fps", "low_bitrate", "stalled"]
@@ -106,7 +110,7 @@ def test_smart_sort_adapters_agree(strategy):
     from config import stream_sort_point_rules_for_evaluator
     from stream_prober import smart_sort_streams
     settings = DispatcharrSettings(
-        stream_sort_strategy=strategy,
+        deprioritize_stalled=True, stream_sort_strategy=strategy,
         stream_sort_point_rules=[{"criterion": "stalled", "operator": "eq", "value": True, "points": -50}],
     )
     stats = {
@@ -114,6 +118,6 @@ def test_smart_sort_adapters_agree(strategy):
         2: StreamStats(stream_id=2, probe_status="success", resolution="1920x1080", bitrate=5_000_000, is_stalled=False),
     }
     expected = [2, 1]
-    assert smart_sort_streams(list(stats), stats, stream_sort_strategy=strategy,
+    assert smart_sort_streams(list(stats), stats, deprioritize_stalled=True, stream_sort_strategy=strategy,
                               stream_sort_point_rules=stream_sort_point_rules_for_evaluator(settings)) == expected
     assert _smart_sort_streams(list(stats), {sid: row.to_dict() for sid, row in stats.items()}, {}, settings=settings) == expected

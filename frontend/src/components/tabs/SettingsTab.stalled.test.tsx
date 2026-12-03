@@ -75,32 +75,32 @@ describe('Stalled stream settings', () => {
     });
   });
 
-  it('defaults stall deprioritization on when the stored settings predate it', async () => {
+  it('defaults stall deprioritization off when the stored settings predate it', async () => {
     vi.mocked(api.getSettings).mockResolvedValue({
       ...baseSettings(),
       failed_stream_sort_order: ['failed', 'black_screen', 'low_fps', 'low_bitrate', 'unstable'],
     });
     render(<SettingsTab onSaved={vi.fn()} initialSettingsPage="channel-defaults" />);
     const toggle = await screen.findByRole('checkbox', { name: /Deprioritize Stalled Streams/i });
-    expect(toggle).toBeChecked();
-    fireEvent.click(toggle);
-    fireEvent.click(screen.getByRole('button', { name: /Save Settings/i }));
-    await waitFor(() => expect(api.saveSettings).toHaveBeenCalled());
-    const payload = vi.mocked(api.saveSettings).mock.calls[0][0];
-    expect(payload.deprioritize_stalled).toBe(false);
-    expect(payload.failed_stream_sort_order).toEqual(
-      ['failed', 'black_screen', 'low_fps', 'low_bitrate', 'unstable', 'stalled']);
-  });
-
-  it('loads a stored off value and saves it turned back on', async () => {
-    vi.mocked(api.getSettings).mockResolvedValue({ ...baseSettings(), deprioritize_stalled: false });
-    render(<SettingsTab onSaved={vi.fn()} initialSettingsPage="channel-defaults" />);
-    const toggle = await screen.findByRole('checkbox', { name: /Deprioritize Stalled Streams/i });
     expect(toggle).not.toBeChecked();
     fireEvent.click(toggle);
     fireEvent.click(screen.getByRole('button', { name: /Save Settings/i }));
     await waitFor(() => expect(api.saveSettings).toHaveBeenCalled());
-    expect(vi.mocked(api.saveSettings).mock.calls[0][0].deprioritize_stalled).toBe(true);
+    const payload = vi.mocked(api.saveSettings).mock.calls[0][0];
+    expect(payload.deprioritize_stalled).toBe(true);
+    expect(payload.failed_stream_sort_order).toEqual(
+      ['failed', 'black_screen', 'low_fps', 'low_bitrate', 'unstable', 'stalled']);
+  });
+
+  it('loads a stored on value and saves it turned off', async () => {
+    vi.mocked(api.getSettings).mockResolvedValue({ ...baseSettings(), deprioritize_stalled: true });
+    render(<SettingsTab onSaved={vi.fn()} initialSettingsPage="channel-defaults" />);
+    const toggle = await screen.findByRole('checkbox', { name: /Deprioritize Stalled Streams/i });
+    expect(toggle).toBeChecked();
+    fireEvent.click(toggle);
+    fireEvent.click(screen.getByRole('button', { name: /Save Settings/i }));
+    await waitFor(() => expect(api.saveSettings).toHaveBeenCalled());
+    expect(vi.mocked(api.saveSettings).mock.calls[0][0].deprioritize_stalled).toBe(false);
   });
 
   it('lists Stalled in the failed stream ordering', async () => {

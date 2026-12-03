@@ -123,12 +123,15 @@ The health controls are evaluated before the enabled criteria:
   also subject to **Deprioritize Failed Streams**. It follows Low Bitrate in
   the default category order and when a stream has several flags. Existing
   custom orders are preserved, with Unstable Playback appended when missing.
-- **Deprioritize Stalled Streams** is on by default. It places streams whose
-  delivery stalled during the probe's bitrate sample (see [Stalled
-  streams](#stalled-streams)) in a lower Priority category, also subject to
-  **Deprioritize Failed Streams**. It is last in the default category order,
-  and a stream that is stalled and also has another flag goes into Stalled.
-  Existing custom orders are preserved, with Stalled appended when missing.
+- **Deprioritize Stalled Streams** is off by default. Enable it to place
+  streams whose delivery stalled during the probe's bitrate sample (see
+  [Stalled streams](#stalled-streams)) in a lower Priority category, also
+  subject to **Deprioritize Failed Streams**. It is last in the default
+  category order, so a stalled stream sorts below failed and not-yet-probed
+  streams too; drag it up if you would rather try a stalled stream before a
+  failed one. A stream that is stalled and also has another flag goes into
+  Stalled. Existing custom orders are preserved, with Stalled appended when
+  missing.
 - **Failed Stream Ordering** controls which lower health category sits closer
   to working streams. The enabled criteria still order streams within the same
   health category.
@@ -269,9 +272,14 @@ limits are in [Stalled streams](maintenance.md#stalled-streams). Unlike
 Unstable Playback, this needs no extra task: every Stream Probe checks it,
 for every stream it probes.
 
-- **Deprioritize Stalled Streams** (on by default): in Priority mode, move
+- **Deprioritize Stalled Streams** (off by default): in Priority mode, move
   stalled streams below working streams when Deprioritize Failed Streams is
-  on; drag **Stalled** in the category order to choose where they land.
+  on; drag **Stalled** in the category order to choose where they land. It
+  is off by default because the check measures how fast video arrives at
+  ECM: when ECM's own connection is the bottleneck (many probes at once, a
+  slow line or VPN), a healthy stream can occasionally be marked stalled,
+  and the flag is recomputed by every probe. The flag and badge are always
+  recorded, so you can watch them before turning this on.
 - In Points mode add a **Stalled** rule instead, for example
   `Stalled eq true: -50`.
 - A stalled stream's burst usually carries less than 5 seconds of video. ECM

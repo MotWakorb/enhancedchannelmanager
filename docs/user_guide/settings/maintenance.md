@@ -148,11 +148,18 @@ without one:
   stored value against your threshold, whether it was measured or came
   from metadata.
 - A transport stream whose sample carried timestamps but less than 5
-  seconds of media stores no bitrate at all, not even ffprobe's metadata.
-  ffprobe reads the same short burst, so its figure can be far too high
-  (one report: about 72 Mbps for a stream that sent a 14.5 MB burst and
-  then nothing). Such a stream sorts with the other unmeasured streams,
-  at the bottom of them, and matches no Bitrate points rule.
+  seconds of media, and that also burst or stalled, stores no bitrate at
+  all: not ffprobe's metadata and not an earlier measurement. ffprobe
+  reads the same short burst, so its figure can be far too high (one
+  report: about 72 Mbps for a stream that sent a 14.5 MB burst and then
+  nothing). Such a stream sorts with the other unmeasured streams, at the
+  bottom of them, and matches no Bitrate points rule. A burst means that
+  at some point the video received was at least twice the time passed
+  since the first video arrived (once at least 1 second had arrived).
+- A short sample with neither a burst nor a stall, typically a healthy
+  stream whose first byte came late, keeps the stream's previous
+  media-time measurement. Without one, ffprobe's metadata is stored as
+  before.
 - The Low Bitrate check is unchanged too. When there is no measurement it
   uses ffprobe metadata, as before. A declared peak is at least the real
   rate, so this can miss a low-bitrate stream but does not flag a healthy
@@ -206,8 +213,12 @@ Both conditions are deliberately loose, so these are not marked stalled:
   apart: the burst keeps playback well ahead of the gaps.
 
 A stalled stream still probes as successful; its other details are kept.
-Smart Sort moves it down (see [Channel
-Defaults](channel-defaults.md#stalled-streams)). The flag is set again
+The flag and badge are always recorded. Smart Sort moves the stream down
+only when you turn on **Deprioritize Stalled Streams**, which is off by
+default (see [Channel Defaults](channel-defaults.md#stalled-streams)): the
+check measures arrival speed at ECM, so a slow connection on ECM's side
+(many parallel probes, a saturated line or VPN) can occasionally mark a
+healthy stream stalled. The flag is set again
 by each probe. When the bitrate request itself fails (for example, a
 provider refuses the second connection), the previous flag is kept, like
 a previous measurement.
@@ -307,9 +318,14 @@ What a successful probe does to the stored bitrates:
 - **The bitrate sample measured media time:** both bitrates are
   replaced with the new measurement.
 - **Bytes arrived but carried no usable timestamps** (MP4, an encrypted
-  or fMP4 HLS stream, under 5 seconds of media): both bitrates are
-  replaced with ffprobe's metadata, or left empty if there is none. A
-  previous measurement is not kept.
+  or fMP4 HLS stream): both bitrates are replaced with ffprobe's
+  metadata, or left empty if there is none. A previous measurement is
+  not kept.
+- **Timestamps, but under 5 seconds of media:** with a burst or a stall,
+  both bitrates are left empty (not ffprobe's figure, not a previous
+  measurement). With neither, a previous media-time measurement is kept;
+  without one, ffprobe's metadata is stored. The new
+  `download_throughput_bps` is recorded either way.
 - **The bitrate request itself failed** (for example, a provider that
   allows one connection refuses the second request with 403 or 509, or
   the request timed out). For an HLS stream this includes a refused

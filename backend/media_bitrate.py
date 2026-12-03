@@ -81,6 +81,8 @@ class BitrateSample:
     same short burst and must not stand in for a measurement. ``stalled`` is
     True when delivery fell so far behind real-time playback during the
     sample that a player would have run dry (rule in ``stream_prober``).
+    ``burst`` is True when media arrived far faster than real time at some
+    point (``BURST_REALTIME_FACTOR``): ffprobe's metadata read a burst.
     """
 
     video_bps: int | None = None
@@ -89,6 +91,7 @@ class BitrateSample:
     media_seconds: float | None = None
     short_media: bool = False
     stalled: bool = False
+    burst: bool = False
 
 
 @dataclass

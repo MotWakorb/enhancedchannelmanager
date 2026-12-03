@@ -743,9 +743,11 @@ class DispatcharrSettings(BaseModel):
     deprioritize_black_screen: bool = True
     deprioritize_low_fps: bool = True
     # GH-1056: streams whose probe bitrate sample stalled (a burst, then too
-    # little media to keep a player going). On by default, like the other
-    # probe-detected defects (black screen, low FPS).
-    deprioritize_stalled: bool = True
+    # little media to keep a player going). Off by default: the stall rule is
+    # throughput-based, so ECM-side slowness (parallel probes, a saturated
+    # link, a blocked event loop) can flag a healthy stream, and "stalled"
+    # sits last in the default order, below failed streams.
+    deprioritize_stalled: bool = False
     # Order of deprioritized stream categories (first = sorted higher among deprioritized)
     # Valid values: "failed", "black_screen", "low_fps", "low_bitrate", "unstable", "stalled"
     failed_stream_sort_order: list[str] = list(DEFAULT_FAILED_STREAM_SORT_ORDER)
