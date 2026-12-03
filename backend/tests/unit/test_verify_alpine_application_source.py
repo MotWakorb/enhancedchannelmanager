@@ -108,7 +108,7 @@ def test_real_recorded_application_map_retains_date_and_container_adaptations(
     manifest = verifier.load_manifest(
         ROOT / "docker/alpine-native/application-source.json"
     )
-    assert len(manifest["files"]) == 1171
+    assert len(manifest["files"]) == 1175
     assert (
         manifest["baseline_application_commit"]
         == "06cc4bf5a1b9eb1f6ef29f617513d237cda2f531"
@@ -369,6 +369,80 @@ PROBE_ACCURACY_AND_MUTEX_CHANGED_FILES = frozenset(
 )
 
 
+PLAYBACK_PROBE_UNSTABLE_ADDED_FILES = frozenset(
+    {
+        "backend/alembic/versions/20261202_1400_0061_playback_stability.py",
+        "backend/alembic/versions/20261202_1500_0062_unstable_playback.py",
+        "backend/tasks/playback_probe.py",
+        "frontend/src/components/tabs/SettingsTab.unstable.test.tsx",
+    }
+)
+
+PLAYBACK_PROBE_UNSTABLE_CHANGED_FILES = frozenset(
+    {
+        *VERSION_TOUCHPOINTS,
+        "backend/channel_pipeline_engine.py",
+        "backend/config.py",
+        "backend/models.py",
+        "backend/routers/channel_pipeline.py",
+        "backend/routers/settings.py",
+        "backend/routers/stream_stats.py",
+        "backend/routers/tasks.py",
+        "backend/smart_sort_evaluator.py",
+        "backend/stream_prober.py",
+        "backend/tasks/__init__.py",
+        "backend/tasks/black_screen_scan.py",
+        "frontend/src/components/StreamListItem.tsx",
+        "frontend/src/components/settings/SmartSortPointsStrategy.test.tsx",
+        "frontend/src/components/tabs/SettingsTab.resdet.test.tsx",
+        "frontend/src/components/tabs/SettingsTab.tsx",
+        "frontend/src/services/api.ts",
+        "frontend/src/types/index.ts",
+    }
+)
+
+
+def _before_playback_probe_unstable(manifest):
+    key = "playback_probe_unstable_update"
+    update = manifest[key]
+    assert update["base_commit"] == "502adfefc6a9b13805610b7c87d85acbacbc9694"
+    assert update["beads"] == ["enhancedchannelmanager-0m06f.6.5"]
+    assert update["version"] == "0.18.2-0146"
+    assert update["previous_manifest_sha256"] == (
+        "411000b03d15bc7c8be78ed7287e1a297bc68b72b4b914cd7ca745d0911c17f8"
+    )
+    assert set(update["added_files"]) == PLAYBACK_PROBE_UNSTABLE_ADDED_FILES
+    assert set(update["changed_files"]) == PLAYBACK_PROBE_UNSTABLE_CHANGED_FILES
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        if row["path"] in update["added_files"]:
+            continue
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1171
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_playback_probe_unstable_update_preserves_exact_prior_manifest(verifier):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_playback_probe_unstable(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert (
+        result["playback_probe_unstable_update"]
+        == manifest["playback_probe_unstable_update"]
+    )
+
+
 HLS_SEGMENT_BITRATE_ADDED_FILES = frozenset(
     {
         "backend/hls_playlist.py",
@@ -384,6 +458,7 @@ HLS_SEGMENT_BITRATE_CHANGED_FILES = frozenset(
 
 
 def _before_hls_segment_bitrate(manifest):
+    manifest = _before_playback_probe_unstable(manifest)
     key = "hls_segment_bitrate_update"
     update = manifest[key]
     assert update["base_commit"] == "e1c048f3ccc53558b2552b91d77655a1052d4644"
