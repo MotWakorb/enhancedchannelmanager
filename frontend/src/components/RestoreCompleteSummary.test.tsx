@@ -192,6 +192,40 @@ describe('RestoreCompleteSummary — expandable reasons', () => {
     expect(within(details).queryByText('logo_source_unavailable')).not.toBeInTheDocument();
   });
 
+  it('notes logos treated as new because their match was ambiguous (bead 5j4sd)', () => {
+    const logoCategory = category({ entity_type: 'logo', created: 2, would_create: 2 });
+    const { unmount } = render(
+      <RestoreCompleteSummary
+        report={appliedReport({ logos_ambiguous_match: 2, categories: [logoCategory] })}
+      />,
+    );
+    const note = within(screen.getByTestId('rcs-category-logo')).getByTestId(
+      'rcs-logo-ambiguous-note',
+    );
+    expect(note).toHaveTextContent(
+      '2 logo(s) were not matched to an existing logo: several share their name or filename, so they were treated as new.',
+    );
+    unmount();
+
+    render(
+      <RestoreCompleteSummary
+        report={dryRunReport({ logos_ambiguous_match: 1, categories: [logoCategory] })}
+      />,
+    );
+    expect(screen.getByTestId('rcs-logo-ambiguous-note')).toHaveTextContent(
+      '1 logo(s) would not be matched to an existing logo: several share their name or filename, so they would be treated as new.',
+    );
+  });
+
+  it('shows no ambiguity note when every logo matched cleanly', () => {
+    render(
+      <RestoreCompleteSummary
+        report={appliedReport({ categories: [category({ entity_type: 'logo', skipped: 1 })] })}
+      />,
+    );
+    expect(screen.queryByTestId('rcs-logo-ambiguous-note')).not.toBeInTheDocument();
+  });
+
   it('expands failed to its reasons + sanitized messages', () => {
     const report = appliedReport({
       outcome: 'partial_failed_rolled_back',

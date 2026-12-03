@@ -1133,6 +1133,25 @@ class RestoreReport(BaseModel):
         ),
     )
 
+    # Archived logos that had candidate destination logos but no single
+    # unambiguous one (bead …-5j4sd): several destination logos, or several
+    # archived logos, shared the name or filename. Each was NOT bound to a
+    # guessed destination logo; it took the normal miss path instead (uploaded,
+    # re-created by URL, or reported), so its own outcome is counted where that
+    # path counts it. INFORMATIONAL and deliberately NOT a member of
+    # DELIVERY_SHORTFALL_FIELDS: nothing was lost by declining to guess.
+    # Counted identically on a dry run and an apply. Written only by
+    # :meth:`record_logo_ambiguous_match`. ADDITIVE optional — no
+    # CONTRACT_VERSION bump.
+    logos_ambiguous_match: int = Field(
+        default=0,
+        description=(
+            "Archived logos not matched to an existing destination logo because "
+            "several logos shared their name or filename. Informational; each "
+            "was treated as new rather than bound to a guess."
+        ),
+    )
+
     # Entities the run was asked to deliver and did not, because a dependency
     # they need is not on the destination (bead …-4mkoe). A DELIVERY_SHORTFALL
     # member; the reasoning for its membership is on the declaration above.
@@ -1643,6 +1662,17 @@ class RestoreReport(BaseModel):
             )
         )
         self.logos_source_unavailable += 1
+
+    def record_logo_ambiguous_match(self) -> None:
+        """Count ONE archived logo the match declined to guess (bead …-5j4sd).
+
+        Called by :func:`dbas.importers.logos.import_logos` when
+        :func:`~dbas.importers.logos.plan_logo_matches` finds candidates but no
+        unambiguous one, in a dry run and an apply alike. Touches nothing else:
+        the logo's real outcome (created, failed, source unavailable) is
+        recorded by the path it then takes.
+        """
+        self.logos_ambiguous_match += 1
 
     def logo_source_unavailable_ids(self) -> set[int]:
         """Archive logo ids recorded by :meth:`record_logo_source_unavailable`.

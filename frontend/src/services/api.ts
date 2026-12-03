@@ -4705,6 +4705,14 @@ export interface RestoreReport {
    */
   logos_source_unavailable?: number;
   /**
+   * Archived logos not matched to an existing destination logo because several
+   * logos shared their name or filename (bead 5j4sd). INFORMATIONAL: each was
+   * treated as new (uploaded, re-created by URL or reported) instead of being
+   * bound to a guessed image; never drives the red banner or the outcome. May be
+   * absent on older reports.
+   */
+  logos_ambiguous_match?: number;
+  /**
    * Count of entities restored WITHOUT their credential because the artifact was
    * redacted (bead 6pilh). A post-restore action item, not a failure — the
    * outcome can still be `success` while these accounts authenticate nowhere.

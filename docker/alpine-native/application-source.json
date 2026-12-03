@@ -918,7 +918,7 @@
     {
       "executable": false,
       "path": "backend/dbas/importers/logos.py",
-      "sha256": "ca5098e3ba0d9451d261dd1b2967fdae42bfef79eb04f28939b61a7e12c5494a",
+      "sha256": "4d036c56ff9f49676a6ce00c58aa9b5fc54651d543a47be6b57c30d3bfb5bc97",
       "type": "file"
     },
     {
@@ -960,7 +960,7 @@
     {
       "executable": false,
       "path": "backend/dbas/restore_contracts.py",
-      "sha256": "3f605109b86ac87443b10d0440a56c9b20e34453a9d9a214f08bcf5c5d1fc287",
+      "sha256": "2e6fb0dc9a0ecd854ed4a2d67bc35598adc68d10ac228677e994593f4b13a7cc",
       "type": "file"
     },
     {
@@ -1092,7 +1092,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "6c96104ad546d84f4d7b9b79fff99a6fc213df5c87a318d0baa705fea03e8c17",
+      "sha256": "97b516e0c8df401664be1257ef94c6cd3601e428adc7ee5f6de9537255b26803",
       "type": "file"
     },
     {
@@ -1242,7 +1242,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "6774c68f5158dacb3ae87a108dae8f7132969092a1fff9b5e75b6b300fa76008",
+      "sha256": "5f1afc10a90dc2f9a69fc241dd52238b35421167c03f9b2375ef15bcbf9018e0",
       "type": "file"
     },
     {
@@ -1710,7 +1710,7 @@
     {
       "executable": false,
       "path": "backend/tasks/dbas_restore.py",
-      "sha256": "83862bca261a21e0014e83e1d6bb4000c54346911127a05063325c206da234ae",
+      "sha256": "2b9a3c862c8520a73ec96e37c6a1541a00f9a5947827b4160d3d5b3574988cc6",
       "type": "file"
     },
     {
@@ -1728,7 +1728,7 @@
     {
       "executable": false,
       "path": "backend/tasks/dbas_sync_engine.py",
-      "sha256": "3c6ed8c4f8a54841d2c296ad4afb706e67bd38872446356286cb8e27d66dff09",
+      "sha256": "27889597d1b4c61c4bcaba71518e238aecb0eec8b328c8e96828d3488118666f",
       "type": "file"
     },
     {
@@ -1956,7 +1956,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "d9f476f523fc11495c8c9e9c3e89aa0564ead3d0d0926bfa953ff6c2e9da3fdb",
+      "sha256": "bcf29ece70a4c74f6ea149933c695a4c42021031cd7fce42be589aa8a1ae82e1",
       "type": "file"
     },
     {
@@ -3222,13 +3222,13 @@
     {
       "executable": false,
       "path": "frontend/src/components/RestoreCompleteSummary.test.tsx",
-      "sha256": "93a25118dbda30d3bfdf54dd8710b1b5ca7ac3f8d8dc743362d2cdac13b4136a",
+      "sha256": "27111884aac3241b395a0278f61795a339f4f98efc5858edaeddf51ed2e3ab75",
       "type": "file"
     },
     {
       "executable": false,
       "path": "frontend/src/components/RestoreCompleteSummary.tsx",
-      "sha256": "8741d415772f434d2ff07f751be80953eb8cda8d86c3b309c050d46a146d67da",
+      "sha256": "7f1292fa782293892c7e25aa4b1f7b17c2d054f89b3fcedb61b44164009b9361",
       "type": "file"
     },
     {
@@ -5772,7 +5772,7 @@
     {
       "executable": false,
       "path": "frontend/src/services/api.ts",
-      "sha256": "5c940289b68ea7438cd420e664dd4bf733a00a40b359fae51c4143a04ff6a3c4",
+      "sha256": "92ed71fde3c3f4e4aff7a67f3cabbf2c56c0a1ad9ada781bed5612822576a2b4",
       "type": "file"
     },
     {
@@ -9276,5 +9276,27 @@
     "previous_manifest_sha256": "012c165dbc1b70d2a65dacfd42abb339480fef601186f6c90806d172d1114670",
     "scope": "Opt-in push of stream health into Dispatcharr stream_stats (enhancedchannelmanager-2llmm, GH #1062): with Reflect stream stats to Dispatcharr on, ECM also merges alive and blank_detected (alive:false only when a stream failure finds the consecutive-failure count at or above the strike threshold and never for ECM or Dispatcharr side errors; change-only writes) in backend/stream_prober.py and backend/tasks/black_screen_scan.py and the setting description in frontend/src/components/tabs/SettingsTab.tsx; and an overall in-flight cap for Stream Probe and bulk probe (enhancedchannelmanager-0tse9, GH #1074 follow-up): PROBE_MAX_IN_FLIGHT=10 streams in probe admission at once with a per-account half-cap, a saturated-account fast path (pacing refusals keep the full wait) and local capacity checked before the account and live-status reads in backend/stream_prober.py. No migration. Changed and added inventoried files are listed explicitly; backend/tests is not inventoried.",
     "version": "0.18.2-0154"
+  },
+  "restore_logo_match_ambiguity_update": {
+    "added_files": [],
+    "base_commit": "fa7f9f90c049c74b7e4a7cd890fa425410534cd1",
+    "beads": [
+      "enhancedchannelmanager-5j4sd"
+    ],
+    "changed_files": {
+      "backend/dbas/importers/logos.py": "ca5098e3ba0d9451d261dd1b2967fdae42bfef79eb04f28939b61a7e12c5494a",
+      "backend/dbas/restore_contracts.py": "3f605109b86ac87443b10d0440a56c9b20e34453a9d9a214f08bcf5c5d1fc287",
+      "backend/main.py": "6c96104ad546d84f4d7b9b79fff99a6fc213df5c87a318d0baa705fea03e8c17",
+      "backend/routers/backup.py": "6774c68f5158dacb3ae87a108dae8f7132969092a1fff9b5e75b6b300fa76008",
+      "backend/tasks/dbas_restore.py": "83862bca261a21e0014e83e1d6bb4000c54346911127a05063325c206da234ae",
+      "backend/tasks/dbas_sync_engine.py": "3c6ed8c4f8a54841d2c296ad4afb706e67bd38872446356286cb8e27d66dff09",
+      "frontend/package.json": "d9f476f523fc11495c8c9e9c3e89aa0564ead3d0d0926bfa953ff6c2e9da3fdb",
+      "frontend/src/components/RestoreCompleteSummary.test.tsx": "93a25118dbda30d3bfdf54dd8710b1b5ca7ac3f8d8dc743362d2cdac13b4136a",
+      "frontend/src/components/RestoreCompleteSummary.tsx": "8741d415772f434d2ff07f751be80953eb8cda8d86c3b309c050d46a146d67da",
+      "frontend/src/services/api.ts": "5c940289b68ea7438cd420e664dd4bf733a00a40b359fae51c4143a04ff6a3c4"
+    },
+    "previous_manifest_sha256": "5208cee921875b1adb6c209830eb40957ee49b4c00c5d6bdc82df13bbf38bcbb",
+    "scope": "DBAS restore and cross-instance sync match archived logos to existing destination logos with ordered rules (enhancedchannelmanager-5j4sd): id map, identical URL, identical /data path with compatible name, earlier ECM upload, name plus filename, then unique name or filename; ambiguous matches are treated as new with an informational logos_ambiguous_match count, uploads never reuse an existing filename, later runs recognise ECM own uploads, and sync records carry source URLs (backend/dbas/importers/logos.py, backend/dbas/restore_contracts.py, backend/tasks/dbas_restore.py, backend/tasks/dbas_sync_engine.py); RestoreCompleteSummary.tsx and api.ts surface the new count. No migration. Changed and added inventoried files are listed explicitly; backend/tests is not inventoried.",
+    "version": "0.18.2-0155"
   }
 }

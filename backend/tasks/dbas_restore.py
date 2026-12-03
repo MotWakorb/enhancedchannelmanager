@@ -826,6 +826,17 @@ class DbasRestoreTask(TaskScheduler):
             "%d logo(s) would not be re-created: the source Dispatcharr cannot "
             "serve their image either",
         ),
+        # Bead …-5j4sd. INFORMATIONAL, not a loss and not a member of
+        # DELIVERY_SHORTFALL_FIELDS: several existing logos shared these logos'
+        # name or filename, so the restore treated each as new instead of
+        # binding its channels to a guessed image.
+        (
+            "logos_ambiguous_match",
+            "%d logo(s) not matched to an existing logo: several share their "
+            "name or filename, so they were treated as new",
+            "%d logo(s) would not be matched to an existing logo: several share "
+            "their name or filename, so they would be treated as new",
+        ),
         (
             "epg_links_unrestored",
             "%d channel(s) restored without an EPG link",
