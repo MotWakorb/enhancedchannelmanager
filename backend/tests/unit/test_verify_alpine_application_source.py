@@ -108,7 +108,7 @@ def test_real_recorded_application_map_retains_date_and_container_adaptations(
     manifest = verifier.load_manifest(
         ROOT / "docker/alpine-native/application-source.json"
     )
-    assert len(manifest["files"]) == 1178
+    assert len(manifest["files"]) == 1180
     assert (
         manifest["baseline_application_commit"]
         == "06cc4bf5a1b9eb1f6ef29f617513d237cda2f531"
@@ -369,6 +369,67 @@ PROBE_ACCURACY_AND_MUTEX_CHANGED_FILES = frozenset(
 )
 
 
+NESTED_PARAMS_ADDED_FILES = frozenset(
+    {
+        "backend/channel_pipeline_action_shape.py",
+        "mcp-server/tests/test_gh1055_nested_action_params.py",
+    }
+)
+
+NESTED_PARAMS_CHANGED_FILES = frozenset(
+    {
+        *VERSION_TOUCHPOINTS,
+        "backend/channel_pipeline_rule_analyzer.py",
+        "backend/channel_pipeline_schema.py",
+        "backend/models.py",
+        "backend/regex_lint.py",
+        "backend/routers/channel_pipeline.py",
+        "mcp-server/tools/channel_pipeline.py",
+    }
+)
+
+
+def _before_nested_params(manifest):
+    key = "channel_pipeline_nested_params_update"
+    update = manifest[key]
+    assert update["base_commit"] == "f478faca6fab21e37d1442967a5bb89f3bd9bc82"
+    assert update["beads"] == ["enhancedchannelmanager-7f1v1"]
+    assert update["version"] == "0.18.2-0150"
+    assert update["previous_manifest_sha256"] == (
+        "86547b3ab524dbcb71749707fb2f3d5cfebc6e20fbec711e0d8f7a9ef8e56859"
+    )
+    assert set(update["added_files"]) == NESTED_PARAMS_ADDED_FILES
+    assert set(update["changed_files"]) == NESTED_PARAMS_CHANGED_FILES
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        if row["path"] in update["added_files"]:
+            continue
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1178
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_nested_params_update_preserves_exact_prior_manifest(verifier):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_nested_params(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert (
+        result["channel_pipeline_nested_params_update"]
+        == manifest["channel_pipeline_nested_params_update"]
+    )
+
+
 M3U_DIGEST_INCLUDE_ADDED_FILES = frozenset(
     {
         "backend/alembic/versions/20261203_1200_0063_m3u_digest_include_patterns.py",
@@ -395,6 +456,7 @@ M3U_DIGEST_INCLUDE_CHANGED_FILES = frozenset(
 
 
 def _before_m3u_digest_include(manifest):
+    manifest = _before_nested_params(manifest)
     key = "m3u_digest_include_patterns_update"
     update = manifest[key]
     assert update["base_commit"] == "cb7bff6de9b70956670e9cb2d581e75cdfb1800a"
