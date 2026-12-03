@@ -150,7 +150,7 @@ Each such destination gets one document per digest, separate from the 30-second 
 | `since` | Start of the period the digest covers, UTC |
 | `is_test` | `true` for **Send Test Digest** with no changes to report; the counts are then 0 and the lists empty |
 | `detailed` | The digest's **Show detailed list** setting. When it is off, `changes` is empty |
-| `change_count`, `account_count` | Changes and M3U accounts in the digest, after its content filters and exclude patterns |
+| `change_count`, `account_count` | Changes and M3U accounts in the digest, after its content filters and its include and exclude patterns |
 | `totals` | Groups added and removed (one per change), and streams added and removed (the changes' counts), over every change |
 | `accounts` | The same counts per M3U account, by account id; at most 50, with `accounts_omitted` counting the rest |
 | `changes` | The newest changes, at most 100, with `changes_omitted` counting the rest. `change_type` is `group_added`, `group_removed`, `streams_added` or `streams_removed`. `stream_names` holds at most 5 names, with `stream_names_omitted` counting the rest |

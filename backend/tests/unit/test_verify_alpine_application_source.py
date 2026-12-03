@@ -108,7 +108,7 @@ def test_real_recorded_application_map_retains_date_and_container_adaptations(
     manifest = verifier.load_manifest(
         ROOT / "docker/alpine-native/application-source.json"
     )
-    assert len(manifest["files"]) == 1175
+    assert len(manifest["files"]) == 1178
     assert (
         manifest["baseline_application_commit"]
         == "06cc4bf5a1b9eb1f6ef29f617513d237cda2f531"
@@ -369,6 +369,72 @@ PROBE_ACCURACY_AND_MUTEX_CHANGED_FILES = frozenset(
 )
 
 
+M3U_DIGEST_INCLUDE_ADDED_FILES = frozenset(
+    {
+        "backend/alembic/versions/20261203_1200_0063_m3u_digest_include_patterns.py",
+        "frontend/src/components/settings/DigestPatternList.tsx",
+        "mcp-server/tests/test_w17a3_digest_include_patterns.py",
+    }
+)
+
+M3U_DIGEST_INCLUDE_CHANGED_FILES = frozenset(
+    {
+        *VERSION_TOUCHPOINTS,
+        "backend/models.py",
+        "backend/routers/m3u_digest.py",
+        "backend/tasks/m3u_digest.py",
+        "frontend/src/components/tabs/SettingsTab.digest.test.tsx",
+        "frontend/src/components/tabs/SettingsTab.digestError.test.tsx",
+        "frontend/src/components/tabs/SettingsTab.sectionRail.test.tsx",
+        "frontend/src/components/tabs/SettingsTab.tsx",
+        "frontend/src/types/index.ts",
+        "mcp-server/_endpoint_contracts.py",
+        "mcp-server/tools/m3u.py",
+    }
+)
+
+
+def _before_m3u_digest_include(manifest):
+    key = "m3u_digest_include_patterns_update"
+    update = manifest[key]
+    assert update["base_commit"] == "cb7bff6de9b70956670e9cb2d581e75cdfb1800a"
+    assert update["beads"] == ["enhancedchannelmanager-w17a3"]
+    assert update["version"] == "0.18.2-0149"
+    assert update["previous_manifest_sha256"] == (
+        "d216cb70d59d4a7946ef638b7d193e1489ed4663f23b5ae6f02a47604c31a45c"
+    )
+    assert set(update["added_files"]) == M3U_DIGEST_INCLUDE_ADDED_FILES
+    assert set(update["changed_files"]) == M3U_DIGEST_INCLUDE_CHANGED_FILES
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        if row["path"] in update["added_files"]:
+            continue
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1175
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_m3u_digest_include_update_preserves_exact_prior_manifest(verifier):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_m3u_digest_include(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert (
+        result["m3u_digest_include_patterns_update"]
+        == manifest["m3u_digest_include_patterns_update"]
+    )
+
+
 BLACK_SCREEN_FANOUT_ADDED_FILES = frozenset()
 
 BLACK_SCREEN_FANOUT_CHANGED_FILES = frozenset(
@@ -381,6 +447,7 @@ BLACK_SCREEN_FANOUT_CHANGED_FILES = frozenset(
 
 
 def _before_black_screen_fanout(manifest):
+    manifest = _before_m3u_digest_include(manifest)
     key = "black_screen_scan_bounded_fanout_update"
     update = manifest[key]
     assert update["base_commit"] == "7207b0512809aadc9f27baaf7b26c6efda333451"

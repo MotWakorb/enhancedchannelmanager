@@ -337,6 +337,9 @@ config owns ports 42871/42872 and a temporary SQLite database. It runs the built
 React app against production Changes routes, while intercepting unrelated app
 and upstream APIs. It covers provider identity, reload persistence, bulk search,
 external API edits followed by Refresh, all-excluded feedback and clearing.
+The same lane also runs `e2e/m3u-digest-include-patterns.spec.ts` (GH #1069):
+M3U Digest include patterns saved through the production digest settings route,
+shown again after a reload, and an invalid pattern refused by that route.
 The backend's auth matrix and MCP tool contracts have separate pytest coverage;
 this browser lane uses auth-disabled private state and does not exercise a
 deployed sidecar. The spec is excluded from the normal live-server lane.

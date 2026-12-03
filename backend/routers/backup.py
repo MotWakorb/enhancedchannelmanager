@@ -146,7 +146,7 @@ LEGACY_RESTORE_DIRS = ["uploads/logos", "tls", "m3u_uploads"]
 # scripts/check_version_consistency.py that used to fail the PR on divergence
 # were removed. Do NOT rename it, change its shape, or repurpose it. It is an INFORMATIONAL human-readable string ("which
 # ECM build produced this artifact") — it is NOT a compatibility gate.
-APP_VERSION = "0.18.2-0148"
+APP_VERSION = "0.18.2-0149"
 
 # DBAS backup-artifact schema version (ADR-008 D1 / ADR-012 D1). This is a
 # DEDICATED, MONOTONIC INTEGER that is DISTINCT from the human-readable
@@ -467,7 +467,7 @@ _STANDARD_ARTIFACT_EXCLUDED: dict[str, str] = {
     # (d) Personal data of people who are not the operator.
     "m3u_digest_settings": (
         "email_recipients is a JSON list of personal email addresses. The rest of "
-        "the table is a handful of toggles and two pattern lists, which is a "
+        "the table is a handful of toggles and four pattern lists, which is a "
         "cheaper thing to re-enter than a leak is to undo. Whole-table decisions "
         "only — a per-column carve-out here would rebuild the denylist this "
         "allowlist replaced."

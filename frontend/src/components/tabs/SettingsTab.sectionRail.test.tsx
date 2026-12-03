@@ -162,6 +162,8 @@ describe('Settings section rail — complete from first paint (bead b32co)', () 
       ['Frequency', 'settings-m3u-digest-section-frequency'],
       ['Content Filters', 'settings-m3u-digest-section-content-filters'],
       ['Account Filter', 'settings-m3u-digest-section-account-filter'],
+      // GH #1069 (bead w17a3): include scoping sits before the exclusions.
+      ['Include Patterns', 'settings-m3u-digest-section-include-patterns'],
       ['Exclude Patterns', 'settings-m3u-digest-section-exclude-patterns'],
       ['Email Recipients', 'settings-m3u-digest-section-email-recipients'],
       ['Discord Notification', 'settings-m3u-digest-section-discord-notification'],

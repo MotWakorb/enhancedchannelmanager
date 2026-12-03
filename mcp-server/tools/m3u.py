@@ -607,6 +607,14 @@ def register(mcp: FastMCP):
             exclude_streams = s.get("exclude_stream_patterns") or []
             if exclude_streams:
                 lines.append(f"  Exclude stream patterns: {', '.join(exclude_streams)}")
+            include_groups = s.get("include_group_patterns") or []
+            include_streams = s.get("include_stream_patterns") or []
+            if include_groups:
+                lines.append(f"  Include group patterns: {', '.join(include_groups)}")
+            if include_streams:
+                lines.append(f"  Include stream patterns: {', '.join(include_streams)}")
+            if not include_groups and not include_streams:
+                lines.append("  Include patterns: none (every group and stream is in scope)")
             last_digest = s.get("last_digest_at")
             lines.append(f"  Last digest sent: {last_digest or 'never'}")
 
@@ -629,6 +637,8 @@ def register(mcp: FastMCP):
         exclude_stream_patterns: list[str] | None = None,
         account_ids: list[int] | None = None,
         send_to_webhook: bool | None = None,
+        include_group_patterns: list[str] | None = None,
+        include_stream_patterns: list[str] | None = None,
     ) -> str:
         """Update M3U digest email/Discord/webhook notification settings.
 
@@ -663,6 +673,17 @@ def register(mcp: FastMCP):
                 webhook alert method that takes Info alerts in the M3U
                 refreshes category, as an ecm.alert.v1 document with
                 category m3u_digest. Off by default.
+            include_group_patterns: Full replacement list of regex patterns
+                (case-insensitive) that scope the digest to matching groups
+                (GH #1069). Empty list = no group include scoping.
+            include_stream_patterns: Full replacement list of regex patterns
+                (case-insensitive) that scope the digest to matching stream
+                names in streams added/removed changes. When either include
+                list is non-empty, a change is reported only if its group
+                matches a group include pattern (whole change kept) or some
+                of its stream names match a stream include pattern (only
+                those names kept). Exclude patterns then still apply, so an
+                exclusion always wins.
         """
         payload: dict = {}
         if enabled is not None:
@@ -687,6 +708,10 @@ def register(mcp: FastMCP):
             payload["exclude_group_patterns"] = exclude_group_patterns
         if exclude_stream_patterns is not None:
             payload["exclude_stream_patterns"] = exclude_stream_patterns
+        if include_group_patterns is not None:
+            payload["include_group_patterns"] = include_group_patterns
+        if include_stream_patterns is not None:
+            payload["include_stream_patterns"] = include_stream_patterns
         if account_ids is not None:
             payload["account_ids"] = account_ids
 
@@ -700,6 +725,8 @@ def register(mcp: FastMCP):
                 return "M3U digest settings updated."
             recipients = s.get("email_recipients") or []
             account_filter = s.get("account_ids") or []
+            include_groups = s.get("include_group_patterns") or []
+            include_streams = s.get("include_stream_patterns") or []
             return (
                 "M3U digest settings updated: "
                 f"enabled={s.get('enabled', False)}, "
@@ -707,7 +734,9 @@ def register(mcp: FastMCP):
                 f"recipients={', '.join(recipients) if recipients else 'none'}, "
                 f"Discord={s.get('send_to_discord', False)}, "
                 f"webhook={s.get('send_to_webhook', False)}, "
-                f"account filter={', '.join(str(a) for a in account_filter) if account_filter else 'all accounts'}"
+                f"account filter={', '.join(str(a) for a in account_filter) if account_filter else 'all accounts'}, "
+                f"include groups={', '.join(include_groups) if include_groups else 'none'}, "
+                f"include streams={', '.join(include_streams) if include_streams else 'none'}"
             )
         except Exception as e:
             logger.error("[MCP] update_m3u_digest_settings failed: %s", e)

@@ -3,7 +3,7 @@ import verification from './playwright.verification.config'
 
 export default defineConfig({
   ...verification,
-  testMatch: ['m3u-change-exclusions.spec.ts'],
+  testMatch: ['m3u-change-exclusions.spec.ts', 'm3u-digest-include-patterns.spec.ts'],
   webServer: [
     verification.webServer as NonNullable<typeof verification.webServer> & { command: string },
     {

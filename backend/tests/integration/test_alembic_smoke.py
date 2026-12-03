@@ -1893,6 +1893,16 @@ class TestSmartBootstrapFastPath:
                     conn.execute(text(
                         f"ALTER TABLE stream_stats ADD COLUMN {column_ddl}"
                     ))
+                # 0063 (enhancedchannelmanager-w17a3, GH #1069): M3U digest
+                # include patterns, two nullable JSON-text columns.
+                conn.execute(text(
+                    "ALTER TABLE m3u_digest_settings "
+                    "ADD COLUMN include_group_patterns TEXT"
+                ))
+                conn.execute(text(
+                    "ALTER TABLE m3u_digest_settings "
+                    "ADD COLUMN include_stream_patterns TEXT"
+                ))
 
             # Sanity: alembic_version is still at 0005 (create_all does not
             # touch the version row), but every model table is now present.

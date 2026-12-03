@@ -31,6 +31,45 @@ with scheduled-task alerts.
 qualifying changes occur. Click **Send Test Digest** to verify delivery
 immediately without waiting for the schedule.
 
+### Report only the groups or streams you care about
+
+Use this when you want the digest to cover only a handful of groups or
+streams, rather than listing everything you don't want.
+
+1. Go to **Settings → M3U Digest**.
+2. Under **Include Patterns**, add regex patterns (case-insensitive):
+   - **Group Include Patterns** for the groups to report, for example
+     `^Sports` for every group whose name starts with Sports, or
+     `^(News|Weather)$` for exactly those two groups.
+   - **Stream Include Patterns** for stream names to report in any group,
+     for example `ESPN` or `Premier League`.
+3. Save.
+
+**Result:** Future digests report only changes that match an include
+pattern:
+
+- A change in a group that matches a **group** include pattern is reported
+  in full: group added or removed, and every stream added to or removed
+  from that group.
+- A streams added or removed change in any other group is reported only if
+  some of its stream names match a **stream** include pattern, and then
+  only those streams are listed and counted.
+- Everything else is left out, including group added and removed changes
+  for groups that match no group include pattern.
+
+**Exclude Patterns** still apply afterwards and always win, so you can
+include `^Sports` and still exclude `PPV`. With both include lists empty,
+every group and stream is in scope, as before. The minimum-changes
+threshold counts the changes left after these patterns. The email, Discord
+and webhook copies all report the same changes. The **M3U Changes** page
+and the change history are not affected.
+
+Patterns are checked when you save, with the same rules as exclude
+patterns: at most 500 characters, and the pattern must be valid. Each
+match has a short time limit; a pattern that runs out of time on a name
+counts as not matching that name, so it can only leave things out of the
+digest, never add them, and ECM logs a `[SAFE_REGEX]` warning.
+
 ### Keep noisy groups or streams out of the digest
 
 1. Go to **Settings → M3U Digest**.
@@ -43,7 +82,8 @@ immediately without waiting for the schedule.
 **Result:** Changes in matching groups or streams are omitted from future
 digests. Change history is still logged for every account regardless of
 this setting. Exclude patterns only scope what gets emailed or posted to
-Discord.
+Discord or a webhook. They are applied after any include patterns, and an
+exclusion always wins.
 
 ### Scope the digest to specific M3U accounts
 

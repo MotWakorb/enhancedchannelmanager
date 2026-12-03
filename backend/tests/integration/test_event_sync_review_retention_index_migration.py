@@ -87,6 +87,13 @@ def test_migration_0052_adds_and_round_trips_retention_index(tmp_path):
             conn.execute(text(
                 "ALTER TABLE m3u_digest_settings ADD COLUMN send_to_webhook BOOLEAN NOT NULL DEFAULT 0"
             ))
+            # 0063 (w17a3, GH #1069): M3U digest include patterns.
+            conn.execute(text(
+                "ALTER TABLE m3u_digest_settings ADD COLUMN include_group_patterns TEXT"
+            ))
+            conn.execute(text(
+                "ALTER TABLE m3u_digest_settings ADD COLUMN include_stream_patterns TEXT"
+            ))
             conn.execute(text(
                 "CREATE TABLE epg_event_probe_claims ("
                 "trigger_key VARCHAR(1000) NOT NULL PRIMARY KEY, "
