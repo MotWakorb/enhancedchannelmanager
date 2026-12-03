@@ -1204,7 +1204,7 @@ export type SortCriterion = 'resolution' | 'bitrate' | 'framerate' | 'video_code
 export type SortEnabledMap = Record<SortCriterion, boolean>;
 
 // Deprioritized stream categories for ordering within the "failed" group
-export type FailedStreamCategory = 'failed' | 'black_screen' | 'low_fps' | 'low_bitrate' | 'unstable';
+export type FailedStreamCategory = 'failed' | 'black_screen' | 'low_fps' | 'low_bitrate' | 'unstable' | 'stalled';
 
 export type StreamSortStrategy = 'priority' | 'points';
 export type StreamSortPointCriterion = SortCriterion | FailedStreamCategory;
@@ -1302,6 +1302,7 @@ export interface SettingsResponse {
   playback_reconnect_threshold?: number;
   playback_start_failure_threshold?: number;
   deprioritize_unstable?: boolean;
+  deprioritize_stalled?: boolean;  // GH-1056: streams whose bitrate sample stalled
   deprioritize_failed_streams: boolean;  // When enabled, failed/timeout/pending streams sort to bottom
   deprioritize_black_screen: boolean;  // When disabled, black screen streams sort by quality stats
   deprioritize_low_fps: boolean;  // When disabled, low FPS streams sort by quality stats
@@ -1483,6 +1484,7 @@ export async function saveSettings(settings: {
   playback_reconnect_threshold?: number;
   playback_start_failure_threshold?: number;
   deprioritize_unstable?: boolean;
+  deprioritize_stalled?: boolean;  // Optional - deprioritize streams whose bitrate sample stalled, defaults to false
   deprioritize_failed_streams?: boolean;  // Optional - deprioritize failed/timeout/pending streams in sort, defaults to true
   deprioritize_black_screen?: boolean;  // Optional - deprioritize black screen streams, defaults to true
   deprioritize_low_fps?: boolean;  // Optional - deprioritize low FPS streams, defaults to true

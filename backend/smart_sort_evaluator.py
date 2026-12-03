@@ -30,16 +30,28 @@ _BOOLEAN_CRITERIA = {
     "low_fps": "low_fps",
     "low_bitrate": "low_bitrate",
     "unstable": "unstable",
+    "stalled": "stalled",
 }
 _STREAM_METADATA_CRITERIA = frozenset(
     {"m3u_priority", "custom_streams", "catchup"}
 )
-_DEFAULT_HEALTH_RANK = {"failed": 0, "black_screen": 1, "low_fps": 2, "low_bitrate": 3, "unstable": 4}
+# Default order of the Priority health categories (first = sorted higher
+# among deprioritized streams).
+DEFAULT_FAILED_STREAM_SORT_ORDER = (
+    "failed", "black_screen", "low_fps", "low_bitrate", "unstable", "stalled",
+)
+# Categories added after ``failed_stream_sort_order`` was first stored: a
+# saved order without one gets it appended, so it still has a rank.
+APPENDED_HEALTH_CATEGORIES = ("low_bitrate", "unstable", "stalled")
+_DEFAULT_HEALTH_RANK = {
+    category: index for index, category in enumerate(DEFAULT_FAILED_STREAM_SORT_ORDER)
+}
 _HEALTH_REASON_LABELS = {
     "black_screen": "black screen",
     "low_fps": "low FPS",
     "low_bitrate": "low bitrate",
     "unstable": "unstable playback",
+    "stalled": "stalled during bitrate sample",
     "failed": "failed",
     "timeout": "timed out",
     "pending": "pending",
@@ -87,6 +99,14 @@ class StreamFacts:
     low_fps: bool | None = None
     low_bitrate: bool | None = None
     unstable: bool | None = None
+    # The probe's bitrate sample stalled (StreamStats.is_stalled, GH-1056).
+    stalled: bool | None = None
+
+
+def append_health_categories(order: Iterable[str]) -> list[str]:
+    """``order`` with every category in APPENDED_HEALTH_CATEGORIES it lacks."""
+    order = list(order)
+    return order + [category for category in APPENDED_HEALTH_CATEGORIES if category not in order]
 
 
 @dataclass(frozen=True)
@@ -194,12 +214,19 @@ def health_deprioritization_category(
     deprioritize_low_fps: bool,
     deprioritize_low_bitrate: bool = False,
     deprioritize_unstable: bool = False,
+    deprioritize_stalled: bool = False,
 ) -> str | None:
-    """Return the canonical Priority health category used before criteria."""
+    """Return the canonical Priority health category used before criteria.
+
+    A stall is checked right after a failed probe: a stream whose delivery
+    stopped is the stronger verdict on a stream that also reads low quality.
+    """
     if strategy != "priority" or not deprioritize_failed:
         return None
     if facts.failed is True or not facts.probe_stats_available:
         return "failed"
+    if deprioritize_stalled and facts.stalled is True:
+        return "stalled"
     if deprioritize_black_screen and facts.black_screen is True:
         return "black_screen"
     if deprioritize_low_fps and facts.low_fps is True:
@@ -242,6 +269,7 @@ def _health_bucket(
     deprioritize_low_fps: bool,
     deprioritize_low_bitrate: bool,
     deprioritize_unstable: bool,
+    deprioritize_stalled: bool,
 ) -> int | None:
     category = health_deprioritization_category(
         facts,
@@ -251,6 +279,7 @@ def _health_bucket(
         deprioritize_low_fps=deprioritize_low_fps,
         deprioritize_low_bitrate=deprioritize_low_bitrate,
         deprioritize_unstable=deprioritize_unstable,
+        deprioritize_stalled=deprioritize_stalled,
     )
     if category is None:
         return None
@@ -293,6 +322,7 @@ def _priority_sort_key(
     deprioritize_low_fps: bool,
     deprioritize_low_bitrate: bool,
     deprioritize_unstable: bool,
+    deprioritize_stalled: bool,
 ) -> tuple:
     """Build the lexicographic health-then-criteria key (ties broken by caller)."""
     bucket = _health_bucket(
@@ -303,6 +333,7 @@ def _priority_sort_key(
         deprioritize_low_fps=deprioritize_low_fps,
         deprioritize_low_bitrate=deprioritize_low_bitrate,
         deprioritize_unstable=deprioritize_unstable,
+        deprioritize_stalled=deprioritize_stalled,
     )
     include_probe_facts = facts.probe_succeeded or bucket is not None
     criterion_key = tuple(
@@ -327,6 +358,7 @@ def sort_streams_by_priority(
     deprioritize_low_fps: bool = True,
     deprioritize_low_bitrate: bool = False,
     deprioritize_unstable: bool = False,
+    deprioritize_stalled: bool = False,
     failed_stream_sort_order: Iterable[str] | None = None,
     current_order: Iterable[int] | None = None,
 ) -> list[int]:
@@ -337,14 +369,11 @@ def sort_streams_by_priority(
     streams = list(streams)
     tie_key = _current_order_tie_key(streams, current_order)
     criteria = tuple(criteria)
-    fail_order = (
-        list(failed_stream_sort_order)
+    fail_order = append_health_categories(
+        failed_stream_sort_order
         if failed_stream_sort_order is not None
-        else ["failed", "black_screen", "low_fps", "low_bitrate", "unstable"]
+        else DEFAULT_FAILED_STREAM_SORT_ORDER
     )
-    for category in ("low_bitrate", "unstable"):
-        if category not in fail_order:
-            fail_order.append(category)
     failed_rank = {category: index for index, category in enumerate(fail_order)}
     return [
         facts.stream_id
@@ -359,6 +388,7 @@ def sort_streams_by_priority(
                 deprioritize_low_fps=deprioritize_low_fps,
                 deprioritize_low_bitrate=deprioritize_low_bitrate,
                 deprioritize_unstable=deprioritize_unstable,
+                deprioritize_stalled=deprioritize_stalled,
             )
             + tie_key(facts),
         )
@@ -459,6 +489,7 @@ def sort_streams(
     deprioritize_low_fps: bool = True,
     deprioritize_low_bitrate: bool = False,
     deprioritize_unstable: bool = False,
+    deprioritize_stalled: bool = False,
     failed_stream_sort_order: Iterable[str] | None = None,
     current_order: Iterable[int] | None = None,
 ) -> list[int]:
@@ -480,6 +511,7 @@ def sort_streams(
             deprioritize_low_fps=deprioritize_low_fps,
             deprioritize_low_bitrate=deprioritize_low_bitrate,
             deprioritize_unstable=deprioritize_unstable,
+            deprioritize_stalled=deprioritize_stalled,
             failed_stream_sort_order=failed_stream_sort_order,
             current_order=current_order,
         )

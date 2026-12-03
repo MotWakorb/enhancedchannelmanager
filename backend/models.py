@@ -338,6 +338,10 @@ class StreamStats(Base):
     last_playback_probed = Column(DateTime, nullable=True)
     # NULL while unclassified: below the minimum exposure and below the start-failure threshold.
     is_unstable = Column(Boolean, nullable=True, default=None)
+    # GH-1056: the last bitrate sample stalled (a player started at the first
+    # byte would have run out of media during it). Kept when a later bitrate
+    # request fails; a failed or timed-out probe leaves it as it was.
+    is_stalled = Column(Boolean, default=False, server_default=sa_text("0"), nullable=False)
 
     __table_args__ = (
         Index("idx_stream_stats_stream_id", stream_id),
@@ -375,6 +379,7 @@ class StreamStats(Base):
             "playback_start_failures": self.playback_start_failures or 0,
             "last_playback_probed": self.last_playback_probed.isoformat() + "Z" if self.last_playback_probed else None,
             "is_unstable": self.is_unstable,
+            "is_stalled": self.is_stalled or False,
         }
 
     def __repr__(self):

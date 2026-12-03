@@ -436,7 +436,8 @@ class SettingsRequest(BaseModel):
     deprioritize_failed_streams: bool = True  # When enabled, failed/timeout/pending streams sort to bottom
     deprioritize_black_screen: bool = True  # When disabled, black screen streams sort by quality stats
     deprioritize_low_fps: bool = True  # When disabled, low FPS streams sort by quality stats
-    failed_stream_sort_order: list[str] = ["failed", "black_screen", "low_fps", "low_bitrate", "unstable"]  # Order of deprioritized categories (first = sorted higher)
+    deprioritize_stalled: bool = False  # GH-1056: streams whose bitrate sample stalled
+    failed_stream_sort_order: list[str] = ["failed", "black_screen", "low_fps", "low_bitrate", "unstable", "stalled"]  # Order of deprioritized categories (first = sorted higher)
     strike_threshold: int = 3  # Consecutive failures before flagging stream (0 = disabled)
     normalization_settings: Optional[NormalizationSettings] = None  # User-configurable normalization tags
     normalize_on_channel_create: bool = False  # Default state for normalization toggle when creating channels
@@ -591,6 +592,7 @@ class SettingsResponse(BaseModel):
     deprioritize_failed_streams: bool  # When enabled, failed/timeout/pending streams sort to bottom
     deprioritize_black_screen: bool = True  # When disabled, black screen streams sort by quality stats
     deprioritize_low_fps: bool = True  # When disabled, low FPS streams sort by quality stats
+    deprioritize_stalled: bool = False  # GH-1056: streams whose bitrate sample stalled
     failed_stream_sort_order: list[str]  # Order of deprioritized categories (first = sorted higher)
     strike_threshold: int  # Consecutive failures before flagging stream (0 = disabled)
     normalization_settings: NormalizationSettings  # User-configurable normalization tags
@@ -864,6 +866,7 @@ async def get_current_settings(
         deprioritize_failed_streams=settings.deprioritize_failed_streams,
         deprioritize_black_screen=settings.deprioritize_black_screen,
         deprioritize_low_fps=settings.deprioritize_low_fps,
+        deprioritize_stalled=settings.deprioritize_stalled,
         failed_stream_sort_order=settings.failed_stream_sort_order,
         strike_threshold=settings.strike_threshold,
         normalization_settings=NormalizationSettings(
@@ -1179,6 +1182,7 @@ async def update_settings(
         deprioritize_failed_streams=request.deprioritize_failed_streams,
         deprioritize_black_screen=request.deprioritize_black_screen,
         deprioritize_low_fps=request.deprioritize_low_fps,
+        deprioritize_stalled=(request.deprioritize_stalled if "deprioritize_stalled" in request.model_fields_set else current_settings.deprioritize_stalled),
         failed_stream_sort_order=(request.failed_stream_sort_order if "failed_stream_sort_order" in request.model_fields_set else current_settings.failed_stream_sort_order),
         strike_threshold=request.strike_threshold,
         # Convert normalization_settings from API format to backend format
@@ -1433,6 +1437,7 @@ async def update_settings(
             new_settings.failed_stream_sort_order != current_settings.failed_stream_sort_order or
             new_settings.deprioritize_low_bitrate != current_settings.deprioritize_low_bitrate or
             new_settings.deprioritize_unstable != current_settings.deprioritize_unstable or
+            new_settings.deprioritize_stalled != current_settings.deprioritize_stalled or
             new_settings.deprioritize_black_screen != current_settings.deprioritize_black_screen or
             new_settings.deprioritize_low_fps != current_settings.deprioritize_low_fps):
         prober = get_prober()
@@ -1446,6 +1451,7 @@ async def update_settings(
                 deprioritize_low_fps=new_settings.deprioritize_low_fps,
                 deprioritize_low_bitrate=new_settings.deprioritize_low_bitrate,
                 deprioritize_unstable=new_settings.deprioritize_unstable,
+                deprioritize_stalled=new_settings.deprioritize_stalled,
                 stream_sort_strategy=new_settings.stream_sort_strategy,
                 stream_sort_point_rules=stream_sort_point_rules_for_evaluator(new_settings),
             )
@@ -2397,6 +2403,7 @@ async def _restart_background_services(settings: DispatcharrSettings) -> dict:
                 deprioritize_low_bitrate=settings.deprioritize_low_bitrate,
                 low_bitrate_threshold=settings.low_bitrate_threshold,
                 deprioritize_unstable=settings.deprioritize_unstable,
+                deprioritize_stalled=settings.deprioritize_stalled,
                 playback_reconnect_threshold=settings.playback_reconnect_threshold,
                 playback_start_failure_threshold=settings.playback_start_failure_threshold,
                 black_screen_detection_enabled=settings.black_screen_detection_enabled,

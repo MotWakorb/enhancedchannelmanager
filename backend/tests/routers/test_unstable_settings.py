@@ -37,7 +37,7 @@ async def test_settings_persist_live_apply_and_preserve_on_omit(async_client, tm
         assert body["playback_reconnect_threshold"] == 12.5
         assert body["playback_start_failure_threshold"] == 3
         assert body["deprioritize_unstable"] is True
-        assert body["failed_stream_sort_order"] == ["unstable", "failed", "black_screen", "low_fps", "low_bitrate"]
+        assert body["failed_stream_sort_order"] == ["unstable", "failed", "black_screen", "low_fps", "low_bitrate", "stalled"]
     finally:
         config.clear_settings_cache()
 

@@ -1779,6 +1779,7 @@ async def startup_event():
                 deprioritize_low_bitrate=settings.deprioritize_low_bitrate,
                 low_bitrate_threshold=settings.low_bitrate_threshold,
                 deprioritize_unstable=settings.deprioritize_unstable,
+                deprioritize_stalled=settings.deprioritize_stalled,
                 playback_reconnect_threshold=settings.playback_reconnect_threshold,
                 playback_start_failure_threshold=settings.playback_start_failure_threshold,
                 black_screen_detection_enabled=settings.black_screen_detection_enabled,

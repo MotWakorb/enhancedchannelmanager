@@ -1258,8 +1258,8 @@ Each `stream_sort_point_rules` entry has exactly four fields:
 
 | Field | Validation and normalization |
 | --- | --- |
-| `criterion` | One of the eight Priority criteria above, or the Points-only health criteria `failed`, `black_screen`, and `low_fps`. |
-| `operator` | `eq`, `ne`, `gt`, `gte`, `lt`, or `lte` for numeric and `video_codec` rules. Boolean criteria (`custom_streams`, `catchup`, and the three health criteria) accept only `eq`. Symbol aliases such as `>=` are evaluator internals and are rejected by the settings API. |
+| `criterion` | One of the eight Priority criteria above, or the Points-only health criteria `failed`, `black_screen`, `low_fps`, `low_bitrate`, `unstable`, and `stalled`. |
+| `operator` | `eq`, `ne`, `gt`, `gte`, `lt`, or `lte` for numeric and `video_codec` rules. Boolean criteria (`custom_streams`, `catchup`, and the six health criteria) accept only `eq`. Symbol aliases such as `>=` are evaluator internals and are rejected by the settings API. |
 | `value` | A finite JSON number for `resolution` (vertical pixels), `bitrate` (kbps), `framerate` (FPS), `m3u_priority` (unitless), and `audio_channels` (channel count); a case-insensitive supported codec name or alias for `video_codec`; or a JSON boolean for boolean criteria. Bitrate thresholds are converted from kbps to bps only when handed to the evaluator; persisted and returned values stay in kbps. Codec comparisons use the implemented rank `av1 > hevc/h265 > vp9 > h264/avc > vp8 > mpeg2video/mpeg2`, so aliases at one rank compare as equal. |
 | `points` | Signed JSON integer. All matching values are summed; the highest total sorts first. |
 
