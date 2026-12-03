@@ -814,6 +814,18 @@ class DbasRestoreTask(TaskScheduler):
             "%d logo(s) could not be reinstated",
             "%d logo(s) would not be reinstated",
         ),
+        # Bead …-v4bh6 (GH #1061). INFORMATIONAL, not a loss and not a member of
+        # DELIVERY_SHORTFALL_FIELDS: the source Dispatcharr cannot serve these
+        # logos either (a relative provider path, neither /data nor http(s)), so
+        # nothing was re-created and nothing was lost. Named so the count is
+        # visible; worded so it can never be read as "could not be reinstated".
+        (
+            "logos_source_unavailable",
+            "%d logo(s) not re-created: the source Dispatcharr cannot serve "
+            "their image either",
+            "%d logo(s) would not be re-created: the source Dispatcharr cannot "
+            "serve their image either",
+        ),
         (
             "epg_links_unrestored",
             "%d channel(s) restored without an EPG link",

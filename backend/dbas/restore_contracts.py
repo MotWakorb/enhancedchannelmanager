@@ -190,6 +190,16 @@ class SkipReason(str, Enum):
     # counting it would put a permanent non-zero beside every restore of an
     # archive older than its own recordings — bead …-15g1j's crying wolf.
     SCHEDULE_ALREADY_PAST = "schedule_already_past"
+    # A LOGO whose archived url is neither an absolute http(s) address nor a
+    # Dispatcharr ``/data`` path — typically a relative provider path copied
+    # verbatim from an EPG ``icon_url`` (bead …-v4bh6, GH #1061). The SOURCE
+    # Dispatcharr's cache endpoint 404s on it too, so there were no bytes to
+    # archive and nothing a restore could point at. NEVER A SHORTFALL, for the
+    # same reason as SCHEDULE_ALREADY_PAST: a replica missing an image the source
+    # could not serve has lost nothing (PO decision 2026-12-02). Written only by
+    # :meth:`RestoreReport.record_logo_source_unavailable`, which also keeps the
+    # informational aggregate :attr:`RestoreReport.logos_source_unavailable`.
+    LOGO_SOURCE_UNAVAILABLE = "logo_source_unavailable"
     # A required remap target is missing AND the run was asked to deliver it —
     # so the replica is missing something the operator selected. Its aggregate,
     # :attr:`RestoreReport.entities_blocked_by_dependency`, is a member of
@@ -1103,6 +1113,26 @@ class RestoreReport(BaseModel):
         description="Per-logo detail (id + name) for each unresolved logo (…-qhui4).",
     )
 
+    # Logos the SOURCE could not serve either (bead …-v4bh6, GH #1061): a url
+    # that is neither absolute http(s) nor a Dispatcharr ``/data`` path. Not
+    # re-created and NOT a logo miss — deliberately NOT a member of
+    # DELIVERY_SHORTFALL_FIELDS (PO decision 2026-12-02): the replica lacks
+    # nothing the source had. INFORMATIONAL, so the operator can see the number
+    # without it degrading the outcome or raising the red banner. The named
+    # drill-down is the LOGO category's ``skip_details`` rows carrying
+    # ``SkipReason.LOGO_SOURCE_UNAVAILABLE``; both are written by
+    # :meth:`record_logo_source_unavailable`, so they cannot disagree. Counted
+    # identically on a dry run and an apply. ADDITIVE optional — no
+    # CONTRACT_VERSION bump.
+    logos_source_unavailable: int = Field(
+        default=0,
+        description=(
+            "Archived logos whose source url Dispatcharr cannot serve (neither "
+            "absolute http(s) nor /data). Informational; not re-created and not "
+            "a logo miss."
+        ),
+    )
+
     # Entities the run was asked to deliver and did not, because a dependency
     # they need is not on the destination (bead …-4mkoe). A DELIVERY_SHORTFALL
     # member; the reasoning for its membership is on the declaration above.
@@ -1578,6 +1608,63 @@ class RestoreReport(BaseModel):
         if not faithful:
             self.entities_blocked_by_dependency += 1
         return reason
+
+    def record_logo_source_unavailable(
+        self,
+        *,
+        label: str,
+        source_export_id: int | None,
+        is_dry_run: bool,
+    ) -> None:
+        """Record ONE logo the source could not serve (bead …-v4bh6, GH #1061).
+
+        The one place that writes both the LOGO category's
+        ``LOGO_SOURCE_UNAVAILABLE`` skip row and the informational aggregate
+        :attr:`logos_source_unavailable`, so the count and its drill-down cannot
+        drift. Never touches :attr:`logo_misses`: the classification is
+        :func:`dbas.importers.logos.logo_source_kind`'s, and a logo it calls
+        unserveable is not a loss (PO decision 2026-12-02).
+
+        Args:
+            label: Operator-facing logo name. Never the url (a path is a leak class).
+            source_export_id: The archive logo id, if any.
+            is_dry_run: Whether this is a preview (counts ``would_skip``).
+        """
+        cat = self.category(EntityType.LOGO)
+        if is_dry_run:
+            cat.would_skip += 1
+        else:
+            cat.skipped += 1
+        cat.skip_details.append(
+            SkipDetail(
+                reason=SkipReason.LOGO_SOURCE_UNAVAILABLE,
+                label=label,
+                source_export_id=source_export_id,
+            )
+        )
+        self.logos_source_unavailable += 1
+
+    def logo_source_unavailable_ids(self) -> set[int]:
+        """Archive logo ids recorded by :meth:`record_logo_source_unavailable`.
+
+        Read by :func:`dbas.channel_reattach.reattach_channel_logos` so a channel
+        whose archived logo the source could not serve is not recorded as a logo
+        MISS by the reattach pass either. Derived from the skip rows rather than
+        kept as a parallel list, so it cannot disagree with them.
+        """
+        ids: set[int] = set()
+        for cat in self.categories:
+            if cat.entity_type != EntityType.LOGO:
+                continue
+            for detail in cat.skip_details:
+                source_id = detail.source_export_id
+                if (
+                    detail.reason == SkipReason.LOGO_SOURCE_UNAVAILABLE
+                    and isinstance(source_id, int)
+                    and not isinstance(source_id, bool)
+                ):
+                    ids.add(source_id)
+        return ids
 
     def record_credential_reentry(
         self,

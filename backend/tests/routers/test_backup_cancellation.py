@@ -81,7 +81,11 @@ async def test_logo_coroutine_cancel_preserves_valid_retention(producer, monkeyp
 
 
 async def _logos():
-    return [{"id": 17, "name": "fixture", "url": "/media/logos/fixture.png"}]
+    # A Dispatcharr-HOSTED shape, so the builder fetches it and the test can
+    # cancel mid-fetch. ``/media/...`` used to stand in for "hosted"; bead
+    # …-v4bh6 (GH #1061) made it what it really is on Dispatcharr — a url the
+    # cache endpoint 404s on, which is never fetched.
+    return [{"id": 17, "name": "fixture", "url": "/data/logos/fixture.png"}]
 
 
 @pytest.fixture

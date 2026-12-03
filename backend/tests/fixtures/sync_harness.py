@@ -294,6 +294,9 @@ class StatefulDispatcharrFake:
         # What ``fetch_logo_image`` serves for a HOSTED logo — a real 1x1 PNG,
         # the smallest thing the logos importer's post-decode validator accepts.
         self.hosted_logo_bytes: bytes = _PNG_BYTES
+        # Every ``fetch_logo_image`` call, so a test can pin that a logo shape
+        # the cache endpoint can only 404 on is never fetched (bead …-v4bh6).
+        self.logo_fetch_calls: list[int] = []
         # Every bulk_delete_logos invocation is recorded so tests can pin the
         # sync-path invariant: the destructive pre-step NEVER fires (ADR-013 S9).
         self.bulk_logo_delete_calls: list[list[int]] = []
@@ -854,8 +857,19 @@ class StatefulDispatcharrFake:
         time, at import time (D8). Modelling that read is what lets a test drive
         the real hosted path end to end instead of the ECM-local file path,
         which is the one shape the live defect never took.
+
+        Serves only the two URL shapes Dispatcharr's ``serve_local_or_remote_image``
+        serves (a ``/data`` path or an absolute ``http(s)`` address) and 404s
+        (``None``) on anything else, which is what a relative provider path
+        copied from an EPG ``icon_url`` gets on 0.33.0 (bead …-v4bh6, GH #1061).
+        Every call is recorded in :attr:`logo_fetch_calls`.
         """
-        if logo_id not in self.logos.rows:
+        self.logo_fetch_calls.append(logo_id)
+        row = self.logos.rows.get(logo_id)
+        if row is None:
+            return None
+        url = str(row.get("url") or "")
+        if not url.startswith("/data") and not url.lower().startswith(("http://", "https://")):
             return None
         return self.hosted_logo_bytes
 

@@ -169,6 +169,29 @@ describe('RestoreCompleteSummary — expandable reasons', () => {
     expect(within(details).queryByText('already_exists_identical')).not.toBeInTheDocument();
   });
 
+  it('labels a source-unavailable logo as an informational skip, not a failure (bead v4bh6)', () => {
+    const report = appliedReport({
+      logos_source_unavailable: 1,
+      categories: [
+        category({
+          entity_type: 'logo',
+          skipped: 1,
+          skip_details: [{ reason: 'logo_source_unavailable', label: 'Besiktas v Celtic' }],
+        }),
+      ],
+    });
+    render(<RestoreCompleteSummary report={report} />);
+    const row = screen.getByTestId('rcs-category-logo');
+    expect(within(row).queryByTestId('rcs-failure-toggle')).not.toBeInTheDocument();
+    fireEvent.click(within(row).getByTestId('rcs-skip-toggle'));
+    const details = within(row).getByTestId('rcs-skip-details');
+    expect(within(details).getByText('Besiktas v Celtic')).toBeInTheDocument();
+    expect(
+      within(details).getByText('Source logo unavailable (not served by Dispatcharr)'),
+    ).toBeInTheDocument();
+    expect(within(details).queryByText('logo_source_unavailable')).not.toBeInTheDocument();
+  });
+
   it('expands failed to its reasons + sanitized messages', () => {
     const report = appliedReport({
       outcome: 'partial_failed_rolled_back',

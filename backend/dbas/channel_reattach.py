@@ -537,6 +537,13 @@ async def reattach_channel_logos(
     # One miss ROW per archived logo, listing every channel it left without a
     # logo. The LogoMissDetail contract counts logos and names channels.
     missed: dict[int, list[LogoMissChannel]] = {}
+    # Logos the logos importer already classified "source unavailable" (bead
+    # …-v4bh6, GH #1061): the SOURCE could not serve them either, so they were
+    # deliberately not re-created. A channel pointing at one is left without a
+    # logo on the replica exactly as it effectively is on the source, and that
+    # is not a loss — recording it here would put back the miss (and the red
+    # banner, and the outcome downgrade) the importer just declined to record.
+    source_unavailable = report.logo_source_unavailable_ids()
 
     for archive_channel in archive_channels or []:
         source_logo_id = _as_int(archive_channel.get("logo_id"))
@@ -577,8 +584,11 @@ async def reattach_channel_logos(
             # A dry run records NO miss: the logos importer has not uploaded yet,
             # so an unresolved reference here is "not visible from a preview",
             # not "the operator lost this". Claiming otherwise is the dgnms
-            # defect. The channel simply stays out of the split.
-            if not is_dry_run:
+            # defect. The channel simply stays out of the split. A logo the
+            # source could not serve is not a miss on either run (…-v4bh6).
+            if not is_dry_run and not (
+                dest_logo_id is None and source_logo_id in source_unavailable
+            ):
                 missed.setdefault(source_logo_id, []).append(
                     LogoMissChannel(channel_id=dest_channel_id, name=label)
                 )

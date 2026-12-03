@@ -186,6 +186,10 @@ Causes of logo misses:
 
 To resolve: re-upload the missing logos manually in **Settings → Channels**, or re-run a channel EPG logo match if the EPG carries logos.
 
+### Logos reported as "Source logo unavailable"
+
+A logo whose URL is neither an absolute `http(s)` address nor a Dispatcharr `/data` path (for example a relative provider path copied from an EPG icon) has no image the source Dispatcharr could serve. See [Logos Dispatcharr cannot serve](backup-overview.md#logos-dispatcharr-cannot-serve). The restore doesn't recreate these logos, because a logo row whose image always fails to load is worse than no row. They aren't logo misses, so they don't raise the red banner or change the outcome. They appear in the **Logos** row as skipped, with the reason **Source logo unavailable (not served by Dispatcharr)**, and the restore summary line names the count. A channel that used one of these logos is restored without a logo. The dry run reports the same logos the same way.
+
 ---
 
 ## Next steps

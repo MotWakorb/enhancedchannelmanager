@@ -4558,7 +4558,16 @@ export type RestoreSkipReason =
    * programme that already aired has lost nothing. Render it as an ordinary
    * no-op, never as a problem.
    */
-  | 'schedule_already_past';
+  | 'schedule_already_past'
+  /**
+   * A logo whose source url Dispatcharr cannot serve: neither an absolute
+   * http(s) address nor a `/data` path, typically a relative provider path
+   * copied from an EPG icon_url (bead v4bh6, GH #1061). The source instance's
+   * own cache endpoint 404s on it, so it is not re-created and it is NEVER a
+   * loss. Counted in `logos_source_unavailable`. Render it as an informational
+   * no-op, never as a problem.
+   */
+  | 'logo_source_unavailable';
 
 /** Why an entity failed to apply. */
 export type RestoreFailureReason =
@@ -4686,6 +4695,13 @@ export interface RestoreReport {
    * May be absent on reports produced before this field existed.
    */
   logo_miss_details?: LogoMissDetail[];
+  /**
+   * Archived logos whose source url Dispatcharr cannot serve (bead v4bh6, GH
+   * #1061). INFORMATIONAL: not re-created, not a logo miss, never drives the red
+   * banner or the outcome. The logos named are the LOGO category's
+   * `logo_source_unavailable` skip rows. May be absent on older reports.
+   */
+  logos_source_unavailable?: number;
   /**
    * Count of entities restored WITHOUT their credential because the artifact was
    * redacted (bead 6pilh). A post-restore action item, not a failure — the

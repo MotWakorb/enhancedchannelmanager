@@ -98,6 +98,13 @@ COUNT in ``artifact.unarchived_logo_bytes``, which lands in
 ``details["unarchived_logo_bytes"]`` and the task message. Shipping that as a
 clean success would be the same defect the logo-bytes bead exists to fix.
 
+A logo whose url the SOURCE Dispatcharr cannot serve at all — neither a ``/data``
+path nor an absolute ``http(s)`` address, typically a relative provider path
+copied from an EPG ``icon_url`` — is NOT part of that count (bead …-v4bh6, GH
+#1061). It is never fetched (the cache endpoint can only 404 on it), it is
+reported as ``details["logos_source_unavailable"]`` plus a message clause, and
+like the EPG case below it never sets ``failed_count`` or degrades ``logos``.
+
 A channel whose ``epg_data_id`` points at a guide row that no longer exists is
 DIFFERENT in kind (bead …-dfkbn, PR review W2). Its link cannot be restored, and
 the count reaches ``details["unresolved_epg_links"]`` and the task message so the
@@ -529,6 +536,19 @@ class DbasBackupTask(TaskScheduler):
             unarchived_logos = getattr(artifact, "unarchived_logo_bytes", 0) or 0
             if unarchived_logos:
                 details["unarchived_logo_bytes"] = unarchived_logos
+            # bead …-v4bh6 (GH #1061): logos whose url the SOURCE Dispatcharr
+            # cannot serve (neither /data nor absolute http(s) — a relative
+            # provider path copied from an EPG icon_url). INFORMATIONAL, the
+            # same shape as unresolved_epg_links below: the source has no image
+            # to give, so this never sets failed_count and never degrades
+            # "logos". The reporter's 298 of them made every nightly run
+            # "Completed with Warnings", which hid the one logo warning that
+            # matters — a genuinely missing /data file, still counted above.
+            logos_source_unavailable = (
+                getattr(artifact, "logos_source_unavailable", 0) or 0
+            )
+            if logos_source_unavailable:
+                details["logos_source_unavailable"] = logos_source_unavailable
             # bead …-dfkbn (PR review W2): channels whose EPG link could not be
             # resolved to its guide natural key. Those links cannot come back on
             # restore, so the operator should be able to SEE the number here
@@ -586,6 +606,12 @@ class DbasBackupTask(TaskScheduler):
             if unarchived_logos:
                 message += "; %d logo(s) archived without their image bytes" % (
                     unarchived_logos,
+                )
+            if logos_source_unavailable:
+                message += (
+                    "; %d logo(s) have a source path Dispatcharr cannot serve "
+                    "either, so no image bytes exist to archive (informational)"
+                    % logos_source_unavailable
                 )
             if unresolved_epg_links:
                 if epg_index_truncated:
