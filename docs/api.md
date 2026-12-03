@@ -1714,7 +1714,7 @@ disabled, matching the existing run-now convention.
 | `GET /api/channel-pipeline/export/yaml` | Export all rules as YAML |
 | `POST /api/channel-pipeline/import/yaml` | Import rules from YAML. A body that does not parse answers 400 "Invalid YAML: <problem> (line L, column C)": the parser's problem, scrubbed, and its 1-based position, with no quoted snippet of the input |
 | `GET /api/channel-pipeline/schema/conditions` | Get available condition types |
-| `GET /api/channel-pipeline/schema/actions` | Get available action types |
+| `GET /api/channel-pipeline/schema/actions` | Get available action types. Each type's `params` map lists the parameters it takes; it is not a wrapper to send. `wire_format` describes the shape to send (flat) with an example; see "Action shape" below |
 | `GET /api/channel-pipeline/schema/template-variables` | Get available template variables |
 | `GET /api/channel-pipeline/lint-findings` | Read-only view of saved Channel Pipeline rules that fail the current write-time linter (bd-eio04.7) |
 | `POST /api/channel-pipeline/rules/analyze` | Run the advisory rule analyzer over the rules currently in the DB; returns warnings only (saves are never blocked) |
@@ -1723,6 +1723,20 @@ disabled, matching the existing run-now convention.
 | `GET /api/channel-pipeline/debug-bundle/{job_id}` | Poll or download a bundle owned by the authenticated human admin who started it. Other principals receive `404`. Returns JSON status while running, JSON `{status: "failed", error}` on failure, or the `tar.gz` (`application/gzip`) attachment when ready (obfuscated channels, rules, normalization rules, streams, probe stats, settings, task schedules, logs). `logs.txt` contains the oldest-to-newest persistent window, bounded to the newest 50 MiB; it falls back to the ring when no persistent data is available. A degraded persistent snapshot also adds `logs-ring-fallback.txt`. `manifest.json.log_members` records sources, timestamps, counts, applied rotation settings, saturation and truncation. Completed artifacts use private temporary files rather than retained in-memory byte strings. A job is evicted after a successful read or by its independent 30-minute expiry timer. |
 | `GET /api/channel-pipeline/fuzzy-preview` | Paginated, write-free scored fuzzy match preview across given channel groups (bead jnzst, v0.17.3-0006). Admin-gated. See notes below. |
 | `POST /api/channel-pipeline/event-sync-preview` | Event Sync dry-run: match secondary-group streams against live master channels with ZERO writes (bead ti939.1.4). Admin-gated. See notes below and `docs/event_sync.md`. |
+
+**Action shape (GitHub #1055).** A rule's `actions` are flat objects: `type`
+plus that type's parameters as sibling keys, for example
+`{"type": "create_channel", "name_template": "{stream_name}", "group_id": 12, "if_exists": "merge", "channel_number": "1000-1299"}`.
+Every response returns them flat. The nested form
+`{"type": "create_channel", "params": {...}}` is still accepted by create,
+update, YAML import, the YAML editor, `/validate` and `/rules/analyze-body`,
+and is stored flat. A key given both at the top level and inside `params`
+with different values is rejected: create, update, the YAML editor and
+`/rules/analyze-body` answer 422, `/validate` reports it in `errors`, and YAML import lists
+it under that rule's `errors`. Rules stored nested by an earlier release are
+flattened when ECM starts (top-level value kept on a conflict; one
+`auto_creation` journal entry per repaired rule), and are read flat even
+before that.
 
 **Previewing pending-merge deferrals (`preview_trigger`, GitHub #1018).** Only
 the unattended M3U-refresh run defers channel creation behind the Pending Merges

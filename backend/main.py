@@ -1672,6 +1672,27 @@ async def startup_event():
             "[MAIN] Could not check auto-creation rule priorities: %s", redact_exception_text(e)
         )
 
+    # GH #1055: flatten Channel Pipeline actions stored with a nested
+    # ``params`` wrapper so the executor and editor see their real values.
+    # Every boot, not once behind a marker: it only rewrites rows that still
+    # carry a wrapper (flat rows are left byte-for-byte), so it is idempotent
+    # and also repairs rules brought back by a database restore. Not an
+    # Alembic data migration: smart-bootstrap stamps past data-only revisions
+    # when the schema already matches (bd-5w6jz). Runs before the regex scan
+    # below so that scan reads the repaired rows.
+    try:
+        from channel_pipeline_action_shape import repair_nested_action_params
+        sess = get_session()
+        try:
+            repair_nested_action_params(sess)
+        finally:
+            sess.close()
+    except Exception as e:
+        logger.warning(
+            "[MAIN] Could not flatten nested Channel Pipeline action params: %s",
+            redact_exception_text(e),
+        )
+
     # Scan existing rule rows for pathological regex patterns (bd-eio04.7).
     # Read-only diagnostic pass — findings are written to rule_lint_findings
     # so the UI can surface pre-lint rows that would now fail the write-time

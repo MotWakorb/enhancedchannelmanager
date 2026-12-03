@@ -9,6 +9,7 @@ from sqlalchemy import Column, Integer, BigInteger, String, Text, Boolean, DateT
 from sqlalchemy import text as sa_text
 from sqlalchemy.orm import relationship
 from db_base import Base
+from channel_pipeline_action_shape import flatten_actions_lenient
 from credential_sentinel import (
     ALERT_METHOD_CREDENTIAL_KEYS,
     CREDENTIAL_SECRET_KEYS,
@@ -2317,13 +2318,19 @@ class ChannelPipelineRule(Base):
         self.conditions = json.dumps(conditions) if conditions else "[]"
 
     def get_actions(self) -> list:
-        """Parse actions JSON into list."""
+        """Parse actions JSON into a list of FLAT action dicts.
+
+        A legacy nested ``{"type": ..., "params": {...}}`` action is flattened
+        on read (GH #1055) so the API, editor and engine all see the real
+        values even before the startup repair has rewritten the row.
+        """
         if not self.actions:
             return []
         try:
-            return json.loads(self.actions)
+            actions = json.loads(self.actions)
         except (ValueError, TypeError):
             return []
+        return flatten_actions_lenient(actions)
 
     def set_actions(self, actions: list) -> None:
         """Set actions from list."""

@@ -23,12 +23,13 @@ import journal
 import journal_residue
 from fastapi import APIRouter, Body, Depends, File, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
-from pydantic import BaseModel, Field, StrictInt, model_validator
+from pydantic import BaseModel, Field, StrictInt, field_validator, model_validator
 from starlette.responses import StreamingResponse
 from starlette.background import BackgroundTask
 
 from auth import RequireAdminIfEnabled, ResolveIsMcpServicePrincipalIfEnabled
 from auth.dependencies import require_authenticated_human_admin
+from channel_pipeline_action_shape import flatten_actions_json, normalize_actions
 from concurrency import run_cpu_bound
 from database import get_session
 from dispatcharr_client import get_client
@@ -125,6 +126,21 @@ router = APIRouter(tags=["Channel Pipeline"])
 # =============================================================================
 
 
+def _flatten_request_actions(actions):
+    """Pydantic hook: store and validate actions in the FLAT shape (GH #1055).
+
+    A nested ``{"type": ..., "params": {...}}`` action is accepted and
+    flattened here, before regex lint, schema validation and storage, so every
+    later step sees the values the executor will use. A key given both at the
+    top level and inside ``params`` with different values is rejected (422):
+    guessing which one the caller meant could silently store the wrong one.
+    """
+    flat, conflicts = normalize_actions(actions)
+    if conflicts:
+        raise ValueError("; ".join(conflicts))
+    return flat
+
+
 class CreateChannelPipelineRuleRequest(BaseModel):
     """Request to create an auto-creation rule."""
     name: str
@@ -169,6 +185,8 @@ class CreateChannelPipelineRuleRequest(BaseModel):
     # (preview-only this phase — excluded from pipeline execution). Validated
     # by channel_pipeline_schema.validate_event_sync_config().
     event_sync_config: Optional[dict] = None
+
+    _flatten_actions = field_validator("actions")(_flatten_request_actions)
 
     @model_validator(mode="after")
     def validate_active_window(self):
@@ -227,6 +245,8 @@ class UpdateChannelPipelineRuleRequest(BaseModel):
     # "field present" from "field absent" via ``model_fields_set`` — the same
     # convention as match_scope_group_id above.
     event_sync_config: Optional[dict] = None
+
+    _flatten_actions = field_validator("actions")(_flatten_request_actions)
 
     @model_validator(mode="after")
     def validate_submitted_active_window(self):
@@ -1677,7 +1697,8 @@ async def duplicate_auto_creation_rule(rule_id: int, _admin=RequireAdminIfEnable
                 m3u_account_id=rule.m3u_account_id,
                 target_group_id=rule.target_group_id,
                 conditions=rule.conditions,
-                actions=rule.actions,
+                # GH #1055: copy the flat actions, never a legacy nested shape.
+                actions=flatten_actions_json(rule.actions),
                 run_on_refresh=rule.run_on_refresh,
                 stop_on_first_match=rule.stop_on_first_match,
                 sort_field=rule.sort_field,
@@ -3797,6 +3818,19 @@ async def import_auto_creation_rules_yaml(request: ImportYAMLRequest, _admin=Req
                     logger.debug("[AUTO-CREATE-YAML]   Action %s from YAML: type=%s, params={%s}", j, action.get('type'), ', '.join('%s=%s' % (k, v) for k, v in action.items() if k != 'type'))
                 for j, cond in enumerate(rule_data.get("conditions", [])):
                     logger.debug("[AUTO-CREATE-YAML]   Condition %s from YAML: type=%s, value=%s, connector=%s", j, cond.get('type'), cond.get('value'), cond.get('connector'))
+                # GH #1055: store actions flat. A nested ``params`` wrapper is
+                # flattened before group_name resolution and validation; a key
+                # given both ways with different values rejects the rule.
+                if "actions" in rule_data:
+                    flat_actions, action_conflicts = normalize_actions(rule_data["actions"])
+                    if action_conflicts:
+                        errors.append({
+                            "rule_index": i,
+                            "rule_name": rule_name,
+                            "errors": action_conflicts,
+                        })
+                        continue
+                    rule_data["actions"] = flat_actions
                 # Resolve portable name fields to local IDs
                 # target_group_name → target_group_id
                 if not rule_data.get("target_group_id") and rule_data.get("target_group_name"):
@@ -5294,8 +5328,34 @@ async def get_auto_creation_condition_schema():
 
 @router.get("/schema/actions")
 async def get_auto_creation_action_schema():
-    """Get the schema for available action types."""
+    """Get the schema for available action types.
+
+    Each entry's ``params`` map is a CATALOGUE of the parameters that action
+    type takes, not the shape to send. On the wire (create/update/import and
+    in every GET) an action is FLAT: the parameters sit next to ``type``, as
+    ``wire_format.example`` shows. A nested ``{"type": ..., "params": {...}}``
+    action is still accepted and flattened (GH #1055).
+    """
     from channel_pipeline_schema import ActionType
+
+    wire_format = {
+        "shape": "flat",
+        "description": (
+            "Send each action as one flat object: 'type' plus that type's "
+            "parameters as sibling keys. The 'params' map on each action type "
+            "below lists those parameters; it is not a wrapper to send. A "
+            "nested {'type': ..., 'params': {...}} action is accepted and "
+            "flattened, but a key given both at the top level and inside "
+            "'params' with different values is rejected."
+        ),
+        "example": {
+            "type": ActionType.CREATE_CHANNEL.value,
+            "name_template": "{stream_name}",
+            "channel_number": "1000-1299",
+            "group_id": 12,
+            "if_exists": "merge",
+        },
+    }
 
     actions = [
         {
@@ -5398,7 +5458,7 @@ async def get_auto_creation_action_schema():
         }
     ]
 
-    return {"actions": actions}
+    return {"wire_format": wire_format, "actions": actions}
 
 
 @router.get("/schema/template-variables")
