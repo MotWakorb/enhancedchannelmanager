@@ -13,7 +13,7 @@ import time
 from datetime import datetime, timedelta
 from fractions import Fraction
 from numbers import Real
-from typing import Callable, Optional
+from typing import Awaitable, Callable, Optional
 from pathlib import Path
 import os
 import re
@@ -336,6 +336,7 @@ def _prober_stream_facts(
     )
     low_fps = getattr(stat, "is_low_fps", None) if stats_available else None
     low_bitrate = getattr(stat, "is_low_bitrate", None) if stats_available else None
+    unstable = getattr(stat, "is_unstable", None) if stats_available else None
     return StreamFacts(
         stream_id=stream_id,
         probe_succeeded=status == "success",
@@ -372,6 +373,7 @@ def _prober_stream_facts(
         black_screen=black_screen if type(black_screen) is bool else None,
         low_fps=low_fps if type(low_fps) is bool else None,
         low_bitrate=low_bitrate if type(low_bitrate) is bool else None,
+        unstable=unstable if type(unstable) is bool else None,
     )
 
 
@@ -393,6 +395,7 @@ def smart_sort_streams(
     stream_sort_point_rules: tuple[PointRule, ...] = (),
     stream_metadata_known_ids: set[int] | None = None,
     deprioritize_low_bitrate: bool = False,
+    deprioritize_unstable: bool = False,
 ) -> list[int]:
     """
     Pure function — sort stream IDs by quality/priority criteria.
@@ -441,7 +444,7 @@ def smart_sort_streams(
     if m3u_account_priorities is None:
         m3u_account_priorities = {}
     if failed_stream_sort_order is None:
-        failed_stream_sort_order = ["failed", "black_screen", "low_fps", "low_bitrate"]
+        failed_stream_sort_order = ["failed", "black_screen", "low_fps", "low_bitrate", "unstable"]
 
     active_criteria = [
         criterion
@@ -483,6 +486,7 @@ def smart_sort_streams(
         deprioritize_black_screen=deprioritize_black_screen,
         deprioritize_low_fps=deprioritize_low_fps,
         deprioritize_low_bitrate=deprioritize_low_bitrate,
+        deprioritize_unstable=deprioritize_unstable,
         failed_stream_sort_order=failed_stream_sort_order,
     )
 
@@ -530,6 +534,7 @@ def _priority_deprioritized_streams(
             deprioritize_black_screen=sort_settings["deprioritize_black_screen"],
             deprioritize_low_fps=sort_settings["deprioritize_low_fps"],
             deprioritize_low_bitrate=sort_settings.get("deprioritize_low_bitrate", False),
+            deprioritize_unstable=sort_settings.get("deprioritize_unstable", False),
         )
         reason = health_deprioritization_reason(
             facts, category, getattr(stat, "probe_status", None)
@@ -582,6 +587,9 @@ class StreamProber:
         low_bitrate_threshold: float = 1.0,
         deprioritize_low_bitrate: bool = False,
         probe_capacity_wait_timeout: int = 300,
+        playback_reconnect_threshold: float = 4.0,
+        playback_start_failure_threshold: int = 2,
+        deprioritize_unstable: bool = False,
     ):
         self.client = client
         self.probe_timeout = probe_timeout
@@ -608,6 +616,13 @@ class StreamProber:
         if not math.isfinite(low_bitrate_threshold) or low_bitrate_threshold <= 0:
             raise ValueError("low_bitrate_threshold must be positive and finite")
         self.low_bitrate_threshold = low_bitrate_threshold
+        self.deprioritize_unstable = deprioritize_unstable
+        if not math.isfinite(playback_reconnect_threshold) or playback_reconnect_threshold <= 0:
+            raise ValueError("playback_reconnect_threshold must be positive and finite")
+        self.playback_reconnect_threshold = playback_reconnect_threshold
+        if playback_start_failure_threshold < 1:
+            raise ValueError("playback_start_failure_threshold must be at least 1")
+        self.playback_start_failure_threshold = playback_start_failure_threshold
         self.black_screen_detection_enabled = black_screen_detection_enabled
         self.low_fps_threshold = max(1, min(60, low_fps_threshold))  # Clamp 1-60
         self.black_screen_sample_duration = max(3, min(30, black_screen_sample_duration))  # Clamp 3-30
@@ -635,10 +650,11 @@ class StreamProber:
         self.failed_stream_sort_order = (
             failed_stream_sort_order
             if failed_stream_sort_order is not None
-            else ["failed", "black_screen", "low_fps", "low_bitrate"]
+            else ["failed", "black_screen", "low_fps", "low_bitrate", "unstable"]
         )
-        if "low_bitrate" not in self.failed_stream_sort_order:
-            self.failed_stream_sort_order = [*self.failed_stream_sort_order, "low_bitrate"]
+        for category in ("low_bitrate", "unstable"):
+            if category not in self.failed_stream_sort_order:
+                self.failed_stream_sort_order = [*self.failed_stream_sort_order, category]
         self.stream_sort_strategy = stream_sort_strategy
         self.stream_sort_point_rules = tuple(stream_sort_point_rules)
         self._probe_cancelled = False  # Controls cancellation of in-progress probe
@@ -762,6 +778,7 @@ class StreamProber:
         stream_sort_strategy: str = None,
         stream_sort_point_rules: tuple[PointRule, ...] = None,
         deprioritize_low_bitrate: bool = None,
+        deprioritize_unstable: bool = None,
     ) -> None:
         """Update the sort settings.
 
@@ -791,8 +808,11 @@ class StreamProber:
             self.deprioritize_low_fps = deprioritize_low_fps
         if deprioritize_low_bitrate is not None:
             self.deprioritize_low_bitrate = deprioritize_low_bitrate
-        if "low_bitrate" not in self.failed_stream_sort_order:
-            self.failed_stream_sort_order = [*self.failed_stream_sort_order, "low_bitrate"]
+        if deprioritize_unstable is not None:
+            self.deprioritize_unstable = deprioritize_unstable
+        for category in ("low_bitrate", "unstable"):
+            if category not in self.failed_stream_sort_order:
+                self.failed_stream_sort_order = [*self.failed_stream_sort_order, category]
         if stream_sort_strategy is not None:
             self.stream_sort_strategy = stream_sort_strategy
         if stream_sort_point_rules is not None:
@@ -821,6 +841,7 @@ class StreamProber:
             "deprioritize_black_screen": self.deprioritize_black_screen,
             "deprioritize_low_fps": self.deprioritize_low_fps,
             "deprioritize_low_bitrate": self.deprioritize_low_bitrate,
+            "deprioritize_unstable": self.deprioritize_unstable,
             "failed_stream_sort_order": tuple(self.failed_stream_sort_order),
             "stream_sort_strategy": self.stream_sort_strategy,
             "stream_sort_point_rules": tuple(self.stream_sort_point_rules),
@@ -1242,6 +1263,10 @@ class StreamProber:
         """
         logger.info("[STREAM-PROBE] StreamProber.start() called")
 
+        # Startup and service restarts both start the prober: re-derive the
+        # stored playback verdicts from the current thresholds (best-effort).
+        self.reclassify_unstable_best_effort()
+
         # Check ffprobe availability
         ffprobe_available = check_ffprobe_available()
         logger.info("[STREAM-PROBE] ffprobe availability check: %s", ffprobe_available)
@@ -1353,6 +1378,70 @@ class StreamProber:
         if cancelled:
             raise asyncio.CancelledError
 
+    def claim_probe_run(self, label: str) -> asyncio.Task | None:
+        """Claim run ownership for a task-engine holder that opens provider media.
+
+        Black Screen Scan and Playback Probe take the same ownership
+        ``probe_all_streams`` takes (``_probe_run_task``), so they are refused
+        while any probe run owns the prober, after retirement, and while a
+        force-reset owner is still unwinding. The claim sets a non-terminal
+        progress status, so ``cancel_probe`` reaches the holder even after a
+        previous run left ``completed`` behind, and ``stop()`` cancels and joins
+        it. Media runs through ``probe_stream_in_run``. Returns the owner task,
+        or None when refused.
+        """
+        owner = asyncio.current_task()
+        if owner is None or self._probe_run_rejection(owner) is not None:
+            return None
+        self._probe_run_task = owner
+        self._probing_in_progress = True
+        self._probe_cancelled = False
+        self._probe_paused = False
+        self._probe_progress_status = "probing"
+        self._probe_progress_current = 0
+        self._probe_progress_total = 0
+        self._probe_progress_current_stream = label
+        return owner
+
+    def release_probe_run(self, owner: asyncio.Task | None) -> None:
+        """Release a claim; a stale owner (already released) is a no-op."""
+        if owner is None or self._probe_run_task is not owner:
+            return
+        self._probe_run_task = None
+        self._probing_in_progress = False
+        self._probe_progress_status = "cancelled" if self._probe_cancelled else "completed"
+        self._probe_progress_current_stream = ""
+
+    def probe_run_cancelled(self, owner: asyncio.Task | None) -> bool:
+        """True when the holder must stop: cancel, reset, retirement or lost ownership."""
+        return self._stopped or self._probe_cancelled or owner is None or self._probe_run_task is not owner
+
+    async def probe_stream_in_run(self, stream_id: int, url: Optional[str], name: Optional[str] = None,
+                                  **kwargs) -> dict:
+        """``probe_stream`` as a cancellable child of a claimed run.
+
+        The child is a bulk probe task, so ``pause_probe`` holds it in
+        admission (never while holding a reservation) and ``cancel_probe``
+        cancels it; probe_stream joins media cleanup before releasing the
+        reservation. A child cancelled by ``cancel_probe`` returns
+        ``probe_status == "cancelled"``; cancellation of the holder itself
+        (task engine, ``stop()``) propagates after the join.
+        """
+        child = asyncio.create_task(self.probe_stream(stream_id, url, name, **kwargs))
+        self._bulk_probe_tasks.add(child)
+        try:
+            return await child
+        except asyncio.CancelledError:
+            if asyncio.current_task().cancelling() or not child.cancelled():
+                raise
+            return {"stream_id": stream_id, "stream_name": name,
+                    "probe_status": "cancelled", "error_message": "Probe cancelled"}
+        finally:
+            try:
+                await self._cancel_and_join_probe_tasks((child,))
+            finally:
+                self._bulk_probe_tasks.discard(child)
+
     def cancel_probe(self) -> dict:
         """Cancel an in-progress probe operation.
 
@@ -1426,11 +1515,20 @@ class StreamProber:
         *, stream: dict | None = None, black_screen_only: bool = False,
         _media_semaphore: asyncio.Semaphore | None = None,
         _cancel_check: Callable[[], bool] | None = None,
+        _media_operation: Callable[[int, str, dict], Awaitable[dict]] | None = None,
+        _capacity_wait_timeout: float | None = None,
     ) -> dict:
         """Admit every probe entrypoint before opening direct provider media.
 
         Reservations coordinate this ECM process, not Dispatcharr viewers. See
         docs/probe-capacity.md for the remaining read/admit race (GH1032).
+
+        ``_media_operation(stream_id, media_url, fresh_stream)`` replaces the
+        ffprobe measurement for callers that open other media (Playback
+        Probe): it runs on the admitted, freshly validated and rewritten URL
+        under the same reservation, cancellation and cleanup join.
+        ``_capacity_wait_timeout`` overrides ``probe_capacity_wait_timeout``
+        for this call (0 = one immediate admission attempt).
         """
         if self._stopped:
             return {"stream_id": stream_id, "stream_name": name,
@@ -1443,7 +1541,7 @@ class StreamProber:
                 try:
                     stream, reservation = await self._wait_for_probe_capacity(
                         stream_id, url, stream, media_semaphore=_media_semaphore,
-                        cancel_check=_cancel_check,
+                        cancel_check=_cancel_check, wait_timeout=_capacity_wait_timeout,
                     )
                     url = stream.get("_probe_media_url", url)
                 except Exception as exc:  # noqa: BLE001 - unknown upstream failures must refuse admission
@@ -1468,7 +1566,14 @@ class StreamProber:
             # The owner may receive multiple cancellation requests (API,
             # scheduler, shutdown). Isolate media cleanup from those requests
             # and join it before the reservation's finally block can run.
-            media = asyncio.create_task(self._probe_stream_admitted(stream_id, url, name, stream=stream, black_screen_only=black_screen_only))
+            if _media_operation is not None:
+                if not url or reservation is None:
+                    return {"stream_id": stream_id, "stream_name": name, "probe_status": "skipped",
+                            "error_message": "Probe skipped: account capacity could not be verified"}
+                operation = _media_operation(stream_id, url, stream)
+            else:
+                operation = self._probe_stream_admitted(stream_id, url, name, stream=stream, black_screen_only=black_screen_only)
+            media = asyncio.create_task(operation)
             try:
                 return await asyncio.shield(media)
             except asyncio.CancelledError:
@@ -1493,6 +1598,7 @@ class StreamProber:
         self, stream_id: int, url: str, cached: dict | None, *,
         media_semaphore: asyncio.Semaphore | None = None,
         cancel_check: Callable[[], bool] | None = None,
+        wait_timeout: float | None = None,
     ) -> tuple[dict, tuple[int, tuple[int, ...]]]:
         """Wait without holding a global media slot or a provider reservation.
 
@@ -1500,7 +1606,8 @@ class StreamProber:
         reservation across a route reassignment. The deadline includes control
         reads and lock waits, but is separate from the actual media timeout.
         """
-        deadline = self._capacity_now() + self.probe_capacity_wait_timeout
+        wait = self.probe_capacity_wait_timeout if wait_timeout is None else wait_timeout
+        deadline = self._capacity_now() + wait
         reason = "Probe skipped: account capacity could not be verified"
         first = True
         while first or self._capacity_now() < deadline:
@@ -1515,7 +1622,7 @@ class StreamProber:
                 # A zero wait budget means one immediate admission attempt,
                 # still with bounded upstream reads (useful for API clients).
                 budget = max(0, deadline - self._capacity_now())
-                async with asyncio.timeout(budget if self.probe_capacity_wait_timeout else 30):
+                async with asyncio.timeout(budget if wait else 30):
                     fresh = await asyncio.wait_for(self.client.get_stream(stream_id), timeout=10)
                     stream = self._validated_probe_stream(stream_id, fresh, cached=cached)
                     reservation = await self._reserve_probe_capacity(stream, url=url, media_semaphore=media_semaphore)
@@ -2737,6 +2844,62 @@ class StreamProber:
         finally:
             session.close()
 
+    PLAYBACK_MIN_EXPOSURE_SECONDS = 600
+
+    def classify_unstable(
+        self,
+        playback_seconds: int | None,
+        playback_reconnects: int | None,
+        playback_start_failures: int | None,
+    ) -> bool | None:
+        """Tri-state verdict: repeated failed starts flag outright, otherwise the window
+        reconnect rate decides once the minimum exposure is reached."""
+        if (playback_start_failures or 0) >= self.playback_start_failure_threshold:
+            return True
+        seconds = playback_seconds or 0
+        if seconds < self.PLAYBACK_MIN_EXPOSURE_SECONDS:
+            return None
+        rate = (playback_reconnects or 0) / seconds * 3600
+        return rate >= self.playback_reconnect_threshold
+
+    def reclassify_unstable(self) -> int:
+        """Re-derive is_unstable for every row after a threshold change. Returns rows changed."""
+        changed = 0
+        session = get_session()
+        try:
+            rows = session.query(StreamStats).filter(
+                (StreamStats.playback_seconds > 0) | (StreamStats.playback_start_failures > 0)
+            ).all()
+            for stats in rows:
+                verdict = self.classify_unstable(
+                    stats.playback_seconds, stats.playback_reconnects, stats.playback_start_failures
+                )
+                if verdict != stats.is_unstable:
+                    stats.is_unstable = verdict
+                    changed += 1
+            session.commit()
+        except Exception as e:
+            logger.error("[STREAM-PROBE] Failed to reclassify unstable streams: %s", redact_exception_text(e))
+            session.rollback()
+            raise
+        finally:
+            session.close()
+        return changed
+
+    def reclassify_unstable_best_effort(self) -> int | None:
+        """``reclassify_unstable`` for callers that must not fail on it.
+
+        Used after a threshold change in the settings save and whenever a
+        prober starts or is created, so the stored verdict self-repairs after
+        a failed pass, a save made while no prober existed, or a restore.
+        Returns rows changed, or None when the pass failed (logged, redacted).
+        """
+        try:
+            return self.reclassify_unstable()
+        except Exception as e:  # noqa: BLE001 - verdicts self-repair on the next start
+            logger.error("[STREAM-PROBE] Failed to reclassify unstable streams: %s", redact_exception_text(e))
+            return None
+
     def _is_low_bitrate(self, data: Optional[dict], measured_bitrate: Optional[int]) -> bool:
         """Classify fresh probe inputs, never retained database quality fields."""
         if not data:
@@ -3185,6 +3348,50 @@ class StreamProber:
             )
             # Return empty dict on failure - allows probes to proceed (fail-open)
             return {}
+
+    async def _load_m3u_account_profiles(self) -> tuple[dict, dict]:
+        """Rebuild the profile maps that connection-aware probing reads.
+
+        Sets ``_profile_to_account_map``, ``_account_profiles`` and
+        ``_profile_max_streams`` from Dispatcharr's M3U accounts.
+
+        Returns:
+            ``(m3u_accounts_map, m3u_max_streams)``: account id -> name and
+            account id -> account-level max_streams. Both are empty, as are the
+            profile maps, when the accounts cannot be fetched.
+        """
+        logger.info("[STREAM-PROBE] Fetching M3U accounts...")
+        m3u_accounts_map = {}  # id -> name
+        m3u_max_streams = {}   # id -> max_streams
+        self._profile_to_account_map = {}  # profile_id -> account_id
+        self._account_profiles = {}  # account_id -> [sorted list of active profile dicts]
+        self._profile_max_streams = {}  # profile_id -> max_streams
+        try:
+            m3u_accounts = await self.client.get_m3u_accounts()
+            for account in m3u_accounts:
+                account_id = account["id"]
+                m3u_accounts_map[account_id] = account.get("name", f"M3U {account_id}")
+                # Build profile-to-account map and profile lists
+                account_profiles = []
+                for profile in account.get("profiles", []):
+                    self._profile_to_account_map[profile["id"]] = account_id
+                    self._profile_max_streams[profile["id"]] = profile.get("max_streams", 0)
+                    if profile.get("is_active", True):
+                        account_profiles.append(profile)
+                # Sort profiles: default first, then by ID
+                account_profiles.sort(key=lambda p: (not p.get("is_default", False), p["id"]))
+                self._account_profiles[account_id] = account_profiles
+                # Use the account-level max_streams as the cap
+                m3u_max_streams[account_id] = account.get("max_streams", 0)
+            logger.info("[STREAM-PROBE] Found %s M3U accounts, %s profiles mapped, "
+                       "%s active profiles",
+                       len(m3u_accounts_map), len(self._profile_to_account_map),
+                       sum(len(v) for v in self._account_profiles.values()))
+        except Exception as e:
+            logger.warning(
+                "[STREAM-PROBE] Failed to fetch M3U accounts: %s", redact_exception_text(e)
+            )
+        return m3u_accounts_map, m3u_max_streams
 
     async def _get_profile_active_connections(self) -> dict[int, int]:
         """
@@ -3996,35 +4203,7 @@ class StreamProber:
                 }
 
             # Fetch M3U accounts to map account IDs to names and max_streams
-            logger.info("[STREAM-PROBE] Fetching M3U accounts...")
-            m3u_accounts_map = {}  # id -> name
-            self._profile_to_account_map = {}  # profile_id -> account_id
-            self._account_profiles = {}  # account_id -> [sorted list of active profile dicts]
-            self._profile_max_streams = {}  # profile_id -> max_streams
-            try:
-                m3u_accounts = await self.client.get_m3u_accounts()
-                for account in m3u_accounts:
-                    account_id = account["id"]
-                    m3u_accounts_map[account_id] = account.get("name", f"M3U {account_id}")
-                    # Build profile-to-account map and profile lists
-                    account_profiles = []
-                    for profile in account.get("profiles", []):
-                        self._profile_to_account_map[profile["id"]] = account_id
-                        self._profile_max_streams[profile["id"]] = profile.get("max_streams", 0)
-                        if profile.get("is_active", True):
-                            account_profiles.append(profile)
-                    # Sort profiles: default first, then by ID
-                    account_profiles.sort(key=lambda p: (not p.get("is_default", False), p["id"]))
-                    self._account_profiles[account_id] = account_profiles
-                    # Use the account-level max_streams as the cap
-                logger.info("[STREAM-PROBE] Found %s M3U accounts, %s profiles mapped, "
-                           "%s active profiles",
-                           len(m3u_accounts_map), len(self._profile_to_account_map),
-                           sum(len(v) for v in self._account_profiles.values()))
-            except Exception as e:
-                logger.warning(
-                    "[STREAM-PROBE] Failed to fetch M3U accounts: %s", redact_exception_text(e)
-                )
+            m3u_accounts_map, _m3u_max_streams = await self._load_m3u_account_profiles()
 
             # Fetch all streams
             logger.info("[STREAM-PROBE] Fetching stream details...")
@@ -4731,7 +4910,10 @@ class StreamProber:
                 "deprioritize_black_screen": self.deprioritize_black_screen,
                 "deprioritize_low_fps": self.deprioritize_low_fps,
                 "deprioritize_low_bitrate": self.deprioritize_low_bitrate,
+                "deprioritize_unstable": self.deprioritize_unstable,
                 "low_bitrate_threshold": self.low_bitrate_threshold,
+                "playback_reconnect_threshold": self.playback_reconnect_threshold,
+                "playback_start_failure_threshold": self.playback_start_failure_threshold,
             } if reordered_channels else None,
         }
 
@@ -4968,6 +5150,9 @@ def ensure_prober() -> Optional[StreamProber]:
             deprioritize_low_fps=settings.deprioritize_low_fps,
             deprioritize_low_bitrate=settings.deprioritize_low_bitrate,
             low_bitrate_threshold=settings.low_bitrate_threshold,
+            deprioritize_unstable=settings.deprioritize_unstable,
+            playback_reconnect_threshold=settings.playback_reconnect_threshold,
+            playback_start_failure_threshold=settings.playback_start_failure_threshold,
             black_screen_detection_enabled=settings.black_screen_detection_enabled,
             black_screen_sample_duration=settings.black_screen_sample_duration,
             low_fps_threshold=settings.low_fps_threshold,
@@ -4981,6 +5166,8 @@ def ensure_prober() -> Optional[StreamProber]:
         )
         _prober = prober
         logger.info("[STREAM-PROBE] Auto-created prober instance")
+        # Not started through start(); re-derive stored verdicts here too.
+        prober.reclassify_unstable_best_effort()
 
         # Wire up notification callbacks if available
         try:

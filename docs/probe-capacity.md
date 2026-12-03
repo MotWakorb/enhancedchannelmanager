@@ -10,8 +10,12 @@ The PO explicitly accepted this race. No reserved viewer slot, viewer preemption
 Dispatcharr proxy rerouting, private Redis access, or upstream fork is introduced.
 
 All consumers use the same admission: manual single/bulk, probe-all, scheduled
-probes, pipeline probes, failed-stream/event reprobes, and standalone black-screen
-scans. Actual media is bounded across the singleton prober by **Max concurrent
+probes, pipeline probes, failed-stream/event reprobes, standalone black-screen
+scans, and Playback Probe samples (enhancedchannelmanager-0m06f.6.5). Black
+Screen Scan and Playback Probe also take the prober's run ownership, like
+probe-all, so the probe Cancel action and stop/rebuild reach them; Playback
+Probe makes one admission attempt per stream (no capacity wait) and holds its
+reservation until its ffmpeg exits. Actual media is bounded across the singleton prober by **Max concurrent
 probes**; disabling parallel probing limits it to one media operation. Capacity
 waiters do not consume these media slots, so a full provider does not prevent
 another provider from making progress, even in sequential mode.
