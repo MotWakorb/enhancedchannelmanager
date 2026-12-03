@@ -32,8 +32,8 @@ MATCH WITHOUT GUESSING (pure resolver :func:`plan_logo_matches`)
 An archived logo is reconciled against the destination instance's logos by
 ordered rules (bead …-5j4sd; the table is on the function): ``src`` id remap,
 identical http(s) ``url``, identical non-web ``path`` with a compatible name,
-``earlier_upload`` (same name on the ``<stem>-<id>[-<n>].<ext>`` file an
-earlier run uploaded), ``name_file``, then ``name`` (or ``file`` where one side
+``earlier_upload`` (same name on the ``/data/logos/<stem>-<tag>[-<n>].<ext>``
+file an earlier run uploaded; several copies bind the lowest id), ``name_file``, then ``name`` (or ``file`` where one side
 has no name). The first rule with any candidate decides; past the first two, a
 match must be unique on both sides.
 
@@ -121,6 +121,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+import hashlib
 import logging
 import os
 from typing import Awaitable, Callable, Optional
@@ -302,31 +303,75 @@ def _exact_url(value) -> str | None:
     return trimmed
 
 
-def _disambiguated_filename(basename: str, source_id) -> str:
-    """``<stem>-<source id>.<ext>``: the upload name used on a filename collision.
+# Where Dispatcharr writes every upload (flat, by the client's filename).
+_UPLOAD_DIR_PREFIX = "/data/logos/"
+# The prefix of the tag an id-less record's upload name carries (see _upload_tag).
+_UNLINKED_TAG_PREFIX = "r"
+_UNLINKED_TAG_DIGEST_LEN = 8
+_LEGACY_UNLINKED_TAG = "restored"
+_ARCHIVE_LOGO_MEMBER_PREFIX = "binary/logos/"
+_SYNC_LOGO_REL_KEY = "_ecm_logo_rel"
 
+
+def _upload_tag(archive_logo: dict) -> str:
+    """The tag that makes this logo's collision-free upload name its own.
+
+    The source logo id when there is one. A record with no id (an ECM-local
+    file the backup could link to no source logo, bead …-v74pe) gets ``r`` plus
+    a short digest of its path inside ECM's upload folder instead, read from the
+    archive member (restore) or the sync record (``_ecm_logo_rel``), so restore
+    and sync tag the same file alike and two files that share a filename get
+    different tags. ``restored`` when neither is known. Lowercase hex digits
+    only, so the name stays a safe basename. A digest, not the path, so no path
+    reaches the destination.
+    """
+    source_id = _int_id(archive_logo.get("id"))
+    if source_id is not None:
+        return str(source_id)
+    rel = None
+    member = archive_logo.get("archive_member")
+    if isinstance(member, str) and member.startswith(_ARCHIVE_LOGO_MEMBER_PREFIX):
+        rel = member[len(_ARCHIVE_LOGO_MEMBER_PREFIX):]
+    elif isinstance(archive_logo.get(_SYNC_LOGO_REL_KEY), str):
+        rel = archive_logo[_SYNC_LOGO_REL_KEY]
+    if rel:
+        digest = hashlib.sha256(rel.encode("utf-8")).hexdigest()
+        return _UNLINKED_TAG_PREFIX + digest[:_UNLINKED_TAG_DIGEST_LEN]
+    return _LEGACY_UNLINKED_TAG
+
+
+def _disambiguated_filename(basename: str, tag) -> str:
+    """``<stem>-<tag>.<ext>``: the upload name used on a filename collision.
+
+    ``tag`` is :func:`_upload_tag`'s (an int source id is accepted too).
     Deterministic, so a later restore or sync cycle recognises the logo an
     earlier one uploaded under it (see :func:`plan_logo_matches`). Built from an
-    already-safe basename plus digits, so it is still a safe basename.
+    already-safe basename plus digits or hex, so it is still a safe basename.
     """
-    tag = str(source_id) if _int_id(source_id) is not None else "restored"
+    if isinstance(tag, str) and tag:
+        tag = tag.lower()
+    elif _int_id(tag) is not None:
+        tag = str(_int_id(tag))
+    else:
+        tag = _LEGACY_UNLINKED_TAG
     stem, dot, ext = basename.rpartition(".")
     if not dot or not stem:
         return "%s-%s" % (basename, tag)
     return "%s-%s.%s" % (stem, tag, ext)
 
 
-def _collision_free_upload_name(basename: str, source_id, taken: set[str]) -> str:
+def _collision_free_upload_name(basename: str, tag, taken: set[str]) -> str:
     """An upload filename the destination does not already hold (bead …-5j4sd).
 
     Dispatcharr stores an upload under ``/data/logos/<filename>``. Uploading a
     name the destination already holds could replace that unrelated logo's file
-    or be folded into its row, so a colliding name gets the source id appended,
-    then a counter if even that is taken. ``taken`` holds lowercased names.
+    or be folded into its row, so a colliding name gets the logo's
+    :func:`_upload_tag` appended, then a counter if even that is taken.
+    ``taken`` holds lowercased names.
     """
     if basename.lower() not in taken:
         return basename
-    first = _disambiguated_filename(basename, source_id)
+    first = _disambiguated_filename(basename, tag)
     stem, dot, ext = first.rpartition(".")
     candidate, counter = first, 1
     while candidate.lower() in taken:
@@ -345,13 +390,19 @@ def _dest_basename(row: dict) -> str | None:
 class _DestLogo:
     """One destination logo's match keys."""
 
-    __slots__ = ("id", "name", "base", "url")
+    __slots__ = ("id", "name", "base", "url", "in_upload_dir")
 
     def __init__(self, logo_id: int, row: dict):
         self.id = logo_id
         self.name = _norm_name(row.get("name"))
         self.base = _dest_basename(row)
         self.url = _exact_url(row.get("url"))
+        # Directly in the folder Dispatcharr uploads to: the only place an
+        # earlier run's upload can be (rule 4 of plan_logo_matches).
+        self.in_upload_dir = (
+            self.url is not None and self.base is not None
+            and self.url.lower() == _UPLOAD_DIR_PREFIX + self.base
+        )
 
 
 def _archived_match_keys(archive_logo: dict) -> dict:
@@ -359,39 +410,38 @@ def _archived_match_keys(archive_logo: dict) -> dict:
     remote = _remote_logo_url(archive_logo)
     path = None if remote is not None else _exact_url(archive_logo.get("url"))
     safe = _safe_basename(archive_logo.get("filename"))
-    source_id = _int_id(archive_logo.get("id"))
     return {
         "remote": remote,
         "path": path,
         "name": _norm_name(archive_logo.get("name")),
         "file": _basename_key(archive_logo.get("filename")),
-        # (stem, ".ext" or "", id) of the names an earlier run may have
-        # uploaded this logo under; None when it has no safe filename or no id.
-        "upload": _upload_name_parts(safe, source_id),
+        # (stem, ".ext" or "", tag) of the names an earlier run may have
+        # uploaded this logo under; None when it has no safe filename.
+        "upload": _upload_name_parts(safe, _upload_tag(archive_logo)),
     }
 
 
-def _upload_name_parts(safe_basename: str | None, source_id: int | None):
-    """Lowercased ``(stem, ext, source_id)`` for :func:`_is_earlier_upload_name`."""
-    if safe_basename is None or source_id is None:
+def _upload_name_parts(safe_basename: str | None, tag: str):
+    """Lowercased ``(stem, ext, tag)`` for :func:`_is_earlier_upload_name`."""
+    if safe_basename is None:
         return None
     stem, dot, ext = safe_basename.lower().rpartition(".")
     if not dot or not stem:
-        return (safe_basename.lower(), "", source_id)
-    return (stem, "." + ext, source_id)
+        return (safe_basename.lower(), "", tag.lower())
+    return (stem, "." + ext, tag.lower())
 
 
 def _is_earlier_upload_name(dest_base: str | None, parts) -> bool:
     """True if ``dest_base`` is a name :func:`_collision_free_upload_name` gives.
 
-    That is ``<stem>-<source id><ext>`` or ``<stem>-<source id>-<n><ext>``
-    (``n`` digits), compared lowercased. Plain string slicing: no regex on
-    destination-supplied input.
+    That is ``<stem>-<tag><ext>`` or ``<stem>-<tag>-<n><ext>`` (``n`` digits),
+    compared lowercased, where the tag is :func:`_upload_tag`'s. Plain string
+    slicing: no regex on destination-supplied input.
     """
     if dest_base is None or parts is None:
         return False
-    stem, ext, source_id = parts
-    head = "%s-%d" % (stem, source_id)
+    stem, ext, tag = parts
+    head = "%s-%s" % (stem, tag)
     if not dest_base.startswith(head) or (ext and not dest_base.endswith(ext)):
         return False
     middle = dest_base[len(head):len(dest_base) - len(ext)]
@@ -435,10 +485,12 @@ def plan_logo_matches(
                           several archived logos may share one address)
     3   ``path``          identical non-web url (``/data/logos/...``) and a
                           compatible name
-    4   ``earlier_upload`` same name, on a file named ``<stem>-<source id>.<ext>``
-                          or ``<stem>-<source id>-<n>.<ext>``: what
+    4   ``earlier_upload`` same name, at exactly ``/data/logos/<stem>-<tag><ext>``
+                          or ``/data/logos/<stem>-<tag>-<n><ext>``: what
                           :func:`_collision_free_upload_name` gave an earlier
-                          run's upload of this logo
+                          run's upload of this logo (tag: :func:`_upload_tag`).
+                          Several such rows are all copies of it, so the
+                          LOWEST id binds instead of a further upload
     5   ``name_file``     same name AND same filename
     6   ``name``/``file`` same name; or same filename where one side has no
                           name. A filename shared by two logos with DIFFERENT
@@ -498,7 +550,8 @@ def plan_logo_matches(
     def earlier_upload_rule(k: dict) -> set[int]:
         return {
             logo_id for logo_id in lookup(by_name, k["name"])
-            if _is_earlier_upload_name(dests[logo_id].base, k["upload"])
+            if dests[logo_id].in_upload_dir
+            and _is_earlier_upload_name(dests[logo_id].base, k["upload"])
         }
 
     def name_file_rule(k: dict) -> set[int]:
@@ -549,6 +602,12 @@ def plan_logo_matches(
             if k["remote"] is not None:
                 # Its own address is the evidence; another address is not it.
                 hits -= remote_dests
+            if tier == "earlier_upload" and len(hits) > 1:
+                # Every candidate has this logo's name, sits in the upload
+                # folder and carries this logo's own tag: all are copies of
+                # it, uploaded by earlier runs. Reuse the lowest id rather
+                # than upload yet another copy every cycle.
+                hits = {min(hits)}
             if len(hits) == 1:
                 dest_id = next(iter(hits))
                 if tier == "single":
@@ -1403,7 +1462,9 @@ async def import_logos(
             continue
 
         content_type = _safe_content_type(archive_logo, data)
-        upload_name = _collision_free_upload_name(basename, source_id, taken_upload_names)
+        upload_name = _collision_free_upload_name(
+            basename, _upload_tag(archive_logo), taken_upload_names
+        )
         taken_upload_names.add(upload_name.lower())
         try:
             created = await client.upload_logo_file(

@@ -75,10 +75,12 @@ same picture without re-hosting it. If two sources describe the same logo, the s
 bytes takes precedence. The pass matches logos exactly as a restore does (see
 [How a logo is matched](restore-a-backup.md#how-a-logo-is-matched-to-one-the-destination-already-has)):
 by web address, by path with a matching name, by a file an earlier cycle uploaded, then by name
-and filename, and past the web address only when exactly one of B's logos fits. When several
-fit, it does not guess: the logo is created on B as new and the summary names the count. Each
-cycle starts with no memory of the last, so the file it uploaded is how the next cycle finds
-it again rather than adding another copy. It creates only missing logos, preserves B's existing
+and filename. Past the web address and the earlier upload, a logo matches only when exactly one
+of B's logos fits. When several fit, it does not guess: the logo is created on B as new and the
+summary names the count. Each cycle starts with no memory of the last, so the file a cycle
+uploaded is how the next cycle finds that logo again instead of adding another copy, as long as
+the logo keeps its name on B and its file stays where Dispatcharr stored it. A logo whose web
+address changes between cycles is a new address to the pass, and is created again. It creates only missing logos, preserves B's existing
 logo rows, and binds channels to B's corresponding logos. It does not bulk-clear B's artwork.
 
 A logo whose URL A's Dispatcharr cannot serve (neither `/data` nor an absolute `http(s)`

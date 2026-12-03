@@ -359,6 +359,83 @@ async def test_a_remote_logo_converges_on_its_own_address():
     assert remap.resolve(EntityType.LOGO, 7) == 950
 
 
+def test_an_earlier_upload_must_sit_where_dispatcharr_stores_uploads():
+    """A provider file that merely LOOKS like our upload name is not ours, and
+    must not beat an exact name+filename copy."""
+    record = _archived(src_id=1, filename="espn.png", url="/data/logos/sub/espn.png")
+    dest = [
+        {"id": 10, "name": "ESPN", "url": "/data/logos/espn.png"},
+        {"id": 11, "name": "ESPN", "url": "http://p/espn-1.png"},
+    ]
+    assert _match(record, dest) == (10, "name_file")
+    # Below /data/logos/ is not where an upload lands: at most a name match.
+    nested = [{"id": 12, "name": "ESPN", "url": "/data/logos/q/espn-1.png"}]
+    assert _match(record, nested) == (12, "name")
+
+
+@pytest.mark.asyncio
+async def test_existing_copies_of_our_own_upload_bind_the_lowest_instead_of_another():
+    """Two rows already follow our naming for this logo: both are copies of it,
+    so the lowest id is reused rather than a third uploaded every cycle."""
+    dest = [
+        {"id": 1, "name": "Fox", "url": "/data/logos/logo.png"},
+        {"id": 3, "name": "ESPN", "url": "/data/logos/logo-5-2.png"},
+        {"id": 2, "name": "ESPN", "url": "/data/logos/logo-5.png"},
+        {"id": 4, "name": "ESPN", "url": "https://cdn.example/logo-5.png"},
+    ]
+    record = _archived(src_id=5, url="/data/logos/logo.png")
+    assert _match(record, dest) == (2, "earlier_upload")
+    created, final = await _runs_until_stable([record], dest)
+    assert created == [0, 0, 0, 0]
+    assert len(final) == len(dest)
+
+
+@pytest.mark.asyncio
+async def test_an_unlinked_local_file_converges_after_one_upload():
+    """A record with no source id (an ECM-local file linked to no logo)."""
+    record = _archived(src_id=None, name="espn", filename="espn.png")
+    dest = [
+        {"id": 1, "name": "ESPN", "url": "/data/logos/espn.png"},
+        {"id": 2, "name": "ESPN", "url": "http://cdn.example/espn.png"},
+    ]
+    created, final = await _runs_until_stable([record], dest)
+    assert created == [1, 0, 0, 0]
+    assert len(final) == 3
+
+
+@pytest.mark.asyncio
+async def test_two_unlinked_local_files_sharing_a_filename_each_converge():
+    """Two id-less files with one basename (v74pe's unlinked case): each must
+    find its own upload, so neither is re-uploaded on later cycles."""
+    first = _archived(src_id=None, name="espn", filename="espn.png")
+    first["archive_member"] = "binary/logos/a/espn.png"
+    second = _archived(src_id=None, name="espn", filename="espn.png")
+    second["_ecm_logo_rel"] = "b/espn.png"
+    dest = [
+        {"id": 1, "name": "ESPN", "url": "/data/logos/espn.png"},
+        {"id": 2, "name": "ESPN", "url": "http://cdn.example/espn.png"},
+    ]
+    created, final = await _runs_until_stable([first, second], dest)
+    assert created == [2, 0, 0, 0]
+    assert len(final) == 4
+    plan = [
+        _match(r, final, archive=[first, second]) for r in (first, second)
+    ]
+    assert {tier for _id, tier in plan} == {"earlier_upload"}
+    assert plan[0][0] != plan[1][0]
+
+
+def test_an_unlinked_file_tag_is_the_same_on_restore_and_sync():
+    from dbas.importers.logos import _upload_tag
+
+    restored = {"archive_member": "binary/logos/a/espn.png"}
+    synced = {"_ecm_logo_rel": "a/espn.png"}
+    assert _upload_tag(restored) == _upload_tag(synced)
+    assert _upload_tag({"_ecm_logo_rel": "b/espn.png"}) != _upload_tag(synced)
+    assert _upload_tag({}) == "restored"
+    assert _upload_tag({"id": 5}) == "5"
+
+
 def test_ambiguity_is_informational_not_a_delivery_shortfall():
     assert "logos_ambiguous_match" not in RestoreReport.DELIVERY_SHORTFALL_FIELDS
 
