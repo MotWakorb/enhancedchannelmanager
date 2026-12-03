@@ -379,6 +379,59 @@ BACKUP_LOGO_COLLISION_CHANGED_FILES = frozenset(
 )
 
 
+RESTORE_LOGO_MATCH_CHANGED_FILES = frozenset(
+    {
+        *VERSION_TOUCHPOINTS,
+        "backend/dbas/importers/logos.py",
+        "backend/dbas/restore_contracts.py",
+        "backend/tasks/dbas_restore.py",
+        "backend/tasks/dbas_sync_engine.py",
+        "frontend/src/components/RestoreCompleteSummary.test.tsx",
+        "frontend/src/components/RestoreCompleteSummary.tsx",
+        "frontend/src/services/api.ts",
+    }
+)
+
+
+def _before_restore_logo_match(manifest):
+    key = "restore_logo_match_ambiguity_update"
+    update = manifest[key]
+    assert update["base_commit"] == "fa7f9f90c049c74b7e4a7cd890fa425410534cd1"
+    assert update["beads"] == ["enhancedchannelmanager-5j4sd"]
+    assert update["version"] == "0.18.2-0155"
+    assert update["previous_manifest_sha256"] == (
+        "5208cee921875b1adb6c209830eb40957ee49b4c00c5d6bdc82df13bbf38bcbb"
+    )
+    assert update["added_files"] == []
+    assert set(update["changed_files"]) == RESTORE_LOGO_MATCH_CHANGED_FILES
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1182
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_restore_logo_match_update_preserves_exact_prior_manifest(verifier):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_restore_logo_match(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert (
+        result["restore_logo_match_ambiguity_update"]
+        == manifest["restore_logo_match_ambiguity_update"]
+    )
+
+
 PROBE_CAPS_CHANGED_FILES = frozenset(
     {
         *VERSION_TOUCHPOINTS,
@@ -390,6 +443,7 @@ PROBE_CAPS_CHANGED_FILES = frozenset(
 
 
 def _before_probe_caps(manifest):
+    manifest = _before_restore_logo_match(manifest)
     key = "probe_caps_and_health_push_update"
     update = manifest[key]
     assert update["base_commit"] == "86e3a9e4511656f6c4865779cf7ce44fc12042f2"
