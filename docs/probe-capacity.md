@@ -20,6 +20,26 @@ probes**; disabling parallel probing limits it to one media operation. Capacity
 waiters do not consume these media slots, so a full provider does not prevent
 another provider from making progress, even in sequential mode.
 
+A waiter does re-read Dispatcharr about every 0.5 s, so probe-all, bulk probe
+and Black Screen Scan also bound streams inside admission (waiting plus media)
+at `PROBE_MAX_IN_FLIGHT` (10, half the shared Dispatcharr client's 20
+connections) overall, and at half of that per M3U account while more than one
+account has work (GH #1074, `52lid`, `0tse9`). The last account with work gets
+the full per-account bound back (probe-all and bulk probe). With **Max
+concurrent probes** above 10 those runs therefore measure at most 10 streams at
+once. Once an account's capacity wait expires on viewer-held connections, these
+runs defer its remaining streams at the first provider refusal; for probe-all
+and bulk probe, an expiry on the probe ramp or overload backoff does not count.
+After marking, only viewer or tuner refusals defer early; ramp and backoff
+refusals (`ProbeCapacityError.pacing`) keep the full wait in every run.
+ECM-local refusals (global media limit, a caller's media semaphore) are checked
+under the admission lock before the account and live-status reads; each attempt
+still refreshes the stream first. So a stream that will always be refused
+(shared server group, missing or inactive account, unprovable route) may first
+wait for a free local slot and, if local capacity stays full for the whole
+window, is reported as "global probe capacity is full" instead of its real
+reason.
+
 ## Profiles and limits
 
 Before media, ECM validates the current stream ID, original URL, account, profiles,

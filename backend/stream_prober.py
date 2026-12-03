@@ -10,6 +10,7 @@ import math
 import shutil
 import tempfile
 import time
+from collections import deque
 from datetime import datetime, timedelta
 from fractions import Fraction
 from numbers import Real
@@ -110,12 +111,16 @@ class ProbeCapacityError(RuntimeError):
     """Admission refused; messages are fixed text, not upstream diagnostics."""
 
     def __init__(self, message: str, *, retryable: bool = False, provider_scoped: bool = False,
-                 wait_expired: bool = False):
+                 wait_expired: bool = False, pacing: bool = False):
         super().__init__(message)
         self.retryable = retryable
         # The provider account itself is busy (connections held by others,
         # rate-limit backoff, ramp), not an ECM-local limit or a failed read.
         self.provider_scoped = provider_scoped
+        # Provider-scoped, but from ECM's own per-provider pacing (probe ramp,
+        # overload backoff) rather than viewers: a shortened provider wait
+        # never cuts it off (see _wait_for_probe_capacity).
+        self.pacing = pacing
         # True when the wait ran out while the provider account was busy.
         self.wait_expired = wait_expired
 
@@ -249,6 +254,23 @@ RESDET_MAX_HEIGHT = 2160
 RESDET_MAX_PIXELS = 8_847_360
 RESDET_FRAME_MAX_BYTES = RESDET_MAX_PIXELS * 3 // 2 + 8192
 RESDET_OUTPUT_MAX_BYTES = 64
+
+# Most streams one probe run lets inside probe admission at once, across all
+# M3U accounts (capacity wait plus media): probe-all, bulk probe-by-IDs and
+# Black Screen Scan. Each stream inside admission makes at most one Dispatcharr
+# request at a time, so 10 is half the shared Dispatcharr client's 20
+# connections and leaves the rest of ECM room (GH #1074). When several
+# accounts have work, one account gets at most half of it; see
+# StreamProber.account_worker_limit. It also caps media concurrency in those
+# runs: a max_concurrent_probes above 10 gives at most 10 there.
+PROBE_MAX_IN_FLIGHT = 10
+
+# Provider-scoped refusals that come from ECM's own per-provider pacing (the
+# probe-all ramp and its failure backoff), not from viewers holding the
+# provider's connections. A wait that runs out on one of these never marks an
+# account saturated (see StreamProber.wait_expired_on_viewers).
+PROBE_BACKOFF_REASON = "Probe skipped: provider is in rate-limit backoff"
+PROBE_RAMP_FULL_REASON = "Probe skipped: provider probe ramp capacity is full"
 
 # Per-account ramp-up configuration
 RAMP_INITIAL_LIMIT = 1         # Start each account at 1 concurrent probe
@@ -1438,10 +1460,41 @@ class StreamProber:
         if cancelled:
             raise asyncio.CancelledError
 
+    @staticmethod
+    def wait_expired_on_viewers(result: dict) -> bool:
+        """True when a probe's capacity wait ran out because the provider was busy.
+
+        Marks an account saturated for the rest of a bounded run, whose
+        remaining streams then defer at their first provider refusal instead
+        of each holding an overall slot for a full window. ECM-local limits
+        and failed reads never set ``capacity_wait_expired``; ECM's own
+        per-provider pacing (ramp, failure backoff) is provider-scoped but is
+        excluded here, so a healthy account that is ramping up is never
+        fast-pathed.
+        """
+        return (result.get("probe_status") == "skipped"
+                and bool(result.get("capacity_wait_expired"))
+                and result.get("error_message") not in (PROBE_BACKOFF_REASON, PROBE_RAMP_FULL_REASON))
+
+    @staticmethod
+    def account_worker_limit(per_account: int, total: int | None, busy_accounts: int) -> int:
+        """Most items of one M3U account inside a bounded run at once (GH #1074).
+
+        ``per_account`` (at least 1), and with an overall cap ``total``: at
+        most ``total // 2`` while more than one account has work, so one
+        saturated account can never hold every overall slot, and up to
+        ``total`` when only one account has work (nobody to starve).
+        """
+        workers = max(1, per_account)
+        if total:
+            workers = min(workers, total if busy_accounts <= 1 else max(1, total // 2))
+        return workers
+
     async def run_account_queues(
         self, items, worker: Callable[[Any], Awaitable[Any]], *,
         account_of: Callable[[Any], Any], per_account: int, total: int | None = None,
         stop: Callable[[], bool] = lambda: False, track: bool = False,
+        widen_last: bool = False,
     ) -> None:
         """Run ``worker(item)`` for each item with bounded fan-out (GH #1074).
 
@@ -1453,14 +1506,18 @@ class StreamProber:
 
         A waiter holds its overall slot for its whole capacity wait. So with
         ``total`` set and more than one account with work, one account gets
-        at most ``total // 2`` workers: a single saturated account can never
-        hold every slot. With only one account there is nobody to starve, so
-        it gets up to ``total``. The limit is chosen once per call. Two or more
-        saturated accounts still can, for as long as their waits last, so a
-        caller with an overall cap must stop waiting on an account once one
-        of its waits has expired on the provider (Black Screen Scan defers the
-        rest at their first provider refusal; ``wait_expired``). The gate is a FIFO semaphore, so freed slots go to the
-        longest-waiting worker of any account.
+        at most ``total // 2`` workers (``account_worker_limit``): a single
+        saturated account can never hold every slot. With only one account
+        there is nobody to starve, so it gets up to ``total``. The limit is
+        chosen at the start; with ``widen_last`` an account left as the only
+        one with work grows to the single-account limit once the others
+        finish, so a lopsided library does not run its tail at the half-cap.
+        Two or more saturated accounts can still hold every slot for as long
+        as their waits last, so a caller with an overall cap must stop waiting
+        on an account once one of its waits has expired on the provider
+        (``wait_expired``; such callers defer the rest of that account at
+        its first provider refusal). The gate is a FIFO semaphore, so freed
+        slots go to the longest-waiting worker of any account.
 
         ``stop`` is checked before each item. Workers are tasks, cancelled and
         joined before this returns or raises. ``track`` adds them to
@@ -1470,36 +1527,59 @@ class StreamProber:
         """
         queues: dict = {}
         for item in items:
-            queues.setdefault(self._extract_m3u_account_id(account_of(item)), []).append(item)
+            queues.setdefault(self._extract_m3u_account_id(account_of(item)), deque()).append(item)
         gate = asyncio.Semaphore(total) if total else None
+        running = dict.fromkeys(queues, 0)
+        tasks: set = set()
+        closing = False
 
-        async def drain(rows):
-            for row in rows:
-                if stop():
-                    return
-                if gate is None:
-                    await worker(row)
-                    continue
-                async with gate:
-                    if stop():
-                        return
-                    await worker(row)
+        async def drain(key):
+            rows = queues[key]
+            try:
+                while rows and not stop():
+                    if gate is None:
+                        await worker(rows.popleft())
+                        continue
+                    async with gate:
+                        if stop() or not rows:
+                            return
+                        await worker(rows.popleft())
+            finally:
+                running[key] -= 1
+                if widen_last and not closing and not stop():
+                    busy = [k for k in queues if queues[k] or running[k]]
+                    if len(busy) == 1:
+                        last = busy[0]
+                        limit = self.account_worker_limit(per_account, total, 1)
+                        spawn(last, min(limit - running[last], len(queues[last])))
 
-        workers = max(1, per_account)
-        if total:
-            # Fixed for the run: an account left alone after the others
-            # finish keeps the half-cap (no mid-run resizing).
-            workers = min(workers, total if len(queues) == 1 else max(1, total // 2))
-        tasks = {
-            asyncio.create_task(drain(rows[offset::workers]))
-            for rows in queues.values()
-            for offset in range(min(workers, len(rows)))
-        }
-        if track:
-            self._bulk_probe_tasks.update(tasks)
+        def spawn(key, count):
+            for _ in range(max(0, count)):
+                running[key] += 1
+                task = asyncio.create_task(drain(key))
+                tasks.add(task)
+                if track:
+                    self._bulk_probe_tasks.add(task)
+
+        workers = self.account_worker_limit(per_account, total, len(queues))
+        for key, rows in queues.items():
+            spawn(key, min(workers, len(rows)))
         try:
-            await asyncio.gather(*tasks)
+            # Like gather(): the first failure or child cancellation raises.
+            # A finishing worker may add tasks (widen_last) before it is done.
+            while True:
+                for task in tuple(tasks):
+                    if task.done():
+                        if task.cancelled():
+                            raise asyncio.CancelledError
+                        if task.exception() is not None:
+                            raise task.exception()
+                live = [task for task in tasks if not task.done()]
+                if not live:
+                    break
+                await asyncio.wait(live, return_when=asyncio.FIRST_COMPLETED)
         finally:
+            closing = True
             try:
                 await self._cancel_and_join_probe_tasks(tasks)
             finally:
@@ -1744,8 +1824,9 @@ class StreamProber:
         ``provider_wait_timeout`` (None: same as the wait) is a shorter budget
         for provider-scoped refusals only (``ProbeCapacityError.provider_scoped``):
         0 refuses at the first one, while ECM-local limits (global probe
-        capacity, a caller's media semaphore, own reservations) and failed
-        reads still wait out the full budget. The final refusal carries
+        capacity, a caller's media semaphore, own reservations), ECM's own
+        per-provider pacing (``pacing``: probe ramp, overload backoff) and
+        failed reads still wait out the full budget. The final refusal carries
         ``wait_expired`` only when the last refusal was provider-scoped.
         """
         wait = self.probe_capacity_wait_timeout if wait_timeout is None else wait_timeout
@@ -1783,7 +1864,10 @@ class StreamProber:
                     raise
                 reason = str(exc)  # stored-exception-text: ProbeCapacityError messages are fixed text, not upstream diagnostics
                 provider_busy = exc.provider_scoped
-                if provider_busy and provider_deadline is not None and self._capacity_now() >= provider_deadline:
+                # The shortened provider wait is for viewers; ECM's own pacing
+                # (ramp, overload backoff) keeps the full budget (0tse9 M1).
+                if (provider_busy and not exc.pacing and provider_deadline is not None
+                        and self._capacity_now() >= provider_deadline):
                     raise ProbeCapacityError(reason, provider_scoped=True, wait_expired=True) from None
             except Exception:  # Control-plane errors never authorize media.
                 reason = "Probe skipped: account capacity or live status could not be verified"
@@ -1904,6 +1988,21 @@ class StreamProber:
         self._probe_status_snapshot = (self._capacity_now(), counts, dict(profile_map))
         return counts
 
+    def _check_local_probe_capacity(self, media_semaphore: asyncio.Semaphore | None) -> None:
+        """Refuse on ECM's own limits: global probe capacity, a caller's media semaphore.
+
+        Retryable and never provider-scoped. Reads only local state, so
+        admission checks it under the admission lock before the account and
+        live-status reads (52lid review L1). Each attempt still refreshes the
+        stream (get_stream) first, outside the lock: a waiter's identity read
+        is part of the wait, and the lock serializes everything after it.
+        """
+        limit = self.max_concurrent_probes if self.parallel_probing_enabled else 1
+        if sum(self._probe_account_connections.values()) >= limit:
+            raise ProbeCapacityError("Probe skipped: global probe capacity is full", retryable=True)
+        if media_semaphore is not None and media_semaphore.locked():
+            raise ProbeCapacityError("Probe skipped: scan media concurrency capacity is full", retryable=True)
+
     async def _reserve_probe_capacity(
         self, stream: dict, *, url: str,
         media_semaphore: asyncio.Semaphore | None = None,
@@ -1926,6 +2025,10 @@ class StreamProber:
             raise ProbeCapacityError(unavailable)
 
         async with self._probe_capacity_lock:
+            # ECM-local limits first: refusing on them needs no Dispatcharr
+            # read. Only reservations under this lock take these slots, so the
+            # reads below cannot fill them, and acquire() below stays immediate.
+            self._check_local_probe_capacity(media_semaphore)
             accounts = await asyncio.wait_for(self.client.get_m3u_accounts(), timeout=10)
             if not isinstance(accounts, list):
                 raise ProbeCapacityError(unavailable)
@@ -1955,11 +2058,6 @@ class StreamProber:
             profile_active = await self._probe_live_profile_counts(profile_map)
             account_active = sum(count for pid, count in profile_active.items() if profile_map[pid] == account_id)
             local_account = self._probe_account_connections.get(account_id, 0)
-            limit = self.max_concurrent_probes if self.parallel_probing_enabled else 1
-            if sum(self._probe_account_connections.values()) >= limit:
-                raise ProbeCapacityError("Probe skipped: global probe capacity is full", retryable=True)
-            if media_semaphore is not None and media_semaphore.locked():
-                raise ProbeCapacityError("Probe skipped: scan media concurrency capacity is full", retryable=True)
 
             # Keep the tuner's separate physical limit even if metadata says
             # unlimited. Do not silently turn HDHomeRun into an IPTV spare login.
@@ -1968,12 +2066,12 @@ class StreamProber:
                 raise ProbeCapacityError("Probe skipped: tuner capacity is full", retryable=True,
                                          provider_scoped=account_active > 0)
             if self._is_account_held(account_id):
-                raise ProbeCapacityError("Probe skipped: provider is in rate-limit backoff", retryable=True,
-                                         provider_scoped=True)
+                raise ProbeCapacityError(PROBE_BACKOFF_REASON, retryable=True, provider_scoped=True,
+                                         pacing=True)
             if (account_id in self._account_ramp_state
                     and local_account >= self._get_account_ramp_limit(account_id, 0, 0)):
-                raise ProbeCapacityError("Probe skipped: provider probe ramp capacity is full", retryable=True,
-                                         provider_scoped=True)
+                raise ProbeCapacityError(PROBE_RAMP_FULL_REASON, retryable=True, provider_scoped=True,
+                                         pacing=True)
 
             profiles = sorted((p for p in account["profiles"] if p["is_active"]),
                               key=lambda p: (not p["is_default"], p["id"]))
@@ -4681,7 +4779,12 @@ class StreamProber:
                     if m3u_account_id:
                         self._init_account_ramp(m3u_account_id)
 
-                    result = await self.probe_stream(stream_id, stream_url, stream_name, stream=stream)
+                    result = await self.probe_stream(
+                        stream_id, stream_url, stream_name, stream=stream,
+                        _provider_wait_timeout=0 if m3u_account_id in saturated_accounts else None,
+                    )
+                    if self.wait_expired_on_viewers(result):
+                        saturated_accounts.add(m3u_account_id)
                     probe_status = result.get("probe_status", "failed")
                     error_message = result.get("error_message", "")
                     stream_info = {"id": stream_id, "name": stream_name, "url": stream_url}
@@ -4702,6 +4805,9 @@ class StreamProber:
                 # Process streams with parallel probing
                 pending_streams = list(streams_to_probe)  # Streams waiting to be probed
                 active_tasks = {}  # task -> (stream, display_string)
+                # Accounts whose capacity wait ran out on busy provider
+                # connections in this run (see wait_expired_on_viewers).
+                saturated_accounts: set = set()
 
                 while pending_streams or active_tasks:
                     if self._probe_cancelled:
@@ -4727,18 +4833,37 @@ class StreamProber:
                     if self._probe_progress_status == "paused":
                         self._probe_progress_status = "probing"
 
-                    # Try to start new probes for streams that have available M3U capacity
-                    streams_started_this_round = []
+                    # Start probes up to the per-account and overall bounds
+                    # (GH #1074): every started stream sits in admission,
+                    # polling Dispatcharr until it is admitted, so the bound
+                    # covers waiters, not only media. Same rule as
+                    # run_account_queues, re-evaluated each round, so the last
+                    # account with work regains the single-account limit.
+                    active_per_account: dict = {}
+                    for s, _ in active_tasks.values():
+                        key = self._extract_m3u_account_id(s.get("m3u_account"))
+                        active_per_account[key] = active_per_account.get(key, 0) + 1
+                    pending_by_account: dict = {}
                     for stream in pending_streams:
-                        if self._probe_cancelled:
+                        key = self._extract_m3u_account_id(stream.get("m3u_account"))
+                        pending_by_account.setdefault(key, deque()).append(stream)
+                    account_limit = self.account_worker_limit(
+                        self.max_concurrent_probes, PROBE_MAX_IN_FLIGHT,
+                        len(pending_by_account.keys() | active_per_account.keys()),
+                    )
+                    streams_started_this_round = []
+                    while len(active_tasks) < PROBE_MAX_IN_FLIGHT and not self._probe_cancelled:
+                        # Least-busy account first, then channel order, like
+                        # the FIFO gate: accounts progress side by side.
+                        candidates = [
+                            key for key, rows in pending_by_account.items()
+                            if rows and active_per_account.get(key, 0) < account_limit
+                        ]
+                        if not candidates:
                             break
-                        m3u_account_id = self._extract_m3u_account_id(stream.get("m3u_account"))
-                        queued_for_account = sum(
-                            self._extract_m3u_account_id(s.get("m3u_account")) == m3u_account_id
-                            for s, _ in active_tasks.values()
-                        )
-                        if queued_for_account >= self.max_concurrent_probes:
-                            continue
+                        m3u_account_id = min(candidates, key=lambda key: active_per_account.get(key, 0))
+                        stream = pending_by_account[m3u_account_id].popleft()
+                        active_per_account[m3u_account_id] = active_per_account.get(m3u_account_id, 0) + 1
                         stream_id = stream["id"]
                         stream_name = stream.get("name", f"Stream {stream_id}")
                         stream_url = stream.get("url", "")
@@ -4939,7 +5064,8 @@ class StreamProber:
         stream ID that exists in Dispatcharr is probed. It also skips the M3U
         refresh and channel-scoped scheduling that probe-all does. Shared account
         admission still applies to each probe, as for single/pipeline probes.
-        Concurrency is bounded by ``max_concurrent_probes`` as well.
+        Concurrency is bounded by ``max_concurrent_probes`` per M3U account
+        and by ``PROBE_MAX_IN_FLIGHT`` overall (``run_account_queues``).
 
         Args:
             stream_ids: Specific stream IDs to probe.
@@ -5016,6 +5142,10 @@ class StreamProber:
 
             # Shared admission bounds actual media, not capacity waiters.
             results_lock = asyncio.Lock()
+            # Accounts whose capacity wait ran out on busy provider connections
+            # in this run: the rest of their streams defer at the first provider
+            # refusal, so they cannot hold overall slots window after window.
+            saturated_accounts: set = set()
 
             async def _probe_one(stream: dict):
                 nonlocal probed_count
@@ -5024,7 +5154,13 @@ class StreamProber:
                 stream_url = stream.get("url", "")
                 if not self._probe_cancelled:
                     self._probe_progress_current_stream = stream_name
-                    result = await self.probe_stream(stream_id, stream_url, stream_name, stream=stream)
+                    account_id = self._extract_m3u_account_id(stream.get("m3u_account"))
+                    result = await self.probe_stream(
+                        stream_id, stream_url, stream_name, stream=stream,
+                        _provider_wait_timeout=0 if account_id in saturated_accounts else None,
+                    )
+                    if self.wait_expired_on_viewers(result):
+                        saturated_accounts.add(account_id)
                     probe_status = result.get("probe_status", "failed")
                     error_message = result.get("error_message", "")
                     stream_info = {"id": stream_id, "name": stream_name, "url": stream_url}
@@ -5054,15 +5190,18 @@ class StreamProber:
                     await self._update_probe_notification()
 
             if streams_to_probe and not self._probe_cancelled:
-                # Bound waiters per provider, not globally: a large saturated
-                # playlist must neither starve another provider nor create one
-                # polling task/control-plane request loop per stream.
+                # Bound waiters per provider and overall (PROBE_MAX_IN_FLIGHT):
+                # a large saturated playlist must neither starve another
+                # provider nor create one polling task/control-plane request
+                # loop per stream, and many providers must not multiply the
+                # per-provider bound past the shared Dispatcharr client's pool.
                 workers = self.max_concurrent_probes if self.parallel_probing_enabled else 1
                 try:
                     await self.run_account_queues(
                         streams_to_probe, _probe_one,
                         account_of=lambda stream: stream.get("m3u_account"),
-                        per_account=workers, stop=lambda: self._probe_cancelled, track=True,
+                        per_account=workers, total=PROBE_MAX_IN_FLIGHT, widen_last=True,
+                        stop=lambda: self._probe_cancelled, track=True,
                     )
                 except asyncio.CancelledError:
                     if not self._probe_cancelled or asyncio.current_task().cancelling():
