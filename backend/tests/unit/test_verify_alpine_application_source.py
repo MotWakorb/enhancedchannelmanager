@@ -369,6 +369,60 @@ PROBE_ACCURACY_AND_MUTEX_CHANGED_FILES = frozenset(
 )
 
 
+SMART_SORT_TIES_ADDED_FILES = frozenset()
+
+SMART_SORT_TIES_CHANGED_FILES = frozenset(
+    {
+        *VERSION_TOUCHPOINTS,
+        "backend/channel_pipeline_engine.py",
+        "backend/smart_sort_evaluator.py",
+        "backend/stream_prober.py",
+        "mcp-server/tools/stats.py",
+    }
+)
+
+
+def _before_smart_sort_ties(manifest):
+    key = "smart_sort_current_order_ties_update"
+    update = manifest[key]
+    assert update["base_commit"] == "6756a170229651c9195b9babb10fc92f2dcf5279"
+    assert update["beads"] == ["enhancedchannelmanager-qjb3e"]
+    assert update["version"] == "0.18.2-0147"
+    assert update["previous_manifest_sha256"] == (
+        "49d58e7a6bd94080a3152fbe6eff6f8eec0e4c7c54ab9ce3546d55d4a9dd5962"
+    )
+    assert set(update["added_files"]) == SMART_SORT_TIES_ADDED_FILES
+    assert set(update["changed_files"]) == SMART_SORT_TIES_CHANGED_FILES
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        if row["path"] in update["added_files"]:
+            continue
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1175
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_smart_sort_ties_update_preserves_exact_prior_manifest(verifier):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_smart_sort_ties(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert (
+        result["smart_sort_current_order_ties_update"]
+        == manifest["smart_sort_current_order_ties_update"]
+    )
+
+
 PLAYBACK_PROBE_UNSTABLE_ADDED_FILES = frozenset(
     {
         "backend/alembic/versions/20261202_1400_0061_playback_stability.py",
@@ -403,6 +457,7 @@ PLAYBACK_PROBE_UNSTABLE_CHANGED_FILES = frozenset(
 
 
 def _before_playback_probe_unstable(manifest):
+    manifest = _before_smart_sort_ties(manifest)
     key = "playback_probe_unstable_update"
     update = manifest[key]
     assert update["base_commit"] == "502adfefc6a9b13805610b7c87d85acbacbc9694"

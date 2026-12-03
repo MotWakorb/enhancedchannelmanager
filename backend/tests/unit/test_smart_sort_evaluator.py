@@ -164,16 +164,18 @@ def test_priority_mode_preserves_current_codec_order_and_aliases():
         _healthy(20, video_codec="hevc"),
     ]
 
+    # Aliases rank equal, so each alias pair keeps its input (current) order
+    # rather than stream-ID order (GH #1065).
     assert sort_streams_by_priority(streams, ["video_codec"]) == [
         10,
-        20,
         21,
+        20,
         30,
-        40,
         41,
+        40,
         50,
-        60,
         61,
+        60,
     ]
 
 
@@ -291,11 +293,11 @@ def test_priority_mode_criteria_fall_through_in_configured_order():
     ) == [2, 1, 3]
 
 
-def test_priority_mode_final_ties_use_ascending_stream_id():
+def test_priority_mode_final_ties_keep_current_order():
     streams = [_healthy(30), _healthy(10), _healthy(20)]
 
-    assert sort_streams_by_priority(streams, ["resolution"]) == [10, 20, 30]
-    assert sort_streams_by_priority(streams, []) == [10, 20, 30]
+    assert sort_streams_by_priority(streams, ["resolution"]) == [30, 10, 20]
+    assert sort_streams_by_priority(streams, []) == [30, 10, 20]
 
 
 def test_points_mode_adds_every_matching_signed_rule_for_all_facts():
@@ -393,7 +395,7 @@ def test_points_mode_has_no_hidden_health_or_priority_bucket():
     assert sort_streams_by_points([healthy, failed], rules) == [2, 1]
 
 
-def test_points_mode_sorts_by_total_descending_then_stream_id_ascending():
+def test_points_mode_sorts_by_total_descending_then_current_order():
     streams = [
         _healthy(30, resolution_height=1080),
         _healthy(10, resolution_height=1080),
@@ -401,8 +403,8 @@ def test_points_mode_sorts_by_total_descending_then_stream_id_ascending():
     ]
     rules = [PointRule("resolution", ">=", 1080, 5)]
 
-    assert sort_streams_by_points(streams, rules) == [10, 30, 20]
-    assert sort_streams_by_points(streams, []) == [10, 20, 30]
+    assert sort_streams_by_points(streams, rules) == [30, 10, 20]
+    assert sort_streams_by_points(streams, []) == [30, 10, 20]
 
 
 def test_strategy_dispatcher_selects_points_without_priority_health_buckets():

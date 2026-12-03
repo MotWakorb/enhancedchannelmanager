@@ -701,7 +701,9 @@ class TestEdgeCases:
             failed_stream_sort_order=["failed", "black_screen", "low_fps"],
         )
 
-        assert sorted_ids == [1, 2, 3, 4, 5]
+        # 2/3/4 tie in the failed bucket (2160p each) and keep their current
+        # order (GH #1065); 5 has no stats, so it ranks last on resolution.
+        assert sorted_ids == [1, 4, 3, 2, 5]
 
 
 class TestUpdateSortSettings:
@@ -791,13 +793,13 @@ class TestPointsStrategy:
             [1, 2], {1: healthy, 2: unhealthy}, {}, "points-health"
         ) == [2, 1]
 
-    def test_points_final_ties_use_ascending_stream_id(self):
+    def test_points_final_ties_keep_current_order(self):
         prober = create_prober(
             stream_sort_strategy="points",
             stream_sort_point_rules=(),
         )
 
-        assert prober._smart_sort_streams([30, 10, 20], {}, {}, "points-tie") == [10, 20, 30]
+        assert prober._smart_sort_streams([30, 10, 20], {}, {}, "points-tie") == [30, 10, 20]
 
     def test_missing_dispatcharr_boolean_fact_does_not_match_false_rule(self):
         rules = (PointRule("custom_streams", "eq", False, 10),)
@@ -1281,8 +1283,9 @@ class TestWithinBucketPrimaryCriteria:
           * 1465610 (1280x720 @ 25)
           * 1151442 (1280x720 @ 25)
 
-        Within equal primary keys, the deterministic tiebreaker is stream_id
-        ascending (see get_sort_value trailing ``(stream_id,)`` appendix).
+        Within equal primary keys, streams keep their current channel order
+        (GH #1065; previously ascending stream_id). The bucket listing above
+        is in that order.
         """
         stats_map = {
             # black_screen (success probes flagged black) — rank 0
@@ -1321,15 +1324,15 @@ class TestWithinBucketPrimaryCriteria:
         )
         bs_bucket = result[:5]
         failed_bucket = result[5:]
-        # Black-screen bucket: 1920x1080@50 streams lead (id asc: 958471 < 958629)
-        assert bs_bucket == [958471, 958629, 959174, 959167, 962110], (
+        # Black-screen bucket: 1920x1080@50 streams lead (current order within ties)
+        assert bs_bucket == [958629, 958471, 959174, 962110, 959167], (
             f"black_screen bucket mismatch: got {bs_bucket}"
         )
-        # Failed bucket: 1920x1080@50 > 1920x1080@25 > 1280x720@25, id asc within ties
+        # Failed bucket: 1920x1080@50 > 1920x1080@25 > 1280x720@25, current order within ties
         assert failed_bucket == [
-            1151440, 1151441, 1465608, 1465609,  # 1920x1080 @ 50 (id asc)
-            962109, 962111,                      # 1920x1080 @ 25 (id asc)
-            1151442, 1465610,                    # 1280x720 @ 25 (id asc)
+            1465608, 1465609, 1151440, 1151441,  # 1920x1080 @ 50
+            962109, 962111,                      # 1920x1080 @ 25
+            1465610, 1151442,                    # 1280x720 @ 25
         ], f"failed bucket mismatch: got {failed_bucket}"
 
     def test_all_black_screen_bucket_pure_primary_criteria(self):

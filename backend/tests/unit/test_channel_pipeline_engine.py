@@ -3440,7 +3440,7 @@ class TestSmartSortEvaluatorDriftRepairs:
             settings,
         ) == [30, 20, 10]
 
-    def test_pipeline_final_ties_use_ascending_stream_id(self):
+    def test_pipeline_final_ties_keep_current_order(self):
         settings = _mk_smart_sort_settings(
             stream_sort_priority=["resolution"],
             stream_sort_enabled={"resolution": True},
@@ -3450,9 +3450,10 @@ class TestSmartSortEvaluatorDriftRepairs:
             10: _success_stats_dict(10),
         }
 
+        # GH #1065: equal streams keep the channel's current order.
         assert _smart_sort_streams(
             [20, 10], stats_cache, {}, "id-tie", settings
-        ) == [10, 20]
+        ) == [20, 10]
 
 
 class TestPointsSmartSortPipeline:
