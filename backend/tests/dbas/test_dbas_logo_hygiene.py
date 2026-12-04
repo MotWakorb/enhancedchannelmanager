@@ -130,10 +130,21 @@ async def test_no_spool_dir_still_excuses_logos_a_local_copy_supplied(tmp_path, 
         ("/data/logos/X.png?v=2", True, "x.png"),
         ("teams/alpha/logo.png?style=1", True, "logo.png"),
         ("C:\\logos\\X.png", True, "x.png"),
-        ("/data/logos/My%20Logo.png", True, "my logo.png"),
-        # A literal filename keeps its query-like characters.
+        # Web shapes are percent-decoded (review M1: ONLY web shapes).
+        ("https://cdn.example/a/My%20Logo.png?v=1", True, "my logo.png"),
+        ("provider/path/My%20Logo.png?x=1", True, "my logo.png"),
+        # Dispatcharr opens a /data url as a literal path: never decoded.
+        ("/data/logos/My%20Logo.png", True, "my%20logo.png"),
+        ("/data/logos/x.png%20", True, "x.png%20"),
+        ("/media/logos/My%20Logo.png", True, "my%20logo.png"),
+        # A literal filename is never decoded, trimmed or query-stripped.
+        ("My%20Logo.png", False, "my%20logo.png"),
         ("odd?name.png", False, "odd?name.png"),
         ("sub/My Logo.png", False, "my logo.png"),
+        ("x.png ", False, "x.png "),
+        # Review L1: the url as a whole is trimmed; what decoding produced is not.
+        ("  https://cdn.example/x.png  ", True, "x.png"),
+        ("https://cdn.example/x.png%20", True, "x.png "),
         ("", True, None),
         (None, False, None),
         ("/data/logos/", True, "logos"),
@@ -159,21 +170,38 @@ def test_the_importer_file_match_strips_a_destination_query_string():
     assert plan == [(70, "file")]
 
 
-def test_the_importer_file_match_decodes_a_destination_url():
+def test_the_importer_file_match_decodes_a_web_destination_url():
+    plan = plan_logo_matches(
+        [{"id": 1, "filename": "My Logo.png"}],
+        dest_logos=[{"id": 71, "url": "https://cdn.example/img/My%20Logo.png"}],
+        remap=IdRemapTable(),
+    )
+    assert plan == [(71, "file")]
+
+
+def test_the_importer_file_match_never_decodes_a_data_destination_url():
+    """Review M1: ``/data/elsewhere/My%20Logo.png`` is a file literally named
+    ``My%20Logo.png`` on Dispatcharr's volume, not ``My Logo.png``."""
     plan = plan_logo_matches(
         [{"id": 1, "filename": "My Logo.png"}],
         dest_logos=[{"id": 71, "url": "/data/elsewhere/My%20Logo.png"}],
         remap=IdRemapTable(),
     )
-    assert plan == [(71, "file")]
+    assert plan == [(None, "miss")]
+    literal = plan_logo_matches(
+        [{"id": 1, "filename": "My%20Logo.png"}],
+        dest_logos=[{"id": 71, "url": "/data/elsewhere/My%20Logo.png"}],
+        remap=IdRemapTable(),
+    )
+    assert literal == [(71, "file")]
 
 
 def test_a_decoded_key_still_requires_a_unique_match():
     plan = plan_logo_matches(
         [{"id": 1, "filename": "My Logo.png"}],
         dest_logos=[
-            {"id": 71, "url": "/data/a/My%20Logo.png"},
-            {"id": 72, "url": "/data/b/My Logo.png"},
+            {"id": 71, "url": "https://a.example/My%20Logo.png"},
+            {"id": 72, "url": "https://b.example/My Logo.png"},
         ],
         remap=IdRemapTable(),
     )
@@ -181,17 +209,75 @@ def test_a_decoded_key_still_requires_a_unique_match():
 
 
 # ---------------------------------------------------------------------------
-# 8if3b L3 — percent-encoding decoded, traversal guards intact.
+# 8if3b L3 — percent-encoding decoded for web urls only, traversal guards
+# intact.
 # ---------------------------------------------------------------------------
 
 
-def test_an_encoded_hosted_url_correlates_to_its_local_file():
+@pytest.mark.parametrize(
+    "url, local",
+    [
+        ("/data/logos/sub/My%20Logo.png", "sub/My Logo.png"),  # path tier
+        ("/data/logos/My%20Logo.png", "My Logo.png"),  # path and basename tiers
+        ("/data/logos/x.png%20", "x.png"),  # the reviewer's tier-3 probe
+    ],
+)
+def test_a_data_url_is_never_decoded_to_match_a_local_file(url, local):
+    """Review M1: Dispatcharr opens a /data url literally, so its encoded name
+    is a DIFFERENT file. Linking it would give the logo another image, and
+    since z3ggk that link would also hide the failed fetch."""
+    index = backup_mod._build_source_logo_index([{"id": 1, "name": "Mine", "url": url}])
+    matches, _ambiguous = index.correlate([local])
+    assert matches == {}
+
+
+def test_a_data_url_matches_its_literal_encoded_local_name():
     index = backup_mod._build_source_logo_index(
         [{"id": 1, "name": "Mine", "url": "/data/logos/sub/My%20Logo.png"}]
     )
-    matches, ambiguous = index.correlate(["sub/My Logo.png"])
-    assert matches["sub/My Logo.png"]["id"] == 1
+    matches, ambiguous = index.correlate(["sub/My%20Logo.png"])
+    assert matches["sub/My%20Logo.png"]["id"] == 1
     assert ambiguous == []
+
+
+@pytest.mark.asyncio
+async def test_a_failed_data_fetch_is_not_excused_by_a_decoded_name_lookalike(tmp_path):
+    """End to end: the lookalike does not supply the logo's bytes, so the
+    failed fetch stays a counted miss."""
+    hosted = {"id": 16, "name": "Spaced", "url": "/data/logos/My%20Logo.png"}
+    art = await _build_artifact_with_source_logos(
+        tmp_path, [hosted], {16: None}, local_logos={"My Logo.png": _PNG},
+    )
+    assert "id" not in _metadata_by_filename(art)["My Logo.png"]
+    assert art.unarchived_logo_bytes == 1
+    assert "logos" in art.degraded_categories
+
+
+def test_an_encoded_https_url_correlates_by_basename():
+    index = backup_mod._build_source_logo_index(
+        [{"id": 4, "name": "Mine", "url": "https://cdn.example/img/My%20Logo.png?s=1"}]
+    )
+    matches, _ambiguous = index.correlate(["My Logo.png"])
+    assert matches["My Logo.png"]["id"] == 4
+
+
+@pytest.mark.parametrize(
+    "url, local",
+    [
+        ("https://cdn.example/sub%2Fx.png", "x.png"),
+        ("https://cdn.example/sub%5Cx.png", "x.png"),
+        ("https://cdn.example/%2e%2e%2Fx.png", "x.png"),
+        ("https://cdn.example/x%00.png", "x.png"),
+        ("https://cdn.example/x%C2%85.png", "x.png"),
+        ("https://cdn.example/x%E2%80%AE.png", "x.png"),
+        ("provider/sub%2Fx.png", "x.png"),
+        ("provider/a%252Fx.png", "x.png"),
+    ],
+)
+def test_an_unsafe_web_decode_never_correlates(url, local):
+    index = backup_mod._build_source_logo_index([{"id": 5, "name": "T", "url": url}])
+    matches, _ambiguous = index.correlate([local])
+    assert matches == {}
 
 
 def test_an_encoded_relative_url_correlates_by_basename():
@@ -277,6 +363,13 @@ def test_no_key_ever_contains_a_separator_or_dot_segment(value):
         ("x%0A.png", "x%0A.png"),
         ("x%7F.png", "x%7F.png"),
         ("%FF%FE.png", "%FF%FE.png"),
+        # Review L2: C1 controls and format characters (bidi overrides,
+        # zero-width) are rejected too.
+        ("x%C2%85.png", "x%C2%85.png"),
+        ("x%E2%80%AE.png", "x%E2%80%AE.png"),
+        ("x%E2%80%8B.png", "x%E2%80%8B.png"),
+        # Whitespace the decode produced is kept, never trimmed.
+        ("x.png%20", "x.png "),
         # Exactly one decode.
         ("a%252Fb.png", "a%2Fb.png"),
     ],
@@ -292,6 +385,7 @@ def test_a_raw_dot_segment_in_a_hosted_url_is_no_path_evidence():
 
 def test_an_unsafe_encoding_matches_only_its_identical_literal():
     """The raw segment is kept, so it can still equal itself, never more."""
+    assert logos_mod.logo_file_key("https://cdn.example/a%2Fb.png", is_url=True) == "a%2fb.png"
     assert logos_mod.logo_file_key("/data/logos/a%2Fb.png", is_url=True) == "a%2fb.png"
     assert backup_mod._hosted_logo_rel_key("/data/logos/a%2Fb.png") == "a%2fb.png"
 
@@ -570,3 +664,74 @@ async def test_a_relative_logo_whose_bytes_ecm_holds_locally_restores_by_upload(
     client.upload_logo_file.assert_awaited_once()
     client.create_logo.assert_not_awaited()
     client.update_channel.assert_awaited_once_with(505, {"logo_id": 980})
+
+
+# ---------------------------------------------------------------------------
+# 260mc review L3 — the unserveable probe does not flood the log.
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_unserveable_probes_log_per_logo_at_debug_and_one_summary(tmp_path, caplog):
+    import logging
+
+    caplog.set_level(logging.DEBUG)
+    relatives = [
+        {"id": 300 + i, "name": "Rel %d" % i, "url": "provider/%d/logo.png" % i}
+        for i in range(5)
+    ]
+    clients: list = []
+    art = await _build_artifact_with_source_logos(
+        tmp_path, [_HOSTED, *relatives], _RaisingImages(), client_out=clients,
+    )
+    assert art.logos_source_unavailable == 5
+
+    # The probes ask the client to keep its own 404 line at DEBUG; the hosted
+    # logo keeps the default WARNING.
+    calls = {c.args[0]: c.kwargs for c in clients[0].fetch_logo_image.await_args_list}
+    assert "failure_log_level" not in calls[13]
+    assert all(calls[300 + i]["failure_log_level"] == logging.DEBUG for i in range(5))
+
+    warnings = [
+        r.getMessage() for r in caplog.records
+        if r.levelno >= logging.WARNING and "logo id=" in r.getMessage()
+    ]
+    # Only the hosted logo's failure is a per-logo WARNING.
+    assert len(warnings) == 1 and "id=13" in warnings[0]
+    summaries = [
+        r for r in caplog.records
+        if "not expected to serve returned no image" in r.getMessage()
+    ]
+    assert len(summaries) == 1
+    assert summaries[0].getMessage().startswith("[BACKUP] 5 of 5 logo(s)")
+    debug_lines = [
+        r for r in caplog.records
+        if r.levelno == logging.DEBUG and "Could not fetch image bytes" in r.getMessage()
+    ]
+    assert len(debug_lines) == 5
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("level", [None, 10])
+async def test_the_client_logs_a_failed_logo_fetch_at_the_requested_level(level, caplog):
+    import logging
+
+    import httpx
+
+    from config import DispatcharrSettings
+    from dispatcharr_client import DispatcharrClient
+
+    caplog.set_level(logging.DEBUG, logger="dispatcharr_client")
+    client = DispatcharrClient(DispatcharrSettings(
+        url="http://dispatcharr:8000", auth_method="password",
+        username="admin", password="secret",
+    ))
+    response = AsyncMock(spec=httpx.Response)
+    response.status_code = 404
+    kwargs = {} if level is None else {"failure_log_level": level}
+    with patch.object(client, "_request", AsyncMock(return_value=response)) as request:
+        assert await client.fetch_logo_image(7, **kwargs) is None
+    # The same request either way: only the log level differs.
+    request.assert_awaited_once_with("GET", "/api/channels/logos/7/cache/")
+    records = [r for r in caplog.records if "Logo image fetch failed for id=7" in r.getMessage()]
+    assert [r.levelno for r in records] == [logging.WARNING if level is None else logging.DEBUG]

@@ -124,6 +124,7 @@ import binascii
 import hashlib
 import logging
 import os
+import unicodedata
 from typing import Awaitable, Callable, Optional
 from urllib.parse import unquote, urlsplit
 
@@ -291,23 +292,30 @@ def _basename_key(value) -> str | None:
 
 
 def decode_logo_path_segment(segment: str) -> str:
-    """Percent-decode ONE path segment for matching, or return it unchanged.
+    """Percent-decode ONE url path segment for matching, or return it unchanged.
 
-    Bead …-8if3b L3: ``/data/logos/My%20Logo.png`` names the file
-    ``My Logo.png``, so a comparison of the raw text never matched. Decoding is
-    a matching aid and nothing else, so it is applied ONLY when the decoded text
-    is still one plain path component. The raw segment is kept, unchanged, when
-    decoding would produce:
+    Bead …-8if3b L3. Only for the url shapes a WEB server decodes: an absolute
+    ``http(s)`` url and a relative provider path (see :func:`logo_file_key`).
+    NEVER for a Dispatcharr ``/data`` url or a literal filename: Dispatcharr
+    opens a ``/data`` url as a literal filesystem path (``os.path.exists`` /
+    ``open`` on the url text), so ``/data/logos/My%20Logo.png`` names a file
+    literally called ``My%20Logo.png``.
+
+    Decoding is a matching aid and nothing else, so it is applied ONLY when the
+    decoded text is still one plain path component. The raw segment is kept,
+    unchanged, when decoding would produce:
 
     * a separator (``%2F`` / ``%5C``): one segment must never become two;
     * a dot segment (``%2E%2E``, ``%2E``): a key must never climb a level;
-    * a control byte (``%00``, ``%0A``): never part of a key;
+    * a control or format character, C0 and C1 controls and bidi overrides
+      alike (Unicode categories ``Cc`` / ``Cf``: ``%00``, ``%C2%85``,
+      ``%E2%80%AE``): never part of a key;
     * invalid UTF-8.
 
-    Decoded exactly once (``%252F`` becomes the literal ``%2F``, not a slash).
-    A kept raw segment can only ever equal the identical raw text, which is
-    what the comparison did before this bead, so no new path structure can be
-    introduced by a crafted url.
+    Decoded exactly once (``%252F`` becomes the literal ``%2F``, not a slash),
+    and never trimmed afterwards: whitespace the decode produced is part of the
+    name. A kept raw segment can only ever equal the identical raw text, so no
+    path structure can be introduced by a crafted url.
     """
     if "%" not in segment:
         return segment
@@ -319,10 +327,28 @@ def decode_logo_path_segment(segment: str) -> str:
         "/" in decoded
         or "\\" in decoded
         or decoded.strip() in (".", "..")
-        or any(ord(ch) in _CONTROL_BYTES for ch in decoded)
+        or any(unicodedata.category(ch) in ("Cc", "Cf") for ch in decoded)
     ):
         return segment
     return decoded
+
+
+def _url_is_web_decoded(text: str) -> bool:
+    """Whether a (trimmed) logo url is a shape a web server percent-decodes.
+
+    An absolute ``http(s)`` url, or a relative provider path (no leading ``/``
+    or ``\\``, no scheme, no drive letter). NOT a Dispatcharr ``/data`` url,
+    nor any other absolute filesystem-style path, which Dispatcharr opens
+    literally (bead …-8if3b review M1).
+    """
+    lowered = text.lower()
+    if lowered.startswith(_REMOTE_URL_SCHEMES):
+        return True
+    if text.startswith(("/", "\\")) or "://" in text:
+        return False
+    if len(text) >= 2 and text[1] == ":" and text[0].isalpha():
+        return False
+    return True
 
 
 def logo_file_key(value, *, is_url: bool) -> str | None:
@@ -335,21 +361,25 @@ def logo_file_key(value, *, is_url: bool) -> str | None:
 
     Args:
         value: A url, a url path, or a filename.
-        is_url: ``True`` for a url or url path: its query string and fragment
-            are not part of the filename and are dropped first. ``False`` for a
-            LITERAL filename (an on-disk relative path, an archived filename),
-            whose ``?`` or ``#`` is part of the name.
+        is_url: ``True`` for a url: the whole value is trimmed (as
+            :func:`logo_source_kind` trims it), its query string and fragment
+            are dropped, and, for an absolute ``http(s)`` url or a relative
+            provider path ONLY, the last segment is percent-decoded by
+            :func:`decode_logo_path_segment`. A ``/data`` url is a literal
+            filesystem path on Dispatcharr and is never decoded. ``False`` for
+            a LITERAL filename (an on-disk relative path, an archived filename):
+            no trimming, no query stripping, no decoding.
 
-    Then: the last ``/``- or ``\\``-separated segment, percent-decoded by
-    :func:`decode_logo_path_segment` (applied to filenames too, so a literal
-    ``My%20Logo.png`` and a url ``…/My%20Logo.png`` still agree), trimmed and
-    lowercased. ``None`` when nothing usable remains or the segment is a dot
-    segment.
+    Then: the last ``/``- or ``\\``-separated segment, lowercased. ``None``
+    when nothing usable remains or the segment is a dot segment.
     """
     if not isinstance(value, str) or not value.strip():
         return None
-    text = value.strip()
+    text = value
+    decode = False
     if is_url:
+        text = value.strip()
+        decode = _url_is_web_decoded(text)
         if "://" in text:
             try:
                 text = urlsplit(text).path
@@ -358,8 +388,10 @@ def logo_file_key(value, *, is_url: bool) -> str | None:
         else:
             text = text.split("?", 1)[0].split("#", 1)[0]
     last = text.replace("\\", "/").rstrip("/").rsplit("/", 1)[-1]
-    last = decode_logo_path_segment(last).strip().lower()
-    if not last or last in (".", ".."):
+    if decode:
+        last = decode_logo_path_segment(last)
+    last = last.lower()
+    if not last.strip() or last.strip() in (".", ".."):
         return None
     return last
 

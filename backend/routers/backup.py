@@ -78,7 +78,6 @@ from dbas.importers.logos import (
     LOGO_SOURCE_HOSTED,
     LOGO_SOURCE_UNSERVEABLE,
     MAX_LOGO_BYTES,
-    decode_logo_path_segment,
     logo_file_key,
     logo_source_kind,
     safe_logo_basename,
@@ -2204,14 +2203,15 @@ def _verified_category_dump(redacted, subject: str, key: str) -> str:
 def _logo_basename_key(value) -> str | None:
     """Lowercased filename of an on-disk uploads-folder path, the join key.
 
-    A LITERAL filename (no query stripping), keyed by the SAME function the
-    restore importer's filename match uses,
+    A LITERAL filename (no trimming, no query stripping, no decoding), keyed
+    by the SAME function the restore importer's filename match uses,
     :func:`dbas.importers.logos.logo_file_key` (bead …-8if3b L2): a source
-    logo url goes through it with ``is_url=True`` (query and fragment dropped),
-    an on-disk path with ``is_url=False``, and both are percent-decoded only
-    where that is safe (L3). The producer-side source-id correlation and the
-    restore-side file match therefore agree on what "same file" means by
-    construction rather than by two copies kept in step.
+    logo url goes through it with ``is_url=True`` (trimmed, query and fragment
+    dropped, and percent-decoded only for an http(s) url or a relative provider
+    path, never a ``/data`` url), an on-disk path with ``is_url=False``. The
+    producer-side source-id correlation and the restore-side file match
+    therefore agree on what "same file" means by construction rather than by
+    two copies kept in step.
     """
     return logo_file_key(value, is_url=False)
 
@@ -2293,28 +2293,27 @@ def _legacy_upload_rel_key(value) -> str | None:
 
 
 def _logo_rel_key(rel: str) -> str | None:
-    """A relative logo path as a comparison key: each segment safely decoded.
+    """A relative logo path as a comparison key: its RAW segments, lowercased.
 
-    Splits on ``/`` FIRST, then decodes each segment with
-    :func:`~dbas.importers.logos.decode_logo_path_segment`, which refuses any
-    decode yielding a separator, a dot segment or a control byte (bead
-    …-8if3b L3). So ``sub%2Fx.png`` stays ONE segment and can never equal a
-    local ``sub/x.png``. A path that already holds a dot segment or an empty
-    segment (``../x.png``, ``a/./x.png``, ``a//x.png``) is no path evidence at
-    all: ``None``.
+    Never percent-decoded (bead …-8if3b review M1): Dispatcharr opens a
+    ``/data`` url as a literal filesystem path, so ``/data/logos/My%20Logo.png``
+    is a file literally named ``My%20Logo.png`` and must not be linked to a
+    local ``My Logo.png``. Not trimmed either: a local file and a url segment
+    are compared character for character (the url as a whole is trimmed first,
+    as :func:`~dbas.importers.logos.logo_source_kind` trims it). A path holding
+    a dot segment or an empty segment (``../x.png``, ``a/./x.png``,
+    ``a//x.png``) is no path evidence at all: ``None``.
     """
     segments = rel.replace("\\", "/").strip("/").split("/")
-    decoded = [decode_logo_path_segment(seg) for seg in segments]
-    if any(seg.strip() in ("", ".", "..") for seg in decoded):
+    if any(seg.strip() in ("", ".", "..") for seg in segments):
         return None
-    return "/".join(decoded).lower()
+    return "/".join(segments).lower()
 
 
 def _hosted_logo_rel_key(value) -> str | None:
     """The path under Dispatcharr's ``/data/logos/`` a url names, as a key.
 
-    Lowercased and percent-decoded segment by segment (:func:`_logo_rel_key`),
-    so ``/data/logos/My%20Logo.png`` names the local ``My Logo.png``.
+    Raw and lowercased (:func:`_logo_rel_key`): Dispatcharr never decodes it.
     """
     path = _logo_url_path(value)
     if path is None or not path.startswith(_HOSTED_LOGO_URL_PREFIX):
@@ -2937,6 +2936,12 @@ async def _gather_dispatcharr_logo_payloads(
             )
             break
         logo_id = logo["id"]
+        # A logo the classifier calls unserveable is a PROBE (bead …-260mc):
+        # on the GH #1061 shape hundreds of them 404 every run, so their
+        # per-logo lines go to DEBUG and one summary count line is logged
+        # below. A hosted logo's failure stays a per-logo WARNING.
+        is_probe = index >= len(hosted)
+        log_logo = logger.debug if is_probe else logger.warning
         basename = _archived_logo_filename(logo.get("url"))
         filename = (
             _unique_logo_filename(basename, logo_id, taken_filenames)
@@ -2946,7 +2951,7 @@ async def _gather_dispatcharr_logo_payloads(
         if filename is None:
             unfetched.append(logo_id)
             # Never log the url: it is a path, and paths are a leak class here.
-            logger.warning(
+            log_logo(
                 "[BACKUP] Logo id=%s has no usable archive filename; its image "
                 "bytes were not archived.", logo_id,
             )
@@ -2970,10 +2975,17 @@ async def _gather_dispatcharr_logo_payloads(
             remaining_fetch_seconds,
         )
         try:
-            data = await client.fetch_logo_image(
-                logo_id,
-                timeout=fetch_timeout,
-            )
+            if is_probe:
+                data = await client.fetch_logo_image(
+                    logo_id,
+                    timeout=fetch_timeout,
+                    failure_log_level=logging.DEBUG,
+                )
+            else:
+                data = await client.fetch_logo_image(
+                    logo_id,
+                    timeout=fetch_timeout,
+                )
         except asyncio.CancelledError:
             raise
         except TimeoutError:
@@ -2988,7 +3000,7 @@ async def _gather_dispatcharr_logo_payloads(
                 )
                 break
             unfetched.append(logo_id)
-            logger.warning(
+            log_logo(
                 "[BACKUP] Timed out fetching image bytes for logo id=%s after %.0fs.",
                 logo_id,
                 _LOGO_FETCH_TIMEOUT_SECONDS,
@@ -2996,7 +3008,7 @@ async def _gather_dispatcharr_logo_payloads(
             continue
         except Exception as e:  # noqa: BLE001 - one logo must never fail a backup
             # Only the exception TYPE: an httpx error's text embeds the full URL.
-            logger.warning(
+            log_logo(
                 "[BACKUP] Could not fetch image bytes for logo id=%s: %s",
                 logo_id, type(e).__name__,
             )
@@ -3008,7 +3020,7 @@ async def _gather_dispatcharr_logo_payloads(
         size = len(data)
         if size > MAX_LOGO_BYTES:
             unfetched.append(logo_id)
-            logger.warning(
+            log_logo(
                 "[BACKUP] Logo id=%s is %d bytes, over the per-logo cap; its "
                 "image bytes were not archived.", logo_id, size,
             )
@@ -3028,7 +3040,7 @@ async def _gather_dispatcharr_logo_payloads(
             await asyncio.to_thread(spool_path.write_bytes, data)
         except OSError as e:
             unfetched.append(logo_id)
-            logger.warning(
+            log_logo(
                 "[BACKUP] Could not spool image bytes for logo id=%s: %s",
                 logo_id, type(e).__name__,
             )
@@ -3051,6 +3063,15 @@ async def _gather_dispatcharr_logo_payloads(
         if isinstance(source_url, str) and source_url:
             url_mappings[filename] = source_url
 
+    probe_ids = {logo["id"] for logo in to_fetch[len(hosted):]}
+    probes_without_image = sum(1 for logo_id in unfetched if logo_id in probe_ids)
+    if probes_without_image:
+        logger.info(
+            "[BACKUP] %d of %d logo(s) whose path Dispatcharr is not expected "
+            "to serve returned no image (per-logo detail at DEBUG); they are "
+            "reported as source unavailable, not as misses.",
+            probes_without_image, len(probe_ids),
+        )
     logger.info(
         "[BACKUP] Archived image bytes for %d of %d logo(s) fetched from "
         "Dispatcharr (%d hosted, %d with a path it may not serve).",
