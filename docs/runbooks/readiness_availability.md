@@ -46,6 +46,7 @@
 - Network: can the container reach Dispatcharr? `docker exec ecm-ecm-1 python3 -c "import urllib.request; r = urllib.request.urlopen('<dispatcharr-url>/health', timeout=5); print(r.status, r.read().decode())"` (the ECM image has no `curl` and no `wget`).
 - Credentials: settings UI → Dispatcharr → verify token hasn't expired.
 - Dispatcharr itself down: check Dispatcharr's own health before blaming ECM.
+- Every ECM call to Dispatcharr fails with `PoolTimeout` while Dispatcharr itself answers the check above: ECM's own connection pool to Dispatcharr is full. Since `enhancedchannelmanager-xc5l9` ([#1074](https://github.com/MotWakorb/enhancedchannelmanager/issues/1074)) a cancelled request can no longer strand a connection, and after 5 pool timeouts in a row within 60s ECM replaces the pool by itself (at most once every 5 minutes). Look for the WARNING line `[DISPATCHARR] Connection pool stopped serving requests` in the logs. If it appears and requests recover, no action is needed, but note what was running at the time (a bulk probe, scan or pipeline run) and report it, because something is still filling the pool. If timeouts continue for more than 5 minutes after that line, restart the container and report the logs from before the restart.
 
 ### `ffprobe` fails (or skipped)
 - Binary missing: `docker exec ecm-ecm-1 which ffprobe`.

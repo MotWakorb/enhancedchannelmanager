@@ -110,8 +110,13 @@ _HTTP_LIBRARY_CALL_ATTRS = _RAW_HTTP_ATTRS | frozenset(
 # second class must not inherit this one's review.
 _REVIEWED_RAW_CALL_SITES = frozenset(
     {
-        ("DispatcharrClient.__init__", "httpx.AsyncClient(...)"),
+        ("DispatcharrClient._build_http_client", "httpx.AsyncClient(...)"),
+        # The single lease point (xc5l9): reads the live client and hands it to
+        # the caller's lambda, whose own calls are extracted like any other.
+        ("DispatcharrClient._http_call", "alias of self._client (http)"),
         ("DispatcharrClient._request", "self._client.request"),
+        # Readiness ping: GETs the bare instance origin, which has no path.
+        ("DispatcharrClient.ping", "self._client.request"),
         ("DispatcharrClient._get_json_bounded", "self._client.build_request"),
         ("DispatcharrClient._get_json_bounded", "self._client.send"),
     }
@@ -121,6 +126,13 @@ _REVIEWED_RAW_CALL_SITES = frozenset(
 # which issue a known method. Their call sites are extracted exactly like
 # ``self._request`` ones, so the paths they forward stay covered.
 _PATH_FORWARDING_HELPERS = {"_get_json_bounded": "GET"}
+
+# The leased-call helper (xc5l9). Its argument must be a lambda; the lambda's
+# parameter IS the live httpx client, so calls on it are swept exactly like
+# calls on ``self._client``. A non-lambda argument would hide its calls, so it
+# is recorded as a seam.
+_LEASED_CALL_HELPER = "_http_call"
+_HTTPX_CLIENT_ANNOTATIONS = frozenset({"httpx.AsyncClient", "AsyncClient"})
 
 # The one (method, template) pair that is legitimately absent from the manifest:
 # drf-spectacular does not document its own schema route inside the document it
@@ -317,6 +329,39 @@ def _is_self_client(expression: ast.expr, self_names: frozenset[str]) -> bool:
         and isinstance(expression.value, ast.Name)
         and expression.value.id in self_names
     )
+
+
+def _client_handles(function_node: ast.AST, self_names: frozenset[str]) -> tuple[set[str], set[str], list[ast.Call]]:
+    """Names inside a unit that stand for the live httpx client (xc5l9).
+
+    Returns ``(handles, typed_helpers, bad_helper_calls)``: the parameters of
+    lambdas passed to ``self._http_call``, plus parameters annotated
+    ``httpx.AsyncClient`` on nested functions; the nested functions that take
+    such a parameter; and ``_http_call`` calls whose argument is not a lambda.
+    """
+    handles: set[str] = set()
+    typed_helpers: set[str] = set()
+    bad: list[ast.Call] = []
+    for node in ast.walk(function_node):
+        if node is not function_node and isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            for argument in node.args.posonlyargs + node.args.args + node.args.kwonlyargs:
+                if argument.annotation is not None and ast.unparse(argument.annotation) in _HTTPX_CLIENT_ANNOTATIONS:
+                    handles.add(argument.arg)
+                    typed_helpers.add(node.name)
+        if (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr == _LEASED_CALL_HELPER
+            and isinstance(node.func.value, ast.Name)
+            and node.func.value.id in self_names
+        ):
+            arguments = list(node.args) + [keyword.value for keyword in node.keywords]
+            if len(arguments) != 1 or not isinstance(arguments[0], ast.Lambda):
+                bad.append(node)
+                continue
+            for argument in arguments[0].args.args:
+                handles.add(argument.arg)
+    return handles, typed_helpers, bad
 
 
 def _dotted_name(expression: ast.expr) -> Optional[str]:
@@ -576,6 +621,9 @@ def extract_client_calls(
        helper, which forwards its first argument to httpx as a GET.
     3. ``self._client.<verb>(<url expression>, ...)`` — the raw login /
        token-refresh posts, whose ``f"{self.base_url}/..."`` prefix is stripped.
+       The same call on the parameter of a lambda passed to ``self._http_call``
+       (or on a nested helper's parameter typed ``httpx.AsyncClient``) counts
+       as a call on ``self._client``: that parameter IS the leased live client.
 
     Four kinds of *seam* are recorded in ``raw_call_sites`` instead, because
     their URL is not readable here; each must be registered in
@@ -625,10 +673,33 @@ def extract_client_calls(
                     )
                 )
 
+        handles, typed_helpers, bad_leases = _client_handles(function_node, self_names)
+        for node in bad_leases:
+            result.raw_call_sites.append(
+                RawCallSite(owner, f"{_LEASED_CALL_HELPER} without a lambda", node.lineno)
+            )
+
+        def is_client(expression: ast.expr) -> bool:
+            return _is_self_client(expression, self_names) or (
+                isinstance(expression, ast.Name) and expression.id in handles
+            )
+
         for node in ast.walk(function_node):
             if not isinstance(node, ast.Call):
                 continue
             func = node.func
+
+            # A client handle handed to anything but a nested helper whose
+            # parameter is typed as the client would carry calls out of view.
+            for argument in list(node.args) + [k.value for k in node.keywords]:
+                if (
+                    isinstance(argument, ast.Name)
+                    and argument.id in handles
+                    and not (isinstance(func, ast.Name) and func.id in typed_helpers)
+                ):
+                    result.raw_call_sites.append(
+                        RawCallSite(owner, f"client handle passed to {ast.unparse(func)}", node.lineno)
+                    )
 
             construction = _httpx_client_construction(func, bindings)
             if construction is not None:
@@ -656,7 +727,7 @@ def extract_client_calls(
                     constants,
                     result,
                 )
-            elif _is_self_client(func.value, self_names):
+            elif is_client(func.value):
                 if func.attr in _RAW_VERB_ATTRS:
                     _extract_forwarded_call(
                         node, func.attr.upper(), owner, annotations, constants, result
@@ -1010,7 +1081,7 @@ def test_extractor_covers_every_call_convention(extraction: ExtractionResult):
     assert ("GET", "/api/channels/channels/") in templates
     # 2. module-level constant + f-string interpolation
     assert ("DELETE", "/api/core/useragents/{}/") in templates
-    # 3. raw self._client.post with the self.base_url prefix stripped
+    # 3. raw client post (via the _http_call lambda) with the self.base_url prefix stripped
     assert ("POST", "/api/accounts/token/") in templates
     assert ("POST", "/api/accounts/token/refresh/") in templates
     # 4. the bounded-stream helper's forwarded path
@@ -1241,6 +1312,40 @@ def test_extractor_flags_a_new_raw_httpx_call_site():
     unreviewed = unreviewed_raw_call_sites(extract_client_calls(source))
     assert [(site.owner, site.marker) for site in unreviewed] == [
         ("DispatcharrClient.stream_thing", "self._client.stream")
+    ]
+
+
+def test_extractor_reads_calls_on_the_leased_client_handle():
+    """``self._http_call(lambda http: http.<verb>(url))`` is swept like
+    ``self._client.<verb>(url)`` (xc5l9), including through a typed helper."""
+    source = _SYNTHETIC_CLIENT_HEADER + (
+        "    async def login(self):\n"
+        "        return await self._http_call(lambda http: http.post(f'{self.base_url}/api/accounts/token/'))\n"
+        "    async def bounded(self, path):\n"
+        "        async def read(http: httpx.AsyncClient):\n"
+        "            return await http.stream('GET', path)\n"
+        "        return await self._http_call(lambda http: read(http))\n"
+    )
+    result = extract_client_calls(source)
+    assert result.templates == {("POST", "/api/accounts/token/")}
+    assert [(site.owner, site.marker) for site in unreviewed_raw_call_sites(result)] == [
+        ("DispatcharrClient.bounded", "self._client.stream")
+    ]
+
+
+@pytest.mark.parametrize(
+    "body,marker",
+    [
+        ("        return await self._http_call(self._fetch)\n", "_http_call without a lambda"),
+        ("        return await self._http_call(lambda http: helper(http))\n", "client handle passed to helper"),
+    ],
+    ids=["named-callable", "untyped-helper"],
+)
+def test_extractor_flags_a_leased_client_that_escapes_the_sweep(body, marker):
+    source = _SYNTHETIC_CLIENT_HEADER + "    async def sneaky(self):\n" + body
+    unreviewed = unreviewed_raw_call_sites(extract_client_calls(source))
+    assert [(site.owner, site.marker) for site in unreviewed] == [
+        ("DispatcharrClient.sneaky", marker)
     ]
 
 

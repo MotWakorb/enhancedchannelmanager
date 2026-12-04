@@ -1,0 +1,186 @@
+"""Cancelled Dispatcharr requests must give their pool slot back (GH #1074, xc5l9).
+
+httpcore guards its connection clean-up with an anyio shield, and anyio's
+shield only blocks anyio's own cancellation. A plain asyncio cancellation
+(``asyncio.wait_for``, ``asyncio.timeout``, ``Task.cancel()``) that lands while
+httpcore is releasing a connection interrupts that release, and the connection
+stays marked active for good. Once every slot is held that way, each request
+fails with ``PoolTimeout`` until ECM restarts.
+
+These tests use a real httpcore pool held to one or two connections and a
+loopback HTTP server, so a lost slot is visible as a ``PoolTimeout`` on the
+next request. No recorded payloads, no live Dispatcharr.
+"""
+
+import asyncio
+from contextlib import asynccontextmanager
+
+import httpx
+import pytest
+
+from config import DispatcharrSettings
+from dispatcharr_client import DispatcharrClient
+
+
+# How many event-loop steps apart the two cancellations land. The window in
+# which a plain asyncio cancellation breaks httpcore's clean-up is a couple of
+# steps wide, and where it sits depends on the call path, so each test sweeps
+# a range rather than betting on one offset.
+_CANCEL_GAPS = range(0, 8)
+_ROUNDS_PER_GAP = 3
+
+
+async def _serve(reader, writer):
+    """Minimal HTTP/1.1 server: /slowbody/ starts a body then stalls, else ``{}``."""
+    _HANDLERS.add(asyncio.current_task())
+    try:
+        while True:
+            line = await reader.readline()
+            if not line:
+                return
+            path = line.split()[1].decode().split("?")[0]
+            while (await reader.readline()) not in (b"\r\n", b""):
+                pass
+            if path.endswith("/slowbody/"):
+                writer.write(
+                    b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n"
+                    b"Content-Length: 100000\r\n\r\n[" + b" " * 16
+                )
+                await writer.drain()
+                await asyncio.sleep(3600)
+            else:
+                writer.write(
+                    b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n"
+                    b"Content-Length: 2\r\n\r\n{}"
+                )
+                await writer.drain()
+    except (ConnectionError, asyncio.CancelledError):
+        pass
+    finally:
+        _HANDLERS.discard(asyncio.current_task())
+        writer.close()
+
+
+_HANDLERS: set = set()
+
+
+@asynccontextmanager
+async def _loopback_client(max_connections: int):
+    server = await asyncio.start_server(_serve, "127.0.0.1", 0)
+    port = server.sockets[0].getsockname()[1]
+    client = DispatcharrClient(DispatcharrSettings(
+        url=f"http://127.0.0.1:{port}",
+        auth_method="api_key",
+        dispatcharr_api_key="synthetic-pool-key",
+    ))
+    await client._client.aclose()
+    client._client = httpx.AsyncClient(
+        timeout=httpx.Timeout(5.0, pool=0.5),
+        limits=httpx.Limits(max_connections=max_connections, max_keepalive_connections=1),
+        trust_env=False,
+    )
+    try:
+        yield client
+    finally:
+        await client.close()
+        server.close()
+        for handler in list(_HANDLERS):
+            handler.cancel()
+        await server.wait_closed()
+
+
+def _active_connections(client: DispatcharrClient) -> int:
+    pool = client._client._transport._pool
+    return sum(1 for conn in pool.connections if not conn.is_idle() and not conn.is_closed())
+
+
+async def _cancel_twice(make_call, gap: int) -> None:
+    """Start a call, let it reach the stalled body, then cancel it twice."""
+    task = asyncio.create_task(make_call())
+    await asyncio.sleep(0.03)
+    task.cancel()
+    for _ in range(gap):
+        await asyncio.sleep(0)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+
+async def _settle() -> None:
+    # Clean-up the cancelled call kicked off may still be finishing.
+    for _ in range(20):
+        await asyncio.sleep(0)
+    await asyncio.sleep(0.02)
+
+
+async def _assert_pool_serves(client: DispatcharrClient) -> None:
+    assert _active_connections(client) == 0
+    response = await client._request("GET", "/api/core/version/")
+    assert response.status_code == 200
+
+
+@pytest.mark.parametrize("gap", _CANCEL_GAPS)
+async def test_repeated_cancellation_of_request_does_not_strand_pool_slot(gap):
+    async with _loopback_client(max_connections=1) as client:
+        for _ in range(_ROUNDS_PER_GAP):
+            await _cancel_twice(lambda: client._request("GET", "/api/slowbody/"), gap)
+        await _settle()
+        await _assert_pool_serves(client)
+
+
+@pytest.mark.parametrize("gap", _CANCEL_GAPS)
+async def test_repeated_cancellation_of_bounded_epg_read_does_not_strand_pool_slot(gap):
+    async with _loopback_client(max_connections=1) as client:
+        for _ in range(_ROUNDS_PER_GAP):
+            await _cancel_twice(
+                lambda: client._get_json_bounded(
+                    "/api/slowbody/", params={}, max_bytes=1_000_000
+                ),
+                gap,
+            )
+        await _settle()
+        await _assert_pool_serves(client)
+
+
+@pytest.mark.parametrize("gap", _CANCEL_GAPS)
+async def test_repeated_cancellation_of_readiness_ping_does_not_strand_pool_slot(gap):
+    async with _loopback_client(max_connections=1) as client:
+        client.base_url = client.base_url + "/api/slowbody/"
+        for _ in range(_ROUNDS_PER_GAP):
+            await _cancel_twice(client.ping, gap)
+        client.base_url = client.base_url.removesuffix("/api/slowbody/")
+        await _settle()
+        await _assert_pool_serves(client)
+
+
+async def test_wait_for_timeouts_on_many_requests_leave_pool_size_unchanged():
+    """Mass wait_for cancellation (the Black Screen Scan pattern) keeps every slot."""
+    async with _loopback_client(max_connections=2) as client:
+        calls = [
+            asyncio.wait_for(client._request("GET", "/api/slowbody/"), timeout=0.05)
+            for _ in range(10)
+        ]
+        results = await asyncio.gather(*calls, return_exceptions=True)
+        assert all(isinstance(r, asyncio.TimeoutError) for r in results)
+        await _settle()
+        await _assert_pool_serves(client)
+        # Both slots still usable at once.
+        both = await asyncio.gather(
+            client._request("GET", "/api/core/version/"),
+            client._request("GET", "/api/core/version/"),
+        )
+        assert [r.status_code for r in both] == [200, 200]
+
+
+async def test_cancelled_caller_raises_promptly_while_cleanup_finishes():
+    async with _loopback_client(max_connections=1) as client:
+        task = asyncio.create_task(client._request("GET", "/api/slowbody/"))
+        await asyncio.sleep(0.03)
+        loop = asyncio.get_running_loop()
+        started = loop.time()
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert loop.time() - started < 0.5
+        await _settle()
+        await _assert_pool_serves(client)
