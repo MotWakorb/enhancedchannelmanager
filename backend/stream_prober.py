@@ -313,7 +313,9 @@ MIN_BITRATE_MEDIA_SECONDS = 5.0
 # Silence means no VIDEO bytes (review M3): null packets, repeated PAT/PMT
 # or audio alone keep a connection busy without giving a player anything to
 # show, as from a restreamer whose upstream died or an encoder whose picture
-# froze while its audio runs on.
+# froze while its audio runs on. Video on any PID counts (a PMT change or
+# a remux can move it mid-sample); after such a move the sample is never
+# judged slow, since the measured PID's playback time stops advancing.
 #
 # The approximations all err toward not flagging, on purpose while
 # Deprioritize Stalled Streams is off by default: a frame is held up to
@@ -2893,9 +2895,10 @@ class StreamProber:
                     if timed_at is None and estimator.timed:
                         timed_at = now
                         lag_at_timed = watch.lagged()
-                    if estimator.video_bytes > video_bytes_seen:
-                        # Only video ends a silence (review M3).
-                        video_bytes_seen = estimator.video_bytes
+                    if estimator.video_activity_bytes > video_bytes_seen:
+                        # Only video ends a silence (review M3), on any PID:
+                        # video that moved to a new PID still arrives.
+                        video_bytes_seen = estimator.video_activity_bytes
                         last_video_at = now
                         lag_at_last_video = watch.lagged()
                     note_burst(now)
@@ -2906,7 +2909,9 @@ class StreamProber:
             finished = clock()
             note_silence(finished)
             slow = False
-            if timed_at is not None and estimator.timed:
+            # After a video PID change the measured PID's playback time
+            # stops advancing, so delivery speed is unknown: never slow.
+            if timed_at is not None and estimator.timed and not estimator.video_pid_changed:
                 # Review M1: delivery rate for the bitrate-storage decision
                 # only; ECM's own loop lag is not the provider's slowness.
                 elapsed = finished - timed_at - (watch.lagged() - lag_at_timed)

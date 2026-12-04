@@ -627,6 +627,39 @@ async def test_burst_then_audio_only_is_stalled(prober, deadline_clock, monkeypa
     assert sample.stalled is True
 
 
+def _move_video_pid(data: bytes, from_offset: int, new_pid: int = 0x0200) -> bytes:
+    """Rewrite every video packet at or after ``from_offset`` onto ``new_pid``
+    (a provider PMT change or a restreamer's remux)."""
+    out = bytearray(data)
+    for offset in range(from_offset - from_offset % 188, len(out), 188):
+        pid = ((out[offset + 1] & 0x1F) << 8) | out[offset + 2]
+        if pid == synth.VIDEO_PID:
+            out[offset + 1] = (out[offset + 1] & 0xE0) | (new_pid >> 8)
+            out[offset + 2] = new_pid & 0xFF
+    return bytes(out)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("switch_at", [3.0, 5.0])
+async def test_video_pid_change_mid_sample_is_not_a_stall(prober, deadline_clock, monkeypatch, switch_at):
+    """Confirmation review: video moving to a new PID still arrives, so it
+    ends a silence; the sample is not stalled, and not slow either (its
+    delivery speed is unknown once the measured PID stops)."""
+    profile = synth.Profile("remuxed", video_bps=3_000_000)
+    frames = synth.frames_for(profile, 12.2)
+    muxed = synth.mux(frames)
+    start = frames[0].dts
+    switch = next(i for i, f in enumerate(frames)
+                  if f.kind == "video" and f.dts - start >= switch_at * synth.CLOCK_HZ)
+    data = _move_video_pid(muxed.data, muxed.positions[switch])
+    schedule = Schedule(len(data), 12.2, ttfb=0.5)
+
+    sample = await _sample(prober, monkeypatch, FakeProvider(data, schedule, prober._bitrate_clock))
+
+    assert sample.stalled is False
+    assert sample.slow is False
+
+
 @pytest.mark.asyncio
 async def test_forward_timestamp_jump_is_not_a_stall(prober, deadline_clock, monkeypatch):
     """Review I1 (GH-1056): an hour-long forward timestamp jump mid-sample,

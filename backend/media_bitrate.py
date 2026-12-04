@@ -164,6 +164,11 @@ class TsMediaBitrateEstimator:
         self._total_bytes = 0
         self._video_bytes = 0
         self._video_pid: int | None = None
+        # Review (bead q8gcm): video PES on PIDs other than the measured one,
+        # e.g. after a PMT change or a restreamer's remux. Counted as video
+        # activity only; never timed or measured.
+        self._other_video_pids: set[int] = set()
+        self._other_video_bytes = 0
         self._last_raw: int | None = None
         self._wrap_offset = 0
         self._segments: list[_Segment] = []
@@ -203,6 +208,24 @@ class TsMediaBitrateEstimator:
         tell video still arriving from a connection kept alive without it.
         """
         return self._video_bytes
+
+    @property
+    def video_activity_bytes(self) -> int:
+        """Video PES payload bytes seen on any PID (stream ids 0xE0-0xEF).
+
+        ``video_bytes`` plus video on PIDs other than the measured one, so
+        video that moved to a new PID mid-stream still counts as arriving.
+        """
+        return self._video_bytes + self._other_video_bytes
+
+    @property
+    def video_pid_changed(self) -> bool:
+        """True once video PES appeared on a PID other than the measured one.
+
+        The measured PID's timestamps then stop advancing, so
+        ``playback_seconds`` no longer says how much video arrived.
+        """
+        return bool(self._other_video_pids)
 
     @property
     def segment_count(self) -> int:
@@ -261,6 +284,7 @@ class TsMediaBitrateEstimator:
         flags = buffer[offset + 1]
         pid = ((flags & 0x1F) << 8) | buffer[offset + 2]
         if self._video_pid is not None and pid != self._video_pid:
+            self._other_packet(buffer, offset, pid, flags)
             return
         unit_start = bool(flags & 0x40)
         if self._video_pid is None and not unit_start:
@@ -302,6 +326,32 @@ class TsMediaBitrateEstimator:
         if timestamp is not None:
             self._record(timestamp, total_before, random_access)
         self._video_bytes += max(0, len(payload) - header_length)
+
+    def _other_packet(self, buffer: bytearray, offset: int, pid: int, flags: int) -> None:
+        """Count video PES payload on a PID that is not the measured video PID."""
+        unit_start = bool(flags & 0x40)
+        if not unit_start and pid not in self._other_video_pids:
+            return
+        control = (buffer[offset + 3] >> 4) & 0x03
+        if not control & 0x01:
+            return
+        payload_start = offset + 4
+        if control & 0x02:
+            payload_start += 1 + buffer[offset + 4]
+        payload_end = offset + TS_PACKET_SIZE
+        if payload_start >= payload_end:
+            return
+        if unit_start:
+            if (
+                payload_end - payload_start >= 4
+                and buffer[payload_start:payload_start + 3] == b"\x00\x00\x01"
+                and 0xE0 <= buffer[payload_start + 3] <= 0xEF
+            ):
+                self._other_video_pids.add(pid)
+            else:
+                self._other_video_pids.discard(pid)
+                return
+        self._other_video_bytes += payload_end - payload_start
 
     def _record(self, raw: int, total_before: int, key: bool) -> None:
         if self._overflowed:

@@ -248,3 +248,22 @@ def test_playback_time_skips_a_jump_beyond_a_frame_hold(delta):
     frames = synth.shift_after(frames, frames[0].dts + 7 * synth.CLOCK_HZ, delta)
     estimator = fed(synth.mux(frames).data)
     assert estimator.playback_seconds == pytest.approx(14.1, abs=0.1)
+
+
+def test_video_on_a_new_pid_counts_as_activity_but_is_not_measured():
+    """Confirmation review (bead q8gcm): a mid-stream video PID change."""
+    profile = synth.Profile("remux", video_bps=3_000_000, audio_bps=0)
+    frames = synth.frames_for(profile, 6.0)
+    muxed = synth.mux(frames)
+    cut = muxed.positions[len(frames) // 2]
+    data = bytearray(muxed.data)
+    for offset in range(cut - cut % 188, len(data), 188):
+        if ((data[offset + 1] & 0x1F) << 8 | data[offset + 2]) == synth.VIDEO_PID:
+            data[offset + 1] = (data[offset + 1] & 0xE0) | 0x02
+            data[offset + 2] = 0x00
+    before = fed(bytes(data[:cut]))
+    after = fed(bytes(data))
+    assert after.video_bytes == before.video_bytes
+    assert after.playback_seconds == pytest.approx(before.playback_seconds, abs=0.05)
+    assert after.video_activity_bytes > before.video_activity_bytes + 1_000_000
+    assert after.video_pid_changed is True and before.video_pid_changed is False

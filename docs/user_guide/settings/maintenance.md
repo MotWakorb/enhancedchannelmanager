@@ -255,10 +255,13 @@ marked stalled:
   held up and does not count that time as silence,
 - video at under 1 frame per second (for example a radio stream with a
   still picture): each frame counts as shown until the next one is due,
-  and
 - a stream that sends one video frame and then nothing: one frame says
   nothing about how long it is meant to be shown, so ECM does not judge
-  it.
+  it for a stall. Its sample still counts as slow arrival, so no
+  bitrate is stored for it and it stays unmeasured, and
+- a stream that moves its video to a new packet ID (PID) partway through
+  the sample, for example after a provider remux: video still counts as
+  arriving.
 
 These exceptions all lean toward not marking a stream stalled.
 
