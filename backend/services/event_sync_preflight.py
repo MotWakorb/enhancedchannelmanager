@@ -104,7 +104,9 @@ def resolve_effective_master_group_id(
     return source_to_target.get(master_group_id, master_group_id)
 
 
-def native_source_group_ids(all_settings: dict, master_group_id: int) -> list[int]:
+def native_source_group_ids(
+    all_settings: dict, by_provider: dict, master_group_id: int, owner_account: int,
+) -> list[int]:
     """Stream groups whose owner-account streams are native auto-sync attachments.
 
     Dispatcharr auto-sync attaches a stream from the auto-synced M3U group to
@@ -112,16 +114,28 @@ def native_source_group_ids(all_settings: dict, master_group_id: int) -> list[in
     a stream's own group, and the rule may name either side of the override
     (the auto-synced source, or the target its channels land in). So the
     native set is the configured master group, its effective channel group,
-    and every override source pointing into either. Over-protecting a group
-    only preserves a stream. Raises ``ValueError`` when the identity is
-    unavailable, so callers fail closed.
+    and every override source pointing into either.
+
+    Overrides are per (account, group) in Dispatcharr, but ``all_settings``
+    keeps one row per group, so the channel owner's own rows from
+    ``by_provider`` (``get_m3u_group_settings_by_provider``) are merged in.
+    Over-protecting a group only preserves a stream. Raises ``ValueError``
+    when an identity is unavailable, so callers fail closed.
     """
     if (type(master_group_id) is not int or master_group_id <= 0
-            or not isinstance(all_settings, dict)):
+            or type(owner_account) is not int or owner_account <= 0
+            or not isinstance(all_settings, dict) or not isinstance(by_provider, dict)):
         raise ValueError("master group identity unavailable")
-    _target_to_source, source_to_target = _build_override_maps(all_settings)
-    family = {master_group_id, source_to_target.get(master_group_id, master_group_id)}
-    sources = {gid for gid, target in source_to_target.items() if target in family}
+    _target_to_source, collapsed = _build_override_maps(all_settings)
+    if any(not isinstance(key, tuple) or len(key) != 2 for key in by_provider):
+        raise ValueError("per-provider group settings unavailable")
+    _owner_targets, owner = _build_override_maps(
+        {gid: setting for (account, gid), setting in by_provider.items() if account == owner_account}
+    )
+    family = {master_group_id, collapsed.get(master_group_id, master_group_id),
+              owner.get(master_group_id, master_group_id)}
+    sources = {gid for mapping in (collapsed, owner)
+               for gid, target in mapping.items() if target in family}
     return sorted(family | sources)
 
 

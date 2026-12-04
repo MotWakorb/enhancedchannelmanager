@@ -84,9 +84,26 @@ def native_guard(channel: dict, stream: dict, native_groups) -> str | None:
     return None
 
 
-async def _fresh_native_groups(client, config) -> list[int]:
-    settings = await client.get_all_m3u_group_settings()
-    return native_source_group_ids(settings, config.get("master_group_id"))
+def _same_account(channel: dict, stream: dict) -> bool:
+    return (valid_id(channel.get("auto_created_by")) and valid_id(stream.get("m3u_account"))
+            and channel["auto_created_by"] == stream["m3u_account"])
+
+
+async def _native_groups_for(client, channel: dict, stream: dict, config: dict,
+                             all_settings: dict | None = None):
+    """Native source groups for a same-account stream; None (no read) otherwise.
+
+    native_guard never consults the groups for a cross-account stream, so a
+    settings outage must not block that stream's detach or rollback.
+    """
+    if not _same_account(channel, stream):
+        return None
+    if all_settings is None:
+        all_settings = await client.get_all_m3u_group_settings()
+    return native_source_group_ids(
+        all_settings, await client.get_m3u_group_settings_by_provider(),
+        config.get("master_group_id"), channel["auto_created_by"],
+    )
 
 
 def _ids(channel):
@@ -173,7 +190,6 @@ async def plan_cleanup(client, rule_id: int, config: dict) -> dict:
             plan["error"] = "configured_group_settings_unavailable"
             return plan
         group = resolve_effective_master_group_id(settings, config["master_group_id"])
-        native_groups = native_source_group_ids(settings, config["master_group_id"])
         channels = await _pages(client.get_channels, channel_group=group)
         if any(ch.get("channel_group_id") != group for ch in channels):
             raise ValueError("master group identity uncertain")
@@ -211,6 +227,7 @@ async def plan_cleanup(client, rule_id: int, config: dict) -> dict:
         master_names = await build_master_name_to_id(
             channels, client, bool(config.get("parse_master_from_stream")),
         )
+        native_by_owner = {}
         for channel in channels:
             cid = channel["id"]
             history = _history(cid)
@@ -224,6 +241,13 @@ async def plan_cleanup(client, rule_id: int, config: dict) -> dict:
                     row["reason"] = "stream_identity_unavailable"
                     continue
                 stream = fetched[0]
+                native_groups = None
+                if _same_account(channel, stream):
+                    owner = channel["auto_created_by"]
+                    if owner not in native_by_owner:  # one per-provider read per owner per plan
+                        native_by_owner[owner] = await _native_groups_for(
+                            client, channel, stream, config, settings)
+                    native_groups = native_by_owner[owner]
                 reason = native_guard(channel, stream, native_groups)
                 if reason:
                     row["reason"] = reason
@@ -412,7 +436,8 @@ async def apply_change(client, operation: dict, batch_id: str) -> dict:
                 or fresh_streams[0]["m3u_account"] != operation["stream_account"]):
             raise ValueError("stream identity changed after intent")
         if operation["action"] == "detach" and (
-            native_guard(fresh, fresh_streams[0], await _fresh_native_groups(client, operation["config"]))
+            native_guard(fresh, fresh_streams[0],
+                         await _native_groups_for(client, fresh, fresh_streams[0], operation["config"]))
             or fresh_streams[0].get("name") != operation["stream_name"]
             or fresh_streams[0].get("channel_group") != operation["stream_group"]
         ):
@@ -491,7 +516,8 @@ async def rollback_batch(client, batch_id: str, expected_count: int | None = Non
             sid = op["stream_id"]
             if op["action"] == "attach":
                 # Same rule as cleanup, so rollback never detaches a native stream.
-                if native_guard(channel, streams[0], await _fresh_native_groups(client, op["config"])):
+                if native_guard(channel, streams[0],
+                                await _native_groups_for(client, channel, streams[0], op["config"])):
                     raise ValueError("native attachment protected")
                 after = [s for s in before if s != sid]
             elif op["action"] == "detach":
