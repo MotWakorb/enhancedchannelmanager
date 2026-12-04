@@ -13,6 +13,7 @@ next request. No recorded payloads, no live Dispatcharr.
 """
 
 import asyncio
+import random
 from contextlib import asynccontextmanager
 
 import httpx
@@ -219,6 +220,93 @@ async def test_cancelling_a_holder_and_a_queued_request_together_leaves_no_orpha
             await _settle()
         assert client._client._transport._pool.connections == []
         await _assert_pool_serves(client)
+
+
+async def test_random_cancellations_and_truncated_bodies_keep_server_connections_bounded(monkeypatch):
+    """Behavioural guard for the prune's ownership check: under waves of
+    concurrent requests with random cancellations and truncated bodies, the
+    server never sees many more connections than the pool limit, and the pool
+    ends with no orphans. A prune that dropped connections still in use
+    would let the pool open new ones on top of them without bound."""
+    rng = random.Random(1074)
+    max_connections = 3
+    state = {"live": 0, "peak": 0}
+    handlers: set = set()
+
+    async def serve(reader, writer):
+        handlers.add(asyncio.current_task())
+        state["live"] += 1
+        state["peak"] = max(state["peak"], state["live"])
+        try:
+            # A delay before serving widens the window a new connection
+            # spends unconnected.
+            await asyncio.sleep(rng.choice([0, 0.003, 0.01]))
+            while True:
+                line = await reader.readline()
+                if not line:
+                    return
+                path = line.split()[1].decode()
+                while (await reader.readline()) not in (b"\r\n", b""):
+                    pass
+                await asyncio.sleep(rng.choice([0, 0.001, 0.005, 0.02]))
+                if "truncated" in path:
+                    writer.write(b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\n{")
+                    await writer.drain()
+                    return
+                writer.write(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}")
+                await writer.drain()
+        except (ConnectionError, asyncio.CancelledError):
+            pass
+        finally:
+            state["live"] -= 1
+            handlers.discard(asyncio.current_task())
+            writer.close()
+
+    server = await asyncio.start_server(serve, "127.0.0.1", 0)
+    url = f"http://127.0.0.1:{server.sockets[0].getsockname()[1]}"
+    client = DispatcharrClient(DispatcharrSettings(
+        url=url, auth_method="api_key", dispatcharr_api_key="synthetic-pool-key",
+    ))
+    await client._client.aclose()
+    client._client = httpx.AsyncClient(
+        timeout=httpx.Timeout(0.5, pool=0.5),
+        limits=httpx.Limits(max_connections=max_connections, max_keepalive_connections=1),
+        trust_env=False,
+    )
+    pool = client._client._transport._pool
+
+    async def one():
+        path = "/api/truncated/" if rng.random() < 0.2 else "/api/core/version/"
+        task = asyncio.create_task(client._request("GET", path))
+        for _ in range(rng.randint(0, 12)):
+            await asyncio.sleep(0)
+        if rng.random() < 0.4:
+            task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+
+    try:
+        for _ in range(25):
+            await asyncio.gather(*(one() for _ in range(8)))
+        await _settle()
+        assigned = {id(r.connection) for r in pool._requests if r.connection is not None}
+        orphans = [
+            c for c in pool._connections
+            if c._connection is None and not c._connect_failed and id(c) not in assigned
+        ]
+        assert orphans == []
+        # Sockets the pool has let go of close a little after it opens their
+        # replacements, so the server can briefly see more than the limit.
+        # Measured at a limit of 3: peak 5-6 over 25 runs with the prune as
+        # shipped, 37 in 10 of 10 runs without its ownership check. 3x the
+        # limit sits well clear of both.
+        assert state["peak"] <= 3 * max_connections, f"peak={state['peak']}"
+        await _assert_pool_serves(client)
+    finally:
+        await client.close()
+        server.close()
+        for handler in list(handlers):
+            handler.cancel()
+        await server.wait_closed()
 
 
 async def test_prune_removes_only_never_used_connections_no_request_owns():

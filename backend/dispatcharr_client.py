@@ -725,10 +725,10 @@ def _prune_orphaned_connections(http) -> int:
             for connection in orphans:
                 pool._connections.remove(connection)
             closing = pool._assign_requests_to_connections()
+        for connection in orphans + closing:
+            _spawn(connection.aclose())
     except Exception:  # noqa: BLE001 - best effort; self-heal is the fallback
         return 0
-    for connection in orphans + closing:
-        _spawn(connection.aclose())
     return len(orphans)
 
 
@@ -945,6 +945,9 @@ class DispatcharrClient:
             try:
                 result = await call(http)
             except httpx.PoolTimeout:
+                # A holder may have assigned this request a fresh connection
+                # in the same pass as its pool deadline fired.
+                _prune_orphaned_connections(http)
                 raise
             except Exception:
                 # Any other failure (read timeout, connect error, ...) came
