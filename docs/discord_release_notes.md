@@ -67,7 +67,7 @@
 **🆕 Smart Sort Points**
 • Choose Priority when the first criterion must win, or Points when several stream qualities should trade off
 • Add signed rules for resolution, bitrate, framerate, codec, M3U priority, audio channels, custom/catch-up streams, failures, black screens, and low FPS
-• Every matching rule adds to the score; higher scores sort first, and ties finish by stream ID
+• Every matching rule adds to the score; higher scores sort first, and ties keep the channel's current order
 • Manual sorting, probe-completion and scheduled-probe reordering, Channel Pipeline, and Event Sync use the same saved Smart Sort strategy
 
 **⚙️ Compatibility**

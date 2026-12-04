@@ -108,7 +108,7 @@ def test_real_recorded_application_map_retains_date_and_container_adaptations(
     manifest = verifier.load_manifest(
         ROOT / "docker/alpine-native/application-source.json"
     )
-    assert len(manifest["files"]) == 1182
+    assert len(manifest["files"]) == 1185
     assert (
         manifest["baseline_application_commit"]
         == "06cc4bf5a1b9eb1f6ef29f617513d237cda2f531"
@@ -379,6 +379,72 @@ BACKUP_LOGO_COLLISION_CHANGED_FILES = frozenset(
 )
 
 
+DIGEST_GROUP_PICKER_ADDED_FILES = frozenset(
+    {
+        "frontend/src/components/settings/DigestGroupPicker.test.tsx",
+        "frontend/src/components/settings/DigestGroupPickerModal.tsx",
+        "frontend/src/utils/regexEscape.ts",
+    }
+)
+
+DIGEST_GROUP_PICKER_CHANGED_FILES = frozenset(
+    {
+        *VERSION_TOUCHPOINTS,
+        "frontend/src/a11y/modalOverlayManifest.ts",
+        "frontend/src/a11y/modalOverlaySemantics.a11y.test.ts",
+        "frontend/src/components/settings/DigestPatternList.tsx",
+        "frontend/src/components/tabs/SettingsTab.tsx",
+        "frontend/src/devHarness/dialogCatalog.ts",
+        "frontend/src/devHarness/dialogRenderers.tsx",
+        "frontend/src/services/api.ts",
+    }
+)
+
+
+def _before_digest_group_picker(manifest):
+    key = "digest_group_picker_update"
+    update = manifest[key]
+    assert update["base_commit"] == "5cb4f16e34db0c4daaca87f719fe95ea31d7213d"
+    assert update["beads"] == [
+        "enhancedchannelmanager-jdqpf",
+        "enhancedchannelmanager-y6vi1",
+    ]
+    assert update["version"] == "0.18.2-0158"
+    assert update["previous_manifest_sha256"] == (
+        "7c27a9887f038d7fd2f10c6dcb4bbf1eb04a031b78e9da319c0e67091a34f0b7"
+    )
+    assert set(update["added_files"]) == DIGEST_GROUP_PICKER_ADDED_FILES
+    assert set(update["changed_files"]) == DIGEST_GROUP_PICKER_CHANGED_FILES
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        if row["path"] in update["added_files"]:
+            continue
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1182
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_digest_group_picker_update_preserves_exact_prior_manifest(verifier):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_digest_group_picker(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert (
+        result["digest_group_picker_update"]
+        == manifest["digest_group_picker_update"]
+    )
+
+
 HLS_RELAY_SEGMENT_EXTENSION_CHANGED_FILES = frozenset(
     {
         *VERSION_TOUCHPOINTS,
@@ -389,6 +455,7 @@ HLS_RELAY_SEGMENT_EXTENSION_CHANGED_FILES = frozenset(
 
 
 def _before_hls_relay_segment_extension(manifest):
+    manifest = _before_digest_group_picker(manifest)
     key = "hls_relay_segment_extension_update"
     update = manifest[key]
     assert update["base_commit"] == "de880b298cfccd3816ddff3c5ca1634ce3210045"

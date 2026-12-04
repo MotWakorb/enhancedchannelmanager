@@ -1092,7 +1092,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "7620e1ca5f856a937f63bc357f49dec2d1af5954e5acb125e9a782c7769c81b2",
+      "sha256": "f57e187eafe960c0c1e06977a39ff31742582b76a097819268f0f354be1b70d9",
       "type": "file"
     },
     {
@@ -1242,7 +1242,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "1cfc220299af343e425a97e272e0ff9df932afee11bd8cd4b566d57790e60582",
+      "sha256": "6b6bb348499af30927afc2a3bbe03c675efbacac1d8a21a6e1564e8877a16cfb",
       "type": "file"
     },
     {
@@ -1956,7 +1956,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "8cf6a7ec858a2880c9baa8c7eed9a21b712bb00be441e81687e7e95cc34a2c3d",
+      "sha256": "10e3f0eb8f1fcc5688ad5aff2b293a2d57489d8948007dbcd17bb15f5a6c5f03",
       "type": "file"
     },
     {
@@ -2070,13 +2070,13 @@
     {
       "executable": false,
       "path": "frontend/src/a11y/modalOverlayManifest.ts",
-      "sha256": "f993a881055a23793e40ce5e8249bf29fc86e3e609c6e6b769a843dbc924a314",
+      "sha256": "4a225b83573647bb484f6ff61bc146f928bdc8a135c8dc191dd5e9ed423d3afc",
       "type": "file"
     },
     {
       "executable": false,
       "path": "frontend/src/a11y/modalOverlaySemantics.a11y.test.ts",
-      "sha256": "951cd0cdf0a01c1bd9747c6ddf8db9309ed8b530769735f64ba663aa946f4b37",
+      "sha256": "be6752ba1e7c1a6d425aa7db3241b46afe7b2eeefe4a70841865311484a656d9",
       "type": "file"
     },
     {
@@ -4511,8 +4511,20 @@
     },
     {
       "executable": false,
+      "path": "frontend/src/components/settings/DigestGroupPicker.test.tsx",
+      "sha256": "bdc6ce2bf57f23ac9f06a52a435d050efa3f78bd575337c1ed2dd31f8b0d4d79",
+      "type": "file"
+    },
+    {
+      "executable": false,
+      "path": "frontend/src/components/settings/DigestGroupPickerModal.tsx",
+      "sha256": "1ad3da7dc9bfb5de1085097e1d61a0df19ac8ebe11b924d6ba8b6ab2b50bd260",
+      "type": "file"
+    },
+    {
+      "executable": false,
       "path": "frontend/src/components/settings/DigestPatternList.tsx",
-      "sha256": "d59909c8fceec9fc32f4342686bad2ce20252e9ef6f536d9f21daf450f4be344",
+      "sha256": "888d9a982ca5621cf5a6a4d5bfb8059711830ebed308f0ec290c84fda957252c",
       "type": "file"
     },
     {
@@ -5148,7 +5160,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/tabs/SettingsTab.tsx",
-      "sha256": "e4b98b0d7d7851c4d63bc453140a0ed210375dcfa1cc4339b986deda2bc1bc85",
+      "sha256": "b99feb793de99ec8c994d4ef1345118fcdf7e2e1c389de26699e719062bd1625",
       "type": "file"
     },
     {
@@ -5364,13 +5376,13 @@
     {
       "executable": false,
       "path": "frontend/src/devHarness/dialogCatalog.ts",
-      "sha256": "0ee9819e8e23ed057b2e8ff7c4e6055a8eecb7b4b4854d04e4afd97fe300e1e0",
+      "sha256": "e45a2268d29202341fa8550b7832cf76b28c5ee48da2639bb904b09ee83890d5",
       "type": "file"
     },
     {
       "executable": false,
       "path": "frontend/src/devHarness/dialogRenderers.tsx",
-      "sha256": "c133bb589605ed226b52420b08165b45856a8addf757ee266cd062cda0b2b80a",
+      "sha256": "f52bea31af78d84cb5b81dfe6bf71abf1fbac75189c2d705212898631b21f559",
       "type": "file"
     },
     {
@@ -5772,7 +5784,7 @@
     {
       "executable": false,
       "path": "frontend/src/services/api.ts",
-      "sha256": "92ed71fde3c3f4e4aff7a67f3cabbf2c56c0a1ad9ada781bed5612822576a2b4",
+      "sha256": "f3c1dd90677968c6998bae0680145d45a0f0db46d24bd2fa11d10364a967dfa0",
       "type": "file"
     },
     {
@@ -6313,6 +6325,12 @@
       "executable": false,
       "path": "frontend/src/utils/refreshAllTracker.ts",
       "sha256": "066343cb62f797b9d8b1a069bdd1cf950993ba372d2e0188ea4dc693ce0129a2",
+      "type": "file"
+    },
+    {
+      "executable": false,
+      "path": "frontend/src/utils/regexEscape.ts",
+      "sha256": "ebea6c206b1df78fe7b14a5346a89d71cf49eed756bd09d5b600e414278bbd1d",
       "type": "file"
     },
     {
@@ -9338,5 +9356,32 @@
     "previous_manifest_sha256": "b3d1e79f80e9de9486949e16f974f122e081e2533f7521fc821ca6c41fbdea06",
     "scope": "Stream probes work for HLS providers whose segment URLs have no media extension or whose playlists are not labelled as playlists: the probe relay derives a media extension from each resource's playlist role, recognises playlists by content, and parses and validates rewritten playlists the way FFmpeg reads them. Probe failures carry readable reasons: relay-policy refusals are saved as a probe error with no strike, and non-media segments are saved as failed (enhancedchannelmanager-yupfg, GH #1151). No migration and no UI change. Changed and added inventoried files are listed explicitly; backend/tests is not inventoried.",
     "version": "0.18.2-0157"
+  },
+  "digest_group_picker_update": {
+    "added_files": [
+      "frontend/src/components/settings/DigestGroupPicker.test.tsx",
+      "frontend/src/components/settings/DigestGroupPickerModal.tsx",
+      "frontend/src/utils/regexEscape.ts"
+    ],
+    "base_commit": "5cb4f16e34db0c4daaca87f719fe95ea31d7213d",
+    "beads": [
+      "enhancedchannelmanager-jdqpf",
+      "enhancedchannelmanager-y6vi1"
+    ],
+    "changed_files": {
+      "backend/main.py": "7620e1ca5f856a937f63bc357f49dec2d1af5954e5acb125e9a782c7769c81b2",
+      "backend/routers/backup.py": "1cfc220299af343e425a97e272e0ff9df932afee11bd8cd4b566d57790e60582",
+      "frontend/package.json": "8cf6a7ec858a2880c9baa8c7eed9a21b712bb00be441e81687e7e95cc34a2c3d",
+      "frontend/src/a11y/modalOverlayManifest.ts": "f993a881055a23793e40ce5e8249bf29fc86e3e609c6e6b769a843dbc924a314",
+      "frontend/src/a11y/modalOverlaySemantics.a11y.test.ts": "951cd0cdf0a01c1bd9747c6ddf8db9309ed8b530769735f64ba663aa946f4b37",
+      "frontend/src/components/settings/DigestPatternList.tsx": "d59909c8fceec9fc32f4342686bad2ce20252e9ef6f536d9f21daf450f4be344",
+      "frontend/src/components/tabs/SettingsTab.tsx": "e4b98b0d7d7851c4d63bc453140a0ed210375dcfa1cc4339b986deda2bc1bc85",
+      "frontend/src/devHarness/dialogCatalog.ts": "0ee9819e8e23ed057b2e8ff7c4e6055a8eecb7b4b4854d04e4afd97fe300e1e0",
+      "frontend/src/devHarness/dialogRenderers.tsx": "c133bb589605ed226b52420b08165b45856a8addf757ee266cd062cda0b2b80a",
+      "frontend/src/services/api.ts": "92ed71fde3c3f4e4aff7a67f3cabbf2c56c0a1ad9ada781bed5612822576a2b4"
+    },
+    "previous_manifest_sha256": "7c27a9887f038d7fd2f10c6dcb4bbf1eb04a031b78e9da319c0e67091a34f0b7",
+    "scope": "Settings -> M3U Digest gets a Browse groups picker for the group include and exclude pattern lists: a dialog lists recorded M3U groups with their accounts, ticking a group adds an anchored, regex-escaped exact-match pattern to the list and unticking removes it, using the existing /api/m3u/changes/groups endpoint (enhancedchannelmanager-jdqpf, follow-up to GH #1069). Frontend only: no backend, migration or MCP change. Also removes internal process notes from user-facing CHANGELOG entries and corrects the release-notes tie wording (enhancedchannelmanager-y6vi1, docs only). No migration. Changed and added inventoried files are listed explicitly; backend/tests is not inventoried.",
+    "version": "0.18.2-0158"
   }
 }
