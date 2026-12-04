@@ -113,9 +113,8 @@ limit the digest to certain accounts, use **Account Filter** (see below).
 
 Groups already matched by an exact pattern in that list show ticked, however
 the pattern was escaped (`^SPORTS$` matches the group `Sports`). Unticking one
-removes the pattern that covers it. If the list cannot be loaded, the dialog
-says so and offers **Retry**; if a later page fails, **Load more** stays so you
-can try again. A group
+removes the pattern that covers it. If a page of groups cannot be loaded, the
+dialog says so and offers **Retry**; the groups already loaded stay. A group
 whose name would need a pattern longer than 500 characters cannot be added
 from the picker; type a shorter pattern instead. Remove a pattern with its
 **x** button, as for any other pattern. The list shows groups recorded when M3U

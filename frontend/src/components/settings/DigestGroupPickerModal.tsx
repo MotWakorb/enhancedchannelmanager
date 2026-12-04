@@ -49,6 +49,9 @@ export function DigestGroupPickerModal({ title, patterns, accountNames, onAdd, o
   /** The page whose load failed, so Retry re-runs exactly that load. */
   const [failedPage, setFailedPage] = useState<number | null>(null);
   const requestId = useRef(0);
+  const listRef = useRef<HTMLDivElement>(null);
+  /** Row index to focus once a keyboard-triggered load settles (Retry / Load more unmount while loading). */
+  const focusRowAfterLoad = useRef<number | null>(null);
 
   useEffect(() => {
     const timer = setTimeout(() => setSearch(searchInput.trim()), SEARCH_DEBOUNCE_MS);
@@ -85,6 +88,13 @@ export function DigestGroupPickerModal({ title, patterns, accountNames, onAdd, o
         if (id === requestId.current) setLoading(false);
       });
   };
+
+  useEffect(() => {
+    if (loading || focusRowAfterLoad.current === null) return;
+    const row = listRef.current?.querySelectorAll<HTMLElement>('input[type="checkbox"]')[focusRowAfterLoad.current];
+    focusRowAfterLoad.current = null;
+    (row ?? searchRef.current)?.focus();
+  }, [loading]);
 
   useEffect(() => {
     load(1);
@@ -138,7 +148,13 @@ export function DigestGroupPickerModal({ title, patterns, accountNames, onAdd, o
           {failedPage !== null && (
             <div role="alert" className="error-message">
               Could not load groups.{' '}
-              <button className="modal-btn modal-btn-secondary" onClick={() => load(failedPage)}>
+              <button
+                className="modal-btn modal-btn-secondary"
+                onClick={() => {
+                  focusRowAfterLoad.current = failedPage === 1 ? 0 : groups.length;
+                  load(failedPage);
+                }}
+              >
                 Retry
               </button>
             </div>
@@ -150,7 +166,7 @@ export function DigestGroupPickerModal({ title, patterns, accountNames, onAdd, o
                 : 'No recorded groups yet. Groups are recorded when M3U changes are detected.'}
             </div>
           )}
-          <div role="group" aria-label="Recorded groups" aria-busy={loading}>
+          <div role="group" aria-label="Recorded groups" aria-busy={loading} ref={listRef}>
             {groups.map((group, index) => {
               const pattern = exactGroupPattern(group.group_name);
               const covering = coveringPatterns(patterns, group.group_name);
@@ -185,8 +201,14 @@ export function DigestGroupPickerModal({ title, patterns, accountNames, onAdd, o
             })}
           </div>
           {loading && <div className="form-description" role="status">Loading groups...</div>}
-          {!loading && page < totalPages && (
-            <button className="modal-btn modal-btn-secondary" onClick={() => load(page + 1)}>
+          {!loading && failedPage === null && page < totalPages && (
+            <button
+              className="modal-btn modal-btn-secondary"
+              onClick={() => {
+                focusRowAfterLoad.current = groups.length;
+                load(page + 1);
+              }}
+            >
               Load more
             </button>
           )}

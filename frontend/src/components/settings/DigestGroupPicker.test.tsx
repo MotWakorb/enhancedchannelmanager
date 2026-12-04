@@ -242,11 +242,12 @@ describe('Digest group picker', () => {
     getGroups.mockResolvedValueOnce(page([{ m3u_account_id: 1, group_name: 'Alpha' }]));
     fireEvent.click(within(alert).getByRole('button', { name: /retry/i }));
     await within(dialog).findByText('Alpha');
+    await waitFor(() => expect(within(dialog).getByRole('checkbox', { name: /Alpha/ })).toHaveFocus());
     expect(getGroups).toHaveBeenLastCalledWith(expect.objectContaining({ page: 1 }));
     expect(within(dialog).queryByRole('alert')).toBeNull();
   });
 
-  it('keeps the loaded groups and Load more when a later page fails, and Retry reloads that page', async () => {
+  it('keeps the loaded groups and swaps Load more for Retry when a later page fails', async () => {
     getGroups.mockResolvedValueOnce(page([{ m3u_account_id: 1, group_name: 'Alpha' }], 2, 2));
     render(<Harness />);
     open();
@@ -256,10 +257,12 @@ describe('Digest group picker', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: /load more/i }));
     const alert = await within(dialog).findByRole('alert');
     expect(within(dialog).getByText('Alpha')).toBeInTheDocument();
-    expect(within(dialog).getByRole('button', { name: /load more/i })).toBeInTheDocument();
+    // Retry is the single control: Load more is hidden while a load has failed.
+    expect(within(dialog).queryByRole('button', { name: /load more/i })).toBeNull();
     getGroups.mockResolvedValueOnce(page([{ m3u_account_id: 1, group_name: 'Beta' }], 2, 2));
     fireEvent.click(within(alert).getByRole('button', { name: /retry/i }));
     await within(dialog).findByText('Beta');
+    await waitFor(() => expect(within(dialog).getByRole('checkbox', { name: /Beta/ })).toHaveFocus());
     expect(getGroups).toHaveBeenLastCalledWith(expect.objectContaining({ page: 2 }));
     expect(within(dialog).getByText('Alpha')).toBeInTheDocument();
     expect(within(dialog).queryByRole('alert')).toBeNull();
@@ -352,6 +355,27 @@ describe('Digest group picker', () => {
     getGroups.mockClear();
     fireEvent.change(within(dialog).getByRole('combobox', { name: /account/i }), { target: { value: '2' } });
     await waitFor(() => expect(getGroups).toHaveBeenCalledWith(expect.objectContaining({ m3uAccountId: 2, page: 1 })));
+  });
+
+  it('moves focus to the first new row after Load more, and to the search box when nothing loads', async () => {
+    getGroups.mockResolvedValueOnce(page([{ m3u_account_id: 1, group_name: 'Alpha' }], 2, 2));
+    render(<Harness />);
+    open();
+    const dialog = await screen.findByRole('dialog');
+    await within(dialog).findByText('Alpha');
+    getGroups.mockResolvedValueOnce(page([{ m3u_account_id: 1, group_name: 'Beta' }], 2, 2));
+    fireEvent.click(within(dialog).getByRole('button', { name: /load more/i }));
+    await waitFor(() => expect(within(dialog).getByRole('checkbox', { name: /Beta/ })).toHaveFocus());
+
+    getGroups.mockResolvedValueOnce(page([{ m3u_account_id: 1, group_name: 'Gamma' }], 9, 3));
+    fireEvent.change(within(dialog).getByRole('searchbox', { name: /search groups/i }), { target: { value: 'g' } });
+    await within(dialog).findByText('Gamma');
+    getGroups.mockRejectedValueOnce(new Error('boom'));
+    fireEvent.click(within(dialog).getByRole('button', { name: /load more/i }));
+    const alert = await within(dialog).findByRole('alert');
+    await waitFor(() => expect(within(dialog).getByRole('searchbox', { name: /search groups/i })).toHaveFocus());
+    expect(dialog.contains(document.activeElement)).toBe(true);
+    expect(alert).toBeInTheDocument();
   });
 
   it('loads more pages', async () => {
