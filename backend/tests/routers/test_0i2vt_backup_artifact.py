@@ -1080,7 +1080,7 @@ class TestLogoByteBudgets:
         assert entries == []
         assert metadata == []
         assert mappings == {}
-        assert misses == 2
+        assert misses == [1, 2]
         assert client.fetch_logo_image.await_count == 1
         assert observed_timeouts == pytest.approx([0.01], abs=0.005)
 

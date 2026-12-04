@@ -78,6 +78,8 @@ from dbas.importers.logos import (
     LOGO_SOURCE_HOSTED,
     LOGO_SOURCE_UNSERVEABLE,
     MAX_LOGO_BYTES,
+    decode_logo_path_segment,
+    logo_file_key,
     logo_source_kind,
     safe_logo_basename,
 )
@@ -2200,17 +2202,18 @@ def _verified_category_dump(redacted, subject: str, key: str) -> str:
 
 
 def _logo_basename_key(value) -> str | None:
-    """Lowercased basename of a logo url/path, the producer↔importer join key.
+    """Lowercased filename of an on-disk uploads-folder path, the join key.
 
-    Mirrors ``dbas.importers.logos._basename_key`` (the importer's tier-3 file
-    match) so the producer-side source-id correlation and the restore-side file
-    match agree on what "same file" means.
+    A LITERAL filename (no query stripping), keyed by the SAME function the
+    restore importer's filename match uses,
+    :func:`dbas.importers.logos.logo_file_key` (bead …-8if3b L2): a source
+    logo url goes through it with ``is_url=True`` (query and fragment dropped),
+    an on-disk path with ``is_url=False``, and both are percent-decoded only
+    where that is safe (L3). The producer-side source-id correlation and the
+    restore-side file match therefore agree on what "same file" means by
+    construction rather than by two copies kept in step.
     """
-    if not isinstance(value, str) or not value:
-        return None
-    last = value.replace("\\", "/").rstrip("/").rsplit("/", 1)[-1]
-    last = last.strip().lower()
-    return last or None
+    return logo_file_key(value, is_url=False)
 
 
 async def _fetch_source_logos(client=None) -> list[dict]:
@@ -2289,13 +2292,35 @@ def _legacy_upload_rel_key(value) -> str | None:
     return rel if _LEGACY_UPLOAD_NAME_RE.fullmatch(rel) else None
 
 
+def _logo_rel_key(rel: str) -> str | None:
+    """A relative logo path as a comparison key: each segment safely decoded.
+
+    Splits on ``/`` FIRST, then decodes each segment with
+    :func:`~dbas.importers.logos.decode_logo_path_segment`, which refuses any
+    decode yielding a separator, a dot segment or a control byte (bead
+    …-8if3b L3). So ``sub%2Fx.png`` stays ONE segment and can never equal a
+    local ``sub/x.png``. A path that already holds a dot segment or an empty
+    segment (``../x.png``, ``a/./x.png``, ``a//x.png``) is no path evidence at
+    all: ``None``.
+    """
+    segments = rel.replace("\\", "/").strip("/").split("/")
+    decoded = [decode_logo_path_segment(seg) for seg in segments]
+    if any(seg.strip() in ("", ".", "..") for seg in decoded):
+        return None
+    return "/".join(decoded).lower()
+
+
 def _hosted_logo_rel_key(value) -> str | None:
-    """The path under Dispatcharr's ``/data/logos/`` a url names, lowercased."""
+    """The path under Dispatcharr's ``/data/logos/`` a url names, as a key.
+
+    Lowercased and percent-decoded segment by segment (:func:`_logo_rel_key`),
+    so ``/data/logos/My%20Logo.png`` names the local ``My Logo.png``.
+    """
     path = _logo_url_path(value)
     if path is None or not path.startswith(_HOSTED_LOGO_URL_PREFIX):
         return None
-    rel = path[len(_HOSTED_LOGO_URL_PREFIX):].strip("/").lower()
-    return rel or None
+    rel = path[len(_HOSTED_LOGO_URL_PREFIX):].strip("/")
+    return _logo_rel_key(rel) if rel else None
 
 
 class _SourceLogoIndex:
@@ -2317,8 +2342,10 @@ class _SourceLogoIndex:
        relative path binds only when no other unclaimed source logo shares the
        basename and no other local file does.
     3. **Basename, only when unambiguous.** Exactly ONE unclaimed source logo
-       and exactly ONE local file carry that basename (query and fragment
-       stripped). Hosted logos take part here as ordinary candidates.
+       and exactly ONE local file carry that basename (the url's query and
+       fragment stripped, percent-encoding decoded where safe; see
+       :func:`~dbas.importers.logos.logo_file_key`). Hosted logos take part
+       here as ordinary candidates.
 
     Anything else, including several logos claiming one path, is NO match:
     the file is still archived (uncorrelated), every candidate logo keeps its
@@ -2351,8 +2378,8 @@ class _SourceLogoIndex:
             if hosted_key is not None:
                 self.by_hosted_path.setdefault(hosted_key, []).append(entry)
             base_key = (
-                _logo_basename_key(_logo_url_path(url))
-                or _logo_basename_key(_logo_url_path(filename))
+                logo_file_key(url, is_url=True)
+                or logo_file_key(filename, is_url=False)
             )
             if base_key is not None:
                 self.by_basename.setdefault(base_key, []).append(entry)
@@ -2399,7 +2426,7 @@ class _SourceLogoIndex:
             if rel in matches or rel in ambiguous:
                 continue
             candidates = [
-                c for c in self.by_hosted_path.get(rel.strip("/").lower(), [])
+                c for c in self.by_hosted_path.get(_logo_rel_key(rel) or "", [])
                 if c["id"] not in claimed
             ]
             if not candidates:
@@ -2526,7 +2553,9 @@ def _gather_logo_binary_subtree(
 # the same API with the same key it already uses for every other category. Logos
 # were the one category where ECM read the metadata and not the payload.
 #
-# Only Dispatcharr-HOSTED logos are fetched. A logo whose ``url`` is an absolute
+# Dispatcharr-HOSTED logos are fetched, and so (after them, bead …-260mc) are
+# logos whose url Dispatcharr is not expected to serve: a failed fetch of one of
+# those is "source unavailable", never a miss. A logo whose ``url`` is an absolute
 # http(s) CDN address restores byte-identically from the archived URL alone
 # (verified 10 of 10 in run 2026-08-04-run2), so archiving its bytes would be
 # waste, and the restore keeps its URL re-create path for exactly those.
@@ -2655,13 +2684,32 @@ def _dispatcharr_hosted_logos(source_logos: list[dict]) -> list[dict]:
 
     A url that is neither absolute ``http(s)`` nor ``/data``-prefixed (a
     relative provider path copied from an EPG ``icon_url``) is NOT hosted (bead
-    …-v4bh6, GH #1061): Dispatcharr's cache endpoint 404s on it, so fetching it
-    could only ever produce a miss. See :func:`_source_unavailable_logo_ids`.
+    …-v4bh6, GH #1061): Dispatcharr's cache endpoint is expected to 404 on it,
+    so its failed fetch is never a miss. It is still asked for, after every
+    hosted logo (:func:`_unserveable_source_logos`, bead …-260mc).
     """
     return [
         logo for logo in source_logos
         if isinstance(logo.get("id"), int) and not isinstance(logo.get("id"), bool)
         and logo_source_kind(logo) == LOGO_SOURCE_HOSTED
+    ]
+
+
+def _unserveable_source_logos(source_logos: list[dict]) -> list[dict]:
+    """The SOURCE logos :func:`~dbas.importers.logos.logo_source_kind` calls
+    UNSERVEABLE, with a usable integer id.
+
+    The classification copies Dispatcharr's own ``/data`` prefix test; it does
+    not ask the live server. So the backup still ASKS (bead …-260mc L1): it
+    fetches these through the same id-keyed endpoint and budget as a hosted
+    logo, after every hosted one, and a logo whose bytes come back is archived
+    like any other. Only one whose fetch fails is "source unavailable"
+    (:func:`_source_unavailable_logo_ids`). Sync keeps skipping them.
+    """
+    return [
+        logo for logo in source_logos
+        if isinstance(logo.get("id"), int) and not isinstance(logo.get("id"), bool)
+        and logo_source_kind(logo) == LOGO_SOURCE_UNSERVEABLE
     ]
 
 
@@ -2671,15 +2719,13 @@ def _source_unavailable_logo_ids(source_logos: list[dict]) -> set[int]:
     Same classifier the restore importer and the sync gather consult
     (:func:`~dbas.importers.logos.logo_source_kind`), so the backup's count is
     the count a restore of this artifact reports. These logos are inventoried
-    in ``categories/logos.yaml`` like every other one, but their bytes are never
-    fetched and they are never counted as unarchived: the source has no image
-    to give (PO decision 2026-12-02 — informational, not a miss).
+    in ``categories/logos.yaml`` like every other one and are never counted as
+    unarchived: the source has no image to give (PO decision 2026-12-02 —
+    informational, not a miss). The caller subtracts every id whose bytes the
+    artifact DOES carry (a successful fetch, bead …-260mc L1, or a correlated
+    file in ECM's uploads folder), so only a logo with no bytes is counted.
     """
-    return {
-        logo["id"] for logo in source_logos
-        if isinstance(logo.get("id"), int) and not isinstance(logo.get("id"), bool)
-        and logo_source_kind(logo) == LOGO_SOURCE_UNSERVEABLE
-    }
+    return {logo["id"] for logo in _unserveable_source_logos(source_logos)}
 
 
 def _drop_superseded_local_logos(
@@ -2804,8 +2850,14 @@ async def _gather_dispatcharr_logo_payloads(
     spool_dir: Path,
     taken_filenames: set[str],
     committed_bytes: int = 0,
-) -> tuple[list[tuple[Path, str]], list[dict], dict[str, str], int]:
+) -> tuple[list[tuple[Path, str]], list[dict], dict[str, str], list[int]]:
     """Fetch the bytes of every DISPATCHARR-HOSTED logo into the binary subtree.
+
+    Then, with whatever fetch budget is left, the bytes of every logo the
+    classifier calls UNSERVEABLE (bead …-260mc L1): the classification mirrors
+    Dispatcharr's prefix test without asking the live server, so the server is
+    asked. Hosted logos go first, so a probe of an unserveable one never spends
+    budget a hosted logo needs.
 
     Each fetched payload is spooled to its own file under ``spool_dir`` and
     handed back as a ``(path, arcname)`` entry, so the builder streams it into
@@ -2831,46 +2883,56 @@ async def _gather_dispatcharr_logo_payloads(
             restore-side cumulative cap (see :func:`_logo_byte_budget`).
 
     Returns:
-        ``(entries, metadata_entries, url_mappings, unarchived_count)``.
+        ``(entries, metadata_entries, url_mappings, unfetched_ids)``.
         ``entries`` and ``metadata_entries`` extend the on-disk gather's;
-        ``unarchived_count`` is how many Dispatcharr-hosted logos could not be
-        archived and will therefore restore only as far as the pre-fix behaviour
-        allows. The caller MUST surface a non-zero count: a backup missing logo
-        bytes is not a clean success.
+        ``unfetched_ids`` lists, in fetch order, the source id of every logo
+        this function attempted (hosted or unserveable) whose bytes it did NOT
+        archive. It is NOT a count of losses: the caller classifies each id
+        (bead …-z3ggk). A hosted id is unarchived only when no correlated file
+        from ECM's uploads folder supplied its bytes, and an unserveable id is
+        "source unavailable", never unarchived. The caller MUST surface a
+        non-zero unarchived count: a backup missing logo bytes is not a clean
+        success.
     """
     entries: list[tuple[Path, str]] = []
     files_meta: list[dict] = []
     url_mappings: dict[str, str] = {}
-    misses = 0
+    unfetched: list[int] = []
 
     hosted = _dispatcharr_hosted_logos(source_logos)
-    if not hosted:
-        return entries, files_meta, url_mappings, misses
+    to_fetch = hosted + _unserveable_source_logos(source_logos)
+    if not to_fetch:
+        return entries, files_meta, url_mappings, unfetched
+
+    def _rest_unfetched(start: int) -> None:
+        unfetched.extend(logo["id"] for logo in to_fetch[start:])
 
     if not client:
         logger.warning(
-            "[BACKUP] No Dispatcharr client; %d Dispatcharr-hosted logo(s) "
-            "were archived without their image bytes.",
-            len(hosted),
+            "[BACKUP] No Dispatcharr client; %d logo(s) needing Dispatcharr's "
+            "image bytes were archived without them.",
+            len(to_fetch),
         )
-        return entries, files_meta, url_mappings, len(hosted)
+        _rest_unfetched(0)
+        return entries, files_meta, url_mappings, unfetched
 
     budget = _logo_byte_budget(spool_dir, committed_bytes)
     if budget <= 0:
         logger.warning(
-            "[BACKUP] No headroom for logo image bytes; %d Dispatcharr-hosted "
-            "logo(s) were archived without them.", len(hosted),
+            "[BACKUP] No headroom for logo image bytes; %d logo(s) needing "
+            "Dispatcharr's image bytes were archived without them.", len(to_fetch),
         )
-        return entries, files_meta, url_mappings, len(hosted)
+        _rest_unfetched(0)
+        return entries, files_meta, url_mappings, unfetched
 
     fetch_deadline: Optional[float] = None
-    for index, logo in enumerate(hosted):
+    for index, logo in enumerate(to_fetch):
         if len(entries) >= _MAX_FETCHED_LOGO_COUNT:
-            # Every logo from here on is unarchived, so count them all.
-            misses += len(hosted) - index
+            # No logo from here on is archived.
+            _rest_unfetched(index)
             logger.warning(
                 "[BACKUP] Logo file budget (%d files) reached; the remaining "
-                "Dispatcharr-hosted logos were archived without their image "
+                "logos were archived without their image "
                 "bytes.", _MAX_FETCHED_LOGO_COUNT,
             )
             break
@@ -2882,7 +2944,7 @@ async def _gather_dispatcharr_logo_payloads(
             else None
         )
         if filename is None:
-            misses += 1
+            unfetched.append(logo_id)
             # Never log the url: it is a path, and paths are a leak class here.
             logger.warning(
                 "[BACKUP] Logo id=%s has no usable archive filename; its image "
@@ -2895,10 +2957,10 @@ async def _gather_dispatcharr_logo_payloads(
             fetch_deadline = now + _LOGO_FETCH_BUDGET_SECONDS
         remaining_fetch_seconds = fetch_deadline - now
         if remaining_fetch_seconds <= 0:
-            misses += len(hosted) - index
+            _rest_unfetched(index)
             logger.warning(
                 "[BACKUP] Logo fetch budget (%.0fs) spent; the remaining "
-                "Dispatcharr-hosted logos were archived without their image bytes.",
+                "logos were archived without their image bytes.",
                 _LOGO_FETCH_BUDGET_SECONDS,
             )
             break
@@ -2916,16 +2978,16 @@ async def _gather_dispatcharr_logo_payloads(
             raise
         except TimeoutError:
             if fetch_timeout >= remaining_fetch_seconds:
-                misses += len(hosted) - index
+                _rest_unfetched(index)
                 logger.warning(
                     "[BACKUP] Logo fetch budget (%.0fs) spent while fetching "
-                    "logo id=%s; the remaining Dispatcharr-hosted logos were "
+                    "logo id=%s; the remaining logos were "
                     "archived without their image bytes.",
                     _LOGO_FETCH_BUDGET_SECONDS,
                     logo_id,
                 )
                 break
-            misses += 1
+            unfetched.append(logo_id)
             logger.warning(
                 "[BACKUP] Timed out fetching image bytes for logo id=%s after %.0fs.",
                 logo_id,
@@ -2940,12 +3002,12 @@ async def _gather_dispatcharr_logo_payloads(
             )
             data = None
         if not data:
-            misses += 1
+            unfetched.append(logo_id)
             continue
 
         size = len(data)
         if size > MAX_LOGO_BYTES:
-            misses += 1
+            unfetched.append(logo_id)
             logger.warning(
                 "[BACKUP] Logo id=%s is %d bytes, over the per-logo cap; its "
                 "image bytes were not archived.", logo_id, size,
@@ -2953,7 +3015,7 @@ async def _gather_dispatcharr_logo_payloads(
             continue
         if size > budget:
             # This logo and every one after it stays unarchived.
-            misses += len(hosted) - index
+            _rest_unfetched(index)
             logger.warning(
                 "[BACKUP] Logo byte budget exhausted after %d logo(s) "
                 "(%d bytes remaining); the rest were archived without their "
@@ -2965,7 +3027,7 @@ async def _gather_dispatcharr_logo_payloads(
         try:
             await asyncio.to_thread(spool_path.write_bytes, data)
         except OSError as e:
-            misses += 1
+            unfetched.append(logo_id)
             logger.warning(
                 "[BACKUP] Could not spool image bytes for logo id=%s: %s",
                 logo_id, type(e).__name__,
@@ -2990,10 +3052,11 @@ async def _gather_dispatcharr_logo_payloads(
             url_mappings[filename] = source_url
 
     logger.info(
-        "[BACKUP] Archived image bytes for %d of %d Dispatcharr-hosted logo(s).",
-        len(entries), len(hosted),
+        "[BACKUP] Archived image bytes for %d of %d logo(s) fetched from "
+        "Dispatcharr (%d hosted, %d with a path it may not serve).",
+        len(entries), len(to_fetch), len(hosted), len(to_fetch) - len(hosted),
     )
-    return entries, files_meta, url_mappings, misses
+    return entries, files_meta, url_mappings, unfetched
 
 
 async def build_backup_artifact(
@@ -3150,16 +3213,17 @@ async def build_backup_artifact(
         # take the clean name; if the fetch fails the local copy stays and the
         # name was never contested.
         hosted_ids = {logo["id"] for logo in _dispatcharr_hosted_logos(source_logos)}
+        fetchable_ids = hosted_ids | _source_unavailable_logo_ids(source_logos)
         reserved = {
             m["filename"] for m in logo_metadata["logos"]
-            if not (isinstance(m.get("id"), int) and m["id"] in hosted_ids)
+            if not (isinstance(m.get("id"), int) and m["id"] in fetchable_ids)
         }
         if logo_spool_dir is not None:
             (
                 fetched_entries,
                 fetched_meta,
                 fetched_mappings,
-                unarchived_logos,
+                unfetched_ids,
             ) = await _gather_dispatcharr_logo_payloads(
                 source_logos,
                 client=logo_client,
@@ -3169,7 +3233,7 @@ async def build_backup_artifact(
             )
         else:
             fetched_entries, fetched_meta, fetched_mappings = [], [], {}
-            unarchived_logos = len(hosted_ids)
+            unfetched_ids = sorted(fetchable_ids)
 
         # Dispatcharr is the source of truth: where both a fetched payload and an
         # ECM-local file claim the SAME source logo id, the local copy goes.
@@ -3192,6 +3256,16 @@ async def build_backup_artifact(
         }
         logos_source_unavailable = len(
             _source_unavailable_logo_ids(source_logos) - archived_ids
+        )
+        # A hosted logo is unarchived only when the artifact carries NO bytes
+        # for it (bead …-z3ggk). A failed fetch whose logo a correlated file in
+        # ECM's uploads folder supplied is archived: that file stays in the
+        # artifact (nothing superseded it) with the logo's id, and the restore
+        # uploads it and binds the logo's channels. Counting it degraded the
+        # category and reported "Completed with Warnings" for a backup that
+        # restores in full.
+        unarchived_logos = len(
+            (set(unfetched_ids) & hosted_ids) - archived_ids
         )
         if logos_source_unavailable:
             logger.info(

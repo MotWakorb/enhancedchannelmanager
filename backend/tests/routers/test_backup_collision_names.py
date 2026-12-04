@@ -204,7 +204,7 @@ async def test_concurrent_producers_reserve_distinct_private_artifacts(producer,
     async def yield_after_allocation(*args, **kwargs):
         # This is a real await seam after filename selection, before ZIP open.
         await asyncio.sleep(0)
-        return [], [], {}, 0
+        return [], [], {}, []
 
     monkeypatch.setattr(backup, "_gather_dispatcharr_logo_payloads", yield_after_allocation)
     artifacts = await asyncio.gather(

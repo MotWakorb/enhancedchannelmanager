@@ -125,6 +125,7 @@ import hashlib
 import logging
 import os
 from typing import Awaitable, Callable, Optional
+from urllib.parse import unquote, urlsplit
 
 from pydantic import BaseModel, Field
 
@@ -275,12 +276,92 @@ def _safe_basename(raw) -> str | None:
 
 
 def _basename_key(value) -> str | None:
-    """Lowercased basename of a destination logo's url/filename, for tier-3 match."""
+    """Lowercased LITERAL basename of a destination logo's url/filename.
+
+    Upload-name bookkeeping only (the names already taken on the destination,
+    and whether a row sits directly in its upload folder): those questions are
+    about the name Dispatcharr stored, character for character. Matching an
+    archived logo to a destination logo by filename uses :func:`logo_file_key`.
+    """
     if not isinstance(value, str) or not value:
         return None
     last = value.replace("\\", "/").rstrip("/").rsplit("/", 1)[-1]
     last = last.strip().lower()
     return last or None
+
+
+def decode_logo_path_segment(segment: str) -> str:
+    """Percent-decode ONE path segment for matching, or return it unchanged.
+
+    Bead …-8if3b L3: ``/data/logos/My%20Logo.png`` names the file
+    ``My Logo.png``, so a comparison of the raw text never matched. Decoding is
+    a matching aid and nothing else, so it is applied ONLY when the decoded text
+    is still one plain path component. The raw segment is kept, unchanged, when
+    decoding would produce:
+
+    * a separator (``%2F`` / ``%5C``): one segment must never become two;
+    * a dot segment (``%2E%2E``, ``%2E``): a key must never climb a level;
+    * a control byte (``%00``, ``%0A``): never part of a key;
+    * invalid UTF-8.
+
+    Decoded exactly once (``%252F`` becomes the literal ``%2F``, not a slash).
+    A kept raw segment can only ever equal the identical raw text, which is
+    what the comparison did before this bead, so no new path structure can be
+    introduced by a crafted url.
+    """
+    if "%" not in segment:
+        return segment
+    try:
+        decoded = unquote(segment, errors="strict")
+    except UnicodeDecodeError:
+        return segment
+    if (
+        "/" in decoded
+        or "\\" in decoded
+        or decoded.strip() in (".", "..")
+        or any(ord(ch) in _CONTROL_BYTES for ch in decoded)
+    ):
+        return segment
+    return decoded
+
+
+def logo_file_key(value, *, is_url: bool) -> str | None:
+    """The lowercased filename a logo url or filename names, for matching.
+
+    THE one "same file" key (bead …-8if3b L2). The backup producer's
+    uploads-folder correlation (``routers.backup._SourceLogoIndex``) and this
+    importer's filename match (:func:`plan_logo_matches`) both call it, so the
+    two cannot drift apart again.
+
+    Args:
+        value: A url, a url path, or a filename.
+        is_url: ``True`` for a url or url path: its query string and fragment
+            are not part of the filename and are dropped first. ``False`` for a
+            LITERAL filename (an on-disk relative path, an archived filename),
+            whose ``?`` or ``#`` is part of the name.
+
+    Then: the last ``/``- or ``\\``-separated segment, percent-decoded by
+    :func:`decode_logo_path_segment` (applied to filenames too, so a literal
+    ``My%20Logo.png`` and a url ``…/My%20Logo.png`` still agree), trimmed and
+    lowercased. ``None`` when nothing usable remains or the segment is a dot
+    segment.
+    """
+    if not isinstance(value, str) or not value.strip():
+        return None
+    text = value.strip()
+    if is_url:
+        if "://" in text:
+            try:
+                text = urlsplit(text).path
+            except ValueError:
+                return None
+        else:
+            text = text.split("?", 1)[0].split("#", 1)[0]
+    last = text.replace("\\", "/").rstrip("/").rsplit("/", 1)[-1]
+    last = decode_logo_path_segment(last).strip().lower()
+    if not last or last in (".", ".."):
+        return None
+    return last
 
 
 def _int_id(value) -> int | None:
@@ -390,12 +471,18 @@ def _dest_basename(row: dict) -> str | None:
 class _DestLogo:
     """One destination logo's match keys."""
 
-    __slots__ = ("id", "name", "base", "url", "in_upload_dir")
+    __slots__ = ("id", "name", "base", "file", "url", "in_upload_dir")
 
     def __init__(self, logo_id: int, row: dict):
         self.id = logo_id
         self.name = _norm_name(row.get("name"))
+        # Literal stored name: upload-folder and earlier-upload bookkeeping.
         self.base = _dest_basename(row)
+        # Matching key, shared with the backup producer (bead …-8if3b).
+        self.file = (
+            logo_file_key(row.get("url"), is_url=True)
+            or logo_file_key(row.get("filename"), is_url=False)
+        )
         self.url = _exact_url(row.get("url"))
         # Directly in the folder Dispatcharr uploads to: the only place an
         # earlier run's upload can be (rule 4 of plan_logo_matches).
@@ -414,7 +501,7 @@ def _archived_match_keys(archive_logo: dict) -> dict:
         "remote": remote,
         "path": path,
         "name": _norm_name(archive_logo.get("name")),
-        "file": _basename_key(archive_logo.get("filename")),
+        "file": logo_file_key(archive_logo.get("filename"), is_url=False),
         # (stem, ".ext" or "", tag) of the names an earlier run may have
         # uploaded this logo under; None when it has no safe filename.
         "upload": _upload_name_parts(safe, _upload_tag(archive_logo)),
@@ -524,7 +611,7 @@ def plan_logo_matches(
             continue
         dest = _DestLogo(logo_id, row)
         dests[logo_id] = dest
-        for index, key in ((by_url, dest.url), (by_name, dest.name), (by_base, dest.base)):
+        for index, key in ((by_url, dest.url), (by_name, dest.name), (by_base, dest.file)):
             if key is not None:
                 index.setdefault(key, set()).add(logo_id)
     unnamed = {logo_id for logo_id, d in dests.items() if d.name is None}
@@ -1366,6 +1453,9 @@ async def import_logos(
             if logo_source_kind(archive_logo) == LOGO_SOURCE_UNSERVEABLE:
                 report.record_logo_source_unavailable(
                     label=label, source_export_id=source_id, is_dry_run=is_dry_run,
+                    channels=_affected_channels(
+                        source_id, channels_by_logo, remap, is_dry_run
+                    ),
                 )
                 logger.info(
                     "[DBAS-LOGOS] Logo '%s' (source id=%s) has a source path "
