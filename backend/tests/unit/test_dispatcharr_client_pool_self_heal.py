@@ -38,6 +38,17 @@ def clock(monkeypatch):
     return fake
 
 
+@pytest.fixture(autouse=True)
+async def _no_leftover_children():
+    """Fail a test that leaves a child exchange or a pool close running."""
+    yield
+    for _ in range(50):
+        if not dispatcharr_client._BACKGROUND_TASKS:
+            break
+        await asyncio.sleep(0.01)
+    assert not dispatcharr_client._BACKGROUND_TASKS, "background tasks still running after the test"
+
+
 class _Pools:
     """Builds one MockTransport-backed httpx client per (re)build and tags requests."""
 

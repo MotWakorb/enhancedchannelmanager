@@ -18,6 +18,7 @@ from contextlib import asynccontextmanager
 import httpx
 import pytest
 
+import dispatcharr_client
 from config import DispatcharrSettings
 from dispatcharr_client import DispatcharrClient
 
@@ -68,6 +69,20 @@ _HANDLERS: set = set()
 # The event the server sets once a stalled body is on the wire, so a test can
 # cancel a request known to be reading its body rather than guessing a delay.
 _BODY_STARTED: dict = {}
+
+
+@pytest.fixture(autouse=True)
+async def _no_leftovers():
+    """Fail a test that leaves a child exchange or a server handler running."""
+    _BODY_STARTED.clear()
+    yield
+    for _ in range(50):
+        if not dispatcharr_client._BACKGROUND_TASKS and not _HANDLERS:
+            break
+        await asyncio.sleep(0.01)
+    assert not dispatcharr_client._BACKGROUND_TASKS, "child exchanges still running after the test"
+    assert not _HANDLERS, "loopback server handlers still running after the test"
+    _BODY_STARTED.clear()
 
 
 @asynccontextmanager
@@ -179,6 +194,56 @@ async def test_wait_for_timeouts_on_many_requests_leave_pool_size_unchanged():
             client._request("GET", "/api/core/version/"),
         )
         assert [r.status_code for r in both] == [200, 200]
+
+
+@pytest.mark.parametrize("gap", _CANCEL_GAPS)
+async def test_cancelling_a_holder_and_a_queued_request_together_leaves_no_orphan(gap):
+    """The holder's clean-up hands its slot to the queued request as a fresh,
+    not-yet-connected connection; cancelling that request before it runs must
+    not leave the connection holding the slot (found by a full-file run)."""
+    async with _loopback_client(max_connections=1) as client:
+        for _ in range(_ROUNDS_PER_GAP):
+            body_started = _BODY_STARTED["event"] = asyncio.Event()
+            holder = asyncio.create_task(client._request("GET", "/api/slowbody/"))
+            await asyncio.wait_for(body_started.wait(), timeout=2.0)
+            await asyncio.sleep(0.01)
+            queued = asyncio.create_task(client._request("GET", "/api/core/version/"))
+            for _ in range(5):
+                await asyncio.sleep(0)
+            holder.cancel()
+            for _ in range(gap):
+                await asyncio.sleep(0)
+            queued.cancel()
+            results = await asyncio.gather(holder, queued, return_exceptions=True)
+            assert all(isinstance(r, asyncio.CancelledError) for r in results)
+            await _settle()
+        assert client._client._transport._pool.connections == []
+        await _assert_pool_serves(client)
+
+
+async def test_prune_removes_only_never_used_connections_no_request_owns():
+    """Pins the httpcore internals the prune relies on, so an upgrade that
+    changes them fails here instead of silently disabling the prune."""
+    async with _loopback_client(max_connections=2) as client:
+        pool = client._client._transport._pool
+        import httpcore
+
+        core_origin = httpcore.URL(client.base_url).origin
+        orphan = pool.create_connection(core_origin)
+        owned = pool.create_connection(core_origin)
+        pool._connections.extend([orphan, owned])
+        owner = httpcore._async.connection_pool.AsyncPoolRequest(
+            httpcore.Request("GET", client.base_url + "/api/core/version/")
+        )
+        owner.assign_to_connection(owned)
+        pool._requests.append(owner)
+
+        assert dispatcharr_client._prune_orphaned_connections(client._client) == 1
+        assert pool._connections == [owned]
+        pool._requests.remove(owner)
+        assert dispatcharr_client._prune_orphaned_connections(client._client) == 1
+        assert pool._connections == []
+        await _assert_pool_serves(client)
 
 
 async def test_cancelled_caller_raises_promptly_while_cleanup_finishes():

@@ -690,6 +690,48 @@ def _pool_occupancy(http) -> Optional[tuple[int, int]]:
         return None
 
 
+def _prune_orphaned_connections(http) -> int:
+    """Free pool slots held by connections nobody will ever use. Synchronous.
+
+    httpcore 1.0.9 creates a connection for a queued request and assigns it
+    before that request has run. If the request is cancelled in that gap, the
+    connection is left never-connected (``_connection is None``) and not
+    failed, a state in which httpcore treats it as neither idle, closed,
+    expired nor available, so it holds its slot forever. Such a connection is
+    an orphan once no pool request is assigned to it: a connecting request
+    stays in ``pool._requests`` until it ends, and a failed connect sets
+    ``_connect_failed``. Orphans are dropped from the pool and queued requests
+    are reassigned. Any surprise in httpcore's internals makes this a no-op;
+    the self-heal guard stays as the fallback.
+
+    Returns:
+        The number of orphaned connections removed.
+    """
+    try:
+        pool = http._transport._pool
+        with pool._optional_thread_lock:
+            assigned = {
+                id(request.connection) for request in pool._requests
+                if request.connection is not None
+            }
+            orphans = [
+                connection for connection in pool._connections
+                if connection._connection is None
+                and not connection._connect_failed
+                and id(connection) not in assigned
+            ]
+            if not orphans:
+                return 0
+            for connection in orphans:
+                pool._connections.remove(connection)
+            closing = pool._assign_requests_to_connections()
+    except Exception:  # noqa: BLE001 - best effort; self-heal is the fallback
+        return 0
+    for connection in orphans + closing:
+        _spawn(connection.aclose())
+    return len(orphans)
+
+
 async def _run_cancel_safe(call: Callable[[], Awaitable[_T]]) -> _T:
     """Await ``call()`` so that cancelling the caller cannot strand a pool slot.
 
@@ -908,6 +950,13 @@ class DispatcharrClient:
                 # Any other failure (read timeout, connect error, ...) came
                 # after the pool granted a slot, so the pool is serving.
                 self._note_slot_granted(http)
+                _prune_orphaned_connections(http)
+                raise
+            except BaseException:
+                # Cancelled: possibly after the pool built a connection for
+                # this request but before it ran (see the prune's docstring).
+                # Synchronous on purpose: a cancelled scope fails any await.
+                _prune_orphaned_connections(http)
                 raise
             else:
                 self._note_slot_granted(http)
