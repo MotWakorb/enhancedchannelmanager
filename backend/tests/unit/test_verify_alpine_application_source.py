@@ -379,6 +379,54 @@ BACKUP_LOGO_COLLISION_CHANGED_FILES = frozenset(
 )
 
 
+HLS_RELAY_SEGMENT_EXTENSION_CHANGED_FILES = frozenset(
+    {
+        *VERSION_TOUCHPOINTS,
+        "backend/security/stream_outbound.py",
+        "backend/stream_prober.py",
+    }
+)
+
+
+def _before_hls_relay_segment_extension(manifest):
+    key = "hls_relay_segment_extension_update"
+    update = manifest[key]
+    assert update["base_commit"] == "de880b298cfccd3816ddff3c5ca1634ce3210045"
+    assert update["beads"] == ["enhancedchannelmanager-yupfg"]
+    assert update["version"] == "0.18.2-0157"
+    assert update["previous_manifest_sha256"] == (
+        "b3d1e79f80e9de9486949e16f974f122e081e2533f7521fc821ca6c41fbdea06"
+    )
+    assert update["added_files"] == []
+    assert set(update["changed_files"]) == HLS_RELAY_SEGMENT_EXTENSION_CHANGED_FILES
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1182
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_hls_relay_segment_extension_update_preserves_exact_prior_manifest(verifier):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_hls_relay_segment_extension(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert (
+        result["hls_relay_segment_extension_update"]
+        == manifest["hls_relay_segment_extension_update"]
+    )
+
+
 ECM_SIDE_PROBE_ERRORS_CHANGED_FILES = frozenset(
     {
         *VERSION_TOUCHPOINTS,
@@ -395,6 +443,7 @@ ECM_SIDE_PROBE_ERRORS_CHANGED_FILES = frozenset(
 
 
 def _before_ecm_side_probe_errors(manifest):
+    manifest = _before_hls_relay_segment_extension(manifest)
     key = "ecm_side_probe_errors_update"
     update = manifest[key]
     assert update["base_commit"] == "ad6be1dde4215db76be0dcead8038b6eb3530c3c"
