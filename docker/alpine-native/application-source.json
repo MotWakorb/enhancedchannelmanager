@@ -1092,7 +1092,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "cc4f09089f4d060863e0a6c6e4a1071a54a4cf12a81afa3f5ef651bd7c3e5332",
+      "sha256": "7620e1ca5f856a937f63bc357f49dec2d1af5954e5acb125e9a782c7769c81b2",
       "type": "file"
     },
     {
@@ -1242,7 +1242,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "b63efb5934f8246ae4d7394471bfd157eda67a2e58f82ff6003339160c92c699",
+      "sha256": "1cfc220299af343e425a97e272e0ff9df932afee11bd8cd4b566d57790e60582",
       "type": "file"
     },
     {
@@ -1458,7 +1458,7 @@
     {
       "executable": false,
       "path": "backend/security/stream_outbound.py",
-      "sha256": "9a57c3e41336f9dc8581c19bc8092dbdda4b25f10a9cf5ac96090a46825ede7e",
+      "sha256": "5a9b3e297beb07fe8c23a5402b8b8c7e34a65c337e1c76389451338dd1ade740",
       "type": "file"
     },
     {
@@ -1650,7 +1650,7 @@
     {
       "executable": false,
       "path": "backend/stream_prober.py",
-      "sha256": "1c6a866054487222bab7dfa4a951485ee4c8ac670953b69fe898f3ceca96644d",
+      "sha256": "66c9fa67336cba443d1392783f38966a0044b764a9470fc001c5d3c9b4d0e548",
       "type": "file"
     },
     {
@@ -1956,7 +1956,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "544fa00c4ba5ba3b14da60fdfe693166ed7b6670ef4f7bdacea087187f17531a",
+      "sha256": "8cf6a7ec858a2880c9baa8c7eed9a21b712bb00be441e81687e7e95cc34a2c3d",
       "type": "file"
     },
     {
@@ -9321,5 +9321,22 @@
     "previous_manifest_sha256": "3969feba71fd343f28d5c78b8fcb6e45779e5b09b09e6571641e5a8aee640e42",
     "scope": "Probe errors caused by ECM or Dispatcharr (URL policy refusals, transient DNS failures, Dispatcharr user-agent or settings read failures, resolution-detection failures after ffprobe succeeded) are saved with the new probe_status error and no longer count toward the strike rule, so struck-stream cleanup cannot remove working streams; only known-permanent DNS answers count (enhancedchannelmanager-q7yir). The stream list shows a Probe error badge, the stream stats summary counts error, and re-probe retries error rows. No migration. Changed and added inventoried files are listed explicitly; backend/tests is not inventoried.",
     "version": "0.18.2-0156"
+  },
+  "hls_relay_segment_extension_update": {
+    "added_files": [],
+    "base_commit": "de880b298cfccd3816ddff3c5ca1634ce3210045",
+    "beads": [
+      "enhancedchannelmanager-yupfg"
+    ],
+    "changed_files": {
+      "backend/main.py": "cc4f09089f4d060863e0a6c6e4a1071a54a4cf12a81afa3f5ef651bd7c3e5332",
+      "backend/routers/backup.py": "b63efb5934f8246ae4d7394471bfd157eda67a2e58f82ff6003339160c92c699",
+      "backend/security/stream_outbound.py": "9a57c3e41336f9dc8581c19bc8092dbdda4b25f10a9cf5ac96090a46825ede7e",
+      "backend/stream_prober.py": "1c6a866054487222bab7dfa4a951485ee4c8ac670953b69fe898f3ceca96644d",
+      "frontend/package.json": "544fa00c4ba5ba3b14da60fdfe693166ed7b6670ef4f7bdacea087187f17531a"
+    },
+    "previous_manifest_sha256": "b3d1e79f80e9de9486949e16f974f122e081e2533f7521fc821ca6c41fbdea06",
+    "scope": "Stream probes work for HLS providers whose segment URLs have no media extension or whose playlists are not labelled as playlists: the probe relay derives a media extension from each resource's playlist role, recognises playlists by content, and parses and validates rewritten playlists the way FFmpeg reads them. Probe failures carry readable reasons: relay-policy refusals are saved as a probe error with no strike, and non-media segments are saved as failed (enhancedchannelmanager-yupfg, GH #1151). No migration and no UI change. Changed and added inventoried files are listed explicitly; backend/tests is not inventoried.",
+    "version": "0.18.2-0157"
   }
 }

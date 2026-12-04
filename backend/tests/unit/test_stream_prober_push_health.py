@@ -388,7 +388,11 @@ async def test_failed_probe_hands_saved_failure_to_push(error):
 
 def _non_evidence_errors():
     from security.ssrf import DNSResolutionError, SSRFError
-    from stream_prober import ResolutionDetectionError
+    from stream_prober import (
+        PROBE_SEGMENT_TYPE_REFUSED,
+        ProbeRelayPolicyError,
+        ResolutionDetectionError,
+    )
     from stream_user_agent import StreamUserAgentError
 
     return [
@@ -396,6 +400,7 @@ def _non_evidence_errors():
         DNSResolutionError(transient=True),  # resolver trouble, not the stream
         StreamUserAgentError("Dispatcharr stream settings unavailable"),
         ResolutionDetectionError("resdet timed out"),
+        ProbeRelayPolicyError(PROBE_SEGMENT_TYPE_REFUSED),
     ]
 
 
@@ -435,7 +440,10 @@ async def test_ecm_side_failure_at_strike_threshold_never_pushes_alive_false(err
     # Permanent DNS failure (expired/rotated provider domain) is stream
     # evidence (q7yir review F1).
     __import__("security.ssrf", fromlist=["DNSResolutionError"]).DNSResolutionError(transient=False),
-], ids=["timeout", "network_route", "ffprobe", "dns_permanent"])
+    __import__("stream_prober").ProbeStreamContentError(
+        __import__("stream_prober").PROBE_SEGMENT_NOT_MEDIA
+    ),
+], ids=["timeout", "network_route", "ffprobe", "dns_permanent", "segment_not_media"])
 async def test_stream_failure_at_strike_threshold_pushes_alive_false(error):
     client = _client({"alive": True})
     prober = StreamProber(client=client)

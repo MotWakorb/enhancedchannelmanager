@@ -61,7 +61,19 @@ remain in ECM's HTTP client and never appear in subprocess arguments.
 
 The relay streams bounded chunks with downstream backpressure. It rewrites HLS
 playlist resource lines and quoted `URI` attributes (segments, child playlists,
-keys, and maps) to fresh opaque relay tokens. Every token fetch independently
+keys, and maps) to fresh opaque relay tokens. A response is treated as a
+playlist when its URL ends in `.m3u8`, its Content-Type names `mpegurl`, or its
+body starts with `#EXTM3U`. The relay reads a playlist as bytes with the same line and
+attribute rules as FFmpeg's HLS demuxer, leaves text it does not rewrite
+byte-for-byte unchanged, refuses one that contains NUL or other non-whitespace
+control characters, and validates the rewritten playlist line by line the way
+FFmpeg reads it: anything FFmpeg would fetch must be a relay token, or the
+playlist is refused. A token keeps a public media extension so FFmpeg's HLS
+segment checks can stay enabled: the provider's own extension when it is a
+known media type, otherwise one implied by the resource's playlist role (`.ts`,
+`.m4s`, `.mp4` for an `EXT-X-MAP` init section, `.vtt` for segments of a
+subtitle rendition, `.m3u8` for child playlists; keys get none). FFmpeg still verifies that the fetched bytes demux as that
+type. Every token fetch independently
 uses the pinned redirect-safe client. Authorization is retained for the same
 normalized origin and stripped for cross-origin resources. Manifests are capped
 at 2 MiB and one subprocess relay may register at most 1,024 resources.

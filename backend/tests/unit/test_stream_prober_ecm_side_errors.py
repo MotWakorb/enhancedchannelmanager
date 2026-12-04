@@ -53,6 +53,11 @@ def _ecm_side_errors():
         DNSResolutionError(transient=True),
         StreamUserAgentError("Dispatcharr stream settings unavailable"),
         ResolutionDetectionError("resdet resolution detection timed out"),
+        # FFmpeg refusing a protocol or segment type under ECM's relay policy
+        # (GH #1151, bead yupfg).
+        stream_prober_module.ProbeRelayPolicyError(
+            stream_prober_module.PROBE_SEGMENT_TYPE_REFUSED
+        ),
     ]
 
 
@@ -66,10 +71,16 @@ def _stream_failures():
         # NXDOMAIN / no records: the provider's host is gone (expired or
         # rotated domain), which is evidence about the stream.
         DNSResolutionError(transient=False),
+        # The provider served non-media bytes as a segment (bead yupfg).
+        stream_prober_module.ProbeStreamContentError(
+            stream_prober_module.PROBE_SEGMENT_NOT_MEDIA
+        ),
     ]
 
 
-STREAM_FAILURE_IDS = ["timeout", "network_route", "ffprobe", "dns_permanent"]
+STREAM_FAILURE_IDS = [
+    "timeout", "network_route", "ffprobe", "dns_permanent", "segment_not_media",
+]
 
 
 def _settings():
