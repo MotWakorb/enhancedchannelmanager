@@ -46,6 +46,12 @@ PTS_CLOCK_HZ = 90_000
 PTS_WRAP = 1 << 33
 # A forward DTS step above this, or any backward step, splits a segment.
 DISCONTINUITY_TICKS = PTS_CLOCK_HZ
+# Playback time (bead q8gcm, GH-1056 review L1): a forward step up to this
+# long is one frame held on screen until the next is due, so video under
+# 1 fps still covers time. A longer forward step, or any backward one, is a
+# discontinuity and covers none. Bitrate segments still split at
+# DISCONTINUITY_TICKS; this only feeds the stall check.
+PLAYBACK_HOLD_TICKS = 10 * PTS_CLOCK_HZ
 # Give up (no estimate) once timestamps fragment into more segments than this:
 # such a sample has no trustworthy media clock, and the bound keeps memory flat.
 MAX_TIMESTAMP_SEGMENTS = 256
@@ -79,8 +85,8 @@ class BitrateSample:
     timestamps but less media than the measurement floor, so the stream was
     timed and found too short to measure; ffprobe's metadata bitrate reads the
     same short burst and must not stand in for a measurement. ``stalled`` is
-    True when delivery fell so far behind real-time playback during the
-    sample that a player would have run dry (rule in ``stream_prober``).
+    True when, during the sample, no bytes arrived for a while and a player
+    would have had nothing left to show (rule in ``stream_prober``).
     ``burst`` is True when media arrived far faster than real time at some
     point (``BURST_REALTIME_FACTOR``): ffprobe's metadata read a burst.
     """
@@ -158,6 +164,9 @@ class TsMediaBitrateEstimator:
         self._segments: list[_Segment] = []
         self._overflowed = False
         self._seconds_before_current = 0.0
+        self._last_ticks: int | None = None
+        self._playback_ticks = 0
+        self._last_step_ticks = 0
 
     @property
     def media_seconds(self) -> float:
@@ -165,6 +174,21 @@ class TsMediaBitrateEstimator:
         if not self._segments:
             return 0.0
         return self._seconds_before_current + self._segments[-1].seconds
+
+    @property
+    def playback_seconds(self) -> float:
+        """Seconds of video a player could show from what has arrived.
+
+        The forward steps between successive video timestamps, each up to
+        ``PLAYBACK_HOLD_TICKS``, plus the last step again for the frame on
+        screen. Unlike ``media_seconds`` it does not stop at 1 s frame gaps,
+        so it stays meaningful for video under 1 fps. 0.0 until two video
+        timestamps have arrived (one frame says nothing about how long it is
+        shown).
+        """
+        if not self._last_step_ticks:
+            return 0.0
+        return (self._playback_ticks + self._last_step_ticks) / PTS_CLOCK_HZ
 
     @property
     def segment_count(self) -> int:
@@ -274,6 +298,12 @@ class TsMediaBitrateEstimator:
             self._wrap_offset -= PTS_WRAP  # a late packet from before a wrap
         self._last_raw = raw
         point = _Point(raw + self._wrap_offset, self._video_bytes, total_before)
+        if self._last_ticks is not None:
+            held = point.ticks - self._last_ticks
+            if 0 < held <= PLAYBACK_HOLD_TICKS:
+                self._playback_ticks += held
+                self._last_step_ticks = held
+        self._last_ticks = point.ticks
         current = self._segments[-1] if self._segments else None
         if current is not None:
             step = point.ticks - current.last.ticks

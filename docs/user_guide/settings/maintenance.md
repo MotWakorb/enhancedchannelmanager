@@ -157,7 +157,7 @@ A probe stores these fields:
 | `bitrate` | Smart Sort **Bitrate** when there is no video bitrate | Every transport-stream byte (video, audio, headers, padding) divided by the same span, in bits per second. This is what a client must download per second of playback. |
 | `bitrate_media_seconds` | API only | The media span, in seconds, that the two bitrates were measured over. It is set only when ECM measured them in media time. When it is empty, the bitrates are ffprobe metadata, absent, or from an ECM older than this change. |
 | `download_throughput_bps` | API only | Bytes received divided by wall-clock seconds from the first byte to the end of the sample. It includes any connect burst, so it describes delivery, not the stream. Nothing sorts or classifies on it. |
-| `is_stalled` | An hourglass badge in the stream list; Smart Sort **Stalled** | The bitrate sample stalled: delivery fell so far behind playback that a player would have run out of video. See [Stalled streams](#stalled-streams). |
+| `is_stalled` | An hourglass badge in the stream list; Smart Sort **Stalled** | The bitrate sample stalled: nothing arrived for at least 3 seconds while a player would already have run out of video. See [Stalled streams](#stalled-streams). |
 
 How Smart Sort ranks bitrate. ffprobe's bitrate metadata, which is all
 ECM has for a stream it cannot measure (for example an encrypted or
@@ -223,31 +223,37 @@ used to report such a stream as healthy, and Smart Sort could put it
 first in its channel. Anyone tuning in got a few seconds of video and
 then a stall.
 
-During the bitrate sample ECM now compares the video it has received
-with the time that has passed since the first video arrived. The stream
-is marked **stalled** when, at any point in the sample, both are true:
+During the bitrate sample ECM times the gaps between the data it receives
+against the video it has received so far. The stream is marked
+**stalled** when, at some point in the sample, nothing arrived for at
+least 3 seconds while a player that started with the first video would
+already have shown everything it had. In other words, a player would
+have been frozen for 3 seconds or more. A player that buffers a second
+or two before it starts would still have frozen.
 
-- the time passed exceeds the video received by at least 3 seconds (a
-  player that started at the first byte would have been waiting that
-  long), and
-- the video received is less than half the time passed.
+The check looks for silence, not for slow delivery, so these are not
+marked stalled:
 
-Both conditions are deliberately loose, so these are not marked stalled:
-
+- a stream that arrives steadily but slower than real time (for example
+  at 40%), however far behind it falls: when ECM's own connection is the
+  bottleneck (many probes at once, 4K over a slow line or VPN), data still
+  keeps arriving,
 - a stream that starts slowly and then keeps up,
-- a stream that runs steadily a little below real time (for example at
-  60%), and
 - a provider that bursts and then sends large chunks several seconds
-  apart: the burst keeps playback well ahead of the gaps.
+  apart: the burst keeps playback ahead of the gaps,
+- a gap shorter than 3 seconds,
+- time when ECM itself was too busy to read: ECM measures how long it was
+  held up and does not count that time as silence, and
+- video at under 1 frame per second (for example a radio stream with a
+  still picture): each frame counts as shown until the next one is due.
 
 A stalled stream still probes as successful; its other details are kept.
 The flag and badge are always recorded. Smart Sort moves the stream down
 only when you turn on **Deprioritize Stalled Streams**, which is off by
-default (see [Channel Defaults](channel-defaults.md#stalled-streams)): the
-check measures arrival speed at ECM, so a slow connection on ECM's side
-(many parallel probes, a saturated line or VPN) can occasionally mark a
-healthy stream stalled. The flag is set again
-by each probe. When the bitrate request itself fails (for example, a
+default (see [Channel Defaults](channel-defaults.md#stalled-streams)): a
+dropout on ECM's own connection during the sample (for example a VPN
+reconnecting) looks the same as a provider going silent. The flag is set
+again by each probe. When the bitrate request itself fails (for example, a
 provider refuses the second connection), the previous flag is kept, like
 a previous measurement.
 

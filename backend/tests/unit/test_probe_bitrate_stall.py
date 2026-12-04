@@ -4,8 +4,10 @@
 longer inflates a measured stream. Two gaps remained, both covered here:
 
 * Stall: a provider that sends a burst and then nothing still probed
-  ``success``. The bitrate sample now flags a stall when a player started at
-  the first byte would have run out of media during the sample.
+  ``success``. The bitrate sample now flags a stall when, for at least
+  ``STALL_SILENCE_SECONDS``, no bytes arrived and a player started at the
+  first video data would have had nothing left to show (bead q8gcm: silence,
+  not throughput, so slow delivery and a busy ECM host are not stalls).
 * Short burst: when the sample carried MPEG-TS timestamps but less than
   ``MIN_BITRATE_MEDIA_SECONDS`` of media, ffprobe's metadata bitrate (which
   reads the same burst) used to be stored and ranked. It is no longer stored.
@@ -15,6 +17,9 @@ fake arrival schedule and a fake clock. Nothing contacts a network.
 """
 
 import asyncio
+import bisect
+import random
+import time
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -27,8 +32,8 @@ from stream_prober import (
     BURST_MIN_MEDIA_SECONDS,
     BURST_REALTIME_FACTOR,
     MIN_BITRATE_MEDIA_SECONDS,
-    STALL_DEFICIT_SECONDS,
-    STALL_REALTIME_FRACTION,
+    STALL_SILENCE_SECONDS,
+    LoopLagWatch,
 )
 from tests.fixtures import mpegts_synth as synth
 from tests.unit.test_probe_bitrate import (  # noqa: F401 - prober is a fixture
@@ -251,10 +256,257 @@ async def test_non_ts_body_is_never_stalled_or_short(prober, deadline_clock, mon
 
 
 def test_thresholds_are_the_documented_ones():
-    assert STALL_DEFICIT_SECONDS == 3.0
-    assert STALL_REALTIME_FRACTION == 0.5
+    assert STALL_SILENCE_SECONDS == 3.0
     assert BURST_REALTIME_FACTOR == 2.0
     assert BURST_MIN_MEDIA_SECONDS == 1.0
+
+
+# --------------------------------------------------------------- bead q8gcm: silence, not throughput
+
+class NoLag:
+    """A loop-lag watch on an idle host: the event loop was never blocked."""
+
+    def lagged(self) -> float:
+        return 0.0
+
+    def close(self) -> None:
+        return None
+
+
+class SimulatedLoad:
+    """A busy ECM host, on the fake clock.
+
+    Every read is late by up to ``jitter`` seconds (scheduling delay the
+    loop-lag watch is NOT told about), and the event loop is blocked
+    outright during each ``(start, seconds)`` block: bytes keep arriving in
+    the socket buffer and are all read when the block ends.
+    """
+
+    def __init__(self, clock, *, blocks=(), jitter=0.0, seed=8):
+        self.clock = clock
+        self.blocks = list(blocks)
+        self.jitter = jitter
+        self.rng = random.Random(seed)
+
+    def read_at(self, arrival: float) -> float:
+        delivered = arrival + self.rng.uniform(0.0, self.jitter)
+        for start, seconds in self.blocks:
+            if start <= delivered < start + seconds:
+                delivered = start + seconds
+        return delivered
+
+    def watch(self):
+        load = self
+
+        class Watch:
+            def lagged(self) -> float:
+                now = load.clock.now
+                return sum(min(seconds, max(0.0, now - start)) for start, seconds in load.blocks)
+
+            def close(self) -> None:
+                return None
+
+        return Watch()
+
+
+class FrameSchedule:
+    """Each video frame's bytes arrive when that frame is due: real time,
+    in steps of one frame interval (what a sub-1-fps stream looks like)."""
+
+    def __init__(self, frames, muxed, *, ttfb):
+        self.positions = muxed.positions
+        first = frames[0].dts
+        self.due = [ttfb + (frame.dts - first) / synth.CLOCK_HZ for frame in frames]
+
+    def arrival(self, offset: int) -> float:
+        index = bisect.bisect_right(self.positions, offset - 1) - 1
+        return self.due[max(0, index)]
+
+
+TS_READ = 7 * 188  # one small network read (seven TS packets)
+
+
+async def _sample(prober, monkeypatch, provider):
+    attach(prober, monkeypatch, {"u": provider})
+    return await prober._measure_stream_bitrate("u", user_agent="VLC")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("video_bps,read_size", [(3_000_000, 65536), (300_000, TS_READ)],
+                         ids=["3-mbps", "300-kbps-small-reads"])
+async def test_slow_continuous_delivery_at_40_percent_is_not_stalled(
+        prober, deadline_clock, monkeypatch, video_bps, read_size):
+    """A provider (or ECM's own line) delivering steadily at 40% of real time.
+
+    The c1r3h throughput rule flagged this: by 9 s, 3.6 s of media is more
+    than 3 s behind and under half of real time. Bytes never stop, so a
+    silence rule does not.
+    """
+    profile = synth.Profile("slow, continuous", video_bps=video_bps)
+    data, schedule = piecewise_fixture(profile, [(0.0, 0.0), (1.0, 0.0), (60.0, 23.6)], media_seconds=12.2)
+    provider = FakeProvider(data, schedule, prober._bitrate_clock, read_size=read_size)
+
+    sample = await _sample(prober, monkeypatch, provider)
+
+    assert sample.stalled is False
+    assert sample.short_media is True  # too little media to measure, but not a stall
+    assert provider.opened == provider.closed == 1
+
+
+@pytest.mark.asyncio
+async def test_real_time_very_low_bitrate_stream_is_not_stalled(prober, deadline_clock, monkeypatch):
+    """Review I1 (GH-1056): at about 130 kbps a 64 KiB chunk takes 4 s to fill.
+
+    The silence rule times bytes, so the sample asks for unbuffered reads
+    (``chunk_size=None``) and sees bytes when they arrive, not when a 64 KiB
+    buffer happens to fill.
+    """
+    profile = synth.Profile("radio with a picture", video_bps=96_000, audio_bps=32_000)
+    _, data, schedule = stream_fixture(profile, ttfb=0.5)
+    provider = FakeProvider(data, schedule, prober._bitrate_clock, read_size=TS_READ)
+
+    sample = await _sample(prober, monkeypatch, provider)
+
+    assert provider.chunk_sizes == [None]
+    assert sample.stalled is False
+    assert sample.video_bps is not None
+
+
+def _loaded_real_time_stream(prober, load):
+    profile = synth.Profile("healthy, real time", video_bps=3_000_000)
+    _, data, schedule = stream_fixture(profile, ttfb=0.5, media_seconds=24.0)
+    return FakeProvider(data, schedule, prober._bitrate_clock, load=load)
+
+
+# Two 5 s event-loop blocks (the settings-lock ceiling, config.py), the second
+# running past the sample's deadline, plus up to 0.8 s of late reads.
+LOADED_HOST = dict(blocks=[(3.0, 5.0), (8.5, 5.0)], jitter=0.8)
+
+
+@pytest.mark.asyncio
+async def test_loaded_host_is_not_a_stall(prober, deadline_clock, monkeypatch):
+    """Delayed reads and event-loop blocks, with bytes arriving all along."""
+    load = SimulatedLoad(deadline_clock, **LOADED_HOST)
+    prober._bitrate_loop_watch = load.watch
+
+    sample = await _sample(prober, monkeypatch, _loaded_real_time_stream(prober, load))
+
+    assert sample.stalled is False
+
+
+@pytest.mark.asyncio
+async def test_loaded_host_without_the_loop_lag_watch_would_look_stalled(prober, deadline_clock, monkeypatch):
+    """The instrument check for the test above: the event-loop blocks are
+    what the watch discounts; uncounted, they read as silences."""
+    load = SimulatedLoad(deadline_clock, **LOADED_HOST)
+    prober._bitrate_loop_watch = NoLag
+
+    sample = await _sample(prober, monkeypatch, _loaded_real_time_stream(prober, load))
+
+    assert sample.stalled is True
+
+
+@pytest.mark.asyncio
+async def test_late_reads_alone_are_not_a_stall(prober, deadline_clock, monkeypatch):
+    """Reads up to 1.5 s late that no watch reports (a busy host, not a blocked loop)."""
+    load = SimulatedLoad(deadline_clock, jitter=1.5)
+    prober._bitrate_loop_watch = NoLag
+
+    sample = await _sample(prober, monkeypatch, _loaded_real_time_stream(prober, load))
+
+    assert sample.stalled is False
+
+
+@pytest.mark.asyncio
+async def test_burst_then_silence_on_a_loaded_host_is_still_stalled(prober, deadline_clock, monkeypatch):
+    """A real silence is not excused by load: late reads do not hide it."""
+    load = SimulatedLoad(deadline_clock, jitter=0.8)
+    prober._bitrate_loop_watch = load.watch
+    data, schedule, burst_chunks = stalled_after_burst(STREAM_B, ttfb=1.6, burst_media_s=3.0)
+    provider = FakeProvider(data, schedule, prober._bitrate_clock, stall_after_chunks=burst_chunks, load=load)
+
+    sample = await _sample(prober, monkeypatch, provider)
+
+    assert sample.stalled is True
+
+
+def _slideshow(fps, *, audio_bps=0, media_seconds=12.0, ttfb=0.5):
+    profile = synth.Profile("slideshow", video_bps=200_000, fps=fps, gop_seconds=1 / fps, audio_bps=audio_bps)
+    frames = synth.frames_for(profile, media_seconds)
+    muxed = synth.mux(frames)
+    video = [frame for frame in frames if frame.kind == "video"]
+    by_frame = FrameSchedule(frames, muxed, ttfb=ttfb)
+    return frames, video, muxed, by_frame
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("fps,audio_bps", [(0.25, 0), (0.5, 0), (0.5, 64_000)],
+                         ids=["0.25-fps-video-only", "0.5-fps-video-only", "0.5-fps-with-audio"])
+async def test_video_under_one_fps_is_not_stalled(prober, deadline_clock, monkeypatch, fps, audio_bps):
+    """Review L1 (GH-1056): each frame more than 1 s after the last used to
+    leave the media clock at 0, so such video was always flagged. Frames
+    arriving when due, even 4 s apart, keep a player going."""
+    _, _, muxed, by_frame = _slideshow(fps, audio_bps=audio_bps)
+    provider = FakeProvider(muxed.data, by_frame, prober._bitrate_clock, read_size=TS_READ)
+
+    sample = await _sample(prober, monkeypatch, provider)
+
+    assert sample.stalled is False
+
+
+@pytest.mark.asyncio
+async def test_video_under_one_fps_that_goes_silent_is_stalled(prober, deadline_clock, monkeypatch):
+    """Frames every 2 s until 4.5 s, then nothing: a player runs out at 6.5 s."""
+    _, video, muxed, by_frame = _slideshow(0.5)
+    cut = muxed.positions[3]  # the fourth frame never arrives
+    provider = FakeProvider(muxed.data, by_frame, prober._bitrate_clock, read_size=TS_READ,
+                            stall_after_chunks=cut // TS_READ)
+    assert len(video) > 3
+
+    sample = await _sample(prober, monkeypatch, provider)
+
+    assert sample.stalled is True
+
+
+@pytest.mark.asyncio
+async def test_a_short_silence_while_behind_is_not_a_stall(prober, deadline_clock, monkeypatch):
+    """Real time with a 2.5 s gap and no lead: a player freezes briefly, under the threshold."""
+    profile = synth.Profile("hiccup", video_bps=3_000_000)
+    points = [(0.0, 0.0), (0.5, 0.0), (4.0, 3.5), (6.5, 3.5), (6.6, 3.6), (20.0, 17.0)]
+    data, schedule = piecewise_fixture(profile, points, media_seconds=18.0)
+
+    sample = await _sample(prober, monkeypatch, FakeProvider(data, schedule, prober._bitrate_clock))
+
+    assert sample.stalled is False
+
+
+@pytest.mark.asyncio
+async def test_a_silence_past_the_threshold_while_behind_is_a_stall(prober, deadline_clock, monkeypatch):
+    """The same stream with a 3.5 s gap: the player is out of media for 3.5 s."""
+    profile = synth.Profile("hiccup", video_bps=3_000_000)
+    points = [(0.0, 0.0), (0.5, 0.0), (4.0, 3.5), (7.5, 3.5), (7.6, 3.6), (20.0, 16.0)]
+    data, schedule = piecewise_fixture(profile, points, media_seconds=18.0)
+
+    sample = await _sample(prober, monkeypatch, FakeProvider(data, schedule, prober._bitrate_clock))
+
+    assert sample.stalled is True
+
+
+@pytest.mark.asyncio
+async def test_loop_lag_watch_measures_a_blocked_event_loop():
+    """The real watch, against a real blocking call on the event loop."""
+    watch = LoopLagWatch(interval=0.02)
+    try:
+        await asyncio.sleep(0.1)
+        idle = watch.lagged()
+        assert idle < 0.1
+        time.sleep(0.3)  # blocks the event loop
+        # Counted at once, before the watch's own timer has caught up.
+        assert watch.lagged() - idle >= 0.25
+        await asyncio.sleep(0.05)
+        assert 0.25 <= watch.lagged() - idle < 0.6
+    finally:
+        watch.close()
 
 
 # --------------------------------------------------------------- persist and rank

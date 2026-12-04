@@ -82,6 +82,7 @@ class Origin:
                         response=httpx.Response(resource["status"], request=request))
 
             async def aiter_bytes(self, chunk_size=65536):
+                chunk_size = chunk_size or 65536  # unbuffered: one 64 KiB network read
                 data = resource["data"]
                 for index, offset in enumerate(range(0, len(data), chunk_size)):
                     if resource["stall_after_chunks"] is not None and index >= resource["stall_after_chunks"]:
@@ -398,6 +399,9 @@ async def test_stalled_segment_is_bounded_in_real_time(prober, origin, monkeypat
     sample = await asyncio.wait_for(prober._measure_stream_bitrate(url, user_agent="VLC"), timeout=5)
 
     assert sample is not None and sample.video_bps is None
+    # Stall detection is MPEG-TS only: an HLS segment's silence is not timed
+    # against playback (GH-1056, unchanged by bead q8gcm).
+    assert sample.stalled is False
     assert origin.opened == origin.closed
 
 

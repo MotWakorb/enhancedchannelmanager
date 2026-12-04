@@ -14,6 +14,7 @@ import pytest
 
 from media_bitrate import (
     MAX_TIMESTAMP_SEGMENTS,
+    PLAYBACK_HOLD_TICKS,
     TsMediaBitrateEstimator,
 )
 from tests.fixtures import mpegts_synth as synth
@@ -197,3 +198,53 @@ def test_timestamp_chaos_is_bounded():
     estimator.feed(synth.mux(chaotic).data)
     assert estimator.result(min_media_seconds=0.01) is None
     assert estimator.segment_count <= MAX_TIMESTAMP_SEGMENTS + 1
+
+
+# --------------------------------------------------------------- playback time (bead q8gcm)
+
+def fed(data: bytes, *, chunk: int = 65536) -> TsMediaBitrateEstimator:
+    estimator = TsMediaBitrateEstimator()
+    for offset in range(0, len(data), chunk):
+        estimator.feed(data[offset:offset + chunk])
+    return estimator
+
+
+@pytest.mark.parametrize("fps", [0.25, 0.5, 0.9])
+def test_video_under_one_fps_has_playback_time(fps):
+    """Review L1 (GH-1056): frames more than 1 s apart split every segment, so
+    ``media_seconds`` stays 0, but a player still shows each frame until the
+    next one is due. ``playback_seconds`` counts that time."""
+    profile = synth.Profile("slideshow", video_bps=200_000, fps=fps, gop_seconds=1 / fps, audio_bps=0)
+    frames = synth.frames_for(profile, 20.0)
+    estimator = fed(synth.mux(frames).data)
+    assert estimator.media_seconds == 0.0
+    # The span of the frames received plus the hold on the last one.
+    assert estimator.playback_seconds == pytest.approx(len(frames) / fps, rel=0.01)
+
+
+def test_playback_time_matches_media_time_at_normal_frame_rates():
+    profile = synth.Profile("normal", video_bps=3_000_000)
+    estimator = fed(synth.mux(synth.frames_for(profile, 12.0)).data)
+    one_frame = 1001 / 30000
+    assert estimator.playback_seconds == pytest.approx(estimator.media_seconds + one_frame, abs=0.002)
+
+
+def test_playback_time_before_two_video_timestamps_is_zero():
+    """One frame says nothing about how long it is shown."""
+    profile = synth.Profile("one frame", video_bps=3_000_000, audio_bps=0)
+    frames = synth.frames_for(profile, 0.034)[:1]
+    estimator = fed(synth.mux(frames).data)
+    assert estimator.timed is True
+    assert estimator.playback_seconds == 0.0
+
+
+@pytest.mark.parametrize("delta", [3600 * synth.CLOCK_HZ, -40 * synth.CLOCK_HZ])
+def test_playback_time_skips_a_jump_beyond_a_frame_hold(delta):
+    """A backward step, or a forward step longer than any frame is held, is a
+    discontinuity: it adds no playback time."""
+    assert PLAYBACK_HOLD_TICKS == 10 * synth.CLOCK_HZ
+    profile = synth.Profile("jump", video_bps=3_000_000, audio_bps=0)
+    frames = synth.frames_for(profile, 14.1)
+    frames = synth.shift_after(frames, frames[0].dts + 7 * synth.CLOCK_HZ, delta)
+    estimator = fed(synth.mux(frames).data)
+    assert estimator.playback_seconds == pytest.approx(14.1, abs=0.1)

@@ -266,20 +266,22 @@ failed-start count.
 #### Stalled streams
 
 Some providers send a burst of buffered video when a client connects and then
-nothing more. The probe now notices when delivery falls far behind playback
-during its bitrate sample and sets the **Stalled** flag; the rule and its
+nothing more. The probe notices when data stops arriving for 3 seconds or
+more, after a player would have run out of video, during its bitrate sample
+and sets the **Stalled** flag; the rule and its
 limits are in [Stalled streams](maintenance.md#stalled-streams). Unlike
 Unstable Playback, this needs no extra task: every Stream Probe checks it,
 for every stream it probes.
 
 - **Deprioritize Stalled Streams** (off by default): in Priority mode, move
   stalled streams below working streams when Deprioritize Failed Streams is
-  on; drag **Stalled** in the category order to choose where they land. It
-  is off by default because the check measures how fast video arrives at
-  ECM: when ECM's own connection is the bottleneck (many probes at once, a
-  slow line or VPN), a healthy stream can occasionally be marked stalled,
-  and the flag is recomputed by every probe. The flag and badge are always
-  recorded, so you can watch them before turning this on.
+  on; drag **Stalled** in the category order to choose where they land.
+  Slow delivery is not a stall, so many probes at once or a slow line or
+  VPN on ECM's side do not set the flag. It is still off by default: a
+  dropout on ECM's own connection during the sample looks the same as a
+  provider going silent, and Stalled sorts below failed streams. The flag
+  is recomputed by every probe and the flag and badge are always recorded,
+  so you can watch them before turning this on.
 - In Points mode add a **Stalled** rule instead, for example
   `Stalled eq true: -50`.
 - A stalled stream's burst usually carries less than 5 seconds of video. ECM

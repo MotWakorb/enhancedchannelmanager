@@ -69,7 +69,17 @@ def legacy_wall_clock_bps(schedule: Schedule, sample_seconds: float) -> float:
 
 
 class FakeProvider:
-    def __init__(self, data: bytes, schedule: Schedule, clock: FakeClock, *, stall_after_chunks=None):
+    """Replays ``data`` on ``schedule``.
+
+    ``read_size`` is how many bytes one network read returns when the caller
+    asks for unbuffered reads (``chunk_size=None``); httpcore reads at most
+    64 KiB at a time. ``load`` (optional) delays each read the way a busy ECM
+    host would (``read_at(arrival) -> delivery``). The clock never runs
+    backwards.
+    """
+
+    def __init__(self, data: bytes, schedule: Schedule, clock: FakeClock, *, stall_after_chunks=None,
+                 read_size=65536, load=None):
         self.data = data
         self.schedule = schedule
         self.clock = clock
@@ -77,6 +87,9 @@ class FakeProvider:
         self.closed = 0
         self.closed_at = None
         self.stall_after_chunks = stall_after_chunks
+        self.read_size = read_size
+        self.load = load
+        self.chunk_sizes = []
         self.streaming = asyncio.Event()
 
     def stream_request(self, url, **_kwargs):
@@ -87,12 +100,17 @@ class FakeProvider:
                 return None
 
             async def aiter_bytes(self, chunk_size=65536):
-                for index, offset in enumerate(range(0, len(provider.data), chunk_size)):
+                provider.chunk_sizes.append(chunk_size)
+                size = chunk_size if chunk_size is not None else provider.read_size
+                for index, offset in enumerate(range(0, len(provider.data), size)):
                     if provider.stall_after_chunks is not None and index >= provider.stall_after_chunks:
                         provider.streaming.set()
                         await asyncio.Event().wait()  # a provider that stops sending
-                    end = min(offset + chunk_size, len(provider.data))
-                    provider.clock.now = provider.schedule.arrival(end)
+                    end = min(offset + size, len(provider.data))
+                    delivered = provider.schedule.arrival(end)
+                    if provider.load is not None:
+                        delivered = provider.load.read_at(delivered)
+                    provider.clock.now = max(provider.clock.now, delivered)
                     yield provider.data[offset:end]
                     await asyncio.sleep(0)
 
