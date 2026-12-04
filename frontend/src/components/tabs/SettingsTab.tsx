@@ -1967,6 +1967,10 @@ export function SettingsTab({ onSaved, onThemeChange, channelProfiles = [], onPr
     setDigestSettings({ ...digestSettings, [key]: value });
   };
 
+  // Account names for the group picker (accounts the digest offers; others show no name).
+  const digestGroupAccountNames: Record<number, string> =
+    Object.fromEntries(digestM3uAccounts.map(a => [a.id, a.name]));
+
   const handleSaveDigestSettings = async () => {
     if (!digestSettings) return;
     setDigestSaving(true);
@@ -2049,32 +2053,8 @@ export function SettingsTab({ onSaved, onThemeChange, channelProfiles = [], onPr
     });
   };
 
-  const handleAddGroupExcludePattern = (pattern: string) => {
-    if (!digestSettings || !pattern.trim()) return;
-    const trimmed = pattern.trim();
-    if (digestSettings.exclude_group_patterns.includes(trimmed)) return;
-    try {
-      new RegExp(trimmed);
-    } catch {
-      notifications.error(`Invalid regex: ${trimmed}`, 'Invalid Pattern');
-      return;
-    }
-    setDigestSettings({
-      ...digestSettings,
-      exclude_group_patterns: [...digestSettings.exclude_group_patterns, trimmed],
-    });
-  };
-
   const handleInvalidDigestPattern = (pattern: string) => {
     notifications.error(`Invalid regex: ${pattern}`, 'Invalid Pattern');
-  };
-
-  const handleRemoveGroupExcludePattern = (pattern: string) => {
-    if (!digestSettings) return;
-    setDigestSettings({
-      ...digestSettings,
-      exclude_group_patterns: digestSettings.exclude_group_patterns.filter(p => p !== pattern),
-    });
   };
 
   const handleAddStreamExcludePattern = (pattern: string) => {
@@ -3802,7 +3782,6 @@ export function SettingsTab({ onSaved, onThemeChange, channelProfiles = [], onPr
 
   // State for new email input in digest settings
   const [newDigestEmail, setNewDigestEmail] = useState('');
-  const [newGroupExcludePattern, setNewGroupExcludePattern] = useState('');
   const [newStreamExcludePattern, setNewStreamExcludePattern] = useState('');
 
   // Handle SMTP test
@@ -4967,6 +4946,7 @@ export function SettingsTab({ onSaved, onThemeChange, channelProfiles = [], onPr
                 removeLabel="Remove group include pattern"
                 emptyText="No group include patterns: every group is in scope"
                 placeholder="e.g. ^Sports or ^(News|Weather)$"
+                groupPicker={{ accountNames: digestGroupAccountNames }}
               />
               <DigestPatternList
                 label="Stream Include Patterns"
@@ -4987,58 +4967,18 @@ export function SettingsTab({ onSaved, onThemeChange, channelProfiles = [], onPr
             <SettingsSectionHeader section={M3U_DIGEST_SECTIONS.excludePatterns} />
 
             <div className="settings-group">
-              <div className="form-group-vertical">
-                <label>Group Exclude Patterns</label>
-                <span className="form-description">
-                  Regex patterns to exclude groups from the digest. Changes in matching groups will be omitted. Case-insensitive.
-                </span>
-                <div className="email-recipients-list">
-                  {digestSettings.exclude_group_patterns.length === 0 ? (
-                    <span className="empty-inline">No exclude patterns configured</span>
-                  ) : (
-                    digestSettings.exclude_group_patterns.map((pattern) => (
-                      <span key={pattern} className="email-recipient-tag">
-                        <code>{pattern}</code>
-                        <button
-                          className="remove-btn"
-                          onClick={() => handleRemoveGroupExcludePattern(pattern)}
-                          title="Remove pattern"
-                          aria-label="Remove pattern"
-                        >
-                          <span className="material-icons" aria-hidden="true">close</span>
-                        </button>
-                      </span>
-                    ))
-                  )}
-                </div>
-                <div className="add-email-row">
-                  <input
-                    type="text"
-                    placeholder="e.g. ESPN\+ or PPV.*"
-                    value={newGroupExcludePattern}
-                    onChange={(e) => setNewGroupExcludePattern(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' && newGroupExcludePattern.trim()) {
-                        handleAddGroupExcludePattern(newGroupExcludePattern);
-                        setNewGroupExcludePattern('');
-                      }
-                    }}
-                  />
-                  <button
-                    className="btn-secondary"
-                    onClick={() => {
-                      if (newGroupExcludePattern.trim()) {
-                        handleAddGroupExcludePattern(newGroupExcludePattern);
-                        setNewGroupExcludePattern('');
-                      }
-                    }}
-                    disabled={!newGroupExcludePattern.trim()}
-                  >
-                    <span className="material-icons">add</span>
-                    Add
-                  </button>
-                </div>
-              </div>
+              <DigestPatternList
+                label="Group Exclude Patterns"
+                description="Regex patterns to exclude groups from the digest. Changes in matching groups will be omitted. Case-insensitive."
+                patterns={digestSettings.exclude_group_patterns}
+                onChange={(patterns) => handleDigestSettingChange('exclude_group_patterns', patterns)}
+                onInvalid={handleInvalidDigestPattern}
+                addLabel="Add group exclude pattern"
+                removeLabel="Remove group exclude pattern"
+                emptyText="No exclude patterns configured"
+                placeholder="e.g. ESPN\+ or PPV.*"
+                groupPicker={{ accountNames: digestGroupAccountNames }}
+              />
 
               <div className="form-group-vertical">
                 <label>Stream Exclude Patterns</label>

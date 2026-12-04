@@ -1,0 +1,179 @@
+import { useEffect, useRef, useState } from 'react';
+import * as api from '../../services/api';
+import type { M3UChangeGroup } from '../../services/api';
+import { ModalOverlay } from '../ModalOverlay';
+import { useOwnedDialog } from '../../hooks/useOwnedDialog';
+import { exactGroupPattern } from '../../utils/regexEscape';
+import '../ModalBase.css';
+
+/**
+ * Picker for the M3U digest's group pattern lists (GH #1069 follow-up, bead
+ * enhancedchannelmanager-jdqpf). Lists recorded M3U groups from
+ * GET /api/m3u/changes/groups (server-side search, account filter, paging) and
+ * adds an anchored, regex-escaped exact-match pattern for each group chosen.
+ * Groups already covered by an exact pattern in the list show checked and
+ * disabled.
+ */
+const PAGE_SIZE = 50;
+/** Backend `safe_regex` DEFAULT_MAX_PATTERN_LEN, enforced when settings are saved. */
+const MAX_PATTERN_LENGTH = 500;
+const SEARCH_DEBOUNCE_MS = 300;
+
+const groupKey = (g: M3UChangeGroup) => `${g.m3u_account_id}:${g.group_name}`;
+
+interface DigestGroupPickerModalProps {
+  title: string;
+  /** The list's current patterns, to mark groups that are already covered. */
+  patterns: string[];
+  /** Account id to display name; also enables the account filter. */
+  accountNames: Record<number, string>;
+  onAdd: (pattern: string) => void;
+  onRemove: (pattern: string) => void;
+  onClose: () => void;
+}
+
+export function DigestGroupPickerModal({ title, patterns, accountNames, onAdd, onRemove, onClose }: DigestGroupPickerModalProps) {
+  const { titleId, containerRef } = useOwnedDialog();
+  const [searchInput, setSearchInput] = useState('');
+  const [search, setSearch] = useState('');
+  const [accountId, setAccountId] = useState<number | undefined>(undefined);
+  const [groups, setGroups] = useState<M3UChangeGroup[]>([]);
+  const [page, setPage] = useState(1);
+  const [totalPages, setTotalPages] = useState(1);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(false);
+  const requestId = useRef(0);
+
+  useEffect(() => {
+    const timer = setTimeout(() => setSearch(searchInput.trim()), SEARCH_DEBOUNCE_MS);
+    return () => clearTimeout(timer);
+  }, [searchInput]);
+
+  // A new search or account filter restarts at page 1; "Load more" appends.
+  const load = (targetPage: number) => {
+    const id = ++requestId.current;
+    setLoading(true);
+    setError(false);
+    api.getM3UChangeGroups({ page: targetPage, pageSize: PAGE_SIZE, search, m3uAccountId: accountId })
+      .then((res) => {
+        if (id !== requestId.current) return;
+        setGroups((prev) => {
+          if (targetPage === 1) return res.results;
+          // Offset paging can repeat a row when groups change between pages.
+          const seen = new Set(prev.map(groupKey));
+          return [...prev, ...res.results.filter((g) => !seen.has(groupKey(g)))];
+        });
+        setPage(targetPage);
+        setTotalPages(res.total_pages);
+      })
+      .catch(() => {
+        if (id !== requestId.current) return;
+        setError(true);
+        if (targetPage === 1) setGroups([]);
+      })
+      .finally(() => {
+        if (id === requestId.current) setLoading(false);
+      });
+  };
+
+  useEffect(() => {
+    load(1);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- reload only when the filters change
+  }, [search, accountId]);
+
+  const covered = new Set(patterns);
+  const accountIds = Object.keys(accountNames).map(Number);
+  const filtered = search !== '' || accountId !== undefined;
+
+  return (
+    <ModalOverlay onClose={onClose} role="dialog" aria-modal="true" aria-labelledby={titleId}>
+      <div className="modal-container modal-md" ref={containerRef}>
+        <div className="modal-header">
+          <h3 id={titleId}>{title}</h3>
+          <button className="modal-close-btn" onClick={onClose} aria-label="Close" title="Close">
+            <span className="material-icons" aria-hidden="true">close</span>
+          </button>
+        </div>
+        <div className="modal-body">
+          <p className="form-description">
+            Tick a group to add an exact-match pattern for it; untick to remove it. The pattern
+            matches that group name in every account, ignoring case.
+          </p>
+          <div className="modal-form-group">
+            <label htmlFor="digest-group-search">Search groups</label>
+            <input
+              id="digest-group-search"
+              type="search"
+              maxLength={255}
+              value={searchInput}
+              onChange={(e) => setSearchInput(e.target.value)}
+              placeholder="Part of a group name"
+              autoFocus
+            />
+          </div>
+          {accountIds.length > 1 && (
+            <div className="modal-form-group">
+              <label htmlFor="digest-group-account">Account</label>
+              <select
+                id="digest-group-account"
+                value={accountId ?? ''}
+                onChange={(e) => setAccountId(e.target.value === '' ? undefined : Number(e.target.value))}
+              >
+                <option value="">All accounts</option>
+                {accountIds.map((id) => (
+                  <option key={id} value={id}>{accountNames[id]}</option>
+                ))}
+              </select>
+            </div>
+          )}
+          {error && <div role="alert" className="form-description">Could not load groups. Try again.</div>}
+          {!error && !loading && groups.length === 0 && (
+            <div className="empty-inline">
+              {filtered
+                ? 'No groups match this search.'
+                : 'No recorded groups yet. Groups are recorded when M3U changes are detected.'}
+            </div>
+          )}
+          <div role="group" aria-label="Recorded groups" aria-busy={loading}>
+            {groups.map((group) => {
+              const pattern = exactGroupPattern(group.group_name);
+              const isCovered = covered.has(pattern);
+              const tooLong = !isCovered && pattern.length > MAX_PATTERN_LENGTH;
+              return (
+                <label key={groupKey(group)} className="modal-checkbox-label">
+                  <input
+                    type="checkbox"
+                    checked={isCovered}
+                    aria-disabled={tooLong || undefined}
+                    onChange={() => {
+                      if (isCovered) onRemove(pattern);
+                      else if (!tooLong) onAdd(pattern);
+                    }}
+                  />
+                  <span>{group.group_name}</span>
+                  {accountNames[group.m3u_account_id] && (
+                    <span className="form-description">{accountNames[group.m3u_account_id]}</span>
+                  )}
+                  {tooLong && (
+                    <span className="form-description">
+                      Name too long for an exact pattern (limit {MAX_PATTERN_LENGTH} characters). Type a shorter pattern instead.
+                    </span>
+                  )}
+                </label>
+              );
+            })}
+          </div>
+          {loading && <div className="form-description" role="status">Loading groups...</div>}
+          {!loading && !error && page < totalPages && (
+            <button className="modal-btn modal-btn-secondary" onClick={() => load(page + 1)}>
+              Load more
+            </button>
+          )}
+        </div>
+        <div className="modal-footer">
+          <button className="modal-btn modal-btn-secondary" onClick={onClose}>Done</button>
+        </div>
+      </div>
+    </ModalOverlay>
+  );
+}

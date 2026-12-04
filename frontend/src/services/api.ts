@@ -3734,11 +3734,14 @@ export async function updateM3UChangeExclusions(
   });
 }
 
-export async function getM3UChangeGroups(params?: { page?: number; pageSize?: number }): Promise<{
+export async function getM3UChangeGroups(params?: {
+  page?: number; pageSize?: number; search?: string; m3uAccountId?: number;
+}): Promise<{
   results: M3UChangeGroup[]; total: number; total_pages: number;
 }> {
   return fetchJson(`${API_BASE}/m3u/changes/groups${buildQuery({
     page: params?.page, page_size: params?.pageSize,
+    search: params?.search || undefined, m3u_account_id: params?.m3uAccountId,
   })}`);
 }
 

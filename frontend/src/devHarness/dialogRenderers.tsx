@@ -74,6 +74,7 @@ import { EventSyncAutoSyncFixDialog } from '../components/channelPipeline/EventS
 import { EventSyncReviewQueue } from '../components/channelPipeline/EventSyncReviewQueue'
 import { EventSyncRuleEditor } from '../components/channelPipeline/EventSyncRuleEditor'
 import { RuleBuilder } from '../components/channelPipeline/RuleBuilder'
+import { DigestGroupPickerModal } from '../components/settings/DigestGroupPickerModal'
 import { AlertMethodModal } from '../components/settings/AlertMethodModal'
 import { CloudTargetEditor } from '../components/settings/CloudTargetEditor'
 import { CloudTargetsCard } from '../components/settings/CloudTargetsCard'
@@ -587,6 +588,19 @@ const RENDERERS = {
 
   'alert-method-editor': {
     render: () => <AlertMethodModal method={null} onClose={stub.noop} onSaved={stub.noop} />,
+  },
+
+  'digest-group-picker': {
+    render: () => (
+      <DigestGroupPickerModal
+        title="Pick groups: Group Include Patterns"
+        patterns={[]}
+        accountNames={{}}
+        onAdd={stub.noop}
+        onRemove={stub.noop}
+        onClose={stub.noop}
+      />
+    ),
   },
 
   'cloud-target-editor': {
