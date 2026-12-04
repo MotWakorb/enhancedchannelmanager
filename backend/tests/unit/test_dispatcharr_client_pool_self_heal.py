@@ -149,12 +149,107 @@ async def test_pool_with_every_slot_stranded_recovers_after_threshold(monkeypatc
         warnings = _heal_warnings(caplog)
         assert len(warnings) == 1
         # The stranded connection is active with no request in flight: a leak.
-        assert "1 active connection(s), 0 in-flight request(s)" in warnings[0].getMessage()
+        assert "1 active connection(s), 0 request(s) holding a connection, 0 waiting" in warnings[0].getMessage()
     finally:
         await stranded.aclose()
         await client.close()
         server.close()
         await server.wait_closed()
+
+
+def _loopback_builder(monkeypatch, *, max_connections, read_timeout, pool_timeout):
+    monkeypatch.setattr(
+        DispatcharrClient, "_build_http_client",
+        lambda self: httpx.AsyncClient(
+            timeout=httpx.Timeout(read_timeout, connect=2.0, write=2.0, pool=pool_timeout),
+            limits=httpx.Limits(max_connections=max_connections, max_keepalive_connections=max_connections),
+            trust_env=False,
+        ),
+    )
+
+
+async def test_leak_with_queued_requests_reports_more_active_than_holding(monkeypatch, clock, caplog):
+    """Waiters hold leases too; the WARNING must not count them as holders."""
+    server = await asyncio.start_server(_serve_ok, "127.0.0.1", 0)
+    url = f"http://127.0.0.1:{server.sockets[0].getsockname()[1]}"
+    _loopback_builder(monkeypatch, max_connections=2, read_timeout=2.0, pool_timeout=1.0)
+    client = DispatcharrClient(DispatcharrSettings(url=url, auth_method="api_key", dispatcharr_api_key=_API_KEY))
+    old = client._client
+    stranded = [
+        await old.send(old.build_request("GET", url + "/api/core/version/"), stream=True)
+        for _ in range(2)
+    ]
+    waiters = [asyncio.create_task(client._request("GET", "/api/core/version/")) for _ in range(4)]
+    try:
+        await asyncio.sleep(0.05)
+        with caplog.at_level(logging.WARNING, logger="dispatcharr_client"):
+            client._self_heal_pool(clock.now)
+        message = _heal_warnings(caplog)[0].getMessage()
+        assert "2 active connection(s), 0 request(s) holding a connection, 4 waiting" in message
+        results = await asyncio.gather(*waiters, return_exceptions=True)
+        assert all(isinstance(r, httpx.PoolTimeout) for r in results)
+    finally:
+        for response in stranded:
+            await response.aclose()
+        await client.close()
+        server.close()
+        await server.wait_closed()
+
+
+async def test_saturated_pool_swaps_when_threshold_waiters_give_up_before_any_holder_finishes(
+    monkeypatch, clock, caplog
+):
+    """The documented residual case: 2 slow holders, 6 waiters. Five waiters
+    time out before either holder finishes, so the pool is replaced, and the
+    WARNING shows it was saturation (active == holding), not a leak."""
+    monkeypatch.setattr(dispatcharr_client, "POOL_SELF_HEAL_THRESHOLD", 5)
+    server = await asyncio.start_server(_serve_ok, "127.0.0.1", 0)
+    url = f"http://127.0.0.1:{server.sockets[0].getsockname()[1]}"
+    _loopback_builder(monkeypatch, max_connections=2, read_timeout=0.8, pool_timeout=0.2)
+    client = DispatcharrClient(DispatcharrSettings(url=url, auth_method="api_key", dispatcharr_api_key=_API_KEY))
+    first = client._client
+    try:
+        with caplog.at_level(logging.WARNING, logger="dispatcharr_client"):
+            results = await asyncio.gather(
+                *(client._request("GET", "/api/delay/2000/") for _ in range(8)),
+                return_exceptions=True,
+            )
+        assert sum(isinstance(r, httpx.PoolTimeout) for r in results) == 6
+        assert sum(isinstance(r, httpx.ReadTimeout) for r in results) == 2
+        assert client._client is not first
+        message = _heal_warnings(caplog)[0].getMessage()
+        assert "2 active connection(s), 2 request(s) holding a connection" in message
+    finally:
+        await client.close()
+        server.close()
+        await server.wait_closed()
+
+
+async def test_exchange_finishing_after_its_caller_was_cancelled_resets_the_streak(monkeypatch, clock):
+    import anyio
+
+    gate = asyncio.Event()
+
+    async def handler(request, index, http):
+        if request.url.path == "/slow/":
+            with anyio.CancelScope(shield=True):
+                await gate.wait()
+        return await _scripted(request, index, http)
+
+    pools = _Pools(handler)
+    client = _make_client(monkeypatch, pools)
+    slow = asyncio.create_task(client._request("GET", "/slow/"))
+    await _settle()
+    await _fail(client, 2)
+    slow.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await slow
+    assert client._pool_timeout_streak == 2
+    gate.set()
+    await _settle()
+    assert client._pool_timeout_streak == 0
+    assert pools.served_by == [0, 0, 0]
+    await client.close()
 
 
 # ---------------------------------------------------------------------------

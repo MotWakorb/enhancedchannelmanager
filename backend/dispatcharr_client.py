@@ -636,10 +636,12 @@ _now = time.time
 # request is being granted a slot at all. There is no time window: under light
 # traffic a stuck pool yields one ``PoolTimeout`` per pool-timeout period, and
 # a window would keep restarting the count. A pool that is only saturated can
-# still, rarely, reach the threshold when more waiters time out than there are
-# slots before any slow holder finishes; the cooldown bounds that to one extra
-# pool per period, and the WARNING reports the old pool's active connections
-# next to its in-flight requests so the two cases can be told apart.
+# still, rarely, reach the threshold: when ``POOL_SELF_HEAL_THRESHOLD``
+# requests in a row give up waiting before any request holding a connection
+# finishes (the number of connections does not matter). The cooldown bounds
+# that to one extra pool per period, and the WARNING reports the old pool's
+# active connections next to the requests holding one, so a leak (more active
+# connections than holders) can be told apart from saturation.
 POOL_SELF_HEAL_THRESHOLD = 5
 # At least as long as the retired-client grace below, so at most two pools
 # (the live one and one draining) ever exist at once.
@@ -670,18 +672,20 @@ def _spawn(coro) -> asyncio.Task:
     return task
 
 
-def _active_connection_count(http) -> Optional[int]:
-    """Connections the pool holds as busy, or None when it cannot be read.
+def _pool_occupancy(http) -> Optional[tuple[int, int]]:
+    """``(active connections, queued requests)`` of a pool, or None.
 
     Reads httpcore internals for one log line only; any surprise degrades to
     None rather than failing the swap.
     """
     try:
         pool = http._transport._pool
-        return sum(
+        active = sum(
             1 for connection in pool.connections
             if not connection.is_idle() and not connection.is_closed()
         )
+        queued = sum(1 for request in pool._requests if request.is_queued())
+        return active, queued
     except Exception:  # noqa: BLE001 - diagnostics must never break the swap
         return None
 
@@ -894,23 +898,28 @@ class DispatcharrClient:
         self._leases[http] = self._leases.get(http, 0) + 1
 
         async def exchange() -> _T:
+            # The streak reset lives here, in the child, so an exchange that
+            # finishes after its caller was cancelled still counts.
             try:
-                return await call(http)
+                result = await call(http)
+            except httpx.PoolTimeout:
+                raise
+            except Exception:
+                # Any other failure (read timeout, connect error, ...) came
+                # after the pool granted a slot, so the pool is serving.
+                self._note_slot_granted(http)
+                raise
+            else:
+                self._note_slot_granted(http)
+                return result
             finally:
                 self._release_lease(http)
 
         try:
-            result = await _run_cancel_safe(exchange)
+            return await _run_cancel_safe(exchange)
         except httpx.PoolTimeout:
             self._note_pool_timeout(http)
             raise
-        except Exception:
-            # Any other failure (read timeout, connect error, ...) came after
-            # the pool granted a slot, so the pool is serving.
-            self._note_slot_granted(http)
-            raise
-        self._note_slot_granted(http)
-        return result
 
     def _note_slot_granted(self, http: httpx.AsyncClient) -> None:
         if http is self._client:
@@ -961,13 +970,19 @@ class DispatcharrClient:
         self._retired[old] = loop.call_later(
             RETIRED_CLIENT_GRACE_SECONDS, self._force_close_retired, old
         )
-        active = _active_connection_count(old)
+        leases = self._leases.get(old, 0)
+        occupancy = _pool_occupancy(old)
+        if occupancy is None:
+            active = holding = waiting = "unknown"
+        else:
+            active, waiting = occupancy
+            holding = max(0, leases - waiting)
         logger.warning(
             "[DISPATCHARR] Connection pool stopped serving requests (%d pool timeouts in a row); "
-            "replaced it with a fresh pool. Old pool: %s active connection(s), %d in-flight request(s); "
-            "more active connections than in-flight requests means connections leaked. "
-            "In-flight requests finish on the old pool before it closes.",
-            streak, "unknown" if active is None else active, self._leases.get(old, 0),
+            "replaced it with a fresh pool. Old pool: %s active connection(s), %s request(s) holding a "
+            "connection, %s waiting for one; more active connections than holders means connections "
+            "leaked. In-flight requests finish on the old pool before it closes.",
+            streak, active, holding, waiting,
         )
         if old not in self._leases:
             self._close_retired(old)
