@@ -24,7 +24,7 @@ ARM_REFERENCE_SHA256 = (
     "1f78673968199bf91cbf3ad06ddcea30a9babef19669606bd5e1e5b3d190dda3"
 )
 FIXTURE_HASHES = {
-    "runtime_checks.py": "3f21e1ccb0f93ce0ff09573f2e87332e58c1a4d3dadbfa98e5ca5bfe1570b4ea",
+    "runtime_checks.py": "5e222186609623f9b08b6be0d305d4659551a7ad8f8f2f5d04c73938e259278d",
     "rare_inputs.json": "7be7374b29e2c4ac43871b2fb1dff27eaa599a8ef434c2c914c53ca9981c0071",
 }
 
