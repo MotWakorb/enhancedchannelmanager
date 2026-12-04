@@ -379,6 +379,56 @@ BACKUP_LOGO_COLLISION_CHANGED_FILES = frozenset(
 )
 
 
+PROBE_INPUT_FORMAT_POLICY_CHANGED_FILES = frozenset(
+    {
+        *VERSION_TOUCHPOINTS,
+        "backend/routers/stream_preview.py",
+        "backend/security/stream_outbound.py",
+        "backend/stream_prober.py",
+        "backend/tasks/playback_probe.py",
+    }
+)
+
+
+def _before_probe_input_format_policy(manifest):
+    key = "probe_input_format_policy_update"
+    update = manifest[key]
+    assert update["base_commit"] == "97704f6a8272523e3e71dd88c131cfa42745bf36"
+    assert update["beads"] == ["enhancedchannelmanager-043iy"]
+    assert update["version"] == "0.18.2-0159"
+    assert update["previous_manifest_sha256"] == (
+        "12c398300266ba2d4082a8ff959d3e3f6b1f754d5511905b7fc412f7d65a4635"
+    )
+    assert update["added_files"] == []
+    assert set(update["changed_files"]) == PROBE_INPUT_FORMAT_POLICY_CHANGED_FILES
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1185
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_probe_input_format_policy_update_preserves_exact_prior_manifest(verifier):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_probe_input_format_policy(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert (
+        result["probe_input_format_policy_update"]
+        == manifest["probe_input_format_policy_update"]
+    )
+
+
 DIGEST_GROUP_PICKER_ADDED_FILES = frozenset(
     {
         "frontend/src/components/settings/DigestGroupPicker.test.tsx",
@@ -402,6 +452,7 @@ DIGEST_GROUP_PICKER_CHANGED_FILES = frozenset(
 
 
 def _before_digest_group_picker(manifest):
+    manifest = _before_probe_input_format_policy(manifest)
     key = "digest_group_picker_update"
     update = manifest[key]
     assert update["base_commit"] == "5cb4f16e34db0c4daaca87f719fe95ea31d7213d"
