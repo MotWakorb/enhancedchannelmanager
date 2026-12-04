@@ -10,3 +10,38 @@ export function escapeRegex(text: string): string {
 export function exactGroupPattern(groupName: string): string {
   return `^${escapeRegex(groupName)}$`;
 }
+
+/**
+ * Between the anchors: plain characters, or a backslash plus a non-alphanumeric
+ * character (an escaped literal such as `\.` or `\/`). Anything else (an
+ * unescaped metacharacter, or an escape like `\d` or `\b`) is not a literal.
+ */
+const ESCAPED_LITERAL_BODY = /^(?:[^\\^$.|?*+()[\]{}]|\\[^A-Za-z0-9])*$/;
+
+/**
+ * True when `pattern` is `^…$` with only escaped literals between the anchors,
+ * so it can match exactly one name (ignoring case). A trailing `\$` is an
+ * escaped dollar, not an anchor, and is rejected because the body then ends
+ * in a lone backslash.
+ */
+export function isExactLiteralPattern(pattern: string): boolean {
+  if (pattern.length < 2 || !pattern.startsWith('^') || !pattern.endsWith('$')) return false;
+  return ESCAPED_LITERAL_BODY.test(pattern.slice(1, -1));
+}
+
+/**
+ * The patterns in `patterns` that cover `groupName`: anchored escaped-literal
+ * patterns that match it case-insensitively, however they were escaped
+ * (`^SPORTS$` and `^A\/B$` both count). Free-form regexes never count, so
+ * a broad pattern such as `^Sports.*$` does not mark a row as ticked.
+ */
+export function coveringPatterns(patterns: string[], groupName: string): string[] {
+  return patterns.filter((p) => {
+    if (!isExactLiteralPattern(p)) return false;
+    try {
+      return new RegExp(p, 'i').test(groupName);
+    } catch {
+      return false;
+    }
+  });
+}

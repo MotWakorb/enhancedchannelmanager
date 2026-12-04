@@ -114,7 +114,7 @@ export function DigestPatternList({
           onAdd={(pattern) => {
             if (!current.includes(pattern)) onChange([...current, pattern]);
           }}
-          onRemove={(pattern) => onChange(current.filter((p) => p !== pattern))}
+          onRemove={(removed) => onChange(current.filter((p) => !removed.includes(p)))}
           onClose={() => setPickerOpen(false)}
         />
       )}

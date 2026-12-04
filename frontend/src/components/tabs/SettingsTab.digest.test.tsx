@@ -497,6 +497,44 @@ describe('SettingsTab M3U Digest — include patterns', () => {
     });
   });
 
+  it('saves a group exclude pattern the operator adds', async () => {
+    renderOnM3UDigest();
+    await screen.findByRole('textbox', { name: 'Add group exclude pattern' });
+
+    addPattern('Add group exclude pattern', '  ESPN\\+  ');
+    expect(screen.getByText('ESPN\\+')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /save digest settings/i }));
+
+    await waitFor(() => {
+      expect(api.updateM3UDigestSettings).toHaveBeenCalledWith(
+        expect.objectContaining({ exclude_group_patterns: ['ESPN\\+'] })
+      );
+    });
+  });
+
+  it('saves stream exclude patterns the operator adds or removes, as exclude_stream_patterns', async () => {
+    vi.mocked(api.getM3UDigestSettings).mockResolvedValue(
+      makeDigestSettings({ exclude_stream_patterns: ['OLD'] })
+    );
+    renderOnM3UDigest();
+    await screen.findByText('OLD');
+
+    addPattern('Add stream exclude pattern', 'PPV.*', true);
+    addPattern('Add stream exclude pattern', '(unclosed');
+    addPattern('Add stream exclude pattern', 'OLD');
+    expect(screen.queryByText('(unclosed')).not.toBeInTheDocument();
+    expect(screen.getAllByText('OLD')).toHaveLength(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Remove stream exclude pattern OLD' }));
+    expect(screen.queryByText('OLD')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /save digest settings/i }));
+
+    await waitFor(() => {
+      expect(api.updateM3UDigestSettings).toHaveBeenCalledWith(
+        expect.objectContaining({ exclude_stream_patterns: ['PPV.*'], exclude_group_patterns: [] })
+      );
+    });
+  });
+
   it('shows saved include patterns and saves their removal', async () => {
     vi.mocked(api.getM3UDigestSettings).mockResolvedValue(
       makeDigestSettings({ include_group_patterns: ['^Sports', 'News'], include_stream_patterns: ['ESPN'] })

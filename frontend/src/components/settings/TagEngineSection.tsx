@@ -406,7 +406,8 @@ export function TagEngineSection() {
   const [importOverwrite, setImportOverwrite] = useState(false);
   const [importing, setImporting] = useState(false);
   const { titleId: importTitleId, containerRef: importContainerRef } = useOwnedDialog(showImportModal);
-  const { titleId: createTitleId, containerRef: createContainerRef } = useOwnedDialog(showCreateModal);
+  const createNameInputRef = useRef<HTMLInputElement>(null);
+  const { titleId: createTitleId, containerRef: createContainerRef } = useOwnedDialog(showCreateModal, createNameInputRef);
   const importFileRef = useRef<HTMLInputElement>(null);
 
   const loadGroups = useCallback(async () => {
@@ -681,11 +682,11 @@ export function TagEngineSection() {
               <div className="form-group">
                 <label>Name</label>
                 <input
+                  ref={createNameInputRef}
                   type="text"
                   value={newGroupName}
                   onChange={(e) => setNewGroupName(e.target.value)}
                   placeholder="e.g., Custom Tags"
-                  autoFocus
                 />
               </div>
               <div className="form-group">

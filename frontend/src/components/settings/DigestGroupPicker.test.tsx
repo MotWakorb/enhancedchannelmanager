@@ -8,7 +8,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { DigestPatternList } from './DigestPatternList';
-import { escapeRegex, exactGroupPattern } from '../../utils/regexEscape';
+import { coveringPatterns, escapeRegex, exactGroupPattern, isExactLiteralPattern } from '../../utils/regexEscape';
 
 vi.mock('../../services/api', () => ({ getM3UChangeGroups: vi.fn() }));
 import * as api from '../../services/api';
@@ -57,6 +57,28 @@ describe('escapeRegex / exactGroupPattern', () => {
     expect(re.test(`x${TRICKY}`)).toBe(false);
     expect(re.test('US: News HD 1')).toBe(false);
     expect(new RegExp(exactGroupPattern('a{2}')).test('a{2}')).toBe(true);
+  });
+});
+
+describe('isExactLiteralPattern / coveringPatterns', () => {
+  it('accepts only anchored patterns made of escaped literals', () => {
+    expect(isExactLiteralPattern('^SPORTS$')).toBe(true);
+    expect(isExactLiteralPattern('^A\\/B$')).toBe(true);
+    expect(isExactLiteralPattern('^US: News \\(HD\\)$')).toBe(true);
+    expect(isExactLiteralPattern('Sports')).toBe(false);
+    expect(isExactLiteralPattern('^Sports')).toBe(false);
+    expect(isExactLiteralPattern('^Sports.*$')).toBe(false);
+    expect(isExactLiteralPattern('^(A|B)$')).toBe(false);
+    expect(isExactLiteralPattern('^A\\d$')).toBe(false);
+    expect(isExactLiteralPattern('^A\\$')).toBe(false);
+    expect(isExactLiteralPattern('^A.B$')).toBe(false);
+  });
+
+  it('matches case-insensitively and finds every covering pattern', () => {
+    expect(coveringPatterns(['^SPORTS$', '^Sports$', '^News$', 'Sp.*'], 'Sports')).toEqual(['^SPORTS$', '^Sports$']);
+    expect(coveringPatterns(['^A\\/B$'], 'A/B')).toEqual(['^A\\/B$']);
+    expect(coveringPatterns(['^Sports$'], 'Sports HD')).toEqual([]);
+    expect(coveringPatterns(['^(unclosed$'], 'x')).toEqual([]);
   });
 });
 
@@ -140,7 +162,7 @@ describe('Digest group picker', () => {
     const dialog = await screen.findByRole('dialog');
     const box = await within(dialog).findByRole('checkbox', { name: /Sports/ });
     // Let the dialog's initial-focus frame run first, then move focus to the row.
-    await waitFor(() => expect(within(dialog).getByRole('button', { name: 'Close' })).toHaveFocus());
+    await waitFor(() => expect(within(dialog).getByRole('searchbox', { name: /search groups/i })).toHaveFocus());
     box.focus();
     await user.keyboard(' ');
     const ticked = within(dialog).getByRole('checkbox', { name: /Sports/ });
@@ -163,9 +185,84 @@ describe('Digest group picker', () => {
     const dialog = await screen.findByRole('dialog');
     const box = await within(dialog).findByRole('checkbox');
     expect(box).toHaveAttribute('aria-disabled', 'true');
-    expect(within(dialog).getByText(/too long for an exact pattern/i)).toBeInTheDocument();
+    const reason = within(dialog).getByText(/too long for an exact pattern/i);
+    expect(box).toHaveAccessibleDescription(reason.textContent ?? '');
+    expect(box.closest('label')).not.toHaveTextContent(/too long/i);
     fireEvent.click(box);
     expect(spy).not.toHaveBeenCalled();
+  });
+
+  it('focuses the search box when the dialog opens', async () => {
+    render(<Harness />);
+    open();
+    const dialog = await screen.findByRole('dialog');
+    await waitFor(() => expect(within(dialog).getByRole('searchbox', { name: /search groups/i })).toHaveFocus());
+  });
+
+  it('ticks a group covered by a differently-cased or differently-escaped pattern, and untick removes that pattern', async () => {
+    getGroups.mockResolvedValue(page([
+      { m3u_account_id: 1, group_name: 'Sports' },
+      { m3u_account_id: 1, group_name: 'A/B' },
+      { m3u_account_id: 1, group_name: 'News' },
+    ]));
+    const spy = vi.fn();
+    render(<Harness initial={['^SPORTS$', '^A\\/B$', 'News.*']} onChangeSpy={spy} />);
+    open();
+    const dialog = await screen.findByRole('dialog');
+    const sports = await within(dialog).findByRole('checkbox', { name: /Sports/ });
+    expect(sports).toBeChecked();
+    expect(within(dialog).getByRole('checkbox', { name: /A\/B/ })).toBeChecked();
+    // A free-form regex does not count as covering the group.
+    expect(within(dialog).getByRole('checkbox', { name: /News/ })).not.toBeChecked();
+    fireEvent.click(sports);
+    expect(spy).toHaveBeenLastCalledWith(['^A\\/B$', 'News.*']);
+    fireEvent.click(within(dialog).getByRole('checkbox', { name: /A\/B/ }));
+    expect(spy).toHaveBeenLastCalledWith(['News.*']);
+  });
+
+  it('removes every pattern that covers an unticked group', async () => {
+    getGroups.mockResolvedValue(page([{ m3u_account_id: 1, group_name: 'Sports' }]));
+    const spy = vi.fn();
+    render(<Harness initial={['^SPORTS$', '^Sports$', 'keep']} onChangeSpy={spy} />);
+    open();
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.click(await within(dialog).findByRole('checkbox', { name: /Sports/ }));
+    expect(spy).toHaveBeenLastCalledWith(['keep']);
+  });
+
+  it('retries a failed first page from the Retry button', async () => {
+    getGroups.mockRejectedValueOnce(new Error('boom'));
+    render(<Harness />);
+    open();
+    const dialog = await screen.findByRole('dialog');
+    const alert = await within(dialog).findByRole('alert');
+    expect(alert).toHaveClass('error-message');
+    expect(alert).toHaveTextContent(/could not load groups/i);
+    expect(within(dialog).queryByRole('button', { name: /load more/i })).toBeNull();
+    getGroups.mockResolvedValueOnce(page([{ m3u_account_id: 1, group_name: 'Alpha' }]));
+    fireEvent.click(within(alert).getByRole('button', { name: /retry/i }));
+    await within(dialog).findByText('Alpha');
+    expect(getGroups).toHaveBeenLastCalledWith(expect.objectContaining({ page: 1 }));
+    expect(within(dialog).queryByRole('alert')).toBeNull();
+  });
+
+  it('keeps the loaded groups and Load more when a later page fails, and Retry reloads that page', async () => {
+    getGroups.mockResolvedValueOnce(page([{ m3u_account_id: 1, group_name: 'Alpha' }], 2, 2));
+    render(<Harness />);
+    open();
+    const dialog = await screen.findByRole('dialog');
+    await within(dialog).findByText('Alpha');
+    getGroups.mockRejectedValueOnce(new Error('boom'));
+    fireEvent.click(within(dialog).getByRole('button', { name: /load more/i }));
+    const alert = await within(dialog).findByRole('alert');
+    expect(within(dialog).getByText('Alpha')).toBeInTheDocument();
+    expect(within(dialog).getByRole('button', { name: /load more/i })).toBeInTheDocument();
+    getGroups.mockResolvedValueOnce(page([{ m3u_account_id: 1, group_name: 'Beta' }], 2, 2));
+    fireEvent.click(within(alert).getByRole('button', { name: /retry/i }));
+    await within(dialog).findByText('Beta');
+    expect(getGroups).toHaveBeenLastCalledWith(expect.objectContaining({ page: 2 }));
+    expect(within(dialog).getByText('Alpha')).toBeInTheDocument();
+    expect(within(dialog).queryByRole('alert')).toBeNull();
   });
 
   it('limits the search box to the backend maximum of 255 characters', async () => {

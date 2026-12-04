@@ -1,9 +1,9 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import * as api from '../../services/api';
 import type { M3UChangeGroup } from '../../services/api';
 import { ModalOverlay } from '../ModalOverlay';
 import { useOwnedDialog } from '../../hooks/useOwnedDialog';
-import { exactGroupPattern } from '../../utils/regexEscape';
+import { coveringPatterns, exactGroupPattern } from '../../utils/regexEscape';
 import '../ModalBase.css';
 
 /**
@@ -11,8 +11,10 @@ import '../ModalBase.css';
  * enhancedchannelmanager-jdqpf). Lists recorded M3U groups from
  * GET /api/m3u/changes/groups (server-side search, account filter, paging) and
  * adds an anchored, regex-escaped exact-match pattern for each group chosen.
- * Groups already covered by an exact pattern in the list show checked and
- * disabled.
+ * Groups already covered by an anchored literal pattern in the list (however it
+ * was escaped, ignoring case) show checked; unticking one removes the pattern(s)
+ * that cover it. One pattern matches the name in every account, so unticking a
+ * name also unticks it under other accounts.
  */
 const PAGE_SIZE = 50;
 /** Backend `safe_regex` DEFAULT_MAX_PATTERN_LEN, enforced when settings are saved. */
@@ -28,12 +30,15 @@ interface DigestGroupPickerModalProps {
   /** Account id to display name; also enables the account filter. */
   accountNames: Record<number, string>;
   onAdd: (pattern: string) => void;
-  onRemove: (pattern: string) => void;
+  /** Every list pattern that covers the unticked group. */
+  onRemove: (patterns: string[]) => void;
   onClose: () => void;
 }
 
 export function DigestGroupPickerModal({ title, patterns, accountNames, onAdd, onRemove, onClose }: DigestGroupPickerModalProps) {
-  const { titleId, containerRef } = useOwnedDialog();
+  const searchRef = useRef<HTMLInputElement>(null);
+  const { titleId, containerRef } = useOwnedDialog(true, searchRef);
+  const reasonIdPrefix = useId();
   const [searchInput, setSearchInput] = useState('');
   const [search, setSearch] = useState('');
   const [accountId, setAccountId] = useState<number | undefined>(undefined);
@@ -41,7 +46,8 @@ export function DigestGroupPickerModal({ title, patterns, accountNames, onAdd, o
   const [page, setPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(false);
+  /** The page whose load failed, so Retry re-runs exactly that load. */
+  const [failedPage, setFailedPage] = useState<number | null>(null);
   const requestId = useRef(0);
 
   useEffect(() => {
@@ -53,7 +59,7 @@ export function DigestGroupPickerModal({ title, patterns, accountNames, onAdd, o
   const load = (targetPage: number) => {
     const id = ++requestId.current;
     setLoading(true);
-    setError(false);
+    setFailedPage(null);
     api.getM3UChangeGroups({ page: targetPage, pageSize: PAGE_SIZE, search, m3uAccountId: accountId })
       .then((res) => {
         if (id !== requestId.current) return;
@@ -68,8 +74,12 @@ export function DigestGroupPickerModal({ title, patterns, accountNames, onAdd, o
       })
       .catch(() => {
         if (id !== requestId.current) return;
-        setError(true);
-        if (targetPage === 1) setGroups([]);
+        setFailedPage(targetPage);
+        if (targetPage === 1) {
+          setGroups([]);
+          setPage(1);
+          setTotalPages(1);
+        }
       })
       .finally(() => {
         if (id === requestId.current) setLoading(false);
@@ -81,7 +91,6 @@ export function DigestGroupPickerModal({ title, patterns, accountNames, onAdd, o
     // eslint-disable-next-line react-hooks/exhaustive-deps -- reload only when the filters change
   }, [search, accountId]);
 
-  const covered = new Set(patterns);
   const accountIds = Object.keys(accountNames).map(Number);
   const filtered = search !== '' || accountId !== undefined;
 
@@ -108,7 +117,7 @@ export function DigestGroupPickerModal({ title, patterns, accountNames, onAdd, o
               value={searchInput}
               onChange={(e) => setSearchInput(e.target.value)}
               placeholder="Part of a group name"
-              autoFocus
+              ref={searchRef}
             />
           </div>
           {accountIds.length > 1 && (
@@ -126,8 +135,15 @@ export function DigestGroupPickerModal({ title, patterns, accountNames, onAdd, o
               </select>
             </div>
           )}
-          {error && <div role="alert" className="form-description">Could not load groups. Try again.</div>}
-          {!error && !loading && groups.length === 0 && (
+          {failedPage !== null && (
+            <div role="alert" className="error-message">
+              Could not load groups.{' '}
+              <button className="modal-btn modal-btn-secondary" onClick={() => load(failedPage)}>
+                Retry
+              </button>
+            </div>
+          )}
+          {failedPage === null && !loading && groups.length === 0 && (
             <div className="empty-inline">
               {filtered
                 ? 'No groups match this search.'
@@ -135,36 +151,41 @@ export function DigestGroupPickerModal({ title, patterns, accountNames, onAdd, o
             </div>
           )}
           <div role="group" aria-label="Recorded groups" aria-busy={loading}>
-            {groups.map((group) => {
+            {groups.map((group, index) => {
               const pattern = exactGroupPattern(group.group_name);
-              const isCovered = covered.has(pattern);
+              const covering = coveringPatterns(patterns, group.group_name);
+              const isCovered = covering.length > 0;
               const tooLong = !isCovered && pattern.length > MAX_PATTERN_LENGTH;
+              const reasonId = `${reasonIdPrefix}-${index}-reason`;
               return (
-                <label key={groupKey(group)} className="modal-checkbox-label">
-                  <input
-                    type="checkbox"
-                    checked={isCovered}
-                    aria-disabled={tooLong || undefined}
-                    onChange={() => {
-                      if (isCovered) onRemove(pattern);
-                      else if (!tooLong) onAdd(pattern);
-                    }}
-                  />
-                  <span>{group.group_name}</span>
-                  {accountNames[group.m3u_account_id] && (
-                    <span className="form-description">{accountNames[group.m3u_account_id]}</span>
-                  )}
+                <div key={groupKey(group)}>
+                  <label className="modal-checkbox-label">
+                    <input
+                      type="checkbox"
+                      checked={isCovered}
+                      aria-disabled={tooLong || undefined}
+                      aria-describedby={tooLong ? reasonId : undefined}
+                      onChange={() => {
+                        if (isCovered) onRemove(covering);
+                        else if (!tooLong) onAdd(pattern);
+                      }}
+                    />
+                    <span>{group.group_name}</span>
+                    {accountNames[group.m3u_account_id] && (
+                      <span className="form-description">{accountNames[group.m3u_account_id]}</span>
+                    )}
+                  </label>
                   {tooLong && (
-                    <span className="form-description">
+                    <span id={reasonId} className="form-description">
                       Name too long for an exact pattern (limit {MAX_PATTERN_LENGTH} characters). Type a shorter pattern instead.
                     </span>
                   )}
-                </label>
+                </div>
               );
             })}
           </div>
           {loading && <div className="form-description" role="status">Loading groups...</div>}
-          {!loading && !error && page < totalPages && (
+          {!loading && page < totalPages && (
             <button className="modal-btn modal-btn-secondary" onClick={() => load(page + 1)}>
               Load more
             </button>
