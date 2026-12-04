@@ -34,7 +34,6 @@ def clock(monkeypatch):
     fake = _Clock()
     monkeypatch.setattr(dispatcharr_client, "_monotonic", fake)
     monkeypatch.setattr(dispatcharr_client, "POOL_SELF_HEAL_THRESHOLD", 3)
-    monkeypatch.setattr(dispatcharr_client, "POOL_SELF_HEAL_WINDOW_SECONDS", 60.0)
     monkeypatch.setattr(dispatcharr_client, "POOL_SELF_HEAL_COOLDOWN_SECONDS", 300.0)
     return fake
 
@@ -74,6 +73,8 @@ def _make_client(monkeypatch, pools: _Pools, *, jwt=False) -> DispatcharrClient:
 async def _scripted(request, index, http):
     if request.url.path == "/fail/":
         raise httpx.PoolTimeout("synthetic pool timeout")
+    if request.url.path == "/read-timeout/":
+        raise httpx.ReadTimeout("synthetic read timeout")
     return httpx.Response(200, json={})
 
 
@@ -101,13 +102,17 @@ def _heal_warnings(caplog):
 # ---------------------------------------------------------------------------
 
 async def _serve_ok(reader, writer):
+    """Answers ``{}``; a path ``/api/delay/<ms>/`` answers after that delay."""
     try:
         while True:
             line = await reader.readline()
             if not line:
                 return
+            path = line.split()[1].decode()
             while (await reader.readline()) not in (b"\r\n", b""):
                 pass
+            if path.startswith("/api/delay/"):
+                await asyncio.sleep(int(path.split("/")[3]) / 1000)
             writer.write(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}")
             await writer.drain()
     except ConnectionError:
@@ -141,7 +146,10 @@ async def test_pool_with_every_slot_stranded_recovers_after_threshold(monkeypatc
         assert client._client is not old
         await _settle()
         assert old.is_closed
-        assert len(_heal_warnings(caplog)) == 1
+        warnings = _heal_warnings(caplog)
+        assert len(warnings) == 1
+        # The stranded connection is active with no request in flight: a leak.
+        assert "1 active connection(s), 0 in-flight request(s)" in warnings[0].getMessage()
     finally:
         await stranded.aclose()
         await client.close()
@@ -178,16 +186,70 @@ async def test_success_between_pool_timeouts_resets_the_streak(monkeypatch, cloc
     await client.close()
 
 
-async def test_pool_timeouts_spread_past_the_window_do_not_swap(monkeypatch, clock):
+async def test_sequential_pool_timeouts_far_apart_still_swap_a_stuck_pool(monkeypatch, clock):
+    """Light traffic on a stuck pool: one PoolTimeout per 30s pool timeout."""
+    pools = _Pools(_scripted)
+    client = _make_client(monkeypatch, pools)
+    for _ in range(3):
+        clock.now += 100.0
+        await _fail(client, 1)
+    assert client._client is pools.built[1]
+    await client.close()
+
+
+async def test_a_non_pool_failure_between_pool_timeouts_resets_the_streak(monkeypatch, clock):
     pools = _Pools(_scripted)
     client = _make_client(monkeypatch, pools)
     await _fail(client, 2)
-    clock.now += 61.0
+    with pytest.raises(httpx.ReadTimeout):
+        await client._request("GET", "/read-timeout/")
     await _fail(client, 2)
     assert client._client is pools.built[0]
-    await _fail(client, 1)
-    assert client._client is pools.built[1]
+    assert len(pools.built) == 1
     await client.close()
+
+
+@pytest.mark.parametrize(
+    "server_delay_ms,read_timeout,holder_error",
+    [(2000, 0.6, httpx.ReadTimeout), (600, 2.0, None)],
+    ids=["holders-read-timeout", "holders-slow-success"],
+)
+async def test_busy_but_healthy_pool_does_not_swap(monkeypatch, clock, server_delay_ms, read_timeout, holder_error):
+    """Two slots, six callers per wave: four waiters time out on the pool
+    before the two holders finish, wave after wave. The holders' outcome
+    (slow success or read timeout) proves the pool is serving."""
+    monkeypatch.setattr(dispatcharr_client, "POOL_SELF_HEAL_THRESHOLD", 5)
+    server = await asyncio.start_server(_serve_ok, "127.0.0.1", 0)
+    url = f"http://127.0.0.1:{server.sockets[0].getsockname()[1]}"
+    monkeypatch.setattr(
+        DispatcharrClient, "_build_http_client",
+        lambda self: httpx.AsyncClient(
+            timeout=httpx.Timeout(read_timeout, connect=2.0, write=2.0, pool=0.2),
+            limits=httpx.Limits(max_connections=2, max_keepalive_connections=2),
+            trust_env=False,
+        ),
+    )
+    client = DispatcharrClient(DispatcharrSettings(url=url, auth_method="api_key", dispatcharr_api_key=_API_KEY))
+    first = client._client
+    try:
+        for _ in range(3):
+            results = await asyncio.gather(
+                *(client._request("GET", f"/api/delay/{server_delay_ms}/") for _ in range(6)),
+                return_exceptions=True,
+            )
+            pool_timeouts = sum(isinstance(r, httpx.PoolTimeout) for r in results)
+            holders = [r for r in results if not isinstance(r, httpx.PoolTimeout)]
+            assert pool_timeouts == 4
+            if holder_error is None:
+                assert [r.status_code for r in holders] == [200, 200]
+            else:
+                assert all(isinstance(r, holder_error) for r in holders) and len(holders) == 2
+        assert client._client is first
+        assert client._last_pool_self_heal is None
+    finally:
+        await client.close()
+        server.close()
+        await server.wait_closed()
 
 
 async def test_cooldown_blocks_a_second_swap_until_it_expires(monkeypatch, clock, caplog):
@@ -416,6 +478,31 @@ async def test_close_also_closes_a_replaced_pool_still_draining(monkeypatch, clo
     assert client._retired == {}
     gate.set()
     await asyncio.gather(slow, return_exceptions=True)
+
+
+async def test_swap_attempted_while_close_runs_builds_no_new_pool(monkeypatch, clock):
+    pools = _Pools(_scripted)
+    client = _make_client(monkeypatch, pools)
+    client._self_heal_pool(clock.now)
+    await _settle()
+    old_close_gate = asyncio.Event()
+    live = pools.built[1]
+    real_aclose = live.aclose
+
+    async def slow_aclose():
+        await old_close_gate.wait()
+        await real_aclose()
+
+    live.aclose = slow_aclose
+    closing = asyncio.create_task(client.close())
+    await _settle()
+    assert not closing.done()
+    clock.now += 10_000.0
+    client._self_heal_pool(clock.now)
+    old_close_gate.set()
+    await closing
+    assert len(pools.built) == 2
+    assert all(http.is_closed for http in pools.built)
 
 
 async def test_replaced_pool_is_force_closed_at_the_grace_ceiling(monkeypatch, clock, caplog):

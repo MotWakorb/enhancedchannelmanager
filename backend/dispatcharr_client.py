@@ -629,12 +629,18 @@ _now = time.time
 #
 # Self-heal. Should a pool still end up with every slot stuck (a leak this
 # module does not know about), every request fails with ``PoolTimeout`` and
-# keeps failing. After ``POOL_SELF_HEAL_THRESHOLD`` pool timeouts in a row
-# within ``POOL_SELF_HEAL_WINDOW_SECONDS``, the client builds a fresh httpx
-# client and swaps it in. A success anywhere in between resets the count, so a
-# pool that is merely busy never trips it.
+# keeps failing. After ``POOL_SELF_HEAL_THRESHOLD`` pool timeouts in a row the
+# client builds a fresh httpx client and swaps it in. Any exchange on the live
+# client that ends some other way (a response, a read timeout, a connect
+# error) got a slot and resets the count, so the count only grows while no
+# request is being granted a slot at all. There is no time window: under light
+# traffic a stuck pool yields one ``PoolTimeout`` per pool-timeout period, and
+# a window would keep restarting the count. A pool that is only saturated can
+# still, rarely, reach the threshold when more waiters time out than there are
+# slots before any slow holder finishes; the cooldown bounds that to one extra
+# pool per period, and the WARNING reports the old pool's active connections
+# next to its in-flight requests so the two cases can be told apart.
 POOL_SELF_HEAL_THRESHOLD = 5
-POOL_SELF_HEAL_WINDOW_SECONDS = 60.0
 # At least as long as the retired-client grace below, so at most two pools
 # (the live one and one draining) ever exist at once.
 POOL_SELF_HEAL_COOLDOWN_SECONDS = 300.0
@@ -662,6 +668,22 @@ def _spawn(coro) -> asyncio.Task:
     _BACKGROUND_TASKS.add(task)
     task.add_done_callback(_reap_background_task)
     return task
+
+
+def _active_connection_count(http) -> Optional[int]:
+    """Connections the pool holds as busy, or None when it cannot be read.
+
+    Reads httpcore internals for one log line only; any surprise degrades to
+    None rather than failing the swap.
+    """
+    try:
+        pool = http._transport._pool
+        return sum(
+            1 for connection in pool.connections
+            if not connection.is_idle() and not connection.is_closed()
+        )
+    except Exception:  # noqa: BLE001 - diagnostics must never break the swap
+        return None
 
 
 async def _run_cancel_safe(call: Callable[[], Awaitable[_T]]) -> _T:
@@ -831,8 +853,9 @@ class DispatcharrClient:
         # Retired client -> timer that force-closes it at the grace ceiling.
         self._retired: dict[httpx.AsyncClient, asyncio.TimerHandle] = {}
         self._pool_timeout_streak = 0
-        self._pool_timeout_streak_started = 0.0
         self._last_pool_self_heal: Optional[float] = None
+        # Set by close(): a swap must not build a pool nobody will close.
+        self._closing = False
         http = self._build_http_client()
         self._client = http
         # The client and transport this object built. Self-heal only rebuilds a
@@ -881,9 +904,17 @@ class DispatcharrClient:
         except httpx.PoolTimeout:
             self._note_pool_timeout(http)
             raise
+        except Exception:
+            # Any other failure (read timeout, connect error, ...) came after
+            # the pool granted a slot, so the pool is serving.
+            self._note_slot_granted(http)
+            raise
+        self._note_slot_granted(http)
+        return result
+
+    def _note_slot_granted(self, http: httpx.AsyncClient) -> None:
         if http is self._client:
             self._pool_timeout_streak = 0
-        return result
 
     def _release_lease(self, http: httpx.AsyncClient) -> None:
         remaining = self._leases.get(http, 0) - 1
@@ -899,20 +930,14 @@ class DispatcharrClient:
         # live pool.
         if http is not self._client:
             return
-        now = _monotonic()
-        if (
-            self._pool_timeout_streak == 0
-            or now - self._pool_timeout_streak_started > POOL_SELF_HEAL_WINDOW_SECONDS
-        ):
-            self._pool_timeout_streak = 1
-            self._pool_timeout_streak_started = now
-        else:
-            self._pool_timeout_streak += 1
+        self._pool_timeout_streak += 1
         if self._pool_timeout_streak >= POOL_SELF_HEAL_THRESHOLD:
-            self._self_heal_pool(now)
+            self._self_heal_pool(_monotonic())
 
     def _self_heal_pool(self, now: float) -> None:
         """Swap in a fresh httpx client. Synchronous, so it cannot interleave."""
+        if self._closing:
+            return
         if (
             self._last_pool_self_heal is not None
             and now - self._last_pool_self_heal < POOL_SELF_HEAL_COOLDOWN_SECONDS
@@ -936,10 +961,13 @@ class DispatcharrClient:
         self._retired[old] = loop.call_later(
             RETIRED_CLIENT_GRACE_SECONDS, self._force_close_retired, old
         )
+        active = _active_connection_count(old)
         logger.warning(
             "[DISPATCHARR] Connection pool stopped serving requests (%d pool timeouts in a row); "
-            "replaced it with a fresh pool. %d in-flight request(s) finish on the old pool before it closes.",
-            streak, self._leases.get(old, 0),
+            "replaced it with a fresh pool. Old pool: %s active connection(s), %d in-flight request(s); "
+            "more active connections than in-flight requests means connections leaked. "
+            "In-flight requests finish on the old pool before it closes.",
+            streak, "unknown" if active is None else active, self._leases.get(old, 0),
         )
         if old not in self._leases:
             self._close_retired(old)
@@ -3225,6 +3253,7 @@ class DispatcharrClient:
 
     async def close(self) -> None:
         """Close the HTTP client, and any replaced one still draining."""
+        self._closing = True
         retired = list(self._retired)
         for http in retired:
             self._retired.pop(http).cancel()

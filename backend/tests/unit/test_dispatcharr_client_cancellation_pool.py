@@ -47,6 +47,9 @@ async def _serve(reader, writer):
                     b"Content-Length: 100000\r\n\r\n[" + b" " * 16
                 )
                 await writer.drain()
+                body_started = _BODY_STARTED.get("event")
+                if body_started is not None:
+                    body_started.set()
                 await asyncio.sleep(3600)
             else:
                 writer.write(
@@ -62,6 +65,9 @@ async def _serve(reader, writer):
 
 
 _HANDLERS: set = set()
+# The event the server sets once a stalled body is on the wire, so a test can
+# cancel a request known to be reading its body rather than guessing a delay.
+_BODY_STARTED: dict = {}
 
 
 @asynccontextmanager
@@ -96,8 +102,11 @@ def _active_connections(client: DispatcharrClient) -> int:
 
 async def _cancel_twice(make_call, gap: int) -> None:
     """Start a call, let it reach the stalled body, then cancel it twice."""
+    body_started = _BODY_STARTED["event"] = asyncio.Event()
     task = asyncio.create_task(make_call())
-    await asyncio.sleep(0.03)
+    await asyncio.wait_for(body_started.wait(), timeout=2.0)
+    # Let the client read the headers and the first body bytes.
+    await asyncio.sleep(0.01)
     task.cancel()
     for _ in range(gap):
         await asyncio.sleep(0)
