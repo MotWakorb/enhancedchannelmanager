@@ -9,8 +9,9 @@ also refused by the relay itself, with a readable reason, before FFmpeg reads
 them.
 
 The tests marked "real" run the image's ffprobe/ffmpeg and skip on hosts
-without them. Upstream fetches are served in-process; any address a test body
-names directly is a loopback canary that must never be contacted.
+without them. Upstream fetches are served in-process. Invariant checked
+throughout: FFmpeg receives only relay URLs, so every address a test body
+names is a loopback canary that records zero requests.
 """
 
 import asyncio
@@ -206,7 +207,7 @@ async def test_relay_refuses_dash_and_imf_manifests_with_a_readable_reason(case)
     assert response.status_code == 502
     assert "10.0.0.5" not in response.text
     assert type(failure) is SSRFError
-    assert str(failure) == stream_outbound._MANIFEST_REFUSED
+    assert str(failure) == stream_outbound.RELAY_MANIFEST_REFUSED
     # ECM's own policy, so the stream is not struck for it.
     assert not is_probe_stream_evidence(failure)
 
@@ -528,7 +529,7 @@ async def test_real_probe_refuses_a_dash_manifest_and_fetches_nothing_it_names(
 
     assert hits == []
     assert type(outcome) is SSRFError, repr(outcome)
-    assert str(outcome) == stream_outbound._MANIFEST_REFUSED
+    assert str(outcome) == stream_outbound.RELAY_MANIFEST_REFUSED
 
 
 def _nested(name, base):
@@ -605,8 +606,8 @@ async def test_real_ffmpeg_sampling_never_fetches_what_a_dash_manifest_names(
 @real
 @pytest.mark.asyncio
 async def test_real_probe_of_a_direct_udp_input_never_fetches_over_http(media, monkeypatch):
-    """A direct UDP input carries no relay; a playlist arriving over it must
-    not become HTTP requests from FFmpeg."""
+    """Direct inputs admit only transport containers: a playlist arriving
+    over UDP is refused as a format, and the canary records zero requests."""
     monkeypatch.setattr(stream_outbound, "validate_stream_subprocess_url", lambda _url: None)
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe_socket:
         probe_socket.bind(("127.0.0.1", 0))

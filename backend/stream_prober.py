@@ -110,9 +110,11 @@ PROBE_SEGMENT_NOT_MEDIA = (
     "Provider served a segment that is not the expected media type"
 )
 PROBE_FORMAT_REFUSED = (
-    "Stream format not probed: ECM probes HLS, MPEG-TS and common media "
-    "files, not DASH or IMF (format not on whitelist)"
+    "Stream format not probed: ECM probes HLS, MPEG-TS and common media containers"
 )
+# FFmpeg's message when an input's format is not on RELAY_FORMAT_WHITELIST /
+# DIRECT_FORMAT_WHITELIST (bead 043iy). Also read by the playback probe.
+FFMPEG_FORMAT_REFUSED_RE = re.compile(r"^(?:\[[^\]\n]*\] )?Format not on whitelist '", re.M)
 # (FFmpeg's own message shape, fixed ECM message, exception type). Matched per
 # line, after the context-pointer noise below is removed, so provider text
 # elsewhere in a line cannot select a category. Deterministic: never retried.
@@ -137,8 +139,7 @@ _FFPROBE_DIAGNOSTIC_CATEGORIES = (
         ProbeStreamContentError,
     ),
     (
-        # RELAY_FORMAT_WHITELIST / DIRECT_FORMAT_WHITELIST (bead 043iy).
-        re.compile(r"^(?:\[[^\]\n]*\] )?Format not on whitelist '", re.M),
+        FFMPEG_FORMAT_REFUSED_RE,
         PROBE_FORMAT_REFUSED,
         ProbeRelayPolicyError,
     ),
@@ -337,14 +338,14 @@ HLS_DEADLINE_GRACE_SECONDS = 5.0
 # concat:, subfile:, etc. URLs fed to these invocations come from Dispatcharr stream
 # rows, which an attacker who can write a stream URL could otherwise weaponise for
 # local-file exfiltration or DoS on the ECM host. Matches the whitelist used in
-# backend/ffmpeg_builder/probe.py and backend/routers/stream_preview.py.
+# backend/routers/stream_preview.py.
 #
-# tls and crypto are required internal protocols: HTTPS chains to tls for the TLS
-# handshake, and HLS AES-128-encrypted segments chain to crypto. Without them,
-# ffprobe fails on every HTTPS stream with "Protocol 'tls' not on whitelist"
-# (GH-106). Neither is a URL scheme an attacker can specify directly — they are
-# internal demuxers activated by https:// / hls variants.
-FFPROBE_PROTOCOL_WHITELIST = "http,https,tls,crypto,tcp,udp,rtp,rtmp,pipe"
+# FFPROBE_PROTOCOL_WHITELIST is for direct inputs only, which are UDP, RTP and
+# RTMP (validate_stream_subprocess_url rejects every other direct scheme): RTMP
+# runs over tcp, RTP over udp. HTTP(S) inputs always use the loopback relay and
+# RELAY_PROTOCOL_WHITELIST, where ECM terminates TLS (GH-106) and crypto
+# decrypts AES-128 HLS segments (bead enhancedchannelmanager-043iy).
+FFPROBE_PROTOCOL_WHITELIST = "tcp,udp,rtp,rtmp"
 RELAY_PROTOCOL_WHITELIST = "http,tcp,crypto"
 RESDET_MAX_WIDTH = 4096
 RESDET_MAX_HEIGHT = 2160

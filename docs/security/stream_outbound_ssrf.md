@@ -85,7 +85,8 @@ without giving FFmpeg a provider-network path.
 UDP, RTP, and RTMP remain direct subprocess inputs because they are not HTTP
 redirect protocols. ECM validates their literal or resolved destination under
 the configured LAN policy immediately before every spawn and retry. Other
-direct schemes are rejected.
+direct schemes are rejected. A direct input's protocol allowlist is
+`tcp,udp,rtp,rtmp`, so it has no HTTP, TLS or file access.
 
 ### Accepted media formats
 

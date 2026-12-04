@@ -332,7 +332,7 @@ _HLS_PLAYLIST_REFUSED = "Stream playlist refused: malformed or unrelayable resou
 # delays a stream to read further. RELAY_FORMAT_WHITELIST is the control that
 # keeps FFmpeg from opening either format wherever the element appears.
 _UNPROBED_MANIFEST_RE = re.compile(rb"<(?:[\w.-]+:)?(?:mpd|compositionplaylist)", re.I)
-_MANIFEST_REFUSED = "Stream manifest refused: DASH and IMF manifests are not probed"
+RELAY_MANIFEST_REFUSED = "Stream manifest refused: DASH and IMF manifests are not probed"
 
 
 def _playlist_url(base_url: str, value: str) -> str:
@@ -610,7 +610,7 @@ class _LocalStreamRelay:
             rewritten = self._rewrite_hls(request, body, base_url, url)
             return web.Response(body=rewritten, content_type="application/vnd.apple.mpegurl")
         if _UNPROBED_MANIFEST_RE.search(head.split(b"\0", 1)[0]):
-            raise SSRFError(_MANIFEST_REFUSED)
+            raise SSRFError(RELAY_MANIFEST_REFUSED)
 
         downstream = web.StreamResponse(
             status=response.status_code,

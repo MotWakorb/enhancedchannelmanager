@@ -22,7 +22,8 @@ from stream_user_agent import StreamUserAgentError, StreamUserAgentResolver
 
 logger = logging.getLogger(__name__)
 
-FFMPEG_PROTOCOL_WHITELIST = "http,https,tls,crypto,tcp,udp,rtp,rtmp,pipe"
+# Direct UDP/RTP/RTMP inputs only; HTTP(S) uses the relay (see stream_prober).
+FFMPEG_PROTOCOL_WHITELIST = "tcp,udp,rtp,rtmp"
 RELAY_PROTOCOL_WHITELIST = "http,tcp,crypto"
 PREVIEW_SCHEME_DOWNGRADE = SchemeDowngrade.ALLOW_STREAM_PREVIEW
 # Bound provider startup/stalls without limiting total viewing time.

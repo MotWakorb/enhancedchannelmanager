@@ -1120,7 +1120,7 @@ def native_metadata():
         "resdet_pixel_max": PIXEL_MAX,
         "security_runtime_packages": security_runtime_packages(),
         "scope": "Behavioral compatibility, not a CVE clearance; only this running architecture tested.",
-        "baseline_gap": "Raw DASH only: existing ECM relay does not rewrite MPD resources; not a migration regression.",
+        "baseline_gap": "DASH/IMF manifests are not probed by ECM (input policy).",
     }
 
 
