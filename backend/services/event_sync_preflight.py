@@ -104,6 +104,27 @@ def resolve_effective_master_group_id(
     return source_to_target.get(master_group_id, master_group_id)
 
 
+def native_source_group_ids(all_settings: dict, master_group_id: int) -> list[int]:
+    """Stream groups whose owner-account streams are native auto-sync attachments.
+
+    Dispatcharr auto-sync attaches a stream from the auto-synced M3U group to
+    the channel it creates. A Channel Group Override moves the CHANNELS, never
+    a stream's own group, and the rule may name either side of the override
+    (the auto-synced source, or the target its channels land in). So the
+    native set is the configured master group, its effective channel group,
+    and every override source pointing into either. Over-protecting a group
+    only preserves a stream. Raises ``ValueError`` when the identity is
+    unavailable, so callers fail closed.
+    """
+    if (type(master_group_id) is not int or master_group_id <= 0
+            or not isinstance(all_settings, dict)):
+        raise ValueError("master group identity unavailable")
+    _target_to_source, source_to_target = _build_override_maps(all_settings)
+    family = {master_group_id, source_to_target.get(master_group_id, master_group_id)}
+    sources = {gid for gid, target in source_to_target.items() if target in family}
+    return sorted(family | sources)
+
+
 def _failure(
     *, group_id: int, role: str, check: str, expected: str, got: str,
     message: str, conflicting_rule: str | None = None,

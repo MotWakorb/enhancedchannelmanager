@@ -29,10 +29,19 @@ including when no replacement matches.
 
 Only confirmed attachments owned by the current rule's creation identity are
 eligible. The channel UUID and stream account must still agree with the journal.
-The channel must be native auto-created with a known `auto_created_by` account,
-and the stream must belong to a different account. Every same-account stream is
-protected, not merely the first stream. `source_stream`, order and names are
-not native-parent authority. Existing matching criteria still decide staleness.
+The channel must be native auto-created with a known `auto_created_by` account.
+Streams that Dispatcharr auto-sync placed on the channel are never detached,
+even when the journal also records an attachment: these are streams from the
+`auto_created_by` account that come from the master's auto-synced group. With a
+[Channel Group Override](#using-a-dispatcharr-channel-group-override), the
+auto-synced source group and the override target group are both treated as the
+master's group, whichever one the rule names. Every such stream is protected,
+not merely the first one (`same_account_protected`). A stream from the same
+account but from a secondary group is an ordinary Event Sync attachment: it is
+detached on the same ownership proof as a stream from any other provider. If
+the stream's group cannot be read, a same-account stream is kept
+(`stream_group_unknown`). `source_stream`, order and names are not
+native-parent authority. Existing matching criteria still decide staleness.
 
 Manual/preexisting attachments, other-rule attachments, missing or expired
 ownership history, malformed identities, failed dependencies and incomplete
