@@ -266,7 +266,7 @@ failed-start count.
 #### Stalled streams
 
 Some providers send a burst of buffered video when a client connects and then
-nothing more. The probe notices when data stops arriving for 3 seconds or
+nothing more. The probe notices when video stops arriving for 3 seconds or
 more, after a player would have run out of video, during its bitrate sample
 and sets the **Stalled** flag; the rule and its
 limits are in [Stalled streams](maintenance.md#stalled-streams). Unlike

@@ -176,15 +176,20 @@ without one:
   stored value against your threshold, whether it was measured or came
   from metadata.
 - A transport stream whose sample carried timestamps but less than 5
-  seconds of media, and that also burst or stalled, stores no bitrate at
-  all: not ffprobe's metadata and not an earlier measurement. ffprobe
+  seconds of media, and that also burst, stalled or arrived slowly, stores
+  no bitrate at all: not ffprobe's metadata and not an earlier measurement. ffprobe
   reads the same short burst, so its figure can be far too high (one
   report: about 72 Mbps for a stream that sent a 14.5 MB burst and then
   nothing). Such a stream sorts with the other unmeasured streams, at the
   bottom of them, and matches no Bitrate points rule. A burst means that
   at some point the video received was at least twice the time passed
   since the first video arrived (once at least 1 second had arrived).
-- A short sample with neither a burst nor a stall, typically a healthy
+  Arriving slowly means that by the end of the sample the video received
+  covered less than half the time passed since the first video arrived,
+  and was at least 3 seconds behind. A slow stream is not marked
+  stalled, but it stays unmeasured rather than ranking on a figure the
+  sample could not check.
+- A short sample with no burst, stall or slow arrival, typically a healthy
   stream whose first byte came late, keeps the stream's previous
   media-time measurement. Without one, ffprobe's metadata is stored as
   before.
@@ -223,13 +228,17 @@ used to report such a stream as healthy, and Smart Sort could put it
 first in its channel. Anyone tuning in got a few seconds of video and
 then a stall.
 
-During the bitrate sample ECM times the gaps between the data it receives
+During the bitrate sample ECM times the gaps between the video it receives
 against the video it has received so far. The stream is marked
-**stalled** when, at some point in the sample, nothing arrived for at
+**stalled** when, at some point in the sample, no video arrived for at
 least 3 seconds while a player that started with the first video would
 already have shown everything it had. In other words, a player would
 have been frozen for 3 seconds or more. A player that buffers a second
-or two before it starts would still have frozen.
+or two before it starts would still have frozen. Only video counts:
+padding (null packets), repeated stream tables or audio on its own keep a
+connection busy but give a player no picture, so a restreamer whose source
+died, or an encoder whose picture froze while its sound plays on, is
+still marked stalled.
 
 The check looks for silence, not for slow delivery, so these are not
 marked stalled:
@@ -243,9 +252,15 @@ marked stalled:
   apart: the burst keeps playback ahead of the gaps,
 - a gap shorter than 3 seconds,
 - time when ECM itself was too busy to read: ECM measures how long it was
-  held up and does not count that time as silence, and
+  held up and does not count that time as silence,
 - video at under 1 frame per second (for example a radio stream with a
-  still picture): each frame counts as shown until the next one is due.
+  still picture): each frame counts as shown until the next one is due,
+  and
+- a stream that sends one video frame and then nothing: one frame says
+  nothing about how long it is meant to be shown, so ECM does not judge
+  it.
+
+These exceptions all lean toward not marking a stream stalled.
 
 A stalled stream still probes as successful; its other details are kept.
 The flag and badge are always recorded. Smart Sort moves the stream down
@@ -355,9 +370,9 @@ What a successful probe does to the stored bitrates:
   or fMP4 HLS stream): both bitrates are replaced with ffprobe's
   metadata, or left empty if there is none. A previous measurement is
   not kept.
-- **Timestamps, but under 5 seconds of media:** with a burst or a stall,
-  both bitrates are left empty (not ffprobe's figure, not a previous
-  measurement). With neither, a previous media-time measurement is kept;
+- **Timestamps, but under 5 seconds of media:** with a burst, a stall or
+  slow arrival, both bitrates are left empty (not ffprobe's figure, not a
+  previous measurement). With none of them, a previous media-time measurement is kept;
   without one, ffprobe's metadata is stored. The new
   `download_throughput_bps` is recorded either way.
 - **The bitrate request itself failed** (for example, a provider that

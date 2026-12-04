@@ -89,6 +89,10 @@ class BitrateSample:
     would have had nothing left to show (rule in ``stream_prober``).
     ``burst`` is True when media arrived far faster than real time at some
     point (``BURST_REALTIME_FACTOR``): ffprobe's metadata read a burst.
+    ``slow`` is True when, by the end of the sample, the video received
+    covered under half the wall seconds since the first video data (bead
+    q8gcm): not a stall, but a short sample from such a provider stores no
+    bitrate either.
     """
 
     video_bps: int | None = None
@@ -98,6 +102,7 @@ class BitrateSample:
     short_media: bool = False
     stalled: bool = False
     burst: bool = False
+    slow: bool = False
 
 
 @dataclass
@@ -189,6 +194,15 @@ class TsMediaBitrateEstimator:
         if not self._last_step_ticks:
             return 0.0
         return (self._playback_ticks + self._last_step_ticks) / PTS_CLOCK_HZ
+
+    @property
+    def video_bytes(self) -> int:
+        """Video elementary-stream payload bytes seen so far (first video PID only).
+
+        Null packets, PSI and audio do not move it, so the stall check can
+        tell video still arriving from a connection kept alive without it.
+        """
+        return self._video_bytes
 
     @property
     def segment_count(self) -> int:
