@@ -50,7 +50,7 @@ from bandwidth_tracker import BandwidthTracker
 from database import get_session
 from log_utils import redact_exception
 from models import StreamStats
-from security.stream_outbound import validated_subprocess_input
+from security.stream_outbound import RELAY_FORMAT_WHITELIST, validated_subprocess_input
 from stream_prober import (
     PROBE_SCHEME_DOWNGRADE,
     RELAY_PROTOCOL_WHITELIST,
@@ -728,6 +728,7 @@ class PlaybackProbeTask(TaskScheduler):
                 "-nostats",
                 "-loglevel", "warning",
                 "-protocol_whitelist", RELAY_PROTOCOL_WHITELIST,
+                "-format_whitelist", RELAY_FORMAT_WHITELIST,
                 "-timeout", "15000000",
                 "-reconnect", "1",
                 "-reconnect_streamed", "1",

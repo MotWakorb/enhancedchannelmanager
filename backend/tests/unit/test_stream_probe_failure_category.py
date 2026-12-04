@@ -24,6 +24,7 @@ import stream_prober
 from security.stream_outbound import ValidatedSubprocessInput
 from stream_prober import (
     OPERATOR_SAFE_EXCEPTION_TYPES,
+    PROBE_FORMAT_REFUSED,
     PROBE_NON_STREAM_EVIDENCE_ERRORS,
     PROBE_PROTOCOL_REFUSED,
     PROBE_SEGMENT_NOT_MEDIA,
@@ -203,6 +204,7 @@ def test_every_relay_policy_message_is_fixed_text():
         (PROBE_PROTOCOL_REFUSED, ProbeRelayPolicyError),
         (PROBE_SEGMENT_TYPE_REFUSED, ProbeRelayPolicyError),
         (PROBE_SEGMENT_NOT_MEDIA, ProbeStreamContentError),
+        (PROBE_FORMAT_REFUSED, ProbeRelayPolicyError),
     }
 
 

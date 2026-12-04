@@ -19,6 +19,7 @@ import httpx
 import pytest
 
 from models import StreamStats
+from security.stream_outbound import RELAY_FORMAT_WHITELIST
 from stream_prober import StreamProber
 from tasks import playback_probe
 from tasks.playback_probe import PlaybackProbeTask, parse_ffmpeg_stderr
@@ -1195,6 +1196,8 @@ class TestTransport:
                      "-reconnect_at_eof", "-reconnect_delay_max"):
             assert flag in argv
         assert argv[argv.index("-i") + 1] == _FakeRelayInput.argument
+        assert argv[argv.index("-format_whitelist") + 1] == RELAY_FORMAT_WHITELIST
+        assert argv.index("-format_whitelist") < argv.index("-i")
 
     @pytest.mark.parametrize("url", [
         "udp://239.0.0.1:1234", "rtmp://provider.example/live/101", "rtp://239.0.0.2:5004",

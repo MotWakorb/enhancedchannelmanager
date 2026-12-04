@@ -87,6 +87,32 @@ redirect protocols. ECM validates their literal or resolved destination under
 the configured LAN policy immediately before every spawn and retry. Other
 direct schemes are rejected.
 
+### Accepted media formats
+
+Every FFmpeg and ffprobe input also carries an FFmpeg format whitelist, so
+FFmpeg reads only the media formats ECM measures. A relayed HTTP input may be
+HLS, MPEG-TS, MP4 or fragmented MP4, Matroska, FLV, AVI, MPEG program stream,
+Ogg, or raw AAC, AC-3, E-AC-3 or MP3, with WebVTT subtitle segments. FFmpeg
+applies the list to the demuxers HLS opens for segments and renditions as
+well. A direct UDP, RTP or RTMP input may be MPEG-TS, RTP or FLV. Formats whose
+demuxers open further resources named inside the input, such as DASH, IMF,
+concat scripts and SDP descriptions, are on neither list.
+
+The relay also refuses a DASH or IMF manifest before FFmpeg reads it, with a
+readable reason. FFmpeg recognises both from text before the first NUL byte;
+the relay checks that text for either manifest's root element within the
+bytes it already reads to recognise a playlist (the first chunk of the body),
+so streaming is never delayed. A manifest whose root element comes later is
+still refused by the format whitelist.
+
+Both refusals have a fixed, readable reason: `Stream manifest refused: DASH and
+IMF manifests are not probed` from the relay, and `Stream format not probed`
+when FFmpeg refuses a format. They are ECM's input policy, not evidence about
+the stream: the probe is saved as `error` and adds no strike. The whitelists,
+the refusal, every accepted HTTP shape and direct UDP and RTP MPEG-TS are
+exercised with the image's real ffprobe and ffmpeg by
+`backend/tests/unit/test_stream_probe_input_formats.py`.
+
 ### Probe startup budgets and optional sampling
 
 Metadata and resdet relay acquisition have a wall-clock startup deadline equal

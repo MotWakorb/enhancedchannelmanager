@@ -245,6 +245,22 @@ async def stream_request(
             return
 
 
+# FFmpeg's -format_whitelist for subprocess inputs (bead
+# enhancedchannelmanager-043iy). FFmpeg picks a demuxer from what an input
+# looks like and applies this list to it and to every demuxer it opens inside
+# the input (HLS segments, renditions and init sections). Each listed demuxer
+# reads only the bytes it is given. Demuxers that open further resources the
+# input names (dash, imf, concat, sdp, rtsp, image2, ...) are not listed.
+RELAY_FORMAT_WHITELIST = ",".join((
+    # HLS, and its segments: MPEG-TS, fMP4, packed audio, WebVTT subtitles.
+    "hls", "mpegts", "mov", "aac", "ac3", "eac3", "mp3", "webvtt",
+    # Other media files served directly over HTTP.
+    "matroska", "flv", "live_flv", "avi", "mpeg", "ogg",
+))
+# Direct inputs have no relay: MPEG-TS over UDP, RTP, and FLV over RTMP.
+DIRECT_FORMAT_WHITELIST = "mpegts,rtp,flv,live_flv"
+
+
 @dataclass(frozen=True)
 class ValidatedSubprocessInput:
     """A subprocess input that cannot perform its own HTTP request."""
@@ -309,6 +325,14 @@ _FFMPEG_SPACE = " \t\n\x0b\x0c\r"
 _NON_ASCII_RE = re.compile(r"[\x80-\xff]")
 _HLS_SUBTITLE_SEGMENT_SUFFIX = ".vtt"
 _HLS_PLAYLIST_REFUSED = "Stream playlist refused: malformed or unrelayable resource reference"
+# DASH (MPD) and IMF (CPL) manifests are refused before FFmpeg reads them.
+# FFmpeg's probes for both look for these root elements in the text before the
+# first NUL byte; the relay checks that text within the bytes it has already
+# read to sniff for a playlist, ignoring case and namespace prefix, and never
+# delays a stream to read further. RELAY_FORMAT_WHITELIST is the control that
+# keeps FFmpeg from opening either format wherever the element appears.
+_UNPROBED_MANIFEST_RE = re.compile(rb"<(?:[\w.-]+:)?(?:mpd|compositionplaylist)", re.I)
+_MANIFEST_REFUSED = "Stream manifest refused: DASH and IMF manifests are not probed"
 
 
 def _playlist_url(base_url: str, value: str) -> str:
@@ -585,6 +609,8 @@ class _LocalStreamRelay:
             base_url = str(response.extensions.get("ssrf_logical_url", url))
             rewritten = self._rewrite_hls(request, body, base_url, url)
             return web.Response(body=rewritten, content_type="application/vnd.apple.mpegurl")
+        if _UNPROBED_MANIFEST_RE.search(head.split(b"\0", 1)[0]):
+            raise SSRFError(_MANIFEST_REFUSED)
 
         downstream = web.StreamResponse(
             status=response.status_code,

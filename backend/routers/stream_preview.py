@@ -13,6 +13,8 @@ from config import get_settings
 from dispatcharr_client import get_client
 from security.ssrf import DNSResolutionError, SSRFError, SchemeDowngrade
 from security.stream_outbound import (
+    DIRECT_FORMAT_WHITELIST,
+    RELAY_FORMAT_WHITELIST,
     stream_request,
     validated_subprocess_input,
 )
@@ -143,6 +145,7 @@ async def _preview_response(url, mode, headers, *, provider_media=False):
             command = [
                 "ffmpeg", "-hide_banner", "-loglevel", "error",
                 "-protocol_whitelist", RELAY_PROTOCOL_WHITELIST if upstream.is_http_relay else FFMPEG_PROTOCOL_WHITELIST,
+                "-format_whitelist", RELAY_FORMAT_WHITELIST if upstream.is_http_relay else DIRECT_FORMAT_WHITELIST,
                 "-fflags", "+genpts+discardcorrupt", "-analyzeduration", "2000000",
                 "-probesize", "2000000", "-i", upstream.argument, "-c:v", "copy",
             ]
