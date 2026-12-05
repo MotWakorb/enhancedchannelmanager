@@ -50,10 +50,9 @@ class TestRollbackOutputNamesFields:
         text = result[0][0].text
 
         assert "1 field(s) were restored over a change made after the run" in text
-        assert "CNN (#3): tvg_id was 'mine.tvg'" in text
-        assert "restored to 'old.tvg'" in text
-        assert "1 field(s) could not be restored" in text
-        assert "BBC (#4): logo not restored to 5; the channel no longer exists" in text
+        assert "CNN (#3): TVG-ID was 'mine.tvg'; restored to 'old.tvg'" in text
+        assert "1 field(s) were not restored" in text
+        assert "BBC (#4): logo (logo #5 before the run): the channel no longer exists in Dispatcharr" in text
 
     @pytest.mark.asyncio
     async def test_no_field_lines_when_both_lists_are_empty(self):
@@ -67,6 +66,38 @@ class TestRollbackOutputNamesFields:
             result = await mcp.call_tool("rollback_channel_pipeline", {"execution_id": 7})
         text = result[0][0].text
         assert "field(s)" not in text
+
+
+class TestFieldWording:
+    """Shared with the UI (hjtln.30 UX review): ids read as "EPG #17", a
+    refusal is said in operator words, and a refusal is not jargon."""
+
+    @pytest.mark.asyncio
+    async def test_ids_are_prefixed_and_a_refusal_is_plainly_worded(self):
+        mcp = _mcp()
+        client = AsyncMock()
+        client.call_endpoint.return_value = {
+            "success": True, "entities_removed": 0, "entities_restored": 1,
+            "overwritten_field_changes": [{
+                "channelId": 3, "channelName": "CNN", "field": "epg_data_id",
+                "replacedValue": 17, "restoredValue": 4, "runValue": 88,
+                "reason": "changed_since_run",
+            }],
+            "skipped_field_restores": [{
+                "channelId": 4, "channelName": "BBC", "field": "stream_profile_id",
+                "previousValue": 2, "reason": "rejected", "statusCode": 400,
+            }],
+        }
+        with patch("tools.channel_pipeline.get_ecm_client", return_value=client):
+            result = await mcp.call_tool("rollback_channel_pipeline", {"execution_id": 7})
+        text = result[0][0].text
+
+        assert "CNN (#3): EPG was EPG #17; restored to EPG #4 (the run had set EPG #88)" in text
+        assert (
+            "BBC (#4): stream profile (stream profile #2 before the run): "
+            "Dispatcharr would not accept this value (HTTP 400)"
+        ) in text
+        assert "refused the write" not in text
 
 
 class TestRollbackPreviewTool:
@@ -91,7 +122,7 @@ class TestRollbackPreviewTool:
         assert client.call_endpoint.await_args.kwargs["path_args"] == {"execution_id": 7}
         assert "Nothing was changed" in text
         assert "1 field(s) would be restored over a change made after the run" in text
-        assert "CNN (#3): tvg_id is now 'mine.tvg'" in text
+        assert "CNN (#3): TVG-ID is now 'mine.tvg'; it would be restored to 'old.tvg'" in text
         assert "1 field(s) cannot be restored" in text
 
     @pytest.mark.asyncio

@@ -277,24 +277,30 @@ def _describe_stream_not_restored(item: dict) -> str:
     return f"{label}: {stream} could not be written back to the channel"
 
 
-#: How each channel field a rollback restores is named (bead hjtln.30).
+#: How each channel field a rollback restores is named (bead hjtln.30); the
+#: same names and value wording as the UI.
 _ROLLBACK_FIELD_LABELS = {
     "logo_id": "logo",
-    "logo_url": "logo URL",
-    "tvg_id": "tvg_id",
+    "tvg_id": "TVG-ID",
     "epg_data_id": "EPG",
     "stream_profile_id": "stream profile",
 }
+
+#: Fields whose values are Dispatcharr ids, shown as "<label> #<id>".
+_ROLLBACK_ID_FIELDS = frozenset({"logo_id", "epg_data_id", "stream_profile_id"})
 
 
 def _rollback_field_label(field_name) -> str:
     return _ROLLBACK_FIELD_LABELS.get(field_name, str(field_name))
 
 
-def _rollback_value_text(value) -> str:
-    """A field value as a person reads it: strings quoted, None as none."""
-    if value is None:
+def _rollback_value_text(field_name, value) -> str:
+    """A field value as a person reads it: an id as "EPG #17", a string
+    quoted, an empty value as none."""
+    if value is None or value == "":
         return "none"
+    if field_name in _ROLLBACK_ID_FIELDS and isinstance(value, (int, str)) and not isinstance(value, bool):
+        return f"{_rollback_field_label(field_name)} #{value}"
     if isinstance(value, str):
         return repr(value)
     return str(value)
@@ -305,40 +311,50 @@ def _describe_overwritten_field(item: dict, preview: bool = False) -> str:
     hjtln.30). ``preview`` words it as what the rollback would do."""
     name = item.get("channelName") or f"Channel {item.get('channelId')}"
     label = f"{name} (#{item.get('channelId')})"
-    field_label = _rollback_field_label(item.get("field"))
-    restored = _rollback_value_text(item.get("restoredValue"))
+    field_name = item.get("field")
+    field_label = _rollback_field_label(field_name)
+    restored = _rollback_value_text(field_name, item.get("restoredValue"))
     if item.get("reason") == "unread":
         verb = "would be restored" if preview else "was restored"
         return (
             f"{label}: {field_label} {verb} to {restored} without checking its "
             f"current value; the channel could not be read"
         )
-    replaced = _rollback_value_text(item.get("replacedValue"))
+    replaced = _rollback_value_text(field_name, item.get("replacedValue"))
     if preview:
         line = f"{label}: {field_label} is now {replaced}; it would be restored to {restored}"
     else:
         line = f"{label}: {field_label} was {replaced}; restored to {restored}"
     if item.get("reason") == "no_baseline":
-        line += " (the run did not record what it wrote, so this may be the run's own value)"
+        line += " (the run did not record what it set, so this may be the run's own value)"
     elif "runValue" in item:
-        line += f" (the run had set {_rollback_value_text(item.get('runValue'))})"
+        line += f" (the run had set {_rollback_value_text(field_name, item.get('runValue'))})"
     return line
 
 
 def _describe_skipped_field(item: dict) -> str:
-    """One line for a field a rollback could not restore (bead hjtln.30)."""
+    """One line for a field a rollback did not (or cannot) restore, and why
+    (bead hjtln.30; same reasons as the UI)."""
     name = item.get("channelName") or f"Channel {item.get('channelId')}"
     label = f"{name} (#{item.get('channelId')})"
-    field_label = _rollback_field_label(item.get("field"))
-    if item.get("reason") == "no_previous_value":
-        return f"{label}: {field_label} not restored; its value before the run was not recorded"
-    previous = _rollback_value_text(item.get("previousValue"))
-    head = f"{label}: {field_label} not restored to {previous}"
-    if item.get("reason") == "channel_deleted":
-        return f"{head}; the channel no longer exists in Dispatcharr"
-    if item.get("reason") == "rejected":
-        return f"{head}; Dispatcharr refused the write (HTTP {item.get('statusCode')})"
-    return f"{head}; the write failed (retry the rollback)"
+    field_name = item.get("field")
+    field_label = _rollback_field_label(field_name)
+    if "previousValue" in item:
+        before = _rollback_value_text(field_name, item.get("previousValue"))
+        head = f"{label}: {field_label} ({before} before the run)"
+    else:
+        head = f"{label}: {field_label}"
+    reason = item.get("reason")
+    if reason == "no_previous_value":
+        return f"{head}: its value before the run was not recorded"
+    if reason == "channel_deleted":
+        return f"{head}: the channel no longer exists in Dispatcharr"
+    if reason == "rejected":
+        return (
+            f"{head}: Dispatcharr would not accept this value "
+            f"(HTTP {item.get('statusCode')})"
+        )
+    return f"{head}: the change could not be saved; call rollback_channel_pipeline again to retry"
 
 
 #: streams_not_restored reasons for a stream the run ADDED (bead hjtln.17).
@@ -1774,7 +1790,7 @@ def register(mcp: FastMCP):
                 if isinstance(result, dict) else []
             )
             if skipped_fields:
-                msg += f"\n{len(skipped_fields)} field(s) could not be restored:"
+                msg += f"\n{len(skipped_fields)} field(s) were not restored:"
                 for item in skipped_fields:
                     msg += "\n  - " + _describe_skipped_field(item)
             # Bead hjtln.9: a stream the run removed that could not be put
