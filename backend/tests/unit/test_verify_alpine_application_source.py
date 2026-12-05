@@ -108,7 +108,7 @@ def test_real_recorded_application_map_retains_date_and_container_adaptations(
     manifest = verifier.load_manifest(
         ROOT / "docker/alpine-native/application-source.json"
     )
-    assert len(manifest["files"]) == 1186
+    assert len(manifest["files"]) == 1187
     assert (
         manifest["baseline_application_commit"]
         == "06cc4bf5a1b9eb1f6ef29f617513d237cda2f531"
@@ -379,6 +379,79 @@ BACKUP_LOGO_COLLISION_CHANGED_FILES = frozenset(
 )
 
 
+EVENT_SYNC_PIN_DETACH_ADDED_FILES = frozenset(
+    {
+        "frontend/src/App.reconcileDropNotice.test.tsx",
+    }
+)
+
+EVENT_SYNC_PIN_DETACH_CHANGED_FILES = frozenset(
+    {
+        *VERSION_TOUCHPOINTS,
+        "backend/channel_pipeline_engine.py",
+        "backend/channel_pipeline_schema.py",
+        "backend/routers/channel_pipeline.py",
+        "backend/services/event_sync_cleanup.py",
+        "backend/services/event_sync_preflight.py",
+        "backend/stream_prober.py",
+        "frontend/src/App.createProfileSelection.test.tsx",
+        "frontend/src/App.tsx",
+        "frontend/src/components/StreamsPane.tsx",
+        "frontend/src/components/channelPipeline/EventSyncRuleEditor.test.tsx",
+        "frontend/src/components/channelPipeline/EventSyncRuleEditor.tsx",
+        "frontend/src/types/eventSync.ts",
+        "mcp-server/tools/channel_pipeline.py",
+    }
+)
+
+
+def _before_event_sync_pin_detach(manifest):
+    key = "event_sync_pin_detach_update"
+    update = manifest[key]
+    assert update["base_commit"] == "6c3f3f66bff180f92967fdc499de7b39cbe0e52b"
+    assert update["beads"] == [
+        "enhancedchannelmanager-c48tm",
+        "enhancedchannelmanager-g73sm",
+        "enhancedchannelmanager-q0iva",
+        "enhancedchannelmanager-tmviz",
+        "enhancedchannelmanager-xvame",
+    ]
+    assert update["version"] == "0.18.2-0161"
+    assert update["previous_manifest_sha256"] == (
+        "4e21299c39b2e16ff1bdf93d5b428b4c3d3283cd3bce3cccb06656759c828965"
+    )
+    assert set(update["added_files"]) == EVENT_SYNC_PIN_DETACH_ADDED_FILES
+    assert set(update["changed_files"]) == EVENT_SYNC_PIN_DETACH_CHANGED_FILES
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        if row["path"] in update["added_files"]:
+            continue
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1186
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_event_sync_pin_detach_update_preserves_exact_prior_manifest(verifier):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_event_sync_pin_detach(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert (
+        result["event_sync_pin_detach_update"]
+        == manifest["event_sync_pin_detach_update"]
+    )
+
+
 STALL_BITRATE_PICKER_ADDED_FILES = frozenset(
     {
         "frontend/src/hooks/useOwnedDialog.test.tsx",
@@ -408,6 +481,7 @@ STALL_BITRATE_PICKER_CHANGED_FILES = frozenset(
 
 
 def _before_stall_bitrate_picker(manifest):
+    manifest = _before_event_sync_pin_detach(manifest)
     key = "stall_bitrate_picker_update"
     update = manifest[key]
     assert update["base_commit"] == "02c581851eb0a94f09519e1f322e3c5140b88121"
