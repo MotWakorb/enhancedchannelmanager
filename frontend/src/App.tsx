@@ -2678,9 +2678,13 @@ function App() {
         const increment = hasDecimal ? 0.1 : 1;
 
         let channelIndex = 0;
-        // Omitted means the defaults; an explicit `[]` means no profiles.
-        // Either way an intent is staged, so an empty one disables every profile.
-        const bulkProfileIntent = profileIntentFor(profileIds ?? defaultChannelProfileIds, !!profileIds?.length);
+        // Same resolution as manual create: omitted means the defaults, and
+        // omitted with no configured defaults stages no intent, leaving
+        // membership to Dispatcharr. An explicit `[]` is an intent to disable
+        // every profile (bead enhancedchannelmanager-xvame).
+        const bulkProfileIntent = profileIds !== undefined
+          ? profileIntentFor(profileIds, profileIds.length > 0)
+          : defaultChannelProfileIds.length > 0 ? profileIntentFor(defaultChannelProfileIds) : undefined;
         for (const [_groupingKey, { normalizedName, streams: groupedStreams }] of sortedEntries) {
           // Calculate channel number with proper decimal handling
           const rawChannelNumber = startingNumber + channelIndex * increment;

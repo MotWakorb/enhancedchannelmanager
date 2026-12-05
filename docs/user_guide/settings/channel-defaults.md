@@ -42,6 +42,8 @@ operation.
 
 **Result:** Channels created afterward are automatically added to the
 checked profiles, without a separate assignment step.
+With no profile checked, ECM leaves a new channel's profile visibility
+to Dispatcharr, unless you pick profiles in the create dialog.
 
 ### Tune EPG auto-match confidence
 
