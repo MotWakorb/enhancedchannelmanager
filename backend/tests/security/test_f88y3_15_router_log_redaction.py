@@ -236,7 +236,7 @@ async def test_health_dispatcharr_ping_failure_log_is_scrubbed(caplog):
 
     client = MagicMock()
     client.base_url = "http://dispatcharr-f88y3-15.invalid:9191"
-    client._client.get = AsyncMock(side_effect=_error())
+    client.ping = AsyncMock(side_effect=_error())
     with patch("routers.health.get_settings", return_value=MagicMock(url=client.base_url)), \
             patch("routers.health.get_client", return_value=client), \
             caplog.at_level("DEBUG", logger="routers.health"):

@@ -8,9 +8,10 @@ import secrets
 import time
 from datetime import timezone
 from email.utils import parsedate_to_datetime
+import anyio
 import httpx
 import logging
-from typing import Optional
+from typing import Awaitable, Callable, Optional, TypeVar
 from config import get_settings, DispatcharrSettings
 from concurrency import run_cpu_bound
 from log_utils import redact_exception, redact_exception_text
@@ -611,6 +612,152 @@ _sleep = asyncio.sleep
 _now = time.time
 
 
+# Connection-pool safety (enhancedchannelmanager-xc5l9, GH #1074).
+#
+# Cancellation leak. httpcore 1.0.x releases a connection inside an anyio
+# shielded scope, but that shield only stops anyio's own cancellation. A plain
+# asyncio cancellation (``asyncio.wait_for``, ``asyncio.timeout``,
+# ``Task.cancel()``) that lands while httpcore is releasing a connection
+# interrupts the release half-way: the connection stays marked active, nothing
+# ever frees it, and its pool slot is gone until the process restarts. ECM
+# cancels Dispatcharr calls that way on purpose (probe admission nests
+# ``asyncio.timeout`` around ``asyncio.wait_for``, the request-timeout
+# middleware, the readiness ping), so a burst of cancellations drains the pool.
+# ``_run_cancel_safe`` runs every HTTP exchange in its own task under an anyio
+# cancel scope and turns the caller's cancellation into a cancel of that scope,
+# which httpcore's shield does respect.
+#
+# Self-heal. Should a pool still end up with every slot stuck (a leak this
+# module does not know about), every request fails with ``PoolTimeout`` and
+# keeps failing. After ``POOL_SELF_HEAL_THRESHOLD`` pool timeouts in a row the
+# client builds a fresh httpx client and swaps it in. Any exchange on the live
+# client that ends some other way (a response, a read timeout, a connect
+# error) got a slot and resets the count, so the count only grows while no
+# request is being granted a slot at all. There is no time window: under light
+# traffic a stuck pool yields one ``PoolTimeout`` per pool-timeout period, and
+# a window would keep restarting the count. A pool that is only saturated can
+# still, rarely, reach the threshold: when ``POOL_SELF_HEAL_THRESHOLD``
+# requests in a row give up waiting before any request holding a connection
+# finishes (the number of connections does not matter). The cooldown bounds
+# that to one extra pool per period, and the WARNING reports the old pool's
+# active connections next to the requests holding one, so a leak (more active
+# connections than holders) can be told apart from saturation.
+POOL_SELF_HEAL_THRESHOLD = 5
+# At least as long as the retired-client grace below, so at most two pools
+# (the live one and one draining) ever exist at once.
+POOL_SELF_HEAL_COOLDOWN_SECONDS = 300.0
+# A retired client closes as soon as its last in-flight request finishes. This
+# ceiling only matters for a request with no timeout at all: every bounded
+# request (30s default, 120s EPG grid) ends well before it.
+RETIRED_CLIENT_GRACE_SECONDS = 180.0
+_monotonic = time.monotonic
+
+_T = TypeVar("_T")
+# Strong references to the helper tasks below; asyncio keeps only weak ones.
+_BACKGROUND_TASKS: set[asyncio.Task] = set()
+
+
+def _reap_background_task(task: asyncio.Task) -> None:
+    _BACKGROUND_TASKS.discard(task)
+    # Retrieve the outcome so a request whose caller was cancelled away does
+    # not log "exception was never retrieved".
+    if not task.cancelled():
+        task.exception()
+
+
+def _spawn(coro) -> asyncio.Task:
+    task = asyncio.ensure_future(coro)
+    _BACKGROUND_TASKS.add(task)
+    task.add_done_callback(_reap_background_task)
+    return task
+
+
+def _pool_occupancy(http) -> Optional[tuple[int, int]]:
+    """``(active connections, queued requests)`` of a pool, or None.
+
+    Reads httpcore internals for one log line only; any surprise degrades to
+    None rather than failing the swap.
+    """
+    try:
+        pool = http._transport._pool
+        active = sum(
+            1 for connection in pool.connections
+            if not connection.is_idle() and not connection.is_closed()
+        )
+        queued = sum(1 for request in pool._requests if request.is_queued())
+        return active, queued
+    except Exception:  # noqa: BLE001 - diagnostics must never break the swap
+        return None
+
+
+def _prune_orphaned_connections(http) -> int:
+    """Free pool slots held by connections nobody will ever use. Synchronous.
+
+    httpcore 1.0.9 creates a connection for a queued request and assigns it
+    before that request has run. If the request is cancelled in that gap, the
+    connection is left never-connected (``_connection is None``) and not
+    failed, a state in which httpcore treats it as neither idle, closed,
+    expired nor available, so it holds its slot forever. Such a connection is
+    an orphan once no pool request is assigned to it: a connecting request
+    stays in ``pool._requests`` until it ends, and a failed connect sets
+    ``_connect_failed``. Orphans are dropped from the pool and queued requests
+    are reassigned. Any surprise in httpcore's internals makes this a no-op;
+    the self-heal guard stays as the fallback.
+
+    Returns:
+        The number of orphaned connections removed.
+    """
+    try:
+        pool = http._transport._pool
+        with pool._optional_thread_lock:
+            assigned = {
+                id(request.connection) for request in pool._requests
+                if request.connection is not None
+            }
+            orphans = [
+                connection for connection in pool._connections
+                if connection._connection is None
+                and not connection._connect_failed
+                and id(connection) not in assigned
+            ]
+            if not orphans:
+                return 0
+            for connection in orphans:
+                pool._connections.remove(connection)
+            closing = pool._assign_requests_to_connections()
+        for connection in orphans + closing:
+            _spawn(connection.aclose())
+    except Exception:  # noqa: BLE001 - best effort; self-heal is the fallback
+        return 0
+    return len(orphans)
+
+
+async def _run_cancel_safe(call: Callable[[], Awaitable[_T]]) -> _T:
+    """Await ``call()`` so that cancelling the caller cannot strand a pool slot.
+
+    The exchange runs in a child task inside an anyio cancel scope. When the
+    caller is cancelled, the caller raises ``CancelledError`` at once and the
+    scope is cancelled; the child then unwinds through httpcore's shielded
+    clean-up, which a plain asyncio cancellation would have interrupted.
+    Further cancellations of the caller never reach the child.
+    """
+    scope = anyio.CancelScope()
+
+    async def child() -> _T:
+        with scope:
+            return await call()
+        # Only reached when the scope swallowed its own cancellation, which
+        # happens only after the caller has already gone away.
+        raise asyncio.CancelledError
+
+    task = _spawn(child())
+    try:
+        return await asyncio.shield(task)
+    except asyncio.CancelledError:
+        scope.cancel()
+        raise
+
+
 def _rate_limited_error(response: httpx.Response, reason: str | None = None) -> httpx.HTTPStatusError:
     """Dispatcharr kept answering 429 after the retry budget was spent.
 
@@ -745,7 +892,31 @@ class DispatcharrClient:
         self.base_url = self.settings.url.rstrip("/")
         self.access_token: Optional[str] = None
         self.refresh_token: Optional[str] = None
-        self._client = httpx.AsyncClient(
+        # Pool bookkeeping (xc5l9). ``_client`` is always the live httpx client;
+        # requests read it once, synchronously, and hold a lease on that object
+        # until their exchange (including any clean-up) has finished.
+        self._leases: dict[httpx.AsyncClient, int] = {}
+        # Retired client -> timer that force-closes it at the grace ceiling.
+        self._retired: dict[httpx.AsyncClient, asyncio.TimerHandle] = {}
+        self._pool_timeout_streak = 0
+        self._last_pool_self_heal: Optional[float] = None
+        # Set by close(): a swap must not build a pool nobody will close.
+        self._closing = False
+        http = self._build_http_client()
+        self._client = http
+        # The client and transport this object built. Self-heal only rebuilds a
+        # client it can reproduce faithfully: once a caller swaps in its own
+        # client or transport (the DBAS sync client pins an SSRF transport,
+        # tests inject mock transports), a rebuild would silently drop it.
+        self._owned_client = http
+        self._owned_transport = getattr(http, "_transport", None)
+        # Lock to prevent multiple concurrent authentication attempts
+        # This prevents race conditions when many requests arrive simultaneously
+        self._auth_lock = asyncio.Lock()
+
+    def _build_http_client(self) -> httpx.AsyncClient:
+        """Build the httpx client: the one constructor and self-heal both use."""
+        return httpx.AsyncClient(
             timeout=30.0,
             limits=httpx.Limits(
                 max_connections=20,
@@ -753,9 +924,150 @@ class DispatcharrClient:
                 keepalive_expiry=5.0,
             ),
         )
-        # Lock to prevent multiple concurrent authentication attempts
-        # This prevents race conditions when many requests arrive simultaneously
-        self._auth_lock = asyncio.Lock()
+
+    async def _http_call(
+        self, call: Callable[[httpx.AsyncClient], Awaitable[_T]]
+    ) -> _T:
+        """Run one HTTP exchange on the live client, cancellation-safely.
+
+        Every outbound call goes through here. The live client is read and
+        leased in one synchronous step, so a concurrent self-heal swap either
+        happens before (this call uses the new client) or after (the old client
+        stays open until this lease is released). The lease is released by the
+        child task itself, after httpcore's clean-up, not by the caller.
+        """
+        http = self._client
+        self._leases[http] = self._leases.get(http, 0) + 1
+
+        async def exchange() -> _T:
+            # The streak reset lives here, in the child, so an exchange that
+            # finishes after its caller was cancelled still counts.
+            try:
+                result = await call(http)
+            except httpx.PoolTimeout:
+                # A holder may have assigned this request a fresh connection
+                # in the same pass as its pool deadline fired.
+                _prune_orphaned_connections(http)
+                raise
+            except Exception:
+                # Any other failure (read timeout, connect error, ...) came
+                # after the pool granted a slot, so the pool is serving.
+                self._note_slot_granted(http)
+                _prune_orphaned_connections(http)
+                raise
+            except BaseException:
+                # Cancelled: possibly after the pool built a connection for
+                # this request but before it ran (see the prune's docstring).
+                # Synchronous on purpose: a cancelled scope fails any await.
+                _prune_orphaned_connections(http)
+                raise
+            else:
+                self._note_slot_granted(http)
+                return result
+            finally:
+                self._release_lease(http)
+
+        try:
+            return await _run_cancel_safe(exchange)
+        except httpx.PoolTimeout:
+            self._note_pool_timeout(http)
+            raise
+
+    def _note_slot_granted(self, http: httpx.AsyncClient) -> None:
+        if http is self._client:
+            self._pool_timeout_streak = 0
+
+    def _release_lease(self, http: httpx.AsyncClient) -> None:
+        remaining = self._leases.get(http, 0) - 1
+        if remaining > 0:
+            self._leases[http] = remaining
+            return
+        self._leases.pop(http, None)
+        if http in self._retired:
+            self._close_retired(http)
+
+    def _note_pool_timeout(self, http: httpx.AsyncClient) -> None:
+        # Timeouts from a client already swapped out say nothing about the
+        # live pool.
+        if http is not self._client:
+            return
+        self._pool_timeout_streak += 1
+        if self._pool_timeout_streak >= POOL_SELF_HEAL_THRESHOLD:
+            self._self_heal_pool(_monotonic())
+
+    def _self_heal_pool(self, now: float) -> None:
+        """Swap in a fresh httpx client. Synchronous, so it cannot interleave."""
+        if self._closing:
+            return
+        if (
+            self._last_pool_self_heal is not None
+            and now - self._last_pool_self_heal < POOL_SELF_HEAL_COOLDOWN_SECONDS
+        ):
+            return
+        if (
+            self._client is not self._owned_client
+            or getattr(self._owned_client, "_transport", None) is not self._owned_transport
+        ):
+            logger.debug("[DISPATCHARR] Pool self-heal skipped: client was replaced after construction")
+            return
+        old = self._owned_client
+        streak = self._pool_timeout_streak
+        fresh = self._build_http_client()
+        self._client = fresh
+        self._owned_client = fresh
+        self._owned_transport = getattr(fresh, "_transport", None)
+        self._last_pool_self_heal = now
+        self._pool_timeout_streak = 0
+        loop = asyncio.get_running_loop()
+        self._retired[old] = loop.call_later(
+            RETIRED_CLIENT_GRACE_SECONDS, self._force_close_retired, old
+        )
+        leases = self._leases.get(old, 0)
+        occupancy = _pool_occupancy(old)
+        if occupancy is None:
+            active = holding = waiting = "unknown"
+        else:
+            active, waiting = occupancy
+            holding = max(0, leases - waiting)
+        logger.warning(
+            "[DISPATCHARR] Connection pool stopped serving requests (%d pool timeouts in a row); "
+            "replaced it with a fresh pool. Old pool: %s active connection(s), %s request(s) holding a "
+            "connection, %s waiting for one; more active connections than holders means connections "
+            "leaked. In-flight requests finish on the old pool before it closes.",
+            streak, active, holding, waiting,
+        )
+        if old not in self._leases:
+            self._close_retired(old)
+
+    def _close_retired(self, http: httpx.AsyncClient) -> None:
+        handle = self._retired.pop(http, None)
+        if handle is not None:
+            handle.cancel()
+        _spawn(http.aclose())
+
+    def _force_close_retired(self, http: httpx.AsyncClient) -> None:
+        if http not in self._retired:
+            return
+        logger.warning(
+            "[DISPATCHARR] Closing a replaced connection pool with %d request(s) still in flight after %.0fs",
+            self._leases.get(http, 0), RETIRED_CLIENT_GRACE_SECONDS,
+        )
+        self._close_retired(http)
+
+    async def ping(self) -> httpx.Response:
+        """GET the Dispatcharr base URL, for the readiness probe.
+
+        Any response, including a 4xx, means Dispatcharr is up. Goes through the
+        same cancellation-safe path as every other request, because the
+        readiness probe bounds it with ``asyncio.wait_for``.
+
+        Returns:
+            The upstream response, whatever its status.
+
+        Raises:
+            httpx.HTTPError: the request failed at the transport level.
+        """
+        return await self._http_call(lambda http: http.request("GET", self.base_url))
 
     @property
     def _uses_api_key(self) -> bool:
@@ -788,13 +1100,13 @@ class DispatcharrClient:
         try:
             waited = 0.0
             for attempt in range(RATE_LIMIT_MAX_RETRIES + 1):
-                response = await self._client.post(
+                response = await self._http_call(lambda http: http.post(
                     f"{self.base_url}/api/accounts/token/",
                     json={
                         "username": self.settings.username,
                         "password": self.settings.password,
                     },
-                )
+                ))
                 if response.status_code != 429:
                     break
                 if attempt >= RATE_LIMIT_MAX_RETRIES:
@@ -839,10 +1151,11 @@ class DispatcharrClient:
             return
 
         logger.debug("[DISPATCHARR] Refreshing access token")
-        response = await self._client.post(
+        refresh_token = self.refresh_token
+        response = await self._http_call(lambda http: http.post(
             f"{self.base_url}/api/accounts/token/refresh/",
-            json={"refresh": self.refresh_token},
-        )
+            json={"refresh": refresh_token},
+        ))
         if response.status_code == 200:
             data = response.json()
             self.access_token = data["access"]
@@ -928,11 +1241,9 @@ class DispatcharrClient:
             # request URL has exactly one sink for static analysis and one
             # place to reason about (PR #1010 review; CodeQL alert 2034).
             while True:
-                response = await self._client.request(
-                    method,
-                    f"{self.base_url}{path}",
-                    headers=headers,
-                    **kwargs,
+                url = f"{self.base_url}{path}"
+                response = await self._http_call(
+                    lambda http: http.request(method, url, headers=headers, **kwargs)
                 )
 
                 # If unauthorized in JWT mode, try refreshing token and retry.
@@ -2285,36 +2596,45 @@ class DispatcharrClient:
             headers["Authorization"] = f"Bearer {self.access_token}"
         headers["Accept-Encoding"] = "identity"
 
-        async def send() -> httpx.Response:
-            request = self._client.build_request(
+        async def read_bounded(http: httpx.AsyncClient, *, allow_refresh: bool):
+            # Send, read, and close happen inside one leased, cancellation-safe
+            # exchange (xc5l9): a streamed response is exactly where a stray
+            # cancellation strands a pool slot.
+            request = http.build_request(
                 "GET", f"{self.base_url}{path}", headers=headers, params=params
             )
-            return await self._client.send(request, stream=True)
+            response = await http.send(request, stream=True)
+            try:
+                if allow_refresh and response.status_code == 401:
+                    return None
+                response.raise_for_status()
+                content_encoding = response.headers.get("Content-Encoding", "").strip()
+                if content_encoding and content_encoding.lower() != "identity":
+                    raise ValueError(
+                        "Dispatcharr EPG response used unexpected Content-Encoding"
+                    )
+                body = bytearray()
+                async for chunk in response.aiter_bytes():
+                    if len(body) + len(chunk) > max_bytes:
+                        raise ValueError(
+                            f"Dispatcharr EPG response exceeds {max_bytes} bytes"
+                        )
+                    body.extend(chunk)
+                return bytes(body)
+            finally:
+                await response.aclose()
 
-        response = await send()
-        if response.status_code == 401 and not self._uses_api_key:
-            await response.aclose()
+        body = await self._http_call(
+            lambda http: read_bounded(http, allow_refresh=not self._uses_api_key)
+        )
+        if body is None:
             await self._refresh_access_token()
             headers["Authorization"] = f"Bearer {self.access_token}"
-            response = await send()
-        try:
-            response.raise_for_status()
-            content_encoding = response.headers.get("Content-Encoding", "").strip()
-            if content_encoding and content_encoding.lower() != "identity":
-                raise ValueError(
-                    "Dispatcharr EPG response used unexpected Content-Encoding"
-                )
-            body = bytearray()
-            async for chunk in response.aiter_bytes():
-                if len(body) + len(chunk) > max_bytes:
-                    raise ValueError(
-                        f"Dispatcharr EPG response exceeds {max_bytes} bytes"
-                    )
-                body.extend(chunk)
-            # Parsing occurs only after the bounded stream is complete.
-            return await run_cpu_bound(json.loads, bytes(body))
-        finally:
-            await response.aclose()
+            body = await self._http_call(
+                lambda http: read_bounded(http, allow_refresh=False)
+            )
+        # Parsing occurs only after the bounded stream is complete.
+        return await run_cpu_bound(json.loads, body)
 
     async def get_epg_data_by_id(self, data_id: int) -> dict:
         """Get a single EPG data entry by ID."""
@@ -2999,7 +3319,13 @@ class DispatcharrClient:
     # -------------------------------------------------------------------------
 
     async def close(self) -> None:
-        """Close the HTTP client."""
+        """Close the HTTP client, and any replaced one still draining."""
+        self._closing = True
+        retired = list(self._retired)
+        for http in retired:
+            self._retired.pop(http).cancel()
+        for http in retired:
+            await http.aclose()
         await self._client.aclose()
 
 
