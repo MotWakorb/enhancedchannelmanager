@@ -2313,81 +2313,85 @@ export function EventSyncRuleEditor({
                         (highest-priority) provider&apos;s stream plays first.
                       </span>
                     )}
-                    {streamSortField && (
-                      <div className="form-group">
-                        <label className="checkbox-option">
-                          <input
-                            ref={pinMasterCheckboxRef}
-                            type="checkbox"
-                            checked={effectivePinMasterStreamFirst}
-                            onChange={e => setPinMasterStreamFirst(e.target.checked)}
-                            disabled={isLoading}
-                            aria-describedby={`${id}-pin-master-hint ${id}-pin-master-status`}
-                            data-testid="event-sync-pin-master-stream-first"
-                          />
-                          <span>Keep auto-sync master stream at position 1</span>
-                        </label>
-                        <span className="form-hint" id={`${id}-pin-master-hint`}>
-                          Leaves each master channel&apos;s auto-sync master
-                          stream (the one Dispatcharr&apos;s auto-sync added)
-                          first; only the streams ECM attached are sorted
-                          below it. Turn this on if Dispatcharr&apos;s dummy
-                          EPG reads the first stream&apos;s name.
-                        </span>
-                        <div
-                          className="form-hint"
-                          id={`${id}-pin-master-status`}
-                          aria-live="polite"
-                          data-testid="event-sync-pin-master-stream-status"
-                        >
-                          {pinMasterStreamFirst === null ? (
-                            <span data-testid="event-sync-pin-master-stream-default">
-                              Using the default ({parseMasterFromStream ? 'on' : 'off'})
-                              because &ldquo;Read master event time from the
-                              attached stream&rdquo; is {parseMasterFromStream ? 'on' : 'off'}.
-                            </span>
-                          ) : (
-                            <span>
-                              You chose this. The default would be{' '}
-                              {parseMasterFromStream ? 'on' : 'off'}.{' '}
-                              <button
-                                type="button"
-                                className="btn-secondary btn-small"
-                                onClick={() => {
-                                  setPinMasterStreamFirst(null);
-                                  // The button unmounts with the explicit
-                                  // state; keep focus on the option itself.
-                                  pinMasterCheckboxRef.current?.focus();
-                                }}
-                                disabled={isLoading}
-                                aria-label="Use default for Keep auto-sync master stream at position 1"
-                                data-testid="event-sync-pin-master-stream-reset"
-                              >
-                                Use default
-                              </button>
-                            </span>
-                          )}
-                        </div>
-                        <details className="modal-why">
-                          <summary>Why keep the master stream first?</summary>
-                          <div className="event-sync-details-body">
-                            <span className="form-hint">
-                              Dispatcharr&apos;s dummy EPG and{' '}
-                              <em>Read master event time from the attached
-                              stream</em> both read the first stream on a
-                              master channel. Without this, an attached stream
-                              that probes slightly better can move to the top
-                              and both stop matching. The option covers this
-                              rule&apos;s stream order and the automatic reorder
-                              after a stream probe. A manual sort can still move
-                              the master; the next rule run puts it back. If a
-                              channel has no auto-sync master stream, or more
-                              than one, its order is left unchanged.
-                            </span>
-                          </div>
-                        </details>
+                    {/* Shown with or without a stream order: the probe's
+                        automatic reorder honours the pin either way. */}
+                    <div className="form-group">
+                      <label className="checkbox-option">
+                        <input
+                          ref={pinMasterCheckboxRef}
+                          type="checkbox"
+                          checked={effectivePinMasterStreamFirst}
+                          onChange={e => setPinMasterStreamFirst(e.target.checked)}
+                          disabled={isLoading}
+                          aria-describedby={`${id}-pin-master-hint ${id}-pin-master-status`}
+                          data-testid="event-sync-pin-master-stream-first"
+                        />
+                        <span>Keep auto-sync master stream at position 1</span>
+                      </label>
+                      <span className="form-hint" id={`${id}-pin-master-hint`}>
+                        Leaves each master channel&apos;s auto-sync master
+                        stream (the one Dispatcharr&apos;s auto-sync added)
+                        first; only the streams ECM attached are sorted
+                        below it. Applies to the stream order above and to
+                        the automatic reorder after a stream probe, even with
+                        no stream order set. Turn this on if
+                        Dispatcharr&apos;s dummy EPG reads the first
+                        stream&apos;s name.
+                      </span>
+                      <div
+                        className="form-hint"
+                        id={`${id}-pin-master-status`}
+                        aria-live="polite"
+                        data-testid="event-sync-pin-master-stream-status"
+                      >
+                        {pinMasterStreamFirst === null ? (
+                          <span data-testid="event-sync-pin-master-stream-default">
+                            Using the default ({parseMasterFromStream ? 'on' : 'off'})
+                            because &ldquo;Read master event time from the
+                            attached stream&rdquo; is {parseMasterFromStream ? 'on' : 'off'}.
+                          </span>
+                        ) : (
+                          <span>
+                            You chose this. The default would be{' '}
+                            {parseMasterFromStream ? 'on' : 'off'}.{' '}
+                            <button
+                              type="button"
+                              className="btn-secondary btn-small"
+                              onClick={() => {
+                                setPinMasterStreamFirst(null);
+                                // The button unmounts with the explicit
+                                // state; keep focus on the option itself.
+                                pinMasterCheckboxRef.current?.focus();
+                              }}
+                              disabled={isLoading}
+                              aria-label="Use default for Keep auto-sync master stream at position 1"
+                              data-testid="event-sync-pin-master-stream-reset"
+                            >
+                              Use default
+                            </button>
+                          </span>
+                        )}
                       </div>
-                    )}
+                      <details className="modal-why">
+                        <summary>Why keep the master stream first?</summary>
+                        <div className="event-sync-details-body">
+                          <span className="form-hint">
+                            Dispatcharr&apos;s dummy EPG and{' '}
+                            <em>Read master event time from the attached
+                            stream</em> both read the first stream on a
+                            master channel. Without this, an attached stream
+                            that probes slightly better can move to the top
+                            and both stop matching. The option covers this
+                            rule&apos;s stream order (when one is set) and the
+                            automatic reorder after a stream probe (always).
+                            A manual sort can still move the master; the
+                            next automatic reorder puts it back. If ECM cannot
+                            tell which stream is the auto-sync master stream,
+                            that channel&apos;s order is left unchanged.
+                          </span>
+                        </div>
+                      </details>
+                    </div>
                     <details className="modal-why">
                       <summary>Why / when to use</summary>
                       <div className="event-sync-details-body">
@@ -2529,8 +2533,8 @@ export function EventSyncRuleEditor({
                     {dummyEpgProfileId != null ? ' · dummy EPG guide data' : ''}
                     {streamSortField
                       ? ` · streams ordered by ${STREAM_SORT_LABELS[streamSortField] || streamSortField}`
-                        + (effectivePinMasterStreamFirst ? ' (master stream kept first)' : '')
                       : ''}
+                    {effectivePinMasterStreamFirst ? ' · master stream kept first' : ''}
                   </dd>
                 </div>
               </dl>

@@ -1261,14 +1261,24 @@ describe('EventSyncRuleEditor', () => {
       await user.click(screen.getByText('Stream order', { selector: 'summary' }));
     }
 
-    it('is not shown while no stream sort is selected', async () => {
+    it('is shown and saves even with no stream order (the probe reorder honours it)', async () => {
       const user = userEvent.setup();
       seedGroups();
       stubGroupSettings({ 1: true, 2: false });
-      render(<EventSyncRuleEditor rule={EXISTING_RULE} onSave={vi.fn()} onCancel={vi.fn()} />);
+      const onSave = vi.fn();
+      render(<EventSyncRuleEditor rule={EXISTING_RULE} onSave={onSave} onCancel={vi.fn()} />);
 
       await openStreamOrder(user);
-      expect(screen.queryByTestId('event-sync-pin-master-stream-first')).toBeNull();
+      const checkbox = screen.getByTestId('event-sync-pin-master-stream-first');
+      expect(checkbox).not.toBeChecked();
+      expect(screen.getByText(/even with no stream order set/)).toBeInTheDocument();
+      await user.click(checkbox);
+      await user.click(screen.getByRole('button', { name: 'Save' }));
+
+      await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
+      const saved = onSave.mock.calls[0][0];
+      expect(saved.stream_sort_field).toBe('');
+      expect(saved.event_sync_config.pin_master_stream_first).toBe(true);
     });
 
     it('absent key with parse-from-stream off: unchecked by default and omitted on save', async () => {
