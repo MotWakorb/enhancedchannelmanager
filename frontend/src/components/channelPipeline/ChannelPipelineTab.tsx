@@ -48,11 +48,8 @@ import { getDateLocale } from '../../utils/formatting';
 import { useNotifications } from '../../contexts/NotificationContext';
 import { ModalOverlay } from '../ModalOverlay';
 import { RollbackConfirmDialog } from './RollbackConfirmDialog';
-import {
-  describeSkippedFieldRestore,
-  rollbackFieldLabel,
-  rollbackValueText,
-} from './rollbackFieldText';
+import { RollbackFieldsResultDialog } from './RollbackFieldsResultDialog';
+import { resultSummary } from './rollbackFieldText';
 import { RouteHeaderSlot } from '../RouteHeaderSlots';
 import { OverflowMenu } from '../OverflowMenu';
 import '../ModalBase.css';
@@ -111,41 +108,6 @@ const describeSkippedNumberRestores = (
     `${count} channel number${count === 1 ? ' was' : 's were'} left as found: ` +
     lines.join(' ')
   );
-};
-
-/**
- * The notice for channel fields a rollback restored over a later change or
- * could not restore (bead hjtln.30): one sentence per field.
- */
-const describeFieldRestores = (
-  overwritten: OverwrittenFieldChange[],
-  skipped: SkippedFieldRestore[],
-): string | null => {
-  const parts: string[] = [];
-  if (overwritten.length > 0) {
-    const count = overwritten.length;
-    const lines = overwritten.map((item) => {
-      const name = item.channelName || `Channel ${item.channelId}`;
-      const field = rollbackFieldLabel(item.field);
-      const restored = rollbackValueText(item.restoredValue);
-      if (item.reason === 'unread') {
-        return `${name}: ${field} was restored to ${restored} without checking it (the channel could not be read).`;
-      }
-      return `${name}: ${field} was ${rollbackValueText(item.replacedValue)} and was restored to ${restored}.`;
-    });
-    parts.push(
-      `${count} field${count === 1 ? ' was' : 's were'} restored over a change made after the run: ` +
-        lines.join(' '),
-    );
-  }
-  if (skipped.length > 0) {
-    const count = skipped.length;
-    parts.push(
-      `${count} field${count === 1 ? '' : 's'} could not be restored: ` +
-        skipped.map(describeSkippedFieldRestore).join(' '),
-    );
-  }
-  return parts.length > 0 ? parts.join(' ') : null;
 };
 
 /**
@@ -537,6 +499,12 @@ export function ChannelPipelineTab() {
   const [createRuleKind, setCreateRuleKind] = useState<'standard' | 'event_sync' | null>(null);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState<ChannelPipelineRule | null>(null);
   const [showRollbackConfirm, setShowRollbackConfirm] = useState<ChannelPipelineExecution | null>(null);
+  // Bead hjtln.30: the field lists of the last rollback, shown until closed.
+  const [rollbackFieldResult, setRollbackFieldResult] = useState<{
+    overwritten: OverwrittenFieldChange[];
+    skipped: SkippedFieldRestore[];
+    rolledBack: boolean;
+  } | null>(null);
   // Run/Test confirm for event_sync rules (utswf + bead y8yby). The per-rule
   // Run on an event_sync row WRITES (attaches streams), unlike the in-editor
   // Preview which is dry-run only — so the live run gets a one-step "this will
@@ -1074,14 +1042,19 @@ export function ChannelPipelineTab() {
             'Channel Pipeline',
           );
         }
-        // Bead hjtln.30: name every field restored over a later change and
-        // every field that could not be restored.
-        const fieldNotice = describeFieldRestores(
-          response?.overwritten_field_changes ?? [],
-          response?.skipped_field_restores ?? [],
-        );
-        if (fieldNotice) {
-          notifications.warning(fieldNotice, 'Channel Pipeline');
+        // Bead hjtln.30: fields restored over a later change, and fields not
+        // restored, stay on screen in a results dialog until closed; the
+        // toast is only a one-line summary of it.
+        const overwritten = response?.overwritten_field_changes ?? [];
+        const skippedFields = response?.skipped_field_restores ?? [];
+        const fieldSummary = resultSummary(overwritten, skippedFields);
+        if (fieldSummary) {
+          notifications.warning(fieldSummary, 'Channel Pipeline');
+          setRollbackFieldResult({
+            overwritten,
+            skipped: skippedFields,
+            rolledBack: !response?.retryable,
+          });
         }
         // Beads hjtln.9 and hjtln.17: name every stream, channel or group
         // that was not reverted, and say when the rollback must be retried.
@@ -2200,6 +2173,15 @@ export function ChannelPipelineTab() {
           execution={showRollbackConfirm}
           onCancel={() => setShowRollbackConfirm(null)}
           onConfirm={handleConfirmRollback}
+        />
+      )}
+
+      {rollbackFieldResult && (
+        <RollbackFieldsResultDialog
+          overwritten={rollbackFieldResult.overwritten}
+          skipped={rollbackFieldResult.skipped}
+          rolledBack={rollbackFieldResult.rolledBack}
+          onClose={() => setRollbackFieldResult(null)}
         />
       )}
 

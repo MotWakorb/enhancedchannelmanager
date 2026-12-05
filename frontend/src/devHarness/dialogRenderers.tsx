@@ -73,6 +73,7 @@ import { CircuitBreakerBanner } from '../components/channelPipeline/CircuitBreak
 import { EventSyncAutoSyncFixDialog } from '../components/channelPipeline/EventSyncAutoSyncFixDialog'
 import { EventSyncReviewQueue } from '../components/channelPipeline/EventSyncReviewQueue'
 import { EventSyncRuleEditor } from '../components/channelPipeline/EventSyncRuleEditor'
+import { RollbackFieldsResultDialog } from '../components/channelPipeline/RollbackFieldsResultDialog'
 import { RuleBuilder } from '../components/channelPipeline/RuleBuilder'
 import { DigestGroupPickerModal } from '../components/settings/DigestGroupPickerModal'
 import { AlertMethodModal } from '../components/settings/AlertMethodModal'
@@ -667,6 +668,24 @@ const RENDERERS = {
   'cp-event-sync-rule-editor': {
     render: () => <EventSyncRuleEditor onSave={stub.asyncNoop} onCancel={stub.noop} />,
     expect: '.event-sync-editor, .rule-builder, form, .modal-container, .form-group',
+  },
+
+  'cp-rollback-field-result': {
+    render: () => (
+      <RollbackFieldsResultDialog
+        rolledBack
+        overwritten={[{
+          channelId: 101, channelName: 'ESPN', field: 'tvg_id',
+          replacedValue: 'espn.manual', restoredValue: 'espn.us', runValue: 'espn.run',
+          reason: 'changed_since_run',
+        }]}
+        skipped={[{
+          channelId: 102, channelName: 'CNN', field: 'epg_data_id', previousValue: 17,
+          reason: 'rejected', statusCode: 400,
+        }]}
+        onClose={stub.noop}
+      />
+    ),
   },
 
   'cp-rule-builder': {

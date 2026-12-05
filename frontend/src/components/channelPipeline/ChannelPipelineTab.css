@@ -1339,11 +1339,26 @@
   margin-top: 1px;
 }
 
-/* Bead hjtln.30: the rollback confirmation's list of later changes the
-   rollback overwrites and fields it cannot restore. Reuses the revert banner;
-   only the heading and the list inside it are new. */
-.rollback-field-warning {
+/* Bead hjtln.30: the rollback confirmation's and results dialog's field
+   lists. Each sits in the revert banner; "cannot be / not restored" takes
+   the danger tint so it reads as more severe than an overwrite. */
+.pipeline-rollback-confirm .revert-warning-banner {
   margin-top: var(--space-6);
+  margin-bottom: 0;
+}
+
+.revert-warning-banner.rollback-field-danger {
+  background: var(--danger-bg);
+  border-color: var(--danger-text);
+}
+
+.revert-warning-banner.rollback-field-danger .revert-warning-icon {
+  color: var(--danger-text);
+}
+
+.rollback-field-section {
+  flex: 1;
+  min-width: 0;
 }
 
 /* Item-title role: a heading inside a banner, below the modal title. */
@@ -1356,14 +1371,61 @@
 }
 
 /* Body role, matching the banner paragraph above it. */
-.revert-warning-banner .rollback-field-list {
-  margin: var(--space-2) 0 0;
-  padding-left: var(--space-10);
+.rollback-field-table {
+  width: 100%;
+  margin-top: var(--space-4);
+  border-collapse: collapse;
   font-size: var(--type-body-size);
   font-weight: var(--type-body-weight);
   line-height: var(--type-body-line-height);
   color: var(--text-primary);
+}
+
+.rollback-field-table th,
+.rollback-field-table td {
+  padding: var(--space-2) var(--space-4);
+  border-bottom: 1px solid var(--border-primary);
+  text-align: left;
+  vertical-align: top;
+}
+
+/* Values (a long TVG-ID, say) may break anywhere; headings never do. */
+.rollback-field-table td {
   overflow-wrap: anywhere;
+}
+
+.rollback-field-table thead th {
+  white-space: nowrap;
+  color: var(--text-secondary);
+  font-weight: var(--type-label-weight);
+}
+
+.rollback-field-table tbody th {
+  font-weight: var(--type-label-weight);
+}
+
+/* Meta role: the note under a value the rollback could not fully check. */
+.rollback-field-note {
+  display: block;
+  margin-top: var(--space-1);
+  font-size: var(--type-meta-size);
+  line-height: var(--type-meta-line-height);
+  color: var(--text-secondary);
+}
+
+.rollback-preview-status:empty {
+  display: none;
+}
+
+.rollback-preview-retry {
+  margin-top: var(--space-4);
+}
+
+/* aria-disabled keeps the button focusable while the preview loads, so its
+   reason can be read; it still has to look unavailable. */
+.pipeline-rollback-confirm .btn-danger[aria-disabled='true'] {
+  opacity: 0.6;
+  cursor: not-allowed;
 }
 
 /* Body role. 13px -> 13px. */

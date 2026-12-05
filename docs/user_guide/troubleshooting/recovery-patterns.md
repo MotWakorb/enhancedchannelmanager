@@ -96,23 +96,38 @@ those fields is replaced.
 
 So that you see this before it happens, the confirmation dialog checks the
 channels first. While it checks, it says "Checking for changes made after this
-run" and the **Rollback** button stays disabled. Then it lists:
+run", and **Rollback** does nothing until the check has answered. Then a
+one-line summary (for example, "2 later changes will be overwritten; 1 field
+cannot be restored") and two tables, grouped by channel, appear:
 
-- **Changed after this run**: each field whose current value is not the one
-  the run set, with the current value and the value the rollback will restore.
-  Confirming replaces those values.
-- **Cannot be restored**: each field the rollback will leave as it is, and
-  why. This happens when the channel no longer exists in Dispatcharr, or when
-  the value before the run was not recorded.
+- **Changed after this run (N)**: each field whose current value is not the
+  one the run set, with the value it has now and the value the rollback will
+  restore. Confirming replaces those values.
+- **Cannot be restored (N)**: each field the rollback will leave as it is, and
+  why: the channel no longer exists in Dispatcharr, or the value before the
+  run was not recorded. When you confirm, Dispatcharr can still refuse a value
+  (for example an EPG entry that has since been deleted) or the change can
+  fail to save; those are reported after the rollback.
+
+Ids are shown with what they refer to (for example "EPG #17" or "stream
+profile #3"), and a value longer than about 60 characters is shortened; hover
+over it to see all of it.
 
 If nothing would be overwritten, the dialog is the plain confirmation. If the
-check itself fails, the dialog says so and lets you roll back anyway.
+check fails, or takes longer than 15 seconds, the dialog warns that later edits
+to logo, TVG-ID, EPG or stream profile may be replaced if you continue, offers
+**Retry check**, and lets you roll back anyway.
 
 Channels can change between the check and your confirmation, so the rollback
-reports both lists again when it finishes: a notice names every field it
-restored over a later change, and every field it could not restore (including
-a write Dispatcharr refused). A write that failed leaves the rollback
-incomplete, and you can run **Rollback** again to retry it.
+reports both lists again when it finishes. A short notice summarises them
+(for example, "3 fields restored over later changes, 1 not restored"), and a
+**Rollback Results** dialog lists them until you close it: **Not restored**
+first (including a value Dispatcharr would not accept, or a change that could
+not be saved), then **Restored over a later change**. When the run set a
+field more than once and Dispatcharr refuses one of the run's in-between
+values, Rollback still puts the field back to its value from before the run.
+A change that could not be saved leaves the rollback incomplete, and you can
+run **Rollback** again to retry it.
 
 Channel numbers work differently: Rollback puts a number back only if the
 channel is still on the number the run left it on, and otherwise leaves it as

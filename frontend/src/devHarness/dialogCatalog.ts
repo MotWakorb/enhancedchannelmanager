@@ -101,6 +101,7 @@ export const DIALOG_CATALOG = [
   { id: 'cp-circuit-breaker-banner', file: 'src/components/channelPipeline/CircuitBreakerBanner.tsx', label: 'Pipeline: circuit-breaker banner (role=dialog)', status: 'stubbed', via: 'direct' },
   { id: 'cp-event-sync-autosync-fix', file: 'src/components/channelPipeline/EventSyncAutoSyncFixDialog.tsx', label: 'Pipeline: event-sync auto-sync fix', status: 'stubbed', via: 'direct' },
   { id: 'cp-event-sync-rule-editor', file: 'src/components/channelPipeline/EventSyncRuleEditor.tsx', label: 'Pipeline: event-sync rule editor', status: 'stubbed', via: 'direct' },
+  { id: 'cp-rollback-field-result', file: 'src/components/channelPipeline/RollbackFieldsResultDialog.tsx', label: 'Pipeline: rollback field results', status: 'stubbed', via: 'direct' },
   { id: 'cp-rule-builder', file: 'src/components/channelPipeline/RuleBuilder.tsx', label: 'Pipeline: rule builder', status: 'stubbed', via: 'direct' },
   { id: 'task-editor', file: 'src/components/TaskEditorModal.tsx', label: 'Task editor', status: 'stubbed', via: 'direct' },
   { id: 'task-schedule-add', file: 'src/components/TaskEditorModal.tsx', label: 'Task editor → add schedule', status: 'stubbed', via: 'host' },

@@ -2,21 +2,30 @@
  * Confirmation for the legacy (no-snapshot) per-run rollback.
  *
  * Bead hjtln.30: rolling back a run that merged streams puts the logo,
- * tvg_id, EPG and stream-profile values it wrote back to their pre-run
+ * TVG-ID, EPG and stream-profile values it wrote back to their pre-run
  * values, even over a change somebody made after the run. Before the
  * operator confirms, the dialog reads the read-only rollback preview and
  * lists every such later change it would overwrite, and every field it
  * cannot restore. With nothing to list, it is the plain confirmation it
- * always was. The Rollback button stays disabled until the preview has
- * answered (or failed), so the warning is seen before the confirm.
+ * always was.
+ *
+ * The Rollback button is `aria-disabled` (still focusable, its reason
+ * announced) until the preview answers, fails, or times out; a failed or
+ * timed-out check says so, offers Retry, and lets the rollback go ahead.
+ * An always-mounted polite status region announces the preview's one-line
+ * summary, which is also the dialog's description.
  */
-import { useEffect, useId, useState } from 'react';
+import { useCallback, useEffect, useId, useState } from 'react';
 import { ModalOverlay } from '../ModalOverlay';
 import { useOwnedDialog } from '../../hooks/useOwnedDialog';
 import * as channelPipelineApi from '../../services/channelPipelineApi';
 import type { ChannelPipelineExecution, RollbackPreviewResponse } from '../../types/channelPipeline';
-import { describePreviewOverwrite, describeSkippedFieldRestore } from './rollbackFieldText';
+import { RollbackOverwriteTable, RollbackSkippedTable } from './RollbackFieldTables';
+import { previewSummary } from './rollbackFieldText';
 import '../ModalBase.css';
+
+/** How long the preview may take before the dialog stops waiting for it. */
+export const ROLLBACK_PREVIEW_TIMEOUT_MS = 15_000;
 
 type PreviewState =
   | { status: 'loading' }
@@ -27,33 +36,55 @@ interface RollbackConfirmDialogProps {
   execution: ChannelPipelineExecution;
   onCancel: () => void;
   onConfirm: () => void;
+  /** Overridable for tests; defaults to {@link ROLLBACK_PREVIEW_TIMEOUT_MS}. */
+  previewTimeoutMs?: number;
 }
 
-export function RollbackConfirmDialog({ execution, onCancel, onConfirm }: RollbackConfirmDialogProps) {
+export function RollbackConfirmDialog({
+  execution,
+  onCancel,
+  onConfirm,
+  previewTimeoutMs = ROLLBACK_PREVIEW_TIMEOUT_MS,
+}: RollbackConfirmDialogProps) {
   const { titleId, containerRef } = useOwnedDialog();
-  const warningId = useId();
+  const statusId = useId();
   const overwritesHeadingId = useId();
   const skippedHeadingId = useId();
   const [state, setState] = useState<PreviewState>({ status: 'loading' });
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
-    let cancelled = false;
+    let settled = false;
+    const settle = (next: PreviewState) => {
+      if (settled) return;
+      settled = true;
+      setState(next);
+    };
+    setState({ status: 'loading' });
+    const timer = window.setTimeout(() => settle({ status: 'failed' }), previewTimeoutMs);
     channelPipelineApi
       .previewChannelPipelineRollback(execution.id)
-      .then((preview) => {
-        if (!cancelled) setState({ status: 'loaded', preview });
-      })
-      .catch(() => {
-        if (!cancelled) setState({ status: 'failed' });
-      });
+      .then((preview) => settle({ status: 'loaded', preview }))
+      .catch(() => settle({ status: 'failed' }));
     return () => {
-      cancelled = true;
+      settled = true;
+      window.clearTimeout(timer);
     };
-  }, [execution.id]);
+  }, [execution.id, previewTimeoutMs, attempt]);
 
+  const loading = state.status === 'loading';
   const overwrites = state.status === 'loaded' ? state.preview.overwritten_field_changes ?? [] : [];
   const skipped = state.status === 'loaded' ? state.preview.skipped_field_restores ?? [] : [];
-  const hasWarning = overwrites.length > 0 || skipped.length > 0;
+  const hasLists = overwrites.length > 0 || skipped.length > 0;
+
+  let summary = '';
+  if (loading) summary = 'Checking for changes made after this run…';
+  else if (state.status === 'failed') summary = 'Could not check for changes made after this run.';
+  else if (state.preview.field_restores_checked) summary = previewSummary(overwrites, skipped);
+
+  const handleConfirm = useCallback(() => {
+    if (!loading) onConfirm();
+  }, [loading, onConfirm]);
 
   return (
     <ModalOverlay
@@ -61,9 +92,12 @@ export function RollbackConfirmDialog({ execution, onCancel, onConfirm }: Rollba
       role="dialog"
       aria-modal="true"
       aria-labelledby={titleId}
-      aria-describedby={hasWarning ? warningId : undefined}
+      aria-describedby={summary ? statusId : undefined}
     >
-      <div className="modal-container modal-sm pipeline-rollback-confirm" ref={containerRef}>
+      <div
+        className={`modal-container ${hasLists ? 'modal-lg' : 'modal-sm'} pipeline-rollback-confirm`}
+        ref={containerRef}
+      >
         <div className="modal-header">
           <h2 id={titleId}>Confirm Rollback</h2>
         </div>
@@ -87,53 +121,53 @@ export function RollbackConfirmDialog({ execution, onCancel, onConfirm }: Rollba
               membership must be corrected manually.
             </p>
           )}
-          {state.status === 'loading' && (
-            <p className="revert-warning-detail" role="status">
-              Checking for changes made after this run…
-            </p>
-          )}
+          {/* Always mounted, so screen readers announce each change of state. */}
+          <p className="revert-warning-detail rollback-preview-status" id={statusId} role="status" aria-live="polite">
+            {summary}
+          </p>
           {state.status === 'failed' && (
-            <p className="revert-warning-detail" role="status">
-              Could not check for changes made after this run. The rollback result will
-              list any later change it overwrote.
-            </p>
+            <div className="revert-warning-banner" role="alert">
+              <span className="material-icons revert-warning-icon" aria-hidden="true">warning</span>
+              <div className="rollback-field-section">
+                <p>
+                  <strong>Could not check.</strong> If you continue, later edits to logo, TVG-ID,
+                  EPG or stream profile may be replaced.
+                </p>
+                <button
+                  type="button"
+                  className="btn-secondary btn-small rollback-preview-retry"
+                  onClick={() => setAttempt((n) => n + 1)}
+                >
+                  Retry check
+                </button>
+              </div>
+            </div>
           )}
-          {hasWarning && (
-            <div className="rollback-field-warning" id={warningId} data-testid="rollback-field-warning">
-              {overwrites.length > 0 && (
-                <div className="revert-warning-banner">
-                  <span className="material-icons revert-warning-icon" aria-hidden="true">warning</span>
-                  <div>
-                    <h3 id={overwritesHeadingId} className="rollback-field-warning-heading">
-                      Changed after this run
-                    </h3>
-                    <p>
-                      Rollback puts these fields back to their values before the run,{' '}
-                      <strong>replacing the later change</strong>:
-                    </p>
-                    <ul aria-labelledby={overwritesHeadingId} className="rollback-field-list">
-                      {overwrites.map((item) => (
-                        <li key={`${item.channelId}-${item.field}`}>{describePreviewOverwrite(item)}</li>
-                      ))}
-                    </ul>
-                  </div>
-                </div>
-              )}
-              {skipped.length > 0 && (
-                <div className="revert-warning-banner">
-                  <span className="material-icons revert-warning-icon" aria-hidden="true">info</span>
-                  <div>
-                    <h3 id={skippedHeadingId} className="rollback-field-warning-heading">
-                      Cannot be restored
-                    </h3>
-                    <ul aria-labelledby={skippedHeadingId} className="rollback-field-list">
-                      {skipped.map((item) => (
-                        <li key={`${item.channelId}-${item.field}`}>{describeSkippedFieldRestore(item)}</li>
-                      ))}
-                    </ul>
-                  </div>
-                </div>
-              )}
+          {overwrites.length > 0 && (
+            <div className="revert-warning-banner">
+              <span className="material-icons revert-warning-icon" aria-hidden="true">warning</span>
+              <div className="rollback-field-section">
+                <h3 id={overwritesHeadingId} className="rollback-field-warning-heading">
+                  Changed after this run ({overwrites.length})
+                </h3>
+                <p>
+                  Rollback puts these fields back to their values before the run,{' '}
+                  <strong>replacing the later change</strong>.
+                </p>
+                <RollbackOverwriteTable items={overwrites} labelledBy={overwritesHeadingId} mode="preview" />
+              </div>
+            </div>
+          )}
+          {skipped.length > 0 && (
+            <div className="revert-warning-banner rollback-field-danger">
+              <span className="material-icons revert-warning-icon" aria-hidden="true">error</span>
+              <div className="rollback-field-section">
+                <h3 id={skippedHeadingId} className="rollback-field-warning-heading">
+                  Cannot be restored ({skipped.length})
+                </h3>
+                <p>Rollback will leave these fields as they are now.</p>
+                <RollbackSkippedTable items={skipped} labelledBy={skippedHeadingId} />
+              </div>
             </div>
           )}
         </div>
@@ -143,9 +177,9 @@ export function RollbackConfirmDialog({ execution, onCancel, onConfirm }: Rollba
           </button>
           <button
             className="btn-danger"
-            onClick={onConfirm}
-            disabled={state.status === 'loading'}
-            aria-label="Confirm"
+            onClick={handleConfirm}
+            aria-disabled={loading}
+            aria-describedby={loading ? statusId : undefined}
           >
             Rollback
           </button>
