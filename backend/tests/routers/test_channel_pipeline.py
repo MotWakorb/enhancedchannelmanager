@@ -2731,6 +2731,37 @@ class TestRollbackExecution:
         assert description.endswith(", left 1 channel number(s) as found")
 
     @pytest.mark.asyncio
+    async def test_field_overwrites_and_skips_are_reported_and_journaled(self, async_client):
+        """Bead hjtln.30: both field lists reach the caller and the journal."""
+        overwritten = [{
+            "channelId": 3, "channelName": "CNN", "field": "tvg_id",
+            "replacedValue": "mine", "restoredValue": "a", "runValue": "b",
+            "reason": "changed_since_run",
+        }]
+        skipped = [{
+            "channelId": 4, "channelName": "BBC", "field": "logo_id",
+            "previousValue": 5, "reason": "channel_deleted",
+        }]
+        mock_engine = AsyncMock()
+        mock_engine.rollback_execution.return_value = {
+            "success": True, "rule_name": "Sports Rule",
+            "entities_removed": 0, "entities_restored": 2,
+            "skipped_number_restores": [],
+            "overwritten_field_changes": overwritten,
+            "skipped_field_restores": skipped,
+        }
+        with patch("channel_pipeline_engine.get_channel_pipeline_engine", return_value=mock_engine), \
+             patch("routers.channel_pipeline.journal") as journal_mock:
+            response = await async_client.post("/api/auto-creation/executions/1/rollback")
+        assert response.status_code == 200
+        assert response.json()["overwritten_field_changes"] == overwritten
+        assert response.json()["skipped_field_restores"] == skipped
+        description = journal_mock.log_entry.call_args.kwargs["description"]
+        assert description.endswith(
+            ", overwrote 1 later field change(s), could not restore 1 field(s)"
+        )
+
+    @pytest.mark.asyncio
     async def test_streams_not_put_back_are_reported_and_journaled(self, async_client):
         """Bead hjtln.9: removed streams the rollback could not put back reach
         the caller and the journal."""
@@ -2907,6 +2938,46 @@ class TestRollbackExecution:
         assert data["success"] is False
         assert data["restored_channels"] == 4
         assert len(data["failed_channels"]) == 1
+
+
+class TestRollbackPreview:
+    """Tests for GET /api/channel-pipeline/executions/{id}/rollback-preview
+    (bead hjtln.30)."""
+
+    @pytest.mark.asyncio
+    async def test_returns_the_engine_preview_and_journals_nothing(self, async_client):
+        preview = {
+            "success": True, "execution_id": 1, "field_restores_checked": True,
+            "overwritten_field_changes": [{
+                "channelId": 3, "channelName": "CNN", "field": "tvg_id",
+                "replacedValue": "mine", "restoredValue": "a", "reason": "changed_since_run",
+            }],
+            "skipped_field_restores": [],
+        }
+        mock_engine = AsyncMock()
+        mock_engine.preview_rollback.return_value = preview
+        with patch("channel_pipeline_engine.get_channel_pipeline_engine", return_value=mock_engine), \
+             patch("routers.channel_pipeline.journal") as journal_mock:
+            response = await async_client.get(
+                "/api/channel-pipeline/executions/1/rollback-preview"
+            )
+        assert response.status_code == 200
+        assert response.json() == preview
+        mock_engine.preview_rollback.assert_awaited_once_with(1)
+        mock_engine.rollback_execution.assert_not_called()
+        journal_mock.log_entry.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_an_unknown_execution_is_404(self, async_client):
+        mock_engine = AsyncMock()
+        mock_engine.preview_rollback.return_value = {
+            "success": False, "error": "Execution not found",
+        }
+        with patch("channel_pipeline_engine.get_channel_pipeline_engine", return_value=mock_engine):
+            response = await async_client.get(
+                "/api/channel-pipeline/executions/9/rollback-preview"
+            )
+        assert response.status_code == 404
 
 
 class TestRestoreSnapshot:
