@@ -2224,8 +2224,11 @@ function App() {
           // In edit mode, stage the creation without calling Dispatcharr API
           // Pass logoId, logoUrl, and tvgId so the staged channel has the metadata
           // logoUrl is used as fallback if logoId is not found - the commit will create/find the logo
-          // Omitted means the defaults; an explicit `[]` means no profiles,
-          // which still stages an intent so every profile is disabled.
+          // Unreachable: ChannelsPane never calls onCreateChannel; removal is
+          // bead enhancedchannelmanager-r2n5b. Unlike the two create dialogs,
+          // this path still stages an intent even when profileIds is omitted
+          // and no defaults are configured, which hides the channel from every
+          // profile. Do not copy it (bead enhancedchannelmanager-xvame).
           const profilesToAssign = profileIds ?? defaultChannelProfileIds;
           const tempId = stageCreateChannel(name, channelNumber, groupId, undefined, logoId, logoUrl, tvgId, undefined,
             profileIntentFor(profilesToAssign, !!profileIds?.length));

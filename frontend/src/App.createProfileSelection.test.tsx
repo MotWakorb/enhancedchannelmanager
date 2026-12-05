@@ -443,5 +443,40 @@ describe('App create dialogs honor the profile picker', () => {
         await applyAndExpect(intent);
       },
     );
+
+    // The picker's summary is what a screen reader hears, so it has to say
+    // which of the two empty states is in force: untouched leaves visibility
+    // to Dispatcharr, cleared hides the channel from every profile.
+    it.each(['manual', 'bulk'] as Dialog[])('%s dialog summary names both empty states', async (dialog) => {
+      const user = userEvent.setup();
+      await enterEditMode();
+      await user.click(screen.getByRole('button', { name: dialog === 'manual' ? 'Open manual create' : 'Open bulk create' }));
+
+      expect(await screen.findByText('Dispatcharr default')).toBeInTheDocument();
+      expect(screen.queryByText('None selected')).not.toBeInTheDocument();
+
+      await user.click(screen.getByText('Channel Profiles'));
+      await user.click(screen.getByRole('checkbox', { name: /Music/ }));
+      expect(screen.getByText('1 profile selected')).toBeInTheDocument();
+
+      await user.click(screen.getByRole('button', { name: 'Clear selection' }));
+      expect(screen.getByText('None (hidden from all profiles)')).toBeInTheDocument();
+      expect(screen.queryByText('Dispatcharr default')).not.toBeInTheDocument();
+    });
+  });
+
+  // With defaults configured the summary is unchanged: the defaults show as
+  // selected, and a cleared picker still reads "None selected".
+  it.each(['manual', 'bulk'] as Dialog[])('%s dialog summary with defaults configured is unchanged', async (dialog) => {
+    const user = userEvent.setup();
+    await enterEditMode();
+    await user.click(screen.getByRole('button', { name: dialog === 'manual' ? 'Open manual create' : 'Open bulk create' }));
+
+    expect(await screen.findByText('1 profile selected')).toBeInTheDocument();
+    await user.click(screen.getByText('Channel Profiles'));
+    await user.click(screen.getByRole('button', { name: 'Clear selection' }));
+    expect(screen.getByText('None selected')).toBeInTheDocument();
+    expect(screen.queryByText('Dispatcharr default')).not.toBeInTheDocument();
+    expect(screen.queryByText('None (hidden from all profiles)')).not.toBeInTheDocument();
   });
 });
