@@ -2111,9 +2111,10 @@ def register(mcp: FastMCP):
                 attached stream's name instead of the channel name, so master
                 channels can be named freely.
                 pin_master_stream_first (bool, optional): when the saved
-                rule's stream sort runs, keep each master channel's
-                Dispatcharr auto-sync stream at position 1 and sort only the
-                attached secondaries. Omitted = follow
+                rule's stream order runs, and when a stream probe reorders
+                streams afterwards, keep each master channel's auto-sync
+                master stream at position 1 and sort only the streams ECM
+                attached. Manual sorts are not covered. Omitted = follow
                 parse_master_from_stream. Accepted here so a saved config
                 previews unchanged; the preview itself never reorders.
                 promote_unmatched (bool, default false, bead ti939.4.1):

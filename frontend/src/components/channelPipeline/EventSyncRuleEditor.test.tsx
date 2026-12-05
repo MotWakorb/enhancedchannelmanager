@@ -1314,6 +1314,34 @@ describe('EventSyncRuleEditor', () => {
       expect(saved).not.toHaveProperty('pin_master_stream_first');
     });
 
+    it('describes the checkbox with its helper and a live status line', async () => {
+      const user = userEvent.setup();
+      seedGroups();
+      stubGroupSettings({ 1: true, 2: false });
+      render(
+        <EventSyncRuleEditor
+          rule={withConfig({ parse_master_from_stream: true })}
+          onSave={vi.fn()}
+          onCancel={vi.fn()}
+        />
+      );
+
+      await openStreamOrder(user);
+      const checkbox = screen.getByTestId('event-sync-pin-master-stream-first');
+      const ids = (checkbox.getAttribute('aria-describedby') ?? '').split(/\s+/);
+      expect(ids).toHaveLength(2);
+      const [hint, status] = ids.map(i => document.getElementById(i));
+      expect(hint).toHaveTextContent(/only the streams ECM attached are sorted below it/);
+      expect(status).toBe(screen.getByTestId('event-sync-pin-master-stream-status'));
+      expect(status).toHaveAttribute('aria-live', 'polite');
+      expect(status).toHaveTextContent(
+        'Using the default (on) because “Read master event time from the attached stream” is on.'
+      );
+      expect(
+        screen.getByText('Why keep the master stream first?', { selector: 'summary' })
+      ).toBeInTheDocument();
+    });
+
     it('checking it emits an explicit true', async () => {
       const user = userEvent.setup();
       seedGroups();
@@ -1388,10 +1416,23 @@ describe('EventSyncRuleEditor', () => {
 
       await openStreamOrder(user);
       expect(screen.getByTestId('event-sync-pin-master-stream-first')).toBeChecked();
-      await user.click(screen.getByTestId('event-sync-pin-master-stream-reset'));
+      expect(screen.getByTestId('event-sync-pin-master-stream-status')).toHaveTextContent(
+        'You chose this. The default would be off.'
+      );
+      await user.click(
+        screen.getByRole('button', {
+          name: 'Use default for Keep auto-sync master stream at position 1',
+        })
+      );
       // Back on the default, which follows parse-from-stream (off here).
-      expect(screen.getByTestId('event-sync-pin-master-stream-first')).not.toBeChecked();
+      const checkbox = screen.getByTestId('event-sync-pin-master-stream-first');
+      expect(checkbox).not.toBeChecked();
       expect(screen.queryByTestId('event-sync-pin-master-stream-reset')).toBeNull();
+      // The button unmounted; focus must land on the option, not <body>.
+      expect(checkbox).toHaveFocus();
+      expect(screen.getByTestId('event-sync-pin-master-stream-status')).toHaveTextContent(
+        'Using the default (off) because “Read master event time from the attached stream” is off.'
+      );
 
       await user.click(screen.getByRole('button', { name: 'Save' }));
       await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));

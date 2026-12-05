@@ -3036,6 +3036,20 @@ class ChannelPipelineEngine:
                                 "error": None,
                             }],
                         })
+                        if dry_run:
+                            results["dry_run_results"].append({
+                                "stream_id": None,
+                                "stream_name": f"[AUTO-CREATE-ENGINE] {channel_name}",
+                                "rule_id": rule.id,
+                                "rule_name": rule.name,
+                                "action": (
+                                    f"Would leave order unchanged in "
+                                    f"'{channel_name}': auto-sync master "
+                                    f"stream not identifiable ({skip_reason})"
+                                ),
+                                "would_create": False,
+                                "would_modify": False,
+                            })
                         continue
                     pinned = [master_sid]
                     sortable = [s for s in current_streams if s != master_sid]
@@ -9023,13 +9037,14 @@ def _identify_event_sync_master_stream(
     The master stream is the ONE attached stream that Dispatcharr's own
     auto-sync owns on this channel: its M3U account is the channel's
     ``auto_created_by`` and its group is the rule's master group (or an
-    override source of it). That is the same predicate Dispatcharr's
-    auto-sync uses to find its existing channel streams
-    (``apps/m3u/tasks.py``, 0.28.2).
+    override source of it). This matches how Dispatcharr's auto-sync finds
+    its existing channel streams (v0.28.2 ``apps/m3u/tasks.py``
+    ``sync_auto_channels``; evidence recorded on bead g73sm).
 
-    ``source_stream`` is deliberately NOT used: Dispatcharr computes it as
-    the channel's lowest-order stream, so after an unpinned sort it names
-    the secondary that was moved to the top.
+    ``source_stream`` is deliberately NOT used: in v0.28.2
+    ``ChannelSerializer.get_source_stream`` returns the channel's
+    lowest-order stream, so after an unpinned sort it names the secondary
+    that was moved to the top.
 
     Any doubt returns None: no owner account, a stream whose account or
     group cannot be read, zero matches, or more than one.

@@ -471,9 +471,85 @@ class TestFailSafeSkips:
         engine, client = _engine([channel])
         rule = _rule(_config(pin_master_stream_first=True))
         results = _reorder(engine, rule, dry_run=True)
-        assert results["dry_run_results"] == []
+        rows = results["dry_run_results"]
+        assert len(rows) == 1
+        assert rows[0]["would_modify"] is False
+        assert rows[0]["would_create"] is False
+        assert rows[0]["action"].startswith(
+            "Would leave order unchanged in 'Snowball Derby': auto-sync "
+            "master stream not identifiable (no attached stream")
         self._assert_untouched(client, channel, before, results,
                                "no attached stream")
+
+    def test_auto_created_false_with_owner_account_is_skipped(self):
+        """auto_created_by alone is not enough: the channel must be a
+        Dispatcharr auto-created channel."""
+        before = [SEC_MID, MASTER_SID, SEC_HIGH]
+        channel = _channel(before, auto_created=False)
+        engine, client = _engine([channel])
+        rule = _rule(_config(pin_master_stream_first=True))
+        results = _reorder(engine, rule)
+        self._assert_untouched(client, channel, before, results,
+                               "not a Dispatcharr auto-synced channel")
+
+
+class TestRunScopedState:
+    def test_pin_inputs_are_reset_at_the_start_of_every_run(self):
+        """The engine is a long-lived object; stream identity read in one
+        run must never decide the next run's pin (stale account/group)."""
+        engine, _client = _engine([])
+        engine._stream_identity = {MASTER_SID: (OWNER, MASTER_GROUP)}
+        engine._event_sync_master_stream_group_ids = {1: {MASTER_GROUP}}
+        seen = {}
+
+        async def stop(*_args, **_kwargs):
+            seen["identity"] = dict(engine._stream_identity)
+            seen["groups"] = dict(engine._event_sync_master_stream_group_ids)
+            raise RuntimeError("stop after reset")
+
+        engine._load_existing_data = stop
+        with pytest.raises(RuntimeError, match="stop after reset"):
+            _run(engine.run_pipeline(dry_run=True, record_execution=False))
+
+        assert seen == {"identity": {}, "groups": {}}
+
+
+class TestDeprioritizedDescription:
+    def test_pinned_failed_master_is_not_reported_deprioritized(self):
+        """Smart Sort on a live run lists deprioritized streams in the
+        reorder description; the pinned master stays first, so it must not
+        be counted there even when its probe failed."""
+        channel = _channel([SEC_MID, MASTER_SID, SEC_HIGH])
+        engine, client = _engine([channel])
+        engine._smart_sort_stats_cache = {
+            MASTER_SID: {"stream_name": "master", "probe_status": "failed"},
+            SEC_HIGH: {"stream_name": "high", "probe_status": "success",
+                       "resolution": "1920x1080"},
+            SEC_MID: {"stream_name": "mid", "probe_status": "success",
+                      "resolution": "1280x720"},
+        }
+        settings = DispatcharrSettings(
+            m3u_account_priorities=PRIORITIES,
+            stream_sort_priority=["m3u_priority"],
+            stream_sort_enabled={"m3u_priority": True},
+            deprioritize_failed_streams=True,
+        )
+        rule = _rule(_config(pin_master_stream_first=True),
+                     sort_field="smart_sort", sort_order="asc")
+        results = {"execution_log": [], "dry_run_results": []}
+
+        _run(engine._reorder_channel_streams(
+            [rule], {rule.id: [100]}, results, dry_run=False,
+            settings=settings,
+            stream_m3u_map={sid: s["m3u_account"] for sid, s in STREAMS.items()},
+        ))
+
+        client.update_channel.assert_awaited_once_with(
+            100, {"streams": [MASTER_SID, SEC_HIGH, SEC_MID]},
+        )
+        reorder = [d for d in _descriptions(results) if d.startswith("Reordered")]
+        assert len(reorder) == 1
+        assert "deprioritized" not in reorder[0], reorder[0]
 
 
 class TestToggleAndDefault:
