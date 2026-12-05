@@ -137,20 +137,66 @@ class TestMergedRunRollbackRestoresFields:
 
     @pytest.mark.asyncio
     async def test_a_field_the_run_recorded_but_did_not_write_is_left_alone(self, db):
-        """assign_logo records logo_url beside logo_id but writes only
-        logo_id. The run never changed logo_url, so there is nothing to put
-        back and nothing to report."""
+        """create_channel's update back-fill records tvg_id beside what it
+        wrote. When it wrote nothing restorable, the run never changed
+        tvg_id, so there is nothing to put back and nothing to report."""
         execution_id = _merged_run(db, [
-            _record(CHANNEL, {"logo_id": 5, "logo_url": "http://old"}, {"logo_id": 42}),
+            _record(CHANNEL, {"logo_url": None, "tvg_id": "old"}, {}),
         ])
-        client = FieldDispatcharr({CHANNEL: {"logo_id": 42, "logo_url": "http://now"}})
+        client = FieldDispatcharr({CHANNEL: {"tvg_id": "operator"}})
 
         result = await ChannelPipelineEngine(client).rollback_execution(execution_id)
 
-        assert _field_writes(client) == [(CHANNEL, {"logo_id": 5})]
-        assert client.fields[CHANNEL] == {"logo_id": 5, "logo_url": "http://now"}
+        assert _field_writes(client) == []
+        assert client.fields[CHANNEL] == {"tvg_id": "operator"}
         assert result["skipped_field_restores"] == []
         assert result["overwritten_field_changes"] == []
+
+
+class TestLogoUrlIsNotAChannelField:
+    """Review M2: Dispatcharr channels have no ``logo_url`` (the channel
+    serializer has none), so a read never carries it and a write ignores it.
+    The fake channels here have NO logo_url key, as Dispatcharr's do."""
+
+    @pytest.mark.asyncio
+    async def test_a_recorded_logo_url_is_neither_written_nor_reported(self, db):
+        execution_id = _merged_run(db, [
+            _record(OTHER, {"logo_url": None, "tvg_id": None},
+                    {"logo_url": "http://stream/logo.png", "tvg_id": "T"}),
+        ])
+        client = FieldDispatcharr({OTHER: {"tvg_id": "T"}})
+
+        result = await ChannelPipelineEngine(client).rollback_execution(execution_id)
+
+        assert _field_writes(client) == [(OTHER, {"tvg_id": None})]
+        assert result["overwritten_field_changes"] == []
+        assert result["skipped_field_restores"] == []
+
+    @pytest.mark.asyncio
+    async def test_an_old_record_carrying_logo_url_is_ignored_for_it(self, db):
+        execution_id = _merged_run(db, [
+            _record(OTHER, {"logo_url": "http://old", "tvg_id": "old.tvg"}),
+        ])
+        client = FieldDispatcharr({OTHER: {"tvg_id": "old.tvg"}})
+
+        result = await ChannelPipelineEngine(client).rollback_execution(execution_id)
+
+        assert _field_writes(client) == [(OTHER, {"tvg_id": "old.tvg"})]
+        assert result["overwritten_field_changes"] == []
+        assert result["skipped_field_restores"] == []
+
+    @pytest.mark.asyncio
+    async def test_the_preview_does_not_list_logo_url(self, db):
+        execution_id = _merged_run(db, [
+            _record(OTHER, {"logo_url": None, "tvg_id": None},
+                    {"logo_url": "http://stream/logo.png", "tvg_id": "T"}),
+        ])
+        client = FieldDispatcharr({OTHER: {"tvg_id": "T"}})
+
+        preview = await ChannelPipelineEngine(client).preview_rollback(execution_id)
+
+        assert preview["overwritten_field_changes"] == []
+        assert preview["skipped_field_restores"] == []
 
     @pytest.mark.asyncio
     async def test_a_field_changed_since_the_run_is_restored_and_reported(self, db):
@@ -403,6 +449,140 @@ class TestFailedFieldWriteStaysRetryable:
         assert _status(db, execution_id) == "rolled_back"
 
 
+class TestRefusedIntermediateValue:
+    """Review M1: a value Dispatcharr refuses for good (here an EPG entry
+    that no longer exists) must not stop the field reaching its pre-run
+    value, and the report names the value that was refused."""
+
+    @staticmethod
+    def _refusing(client, field_name, value):
+        writes = client.update_channel.side_effect
+
+        async def refuse(cid, payload):
+            if payload.get(field_name, object()) == value:
+                raise _http_error(400, "PATCH", f"/api/channels/channels/{cid}/")
+            return await writes(cid, payload)
+
+        client.update_channel.side_effect = refuse
+
+    @pytest.mark.asyncio
+    async def test_a_refused_intermediate_value_does_not_stop_the_pre_run_restore(self, db):
+        # EPG 1 -> 77 -> 88; entry 77 has since disappeared.
+        execution_id = _merged_run(db, [
+            _record(OTHER, {"epg_data_id": 1}, {"epg_data_id": 77}),
+            _record(OTHER, {"epg_data_id": 77}, {"epg_data_id": 88}),
+        ])
+        client = FieldDispatcharr({OTHER: {"epg_data_id": 88}})
+        self._refusing(client, "epg_data_id", 77)
+
+        result = await ChannelPipelineEngine(client).rollback_execution(execution_id)
+
+        assert result["success"] is True
+        assert client.fields[OTHER] == {"epg_data_id": 1}
+        assert result["skipped_field_restores"] == []
+        # 88 was the run's own value, not a later change.
+        assert result["overwritten_field_changes"] == []
+        assert _status(db, execution_id) == "rolled_back"
+
+    @pytest.mark.asyncio
+    async def test_a_refused_pre_run_value_is_reported_as_the_refused_value(self, db):
+        execution_id = _merged_run(db, [
+            _record(OTHER, {"epg_data_id": 1}, {"epg_data_id": 77}),
+            _record(OTHER, {"epg_data_id": 77}, {"epg_data_id": 88}),
+        ])
+        client = FieldDispatcharr({OTHER: {"epg_data_id": 88}})
+        self._refusing(client, "epg_data_id", 1)
+
+        result = await ChannelPipelineEngine(client).rollback_execution(execution_id)
+
+        assert client.fields[OTHER] == {"epg_data_id": 77}
+        assert result["skipped_field_restores"] == [{
+            "channelId": OTHER, "channelName": f"ch-{OTHER}", "field": "epg_data_id",
+            "previousValue": 1, "reason": "rejected", "statusCode": 400,
+        }]
+
+    @pytest.mark.asyncio
+    async def test_a_refused_field_does_not_cost_the_other_field_of_the_same_write(self, db):
+        """assign_epg with set_tvg_id wrote epg_data_id and tvg_id in one
+        PATCH. A refused epg_data_id must not leave tvg_id behind."""
+        execution_id = _merged_run(db, [
+            _record(OTHER, {"epg_data_id": 1, "tvg_id": "a"},
+                    {"epg_data_id": 77, "tvg_id": "b"}),
+        ])
+        client = FieldDispatcharr({OTHER: {"epg_data_id": 77, "tvg_id": "b"}})
+        self._refusing(client, "epg_data_id", 1)
+
+        result = await ChannelPipelineEngine(client).rollback_execution(execution_id)
+
+        assert client.fields[OTHER] == {"epg_data_id": 77, "tvg_id": "a"}
+        assert result["skipped_field_restores"] == [{
+            "channelId": OTHER, "channelName": f"ch-{OTHER}", "field": "epg_data_id",
+            "previousValue": 1, "reason": "rejected", "statusCode": 400,
+        }]
+        assert result["success"] is True
+
+
+class TestRetryKeepsTheChainIntact:
+
+    @pytest.mark.asyncio
+    async def test_a_failed_later_write_blocks_the_earlier_one_until_the_retry(self, db):
+        """Review L1. tvg_id a -> b -> c; putting c back to b fails. The
+        earlier record must not write a now: the retry would then put the
+        later record's b over it. After the retry the field is a."""
+        execution_id = _merged_run(db, [
+            _record(OTHER, {"tvg_id": "a"}, {"tvg_id": "b"}),
+            _record(OTHER, {"tvg_id": "b"}, {"tvg_id": "c"}),
+        ])
+        client = FieldDispatcharr({OTHER: {"tvg_id": "c"}})
+        writes = client.update_channel.side_effect
+        calls = {"n": 0}
+
+        async def second_fails(cid, payload):
+            calls["n"] += 1
+            if calls["n"] == 2:  # 1 is the unmerge; 2 puts c back to b
+                raise BAD_GATEWAY
+            return await writes(cid, payload)
+
+        client.update_channel.side_effect = second_fails
+        first = await ChannelPipelineEngine(client).rollback_execution(execution_id)
+        assert first["retryable"] is True
+        assert client.fields[OTHER] == {"tvg_id": "c"}
+
+        client.update_channel.side_effect = writes
+        second = await ChannelPipelineEngine(client).rollback_execution(execution_id)
+
+        assert second["success"] is True
+        assert client.fields[OTHER] == {"tvg_id": "a"}
+
+    @pytest.mark.asyncio
+    async def test_a_retry_does_not_rewrite_a_field_that_already_landed(self, db):
+        """Review L2. The logo restore lands, the tvg_id restore fails. The
+        operator then sets the logo again; the retry must leave it."""
+        execution_id = _merged_run(db, [
+            _record(OTHER, {"tvg_id": "a"}, {"tvg_id": "b"}),
+            _record(OTHER, {"logo_id": 5}, {"logo_id": 42}),
+        ])
+        client = FieldDispatcharr({OTHER: {"tvg_id": "b", "logo_id": 42}})
+        writes = client.update_channel.side_effect
+
+        async def tvg_fails(cid, payload):
+            if "tvg_id" in payload:
+                raise BAD_GATEWAY
+            return await writes(cid, payload)
+
+        client.update_channel.side_effect = tvg_fails
+        first = await ChannelPipelineEngine(client).rollback_execution(execution_id)
+        assert first["retryable"] is True
+        assert client.fields[OTHER] == {"tvg_id": "b", "logo_id": 5}
+
+        client.fields[OTHER]["logo_id"] = 99  # the operator's edit
+        client.update_channel.side_effect = writes
+        second = await ChannelPipelineEngine(client).rollback_execution(execution_id)
+
+        assert second["success"] is True
+        assert client.fields[OTHER] == {"tvg_id": "a", "logo_id": 99}
+
+
 class TestUnmergedRunRollbackShape:
 
     @pytest.mark.asyncio
@@ -580,6 +760,18 @@ class TestActionsRecordTheValueTheyWrote:
         assert self._entity(
             {"type": "unassign_profile", "target": "selected", "profile_id": 3},
         ) == ({"stream_profile_id": 3}, {"stream_profile_id": None})
+
+    def test_create_channel_update_backfill_does_not_record_a_logo_url(self):
+        """Review L3: Dispatcharr channels have no logo_url, and the stream's
+        logo URL must not end up in the run record."""
+        self.channels[0]["logo_url"] = None
+        self.stream_ctx.stream_name = "ESPN"
+        previous, written = self._entity({
+            "type": "create_channel", "name_template": "{stream_name}",
+            "if_exists": "update",
+        })
+        assert written == {"tvg_id": "ESPN.US"}
+        assert "http://example.com/espn.png" not in str(written)
 
     def test_create_channel_update_backfill(self):
         """create_channel with if_exists=update back-fills an empty tvg_id and

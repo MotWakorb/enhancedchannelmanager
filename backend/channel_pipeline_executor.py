@@ -2168,7 +2168,13 @@ class ActionExecutor:
                 previous_state=previous_state,
                 # Bead hjtln.30: only the fields written here are put back by
                 # a merged-run rollback.
-                written_state=dict(updates) if updates else None,
+                # Dispatcharr channels have no logo_url (review M2/L3), so
+                # it is not recorded: it is not restorable, and the stream's
+                # logo URL does not belong in the run record.
+                written_state=(
+                    {k: v for k, v in updates.items() if k != "logo_url"}
+                    if updates else None
+                ),
             )
 
         except Exception as e:
