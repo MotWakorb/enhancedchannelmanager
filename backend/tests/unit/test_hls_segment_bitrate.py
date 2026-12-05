@@ -175,6 +175,22 @@ async def test_media_playlist_is_measured_from_segments_in_media_time(prober, or
 
 
 @pytest.mark.asyncio
+async def test_segments_are_read_until_whole_gops_cover_the_duration(prober, origin):
+    """Bead 0m06f.6.4: a 3 s GOP in 6 s segments has keyframes at 0, 3, 6, 9
+    and 12 s of the sample. Stopping at 10 s of raw media measured the 9 s of
+    whole GOPs up to the keyframe at 9 s; the sample now reads into the next
+    segment for the keyframe at 12 s, so the whole GOPs cover the duration."""
+    url = publish(origin, EDGE, cbr_segments(gop_seconds=3.0))
+
+    sample = await prober._measure_stream_bitrate(url, user_agent="VLC")
+
+    assert sample.media_seconds >= SAMPLE_SECONDS
+    assert sample.video_bps == pytest.approx(4_000_000, rel=0.01)
+    assert segment_requests(origin) == [EDGE + "seg7.ts", EDGE + "seg8.ts", EDGE + "seg9.ts"]
+    assert origin.max_open == 1
+
+
+@pytest.mark.asyncio
 async def test_vbr_rows_land_inside_their_own_window_range(prober, origin):
     """Same truth as the TS burst test: inside the stream's own 10 s VBR range."""
     rows = synth.load_measurements()

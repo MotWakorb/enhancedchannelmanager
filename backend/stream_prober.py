@@ -294,22 +294,11 @@ MIN_BITRATE_MEDIA_SECONDS = 5.0
 # Bead 0m06f.6.4: the sample stops once its whole-GOP span (keyframe to
 # keyframe, as TsMediaBitrateEstimator.window_seconds measures it) covers the
 # sample duration, the issue's ">= 10 s of complete GOPs". A live join lands
-# mid-GOP, so stopping at the raw span measured 8 s at a 10 s setting. At most
+# mid-GOP, so stopping at the raw span measured less than that. At most
 # this much media beyond the duration is read to get there (a long GOP), and
 # the wall-clock deadline still applies.
 BITRATE_ALIGN_EXTRA_SECONDS = 5.0
 
-
-def _sample_has_enough_media(estimator: TsMediaBitrateEstimator, target: float) -> bool:
-    """True once a bitrate sample may stop reading: ``target`` seconds of whole
-    GOPs, or ``BITRATE_ALIGN_EXTRA_SECONDS`` more media than that (bead 0m06f.6.4)."""
-    media_seconds = estimator.media_seconds
-    if media_seconds < target:
-        return False
-    return (
-        media_seconds >= target + BITRATE_ALIGN_EXTRA_SECONDS
-        or estimator.window_seconds >= target
-    )
 # GH-1056, bead q8gcm: a TS bitrate sample is "stalled" when, for at least
 # STALL_SILENCE_SECONDS, no bytes arrived AND a player that started at the
 # first video data would have had nothing left to show (it had played every
@@ -380,6 +369,19 @@ MIN_THROUGHPUT_WINDOW_SECONDS = 0.5
 # A server that stalls mid-chunk is cut off this long after that deadline, in
 # real time, matching the TS read-timeout slack.
 HLS_DEADLINE_GRACE_SECONDS = 5.0
+
+
+def _sample_has_enough_media(estimator: TsMediaBitrateEstimator, target: float) -> bool:
+    """True once a bitrate sample may stop reading: ``target`` seconds of whole
+    GOPs, or ``BITRATE_ALIGN_EXTRA_SECONDS`` more media than that (bead 0m06f.6.4)."""
+    media_seconds = estimator.media_seconds
+    if media_seconds < target:
+        return False
+    return (
+        media_seconds >= target + BITRATE_ALIGN_EXTRA_SECONDS
+        or estimator.window_seconds >= target
+    )
+
 
 # Restrict ffprobe/ffmpeg to safe network protocols only — blocks file://, data://,
 # concat:, subfile:, etc. URLs fed to these invocations come from Dispatcharr stream

@@ -212,8 +212,8 @@ How the sample is taken:
   large keyframe at either edge does not skew a short sample. A live
   stream starts a new connection partway between two keyframes, so ECM
   reads a little past the duration (at most 5 more seconds of media) to
-  measure the full duration in whole keyframe intervals. Before this, a
-  10-second setting measured about 8 seconds. When a long
+  measure the full duration in whole keyframe intervals. Before this,
+  the measured span was shorter than the setting. When a long
   keyframe interval would cut the span below the 5-second floor (for
   example, 8.5 seconds of media with a keyframe every 4.5 seconds), ECM
   measures the whole span instead.
@@ -349,14 +349,11 @@ Limitations:
 - **One sample is one window.** A variable-bitrate stream legitimately
   varies from one 10-second window to the next. A probe reports the
   window it saw, not a long-run average, so a near tie between two
-  streams can still swap places between probes. In a test with real
-  H.264 streams at the rates in the original report, half of the
-  10-second samples were within about 8% of the stream's 130-second
-  average and the furthest about 50% away, from scenes much simpler or
-  busier than the average. Two streams about 3% apart (4.8 and 4.9 Mbps)
-  swapped places at one of three points in the stream, and at two of
-  three with content whose complexity swung more. A longer **Bitrate
-  measurement duration** narrows this.
+  streams can still swap places between probes: two streams a few
+  percent apart may rank either way from one probe to the next. A sample
+  of unusually simple or busy content reads below or above the stream's
+  long-run average. A longer **Bitrate measurement duration** narrows
+  this.
 - **A late start shortens the window.** The wall-clock limit counts from
   the request, so a provider that takes several seconds to send its first
   byte, and then sends only in real time, leaves less than the duration
