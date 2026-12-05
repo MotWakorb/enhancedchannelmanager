@@ -9025,6 +9025,77 @@ def _sort_streams_by_stream_name(
     return temp
 
 
+# Outcome codes of _classify_event_sync_master_stream (bead q0iva): the
+# probe auto-reorder sorts a channel normally on NOT_AUTO_CREATED / NONE
+# (clearly not an Event Sync master), and skips it on the others.
+MASTER_FOUND = "found"
+MASTER_NOT_AUTO_CREATED = "not_auto_created"
+MASTER_NO_OWNER = "no_owner"
+MASTER_NONE = "none"
+MASTER_AMBIGUOUS = "ambiguous"
+MASTER_UNKNOWN = "unknown"
+
+
+def _classify_event_sync_master_stream(
+    channel: dict,
+    current_streams: list[int],
+    master_stream_group_ids: set[int],
+    stream_identity: dict,
+    stream_m3u_map: dict,
+) -> tuple[int | None, str, str]:
+    """Return ``(master_stream_id | None, outcome_code, reason)``.
+
+    See :func:`_identify_event_sync_master_stream` for the rule; the
+    outcome code lets callers tell "clearly not a master channel"
+    (``MASTER_NOT_AUTO_CREATED``, ``MASTER_NONE``) from "cannot tell"
+    (``MASTER_NO_OWNER``, ``MASTER_AMBIGUOUS``, ``MASTER_UNKNOWN``).
+    """
+    not_auto_synced = (
+        "channel is not a Dispatcharr auto-synced channel "
+        "(no auto_created_by account)"
+    )
+    if channel.get("auto_created") is not True:
+        return None, MASTER_NOT_AUTO_CREATED, not_auto_synced
+    owner = channel.get("auto_created_by")
+    if not isinstance(owner, int) or isinstance(owner, bool):
+        return None, MASTER_NO_OWNER, not_auto_synced
+    candidates: list[int] = []
+    unknown = 0
+    for sid in current_streams:
+        identity = stream_identity.get(sid)
+        if identity is None:
+            # Not read: an account already known this run can still rule
+            # the stream out; its group stays unknown.
+            account, group = stream_m3u_map.get(sid), None
+            if account is None:
+                unknown += 1
+                continue
+        else:
+            # Read: no account means a custom stream, never the auto-sync one.
+            account, group = identity
+        if account != owner:
+            continue
+        if group is None:
+            unknown += 1
+        elif group in master_stream_group_ids:
+            candidates.append(sid)
+    if len(candidates) > 1:
+        return None, MASTER_AMBIGUOUS, (
+            f"{len(candidates)} attached streams are from the channel's "
+            f"auto-sync account in the master group (ambiguous)"
+        )
+    if unknown:
+        return None, MASTER_UNKNOWN, (
+            f"M3U account/group unknown for {unknown} stream(s)"
+        )
+    if not candidates:
+        return None, MASTER_NONE, (
+            "no attached stream is from the channel's auto-sync account in "
+            "the master group"
+        )
+    return candidates[0], MASTER_FOUND, ""
+
+
 def _identify_event_sync_master_stream(
     channel: dict,
     current_streams: list[int],
@@ -9049,46 +9120,11 @@ def _identify_event_sync_master_stream(
     Any doubt returns None: no owner account, a stream whose account or
     group cannot be read, zero matches, or more than one.
     """
-    owner = channel.get("auto_created_by")
-    if (channel.get("auto_created") is not True
-            or not isinstance(owner, int) or isinstance(owner, bool)):
-        return None, (
-            "channel is not a Dispatcharr auto-synced channel "
-            "(no auto_created_by account)"
-        )
-    candidates: list[int] = []
-    unknown = 0
-    for sid in current_streams:
-        identity = stream_identity.get(sid)
-        if identity is None:
-            # Not read: an account already known this run can still rule
-            # the stream out; its group stays unknown.
-            account, group = stream_m3u_map.get(sid), None
-            if account is None:
-                unknown += 1
-                continue
-        else:
-            # Read: no account means a custom stream, never the auto-sync one.
-            account, group = identity
-        if account != owner:
-            continue
-        if group is None:
-            unknown += 1
-        elif group in master_stream_group_ids:
-            candidates.append(sid)
-    if len(candidates) > 1:
-        return None, (
-            f"{len(candidates)} attached streams are from the channel's "
-            f"auto-sync account in the master group (ambiguous)"
-        )
-    if unknown:
-        return None, f"M3U account/group unknown for {unknown} stream(s)"
-    if not candidates:
-        return None, (
-            "no attached stream is from the channel's auto-sync account in "
-            "the master group"
-        )
-    return candidates[0], ""
+    master_sid, _code, reason = _classify_event_sync_master_stream(
+        channel, current_streams, master_stream_group_ids,
+        stream_identity, stream_m3u_map,
+    )
+    return master_sid, reason
 
 
 def _event_sync_pin_master_group_ids() -> list[int]:
@@ -9114,6 +9150,8 @@ def _event_sync_pin_master_group_ids() -> list[int]:
         raws: list[int] = []
         for rule in rules:
             config = rule.get_event_sync_config()
+            # Pass 3.5 needs no such check: it only sees rules the attach
+            # phase ran, and that phase already skips enabled=False configs.
             if not isinstance(config, dict) or config.get("enabled") is False:
                 continue
             if not effective_pin_master_stream_first(config):
@@ -9128,7 +9166,7 @@ def _event_sync_pin_master_group_ids() -> list[int]:
         session.close()
 
 
-async def load_event_sync_master_pins(client) -> dict[int, set[int]]:
+async def load_event_sync_master_pins(client) -> dict[int, set[int]] | None:
     """Channel group id -> master stream group ids for pinned Event Sync rules.
 
     The key is the channel group the rule's master channels live in (the
@@ -9136,9 +9174,14 @@ async def load_event_sync_master_pins(client) -> dict[int, set[int]]:
     of M3U groups their auto-sync streams carry. Used by the stream prober's
     post-probe auto-reorder (bead q0iva) so it honours the same pin as Pass
     3.5. One DB read, plus one ``get_all_m3u_group_settings`` read only when
-    a pinned rule exists. A failed rule read logs a warning and returns no
-    pins (the reorder then behaves as before); a failed settings read falls
-    back to the configured group ids.
+    a pinned rule exists. The pin applies whether or not the rule has a
+    stream order: it protects the master stream from the probe reorder too.
+
+    A failed rule read logs a warning and returns no pins (the reorder then
+    behaves as before). A failed settings read returns None and the caller
+    must skip the reorder this cycle (fail closed): without the override map
+    a master configured as an override SOURCE would be keyed on the wrong
+    channel group, and its master channels would be sorted unpinned.
     """
     from services.event_sync_preflight import (
         resolve_effective_master_group_id,
@@ -9161,10 +9204,11 @@ async def load_event_sync_master_pins(client) -> dict[int, set[int]]:
     except Exception as e:
         logger.warning(
             "[EVENT-SYNC] Failed to fetch group settings for the master "
-            "stream pin (%s); using the configured master group ids as-is",
-            redact_log_diagnostic(str(e)),
+            "stream pin (%s); %s pinned Event Sync rule(s) exist, so the "
+            "stream reorder is skipped this cycle",
+            redact_log_diagnostic(str(e)), len(raws),
         )
-        settings = {}
+        return None
     pins: dict[int, set[int]] = {}
     for raw in raws:
         channel_group = resolve_effective_master_group_id(settings, raw)

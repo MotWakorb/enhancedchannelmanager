@@ -133,6 +133,27 @@ class TestProberPin:
         result = await reorder([_channel()], PINS, by_ids=[])
         result[0].update_channel.assert_not_awaited()
 
+    async def test_manual_channel_in_a_pinned_group_is_sorted(self, reorder):
+        """Not Dispatcharr auto-created: clearly not a master channel."""
+        manual = _channel(auto_created=False, auto_created_by=None)
+        result = await reorder([manual], PINS)
+        assert _writes(result[0]) == {100: [SEC_HIGH, SEC_MID, MASTER_SID]}
+
+    async def test_channel_without_an_owner_stream_in_master_groups_is_sorted(
+        self, reorder,
+    ):
+        """Every stream read, none from the owner account in the master
+        stream groups (e.g. a channel an override target collects from
+        another source group): sorted as before."""
+        by_ids = [dict(row) for row in BY_IDS]
+        by_ids[0]["channel_group"] = 77
+        result = await reorder([_channel()], PINS, by_ids=by_ids)
+        assert _writes(result[0]) == {100: [SEC_HIGH, SEC_MID, MASTER_SID]}
+
+    async def test_auto_created_channel_without_owner_is_untouched(self, reorder):
+        result = await reorder([_channel(auto_created_by=None)], PINS)
+        result[0].update_channel.assert_not_awaited()
+
     async def test_ambiguous_master_leaves_the_channel_untouched(self, reorder):
         by_ids = BY_IDS + [{"id": 9002, "m3u_account": OWNER,
                             "channel_group": MASTER_STREAM_GROUP}]
@@ -155,7 +176,8 @@ async def test_bulk_reorder_identity_read_is_one_batch():
 
 
 @pytest.mark.asyncio
-async def test_pinned_master_is_never_reported_deprioritized():
+@pytest.mark.parametrize("bulk", [False, True])
+async def test_pinned_master_is_never_reported_deprioritized(bulk):
     """A failed master stays first but is not listed as deprioritized."""
     failed_master = _stat(MASTER_SID, "854x480")
     failed_master.probe_status = "failed"
@@ -168,11 +190,17 @@ async def test_pinned_master_is_never_reported_deprioritized():
             patch("stream_prober.journal.log_entry") as log_entry, \
             patch.object(channel_pipeline_engine, "load_event_sync_master_pins",
                          AsyncMock(return_value=PINS)):
-        await prober._auto_reorder_channels()
+        if bulk:
+            await prober._auto_reorder_channels_for_streams([MASTER_SID])
+        else:
+            await prober._auto_reorder_channels()
     assert _writes(client) == {100: [MASTER_SID, SEC_HIGH, SEC_MID]}
     kwargs = log_entry.call_args.kwargs
     assert "deprioritized" not in kwargs["description"]
-    assert kwargs["after_value"]["deprioritized"] == []
+    if bulk:
+        assert kwargs["after_value"] is None
+    else:
+        assert kwargs["after_value"]["deprioritized"] == []
 
 
 # =============================================================================
@@ -187,14 +215,15 @@ def rule_session_factory(test_engine):
         yield factory
 
 
-def _add_rule(factory, *, config, enabled=True, active_until=None):
+def _add_rule(factory, *, config, enabled=True, active_until=None,
+              active_from=None):
     session = factory()
     try:
         session.add(ChannelPipelineRule(
             name=f"r{datetime.utcnow().timestamp()}", enabled=enabled,
             priority=0, conditions="[]", actions="[]",
             event_sync_config=json.dumps(config) if config is not None else None,
-            active_until=active_until,
+            active_until=active_until, active_from=active_from,
             created_at=datetime.utcnow(), updated_at=datetime.utcnow(),
         ))
         session.commit()
@@ -229,6 +258,96 @@ async def test_loader_selects_only_effectively_pinned_live_rules(
     pins = await channel_pipeline_engine.load_event_sync_master_pins(client)
 
     assert pins == {10: {10}, 55: {11}}
+
+
+@pytest.mark.asyncio
+async def test_loader_pins_a_rule_with_no_stream_order(rule_session_factory):
+    """The pin protects the master from the probe reorder even when the
+    rule has no stream order of its own."""
+    _add_rule(rule_session_factory, config=_cfg(10, pin_master_stream_first=True))
+    client = AsyncMock()
+    client.get_all_m3u_group_settings.return_value = {}
+    assert await channel_pipeline_engine.load_event_sync_master_pins(
+        client) == {10: {10}}
+
+
+@pytest.mark.asyncio
+async def test_loader_unions_rules_sharing_a_channel_group(rule_session_factory):
+    """Two pinned rules whose masters land in one override target keep
+    BOTH source groups."""
+    _add_rule(rule_session_factory, config=_cfg(10, pin_master_stream_first=True))
+    _add_rule(rule_session_factory, config=_cfg(12, pin_master_stream_first=True))
+    client = AsyncMock()
+    client.get_all_m3u_group_settings.return_value = {
+        10: {"custom_properties": {"group_override": 55}},
+        12: {"custom_properties": {"group_override": 55}},
+    }
+    assert await channel_pipeline_engine.load_event_sync_master_pins(
+        client) == {55: {10, 12}}
+
+
+@pytest.mark.asyncio
+async def test_loader_override_target_master_includes_source_groups(
+    rule_session_factory,
+):
+    """master_group_id is the override TARGET: channels live there and the
+    auto-sync streams keep their source group."""
+    _add_rule(rule_session_factory, config=_cfg(55, pin_master_stream_first=True))
+    client = AsyncMock()
+    client.get_all_m3u_group_settings.return_value = {
+        10: {"custom_properties": {"group_override": 55}},
+        11: {"custom_properties": {"group_override": 99}},
+    }
+    assert await channel_pipeline_engine.load_event_sync_master_pins(
+        client) == {55: {55, 10}}
+
+
+@pytest.mark.asyncio
+async def test_loader_excludes_rules_that_start_in_the_future(
+    rule_session_factory,
+):
+    _add_rule(rule_session_factory, config=_cfg(10, pin_master_stream_first=True),
+              active_from=date.today() + timedelta(days=1))
+    client = AsyncMock()
+    assert await channel_pipeline_engine.load_event_sync_master_pins(
+        client) == {}
+    client.get_all_m3u_group_settings.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_loader_settings_failure_with_pinned_rule_fails_closed(
+    rule_session_factory,
+):
+    _add_rule(rule_session_factory, config=_cfg(10, pin_master_stream_first=True))
+    client = AsyncMock()
+    client.get_all_m3u_group_settings.side_effect = RuntimeError("boom")
+    assert await channel_pipeline_engine.load_event_sync_master_pins(
+        client) is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("bulk", [False, True])
+async def test_reorder_skips_the_cycle_when_group_settings_fail(
+    rule_session_factory, bulk,
+):
+    """Master configured as override SOURCE 10; its channels live in the
+    TARGET 55. Without the settings read the pin cannot be placed, so the
+    reorder must do nothing this cycle: not sort the master channel
+    unpinned (old fallback) and not raise (the probe must finish)."""
+    _add_rule(rule_session_factory, config=_cfg(10, pin_master_stream_first=True))
+    channel = _channel(group=55)
+    client = _client([channel])
+    client.get_all_m3u_group_settings.side_effect = RuntimeError("boom")
+    prober = StreamProber(client=client)
+    with patch("stream_prober.get_session", return_value=_session()), \
+            patch("stream_prober.journal.log_entry"):
+        if bulk:
+            result = await prober._auto_reorder_channels_for_streams([MASTER_SID])
+        else:
+            result = await prober._auto_reorder_channels()
+    assert result == []
+    client.update_channel.assert_not_awaited()
+    client.get_all_m3u_group_settings.assert_awaited_once()
 
 
 @pytest.mark.asyncio

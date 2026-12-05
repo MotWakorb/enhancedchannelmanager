@@ -686,19 +686,30 @@ def _event_sync_pin_split(
     A channel in the master channel group of an Event Sync rule whose
     effective ``pin_master_stream_first`` is on keeps its auto-sync master
     stream first, identified exactly as Channel Pipeline Pass 3.5 does.
-    Returns None when that master cannot be identified: the caller then
-    leaves the channel's order unchanged (fail safe). Any other channel is
-    sorted as before.
+    A channel in that group that is clearly NOT a master channel (not
+    Dispatcharr auto-created, e.g. a manual channel, or every stream's
+    details read and none from the owner account in the master stream
+    groups, e.g. channels an override target collects from other source
+    groups) is sorted as before. Returns None only when it cannot tell
+    (no owner account, ambiguous, or a stream's details could not be
+    read): the caller then leaves the channel's order unchanged.
     """
     groups = pins.get(channel.get("channel_group_id"))
     if groups is None:
         return [], list(stream_ids)
-    from channel_pipeline_engine import _identify_event_sync_master_stream
+    from channel_pipeline_engine import (
+        MASTER_FOUND,
+        MASTER_NONE,
+        MASTER_NOT_AUTO_CREATED,
+        _classify_event_sync_master_stream,
+    )
 
-    master_sid, reason = _identify_event_sync_master_stream(
+    master_sid, code, reason = _classify_event_sync_master_stream(
         channel, stream_ids, groups, stream_identity, {},
     )
-    if master_sid is None:
+    if code in (MASTER_NOT_AUTO_CREATED, MASTER_NONE):
+        return [], list(stream_ids)
+    if code != MASTER_FOUND:
         logger.info(
             "[STREAM-PROBE-SORT] Channel '%s': auto-reorder skipped, "
             "auto-sync master stream not identifiable (%s); order left "
@@ -4267,6 +4278,14 @@ class StreamProber:
             # auto-sync master stream keep it first here too.
             from channel_pipeline_engine import load_event_sync_master_pins
             pins = await load_event_sync_master_pins(self.client)
+            if pins is None:
+                logger.warning(
+                    "[STREAM-PROBE-SORT] Auto-reorder skipped this cycle: "
+                    "Event Sync master channels could not be resolved "
+                    "(group settings unavailable)"
+                )
+                await self._report_reorder_residue()
+                return reordered
             filter_by_group = selected_group_ids is not None
             logger.info("[STREAM-PROBE-SORT] selected_group_ids=%s", selected_group_ids)
 
@@ -4566,6 +4585,13 @@ class StreamProber:
         # and group, which rides the bulk by-ids read below.
         from channel_pipeline_engine import load_event_sync_master_pins
         pins = await load_event_sync_master_pins(self.client)
+        if pins is None:
+            logger.warning(
+                "[STREAM-PROBE-SORT] Bulk auto-reorder skipped this cycle: "
+                "Event Sync master channels could not be resolved "
+                "(group settings unavailable)"
+            )
+            return []
         any_pinned = any(ch.get("channel_group_id") in pins for ch in affected)
 
         # Build a stats map for every stream across the affected channels.
