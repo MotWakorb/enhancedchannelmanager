@@ -107,10 +107,14 @@ Exclude Patterns** inputs.
 
 The pattern matches that group name in every account, ignoring case. It is
 not tied to the account you picked it from, so ticking a group also ticks any
-group with the same name in other accounts. To limit the digest to certain
-accounts, use **Account Filter** (see below).
+group with the same name in other accounts, and unticking a group also unticks
+the same name under every other account, because they share one pattern. To
+limit the digest to certain accounts, use **Account Filter** (see below).
 
-Groups already matched by an exact pattern in that list show ticked. A group
+Groups already matched by an exact pattern in that list show ticked, however
+the pattern was escaped (`^SPORTS$` matches the group `Sports`). Unticking one
+removes the pattern that covers it. If a page of groups cannot be loaded, the
+dialog says so and offers **Retry**; the groups already loaded stay. A group
 whose name would need a pattern longer than 500 characters cannot be added
 from the picker; type a shorter pattern instead. Remove a pattern with its
 **x** button, as for any other pattern. The list shows groups recorded when M3U

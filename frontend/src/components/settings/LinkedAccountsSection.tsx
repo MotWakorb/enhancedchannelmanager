@@ -6,7 +6,7 @@
  * to access the same account from different authentication sources.
  */
 import { logger } from '../../utils/logger';
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import * as api from '../../services/api';
 import type { UserIdentity, IdentityProvider, AuthStatus } from '../../types';
 import { useNotifications } from '../../contexts/NotificationContext';
@@ -63,7 +63,8 @@ interface LinkModalProps {
 }
 
 function LinkModal({ provider, onClose, onLink, loading }: LinkModalProps) {
-  const { titleId, containerRef } = useOwnedDialog();
+  const usernameInputRef = useRef<HTMLInputElement>(null);
+  const { titleId, containerRef } = useOwnedDialog(true, usernameInputRef);
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
 
@@ -96,11 +97,11 @@ function LinkModal({ provider, onClose, onLink, loading }: LinkModalProps) {
             <div className="modal-form-group">
               <label>Username</label>
               <input
+                ref={usernameInputRef}
                 type="text"
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
                 placeholder={`Enter your ${config.label} username`}
-                autoFocus
                 required
               />
             </div>

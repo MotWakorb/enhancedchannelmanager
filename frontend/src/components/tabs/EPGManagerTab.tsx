@@ -1,5 +1,5 @@
 import { logger } from '../../utils/logger';
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import {
   DndContext,
   closestCenter,
@@ -291,7 +291,8 @@ const SD_LOGO_STYLES: { value: NonNullable<SDCustomProperties['logo_style']>; la
 ];
 
 function EPGSourceModal({ isOpen, source, onClose, onSave }: EPGSourceModalProps) {
-  const { titleId, containerRef } = useOwnedDialog(isOpen);
+  const nameInputRef = useRef<HTMLInputElement>(null);
+  const { titleId, containerRef } = useOwnedDialog(isOpen, nameInputRef);
   const [name, setName] = useState('');
   const [sourceType, setSourceType] = useState<EPGSourceType>('xmltv');
   const [url, setUrl] = useState('');
@@ -425,11 +426,11 @@ function EPGSourceModal({ isOpen, source, onClose, onSave }: EPGSourceModalProps
               <label htmlFor="name">Name <span className="modal-required">*</span></label>
               <input
                 id="name"
+                ref={nameInputRef}
                 type="text"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 placeholder="My EPG Source"
-                autoFocus
               />
             </div>
 
