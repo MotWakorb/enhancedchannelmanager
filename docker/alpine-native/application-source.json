@@ -795,7 +795,7 @@
     {
       "executable": false,
       "path": "backend/config.py",
-      "sha256": "0a6bd3d5d5c04fbc186f1d0ffff1a27411968004d0891f598a75f2b3bb48b51a",
+      "sha256": "a970dae5300daaf60c51e7087215e052eb2fadfb5c7579ae44aee58a06ece2e9",
       "type": "file"
     },
     {
@@ -1092,7 +1092,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "7828426d18de4b0b07800f49c24905d6e2aa82df5bc2b1fd529525f977c6347d",
+      "sha256": "2c7d619f7b53fb916d60f8e1fb8ea49f94efdd3aa788dcd2301870cc225dd4fa",
       "type": "file"
     },
     {
@@ -1104,7 +1104,7 @@
     {
       "executable": false,
       "path": "backend/media_bitrate.py",
-      "sha256": "9be7c1c4a8b86e812c968e901fffccdab39f52737b0ef977be1a237ac2bf08d3",
+      "sha256": "1cb8d12b8b3b5a8d988d7f4da928446191514e6f464b39ffd8713a1c305aa6e3",
       "type": "file"
     },
     {
@@ -1242,7 +1242,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "10a715325af614c2e40ac784bed71f0e48f7b4a45510dba9d47aeda1e7f7dce4",
+      "sha256": "d8fbd1a5eca873ba79820c7638a24aced56c095ee4ceab83834f9bfa39b33f64",
       "type": "file"
     },
     {
@@ -1650,7 +1650,7 @@
     {
       "executable": false,
       "path": "backend/stream_prober.py",
-      "sha256": "b79bf2221bbeacbc5cc2cab0a67652fab385ad1e5e04d26d5649d853fd0d2709",
+      "sha256": "3618079e6c28afc28b96f02986ee41d5901a40b920122deffe0764a2c6e6e0ae",
       "type": "file"
     },
     {
@@ -1956,7 +1956,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "f7c16be4ebfacd743d66201837ab93f5cd012c4d877f6ca757c8c9fde7a8e847",
+      "sha256": "4bf9288bdea871ede5cc4d6d8090f162fd2908e9a915550a6163e19e1c60ccc8",
       "type": "file"
     },
     {
@@ -2562,7 +2562,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/DummyEPGProfileModal.tsx",
-      "sha256": "8641e03a7ca66c6d719122eb774c819e67238e23706c6ece98f2b0cf7b1c3cfd",
+      "sha256": "1314b3110b3a44785bdd4bc5de680eeca9554544b7a59b8042d746c1b52a886f",
       "type": "file"
     },
     {
@@ -2574,7 +2574,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/DummyEPGSourceModal.tsx",
-      "sha256": "6aa038237dc8ebd9e072e5a00bb25f26aba35c65d8daa909ff0eff99675534ec",
+      "sha256": "6538b3293783cd0f6b853a4a273071ef123570291f2f3031041ee5ea494e91b7",
       "type": "file"
     },
     {
@@ -4512,19 +4512,19 @@
     {
       "executable": false,
       "path": "frontend/src/components/settings/DigestGroupPicker.test.tsx",
-      "sha256": "bdc6ce2bf57f23ac9f06a52a435d050efa3f78bd575337c1ed2dd31f8b0d4d79",
+      "sha256": "d9c6c618d7d729f73240636e1ea81beb52fcda0370e9239f1680e38c13b69d58",
       "type": "file"
     },
     {
       "executable": false,
       "path": "frontend/src/components/settings/DigestGroupPickerModal.tsx",
-      "sha256": "1ad3da7dc9bfb5de1085097e1d61a0df19ac8ebe11b924d6ba8b6ab2b50bd260",
+      "sha256": "b7b9ce2134d67dced209f38f2a28abb1d5fe14508da5a0fbdacf671a8edf422e",
       "type": "file"
     },
     {
       "executable": false,
       "path": "frontend/src/components/settings/DigestPatternList.tsx",
-      "sha256": "888d9a982ca5621cf5a6a4d5bfb8059711830ebed308f0ec290c84fda957252c",
+      "sha256": "527bd8d616ced973bb6f1d7e562ab2a548bc78614460f7d6e995191ecf66b8e9",
       "type": "file"
     },
     {
@@ -4590,7 +4590,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/settings/LinkedAccountsSection.tsx",
-      "sha256": "ea5ac61025b077b2cb46c7d170f10cd2fcb8715dae607686aa0e3b661bc91487",
+      "sha256": "f6561f712bafb44e1686d905a32e437e547fd33001dbe50658724076d0507d4f",
       "type": "file"
     },
     {
@@ -4758,7 +4758,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/settings/TagEngineSection.tsx",
-      "sha256": "f1e24dc9a619f6ddf1b2481fc14753ba9aad1603d134ecb6b281b81b0de1fd27",
+      "sha256": "f8c7ca216520e27ba8a2ffb3b14121e1bee8cf214b16e97d2ffea9d2080ec1fd",
       "type": "file"
     },
     {
@@ -4848,7 +4848,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/tabs/EPGManagerTab.tsx",
-      "sha256": "ea026d0fd98c3afc97401a83e2fb8d8d2a26b3060506f4cf4e92a617eb5f9511",
+      "sha256": "f52ce78c75a4bac6e43e423d4f62e58f72f4c6f98bb16b44a0da3bf1ac457fea",
       "type": "file"
     },
     {
@@ -5100,7 +5100,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/tabs/SettingsTab.digest.test.tsx",
-      "sha256": "2aebda62f7c14088d23f26aea4269d62d7e5cf9d282ebcc5b7e868d039980fa3",
+      "sha256": "1893952b4e4e4fa2160567ec67b070f0f5a1ddc6da5cb8933e11eedace2a4d99",
       "type": "file"
     },
     {
@@ -5160,7 +5160,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/tabs/SettingsTab.tsx",
-      "sha256": "b99feb793de99ec8c994d4ef1345118fcdf7e2e1c389de26699e719062bd1625",
+      "sha256": "09782276dd525ad73e15f045ba72f9720b1abec64aaf91132b568a1af112f3e6",
       "type": "file"
     },
     {
@@ -5699,8 +5699,14 @@
     },
     {
       "executable": false,
+      "path": "frontend/src/hooks/useOwnedDialog.test.tsx",
+      "sha256": "dd6220cf4c76bf6965a371906d3ec1d128ba974acc508c23e035f4596441b835",
+      "type": "file"
+    },
+    {
+      "executable": false,
       "path": "frontend/src/hooks/useOwnedDialog.ts",
-      "sha256": "b749441332d7e6c1918eb4c918f745887dba42dc985f1560994c2d20211de560",
+      "sha256": "f3139f3d9b9713fd737a393491ecda59b190a4e03fa36c708c67b0323ab384d1",
       "type": "file"
     },
     {
@@ -6330,7 +6336,7 @@
     {
       "executable": false,
       "path": "frontend/src/utils/regexEscape.ts",
-      "sha256": "ebea6c206b1df78fe7b14a5346a89d71cf49eed756bd09d5b600e414278bbd1d",
+      "sha256": "45893b7734dfcb133c181683a71b7b59d8314c6c67f01e7aaa5b4b9b7bfe1e54",
       "type": "file"
     },
     {
@@ -9402,5 +9408,39 @@
     "previous_manifest_sha256": "12c398300266ba2d4082a8ff959d3e3f6b1f754d5511905b7fc412f7d65a4635",
     "scope": "Every ffprobe and FFmpeg input ECM starts now carries a format whitelist. Relayed HTTP inputs accept HLS, MPEG-TS, MP4 and fragmented MP4, Matroska, FLV, AVI, MPEG program stream, Ogg, raw AAC, AC-3, E-AC-3 and MP3, and WebVTT; direct UDP, RTP and RTMP inputs accept MPEG-TS, RTP and FLV, with the protocol list narrowed to tcp,udp,rtp,rtmp. The relay refuses DASH and IMF manifests with a readable reason. An unsupported format is an ECM-side probe error (no strike), and in the Playback Probe it gives no verdict. Security, parity and ADR-015 documentation updated. No migration. Changed and added inventoried files are listed explicitly; backend/tests is not inventoried.",
     "version": "0.18.2-0159"
+  },
+  "stall_bitrate_picker_update": {
+    "added_files": [
+      "frontend/src/hooks/useOwnedDialog.test.tsx"
+    ],
+    "base_commit": "02c581851eb0a94f09519e1f322e3c5140b88121",
+    "beads": [
+      "enhancedchannelmanager-0m06f.6.4",
+      "enhancedchannelmanager-q8gcm",
+      "enhancedchannelmanager-udu9m"
+    ],
+    "changed_files": {
+      "backend/config.py": "0a6bd3d5d5c04fbc186f1d0ffff1a27411968004d0891f598a75f2b3bb48b51a",
+      "backend/main.py": "7828426d18de4b0b07800f49c24905d6e2aa82df5bc2b1fd529525f977c6347d",
+      "backend/media_bitrate.py": "9be7c1c4a8b86e812c968e901fffccdab39f52737b0ef977be1a237ac2bf08d3",
+      "backend/routers/backup.py": "10a715325af614c2e40ac784bed71f0e48f7b4a45510dba9d47aeda1e7f7dce4",
+      "backend/stream_prober.py": "b79bf2221bbeacbc5cc2cab0a67652fab385ad1e5e04d26d5649d853fd0d2709",
+      "frontend/package.json": "f7c16be4ebfacd743d66201837ab93f5cd012c4d877f6ca757c8c9fde7a8e847",
+      "frontend/src/components/DummyEPGProfileModal.tsx": "8641e03a7ca66c6d719122eb774c819e67238e23706c6ece98f2b0cf7b1c3cfd",
+      "frontend/src/components/DummyEPGSourceModal.tsx": "6aa038237dc8ebd9e072e5a00bb25f26aba35c65d8daa909ff0eff99675534ec",
+      "frontend/src/components/settings/DigestGroupPicker.test.tsx": "bdc6ce2bf57f23ac9f06a52a435d050efa3f78bd575337c1ed2dd31f8b0d4d79",
+      "frontend/src/components/settings/DigestGroupPickerModal.tsx": "1ad3da7dc9bfb5de1085097e1d61a0df19ac8ebe11b924d6ba8b6ab2b50bd260",
+      "frontend/src/components/settings/DigestPatternList.tsx": "888d9a982ca5621cf5a6a4d5bfb8059711830ebed308f0ec290c84fda957252c",
+      "frontend/src/components/settings/LinkedAccountsSection.tsx": "ea5ac61025b077b2cb46c7d170f10cd2fcb8715dae607686aa0e3b661bc91487",
+      "frontend/src/components/settings/TagEngineSection.tsx": "f1e24dc9a619f6ddf1b2481fc14753ba9aad1603d134ecb6b281b81b0de1fd27",
+      "frontend/src/components/tabs/EPGManagerTab.tsx": "ea026d0fd98c3afc97401a83e2fb8d8d2a26b3060506f4cf4e92a617eb5f9511",
+      "frontend/src/components/tabs/SettingsTab.digest.test.tsx": "2aebda62f7c14088d23f26aea4269d62d7e5cf9d282ebcc5b7e868d039980fa3",
+      "frontend/src/components/tabs/SettingsTab.tsx": "b99feb793de99ec8c994d4ef1345118fcdf7e2e1c389de26699e719062bd1625",
+      "frontend/src/hooks/useOwnedDialog.ts": "b749441332d7e6c1918eb4c918f745887dba42dc985f1560994c2d20211de560",
+      "frontend/src/utils/regexEscape.ts": "ebea6c206b1df78fe7b14a5346a89d71cf49eed756bd09d5b600e414278bbd1d"
+    },
+    "previous_manifest_sha256": "c9ad79c0f6d0d66ccec891320b25cd5af9cab897879ec7b1eea522a307a3463a",
+    "scope": "The stalled-stream flag in the bitrate probe now needs real silence (media received while wall time keeps running) instead of slow delivery alone, and a probe's bitrate sample measures its full duration in whole keyframe intervals after joining a live stream mid-GOP. The Settings -> M3U Digest group picker follow-ups: focus on open, a Retry action, tolerant matching of anchored exact-name patterns, an accessible too-long-name description, and a shared pattern-list control for Stream Exclude Patterns; the add-source, dummy EPG, tag group and account-linking dialogs focus their first field on open. No migration. Changed and added inventoried files are listed explicitly; backend/tests is not inventoried.",
+    "version": "0.18.2-0160"
   }
 }

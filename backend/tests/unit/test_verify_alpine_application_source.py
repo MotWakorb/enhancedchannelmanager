@@ -108,7 +108,7 @@ def test_real_recorded_application_map_retains_date_and_container_adaptations(
     manifest = verifier.load_manifest(
         ROOT / "docker/alpine-native/application-source.json"
     )
-    assert len(manifest["files"]) == 1185
+    assert len(manifest["files"]) == 1186
     assert (
         manifest["baseline_application_commit"]
         == "06cc4bf5a1b9eb1f6ef29f617513d237cda2f531"
@@ -379,6 +379,79 @@ BACKUP_LOGO_COLLISION_CHANGED_FILES = frozenset(
 )
 
 
+STALL_BITRATE_PICKER_ADDED_FILES = frozenset(
+    {
+        "frontend/src/hooks/useOwnedDialog.test.tsx",
+    }
+)
+
+STALL_BITRATE_PICKER_CHANGED_FILES = frozenset(
+    {
+        *VERSION_TOUCHPOINTS,
+        "backend/config.py",
+        "backend/media_bitrate.py",
+        "backend/stream_prober.py",
+        "frontend/src/components/DummyEPGProfileModal.tsx",
+        "frontend/src/components/DummyEPGSourceModal.tsx",
+        "frontend/src/components/settings/DigestGroupPicker.test.tsx",
+        "frontend/src/components/settings/DigestGroupPickerModal.tsx",
+        "frontend/src/components/settings/DigestPatternList.tsx",
+        "frontend/src/components/settings/LinkedAccountsSection.tsx",
+        "frontend/src/components/settings/TagEngineSection.tsx",
+        "frontend/src/components/tabs/EPGManagerTab.tsx",
+        "frontend/src/components/tabs/SettingsTab.digest.test.tsx",
+        "frontend/src/components/tabs/SettingsTab.tsx",
+        "frontend/src/hooks/useOwnedDialog.ts",
+        "frontend/src/utils/regexEscape.ts",
+    }
+)
+
+
+def _before_stall_bitrate_picker(manifest):
+    key = "stall_bitrate_picker_update"
+    update = manifest[key]
+    assert update["base_commit"] == "02c581851eb0a94f09519e1f322e3c5140b88121"
+    assert update["beads"] == [
+        "enhancedchannelmanager-0m06f.6.4",
+        "enhancedchannelmanager-q8gcm",
+        "enhancedchannelmanager-udu9m",
+    ]
+    assert update["version"] == "0.18.2-0160"
+    assert update["previous_manifest_sha256"] == (
+        "c9ad79c0f6d0d66ccec891320b25cd5af9cab897879ec7b1eea522a307a3463a"
+    )
+    assert set(update["added_files"]) == STALL_BITRATE_PICKER_ADDED_FILES
+    assert set(update["changed_files"]) == STALL_BITRATE_PICKER_CHANGED_FILES
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        if row["path"] in update["added_files"]:
+            continue
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1185
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_stall_bitrate_picker_update_preserves_exact_prior_manifest(verifier):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_stall_bitrate_picker(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert (
+        result["stall_bitrate_picker_update"]
+        == manifest["stall_bitrate_picker_update"]
+    )
+
+
 PROBE_INPUT_FORMAT_POLICY_CHANGED_FILES = frozenset(
     {
         *VERSION_TOUCHPOINTS,
@@ -391,6 +464,7 @@ PROBE_INPUT_FORMAT_POLICY_CHANGED_FILES = frozenset(
 
 
 def _before_probe_input_format_policy(manifest):
+    manifest = _before_stall_bitrate_picker(manifest)
     key = "probe_input_format_policy_update"
     update = manifest[key]
     assert update["base_commit"] == "97704f6a8272523e3e71dd88c131cfa42745bf36"
