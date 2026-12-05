@@ -436,6 +436,19 @@ ENDPOINTS: dict[str, Endpoint] = {
         # pre-run snapshot (409 without it; bead hjtln.23).
         query_params=frozenset({"confirm"}),
     ),
+    # Bead hjtln.30 — read-only preview of what a rollback would do to channel
+    # fields (logo, tvg_id, EPG, stream profile): the later changes it would
+    # overwrite and the fields it cannot restore. Writes nothing. The
+    # preview_channel_pipeline_rollback tool routes here.
+    "ac_rollback_preview": Endpoint(
+        name="ac_rollback_preview",
+        method="GET",
+        path="/api/channel-pipeline/executions/{execution_id}/rollback-preview",
+        response_fields=frozenset({
+            "success", "execution_id", "field_restores_checked",
+            "overwritten_field_changes", "skipped_field_restores",
+        }),
+    ),
     # ADR-010 §D8 / uc51o.4 — full whole-run snapshot restore. ``confirm`` is a
     # QUERY param (FastAPI ``Query``), the API-level acknowledgement of the §D5
     # optimistic-overwrite warning; the restore is refused (400) without it. The

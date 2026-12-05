@@ -1,0 +1,133 @@
+/**
+ * The two field lists a rollback shows (bead hjtln.30): later changes it
+ * restores over, and fields it cannot (or could not) restore. Shared by the
+ * rollback confirmation (a preview) and the rollback results dialog. Rows
+ * are grouped by channel; a long value is cut to ~60 characters with the
+ * full value on hover and for screen readers.
+ */
+import type { OverwrittenFieldChange, SkippedFieldRestore } from '../../types/channelPipeline';
+import {
+  overwriteNote,
+  rollbackFieldLabel,
+  rollbackValueText,
+  skippedFieldReason,
+  truncateRollbackValue,
+} from './rollbackFieldText';
+
+interface ChannelRow {
+  channelId: number;
+  channelName?: string | null;
+}
+
+/** Rows grouped by channel, channels in first-seen order. */
+function byChannel<T extends ChannelRow>(items: T[]): Array<{ name: string; key: number; rows: T[] }> {
+  const groups = new Map<number, { name: string; key: number; rows: T[] }>();
+  for (const item of items) {
+    const group = groups.get(item.channelId);
+    if (group) {
+      group.rows.push(item);
+    } else {
+      groups.set(item.channelId, {
+        key: item.channelId,
+        name: item.channelName || `Channel ${item.channelId}`,
+        rows: [item],
+      });
+    }
+  }
+  return [...groups.values()];
+}
+
+/** A value cell's text: cut when long, with the full value kept available. */
+function FieldValue({ field, value }: { field: string; value: unknown }) {
+  const full = rollbackValueText(field, value);
+  const shown = truncateRollbackValue(full);
+  if (shown === full) return <span>{full}</span>;
+  return (
+    <span title={full}>
+      <span aria-hidden="true">{shown}</span>
+      <span className="sr-only">{full}</span>
+    </span>
+  );
+}
+
+interface OverwriteTableProps {
+  items: OverwrittenFieldChange[];
+  labelledBy: string;
+  /** A preview says what the field "is now"; a result what it "was". */
+  mode: 'preview' | 'result';
+}
+
+export function RollbackOverwriteTable({ items, labelledBy, mode }: OverwriteTableProps) {
+  return (
+    <table className="rollback-field-table" aria-labelledby={labelledBy}>
+      <thead>
+        <tr>
+          <th scope="col">Channel</th>
+          <th scope="col">Field</th>
+          <th scope="col">{mode === 'preview' ? 'Now' : 'Was'}</th>
+          <th scope="col">Restored to</th>
+        </tr>
+      </thead>
+      {byChannel(items).map((group) => (
+        <tbody key={group.key}>
+          {group.rows.map((item, index) => {
+            const note = overwriteNote(item);
+            return (
+              <tr key={item.field}>
+                {index === 0 && (
+                  <th scope="rowgroup" rowSpan={group.rows.length}>{group.name}</th>
+                )}
+                <td>{rollbackFieldLabel(item.field)}</td>
+                <td>
+                  {item.reason === 'unread' ? 'not checked' : <FieldValue field={item.field} value={item.replacedValue} />}
+                </td>
+                <td>
+                  <FieldValue field={item.field} value={item.restoredValue} />
+                  {note && <span className="rollback-field-note">{note}</span>}
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      ))}
+    </table>
+  );
+}
+
+interface SkippedTableProps {
+  items: SkippedFieldRestore[];
+  labelledBy: string;
+}
+
+export function RollbackSkippedTable({ items, labelledBy }: SkippedTableProps) {
+  return (
+    <table className="rollback-field-table" aria-labelledby={labelledBy}>
+      <thead>
+        <tr>
+          <th scope="col">Channel</th>
+          <th scope="col">Field</th>
+          <th scope="col">Value before the run</th>
+          <th scope="col">Why</th>
+        </tr>
+      </thead>
+      {byChannel(items).map((group) => (
+        <tbody key={group.key}>
+          {group.rows.map((item, index) => (
+            <tr key={item.field}>
+              {index === 0 && (
+                <th scope="rowgroup" rowSpan={group.rows.length}>{group.name}</th>
+              )}
+              <td>{rollbackFieldLabel(item.field)}</td>
+              <td>
+                {'previousValue' in item
+                  ? <FieldValue field={item.field} value={item.previousValue} />
+                  : 'not recorded'}
+              </td>
+              <td>{skippedFieldReason(item)}</td>
+            </tr>
+          ))}
+        </tbody>
+      ))}
+    </table>
+  );
+}

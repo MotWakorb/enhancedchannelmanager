@@ -1298,6 +1298,23 @@ export const handlers = [
     )
   }),
 
+  // Bead hjtln.30: the read-only rollback preview. Nothing to warn about by
+  // default; tests that need overwrites override this handler.
+  http.get(`${API_BASE}/channel-pipeline/executions/:id/rollback-preview`, ({ params }) => {
+    const id = parseInt(params.id as string)
+    const execution = mockDataStore.channelPipelineExecutions.find(e => e.id === id)
+    if (!execution) {
+      return HttpResponse.json({ detail: 'Execution not found' }, { status: 404 })
+    }
+    return HttpResponse.json({
+      success: true,
+      execution_id: id,
+      field_restores_checked: false,
+      overwritten_field_changes: [],
+      skipped_field_restores: [],
+    })
+  }),
+
   http.post(`${API_BASE}/channel-pipeline/executions/:id/rollback`, ({ params }) => {
     const id = parseInt(params.id as string)
     const execution = mockDataStore.channelPipelineExecutions.find(e => e.id === id)

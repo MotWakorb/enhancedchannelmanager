@@ -3398,6 +3398,8 @@ async def rollback_auto_creation_execution(
                 removed = result.get("entities_removed", 0)
                 restored = result.get("entities_restored", 0)
                 skipped_numbers = len(result.get("skipped_number_restores") or [])
+                skipped_fields = len(result.get("skipped_field_restores") or [])
+                overwritten_fields = len(result.get("overwritten_field_changes") or [])
                 not_reverted = result.get("streams_not_restored") or []
                 streams_not_removed = sum(
                     1 for item in not_reverted
@@ -3414,6 +3416,12 @@ async def rollback_auto_creation_execution(
                     # Bead wbqlf: a number changed since the run is left alone.
                     + (f", left {skipped_numbers} channel number(s) as found"
                        if skipped_numbers else "")
+                    # Bead hjtln.30: a field restored over a later change,
+                    # and a field that could not be restored.
+                    + (f", overwrote {overwritten_fields} later field change(s)"
+                       if overwritten_fields else "")
+                    + (f", could not restore {skipped_fields} field(s)"
+                       if skipped_fields else "")
                     # Bead hjtln.9: a removed stream that could not be put back.
                     + (f", could not put back {streams_not_restored} removed stream(s)"
                        if streams_not_restored else "")
@@ -3442,6 +3450,52 @@ async def rollback_auto_creation_execution(
     except Exception as e:
         logger.error(
             "[AUTO-CREATE] Failed to rollback auto-creation execution %s: %s",
+            execution_id, redact_exception(e),
+        )
+        raise HTTPException(status_code=500, detail="Internal server error")
+
+
+@router.get("/executions/{execution_id}/rollback-preview")
+async def preview_auto_creation_rollback(
+    execution_id: int,
+    _admin=RequireAdminIfEnabled,
+):
+    """What a rollback of this execution would do to channel fields, without
+    doing it (bead hjtln.30). Admin only. Read-only: writes nothing to
+    Dispatcharr or ECM and journals nothing.
+
+    A no-snapshot run that merged streams puts the logo, tvg_id, EPG and
+    stream-profile values it wrote back to their pre-run values, even over a
+    change made after the run. The response lists, for the confirmation:
+
+    * ``overwritten_field_changes`` — fields whose current value
+      (``replacedValue``) the rollback would replace with the pre-run value
+      (``restoredValue``);
+    * ``skipped_field_restores`` — fields it cannot restore, with ``reason``.
+
+    ``field_restores_checked`` is False (lists empty) for any other run. The
+    rollback result lists both again, since the state can change before the
+    rollback runs.
+
+    Status codes: 200 — preview; 404 — unknown execution.
+    """
+    try:
+        from channel_pipeline_engine import get_channel_pipeline_engine, init_channel_pipeline_engine
+
+        engine = get_channel_pipeline_engine()
+        if not engine:
+            client = get_client()
+            engine = await init_channel_pipeline_engine(client)
+
+        result = await engine.preview_rollback(execution_id)
+        if not result.get("success"):
+            raise HTTPException(status_code=404, detail=result.get("error", "Execution not found"))
+        return result
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(
+            "[AUTO-CREATE] Failed to preview rollback of execution %s: %s",
             execution_id, redact_exception(e),
         )
         raise HTTPException(status_code=500, detail="Internal server error")

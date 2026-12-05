@@ -108,7 +108,7 @@ def test_real_recorded_application_map_retains_date_and_container_adaptations(
     manifest = verifier.load_manifest(
         ROOT / "docker/alpine-native/application-source.json"
     )
-    assert len(manifest["files"]) == 1187
+    assert len(manifest["files"]) == 1193
     assert (
         manifest["baseline_application_commit"]
         == "06cc4bf5a1b9eb1f6ef29f617513d237cda2f531"
@@ -379,6 +379,89 @@ BACKUP_LOGO_COLLISION_CHANGED_FILES = frozenset(
 )
 
 
+POOL_HEAL_ROLLBACK_WARN_ADDED_FILES = frozenset(
+    {
+        "frontend/src/components/channelPipeline/RollbackConfirmDialog.test.tsx",
+        "frontend/src/components/channelPipeline/RollbackConfirmDialog.tsx",
+        "frontend/src/components/channelPipeline/RollbackFieldTables.tsx",
+        "frontend/src/components/channelPipeline/RollbackFieldsResultDialog.tsx",
+        "frontend/src/components/channelPipeline/rollbackFieldText.ts",
+        "mcp-server/tests/test_hjtln30_rollback_fields.py",
+    }
+)
+
+POOL_HEAL_ROLLBACK_WARN_CHANGED_FILES = frozenset(
+    {
+        *VERSION_TOUCHPOINTS,
+        "backend/auth/mcp_capabilities.py",
+        "backend/channel_pipeline_engine.py",
+        "backend/channel_pipeline_executor.py",
+        "backend/dispatcharr_client.py",
+        "backend/routers/channel_pipeline.py",
+        "backend/routers/health.py",
+        "frontend/src/a11y/modalOverlayManifest.ts",
+        "frontend/src/a11y/modalOverlaySemantics.a11y.test.ts",
+        "frontend/src/components/channelPipeline/ChannelPipelineTab.css",
+        "frontend/src/components/channelPipeline/ChannelPipelineTab.test.tsx",
+        "frontend/src/components/channelPipeline/ChannelPipelineTab.tsx",
+        "frontend/src/devHarness/apiStub.ts",
+        "frontend/src/devHarness/dialogCatalog.ts",
+        "frontend/src/devHarness/dialogRenderers.tsx",
+        "frontend/src/services/channelPipelineApi.test.ts",
+        "frontend/src/services/channelPipelineApi.ts",
+        "frontend/src/test/mocks/handlers.ts",
+        "frontend/src/types/channelPipeline.ts",
+        "mcp-server/_endpoint_contracts.py",
+        "mcp-server/tools/_safety_policy.py",
+        "mcp-server/tools/channel_pipeline.py",
+    }
+)
+
+
+def _before_pool_heal_rollback_warn(manifest):
+    key = "pool_heal_rollback_warn_update"
+    update = manifest[key]
+    assert update["base_commit"] == "df8ddd874caf105d28656e49907a3c7a285eed6e"
+    assert update["beads"] == [
+        "enhancedchannelmanager-hjtln.30",
+        "enhancedchannelmanager-xc5l9",
+    ]
+    assert update["version"] == "0.18.2-0162"
+    assert update["previous_manifest_sha256"] == (
+        "239791415de54ada5a63b560c6ed5b57200ee872f367f5864236783cd76cf761"
+    )
+    assert set(update["added_files"]) == POOL_HEAL_ROLLBACK_WARN_ADDED_FILES
+    assert set(update["changed_files"]) == POOL_HEAL_ROLLBACK_WARN_CHANGED_FILES
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        if row["path"] in update["added_files"]:
+            continue
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1187
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_pool_heal_rollback_warn_update_preserves_exact_prior_manifest(verifier):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_pool_heal_rollback_warn(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert (
+        result["pool_heal_rollback_warn_update"]
+        == manifest["pool_heal_rollback_warn_update"]
+    )
+
+
 EVENT_SYNC_PIN_DETACH_ADDED_FILES = frozenset(
     {
         "frontend/src/App.reconcileDropNotice.test.tsx",
@@ -406,6 +489,7 @@ EVENT_SYNC_PIN_DETACH_CHANGED_FILES = frozenset(
 
 
 def _before_event_sync_pin_detach(manifest):
+    manifest = _before_pool_heal_rollback_warn(manifest)
     key = "event_sync_pin_detach_update"
     update = manifest[key]
     assert update["base_commit"] == "6c3f3f66bff180f92967fdc499de7b39cbe0e52b"

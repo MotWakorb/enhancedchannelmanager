@@ -19,7 +19,7 @@
  * NOTE ON THE COUNT. The brief and the parent bead both say "62 dialogs".
  * 62 is the number of FILES that match the four dialog markers, and that
  * number is correct — `harnessCoverage.test.ts` re-derives it. But several of
- * those files contain more than one dialog (ChannelPipelineTab has nine,
+ * those files contain more than one dialog (ChannelPipelineTab had nine before its rollback confirm moved to RollbackConfirmDialog,
  * NormalizationEngineSection five) and one contains none of its own, so the
  * real dialog count is the length of this array — 83 at the first baseline
  * capture, 84 once epic enhancedchannelmanager-r93hq's numbering-conflict
@@ -101,6 +101,7 @@ export const DIALOG_CATALOG = [
   { id: 'cp-circuit-breaker-banner', file: 'src/components/channelPipeline/CircuitBreakerBanner.tsx', label: 'Pipeline: circuit-breaker banner (role=dialog)', status: 'stubbed', via: 'direct' },
   { id: 'cp-event-sync-autosync-fix', file: 'src/components/channelPipeline/EventSyncAutoSyncFixDialog.tsx', label: 'Pipeline: event-sync auto-sync fix', status: 'stubbed', via: 'direct' },
   { id: 'cp-event-sync-rule-editor', file: 'src/components/channelPipeline/EventSyncRuleEditor.tsx', label: 'Pipeline: event-sync rule editor', status: 'stubbed', via: 'direct' },
+  { id: 'cp-rollback-field-result', file: 'src/components/channelPipeline/RollbackFieldsResultDialog.tsx', label: 'Pipeline: rollback field results', status: 'stubbed', via: 'direct' },
   { id: 'cp-rule-builder', file: 'src/components/channelPipeline/RuleBuilder.tsx', label: 'Pipeline: rule builder', status: 'stubbed', via: 'direct' },
   { id: 'task-editor', file: 'src/components/TaskEditorModal.tsx', label: 'Task editor', status: 'stubbed', via: 'direct' },
   { id: 'task-schedule-add', file: 'src/components/TaskEditorModal.tsx', label: 'Task editor → add schedule', status: 'stubbed', via: 'host' },
@@ -139,7 +140,7 @@ export const DIALOG_CATALOG = [
   { id: 'cp-execution-details', file: 'src/components/channelPipeline/ChannelPipelineTab.tsx', label: 'Pipeline tab → execution details', status: 'stubbed', via: 'host' },
   { id: 'cp-event-sync-run-confirm', file: 'src/components/channelPipeline/ChannelPipelineTab.tsx', label: 'Pipeline tab → event-sync run confirm', status: 'stubbed', via: 'host' },
   { id: 'cp-event-sync-review-discard', file: 'src/components/channelPipeline/EventSyncReviewQueue.tsx', label: 'Event sync review → discard selected', status: 'stubbed', via: 'host' },
-  { id: 'cp-rollback-confirm', file: 'src/components/channelPipeline/ChannelPipelineTab.tsx', label: 'Pipeline tab → rollback confirm', status: 'stubbed', via: 'host' },
+  { id: 'cp-rollback-confirm', file: 'src/components/channelPipeline/RollbackConfirmDialog.tsx', label: 'Pipeline tab → rollback confirm', status: 'stubbed', via: 'host' },
   { id: 'cp-revert-confirm', file: 'src/components/channelPipeline/ChannelPipelineTab.tsx', label: 'Pipeline tab → undo this run confirm', status: 'stubbed', via: 'host' },
   { id: 'cp-revert-result', file: 'src/components/channelPipeline/ChannelPipelineTab.tsx', label: 'Pipeline tab → revert complete summary', status: 'stubbed', via: 'host' },
 

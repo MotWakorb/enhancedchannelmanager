@@ -271,8 +271,9 @@ def _reset_readiness_state():
 def _mk_dispatcharr_client_mock(*, response_status: int = 200, raise_exc=None):
     """Build a mock that mirrors the DispatcharrClient's inner httpx client.
 
-    The readiness probe calls ``client._client.get(base_url)``, so we need a
-    mock with a ``base_url`` attribute and an async ``_client.get``.
+    The readiness probe calls ``client.ping()``, which GETs ``base_url`` on the
+    inner httpx client. ``ping`` forwards to the async ``_client.get`` mock so
+    assertions on that mock keep counting real pings.
     """
     mock_client = MagicMock()
     mock_client.base_url = "http://dispatcharr.example:9191"
@@ -284,6 +285,11 @@ def _mk_dispatcharr_client_mock(*, response_status: int = 200, raise_exc=None):
         mock_response.status_code = response_status
         inner.get = AsyncMock(return_value=mock_response)
     mock_client._client = inner
+
+    async def _ping():
+        return await inner.get(mock_client.base_url)
+
+    mock_client.ping = _ping
     return mock_client
 
 

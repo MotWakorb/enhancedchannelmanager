@@ -259,11 +259,12 @@ class ActionResult:
     modified: bool = False  # True if existing entity was modified
     skipped: bool = False  # True if action was skipped (e.g., channel exists)
     previous_state: Optional[dict] = None  # For rollback
-    #: What this action wrote, for fields whose undo must check that the value
-    #: is still the one written before restoring ``previous_state`` (bead
-    #: enhancedchannelmanager-wbqlf: ``channel_number``). Copied onto the
-    #: rollback entity as ``written``. Recording only: the writing action
-    #: itself reads nothing extra and is unchanged.
+    #: What this action wrote. Copied onto the rollback entity as ``written``.
+    #: For ``channel_number`` it is the baseline the undo checks before
+    #: restoring (bead enhancedchannelmanager-wbqlf). For logo, tvg_id, EPG
+    #: and stream profile it names the fields a merged-run rollback puts back
+    #: and lets it report a later change it overwrites (bead hjtln.30).
+    #: Recording only: the writing action itself reads nothing extra.
     written_state: Optional[dict] = None
     error: Optional[str] = None
     details: list[str] = field(default_factory=list)  # Additional context (normalization, group, etc.)
@@ -2164,7 +2165,16 @@ class ActionExecutor:
                 entity_id=channel_id,
                 entity_name=channel_name,
                 modified=bool(updates),
-                previous_state=previous_state
+                previous_state=previous_state,
+                # Bead hjtln.30: only the fields written here are put back by
+                # a merged-run rollback.
+                # Dispatcharr channels have no logo_url (review M2/L3), so
+                # it is not recorded: it is not restorable, and the stream's
+                # logo URL does not belong in the run record.
+                written_state=(
+                    {k: v for k, v in updates.items() if k != "logo_url"}
+                    if updates else None
+                ),
             )
 
         except Exception as e:
@@ -2784,7 +2794,8 @@ class ActionExecutor:
                 entity_type="channel",
                 entity_id=exec_ctx.current_channel_id,
                 modified=True,
-                previous_state=previous_state
+                previous_state=previous_state,
+                written_state={"logo_id": logo_id},
             )
         except Exception as e:
             return ActionResult(
@@ -2848,7 +2859,8 @@ class ActionExecutor:
                 entity_type="channel",
                 entity_id=exec_ctx.current_channel_id,
                 modified=True,
-                previous_state=previous_state
+                previous_state=previous_state,
+                written_state={"tvg_id": tvg_id},
             )
         except Exception as e:
             return ActionResult(
@@ -3134,7 +3146,8 @@ class ActionExecutor:
                 entity_type="channel",
                 entity_id=exec_ctx.current_channel_id,
                 modified=True,
-                previous_state=previous_state
+                previous_state=previous_state,
+                written_state=dict(payload),
             )
         except Exception as e:
             return ActionResult(
@@ -3457,7 +3470,8 @@ class ActionExecutor:
                 entity_type="channel",
                 entity_id=exec_ctx.current_channel_id,
                 modified=True,
-                previous_state=previous_state
+                previous_state=previous_state,
+                written_state={"stream_profile_id": profile_id},
             )
         except Exception as e:
             return ActionResult(
@@ -3610,6 +3624,7 @@ class ActionExecutor:
                 entity_id=channel_id,
                 modified=True,
                 previous_state={"stream_profile_id": current_profile_id},
+                written_state={"stream_profile_id": None},
             )
 
     async def _resolve_channel_effective_group(self, channel_id, exec_ctx):

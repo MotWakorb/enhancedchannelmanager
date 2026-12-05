@@ -87,8 +87,10 @@ async def _ping_dispatcharr() -> dict:
     as failed, and authenticating on every readiness poll would defeat the
     purpose of a cheap probe.
 
-    Uses the Dispatcharr client's underlying httpx client so we inherit the
-    configured connection limits. Returns a dict with ``status``, ``detail``,
+    Uses the Dispatcharr client's ``ping()`` so we inherit the configured
+    connection limits and its cancellation-safe request path: the
+    ``asyncio.wait_for`` bound below would otherwise be able to strand a pool
+    slot when it fires (xc5l9). Returns a dict with ``status``, ``detail``,
     and ``cached_until`` fields.
     """
     settings = get_settings()
@@ -100,7 +102,7 @@ async def _ping_dispatcharr() -> dict:
         # Hit the base URL — any response (including 4xx) means Dispatcharr
         # is up and responding, which is all readiness needs to confirm.
         response = await asyncio.wait_for(
-            client._client.get(client.base_url),
+            client.ping(),
             timeout=_DISPATCHARR_PING_TIMEOUT_SECONDS,
         )
         return {

@@ -579,7 +579,7 @@
     {
       "executable": false,
       "path": "backend/auth/mcp_capabilities.py",
-      "sha256": "e33cf57abc1d50286a41c1070510dd67a13ab9ae2d7deafa8fa65b75df658138",
+      "sha256": "11d299f870fc67e94728bc6f7394eab8cb770bdfeadba351eeaf3033b24154bd",
       "type": "file"
     },
     {
@@ -681,7 +681,7 @@
     {
       "executable": false,
       "path": "backend/channel_pipeline_engine.py",
-      "sha256": "941632d1306f5340f40d92e2cdbb5ed2600f0455b2ad2eca5e5b4b9914183fd4",
+      "sha256": "d36ae335d83d021ab331bef88786236a002e4bc84d0cf54c987492c3dc23f2d9",
       "type": "file"
     },
     {
@@ -693,7 +693,7 @@
     {
       "executable": false,
       "path": "backend/channel_pipeline_executor.py",
-      "sha256": "eb33dff9c3312e319a2bf840bef814ec3ca884095bc9f3d4e387670061759554",
+      "sha256": "152cb72eb496240f6e15051d2c1ecf216cbe4f737947d6d8f1f18657e59cd4a1",
       "type": "file"
     },
     {
@@ -990,7 +990,7 @@
     {
       "executable": false,
       "path": "backend/dispatcharr_client.py",
-      "sha256": "e961554e6e9412287459955997600e0f71207c227dedba8d4ab8bd4b9ea6aa86",
+      "sha256": "2cb8657f24d97fe63a256a82243078e56567d94fa393ded480c2fa886c6b9866",
       "type": "file"
     },
     {
@@ -1092,7 +1092,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "8029b6830fdf61c0f85220d78f3e3e77d03885f19f8ac7618943d8e881118d0a",
+      "sha256": "83b9c9988cbf786d819f5a0b2e9807130a439082fda7787ea14ae6305f99989b",
       "type": "file"
     },
     {
@@ -1242,7 +1242,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "1f55df0c6f760d55fdeaf041759a505507d93dcdf6fd7219e1493fe2b6da8e01",
+      "sha256": "10d09fa6129932f10f221e727b77cea485bf68b752287d26f79b509d710735a0",
       "type": "file"
     },
     {
@@ -1260,7 +1260,7 @@
     {
       "executable": false,
       "path": "backend/routers/channel_pipeline.py",
-      "sha256": "efad89c834ec2d27f225024df1a3902358472a5b8ad6b2fb848a41ac6223c908",
+      "sha256": "9c54bb8e6daa13ef5ff96464d43c57a02a8382f69ecf438a538aaf91e495e4fd",
       "type": "file"
     },
     {
@@ -1320,7 +1320,7 @@
     {
       "executable": false,
       "path": "backend/routers/health.py",
-      "sha256": "6c95019a8d79bf6fe5c436be4535ff454fa0f5791ed85eddbe446d96aeb5da10",
+      "sha256": "c49c39f60e8fc72bb4033838c1460ea7f4dfb913582b76a167c9922efe2903de",
       "type": "file"
     },
     {
@@ -1956,7 +1956,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "7896a8dc5ae0a891725db83df7ab8a4df673b6c14fa7b877491b894ce5a2fff0",
+      "sha256": "7c304434fd7cd7e5c5d9bb05b0938c887a292e792e9a44c4e2986ae92e531ff0",
       "type": "file"
     },
     {
@@ -2076,13 +2076,13 @@
     {
       "executable": false,
       "path": "frontend/src/a11y/modalOverlayManifest.ts",
-      "sha256": "4a225b83573647bb484f6ff61bc146f928bdc8a135c8dc191dd5e9ed423d3afc",
+      "sha256": "142968520a26516f8edd6a0353572c6b1a04fcfea1be9653ac6644973e6f5126",
       "type": "file"
     },
     {
       "executable": false,
       "path": "frontend/src/a11y/modalOverlaySemantics.a11y.test.ts",
-      "sha256": "be6752ba1e7c1a6d425aa7db3241b46afe7b2eeefe4a70841865311484a656d9",
+      "sha256": "8ca023179d232b02606d458f607cd779f128630dc1b77b796e17ba66b60bdcf3",
       "type": "file"
     },
     {
@@ -3918,19 +3918,19 @@
     {
       "executable": false,
       "path": "frontend/src/components/channelPipeline/ChannelPipelineTab.css",
-      "sha256": "230e59cae9fd6daca22edebe7bad6435599ea17467fc8a2f93cb7833d1429020",
+      "sha256": "37b8aa767f693f61ab36a8ff8efb263858169a6027f3b5af14f545c1c96afd37",
       "type": "file"
     },
     {
       "executable": false,
       "path": "frontend/src/components/channelPipeline/ChannelPipelineTab.test.tsx",
-      "sha256": "e648f1702780f519598a13be1ccf45d870c78f4987cc39ceb2fdea834fea24f2",
+      "sha256": "baf3c77f0bd0be23752bb1f2fe4b1a7c2e643ff2519822357de99bbd67926977",
       "type": "file"
     },
     {
       "executable": false,
       "path": "frontend/src/components/channelPipeline/ChannelPipelineTab.tsx",
-      "sha256": "d1d7a9966a9a39f0feb16bc9d22ed2fb0bdc1cd0cbbda6c70518ef87245671f2",
+      "sha256": "9187949306eae02f26ad6b861358ddbab85267d4a991feb1c819a7e5c4ca226e",
       "type": "file"
     },
     {
@@ -4115,6 +4115,30 @@
     },
     {
       "executable": false,
+      "path": "frontend/src/components/channelPipeline/RollbackConfirmDialog.test.tsx",
+      "sha256": "66878eecfae15fe78a0b4be3dfb23759d710f532441d02398c2fbef78a06266b",
+      "type": "file"
+    },
+    {
+      "executable": false,
+      "path": "frontend/src/components/channelPipeline/RollbackConfirmDialog.tsx",
+      "sha256": "6b3bf91440d2a8b7959ef531443b2384eb2465dea9b492132f52a216d2a5f77f",
+      "type": "file"
+    },
+    {
+      "executable": false,
+      "path": "frontend/src/components/channelPipeline/RollbackFieldTables.tsx",
+      "sha256": "2a0b64cde5c2640091fa6f8e25ee23f322c561c26cda0c508192cf67086fae02",
+      "type": "file"
+    },
+    {
+      "executable": false,
+      "path": "frontend/src/components/channelPipeline/RollbackFieldsResultDialog.tsx",
+      "sha256": "b539ff528d18de88f43e1c7e5b1b133dd96ad98e6d16669efdc6011ce58d7f58",
+      "type": "file"
+    },
+    {
+      "executable": false,
       "path": "frontend/src/components/channelPipeline/RuleBuilder.css",
       "sha256": "48cf92267662f7403295e4481e66333bc008b8f1f3fd66f305779761dc3dff43",
       "type": "file"
@@ -4159,6 +4183,12 @@
       "executable": false,
       "path": "frontend/src/components/channelPipeline/providerScopedGroups.ts",
       "sha256": "e476d0c08cd9c3617600dae1203a7acf2fbd50196328ea7a1dab0dcd09857b90",
+      "type": "file"
+    },
+    {
+      "executable": false,
+      "path": "frontend/src/components/channelPipeline/rollbackFieldText.ts",
+      "sha256": "f017e5d235b8adf78208eaf555de9ee3a692f48cf260b555f699a34bfee734eb",
       "type": "file"
     },
     {
@@ -5370,7 +5400,7 @@
     {
       "executable": false,
       "path": "frontend/src/devHarness/apiStub.ts",
-      "sha256": "dc167ef350507b96843a00149ad9bd22c67927c2cebd084f43c85995ea00bcc5",
+      "sha256": "aae4cc6163d042b9a5a638ba59fdd2fe4c673b8379bf93ee6d7e187804d4ce41",
       "type": "file"
     },
     {
@@ -5382,13 +5412,13 @@
     {
       "executable": false,
       "path": "frontend/src/devHarness/dialogCatalog.ts",
-      "sha256": "e45a2268d29202341fa8550b7832cf76b28c5ee48da2639bb904b09ee83890d5",
+      "sha256": "d66275cf0cdbc64ffdf42868b9a4c01bf0be524a1f65c70d4ed255f705811e35",
       "type": "file"
     },
     {
       "executable": false,
       "path": "frontend/src/devHarness/dialogRenderers.tsx",
-      "sha256": "f52bea31af78d84cb5b81dfe6bf71abf1fbac75189c2d705212898631b21f559",
+      "sha256": "9562440ce4ed1367d49b97a1575c11156c02f4c8f3541c03706afda129c0ec06",
       "type": "file"
     },
     {
@@ -5808,13 +5838,13 @@
     {
       "executable": false,
       "path": "frontend/src/services/channelPipelineApi.test.ts",
-      "sha256": "bef86c3b411345eefb5ff3b4ec1813c4b27007ee6d1cbe2e4017b3f7acf68d3c",
+      "sha256": "e559210ef74d3e924f4e5892e0775f9c98e3ece9d1de73f0d06c5d614093e9ac",
       "type": "file"
     },
     {
       "executable": false,
       "path": "frontend/src/services/channelPipelineApi.ts",
-      "sha256": "ca8d051c3a215c7e7ea00631ae704e2089182e6e9d51b32ebca5f864c3fe29cf",
+      "sha256": "643d36b5435630f06fbb84fc943eb258fb76f3b6903c4719b53e11451b271fc3",
       "type": "file"
     },
     {
@@ -5952,7 +5982,7 @@
     {
       "executable": false,
       "path": "frontend/src/test/mocks/handlers.ts",
-      "sha256": "da568e361285c68771812a2549f14d93df09a2a65bfd21988cd027c0ab1a5f3f",
+      "sha256": "cebf2c06013d46b53761b619451b20a765c97ff523c4b1d40b01a387cee40c01",
       "type": "file"
     },
     {
@@ -5988,7 +6018,7 @@
     {
       "executable": false,
       "path": "frontend/src/types/channelPipeline.ts",
-      "sha256": "5e7d313c7961b2af5ff7261bbcd75855cf46bd3b134bbaa747867b64e1346502",
+      "sha256": "2ab4026ba10a3c2d28c25f23852f5432928d3ee1cd4ea60afa68b9c6f498b0f5",
       "type": "file"
     },
     {
@@ -6536,7 +6566,7 @@
     {
       "executable": false,
       "path": "mcp-server/_endpoint_contracts.py",
-      "sha256": "2b4592b5605e900bf6cf5003d1bda267c6058cd460af5e95cc94b47fe1aeede6",
+      "sha256": "292ea6935b733a3fb60840101f862932bcd373cd8d6997b57c23af41dfeb3bdc",
       "type": "file"
     },
     {
@@ -6841,6 +6871,12 @@
     },
     {
       "executable": false,
+      "path": "mcp-server/tests/test_hjtln30_rollback_fields.py",
+      "sha256": "2409049ca662417068b96c0363dcde6a72c0dc22d823449385d305fd4d49bf01",
+      "type": "file"
+    },
+    {
+      "executable": false,
       "path": "mcp-server/tests/test_hjtln7_journal_residue_note.py",
       "sha256": "40f6e5f582160ebe5bb3ddffb97ddb1b9638b429249421546fff8bd3ae638f96",
       "type": "file"
@@ -7094,7 +7130,7 @@
     {
       "executable": false,
       "path": "mcp-server/tools/_safety_policy.py",
-      "sha256": "7a68bd6ce637bd902e804286d27925f27adb8de2a83c6dbb69cf16b7353c40bc",
+      "sha256": "792ec3236e499b5916c3e882f529cb92efbe22a5a2f3f964c8f1992b42e6d2d5",
       "type": "file"
     },
     {
@@ -7106,7 +7142,7 @@
     {
       "executable": false,
       "path": "mcp-server/tools/channel_pipeline.py",
-      "sha256": "8bc9e9e3e77480d6ecae92a925f1b4518b1f8b7cb440c1c007624f8f65c342f9",
+      "sha256": "504a3f6ec8fd026b9b1c29e1dfb2b71ddcfcf4660ad35cc4c7edb5d1a92bc629",
       "type": "file"
     },
     {
@@ -9482,5 +9518,49 @@
     "previous_manifest_sha256": "4e21299c39b2e16ff1bdf93d5b428b4c3d3283cd3bce3cccb06656759c828965",
     "scope": "Event Sync rules can optionally pin the auto-sync master stream to position 1 in stream sort, both in the rule sort and in the automatic reorder after a probe, and fail closed when the group settings cannot be read. Event Sync stale-stream cleanup now detaches rule-attached secondary streams from the same provider as the master channel while protecting the streams native to auto-sync. The notice about a dropped staged renumbering no longer turns the header status pill Offline. Bulk channel create with no default profiles configured stages no profile intent, as manual create does, and the profile picker names its two empty states. No migration. Changed and added inventoried files are listed explicitly; backend/tests is not inventoried.",
     "version": "0.18.2-0161"
+  },
+  "pool_heal_rollback_warn_update": {
+    "added_files": [
+      "frontend/src/components/channelPipeline/RollbackConfirmDialog.test.tsx",
+      "frontend/src/components/channelPipeline/RollbackConfirmDialog.tsx",
+      "frontend/src/components/channelPipeline/RollbackFieldTables.tsx",
+      "frontend/src/components/channelPipeline/RollbackFieldsResultDialog.tsx",
+      "frontend/src/components/channelPipeline/rollbackFieldText.ts",
+      "mcp-server/tests/test_hjtln30_rollback_fields.py"
+    ],
+    "base_commit": "df8ddd874caf105d28656e49907a3c7a285eed6e",
+    "beads": [
+      "enhancedchannelmanager-hjtln.30",
+      "enhancedchannelmanager-xc5l9"
+    ],
+    "changed_files": {
+      "backend/auth/mcp_capabilities.py": "e33cf57abc1d50286a41c1070510dd67a13ab9ae2d7deafa8fa65b75df658138",
+      "backend/channel_pipeline_engine.py": "941632d1306f5340f40d92e2cdbb5ed2600f0455b2ad2eca5e5b4b9914183fd4",
+      "backend/channel_pipeline_executor.py": "eb33dff9c3312e319a2bf840bef814ec3ca884095bc9f3d4e387670061759554",
+      "backend/dispatcharr_client.py": "e961554e6e9412287459955997600e0f71207c227dedba8d4ab8bd4b9ea6aa86",
+      "backend/main.py": "8029b6830fdf61c0f85220d78f3e3e77d03885f19f8ac7618943d8e881118d0a",
+      "backend/routers/backup.py": "1f55df0c6f760d55fdeaf041759a505507d93dcdf6fd7219e1493fe2b6da8e01",
+      "backend/routers/channel_pipeline.py": "efad89c834ec2d27f225024df1a3902358472a5b8ad6b2fb848a41ac6223c908",
+      "backend/routers/health.py": "6c95019a8d79bf6fe5c436be4535ff454fa0f5791ed85eddbe446d96aeb5da10",
+      "frontend/package.json": "7896a8dc5ae0a891725db83df7ab8a4df673b6c14fa7b877491b894ce5a2fff0",
+      "frontend/src/a11y/modalOverlayManifest.ts": "4a225b83573647bb484f6ff61bc146f928bdc8a135c8dc191dd5e9ed423d3afc",
+      "frontend/src/a11y/modalOverlaySemantics.a11y.test.ts": "be6752ba1e7c1a6d425aa7db3241b46afe7b2eeefe4a70841865311484a656d9",
+      "frontend/src/components/channelPipeline/ChannelPipelineTab.css": "230e59cae9fd6daca22edebe7bad6435599ea17467fc8a2f93cb7833d1429020",
+      "frontend/src/components/channelPipeline/ChannelPipelineTab.test.tsx": "e648f1702780f519598a13be1ccf45d870c78f4987cc39ceb2fdea834fea24f2",
+      "frontend/src/components/channelPipeline/ChannelPipelineTab.tsx": "d1d7a9966a9a39f0feb16bc9d22ed2fb0bdc1cd0cbbda6c70518ef87245671f2",
+      "frontend/src/devHarness/apiStub.ts": "dc167ef350507b96843a00149ad9bd22c67927c2cebd084f43c85995ea00bcc5",
+      "frontend/src/devHarness/dialogCatalog.ts": "e45a2268d29202341fa8550b7832cf76b28c5ee48da2639bb904b09ee83890d5",
+      "frontend/src/devHarness/dialogRenderers.tsx": "f52bea31af78d84cb5b81dfe6bf71abf1fbac75189c2d705212898631b21f559",
+      "frontend/src/services/channelPipelineApi.test.ts": "bef86c3b411345eefb5ff3b4ec1813c4b27007ee6d1cbe2e4017b3f7acf68d3c",
+      "frontend/src/services/channelPipelineApi.ts": "ca8d051c3a215c7e7ea00631ae704e2089182e6e9d51b32ebca5f864c3fe29cf",
+      "frontend/src/test/mocks/handlers.ts": "da568e361285c68771812a2549f14d93df09a2a65bfd21988cd027c0ab1a5f3f",
+      "frontend/src/types/channelPipeline.ts": "5e7d313c7961b2af5ff7261bbcd75855cf46bd3b134bbaa747867b64e1346502",
+      "mcp-server/_endpoint_contracts.py": "2b4592b5605e900bf6cf5003d1bda267c6058cd460af5e95cc94b47fe1aeede6",
+      "mcp-server/tools/_safety_policy.py": "7a68bd6ce637bd902e804286d27925f27adb8de2a83c6dbb69cf16b7353c40bc",
+      "mcp-server/tools/channel_pipeline.py": "8bc9e9e3e77480d6ecae92a925f1b4518b1f8b7cb440c1c007624f8f65c342f9"
+    },
+    "previous_manifest_sha256": "239791415de54ada5a63b560c6ed5b57200ee872f367f5864236783cd76cf761",
+    "scope": "The Dispatcharr client recovers connection-pool slots that cancelled requests would otherwise strand, and builds a fresh pool to self-heal after repeated pool timeouts. Rolling back a no-snapshot Channel Pipeline run that merged streams now restores the logo, TVG-ID, EPG and stream profile the run set, warns before confirming which later changes the rollback will overwrite through a read-only preview (also available as an MCP tool), lists overwritten and unrestorable fields in a persistent result, and skips only the fields that cannot be restored. No migration. Changed and added inventoried files are listed explicitly; backend/tests is not inventoried.",
+    "version": "0.18.2-0162"
   }
 }

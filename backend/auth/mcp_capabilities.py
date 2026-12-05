@@ -50,6 +50,7 @@ _MCP_DECLARED_ROUTES: frozenset[tuple[str, str]] = frozenset({
     ('GET', '/api/channel-pipeline/executions'),
     ('GET', '/api/channel-pipeline/executions/{execution_id}'),
     ('GET', '/api/channel-pipeline/executions/{execution_id}/snapshot'),
+    ('GET', '/api/channel-pipeline/executions/{execution_id}/rollback-preview'),
     ('GET', '/api/channel-pipeline/fuzzy-preview'),
     ('GET', '/api/channel-pipeline/rules'),
     ('GET', '/api/channel-pipeline/rules/{rule_id}'),

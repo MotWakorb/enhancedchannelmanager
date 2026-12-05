@@ -296,6 +296,8 @@ _PIPELINE_AUTOMATION = {
         ("POST", f"{prefix}/event-sync-preview"),
         ("POST", f"{prefix}/executions/{{execution_id}}/restore-snapshot"),
         ("POST", f"{prefix}/executions/{{execution_id}}/rollback"),
+        # hjtln.30: read-only preview of what that rollback would overwrite.
+        ("GET", f"{prefix}/executions/{{execution_id}}/rollback-preview"),
         ("GET", f"{prefix}/fuzzy-preview"),
         ("POST", f"{prefix}/import/yaml"),
         ("POST", f"{prefix}/reset-circuit-breaker"),
