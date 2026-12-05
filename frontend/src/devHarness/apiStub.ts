@@ -499,6 +499,24 @@ export const STUB_ROUTES: StubRoute[] = [
     body: { success: true, removed_channels: 12, restored_channels: 3, failed_channels: [] },
   },
   {
+    // GET rollback-preview (bead hjtln.30). One later change and one field
+    // that cannot be restored, so the rollback confirm renders its warning
+    // lists rather than the plain confirmation.
+    match: /\/api\/channel-pipeline\/executions\/\d+\/rollback-preview/,
+    body: {
+      success: true, execution_id: 1, field_restores_checked: true,
+      overwritten_field_changes: [{
+        channelId: 101, channelName: 'ESPN', field: 'tvg_id',
+        replacedValue: 'espn.manual', restoredValue: 'espn.us', runValue: 'espn.run',
+        reason: 'changed_since_run',
+      }],
+      skipped_field_restores: [{
+        channelId: 102, channelName: 'CNN', field: 'logo_id', previousValue: 7,
+        reason: 'channel_deleted',
+      }],
+    },
+  },
+  {
     // TWO rows on purpose. The executions table shows Rollback only on a
     // has_snapshot=false completed execute run and "Undo this run" only on a
     // has_snapshot=true one (ChannelPipelineTab.tsx:1379/1401), so one row

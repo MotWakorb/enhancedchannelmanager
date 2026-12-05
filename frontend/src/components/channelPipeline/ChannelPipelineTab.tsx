@@ -14,6 +14,8 @@ import type {
   EventSyncExecutionSummary,
   SelectedRuleOutcome,
   SkippedNumberRestore,
+  OverwrittenFieldChange,
+  SkippedFieldRestore,
   StreamNotRestored,
   EntityNotReverted,
   RollbackResponse,
@@ -45,6 +47,12 @@ import { copyToClipboard } from '../../utils/clipboard';
 import { getDateLocale } from '../../utils/formatting';
 import { useNotifications } from '../../contexts/NotificationContext';
 import { ModalOverlay } from '../ModalOverlay';
+import { RollbackConfirmDialog } from './RollbackConfirmDialog';
+import {
+  describeSkippedFieldRestore,
+  rollbackFieldLabel,
+  rollbackValueText,
+} from './rollbackFieldText';
 import { RouteHeaderSlot } from '../RouteHeaderSlots';
 import { OverflowMenu } from '../OverflowMenu';
 import '../ModalBase.css';
@@ -103,6 +111,41 @@ const describeSkippedNumberRestores = (
     `${count} channel number${count === 1 ? ' was' : 's were'} left as found: ` +
     lines.join(' ')
   );
+};
+
+/**
+ * The notice for channel fields a rollback restored over a later change or
+ * could not restore (bead hjtln.30): one sentence per field.
+ */
+const describeFieldRestores = (
+  overwritten: OverwrittenFieldChange[],
+  skipped: SkippedFieldRestore[],
+): string | null => {
+  const parts: string[] = [];
+  if (overwritten.length > 0) {
+    const count = overwritten.length;
+    const lines = overwritten.map((item) => {
+      const name = item.channelName || `Channel ${item.channelId}`;
+      const field = rollbackFieldLabel(item.field);
+      const restored = rollbackValueText(item.restoredValue);
+      if (item.reason === 'unread') {
+        return `${name}: ${field} was restored to ${restored} without checking it (the channel could not be read).`;
+      }
+      return `${name}: ${field} was ${rollbackValueText(item.replacedValue)} and was restored to ${restored}.`;
+    });
+    parts.push(
+      `${count} field${count === 1 ? ' was' : 's were'} restored over a change made after the run: ` +
+        lines.join(' '),
+    );
+  }
+  if (skipped.length > 0) {
+    const count = skipped.length;
+    parts.push(
+      `${count} field${count === 1 ? '' : 's'} could not be restored: ` +
+        skipped.map(describeSkippedFieldRestore).join(' '),
+    );
+  }
+  return parts.length > 0 ? parts.join(' ') : null;
 };
 
 /**
@@ -1030,6 +1073,15 @@ export function ChannelPipelineTab() {
             describeSkippedNumberRestores(skipped, !response?.retryable),
             'Channel Pipeline',
           );
+        }
+        // Bead hjtln.30: name every field restored over a later change and
+        // every field that could not be restored.
+        const fieldNotice = describeFieldRestores(
+          response?.overwritten_field_changes ?? [],
+          response?.skipped_field_restores ?? [],
+        );
+        if (fieldNotice) {
+          notifications.warning(fieldNotice, 'Channel Pipeline');
         }
         // Beads hjtln.9 and hjtln.17: name every stream, channel or group
         // that was not reverted, and say when the rollback must be retried.
@@ -2142,51 +2194,13 @@ export function ChannelPipelineTab() {
         </ModalOverlay>
       )}
 
-      {/* Rollback Confirmation Dialog */}
+      {/* Rollback Confirmation Dialog (bead hjtln.30: warns of later changes it overwrites) */}
       {showRollbackConfirm && (
-        <ModalOverlay onClose={() => setShowRollbackConfirm(null)} role="dialog" aria-modal="true" aria-labelledby={`${dialogId}-rollback-title`}>
-          <div className="modal-container modal-sm pipeline-rollback-confirm">
-            <div className="modal-header">
-              <h2 id={`${dialogId}-rollback-title`}>Confirm Rollback</h2>
-            </div>
-            <div className="modal-body">
-              <p>
-                This is the legacy per-run undo: it deletes the{' '}
-                <strong>{showRollbackConfirm.channels_created}</strong> channel(s) this run
-                created and reverts any channels it modified, using this run's own recorded
-                changes.
-              </p>
-              <p className="revert-warning-detail">
-                This run has <strong>no pre-run snapshot</strong>, so this legacy rollback is
-                the only restore available for it.
-              </p>
-              {showRollbackConfirm.has_non_reversible_profile_changes && (
-                <p className="revert-warning-detail" data-testid="rollback-profile-disclosure">
-                  <span className="material-icons revert-warning-icon">warning</span>{' '}
-                  This run changed <strong>channel-profile membership</strong>, which has no
-                  reversible previous state. Rollback will <strong>not</strong> restore it —
-                  only the stream and field changes this run made are reverted. Profile
-                  membership must be corrected manually.
-                </p>
-              )}
-            </div>
-            <div className="modal-footer">
-              <button
-                className="btn-secondary"
-                onClick={() => setShowRollbackConfirm(null)}
-              >
-                Cancel
-              </button>
-              <button
-                className="btn-danger"
-                onClick={handleConfirmRollback}
-                aria-label="Confirm"
-              >
-                Rollback
-              </button>
-            </div>
-          </div>
-        </ModalOverlay>
+        <RollbackConfirmDialog
+          execution={showRollbackConfirm}
+          onCancel={() => setShowRollbackConfirm(null)}
+          onConfirm={handleConfirmRollback}
+        />
       )}
 
       {/* Snapshot-Restore Confirmation Dialog (ADR-010 §D5 mandatory warning, uc51o.7) */}

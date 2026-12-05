@@ -29,6 +29,7 @@ import {
   getChannelPipelineExecutions,
   getChannelPipelineExecution,
   getExecutionDetails,
+  previewChannelPipelineRollback,
   rollbackChannelPipelineExecution,
   // YAML Import/Export
   exportChannelPipelineRulesYAML,
@@ -525,6 +526,24 @@ describe('Channel Pipeline API Service', () => {
       expect(query.get('log_categories')).toBe('errors,merged');
       expect(query.get('log_limit')).toBe('100');
       expect(query.get('log_offset')).toBe('200');
+    });
+  });
+
+  describe('previewChannelPipelineRollback', () => {
+    it('reads the preview without rolling back', async () => {
+      const execution = createMockChannelPipelineExecution({ id: 1, mode: 'execute', status: 'completed' });
+      mockDataStore.channelPipelineExecutions.push(execution);
+
+      const result = await previewChannelPipelineRollback(1);
+
+      expect(result.success).toBe(true);
+      expect(result.overwritten_field_changes).toEqual([]);
+      expect(result.skipped_field_restores).toEqual([]);
+      expect(mockDataStore.channelPipelineExecutions[0].status).toBe('completed');
+    });
+
+    it('throws 404 when execution not found', async () => {
+      await expect(previewChannelPipelineRollback(999)).rejects.toThrow('Execution not found');
     });
   });
 

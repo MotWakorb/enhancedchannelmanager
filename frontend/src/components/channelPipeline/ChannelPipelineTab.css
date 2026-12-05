@@ -1339,6 +1339,33 @@
   margin-top: 1px;
 }
 
+/* Bead hjtln.30: the rollback confirmation's list of later changes the
+   rollback overwrites and fields it cannot restore. Reuses the revert banner;
+   only the heading and the list inside it are new. */
+.rollback-field-warning {
+  margin-top: var(--space-6);
+}
+
+/* Item-title role: a heading inside a banner, below the modal title. */
+.revert-warning-banner .rollback-field-warning-heading {
+  margin: 0 0 var(--space-2);
+  font-size: var(--type-item-title-size);
+  font-weight: var(--type-item-title-weight);
+  line-height: var(--type-item-title-line-height);
+  color: var(--text-primary);
+}
+
+/* Body role, matching the banner paragraph above it. */
+.revert-warning-banner .rollback-field-list {
+  margin: var(--space-2) 0 0;
+  padding-left: var(--space-10);
+  font-size: var(--type-body-size);
+  font-weight: var(--type-body-weight);
+  line-height: var(--type-body-line-height);
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
 /* Body role. 13px -> 13px. */
 .revert-warning-detail {
   font-size: var(--type-body-size);

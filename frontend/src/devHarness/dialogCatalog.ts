@@ -19,7 +19,7 @@
  * NOTE ON THE COUNT. The brief and the parent bead both say "62 dialogs".
  * 62 is the number of FILES that match the four dialog markers, and that
  * number is correct — `harnessCoverage.test.ts` re-derives it. But several of
- * those files contain more than one dialog (ChannelPipelineTab has nine,
+ * those files contain more than one dialog (ChannelPipelineTab had nine before its rollback confirm moved to RollbackConfirmDialog,
  * NormalizationEngineSection five) and one contains none of its own, so the
  * real dialog count is the length of this array — 83 at the first baseline
  * capture, 84 once epic enhancedchannelmanager-r93hq's numbering-conflict
@@ -139,7 +139,7 @@ export const DIALOG_CATALOG = [
   { id: 'cp-execution-details', file: 'src/components/channelPipeline/ChannelPipelineTab.tsx', label: 'Pipeline tab → execution details', status: 'stubbed', via: 'host' },
   { id: 'cp-event-sync-run-confirm', file: 'src/components/channelPipeline/ChannelPipelineTab.tsx', label: 'Pipeline tab → event-sync run confirm', status: 'stubbed', via: 'host' },
   { id: 'cp-event-sync-review-discard', file: 'src/components/channelPipeline/EventSyncReviewQueue.tsx', label: 'Event sync review → discard selected', status: 'stubbed', via: 'host' },
-  { id: 'cp-rollback-confirm', file: 'src/components/channelPipeline/ChannelPipelineTab.tsx', label: 'Pipeline tab → rollback confirm', status: 'stubbed', via: 'host' },
+  { id: 'cp-rollback-confirm', file: 'src/components/channelPipeline/RollbackConfirmDialog.tsx', label: 'Pipeline tab → rollback confirm', status: 'stubbed', via: 'host' },
   { id: 'cp-revert-confirm', file: 'src/components/channelPipeline/ChannelPipelineTab.tsx', label: 'Pipeline tab → undo this run confirm', status: 'stubbed', via: 'host' },
   { id: 'cp-revert-result', file: 'src/components/channelPipeline/ChannelPipelineTab.tsx', label: 'Pipeline tab → revert complete summary', status: 'stubbed', via: 'host' },
 

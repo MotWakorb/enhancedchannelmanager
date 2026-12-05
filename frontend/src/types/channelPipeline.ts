@@ -860,6 +860,17 @@ export interface RollbackResponse {
    */
   skipped_number_restores?: SkippedNumberRestore[];
   /**
+   * Logo, tvg_id, EPG and stream-profile fields a rollback of a merged run
+   * put back over a value somebody set after the run (bead hjtln.30). The
+   * field was restored; this names the later value it replaced.
+   */
+  overwritten_field_changes?: OverwrittenFieldChange[];
+  /**
+   * Logo, tvg_id, EPG and stream-profile fields a rollback of a merged run
+   * could not restore, with the reason (bead hjtln.30).
+   */
+  skipped_field_restores?: SkippedFieldRestore[];
+  /**
    * Streams the journal-driven rollback did not revert: ones the run removed
    * that were not put back (bead hjtln.9), and ones it added that were not
    * taken off (`remove_failed`, bead hjtln.17). Absent on the snapshot
@@ -923,6 +934,61 @@ export interface StreamNotRestored {
     | 'remove_rejected';
   /** The HTTP status Dispatcharr answered, for the permanent reasons. */
   statusCode?: number;
+}
+
+/**
+ * One channel field a rollback put back (or, in a preview, would put back)
+ * over a value set after the run (bead hjtln.30).
+ */
+export interface OverwrittenFieldChange {
+  channelId: number;
+  channelName?: string | null;
+  /** `logo_id`, `logo_url`, `tvg_id`, `epg_data_id` or `stream_profile_id`. */
+  field: string;
+  /** The value found on the channel; absent when it could not be read. */
+  replacedValue?: unknown;
+  /** The pre-run value restored. */
+  restoredValue: unknown;
+  /** The value the run wrote, when it was recorded. */
+  runValue?: unknown;
+  /**
+   * `changed_since_run`: somebody changed the field after the run.
+   * `no_baseline`: the run did not record what it wrote, so the replaced
+   * value may be the run's own.
+   * `unread`: the channel could not be read, so the restore went ahead
+   * without checking the current value.
+   */
+  reason: 'changed_since_run' | 'no_baseline' | 'unread';
+}
+
+/** One channel field a rollback could not restore (bead hjtln.30). */
+export interface SkippedFieldRestore {
+  channelId: number;
+  channelName?: string | null;
+  field: string;
+  /** The pre-run value that was not restored; absent when never recorded. */
+  previousValue?: unknown;
+  /**
+   * `channel_deleted`: the channel no longer exists in Dispatcharr.
+   * `no_previous_value`: the field's value before the run was not recorded.
+   * `rejected`: Dispatcharr refused the write (`statusCode`).
+   * `restore_failed`: the write failed; the rollback is left retryable.
+   */
+  reason: 'channel_deleted' | 'no_previous_value' | 'rejected' | 'restore_failed';
+  statusCode?: number;
+}
+
+/**
+ * GET /channel-pipeline/executions/{id}/rollback-preview (bead hjtln.30).
+ * Read-only: what a rollback would do to channel fields.
+ */
+export interface RollbackPreviewResponse {
+  success: boolean;
+  execution_id: number;
+  /** False when this rollback does not restore channel fields at all. */
+  field_restores_checked: boolean;
+  overwritten_field_changes: OverwrittenFieldChange[];
+  skipped_field_restores: SkippedFieldRestore[];
 }
 
 /** One channel number a rollback did not put back (bead wbqlf). */

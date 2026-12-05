@@ -77,7 +77,7 @@ name. Use **Stream Group Is** to match the provider's M3U group instead, or
    | Create Channel | Create a new channel for the stream |
    | Create Group | Create a new channel group |
    | Merge Streams | Merge the stream into an existing channel |
-   | Assign Logo | Assign a logo to the channel |
+   | Assign Logo | Assign a logo to the channel. **Rollback** of a run with no pre-run snapshot that merged streams puts the old logo back, even over a later change; the confirmation lists any later change it would replace (see [Undo a pipeline run](../troubleshooting/recovery-patterns.md#rollback-puts-channel-fields-back-even-over-later-edits)). The same holds for Assign TVG-ID, Assign EPG and Assign Profile |
    | Assign TVG-ID | Set the TVG-ID for the channel |
    | Assign EPG | Assign an EPG data source. In a direct run, when the source is an ECM dummy EPG feed and it has no entry yet for a channel this run created, the assignment is deferred and retried once after the run regenerates and refreshes the feed; a retry that still finds no entry is recorded as a failed action for the rule. A planned run (prepare/commit) cannot regenerate the feed before committing, so there the assignment fails with a reason that says so instead of being deferred. A successful retry assigns the guide data and changes the channel's TVG-ID only when *set TVG-ID* is enabled on the action |
    | Assign Profile | Assign a stream profile |

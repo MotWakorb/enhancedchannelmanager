@@ -18,6 +18,7 @@ import type {
   ExecutionLogFilterCategory,
   ValidationResult,
   RunPipelineEnqueuedResponse,
+  RollbackPreviewResponse,
   RollbackResponse,
   RestoreSnapshotResponse,
   SchemaResponse,
@@ -355,6 +356,21 @@ export async function rollbackChannelPipelineExecution(id: number): Promise<Roll
   return fetchJson<RollbackResponse>(`${API_BASE}/channel-pipeline/executions/${id}/rollback`, {
     method: 'POST',
   });
+}
+
+/**
+ * Preview what a rollback would do to channel fields, without doing it (bead
+ * hjtln.30). Read-only. Lists the logo, tvg_id, EPG and stream-profile values
+ * the rollback would restore over a change made after the run, and the
+ * fields it cannot restore. `field_restores_checked` is false when the
+ * rollback does not restore those fields at all.
+ *
+ * Status codes: 200 — preview; 404 — unknown execution.
+ */
+export async function previewChannelPipelineRollback(id: number): Promise<RollbackPreviewResponse> {
+  return fetchJson<RollbackPreviewResponse>(
+    `${API_BASE}/channel-pipeline/executions/${id}/rollback-preview`,
+  );
 }
 
 /**

@@ -86,6 +86,39 @@ get depends on whether the run captured a snapshot before it started:
 
 Dry runs cannot be undone because they changed nothing.
 
+### Rollback puts channel fields back, even over later edits
+
+When a run with no snapshot merged streams, **Rollback** takes the merged
+streams off and puts back the logo, TVG-ID, EPG and stream profile values the
+run set. It restores each one to the value the channel had before the run,
+even if you or somebody else changed it after the run. A later edit to one of
+those fields is replaced.
+
+So that you see this before it happens, the confirmation dialog checks the
+channels first. While it checks, it says "Checking for changes made after this
+run" and the **Rollback** button stays disabled. Then it lists:
+
+- **Changed after this run**: each field whose current value is not the one
+  the run set, with the current value and the value the rollback will restore.
+  Confirming replaces those values.
+- **Cannot be restored**: each field the rollback will leave as it is, and
+  why. This happens when the channel no longer exists in Dispatcharr, or when
+  the value before the run was not recorded.
+
+If nothing would be overwritten, the dialog is the plain confirmation. If the
+check itself fails, the dialog says so and lets you roll back anyway.
+
+Channels can change between the check and your confirmation, so the rollback
+reports both lists again when it finishes: a notice names every field it
+restored over a later change, and every field it could not restore (including
+a write Dispatcharr refused). A write that failed leaves the rollback
+incomplete, and you can run **Rollback** again to retry it.
+
+Channel numbers work differently: Rollback puts a number back only if the
+channel is still on the number the run left it on, and otherwise leaves it as
+found and names the channel (see [Set Channel
+Number](../channel-pipeline/conditions-and-actions.md)).
+
 ### What undoing a pipeline run does not cover
 
 Read this list before you rely on the undo.
