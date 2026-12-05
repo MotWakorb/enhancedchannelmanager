@@ -89,10 +89,10 @@ Dry runs cannot be undone because they changed nothing.
 ### Rollback puts channel fields back, even over later edits
 
 When a run with no snapshot merged streams, **Rollback** takes the merged
-streams off and puts back the logo, TVG-ID, EPG and stream profile values the
-run set. It restores each one to the value the channel had before the run,
-even if you or somebody else changed it after the run. A later edit to one of
-those fields is replaced.
+streams off and puts back the channel number, logo, TVG-ID, EPG and stream
+profile values the run set. It restores each one to the value the channel had
+before the run, even if you or somebody else changed it after the run. A later
+edit to one of those fields is replaced.
 
 So that you see this before it happens, the confirmation dialog checks the
 channels first. While it checks, it says "Checking for changes made after this
@@ -108,6 +108,12 @@ cannot be restored") and two tables, grouped by channel, appear:
   run was not recorded. When you confirm, Dispatcharr can still refuse a value
   (for example an EPG entry that has since been deleted) or the change can
   fail to save; those are reported after the rollback.
+- **Number already in use (N)**: each channel whose restored number another
+  channel uses right now, for example "ESPN currently uses 105". Dispatcharr
+  allows two channels to share a number, so Rollback restores the number
+  anyway. This is a warning, not a block: renumber one of the channels
+  afterwards if the duplicate is not what you want. If the channel list cannot
+  be read, the summary says the numbers could not be checked.
 
 Ids are shown with what they refer to (for example "EPG #17" or "stream
 profile #3"), and a value longer than about 60 characters is shortened; hover
@@ -115,23 +121,25 @@ over it to see all of it.
 
 If nothing would be overwritten, the dialog is the plain confirmation. If the
 check fails, or takes longer than 15 seconds, the dialog warns that later edits
-to logo, TVG-ID, EPG or stream profile may be replaced if you continue, offers
-**Retry check**, and lets you roll back anyway.
+to logo, TVG-ID, EPG or stream profile, and later channel numbers, may be
+replaced if you continue, offers **Retry check**, and lets you roll back
+anyway.
 
 Channels can change between the check and your confirmation, so the rollback
-reports both lists again when it finishes. A short notice summarises them
+reports the lists again when it finishes. A short notice summarises them
 (for example, "3 fields restored over later changes, 1 not restored"), and a
 **Rollback Results** dialog lists them until you close it: **Not restored**
 first (including a value Dispatcharr would not accept, or a change that could
-not be saved), then **Restored over a later change**. When the run set a
+not be saved), then **Restored over a later change**, then **Number already
+in use**. When the run set a
 field more than once and Dispatcharr refuses one of the run's in-between
 values, Rollback still puts the field back to its value from before the run.
 A change that could not be saved leaves the rollback incomplete, and you can
 run **Rollback** again to retry it.
 
-Channel numbers work differently: Rollback puts a number back only if the
-channel is still on the number the run left it on, and otherwise leaves it as
-found and names the channel (see [Set Channel
+For a run that merged nothing, channel numbers work differently: Rollback puts
+a number back only if the channel is still on the number the run left it on,
+and otherwise leaves it as found and names the channel (see [Set Channel
 Number](../channel-pipeline/conditions-and-actions.md)).
 
 ### What undoing a pipeline run does not cover

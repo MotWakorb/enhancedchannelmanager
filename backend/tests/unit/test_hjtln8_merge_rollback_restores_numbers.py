@@ -4,11 +4,14 @@
 A no-snapshot run that merged any stream rolls back through the
 journal-driven unmerge, which restored stream lists only: every channel
 number the run wrote was listed in ``skipped_number_restores`` with reason
-``not_restored_merge_rollback``. PO decision 2026-12-02: restore them, with
-the same baseline check as the run that merged nothing. A number is put back
-only if Dispatcharr still has the channel on the number the run finally left;
-otherwise it is left as found and listed under the same reasons
-(``changed_since_run``, ``unreadable``, ``restore_failed``).
+``not_restored_merge_rollback``. PO decision 2026-12-02: restore them.
+
+Bead 96wbv (PO decision 2026-12-05) dropped hjtln.8's baseline skip: a number
+somebody changed after the run is restored too and listed in
+``overwritten_field_changes``, and a number that cannot be restored is listed
+in ``skipped_field_restores``, as the other channel fields are (bead
+hjtln.30). The tests below that asserted the old skip were changed to the new
+behaviour; ``test_96wbv_merge_rollback_numbers_warn.py`` covers it in full.
 
 These tests go through the real ``rollback_execution`` with the run's
 journal rows written to the test database the way ``/run/commit`` writes
@@ -110,7 +113,8 @@ class TestMergedRunRollbackRestoresNumbers:
         ]
 
     @pytest.mark.asyncio
-    async def test_a_number_changed_since_the_run_is_left_as_found(self, db):
+    async def test_a_number_changed_since_the_run_is_restored_and_reported(self, db):
+        """Changed by bead 96wbv: this number was left as found (555)."""
         execution_id = _merged_run(db, [
             _number_record(CHANNEL, 7, 120),
             _number_record(OTHER, 9, 130),
@@ -120,18 +124,21 @@ class TestMergedRunRollbackRestoresNumbers:
         result = await ChannelPipelineEngine(client).rollback_execution(execution_id)
 
         assert result["success"] is True
-        assert client.numbers == {CHANNEL: 7, OTHER: 555}
-        assert result["skipped_number_restores"] == [{
-            "channelId": OTHER, "channelName": f"ch-{OTHER}", "previousNumber": 9,
-            "baselineNumber": 130, "serverNumber": 555, "reason": "changed_since_run",
+        assert client.numbers == {CHANNEL: 7, OTHER: 9}
+        assert result["skipped_number_restores"] == []
+        assert result["overwritten_field_changes"] == [{
+            "channelId": OTHER, "channelName": f"ch-{OTHER}", "field": "channel_number",
+            "runValue": 130, "replacedValue": 555, "restoredValue": 9,
+            "reason": "changed_since_run",
         }]
-        assert result["entities_restored"] == 2
+        assert result["entities_restored"] == 3
         assert _status(db, execution_id) == "rolled_back"
 
     @pytest.mark.asyncio
     async def test_a_number_chain_resolves_like_the_unmerged_path(self, db):
-        """7 -> 120 -> 130 on one channel goes back through 120 to 7; an
-        operator move onto the intermediate 120 is not overwritten."""
+        """7 -> 120 -> 130 on one channel goes back through 120 to 7. Changed
+        by bead 96wbv: an operator move onto the intermediate 120 was left as
+        found; it is now restored to 7 and reported."""
         chain = [_number_record(OTHER, 7, 120), _number_record(OTHER, 120, 130)]
         execution_id = _merged_run(db, [dict(r) for r in chain])
         client = _client({CHANNEL: 0, OTHER: 130})
@@ -141,10 +148,12 @@ class TestMergedRunRollbackRestoresNumbers:
         execution_id = _merged_run(db, [dict(r) for r in chain])
         client = _client({CHANNEL: 0, OTHER: 120})
         result = await ChannelPipelineEngine(client).rollback_execution(execution_id)
-        assert client.numbers[OTHER] == 120
-        assert result["skipped_number_restores"] == [{
-            "channelId": OTHER, "channelName": f"ch-{OTHER}", "previousNumber": 7,
-            "baselineNumber": 130, "serverNumber": 120, "reason": "changed_since_run",
+        assert client.numbers[OTHER] == 7
+        assert result["skipped_number_restores"] == []
+        assert result["overwritten_field_changes"] == [{
+            "channelId": OTHER, "channelName": f"ch-{OTHER}", "field": "channel_number",
+            "runValue": 130, "replacedValue": 120, "restoredValue": 7,
+            "reason": "changed_since_run",
         }]
 
     @pytest.mark.asyncio
@@ -169,13 +178,14 @@ class TestMergedRunRollbackRestoresNumbers:
 
 
 class TestRecordsFromBeforeTheBaseline:
-    """hjtln.8 data-integrity review (DEFAULTED): a number record saved
-    before build 0121 has no ``written`` baseline. The unmerged path writes
-    it blind (wbqlf keeps today's behaviour), but on the merged path today's
-    behaviour was no write at all, so it stays that way."""
+    """A number record saved before build 0121 has no ``written`` baseline.
+    hjtln.8 (data-integrity review, DEFAULTED) neither read nor wrote it on
+    the merged path. Changed by bead 96wbv: rollback rolls back, so it is
+    restored, and the value it replaces is reported as possibly the run's
+    own (``no_baseline``)."""
 
     @pytest.mark.asyncio
-    async def test_an_old_record_on_a_merged_run_is_reported_not_written(self, db):
+    async def test_an_old_record_on_a_merged_run_is_restored_and_reported(self, db):
         execution_id = _merged_run(db, [
             _number_record(CHANNEL, 7, 120),
             {"type": "channel", "id": OTHER, "name": f"ch-{OTHER}",
@@ -187,17 +197,16 @@ class TestRecordsFromBeforeTheBaseline:
         result = await ChannelPipelineEngine(client).rollback_execution(execution_id)
 
         assert result["success"] is True
-        assert client.numbers == {CHANNEL: 7, OTHER: 555}
-        assert OTHER not in [c.args[0] for c in client.get_channel.await_args_list]
-        assert OTHER not in [c.args[0] for c in client.update_channel.await_args_list]
-        assert result["skipped_number_restores"] == [{
-            "channelId": OTHER, "channelName": f"ch-{OTHER}", "previousNumber": 9,
-            "reason": "not_restored_merge_rollback",
+        assert client.numbers == {CHANNEL: 7, OTHER: 9}
+        assert result["skipped_number_restores"] == []
+        assert result["overwritten_field_changes"] == [{
+            "channelId": OTHER, "channelName": f"ch-{OTHER}", "field": "channel_number",
+            "replacedValue": 555, "restoredValue": 9, "reason": "no_baseline",
         }]
-        # The unmerge write and channel 3's number write; nothing for 4.
-        assert result["entities_restored"] == 2
+        # The unmerge write and both number writes.
+        assert result["entities_restored"] == 3
         assert _status(db, execution_id) == "rolled_back"
-        assert _stored_marks(db, execution_id) == [False, True, False]
+        assert _stored_marks(db, execution_id) == [False, True, True]
 
 
 class TestChannelsTheRunCreatedOrThatAreGone:
@@ -223,6 +232,8 @@ class TestChannelsTheRunCreatedOrThatAreGone:
 
     @pytest.mark.asyncio
     async def test_a_channel_deleted_since_the_run_is_reported_not_retried(self, db):
+        """Changed by bead 96wbv: reported in skipped_field_restores as
+        ``channel_deleted`` (it was skipped_number_restores, ``unreadable``)."""
         execution_id = _merged_run(db, [
             _number_record(CHANNEL, 7, 120),
             _number_record(OTHER, 9, 130),
@@ -233,9 +244,10 @@ class TestChannelsTheRunCreatedOrThatAreGone:
 
         assert result["success"] is True
         assert client.numbers[CHANNEL] == 7
-        assert result["skipped_number_restores"] == [{
-            "channelId": OTHER, "channelName": f"ch-{OTHER}", "previousNumber": 9,
-            "baselineNumber": 130, "reason": "unreadable",
+        assert result["skipped_number_restores"] == []
+        assert result["skipped_field_restores"] == [{
+            "channelId": OTHER, "channelName": f"ch-{OTHER}", "field": "channel_number",
+            "previousValue": 9, "reason": "channel_deleted",
         }]
         assert _status(db, execution_id) == "rolled_back"
 
@@ -282,9 +294,12 @@ class TestRetryAndReRollback:
         assert first["success"] is False
         assert first["retryable"] is True
         assert client.numbers == {CHANNEL: 7, OTHER: 130}
-        assert first["skipped_number_restores"] == [{
-            "channelId": OTHER, "channelName": f"ch-{OTHER}", "previousNumber": 9,
-            "baselineNumber": 130, "reason": "restore_failed",
+        # Changed by bead 96wbv: reported in skipped_field_restores (it was
+        # skipped_number_restores, with the run's number as baselineNumber).
+        assert first["skipped_number_restores"] == []
+        assert first["skipped_field_restores"] == [{
+            "channelId": OTHER, "channelName": f"ch-{OTHER}", "field": "channel_number",
+            "previousValue": 9, "reason": "restore_failed",
         }]
         assert [e["entityId"] for e in first["entities_not_reverted"]] == [OTHER]
         assert _status(db, execution_id) == "completed"

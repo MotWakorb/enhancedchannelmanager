@@ -2408,6 +2408,41 @@ describe('ChannelPipelineTab', () => {
       expect(within(rollbackDialog()).queryByRole('alert')).toBeNull();
     });
 
+    // Bead 96wbv: a restored channel number another channel uses is listed
+    // after the rollback too, beside the field lists.
+    it('lists restored numbers another channel uses in the rollback results', async () => {
+      const user = userEvent.setup();
+      server.use(
+        http.post('/api/channel-pipeline/executions/:id/rollback', () =>
+          HttpResponse.json({
+            success: true, entities_removed: 0, entities_restored: 1,
+            skipped_number_restores: [],
+            overwritten_field_changes: [], skipped_field_restores: [],
+            number_collisions: [{
+              channelId: 3, channelName: 'CNN', number: 105,
+              otherChannelId: 77, otherChannelName: 'ESPN',
+            }],
+            number_collisions_checked: true,
+          }),
+        ),
+      );
+      mockDataStore.channelPipelineExecutions.push(
+        createMockChannelPipelineExecution({ status: 'completed', mode: 'execute' }),
+      );
+
+      renderWithProviders(<ChannelPipelineTab />);
+      await user.click(await screen.findByRole('button', { name: /rollback/i }));
+      await waitForRollbackConfirmReady();
+      await confirmRollback(user);
+
+      expect(
+        await screen.findByText('1 restored number already in use'),
+      ).toBeInTheDocument();
+      const results = await screen.findByRole('dialog', { name: 'Rollback Results' });
+      const shared = within(results).getByRole('table', { name: 'Number already in use (1)' });
+      expect(shared).toHaveTextContent('ESPN currently uses 105');
+    });
+
     it('keeps the fields the rollback overwrote or could not restore on screen until closed', async () => {
       const user = userEvent.setup();
       server.use(

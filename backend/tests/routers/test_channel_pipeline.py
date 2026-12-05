@@ -2762,6 +2762,36 @@ class TestRollbackExecution:
         )
 
     @pytest.mark.asyncio
+    async def test_restored_numbers_another_channel_uses_are_reported_and_journaled(self, async_client):
+        """Bead 96wbv: one channel whose restored number two other channels
+        use is counted once."""
+        collisions = [
+            {"channelId": 3, "channelName": "CNN", "number": 105,
+             "otherChannelId": 8, "otherChannelName": "ESPN"},
+            {"channelId": 3, "channelName": "CNN", "number": 105,
+             "otherChannelId": 9, "otherChannelName": "TNT"},
+        ]
+        mock_engine = AsyncMock()
+        mock_engine.rollback_execution.return_value = {
+            "success": True, "rule_name": "Sports Rule",
+            "entities_removed": 0, "entities_restored": 1,
+            "skipped_number_restores": [],
+            "overwritten_field_changes": [],
+            "skipped_field_restores": [],
+            "number_collisions": collisions,
+            "number_collisions_checked": True,
+        }
+        with patch("channel_pipeline_engine.get_channel_pipeline_engine", return_value=mock_engine), \
+             patch("routers.channel_pipeline.journal") as journal_mock:
+            response = await async_client.post("/api/auto-creation/executions/1/rollback")
+        assert response.status_code == 200
+        assert response.json()["number_collisions"] == collisions
+        description = journal_mock.log_entry.call_args.kwargs["description"]
+        assert description.endswith(
+            ", restored 1 channel number(s) another channel also uses"
+        )
+
+    @pytest.mark.asyncio
     async def test_streams_not_put_back_are_reported_and_journaled(self, async_client):
         """Bead hjtln.9: removed streams the rollback could not put back reach
         the caller and the journal."""

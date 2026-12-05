@@ -1,12 +1,18 @@
 /**
- * The two field lists a rollback shows (bead hjtln.30): later changes it
- * restores over, and fields it cannot (or could not) restore. Shared by the
- * rollback confirmation (a preview) and the rollback results dialog. Rows
- * are grouped by channel; a long value is cut to ~60 characters with the
- * full value on hover and for screen readers.
+ * The lists a rollback shows (bead hjtln.30): later changes it restores
+ * over, and fields it cannot (or could not) restore; since bead 96wbv also
+ * restored channel numbers another channel uses. Shared by the rollback
+ * confirmation (a preview) and the rollback results dialog. Rows are grouped
+ * by channel; a long value is cut to ~60 characters with the full value on
+ * hover and for screen readers.
  */
-import type { OverwrittenFieldChange, SkippedFieldRestore } from '../../types/channelPipeline';
+import type {
+  NumberCollision,
+  OverwrittenFieldChange,
+  SkippedFieldRestore,
+} from '../../types/channelPipeline';
 import {
+  collisionText,
   overwriteNote,
   rollbackFieldLabel,
   rollbackValueText,
@@ -124,6 +130,44 @@ export function RollbackSkippedTable({ items, labelledBy }: SkippedTableProps) {
                   : 'not recorded'}
               </td>
               <td>{skippedFieldReason(item)}</td>
+            </tr>
+          ))}
+        </tbody>
+      ))}
+    </table>
+  );
+}
+
+interface CollisionTableProps {
+  items: NumberCollision[];
+  labelledBy: string;
+}
+
+/**
+ * Restored channel numbers another channel uses (bead 96wbv): one row per
+ * other channel, grouped by the restored channel.
+ */
+export function RollbackCollisionTable({ items, labelledBy }: CollisionTableProps) {
+  return (
+    <table className="rollback-field-table" aria-labelledby={labelledBy}>
+      <thead>
+        <tr>
+          <th scope="col">Channel</th>
+          <th scope="col">Restored to</th>
+          <th scope="col">Already used by</th>
+        </tr>
+      </thead>
+      {byChannel(items).map((group) => (
+        <tbody key={group.key}>
+          {group.rows.map((item, index) => (
+            <tr key={item.otherChannelId}>
+              {index === 0 && (
+                <th scope="rowgroup" rowSpan={group.rows.length}>{group.name}</th>
+              )}
+              {index === 0 && (
+                <td rowSpan={group.rows.length}>{rollbackValueText('channel_number', item.number)}</td>
+              )}
+              <td>{collisionText(item)}</td>
             </tr>
           ))}
         </tbody>

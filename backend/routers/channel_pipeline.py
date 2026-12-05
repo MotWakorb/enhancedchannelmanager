@@ -3400,6 +3400,9 @@ async def rollback_auto_creation_execution(
                 skipped_numbers = len(result.get("skipped_number_restores") or [])
                 skipped_fields = len(result.get("skipped_field_restores") or [])
                 overwritten_fields = len(result.get("overwritten_field_changes") or [])
+                shared_numbers = len({
+                    item.get("channelId") for item in result.get("number_collisions") or []
+                })
                 not_reverted = result.get("streams_not_restored") or []
                 streams_not_removed = sum(
                     1 for item in not_reverted
@@ -3422,6 +3425,9 @@ async def rollback_auto_creation_execution(
                        if overwritten_fields else "")
                     + (f", could not restore {skipped_fields} field(s)"
                        if skipped_fields else "")
+                    # Bead 96wbv: a restored number another channel uses.
+                    + (f", restored {shared_numbers} channel number(s) another channel also uses"
+                       if shared_numbers else "")
                     # Bead hjtln.9: a removed stream that could not be put back.
                     + (f", could not put back {streams_not_restored} removed stream(s)"
                        if streams_not_restored else "")
@@ -3461,21 +3467,27 @@ async def preview_auto_creation_rollback(
     _admin=RequireAdminIfEnabled,
 ):
     """What a rollback of this execution would do to channel fields, without
-    doing it (bead hjtln.30). Admin only. Read-only: writes nothing to
-    Dispatcharr or ECM and journals nothing.
+    doing it (beads hjtln.30 and 96wbv). Admin only. Read-only: writes
+    nothing to Dispatcharr or ECM and journals nothing.
 
-    A no-snapshot run that merged streams puts the logo, tvg_id, EPG and
-    stream-profile values it wrote back to their pre-run values, even over a
-    change made after the run. The response lists, for the confirmation:
+    A no-snapshot run that merged streams puts the channel number, logo,
+    tvg_id, EPG and stream-profile values it wrote back to their pre-run
+    values, even over a change made after the run. The response lists, for
+    the confirmation:
 
     * ``overwritten_field_changes`` — fields whose current value
       (``replacedValue``) the rollback would replace with the pre-run value
-      (``restoredValue``);
-    * ``skipped_field_restores`` — fields it cannot restore, with ``reason``.
+      (``restoredValue``); a channel number is ``field: "channel_number"``;
+    * ``skipped_field_restores`` — fields it cannot restore, with ``reason``;
+    * ``number_collisions`` — restored channel numbers another channel would
+      then also use (``number``, ``otherChannelId``, ``otherChannelName``).
+      Dispatcharr allows duplicate numbers, so they are restored anyway.
+      ``number_collisions_checked`` is False when the channel list could
+      not be read.
 
     ``field_restores_checked`` is False (lists empty) for any other run. The
-    rollback result lists both again, since the state can change before the
-    rollback runs.
+    rollback result lists all three again, since the state can change before
+    the rollback runs.
 
     Status codes: 200 — preview; 404 — unknown execution.
     """

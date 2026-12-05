@@ -54,7 +54,7 @@ from channel_pipeline_executor import (
     _action_error,
 )
 from channel_pipeline_sort import sort_channels_by_name
-from channel_number_apply import numbers_match_baseline
+from channel_number_apply import numbers_match_baseline, same_channel_number
 from log_utils import redact_exception, redact_log_diagnostic, stored_exception_text
 from smart_sort_evaluator import (
     StreamFacts,
@@ -1691,36 +1691,29 @@ class ChannelPipelineEngine:
             # (bead wbqlf). entities_restored counts only restore writes that
             # landed (review W2 and S2).
             if handled:
-                # Bead hjtln.8 (PO decision 2026-12-02): the unmerge above
-                # put the stream lists back; now the run's channel numbers
-                # come back too, through the same baseline-checked chain as
-                # a run that merged nothing. Only ``channel_number`` is
-                # written from each record: the stream lists are the
-                # unmerge's, and a record's saved list would clobber the
-                # streams it preserved. The unmerge goes first (DEFAULTED,
-                # PO to review). It writes only ``streams`` and the number
-                # restore only ``channel_number``, so neither can undo the
-                # other, and each number read sees the channel after its
-                # stream write.
+                # The unmerge above put the stream lists back. The channel
+                # number (bead hjtln.8, and since bead 96wbv without the
+                # baseline skip), logo, tvg_id, EPG and stream profile values
+                # the run wrote go back to their pre-run values too, even
+                # over a later change, which is reported (beads hjtln.30 and
+                # 96wbv, PO decision 2026-12-05). Each write sends only those
+                # fields, never a record's saved stream list, which would
+                # clobber the streams the unmerge preserved. The unmerge goes
+                # first, so each read sees the channel after its stream write.
+                skipped_number_restores = []
+                restored_numbers: dict = {}
                 (
-                    restored_count, skipped_number_restores, numbers_marked,
-                ) = await self._restore_modified_records(
-                    modified, deleted_channel_ids, entities_not_reverted,
-                    numbers_only=True,
-                )
-                restored_count += _surgical_touched
-                # Bead hjtln.30 (PO decision 2026-12-05): the logo, tvg_id,
-                # EPG and stream profile values the run wrote go back to
-                # their pre-run values too, even over a later change, which
-                # is reported. Each write sends only those fields.
-                (
-                    fields_restored, skipped_field_restores,
-                    overwritten_field_changes, fields_marked,
+                    restored_count, skipped_field_restores,
+                    overwritten_field_changes, numbers_marked,
                 ) = await self._restore_record_fields(
                     modified, deleted_channel_ids, entities_not_reverted,
+                    restored_values=restored_numbers,
                 )
-                restored_count += fields_restored
-                numbers_marked = numbers_marked or fields_marked
+                restored_count += _surgical_touched
+                # Bead 96wbv: a restored number another channel now uses.
+                number_collisions_checked, number_collisions = (
+                    await self._number_collisions(restored_numbers, deleted_channel_ids)
+                )
             else:
                 (
                     restored_count, skipped_number_restores, numbers_marked,
@@ -1728,9 +1721,11 @@ class ChannelPipelineEngine:
                     modified, deleted_channel_ids, entities_not_reverted,
                 )
                 # A run that merged nothing writes each record's saved state
-                # as it always has; the field lists stay empty (hjtln.30).
+                # as it always has; the field lists stay empty (hjtln.30)
+                # and restored numbers are not checked for collisions.
                 skipped_field_restores = []
                 overwritten_field_changes = []
+                number_collisions_checked, number_collisions = False, []
                 # A stream removal is recorded on the stream, with no channel
                 # to write, so the restores above cannot put it back; the
                 # journal's remove_stream rows can (bead hjtln.9).
@@ -1779,6 +1774,8 @@ class ChannelPipelineEngine:
                 "skipped_number_restores": skipped_number_restores,
                 "skipped_field_restores": skipped_field_restores,
                 "overwritten_field_changes": overwritten_field_changes,
+                "number_collisions": number_collisions,
+                "number_collisions_checked": number_collisions_checked,
                 "streams_not_restored": streams_not_restored,
                 "entities_not_reverted": entities_not_reverted,
             }
@@ -1795,24 +1792,30 @@ class ChannelPipelineEngine:
 
     async def preview_rollback(self, execution_id: int) -> dict:
         """What a rollback of the execution would do to channel fields, without
-        doing it (bead hjtln.30). Writes nothing, takes no claim.
+        doing it (beads hjtln.30 and 96wbv). Writes nothing, takes no claim.
 
-        Only a no-snapshot run that merged streams restores the logo, tvg_id,
-        EPG and stream profile values it wrote, so only such a run is checked
-        (``field_restores_checked`` True). The preview reads each channel
-        concerned once and lists, with the rollback's own logic:
+        Only a no-snapshot run that merged streams restores the channel
+        number, logo, tvg_id, EPG and stream profile values it wrote, so only
+        such a run is checked (``field_restores_checked`` True). The preview
+        reads each channel concerned once and lists, with the rollback's own
+        logic:
 
         * ``overwritten_field_changes``: fields whose current value is not the
           one the run left, which the rollback would replace with the
           pre-run value (``replacedValue`` is the current value,
-          ``restoredValue`` the pre-run one);
+          ``restoredValue`` the pre-run one); a channel number is the field
+          ``channel_number``;
         * ``skipped_field_restores``: fields the rollback cannot restore
-          (``channel_deleted``, ``no_previous_value``).
+          (``channel_deleted``, ``no_previous_value``);
+        * ``number_collisions``: restored channel numbers another channel
+          would then share (bead 96wbv). Dispatcharr allows that, so the
+          rollback restores them anyway. ``number_collisions_checked`` is
+          False when the channel list could not be read.
 
         Anything else (snapshot runs, runs that merged nothing, runs the
         rollback would refuse) returns empty lists and
         ``field_restores_checked`` False. The state can change before the
-        rollback runs, so the rollback result lists both again.
+        rollback runs, so the rollback result lists all three again.
         """
         result = {
             "success": True,
@@ -1820,6 +1823,8 @@ class ChannelPipelineEngine:
             "field_restores_checked": False,
             "overwritten_field_changes": [],
             "skipped_field_restores": [],
+            "number_collisions": [],
+            "number_collisions_checked": False,
         }
         session = get_session()
         try:
@@ -1851,13 +1856,20 @@ class ChannelPipelineEngine:
         deleted_channel_ids = {
             entity.get("id") for entity in created if entity.get("type") == "channel"
         }
+        restored_numbers: dict = {}
         _, skipped, overwritten, _ = await self._restore_record_fields(
             modified, deleted_channel_ids, [], apply=False,
+            restored_values=restored_numbers,
+        )
+        collisions_checked, collisions = await self._number_collisions(
+            restored_numbers, deleted_channel_ids,
         )
         result.update({
             "field_restores_checked": True,
             "overwritten_field_changes": overwritten,
             "skipped_field_restores": skipped,
+            "number_collisions": collisions,
+            "number_collisions_checked": collisions_checked,
         })
         return result
 
@@ -8044,12 +8056,13 @@ class ChannelPipelineEngine:
         return restored_count, skipped_number_restores, numbers_marked
 
     #: Keys of a channel record that :meth:`_restore_record_fields` does not
-    #: write: the unmerge owns the stream lists and the number chain owns
-    #: ``channel_number`` (bead hjtln.30). ``logo_url`` is not a Dispatcharr
-    #: channel field at all (its channel serializer has none): a read never
-    #: carries it and a write ignores it, so it is neither restored nor
-    #: reported, even from a record that recorded it (hjtln.30 review M2).
-    _NOT_RECORD_FIELDS = frozenset({"streams", "channel_number", "logo_url"})
+    #: write: the unmerge owns the stream lists (bead hjtln.30). Since bead
+    #: 96wbv ``channel_number`` is restored here like any other field.
+    #: ``logo_url`` is not a Dispatcharr channel field at all (its channel
+    #: serializer has none): a read never carries it and a write ignores it,
+    #: so it is neither restored nor reported, even from a record that
+    #: recorded it (hjtln.30 review M2).
+    _NOT_RECORD_FIELDS = frozenset({"streams", "logo_url"})
 
     @classmethod
     def _record_field_plan(cls, record: dict) -> tuple[dict, list[str]]:
@@ -8062,7 +8075,9 @@ class ChannelPipelineEngine:
         before ``written`` was recorded for these fields restores every field
         in ``previous``, as the unmerged path always has. ``missing`` lists
         fields the run wrote with no pre-run value recorded. Fields marked
-        ``restored_fields`` by an earlier attempt are left out of both.
+        ``restored_fields`` by an earlier attempt are left out of both, and
+        so is ``channel_number`` on a record an attempt before bead 96wbv
+        marked ``number_restored``.
         """
         previous = record.get("previous")
         if not isinstance(previous, dict):
@@ -8073,6 +8088,8 @@ class ChannelPipelineEngine:
         else:
             fields = [key for key in previous if key not in cls._NOT_RECORD_FIELDS]
         done = set(record.get("restored_fields") or [])
+        if record.get("number_restored"):
+            done.add("channel_number")
         restore = {key: previous[key] for key in fields if key in previous and key not in done}
         missing = [key for key in fields if key not in previous and key not in done]
         return restore, missing
@@ -8085,11 +8102,15 @@ class ChannelPipelineEngine:
         return (0 if is_number else 1, channel_id if is_number else 0, str(channel_id), field_name)
 
     @staticmethod
-    def _field_values_match(a, b) -> bool:
+    def _field_values_match(a, b, field_name=None) -> bool:
         """True when two channel field values are the same value.
 
-        Dispatcharr answers ids as ints; a rule may hold one as a string.
+        Dispatcharr answers ids as ints; a rule may hold one as a string. A
+        channel number is compared as every numbering baseline check compares
+        it, so 120 and 120.0 are one number (bead 96wbv).
         """
+        if field_name == "channel_number":
+            return numbers_match_baseline(a, b)
         if a == b:
             return True
         if a is None or b is None or isinstance(a, bool) or isinstance(b, bool):
@@ -8130,10 +8151,10 @@ class ChannelPipelineEngine:
         if not isinstance(state, dict) or field_name not in state:
             return {**entry, "reason": "unread"}
         current = state[field_name]
-        if self._field_values_match(current, target):
+        if self._field_values_match(current, target, field_name):
             return None
         if written is not None:
-            if self._field_values_match(current, written.get(field_name)):
+            if self._field_values_match(current, written.get(field_name), field_name):
                 return None
             return {**entry, "replacedValue": current, "reason": "changed_since_run"}
         return {**entry, "replacedValue": current, "reason": "no_baseline"}
@@ -8177,14 +8198,24 @@ class ChannelPipelineEngine:
         deleted_channel_ids: set,
         entities_not_reverted: list[dict],
         apply: bool = True,
+        restored_values: Optional[dict] = None,
     ) -> tuple[int, list[dict], list[dict], bool]:
-        """Put back the logo, tvg_id, EPG and stream-profile values a run that
-        merged streams wrote (bead hjtln.30, PO decision 2026-12-05).
+        """Put back the channel number, logo, tvg_id, EPG and stream-profile
+        values a run that merged streams wrote (beads hjtln.30 and 96wbv, PO
+        decision 2026-12-05).
 
         Returns ``(restored_count, skipped_field_restores,
         overwritten_field_changes, marked)``. ``apply=False`` is the preview:
         it reads but writes nothing and marks nothing, and reports what the
-        rollback would do.
+        rollback would do. ``restored_values``, when given, is filled with
+        ``{channel_id: (channel_name, number)}`` for each channel whose
+        number the rollback put back (or, in the preview, would), the last
+        value written, for :meth:`_number_collisions`.
+
+        A channel number is one more field here (bead 96wbv): it replaces
+        hjtln.8's baseline-checked chain, which left a number somebody had
+        changed as found. A landed number also marks its record
+        ``number_restored``, the mark that chain saved.
 
         Rollback rolls back: each field goes back to its recorded pre-run
         value even if somebody changed it after the run. Records are undone
@@ -8306,6 +8337,8 @@ class ChannelPipelineEngine:
                 record["restored_fields"] = sorted(
                     set(record.get("restored_fields") or []) | set(landed_now)
                 )
+                if "channel_number" in landed_now:
+                    record["number_restored"] = True
                 marked = True
                 logger.info(
                     "[AUTO-CREATE-ENGINE] Restored fields %s of channel %s",
@@ -8317,6 +8350,8 @@ class ChannelPipelineEngine:
                 value = restore[field_name]
                 if outcome is None:
                     landed[key] = value
+                    if field_name == "channel_number" and restored_values is not None:
+                        restored_values[channel_id] = (name, value)
                     if skips.get(key, {}).get("reason") == "rejected":
                         # An intermediate value was refused, but this
                         # earlier step put the field back after all.
@@ -8326,6 +8361,8 @@ class ChannelPipelineEngine:
                             refused["restored_fields"] = sorted(
                                 set(refused.get("restored_fields") or []) | {field_name}
                             )
+                            if field_name == "channel_number":
+                                refused["number_restored"] = True
                             marked = True
                     continue
                 entry = {
@@ -8367,6 +8404,73 @@ class ChannelPipelineEngine:
             entry for _, entry in sorted(skips.items(), key=lambda item: self._field_key_order(item[0]))
         ]
         return restored_count, skipped, overwritten, marked
+
+    async def _list_all_channels(self) -> list[dict]:
+        """Every Dispatcharr channel, read page by page. Raises on a failed
+        or malformed read."""
+        channels: list[dict] = []
+        page = 1
+        while True:
+            result = await self.client.get_channels(page=page, page_size=100)
+            if not isinstance(result, dict):
+                raise ValueError("channel listing was not an object")
+            rows = result.get("results") or []
+            channels.extend(row for row in rows if isinstance(row, dict))
+            if not rows or len(channels) >= int(result.get("count") or 0):
+                return channels
+            page += 1
+
+    async def _number_collisions(
+        self, restored_numbers: dict, deleted_channel_ids,
+    ) -> tuple[bool, list[dict]]:
+        """``(checked, collisions)``: restored channel numbers another channel
+        uses once the rollback is done (bead 96wbv).
+
+        ``restored_numbers`` is ``{channel_id: (name, number)}`` from
+        :meth:`_restore_record_fields`. The channel list is read once, and
+        each channel this rollback renumbers counts on its restored number,
+        so a swap the rollback undoes is no collision. Channels the rollback
+        deletes are not counted, and "no number" collides with nothing.
+
+        Dispatcharr allows two channels on one number (``channel_number`` is
+        a non-unique float; ``channel_number.py``), so a collision does not
+        stop the restore; it is listed: one entry per other channel, with
+        ``number``, ``otherChannelId`` and ``otherChannelName``. ``checked``
+        is False when the list could not be read; nothing is listed then.
+        """
+        if not any(number is not None for _, number in restored_numbers.values()):
+            return True, []
+        try:
+            channels = await self._list_all_channels()
+        except Exception as exc:  # noqa: BLE001 - an unread list is reported, not fatal
+            logger.warning(
+                "[AUTO-CREATE-ENGINE] Could not read the channel list to check "
+                "restored channel numbers: %s", redact_exception(exc),
+            )
+            return False, []
+        final: dict = {}
+        names: dict = {}
+        for channel in channels:
+            channel_id = channel.get("id")
+            if channel_id in deleted_channel_ids:
+                continue
+            final[channel_id] = channel.get("channel_number")
+            names[channel_id] = channel.get("name")
+        for channel_id, (_, number) in restored_numbers.items():
+            final[channel_id] = number
+        collisions: list[dict] = []
+        for channel_id in sorted(restored_numbers, key=lambda cid: self._field_key_order((cid, ""))):
+            name, number = restored_numbers[channel_id]
+            others = [
+                other for other, other_number in final.items()
+                if other != channel_id and same_channel_number(number, other_number)
+            ]
+            for other in sorted(others, key=lambda cid: self._field_key_order((cid, ""))):
+                collisions.append({
+                    "channelId": channel_id, "channelName": name, "number": number,
+                    "otherChannelId": other, "otherChannelName": names.get(other),
+                })
+        return True, collisions
 
     #: ``streams_not_restored`` reasons a retry can still fix. A stream
     #: Dispatcharr deleted (``stream_deleted``), a deleted channel

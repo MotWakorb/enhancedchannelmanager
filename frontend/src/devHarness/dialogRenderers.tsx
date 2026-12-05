@@ -683,6 +683,10 @@ const RENDERERS = {
           channelId: 102, channelName: 'CNN', field: 'epg_data_id', previousValue: 17,
           reason: 'rejected', statusCode: 400,
         }]}
+        collisions={[{
+          channelId: 101, channelName: 'ESPN', number: 105,
+          otherChannelId: 103, otherChannelName: 'TNT',
+        }]}
         onClose={stub.noop}
       />
     ),

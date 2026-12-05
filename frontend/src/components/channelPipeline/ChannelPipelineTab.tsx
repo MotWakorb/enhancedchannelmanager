@@ -16,6 +16,7 @@ import type {
   SkippedNumberRestore,
   OverwrittenFieldChange,
   SkippedFieldRestore,
+  NumberCollision,
   StreamNotRestored,
   EntityNotReverted,
   RollbackResponse,
@@ -503,6 +504,8 @@ export function ChannelPipelineTab() {
   const [rollbackFieldResult, setRollbackFieldResult] = useState<{
     overwritten: OverwrittenFieldChange[];
     skipped: SkippedFieldRestore[];
+    collisions: NumberCollision[];
+    collisionsUnchecked: boolean;
     rolledBack: boolean;
   } | null>(null);
   // Run/Test confirm for event_sync rules (utswf + bead y8yby). The per-rule
@@ -1047,12 +1050,16 @@ export function ChannelPipelineTab() {
         // toast is only a one-line summary of it.
         const overwritten = response?.overwritten_field_changes ?? [];
         const skippedFields = response?.skipped_field_restores ?? [];
-        const fieldSummary = resultSummary(overwritten, skippedFields);
+        // Bead 96wbv: restored numbers another channel uses are listed too.
+        const collisions = response?.number_collisions ?? [];
+        const fieldSummary = resultSummary(overwritten, skippedFields, collisions);
         if (fieldSummary) {
           notifications.warning(fieldSummary, 'Channel Pipeline');
           setRollbackFieldResult({
             overwritten,
             skipped: skippedFields,
+            collisions,
+            collisionsUnchecked: response?.number_collisions_checked === false,
             rolledBack: !response?.retryable,
           });
         }
@@ -2180,6 +2187,8 @@ export function ChannelPipelineTab() {
         <RollbackFieldsResultDialog
           overwritten={rollbackFieldResult.overwritten}
           skipped={rollbackFieldResult.skipped}
+          collisions={rollbackFieldResult.collisions}
+          collisionsUnchecked={rollbackFieldResult.collisionsUnchecked}
           rolledBack={rollbackFieldResult.rolledBack}
           onClose={() => setRollbackFieldResult(null)}
         />

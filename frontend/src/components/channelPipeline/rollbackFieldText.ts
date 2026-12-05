@@ -1,11 +1,16 @@
 /**
- * How a rollback names channel fields and their values (bead hjtln.30),
- * shared by the rollback confirmation, the rollback results dialog and the
- * rollback notice.
+ * How a rollback names channel fields and their values (beads hjtln.30 and
+ * 96wbv), shared by the rollback confirmation, the rollback results dialog
+ * and the rollback notice.
  */
-import type { OverwrittenFieldChange, SkippedFieldRestore } from '../../types/channelPipeline';
+import type {
+  NumberCollision,
+  OverwrittenFieldChange,
+  SkippedFieldRestore,
+} from '../../types/channelPipeline';
 
 const FIELD_LABELS: Record<string, string> = {
+  channel_number: 'channel number',
   logo_id: 'logo',
   tvg_id: 'TVG-ID',
   epg_data_id: 'EPG',
@@ -26,6 +31,7 @@ export const rollbackFieldLabel = (field: string): string => FIELD_LABELS[field]
  * an empty value as "none".
  */
 export const rollbackValueText = (field: string, value: unknown): string => {
+  if (field === 'channel_number' && (value === null || value === undefined)) return 'no number';
   if (value === null || value === undefined || value === '') return 'none';
   if (ID_FIELDS.has(field) && (typeof value === 'number' || typeof value === 'string')) {
     return `${rollbackFieldLabel(field)} #${value}`;
@@ -63,12 +69,24 @@ export const overwriteNote = (item: OverwrittenFieldChange): string | null => {
 
 const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
 
+/** How many restored channels the collision list names (one row per other channel). */
+const collidingChannels = (collisions: NumberCollision[]): number =>
+  new Set(collisions.map((item) => item.channelId)).size;
+
+/**
+ * "ESPN currently uses 105": the other channel a restored number collides
+ * with (bead 96wbv).
+ */
+export const collisionText = (item: NumberCollision): string =>
+  `${item.otherChannelName || `Channel ${item.otherChannelId}`} currently uses ${rollbackValueText('channel_number', item.number)}`;
+
 /** The one-line summary of a rollback preview, for the live status region. */
 export const previewSummary = (
   overwritten: OverwrittenFieldChange[],
   skipped: SkippedFieldRestore[],
+  collisions: NumberCollision[] = [],
 ): string => {
-  if (overwritten.length === 0 && skipped.length === 0) {
+  if (overwritten.length === 0 && skipped.length === 0 && collisions.length === 0) {
     return 'No later changes will be overwritten.';
   }
   const parts: string[] = [];
@@ -80,6 +98,12 @@ export const previewSummary = (
   if (skipped.length > 0) {
     parts.push(`${plural(skipped.length, 'field', 'fields')} cannot be restored`);
   }
+  if (collisions.length > 0) {
+    const count = collidingChannels(collisions);
+    parts.push(
+      `${plural(count, 'restored number is', 'restored numbers are')} already in use`,
+    );
+  }
   return `${parts.join('; ')}.`;
 };
 
@@ -87,11 +111,23 @@ export const previewSummary = (
 export const resultSummary = (
   overwritten: OverwrittenFieldChange[],
   skipped: SkippedFieldRestore[],
+  collisions: NumberCollision[] = [],
 ): string | null => {
   const parts: string[] = [];
   if (overwritten.length > 0) {
     parts.push(`${plural(overwritten.length, 'field', 'fields')} restored over later changes`);
   }
   if (skipped.length > 0) parts.push(`${skipped.length} not restored`);
+  if (collisions.length > 0) {
+    parts.push(`${plural(collidingChannels(collisions), 'restored number', 'restored numbers')} already in use`);
+  }
   return parts.length > 0 ? parts.join(', ') : null;
 };
+
+/** The explanation shown above a collision table (bead 96wbv). */
+export const COLLISION_EXPLANATION =
+  'Dispatcharr allows two channels to share a number, so Rollback restores these numbers anyway. Renumber one of the channels afterwards if that is not what you want.';
+
+/** Said when the channel list could not be read to check for collisions. */
+export const COLLISIONS_UNCHECKED =
+  'Could not check whether the restored channel numbers are already used by other channels.';

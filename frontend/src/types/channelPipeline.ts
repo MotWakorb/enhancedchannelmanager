@@ -867,9 +867,17 @@ export interface RollbackResponse {
   overwritten_field_changes?: OverwrittenFieldChange[];
   /**
    * Logo, tvg_id, EPG and stream-profile fields a rollback of a merged run
-   * could not restore, with the reason (bead hjtln.30).
+   * could not restore, with the reason (bead hjtln.30). Channel numbers too,
+   * as `channel_number` (bead 96wbv).
    */
   skipped_field_restores?: SkippedFieldRestore[];
+  /**
+   * Restored channel numbers another channel also uses (bead 96wbv).
+   * Dispatcharr allows that, so the number was restored anyway.
+   */
+  number_collisions?: NumberCollision[];
+  /** False when the channel list could not be read to check for collisions. */
+  number_collisions_checked?: boolean;
   /**
    * Streams the journal-driven rollback did not revert: ones the run removed
    * that were not put back (bead hjtln.9), and ones it added that were not
@@ -943,7 +951,10 @@ export interface StreamNotRestored {
 export interface OverwrittenFieldChange {
   channelId: number;
   channelName?: string | null;
-  /** `logo_id`, `logo_url`, `tvg_id`, `epg_data_id` or `stream_profile_id`. */
+  /**
+   * `channel_number` (bead 96wbv), `logo_id`, `tvg_id`, `epg_data_id` or
+   * `stream_profile_id`.
+   */
   field: string;
   /** The value found on the channel; absent when it could not be read. */
   replacedValue?: unknown;
@@ -989,6 +1000,24 @@ export interface RollbackPreviewResponse {
   field_restores_checked: boolean;
   overwritten_field_changes: OverwrittenFieldChange[];
   skipped_field_restores: SkippedFieldRestore[];
+  /** Restored numbers another channel would also use (bead 96wbv). */
+  number_collisions?: NumberCollision[];
+  /** False when the channel list could not be read to check for collisions. */
+  number_collisions_checked?: boolean;
+}
+
+/**
+ * A channel number a rollback restores (or, in a preview, would restore)
+ * that another channel currently uses (bead 96wbv). One entry per other
+ * channel.
+ */
+export interface NumberCollision {
+  channelId: number;
+  channelName?: string | null;
+  /** The restored number. */
+  number: number;
+  otherChannelId: number;
+  otherChannelName?: string | null;
 }
 
 /** One channel number a rollback did not put back (bead wbqlf). */

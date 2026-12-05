@@ -277,9 +277,10 @@ def _describe_stream_not_restored(item: dict) -> str:
     return f"{label}: {stream} could not be written back to the channel"
 
 
-#: How each channel field a rollback restores is named (bead hjtln.30); the
-#: same names and value wording as the UI.
+#: How each channel field a rollback restores is named (beads hjtln.30 and
+#: 96wbv); the same names and value wording as the UI.
 _ROLLBACK_FIELD_LABELS = {
+    "channel_number": "channel number",
     "logo_id": "logo",
     "tvg_id": "TVG-ID",
     "epg_data_id": "EPG",
@@ -297,6 +298,8 @@ def _rollback_field_label(field_name) -> str:
 def _rollback_value_text(field_name, value) -> str:
     """A field value as a person reads it: an id as "EPG #17", a string
     quoted, an empty value as none."""
+    if field_name == "channel_number":
+        return _rollback_number_text(value)
     if value is None or value == "":
         return "none"
     if field_name in _ROLLBACK_ID_FIELDS and isinstance(value, (int, str)) and not isinstance(value, bool):
@@ -355,6 +358,49 @@ def _describe_skipped_field(item: dict) -> str:
             f"(HTTP {item.get('statusCode')})"
         )
     return f"{head}: the change could not be saved; call rollback_channel_pipeline again to retry"
+
+
+def _describe_number_collision(item: dict, preview: bool = False) -> str:
+    """One line for a restored channel number another channel uses (bead
+    96wbv). ``preview`` words it as what the rollback would do."""
+    name = item.get("channelName") or f"Channel {item.get('channelId')}"
+    other = item.get("otherChannelName") or f"Channel {item.get('otherChannelId')}"
+    number = _rollback_number_text(item.get("number"))
+    if preview:
+        return (
+            f"{name} (#{item.get('channelId')}) would go back to {number}; "
+            f"{other} (#{item.get('otherChannelId')}) currently uses {number}"
+        )
+    return (
+        f"{name} (#{item.get('channelId')}) is back on {number}; "
+        f"{other} (#{item.get('otherChannelId')}) currently uses {number} too"
+    )
+
+
+def _number_collision_lines(result: dict, preview: bool = False) -> str:
+    """The collision part of a rollback or preview message (bead 96wbv):
+    empty when the result carries no collision keys (a snapshot restore, an
+    older server) or nothing collides."""
+    if not isinstance(result, dict):
+        return ""
+    if result.get("number_collisions_checked") is False:
+        return (
+            "\nCould not check whether a restored channel number is used by "
+            "another channel (the channel list could not be read)."
+        )
+    collisions = result.get("number_collisions") or []
+    if not collisions:
+        return ""
+    channels = len({item.get("channelId") for item in collisions})
+    verb = "would also be used" if preview else "are also used"
+    msg = (
+        f"\n{channels} restored channel number(s) {verb} by another channel. "
+        f"Dispatcharr allows two channels on one number, so "
+        f"{'they would be restored' if preview else 'they were restored'} anyway:"
+    )
+    for item in collisions:
+        msg += "\n  - " + _describe_number_collision(item, preview=preview)
+    return msg
 
 
 #: streams_not_restored reasons for a stream the run ADDED (bead hjtln.17).
@@ -1675,27 +1721,31 @@ def register(mcp: FastMCP):
         Caveat — channel numbers: only the rollback of a run with NO pre-run
         snapshot ever writes channel numbers; a run with a snapshot is
         reverted by the snapshot restore (restore_channel_pipeline_snapshot),
-        which never changes channel numbers. On the no-snapshot path, whether
-        or not the run merged streams, a number the run's set-channel-number
-        action wrote is put back only if the channel is still on the number
-        the run finally left (after its own renumber passes). One that
-        somebody else changed since the run, or that cannot be read, is left
-        as found, and the output lists each such channel. Runs recorded before
-        this check have no recorded number to compare with: a run that did
-        not merge streams restores the old number as before, and a run that
-        merged streams leaves it as found and lists it (as it always did).
+        which never changes channel numbers. For a no-snapshot run that did
+        not merge streams, a number the run's set-channel-number action wrote
+        is put back only if the channel is still on the number the run
+        finally left (after its own renumber passes). One that somebody else
+        changed since the run, or that cannot be read, is left as found, and
+        the output lists each such channel. Runs recorded before this check
+        have no recorded number to compare with and restore the old number as
+        before. A run that merged streams restores numbers like the fields
+        below (bead 96wbv).
 
-        Channel fields (bead hjtln.30): rolling back a no-snapshot run that
-        merged streams also puts the logo, tvg_id, EPG and stream profile
-        values the run wrote back to their pre-run values, EVEN IF somebody
-        changed them after the run. Each field restored over such a change
-        is listed (the value replaced and the value restored). A field is
-        left alone and listed only when restoring it is impossible: the
-        channel no longer exists, its pre-run value was not recorded, or
-        Dispatcharr refused or failed the write (a failed write leaves the
-        rollback incomplete and retryable). Call
+        Channel fields (beads hjtln.30 and 96wbv): rolling back a no-snapshot
+        run that merged streams also puts the channel number, logo, tvg_id,
+        EPG and stream profile values the run wrote back to their pre-run
+        values, EVEN IF somebody changed them after the run. Each field
+        restored over such a change is listed (the value replaced and the
+        value restored). A field is left alone and listed only when restoring
+        it is impossible: the channel no longer exists, its pre-run value was
+        not recorded, or Dispatcharr refused or failed the write (a failed
+        write leaves the rollback incomplete and retryable). A restored
+        number that another channel currently uses is restored anyway
+        (Dispatcharr allows duplicate numbers) and listed by name ("ESPN
+        (#77) currently uses 105 too"). Call
         preview_channel_pipeline_rollback first to see which later changes
-        would be overwritten; it changes nothing.
+        would be overwritten and which numbers would be shared; it changes
+        nothing.
 
         SAFETY — snapshot runs need confirmation: a run with a pre-run snapshot
         is rolled back by a FULL restore that OVERWRITES the current stream
@@ -1793,6 +1843,8 @@ def register(mcp: FastMCP):
                 msg += f"\n{len(skipped_fields)} field(s) were not restored:"
                 for item in skipped_fields:
                     msg += "\n  - " + _describe_skipped_field(item)
+            # Bead 96wbv: a restored number another channel also uses.
+            msg += _number_collision_lines(result)
             # Bead hjtln.9: a stream the run removed that could not be put
             # back (deleted from Dispatcharr since the run, or the write
             # failed) is named, so the caller does not assume it returned.
@@ -1850,17 +1902,22 @@ def register(mcp: FastMCP):
         overwrite. Changes nothing.
 
         Rolling back a run with no pre-run snapshot that merged streams puts
-        the logo, tvg_id, EPG and stream profile values the run wrote back to
-        their pre-run values, even when somebody changed them after the run
-        (bead hjtln.30). Call this first to see, per channel, every field
-        whose current value the rollback would replace (current value and
-        the value it would restore), and every field it cannot restore and
-        why (the channel no longer exists, or its pre-run value was not
-        recorded). Channel numbers are not part of this preview; the
-        rollback leaves a number somebody changed as found and lists it.
+        the channel number, logo, tvg_id, EPG and stream profile values the
+        run wrote back to their pre-run values, even when somebody changed
+        them after the run (beads hjtln.30 and 96wbv). Call this first to
+        see, per channel, every field whose current value the rollback would
+        replace (current value and the value it would restore), and every
+        field it cannot restore and why (the channel no longer exists, or its
+        pre-run value was not recorded).
+
+        It also names each restored channel number that another channel
+        currently uses ("ESPN (#77) currently uses 105"). Dispatcharr allows
+        two channels on one number, so the rollback restores it anyway; the
+        warning is there so you can renumber one of them afterwards.
 
         The state can change before the rollback runs, so the rollback's own
-        output lists overwritten and unrestorable fields again.
+        output lists overwritten and unrestorable fields and shared numbers
+        again.
 
         Args:
             execution_id: The execution ID whose rollback to preview.
@@ -1878,13 +1935,15 @@ def register(mcp: FastMCP):
             if not result.get("field_restores_checked"):
                 return (
                     msg + " This rollback does not restore logo, tvg_id, EPG or "
-                    "stream profile fields (the run has a pre-run snapshot, merged "
-                    "no streams, or cannot be rolled back), so there is nothing to "
-                    "warn about here; rollback_channel_pipeline describes the rest."
+                    "stream profile fields or check channel numbers here (the run "
+                    "has a pre-run snapshot, merged no streams, or cannot be "
+                    "rolled back), so there is nothing to warn about here; "
+                    "rollback_channel_pipeline describes the rest."
                 )
             overwritten = result.get("overwritten_field_changes") or []
             skipped = result.get("skipped_field_restores") or []
-            if not overwritten and not skipped:
+            collision_lines = _number_collision_lines(result, preview=True)
+            if not overwritten and not skipped and not collision_lines:
                 return (
                     msg + " No field changed since the run would be overwritten, "
                     "and every field the run wrote can be restored."
@@ -1900,7 +1959,7 @@ def register(mcp: FastMCP):
                 msg += f"\n{len(skipped)} field(s) cannot be restored:"
                 for item in skipped:
                     msg += "\n  - " + _describe_skipped_field(item)
-            return msg
+            return msg + collision_lines
         except Exception as e:
             logger.error("[MCP] preview_channel_pipeline_rollback failed: %s", e)
             return f"Error previewing the rollback of execution {execution_id}: {e}"

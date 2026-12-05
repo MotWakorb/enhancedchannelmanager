@@ -1312,6 +1312,8 @@ export const handlers = [
       field_restores_checked: false,
       overwritten_field_changes: [],
       skipped_field_restores: [],
+      number_collisions: [],
+      number_collisions_checked: false,
     })
   }),
 

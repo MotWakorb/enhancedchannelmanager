@@ -3,11 +3,12 @@
  *
  * Bead hjtln.30: rolling back a run that merged streams puts the logo,
  * TVG-ID, EPG and stream-profile values it wrote back to their pre-run
- * values, even over a change somebody made after the run. Before the
- * operator confirms, the dialog reads the read-only rollback preview and
- * lists every such later change it would overwrite, and every field it
- * cannot restore. With nothing to list, it is the plain confirmation it
- * always was.
+ * values, even over a change somebody made after the run; since bead 96wbv
+ * its channel numbers too. Before the operator confirms, the dialog reads
+ * the read-only rollback preview and lists every such later change it would
+ * overwrite, every field it cannot restore, and every restored number
+ * another channel already uses (a warning: Dispatcharr allows it). With
+ * nothing to list, it is the plain confirmation it always was.
  *
  * The Rollback button is `aria-disabled` (still focusable, its reason
  * announced) until the preview answers, fails, or times out; a failed or
@@ -20,8 +21,12 @@ import { ModalOverlay } from '../ModalOverlay';
 import { useOwnedDialog } from '../../hooks/useOwnedDialog';
 import * as channelPipelineApi from '../../services/channelPipelineApi';
 import type { ChannelPipelineExecution, RollbackPreviewResponse } from '../../types/channelPipeline';
-import { RollbackOverwriteTable, RollbackSkippedTable } from './RollbackFieldTables';
-import { previewSummary } from './rollbackFieldText';
+import {
+  RollbackCollisionTable,
+  RollbackOverwriteTable,
+  RollbackSkippedTable,
+} from './RollbackFieldTables';
+import { COLLISION_EXPLANATION, COLLISIONS_UNCHECKED, previewSummary } from './rollbackFieldText';
 import '../ModalBase.css';
 
 /** How long the preview may take before the dialog stops waiting for it. */
@@ -50,6 +55,7 @@ export function RollbackConfirmDialog({
   const statusId = useId();
   const overwritesHeadingId = useId();
   const skippedHeadingId = useId();
+  const collisionsHeadingId = useId();
   const [state, setState] = useState<PreviewState>({ status: 'loading' });
   const [attempt, setAttempt] = useState(0);
   const confirmRef = useRef<HTMLButtonElement>(null);
@@ -76,14 +82,20 @@ export function RollbackConfirmDialog({
   const loading = state.status === 'loading';
   const overwrites = state.status === 'loaded' ? state.preview.overwritten_field_changes ?? [] : [];
   const skipped = state.status === 'loaded' ? state.preview.skipped_field_restores ?? [] : [];
-  const hasLists = overwrites.length > 0 || skipped.length > 0;
+  const fieldsChecked = state.status === 'loaded' && state.preview.field_restores_checked;
+  const collisions = fieldsChecked ? state.preview.number_collisions ?? [] : [];
+  // Bead 96wbv: the channel list could not be read, so restored numbers
+  // were not checked against the other channels.
+  const collisionsUnchecked = fieldsChecked && state.preview.number_collisions_checked === false;
+  const hasLists = overwrites.length > 0 || skipped.length > 0 || collisions.length > 0;
 
   let summary = '';
   if (loading) summary = 'Checking for changes made after this run…';
   // A failed check is announced once, by the alert banner below (UX review
   // M2), so the status line stays empty then.
-  else if (state.status === 'loaded' && state.preview.field_restores_checked) {
-    summary = previewSummary(overwrites, skipped);
+  else if (fieldsChecked) {
+    summary = previewSummary(overwrites, skipped, collisions);
+    if (collisionsUnchecked) summary = `${summary} ${COLLISIONS_UNCHECKED}`;
   }
 
   const handleConfirm = useCallback(() => {
@@ -135,7 +147,7 @@ export function RollbackConfirmDialog({
               <div className="rollback-field-section">
                 <p>
                   <strong>Could not check.</strong> If you continue, later edits to logo, TVG-ID,
-                  EPG or stream profile may be replaced.
+                  EPG or stream profile may be replaced, and so may later channel numbers.
                 </p>
                 <button
                   type="button"
@@ -180,6 +192,19 @@ export function RollbackConfirmDialog({
               </div>
             </div>
           )}
+          {collisions.length > 0 && (
+            <div className="revert-warning-banner">
+              <span className="material-icons revert-warning-icon" aria-hidden="true">warning</span>
+              <div className="rollback-field-section">
+                <h3 id={collisionsHeadingId} className="rollback-field-warning-heading">
+                  Number already in use ({new Set(collisions.map((item) => item.channelId)).size})
+                </h3>
+                <p>{COLLISION_EXPLANATION}</p>
+                <RollbackCollisionTable items={collisions} labelledBy={collisionsHeadingId} />
+              </div>
+            </div>
+          )}
+
         </div>
         <div className="modal-footer">
           <button className="btn-secondary" onClick={onCancel}>

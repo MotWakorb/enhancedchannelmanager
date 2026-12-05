@@ -93,3 +93,86 @@ describe('RollbackConfirmDialog', () => {
     await waitFor(() => expect(dialog.contains(document.activeElement)).toBe(true));
   });
 });
+
+/** Bead 96wbv: channel numbers in the preview, and restored numbers that
+ * another channel already uses. */
+describe('RollbackConfirmDialog — channel numbers (bead 96wbv)', () => {
+  const preview = (overrides: Record<string, unknown>) =>
+    server.use(
+      http.get('/api/channel-pipeline/executions/:id/rollback-preview', () =>
+        HttpResponse.json({
+          success: true, execution_id: 1, field_restores_checked: true,
+          overwritten_field_changes: [], skipped_field_restores: [],
+          number_collisions: [], number_collisions_checked: true,
+          ...overrides,
+        }),
+      ),
+    );
+
+  const ready = async () => {
+    const dialog = screen.getByRole('dialog', { name: 'Confirm Rollback' });
+    await waitFor(() =>
+      expect(within(dialog).getByRole('button', { name: 'Rollback' })).toHaveAttribute('aria-disabled', 'false'),
+    );
+    return dialog;
+  };
+
+  it('lists a channel number changed after the run like any other field', async () => {
+    preview({
+      overwritten_field_changes: [{
+        channelId: 3, channelName: 'CNN', field: 'channel_number',
+        replacedValue: 555.0, restoredValue: 9, runValue: 130, reason: 'changed_since_run',
+      }],
+    });
+    render(<RollbackConfirmDialog execution={execution()} onCancel={vi.fn()} onConfirm={vi.fn()} />);
+    const dialog = await ready();
+
+    const table = within(dialog).getByRole('table', { name: 'Changed after this run (1)' });
+    const cells = within(table).getAllByRole('cell').map((c) => c.textContent);
+    expect(cells).toEqual(['channel number', '555', '9']);
+  });
+
+  it('warns about a restored number another channel currently uses, in a table', async () => {
+    preview({
+      number_collisions: [
+        { channelId: 3, channelName: 'CNN', number: 105.0, otherChannelId: 77, otherChannelName: 'ESPN' },
+        { channelId: 3, channelName: 'CNN', number: 105.0, otherChannelId: 78, otherChannelName: null },
+      ],
+    });
+    const onConfirm = vi.fn();
+    const user = userEvent.setup();
+    render(<RollbackConfirmDialog execution={execution()} onCancel={vi.fn()} onConfirm={onConfirm} />);
+    const dialog = await ready();
+
+    const table = within(dialog).getByRole('table', { name: 'Number already in use (1)' });
+    expect(within(table).getAllByRole('columnheader').map((h) => h.textContent)).toEqual([
+      'Channel', 'Restored to', 'Already used by',
+    ]);
+    expect(within(table).getAllByRole('rowheader').map((h) => h.textContent)).toEqual(['CNN']);
+    expect(table).toHaveTextContent('ESPN currently uses 105');
+    expect(table).toHaveTextContent('Channel 78 currently uses 105');
+    expect(dialog).toHaveTextContent(/Dispatcharr allows two channels to share a number/);
+    const summary = document.getElementById(dialog.getAttribute('aria-describedby')!);
+    expect(summary).toHaveTextContent('1 restored number is already in use.');
+
+    // A warning, not a block: the rollback can still go ahead.
+    await user.click(within(dialog).getByRole('button', { name: 'Rollback' }));
+    expect(onConfirm).toHaveBeenCalledTimes(1);
+  });
+
+  it('says so when the numbers could not be checked for collisions', async () => {
+    preview({ number_collisions_checked: false });
+    render(<RollbackConfirmDialog execution={execution()} onCancel={vi.fn()} onConfirm={vi.fn()} />);
+    const dialog = await ready();
+    expect(dialog).toHaveTextContent(
+      /could not check whether the restored channel numbers are already used by other channels/i,
+    );
+  });
+
+  it('says nothing about collisions for a rollback that restores no fields', async () => {
+    preview({ field_restores_checked: false, number_collisions_checked: false });
+    render(<RollbackConfirmDialog execution={execution()} onCancel={vi.fn()} onConfirm={vi.fn()} />);
+    const dialog = await ready();
+    expect(dialog).not.toHaveTextContent(/already used by other channels/i);
+  });
+});
