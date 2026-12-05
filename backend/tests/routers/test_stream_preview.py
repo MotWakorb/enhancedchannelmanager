@@ -12,6 +12,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from security.ssrf import SSRFError
+from security.stream_outbound import RELAY_FORMAT_WHITELIST
 from routers.stream_preview import PREVIEW_TIMEOUT, stream_generator
 
 
@@ -340,5 +341,7 @@ class TestChannelPreview:
         command = spawn.call_args.args[0]
         assert "http://127.0.0.1:1234/resource/0" in command
         assert command[command.index("-protocol_whitelist") + 1] == "http,tcp,crypto"
+        assert command[command.index("-format_whitelist") + 1] == RELAY_FORMAT_WHITELIST
+        assert command.index("-format_whitelist") < command.index("-i")
         assert all("synthetic-test-token" not in str(argument) for argument in command)
         assert "-headers" not in command

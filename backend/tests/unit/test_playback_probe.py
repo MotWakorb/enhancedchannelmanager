@@ -8,7 +8,9 @@ context manager that hands ffmpeg a dummy argument.
 import asyncio
 import json
 import os
+import shutil
 import stat
+import subprocess
 from contextlib import asynccontextmanager
 from copy import deepcopy
 from datetime import datetime, timedelta
@@ -19,6 +21,9 @@ import httpx
 import pytest
 
 from models import StreamStats
+from security import stream_outbound
+from security.ssrf import SSRFError
+from security.stream_outbound import RELAY_FORMAT_WHITELIST, RELAY_MANIFEST_REFUSED
 from stream_prober import StreamProber
 from tasks import playback_probe
 from tasks.playback_probe import PlaybackProbeTask, parse_ffmpeg_stderr
@@ -1195,6 +1200,8 @@ class TestTransport:
                      "-reconnect_at_eof", "-reconnect_delay_max"):
             assert flag in argv
         assert argv[argv.index("-i") + 1] == _FakeRelayInput.argument
+        assert argv[argv.index("-format_whitelist") + 1] == RELAY_FORMAT_WHITELIST
+        assert argv.index("-format_whitelist") < argv.index("-i")
 
     @pytest.mark.parametrize("url", [
         "udp://239.0.0.1:1234", "rtmp://provider.example/live/101", "rtp://239.0.0.2:5004",
@@ -1512,3 +1519,150 @@ def test_playback_probe_has_the_same_privilege_tier_as_the_other_probe_tasks():
     for task_id in ("stream_probe", "black_screen_scan", "failed_stream_reprobe"):
         assert is_privileged_task_id("playback_probe") == is_privileged_task_id(task_id)
         assert requires_admin_task_id("playback_probe") == requires_admin_task_id(task_id)
+
+
+class TestUnsupportedFormat:
+    """A media format ECM does not probe is no verdict on the stream
+    (bead enhancedchannelmanager-043iy): no start failure, never unstable."""
+
+    FORMAT_REFUSAL = (
+        "[in#0 @ 0x55d0c502ee00] Format not on whitelist 'hls,mpegts'\\n"
+        "[in#0 @ 0x55d0c502ee00] Error opening input: Invalid argument\\n"
+    )
+
+    def _assert_no_verdict(self, env, result, before):
+        assert result.details["skipped_streams"] == [
+            {"id": 101, "name": "NPO 1 HD", "reason": playback_probe.UNSUPPORTED_FORMAT}
+        ]
+        assert result.details["error_streams"] == []
+        row = env["session"].query(StreamStats).filter_by(stream_id=101).one()
+        assert row.playback_start_failures == 0
+        assert row.is_unstable is None
+        assert row.playback_samples is None
+        # ffmpeg reached the provider: the retest clock starts.
+        assert before <= row.last_playback_probed <= datetime.utcnow()
+
+    async def test_format_refused_by_ffmpeg_is_not_a_start_failure(self, env, monkeypatch):
+        _probed(env, 101)
+        monkeypatch.setenv("FAKE_FFMPEG_STDERR", self.FORMAT_REFUSAL)
+        monkeypatch.setenv("FAKE_FFMPEG_EXIT", "1")
+        prober = _make_prober(streams=[LEAD])
+        prober.playback_start_failure_threshold = 1  # one failed start would mark it unstable
+        before = datetime.utcnow()
+
+        result = await _make_task(prober).execute()
+
+        self._assert_no_verdict(env, result, before)
+
+    async def test_manifest_refused_by_the_relay_is_not_a_start_failure(self, env, monkeypatch):
+        _probed(env, 101)
+        env["relay"]["failure"] = SSRFError(RELAY_MANIFEST_REFUSED)
+        monkeypatch.setenv("FAKE_FFMPEG_STDERR", "[http @ 0x1] HTTP error 502 Bad Gateway\\n")
+        monkeypatch.setenv("FAKE_FFMPEG_EXIT", "1")
+        prober = _make_prober(streams=[LEAD])
+        prober.playback_start_failure_threshold = 1
+        before = datetime.utcnow()
+
+        result = await _make_task(prober).execute()
+
+        self._assert_no_verdict(env, result, before)
+
+    async def test_other_relay_refusals_still_fail_the_sample(self, env, monkeypatch):
+        _probed(env, 101)
+        env["relay"]["failure"] = SSRFError("Stream destination is not permitted")
+        monkeypatch.setenv("FAKE_FFMPEG_EXIT", "1")
+
+        result = await _make_task(_make_prober(streams=[LEAD])).execute()
+
+        assert [e["id"] for e in result.details["error_streams"]] == [101]
+        assert result.details["skipped_streams"] == []
+
+
+@pytest.mark.skipif(
+    shutil.which("ffmpeg") is None, reason="ffmpeg not installed (present in the ECM image)"
+)
+class TestUnsupportedFormatWithRealFfmpeg:
+    """The image's real ffmpeg and the real relay; only the provider fetch is
+    served in-process."""
+
+    @pytest.fixture
+    def real_ffmpeg_and_relay(self, env, monkeypatch, tmp_path):
+        # Undo the fake ffmpeg on PATH and the fake relay from ``env``.
+        monkeypatch.setenv("PATH", os.environ["PATH"].split(os.pathsep, 1)[1])
+        monkeypatch.setattr(
+            playback_probe, "validated_subprocess_input", stream_outbound.validated_subprocess_input
+        )
+
+        def serve(body, content_type):
+            @asynccontextmanager
+            async def fake_request(url, **_kwargs):
+                yield _ProviderBody(body, content_type, url)
+
+            monkeypatch.setattr(stream_outbound, "stream_request", fake_request)
+
+        return serve
+
+    @staticmethod
+    def _media(tmp_path, *args):
+        path = tmp_path / "body"
+        subprocess.run(
+            ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", *args, str(path)],
+            check=True, timeout=60,
+        )
+        return path.read_bytes()
+
+    @pytest.mark.parametrize("shape", ["wav", "png-slate", "dash"])
+    async def test_unlisted_format_leaves_start_failures_and_stability_alone(
+        self, env, real_ffmpeg_and_relay, tmp_path, shape
+    ):
+        _probed(env, 101)
+        if shape == "wav":
+            body = self._media(tmp_path, "-f", "lavfi", "-i", "sine=duration=2", "-f", "wav")
+        elif shape == "png-slate":
+            body = self._media(
+                tmp_path, "-f", "lavfi", "-i", "color=c=blue:s=64x64", "-frames:v", "1",
+                "-f", "image2", "-c:v", "png",
+            )
+        else:
+            body = (
+                b'<?xml version="1.0"?>\n<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" '
+                b'profiles="urn:mpeg:dash:profile:isoff-live:2011" type="static"></MPD>\n'
+            )
+        real_ffmpeg_and_relay(body, "application/octet-stream")
+        prober = _make_prober(streams=[LEAD])
+        prober.playback_start_failure_threshold = 1
+        before = datetime.utcnow()
+
+        result = await asyncio.wait_for(_make_task(prober).execute(), timeout=120)
+
+        TestUnsupportedFormat()._assert_no_verdict(env, result, before)
+
+    async def test_listed_format_still_plays(self, env, real_ffmpeg_and_relay, tmp_path):
+        _probed(env, 101)
+        body = self._media(
+            tmp_path, "-f", "lavfi", "-i", "testsrc2=size=64x48:rate=25", "-t", "2",
+            "-c:v", "libx264", "-preset", "ultrafast", "-f", "mpegts",
+        )
+        real_ffmpeg_and_relay(body, "video/mp2t")
+
+        result = await asyncio.wait_for(_make_task(_make_prober(streams=[LEAD])).execute(), timeout=120)
+
+        # ffmpeg accepted the format and played it (``env`` widens the
+        # early-end tolerance, so the short body counts as a sample).
+        assert result.details["skipped_streams"] == []
+        assert [stream["id"] for stream in result.details["sampled_streams"]] == [101]
+
+
+class _ProviderBody:
+    def __init__(self, body, content_type, url):
+        self._body = body
+        self.status_code = 200
+        self.headers = {"content-type": content_type}
+        self.extensions = {"ssrf_logical_url": url}
+
+    def raise_for_status(self):
+        return None
+
+    async def aiter_bytes(self, chunk_size=65536):
+        for index in range(0, len(self._body), chunk_size):
+            yield self._body[index:index + chunk_size]

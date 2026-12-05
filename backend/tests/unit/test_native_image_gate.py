@@ -738,6 +738,8 @@ async def test_child_observer_tracks_owned_handle_kill_and_reap(
             "error",
             "-protocol_whitelist",
             "http,tcp,crypto",
+            "-format_whitelist",
+            "hls,mpegts,mov,aac,ac3,eac3,mp3,webvtt,matroska,flv,live_flv,avi,mpeg,ogg",
             "-print_format",
             "json",
             "-show_format",

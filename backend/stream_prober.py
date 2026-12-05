@@ -27,6 +27,8 @@ import safe_regex
 import httpx
 from security.ssrf import DNSResolutionError, SchemeDowngrade, SSRFError
 from security.stream_outbound import (
+    DIRECT_FORMAT_WHITELIST,
+    RELAY_FORMAT_WHITELIST,
     RETRYABLE_STREAM_HTTP_STATUSES,
     is_retryable_stream_failure,
     stream_request,
@@ -81,7 +83,8 @@ class ResolutionDetectionError(RuntimeError):
 
 
 class ProbeRelayPolicyError(RuntimeError):
-    """FFmpeg refused probe input under ECM's fixed input policy.
+    """FFmpeg refused probe input under ECM's fixed input policy: a protocol,
+    an HLS segment type, or a media format ECM does not probe.
 
     Raised only with a fixed message from ``_FFPROBE_DIAGNOSTIC_CATEGORIES``,
     selected by FFmpeg's message shape; ffprobe's text itself is never
@@ -106,6 +109,12 @@ PROBE_SEGMENT_TYPE_REFUSED = (
 PROBE_SEGMENT_NOT_MEDIA = (
     "Provider served a segment that is not the expected media type"
 )
+PROBE_FORMAT_REFUSED = (
+    "Stream format not probed: ECM probes HLS, MPEG-TS and common media containers"
+)
+# FFmpeg's message when an input's format is not on RELAY_FORMAT_WHITELIST /
+# DIRECT_FORMAT_WHITELIST (bead 043iy). Also read by the playback probe.
+FFMPEG_FORMAT_REFUSED_RE = re.compile(r"^(?:\[[^\]\n]*\] )?Format not on whitelist '", re.M)
 # (FFmpeg's own message shape, fixed ECM message, exception type). Matched per
 # line, after the context-pointer noise below is removed, so provider text
 # elsewhere in a line cannot select a category. Deterministic: never retried.
@@ -129,6 +138,11 @@ _FFPROBE_DIAGNOSTIC_CATEGORIES = (
         PROBE_SEGMENT_NOT_MEDIA,
         ProbeStreamContentError,
     ),
+    (
+        FFMPEG_FORMAT_REFUSED_RE,
+        PROBE_FORMAT_REFUSED,
+        ProbeRelayPolicyError,
+    ),
 )
 # Digits in relay tokens and FFmpeg's "[hls @ 0x...]" context pointers are
 # random; removed before status-code matching so they cannot read as a 502.
@@ -142,7 +156,7 @@ _PROBE_DIAGNOSTIC_NOISE_RE = re.compile(
 # failed or malformed Dispatcharr settings/UA/stream read
 # (StreamUserAgentError), resdet failing after ffprobe already succeeded
 # (ResolutionDetectionError), and FFmpeg refusing input under ECM's
-# protocol/segment policy (ProbeRelayPolicyError, GH #1151). Matched by
+# protocol/segment/format policy (ProbeRelayPolicyError, GH #1151). Matched by
 # isinstance, through is_probe_stream_evidence (a permanent DNS failure is
 # evidence). They are saved as PROBE_ECM_ERROR_STATUS, never as "failed": the
 # strike count is left exactly as it was (bead enhancedchannelmanager-q7yir),
@@ -324,14 +338,14 @@ HLS_DEADLINE_GRACE_SECONDS = 5.0
 # concat:, subfile:, etc. URLs fed to these invocations come from Dispatcharr stream
 # rows, which an attacker who can write a stream URL could otherwise weaponise for
 # local-file exfiltration or DoS on the ECM host. Matches the whitelist used in
-# backend/ffmpeg_builder/probe.py and backend/routers/stream_preview.py.
+# backend/routers/stream_preview.py.
 #
-# tls and crypto are required internal protocols: HTTPS chains to tls for the TLS
-# handshake, and HLS AES-128-encrypted segments chain to crypto. Without them,
-# ffprobe fails on every HTTPS stream with "Protocol 'tls' not on whitelist"
-# (GH-106). Neither is a URL scheme an attacker can specify directly — they are
-# internal demuxers activated by https:// / hls variants.
-FFPROBE_PROTOCOL_WHITELIST = "http,https,tls,crypto,tcp,udp,rtp,rtmp,pipe"
+# FFPROBE_PROTOCOL_WHITELIST is for direct inputs only, which are UDP, RTP and
+# RTMP (validate_stream_subprocess_url rejects every other direct scheme): RTMP
+# runs over tcp, RTP over udp. HTTP(S) inputs always use the loopback relay and
+# RELAY_PROTOCOL_WHITELIST, where ECM terminates TLS (GH-106) and crypto
+# decrypts AES-128 HLS segments (bead enhancedchannelmanager-043iy).
+FFPROBE_PROTOCOL_WHITELIST = "tcp,udp,rtp,rtmp"
 RELAY_PROTOCOL_WHITELIST = "http,tcp,crypto"
 RESDET_MAX_WIDTH = 4096
 RESDET_MAX_HEIGHT = 2160
@@ -2412,6 +2426,11 @@ class StreamProber:
                     if subprocess_input.is_http_relay
                     else FFPROBE_PROTOCOL_WHITELIST
                 ),
+                "-format_whitelist", (
+                    RELAY_FORMAT_WHITELIST
+                    if subprocess_input.is_http_relay
+                    else DIRECT_FORMAT_WHITELIST
+                ),
                 "-print_format",
                 "json",
                 "-show_format",
@@ -2456,7 +2475,7 @@ class StreamProber:
                 error_text = f"Exit code {process.returncode} (no stderr output)"
 
             # Deterministic FFmpeg refusals get fixed text and no retry. A
-            # protocol or segment-extension refusal is ECM's input policy; a
+            # protocol, segment-extension or format refusal is ECM's input policy; a
             # segment that is not media is the provider's.
             for pattern, message, error_type in _FFPROBE_DIAGNOSTIC_CATEGORIES:
                 if pattern.search(error_text):
@@ -2546,6 +2565,12 @@ class StreamProber:
                         RELAY_PROTOCOL_WHITELIST
                         if subprocess_input.is_http_relay
                         else FFPROBE_PROTOCOL_WHITELIST
+                    ),
+                    "-format_whitelist",
+                    (
+                        RELAY_FORMAT_WHITELIST
+                        if subprocess_input.is_http_relay
+                        else DIRECT_FORMAT_WHITELIST
                     ),
                     "-timeout",
                     str(self.probe_timeout * 1000000),
@@ -3094,6 +3119,11 @@ class StreamProber:
                     RELAY_PROTOCOL_WHITELIST
                     if subprocess_input.is_http_relay
                     else FFPROBE_PROTOCOL_WHITELIST
+                ),
+                "-format_whitelist", (
+                    RELAY_FORMAT_WHITELIST
+                    if subprocess_input.is_http_relay
+                    else DIRECT_FORMAT_WHITELIST
                 ),
                 # Network stall guard (microseconds). If the upstream stops
                 # delivering data for this long, ffmpeg bails on its own.

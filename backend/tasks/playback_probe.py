@@ -50,8 +50,14 @@ from bandwidth_tracker import BandwidthTracker
 from database import get_session
 from log_utils import redact_exception
 from models import StreamStats
-from security.stream_outbound import validated_subprocess_input
+from security.ssrf import SSRFError
+from security.stream_outbound import (
+    RELAY_FORMAT_WHITELIST,
+    RELAY_MANIFEST_REFUSED,
+    validated_subprocess_input,
+)
 from stream_prober import (
+    FFMPEG_FORMAT_REFUSED_RE,
     PROBE_SCHEME_DOWNGRADE,
     RELAY_PROTOCOL_WHITELIST,
     extract_m3u_account_id,
@@ -92,6 +98,10 @@ REDACTED_URL = "[REDACTED stream URL]"
 # Skip reason for a stream whose input is not HTTP(S): ffmpeg's reconnect
 # options, which the counts rely on, exist only for HTTP through the relay.
 UNSUPPORTED_TRANSPORT = "unsupported_transport"
+# Outcome for a stream whose media format ECM does not probe: FFmpeg refused it
+# under the format whitelist, or the relay refused a DASH/IMF manifest. ECM's
+# input policy, so it is no verdict on the stream: not a start failure.
+UNSUPPORTED_FORMAT = "unsupported_format"
 # Outcomes counted toward playback_start_failures: ffmpeg could not start, or
 # started and then died (nonzero exit after a reconnect, or a clean exit well
 # short of the sample length).
@@ -166,6 +176,9 @@ class PlaybackSample:
       (including at that final read).
     - ``cancelled`` (a stop noticed at a poll), or ``deadline`` when ffmpeg
       did not exit within the wall-clock budget.
+    - ``unsupported_format``: the media format is not one ECM probes (FFmpeg
+      refused it under the format whitelist, or the relay refused a DASH or
+      IMF manifest). No verdict: it only stamps ``last_playback_probed``.
 
     Only complete samples enter the window. ``failed_start``, ``failed`` and
     ``ended_early`` increment the stream's start-failure count. Every outcome
@@ -426,6 +439,12 @@ class PlaybackProbeTask(TaskScheduler):
                     # The admitted (rewritten) route is not HTTP; nothing ran.
                     skipped.append({"id": stream_id, "name": name, "reason": UNSUPPORTED_TRANSPORT})
                     unsupported += 1
+                    continue
+                if sample.outcome == UNSUPPORTED_FORMAT:
+                    # ffmpeg reached the provider, so the attempt starts the
+                    # retest clock; a format ECM does not probe is no verdict.
+                    self._record_attempt(stream_id)
+                    skipped.append({"id": stream_id, "name": name, "reason": UNSUPPORTED_FORMAT})
                     continue
                 if sample.outcome == "complete":
                     self._record_sample(stream_id, sample, prober)
@@ -728,6 +747,7 @@ class PlaybackProbeTask(TaskScheduler):
                 "-nostats",
                 "-loglevel", "warning",
                 "-protocol_whitelist", RELAY_PROTOCOL_WHITELIST,
+                "-format_whitelist", RELAY_FORMAT_WHITELIST,
                 "-timeout", "15000000",
                 "-reconnect", "1",
                 "-reconnect_streamed", "1",
@@ -769,15 +789,22 @@ class PlaybackProbeTask(TaskScheduler):
                 _, stderr = await asyncio.shield(communicate)
 
             drop_reason = None
+            format_refused = False
             try:
                 await subprocess_input.raise_for_relay_failure()
             except httpx.HTTPError as exc:
                 drop_reason = type(exc).__name__
+            except SSRFError as exc:
+                if str(exc) != RELAY_MANIFEST_REFUSED:  # stored-exception-text: compared, never stored
+                    raise
+                format_refused = True
 
         stderr_text = stderr.decode(errors="replace")
         discontinuities, reconnects, start_retries = parse_ffmpeg_stderr(stderr_text)
         timed_out = outcome == "deadline"
-        if timed_out and start_retries and not reconnects:
+        if outcome is None and (format_refused or FFMPEG_FORMAT_REFUSED_RE.search(stderr_text)):
+            outcome = UNSUPPORTED_FORMAT
+        elif timed_out and start_retries and not reconnects:
             # ffmpeg was still retrying a start that never delivered data.
             outcome = "failed_start"
         elif outcome is None:

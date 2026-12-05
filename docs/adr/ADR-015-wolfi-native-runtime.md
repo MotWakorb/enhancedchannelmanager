@@ -167,3 +167,9 @@ process. The old Debian image is **not a security-safe fallback**: restoring it
 also restores unresolved findings and must retain the promotion block. If public
 Wolfi maintenance becomes unsuitable, evaluate a supported glibc alternative or
 controlled native source builds against the same behavioral and security gates.
+
+## Addendum (2026-12)
+
+DASH/IMF manifests are no longer probed; see `docs/security/stream_outbound_ssrf.md`
+("Accepted media formats", bead `enhancedchannelmanager-043iy`). The decision text
+above is unchanged as the record of this ADR.

@@ -1092,7 +1092,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "f57e187eafe960c0c1e06977a39ff31742582b76a097819268f0f354be1b70d9",
+      "sha256": "7828426d18de4b0b07800f49c24905d6e2aa82df5bc2b1fd529525f977c6347d",
       "type": "file"
     },
     {
@@ -1242,7 +1242,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "6b6bb348499af30927afc2a3bbe03c675efbacac1d8a21a6e1564e8877a16cfb",
+      "sha256": "10a715325af614c2e40ac784bed71f0e48f7b4a45510dba9d47aeda1e7f7dce4",
       "type": "file"
     },
     {
@@ -1386,7 +1386,7 @@
     {
       "executable": false,
       "path": "backend/routers/stream_preview.py",
-      "sha256": "ab9d5ef239a52a6c5e40e2bfd2aea5e8df4409828a569dac6e58303ea443ddaa",
+      "sha256": "ba19e646e8545cede518e9d8cc67a4df6530dfb24f700bfe26d8d9bd773c9d54",
       "type": "file"
     },
     {
@@ -1458,7 +1458,7 @@
     {
       "executable": false,
       "path": "backend/security/stream_outbound.py",
-      "sha256": "5a9b3e297beb07fe8c23a5402b8b8c7e34a65c337e1c76389451338dd1ade740",
+      "sha256": "c78b3f3a13cfb9cd97f5654aec909db8188c7f8af8d10493fbfc8217508c681f",
       "type": "file"
     },
     {
@@ -1650,7 +1650,7 @@
     {
       "executable": false,
       "path": "backend/stream_prober.py",
-      "sha256": "66c9fa67336cba443d1392783f38966a0044b764a9470fc001c5d3c9b4d0e548",
+      "sha256": "b79bf2221bbeacbc5cc2cab0a67652fab385ad1e5e04d26d5649d853fd0d2709",
       "type": "file"
     },
     {
@@ -1782,7 +1782,7 @@
     {
       "executable": false,
       "path": "backend/tasks/playback_probe.py",
-      "sha256": "f2bd881c22d89b818e3d247f6219152016d2d31db537197b48bcd7457712d987",
+      "sha256": "1b8e0a9ef8219ecbf826c1fa7241282cf6bc53011288e312d9edb93280b2d541",
       "type": "file"
     },
     {
@@ -1956,7 +1956,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "10e3f0eb8f1fcc5688ad5aff2b293a2d57489d8948007dbcd17bb15f5a6c5f03",
+      "sha256": "f7c16be4ebfacd743d66201837ab93f5cd012c4d877f6ca757c8c9fde7a8e847",
       "type": "file"
     },
     {
@@ -9383,5 +9383,24 @@
     "previous_manifest_sha256": "7c27a9887f038d7fd2f10c6dcb4bbf1eb04a031b78e9da319c0e67091a34f0b7",
     "scope": "Settings -> M3U Digest gets a Browse groups picker for the group include and exclude pattern lists: a dialog lists recorded M3U groups with their accounts, ticking a group adds an anchored, regex-escaped exact-match pattern to the list and unticking removes it, using the existing /api/m3u/changes/groups endpoint (enhancedchannelmanager-jdqpf, follow-up to GH #1069). Frontend only: no backend, migration or MCP change. Also removes internal process notes from user-facing CHANGELOG entries and corrects the release-notes tie wording (enhancedchannelmanager-y6vi1, docs only). No migration. Changed and added inventoried files are listed explicitly; backend/tests is not inventoried.",
     "version": "0.18.2-0158"
+  },
+  "probe_input_format_policy_update": {
+    "added_files": [],
+    "base_commit": "97704f6a8272523e3e71dd88c131cfa42745bf36",
+    "beads": [
+      "enhancedchannelmanager-043iy"
+    ],
+    "changed_files": {
+      "backend/main.py": "f57e187eafe960c0c1e06977a39ff31742582b76a097819268f0f354be1b70d9",
+      "backend/routers/backup.py": "6b6bb348499af30927afc2a3bbe03c675efbacac1d8a21a6e1564e8877a16cfb",
+      "backend/routers/stream_preview.py": "ab9d5ef239a52a6c5e40e2bfd2aea5e8df4409828a569dac6e58303ea443ddaa",
+      "backend/security/stream_outbound.py": "5a9b3e297beb07fe8c23a5402b8b8c7e34a65c337e1c76389451338dd1ade740",
+      "backend/stream_prober.py": "66c9fa67336cba443d1392783f38966a0044b764a9470fc001c5d3c9b4d0e548",
+      "backend/tasks/playback_probe.py": "f2bd881c22d89b818e3d247f6219152016d2d31db537197b48bcd7457712d987",
+      "frontend/package.json": "10e3f0eb8f1fcc5688ad5aff2b293a2d57489d8948007dbcd17bb15f5a6c5f03"
+    },
+    "previous_manifest_sha256": "12c398300266ba2d4082a8ff959d3e3f6b1f754d5511905b7fc412f7d65a4635",
+    "scope": "Every ffprobe and FFmpeg input ECM starts now carries a format whitelist. Relayed HTTP inputs accept HLS, MPEG-TS, MP4 and fragmented MP4, Matroska, FLV, AVI, MPEG program stream, Ogg, raw AAC, AC-3, E-AC-3 and MP3, and WebVTT; direct UDP, RTP and RTMP inputs accept MPEG-TS, RTP and FLV, with the protocol list narrowed to tcp,udp,rtp,rtmp. The relay refuses DASH and IMF manifests with a readable reason. An unsupported format is an ECM-side probe error (no strike), and in the Playback Probe it gives no verdict. Security, parity and ADR-015 documentation updated. No migration. Changed and added inventoried files are listed explicitly; backend/tests is not inventoried.",
+    "version": "0.18.2-0159"
   }
 }

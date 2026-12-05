@@ -12,7 +12,7 @@ import stream_prober as stream_prober_module
 pytestmark = pytest.mark.usefixtures("vlc_stream_user_agent")
 
 from config import DispatcharrSettings
-from security.stream_outbound import ValidatedSubprocessInput
+from security.stream_outbound import RELAY_FORMAT_WHITELIST, ValidatedSubprocessInput
 from stream_prober import (
     RELAY_PROTOCOL_WHITELIST,
     RESDET_FRAME_MAX_BYTES,
@@ -197,6 +197,7 @@ async def test_resdet_decodes_one_hardened_local_y4m_frame_before_analysis():
         "-protocol_whitelist",
         RELAY_PROTOCOL_WHITELIST,
     )
+    assert ffmpeg_args[9:11] == ("-format_whitelist", RELAY_FORMAT_WHITELIST)
     assert "-frames:v" in ffmpeg_args
     assert ffmpeg_args[ffmpeg_args.index("-frames:v") + 1] == "1"
     assert ffmpeg_args[ffmpeg_args.index("-fs") + 1] == str(RESDET_FRAME_MAX_BYTES)

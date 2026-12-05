@@ -490,7 +490,7 @@ def synthetic_rare_input_decode(fixture_path=None):
 
 def assert_prober_argv(args, timeout):
     """Observe the production method's argv without substituting its subprocess."""
-    assert len(args) == 12 and _RELAY_URL_RE.fullmatch(args[-1]), (
+    assert len(args) == 14 and _RELAY_URL_RE.fullmatch(args[-1]), (
         "prober must receive only a loopback token"
     )
     assert list(args) == [
@@ -499,6 +499,8 @@ def assert_prober_argv(args, timeout):
         "error",
         "-protocol_whitelist",
         "http,tcp,crypto",
+        "-format_whitelist",
+        "hls,mpegts,mov,aac,ac3,eac3,mp3,webvtt,matroska,flv,live_flv,avi,mpeg,ogg",
         "-print_format",
         "json",
         "-show_format",
@@ -1118,7 +1120,7 @@ def native_metadata():
         "resdet_pixel_max": PIXEL_MAX,
         "security_runtime_packages": security_runtime_packages(),
         "scope": "Behavioral compatibility, not a CVE clearance; only this running architecture tested.",
-        "baseline_gap": "Raw DASH only: existing ECM relay does not rewrite MPD resources; not a migration regression.",
+        "baseline_gap": "DASH/IMF manifests are not probed by ECM (input policy).",
     }
 
 

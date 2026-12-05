@@ -12,8 +12,14 @@ data:, etc. from being dereferenced against the ECM host.
 GH-106 update: tls and crypto were missing from the whitelist, which broke
 every HTTPS stream ("Protocol 'tls' not on whitelist"). tls is the TLS
 handshake chained from https; crypto is the HLS AES-128 segment demuxer.
-Neither is a user-supplied URL scheme, so they do not widen the attack
-surface relative to the original threat model.
+
+Bead enhancedchannelmanager-043iy: HTTP(S) inputs now always reach FFmpeg
+through ECM's loopback relay, which terminates TLS itself and runs FFmpeg
+with RELAY_PROTOCOL_WHITELIST (http,tcp,crypto). FFPROBE_PROTOCOL_WHITELIST
+serves only the direct UDP/RTP/RTMP inputs, so it is exactly tcp,udp,rtp,rtmp.
+The GH-106 assertions below moved with that: tls is asserted absent from the
+direct list (HTTPS never takes it), and crypto is asserted on the relay list,
+where AES-128 HLS segments are read.
 """
 from contextlib import asynccontextmanager
 from unittest.mock import AsyncMock, MagicMock, Mock, patch
@@ -22,11 +28,12 @@ import pytest
 
 pytestmark = pytest.mark.usefixtures("vlc_stream_user_agent")
 
-from stream_prober import FFPROBE_PROTOCOL_WHITELIST, StreamProber
+from stream_prober import FFPROBE_PROTOCOL_WHITELIST, RELAY_PROTOCOL_WHITELIST, StreamProber
 from security.stream_outbound import ValidatedSubprocessInput
 
 
-EXPECTED_WHITELIST = "http,https,tls,crypto,tcp,udp,rtp,rtmp,pipe"
+EXPECTED_WHITELIST = "tcp,udp,rtp,rtmp"
+DIRECT_URL = "udp://239.0.0.1:1234"
 
 
 @pytest.fixture(autouse=True)
@@ -74,6 +81,13 @@ def test_protocol_whitelist_constant_matches_canonical_value():
     assert FFPROBE_PROTOCOL_WHITELIST == EXPECTED_WHITELIST
 
 
+def test_preview_direct_whitelist_matches_the_probe_direct_whitelist():
+    """Previews of direct UDP/RTP/RTMP inputs take the same narrow list."""
+    from routers.stream_preview import FFMPEG_PROTOCOL_WHITELIST
+
+    assert FFMPEG_PROTOCOL_WHITELIST == EXPECTED_WHITELIST
+
+
 @pytest.mark.asyncio
 async def test_run_ffprobe_includes_protocol_whitelist():
     """_run_ffprobe must pass -protocol_whitelist to ffprobe.
@@ -93,7 +107,7 @@ async def test_run_ffprobe_includes_protocol_whitelist():
         "stream_prober.asyncio.create_subprocess_exec",
         side_effect=fake_create_subprocess_exec,
     ):
-        await prober._run_ffprobe("http://example.test/stream.ts")
+        await prober._run_ffprobe(DIRECT_URL)
 
     assert captured_cmd[0] == "ffprobe"
     assert "-protocol_whitelist" in captured_cmd, (
@@ -121,7 +135,7 @@ async def test_detect_black_screen_includes_protocol_whitelist():
         "stream_prober.asyncio.create_subprocess_exec",
         side_effect=fake_create_subprocess_exec,
     ):
-        await prober._detect_black_screen("http://example.test/stream.ts")
+        await prober._detect_black_screen(DIRECT_URL)
 
     assert captured_cmd[0] == "ffmpeg"
     assert "-protocol_whitelist" in captured_cmd, (
@@ -131,34 +145,24 @@ async def test_detect_black_screen_includes_protocol_whitelist():
     assert captured_cmd[idx + 1] == EXPECTED_WHITELIST
 
 
-def test_protocol_whitelist_includes_tls_for_https_streams():
-    """Regression for GH-106: HTTPS streams fail without tls in the whitelist.
+def test_direct_whitelist_carries_no_http_or_tls():
+    """GH-106, moved (bead 043iy): HTTPS streams no longer need tls here.
 
-    HTTPS URLs internally chain to the tls protocol for the handshake. Dropping
-    tls breaks every HTTPS .ts/.m3u8 stream with:
-        [tls @ 0x...] Protocol 'tls' not on whitelist '...'!
-        <url>: Invalid argument
-
-    This assertion locks tls into the whitelist so a future "tighten the
-    whitelist" pass can't re-break GH-106.
+    Every HTTP(S) input goes through the relay, where ECM's own client does
+    the TLS handshake; FFmpeg only reads plain http from loopback. A direct
+    input therefore has no use for http, https or tls.
     """
-    assert "tls" in FFPROBE_PROTOCOL_WHITELIST.split(","), (
-        f"tls must be in whitelist for HTTPS streams to work (GH-106): "
-        f"{FFPROBE_PROTOCOL_WHITELIST}"
-    )
+    protocols = set(FFPROBE_PROTOCOL_WHITELIST.split(","))
+    assert protocols.isdisjoint({"http", "https", "tls", "crypto", "pipe"}), protocols
 
 
-def test_protocol_whitelist_includes_crypto_for_hls_aes_segments():
+def test_relay_whitelist_includes_crypto_for_hls_aes_segments():
     """crypto is required for HLS variants with AES-128 encrypted segments.
 
-    Without crypto, encrypted HLS segments will fail to demux the same way
-    tls-less HTTPS fails the handshake. This is a real-world stream type
-    (many IPTV providers use HLS+AES), so we lock crypto in alongside tls.
+    HLS reaches FFmpeg only through the relay, so crypto is locked into the
+    relay whitelist (many IPTV providers use HLS+AES).
     """
-    assert "crypto" in FFPROBE_PROTOCOL_WHITELIST.split(","), (
-        f"crypto must be in whitelist for encrypted HLS streams: "
-        f"{FFPROBE_PROTOCOL_WHITELIST}"
-    )
+    assert RELAY_PROTOCOL_WHITELIST.split(",") == ["http", "tcp", "crypto"]
 
 
 def test_protocol_whitelist_excludes_dangerous_protocols():

@@ -13,6 +13,8 @@ from config import get_settings
 from dispatcharr_client import get_client
 from security.ssrf import DNSResolutionError, SSRFError, SchemeDowngrade
 from security.stream_outbound import (
+    DIRECT_FORMAT_WHITELIST,
+    RELAY_FORMAT_WHITELIST,
     stream_request,
     validated_subprocess_input,
 )
@@ -20,7 +22,8 @@ from stream_user_agent import StreamUserAgentError, StreamUserAgentResolver
 
 logger = logging.getLogger(__name__)
 
-FFMPEG_PROTOCOL_WHITELIST = "http,https,tls,crypto,tcp,udp,rtp,rtmp,pipe"
+# Direct UDP/RTP/RTMP inputs only; HTTP(S) uses the relay (see stream_prober).
+FFMPEG_PROTOCOL_WHITELIST = "tcp,udp,rtp,rtmp"
 RELAY_PROTOCOL_WHITELIST = "http,tcp,crypto"
 PREVIEW_SCHEME_DOWNGRADE = SchemeDowngrade.ALLOW_STREAM_PREVIEW
 # Bound provider startup/stalls without limiting total viewing time.
@@ -143,6 +146,7 @@ async def _preview_response(url, mode, headers, *, provider_media=False):
             command = [
                 "ffmpeg", "-hide_banner", "-loglevel", "error",
                 "-protocol_whitelist", RELAY_PROTOCOL_WHITELIST if upstream.is_http_relay else FFMPEG_PROTOCOL_WHITELIST,
+                "-format_whitelist", RELAY_FORMAT_WHITELIST if upstream.is_http_relay else DIRECT_FORMAT_WHITELIST,
                 "-fflags", "+genpts+discardcorrupt", "-analyzeduration", "2000000",
                 "-probesize", "2000000", "-i", upstream.argument, "-c:v", "copy",
             ]
