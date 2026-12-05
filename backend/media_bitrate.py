@@ -46,6 +46,12 @@ PTS_CLOCK_HZ = 90_000
 PTS_WRAP = 1 << 33
 # A forward DTS step above this, or any backward step, splits a segment.
 DISCONTINUITY_TICKS = PTS_CLOCK_HZ
+# Playback time (bead q8gcm, GH-1056 review L1): a forward step up to this
+# long is one frame held on screen until the next is due, so video under
+# 1 fps still covers time. A longer forward step, or any backward one, is a
+# discontinuity and covers none. Bitrate segments still split at
+# DISCONTINUITY_TICKS; this only feeds the stall check.
+PLAYBACK_HOLD_TICKS = 10 * PTS_CLOCK_HZ
 # Give up (no estimate) once timestamps fragment into more segments than this:
 # such a sample has no trustworthy media clock, and the bound keeps memory flat.
 MAX_TIMESTAMP_SEGMENTS = 256
@@ -79,10 +85,14 @@ class BitrateSample:
     timestamps but less media than the measurement floor, so the stream was
     timed and found too short to measure; ffprobe's metadata bitrate reads the
     same short burst and must not stand in for a measurement. ``stalled`` is
-    True when delivery fell so far behind real-time playback during the
-    sample that a player would have run dry (rule in ``stream_prober``).
+    True when, during the sample, no bytes arrived for a while and a player
+    would have had nothing left to show (rule in ``stream_prober``).
     ``burst`` is True when media arrived far faster than real time at some
     point (``BURST_REALTIME_FACTOR``): ffprobe's metadata read a burst.
+    ``slow`` is True when, by the end of the sample, the video received
+    covered under half the wall seconds since the first video data (bead
+    q8gcm): not a stall, but a short sample from such a provider stores no
+    bitrate either.
     """
 
     video_bps: int | None = None
@@ -92,6 +102,7 @@ class BitrateSample:
     short_media: bool = False
     stalled: bool = False
     burst: bool = False
+    slow: bool = False
 
 
 @dataclass
@@ -153,11 +164,19 @@ class TsMediaBitrateEstimator:
         self._total_bytes = 0
         self._video_bytes = 0
         self._video_pid: int | None = None
+        # Review (bead q8gcm): video PES on PIDs other than the measured one,
+        # e.g. after a PMT change or a restreamer's remux. Counted as video
+        # activity only; never timed or measured.
+        self._other_video_pids: set[int] = set()
+        self._other_video_bytes = 0
         self._last_raw: int | None = None
         self._wrap_offset = 0
         self._segments: list[_Segment] = []
         self._overflowed = False
         self._seconds_before_current = 0.0
+        self._last_ticks: int | None = None
+        self._playback_ticks = 0
+        self._last_step_ticks = 0
 
     @property
     def media_seconds(self) -> float:
@@ -165,6 +184,64 @@ class TsMediaBitrateEstimator:
         if not self._segments:
             return 0.0
         return self._seconds_before_current + self._segments[-1].seconds
+
+    @property
+    def window_seconds(self) -> float:
+        """The aligned span so far: whole GOPs per segment where they cover
+        at least half of it (see ``_Segment.window``), else the segment's
+        whole span. ``result`` measures this span unless it falls below the
+        caller's media floor, when it measures the unaligned span instead. Below
+        ``media_seconds`` when the stream was joined mid-GOP: the partial
+        GOPs at either edge are not measured. A sample that wants N seconds
+        of whole GOPs reads until this reaches N (bead 0m06f.6.4).
+        """
+        ticks = 0
+        for segment in self._segments:
+            start, stop, _ = segment.window()
+            ticks += max(0, stop.ticks - start.ticks)
+        return ticks / PTS_CLOCK_HZ
+
+    @property
+    def playback_seconds(self) -> float:
+        """Seconds of video a player could show from what has arrived.
+
+        The forward steps between successive video timestamps, each up to
+        ``PLAYBACK_HOLD_TICKS``, plus the last step again for the frame on
+        screen. Unlike ``media_seconds`` it does not stop at 1 s frame gaps,
+        so it stays meaningful for video under 1 fps. 0.0 until two video
+        timestamps have arrived (one frame says nothing about how long it is
+        shown).
+        """
+        if not self._last_step_ticks:
+            return 0.0
+        return (self._playback_ticks + self._last_step_ticks) / PTS_CLOCK_HZ
+
+    @property
+    def video_bytes(self) -> int:
+        """Video elementary-stream payload bytes seen so far (first video PID only).
+
+        Null packets, PSI and audio do not move it, so the stall check can
+        tell video still arriving from a connection kept alive without it.
+        """
+        return self._video_bytes
+
+    @property
+    def video_activity_bytes(self) -> int:
+        """Video PES payload bytes seen on any PID (stream ids 0xE0-0xEF).
+
+        ``video_bytes`` plus video on PIDs other than the measured one, so
+        video that moved to a new PID mid-stream still counts as arriving.
+        """
+        return self._video_bytes + self._other_video_bytes
+
+    @property
+    def video_pid_changed(self) -> bool:
+        """True once video PES appeared on a PID other than the measured one.
+
+        The measured PID's timestamps then stop advancing, so
+        ``playback_seconds`` no longer says how much video arrived.
+        """
+        return bool(self._other_video_pids)
 
     @property
     def segment_count(self) -> int:
@@ -223,6 +300,7 @@ class TsMediaBitrateEstimator:
         flags = buffer[offset + 1]
         pid = ((flags & 0x1F) << 8) | buffer[offset + 2]
         if self._video_pid is not None and pid != self._video_pid:
+            self._other_packet(buffer, offset, pid, flags)
             return
         unit_start = bool(flags & 0x40)
         if self._video_pid is None and not unit_start:
@@ -265,6 +343,32 @@ class TsMediaBitrateEstimator:
             self._record(timestamp, total_before, random_access)
         self._video_bytes += max(0, len(payload) - header_length)
 
+    def _other_packet(self, buffer: bytearray, offset: int, pid: int, flags: int) -> None:
+        """Count video PES payload on a PID that is not the measured video PID."""
+        unit_start = bool(flags & 0x40)
+        if not unit_start and pid not in self._other_video_pids:
+            return
+        control = (buffer[offset + 3] >> 4) & 0x03
+        if not control & 0x01:
+            return
+        payload_start = offset + 4
+        if control & 0x02:
+            payload_start += 1 + buffer[offset + 4]
+        payload_end = offset + TS_PACKET_SIZE
+        if payload_start >= payload_end:
+            return
+        if unit_start:
+            if (
+                payload_end - payload_start >= 4
+                and buffer[payload_start:payload_start + 3] == b"\x00\x00\x01"
+                and 0xE0 <= buffer[payload_start + 3] <= 0xEF
+            ):
+                self._other_video_pids.add(pid)
+            else:
+                self._other_video_pids.discard(pid)
+                return
+        self._other_video_bytes += payload_end - payload_start
+
     def _record(self, raw: int, total_before: int, key: bool) -> None:
         if self._overflowed:
             return
@@ -274,6 +378,12 @@ class TsMediaBitrateEstimator:
             self._wrap_offset -= PTS_WRAP  # a late packet from before a wrap
         self._last_raw = raw
         point = _Point(raw + self._wrap_offset, self._video_bytes, total_before)
+        if self._last_ticks is not None:
+            held = point.ticks - self._last_ticks
+            if 0 < held <= PLAYBACK_HOLD_TICKS:
+                self._playback_ticks += held
+                self._last_step_ticks = held
+        self._last_ticks = point.ticks
         current = self._segments[-1] if self._segments else None
         if current is not None:
             step = point.ticks - current.last.ticks

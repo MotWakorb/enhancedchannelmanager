@@ -14,6 +14,7 @@ import pytest
 
 from media_bitrate import (
     MAX_TIMESTAMP_SEGMENTS,
+    PLAYBACK_HOLD_TICKS,
     TsMediaBitrateEstimator,
 )
 from tests.fixtures import mpegts_synth as synth
@@ -170,6 +171,30 @@ def test_alignment_is_kept_when_it_clears_the_floor():
     assert result.media_seconds == pytest.approx(8.008, abs=0.01)
 
 
+def test_window_seconds_is_the_whole_gop_span_after_a_mid_gop_join():
+    """Bead 0m06f.6.4: a live join lands mid-GOP; the partial GOPs at either
+    edge are not measured, so the measured window is shorter than the media."""
+    profile = synth.Profile("joined", video_bps=3_000_000, audio_bps=0, gop_seconds=2.0)
+    frames = synth.frames_for(profile, 30.0)
+    muxed = synth.mux(frames)
+    join = 25  # video only: frame index == video frame index
+    estimator = fed(muxed.data[muxed.positions[join]:muxed.positions[join + 301]])
+
+    assert estimator.media_seconds == pytest.approx(10.0, abs=0.01)
+    assert estimator.window_seconds == pytest.approx(8.008, abs=0.01)
+    result = estimator.result(min_media_seconds=5.0)
+    assert result.keyframe_aligned is True
+    assert result.media_seconds == pytest.approx(estimator.window_seconds)
+
+
+def test_window_seconds_without_keyframe_flags_is_the_whole_span():
+    profile = synth.Profile("no rai", video_bps=3_000_000, audio_bps=0)
+    frames = [synth.Frame(f.kind, f.dts, f.size, False) for f in synth.frames_for(profile, 10.1)]
+    estimator = fed(synth.mux(frames).data)
+    assert estimator.media_seconds == pytest.approx(10.04, abs=0.01)
+    assert estimator.window_seconds == pytest.approx(estimator.media_seconds)
+
+
 def test_null_packets_count_in_total_only():
     profile = synth.Profile("nulls", video_bps=2_000_000, audio_bps=0)
     frames = synth.frames_for(profile, 12.1)
@@ -197,3 +222,72 @@ def test_timestamp_chaos_is_bounded():
     estimator.feed(synth.mux(chaotic).data)
     assert estimator.result(min_media_seconds=0.01) is None
     assert estimator.segment_count <= MAX_TIMESTAMP_SEGMENTS + 1
+
+
+# --------------------------------------------------------------- playback time (bead q8gcm)
+
+def fed(data: bytes, *, chunk: int = 65536) -> TsMediaBitrateEstimator:
+    estimator = TsMediaBitrateEstimator()
+    for offset in range(0, len(data), chunk):
+        estimator.feed(data[offset:offset + chunk])
+    return estimator
+
+
+@pytest.mark.parametrize("fps", [0.25, 0.5, 0.9])
+def test_video_under_one_fps_has_playback_time(fps):
+    """Review L1 (GH-1056): frames more than 1 s apart split every segment, so
+    ``media_seconds`` stays 0, but a player still shows each frame until the
+    next one is due. ``playback_seconds`` counts that time."""
+    profile = synth.Profile("slideshow", video_bps=200_000, fps=fps, gop_seconds=1 / fps, audio_bps=0)
+    frames = synth.frames_for(profile, 20.0)
+    estimator = fed(synth.mux(frames).data)
+    assert estimator.media_seconds == 0.0
+    # The span of the frames received plus the hold on the last one.
+    assert estimator.playback_seconds == pytest.approx(len(frames) / fps, rel=0.01)
+
+
+def test_playback_time_matches_media_time_at_normal_frame_rates():
+    profile = synth.Profile("normal", video_bps=3_000_000)
+    estimator = fed(synth.mux(synth.frames_for(profile, 12.0)).data)
+    one_frame = 1001 / 30000
+    assert estimator.playback_seconds == pytest.approx(estimator.media_seconds + one_frame, abs=0.002)
+
+
+def test_playback_time_before_two_video_timestamps_is_zero():
+    """One frame says nothing about how long it is shown."""
+    profile = synth.Profile("one frame", video_bps=3_000_000, audio_bps=0)
+    frames = synth.frames_for(profile, 0.034)[:1]
+    estimator = fed(synth.mux(frames).data)
+    assert estimator.timed is True
+    assert estimator.playback_seconds == 0.0
+
+
+@pytest.mark.parametrize("delta", [3600 * synth.CLOCK_HZ, -40 * synth.CLOCK_HZ])
+def test_playback_time_skips_a_jump_beyond_a_frame_hold(delta):
+    """A backward step, or a forward step longer than any frame is held, is a
+    discontinuity: it adds no playback time."""
+    assert PLAYBACK_HOLD_TICKS == 10 * synth.CLOCK_HZ
+    profile = synth.Profile("jump", video_bps=3_000_000, audio_bps=0)
+    frames = synth.frames_for(profile, 14.1)
+    frames = synth.shift_after(frames, frames[0].dts + 7 * synth.CLOCK_HZ, delta)
+    estimator = fed(synth.mux(frames).data)
+    assert estimator.playback_seconds == pytest.approx(14.1, abs=0.1)
+
+
+def test_video_on_a_new_pid_counts_as_activity_but_is_not_measured():
+    """Confirmation review (bead q8gcm): a mid-stream video PID change."""
+    profile = synth.Profile("remux", video_bps=3_000_000, audio_bps=0)
+    frames = synth.frames_for(profile, 6.0)
+    muxed = synth.mux(frames)
+    cut = muxed.positions[len(frames) // 2]
+    data = bytearray(muxed.data)
+    for offset in range(cut - cut % 188, len(data), 188):
+        if ((data[offset + 1] & 0x1F) << 8 | data[offset + 2]) == synth.VIDEO_PID:
+            data[offset + 1] = (data[offset + 1] & 0xE0) | 0x02
+            data[offset + 2] = 0x00
+    before = fed(bytes(data[:cut]))
+    after = fed(bytes(data))
+    assert after.video_bytes == before.video_bytes
+    assert after.playback_seconds == pytest.approx(before.playback_seconds, abs=0.05)
+    assert after.video_activity_bytes > before.video_activity_bytes + 1_000_000
+    assert after.video_pid_changed is True and before.video_pid_changed is False

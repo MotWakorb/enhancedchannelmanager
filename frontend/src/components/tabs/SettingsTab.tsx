@@ -3461,10 +3461,10 @@ export function SettingsTab({ onSaved, onThemeChange, channelProfiles = [], onPr
                   <span>Deprioritize Stalled Streams</span>
                 </label>
                 <p className="form-hint">
-                  Off by default. In Priority mode, move streams whose delivery stalled during the probe&apos;s
+                  Off by default. In Priority mode, move streams whose delivery stopped during the probe&apos;s
                   bitrate sample below working streams when Deprioritize Failed Streams is enabled; by default
-                  they sort below failed streams too. A slow connection on ECM&apos;s side can also look like a
-                  stall. In Points mode, use an explicit Stalled rule instead.
+                  they sort below failed streams too. Slow delivery is not a stall, but a dropout on
+                  ECM&apos;s own connection can look like one. In Points mode, use an explicit Stalled rule instead.
                 </p>
               </div>
 
