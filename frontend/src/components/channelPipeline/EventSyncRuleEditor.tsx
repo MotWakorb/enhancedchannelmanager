@@ -395,6 +395,13 @@ export function EventSyncRuleEditor({
   const [streamSortOrder, setStreamSortOrder] = useState<'asc' | 'desc'>(
     rule?.stream_sort_order === 'asc' ? 'asc' : 'desc'
   );
+  // bead g73sm: keep the auto-sync master stream first during the sort.
+  // null = no explicit value: the backend then follows parse_master_from_stream,
+  // so the checkbox shows that derived value and the key stays omitted.
+  const [pinMasterStreamFirst, setPinMasterStreamFirst] = useState<boolean | null>(
+    typeof config?.pin_master_stream_first === 'boolean' ? config.pin_master_stream_first : null
+  );
+  const effectivePinMasterStreamFirst = pinMasterStreamFirst ?? parseMasterFromStream;
 
   // Reference data
   const [channelGroups, setChannelGroups] = useState<{ id: number; name: string }[]>([]);
@@ -714,6 +721,12 @@ export function EventSyncRuleEditor({
     if (parseMasterFromStream || config?.parse_master_from_stream != null) {
       built.parse_master_from_stream = parseMasterFromStream;
     }
+    // bead g73sm: emit only an explicit operator choice. Absent means "follow
+    // parse_master_from_stream" on the backend, so the default is never
+    // written (writing it would freeze the derived value).
+    if (pinMasterStreamFirst !== null) {
+      built.pin_master_stream_first = pinMasterStreamFirst;
+    }
     // bead ti939.4.1: emit promotion keys when enabled; preserve explicit
     // stored values (an untouched legacy config stays without the keys —
     // absent means the feature is invisible on the backend). The target
@@ -974,7 +987,10 @@ export function EventSyncRuleEditor({
       promoteTargetGroupId !== (config?.promote_target_group_id ?? null) ||
       dummyEpgProfileId !== (config?.dummy_epg_profile_id ?? null) ||
       streamSortField !== (rule?.stream_sort_field ?? '') ||
-      streamSortOrder !== (rule?.stream_sort_order === 'asc' ? 'asc' : 'desc')
+      streamSortOrder !== (rule?.stream_sort_order === 'asc' ? 'asc' : 'desc') ||
+      pinMasterStreamFirst !== (
+        typeof config?.pin_master_stream_first === 'boolean' ? config.pin_master_stream_first : null
+      )
     );
   }, [
     name, description, enabled, activeFrom, activeUntil, masterScope, secondaryScopes, selectedPatternIds,
@@ -982,7 +998,7 @@ export function EventSyncRuleEditor({
     autoRun, detachStaleStreams, refreshProvidersBeforeRun, includeMasterGroupStreams, assumeCurrentDate,
     demoteStaleDateless, parseMasterFromStream, promoteUnmatched,
     promoteTargetGroupId, dummyEpgProfileId, config, rule,
-    initial, customSharedMeta, streamSortField, streamSortOrder,
+    initial, customSharedMeta, streamSortField, streamSortOrder, pinMasterStreamFirst,
   ]);
   const dirtyRef = useRef(dirty);
   dirtyRef.current = dirty;
@@ -1093,7 +1109,8 @@ export function EventSyncRuleEditor({
         {streamSortField && (
           <>
             {' '}Orders each master channel&apos;s streams by{' '}
-            {STREAM_SORT_LABELS[streamSortField] || streamSortField} on every run.
+            {STREAM_SORT_LABELS[streamSortField] || streamSortField}
+            {effectivePinMasterStreamFirst ? ', keeping the auto-sync stream first,' : ''} on every run.
           </>
         )}
       </>
@@ -1112,6 +1129,7 @@ export function EventSyncRuleEditor({
     demoteStaleDateless,
     dummyEpgProfileId,
     streamSortField,
+    effectivePinMasterStreamFirst,
     groupName,
   ]);
 
@@ -2294,6 +2312,63 @@ export function EventSyncRuleEditor({
                         (highest-priority) provider&apos;s stream plays first.
                       </span>
                     )}
+                    {streamSortField && (
+                      <div className="form-group">
+                        <label className="checkbox-option">
+                          <input
+                            type="checkbox"
+                            checked={effectivePinMasterStreamFirst}
+                            onChange={e => setPinMasterStreamFirst(e.target.checked)}
+                            disabled={isLoading}
+                            data-testid="event-sync-pin-master-stream-first"
+                          />
+                          <span>Keep auto-sync master stream at position 1</span>
+                        </label>
+                        <span className="form-hint">
+                          Sorts only the attached streams below each master
+                          channel&apos;s own auto-synced stream.
+                        </span>
+                        {pinMasterStreamFirst === null ? (
+                          <span
+                            className="form-hint"
+                            data-testid="event-sync-pin-master-stream-default"
+                          >
+                            Default: follows &ldquo;Read master event time from
+                            the attached stream&rdquo; ({parseMasterFromStream ? 'on' : 'off'}).
+                          </span>
+                        ) : (
+                          <span className="form-hint">
+                            Set explicitly.{' '}
+                            <button
+                              type="button"
+                              className="btn-secondary btn-small"
+                              onClick={() => setPinMasterStreamFirst(null)}
+                              disabled={isLoading}
+                              data-testid="event-sync-pin-master-stream-reset"
+                            >
+                              Use default
+                            </button>
+                          </span>
+                        )}
+                        <details className="modal-why">
+                          <summary>Why / when to use</summary>
+                          <div className="event-sync-details-body">
+                            <span className="form-hint">
+                              The first stream on a master channel is the one
+                              Dispatcharr&apos;s dummy EPG reads the event
+                              title and time from, and the one{' '}
+                              <em>Read master event time from the attached
+                              stream</em> reads. Without this, a secondary that
+                              probes slightly better moves to the top and both
+                              break. The master stream is the one from the
+                              channel&apos;s own auto-sync provider in the
+                              master group. If a channel has none, or more than
+                              one, its order is left unchanged that run.
+                            </span>
+                          </div>
+                        </details>
+                      </div>
+                    )}
                     <details className="modal-why">
                       <summary>Why / when to use</summary>
                       <div className="event-sync-details-body">
@@ -2435,6 +2510,7 @@ export function EventSyncRuleEditor({
                     {dummyEpgProfileId != null ? ' · dummy EPG guide data' : ''}
                     {streamSortField
                       ? ` · streams ordered by ${STREAM_SORT_LABELS[streamSortField] || streamSortField}`
+                        + (effectivePinMasterStreamFirst ? ' (master stream kept first)' : '')
                       : ''}
                   </dd>
                 </div>

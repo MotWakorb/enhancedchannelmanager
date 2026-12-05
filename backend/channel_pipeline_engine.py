@@ -684,6 +684,14 @@ class ChannelPipelineEngine:
         self._stream_fetch_facts = {
             "rule_fetch_successes": {}, "rule_fetch_failures": {},
         }
+        # bead g73sm: per event_sync rule, the M3U group ids its master
+        # channels' auto-sync streams carry (raw master group plus any
+        # Channel Group Override sources), recorded by the attach phase and
+        # read by Pass 3.5's master-stream pin.
+        self._event_sync_master_stream_group_ids: dict[int, set[int]] = {}
+        # bead g73sm: stream id -> (m3u_account, channel_group) from
+        # Dispatcharr's /streams/by-ids/, cached for the run.
+        self._stream_identity: dict[int, tuple] = {}
 
     async def run_pipeline(
         self,
@@ -830,6 +838,9 @@ class ChannelPipelineEngine:
         self._stream_fetch_facts = {
             "rule_fetch_successes": {}, "rule_fetch_failures": {},
         }
+        # bead g73sm: master-stream pin inputs are per run, never reused.
+        self._event_sync_master_stream_group_ids = {}
+        self._stream_identity = {}
         logger.info("[AUTO-CREATE-ENGINE] Starting auto-creation pipeline (dry_run=%s, triggered_by=%s, execution_id=%s)", dry_run, triggered_by, execution_id)
 
         selected_rules = None
@@ -2843,6 +2854,69 @@ class ChannelPipelineEngine:
             }]
         })
 
+    def _master_stream_pin_groups(self, rule) -> set[int] | None:
+        """M3U group ids for ``rule``'s master-stream pin, or None if no pin.
+
+        Only an event_sync rule whose effective ``pin_master_stream_first``
+        is on pins (bead g73sm). The group set is what the attach phase
+        recorded this run (raw master group plus Channel Group Override
+        sources); without it, the raw configured master group.
+        """
+        from channel_pipeline_schema import effective_pin_master_stream_first
+
+        is_event_sync = getattr(rule, "is_event_sync", None)
+        if not callable(is_event_sync) or not is_event_sync():
+            return None
+        config = rule.get_event_sync_config()
+        if not effective_pin_master_stream_first(config):
+            return None
+        recorded = self._event_sync_master_stream_group_ids.get(rule.id)
+        if recorded:
+            return set(recorded)
+        raw = config.get("master_group_id")
+        if raw is None:
+            raw = (config.get("master") or {}).get("group_id")
+        return {raw} if isinstance(raw, int) and not isinstance(raw, bool) else set()
+
+    async def _ensure_stream_identity(self, stream_ids: list) -> None:
+        """Cache ``(m3u_account, channel_group)`` for streams not yet known.
+
+        One bulk ``get_streams_by_ids`` read. Ids the read does not return,
+        or a failed read, cache as ``(None, None)`` (unknown) so the run
+        never re-reads them per channel; the master-stream pin treats
+        unknown identity as "not identifiable" and skips the channel.
+        """
+        missing = list(dict.fromkeys(
+            sid for sid in stream_ids
+            if sid is not None and sid not in self._stream_identity
+        ))
+        if not missing:
+            return
+        try:
+            from stream_prober import extract_m3u_account_id
+            fetched = await self.client.get_streams_by_ids(missing)
+            for stream in fetched or []:
+                sid = stream.get("id")
+                if sid is None:
+                    continue
+                group = stream.get("channel_group")
+                if isinstance(group, dict):
+                    group = group.get("id")
+                self._stream_identity[int(sid)] = (
+                    extract_m3u_account_id(stream.get("m3u_account")),
+                    group if isinstance(group, int)
+                    and not isinstance(group, bool) else None,
+                )
+        except Exception as e:
+            logger.warning(
+                "[AUTO-CREATE-ENGINE] Failed to read M3U account/group for %s "
+                "stream(s) to identify auto-sync master streams (%s) — those "
+                "channels keep their current stream order this run",
+                len(missing), redact_log_diagnostic(str(e)),
+            )
+        for sid in missing:
+            self._stream_identity.setdefault(sid, (None, None))
+
     async def _reorder_channel_streams(
         self,
         rules: list[ChannelPipelineRule],
@@ -2880,6 +2954,21 @@ class ChannelPipelineEngine:
             if not channel_ids:
                 continue
 
+            # bead g73sm: an event_sync rule can keep each master channel's
+            # Dispatcharr auto-sync stream at position 1 and sort only the
+            # attached secondaries. None = no pin (standard rules, or the
+            # option is off for this rule).
+            master_stream_group_ids = self._master_stream_pin_groups(rule)
+            if master_stream_group_ids is not None:
+                # One bulk identity read for every channel already cached;
+                # channels fetched fresh below top up per channel.
+                await self._ensure_stream_identity([
+                    s["id"] if isinstance(s, dict) else s
+                    for ch in (self._existing_channels or [])
+                    if ch.get("id") in channel_ids
+                    for s in (ch.get("streams") or [])
+                ])
+
             for channel_id in channel_ids:
                 # Find channel in existing channels cache
                 channel = None
@@ -2912,6 +3001,45 @@ class ChannelPipelineEngine:
 
                 channel_name = channel.get("name", f"Channel #{channel_id}")
                 field = (getattr(rule, "stream_sort_field", None) or "").strip()
+
+                # bead g73sm: pin the auto-sync master stream first. When it
+                # cannot be identified as exactly ONE attached stream the
+                # channel is left untouched (fail safe) — sorting everything
+                # would move the master, the very thing the pin prevents.
+                pinned: list[int] = []
+                sortable = current_streams
+                if master_stream_group_ids is not None:
+                    await self._ensure_stream_identity(current_streams)
+                    master_sid, skip_reason = _identify_event_sync_master_stream(
+                        channel, current_streams, master_stream_group_ids,
+                        self._stream_identity, stream_m3u_map,
+                    )
+                    if master_sid is None:
+                        skip_desc = (
+                            f"Stream reorder skipped in '{channel_name}': "
+                            f"auto-sync master stream not identifiable "
+                            f"({skip_reason}); order left unchanged"
+                        )
+                        logger.info("[AUTO-CREATE-ENGINE] %s", skip_desc)
+                        results["execution_log"].append({
+                            "stream_id": None,
+                            "stream_name": f"[AUTO-CREATE-ENGINE] {channel_name}",
+                            "m3u_account_id": None,
+                            "rules_evaluated": [],
+                            "actions_executed": [{
+                                "type": "reorder_streams",
+                                "description": skip_desc,
+                                "success": True,
+                                "entity_id": channel_id,
+                                "error": None,
+                            }],
+                        })
+                        continue
+                    pinned = [master_sid]
+                    sortable = [s for s in current_streams if s != master_sid]
+                pin_note = (
+                    " (auto-sync master stream kept first)" if pinned else ""
+                )
 
                 if field == "smart_sort" and settings is not None:
                     metadata_criteria = _configured_stream_metadata_criteria(
@@ -2985,8 +3113,8 @@ class ChannelPipelineEngine:
                 # Respect rule.stream_sort_field (Provider Order, Quality, etc.).
                 # Previously this always used global smart-sort settings, so "Provider Order (M3U)"
                 # only changed the log label and did not reorder by M3U account priority.
-                sorted_streams = _reorder_streams_for_rule(
-                    current_streams,
+                sorted_streams = pinned + _reorder_streams_for_rule(
+                    sortable,
                     rule,
                     stats_cache,
                     stream_m3u_map,
@@ -3028,7 +3156,7 @@ class ChannelPipelineEngine:
                         "rule_id": rule.id,
                         "rule_name": rule.name,
                         "action": f"Would reorder {len(sorted_streams)} streams in '{channel_name}' "
-                                  f"by {_stream_sort_rule_label(rule.stream_sort_field)}",
+                                  f"by {_stream_sort_rule_label(rule.stream_sort_field)}{pin_note}",
                         "would_create": False,
                         "would_modify": True
                     })
@@ -3046,7 +3174,8 @@ class ChannelPipelineEngine:
                                 if strategy == "points"
                                 else None
                             )
-                            for sid in sorted_streams:
+                            # The pinned master is never deprioritized.
+                            for sid in sorted_streams[len(pinned):]:
                                 stats = stats_cache.get(sid)
                                 facts = _pipeline_stream_facts(
                                     sid,
@@ -3085,7 +3214,7 @@ class ChannelPipelineEngine:
                                 })
 
                         mode_label = _stream_sort_rule_label(rule.stream_sort_field)
-                        desc_parts = [f"Reordered {len(sorted_streams)} streams in '{channel_name}' by {mode_label}"]
+                        desc_parts = [f"Reordered {len(sorted_streams)} streams in '{channel_name}' by {mode_label}{pin_note}"]
                         if deprioritized:
                             reasons = {}
                             for d in deprioritized:
@@ -5222,6 +5351,7 @@ class ChannelPipelineEngine:
         # follows the override instead of coming back empty.
         from services.event_sync_preflight import (
             resolve_effective_master_group_id,
+            resolve_master_stream_group_ids,
         )
         try:
             all_group_settings = await self.client.get_all_m3u_group_settings()
@@ -5420,6 +5550,13 @@ class ChannelPipelineEngine:
 
             effective_master_group_id = resolve_effective_master_group_id(
                 all_group_settings, config["master_group_id"]
+            )
+            # bead g73sm: the groups the master channels' auto-sync streams
+            # live in, for Pass 3.5's master-stream pin.
+            self._event_sync_master_stream_group_ids[rule.id] = (
+                resolve_master_stream_group_ids(
+                    all_group_settings, config["master_group_id"]
+                )
             )
             exec_ctx = ExecutionContext(dry_run=dry_run)
             summary = await executor.execute_event_sync_rule(
@@ -8870,6 +9007,66 @@ def _sort_streams_by_stream_name(
         channel_name, order, natural, temp,
     )
     return temp
+
+
+def _identify_event_sync_master_stream(
+    channel: dict,
+    current_streams: list[int],
+    master_stream_group_ids: set[int],
+    stream_identity: dict,
+    stream_m3u_map: dict,
+) -> tuple[int | None, str]:
+    """Return ``(master_stream_id, "")`` or ``(None, reason)`` (bead g73sm).
+
+    The master stream is the ONE attached stream that Dispatcharr's own
+    auto-sync owns on this channel: its M3U account is the channel's
+    ``auto_created_by`` and its group is the rule's master group (or an
+    override source of it). That is the same predicate Dispatcharr's
+    auto-sync uses to find its existing channel streams
+    (``apps/m3u/tasks.py``, 0.28.2).
+
+    ``source_stream`` is deliberately NOT used: Dispatcharr computes it as
+    the channel's lowest-order stream, so after an unpinned sort it names
+    the secondary that was moved to the top.
+
+    Any doubt returns None: no owner account, a stream whose account or
+    group cannot be read, zero matches, or more than one.
+    """
+    owner = channel.get("auto_created_by")
+    if (channel.get("auto_created") is not True
+            or not isinstance(owner, int) or isinstance(owner, bool)):
+        return None, (
+            "channel is not a Dispatcharr auto-synced channel "
+            "(no auto_created_by account)"
+        )
+    candidates: list[int] = []
+    unknown = 0
+    for sid in current_streams:
+        account, group = stream_identity.get(sid) or (None, None)
+        if account is None:
+            account = stream_m3u_map.get(sid)
+        if account is None:
+            unknown += 1
+            continue
+        if account != owner:
+            continue
+        if group is None:
+            unknown += 1
+        elif group in master_stream_group_ids:
+            candidates.append(sid)
+    if len(candidates) > 1:
+        return None, (
+            f"{len(candidates)} attached streams are from the channel's "
+            f"auto-sync account in the master group (ambiguous)"
+        )
+    if unknown:
+        return None, f"M3U account/group unknown for {unknown} stream(s)"
+    if not candidates:
+        return None, (
+            "no attached stream is from the channel's auto-sync account in "
+            "the master group"
+        )
+    return candidates[0], ""
 
 
 def _reorder_streams_for_rule(

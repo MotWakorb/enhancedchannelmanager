@@ -482,6 +482,7 @@ backward compatibility; the rule editor now reads and writes the nested shape.
 | `assume_current_date` | no (default **false**) | When true, a listing that carries a **time but no date** is placed on the **current date** so it becomes matchable, deliberately relaxing the never-guess-the-date rail. Accepts the cross-day match risk. See [Dateless live listings](#dateless-live-listings). |
 | `demote_stale_dateless` | no (default **true**) | bead jqwfq: guard for `assume_current_date`. When true (the default), a would-attach whose **dateless** stream name was **already present in the provider's previous-day M3U snapshot** is routed to the [review queue](#reviewing-ambiguous-matches-phase-2-review-queue) (reason `stale_dateless_stream_name`) instead of auto-attached: a name left over from yesterday must not attach to today's master. Positive snapshot membership is the only demoting signal (missing/capped snapshots **fail open** and never demote); dated names are never touched; a prior review-queue **accept** of the pairing outranks the guard. Set **false** only for recurring daily events whose names legitimately repeat every day. Inert unless `assume_current_date` is on. See [Reviewing ambiguous matches](#reviewing-ambiguous-matches-phase-2-review-queue). |
 | `parse_master_from_stream` | no (default **false**) | When true, each master channel's event identity (title + time) is read from its **first attached stream's name** instead of the channel name, so master channels can be named freely. A master with no attached stream is skipped. See [The master channels' date+time must be in their NAMES](#the-master-channels-datetime-must-be-in-their-names). |
+| `pin_master_stream_first` | no (absent = **follows `parse_master_from_stream`**) | When the rule's stream sort runs, keep each master channel's Dispatcharr **auto-sync stream at position 1** and sort only the attached secondaries below it. An explicit `true`/`false` always wins; when the key is absent the effective value is `true` if `parse_master_from_stream` is `true`, otherwise `false`. The validator never fills it in, so an absent key keeps following the parse flag. A channel whose master stream cannot be identified as exactly one stream keeps its order that run. See [Keeping the master stream first](#keeping-the-master-stream-first). |
 | `promote_unmatched` | no (default **false**) | bead ti939.4.1: opt-in promotion of **unmatched secondary-only events** to ECM-managed channels: the ONE sanctioned exception to "ECM never creates channels". Absent means the feature is completely invisible (no preview keys, no Pass 4 participation). **With this on, ECM CREATES and DELETES channels** in `promote_target_group_id`. See [Promoting unmatched events](#promoting-unmatched-events-phase-3-opt-in). |
 | `promote_target_group_id` | when promoting | The **dedicated ECM-owned channel group** promoted event channels live in. Required when `promote_unmatched` is true. The master group (Dispatcharr-owned) and every secondary group are refused, per ownership rails. Treat this group as ECM's: channels in it appear and disappear with the provider playlist. |
 | `max_promote_per_run` | no (default 25) | Per-run cap on **new** promoted channels (1–200; filled on promotion-enabled configs). On overage the run stops creating, warns, and records the overage. Adopting an existing promoted channel (idempotent re-runs) never consumes the cap. |
@@ -1317,14 +1318,61 @@ order**.
   `stream_name`, `stream_name_natural`, `smart_sort`), but
   `provider_order` is the one this recipe needs; `quality` requires
   probe stats to be useful.
-* Interaction with **dummy EPG**: guide text comes from parsing the
-  master channel's *name* (or its first stream's name with
-  *parse master from stream*), not from stream order: stream sort
-  changes which provider's feed **plays**, not what the guide says. The
-  two combine cleanly: dummy EPG for programme info, provider order for
-  the feed.
+* Interaction with **dummy EPG**: ECM's dummy EPG profile parses the
+  master channel's *name*, so stream sort changes which provider's feed
+  **plays**, not what the guide says. Two setups do read the **first
+  stream** instead: *parse master from stream*, and Dispatcharr's own
+  dummy EPG when its regex runs on stream names. For those, keep the
+  master stream first (next section).
 * Dry-run (Test) reports `Would reorder N streams in '<channel>' by
   provider order (M3U account priority)` without writing.
+
+### Keeping the master stream first
+
+The first stream on a master channel matters for two things:
+
+* **Dispatcharr's dummy EPG** reads the event title and start time from
+  the channel's first stream name.
+* **Read master event time from the attached stream**
+  (`parse_master_from_stream`) reads the master's identity from the first
+  stream too.
+
+A sort can move a secondary to the top. Probe results for the same event
+are often a few kbps apart, so this can happen on any run. When it does,
+the guide entry and the rule's own matching can both break. To stop it,
+turn on **Keep auto-sync master stream at position 1** under Behavior →
+Stream order (`pin_master_stream_first`). The master stream stays first
+and only the attached secondaries are sorted below it, in every sort
+mode.
+
+**Default.** If you never set the checkbox, it follows **Read master event
+time from the attached stream**: on when that is on, off when it is off.
+The editor shows which default applies. Setting the checkbox stores an
+explicit choice, and **Use default** clears it again. Rules saved before
+this option existed behave as before unless they use
+`parse_master_from_stream`, in which case the master stream now stays
+first.
+
+**How the master stream is found.** It is the one attached stream that
+Dispatcharr's auto-sync owns on the channel: its M3U account is the
+channel's auto-sync account (`auto_created_by`), and its M3U group is the
+rule's master group, or the original group when the master is a
+[Channel Group Override](#using-a-dispatcharr-channel-group-override)
+target. This is the same test Dispatcharr's auto-sync uses. Dispatcharr's
+`source_stream` field is not used: it reports whichever stream is first
+right now, so after an earlier sort it names a secondary.
+
+**When it cannot be found** (the channel is not auto-synced, no stream or
+more than one stream matches, or the stream details could not be read),
+that channel keeps its current order for the run. It is never sorted as a
+whole. The execution log records `Stream reorder skipped in '<channel>':
+auto-sync master stream not identifiable (<reason>); order left
+unchanged`.
+
+A channel whose master was moved down by an earlier sort is put back on
+top on the next run. Dry-run and the execution log add `(auto-sync master
+stream kept first)` to the reorder line. Standard (non-Event Sync) rules
+are not affected.
 
 ## Reviewing ambiguous matches (Phase 2 review queue)
 
@@ -1932,7 +1980,9 @@ group ids, every secondary stream's match evidence, summary counts, and:
 * **`matching_controls`**: the rule's effective knobs as a flat object:
   `attach_threshold`, `enforce_time_window`, `time_window_minutes`,
   `assume_current_date`, `demote_stale_dateless`,
-  `parse_master_from_stream`, `include_master_group_streams`, and (bead
+  `parse_master_from_stream`, `include_master_group_streams`,
+  `pin_master_stream_first` (the effective value) with
+  `pin_master_stream_first_explicit` (whether the key is set), and (bead
   yjchp) **`auto_run`**: the [Phase 2 opt-in](#automatic-runs-after-refresh-phase-2-opt-in)
   that gates whether the rule fires unattended after an M3U refresh at
   all. Before this field existed, "why didn't this rule run on refresh"
