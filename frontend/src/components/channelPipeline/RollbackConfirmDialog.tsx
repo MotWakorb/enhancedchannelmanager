@@ -15,7 +15,7 @@
  * An always-mounted polite status region announces the preview's one-line
  * summary, which is also the dialog's description.
  */
-import { useCallback, useEffect, useId, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { ModalOverlay } from '../ModalOverlay';
 import { useOwnedDialog } from '../../hooks/useOwnedDialog';
 import * as channelPipelineApi from '../../services/channelPipelineApi';
@@ -52,6 +52,7 @@ export function RollbackConfirmDialog({
   const skippedHeadingId = useId();
   const [state, setState] = useState<PreviewState>({ status: 'loading' });
   const [attempt, setAttempt] = useState(0);
+  const confirmRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     let settled = false;
@@ -79,8 +80,11 @@ export function RollbackConfirmDialog({
 
   let summary = '';
   if (loading) summary = 'Checking for changes made after this run…';
-  else if (state.status === 'failed') summary = 'Could not check for changes made after this run.';
-  else if (state.preview.field_restores_checked) summary = previewSummary(overwrites, skipped);
+  // A failed check is announced once, by the alert banner below (UX review
+  // M2), so the status line stays empty then.
+  else if (state.status === 'loaded' && state.preview.field_restores_checked) {
+    summary = previewSummary(overwrites, skipped);
+  }
 
   const handleConfirm = useCallback(() => {
     if (!loading) onConfirm();
@@ -136,7 +140,13 @@ export function RollbackConfirmDialog({
                 <button
                   type="button"
                   className="btn-secondary btn-small rollback-preview-retry"
-                  onClick={() => setAttempt((n) => n + 1)}
+                  onClick={() => {
+                    // The banner, and this button, unmount as the check
+                    // restarts; keep focus in the dialog, on Rollback, whose
+                    // description is the "Checking…" line (UX review M3).
+                    confirmRef.current?.focus();
+                    setAttempt((n) => n + 1);
+                  }}
                 >
                   Retry check
                 </button>
@@ -176,6 +186,7 @@ export function RollbackConfirmDialog({
             Cancel
           </button>
           <button
+            ref={confirmRef}
             className="btn-danger"
             onClick={handleConfirm}
             aria-disabled={loading}
