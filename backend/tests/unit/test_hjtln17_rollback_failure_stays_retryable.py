@@ -415,15 +415,19 @@ class TestNumberChainRetry:
         assert _status(db, execution_id) == "rolled_back"
 
     @pytest.mark.asyncio
-    async def test_a_number_the_run_never_wrote_is_still_left_as_found(self, db):
+    async def test_a_number_the_run_never_wrote_is_restored_and_reported(self, db):
+        """Changed by bead rmjpm: this number was left as found (555)."""
         execution_id = _renumbered_twice(db)
         client = NumberedDispatcharr({7: []}, existing_streams=set(), numbers={7: 555})
 
         result = await ChannelPipelineEngine(client).rollback_execution(execution_id)
 
-        assert client.numbers[7] == 555
-        assert [(s["previousNumber"], s["serverNumber"], s["reason"])
-                for s in result["skipped_number_restores"]] == [(7, 555, "changed_since_run")]
+        assert client.numbers[7] == 7
+        assert result["skipped_number_restores"] == []
+        assert [(o["field"], o["replacedValue"], o["restoredValue"], o["reason"])
+                for o in result["overwritten_field_changes"]] == [
+            ("channel_number", 555, 7, "changed_since_run"),
+        ]
         assert _status(db, execution_id) == "rolled_back"
 
 
@@ -455,9 +459,14 @@ class TestPermanentFailuresDoNotHoldTheRunOpen:
         result = await ChannelPipelineEngine(client).rollback_execution(execution_id)
 
         assert result["success"] is True
-        assert result["entities_not_reverted"] == [{
-            "entityType": "channel", "entityId": 7, "entityName": "New",
-            "reason": "channel_deleted", "statusCode": 404,
+        # Changed by bead rmjpm: the field restore reads the channel first,
+        # so the deleted channel is reported per field in
+        # skipped_field_restores (it was an entities_not_reverted line from
+        # the blind write's 404). Either way it does not hold the run open.
+        assert result["entities_not_reverted"] == []
+        assert result["skipped_field_restores"] == [{
+            "channelId": 7, "channelName": "New", "field": "name",
+            "previousValue": "Old", "reason": "channel_deleted",
         }]
         assert _status(db, execution_id) == "rolled_back"
 

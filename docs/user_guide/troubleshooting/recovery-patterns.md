@@ -88,9 +88,10 @@ Dry runs cannot be undone because they changed nothing.
 
 ### Rollback puts channel fields back, even over later edits
 
-When a run with no snapshot merged streams, **Rollback** takes the merged
-streams off and puts back the channel number, logo, TVG-ID, EPG and stream
-profile values the run set. It restores each one to the value the channel had
+When a run has no snapshot, **Rollback** puts back the streams the run changed
+(taking merged streams off) and the channel number, logo, TVG-ID, EPG and
+stream profile values the run set. This holds whether or not the run merged
+streams. It restores each one to the value the channel had
 before the run, even if you or somebody else changed it after the run. A later
 edit to one of those fields is replaced.
 
@@ -136,11 +137,6 @@ field more than once and Dispatcharr refuses one of the run's in-between
 values, Rollback still puts the field back to its value from before the run.
 A change that could not be saved leaves the rollback incomplete, and you can
 run **Rollback** again to retry it.
-
-For a run that merged nothing, channel numbers work differently: Rollback puts
-a number back only if the channel is still on the number the run left it on,
-and otherwise leaves it as found and names the channel (see [Set Channel
-Number](../channel-pipeline/conditions-and-actions.md)).
 
 ### What undoing a pipeline run does not cover
 

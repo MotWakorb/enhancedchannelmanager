@@ -3416,7 +3416,8 @@ async def rollback_auto_creation_execution(
                 description = (
                     f"{verb} '{rule_name}': removed {removed} channel(s), "
                     f"restored {restored} entit{'y' if restored == 1 else 'ies'}"
-                    # Bead wbqlf: a number changed since the run is left alone.
+                    # Bead wbqlf: a number left as found. The engine sends
+                    # none since beads 96wbv and rmjpm.
                     + (f", left {skipped_numbers} channel number(s) as found"
                        if skipped_numbers else "")
                     # Bead hjtln.30: a field restored over a later change,
@@ -3470,9 +3471,9 @@ async def preview_auto_creation_rollback(
     doing it (beads hjtln.30 and 96wbv). Admin only. Read-only: writes
     nothing to Dispatcharr or ECM and journals nothing.
 
-    A no-snapshot run that merged streams puts the channel number, logo,
-    tvg_id, EPG and stream-profile values it wrote back to their pre-run
-    values, even over a change made after the run. The response lists, for
+    A no-snapshot run, whether or not it merged streams (bead rmjpm), puts
+    the channel number, logo, tvg_id, EPG and stream-profile values it wrote
+    back to their pre-run values, even over a change made after the run. The response lists, for
     the confirmation:
 
     * ``overwritten_field_changes`` — fields whose current value

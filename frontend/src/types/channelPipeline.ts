@@ -852,23 +852,23 @@ export interface RollbackResponse {
    */
   surgical_unmerge?: boolean;
   /**
-   * Channel numbers the legacy (no-snapshot) rollback did not put back (bead
-   * wbqlf): the channel was no longer on the number the run left, or could
-   * not be read, or the run merged streams and rolled back through the
-   * journal unmerge, which restores stream lists only. Absent on the
-   * snapshot paths, which never write channel numbers.
+   * Channel numbers an older server's legacy (no-snapshot) rollback did not
+   * put back (bead wbqlf). Since beads 96wbv and rmjpm numbers are reported
+   * in the field lists below (`field: 'channel_number'`) and this is always
+   * empty. Absent on the snapshot paths, which never write channel numbers.
    */
   skipped_number_restores?: SkippedNumberRestore[];
   /**
-   * Logo, tvg_id, EPG and stream-profile fields a rollback of a merged run
-   * put back over a value somebody set after the run (bead hjtln.30). The
-   * field was restored; this names the later value it replaced.
+   * Channel number, logo, tvg_id, EPG and stream-profile fields a
+   * no-snapshot rollback put back over a value somebody set after the run
+   * (beads hjtln.30, 96wbv and rmjpm). The field was restored; this names
+   * the later value it replaced.
    */
   overwritten_field_changes?: OverwrittenFieldChange[];
   /**
-   * Logo, tvg_id, EPG and stream-profile fields a rollback of a merged run
-   * could not restore, with the reason (bead hjtln.30). Channel numbers too,
-   * as `channel_number` (bead 96wbv).
+   * Fields a no-snapshot rollback could not restore, with the reason (beads
+   * hjtln.30 and rmjpm). Channel numbers too, as `channel_number` (bead
+   * 96wbv).
    */
   skipped_field_restores?: SkippedFieldRestore[];
   /**

@@ -1,10 +1,10 @@
 /**
  * Confirmation for the legacy (no-snapshot) per-run rollback.
  *
- * Bead hjtln.30: rolling back a run that merged streams puts the logo,
- * TVG-ID, EPG and stream-profile values it wrote back to their pre-run
- * values, even over a change somebody made after the run; since bead 96wbv
- * its channel numbers too. Before the operator confirms, the dialog reads
+ * Bead hjtln.30: rolling back a run (since bead rmjpm, whether or not it
+ * merged streams) puts the logo, TVG-ID, EPG and stream-profile values it
+ * wrote back to their pre-run values, even over a change somebody made
+ * after the run; since bead 96wbv its channel numbers too. Before the operator confirms, the dialog reads
  * the read-only rollback preview and lists every such later change it would
  * overwrite, every field it cannot restore, and every restored number
  * another channel already uses (a warning: Dispatcharr allows it). With

@@ -1721,20 +1721,13 @@ def register(mcp: FastMCP):
         Caveat — channel numbers: only the rollback of a run with NO pre-run
         snapshot ever writes channel numbers; a run with a snapshot is
         reverted by the snapshot restore (restore_channel_pipeline_snapshot),
-        which never changes channel numbers. For a no-snapshot run that did
-        not merge streams, a number the run's set-channel-number action wrote
-        is put back only if the channel is still on the number the run
-        finally left (after its own renumber passes). One that somebody else
-        changed since the run, or that cannot be read, is left as found, and
-        the output lists each such channel. Runs recorded before this check
-        have no recorded number to compare with and restore the old number as
-        before. A run that merged streams restores numbers like the fields
-        below (bead 96wbv).
+        which never changes channel numbers. A no-snapshot run restores its
+        numbers like the fields below (beads 96wbv and rmjpm).
 
-        Channel fields (beads hjtln.30 and 96wbv): rolling back a no-snapshot
-        run that merged streams also puts the channel number, logo, tvg_id,
-        EPG and stream profile values the run wrote back to their pre-run
-        values, EVEN IF somebody changed them after the run. Each field
+        Channel fields (beads hjtln.30, 96wbv and rmjpm): rolling back a
+        no-snapshot run, whether or not it merged streams, puts the channel
+        number, logo, tvg_id, EPG and stream profile values the run wrote back
+        to their pre-run values, EVEN IF somebody changed them after the run. Each field
         restored over such a change is listed (the value replaced and the
         value restored). A field is left alone and listed only when restoring
         it is impossible: the channel no longer exists, its pre-run value was
@@ -1808,9 +1801,10 @@ def register(mcp: FastMCP):
                     f"sets (streams un-merged)"
                 )
             msg += "."
-            # Bead wbqlf (review W1): a channel number somebody else changed
-            # since the run is left as found. Name each one, so the caller
-            # does not assume the old number came back.
+            # Bead wbqlf (review W1): a channel number left as found is named,
+            # so the caller does not assume the old number came back. Since
+            # beads 96wbv and rmjpm the server sends none; kept for an older
+            # server.
             skipped = (
                 result.get("skipped_number_restores") or []
                 if isinstance(result, dict) else []
@@ -1901,8 +1895,8 @@ def register(mcp: FastMCP):
         """Read-only preview of rollback_channel_pipeline: what it would
         overwrite. Changes nothing.
 
-        Rolling back a run with no pre-run snapshot that merged streams puts
-        the channel number, logo, tvg_id, EPG and stream profile values the
+        Rolling back a no-snapshot run, whether or not it merged streams
+        (bead rmjpm), puts the channel number, logo, tvg_id, EPG and stream profile values the
         run wrote back to their pre-run values, even when somebody changed
         them after the run (beads hjtln.30 and 96wbv). Call this first to
         see, per channel, every field whose current value the rollback would
@@ -1936,8 +1930,8 @@ def register(mcp: FastMCP):
                 return (
                     msg + " This rollback does not restore logo, tvg_id, EPG or "
                     "stream profile fields or check channel numbers here (the run "
-                    "has a pre-run snapshot, merged no streams, or cannot be "
-                    "rolled back), so there is nothing to warn about here; "
+                    "has a pre-run snapshot, or cannot be rolled back), so "
+                    "there is nothing to warn about here; "
                     "rollback_channel_pipeline describes the rest."
                 )
             overwritten = result.get("overwritten_field_changes") or []
