@@ -9076,6 +9076,89 @@ def _identify_event_sync_master_stream(
     return candidates[0], ""
 
 
+def _event_sync_pin_master_group_ids() -> list[int]:
+    """Raw master group ids of enabled, in-window event_sync rules whose
+    effective ``pin_master_stream_first`` is on (bead q0iva)."""
+    from channel_pipeline_schema import effective_pin_master_stream_first
+
+    session = get_session()
+    try:
+        today = datetime.utcnow().date()
+        rules = session.query(ChannelPipelineRule).filter(
+            ChannelPipelineRule.enabled == True,  # noqa: E712
+            ChannelPipelineRule.event_sync_config.isnot(None),
+            or_(
+                ChannelPipelineRule.active_from.is_(None),
+                ChannelPipelineRule.active_from <= today,
+            ),
+            or_(
+                ChannelPipelineRule.active_until.is_(None),
+                ChannelPipelineRule.active_until >= today,
+            ),
+        ).all()
+        raws: list[int] = []
+        for rule in rules:
+            config = rule.get_event_sync_config()
+            if not isinstance(config, dict) or config.get("enabled") is False:
+                continue
+            if not effective_pin_master_stream_first(config):
+                continue
+            raw = config.get("master_group_id")
+            if raw is None:
+                raw = (config.get("master") or {}).get("group_id")
+            if isinstance(raw, int) and not isinstance(raw, bool):
+                raws.append(raw)
+        return raws
+    finally:
+        session.close()
+
+
+async def load_event_sync_master_pins(client) -> dict[int, set[int]]:
+    """Channel group id -> master stream group ids for pinned Event Sync rules.
+
+    The key is the channel group the rule's master channels live in (the
+    Channel Group Override target when there is one); the value is the set
+    of M3U groups their auto-sync streams carry. Used by the stream prober's
+    post-probe auto-reorder (bead q0iva) so it honours the same pin as Pass
+    3.5. One DB read, plus one ``get_all_m3u_group_settings`` read only when
+    a pinned rule exists. A failed rule read logs a warning and returns no
+    pins (the reorder then behaves as before); a failed settings read falls
+    back to the configured group ids.
+    """
+    from services.event_sync_preflight import (
+        resolve_effective_master_group_id,
+        resolve_master_stream_group_ids,
+    )
+
+    try:
+        raws = _event_sync_pin_master_group_ids()
+    except Exception as e:
+        logger.warning(
+            "[EVENT-SYNC] Could not read Event Sync rules for the master "
+            "stream pin (%s); this reorder treats no channel as a pinned "
+            "Event Sync master", redact_log_diagnostic(str(e)),
+        )
+        return {}
+    if not raws:
+        return {}
+    try:
+        settings = await client.get_all_m3u_group_settings() or {}
+    except Exception as e:
+        logger.warning(
+            "[EVENT-SYNC] Failed to fetch group settings for the master "
+            "stream pin (%s); using the configured master group ids as-is",
+            redact_log_diagnostic(str(e)),
+        )
+        settings = {}
+    pins: dict[int, set[int]] = {}
+    for raw in raws:
+        channel_group = resolve_effective_master_group_id(settings, raw)
+        pins.setdefault(channel_group, set()).update(
+            resolve_master_stream_group_ids(settings, raw)
+        )
+    return pins
+
+
 def _reorder_streams_for_rule(
     stream_ids: list[int],
     rule,
