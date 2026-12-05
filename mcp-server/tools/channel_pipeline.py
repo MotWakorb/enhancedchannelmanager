@@ -277,6 +277,70 @@ def _describe_stream_not_restored(item: dict) -> str:
     return f"{label}: {stream} could not be written back to the channel"
 
 
+#: How each channel field a rollback restores is named (bead hjtln.30).
+_ROLLBACK_FIELD_LABELS = {
+    "logo_id": "logo",
+    "logo_url": "logo URL",
+    "tvg_id": "tvg_id",
+    "epg_data_id": "EPG",
+    "stream_profile_id": "stream profile",
+}
+
+
+def _rollback_field_label(field_name) -> str:
+    return _ROLLBACK_FIELD_LABELS.get(field_name, str(field_name))
+
+
+def _rollback_value_text(value) -> str:
+    """A field value as a person reads it: strings quoted, None as none."""
+    if value is None:
+        return "none"
+    if isinstance(value, str):
+        return repr(value)
+    return str(value)
+
+
+def _describe_overwritten_field(item: dict, preview: bool = False) -> str:
+    """One line for a field a rollback restores over a later change (bead
+    hjtln.30). ``preview`` words it as what the rollback would do."""
+    name = item.get("channelName") or f"Channel {item.get('channelId')}"
+    label = f"{name} (#{item.get('channelId')})"
+    field_label = _rollback_field_label(item.get("field"))
+    restored = _rollback_value_text(item.get("restoredValue"))
+    if item.get("reason") == "unread":
+        verb = "would be restored" if preview else "was restored"
+        return (
+            f"{label}: {field_label} {verb} to {restored} without checking its "
+            f"current value; the channel could not be read"
+        )
+    replaced = _rollback_value_text(item.get("replacedValue"))
+    if preview:
+        line = f"{label}: {field_label} is now {replaced}; it would be restored to {restored}"
+    else:
+        line = f"{label}: {field_label} was {replaced}; restored to {restored}"
+    if item.get("reason") == "no_baseline":
+        line += " (the run did not record what it wrote, so this may be the run's own value)"
+    elif "runValue" in item:
+        line += f" (the run had set {_rollback_value_text(item.get('runValue'))})"
+    return line
+
+
+def _describe_skipped_field(item: dict) -> str:
+    """One line for a field a rollback could not restore (bead hjtln.30)."""
+    name = item.get("channelName") or f"Channel {item.get('channelId')}"
+    label = f"{name} (#{item.get('channelId')})"
+    field_label = _rollback_field_label(item.get("field"))
+    if item.get("reason") == "no_previous_value":
+        return f"{label}: {field_label} not restored; its value before the run was not recorded"
+    previous = _rollback_value_text(item.get("previousValue"))
+    head = f"{label}: {field_label} not restored to {previous}"
+    if item.get("reason") == "channel_deleted":
+        return f"{head}; the channel no longer exists in Dispatcharr"
+    if item.get("reason") == "rejected":
+        return f"{head}; Dispatcharr refused the write (HTTP {item.get('statusCode')})"
+    return f"{head}; the write failed (retry the rollback)"
+
+
 #: streams_not_restored reasons for a stream the run ADDED (bead hjtln.17).
 _ADDED_STREAM_REASONS = frozenset({"remove_failed", "remove_rejected"})
 
@@ -1605,6 +1669,18 @@ def register(mcp: FastMCP):
         not merge streams restores the old number as before, and a run that
         merged streams leaves it as found and lists it (as it always did).
 
+        Channel fields (bead hjtln.30): rolling back a no-snapshot run that
+        merged streams also puts the logo, tvg_id, EPG and stream profile
+        values the run wrote back to their pre-run values, EVEN IF somebody
+        changed them after the run. Each field restored over such a change
+        is listed (the value replaced and the value restored). A field is
+        left alone and listed only when restoring it is impossible: the
+        channel no longer exists, its pre-run value was not recorded, or
+        Dispatcharr refused or failed the write (a failed write leaves the
+        rollback incomplete and retryable). Call
+        preview_channel_pipeline_rollback first to see which later changes
+        would be overwritten; it changes nothing.
+
         SAFETY — snapshot runs need confirmation: a run with a pre-run snapshot
         is rolled back by a FULL restore that OVERWRITES the current stream
         assignments of every snapshot channel; changes made after the run are
@@ -1680,6 +1756,27 @@ def register(mcp: FastMCP):
                 )
                 for skip in skipped:
                     msg += "\n  - " + _describe_skipped_number_restore(skip)
+            # Bead hjtln.30: a field restored over a change made after the
+            # run, and a field that could not be restored, are named.
+            overwritten = (
+                result.get("overwritten_field_changes") or []
+                if isinstance(result, dict) else []
+            )
+            if overwritten:
+                msg += (
+                    f"\n{len(overwritten)} field(s) were restored over a change "
+                    f"made after the run:"
+                )
+                for item in overwritten:
+                    msg += "\n  - " + _describe_overwritten_field(item)
+            skipped_fields = (
+                result.get("skipped_field_restores") or []
+                if isinstance(result, dict) else []
+            )
+            if skipped_fields:
+                msg += f"\n{len(skipped_fields)} field(s) could not be restored:"
+                for item in skipped_fields:
+                    msg += "\n  - " + _describe_skipped_field(item)
             # Bead hjtln.9: a stream the run removed that could not be put
             # back (deleted from Dispatcharr since the run, or the write
             # failed) is named, so the caller does not assume it returned.
@@ -1730,6 +1827,67 @@ def register(mcp: FastMCP):
                 return _rollback_confirm_text(execution_id)
             logger.error("[MCP] rollback_channel_pipeline failed: %s", e)
             return f"Error rolling back execution {execution_id}: {e}"
+
+    @mcp.tool()
+    async def preview_channel_pipeline_rollback(execution_id: int) -> str:
+        """Read-only preview of rollback_channel_pipeline: what it would
+        overwrite. Changes nothing.
+
+        Rolling back a run with no pre-run snapshot that merged streams puts
+        the logo, tvg_id, EPG and stream profile values the run wrote back to
+        their pre-run values, even when somebody changed them after the run
+        (bead hjtln.30). Call this first to see, per channel, every field
+        whose current value the rollback would replace (current value and
+        the value it would restore), and every field it cannot restore and
+        why (the channel no longer exists, or its pre-run value was not
+        recorded). Channel numbers are not part of this preview; the
+        rollback leaves a number somebody changed as found and lists it.
+
+        The state can change before the rollback runs, so the rollback's own
+        output lists overwritten and unrestorable fields again.
+
+        Args:
+            execution_id: The execution ID whose rollback to preview.
+        """
+        try:
+            client = get_ecm_client()
+            result = await client.call_endpoint(
+                ENDPOINTS["ac_rollback_preview"],
+                path_args={"execution_id": execution_id},
+            )
+            if not isinstance(result, dict) or result.get("success") is False:
+                error = result.get("error") if isinstance(result, dict) else None
+                return f"Cannot preview the rollback of execution {execution_id}: {error or 'no preview returned'}"
+            msg = f"Rollback preview for execution {execution_id}. Nothing was changed."
+            if not result.get("field_restores_checked"):
+                return (
+                    msg + " This rollback does not restore logo, tvg_id, EPG or "
+                    "stream profile fields (the run has a pre-run snapshot, merged "
+                    "no streams, or cannot be rolled back), so there is nothing to "
+                    "warn about here; rollback_channel_pipeline describes the rest."
+                )
+            overwritten = result.get("overwritten_field_changes") or []
+            skipped = result.get("skipped_field_restores") or []
+            if not overwritten and not skipped:
+                return (
+                    msg + " No field changed since the run would be overwritten, "
+                    "and every field the run wrote can be restored."
+                )
+            if overwritten:
+                msg += (
+                    f"\n{len(overwritten)} field(s) would be restored over a change "
+                    f"made after the run:"
+                )
+                for item in overwritten:
+                    msg += "\n  - " + _describe_overwritten_field(item, preview=True)
+            if skipped:
+                msg += f"\n{len(skipped)} field(s) cannot be restored:"
+                for item in skipped:
+                    msg += "\n  - " + _describe_skipped_field(item)
+            return msg
+        except Exception as e:
+            logger.error("[MCP] preview_channel_pipeline_rollback failed: %s", e)
+            return f"Error previewing the rollback of execution {execution_id}: {e}"
 
     @mcp.tool()
     async def rollback_auto_creation(
