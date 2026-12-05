@@ -691,7 +691,7 @@ class ChannelPipelineEngine:
         self._event_sync_master_stream_group_ids: dict[int, set[int]] = {}
         # bead g73sm: stream id -> (m3u_account, channel_group) from
         # Dispatcharr's /streams/by-ids/, cached for the run.
-        self._stream_identity: dict[int, tuple] = {}
+        self._stream_identity: dict[int, tuple | None] = {}
 
     async def run_pipeline(
         self,
@@ -2882,9 +2882,11 @@ class ChannelPipelineEngine:
         """Cache ``(m3u_account, channel_group)`` for streams not yet known.
 
         One bulk ``get_streams_by_ids`` read. Ids the read does not return,
-        or a failed read, cache as ``(None, None)`` (unknown) so the run
-        never re-reads them per channel; the master-stream pin treats
-        unknown identity as "not identifiable" and skips the channel.
+        or a failed read, cache as ``None`` (unknown) so the run never
+        re-reads them per channel; the master-stream pin treats unknown
+        identity as "not identifiable" and skips the channel. A stream that
+        WAS read but has no M3U account (a custom stream) caches as
+        ``(None, group)``: known, and never the auto-sync stream.
         """
         missing = list(dict.fromkeys(
             sid for sid in stream_ids
@@ -2915,7 +2917,7 @@ class ChannelPipelineEngine:
                 len(missing), redact_log_diagnostic(str(e)),
             )
         for sid in missing:
-            self._stream_identity.setdefault(sid, (None, None))
+            self._stream_identity.setdefault(sid, None)
 
     async def _reorder_channel_streams(
         self,
@@ -9042,12 +9044,17 @@ def _identify_event_sync_master_stream(
     candidates: list[int] = []
     unknown = 0
     for sid in current_streams:
-        account, group = stream_identity.get(sid) or (None, None)
-        if account is None:
-            account = stream_m3u_map.get(sid)
-        if account is None:
-            unknown += 1
-            continue
+        identity = stream_identity.get(sid)
+        if identity is None:
+            # Not read: an account already known this run can still rule
+            # the stream out; its group stays unknown.
+            account, group = stream_m3u_map.get(sid), None
+            if account is None:
+                unknown += 1
+                continue
+        else:
+            # Read: no account means a custom stream, never the auto-sync one.
+            account, group = identity
         if account != owner:
             continue
         if group is None:

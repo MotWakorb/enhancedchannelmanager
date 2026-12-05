@@ -227,6 +227,27 @@ class TestPinnedReorder:
             100, {"streams": [MASTER_SID, SEC_HIGH, SEC_MID]},
         )
 
+    def test_custom_stream_without_account_does_not_block_the_pin(self):
+        """A stream read from Dispatcharr with no M3U account (a custom
+        stream) is known and is never the auto-sync stream."""
+        streams = {**STREAMS, 5001: {"id": 5001, "name": "custom",
+                                     "m3u_account": None,
+                                     "channel_group": None,
+                                     "is_custom": True}}
+        channel = _channel([5001, MASTER_SID, SEC_HIGH])
+        engine, client = _engine([channel], streams)
+        engine._stream_stats_cache = {
+            sid: {"stream_name": s["name"]} for sid, s in streams.items()
+        }
+        rule = _rule(_config(pin_master_stream_first=True),
+                     sort_field="stream_name", sort_order="asc")
+
+        _reorder(engine, rule, stream_m3u_map={})
+
+        client.update_channel.assert_awaited_once_with(
+            100, {"streams": [MASTER_SID, SEC_HIGH, 5001]},
+        )
+
     def test_already_sorted_combined_list_is_skipped(self):
         channel = _channel([MASTER_SID, SEC_HIGH, SEC_MID])
         engine, client = _engine([channel])
