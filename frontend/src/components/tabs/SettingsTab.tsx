@@ -2057,30 +2057,6 @@ export function SettingsTab({ onSaved, onThemeChange, channelProfiles = [], onPr
     notifications.error(`Invalid regex: ${pattern}`, 'Invalid Pattern');
   };
 
-  const handleAddStreamExcludePattern = (pattern: string) => {
-    if (!digestSettings || !pattern.trim()) return;
-    const trimmed = pattern.trim();
-    if (digestSettings.exclude_stream_patterns.includes(trimmed)) return;
-    try {
-      new RegExp(trimmed);
-    } catch {
-      notifications.error(`Invalid regex: ${trimmed}`, 'Invalid Pattern');
-      return;
-    }
-    setDigestSettings({
-      ...digestSettings,
-      exclude_stream_patterns: [...digestSettings.exclude_stream_patterns, trimmed],
-    });
-  };
-
-  const handleRemoveStreamExcludePattern = (pattern: string) => {
-    if (!digestSettings) return;
-    setDigestSettings({
-      ...digestSettings,
-      exclude_stream_patterns: digestSettings.exclude_stream_patterns.filter(p => p !== pattern),
-    });
-  };
-
   const handleRestart = async () => {
     setRestarting(true);
     try {
@@ -3461,10 +3437,10 @@ export function SettingsTab({ onSaved, onThemeChange, channelProfiles = [], onPr
                   <span>Deprioritize Stalled Streams</span>
                 </label>
                 <p className="form-hint">
-                  Off by default. In Priority mode, move streams whose delivery stalled during the probe&apos;s
+                  Off by default. In Priority mode, move streams whose delivery stopped during the probe&apos;s
                   bitrate sample below working streams when Deprioritize Failed Streams is enabled; by default
-                  they sort below failed streams too. A slow connection on ECM&apos;s side can also look like a
-                  stall. In Points mode, use an explicit Stalled rule instead.
+                  they sort below failed streams too. Slow delivery is not a stall, but a dropout on
+                  ECM&apos;s own connection can look like one. In Points mode, use an explicit Stalled rule instead.
                 </p>
               </div>
 
@@ -3782,7 +3758,6 @@ export function SettingsTab({ onSaved, onThemeChange, channelProfiles = [], onPr
 
   // State for new email input in digest settings
   const [newDigestEmail, setNewDigestEmail] = useState('');
-  const [newStreamExcludePattern, setNewStreamExcludePattern] = useState('');
 
   // Handle SMTP test
   const handleTestSmtp = async () => {
@@ -4980,58 +4955,17 @@ export function SettingsTab({ onSaved, onThemeChange, channelProfiles = [], onPr
                 groupPicker={{ accountNames: digestGroupAccountNames }}
               />
 
-              <div className="form-group-vertical">
-                <label>Stream Exclude Patterns</label>
-                <span className="form-description">
-                  Regex patterns to exclude individual streams from the digest. Matching stream names will be omitted from added/removed lists. Case-insensitive.
-                </span>
-                <div className="email-recipients-list">
-                  {digestSettings.exclude_stream_patterns.length === 0 ? (
-                    <span className="empty-inline">No exclude patterns configured</span>
-                  ) : (
-                    digestSettings.exclude_stream_patterns.map((pattern) => (
-                      <span key={pattern} className="email-recipient-tag">
-                        <code>{pattern}</code>
-                        <button
-                          className="remove-btn"
-                          onClick={() => handleRemoveStreamExcludePattern(pattern)}
-                          title="Remove pattern"
-                          aria-label="Remove pattern"
-                        >
-                          <span className="material-icons" aria-hidden="true">close</span>
-                        </button>
-                      </span>
-                    ))
-                  )}
-                </div>
-                <div className="add-email-row">
-                  <input
-                    type="text"
-                    placeholder="e.g. PPV.* or League Pass"
-                    value={newStreamExcludePattern}
-                    onChange={(e) => setNewStreamExcludePattern(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' && newStreamExcludePattern.trim()) {
-                        handleAddStreamExcludePattern(newStreamExcludePattern);
-                        setNewStreamExcludePattern('');
-                      }
-                    }}
-                  />
-                  <button
-                    className="btn-secondary"
-                    onClick={() => {
-                      if (newStreamExcludePattern.trim()) {
-                        handleAddStreamExcludePattern(newStreamExcludePattern);
-                        setNewStreamExcludePattern('');
-                      }
-                    }}
-                    disabled={!newStreamExcludePattern.trim()}
-                  >
-                    <span className="material-icons">add</span>
-                    Add
-                  </button>
-                </div>
-              </div>
+              <DigestPatternList
+                label="Stream Exclude Patterns"
+                description="Regex patterns to exclude individual streams from the digest. Matching stream names will be omitted from added/removed lists. Case-insensitive."
+                patterns={digestSettings.exclude_stream_patterns}
+                onChange={(patterns) => handleDigestSettingChange('exclude_stream_patterns', patterns)}
+                onInvalid={handleInvalidDigestPattern}
+                addLabel="Add stream exclude pattern"
+                removeLabel="Remove stream exclude pattern"
+                emptyText="No exclude patterns configured"
+                placeholder="e.g. PPV.* or League Pass"
+              />
             </div>
           </div>
 

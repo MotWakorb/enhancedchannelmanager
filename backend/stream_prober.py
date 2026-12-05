@@ -305,19 +305,69 @@ BITRATE_SAMPLE_DURATION = 8  # seconds to sample stream for bitrate measurement
 # configured sample, if shorter). The reporter found 3 s of media within 8% of
 # truth on 9 of 10 streams but -51% on the tenth.
 MIN_BITRATE_MEDIA_SECONDS = 5.0
-# GH-1056: a TS bitrate sample is "stalled" when, at some point during it, a
-# player that started at the first byte would have run out of media: the wall
-# seconds since the first byte exceed the media seconds delivered by at least
-# STALL_DEFICIT_SECONDS (allowance for a player's start-up buffer and a slow
-# first GOP), AND the media delivered is under STALL_REALTIME_FRACTION of
-# those wall seconds (so a stream that keeps up at, say, 60% of real time is
-# slow, not stalled). Both are conservative on purpose: a short slow start, a
-# steady stream a little under real time, and a provider that bursts and then
-# sends large chunks several seconds apart (it stays ahead of playback) are
-# never flagged. Only measured while the sample runs, so a burst carrying
-# more media than the sample's wall-clock budget cannot be caught.
-STALL_DEFICIT_SECONDS = 3.0
-STALL_REALTIME_FRACTION = 0.5
+# Bead 0m06f.6.4: the sample stops once its whole-GOP span (keyframe to
+# keyframe, as TsMediaBitrateEstimator.window_seconds measures it) covers the
+# sample duration, the issue's ">= 10 s of complete GOPs". A live join lands
+# mid-GOP, so stopping at the raw span measured less than that. At most
+# this much media beyond the duration is read to get there (a long GOP), and
+# the wall-clock deadline still applies.
+BITRATE_ALIGN_EXTRA_SECONDS = 5.0
+
+# GH-1056, bead q8gcm: a TS bitrate sample is "stalled" when, for at least
+# STALL_SILENCE_SECONDS, no bytes arrived AND a player that started at the
+# first video data would have had nothing left to show (it had played every
+# second of video received; see TsMediaBitrateEstimator.playback_seconds).
+# That is the reporter's "burst, then nothing". It is a silence rule, not a
+# throughput rule (the 0.18.2-0152 rule was "3 s behind and under 50% of real
+# time"), so ECM-side slowness does not trip it:
+#
+# * Slow but continuous delivery (overlapping parallel probes, 4K over a
+#   constrained line or VPN) never goes silent, however far behind it falls.
+# * Reads are unbuffered (BITRATE_READ_SIZE), so a low-bitrate stream is not
+#   held back until a 64 KiB buffer fills: at 130 kbps that took 4 s.
+# * Time the event loop was blocked (LoopLagWatch) is not counted as silence:
+#   the bytes were in the socket buffer, ECM just was not reading. A
+#   settings save may block the loop for up to 5 s (config.py), longer than
+#   the threshold.
+# * A provider that bursts and then sends large chunks several seconds apart
+#   keeps a player ahead of each gap, so it is never flagged.
+#
+# Silence means no VIDEO bytes (review M3): null packets, repeated PAT/PMT
+# or audio alone keep a connection busy without giving a player anything to
+# show, as from a restreamer whose upstream died or an encoder whose picture
+# froze while its audio runs on. Video on any PID counts (a PMT change or
+# a remux can move it mid-sample); after such a move the sample is never
+# judged slow, since the measured PID's playback time stops advancing.
+#
+# The approximations all err toward not flagging, on purpose while
+# Deprioritize Stalled Streams is off by default: a frame is held up to
+# 10 s (PLAYBACK_HOLD_TICKS), the last frame is credited one more frame
+# step, all loop lag since the last video counts against the silence, and
+# a stream that sends one frame and then nothing is never judged.
+#
+# Why 3 s: a player freezes for the whole dry part of the silence, and 3 s
+# also covers a player that buffers less than 3 s before it starts (VLC's
+# default network cache is 1 s), the start-up allowance the 0152 rule used. The
+# reporter's stream B (3 s of media in a burst 1.6 s after connecting, then
+# nothing) is dry for about 5.4 s of the shortest sample setting (10 s), so it
+# is still caught with room for a slower connect. Only measured while the
+# sample runs; never for HLS, a body without MPEG-TS timestamps, or after the
+# timestamps fragment (TsMediaBitrateEstimator.timed).
+STALL_SILENCE_SECONDS = 3.0
+# Bead q8gcm review M1: a short TS sample whose video, by the end of the
+# sample, covers under SLOW_REALTIME_FRACTION of the wall seconds since the
+# first video data, at least SLOW_DEFICIT_SECONDS behind, is "slow". It is
+# the 0152 stall test, kept for one job only: a short sample from such a
+# provider stores no bitrate (it ranks unmeasured, as it did in 0157). It
+# never sets the stall flag; that needs silence.
+SLOW_DEFICIT_SECONDS = 3.0
+SLOW_REALTIME_FRACTION = 0.5
+# Unbuffered reads for the bitrate sample: httpx's ``aiter_bytes(None)``
+# yields each network read as it arrives (httpcore reads at most 64 KiB),
+# where a chunk size makes it wait until that many bytes have arrived.
+BITRATE_READ_SIZE = None
+# How often LoopLagWatch checks that the event loop is running.
+LOOP_WATCH_INTERVAL_SECONDS = 0.1
 # GH-1056 review L2: "burst evidence" in a bitrate sample. At some point the
 # media received was at least BURST_REALTIME_FACTOR times the wall seconds
 # since the first video data, once at least BURST_MIN_MEDIA_SECONDS of media
@@ -333,6 +383,19 @@ MIN_THROUGHPUT_WINDOW_SECONDS = 0.5
 # A server that stalls mid-chunk is cut off this long after that deadline, in
 # real time, matching the TS read-timeout slack.
 HLS_DEADLINE_GRACE_SECONDS = 5.0
+
+
+def _sample_has_enough_media(estimator: TsMediaBitrateEstimator, target: float) -> bool:
+    """True once a bitrate sample may stop reading: ``target`` seconds of whole
+    GOPs, or ``BITRATE_ALIGN_EXTRA_SECONDS`` more media than that (bead 0m06f.6.4)."""
+    media_seconds = estimator.media_seconds
+    if media_seconds < target:
+        return False
+    return (
+        media_seconds >= target + BITRATE_ALIGN_EXTRA_SECONDS
+        or estimator.window_seconds >= target
+    )
+
 
 # Restrict ffprobe/ffmpeg to safe network protocols only — blocks file://, data://,
 # concat:, subfile:, etc. URLs fed to these invocations come from Dispatcharr stream
@@ -716,6 +779,40 @@ def _priority_deprioritized_streams(
     return deprioritized
 
 
+class LoopLagWatch:
+    """How long the event loop was blocked while a bitrate sample ran (bead q8gcm).
+
+    A timer asks to run every ``interval`` seconds; however much later than
+    that it actually runs, the loop was busy elsewhere and could not have
+    read the stream either. ``lagged()`` is the total so far, in the loop's
+    own (monotonic) seconds, including a block still in progress. The stall
+    check subtracts it from a silence, so ECM's own stalls are not blamed on
+    the provider.
+    """
+
+    def __init__(self, interval: float = LOOP_WATCH_INTERVAL_SECONDS) -> None:
+        self._loop = asyncio.get_running_loop()
+        self._interval = interval
+        self._lagged = 0.0
+        self._last = self._loop.time()
+        self._handle = self._loop.call_later(interval, self._tick)
+
+    def _overdue(self, now: float) -> float:
+        return max(0.0, now - self._last - self._interval)
+
+    def _tick(self) -> None:
+        now = self._loop.time()
+        self._lagged += self._overdue(now)
+        self._last = now
+        self._handle = self._loop.call_later(self._interval, self._tick)
+
+    def lagged(self) -> float:
+        return self._lagged + self._overdue(self._loop.time())
+
+    def close(self) -> None:
+        self._handle.cancel()
+
+
 class StreamProber:
     """
     Background service that probes streams using ffprobe.
@@ -772,6 +869,9 @@ class StreamProber:
         # provider that stops sending is cut off on time (GH-1056). Tests
         # substitute a version that advances their fake clock.
         self._bitrate_wait_for = asyncio.wait_for
+        # Measures event-loop blocking during a bitrate sample so it is not
+        # read as provider silence (bead q8gcm). Tests substitute a fake.
+        self._bitrate_loop_watch: Callable[[], LoopLagWatch] = LoopLagWatch
         self.parallel_probing_enabled = parallel_probing_enabled
         self.max_concurrent_probes = max(1, min(16, max_concurrent_probes))  # Clamp to 1-16
         self.profile_distribution_strategy = profile_distribution_strategy
@@ -2723,7 +2823,8 @@ class StreamProber:
         GH-1029: the bitrate is MPEG-TS bytes over the media time (video DTS
         span) they carry, so a provider's connect burst or slow start cannot
         move it (see ``media_bitrate``). The connection closes as soon as
-        ``bitrate_sample_duration`` seconds of media have arrived, and never
+        ``bitrate_sample_duration`` seconds of whole GOPs have arrived
+        (``_sample_has_enough_media``), and never
         later than ``bitrate_sample_duration`` wall seconds after the request
         started; a bursting provider is released early, a slow one is cut off
         on time with whatever media arrived. Wall-clock delivery rate is kept
@@ -2732,7 +2833,8 @@ class StreamProber:
         GH-1056: the deadline also bounds the wait for each chunk, so a
         provider that bursts and then goes silent is cut off at the deadline
         rather than at the HTTP read timeout. The sample is ``stalled`` when
-        delivery fell behind playback (``STALL_DEFICIT_SECONDS``), and
+        no bytes arrived for ``STALL_SILENCE_SECONDS`` while a player would
+        have had nothing left to show (bead q8gcm), and
         ``short_media`` when it timed an MPEG-TS stream but carried less than
         ``MIN_BITRATE_MEDIA_SECONDS`` of media.
 
@@ -2742,6 +2844,7 @@ class StreamProber:
         Returns None if the request fails; otherwise a sample whose media
         fields are None when the bytes carried no usable MPEG-TS timestamps.
         """
+        watch: LoopLagWatch | None = None
         try:
             logger.debug("[STREAM-PROBE] Starting bitrate measurement for %ss...", self.bitrate_sample_duration)
 
@@ -2755,24 +2858,37 @@ class StreamProber:
             playlist: bytearray | None = bytearray()
             playlist_url = url
             body_complete = False
-            # GH-1056 stall evidence: when the first video timestamp arrived,
-            # and whether delivery has fallen behind playback (see
-            # STALL_DEFICIT_SECONDS).
+            # GH-1056 stall evidence (bead q8gcm): when the first video
+            # timestamp arrived, when video bytes last arrived, how much loop
+            # lag had accrued by then, and whether a silence left a player
+            # with nothing to show for STALL_SILENCE_SECONDS.
             timed_at: float | None = None
+            lag_at_timed = 0.0
+            last_video_at: float | None = None
+            lag_at_last_video = 0.0
+            video_bytes_seen = 0
             stalled = False
             burst = False
+            watch = self._bitrate_loop_watch()
 
-            def note_delivery(now: float) -> None:
-                """Check, at wall time ``now``, the media delivered so far against playback."""
+            def note_silence(now: float) -> None:
+                """Check the silence since video bytes last arrived, ending at wall time ``now``.
+
+                Runs before the bytes that end it are fed: what a player had
+                during the silence is what arrived before it.
+                """
                 nonlocal stalled
-                if timed_at is None or not estimator.timed:
+                if timed_at is None or last_video_at is None or not estimator.timed:
                     return
-                elapsed = now - timed_at
-                media_seconds = estimator.media_seconds
-                if (
-                    elapsed - media_seconds >= STALL_DEFICIT_SECONDS
-                    and media_seconds < STALL_REALTIME_FRACTION * elapsed
-                ):
+                playback = estimator.playback_seconds
+                if playback <= 0:
+                    return  # one frame so far: how long it is shown is unknown
+                # The player has shown everything received from this moment.
+                dry_from = max(last_video_at, timed_at + playback)
+                # All loop lag since the last video, even lag before the
+                # player ran dry: this errs toward not flagging.
+                busy = watch.lagged() - lag_at_last_video
+                if now - dry_from - busy >= STALL_SILENCE_SECONDS:
                     stalled = True
 
             def note_burst(now: float) -> None:
@@ -2802,7 +2918,7 @@ class StreamProber:
                 response.raise_for_status()
                 playlist_url = _served_url(response, url)
 
-                chunks = response.aiter_bytes(chunk_size=65536).__aiter__()  # 64KB chunks
+                chunks = response.aiter_bytes(chunk_size=BITRATE_READ_SIZE).__aiter__()
                 while True:
                     remaining = deadline - clock()
                     if remaining <= 0:
@@ -2820,18 +2936,38 @@ class StreamProber:
                     now = clock()
                     if first_byte_at is None:
                         first_byte_at = now
-                    note_delivery(now)
+                    note_silence(now)
                     bytes_received += len(chunk)
                     estimator.feed(chunk)
                     if timed_at is None and estimator.timed:
                         timed_at = now
+                        lag_at_timed = watch.lagged()
+                    if estimator.video_activity_bytes > video_bytes_seen:
+                        # Only video ends a silence (review M3), on any PID:
+                        # video that moved to a new PID still arrives.
+                        video_bytes_seen = estimator.video_activity_bytes
+                        last_video_at = now
+                        lag_at_last_video = watch.lagged()
                     note_burst(now)
                     playlist = _keep_playlist_bytes(playlist, chunk)
-                    if estimator.media_seconds >= self.bitrate_sample_duration:
+                    if _sample_has_enough_media(estimator, self.bitrate_sample_duration):
                         break
 
             finished = clock()
-            note_delivery(finished)
+            note_silence(finished)
+            slow = False
+            # After a video PID change the measured PID's playback time
+            # stops advancing, so delivery speed is unknown: never slow.
+            if timed_at is not None and estimator.timed and not estimator.video_pid_changed:
+                # Review M1: delivery rate for the bitrate-storage decision
+                # only; ECM's own loop lag is not the provider's slowness.
+                elapsed = finished - timed_at - (watch.lagged() - lag_at_timed)
+                playback = estimator.playback_seconds
+                slow = (
+                    elapsed - playback >= SLOW_DEFICIT_SECONDS
+                    and playback < SLOW_REALTIME_FRACTION * elapsed
+                )
+            watch.close()  # the HLS segment reads below are not timed for stalls
             min_media_seconds = min(MIN_BITRATE_MEDIA_SECONDS, self.bitrate_sample_duration)
             media = estimator.result(min_media_seconds=min_media_seconds)
             throughput = None
@@ -2849,11 +2985,13 @@ class StreamProber:
                 ),
                 stalled=stalled,
                 burst=burst,
+                slow=slow,
             )
             if stalled:
                 logger.warning(
-                    "[STREAM-PROBE] Bitrate sample stalled: %.2fs of media in %.2fs since the "
-                    "first video data", estimator.media_seconds, finished - timed_at,
+                    "[STREAM-PROBE] Bitrate sample stalled: no data for %.1fs or more with "
+                    "%.2fs of video received in %.2fs since the first video data",
+                    STALL_SILENCE_SECONDS, estimator.playback_seconds, finished - timed_at,
                 )
             if (
                 media is None
@@ -2905,6 +3043,9 @@ class StreamProber:
                     type(e).__name__,
                 )
             return None
+        finally:
+            if watch is not None:
+                watch.close()
 
     @staticmethod
     def _bitrate_request(url: str, *, headers: dict, timeout: httpx.Timeout):
@@ -2955,7 +3096,8 @@ class StreamProber:
 
         Bounds: at most ``hls_playlist.MAX_SAMPLE_SEGMENTS`` segments and
         ``hls_playlist.MAX_SAMPLE_BYTES`` segment bytes; stops between chunks
-        once ``bitrate_sample_duration`` seconds of media arrived or at
+        once ``bitrate_sample_duration`` seconds of whole GOPs arrived
+        (``_sample_has_enough_media``) or at
         ``deadline`` (the TS sample's deadline); a stalled server is cut off
         ``HLS_DEADLINE_GRACE_SECONDS`` after it. Task cancellation propagates
         and closes the open segment.
@@ -2978,7 +3120,7 @@ class StreamProber:
 
         def done(now: float) -> bool:
             return (
-                estimator.media_seconds >= target
+                _sample_has_enough_media(estimator, target)
                 or now >= deadline
                 or segment_bytes >= hls_playlist.MAX_SAMPLE_BYTES
             )
@@ -3256,14 +3398,17 @@ class StreamProber:
                     stats.video_bitrate, stats.bitrate,
                     stats.download_throughput_bps, stats.bitrate_media_seconds,
                 )
-            # GH-1056 review L2: a short sample with neither a burst nor a
-            # stall (a healthy stream that connected slowly) says nothing new
-            # about the bitrate either: keep a prior media-time measurement.
-            # The new sample's delivery rate is still recorded.
+            # GH-1056 review L2: a short sample with no burst, stall or slow
+            # delivery (a healthy stream that connected slowly) says nothing
+            # new about the bitrate either: keep a prior media-time
+            # measurement. The new sample's delivery rate is still recorded.
+            # Bead q8gcm review M1: slow delivery (under half real time) is
+            # suspect too, so a slow provider stays unmeasured; it does not
+            # set is_stalled.
             suspect_short = (
                 measured_bitrate is not None
                 and measured_bitrate.short_media
-                and (measured_bitrate.stalled or measured_bitrate.burst)
+                and (measured_bitrate.stalled or measured_bitrate.burst or measured_bitrate.slow)
             )
             kept_after_short_sample = None
             if (
@@ -3313,10 +3458,11 @@ class StreamProber:
                 stats.is_stalled = measured_bitrate.stalled
                 if suspect_short:
                     # GH-1056: the sample timed this MPEG-TS stream, found
-                    # less media than a measurement needs, and saw a burst or
-                    # a stall. ffprobe read that same burst, so its metadata
-                    # figure is not stored, and neither is an older
-                    # measurement: the stream is unmeasured for ranking.
+                    # less media than a measurement needs, and saw a burst, a
+                    # stall or slow delivery. ffprobe read that same start of
+                    # the stream, so its metadata figure is not stored, and
+                    # neither is an older measurement: the stream is
+                    # unmeasured for ranking.
                     stats.video_bitrate = None
                     stats.bitrate = None
                 if measured_bitrate.video_bps is not None:
@@ -3344,7 +3490,7 @@ class StreamProber:
                  stats.bitrate_media_seconds) = kept_after_short_sample
                 logger.info(
                     "[STREAM-PROBE] Bitrate sample for stream %s was too short to measure "
-                    "(no burst, no stall); keeping the previous media-time measurement",
+                    "(no burst, stall or slow delivery); keeping the previous media-time measurement",
                     stream_id,
                 )
 

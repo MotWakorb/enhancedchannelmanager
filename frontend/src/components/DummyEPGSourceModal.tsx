@@ -209,7 +209,8 @@ const CollapsibleSection = memo(function CollapsibleSection({ title, isOpen, onT
 });
 
 export const DummyEPGSourceModal = memo(function DummyEPGSourceModal({ isOpen, source, onClose, onSave }: DummyEPGSourceModalProps) {
-  const { titleId, containerRef } = useOwnedDialog(isOpen);
+  const nameInputRef = useRef<HTMLInputElement>(null);
+  const { titleId, containerRef } = useOwnedDialog(isOpen, nameInputRef);
   // Basic Info
   const [name, setName] = useState('');
   const [isActive, setIsActive] = useState(true);
@@ -606,11 +607,11 @@ export const DummyEPGSourceModal = memo(function DummyEPGSourceModal({ isOpen, s
               <label htmlFor="name">Name <span className="modal-required">*</span></label>
               <input
                 id="name"
+                ref={nameInputRef}
                 type="text"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 placeholder="NCAA Football EPG"
-                autoFocus
               />
             </div>
 

@@ -742,11 +742,12 @@ class DispatcharrSettings(BaseModel):
     # is True (if the master toggle is False, nothing is deprioritized).
     deprioritize_black_screen: bool = True
     deprioritize_low_fps: bool = True
-    # GH-1056: streams whose probe bitrate sample stalled (a burst, then too
-    # little media to keep a player going). Off by default: the stall rule is
-    # throughput-based, so ECM-side slowness (parallel probes, a saturated
-    # link, a blocked event loop) can flag a healthy stream, and "stalled"
-    # sits last in the default order, below failed streams.
+    # GH-1056: streams whose probe bitrate sample stalled (a burst, then
+    # silence a player would have frozen on). Off by default. Since bead
+    # q8gcm the rule needs 3 s of silence, so slow delivery and a blocked
+    # event loop no longer trip it, but a dropout on ECM's own link still
+    # looks like provider silence, and "stalled" sits last in the default
+    # order, below failed streams.
     deprioritize_stalled: bool = False
     # Order of deprioritized stream categories (first = sorted higher among deprioritized)
     # Valid values: "failed", "black_screen", "low_fps", "low_bitrate", "unstable", "stalled"

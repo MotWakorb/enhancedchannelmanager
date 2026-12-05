@@ -82,6 +82,7 @@ class Origin:
                         response=httpx.Response(resource["status"], request=request))
 
             async def aiter_bytes(self, chunk_size=65536):
+                chunk_size = chunk_size or 65536  # unbuffered: one 64 KiB network read
                 data = resource["data"]
                 for index, offset in enumerate(range(0, len(data), chunk_size)):
                     if resource["stall_after_chunks"] is not None and index >= resource["stall_after_chunks"]:
@@ -171,6 +172,22 @@ async def test_media_playlist_is_measured_from_segments_in_media_time(prober, or
     assert origin.opened == origin.closed
     # Every fetch, playlist and segment alike, carries the probe's outbound policy.
     assert origin.policies and all(p is PROBE_SCHEME_DOWNGRADE for p in origin.policies)
+
+
+@pytest.mark.asyncio
+async def test_segments_are_read_until_whole_gops_cover_the_duration(prober, origin):
+    """Bead 0m06f.6.4: a 3 s GOP in 6 s segments has keyframes at 0, 3, 6, 9
+    and 12 s of the sample. Stopping at 10 s of raw media measured the 9 s of
+    whole GOPs up to the keyframe at 9 s; the sample now reads into the next
+    segment for the keyframe at 12 s, so the whole GOPs cover the duration."""
+    url = publish(origin, EDGE, cbr_segments(gop_seconds=3.0))
+
+    sample = await prober._measure_stream_bitrate(url, user_agent="VLC")
+
+    assert sample.media_seconds >= SAMPLE_SECONDS
+    assert sample.video_bps == pytest.approx(4_000_000, rel=0.01)
+    assert segment_requests(origin) == [EDGE + "seg7.ts", EDGE + "seg8.ts", EDGE + "seg9.ts"]
+    assert origin.max_open == 1
 
 
 @pytest.mark.asyncio
@@ -398,6 +415,9 @@ async def test_stalled_segment_is_bounded_in_real_time(prober, origin, monkeypat
     sample = await asyncio.wait_for(prober._measure_stream_bitrate(url, user_agent="VLC"), timeout=5)
 
     assert sample is not None and sample.video_bps is None
+    # Stall detection is MPEG-TS only: an HLS segment's silence is not timed
+    # against playback (GH-1056, unchanged by bead q8gcm).
+    assert sample.stalled is False
     assert origin.opened == origin.closed
 
 

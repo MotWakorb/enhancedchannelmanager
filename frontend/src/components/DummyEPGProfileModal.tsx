@@ -126,7 +126,8 @@ export const DummyEPGProfileModal = memo(function DummyEPGProfileModal({
   onSave,
   importData,
 }: DummyEPGProfileModalProps) {
-  const { titleId, containerRef } = useOwnedDialog(isOpen);
+  const nameInputRef = useRef<HTMLInputElement>(null);
+  const { titleId, containerRef } = useOwnedDialog(isOpen, nameInputRef);
   // Basic Info
   const [name, setName] = useState('');
   const [enabled, setEnabled] = useState(true);
@@ -524,11 +525,11 @@ export const DummyEPGProfileModal = memo(function DummyEPGProfileModal({
               <label htmlFor="depName">Name <span className="modal-required">*</span></label>
               <input
                 id="depName"
+                ref={nameInputRef}
                 type="text"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 placeholder="My Sports EPG"
-                autoFocus
               />
             </div>
 
