@@ -171,6 +171,9 @@ describe('App: dropping a staged renumbering on take-theirs', () => {
     await enterEditMode();
     vi.mocked(api.getChannels).mockResolvedValue(page([{ ...ESPN, channel_number: 12 }]));
     act(() => props().onStageUpdateChannel(ESPN.id, { channel_number: 50 }, 'Renumber ESPN'));
+    // A second, unrelated change: it survives the drop, so the re-Apply has
+    // something to send and `bulkCommit` proves the re-Apply ran.
+    act(() => props().onStageUpdateChannel(ESPN.id, { tvg_id: 'espn2.us' }, 'Change ESPN guide id'));
 
     fireEvent.click(screen.getByTitle('Apply changes'));
     fireEvent.click(await screen.findByRole('button', { name: 'Apply' }));
@@ -180,6 +183,14 @@ describe('App: dropping a staged renumbering on take-theirs', () => {
     await waitFor(() => expect(alert).toHaveBeenCalledWith(
       expect.stringMatching(/^1 staged change was dropped so the server's channel numbers could be kept/),
     ));
+    expect(alert).toHaveBeenCalledTimes(1);
+    // The re-Apply still runs after the notice, with the surviving change only.
+    await waitFor(() => expect(api.bulkCommit).toHaveBeenCalledTimes(1));
+    expect(alert.mock.invocationCallOrder[0])
+      .toBeLessThan(vi.mocked(api.bulkCommit).mock.invocationCallOrder[0]);
+    const sent = vi.mocked(api.bulkCommit).mock.calls[0][0].operations;
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toMatchObject({ data: { tvg_id: 'espn2.us' } });
     const pill = screen.getByText(/ECM service status/).closest('.service-status');
     expect(pill).toHaveClass('service-status-online');
     expect(pill).not.toHaveTextContent(/Offline/);
