@@ -5971,7 +5971,10 @@ async def _build_event_sync_matching_section(client) -> dict:
     isolated — one rule's fetch/resolve failure records an ``error`` on that
     rule's entry and never aborts the bundle.
     """
-    from channel_pipeline_schema import validate_event_sync_config
+    from channel_pipeline_schema import (
+        effective_pin_master_stream_first,
+        validate_event_sync_config,
+    )
     from models import ChannelPipelineRule
     from services.event_sync_preflight import (
         build_event_sync_master_rule_lookup,
@@ -6150,6 +6153,12 @@ async def _build_event_sync_matching_section(client) -> dict:
                         "demote_stale_dateless", True),
                     "parse_master_from_stream": config.get(
                         "parse_master_from_stream", False),
+                    # bead g73sm: effective value (an absent key follows
+                    # parse_master_from_stream) and whether it was set.
+                    "pin_master_stream_first":
+                        effective_pin_master_stream_first(config),
+                    "pin_master_stream_first_explicit": isinstance(
+                        config.get("pin_master_stream_first"), bool),
                     "include_master_group_streams": config.get(
                         "include_master_group_streams", False),
                     # bead yjchp: the refresh-trigger opt-in — without it an

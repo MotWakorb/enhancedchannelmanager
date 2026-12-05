@@ -104,6 +104,27 @@ def resolve_effective_master_group_id(
     return source_to_target.get(master_group_id, master_group_id)
 
 
+def resolve_master_stream_group_ids(
+    all_settings: dict, master_group_id: int
+) -> set[int]:
+    """M3U group ids the master channels' auto-sync streams can carry.
+
+    The inverse view of :func:`resolve_effective_master_group_id`: an
+    override never rewrites a STREAM's group, so when the configured master
+    is an override TARGET the auto-sync streams still sit in the override
+    SOURCE group(s). Returns the raw ``master_group_id`` plus every source
+    group whose override points at it. Used to identify a master channel's
+    own auto-sync stream (bead g73sm).
+    """
+    _target_to_source, source_to_target = _build_override_maps(all_settings)
+    group_ids = {master_group_id}
+    group_ids.update(
+        source for source, target in source_to_target.items()
+        if target == master_group_id
+    )
+    return group_ids
+
+
 def _failure(
     *, group_id: int, role: str, check: str, expected: str, got: str,
     message: str, conflicting_rule: str | None = None,

@@ -135,6 +135,15 @@ export interface EventSyncConfig {
    */
   parse_master_from_stream?: boolean;
   /**
+   * bead g73sm (GH #1156): when the rule's stream sort runs, keep each master
+   * channel's Dispatcharr auto-sync stream at position 1 and sort only the
+   * attached secondaries below it. ABSENT means "follow
+   * parse_master_from_stream" (on when it is on); an explicit boolean always
+   * wins. The backend never default-fills it, and the editor only emits it
+   * once the operator sets it.
+   */
+  pin_master_stream_first?: boolean;
+  /**
    * bead ti939.4.1: opt-in promotion of unmatched secondary-only events to
    * ECM-managed channels — the ONE sanctioned exception to "ECM never
    * creates channels". Backend default false; ABSENT means the feature is

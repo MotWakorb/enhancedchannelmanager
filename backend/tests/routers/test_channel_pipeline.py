@@ -4330,6 +4330,11 @@ class TestDebugBundleEventSyncMatching:
         # bead yjchp: the refresh-trigger opt-in is exported — "why didn't
         # this rule fire on refresh" is diagnosable from the bundle alone.
         assert controls["auto_run"] is False
+        # bead g73sm: the EFFECTIVE master-stream pin (absent key follows
+        # parse_master_from_stream, off in this fixture) plus whether it
+        # was set explicitly.
+        assert controls["pin_master_stream_first"] is False
+        assert controls["pin_master_stream_first_explicit"] is False
 
         # bead yjchp: per-rule pre-flight status (the unattended run gates
         # on exactly this check). The fixture settings are all correct.
