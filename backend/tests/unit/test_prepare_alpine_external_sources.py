@@ -109,6 +109,17 @@ def test_current_openssl_route_is_the_recipe_declared_release_not_a_version_subs
     }
 
 
+def test_current_xz_route_is_the_recipe_declared_archive_not_a_version_substitution(producer):
+    # No Alpine distfiles branch (edge, v3.15-v3.25) carries 5.8.5, so the
+    # URL is the APKBUILD source= URL and the digest is the aports 5504df8c
+    # sha512sums row.
+    route = producer.UPSTREAM_ROUTES[("xz", "xz-5.8.5.tar.gz")]
+    assert route == {
+        "sha512": "7b1f6439cf69fac45cc5a70e038a6794eb0cbcbe00717e33da93ba20d01d01339d237dd3a8a6d683ffe111566a4d3d977ba2099ca4c76e7e861651b860252481",
+        "url": "https://github.com/tukaani-project/xz/archive/refs/tags/v5.8.5/xz-5.8.5.tar.gz",
+    }
+
+
 def test_wrong_source_bytes_never_try_an_alternate_url(producer, tmp_path, monkeypatch):
     calls = []
 
