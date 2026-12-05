@@ -3267,9 +3267,18 @@ export function StreamsPane({
                     <span className="expand-icon">{profilesExpanded ? '▼︎' : '▶︎'}</span>
                     <span className="collapsible-title">Channel Profiles</span>
                     <span className="collapsible-summary">
-                      {bulkCreateSelectedProfiles.size === 0
-                        ? 'None selected'
-                        : `${bulkCreateSelectedProfiles.size} profile${bulkCreateSelectedProfiles.size !== 1 ? 's' : ''} selected`}
+                      {/* With no defaults configured, an empty picker means two
+                          different things, so the summary names which one is in
+                          force: untouched leaves visibility to Dispatcharr, and
+                          cleared hides the channel from every profile
+                          (bead enhancedchannelmanager-xvame). */}
+                      {bulkCreateSelectedProfiles.size > 0
+                        ? `${bulkCreateSelectedProfiles.size} profile${bulkCreateSelectedProfiles.size !== 1 ? 's' : ''} selected`
+                        : channelDefaults?.defaultChannelProfileIds?.length
+                          ? 'None selected'
+                          : bulkCreateProfilesTouched
+                            ? 'None (hidden from all profiles)'
+                            : 'Dispatcharr default'}
                     </span>
                   </div>
 

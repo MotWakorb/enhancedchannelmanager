@@ -327,4 +327,156 @@ describe('App create dialogs honor the profile picker', () => {
       expect(savedIntents()).toEqual([expect.objectContaining({ channelId: CREATED_ID, profileIds: intent })]);
     },
   );
+
+  // Bead enhancedchannelmanager-xvame: with NO default profiles configured, an
+  // untouched picker stages no profile intent on either dialog, so Dispatcharr's
+  // own visibility applies. Bulk create used to stage an empty intent here,
+  // which hid the new channel from every profile; manual create never did.
+  // Explicit selections, including an explicit "none", are unchanged.
+  describe('App create dialogs with no default profiles configured', () => {
+    type NoDefaultChoice = 'untouched' | 'explicit' | 'none';
+    // `intent` undefined means no intent is staged at all.
+    const NO_DEFAULT_EXPECTED: Record<NoDefaultChoice, { reachedApp: number[] | undefined; intent: number[] | undefined }> = {
+      untouched: { reachedApp: undefined, intent: undefined },
+      explicit: { reachedApp: [9], intent: [9] },
+      none: { reachedApp: [], intent: [] },
+    };
+
+    async function chooseWithoutDefaults(user: ReturnType<typeof userEvent.setup>, choice: NoDefaultChoice) {
+      if (choice === 'untouched') return;
+      await user.click(screen.getByText('Channel Profiles'));
+      const music = screen.getByRole('checkbox', { name: /Music/ });
+      expect(music).not.toBeChecked();
+      expect(screen.getByRole('checkbox', { name: /Madison/ })).not.toBeChecked();
+      await user.click(music);
+      // An operator who ticks a profile and then clears the picker has
+      // explicitly chosen no profiles.
+      if (choice === 'none') await user.click(screen.getByRole('button', { name: 'Clear selection' }));
+    }
+
+    async function applyAndExpect(intent: number[] | undefined) {
+      fireEvent.click(screen.getByTitle('Apply changes'));
+      fireEvent.click(await screen.findByRole('button', { name: 'Apply' }));
+      await waitFor(() => expect(testState.bulkCommit).toHaveBeenCalledTimes(1));
+      const request = testState.bulkCommit.mock.calls[0][0] as BulkCommitRequest;
+      expect(request.operations.filter(op => op.type === 'createChannel')).toHaveLength(1);
+
+      if (intent === undefined) {
+        // No intent: the commit does not opt into profile recovery, nothing is
+        // retained, and ECM writes no membership, so Dispatcharr's own
+        // visibility stands.
+        expect(request).not.toHaveProperty('profileRecoveryOperator');
+        expect(request).not.toHaveProperty('profileRecoveryDestination');
+        // A clean apply leaves Edit Mode, which is when the commit has settled.
+        await waitFor(() => expect(screen.queryByTitle('Apply changes')).not.toBeInTheDocument());
+        expect(screen.queryByText(/profile assignments unresolved/i)).not.toBeInTheDocument();
+        expect(savedIntents()).toEqual([]);
+        expect(api.bulkUpdateProfileChannels).not.toHaveBeenCalled();
+        expect(api.updateProfileChannel).not.toHaveBeenCalled();
+        return;
+      }
+
+      expect(request).toMatchObject({
+        profileRecoveryOperator: 'local#7', profileRecoveryDestination: profileDestination,
+      });
+      expect(await screen.findByText(/profile assignments unresolved/i)).toBeInTheDocument();
+      expect(savedIntents()).toEqual([
+        expect.objectContaining({ channelId: CREATED_ID, profileIds: intent }),
+      ]);
+    }
+
+    beforeEach(() => {
+      vi.mocked(api.getSettings).mockResolvedValue({
+        configured: true, default_channel_profile_ids: [], profile_recovery_destination: profileDestination,
+        default_normalize_on_create: false,
+        stream_sort_priority: [], stream_sort_enabled: {}, m3u_account_priorities: {},
+      } as unknown as Awaited<ReturnType<typeof api.getSettings>>);
+    });
+
+
+    it.each([
+      ['manual', 'untouched'], ['manual', 'explicit'], ['manual', 'none'],
+      ['bulk', 'untouched'], ['bulk', 'explicit'], ['bulk', 'none'],
+    ] as Array<[Dialog, NoDefaultChoice]>)('%s dialog, %s picker', async (dialog, choice) => {
+      const user = userEvent.setup();
+      await enterEditMode();
+
+      await user.click(screen.getByRole('button', { name: dialog === 'manual' ? 'Open manual create' : 'Open bulk create' }));
+      if (dialog === 'manual') {
+        await user.type(await screen.findByPlaceholderText('Enter channel name'), 'Picker channel');
+      }
+      const number = await screen.findByPlaceholderText('e.g., 100 or 38.1');
+      await user.clear(number);
+      await user.type(number, '100');
+      await chooseWithoutDefaults(user, choice);
+      await user.click(screen.getByRole('button', { name: dialog === 'manual' ? /Create Channel/ : /Create 1 Channel/ }));
+
+      if (dialog === 'manual') {
+        await waitFor(() => expect(testState.manualCalls).toHaveLength(1));
+        expect(testState.manualCalls[0][5]).toEqual(NO_DEFAULT_EXPECTED[choice].reachedApp);
+      } else {
+        await waitFor(() => expect(testState.bulkCalls).toHaveLength(1));
+        expect(testState.bulkCalls[0][15]).toEqual(NO_DEFAULT_EXPECTED[choice].reachedApp);
+      }
+
+      await applyAndExpect(NO_DEFAULT_EXPECTED[choice].intent);
+    });
+
+    it.each([
+      ['manual', undefined, undefined], ['manual', [], []], ['manual', [9], [9]],
+      ['bulk', undefined, undefined], ['bulk', [], []], ['bulk', [9], [9]],
+    ] as Array<[Dialog, number[] | undefined, number[] | undefined]>)(
+      '%s callback resolves profileIds %j to intent %j',
+      async (dialog, profileIds, intent) => {
+        await enterEditMode();
+        await act(async () => {
+          if (dialog === 'manual') {
+            await testState.props!.onCreateChannelManual!('Callback channel', 100, undefined, undefined, false, profileIds);
+          } else {
+            await testState.props!.onBulkCreateFromGroup(
+              STREAMS, 100, null, undefined, undefined, undefined, false, undefined,
+              false, undefined, undefined, undefined, undefined, undefined, undefined,
+              profileIds, false, new ResolvedCreateChannelNames(new Map([[STREAM.name, STREAM.name]]), false),
+            );
+          }
+        });
+        await applyAndExpect(intent);
+      },
+    );
+
+    // The picker's summary is what a screen reader hears, so it has to say
+    // which of the two empty states is in force: untouched leaves visibility
+    // to Dispatcharr, cleared hides the channel from every profile.
+    it.each(['manual', 'bulk'] as Dialog[])('%s dialog summary names both empty states', async (dialog) => {
+      const user = userEvent.setup();
+      await enterEditMode();
+      await user.click(screen.getByRole('button', { name: dialog === 'manual' ? 'Open manual create' : 'Open bulk create' }));
+
+      expect(await screen.findByText('Dispatcharr default')).toBeInTheDocument();
+      expect(screen.queryByText('None selected')).not.toBeInTheDocument();
+
+      await user.click(screen.getByText('Channel Profiles'));
+      await user.click(screen.getByRole('checkbox', { name: /Music/ }));
+      expect(screen.getByText('1 profile selected')).toBeInTheDocument();
+
+      await user.click(screen.getByRole('button', { name: 'Clear selection' }));
+      expect(screen.getByText('None (hidden from all profiles)')).toBeInTheDocument();
+      expect(screen.queryByText('Dispatcharr default')).not.toBeInTheDocument();
+    });
+  });
+
+  // With defaults configured the summary is unchanged: the defaults show as
+  // selected, and a cleared picker still reads "None selected".
+  it.each(['manual', 'bulk'] as Dialog[])('%s dialog summary with defaults configured is unchanged', async (dialog) => {
+    const user = userEvent.setup();
+    await enterEditMode();
+    await user.click(screen.getByRole('button', { name: dialog === 'manual' ? 'Open manual create' : 'Open bulk create' }));
+
+    expect(await screen.findByText('1 profile selected')).toBeInTheDocument();
+    await user.click(screen.getByText('Channel Profiles'));
+    await user.click(screen.getByRole('button', { name: 'Clear selection' }));
+    expect(screen.getByText('None selected')).toBeInTheDocument();
+    expect(screen.queryByText('Dispatcharr default')).not.toBeInTheDocument();
+    expect(screen.queryByText('None (hidden from all profiles)')).not.toBeInTheDocument();
+  });
 });
