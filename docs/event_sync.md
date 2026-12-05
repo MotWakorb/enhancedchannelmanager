@@ -29,10 +29,34 @@ including when no replacement matches.
 
 Only confirmed attachments owned by the current rule's creation identity are
 eligible. The channel UUID and stream account must still agree with the journal.
-The channel must be native auto-created with a known `auto_created_by` account,
-and the stream must belong to a different account. Every same-account stream is
-protected, not merely the first stream. `source_stream`, order and names are
-not native-parent authority. Existing matching criteria still decide staleness.
+The channel must be native auto-created with a known `auto_created_by` account.
+A stream from the `auto_created_by` account is never detached when its group is
+one of the master's native groups (`same_account_protected`):
+
+- the master group the rule names;
+- with a [Channel Group Override](#using-a-dispatcharr-channel-group-override),
+  the group the master's channels actually live in (the override target);
+- any group that overrides into either of those, read from both the combined
+  group settings and the owner account's own settings (Dispatcharr stores an
+  override per account).
+
+This covers the streams Dispatcharr auto-sync placed on the channel. It also
+covers any other owner-account stream from those groups, such as one this rule
+attached with `include_master_group_streams`. These stay attached even when the
+journal records the attachment, and every such stream is protected, not merely
+the first one.
+
+A stream from the same account but from any other group is an ordinary Event
+Sync attachment. It is detached on the same ownership proof as a stream from
+another provider. A same-account stream is kept with `stream_group_unknown` if
+its group cannot be read, and with `native_groups_unknown` if the master's
+native groups cannot be worked out. `source_stream`, order and names are not
+native-parent authority. Existing matching criteria still decide staleness.
+
+Dispatcharr deletes an auto-created channel during an M3U sync once the channel
+has no stream left from its owner account. If the owner's own auto-synced stream
+is already gone and only streams this rule attached from that provider are
+keeping the channel, detaching them lets Dispatcharr delete the channel.
 
 Manual/preexisting attachments, other-rule attachments, missing or expired
 ownership history, malformed identities, failed dependencies and incomplete
