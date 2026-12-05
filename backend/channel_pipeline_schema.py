@@ -986,6 +986,10 @@ _EVENT_SYNC_ALLOWED_KEYS = frozenset({
     "demote_stale_dateless",
     "detach_stale_streams",
     "parse_master_from_stream",
+    # Keep the auto-sync master stream first when the rule's stream sort
+    # runs (bead g73sm). NOT default-filled: absent derives from
+    # parse_master_from_stream (effective_pin_master_stream_first).
+    "pin_master_stream_first",
     # Unmatched-stream promotion (bead ti939.4.1) — the ONE sanctioned
     # exception to "ECM never creates channels". Opt-in; absent keys mean
     # the feature is invisible.
@@ -1015,6 +1019,23 @@ _EVENT_SYNC_PATTERN_KEYS = frozenset({
 # dummy_epg_engine.extract_groups → safe_regex, so save-time validation
 # must route through the exact same compiler.
 _EVENT_SYNC_PATTERN_REGEX_FIELDS = ("title_pattern", "time_pattern", "date_pattern")
+
+
+def effective_pin_master_stream_first(config: Any) -> bool:
+    """Effective ``pin_master_stream_first`` for an event_sync config.
+
+    An explicit boolean always wins. When the key is absent it follows
+    ``parse_master_from_stream``: that flag reads the master identity from
+    the channel's FIRST stream, so letting a sort move a secondary there
+    would break the rule's own matching. Anything that is not a config dict
+    (a standard rule, a corrupt row) is off.
+    """
+    if not isinstance(config, dict):
+        return False
+    explicit = config.get("pin_master_stream_first")
+    if isinstance(explicit, bool):
+        return explicit
+    return config.get("parse_master_from_stream") is True
 
 
 def _event_sync_error(field: str, got: Any, expected: str) -> str:
@@ -1499,6 +1520,22 @@ def validate_event_sync_config(config: Any) -> list[str]:
             "a boolean (default false) — true reads each master channel's "
             "event identity from its attached stream's name instead of the "
             "channel name, so master channels can be named freely",
+        ))
+
+    # Pin the auto-sync master stream at position 1 during the rule's stream
+    # sort (bead g73sm, GH #1156). Deliberately NOT default-filled: when the
+    # key is absent the effective value FOLLOWS parse_master_from_stream
+    # (see effective_pin_master_stream_first), so filling it here would
+    # freeze today's derived value and stop it tracking the parse flag. An
+    # explicit true/false always wins.
+    if "pin_master_stream_first" in config and type(
+            config["pin_master_stream_first"]) is not bool:
+        errors.append(_event_sync_error(
+            "pin_master_stream_first", config["pin_master_stream_first"],
+            "a boolean — true keeps each master channel's Dispatcharr "
+            "auto-sync stream at position 1 when the rule's stream sort "
+            "runs (only the attached secondaries are sorted); omit the key "
+            "to follow parse_master_from_stream (on when it is on)",
         ))
 
     # Dummy EPG auto-assignment (bead ti939.3.3). OPTIONAL — an absent key

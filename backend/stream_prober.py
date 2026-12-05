@@ -731,6 +731,71 @@ def smart_sort_streams(
     return sorted_ids
 
 
+_PIN_NOTE = " (auto-sync master stream kept first)"
+
+
+def _stream_identity_from(streams_data) -> dict[int, tuple]:
+    """``{stream_id: (m3u_account, channel_group)}`` from by-ids rows."""
+    identity: dict[int, tuple] = {}
+    for s in streams_data or []:
+        sid = s.get("id")
+        if sid is None:
+            continue
+        group = s.get("channel_group")
+        if isinstance(group, dict):
+            group = group.get("id")
+        identity[int(sid)] = (
+            extract_m3u_account_id(s.get("m3u_account")),
+            group if isinstance(group, int) and not isinstance(group, bool) else None,
+        )
+    return identity
+
+
+def _event_sync_pin_split(
+    channel: dict,
+    stream_ids: list[int],
+    pins: dict[int, set[int]],
+    stream_identity: dict,
+    channel_name: str,
+) -> tuple[list[int], list[int]] | None:
+    """Split a channel's streams into ``(pinned, sortable)`` (bead q0iva).
+
+    A channel in the master channel group of an Event Sync rule whose
+    effective ``pin_master_stream_first`` is on keeps its auto-sync master
+    stream first, identified exactly as Channel Pipeline Pass 3.5 does.
+    A channel in that group that is clearly NOT a master channel (not
+    Dispatcharr auto-created, e.g. a manual channel, or every stream's
+    details read and none from the owner account in the master stream
+    groups, e.g. channels an override target collects from other source
+    groups) is sorted as before. Returns None only when it cannot tell
+    (no owner account, ambiguous, or a stream's details could not be
+    read): the caller then leaves the channel's order unchanged.
+    """
+    groups = pins.get(channel.get("channel_group_id"))
+    if groups is None:
+        return [], list(stream_ids)
+    from channel_pipeline_engine import (
+        MASTER_FOUND,
+        MASTER_NONE,
+        MASTER_NOT_AUTO_CREATED,
+        _classify_event_sync_master_stream,
+    )
+
+    master_sid, code, reason = _classify_event_sync_master_stream(
+        channel, stream_ids, groups, stream_identity, {},
+    )
+    if code in (MASTER_NOT_AUTO_CREATED, MASTER_NONE):
+        return [], list(stream_ids)
+    if code != MASTER_FOUND:
+        logger.info(
+            "[STREAM-PROBE-SORT] Channel '%s': auto-reorder skipped, "
+            "auto-sync master stream not identifiable (%s); order left "
+            "unchanged", channel_name, reason,
+        )
+        return None
+    return [master_sid], [sid for sid in stream_ids if sid != master_sid]
+
+
 def _priority_deprioritized_streams(
     sorted_stream_ids: list[int],
     stats_map: dict,
@@ -4385,6 +4450,18 @@ class StreamProber:
         sort_settings = self._sort_settings_snapshot()
 
         try:
+            # bead q0iva: Event Sync master channels whose rule pins the
+            # auto-sync master stream keep it first here too.
+            from channel_pipeline_engine import load_event_sync_master_pins
+            pins = await load_event_sync_master_pins(self.client)
+            if pins is None:
+                logger.warning(
+                    "[STREAM-PROBE-SORT] Auto-reorder skipped this cycle: "
+                    "Event Sync master channels could not be resolved "
+                    "(group settings unavailable)"
+                )
+                await self._report_reorder_residue()
+                return reordered
             filter_by_group = selected_group_ids is not None
             logger.info("[STREAM-PROBE-SORT] selected_group_ids=%s", selected_group_ids)
 
@@ -4440,11 +4517,22 @@ class StreamProber:
                     metadata_criteria = self._stream_metadata_criteria_for(
                         sort_settings
                     )
+                    pin_channel = {**channel, **full_channel}
+                    pinned_master = (
+                        pin_channel.get("channel_group_id") in pins
+                    )
                     streams_data = (
                         await self.client.get_streams_by_ids(stream_ids)
-                        if metadata_criteria
+                        if metadata_criteria or pinned_master
                         else []
                     )
+                    split = _event_sync_pin_split(
+                        pin_channel, stream_ids, pins,
+                        _stream_identity_from(streams_data), channel_name,
+                    )
+                    if split is None:
+                        continue
+                    pinned, sortable = split
                     # Log raw stream data for debugging
                     for s in streams_data:
                         stream_id = s.get("id", s.get("stream_id"))
@@ -4496,8 +4584,8 @@ class StreamProber:
                         logger.info("[STREAM-PROBE-SORT] Channel %s: Found stats for %s/%s streams", channel_id, len(stats_map), len(stream_ids))
 
                         # Sort streams using smart sort logic (similar to frontend)
-                        sorted_stream_ids = smart_sort_streams(
-                            stream_ids,
+                        sorted_stream_ids = pinned + smart_sort_streams(
+                            sortable,
                             stats_map,
                             stream_m3u_map,
                             channel_name=channel_name,
@@ -4555,8 +4643,9 @@ class StreamProber:
                                 )
                                 raise  # Re-raise to be caught by outer exception handler
 
+                            # The pinned master is never deprioritized.
                             deprioritized = _priority_deprioritized_streams(
-                                sorted_stream_ids,
+                                sorted_stream_ids[len(pinned):],
                                 stats_map,
                                 sort_settings,
                                 stream_m3u_map,
@@ -4566,7 +4655,10 @@ class StreamProber:
                             )
 
                             # Build journal description
-                            desc_parts = [f"Smart sort reordered {len(stream_ids)} streams in '{channel_name}'"]
+                            desc_parts = [
+                                f"Smart sort reordered {len(stream_ids)} streams in "
+                                f"'{channel_name}'{_PIN_NOTE if pinned else ''}"
+                            ]
                             if deprioritized:
                                 reasons = {}
                                 for d in deprioritized:
@@ -4664,6 +4756,20 @@ class StreamProber:
         if not affected:
             return []
 
+        # bead q0iva: pinned Event Sync master channels keep their auto-sync
+        # master stream first; identifying it needs each stream's account
+        # and group, which rides the bulk by-ids read below.
+        from channel_pipeline_engine import load_event_sync_master_pins
+        pins = await load_event_sync_master_pins(self.client)
+        if pins is None:
+            logger.warning(
+                "[STREAM-PROBE-SORT] Bulk auto-reorder skipped this cycle: "
+                "Event Sync master channels could not be resolved "
+                "(group settings unavailable)"
+            )
+            return []
+        any_pinned = any(ch.get("channel_group_id") in pins for ch in affected)
+
         # Build a stats map for every stream across the affected channels.
         all_stream_ids = list({sid for ch in affected for sid in ch.get("streams", [])})
         stats_map = {}
@@ -4684,12 +4790,14 @@ class StreamProber:
         custom_stream_ids: set[int] = set()
         catchup_stream_ids: set[int] = set()
         stream_metadata_known_ids: set[int] = set()
+        stream_identity: dict[int, tuple] = {}
         try:
             streams_data = (
                 await self.client.get_streams_by_ids(all_stream_ids)
-                if metadata_criteria
+                if metadata_criteria or any_pinned
                 else []
             )
+            stream_identity = _stream_identity_from(streams_data)
             for s in streams_data:
                 sid = s.get("id", s.get("stream_id"))
                 if sid is not None:
@@ -4712,8 +4820,14 @@ class StreamProber:
             stream_ids = ch.get("streams", [])
             if len(stream_ids) < 2:
                 continue
-            sorted_ids = smart_sort_streams(
-                stream_ids=stream_ids,
+            split = _event_sync_pin_split(
+                ch, stream_ids, pins, stream_identity, channel_name,
+            )
+            if split is None:
+                continue
+            pinned, sortable = split
+            sorted_ids = pinned + smart_sort_streams(
+                stream_ids=sortable,
                 stats_map=stats_map,
                 stream_m3u_map=stream_m3u_map,
                 channel_name=channel_name,
@@ -4734,7 +4848,7 @@ class StreamProber:
                 continue
 
             deprioritized = _priority_deprioritized_streams(
-                sorted_ids,
+                sorted_ids[len(pinned):],
                 stats_map,
                 sort_settings,
                 stream_m3u_map,
@@ -4743,7 +4857,10 @@ class StreamProber:
                 stream_metadata_known_ids,
             )
 
-            desc_parts = [f"Smart sort reordered {len(stream_ids)} streams in '{channel_name}'"]
+            desc_parts = [
+                f"Smart sort reordered {len(stream_ids)} streams in "
+                f"'{channel_name}'{_PIN_NOTE if pinned else ''}"
+            ]
             if deprioritized:
                 reasons = {}
                 for d in deprioritized:

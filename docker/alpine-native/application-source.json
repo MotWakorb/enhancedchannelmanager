@@ -681,7 +681,7 @@
     {
       "executable": false,
       "path": "backend/channel_pipeline_engine.py",
-      "sha256": "5796f13c42886a867a8294449bb63d383621ba7a4220411edcc57a49064366dd",
+      "sha256": "941632d1306f5340f40d92e2cdbb5ed2600f0455b2ad2eca5e5b4b9914183fd4",
       "type": "file"
     },
     {
@@ -705,7 +705,7 @@
     {
       "executable": false,
       "path": "backend/channel_pipeline_schema.py",
-      "sha256": "403eaf5286cdb1bb57b1502a86983f52c18e37eec25a1fdec8cff08abc423c36",
+      "sha256": "db26d3e9e94ef8c08a0bbfc92dde9754616498c437a6e0a3bf7f9d1f378427ec",
       "type": "file"
     },
     {
@@ -1092,7 +1092,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "2c7d619f7b53fb916d60f8e1fb8ea49f94efdd3aa788dcd2301870cc225dd4fa",
+      "sha256": "8029b6830fdf61c0f85220d78f3e3e77d03885f19f8ac7618943d8e881118d0a",
       "type": "file"
     },
     {
@@ -1242,7 +1242,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "d8fbd1a5eca873ba79820c7638a24aced56c095ee4ceab83834f9bfa39b33f64",
+      "sha256": "1f55df0c6f760d55fdeaf041759a505507d93dcdf6fd7219e1493fe2b6da8e01",
       "type": "file"
     },
     {
@@ -1260,7 +1260,7 @@
     {
       "executable": false,
       "path": "backend/routers/channel_pipeline.py",
-      "sha256": "522da89f9dc79f201209374bda6a3eb90a3aaff0774a02fbcd97ff631d346613",
+      "sha256": "efad89c834ec2d27f225024df1a3902358472a5b8ad6b2fb848a41ac6223c908",
       "type": "file"
     },
     {
@@ -1506,7 +1506,7 @@
     {
       "executable": false,
       "path": "backend/services/event_sync_cleanup.py",
-      "sha256": "9bf3662877e315aa5578b7cbc2333af9d59dad8238e96380b719b44e5286b300",
+      "sha256": "b80e50eb0212f4b42fe6772478eed57444272dbed07d1d0ff44ef53be92aad44",
       "type": "file"
     },
     {
@@ -1524,7 +1524,7 @@
     {
       "executable": false,
       "path": "backend/services/event_sync_preflight.py",
-      "sha256": "f41191cf0ec4311dbec3734f9d88b63b2e4ce9fb3065f6a4e403a2df95a8150d",
+      "sha256": "9390892fb04af00a41514a88753969b37c49b3260a81165d85bae9c5bf48a6a5",
       "type": "file"
     },
     {
@@ -1650,7 +1650,7 @@
     {
       "executable": false,
       "path": "backend/stream_prober.py",
-      "sha256": "3618079e6c28afc28b96f02986ee41d5901a40b920122deffe0764a2c6e6e0ae",
+      "sha256": "0162d90a11c43e66c92ffafde8c6ac57577e52a5cca81e32e5055020cd842104",
       "type": "file"
     },
     {
@@ -1956,7 +1956,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "4bf9288bdea871ede5cc4d6d8090f162fd2908e9a915550a6163e19e1c60ccc8",
+      "sha256": "7896a8dc5ae0a891725db83df7ab8a4df673b6c14fa7b877491b894ce5a2fff0",
       "type": "file"
     },
     {
@@ -2010,7 +2010,7 @@
     {
       "executable": false,
       "path": "frontend/src/App.createProfileSelection.test.tsx",
-      "sha256": "470c37580f69719a10aaafeb7d9669b2aec2cfb4046f60b1d3e2ad496edec77b",
+      "sha256": "25ce2ac30f2e356933f20af2d2434f6d008c2da3181dfd72505f12ff8e673ddb",
       "type": "file"
     },
     {
@@ -2033,6 +2033,12 @@
     },
     {
       "executable": false,
+      "path": "frontend/src/App.reconcileDropNotice.test.tsx",
+      "sha256": "e188c9314e9897e574719b10ad013ed12d55ffd8845b7469f31eb2422cea32c9",
+      "type": "file"
+    },
+    {
+      "executable": false,
       "path": "frontend/src/App.restoreProfileIntent.test.tsx",
       "sha256": "f79dcbc8859f66a8889685ec159244f921776dc847663bd93d2d8fedbedcf2a9",
       "type": "file"
@@ -2046,7 +2052,7 @@
     {
       "executable": false,
       "path": "frontend/src/App.tsx",
-      "sha256": "fefd58438fc95a7d08561a52f73f5125ee5a71321ae90365e895558c0c383b65",
+      "sha256": "f8cbf08fdf511b14f130960aeed09fa292e6b8f1c6ef53257fc0b3179ac6fdc7",
       "type": "file"
     },
     {
@@ -3594,7 +3600,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/StreamsPane.tsx",
-      "sha256": "8c827ff8f0619126ee9949d759775d3b58cf7f44e489e3ae00dc83af6194c855",
+      "sha256": "c21509594af736cd1bb81b67c1aa2106e0a7de1c53c489f265da843bb9d8c8dc",
       "type": "file"
     },
     {
@@ -4044,13 +4050,13 @@
     {
       "executable": false,
       "path": "frontend/src/components/channelPipeline/EventSyncRuleEditor.test.tsx",
-      "sha256": "b95d33910e18b85cdf2fd1f9c149907cada1a0c20f58f4046d2ffd4f2d613896",
+      "sha256": "0cf8fe9430a1b8b6216fe64d916c8d371c7a31e5f9fdfefca7606d52b69f134e",
       "type": "file"
     },
     {
       "executable": false,
       "path": "frontend/src/components/channelPipeline/EventSyncRuleEditor.tsx",
-      "sha256": "9b4bd068baa7bf0901e6add7ce5219c030adedac999c3a753d06d2d59c4ecdaa",
+      "sha256": "b11931b6b3ad706191b1a8e6bb4294d094774ad4e82c55e5c0212c427befc0ce",
       "type": "file"
     },
     {
@@ -6000,7 +6006,7 @@
     {
       "executable": false,
       "path": "frontend/src/types/eventSync.ts",
-      "sha256": "b31d53e5df5d189b2209c81ac868f05bafcfcc78918e142626f3a33a06586904",
+      "sha256": "8acc35916a06c004d7dfc531f2c99cdfd35fccfe3b0944c371c2b09c1d881363",
       "type": "file"
     },
     {
@@ -7100,7 +7106,7 @@
     {
       "executable": false,
       "path": "mcp-server/tools/channel_pipeline.py",
-      "sha256": "57e1a10887d08815e3883bee2f848f65c1700ad2c0fb04833f23e3d1a0fe6ba9",
+      "sha256": "8bc9e9e3e77480d6ecae92a925f1b4518b1f8b7cb440c1c007624f8f65c342f9",
       "type": "file"
     },
     {
@@ -9442,5 +9448,39 @@
     "previous_manifest_sha256": "c9ad79c0f6d0d66ccec891320b25cd5af9cab897879ec7b1eea522a307a3463a",
     "scope": "The stalled-stream flag in the bitrate probe now needs real silence (media received while wall time keeps running) instead of slow delivery alone, and a probe's bitrate sample measures its full duration in whole keyframe intervals after joining a live stream mid-GOP. The Settings -> M3U Digest group picker follow-ups: focus on open, a Retry action, tolerant matching of anchored exact-name patterns, an accessible too-long-name description, and a shared pattern-list control for Stream Exclude Patterns; the add-source, dummy EPG, tag group and account-linking dialogs focus their first field on open. No migration. Changed and added inventoried files are listed explicitly; backend/tests is not inventoried.",
     "version": "0.18.2-0160"
+  },
+  "event_sync_pin_detach_update": {
+    "added_files": [
+      "frontend/src/App.reconcileDropNotice.test.tsx"
+    ],
+    "base_commit": "6c3f3f66bff180f92967fdc499de7b39cbe0e52b",
+    "beads": [
+      "enhancedchannelmanager-c48tm",
+      "enhancedchannelmanager-g73sm",
+      "enhancedchannelmanager-q0iva",
+      "enhancedchannelmanager-tmviz",
+      "enhancedchannelmanager-xvame"
+    ],
+    "changed_files": {
+      "backend/channel_pipeline_engine.py": "5796f13c42886a867a8294449bb63d383621ba7a4220411edcc57a49064366dd",
+      "backend/channel_pipeline_schema.py": "403eaf5286cdb1bb57b1502a86983f52c18e37eec25a1fdec8cff08abc423c36",
+      "backend/main.py": "2c7d619f7b53fb916d60f8e1fb8ea49f94efdd3aa788dcd2301870cc225dd4fa",
+      "backend/routers/backup.py": "d8fbd1a5eca873ba79820c7638a24aced56c095ee4ceab83834f9bfa39b33f64",
+      "backend/routers/channel_pipeline.py": "522da89f9dc79f201209374bda6a3eb90a3aaff0774a02fbcd97ff631d346613",
+      "backend/services/event_sync_cleanup.py": "9bf3662877e315aa5578b7cbc2333af9d59dad8238e96380b719b44e5286b300",
+      "backend/services/event_sync_preflight.py": "f41191cf0ec4311dbec3734f9d88b63b2e4ce9fb3065f6a4e403a2df95a8150d",
+      "backend/stream_prober.py": "3618079e6c28afc28b96f02986ee41d5901a40b920122deffe0764a2c6e6e0ae",
+      "frontend/package.json": "4bf9288bdea871ede5cc4d6d8090f162fd2908e9a915550a6163e19e1c60ccc8",
+      "frontend/src/App.createProfileSelection.test.tsx": "470c37580f69719a10aaafeb7d9669b2aec2cfb4046f60b1d3e2ad496edec77b",
+      "frontend/src/App.tsx": "fefd58438fc95a7d08561a52f73f5125ee5a71321ae90365e895558c0c383b65",
+      "frontend/src/components/StreamsPane.tsx": "8c827ff8f0619126ee9949d759775d3b58cf7f44e489e3ae00dc83af6194c855",
+      "frontend/src/components/channelPipeline/EventSyncRuleEditor.test.tsx": "b95d33910e18b85cdf2fd1f9c149907cada1a0c20f58f4046d2ffd4f2d613896",
+      "frontend/src/components/channelPipeline/EventSyncRuleEditor.tsx": "9b4bd068baa7bf0901e6add7ce5219c030adedac999c3a753d06d2d59c4ecdaa",
+      "frontend/src/types/eventSync.ts": "b31d53e5df5d189b2209c81ac868f05bafcfcc78918e142626f3a33a06586904",
+      "mcp-server/tools/channel_pipeline.py": "57e1a10887d08815e3883bee2f848f65c1700ad2c0fb04833f23e3d1a0fe6ba9"
+    },
+    "previous_manifest_sha256": "4e21299c39b2e16ff1bdf93d5b428b4c3d3283cd3bce3cccb06656759c828965",
+    "scope": "Event Sync rules can optionally pin the auto-sync master stream to position 1 in stream sort, both in the rule sort and in the automatic reorder after a probe, and fail closed when the group settings cannot be read. Event Sync stale-stream cleanup now detaches rule-attached secondary streams from the same provider as the master channel while protecting the streams native to auto-sync. The notice about a dropped staged renumbering no longer turns the header status pill Offline. Bulk channel create with no default profiles configured stages no profile intent, as manual create does, and the profile picker names its two empty states. No migration. Changed and added inventoried files are listed explicitly; backend/tests is not inventoried.",
+    "version": "0.18.2-0161"
   }
 }

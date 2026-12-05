@@ -1240,6 +1240,218 @@ describe('EventSyncRuleEditor', () => {
     });
   });
 
+  describe('keep auto-sync master stream first (bead g73sm)', () => {
+    const SORTED_RULE: Partial<ChannelPipelineRule> = {
+      ...EXISTING_RULE,
+      stream_sort_field: 'smart_sort',
+    };
+
+    function withConfig(extra: Record<string, unknown>): Partial<ChannelPipelineRule> {
+      return {
+        ...SORTED_RULE,
+        event_sync_config: {
+          ...EXISTING_RULE.event_sync_config!,
+          ...extra,
+        },
+      };
+    }
+
+    async function openStreamOrder(user: ReturnType<typeof userEvent.setup>) {
+      await goToStep(user, 3);
+      await user.click(screen.getByText('Stream order', { selector: 'summary' }));
+    }
+
+    it('is shown and saves even with no stream order (the probe reorder honours it)', async () => {
+      const user = userEvent.setup();
+      seedGroups();
+      stubGroupSettings({ 1: true, 2: false });
+      const onSave = vi.fn();
+      render(<EventSyncRuleEditor rule={EXISTING_RULE} onSave={onSave} onCancel={vi.fn()} />);
+
+      await openStreamOrder(user);
+      const checkbox = screen.getByTestId('event-sync-pin-master-stream-first');
+      expect(checkbox).not.toBeChecked();
+      expect(screen.getByText(/even with no stream order set/)).toBeInTheDocument();
+      await user.click(checkbox);
+      await user.click(screen.getByRole('button', { name: 'Save' }));
+
+      await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
+      const saved = onSave.mock.calls[0][0];
+      expect(saved.stream_sort_field).toBe('');
+      expect(saved.event_sync_config.pin_master_stream_first).toBe(true);
+    });
+
+    it('absent key with parse-from-stream off: unchecked by default and omitted on save', async () => {
+      const user = userEvent.setup();
+      seedGroups();
+      stubGroupSettings({ 1: true, 2: false });
+      const onSave = vi.fn();
+      render(<EventSyncRuleEditor rule={SORTED_RULE} onSave={onSave} onCancel={vi.fn()} />);
+
+      await openStreamOrder(user);
+      expect(screen.getByTestId('event-sync-pin-master-stream-first')).not.toBeChecked();
+      expect(screen.getByTestId('event-sync-pin-master-stream-default')).toHaveTextContent(
+        /default/i
+      );
+
+      await user.click(screen.getByRole('button', { name: 'Save' }));
+      await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
+      expect(onSave.mock.calls[0][0].event_sync_config).not.toHaveProperty(
+        'pin_master_stream_first'
+      );
+    });
+
+    it('absent key follows parse-from-stream: checked when it is on, still omitted on save', async () => {
+      const user = userEvent.setup();
+      seedGroups();
+      stubGroupSettings({ 1: true, 2: false });
+      const onSave = vi.fn();
+      render(
+        <EventSyncRuleEditor
+          rule={withConfig({ parse_master_from_stream: true })}
+          onSave={onSave}
+          onCancel={vi.fn()}
+        />
+      );
+
+      await openStreamOrder(user);
+      expect(screen.getByTestId('event-sync-pin-master-stream-first')).toBeChecked();
+
+      await user.click(screen.getByRole('button', { name: 'Save' }));
+      await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
+      const saved = onSave.mock.calls[0][0].event_sync_config;
+      expect(saved.parse_master_from_stream).toBe(true);
+      expect(saved).not.toHaveProperty('pin_master_stream_first');
+    });
+
+    it('describes the checkbox with its helper and a live status line', async () => {
+      const user = userEvent.setup();
+      seedGroups();
+      stubGroupSettings({ 1: true, 2: false });
+      render(
+        <EventSyncRuleEditor
+          rule={withConfig({ parse_master_from_stream: true })}
+          onSave={vi.fn()}
+          onCancel={vi.fn()}
+        />
+      );
+
+      await openStreamOrder(user);
+      const checkbox = screen.getByTestId('event-sync-pin-master-stream-first');
+      const ids = (checkbox.getAttribute('aria-describedby') ?? '').split(/\s+/);
+      expect(ids).toHaveLength(2);
+      const [hint, status] = ids.map(i => document.getElementById(i));
+      expect(hint).toHaveTextContent(/only the streams ECM attached are sorted below it/);
+      expect(status).toBe(screen.getByTestId('event-sync-pin-master-stream-status'));
+      expect(status).toHaveAttribute('aria-live', 'polite');
+      expect(status).toHaveTextContent(
+        'Using the default (on) because “Read master event time from the attached stream” is on.'
+      );
+      expect(
+        screen.getByText('Why keep the master stream first?', { selector: 'summary' })
+      ).toBeInTheDocument();
+    });
+
+    it('checking it emits an explicit true', async () => {
+      const user = userEvent.setup();
+      seedGroups();
+      stubGroupSettings({ 1: true, 2: false });
+      const onSave = vi.fn();
+      render(<EventSyncRuleEditor rule={SORTED_RULE} onSave={onSave} onCancel={vi.fn()} />);
+
+      await openStreamOrder(user);
+      await user.click(screen.getByTestId('event-sync-pin-master-stream-first'));
+      await user.click(screen.getByRole('button', { name: 'Save' }));
+
+      await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
+      expect(onSave.mock.calls[0][0].event_sync_config.pin_master_stream_first).toBe(true);
+    });
+
+    it('round-trips an explicit false that overrides parse-from-stream', async () => {
+      const user = userEvent.setup();
+      seedGroups();
+      stubGroupSettings({ 1: true, 2: false });
+      const onSave = vi.fn();
+      render(
+        <EventSyncRuleEditor
+          rule={withConfig({ parse_master_from_stream: true, pin_master_stream_first: false })}
+          onSave={onSave}
+          onCancel={vi.fn()}
+        />
+      );
+
+      await openStreamOrder(user);
+      expect(screen.getByTestId('event-sync-pin-master-stream-first')).not.toBeChecked();
+
+      await user.click(screen.getByRole('button', { name: 'Save' }));
+      await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
+      expect(onSave.mock.calls[0][0].event_sync_config.pin_master_stream_first).toBe(false);
+    });
+
+    it('the rule-intent sentence says the master stream stays first only when the pin is on', async () => {
+      seedGroups();
+      stubGroupSettings({ 1: true, 2: false });
+      const { unmount } = render(
+        <EventSyncRuleEditor rule={SORTED_RULE} onSave={vi.fn()} onCancel={vi.fn()} />
+      );
+      expect(await screen.findByTestId('event-sync-intent')).not.toHaveTextContent(
+        /keeping the auto-sync stream first/i
+      );
+      unmount();
+
+      render(
+        <EventSyncRuleEditor
+          rule={withConfig({ parse_master_from_stream: true })}
+          onSave={vi.fn()}
+          onCancel={vi.fn()}
+        />
+      );
+      expect(await screen.findByTestId('event-sync-intent')).toHaveTextContent(
+        /keeping the auto-sync stream first/i
+      );
+    });
+
+    it('"Use default" clears an explicit value so the key is omitted again', async () => {
+      const user = userEvent.setup();
+      seedGroups();
+      stubGroupSettings({ 1: true, 2: false });
+      const onSave = vi.fn();
+      render(
+        <EventSyncRuleEditor
+          rule={withConfig({ pin_master_stream_first: true })}
+          onSave={onSave}
+          onCancel={vi.fn()}
+        />
+      );
+
+      await openStreamOrder(user);
+      expect(screen.getByTestId('event-sync-pin-master-stream-first')).toBeChecked();
+      expect(screen.getByTestId('event-sync-pin-master-stream-status')).toHaveTextContent(
+        'You chose this. The default would be off.'
+      );
+      await user.click(
+        screen.getByRole('button', {
+          name: 'Use default for Keep auto-sync master stream at position 1',
+        })
+      );
+      // Back on the default, which follows parse-from-stream (off here).
+      const checkbox = screen.getByTestId('event-sync-pin-master-stream-first');
+      expect(checkbox).not.toBeChecked();
+      expect(screen.queryByTestId('event-sync-pin-master-stream-reset')).toBeNull();
+      // The button unmounted; focus must land on the option, not <body>.
+      expect(checkbox).toHaveFocus();
+      expect(screen.getByTestId('event-sync-pin-master-stream-status')).toHaveTextContent(
+        'Using the default (off) because “Read master event time from the attached stream” is off.'
+      );
+
+      await user.click(screen.getByRole('button', { name: 'Save' }));
+      await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
+      expect(onSave.mock.calls[0][0].event_sync_config).not.toHaveProperty(
+        'pin_master_stream_first'
+      );
+    });
+  });
+
   describe('stream order (bead io0tv)', () => {
     it('defaults to no sorting: save emits empty stream_sort_field (no behavior change)', async () => {
       const user = userEvent.setup();

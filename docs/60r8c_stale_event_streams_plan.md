@@ -69,6 +69,8 @@ new scheduler, new dependency, matching redesign and unrelated changes.
 Review may block contract failures, introduced regressions, security or data loss;
 it must not silently expand this freeze. Material scope decisions return to PO.
 
+2026-12: the same-account exclusion is lifted by enhancedchannelmanager-c48tm (GH #1155): same-account streams outside the native auto-sync source groups are cleaned up under the same ownership proof.
+
 ## Sources and Evidence
 
 - Researcher upstream evidence supplied by the parent (not independently reverified yet):

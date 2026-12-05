@@ -785,12 +785,15 @@ function App() {
     const outcome = reconcileNumberingConflicts(decisions, pending.serverChannels);
     setNumberingConflicts(null);
     if (outcome.removed.length > 0) {
-      // `setError` is the same channel Apply's own refusals use — `App`
-      // renders `NotificationProvider`, so it is outside its own provider and
-      // cannot raise a toast. A dropped renumbering has to be SAID: a change
+      // An alert, as `handleLocalRevertToSavePoint` and the bulk-create
+      // staging notice use, not `setError`: that one only reaches the header's
+      // service pill and turns it "Offline" for a message that is not an
+      // outage (bead enhancedchannelmanager-tmviz). `App` renders
+      // `NotificationProvider`, so it is outside its own provider and cannot
+      // raise a toast. A dropped renumbering has to be SAID: a change
       // disappearing from the count with no explanation is indistinguishable
       // from a bug.
-      setError(
+      alert(
         `${outcome.removed.length} staged change${outcome.removed.length !== 1 ? 's were' : ' was'} ` +
         `dropped so the server's channel numbers could be kept: ` +
         `${outcome.removed.map((entry) => entry.description).join('; ')}`,
@@ -2224,8 +2227,11 @@ function App() {
           // In edit mode, stage the creation without calling Dispatcharr API
           // Pass logoId, logoUrl, and tvgId so the staged channel has the metadata
           // logoUrl is used as fallback if logoId is not found - the commit will create/find the logo
-          // Omitted means the defaults; an explicit `[]` means no profiles,
-          // which still stages an intent so every profile is disabled.
+          // Unreachable: ChannelsPane never calls onCreateChannel; removal is
+          // bead enhancedchannelmanager-r2n5b. Unlike the two create dialogs,
+          // this path still stages an intent even when profileIds is omitted
+          // and no defaults are configured, which hides the channel from every
+          // profile. Do not copy it (bead enhancedchannelmanager-xvame).
           const profilesToAssign = profileIds ?? defaultChannelProfileIds;
           const tempId = stageCreateChannel(name, channelNumber, groupId, undefined, logoId, logoUrl, tvgId, undefined,
             profileIntentFor(profilesToAssign, !!profileIds?.length));
@@ -2678,9 +2684,13 @@ function App() {
         const increment = hasDecimal ? 0.1 : 1;
 
         let channelIndex = 0;
-        // Omitted means the defaults; an explicit `[]` means no profiles.
-        // Either way an intent is staged, so an empty one disables every profile.
-        const bulkProfileIntent = profileIntentFor(profileIds ?? defaultChannelProfileIds, !!profileIds?.length);
+        // Same resolution as manual create: omitted means the defaults, and
+        // omitted with no configured defaults stages no intent, leaving
+        // membership to Dispatcharr. An explicit `[]` is an intent to disable
+        // every profile (bead enhancedchannelmanager-xvame).
+        const bulkProfileIntent = profileIds !== undefined
+          ? profileIntentFor(profileIds, profileIds.length > 0)
+          : defaultChannelProfileIds.length > 0 ? profileIntentFor(defaultChannelProfileIds) : undefined;
         for (const [_groupingKey, { normalizedName, streams: groupedStreams }] of sortedEntries) {
           // Calculate channel number with proper decimal handling
           const rawChannelNumber = startingNumber + channelIndex * increment;

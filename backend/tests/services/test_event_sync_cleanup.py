@@ -54,6 +54,9 @@ class Upstream:
     async def get_all_m3u_group_settings(self):
         return {10: {"auto_channel_sync": True}, 20: {"auto_channel_sync": False}}
 
+    async def get_m3u_group_settings_by_provider(self):
+        return {(17, 10): {"auto_channel_sync": True}, (18, 20): {"auto_channel_sync": False}}
+
     async def get_m3u_accounts(self):
         return [{"id": 17}, {"id": 18}]
 
@@ -118,9 +121,11 @@ async def test_rename_zero_replacement_and_surgical_rollback(db):
 @pytest.mark.parametrize("field,value,reason", [
     ("auto_created", False, "native"), ("auto_created", 1, "native"),
     ("auto_created_by", None, "owner"), ("auto_created_by", True, "owner"),
-    ("auto_created_by", 18, "same_account"), ("uuid", "bad", "identity"),
+    ("uuid", "bad", "identity"),
 ])
-async def test_native_authority_preserves_unknown_and_same_account(db, field, value, reason):
+async def test_native_authority_preserves_unknown_channel_authority(db, field, value, reason):
+    # Same-account protection depends on the stream's group as well, so it is
+    # covered by the c48tm tests below rather than by a channel field here.
     upstream = Upstream()
     await attach(upstream)
     upstream.channel.update({"name": NEW, field: value})
@@ -204,8 +209,9 @@ def test_recorded_channel_shape_is_not_a_singular_parent():
       "auto_created":true,"auto_created_by":17,"auto_created_by_name":"Infinity",
       "source_stream":{"id":39491,"name":"FloRacing 24/7 (FloRacing 247)",
       "account_id":17,"account_name":"Infinity"}}''')
-    assert cleanup.native_guard(recorded, {"m3u_account": 17}) == "same_account_protected"
-    assert cleanup.native_guard(recorded, {"m3u_account": 18}) is None
+    native = [3190]  # the auto-synced source group the channel was created from
+    assert cleanup.native_guard(recorded, {"m3u_account": 17, "channel_group": 3190}, native) == "same_account_protected"
+    assert cleanup.native_guard(recorded, {"m3u_account": 18, "channel_group": 3190}, native) is None
 
 
 @pytest.mark.asyncio
@@ -628,3 +634,382 @@ async def test_executor_response_lost_history_does_not_claim_preserved(db):
         persisted = session.get(ChannelPipelineExecution, 2).get_event_sync_summary()[0]
         assert persisted["cleanup"]["decisions"][1]["decision"] == "uncertain"
         assert persisted["cleanup"]["error"]
+
+
+# --- c48tm / GH #1155: same-account secondaries ---------------------------
+# Reporter evidence shape: master channels auto-created by account 3 from its
+# auto-synced group 370, placed by a Channel Group Override into group 912.
+# Account 3 also supplies secondary groups 328 and 368; account 41 supplies 50.
+# A Channel Group Override moves CHANNELS, never a stream's own group, so the
+# native auto-sync stream keeps channel_group 370 in every layout.
+NATIVE, SEC_A, SEC_B, OTHER, MANUAL = 200078, 198353, 199034, 2571418, 198999
+SLOT_CONFIG = {"master_group_id": 370, "secondary_group_ids": [328, 368, 50],
+               "detach_stale_streams": True}
+LAYOUTS = {
+    # name: (configured master_group_id, master channel group, override?)
+    "override_source": (370, 912, True),
+    "override_target": (912, 912, True),
+    "no_override": (370, 370, False),
+}
+
+
+class SlotUpstream(Upstream):
+    def __init__(self, layout="override_source"):
+        super().__init__()
+        _master, channel_group, override = LAYOUTS[layout]
+        self.channel.update({"channel_group_id": channel_group, "auto_created_by": 3,
+                             "streams": [NATIVE]})
+        self.streams = {
+            NATIVE: {"id": NATIVE, "name": OLD, "m3u_account": 3, "channel_group": 370},
+            SEC_A: {"id": SEC_A, "name": OLD, "m3u_account": 3, "channel_group": 328},
+            SEC_B: {"id": SEC_B, "name": OLD, "m3u_account": 3, "channel_group": 368},
+            OTHER: {"id": OTHER, "name": OLD, "m3u_account": 41, "channel_group": 50},
+            MANUAL: {"id": MANUAL, "name": OLD, "m3u_account": 3, "channel_group": 328},
+        }
+        self.settings = {370: {"auto_channel_sync": True}, 328: {"auto_channel_sync": False},
+                         368: {"auto_channel_sync": False}, 50: {"auto_channel_sync": False}}
+        if override:
+            self.settings[370]["custom_properties"] = {"group_override": 912}
+        self.by_provider = None  # default: derived from self.settings, one owner per group
+        self.settings_reads = 0
+
+    async def get_streams(self, channel_group_name=None, **kwargs):
+        rows = [s for s in self.streams.values() if s["channel_group"] == int(channel_group_name)]
+        return {"results": copy.deepcopy(rows), "next": None, "count": len(rows)}
+
+    async def get_all_m3u_group_settings(self):
+        self.settings_reads += 1
+        return copy.deepcopy(self.settings)
+
+    async def get_m3u_group_settings_by_provider(self):
+        self.settings_reads += 1
+        if self.by_provider is not None:
+            return copy.deepcopy(self.by_provider)
+        return {(41 if gid == 50 else 3, gid): copy.deepcopy(setting)
+                for gid, setting in self.settings.items()}
+
+    async def get_m3u_accounts(self):
+        return [{"id": 3}, {"id": 41}, {"id": 5}]
+
+
+def _use_config(db, config):
+    with Session(db) as session:
+        session.get(ChannelPipelineRule, 7).set_event_sync_config(config)
+        session.commit()
+
+
+async def _attach_with(upstream, config, sid, batch="1"):
+    operation = {**cleanup.rule_identity(7), "channel_id": 100, "channel_uuid": upstream.channel["uuid"],
+                 "stream_id": sid, "stream_account": upstream.streams[sid]["m3u_account"],
+                 "action": "attach", "config": config}
+    await cleanup.apply_change(upstream, operation, batch)
+
+
+async def _stale_slot(db, layout="override_source"):
+    """Rule attached SEC_A, SEC_B and OTHER; MANUAL was added by hand; then the
+    provider and auto-sync renamed the slot to a different event."""
+    upstream = SlotUpstream(layout)
+    config = {**SLOT_CONFIG, "master_group_id": LAYOUTS[layout][0]}
+    _use_config(db, config)
+    for sid in (SEC_A, SEC_B, OTHER):
+        await _attach_with(upstream, config, sid)
+    upstream.channel["streams"].append(MANUAL)
+    upstream.channel["name"] = NEW
+    upstream.streams[NATIVE]["name"] = NEW
+    return upstream, config
+
+
+def _by_stream(plan):
+    return {r["stream_id"]: (r["decision"], r["reason"]) for r in plan["decisions"]}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("layout", sorted(LAYOUTS))
+async def test_same_account_secondaries_with_proof_detach_but_native_stays(db, layout):
+    upstream, config = await _stale_slot(db, layout)
+    plan = await cleanup.plan_cleanup(upstream, 7, config)
+    assert plan["error"] is None
+    assert _by_stream(plan) == {
+        NATIVE: ("preserve", "same_account_protected"),
+        SEC_A: ("would_detach", "no_longer_matches_current_rule"),
+        SEC_B: ("would_detach", "no_longer_matches_current_rule"),
+        OTHER: ("would_detach", "no_longer_matches_current_rule"),
+        MANUAL: ("preserve", "ownership_unknown_or_expired"),
+    }
+    assert sorted(op["stream_id"] for op in plan["operations"]) == sorted([SEC_A, SEC_B, OTHER])
+    # Same-account operations record the layout's native groups; a
+    # cross-account operation needs none (M1: no settings read for it).
+    groups = {op["stream_id"]: op["native_groups"] for op in plan["operations"]}
+    assert 370 in groups[SEC_A] and groups[SEC_A] == groups[SEC_B]
+    assert groups[OTHER] is None
+
+
+@pytest.mark.asyncio
+async def test_native_stream_stays_protected_even_with_ownership_proof(db):
+    upstream, config = await _stale_slot(db)
+    # The rule itself attached a master-group stream from the owner account
+    # (e.g. include_master_group_streams); proof exists but it is native.
+    upstream.streams[4242] = {"id": 4242, "name": OLD, "m3u_account": 3, "channel_group": 370}
+    await _attach_with(upstream, config, 4242, "2")
+    plan = await cleanup.plan_cleanup(upstream, 7, config)
+    assert _by_stream(plan)[4242] == ("preserve", "same_account_protected")
+    assert 4242 not in [op["stream_id"] for op in plan["operations"]]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("group", [None, 0, True, "328"])
+async def test_same_account_stream_with_unknown_group_fails_closed(db, group):
+    upstream, config = await _stale_slot(db)
+    upstream.streams[SEC_A]["channel_group"] = group
+    plan = await cleanup.plan_cleanup(upstream, 7, config)
+    assert _by_stream(plan)[SEC_A] == ("preserve", "stream_group_unknown")
+    assert SEC_A not in [op["stream_id"] for op in plan["operations"]]
+
+
+def test_native_guard_group_rule():
+    channel = {"auto_created": True, "auto_created_by": 3}
+    native = [370, 912]
+    guard = cleanup.native_guard
+    assert guard(channel, {"m3u_account": 3, "channel_group": 370}, native) == "same_account_protected"
+    assert guard(channel, {"m3u_account": 3, "channel_group": 912}, native) == "same_account_protected"
+    assert guard(channel, {"m3u_account": 3, "channel_group": 328}, native) is None
+    assert guard(channel, {"m3u_account": 3}, native) == "stream_group_unknown"
+    for bad in (None, [], [0], [True], ["370"], 370):
+        assert guard(channel, {"m3u_account": 3, "channel_group": 328}, bad) == "native_groups_unknown"
+    # Other-account behaviour is unchanged: never native, whatever the group.
+    assert guard(channel, {"m3u_account": 41, "channel_group": 370}, native) is None
+    assert guard(channel, {"m3u_account": 41}, None) is None
+
+
+def test_native_source_groups_follow_override_both_ways():
+    from services.event_sync_preflight import native_source_group_ids
+    override = {370: {"auto_channel_sync": True, "custom_properties": {"group_override": 912}},
+                328: {"auto_channel_sync": False}}
+    owner = {(3, gid): setting for gid, setting in override.items()}
+    assert native_source_group_ids(override, owner, 370, 3) == [370, 912]
+    assert native_source_group_ids(override, owner, 912, 3) == [370, 912]
+    assert native_source_group_ids({370: {"auto_channel_sync": True}}, {}, 370, 3) == [370]
+    for bad in (None, 0, True, "370"):
+        with pytest.raises(ValueError):
+            native_source_group_ids(override, owner, bad, 3)
+        with pytest.raises(ValueError):
+            native_source_group_ids(override, owner, 370, bad)
+    with pytest.raises(ValueError):
+        native_source_group_ids(None, owner, 370, 3)
+    with pytest.raises(ValueError):
+        native_source_group_ids(override, None, 370, 3)
+    with pytest.raises(ValueError):
+        native_source_group_ids(override, {370: {}}, 370, 3)
+
+
+def test_native_source_groups_use_the_owner_accounts_own_override():
+    # Accounts 3 and 5 both auto-sync group 370, with different overrides.
+    # The collapsed view keeps account 3's row (370 -> 911) only.
+    from services.event_sync_preflight import native_source_group_ids
+    collapsed = {370: {"auto_channel_sync": True, "custom_properties": {"group_override": 911}}}
+    by_provider = {
+        (3, 370): {"auto_channel_sync": True, "custom_properties": {"group_override": 911}},
+        (5, 370): {"auto_channel_sync": True, "custom_properties": {"group_override": 912}},
+    }
+    assert native_source_group_ids(collapsed, by_provider, 912, 5) == [370, 912]
+    # Another account's override never narrows or redirects the owner's set.
+    assert native_source_group_ids(collapsed, by_provider, 912, 41) == [912]
+
+
+@pytest.mark.asyncio
+async def test_detach_applies_and_rollback_reattaches_exactly_what_it_detached(db):
+    upstream, config = await _stale_slot(db)
+    for op in (await cleanup.plan_cleanup(upstream, 7, config))["operations"]:
+        await cleanup.apply_change(upstream, op, "2")
+    assert upstream.channel["streams"] == [NATIVE, MANUAL]
+    result = await cleanup.rollback_batch(upstream, "2", expected_count=3)
+    assert result["success"] is True
+    assert upstream.channel["streams"][:2] == [NATIVE, MANUAL]
+    assert sorted(upstream.channel["streams"][2:]) == sorted([SEC_A, SEC_B, OTHER])
+
+
+@pytest.mark.asyncio
+async def test_pre_mutation_recheck_protects_stream_that_became_native(db, monkeypatch):
+    upstream, config = await _stale_slot(db)
+    op = next(o for o in (await cleanup.plan_cleanup(upstream, 7, config))["operations"]
+              if o["stream_id"] == SEC_A)
+    original = cleanup.plan_cleanup
+
+    async def replan_then_move(*args):
+        plan = await original(*args)
+        upstream.streams[SEC_A]["channel_group"] = 370  # now in the auto-sync source
+        return plan
+
+    monkeypatch.setattr(cleanup, "plan_cleanup", replan_then_move)
+    writes = len(upstream.writes)
+    with pytest.raises(ValueError, match="native attachment protected"):
+        await cleanup.apply_change(upstream, op, "2")
+    assert SEC_A in upstream.channel["streams"]
+    assert len(upstream.writes) == writes
+
+
+@pytest.mark.asyncio
+async def test_post_intent_recheck_rereads_native_groups(db, monkeypatch):
+    upstream, config = await _stale_slot(db)
+    op = next(o for o in (await cleanup.plan_cleanup(upstream, 7, config))["operations"]
+              if o["stream_id"] == SEC_A)
+    original = cleanup.write_intent
+
+    def override_after_intent(*args):
+        entry_id = original(*args)
+        # The secondary group now auto-syncs into the master's channel group.
+        upstream.settings[328]["custom_properties"] = {"group_override": 912}
+        return entry_id
+
+    monkeypatch.setattr(cleanup, "write_intent", override_after_intent)
+    writes = len(upstream.writes)
+    with pytest.raises(RuntimeError, match="cancelled") as error:
+        await cleanup.apply_change(upstream, op, "2")
+    assert "stream authority" in str(error.value.__cause__)
+    assert SEC_A in upstream.channel["streams"]
+    assert len(upstream.writes) == writes
+    with Session(db) as session:
+        row = session.query(JournalEntry).filter_by(batch_id="2").one()
+        assert json.loads(row.after_value)["state"] == "cancelled"
+
+
+@pytest.mark.asyncio
+async def test_post_intent_recheck_allows_same_account_secondary(db):
+    upstream, config = await _stale_slot(db)
+    op = next(o for o in (await cleanup.plan_cleanup(upstream, 7, config))["operations"]
+              if o["stream_id"] == SEC_A)
+    result = await cleanup.apply_change(upstream, op, "2")
+    assert result["skipped"] is False
+    assert SEC_A not in upstream.channel["streams"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("layout", sorted(LAYOUTS))
+async def test_rollback_attach_inverse_uses_same_group_rule(db, layout):
+    upstream = SlotUpstream(layout)
+    config = {**SLOT_CONFIG, "master_group_id": LAYOUTS[layout][0]}
+    _use_config(db, config)
+    upstream.streams[4242] = {"id": 4242, "name": OLD, "m3u_account": 3, "channel_group": 370}
+    await _attach_with(upstream, config, SEC_A, "9")
+    assert (await cleanup.rollback_batch(upstream, "9"))["success"] is True
+    assert upstream.channel["streams"] == [NATIVE]
+    await _attach_with(upstream, config, 4242, "10")
+    result = await cleanup.rollback_batch(upstream, "10")
+    assert result["success"] is False
+    assert upstream.channel["streams"] == [NATIVE, 4242]
+
+
+@pytest.mark.asyncio
+async def test_rollback_attach_inverse_fails_closed_without_group_settings(db):
+    from unittest.mock import AsyncMock
+    upstream = SlotUpstream()
+    _use_config(db, SLOT_CONFIG)
+    await _attach_with(upstream, SLOT_CONFIG, SEC_A, "9")
+    upstream.get_all_m3u_group_settings = AsyncMock(side_effect=RuntimeError("unavailable"))
+    assert (await cleanup.rollback_batch(upstream, "9"))["success"] is False
+    assert upstream.channel["streams"] == [NATIVE, SEC_A]
+
+
+# --- c48tm review follow-ups ------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_rollback_of_cross_account_attach_needs_no_group_settings(db):
+    # M1: native_guard never uses the groups for another account's stream, so a
+    # settings outage must not block that rollback (it did not before c48tm).
+    from unittest.mock import AsyncMock
+    upstream = SlotUpstream()
+    _use_config(db, SLOT_CONFIG)
+    await _attach_with(upstream, SLOT_CONFIG, OTHER, "9")
+    upstream.get_all_m3u_group_settings = AsyncMock(side_effect=RuntimeError("unavailable"))
+    upstream.get_m3u_group_settings_by_provider = AsyncMock(side_effect=RuntimeError("unavailable"))
+    assert (await cleanup.rollback_batch(upstream, "9"))["success"] is True
+    assert upstream.channel["streams"] == [NATIVE]
+
+
+@pytest.mark.asyncio
+async def test_post_intent_cross_account_detach_needs_no_group_settings(db, monkeypatch):
+    from unittest.mock import AsyncMock
+    upstream, config = await _stale_slot(db)
+    op = next(o for o in (await cleanup.plan_cleanup(upstream, 7, config))["operations"]
+              if o["stream_id"] == OTHER)
+    assert op["native_groups"] is None
+    original = cleanup.write_intent
+
+    def outage_after_intent(*args):
+        entry_id = original(*args)
+        upstream.get_all_m3u_group_settings = AsyncMock(side_effect=RuntimeError("unavailable"))
+        upstream.get_m3u_group_settings_by_provider = AsyncMock(side_effect=RuntimeError("unavailable"))
+        return entry_id
+
+    monkeypatch.setattr(cleanup, "write_intent", outage_after_intent)
+    assert (await cleanup.apply_change(upstream, op, "2"))["skipped"] is False
+    assert OTHER not in upstream.channel["streams"]
+
+
+@pytest.mark.asyncio
+async def test_plan_reads_per_provider_settings_once_per_owner(db):
+    upstream, config = await _stale_slot(db)
+    upstream.settings_reads = 0
+    await cleanup.plan_cleanup(upstream, 7, config)
+    # One collapsed read by the plan itself, one per-provider read for owner 3.
+    assert upstream.settings_reads == 2
+
+
+@pytest.mark.asyncio
+async def test_owner_accounts_own_override_protects_native_stream_with_proof(db):
+    # L1: accounts 3 and 5 both auto-sync group 380. The collapsed settings
+    # keep account 3's row (lowest id), which has no override; account 5's own
+    # row overrides 380 into 912, where its auto-created master channel lives.
+    # The rule names 370 (account 3, 370 -> 912), which passes preflight.
+    upstream = SlotUpstream("override_source")
+    upstream.channel["auto_created_by"] = 5
+    upstream.streams[NATIVE].update({"m3u_account": 5, "channel_group": 380})
+    upstream.streams[5555] = {"id": 5555, "name": OLD, "m3u_account": 5, "channel_group": 380}
+    upstream.settings[380] = {"auto_channel_sync": True}
+    upstream.by_provider = {
+        (3, 370): {"auto_channel_sync": True, "custom_properties": {"group_override": 912}},
+        (3, 380): {"auto_channel_sync": True},
+        (5, 380): {"auto_channel_sync": True, "custom_properties": {"group_override": 912}},
+        (3, 328): {"auto_channel_sync": False}, (3, 368): {"auto_channel_sync": False},
+        (41, 50): {"auto_channel_sync": False},
+    }
+    _use_config(db, SLOT_CONFIG)
+    await _attach_with(upstream, SLOT_CONFIG, 5555)  # rule-attached, so ownership proof exists
+    upstream.channel["name"] = NEW
+    plan = await cleanup.plan_cleanup(upstream, 7, SLOT_CONFIG)
+    assert plan["error"] is None
+    assert _by_stream(plan)[5555] == ("preserve", "same_account_protected")
+    assert _by_stream(plan)[NATIVE] == ("preserve", "same_account_protected")
+    assert not plan["operations"]
+
+
+@pytest.mark.asyncio
+async def test_second_override_source_into_the_target_is_native(db):
+    # L3: another of the owner's groups (371) also overrides into target 912.
+    upstream = SlotUpstream("override_source")
+    upstream.settings[371] = {"auto_channel_sync": True, "custom_properties": {"group_override": 912}}
+    upstream.streams[3711] = {"id": 3711, "name": OLD, "m3u_account": 3, "channel_group": 371}
+    _use_config(db, SLOT_CONFIG)
+    await _attach_with(upstream, SLOT_CONFIG, 3711)
+    await _attach_with(upstream, SLOT_CONFIG, SEC_A)
+    upstream.channel["name"] = NEW
+    plan = await cleanup.plan_cleanup(upstream, 7, SLOT_CONFIG)
+    assert _by_stream(plan)[3711] == ("preserve", "same_account_protected")
+    assert _by_stream(plan)[SEC_A] == ("would_detach", "no_longer_matches_current_rule")
+    assert [op["native_groups"] for op in plan["operations"]] == [[370, 371, 912]]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("sid", [SEC_A, OTHER])
+async def test_operation_without_native_groups_fails_closed_on_replay(db, sid):
+    # L3: an operation recorded before c48tm has no native_groups field.
+    upstream, config = await _stale_slot(db)
+    op = next(o for o in (await cleanup.plan_cleanup(upstream, 7, config))["operations"]
+              if o["stream_id"] == sid)
+    del op["native_groups"]
+    writes = len(upstream.writes)
+    with pytest.raises(ValueError, match="decision changed"):
+        await cleanup.apply_change(upstream, op, "2")
+    assert sid in upstream.channel["streams"]
+    assert len(upstream.writes) == writes
