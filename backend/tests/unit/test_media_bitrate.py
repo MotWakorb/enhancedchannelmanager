@@ -171,6 +171,30 @@ def test_alignment_is_kept_when_it_clears_the_floor():
     assert result.media_seconds == pytest.approx(8.008, abs=0.01)
 
 
+def test_window_seconds_is_the_whole_gop_span_after_a_mid_gop_join():
+    """Bead 0m06f.6.4: a live join lands mid-GOP; the partial GOPs at either
+    edge are not measured, so the measured window is shorter than the media."""
+    profile = synth.Profile("joined", video_bps=3_000_000, audio_bps=0, gop_seconds=2.0)
+    frames = synth.frames_for(profile, 30.0)
+    muxed = synth.mux(frames)
+    join = 25  # video only: frame index == video frame index
+    estimator = fed(muxed.data[muxed.positions[join]:muxed.positions[join + 301]])
+
+    assert estimator.media_seconds == pytest.approx(10.0, abs=0.01)
+    assert estimator.window_seconds == pytest.approx(8.008, abs=0.01)
+    result = estimator.result(min_media_seconds=5.0)
+    assert result.keyframe_aligned is True
+    assert result.media_seconds == pytest.approx(estimator.window_seconds)
+
+
+def test_window_seconds_without_keyframe_flags_is_the_whole_span():
+    profile = synth.Profile("no rai", video_bps=3_000_000, audio_bps=0)
+    frames = [synth.Frame(f.kind, f.dts, f.size, False) for f in synth.frames_for(profile, 10.1)]
+    estimator = fed(synth.mux(frames).data)
+    assert estimator.media_seconds == pytest.approx(10.04, abs=0.01)
+    assert estimator.window_seconds == pytest.approx(estimator.media_seconds)
+
+
 def test_null_packets_count_in_total_only():
     profile = synth.Profile("nulls", video_bps=2_000_000, audio_bps=0)
     frames = synth.frames_for(profile, 12.1)

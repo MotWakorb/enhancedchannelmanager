@@ -203,13 +203,17 @@ How the sample is taken:
 - The bitrate sample uses one connection, as before. The ffprobe metadata
   read before it uses its own. **Bitrate measurement duration**
   sets both the media target and a wall-clock limit. ECM stops reading
-  when it has that many seconds of media, or when that many seconds have
-  passed since the request started, whichever comes first. A provider
-  that bursts is released early. A slow provider is cut off on time, and
-  so is one that stops sending altogether: ECM no longer waits for the
-  connection's read timeout.
+  when it has that many seconds of media in whole keyframe intervals, or
+  when that many seconds have passed since the request started, whichever
+  comes first. A provider that bursts is released early. A slow provider
+  is cut off on time, and so is one that stops sending altogether: ECM no
+  longer waits for the connection's read timeout.
 - The measured span runs from keyframe to keyframe when possible, so one
-  large keyframe at either edge does not skew a short sample. When a long
+  large keyframe at either edge does not skew a short sample. A live
+  stream starts a new connection partway between two keyframes, so ECM
+  reads a little past the duration (at most 5 more seconds of media) to
+  measure the full duration in whole keyframe intervals. Before this, a
+  10-second setting measured about 8 seconds. When a long
   keyframe interval would cut the span below the 5-second floor (for
   example, 8.5 seconds of media with a keyframe every 4.5 seconds), ECM
   measures the whole span instead.
@@ -345,7 +349,22 @@ Limitations:
 - **One sample is one window.** A variable-bitrate stream legitimately
   varies from one 10-second window to the next. A probe reports the
   window it saw, not a long-run average, so a near tie between two
-  streams can still swap places between probes.
+  streams can still swap places between probes. In a test with real
+  H.264 streams at the rates in the original report, half of the
+  10-second samples were within about 8% of the stream's 130-second
+  average and the furthest about 50% away, from scenes much simpler or
+  busier than the average. Two streams about 3% apart (4.8 and 4.9 Mbps)
+  swapped places at one of three points in the stream, and at two of
+  three with content whose complexity swung more. A longer **Bitrate
+  measurement duration** narrows this.
+- **A late start shortens the window.** The wall-clock limit counts from
+  the request, so a provider that takes several seconds to send its first
+  byte, and then sends only in real time, leaves less than the duration
+  in media. Under 5 seconds stores no measured bitrate (see below).
+- **Bursts are not used to judge the stream.** Download throughput is
+  stored separately and never sorts or flags a stream. Measuring a longer
+  wall-clock window would only dilute a burst, not remove it, so that is
+  not how ECM measures.
 - **Packets lost in transit** cost at most their own bytes. A stream
   whose timestamps are missing or unusable gets no measured bitrate.
 

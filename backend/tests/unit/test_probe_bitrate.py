@@ -10,6 +10,7 @@ clock, so no test sleeps and nothing contacts a network.
 
 import asyncio
 from contextlib import asynccontextmanager
+from dataclasses import replace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
@@ -19,7 +20,7 @@ from sqlalchemy.orm import sessionmaker
 from config import DispatcharrSettings
 from media_bitrate import BitrateSample
 from models import StreamStats
-from stream_prober import StreamProber
+from stream_prober import BITRATE_ALIGN_EXTRA_SECONDS, StreamProber
 from tests.conftest import unlimited_probe_stream
 from tests.fixtures import mpegts_synth as synth
 
@@ -193,6 +194,98 @@ async def test_burst_does_not_inflate_measured_bitrate(prober, monkeypatch, stre
         assert provider.closed_at < 2.0
 
 
+# --------------------------------------------------------------- live join mid-GOP (validation, 0m06f.6.4)
+#
+# A live provider starts a new client at an arbitrary packet, usually in the
+# middle of a GOP, not on a keyframe. The fixtures above all start on one.
+# Validation against real x264/AAC MPEG-TS (ffprobe -show_packets truth over
+# the same bytes) showed the estimate exact for the window it measured, but
+# the window was short: stopping at 10 s of raw media, then cutting to whole
+# GOPs, measured 8 s at the default sample (6 s when the deadline cut first).
+# The issue's recommended method is at least 10 s of complete GOPs.
+
+JOIN_VIDEO_FRAME = 25  # 0.83 s into the first 2 s GOP
+
+
+def joined_mid_gop(profile, *, ttfb, burst_media_s=0.0, media_seconds=30.0, join_video_frame=JOIN_VIDEO_FRAME):
+    """``stream_fixture``, but the client joins the live stream mid-GOP."""
+    frames = synth.frames_for(profile, media_seconds)
+    muxed = synth.mux(frames)
+    video = [index for index, frame in enumerate(frames) if frame.kind == "video"]
+    join = video[join_video_frame]
+    assert not frames[join].key
+    data = muxed.data[muxed.positions[join]:]
+    schedule = Schedule(len(data), synth.media_seconds(frames[join:]), ttfb=ttfb, burst_media_s=burst_media_s)
+    return frames[join:], data, schedule
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("stream_id", sorted(ROWS))
+async def test_live_join_mid_gop_measures_the_target_in_whole_gops(prober, monkeypatch, stream_id):
+    row = ROWS[stream_id]
+    profile = synth.profile_from_measurement(row)
+    _, data, schedule = joined_mid_gop(profile, ttfb=row["ttfb_s"], burst_media_s=row["burst_media_s"])
+    provider = FakeProvider(data, schedule, prober._bitrate_clock)
+    attach(prober, monkeypatch, {"u": provider})
+
+    sample = await prober._measure_stream_bitrate("u", user_agent="VLC")
+
+    long_run = synth.frames_for(profile, 120)
+    video_lo, video_hi = synth.rolling_window_range(long_run, 10, kind="video")
+    # Whole GOPs covering the full sample duration, not 8 s of them.
+    assert sample.media_seconds >= SAMPLE_SECONDS
+    assert video_lo * 0.98 <= sample.video_bps <= video_hi * 1.02
+    assert provider.opened == provider.closed == 1
+    # The deadline still bounds the connection (one read may land after it).
+    assert provider.closed_at <= SAMPLE_SECONDS + 65536 / schedule.rate
+    if row["provider"] == "B":
+        # The extra media comes from the burst: still released early.
+        assert provider.closed_at < 2.0
+
+
+@pytest.mark.asyncio
+async def test_alignment_reads_a_bounded_amount_of_extra_media(prober, monkeypatch):
+    """A long GOP cannot keep a sample reading for whole GOPs indefinitely.
+
+    9 s GOPs joined 0.5 s before a keyframe: keyframes arrive 0.5 s, 9.5 s and
+    18.5 s into the sample, so from 9.5 s to 18.5 s of media the whole GOPs
+    cover 9 s, short of the 10 s target but more than half of what arrived.
+    The sample stops at 15 s of media (target plus
+    ``BITRATE_ALIGN_EXTRA_SECONDS``) rather than reading on to 18 s.
+    """
+    profile = synth.Profile("long gop", video_bps=3_000_000, gop_seconds=9.0)
+    _, data, schedule = joined_mid_gop(
+        profile, ttfb=0.3, burst_media_s=40.0, media_seconds=60.0, join_video_frame=255,
+    )
+    provider = FakeProvider(data, schedule, prober._bitrate_clock)
+    attach(prober, monkeypatch, {"u": provider})
+
+    sample = await prober._measure_stream_bitrate("u", user_agent="VLC")
+
+    read_seconds = (provider.closed_at - 0.3) * 40.0  # media seconds delivered by then
+    assert SAMPLE_SECONDS + BITRATE_ALIGN_EXTRA_SECONDS <= read_seconds
+    assert read_seconds <= SAMPLE_SECONDS + BITRATE_ALIGN_EXTRA_SECONDS + 0.5
+    assert sample.media_seconds == pytest.approx(9.0, abs=0.05)  # one whole GOP, above the floor
+    assert sample.video_bps == pytest.approx(3_000_000, rel=0.02)
+
+
+@pytest.mark.asyncio
+async def test_stream_without_keyframe_flags_stops_at_the_target(prober, monkeypatch):
+    """No random-access flags: alignment is impossible, so stop at the target as before."""
+    profile = synth.Profile("no rai", video_bps=3_000_000)
+    frames = [replace(frame, key=False) for frame in synth.frames_for(profile, 30.0)]
+    data = synth.mux(frames).data
+    schedule = Schedule(len(data), synth.media_seconds(frames), ttfb=0.3, burst_media_s=30.0)
+    provider = FakeProvider(data, schedule, prober._bitrate_clock)
+    attach(prober, monkeypatch, {"u": provider})
+
+    sample = await prober._measure_stream_bitrate("u", user_agent="VLC")
+
+    read_seconds = (provider.closed_at - 0.3) * synth.media_seconds(frames)
+    assert SAMPLE_SECONDS <= read_seconds <= SAMPLE_SECONDS + 0.5
+    assert sample.media_seconds == pytest.approx(SAMPLE_SECONDS, abs=0.1)
+
+
 @pytest.mark.asyncio
 async def test_startup_delay_does_not_deflate_measured_bitrate(prober, monkeypatch):
     profile = synth.Profile("slow start", video_bps=4_000_000)
@@ -329,6 +422,59 @@ async def test_low_bitrate_health_is_not_hidden_by_burst(prober, two_providers):
     assert saved["video_bitrate"] < 1920 * 1080
     assert saved["download_throughput_bps"] > 1920 * 1080
     assert saved["is_low_bitrate"] is True
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("channel", sorted({stream_id.split("_")[0] for stream_id in ROWS}))
+async def test_paired_streams_rank_by_media_bitrate_through_the_probe(
+    prober, monkeypatch, async_client, test_engine, channel,
+):
+    """The issue's paired rows, end to end: each stream joined mid-GOP on its
+    own provider's delivery profile, probed, stored, and ranked by the real
+    compute-sort route. Provider B's burst (about 12 media seconds) once read
+    as +62% to +90%; the order must follow media-time truth instead."""
+    prober._push_stats_to_dispatcharr = AsyncMock()
+    rows = {provider: ROWS[f"{channel}_{provider}"] for provider in ("a", "b")}
+    providers, legacy, video_hi = {}, {}, {}
+    for provider, row in rows.items():
+        profile = synth.profile_from_measurement(row)
+        video_hi[provider] = synth.rolling_window_range(synth.frames_for(profile, 120), 10, kind="video")[1]
+        _, data, schedule = joined_mid_gop(profile, ttfb=row["ttfb_s"], burst_media_s=row["burst_media_s"])
+        providers[f"https://{provider}.invalid/{channel}.ts"] = FakeProvider(data, schedule, prober._bitrate_clock)
+        legacy[provider] = legacy_wall_clock_bps(schedule, SAMPLE_SECONDS)
+    attach(prober, monkeypatch, providers)
+
+    saved = {}
+    for stream_id, provider in ((1, "a"), (2, "b")):
+        # ffprobe's metadata carries the burst-inflated figure: neither the
+        # stored value nor the low-bitrate check may use it.
+        prober._run_ffprobe = AsyncMock(return_value={
+            **FFPROBE_1080P, "format": {"format_name": "mpegts", "bit_rate": str(int(legacy[provider]))},
+        })
+        # A floor above every 10 s window of the stream: a media-time
+        # measurement is below it. Provider B's burst-inflated figure is
+        # above it, so a check that used that figure would not flag.
+        floor = video_hi[provider] * 1.05
+        prober.low_bitrate_threshold = floor / (1920 * 1080)
+        saved[provider] = await probe(prober, stream_id, f"https://{provider}.invalid/{channel}.ts")
+        row = _row(test_engine, stream_id)
+        assert row.bitrate_media_seconds >= SAMPLE_SECONDS
+        assert row.is_low_bitrate is True
+        if provider == "b":
+            assert legacy[provider] > floor
+
+    with patch("routers.stream_stats.get_settings", return_value=DispatcharrSettings()):
+        response = await async_client.post("/api/stream-stats/compute-sort", json={
+            "channels": [{"channel_id": 1, "stream_ids": [1, 2]}], "mode": "bitrate",
+        })
+    order = response.json()["results"][0]["sorted_stream_ids"]
+
+    truth_order = sorted((1, 2), key=lambda sid: -rows["ab"[sid - 1]]["truth_mbps"])
+    assert order == truth_order
+    # Neither stored value is above the stream's own highest 10 s window
+    # (the old method read above it on every provider B stream).
+    for provider in rows:
+        assert saved[provider]["video_bitrate"] <= video_hi[provider] * 1.02
 
 
 @pytest.mark.asyncio

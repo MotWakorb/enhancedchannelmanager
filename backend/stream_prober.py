@@ -291,6 +291,25 @@ BITRATE_SAMPLE_DURATION = 8  # seconds to sample stream for bitrate measurement
 # configured sample, if shorter). The reporter found 3 s of media within 8% of
 # truth on 9 of 10 streams but -51% on the tenth.
 MIN_BITRATE_MEDIA_SECONDS = 5.0
+# Bead 0m06f.6.4: the sample stops once its whole-GOP span (keyframe to
+# keyframe, as TsMediaBitrateEstimator.window_seconds measures it) covers the
+# sample duration, the issue's ">= 10 s of complete GOPs". A live join lands
+# mid-GOP, so stopping at the raw span measured 8 s at a 10 s setting. At most
+# this much media beyond the duration is read to get there (a long GOP), and
+# the wall-clock deadline still applies.
+BITRATE_ALIGN_EXTRA_SECONDS = 5.0
+
+
+def _sample_has_enough_media(estimator: TsMediaBitrateEstimator, target: float) -> bool:
+    """True once a bitrate sample may stop reading: ``target`` seconds of whole
+    GOPs, or ``BITRATE_ALIGN_EXTRA_SECONDS`` more media than that (bead 0m06f.6.4)."""
+    media_seconds = estimator.media_seconds
+    if media_seconds < target:
+        return False
+    return (
+        media_seconds >= target + BITRATE_ALIGN_EXTRA_SECONDS
+        or estimator.window_seconds >= target
+    )
 # GH-1056, bead q8gcm: a TS bitrate sample is "stalled" when, for at least
 # STALL_SILENCE_SECONDS, no bytes arrived AND a player that started at the
 # first video data would have had nothing left to show (it had played every
@@ -2777,7 +2796,8 @@ class StreamProber:
         GH-1029: the bitrate is MPEG-TS bytes over the media time (video DTS
         span) they carry, so a provider's connect burst or slow start cannot
         move it (see ``media_bitrate``). The connection closes as soon as
-        ``bitrate_sample_duration`` seconds of media have arrived, and never
+        ``bitrate_sample_duration`` seconds of whole GOPs have arrived
+        (``_sample_has_enough_media``), and never
         later than ``bitrate_sample_duration`` wall seconds after the request
         started; a bursting provider is released early, a slow one is cut off
         on time with whatever media arrived. Wall-clock delivery rate is kept
@@ -2903,7 +2923,7 @@ class StreamProber:
                         lag_at_last_video = watch.lagged()
                     note_burst(now)
                     playlist = _keep_playlist_bytes(playlist, chunk)
-                    if estimator.media_seconds >= self.bitrate_sample_duration:
+                    if _sample_has_enough_media(estimator, self.bitrate_sample_duration):
                         break
 
             finished = clock()
@@ -3049,7 +3069,8 @@ class StreamProber:
 
         Bounds: at most ``hls_playlist.MAX_SAMPLE_SEGMENTS`` segments and
         ``hls_playlist.MAX_SAMPLE_BYTES`` segment bytes; stops between chunks
-        once ``bitrate_sample_duration`` seconds of media arrived or at
+        once ``bitrate_sample_duration`` seconds of whole GOPs arrived
+        (``_sample_has_enough_media``) or at
         ``deadline`` (the TS sample's deadline); a stalled server is cut off
         ``HLS_DEADLINE_GRACE_SECONDS`` after it. Task cancellation propagates
         and closes the open segment.
@@ -3072,7 +3093,7 @@ class StreamProber:
 
         def done(now: float) -> bool:
             return (
-                estimator.media_seconds >= target
+                _sample_has_enough_media(estimator, target)
                 or now >= deadline
                 or segment_bytes >= hls_playlist.MAX_SAMPLE_BYTES
             )

@@ -186,6 +186,22 @@ class TsMediaBitrateEstimator:
         return self._seconds_before_current + self._segments[-1].seconds
 
     @property
+    def window_seconds(self) -> float:
+        """The span ``result`` would measure with GOP alignment, so far.
+
+        Whole GOPs per segment where they cover at least half of it (see
+        ``_Segment.window``), else the segment's whole span. Below
+        ``media_seconds`` when the stream was joined mid-GOP: the partial
+        GOPs at either edge are not measured. A sample that wants N seconds
+        of whole GOPs reads until this reaches N (bead 0m06f.6.4).
+        """
+        ticks = 0
+        for segment in self._segments:
+            start, stop, _ = segment.window()
+            ticks += max(0, stop.ticks - start.ticks)
+        return ticks / PTS_CLOCK_HZ
+
+    @property
     def playback_seconds(self) -> float:
         """Seconds of video a player could show from what has arrived.
 
