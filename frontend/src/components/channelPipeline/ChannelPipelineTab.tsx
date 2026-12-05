@@ -14,6 +14,8 @@ import type {
   EventSyncExecutionSummary,
   SelectedRuleOutcome,
   SkippedNumberRestore,
+  OverwrittenFieldChange,
+  SkippedFieldRestore,
   StreamNotRestored,
   EntityNotReverted,
   RollbackResponse,
@@ -45,6 +47,9 @@ import { copyToClipboard } from '../../utils/clipboard';
 import { getDateLocale } from '../../utils/formatting';
 import { useNotifications } from '../../contexts/NotificationContext';
 import { ModalOverlay } from '../ModalOverlay';
+import { RollbackConfirmDialog } from './RollbackConfirmDialog';
+import { RollbackFieldsResultDialog } from './RollbackFieldsResultDialog';
+import { resultSummary } from './rollbackFieldText';
 import { RouteHeaderSlot } from '../RouteHeaderSlots';
 import { OverflowMenu } from '../OverflowMenu';
 import '../ModalBase.css';
@@ -494,6 +499,12 @@ export function ChannelPipelineTab() {
   const [createRuleKind, setCreateRuleKind] = useState<'standard' | 'event_sync' | null>(null);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState<ChannelPipelineRule | null>(null);
   const [showRollbackConfirm, setShowRollbackConfirm] = useState<ChannelPipelineExecution | null>(null);
+  // Bead hjtln.30: the field lists of the last rollback, shown until closed.
+  const [rollbackFieldResult, setRollbackFieldResult] = useState<{
+    overwritten: OverwrittenFieldChange[];
+    skipped: SkippedFieldRestore[];
+    rolledBack: boolean;
+  } | null>(null);
   // Run/Test confirm for event_sync rules (utswf + bead y8yby). The per-rule
   // Run on an event_sync row WRITES (attaches streams), unlike the in-editor
   // Preview which is dry-run only — so the live run gets a one-step "this will
@@ -1030,6 +1041,20 @@ export function ChannelPipelineTab() {
             describeSkippedNumberRestores(skipped, !response?.retryable),
             'Channel Pipeline',
           );
+        }
+        // Bead hjtln.30: fields restored over a later change, and fields not
+        // restored, stay on screen in a results dialog until closed; the
+        // toast is only a one-line summary of it.
+        const overwritten = response?.overwritten_field_changes ?? [];
+        const skippedFields = response?.skipped_field_restores ?? [];
+        const fieldSummary = resultSummary(overwritten, skippedFields);
+        if (fieldSummary) {
+          notifications.warning(fieldSummary, 'Channel Pipeline');
+          setRollbackFieldResult({
+            overwritten,
+            skipped: skippedFields,
+            rolledBack: !response?.retryable,
+          });
         }
         // Beads hjtln.9 and hjtln.17: name every stream, channel or group
         // that was not reverted, and say when the rollback must be retried.
@@ -2142,51 +2167,22 @@ export function ChannelPipelineTab() {
         </ModalOverlay>
       )}
 
-      {/* Rollback Confirmation Dialog */}
+      {/* Rollback Confirmation Dialog (bead hjtln.30: warns of later changes it overwrites) */}
       {showRollbackConfirm && (
-        <ModalOverlay onClose={() => setShowRollbackConfirm(null)} role="dialog" aria-modal="true" aria-labelledby={`${dialogId}-rollback-title`}>
-          <div className="modal-container modal-sm pipeline-rollback-confirm">
-            <div className="modal-header">
-              <h2 id={`${dialogId}-rollback-title`}>Confirm Rollback</h2>
-            </div>
-            <div className="modal-body">
-              <p>
-                This is the legacy per-run undo: it deletes the{' '}
-                <strong>{showRollbackConfirm.channels_created}</strong> channel(s) this run
-                created and reverts any channels it modified, using this run's own recorded
-                changes.
-              </p>
-              <p className="revert-warning-detail">
-                This run has <strong>no pre-run snapshot</strong>, so this legacy rollback is
-                the only restore available for it.
-              </p>
-              {showRollbackConfirm.has_non_reversible_profile_changes && (
-                <p className="revert-warning-detail" data-testid="rollback-profile-disclosure">
-                  <span className="material-icons revert-warning-icon">warning</span>{' '}
-                  This run changed <strong>channel-profile membership</strong>, which has no
-                  reversible previous state. Rollback will <strong>not</strong> restore it —
-                  only the stream and field changes this run made are reverted. Profile
-                  membership must be corrected manually.
-                </p>
-              )}
-            </div>
-            <div className="modal-footer">
-              <button
-                className="btn-secondary"
-                onClick={() => setShowRollbackConfirm(null)}
-              >
-                Cancel
-              </button>
-              <button
-                className="btn-danger"
-                onClick={handleConfirmRollback}
-                aria-label="Confirm"
-              >
-                Rollback
-              </button>
-            </div>
-          </div>
-        </ModalOverlay>
+        <RollbackConfirmDialog
+          execution={showRollbackConfirm}
+          onCancel={() => setShowRollbackConfirm(null)}
+          onConfirm={handleConfirmRollback}
+        />
+      )}
+
+      {rollbackFieldResult && (
+        <RollbackFieldsResultDialog
+          overwritten={rollbackFieldResult.overwritten}
+          skipped={rollbackFieldResult.skipped}
+          rolledBack={rollbackFieldResult.rolledBack}
+          onClose={() => setRollbackFieldResult(null)}
+        />
       )}
 
       {/* Snapshot-Restore Confirmation Dialog (ADR-010 §D5 mandatory warning, uc51o.7) */}

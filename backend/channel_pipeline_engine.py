@@ -10,6 +10,7 @@ The main orchestrator for the auto-creation pipeline. Coordinates:
 - Conflict detection and resolution
 """
 import asyncio
+import copy
 import itertools
 import json
 import logging
@@ -1708,12 +1709,28 @@ class ChannelPipelineEngine:
                     numbers_only=True,
                 )
                 restored_count += _surgical_touched
+                # Bead hjtln.30 (PO decision 2026-12-05): the logo, tvg_id,
+                # EPG and stream profile values the run wrote go back to
+                # their pre-run values too, even over a later change, which
+                # is reported. Each write sends only those fields.
+                (
+                    fields_restored, skipped_field_restores,
+                    overwritten_field_changes, fields_marked,
+                ) = await self._restore_record_fields(
+                    modified, deleted_channel_ids, entities_not_reverted,
+                )
+                restored_count += fields_restored
+                numbers_marked = numbers_marked or fields_marked
             else:
                 (
                     restored_count, skipped_number_restores, numbers_marked,
                 ) = await self._restore_modified_records(
                     modified, deleted_channel_ids, entities_not_reverted,
                 )
+                # A run that merged nothing writes each record's saved state
+                # as it always has; the field lists stay empty (hjtln.30).
+                skipped_field_restores = []
+                overwritten_field_changes = []
                 # A stream removal is recorded on the stream, with no channel
                 # to write, so the restores above cannot put it back; the
                 # journal's remove_stream rows can (bead hjtln.9).
@@ -1735,7 +1752,8 @@ class ChannelPipelineEngine:
                 streams_not_restored, entities_not_reverted,
             )
             if numbers_marked:
-                # Save the number_restored marks so a retry resumes the chain.
+                # Save the number_restored and restored_fields marks so a
+                # retry resumes the chain.
                 execution.set_modified_entities(modified)
             if not incomplete:
                 execution.status = "rolled_back"
@@ -1759,6 +1777,8 @@ class ChannelPipelineEngine:
                 "entities_removed": entities_removed,
                 "entities_restored": restored_count,
                 "skipped_number_restores": skipped_number_restores,
+                "skipped_field_restores": skipped_field_restores,
+                "overwritten_field_changes": overwritten_field_changes,
                 "streams_not_restored": streams_not_restored,
                 "entities_not_reverted": entities_not_reverted,
             }
@@ -1772,6 +1792,74 @@ class ChannelPipelineEngine:
             return {"success": False, "error": _engine_error(e, "Rollback failed")}
         finally:
             session.close()
+
+    async def preview_rollback(self, execution_id: int) -> dict:
+        """What a rollback of the execution would do to channel fields, without
+        doing it (bead hjtln.30). Writes nothing, takes no claim.
+
+        Only a no-snapshot run that merged streams restores the logo, tvg_id,
+        EPG and stream profile values it wrote, so only such a run is checked
+        (``field_restores_checked`` True). The preview reads each channel
+        concerned once and lists, with the rollback's own logic:
+
+        * ``overwritten_field_changes``: fields whose current value is not the
+          one the run left, which the rollback would replace with the
+          pre-run value (``replacedValue`` is the current value,
+          ``restoredValue`` the pre-run one);
+        * ``skipped_field_restores``: fields the rollback cannot restore
+          (``channel_deleted``, ``no_previous_value``).
+
+        Anything else (snapshot runs, runs that merged nothing, runs the
+        rollback would refuse) returns empty lists and
+        ``field_restores_checked`` False. The state can change before the
+        rollback runs, so the rollback result lists both again.
+        """
+        result = {
+            "success": True,
+            "execution_id": execution_id,
+            "field_restores_checked": False,
+            "overwritten_field_changes": [],
+            "skipped_field_restores": [],
+        }
+        session = get_session()
+        try:
+            execution = session.query(ChannelPipelineExecution).filter(
+                ChannelPipelineExecution.id == execution_id
+            ).first()
+            if not execution:
+                return {"success": False, "error": "Execution not found"}
+            if (
+                execution.status in _UNFINISHED_RUN_STATUSES
+                or execution.status == "rolled_back"
+                or execution.mode == "dry_run"
+                or any("cleanup" in summary for summary in execution.get_event_sync_summary())
+            ):
+                return result
+            has_snapshot = session.query(ChannelPipelineSnapshot.id).filter(
+                ChannelPipelineSnapshot.execution_id == execution_id
+            ).first() is not None
+            if has_snapshot:
+                return result
+            created = execution.get_created_entities()
+            modified = copy.deepcopy(execution.get_modified_entities())
+        finally:
+            session.close()
+
+        changes = self._journal_stream_changes(execution_id)
+        if changes is None or not changes["has_merge_rows"]:
+            return result
+        deleted_channel_ids = {
+            entity.get("id") for entity in created if entity.get("type") == "channel"
+        }
+        _, skipped, overwritten, _ = await self._restore_record_fields(
+            modified, deleted_channel_ids, [], apply=False,
+        )
+        result.update({
+            "field_restores_checked": True,
+            "overwritten_field_changes": overwritten,
+            "skipped_field_restores": skipped,
+        })
+        return result
 
     async def restore_snapshot(self, execution_id: int, restored_by: str = "manual") -> dict:
         """Whole-run revert from the pre-run snapshot; see
@@ -7954,6 +8042,331 @@ class ChannelPipelineEngine:
         # Report in run order, the order the user reads the run in.
         skipped_number_restores.reverse()
         return restored_count, skipped_number_restores, numbers_marked
+
+    #: Keys of a channel record that :meth:`_restore_record_fields` does not
+    #: write: the unmerge owns the stream lists and the number chain owns
+    #: ``channel_number`` (bead hjtln.30). ``logo_url`` is not a Dispatcharr
+    #: channel field at all (its channel serializer has none): a read never
+    #: carries it and a write ignores it, so it is neither restored nor
+    #: reported, even from a record that recorded it (hjtln.30 review M2).
+    _NOT_RECORD_FIELDS = frozenset({"streams", "channel_number", "logo_url"})
+
+    @classmethod
+    def _record_field_plan(cls, record: dict) -> tuple[dict, list[str]]:
+        """``(restore, missing)`` for a channel record's logo, tvg_id, EPG and
+        stream-profile fields (bead hjtln.30).
+
+        ``restore`` maps each field the run wrote to its pre-run value. A
+        record with ``written`` names the fields it wrote, so a field it only
+        recorded (assign_logo's ``logo_url``) is left alone. A record saved
+        before ``written`` was recorded for these fields restores every field
+        in ``previous``, as the unmerged path always has. ``missing`` lists
+        fields the run wrote with no pre-run value recorded. Fields marked
+        ``restored_fields`` by an earlier attempt are left out of both.
+        """
+        previous = record.get("previous")
+        if not isinstance(previous, dict):
+            previous = {}
+        written = record.get("written")
+        if isinstance(written, dict):
+            fields = [key for key in written if key not in cls._NOT_RECORD_FIELDS]
+        else:
+            fields = [key for key in previous if key not in cls._NOT_RECORD_FIELDS]
+        done = set(record.get("restored_fields") or [])
+        restore = {key: previous[key] for key in fields if key in previous and key not in done}
+        missing = [key for key in fields if key not in previous and key not in done]
+        return restore, missing
+
+    @staticmethod
+    def _field_key_order(key: tuple) -> tuple:
+        """Sort ``(channel_id, field)`` report keys by channel id, then field."""
+        channel_id, field_name = key
+        is_number = isinstance(channel_id, int) and not isinstance(channel_id, bool)
+        return (0 if is_number else 1, channel_id if is_number else 0, str(channel_id), field_name)
+
+    @staticmethod
+    def _field_values_match(a, b) -> bool:
+        """True when two channel field values are the same value.
+
+        Dispatcharr answers ids as ints; a rule may hold one as a string.
+        """
+        if a == b:
+            return True
+        if a is None or b is None or isinstance(a, bool) or isinstance(b, bool):
+            return False
+        if isinstance(a, (int, str)) and isinstance(b, (int, str)):
+            return str(a) == str(b)
+        return False
+
+    @classmethod
+    def _field_restore_targets(cls, modified: list[dict], deleted_channel_ids) -> dict:
+        """``{(channel_id, field): pre-run value}``: the ``previous`` of the
+        oldest record of each restorable field, the value the chain ends on
+        (bead hjtln.30 review N2)."""
+        targets: dict = {}
+        for record in modified:
+            if record.get("type") != "channel" or record.get("id") in deleted_channel_ids:
+                continue
+            previous = record.get("previous")
+            if not isinstance(previous, dict):
+                continue
+            written = record.get("written")
+            fields = written if isinstance(written, dict) else previous
+            for field_name in fields:
+                if field_name in cls._NOT_RECORD_FIELDS or field_name not in previous:
+                    continue
+                targets.setdefault((record.get("id"), field_name), previous[field_name])
+        return targets
+
+    def _overwrite_warning(
+        self, channel_id, name, field_name, state, written, target,
+    ) -> Optional[dict]:
+        """The overwrite warning for a field, decided at its first read, or
+        None (bead hjtln.30 review N2). ``written`` is the newest record
+        still to undo, so its value is the one the run finally left."""
+        entry = {"channelId": channel_id, "channelName": name, "field": field_name}
+        if written is not None and field_name in written:
+            entry["runValue"] = written[field_name]
+        if not isinstance(state, dict) or field_name not in state:
+            return {**entry, "reason": "unread"}
+        current = state[field_name]
+        if self._field_values_match(current, target):
+            return None
+        if written is not None:
+            if self._field_values_match(current, written.get(field_name)):
+                return None
+            return {**entry, "replacedValue": current, "reason": "changed_since_run"}
+        return {**entry, "replacedValue": current, "reason": "no_baseline"}
+
+    async def _write_record_fields(self, channel_id, restore: dict) -> dict:
+        """Write ``restore`` to the channel; ``{field: None | failure}``.
+
+        One PATCH for the record. When it fails and carries several fields,
+        each field is written on its own, so a value Dispatcharr refuses
+        (an EPG entry that no longer exists, say) does not cost the other
+        fields of the same write (hjtln.30 review). A failure is
+        ``{"reason": ...}`` from :meth:`_failure_reason`.
+        """
+        try:
+            await self.client.update_channel(channel_id, dict(restore))
+            return {field_name: None for field_name in restore}
+        except Exception as exc:  # noqa: BLE001 - every failed write is reported
+            failure = self._failure_reason(exc, "restore_failed")
+            logger.error(
+                "[AUTO-CREATE-ENGINE] Failed to restore fields %s of channel %s: %s",
+                sorted(restore), channel_id, redact_log_diagnostic(str(exc)),
+            )
+        if len(restore) == 1 or failure.get("reason") == "channel_deleted":
+            return {field_name: failure for field_name in restore}
+        outcomes: dict = {}
+        for field_name, value in restore.items():
+            try:
+                await self.client.update_channel(channel_id, {field_name: value})
+                outcomes[field_name] = None
+            except Exception as exc:  # noqa: BLE001 - every failed write is reported
+                outcomes[field_name] = self._failure_reason(exc, "restore_failed")
+                logger.error(
+                    "[AUTO-CREATE-ENGINE] Failed to restore field %s of channel %s: %s",
+                    field_name, channel_id, redact_log_diagnostic(str(exc)),
+                )
+        return outcomes
+
+    async def _restore_record_fields(
+        self,
+        modified: list[dict],
+        deleted_channel_ids: set,
+        entities_not_reverted: list[dict],
+        apply: bool = True,
+    ) -> tuple[int, list[dict], list[dict], bool]:
+        """Put back the logo, tvg_id, EPG and stream-profile values a run that
+        merged streams wrote (bead hjtln.30, PO decision 2026-12-05).
+
+        Returns ``(restored_count, skipped_field_restores,
+        overwritten_field_changes, marked)``. ``apply=False`` is the preview:
+        it reads but writes nothing and marks nothing, and reports what the
+        rollback would do.
+
+        Rollback rolls back: each field goes back to its recorded pre-run
+        value even if somebody changed it after the run. Records are undone
+        newest first, so a field the run wrote twice (a -> b -> c) goes back
+        through b to a. Each channel is read once, before its first write.
+
+        Whether a later change is overwritten is decided once per field,
+        from that first read (hjtln.30 review N2): the run's own value is the
+        value it finally left, the ``written`` value of the newest record
+        still to undo, not any value it passed through, so an operator who
+        later picked one of the run's intermediate values is still reported.
+        A read that is neither that value nor the field's pre-run target
+        (the oldest record's ``previous``) is listed in
+        ``overwritten_field_changes`` once, with the value it replaced and
+        the value finally restored (``reason`` ``changed_since_run``;
+        ``no_baseline`` for a record that did not save what the run wrote,
+        so the replaced value may be the run's own; ``unread`` when the read
+        failed, so the write went ahead unchecked), as soon as any step for
+        the field lands. The preview applies the same rule, so preview and
+        result agree whenever no write is refused.
+
+        A field is skipped, and listed in ``skipped_field_restores``, only
+        when restoring it is impossible: the channel no longer exists
+        (``channel_deleted``), no pre-run value was recorded
+        (``no_previous_value``), or the write failed (``restore_failed``,
+        retryable) or was refused (``rejected`` with ``statusCode``;
+        ``previousValue`` is the value refused). A write carrying several
+        fields that fails is retried one field at a time, so one refused
+        field does not leave the others. ``entities_not_reverted`` gets one
+        line per record whose failure is still in the final report (review
+        N1): a refusal an earlier step made good is in neither list.
+
+        A retryable failure (``restore_failed``) or a deleted channel stops
+        the field's earlier records, so a retry resumes the chain from where
+        it stopped: each landed write marks its record ``restored_fields``
+        and ``marked`` is True so the caller saves it. A refused value does
+        not stop them (hjtln.30 review M1): an intermediate value the run
+        wrote may no longer exist (an EPG entry, say), and the earlier record
+        can still put the pre-run value back; the refusal is then dropped
+        from the report, and the refused record is marked as well (review
+        I1), so a retry does not write that intermediate value over the
+        restored one once Dispatcharr would accept it.
+        """
+        restored_count = 0
+        marked = False
+        cache: dict = {}
+        skips: dict = {}
+        blocked: set = set()
+        landed: dict = {}
+        # Per field: the overwrite warning decided at its first read (None
+        # when there is none), and the records whose value was refused.
+        warnings: dict = {}
+        refused_records: dict = {}
+        record_failures: list = []
+        targets = self._field_restore_targets(modified, deleted_channel_ids)
+        for record in reversed(modified):
+            if record.get("type") != "channel":
+                continue
+            channel_id = record.get("id")
+            if channel_id in deleted_channel_ids:
+                continue
+            restore, missing = self._record_field_plan(record)
+            name = record.get("name")
+            for field_name in missing:
+                skips.setdefault((channel_id, field_name), {
+                    "channelId": channel_id, "channelName": name,
+                    "field": field_name, "reason": "no_previous_value",
+                })
+            for field_name in list(restore):
+                key = (channel_id, field_name)
+                if key in blocked:
+                    # An earlier record of a field whose later write did not
+                    # land: its pre-run value is the one the report names.
+                    skips[key]["previousValue"] = restore.pop(field_name)
+            if not restore:
+                continue
+
+            if channel_id not in cache:
+                try:
+                    fresh = await self.client.get_channel(channel_id)
+                    cache[channel_id] = dict(fresh) if isinstance(fresh, dict) else None
+                except Exception as exc:  # noqa: BLE001 - a failed read is reported, not fatal
+                    status = getattr(getattr(exc, "response", None), "status_code", None)
+                    cache[channel_id] = "deleted" if status == 404 else None
+                    if status != 404:
+                        logger.warning(
+                            "[AUTO-CREATE-ENGINE] Could not read channel %s before "
+                            "restoring its fields: %s",
+                            channel_id, redact_exception(exc),
+                        )
+            state = cache[channel_id]
+            if state == "deleted":
+                for field_name, value in restore.items():
+                    key = (channel_id, field_name)
+                    skips[key] = {
+                        "channelId": channel_id, "channelName": name,
+                        "field": field_name, "previousValue": value,
+                        "reason": "channel_deleted",
+                    }
+                    blocked.add(key)
+                continue
+
+            written = record.get("written") if isinstance(record.get("written"), dict) else None
+            for field_name in restore:
+                key = (channel_id, field_name)
+                if key not in warnings:
+                    warnings[key] = self._overwrite_warning(
+                        channel_id, name, field_name, state, written, targets.get(key),
+                    )
+
+            if apply:
+                outcomes = await self._write_record_fields(channel_id, restore)
+            else:
+                outcomes = {field_name: None for field_name in restore}
+
+            landed_now = [field_name for field_name, outcome in outcomes.items() if outcome is None]
+            if apply and landed_now:
+                restored_count += 1
+                record["restored_fields"] = sorted(
+                    set(record.get("restored_fields") or []) | set(landed_now)
+                )
+                marked = True
+                logger.info(
+                    "[AUTO-CREATE-ENGINE] Restored fields %s of channel %s",
+                    sorted(landed_now), channel_id,
+                )
+            failed_here: dict = {}
+            for field_name, outcome in outcomes.items():
+                key = (channel_id, field_name)
+                value = restore[field_name]
+                if outcome is None:
+                    landed[key] = value
+                    if skips.get(key, {}).get("reason") == "rejected":
+                        # An intermediate value was refused, but this
+                        # earlier step put the field back after all.
+                        del skips[key]
+                    for refused in refused_records.pop(key, []):
+                        if apply:
+                            refused["restored_fields"] = sorted(
+                                set(refused.get("restored_fields") or []) | {field_name}
+                            )
+                            marked = True
+                    continue
+                entry = {
+                    "channelId": channel_id, "channelName": name,
+                    "field": field_name, "previousValue": value, **outcome,
+                }
+                skips[key] = entry
+                failed_here[key] = entry
+                if outcome.get("reason") == "channel_deleted":
+                    cache[channel_id] = "deleted"
+                if outcome.get("reason") == "rejected":
+                    refused_records.setdefault(key, []).append(record)
+                else:
+                    blocked.add(key)
+            if failed_here:
+                record_failures.append((record, failed_here))
+
+        # One entities_not_reverted line per record whose own failure is
+        # still the reported one (review N1).
+        for record, failed_here in record_failures:
+            live = [entry for key, entry in failed_here.items() if skips.get(key) is entry]
+            if not live:
+                continue
+            worst = next(
+                (e for e in live if e.get("reason") in self._RETRYABLE_ENTITY_REASONS),
+                live[0],
+            )
+            failure = {"reason": worst["reason"]}
+            if "statusCode" in worst:
+                failure["statusCode"] = worst["statusCode"]
+            entities_not_reverted.append(self._entity_not_reverted(record, failure))
+
+        overwritten = [
+            {**warnings[key], "restoredValue": landed[key]}
+            for key in sorted(warnings, key=self._field_key_order)
+            if warnings[key] is not None and key in landed
+        ]
+        skipped = [
+            entry for _, entry in sorted(skips.items(), key=lambda item: self._field_key_order(item[0]))
+        ]
+        return restored_count, skipped, overwritten, marked
 
     #: ``streams_not_restored`` reasons a retry can still fix. A stream
     #: Dispatcharr deleted (``stream_deleted``), a deleted channel

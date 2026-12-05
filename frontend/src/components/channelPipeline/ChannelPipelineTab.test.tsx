@@ -37,6 +37,30 @@ function expectDialogLabelledByVisibleHeading(dialog: HTMLElement, expectedName:
   expect(title).toHaveAttribute('id', titleId);
 }
 
+/**
+ * The rollback confirmation is open and its preview has answered (bead
+ * hjtln.30): its Rollback button is aria-disabled until the operator has
+ * been shown which later changes it would overwrite.
+ */
+function rollbackDialog() {
+  return screen.getByRole('dialog', { name: 'Confirm Rollback' });
+}
+
+function rollbackConfirmButton() {
+  return within(rollbackDialog()).getByRole('button', { name: 'Rollback' });
+}
+
+async function waitForRollbackConfirmReady() {
+  await waitFor(() => {
+    expect(screen.getByText(/confirm.*rollback/i)).toBeInTheDocument();
+    expect(rollbackConfirmButton()).toHaveAttribute('aria-disabled', 'false');
+  });
+}
+
+async function confirmRollback(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(rollbackConfirmButton());
+}
+
 // Setup MSW server
 beforeAll(() => server.listen({ onUnhandledRequest: 'error' }));
 afterEach(() => {
@@ -2043,11 +2067,9 @@ describe('ChannelPipelineTab', () => {
       await user.click(screen.getByRole('button', { name: /rollback/i }));
 
       // Confirm rollback
-      await waitFor(() => {
-        expect(screen.getByText(/confirm.*rollback/i)).toBeInTheDocument();
-      });
+      await waitForRollbackConfirmReady();
 
-      await user.click(screen.getByRole('button', { name: /confirm/i }));
+      await confirmRollback(user);
 
       await waitFor(() => {
         expect(screen.getByText(/rolled.*back/i)).toBeInTheDocument();
@@ -2098,9 +2120,7 @@ describe('ChannelPipelineTab', () => {
 
       await user.click(rollbackBtn);
 
-      await waitFor(() => {
-        expect(screen.getByText(/confirm.*rollback/i)).toBeInTheDocument();
-      });
+      await waitForRollbackConfirmReady();
       expect(screen.queryByTestId('rollback-profile-disclosure')).toBeNull();
     });
 
@@ -2231,6 +2251,211 @@ describe('ChannelPipelineTab', () => {
       expect(screen.queryByRole('button', { name: /undo this run/i })).toBeNull();
     });
 
+    // Bead hjtln.30: the rollback restores logo, tvg_id, EPG and stream
+    // profile even over a later change, so the confirmation says which
+    // later changes it would overwrite before the operator confirms.
+    it('warns, before confirming, which later field changes the rollback overwrites', async () => {
+      const user = userEvent.setup();
+      let rollbackCalled = false;
+      const longTvg = `${'x'.repeat(70)}.tvg`;
+      server.use(
+        http.get('/api/channel-pipeline/executions/:id/rollback-preview', () =>
+          HttpResponse.json({
+            success: true, execution_id: 1, field_restores_checked: true,
+            overwritten_field_changes: [
+              {
+                channelId: 3, channelName: 'CNN', field: 'tvg_id',
+                replacedValue: longTvg, restoredValue: 'old.tvg', runValue: 'new.tvg',
+                reason: 'changed_since_run',
+              },
+              {
+                channelId: 3, channelName: 'CNN', field: 'epg_data_id',
+                replacedValue: 17, restoredValue: 4, runValue: 88, reason: 'changed_since_run',
+              },
+            ],
+            skipped_field_restores: [{
+              channelId: 4, channelName: 'BBC', field: 'logo_id',
+              previousValue: 5, reason: 'channel_deleted',
+            }],
+          }),
+        ),
+        http.post('/api/channel-pipeline/executions/:id/rollback', () => {
+          rollbackCalled = true;
+          return HttpResponse.json({ success: true, entities_removed: 0, entities_restored: 1 });
+        }),
+      );
+      mockDataStore.channelPipelineExecutions.push(
+        createMockChannelPipelineExecution({ status: 'completed', mode: 'execute' }),
+      );
+
+      renderWithProviders(<ChannelPipelineTab />);
+      await user.click(await screen.findByRole('button', { name: /rollback/i }));
+      await waitForRollbackConfirmReady();
+
+      const dialog = rollbackDialog();
+      // Headings carry counts; each list is a table named by its heading.
+      const overwrites = within(dialog).getByRole('table', { name: 'Changed after this run (2)' });
+      expect(within(overwrites).getAllByRole('columnheader').map((h) => h.textContent)).toEqual([
+        'Channel', 'Field', 'Now', 'Restored to',
+      ]);
+      // Grouped by channel: one channel header spanning its two rows.
+      expect(within(overwrites).getAllByRole('rowheader').map((h) => h.textContent)).toEqual(['CNN']);
+      expect(overwrites).toHaveTextContent(/EPG #17/);
+      expect(overwrites).toHaveTextContent(/EPG #4/);
+      // A long value is cut, and the full value stays available.
+      const cut = within(overwrites).getByTitle(`"${longTvg}"`);
+      expect(cut.textContent).toContain('…');
+      const skipped = within(dialog).getByRole('table', { name: 'Cannot be restored (1)' });
+      expect(skipped).toHaveTextContent(/logo #5/);
+      expect(skipped).toHaveTextContent(/no longer exists in Dispatcharr/);
+      // The dialog's description is the short summary, not the lists.
+      const summary = document.getElementById(dialog.getAttribute('aria-describedby')!);
+      expect(summary).toHaveAttribute('role', 'status');
+      expect(summary).toHaveTextContent(
+        '2 later changes will be overwritten; 1 field cannot be restored.',
+      );
+      expect(rollbackCalled).toBe(false);
+
+      await confirmRollback(user);
+      await waitFor(() => expect(rollbackCalled).toBe(true));
+    });
+
+    it('keeps Rollback focusable but inert while the check runs, and says why', async () => {
+      const user = userEvent.setup();
+      let release: () => void = () => {};
+      let rollbackCalled = false;
+      server.use(
+        http.get('/api/channel-pipeline/executions/:id/rollback-preview', async () => {
+          await new Promise<void>((resolve) => { release = resolve; });
+          return HttpResponse.json({
+            success: true, execution_id: 1, field_restores_checked: true,
+            overwritten_field_changes: [], skipped_field_restores: [],
+          });
+        }),
+        http.post('/api/channel-pipeline/executions/:id/rollback', () => {
+          rollbackCalled = true;
+          return HttpResponse.json({ success: true, entities_removed: 0, entities_restored: 0 });
+        }),
+      );
+      mockDataStore.channelPipelineExecutions.push(
+        createMockChannelPipelineExecution({ status: 'completed', mode: 'execute' }),
+      );
+
+      renderWithProviders(<ChannelPipelineTab />);
+      await user.click(await screen.findByRole('button', { name: /rollback/i }));
+      await waitFor(() => expect(rollbackConfirmButton()).toHaveAttribute('aria-disabled', 'true'));
+      const button = rollbackConfirmButton();
+      expect(button).not.toBeDisabled();
+      expect(button).toHaveAccessibleDescription(/checking for changes made after this run/i);
+      await user.click(button);
+      expect(rollbackCalled).toBe(false);
+
+      release();
+      await waitForRollbackConfirmReady();
+      expect(screen.getByRole('status')).toHaveTextContent('No later changes will be overwritten.');
+    });
+
+    it('keeps the plain confirmation when no later change would be overwritten', async () => {
+      const user = userEvent.setup();
+      mockDataStore.channelPipelineExecutions.push(
+        createMockChannelPipelineExecution({ status: 'completed', mode: 'execute' }),
+      );
+
+      renderWithProviders(<ChannelPipelineTab />);
+      await user.click(await screen.findByRole('button', { name: /rollback/i }));
+      await waitForRollbackConfirmReady();
+
+      const dialog = rollbackDialog();
+      expect(within(dialog).queryByRole('table')).toBeNull();
+      expect(dialog).not.toHaveAttribute('aria-describedby');
+    });
+
+    it('alerts that the check failed, offers a retry, and still allows the rollback', async () => {
+      const user = userEvent.setup();
+      let calls = 0;
+      server.use(
+        http.get('/api/channel-pipeline/executions/:id/rollback-preview', () => {
+          calls += 1;
+          if (calls === 1) {
+            return HttpResponse.json({ detail: 'Internal server error' }, { status: 500 });
+          }
+          return HttpResponse.json({
+            success: true, execution_id: 1, field_restores_checked: true,
+            overwritten_field_changes: [{
+              channelId: 3, channelName: 'CNN', field: 'tvg_id',
+              replacedValue: 'mine', restoredValue: 'old', runValue: 'new',
+              reason: 'changed_since_run',
+            }],
+            skipped_field_restores: [],
+          });
+        }),
+      );
+      mockDataStore.channelPipelineExecutions.push(
+        createMockChannelPipelineExecution({ status: 'completed', mode: 'execute' }),
+      );
+
+      renderWithProviders(<ChannelPipelineTab />);
+      await user.click(await screen.findByRole('button', { name: /rollback/i }));
+      await waitForRollbackConfirmReady();
+
+      expect(within(rollbackDialog()).getByRole('alert')).toHaveTextContent(
+        /could not check\. if you continue, later edits to logo, tvg-id, epg or stream profile may be replaced/i,
+      );
+      await user.click(within(rollbackDialog()).getByRole('button', { name: /retry check/i }));
+      expect(
+        await within(rollbackDialog()).findByRole('table', { name: 'Changed after this run (1)' }),
+      ).toBeInTheDocument();
+      expect(within(rollbackDialog()).queryByRole('alert')).toBeNull();
+    });
+
+    it('keeps the fields the rollback overwrote or could not restore on screen until closed', async () => {
+      const user = userEvent.setup();
+      server.use(
+        http.post('/api/channel-pipeline/executions/:id/rollback', () =>
+          HttpResponse.json({
+            success: true, entities_removed: 0, entities_restored: 1,
+            skipped_number_restores: [],
+            overwritten_field_changes: [{
+              channelId: 3, channelName: 'CNN', field: 'stream_profile_id',
+              replacedValue: 9, restoredValue: null, runValue: 3, reason: 'changed_since_run',
+            }],
+            skipped_field_restores: [{
+              channelId: 4, channelName: 'BBC', field: 'epg_data_id',
+              previousValue: 1, reason: 'rejected', statusCode: 400,
+            }],
+          }),
+        ),
+      );
+      mockDataStore.channelPipelineExecutions.push(
+        createMockChannelPipelineExecution({ status: 'completed', mode: 'execute' }),
+      );
+
+      renderWithProviders(<ChannelPipelineTab />);
+      await user.click(await screen.findByRole('button', { name: /rollback/i }));
+      await waitForRollbackConfirmReady();
+      await confirmRollback(user);
+
+      // The toast is a one-line summary.
+      expect(
+        await screen.findByText('1 field restored over later changes, 1 not restored'),
+      ).toBeInTheDocument();
+      // The lists stay in a results dialog until it is closed.
+      const results = await screen.findByRole('dialog', { name: 'Rollback Results' });
+      const notRestored = within(results).getByRole('table', { name: 'Not restored (1)' });
+      expect(notRestored).toHaveTextContent(/BBC/);
+      expect(notRestored).toHaveTextContent(/EPG #1/);
+      expect(notRestored).toHaveTextContent(/Dispatcharr would not accept this value/);
+      expect(notRestored).not.toHaveTextContent(/HTTP/);
+      const overwritten = within(results).getByRole('table', { name: 'Restored over a later change (1)' });
+      expect(overwritten).toHaveTextContent(/stream profile #9/);
+      expect(overwritten).toHaveTextContent(/none/);
+
+      await user.click(within(results).getByRole('button', { name: 'Close' }));
+      await waitFor(() => {
+        expect(screen.queryByRole('dialog', { name: 'Rollback Results' })).toBeNull();
+      });
+    });
+
     // Bead wbqlf review W1: a channel number the rollback left as found (it
     // was changed since the run, or could not be read) is shown to the user,
     // not only written to the journal.
@@ -2262,10 +2487,8 @@ describe('ChannelPipelineTab', () => {
 
       renderWithProviders(<ChannelPipelineTab />);
       await user.click(await screen.findByRole('button', { name: /rollback/i }));
-      await waitFor(() => {
-        expect(screen.getByText(/confirm.*rollback/i)).toBeInTheDocument();
-      });
-      await user.click(screen.getByRole('button', { name: /confirm/i }));
+      await waitForRollbackConfirmReady();
+      await confirmRollback(user);
 
       expect(
         await screen.findByText(/2 channel numbers were left as found/i),
@@ -2299,10 +2522,8 @@ describe('ChannelPipelineTab', () => {
 
       renderWithProviders(<ChannelPipelineTab />);
       await user.click(await screen.findByRole('button', { name: /rollback/i }));
-      await waitFor(() => {
-        expect(screen.getByText(/confirm.*rollback/i)).toBeInTheDocument();
-      });
-      await user.click(screen.getByRole('button', { name: /confirm/i }));
+      await waitForRollbackConfirmReady();
+      await confirmRollback(user);
 
       expect(
         await screen.findByText(
@@ -2331,10 +2552,8 @@ describe('ChannelPipelineTab', () => {
 
       renderWithProviders(<ChannelPipelineTab />);
       await user.click(await screen.findByRole('button', { name: /rollback/i }));
-      await waitFor(() => {
-        expect(screen.getByText(/confirm.*rollback/i)).toBeInTheDocument();
-      });
-      await user.click(screen.getByRole('button', { name: /confirm/i }));
+      await waitForRollbackConfirmReady();
+      await confirmRollback(user);
 
       expect(
         await screen.findByText(
@@ -2365,10 +2584,8 @@ describe('ChannelPipelineTab', () => {
 
       renderWithProviders(<ChannelPipelineTab />);
       await user.click(await screen.findByRole('button', { name: /rollback/i }));
-      await waitFor(() => {
-        expect(screen.getByText(/confirm.*rollback/i)).toBeInTheDocument();
-      });
-      await user.click(screen.getByRole('button', { name: /confirm/i }));
+      await waitForRollbackConfirmReady();
+      await confirmRollback(user);
 
       expect(
         await screen.findByText(/2 streams the run removed were not put back/i),
@@ -2408,10 +2625,8 @@ describe('ChannelPipelineTab', () => {
 
       renderWithProviders(<ChannelPipelineTab />);
       await user.click(await screen.findByRole('button', { name: /rollback/i }));
-      await waitFor(() => {
-        expect(screen.getByText(/confirm.*rollback/i)).toBeInTheDocument();
-      });
-      await user.click(screen.getByRole('button', { name: /confirm/i }));
+      await waitForRollbackConfirmReady();
+      await confirmRollback(user);
 
       const notice = await screen.findByText(
         /Rollback incomplete: some changes could not be reverted, so the run was not marked rolled back\. Run Rollback again to retry\./i,
@@ -2448,10 +2663,8 @@ describe('ChannelPipelineTab', () => {
 
       renderWithProviders(<ChannelPipelineTab />);
       await user.click(await screen.findByRole('button', { name: /rollback/i }));
-      await waitFor(() => {
-        expect(screen.getByText(/confirm.*rollback/i)).toBeInTheDocument();
-      });
-      await user.click(screen.getByRole('button', { name: /confirm/i }));
+      await waitForRollbackConfirmReady();
+      await confirmRollback(user);
 
       const notice = await screen.findByText(/^Rolled back\. 2 streams the run removed were not put back/i);
       expect(notice).toHaveTextContent(/CNN no longer exists in Dispatcharr, so stream 20 was not put back on it\./i);
@@ -2476,10 +2689,8 @@ describe('ChannelPipelineTab', () => {
 
       renderWithProviders(<ChannelPipelineTab />);
       await user.click(await screen.findByRole('button', { name: /rollback/i }));
-      await waitFor(() => {
-        expect(screen.getByText(/confirm.*rollback/i)).toBeInTheDocument();
-      });
-      await user.click(screen.getByRole('button', { name: /confirm/i }));
+      await waitForRollbackConfirmReady();
+      await confirmRollback(user);
 
       await waitFor(() => {
         expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
@@ -2505,9 +2716,7 @@ describe('ChannelPipelineTab', () => {
 
       await user.click(await screen.findByRole('button', { name: /rollback/i }));
 
-      await waitFor(() => {
-        expect(screen.getByText(/confirm.*rollback/i)).toBeInTheDocument();
-      });
+      await waitForRollbackConfirmReady();
       // The dialog explains the legacy-undo mechanism and (h2oxl) that this
       // run has no snapshot, not just a bare confirmation.
       expect(screen.getByText(/legacy per-run undo/i)).toBeInTheDocument();
