@@ -785,12 +785,15 @@ function App() {
     const outcome = reconcileNumberingConflicts(decisions, pending.serverChannels);
     setNumberingConflicts(null);
     if (outcome.removed.length > 0) {
-      // `setError` is the same channel Apply's own refusals use — `App`
-      // renders `NotificationProvider`, so it is outside its own provider and
-      // cannot raise a toast. A dropped renumbering has to be SAID: a change
+      // An alert, as `handleLocalRevertToSavePoint` and the bulk-create
+      // staging notice use, not `setError`: that one only reaches the header's
+      // service pill and turns it "Offline" for a message that is not an
+      // outage (bead enhancedchannelmanager-tmviz). `App` renders
+      // `NotificationProvider`, so it is outside its own provider and cannot
+      // raise a toast. A dropped renumbering has to be SAID: a change
       // disappearing from the count with no explanation is indistinguishable
       // from a bug.
-      setError(
+      alert(
         `${outcome.removed.length} staged change${outcome.removed.length !== 1 ? 's were' : ' was'} ` +
         `dropped so the server's channel numbers could be kept: ` +
         `${outcome.removed.map((entry) => entry.description).join('; ')}`,
