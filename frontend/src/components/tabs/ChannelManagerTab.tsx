@@ -53,7 +53,6 @@ export interface ChannelManagerTabProps {
   onChannelDrop: (channelId: number, streamId: number) => Promise<void>;
   onBulkStreamDrop: (channelId: number, streamIds: number[]) => Promise<void>;
   onChannelReorder: (channelIds: number[], startingNumber: number) => Promise<void>;
-  onCreateChannel: (name: string, channelNumber?: number, groupId?: number, logoId?: number, tvgId?: string, logoUrl?: string) => Promise<Channel>;
   onDeleteChannel: (channelId: number) => Promise<void>;
   channelsLoading: boolean;
   channelsError?: Extract<SourceLoadState, 'error' | 'permission'> | null;
@@ -294,7 +293,6 @@ export function ChannelManagerTab({
   onChannelDrop,
   onBulkStreamDrop,
   onChannelReorder,
-  onCreateChannel,
   onDeleteChannel,
   channelsLoading,
   channelsError = null,
@@ -623,7 +621,6 @@ export function ChannelManagerTab({
           onChannelDrop={onChannelDrop}
           onBulkStreamDrop={onBulkStreamDrop}
           onChannelReorder={onChannelReorder}
-          onCreateChannel={onCreateChannel}
           onDeleteChannel={onDeleteChannel}
           searchTerm={channelSearch}
           onSearchChange={onChannelSearchChange}

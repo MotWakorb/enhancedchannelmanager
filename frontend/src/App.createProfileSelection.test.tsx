@@ -465,9 +465,10 @@ describe('App create dialogs honor the profile picker', () => {
     });
   });
 
-  // With defaults configured the summary is unchanged: the defaults show as
-  // selected, and a cleared picker still reads "None selected".
-  it.each(['manual', 'bulk'] as Dialog[])('%s dialog summary with defaults configured is unchanged', async (dialog) => {
+  // With defaults configured the defaults show as selected, and a cleared
+  // picker stages "hide from all profiles", so it says so just as it does with
+  // no defaults (bead enhancedchannelmanager-r2n5b).
+  it.each(['manual', 'bulk'] as Dialog[])('%s dialog summary with defaults configured names the cleared state', async (dialog) => {
     const user = userEvent.setup();
     await enterEditMode();
     await user.click(screen.getByRole('button', { name: dialog === 'manual' ? 'Open manual create' : 'Open bulk create' }));
@@ -475,8 +476,8 @@ describe('App create dialogs honor the profile picker', () => {
     expect(await screen.findByText('1 profile selected')).toBeInTheDocument();
     await user.click(screen.getByText('Channel Profiles'));
     await user.click(screen.getByRole('button', { name: 'Clear selection' }));
-    expect(screen.getByText('None selected')).toBeInTheDocument();
+    expect(screen.getByText('None (hidden from all profiles)')).toBeInTheDocument();
+    expect(screen.queryByText('None selected')).not.toBeInTheDocument();
     expect(screen.queryByText('Dispatcharr default')).not.toBeInTheDocument();
-    expect(screen.queryByText('None (hidden from all profiles)')).not.toBeInTheDocument();
   });
 });

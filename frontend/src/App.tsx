@@ -2220,73 +2220,6 @@ function App() {
     [displayChannels, isEditMode, stageAddStream]
   );
 
-  const handleCreateChannel = useCallback(
-    async (name: string, channelNumber?: number, groupId?: number, logoId?: number, tvgId?: string, logoUrl?: string, profileIds?: number[]) => {
-      try {
-        if (isEditMode) {
-          // In edit mode, stage the creation without calling Dispatcharr API
-          // Pass logoId, logoUrl, and tvgId so the staged channel has the metadata
-          // logoUrl is used as fallback if logoId is not found - the commit will create/find the logo
-          // Unreachable: ChannelsPane never calls onCreateChannel; removal is
-          // bead enhancedchannelmanager-r2n5b. Unlike the two create dialogs,
-          // this path still stages an intent even when profileIds is omitted
-          // and no defaults are configured, which hides the channel from every
-          // profile. Do not copy it (bead enhancedchannelmanager-xvame).
-          const profilesToAssign = profileIds ?? defaultChannelProfileIds;
-          const tempId = stageCreateChannel(name, channelNumber, groupId, undefined, logoId, logoUrl, tvgId, undefined,
-            profileIntentFor(profilesToAssign, !!profileIds?.length));
-
-          // Create a temporary channel object to return (for compatibility)
-          const tempChannel: Channel = {
-            id: tempId,
-            channel_number: channelNumber ?? null,
-            name,
-            channel_group_id: groupId ?? null,
-            tvg_id: tvgId ?? null,
-            tvc_guide_stationid: null,
-            epg_data_id: null,
-            streams: [],
-            stream_profile_id: null,
-            uuid: `temp-${tempId}`,
-            logo_id: logoId ?? null,
-            auto_created: false,
-            auto_created_by: null,
-            auto_created_by_name: null,
-          };
-          return tempChannel;
-        } else {
-          // Normal mode - create immediately via API
-          const newChannel = await api.createChannel({
-            name,
-            channel_number: channelNumber,
-            channel_group_id: groupId,
-            logo_id: logoId,
-            tvg_id: tvgId,
-          });
-          setChannels((prev) => [...prev, newChannel]);
-
-          // Omitted means the defaults; an explicit `[]` means no profiles.
-          const profilesToAssign = profileIds ?? defaultChannelProfileIds;
-
-          for (const profileId of profilesToAssign) {
-            try {
-              await api.updateProfileChannel(profileId, newChannel.id, { enabled: true });
-            } catch (err) {
-              logger.warn(`Failed to add channel ${newChannel.id} to profile ${profileId}:`, err);
-            }
-          }
-
-          return newChannel;
-        }
-      } catch (err) {
-        logger.error('Failed to create channel:', err);
-        setError('Failed to create channel');
-        throw err;
-      }
-    },
-    [isEditMode, stageCreateChannel, defaultChannelProfileIds, profileIntentFor]
-  );
-
   /**
    * Stage the channel-number moves a push-down plan calls for.
    *
@@ -2358,7 +2291,9 @@ function App() {
           // that way, rather than creating the channel on top of the occupied
           // number and reporting success. Mirrors the edit-mode refusal
           // `handleBulkCreateFromGroup` already makes.
-          setError('Pushing existing channels down requires edit mode');
+          // An alert, not `setError`: the error state only surfaces in the
+          // service pill and turns it "Offline" (bead enhancedchannelmanager-f3sz2).
+          alert('Pushing existing channels down requires edit mode');
           return;
         }
         if (isEditMode) {
@@ -2516,7 +2451,9 @@ function App() {
       try {
         // Bulk creation requires edit mode
         if (!isEditMode) {
-          setError('Bulk channel creation requires edit mode');
+          // An alert, not `setError`, for the same reason as the push-down
+          // refusal above (bead enhancedchannelmanager-f3sz2).
+          alert('Bulk channel creation requires edit mode');
           return;
         }
 
@@ -3388,7 +3325,6 @@ function App() {
               onChannelDrop={handleStreamDropOnChannel}
               onBulkStreamDrop={handleBulkStreamDropOnChannel}
               onChannelReorder={handleChannelReorder}
-              onCreateChannel={handleCreateChannel}
               onDeleteChannel={handleDeleteChannel}
               channelsLoading={loadingStates.channels}
               channelSources={channelWorkspaceSources}

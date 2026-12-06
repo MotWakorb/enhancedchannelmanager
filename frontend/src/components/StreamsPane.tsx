@@ -3267,17 +3267,17 @@ export function StreamsPane({
                     <span className="expand-icon">{profilesExpanded ? '▼︎' : '▶︎'}</span>
                     <span className="collapsible-title">Channel Profiles</span>
                     <span className="collapsible-summary">
-                      {/* With no defaults configured, an empty picker means two
-                          different things, so the summary names which one is in
-                          force: untouched leaves visibility to Dispatcharr, and
-                          cleared hides the channel from every profile
+                      {/* An empty picker means two different things, so the
+                          summary names which one is in force: untouched leaves
+                          visibility to Dispatcharr, and cleared hides the
+                          channel from every profile, with or without defaults
                           (bead enhancedchannelmanager-xvame). */}
                       {bulkCreateSelectedProfiles.size > 0
                         ? `${bulkCreateSelectedProfiles.size} profile${bulkCreateSelectedProfiles.size !== 1 ? 's' : ''} selected`
-                        : channelDefaults?.defaultChannelProfileIds?.length
-                          ? 'None selected'
-                          : bulkCreateProfilesTouched
-                            ? 'None (hidden from all profiles)'
+                        : bulkCreateProfilesTouched
+                          ? 'None (hidden from all profiles)'
+                          : channelDefaults?.defaultChannelProfileIds?.length
+                            ? 'None selected'
                             : 'Dispatcharr default'}
                     </span>
                   </div>
