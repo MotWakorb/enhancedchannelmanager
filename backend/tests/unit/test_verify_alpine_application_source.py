@@ -418,7 +418,64 @@ POOL_HEAL_ROLLBACK_WARN_CHANGED_FILES = frozenset(
 )
 
 
+DBAS_LOGO_HYGIENE_CHANGED_FILES = frozenset(
+    {
+        *VERSION_TOUCHPOINTS,
+        "backend/dbas/importers/logos.py",
+        "backend/dbas/restore_contracts.py",
+        "backend/dispatcharr_client.py",
+        "backend/tasks/dbas_sync_engine.py",
+        "frontend/src/components/RestoreCompleteSummary.test.tsx",
+        "frontend/src/components/RestoreCompleteSummary.tsx",
+        "frontend/src/services/api.ts",
+    }
+)
+
+
+def _before_dbas_logo_hygiene(manifest):
+    key = "dbas_logo_hygiene_update"
+    update = manifest[key]
+    assert update["base_commit"] == "304f76208cc3d75a33eba5647052998bee731a98"
+    assert update["beads"] == [
+        "enhancedchannelmanager-260mc",
+        "enhancedchannelmanager-8if3b",
+        "enhancedchannelmanager-z3ggk",
+    ]
+    assert update["version"] == "0.18.2-0163"
+    assert update["previous_manifest_sha256"] == (
+        "a964870827b5d92fc7202a5effe1e43025916c20f6099695d3240296a469cb45"
+    )
+    assert update["added_files"] == []
+    assert set(update["changed_files"]) == DBAS_LOGO_HYGIENE_CHANGED_FILES
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1193
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_dbas_logo_hygiene_update_preserves_exact_prior_manifest(verifier):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_dbas_logo_hygiene(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert (
+        result["dbas_logo_hygiene_update"] == manifest["dbas_logo_hygiene_update"]
+    )
+
+
 def _before_pool_heal_rollback_warn(manifest):
+    manifest = _before_dbas_logo_hygiene(manifest)
     key = "pool_heal_rollback_warn_update"
     update = manifest[key]
     assert update["base_commit"] == "df8ddd874caf105d28656e49907a3c7a285eed6e"
