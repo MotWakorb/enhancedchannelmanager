@@ -3,8 +3,8 @@
 The preview's FFmpeg input gets the same per-protocol I/O timeout as the
 stream probes (``security.stream_outbound.input_io_timeout``, beads g0zj1 and
 3b5t2): ``-timeout`` for the HTTP relay and UDP, ``-rw_timeout`` for RTMP
-(never ``-timeout``, which makes RTMP listen), and ``timeout=`` in the URL
-query for RTP. The value matches the relay's own upstream read timeout
+(never ``-timeout``, which makes RTMP listen), and ``timeout=`` as the last
+URL query parameter for RTP and, besides its option, for UDP (bead ooi0n). The value matches the relay's own upstream read timeout
 (``PREVIEW_TIMEOUT.read``). The decoder's idle bound is tested in
 ``test_preview_startup.py``.
 
@@ -26,6 +26,8 @@ from routers import stream_preview as preview
 from security.stream_outbound import ValidatedSubprocessInput
 from tests.unit.test_stream_probe_io_timeout import (  # noqa: F401 - fixtures
     FFMPEG,
+    PROVIDER_QUERIES,
+    PROVIDER_QUERY_IDS,
     _free_udp_port,
     _rtmp_server,
     _rtp_sender,
@@ -75,10 +77,9 @@ async def _preview_command(make_input, url, mode):
     ("make_input", "url", "option"),
     [
         (_direct_input, "rtmp://provider.example/live/stream", "-rw_timeout"),
-        (_direct_input, "udp://239.0.0.1:1234", "-timeout"),
         (_relay_input, "https://provider.example/live.ts", "-timeout"),
     ],
-    ids=["rtmp", "udp", "relay"],
+    ids=["rtmp", "relay"],
 )
 async def test_preview_bounds_input_io_with_the_option_for_its_protocol(make_input, url, option, mode):
     command = await _preview_command(make_input, url, mode)
@@ -110,12 +111,34 @@ async def test_preview_bounds_rtp_input_io_through_its_url(url, bounded, mode):
 
 
 @pytest.mark.asyncio
-async def test_preview_refuses_an_rtp_url_with_a_fragment_before_spawn():
+@pytest.mark.parametrize("mode", MODES)
+@pytest.mark.parametrize(
+    ("url", "bounded"),
+    [
+        ("udp://239.0.0.1:1234", "udp://239.0.0.1:1234?timeout=30000000"),
+        ("udp://@239.0.0.1:1234?pkt_size=1316", "udp://@239.0.0.1:1234?pkt_size=1316&timeout=30000000"),
+        ("udp://239.0.0.1:1234?timeout=0", "udp://239.0.0.1:1234?timeout=0&timeout=30000000"),
+        ("udp://239.0.0.1:1234?time%6Fut=0", "udp://239.0.0.1:1234?time%6Fut=0&timeout=30000000"),
+    ],
+)
+async def test_preview_bounds_udp_input_io_with_its_option_and_through_its_url(url, bounded, mode):
+    command = await _preview_command(_direct_input, url, mode)
+
+    assert command[command.index("-timeout") + 1] == "30000000"
+    assert command.index("-timeout") < command.index("-i")
+    assert command[command.index("-i") + 1] == bounded
+    assert url not in command
+    assert "-rw_timeout" not in command
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("url", ["rtp://239.0.0.1:5000#x", "udp://239.0.0.1:1234#x"])
+async def test_preview_refuses_an_rtp_or_udp_url_with_a_fragment_before_spawn(url):
     with patch.object(preview, "validated_subprocess_input", _direct_input), patch.object(
         preview.subprocess, "Popen"
     ) as spawn:
         with pytest.raises(HTTPException) as raised:
-            await preview._preview_response("rtp://239.0.0.1:5000#x", "transcode", {})
+            await preview._preview_response(url, "transcode", {})
     assert raised.value.status_code == 403
     spawn.assert_not_called()
 
@@ -183,8 +206,15 @@ def _assert_ended_on_ffmpeg_io_timeout(outcome, elapsed, timeout, caplog):
 @real
 @pytest.mark.asyncio
 @pytest.mark.usefixtures("direct_inputs_allowed")
-async def test_real_preview_of_a_silent_udp_source_ends_on_its_io_timeout(short_preview_io_timeout, caplog):
-    outcome, elapsed, _ = await _silent_preview_outcome(f"udp://127.0.0.1:{_free_udp_port()}")
+@pytest.mark.parametrize("provider_query", PROVIDER_QUERIES, ids=PROVIDER_QUERY_IDS)
+async def test_real_preview_of_a_silent_udp_source_ends_on_its_io_timeout(
+    short_preview_io_timeout, caplog, provider_query
+):
+    """Whatever ``timeout`` the provider's URL carries, FFmpeg's own I/O
+    timeout ends the preview, not the decoder's idle bound."""
+    outcome, elapsed, _ = await _silent_preview_outcome(
+        f"udp://127.0.0.1:{_free_udp_port()}{provider_query}"
+    )
     _assert_ended_on_ffmpeg_io_timeout(outcome, elapsed, short_preview_io_timeout, caplog)
 
 

@@ -97,7 +97,8 @@ protocol, which `backend/tests/unit/test_stream_probe_io_timeout.py` and
 In the stream-probe paths (metadata probe, resdet frame extraction and
 black-screen detection), each input's network I/O is bounded the way its
 protocol reads an I/O timeout (`security.stream_outbound.input_io_timeout`,
-beads `enhancedchannelmanager-g0zj1` and `enhancedchannelmanager-3b5t2`).
+beads `enhancedchannelmanager-g0zj1`, `enhancedchannelmanager-3b5t2` and
+`enhancedchannelmanager-ooi0n`).
 Relayed HTTP and UDP inputs get `-timeout`. An RTMP input gets the generic
 `-rw_timeout`: for RTMP, `-timeout` is the wait for an incoming connection and
 switches FFmpeg into listen mode on the provider's address. An RTP input gets
@@ -111,9 +112,14 @@ FFmpeg's RTP protocol applies the query left to right, URL-decoding each key, so
 ECM's `timeout`, being last, is the one in effect. FFmpeg's RTP protocol does
 not treat `#` as a fragment, so a direct RTP URL containing one is refused. An
 RTP input that is silent from the start therefore ends on FFmpeg's own timeout.
-The probe's
+A direct UDP input keeps its `-timeout` option and its URL carries the same
+value too, appended last in the same way and with the same re-check: FFmpeg's
+UDP protocol applies its URL query after the option, left to right with each
+key URL-decoded, so ECM's `timeout`, being last, is the one in effect whatever
+the URL's own query says. A direct UDP URL containing `#` is refused for the
+same reason as RTP. The probe's
 wall-clock bounds around each subprocess are unchanged. The same test module
-probes loopback RTMP and RTP sources with the image's real ffprobe and ffmpeg.
+probes loopback RTMP, RTP and UDP sources with the image's real ffprobe and ffmpeg.
 
 Stream preview's FFmpeg input (transcode and video-only modes) is bounded the
 same way, through the same helper, with the relay's own upstream read timeout

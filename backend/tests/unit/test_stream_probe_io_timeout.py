@@ -4,6 +4,9 @@ FFmpeg's ``-timeout`` input option means something different per protocol
 (FFmpeg 8.1.3, ``ffprobe -h protocol=<name>``):
 
 * ``http`` (the relay) and ``udp``: socket I/O / read timeout in microseconds.
+  FFmpeg's UDP protocol also reads ``timeout`` from its URL query, after the
+  option and in its place, so ECM appends it there as well, as the last
+  parameter (bead enhancedchannelmanager-ooi0n).
 * ``rtp``: the RTP demuxer opens its URL itself, so the option never reaches
   the protocol, and once packets arrive ffmpeg rejects the unused option
   ("Option not found"), so it could not read a live RTP input at all. The
@@ -56,7 +59,11 @@ RELAY_URL = "http://127.0.0.1:1234/resource/0"
 )
 def test_inputs_whose_timeout_is_an_io_timeout_keep_it(argument):
     assert input_io_timeout_options(argument, 15_000_000) == ["-timeout", "15000000"]
-    assert input_io_timeout(argument, 15_000_000) == (["-timeout", "15000000"], argument)
+    assert input_io_timeout(argument, 15_000_000)[0] == ["-timeout", "15000000"]
+
+
+def test_the_relay_input_is_passed_unchanged():
+    assert input_io_timeout(RELAY_URL, 15_000_000) == (["-timeout", "15000000"], RELAY_URL)
 
 
 @pytest.mark.parametrize("argument", ["rtp://239.0.0.1:5000", "RTP://239.0.0.1:5000"])
@@ -125,13 +132,60 @@ def test_rtp_input_carries_the_timeout_as_the_last_query_parameter(url, expected
 
 
 @pytest.mark.parametrize(
-    "url", ["rtp://239.0.0.1:5000#x", "rtp://239.0.0.1:5000#x?timeout=0", "rtp://h:5000?a=1#f"]
+    "url",
+    [
+        "rtp://239.0.0.1:5000#x", "rtp://239.0.0.1:5000#x?timeout=0", "rtp://h:5000?a=1#f",
+        "udp://239.0.0.1:1234#x", "udp://239.0.0.1:1234#x?timeout=0", "udp://h:1234?a=1#f",
+    ],
 )
-def test_rtp_input_with_a_fragment_is_refused(url):
-    # FFmpeg's RTP protocol takes its query from the first "?" and ignores
-    # "#", so Python and FFmpeg would read different queries.
+def test_rtp_or_udp_input_with_a_fragment_is_refused(url):
+    # FFmpeg's RTP and UDP protocols take their query from the first "?" and
+    # ignore "#", so Python and FFmpeg would read different queries.
     with pytest.raises(SSRFError):
         input_io_timeout(url, 15_000_000)
+
+
+# ------------------------------------------- UDP: timeout in the URL query too
+
+
+@pytest.mark.parametrize(
+    ("url", "expected"),
+    [
+        ("udp://239.0.0.1:1234", "udp://239.0.0.1:1234?timeout=15000000"),
+        ("UDP://239.0.0.1:1234", "UDP://239.0.0.1:1234?timeout=15000000"),
+        ("udp://239.0.0.1:1234?", "udp://239.0.0.1:1234?timeout=15000000"),
+        ("udp://@239.0.0.1:1234", "udp://@239.0.0.1:1234?timeout=15000000"),
+        ("udp://[2001:db8::1]:1234", "udp://[2001:db8::1]:1234?timeout=15000000"),
+        ("udp://provider.example:1234/feed", "udp://provider.example:1234/feed?timeout=15000000"),
+        # An existing query is preserved byte for byte, before ECM's value.
+        (
+            "udp://239.0.0.1:1234?fifo_size=1000000&overrun_nonfatal=1",
+            "udp://239.0.0.1:1234?fifo_size=1000000&overrun_nonfatal=1&timeout=15000000",
+        ),
+        # FFmpeg 8.1.3's udp_open applies the query left to right after the
+        # -timeout option, URL-decoding each key, so the last ``timeout`` is
+        # the one in effect: ECM's.
+        (
+            "udp://239.0.0.1:1234?timeout=0&pkt_size=1316",
+            "udp://239.0.0.1:1234?timeout=0&pkt_size=1316&timeout=15000000",
+        ),
+        ("udp://239.0.0.1:1234?time%6Fut=0", "udp://239.0.0.1:1234?time%6Fut=0&timeout=15000000"),
+        ("udp://239.0.0.1:1234?a=%3F%26&b", "udp://239.0.0.1:1234?a=%3F%26&b&timeout=15000000"),
+    ],
+)
+def test_udp_input_keeps_its_option_and_carries_the_timeout_as_the_last_query_parameter(
+    url, expected
+):
+    options, argument = input_io_timeout(url, 15_000_000)
+    # The option stays: FFmpeg reads the URL query after it, so with ECM's
+    # value last in the query both say the same thing.
+    assert (options, argument) == (["-timeout", "15000000"], expected)
+    assert argument.startswith(url.rstrip("?"))
+    before, after = urlsplit(url), urlsplit(argument)
+    assert (after.scheme, after.netloc, after.hostname, after.port, after.path) == (
+        before.scheme, before.netloc, before.hostname, before.port, before.path
+    )
+    assert parse_qsl(after.query, keep_blank_values=True)[-1] == ("timeout", "15000000")
 
 
 @pytest.mark.parametrize("microseconds", [0, -1, 1.5, 3e6, True, "3000000", None])
@@ -161,13 +215,17 @@ def _relay_input(_url, **_kwargs):
 
 
 def _assert_input_option(command, argument, option, value):
+    bounded = f"{argument}?timeout={value}"
     if option is None:
         # RTP: the value is in the URL query and no input option is passed.
         assert "-timeout" not in command and "-rw_timeout" not in command
-        bounded = f"{argument}?timeout={value}"
         assert bounded in command
         assert argument not in command
         return
+    if argument.startswith("udp://"):
+        # UDP: the option, and the value last in the URL query as well.
+        assert argument not in command
+        argument = bounded
     assert command[command.index(option) + 1] == value
     # An input option: it must come before the input it governs.
     assert command.index(option) < command.index(argument)
@@ -267,9 +325,15 @@ async def test_resdet_frame_extraction_bounds_io_with_the_option_for_its_protoco
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "url", ["rtp://239.0.0.1:5000", "rtp://239.0.0.1:5000?sources=connection-to-192.0.2.7"]
+    "url",
+    [
+        "rtp://239.0.0.1:5000",
+        "rtp://239.0.0.1:5000?sources=connection-to-192.0.2.7",
+        "udp://239.0.0.1:1234",
+        "udp://239.0.0.1:1234?sources=connection-to-192.0.2.7",
+    ],
 )
-async def test_rtp_probe_diagnostic_redacts_the_url_ffmpeg_was_given(url):
+async def test_rtp_or_udp_probe_diagnostic_redacts_the_url_ffmpeg_was_given(url):
     """FFmpeg prints the URL it was given, which now carries ``timeout=``.
     Left in the diagnostic, that text (or a provider query) would read as a
     network failure."""
@@ -580,6 +644,92 @@ async def test_real_resdet_frame_extraction_of_a_silent_rtp_provider_ends_on_its
     reports "timed out" instead."""
     prober = StreamProber(MagicMock(), use_resdet_for_resolution=True, probe_timeout=2)
     url = f"rtp://127.0.0.1:{_free_udp_port()}{provider_query}"
+    started = time.monotonic()
+    with pytest.raises(stream_prober_module.ResolutionDetectionError) as raised:
+        await asyncio.wait_for(prober._run_resdet(url, user_agent="ECM-test"), timeout=60)
+    elapsed = time.monotonic() - started
+
+    assert str(raised.value) == "resdet frame extraction failed"
+    assert prober.probe_timeout <= elapsed < prober.probe_timeout + 4.5, elapsed
+
+
+# ------------------------------------------------------- real FFmpeg: UDP input
+
+
+@asynccontextmanager
+async def _udp_sender(ts_path: Path):
+    """Loop the fixture as plain MPEG-TS over UDP to a loopback port."""
+    port = _free_udp_port()
+    sender = await asyncio.create_subprocess_exec(
+        FFMPEG, "-hide_banner", "-loglevel", "quiet", "-re", "-stream_loop", "-1",
+        "-i", str(ts_path), "-c", "copy", "-f", "mpegts",
+        f"udp://127.0.0.1:{port}?pkt_size=1316",
+        stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL,
+    )
+    try:
+        yield f"udp://127.0.0.1:{port}"
+    finally:
+        if sender.returncode is None:
+            sender.kill()
+        await sender.wait()
+
+
+@real
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("direct_inputs_allowed")
+async def test_real_probe_measures_a_live_udp_provider_through_its_bounded_url(mpegts):
+    """ffprobe accepts the URL with ECM's ``timeout`` appended to a provider query."""
+    async with _udp_sender(mpegts) as url:
+        outcome = await asyncio.wait_for(
+            StreamProber._run_ffprobe_once(
+                _RealProber(), f"{url}?timeout=0&overrun_nonfatal=1", user_agent="ECM-test"
+            ),
+            timeout=60,
+        )
+
+    assert outcome["format"]["format_name"] == "mpegts"
+    assert "video" in {stream["codec_type"] for stream in outcome["streams"]}
+
+
+@real
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("direct_inputs_allowed")
+@pytest.mark.parametrize("provider_query", PROVIDER_QUERIES, ids=PROVIDER_QUERY_IDS)
+async def test_real_probe_of_a_silent_udp_provider_ends_on_its_own_io_timeout(provider_query):
+    """Nothing is sent to the UDP port. ffprobe gives up after
+    ``probe_timeout`` seconds by itself, before ECM's wall-clock kill
+    (probe_timeout + 5), whatever ``timeout`` the provider's own URL carries:
+    FFmpeg reads the URL query after the ``-timeout`` option."""
+    prober = _SilentProviderProber()
+    url = f"udp://127.0.0.1:{_free_udp_port()}{provider_query}"
+    started = time.monotonic()
+    try:
+        outcome = await asyncio.wait_for(
+            StreamProber._run_ffprobe_once(prober, url, user_agent="ECM-test"), timeout=60
+        )
+    except Exception as exc:  # noqa: BLE001 - asserted below
+        outcome = exc
+    elapsed = time.monotonic() - started
+
+    # ffprobe's own exit ("I/O error" for UDP); ECM's kill would surface as
+    # asyncio.TimeoutError instead.
+    assert type(outcome) is RuntimeError, repr(outcome)
+    assert prober.probe_timeout <= elapsed < prober.probe_timeout + 4.5, elapsed
+
+
+@real
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("direct_inputs_allowed", "isolated_resdet_lock")
+@pytest.mark.skipif(not Path("/usr/bin/timeout").exists(), reason="needs /usr/bin/timeout")
+@pytest.mark.parametrize("provider_query", PROVIDER_QUERIES, ids=PROVIDER_QUERY_IDS)
+async def test_real_resdet_frame_extraction_of_a_silent_udp_provider_ends_on_its_own_io_timeout(
+    provider_query,
+):
+    """ffmpeg fails by itself after ``probe_timeout`` seconds ("frame
+    extraction failed"); ECM's ``timeout --signal=KILL`` at probe_timeout + 5
+    reports "timed out" instead."""
+    prober = StreamProber(MagicMock(), use_resdet_for_resolution=True, probe_timeout=2)
+    url = f"udp://127.0.0.1:{_free_udp_port()}{provider_query}"
     started = time.monotonic()
     with pytest.raises(stream_prober_module.ResolutionDetectionError) as raised:
         await asyncio.wait_for(prober._run_resdet(url, user_agent="ECM-test"), timeout=60)

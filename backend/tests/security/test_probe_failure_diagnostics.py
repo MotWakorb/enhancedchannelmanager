@@ -59,7 +59,7 @@ from security.ssrf import (
 )
 from security.stream_outbound import (
     _LocalStreamRelay,
-    _rtp_url_with_timeout,
+    _url_with_query_timeout,
     input_io_timeout,
     validate_stream_subprocess_url,
 )
@@ -253,6 +253,7 @@ def _guard_rejections():
         relay._rewrite_hls(request, f"#EXTM3U\n#EXTINF:1,\x00{CRED_URL}\n".encode(), CRED_URL)
 
     rtp = f"rtp://{USER}:{PASSWORD}@192.0.2.7:5000"
+    udp = f"udp://{USER}:{PASSWORD}@192.0.2.7:1234"
 
     return [
         (
@@ -264,7 +265,15 @@ def _guard_rejections():
             # validated int, so the private builder is given a value that
             # changes the URL's shape (a fragment) to reach it.
             "rtp-timeout-rewrite-recheck",
-            lambda: _rtp_url_with_timeout(rtp, "3000000#frag"),
+            lambda: _url_with_query_timeout(rtp, "3000000#frag"),
+        ),
+        (
+            "udp-fragment-refused",
+            lambda: input_io_timeout(f"{udp}?sources=192.0.2.8#frag", 3_000_000),
+        ),
+        (
+            "udp-timeout-rewrite-recheck",
+            lambda: _url_with_query_timeout(udp, "3000000#frag"),
         ),
         (
             "downgrade-refused",
