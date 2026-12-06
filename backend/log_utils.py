@@ -890,8 +890,12 @@ def _mask_schemeless_userinfo(match) -> str:
         # The password is never sliced out: each user is read once, so the
         # whole chain costs one pass over the text.
         user = text[start:colon]
-        if not user or colon + 1 == len(text) or "@" in user:
+        if colon + 1 == len(text):
             return match.group(0)
+        if not user or "@" in user:
+            # Only reachable after a skipped label: the rest is the credential
+            # (review L-R2-1).
+            return text[:start] + REDACTION_SENTINEL + "@" + match.group("host")
         if _CLOCK_HOUR_RE.fullmatch(user) and _CLOCK_MINUTE_RE.fullmatch(text, colon + 1):
             return match.group(0)
         if not _userinfo_prefix_word(user):

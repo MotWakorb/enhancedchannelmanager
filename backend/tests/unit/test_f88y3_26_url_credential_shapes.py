@@ -364,6 +364,27 @@ def test_label_chain_cost_grows_linearly():
     assert large < 8 * small, (small, large)
 
 
+@pytest.mark.parametrize("text, expected", [
+    ("US:alice@example.com:pw@host.tld", "US:***REDACTED***@host.tld"),
+    ("US::secret@host.tld", "US:***REDACTED***@host.tld"),
+    ("to:alice@example.com:pw@host.tld", "to:***REDACTED***@host.tld"),
+    ("to::secret@host.tld", "to:***REDACTED***@host.tld"),
+])
+def test_credential_after_a_skipped_label_is_masked_when_odd_shaped(text, expected):
+    # Review L-R2-1: after a label or country code is skipped, an empty user or
+    # one holding ``@`` must not end the scan unmasked; the rest is the
+    # credential.
+    assert redact_stored_credentials(text) == expected
+    assert log_utils._redact_persistent_string(text) == expected
+    out = redact_log_diagnostic(text)
+    assert "secret" not in out and ":pw@" not in out, out
+
+
+def test_label_rescan_keeps_its_unchanged_cases():
+    assert redact_stored_credentials("US:CNN@fubo.tv") == "US:CNN@fubo.tv"
+    assert redact_stored_credentials("to:alice:pw@host.tld") == "to:***REDACTED***@host.tld"
+
+
 def test_label_word_before_clock_time_is_kept():
     text = "re:10:30@venue.example.com"
     assert redact_stored_credentials(text) == text
