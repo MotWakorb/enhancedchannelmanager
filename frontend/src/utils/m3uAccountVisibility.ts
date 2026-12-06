@@ -20,7 +20,7 @@
  *      control's options, labelled "<name> (internal)", so the operator can
  *      see it and remove it. New selections still exclude it. Without this
  *      the control rendered blank, or "1 account selected" with nothing
- *      checked (review S5, DEFAULTED, PO to review).
+ *      checked (review S5).
  */
 
 /** Name of the hidden pseudo-account, compared case-insensitively. */
