@@ -16,6 +16,8 @@ import type {
   SkippedNumberRestore,
   OverwrittenFieldChange,
   SkippedFieldRestore,
+  NumberCollision,
+  StreamListChange,
   StreamNotRestored,
   EntityNotReverted,
   RollbackResponse,
@@ -503,6 +505,9 @@ export function ChannelPipelineTab() {
   const [rollbackFieldResult, setRollbackFieldResult] = useState<{
     overwritten: OverwrittenFieldChange[];
     skipped: SkippedFieldRestore[];
+    streamLists: StreamListChange[];
+    collisions: NumberCollision[];
+    collisionsUnchecked: boolean;
     rolledBack: boolean;
   } | null>(null);
   // Run/Test confirm for event_sync rules (utswf + bead y8yby). The per-rule
@@ -1047,12 +1052,23 @@ export function ChannelPipelineTab() {
         // toast is only a one-line summary of it.
         const overwritten = response?.overwritten_field_changes ?? [];
         const skippedFields = response?.skipped_field_restores ?? [];
-        const fieldSummary = resultSummary(overwritten, skippedFields);
+        // Bead 96wbv: restored numbers another channel uses are listed too.
+        const collisions = response?.number_collisions ?? [];
+        // Review round 1: replaced stream lists (M1), and a duplicate-number
+        // check that could not run, even when nothing else is listed (UX1).
+        const streamLists = response?.stream_list_changes ?? [];
+        const collisionsUnchecked = response?.number_collisions_checked === false;
+        const fieldSummary = resultSummary(
+          overwritten, skippedFields, collisions, streamLists, collisionsUnchecked,
+        );
         if (fieldSummary) {
           notifications.warning(fieldSummary, 'Channel Pipeline');
           setRollbackFieldResult({
             overwritten,
             skipped: skippedFields,
+            streamLists,
+            collisions,
+            collisionsUnchecked,
             rolledBack: !response?.retryable,
           });
         }
@@ -2180,6 +2196,9 @@ export function ChannelPipelineTab() {
         <RollbackFieldsResultDialog
           overwritten={rollbackFieldResult.overwritten}
           skipped={rollbackFieldResult.skipped}
+          streamLists={rollbackFieldResult.streamLists}
+          collisions={rollbackFieldResult.collisions}
+          collisionsUnchecked={rollbackFieldResult.collisionsUnchecked}
           rolledBack={rollbackFieldResult.rolledBack}
           onClose={() => setRollbackFieldResult(null)}
         />

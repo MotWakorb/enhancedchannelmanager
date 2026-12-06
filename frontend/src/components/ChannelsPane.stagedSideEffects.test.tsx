@@ -101,7 +101,6 @@ function paneProps(rec: Recorder, overrides: Record<string, unknown>) {
     onChannelDrop: vi.fn(),
     onBulkStreamDrop: vi.fn(),
     onChannelReorder: vi.fn(),
-    onCreateChannel: vi.fn(),
     onDeleteChannel: vi.fn(),
     searchTerm: '',
     onSearchChange: vi.fn(),

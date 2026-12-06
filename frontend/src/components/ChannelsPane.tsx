@@ -195,7 +195,6 @@ interface ChannelsPaneProps {
   onChannelDrop: (channelId: number, streamId: number) => void;
   onBulkStreamDrop: (channelId: number, streamIds: number[]) => void;
   onChannelReorder: (channelIds: number[], startingNumber: number) => void;
-  onCreateChannel: (name: string, channelNumber?: number, groupId?: number, logoId?: number, tvgId?: string, logoUrl?: string, profileIds?: number[]) => Promise<Channel>;
   onDeleteChannel: (channelId: number) => Promise<void>;
   searchTerm: string;
   onSearchChange: (term: string) => void;
@@ -1343,7 +1342,6 @@ export function ChannelsPane({
   onChannelDrop,
   onBulkStreamDrop,
   onChannelReorder,
-  onCreateChannel,
   onDeleteChannel,
   searchTerm,
   onSearchChange,
@@ -1436,8 +1434,6 @@ export function ChannelsPane({
 }: ChannelsPaneProps) {
   // Suppress unused variable warnings - these are passed through but handled in parent
   void _onStageBulkAssignNumbers;
-  // These props are no longer used directly since channel creation is routed to bulk create modal
-  void onCreateChannel;
   void onStageAddStream;
   const [expandedGroups, setExpandedGroups] = useState<GroupState>({});
   // Per-group render limit for incremental rendering (bd-bed9r). Absent key

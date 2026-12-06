@@ -787,8 +787,11 @@ class TestChannelPipelineEngineRollback:
             {"type": "channel", "id": 1, "name": "ESPN"},
             {"type": "group", "id": 2, "name": "Sports"},
         ]
+        # Bead rmjpm: was {"logo_url": ...}, which is not a Dispatcharr
+        # channel field and is no longer written back (as on the merged
+        # path since hjtln.30); a restorable field keeps the test's point.
         mock_execution.get_modified_entities.return_value = [
-            {"type": "channel", "id": 3, "name": "CNN", "previous": {"logo_url": "old.png"}},
+            {"type": "channel", "id": 3, "name": "CNN", "previous": {"tvg_id": "old.tvg"}},
         ]
         _route_rollback_queries(mock_session, mock_execution)
 
@@ -803,7 +806,7 @@ class TestChannelPipelineEngineRollback:
         # Verify delete calls
         self.client.delete_channel.assert_called_once_with(1)
         self.client.delete_channel_group.assert_called_once_with(2)
-        self.client.update_channel.assert_called_once_with(3, {"logo_url": "old.png"})
+        self.client.update_channel.assert_called_once_with(3, {"tvg_id": "old.tvg"})
 
         # Verify execution was marked as rolled back
         assert mock_execution.status == "rolled_back"
@@ -850,36 +853,39 @@ class TestChannelPipelineEngineRollback:
         assert result["skipped_number_restores"] == []
 
     @patch("channel_pipeline_engine.get_session")
-    def test_rollback_does_not_overwrite_a_number_changed_since_the_run(self, mock_get_session):
+    def test_rollback_restores_and_reports_a_number_changed_since_the_run(self, mock_get_session):
+        """Changed by bead rmjpm: this number was left as found."""
         self.client.get_channel = AsyncMock(return_value={"id": 3, "channel_number": 555})
         result = self._rollback_numbered(mock_get_session, [{
             "type": "channel", "id": 3, "name": "CNN",
             "previous": {"channel_number": 7}, "written": {"channel_number": 120},
         }])
         assert result["success"] is True
-        self.client.update_channel.assert_not_awaited()
-        assert result["skipped_number_restores"] == [{
-            "channelId": 3, "channelName": "CNN", "baselineNumber": 120,
-            "serverNumber": 555, "previousNumber": 7,
+        self.client.update_channel.assert_awaited_once_with(3, {"channel_number": 7})
+        assert result["skipped_number_restores"] == []
+        assert result["overwritten_field_changes"] == [{
+            "channelId": 3, "channelName": "CNN", "field": "channel_number",
+            "runValue": 120, "replacedValue": 555, "restoredValue": 7,
             "reason": "changed_since_run",
         }]
-        # Review W2: a restore that was skipped is not counted as restored.
-        assert result["entities_restored"] == 0
+        assert result["entities_restored"] == 1
 
     @patch("channel_pipeline_engine.get_session")
-    def test_rollback_keeps_the_rest_of_a_restore_whose_number_is_skipped(
+    def test_rollback_writes_only_the_fields_the_record_wrote(
         self, mock_get_session,
     ):
-        """Only the number is left as found; every other field still restores,
-        and the entity counts as restored because something was written."""
+        """Changed by bead rmjpm: the number was left as found and the rest of
+        ``previous`` written. Now a record with ``written`` restores only the
+        fields it names (here the number, over the later 555), and a recorded
+        ``logo_url`` is never written."""
         self.client.get_channel = AsyncMock(return_value={"id": 3, "channel_number": 555})
         result = self._rollback_numbered(mock_get_session, [{
             "type": "channel", "id": 3, "name": "CNN",
             "previous": {"channel_number": 7, "logo_url": "old.png"},
             "written": {"channel_number": 120},
         }])
-        self.client.update_channel.assert_awaited_once_with(3, {"logo_url": "old.png"})
-        assert [s["reason"] for s in result["skipped_number_restores"]] == ["changed_since_run"]
+        self.client.update_channel.assert_awaited_once_with(3, {"channel_number": 7})
+        assert [o["reason"] for o in result["overwritten_field_changes"]] == ["changed_since_run"]
         assert result["entities_restored"] == 1
 
     @patch("channel_pipeline_engine.get_session")
@@ -887,30 +893,39 @@ class TestChannelPipelineEngineRollback:
         self, mock_get_session,
     ):
         """PO decision 2026-11-29: an execution recorded before the run kept the
-        number it wrote has no baseline, so rollback behaves as it always has:
-        the number is restored, with no read and no skip."""
+        number it wrote has no baseline; the number is still restored. Changed
+        by bead rmjpm: the channel is now read first, so a different current
+        number is reported as possibly the run's own (it was written blind)."""
         self.client.get_channel = AsyncMock(return_value={"id": 3, "channel_number": 555})
         result = self._rollback_numbered(mock_get_session, [{
             "type": "channel", "id": 3, "name": "CNN", "previous": {"channel_number": 7},
         }])
-        self.client.get_channel.assert_not_awaited()
+        self.client.get_channel.assert_awaited_once_with(3)
         self.client.update_channel.assert_awaited_once_with(3, {"channel_number": 7})
         assert result["skipped_number_restores"] == []
+        assert result["overwritten_field_changes"] == [{
+            "channelId": 3, "channelName": "CNN", "field": "channel_number",
+            "replacedValue": 555, "restoredValue": 7, "reason": "no_baseline",
+        }]
         assert result["entities_restored"] == 1
 
     @patch("channel_pipeline_engine.get_session")
-    def test_rollback_does_not_restore_a_number_it_cannot_read(self, mock_get_session):
+    def test_rollback_restores_a_number_it_cannot_read_and_says_so(self, mock_get_session):
+        """Changed by bead rmjpm: an unreadable channel's number was left as
+        found. A read failure does not make the restore impossible, so the
+        number is restored and reported as unchecked."""
         self.client.get_channel = AsyncMock(side_effect=RuntimeError("unreachable"))
         result = self._rollback_numbered(mock_get_session, [{
             "type": "channel", "id": 3, "name": "CNN",
             "previous": {"channel_number": 7}, "written": {"channel_number": 120},
         }])
-        self.client.update_channel.assert_not_awaited()
-        assert result["skipped_number_restores"] == [{
-            "channelId": 3, "channelName": "CNN", "baselineNumber": 120,
-            "previousNumber": 7, "reason": "unreadable",
+        self.client.update_channel.assert_awaited_once_with(3, {"channel_number": 7})
+        assert result["skipped_number_restores"] == []
+        assert result["overwritten_field_changes"] == [{
+            "channelId": 3, "channelName": "CNN", "field": "channel_number",
+            "runValue": 120, "restoredValue": 7, "reason": "unread",
         }]
-        assert result["entities_restored"] == 0
+        assert result["entities_restored"] == 1
 
     @patch("channel_pipeline_engine.get_session")
     def test_rollback_checks_each_number_write_in_reverse_order(self, mock_get_session):
@@ -936,18 +951,19 @@ class TestChannelPipelineEngineRollback:
     def test_a_merge_rollback_restores_the_numbers_after_the_unmerge(self, mock_get_session):
         """Bead hjtln.8 (PO decision 2026-12-02; replaces review S2's
         not_restored_merge_rollback). A run that merged streams rolls back
-        through the journal-driven unmerge, then restores its channel numbers
-        with the same baseline check as any other run. Only the number is
-        written from each record (the stream lists are the unmerge's), and
-        entities_restored counts the unmerge's landed writes plus the number
-        writes that landed.
+        through the journal-driven unmerge, then restores its channel
+        numbers. Only the number is written from each record (the stream
+        lists are the unmerge's), and entities_restored counts the unmerge's
+        landed writes plus the number writes that landed.
 
         Channel 5 was recorded before the baseline existed (no ``written``).
-        Before hjtln.8 this path wrote no numbers, and wbqlf keeps today's
-        behaviour for such records, so it is neither read nor written and is
-        listed with the old reason (hjtln.8 data-integrity review, DEFAULTED)."""
+        hjtln.8 neither read nor wrote it. Changed by bead 96wbv: rollback
+        rolls back, so it is restored too, and its replaced value (it reads
+        as 120 here) is reported as possibly the run's own."""
         self.engine._journal_driven_unmerge = AsyncMock(return_value=(True, 1))
-        self.client.get_channel = AsyncMock(return_value={"id": 3, "channel_number": 120})
+        self.client.get_channel = AsyncMock(
+            side_effect=lambda cid: {"id": cid, "channel_number": 120},
+        )
         result = _roll_back_entities(self.engine, mock_get_session, [
             {"type": "channel", "id": 3, "name": "CNN",
              "previous": {"channel_number": 7}, "written": {"channel_number": 120}},
@@ -955,33 +971,36 @@ class TestChannelPipelineEngineRollback:
             {"type": "channel", "id": 4, "name": "TNT", "previous": {"streams": [1]}},
         ])
         assert result["success"] is True
-        self.client.get_channel.assert_awaited_once_with(3)
+        assert [c.args for c in self.client.get_channel.await_args_list] == [(5,), (3,)]
         assert [c.args for c in self.client.update_channel.await_args_list] == [
-            (3, {"channel_number": 7}),
+            (5, {"channel_number": 9}), (3, {"channel_number": 7}),
         ]
-        assert result["entities_restored"] == 2
-        assert result["skipped_number_restores"] == [
-            {"channelId": 5, "channelName": "BBC", "previousNumber": 9,
-             "reason": "not_restored_merge_rollback"},
-        ]
+        assert result["entities_restored"] == 3
+        assert result["skipped_number_restores"] == []
+        assert result["overwritten_field_changes"] == [{
+            "channelId": 5, "channelName": "BBC", "field": "channel_number",
+            "replacedValue": 120, "restoredValue": 9, "reason": "no_baseline",
+        }]
 
     @patch("channel_pipeline_engine.get_session")
     def test_a_restore_whose_write_failed_is_not_counted(self, mock_get_session):
         """Review S2 (wbqlf), DEFAULTED: entities_restored counts restores whose
         write landed. A failed write is logged, as before, and not counted."""
         self.client.update_channel = AsyncMock(side_effect=[RuntimeError("502"), None])
+        # Bead rmjpm: tvg_id, not logo_url, which is no longer written back.
         result = _roll_back_entities(self.engine, mock_get_session, [
-            {"type": "channel", "id": 3, "name": "CNN", "previous": {"logo_url": "a.png"}},
-            {"type": "channel", "id": 4, "name": "TNT", "previous": {"logo_url": "b.png"}},
+            {"type": "channel", "id": 3, "name": "CNN", "previous": {"tvg_id": "a"}},
+            {"type": "channel", "id": 4, "name": "TNT", "previous": {"tvg_id": "b"}},
         ])
         assert self.client.update_channel.await_count == 2
         assert result["entities_restored"] == 1
 
     @patch("channel_pipeline_engine.get_session")
     def test_an_entity_with_nothing_to_restore_is_not_counted(self, mock_get_session):
+        # Bead rmjpm: tvg_id, not logo_url, which is no longer written back.
         result = _roll_back_entities(self.engine, mock_get_session, [
             {"type": "channel", "id": 3, "name": "CNN", "previous": {}},
-            {"type": "channel", "id": 4, "name": "TNT", "previous": {"logo_url": "b.png"}},
+            {"type": "channel", "id": 4, "name": "TNT", "previous": {"tvg_id": "b"}},
         ])
         assert result["entities_restored"] == 1
 
@@ -1012,7 +1031,8 @@ class TestChannelPipelineEngineRollback:
     def test_a_channel_with_two_number_records_is_reported_once(self, mock_get_session):
         """Confirmation-review nit (wbqlf): 7 -> 120 -> 130, then somebody
         moved it to 555. One line, with the run's final number (130) and the
-        number before the run (7), not the intermediate 120."""
+        number before the run (7), not the intermediate 120. Changed by bead
+        rmjpm: the number is restored (it was left as found)."""
         self.client.get_channel = AsyncMock(return_value={"id": 3, "channel_number": 555})
         result = self._rollback_numbered(mock_get_session, [
             {"type": "channel", "id": 3, "name": "CNN",
@@ -1020,10 +1040,13 @@ class TestChannelPipelineEngineRollback:
             {"type": "channel", "id": 3, "name": "CNN",
              "previous": {"channel_number": 120}, "written": {"channel_number": 130}},
         ])
-        self.client.update_channel.assert_not_awaited()
-        assert result["skipped_number_restores"] == [{
-            "channelId": 3, "channelName": "CNN", "previousNumber": 7,
-            "baselineNumber": 130, "serverNumber": 555, "reason": "changed_since_run",
+        assert [c.args for c in self.client.update_channel.await_args_list] == [
+            (3, {"channel_number": 120}), (3, {"channel_number": 7}),
+        ]
+        assert result["overwritten_field_changes"] == [{
+            "channelId": 3, "channelName": "CNN", "field": "channel_number",
+            "runValue": 130, "replacedValue": 555, "restoredValue": 7,
+            "reason": "changed_since_run",
         }]
 
     _TWICE = [
@@ -1034,20 +1057,25 @@ class TestChannelPipelineEngineRollback:
     ]
 
     @patch("channel_pipeline_engine.get_session")
-    def test_an_operator_move_onto_an_intermediate_number_is_not_overwritten(
+    def test_an_operator_move_onto_an_intermediate_number_is_reported(
         self, mock_get_session,
     ):
         """Confirmation review (wbqlf): the run went 50 -> 120 -> 2001, then
-        the operator put the channel on 120. The later record skips; the
-        earlier one must not then see "120 matches" and restore 50."""
+        the operator put the channel on 120. Changed by bead rmjpm: it was
+        left as found; it is now restored to 50, and the operator's 120 is
+        reported as a later change (judged against the run's final 2001, not
+        its intermediate 120)."""
         self.client.get_channel = AsyncMock(return_value={"id": 3, "channel_number": 120})
         result = self._rollback_numbered(mock_get_session, [dict(e) for e in self._TWICE])
-        self.client.update_channel.assert_not_awaited()
-        assert result["skipped_number_restores"] == [{
-            "channelId": 3, "channelName": "CNN", "previousNumber": 50,
-            "baselineNumber": 2001, "serverNumber": 120, "reason": "changed_since_run",
+        assert [c.args for c in self.client.update_channel.await_args_list] == [
+            (3, {"channel_number": 120}), (3, {"channel_number": 50}),
+        ]
+        assert result["overwritten_field_changes"] == [{
+            "channelId": 3, "channelName": "CNN", "field": "channel_number",
+            "runValue": 2001, "replacedValue": 120, "restoredValue": 50,
+            "reason": "changed_since_run",
         }]
-        assert result["entities_restored"] == 0
+        assert result["entities_restored"] == 2
 
     @patch("channel_pipeline_engine.get_session")
     def test_a_failed_number_write_stops_the_channels_earlier_records(self, mock_get_session):
@@ -1058,9 +1086,12 @@ class TestChannelPipelineEngineRollback:
         assert [c.args for c in self.client.update_channel.await_args_list] == [
             (3, {"channel_number": 120}),
         ]
-        assert result["skipped_number_restores"] == [{
-            "channelId": 3, "channelName": "CNN", "previousNumber": 50,
-            "baselineNumber": 2001, "reason": "restore_failed",
+        # Changed by bead rmjpm: reported in skipped_field_restores (it was
+        # skipped_number_restores, with the run's number as baselineNumber).
+        assert result["skipped_number_restores"] == []
+        assert result["skipped_field_restores"] == [{
+            "channelId": 3, "channelName": "CNN", "field": "channel_number",
+            "previousValue": 50, "reason": "restore_failed",
         }]
         assert result["entities_restored"] == 0
 
@@ -1082,8 +1113,9 @@ class TestChannelPipelineEngineRollback:
     @patch("channel_pipeline_engine.get_session")
     def test_a_merge_rollback_reports_a_channel_once(self, mock_get_session):
         """Bead hjtln.8: a merged run's channel numbered twice and then moved
-        by somebody else is left as found and listed once, as on the unmerged
-        path."""
+        by somebody else is listed once. Changed by bead 96wbv: it was left
+        as found; it is now restored through 120 to 7 and the later 555 is
+        reported once, against the run's final 130."""
         self.engine._journal_driven_unmerge = AsyncMock(return_value=(True, 0))
         self.client.get_channel = AsyncMock(return_value={"id": 3, "channel_number": 555})
         result = _roll_back_entities(self.engine, mock_get_session, [
@@ -1092,21 +1124,29 @@ class TestChannelPipelineEngineRollback:
             {"type": "channel", "id": 3, "name": "CNN",
              "previous": {"channel_number": 120}, "written": {"channel_number": 130}},
         ])
-        self.client.update_channel.assert_not_awaited()
-        assert result["skipped_number_restores"] == [{
-            "channelId": 3, "channelName": "CNN", "previousNumber": 7,
-            "baselineNumber": 130, "serverNumber": 555, "reason": "changed_since_run",
+        assert [c.args for c in self.client.update_channel.await_args_list] == [
+            (3, {"channel_number": 120}), (3, {"channel_number": 7}),
+        ]
+        assert result["skipped_number_restores"] == []
+        assert result["overwritten_field_changes"] == [{
+            "channelId": 3, "channelName": "CNN", "field": "channel_number",
+            "runValue": 130, "replacedValue": 555, "restoredValue": 7,
+            "reason": "changed_since_run",
         }]
 
     @patch("channel_pipeline_engine.get_session")
-    def test_rollback_of_other_fields_needs_no_number_read(self, mock_get_session):
+    def test_a_record_with_nothing_restorable_is_neither_read_nor_written(self, mock_get_session):
+        """Changed by bead rmjpm: a ``logo_url``-only record was written back
+        with no read. ``logo_url`` is not a Dispatcharr channel field, so
+        there is nothing to restore: no read, no write, no report."""
         self.client.get_channel = AsyncMock()
         result = self._rollback_numbered(mock_get_session, [{
             "type": "channel", "id": 3, "name": "CNN", "previous": {"logo_url": "old.png"},
         }])
         self.client.get_channel.assert_not_awaited()
-        self.client.update_channel.assert_awaited_once_with(3, {"logo_url": "old.png"})
+        self.client.update_channel.assert_not_awaited()
         assert result["skipped_number_restores"] == []
+        assert result["overwritten_field_changes"] == []
 
     @patch("channel_pipeline_engine.get_session")
     def test_rollback_execution_api_error(self, mock_get_session):
@@ -2324,14 +2364,17 @@ class TestSortChannelGroupsPass:
 
     @_NO_STREAM_JOURNAL
     @patch("channel_pipeline_engine.get_session")
-    def test_an_outside_change_after_the_sort_group_pass_is_still_left_alone(self, mock_get_session):
+    def test_an_outside_change_after_the_sort_group_pass_is_restored_and_reported(self, mock_get_session):
+        """Changed by bead rmjpm: the outside change was left alone. It is now
+        restored, and reported against the number the pass left (11)."""
         results = self._sort_after_set_number()
         self.client.get_channel = AsyncMock(return_value={"id": 1, "channel_number": 999})
         outcome = _roll_back_entities(self.engine, mock_get_session, results["modified_entities"])
-        self.client.update_channel.assert_not_awaited()
-        assert outcome["skipped_number_restores"] == [{
-            "channelId": 1, "channelName": "Channel 10", "previousNumber": 3,
-            "baselineNumber": 11, "serverNumber": 999, "reason": "changed_since_run",
+        self.client.update_channel.assert_awaited_once_with(1, {"channel_number": 3})
+        assert outcome["overwritten_field_changes"] == [{
+            "channelId": 1, "channelName": "Channel 10", "field": "channel_number",
+            "runValue": 11, "replacedValue": 999, "restoredValue": 3,
+            "reason": "changed_since_run",
         }]
 
     def test_live_sorts_descending(self):

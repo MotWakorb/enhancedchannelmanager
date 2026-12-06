@@ -108,7 +108,7 @@ def test_real_recorded_application_map_retains_date_and_container_adaptations(
     manifest = verifier.load_manifest(
         ROOT / "docker/alpine-native/application-source.json"
     )
-    assert len(manifest["files"]) == 1193
+    assert len(manifest["files"]) == 1196
     assert (
         manifest["baseline_application_commit"]
         == "06cc4bf5a1b9eb1f6ef29f617513d237cda2f531"
@@ -418,6 +418,101 @@ POOL_HEAL_ROLLBACK_WARN_CHANGED_FILES = frozenset(
 )
 
 
+ROLLBACK_WARN_NUMBERS_CHANGED_FILES = frozenset(
+    {
+        *VERSION_TOUCHPOINTS,
+        "backend/channel_pipeline_engine.py",
+        "backend/routers/channel_pipeline.py",
+        "frontend/src/App.createProfileSelection.test.tsx",
+        "frontend/src/App.tsx",
+        "frontend/src/components/ChannelsPane.channelNumber.test.tsx",
+        "frontend/src/components/ChannelsPane.cleanupLink.test.tsx",
+        "frontend/src/components/ChannelsPane.crossGroupMove.test.tsx",
+        "frontend/src/components/ChannelsPane.directNumberWrite.test.tsx",
+        "frontend/src/components/ChannelsPane.duplicateNumber.test.tsx",
+        "frontend/src/components/ChannelsPane.groupActions.test.tsx",
+        "frontend/src/components/ChannelsPane.renumberRange.test.tsx",
+        "frontend/src/components/ChannelsPane.renumberShift.test.tsx",
+        "frontend/src/components/ChannelsPane.renumberStart.test.tsx",
+        "frontend/src/components/ChannelsPane.selectionBar.test.tsx",
+        "frontend/src/components/ChannelsPane.stagedImmediates.test.tsx",
+        "frontend/src/components/ChannelsPane.stagedSideEffects.test.tsx",
+        "frontend/src/components/ChannelsPane.tsx",
+        "frontend/src/components/StreamsPane.tsx",
+        "frontend/src/components/channelPipeline/ChannelPipelineTab.test.tsx",
+        "frontend/src/components/channelPipeline/ChannelPipelineTab.tsx",
+        "frontend/src/components/channelPipeline/RollbackConfirmDialog.test.tsx",
+        "frontend/src/components/channelPipeline/RollbackConfirmDialog.tsx",
+        "frontend/src/components/channelPipeline/RollbackFieldTables.tsx",
+        "frontend/src/components/channelPipeline/RollbackFieldsResultDialog.tsx",
+        "frontend/src/components/channelPipeline/rollbackFieldText.ts",
+        "frontend/src/components/tabs/ChannelManagerTab.test.tsx",
+        "frontend/src/components/tabs/ChannelManagerTab.tsx",
+        "frontend/src/devHarness/apiStub.ts",
+        "frontend/src/devHarness/dialogRenderers.tsx",
+        "frontend/src/services/channelPipelineApi.ts",
+        "frontend/src/test/mocks/handlers.ts",
+        "frontend/src/types/channelPipeline.ts",
+        "mcp-server/_endpoint_contracts.py",
+        "mcp-server/tools/channel_pipeline.py",
+    }
+)
+
+ROLLBACK_WARN_NUMBERS_ADDED_FILES = frozenset(
+    {
+        "frontend/src/App.editModeRefusalNotice.test.tsx",
+        "mcp-server/tests/test_96wbv_rollback_numbers.py",
+        "mcp-server/tests/test_rmjpm_rollback_unmerged.py",
+    }
+)
+
+
+def _before_rollback_warn_numbers(manifest):
+    key = "rollback_warn_numbers_update"
+    update = manifest[key]
+    assert update["base_commit"] == "874bc89cb06fb3fa02367370b04510e634f04260"
+    assert update["beads"] == [
+        "enhancedchannelmanager-96wbv",
+        "enhancedchannelmanager-f3sz2",
+        "enhancedchannelmanager-r2n5b",
+        "enhancedchannelmanager-rmjpm",
+    ]
+    assert update["version"] == "0.18.2-0164"
+    assert update["previous_manifest_sha256"] == (
+        "8820954f77d459037e69aa52553513deb386f30fe2debf08c338046e199e17d3"
+    )
+    assert set(update["added_files"]) == ROLLBACK_WARN_NUMBERS_ADDED_FILES
+    assert set(update["changed_files"]) == ROLLBACK_WARN_NUMBERS_CHANGED_FILES
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        if row["path"] in update["added_files"]:
+            continue
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1193
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_rollback_warn_numbers_update_preserves_exact_prior_manifest(verifier):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_rollback_warn_numbers(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert (
+        result["rollback_warn_numbers_update"]
+        == manifest["rollback_warn_numbers_update"]
+    )
+
+
 DBAS_LOGO_HYGIENE_CHANGED_FILES = frozenset(
     {
         *VERSION_TOUCHPOINTS,
@@ -433,6 +528,7 @@ DBAS_LOGO_HYGIENE_CHANGED_FILES = frozenset(
 
 
 def _before_dbas_logo_hygiene(manifest):
+    manifest = _before_rollback_warn_numbers(manifest)
     key = "dbas_logo_hygiene_update"
     update = manifest[key]
     assert update["base_commit"] == "304f76208cc3d75a33eba5647052998bee731a98"
