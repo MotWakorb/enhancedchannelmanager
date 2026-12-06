@@ -118,6 +118,7 @@ When you opt in to restoring users:
 A standard (non-encrypted) backup applies ECM's structured credential-redaction rules, so some things simply are not in it to restore. See [What a standard backup does not carry](backup-overview.md#what-a-standard-backup-does-not-carry) for the complete list and the free-text limitation. The two that need action from you after a restore:
 
 - **Provider credentials.** Restored M3U accounts and EPG sources come back with the credential unset rather than wrong, username as well as password. The restore report names each account and field that needs re-entering. See [Step 6 of Migrate to a new install](migrate-to-a-new-install.md#step-6-re-enter-credentials-standard-backup-only).
+- **A timezone ECM no longer accepts.** If the backup's **Settings → General → Timezone** is a name ECM would refuse on save (for example `america/chicago` in the wrong case, or `localtime`), the restore sets the timezone to UTC instead and the report says so, naming the archived value. Nothing else in the restore is affected. Choose the timezone again under **Settings → General**. The **Full Backup** and YAML restores do the same and show it as a notice or warning.
 - **ECM's own accounts, and the settings that hold credentials.** These live in `journal.db`, which only the **Restore Full Backup** path writes. The **Restore DBAS Backup** flow on this page does not write `journal.db` at all, so it never changes your ECM accounts in either direction.
 - **ntfy destinations in a Full Backup restore.** A standard backup carries neither the ntfy topic and access token nor a credential-verifiable destination marker. For an authenticated target, re-enter both values before testing the method. A same-instance unauthenticated target may retain only its local topic when the restored row has the same row ID and method type, its normalized server URL matches, and the local target has no token. Encrypted backups with **Include credentials** retain the configured topic and token.
 
@@ -125,7 +126,7 @@ A standard (non-encrypted) backup applies ECM's structured credential-redaction 
 
 When you restore a **Full Backup (legacy `.zip`)**, or restore from a backup during first-run setup, ECM shows a warning notice for anything the artifact could not carry. The restore-complete panel counts the files that landed; it cannot, by its nature, report what was never there. The notices fill that gap.
 
-There are two, and both are read from your instance *after* the restore rather than guessed from the artifact, so they describe what actually happened:
+There are two, and both are read from your instance *after* the restore rather than guessed from the artifact, so they describe what actually happened. A third, **timezone restored as UTC**, appears when the backup's timezone is one ECM refuses (see above).
 
 | Notice | When you see it | What to do |
 |-|-|-|
