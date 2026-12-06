@@ -320,7 +320,7 @@ def test_ordinary_credential_after_review_examples_is_masked():
 
 
 def test_known_limit_country_code_user_is_kept():
-    # DEFAULTED trade-off (L4): a user that is a two or three letter upper-case
+    # Trade-off: a user that is a two or three letter upper-case
     # code reads as a channel-name prefix (``US:CNN@fubo.tv``), so a real
     # account named like one is not masked by this rule. A registered account
     # is still swept by value.
@@ -329,7 +329,7 @@ def test_known_limit_country_code_user_is_kept():
 
 
 def test_known_limit_category_word_channel_name_is_masked():
-    # DEFAULTED (L4): ``Sports:ESPN@sky.com`` is NOT excluded. A capitalised
+    # Trade-off: ``Sports:ESPN@sky.com`` is NOT excluded. A capitalised
     # word followed by an upper-case word cannot be told from ``Admin:SECRET1``,
     # so excluding it would open a credential gap; the name is over-masked.
     out = redact_stored_credentials("Sports:ESPN@sky.com HD")
@@ -414,7 +414,7 @@ def test_encoded_xc_pair_without_an_id_is_masked_in_stored_text():
 
 
 def test_known_limit_single_label_host_without_port_is_kept():
-    # DEFAULTED trade-off: without a dot or a port, ``a:b@word`` cannot be told
+    # Trade-off: without a dot or a port, ``a:b@word`` cannot be told
     # from ordinary text such as ``10:30@venue``, so it is left alone.
     text = f"{USER}:{PW}@myserver"
     assert redact_stored_credentials(text) == text

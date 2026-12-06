@@ -950,7 +950,7 @@ class TestSampleOutcomes:
 
         [error] = result.details["error_streams"]
         assert error["error"].startswith("ffmpeg did not exit within")
-        # DEFAULTED (review M3/F4): a deadline only stamps the attempt.
+        # Trade-off: a deadline only stamps the attempt.
         _assert_attempt_stamped_only(env, before)
 
     async def test_poll_error_reaps_ffmpeg(self, env, monkeypatch):

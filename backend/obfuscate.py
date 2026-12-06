@@ -94,10 +94,14 @@ _IP_RE = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b")
 # characters before ``://``, so the userinfo is still reached. A bracketed IPv6
 # authority (optionally after userinfo, optionally with a zone id) is matched
 # as a unit, because ``]`` otherwise ends the match at the host and leaves the
-# path and query behind it unscrubbed.
+# path and query behind it unscrubbed. The userinfo may end in an encoded
+# ``@`` (``%40``, ``%2540``) as well as a literal one, so ``u:p%40[::1]:80/x``
+# keeps its bracketed host in the match (enhancedchannelmanager-jnxki); the
+# userinfo run is bounded, so backing off to the encoded form costs at most 512
+# steps per ``://``.
 _URL_RE = re.compile(
     r"[A-Za-z][A-Za-z0-9+.\-]{0,31}://"
-    r"(?:[^\s\"'<>\[\](){}/@]{0,512}@)?"
+    r"(?:[^\s\"'<>\[\](){}/@]{0,512}(?:@|%(?:25){0,2}40))?"
     r"(?:\[[0-9A-Fa-f:.]{2,64}(?:%[A-Za-z0-9._~\-]{1,32})?\])?"
     r"[^\s\"'<>\])}]*"
 )
@@ -269,7 +273,7 @@ def _is_webhook_root(segments: list, idx: int) -> bool:
 def _redact_token_path_segments(path: str) -> str:
     """Mask a messaging token that a URL carries as a PATH segment.
 
-    Two shapes (security review finding S15-1, enhancedchannelmanager-f88y3.15):
+    Two shapes (enhancedchannelmanager-f88y3.15):
 
     * Telegram's Bot API puts the bot token in the path:
       ``/bot<id>:<secret>/sendMessage`` and ``/file/bot<id>:<secret>/<file>``.
@@ -429,11 +433,46 @@ def obfuscate_url(
 _LOG_EXTRA_QUERY_KEYS = frozenset({"u", "p"})
 
 
+# THE AUTHORITY RULE (enhancedchannelmanager-jnxki). In an authority (what
+# ``urlsplit`` returns as the netloc: after ``scheme://`` up to the first
+# ``/``, ``?`` or ``#``) the userinfo delimiter is the LAST ``@`` or encoded
+# ``@`` (``%40``, ``%2540`` and deeper), and everything before it is userinfo
+# to mask. ``quote(url, safe=':/')`` leaves ``://`` raw and encodes the ``@``,
+# so a rule that only knew a literal ``@`` saw no userinfo at all. Taking the
+# LAST delimiter is what keeps a password holding an encoded ``@``
+# (``alice:p%40ss@host``) from leaving ``ss`` behind. The delimiter keeps its
+# own spelling, so an encoded URL stays in its style.
+#
+# A trailing bracketed IPv6 literal (with an optional port) is not searched: its
+# zone id is percent-encoded and can legitimately be ``%2540`` (zone ``40``).
+#
+# Linear: ``%(?:25)*40`` from one ``%`` reads only that escape's own ``25`` run,
+# so runs read from different ``%`` positions do not overlap. The bracket
+# pattern's class excludes ``[``, so its attempts do not overlap either.
+_AUTHORITY_DELIMITER_RE = re.compile(r"@|%(?:25)*40")
+_TRAILING_IPV6_HOST_RE = re.compile(r"\[[^\[\]@]*\](?::[0-9]*)?\Z")
+
+
+def _redact_authority_userinfo(netloc: str) -> str:
+    """Replace the userinfo of ``netloc`` with :data:`REDACTED` (see above)."""
+    if "@" not in netloc and "%" not in netloc:
+        return netloc
+    host_literal = _TRAILING_IPV6_HOST_RE.search(netloc)
+    searched = netloc[: host_literal.start()] if host_literal else netloc
+    last = None
+    for last in _AUTHORITY_DELIMITER_RE.finditer(searched):
+        pass
+    if last is None:
+        return netloc
+    return REDACTED + netloc[last.start():]
+
+
 def redact_url_credentials(url: str, extra_query_keys: frozenset = frozenset()) -> str:
     """Remove the credentials from one URL and keep where it points.
 
     The credential rules of :func:`obfuscate_url` without its host
-    replacement: userinfo becomes :data:`REDACTED`, a Telegram bot or Discord
+    replacement: userinfo becomes :data:`REDACTED` (delimited by the last
+    ``@`` or encoded ``@``; :func:`_redact_authority_userinfo`), a Telegram bot or Discord
     webhook token in the path is masked (:func:`_redact_token_path_segments`),
     an Xtream Codes path loses its pair (layer 2) and credential-named query
     values are masked (layer 3). Scheme, host, port, the rest of the path and the fragment are
@@ -454,9 +493,7 @@ def redact_url_credentials(url: str, extra_query_keys: frozenset = frozenset()) 
         return REDACTED
     if not parts.scheme:
         return url
-    netloc = parts.netloc
-    if "@" in netloc:
-        netloc = REDACTED + "@" + netloc.rsplit("@", 1)[1]
+    netloc = _redact_authority_userinfo(parts.netloc)
     path = _redact_xc_path_shape(_redact_token_path_segments(parts.path))
     query = _redact_query_credentials(
         parts.query, frozenset(), frozenset(), extra_keys=extra_query_keys

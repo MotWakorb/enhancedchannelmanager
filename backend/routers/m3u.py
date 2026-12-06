@@ -55,7 +55,7 @@ router = APIRouter(prefix="/api/m3u", tags=["M3U"])
 # The request-body keys a journal row may carry (enhancedchannelmanager-f88y3.20).
 # An allowlist, not a denylist: the account body also carries the password,
 # the username and a server URL with credentials, and a new credential field
-# must not reach the journal by default. DEFAULTED (PO to review): the PATCH
+# must not reach the journal by default. Trade-off: the PATCH
 # row records the two fields its description names.
 _M3U_ACCOUNT_PATCH_JOURNAL_KEYS = ("name", "is_active")
 _SERVER_GROUP_JOURNAL_KEYS = ("name", "account_ids")
@@ -1010,7 +1010,7 @@ async def refresh_all_m3u_accounts(_admin=RequireAdminIfEnabled):
     """Trigger refresh for all active M3U accounts.
 
     Admin-gated with the other M3U writes (bead enhancedchannelmanager-f88y3.10,
-    DEFAULTED, PO to review): a refresh writes nothing in ECM's tables, but it
+    a trade-off): a refresh writes nothing in ECM's tables, but it
     makes Dispatcharr re-fetch every provider playlist against the providers'
     connection limits. The MCP principal passes the gate; the 04c0u.4 matrix
     admits it here for the ``refresh_all_m3u`` tool.

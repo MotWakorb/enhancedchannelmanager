@@ -202,7 +202,7 @@ _WEBHOOK_SECRET_HEADER_NAMES = frozenset({"authorization", "cookie"})
 _WEBHOOK_SECRET_HEADER_PARTS = (
     "token", "key", "secret", "auth", "signature", "password", "apikey",
 )
-# DEFAULTED (PO to review, security review W-1): a header value at least this
+# Trade-off: a header value at least this
 # long is treated as a credential whatever its name. Shorter values under an
 # ordinary name (``Priority: 4``, ``Tags: warning``) are routine data, and
 # registering them made the scrubber rewrite ordinary log and journal text.

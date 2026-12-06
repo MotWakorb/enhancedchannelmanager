@@ -610,7 +610,7 @@ async def probe_all_streams_endpoint(
 
     The M3U refresh that ``refresh_m3us_before_probe`` runs first is
     admin-only, like ``POST /api/m3u/refresh`` (bead
-    enhancedchannelmanager-f88y3.10, DEFAULTED, PO to review). A non-admin's
+    enhancedchannelmanager-f88y3.10; a trade-off). A non-admin's
     probe still runs, with the refresh skipped, and the response says so
     (``m3u_refresh_skipped``). Probing itself is not gated.
     """

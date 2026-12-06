@@ -40,7 +40,7 @@ def _log_test_failure(name: str, error: BaseException) -> None:
 def _utf16_len(text: str) -> int:
     """Length in UTF-16 code units, the unit Telegram's message limit uses.
 
-    Security review F5 (DEFAULTED): a flag emoji is 2 code points but 4 UTF-16
+    Trade-off: a flag emoji is 2 code points but 4 UTF-16
     units, so a code-point count let a digest of flags overrun 4096. Counting
     UTF-16 units is safe whichever unit Telegram counts, since it is never
     smaller than the code-point count.

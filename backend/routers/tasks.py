@@ -50,8 +50,8 @@ def is_privileged_task_id(task_id: str) -> bool:
 
 
 # Task ids that need an admin to run, cancel or configure, but that the MCP
-# service principal may still drive (bead enhancedchannelmanager-f88y3.10,
-# security review; DEFAULTED, PO to review). ``m3u_refresh`` makes Dispatcharr
+# service principal may still drive (bead enhancedchannelmanager-f88y3.10;
+# a trade-off). ``m3u_refresh`` makes Dispatcharr
 # re-fetch provider playlists, the same effect as ``POST /api/m3u/refresh``,
 # which is admin-gated. The principal is admitted there by the capability
 # matrix and the shipped ``run_task`` tool names this task, so it is not put in
@@ -67,7 +67,7 @@ def requires_admin_task_id(task_id: str) -> bool:
 
 # Tasks that ordinary users may run and schedule, but whose run also refreshes
 # every M3U account first when ``refresh_m3us_before_probe`` is on (bead
-# enhancedchannelmanager-f88y3.10; PO decision, DEFAULTED). Every write a
+# enhancedchannelmanager-f88y3.10; a trade-off). Every write a
 # non-admin makes to one records that in the task parameter
 # ``tasks.stream_probe.REQUESTED_BY_NON_ADMIN``, and the run then skips the
 # refresh and says so. A non-admin cannot clear it; an admin's write leaves it

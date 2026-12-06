@@ -290,7 +290,7 @@ def test_non_id_tail_stays_readable_on_the_log_path(text):
 
 
 def test_known_limit_encoded_slash_password_at_token_start_is_not_masked():
-    # S24-7, DEFAULTED known limit: the encoded-slash password extension
+    # Known limit: the encoded-slash password extension
     # needs a literal ``/`` before the kind, which a token starting with the
     # kind does not have. Pins today's behaviour so a change is deliberate.
     text = "GET live/USERQ/PA%2FSS/1 failed"
@@ -298,7 +298,7 @@ def test_known_limit_encoded_slash_password_at_token_start_is_not_masked():
 
 
 def test_known_limit_password_with_two_encoded_slashes_is_not_masked():
-    # S24-7, DEFAULTED known limit: the extension spans one encoded slash.
+    # Known limit: the extension spans one encoded slash.
     text = "GET /live/USERQ/PA%2FS%2FS/1 failed"
     assert redact_log_diagnostic(text) == text
 

@@ -400,7 +400,7 @@ def _permanent_rollback_failure(exc: BaseException) -> Optional[tuple[str, int]]
     (``channel_deleted``), and any other 4xx outside
     :data:`_RETRYABLE_CLIENT_STATUSES` means the write was refused
     (``rejected``). Network errors, 5xx and the retryable 4xx return None.
-    DEFAULTED (PO to review): which 4xx count as permanent.
+    Trade-off: which 4xx count as permanent.
     """
     status = getattr(getattr(exc, "response", None), "status_code", None)
     if not isinstance(status, int) or isinstance(status, bool):
@@ -1633,7 +1633,7 @@ class ChannelPipelineEngine:
             # a planned run removed. If it cannot be read in full, refuse:
             # nothing has been written, the run stays re-runnable, and no
             # removal is silently left out of a "rolled_back" run.
-            # DEFAULTED (PO to review): refuse rather than roll back and
+            # Trade-off: refuse rather than roll back and
             # report the removals as unknown.
             journal_changes = self._journal_stream_changes(execution_id)
             if journal_changes is None:
@@ -1747,7 +1747,7 @@ class ChannelPipelineEngine:
             # Mark the run rolled back only when every revert landed. A write
             # that failed leaves the run as it was, so the rollback can be
             # retried; each step above is safe to repeat (bead hjtln.17).
-            # DEFAULTED (PO to review): keep the run's status rather than add
+            # Trade-off: keep the run's status rather than add
             # a partially-rolled-back status, as restore_snapshot already does.
             incomplete = self._rollback_incomplete(
                 streams_not_restored, entities_not_reverted,

@@ -2,7 +2,7 @@
 non-admin could make Dispatcharr re-fetch every provider playlist after the
 three M3U refresh routes were gated.
 
-DEFAULTED (PO to review), with the refresh gate itself:
+A trade-off, with the refresh gate itself:
 
 * The ``m3u_refresh`` task. ``POST /api/tasks/m3u_refresh/run``, ``PATCH
   /api/tasks/m3u_refresh`` (its ``account_ids`` and schedule) and every

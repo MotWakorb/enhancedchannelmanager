@@ -330,7 +330,7 @@ class TestMonitorBackoff:
 
     @pytest.mark.asyncio
     async def test_repeated_failures_back_off_and_stay_visible(self, session_factory, baseline):
-        """Backoff (DEFAULTED): after the k-th consecutive failure the monitor
+        """Backoff (trade-off): after the k-th consecutive failure the monitor
         skips the next 2**(k-1) - 1 polls, capped at 12. The first failure is
         retried on the very next poll, as before."""
         from tasks.m3u_change_monitor import M3UChangeMonitorTask
@@ -410,7 +410,7 @@ class TestMonitorBackoff:
 
 
 class TestRepeatedDiscardsWarn:
-    """Review F-B (DEFAULTED, PO to review): a capture discarded mid-pull or
+    """Trade-off: a capture discarded mid-pull or
     deferred for an ``error`` status records nothing, which is right once but
     silent forever if it keeps happening (a Dispatcharr refresh interval
     shorter than the pull, or an account stuck in ``error``). After 6 in a row
@@ -506,7 +506,7 @@ class TestStuckRefreshStatus:
     async def test_the_monitor_warns_when_a_refresh_status_is_stuck(
         self, session_factory, baseline, caplog,
     ):
-        """Threshold (DEFAULTED): the refresh bound, 900s."""
+        """Threshold (trade-off): the refresh bound, 900s."""
         import tasks.m3u_change_monitor as monitor_module
         from tasks.m3u_change_monitor import M3UChangeMonitorTask
 
@@ -540,7 +540,7 @@ class TestErrorStatusDefersCapture:
 
     @pytest.mark.asyncio
     async def test_an_account_in_error_is_not_captured(self, session_factory, baseline):
-        """DEFAULTED: Dispatcharr's parse step commits stream batches as it goes
+        """Trade-off: Dispatcharr's parse step commits stream batches as it goes
         and its error handler saves only status and last_message, so an account
         in ``error`` can hold a partly imported inventory."""
         client = _client(_account(T2, "error"))

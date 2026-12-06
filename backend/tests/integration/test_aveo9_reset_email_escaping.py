@@ -18,7 +18,7 @@ WHAT IS PINNED HERE
   node, so ``"``, ``'``, ``<`` and ``>`` cannot break out or add elements.
 * Only ``http`` and ``https`` links are sent. Any other scheme
   (``javascript:``, ``data:``, ``vbscript:``...) is refused before SMTP is
-  contacted. DEFAULTED (PO to review): refuse rather than rewrite, because a
+  contacted. Trade-off: refuse rather than rewrite, because a
   rewritten link would still carry a live token to an origin nobody chose.
 * A normal URL renders byte-for-byte as before, and the plain-text
   alternative is not HTML-escaped.
