@@ -14,6 +14,16 @@ function Dialog({ withInitial }: { withInitial: boolean }) {
   );
 }
 
+function AutoFocusDialog() {
+  const { containerRef } = useOwnedDialog(true);
+  return (
+    <div ref={containerRef}>
+      <button>Close</button>
+      <input aria-label="Search" autoFocus />
+    </div>
+  );
+}
+
 describe('useOwnedDialog initialFocusRef', () => {
   it('focuses the given field instead of the first control', async () => {
     render(<Dialog withInitial />);
@@ -23,5 +33,15 @@ describe('useOwnedDialog initialFocusRef', () => {
   it('still focuses the first control without one', async () => {
     render(<Dialog withInitial={false} />);
     await waitFor(() => expect(screen.getByRole('button', { name: 'Close' })).toHaveFocus());
+  });
+
+  it('keeps focus on a field that autofocuses at first render', async () => {
+    render(<AutoFocusDialog />);
+    const field = screen.getByLabelText('Search');
+    expect(field).toHaveFocus();
+    await new Promise((resolve) => window.requestAnimationFrame(() => resolve(null)));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(field).toHaveFocus();
+    expect(screen.getByRole('button', { name: 'Close' })).not.toHaveFocus();
   });
 });

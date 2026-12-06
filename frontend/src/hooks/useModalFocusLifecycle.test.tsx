@@ -138,4 +138,24 @@ describe('useModalFocusLifecycle', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: 'First Late' })).toHaveFocus());
   });
 
+  it('leaves focus alone when the dialog container itself is focused before the open frame', async () => {
+    let container: HTMLDivElement | null = null;
+    function ContainerDialog() {
+      const containerRef = useRef<HTMLDivElement>(null);
+      useModalFocusLifecycle({ containerRef });
+      return <ModalOverlay onClose={() => {}} role="dialog" aria-modal="true" aria-label="Container focus">
+        <div ref={(node) => { containerRef.current = node; container = node; }} tabIndex={-1}>
+          <button>Inner</button>
+        </div>
+      </ModalOverlay>;
+    }
+    render(<ContainerDialog />);
+    container!.focus();
+    expect(container).toHaveFocus();
+    await new Promise((resolve) => window.requestAnimationFrame(() => resolve(null)));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(container).toHaveFocus();
+    expect(screen.getByRole('button', { name: 'Inner' })).not.toHaveFocus();
+  });
+
 });
