@@ -13,6 +13,9 @@ Consumers:
 * Bandwidth statistics roll "today" over at operator-local midnight
   (``bandwidth_tracker`` re-exports these helpers).
 
+Which names may be stored is :func:`is_accepted_timezone_name`, the one rule
+the Settings save and every settings restore apply (bead hmdmc).
+
 Tests freeze this module's clock with ``tests/fixtures/operator_clock.py``.
 """
 from __future__ import annotations
@@ -20,7 +23,7 @@ from __future__ import annotations
 import logging
 import threading
 from datetime import date, datetime, timezone, tzinfo
-from zoneinfo import ZoneInfo
+from zoneinfo import ZoneInfo, available_timezones
 
 from log_utils import redact_exception_text
 
@@ -46,6 +49,47 @@ def _reset_invalid_timezone_warnings_for_tests() -> None:
     """Re-arm the once-per-name invalid-timezone warning (tests only)."""
     with _invalid_names_lock:
         _invalid_names_logged.clear()
+
+
+# Names ``zoneinfo.available_timezones()`` can list that browsers' ``Intl``
+# rejects. ``localtime`` is a host-local alias, not an IANA zone; ``Factory`` is
+# a tzdata placeholder. Checked against Node 24 (ICU 77.1) over the container's
+# whole tz database: these were the only names it rejected (bead hmdmc).
+_NOT_BROWSER_TIMEZONES: frozenset[str] = frozenset({"localtime", "Factory"})
+
+
+def is_accepted_timezone_name(name: object) -> bool:
+    """Whether ``name`` is a timezone both the backend and the browser read.
+
+    The rule (bead hmdmc): a name ``zoneinfo.available_timezones()`` lists,
+    except ``localtime`` and ``Factory``. That listing already leaves out the
+    ``posix/`` and ``right/`` trees and ``posixrules``, which ``ZoneInfo`` loads
+    where the host ships them but browsers reject. It is also case-exact on
+    every filesystem. Every Settings dropdown option passes. Empty (UTC) is not
+    a name; callers that allow it check for it first.
+    """
+    if not isinstance(name, str) or not name or name in _NOT_BROWSER_TIMEZONES:
+        return False
+    return name in available_timezones()
+
+
+def restored_timezone_note(value: object) -> str | None:
+    """The restore note for an archived ``user_timezone``, or None if it is fine.
+
+    A restore writes a refused name as empty (UTC) and shows this note, so the
+    operator is not left with a timezone that Settings displays but rule
+    windows ignore. Empty is fine: it is UTC already.
+    """
+    if value == "" or is_accepted_timezone_name(value):
+        return None
+    shown = repr(value)
+    if len(shown) > 80:
+        shown = shown[:77] + "..."
+    return (
+        "ECM settings: the backup's timezone %s is not a timezone this version "
+        "accepts, so the timezone was restored as UTC. Choose one under "
+        "Settings > General." % shown
+    )
 
 
 def get_user_timezone() -> tzinfo:
