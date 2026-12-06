@@ -87,6 +87,7 @@ from dbas.importers.settings_agents import is_safe_setting_key
 from database import close_db, get_engine, get_session, init_db, JOURNAL_DB_FILE
 from dispatcharr_client import get_client, reset_client, upstream_error_detail
 from log_utils import redact_exception, redact_exception_text
+from operator_time import restored_timezone_note
 from yaml_safety import (
     BACKUP_MAX_NODES,
     LEGACY_MAX_NODES,
@@ -153,7 +154,7 @@ LEGACY_RESTORE_DIRS = ["uploads/logos", "tls", "m3u_uploads"]
 # scripts/check_version_consistency.py that used to fail the PR on divergence
 # were removed. Do NOT rename it, change its shape, or repurpose it. It is an INFORMATIONAL human-readable string ("which
 # ECM build produced this artifact") — it is NOT a compatibility gate.
-APP_VERSION = "0.18.2-0168"
+APP_VERSION = "0.18.2-0169"
 
 # DBAS backup-artifact schema version (ADR-008 D1 / ADR-012 D1). This is a
 # DEDICATED, MONOTONIC INTEGER that is DISTINCT from the human-readable
@@ -4068,6 +4069,20 @@ def _validate_legacy_journal_db(plan: _ValidatedLegacyBackup) -> None:
             connection.close()
 
 
+def _archived_timezone_note(archived: dict) -> Optional[str]:
+    """The operator note for an archived ``user_timezone`` ECM would refuse.
+
+    Bead hmdmc: the legacy ZIP and YAML restores, like the DBAS importer,
+    restore a name that fails :func:`operator_time.is_accepted_timezone_name`
+    as empty (UTC) instead of a value Settings shows but rule windows ignore.
+    None when the archive does not carry the key, carries the redaction
+    sentinel (kept as the live value), or carries an accepted name.
+    """
+    if "user_timezone" not in archived or archived["user_timezone"] == REDACTED:
+        return None
+    return restored_timezone_note(archived["user_timezone"])
+
+
 def _merge_settings_preserving_redacted(zip_settings_bytes: bytes) -> bytes:
     """Apply restored settings.json on top of existing settings, dropping
     REDACTED sentinels and the instance-bound MCP key.
@@ -4102,6 +4117,10 @@ def _merge_settings_preserving_redacted(zip_settings_bytes: bytes) -> bytes:
         merged[key] = value
     if skipped:
         logger.info("[BACKUP] Preserved existing protected settings: %s", skipped)
+    if _archived_timezone_note(zipped) is not None:
+        # The note itself reaches the operator through _restore_from_zip.
+        logger.warning("[BACKUP] Archived user_timezone is not accepted; restoring it as UTC")
+        merged["user_timezone"] = ""
     try:
         validated = DispatcharrSettings.model_validate(prepare_settings_data(merged))
     except ValidationError as exc:
@@ -4387,8 +4406,9 @@ _LEGACY_NOTIFICATION_LABELS = {
     "discord": "shared Discord webhook",
     "telegram": "shared Telegram bot",
 }
-# Notices from the last ZIP restore's alert-method carry-over, drained by
-# _post_restore_account_notices exactly like _LAST_RESTORE_CONFIG_LOSSES.
+# Notices from the last ZIP restore's alert-method carry-over (and, bead hmdmc,
+# its settings.json timezone check), drained by _post_restore_account_notices
+# exactly like _LAST_RESTORE_CONFIG_LOSSES.
 _LAST_RESTORE_ALERT_NOTICES: list[str] = []
 
 
@@ -5140,6 +5160,7 @@ def _restore_from_zip(zf: zipfile.ZipFile, manifest: dict) -> list[str]:
     # or live write. Credential authority is reloaded later, at commit time.
     restored_settings = None
     archived_settings = None
+    settings_notices: list[str] = []
     if "settings.json" in manifest.staged_paths:
         settings = manifest.load_json("settings.json", _MAX_LEGACY_SETTINGS_BYTES)
         archived_settings = settings
@@ -5148,6 +5169,11 @@ def _restore_from_zip(zf: zipfile.ZipFile, manifest: dict) -> list[str]:
                 json.dumps(settings).encode("utf-8")
             )
         )
+        # The merge above has already refused a settings.json that is not
+        # an object, so ``settings`` is a dict here.
+        timezone_note = _archived_timezone_note(settings)
+        if timezone_note is not None:
+            settings_notices.append(timezone_note)
 
     # Capture existing alert_methods.config BEFORE we close/replace the DB so
     # we can merge real creds back where the restored ZIP has REDACTED.
@@ -5257,6 +5283,7 @@ def _restore_from_zip(zf: zipfile.ZipFile, manifest: dict) -> list[str]:
         logger.info("[BACKUP] Restored %s", name)
     # Only a restore that committed reports what it could not carry.
     _LAST_RESTORE_ALERT_NOTICES.extend(alert_notices)
+    _LAST_RESTORE_ALERT_NOTICES.extend(settings_notices)
 
     # Compare the same live counts across the swap. init_db() has already run, so
     # every model-declared table the artifact dropped is back and empty — a table
@@ -7315,6 +7342,12 @@ def _restore_settings(settings_data: dict) -> dict:
             warnings.append("Skipped redacted field: %s (kept existing value)" % key)
             continue
         merged[key] = value
+
+    timezone_note = _archived_timezone_note(settings_data)
+    if timezone_note is not None:
+        # hmdmc: never restore a timezone POST /api/settings would refuse.
+        merged["user_timezone"] = ""
+        warnings.append(timezone_note)
 
     new_settings = DispatcharrSettings(**merged)
     save_settings(new_settings)

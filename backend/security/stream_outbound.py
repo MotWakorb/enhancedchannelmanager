@@ -816,7 +816,27 @@ def validate_stream_subprocess_url(url: str) -> None:
     This function preserves direct UDP/RTP/RTMP compatibility by validating
     literal addresses and every current DNS answer at each process start/retry.
     Those direct transports retain a DNS validation-to-connect race.
+
+    A URL that is not strict UTF-8, or that contains a control character
+    (or starts with a space), is refused before it is parsed. After the address check, a UDP or RTP URL
+    whose query sets FFmpeg's local socket options, or carries a source
+    filter that is not a plain address list, is refused
+    (:func:`_refuse_local_socket_options`).
     """
+
+    # FFmpeg's argv is os.fsencode(url) (surrogateescape): a lone surrogate
+    # U+DC80..U+DCFF becomes one byte there. Only strict UTF-8 is accepted,
+    # so the bytes the checks below read are the bytes FFmpeg receives.
+    try:
+        url.encode("utf-8")
+    except UnicodeEncodeError:
+        raise SSRFError("Stream URL is not valid UTF-8") from None
+
+    # Before urlsplit, which drops tab, CR and LF anywhere and strips leading
+    # C0 characters and spaces: FFmpeg receives the URL exactly as given, so
+    # the two would read different hosts, schemes or queries.
+    if _CONTROL_CHARACTERS.search(url) or url[:1] == " ":
+        raise SSRFError("Stream URL contains a control character or leading whitespace")
 
     parsed = urlsplit(url)
     scheme = parsed.scheme.lower()
@@ -839,6 +859,105 @@ def validate_stream_subprocess_url(url: str) -> None:
         raise SSRFError(f"Invalid port in stream URL: {exc}") from exc
     authority = f"{host}:{port}" if port is not None else host
     validate_outbound_url(f"http://{authority}/", mode)
+    if scheme in _LOCAL_SOCKET_QUERY_SCHEMES:
+        _refuse_local_socket_options(url)
+
+
+# Bead enhancedchannelmanager-dragr. FFmpeg 8.1.3's udp and rtp protocols
+# (udp_open, rtp_open) read options from a direct input's URL query. The
+# ones below move the local socket FFmpeg binds for the input (by default to
+# the URL's host and port: udp_open's bind_addr and local_port) or set
+# SO_REUSEADDR on it: udp.c options[] localport, local_port, localaddr
+# (also the multicast join interface), reuse and reuse_socket; rtpproto.c
+# options[] local_rtpport, localrtpport, localport, local_rtcpport,
+# localrtcpport and localaddr, which rtp_open copies into the inner udp URLs
+# it opens (build_udp_url). The RTP demuxer also copies a raw ``localaddr``
+# from the URL into the RTP URL it reopens (rtsp.c sdp_read_header). The
+# URL's query does not choose ECM's local socket, so a URL setting any of
+# them is refused, whatever its value. FFmpeg matches option names exactly; ECM
+# refuses them in any letter case.
+_LOCAL_SOCKET_QUERY_SCHEMES = frozenset({"udp", "rtp"})
+_REFUSED_LOCAL_SOCKET_OPTIONS = frozenset({
+    b"localaddr", b"localport", b"local_port", b"reuse", b"reuse_socket",
+    b"local_rtpport", b"localrtpport", b"local_rtcpport", b"localrtcpport",
+})
+# Source filtering (``sources`` for source-specific multicast, ``block``)
+# is kept, but its value must be a plain list of addresses or host names:
+# rtp_open copies the URL-decoded value unescaped into the inner udp URL, and
+# the RTP demuxer copies the raw value into the SDP it builds, so anything
+# else (an encoded '&', '%', '+', quoting) could carry further options.
+_SOURCE_FILTER_OPTIONS = frozenset({b"sources", b"block"})
+_SOURCE_FILTER_VALUE = re.compile(rb"[A-Za-z0-9.:,_-]*")
+# C0 controls and DEL. urlsplit drops '\t', '\r', '\n' and leading C0s.
+_CONTROL_CHARACTERS = re.compile(r"[\x00-\x1f\x7f]")
+# find_opt decodes a name into a 128-byte buffer and treats a name that does
+# not fit (raw length 128 or more) as unknown, so FFmpeg ignores it.
+_FFMPEG_OPTION_NAME_BUFFER = 128
+_HEX_DIGITS = frozenset(b"0123456789abcdefABCDEF")
+
+
+def _ffmpeg_urldecode(raw: bytes) -> bytes:
+    """FFmpeg 8.1.3 ``urldecode`` (libavformat/urldecode.c), '+' as space.
+
+    A '%' followed by two hex digits is that byte; a '%' with at least two
+    more bytes that are not both hex digits is copied with them, unchanged;
+    a '%' closer to the end is copied as-is.
+    """
+    decoded = bytearray()
+    index, length = 0, len(raw)
+    while index < length:
+        char = raw[index]
+        index += 1
+        if char == 0x25 and index + 1 < length:  # '%'
+            high, low = raw[index], raw[index + 1]
+            index += 2
+            if high in _HEX_DIGITS and low in _HEX_DIGITS:
+                decoded.append(int(bytes((high, low)), 16))
+            else:
+                decoded += bytes((char, high, low))
+        elif char == 0x2B:  # '+'
+            decoded.append(0x20)
+        else:
+            decoded.append(char)
+    return bytes(decoded)
+
+
+def _ffmpeg_query_options(url: str):
+    """(name, raw value) for each option FFmpeg reads from ``url``'s query.
+
+    Ported from ``ff_parse_opts_from_query_string`` and ``find_opt``
+    (libavformat/utils.c, 8.1.3): the query starts at the first '?' (FFmpeg
+    has no fragment); options split on raw '&' and a name ends at the first
+    raw '='; the name is URL-decoded with '+' as space and, being a C string,
+    ends at a decoded NUL. A name of 128 raw bytes or more is ignored by
+    FFmpeg and given as ``None``.
+    """
+    _head, separator, query = url.encode("utf-8").partition(b"?")
+    if not separator:
+        return
+    for part in query.split(b"&"):
+        name, _equals, value = part.partition(b"=")
+        if len(name) >= _FFMPEG_OPTION_NAME_BUFFER:
+            yield None, value
+        else:
+            yield _ffmpeg_urldecode(name).split(b"\0", 1)[0], value
+
+
+def _ffmpeg_query_option_names(url: str):
+    for name, _value in _ffmpeg_query_options(url):
+        yield name
+
+
+def _refuse_local_socket_options(url: str) -> None:
+    """Refuse a direct UDP/RTP URL that sets FFmpeg's local socket options."""
+    for name, value in _ffmpeg_query_options(url):
+        if name is None:
+            continue
+        name = name.lower()
+        if name in _REFUSED_LOCAL_SOCKET_OPTIONS:
+            raise SSRFError("Direct UDP or RTP stream URL sets a local socket option")
+        if name in _SOURCE_FILTER_OPTIONS and not _SOURCE_FILTER_VALUE.fullmatch(value):
+            raise SSRFError("Direct UDP or RTP stream URL has an invalid source filter")
 
 
 def prepare_stream_http_url(url: str) -> ResolvedTarget:

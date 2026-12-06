@@ -6,7 +6,6 @@ Extracted from main.py (Phase 2 of v0.13.0 backend refactor).
 import asyncio
 import logging
 from typing import Optional
-from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field, field_validator
@@ -69,6 +68,7 @@ from log_utils import (
     redact_stored_credentials,
 )
 from obfuscate import redact_url_credentials
+from operator_time import is_accepted_timezone_name
 from profile_recovery import recovery_destination
 from notification_validation import (
     TELEGRAM_BOT_TOKEN_ERROR,
@@ -313,20 +313,20 @@ def _validate_outbound_base_url_on_save(field_label: str, raw_url: str) -> str:
 
 
 def _validate_user_timezone_on_save(name: str) -> None:
-    """Reject (400) a ``user_timezone`` that ``zoneinfo`` does not know.
+    """Reject (400) a ``user_timezone`` the backend and browser would not agree on.
 
     Bead oo2mx: rule active windows are read with ``ZoneInfo``, which is
     case-sensitive, while the browser's ``Intl`` also accepts e.g.
-    ``america/chicago``. Validating on save keeps the two from disagreeing.
-    Empty means UTC and is allowed. The caller validates only a CHANGED value,
-    so an already-stored invalid name (read as UTC at runtime) cannot block an
-    unrelated save.
+    ``america/chicago``. Bead hmdmc: ``ZoneInfo`` also loads names browsers
+    reject (``posix/...``, ``right/...``, ``localtime``, ``Factory``). The rule
+    is :func:`operator_time.is_accepted_timezone_name`, shared with every
+    settings restore. Empty means UTC and is allowed. The caller validates only
+    a CHANGED value, so an already-stored invalid name (read as UTC at runtime)
+    cannot block an unrelated save.
     """
     if not name:
         return
-    try:
-        ZoneInfo(name)
-    except Exception:
+    if not is_accepted_timezone_name(name):
         logger.info("[SETTINGS] Rejected unknown user_timezone on save")
         raise HTTPException(
             status_code=400,

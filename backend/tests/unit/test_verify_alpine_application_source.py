@@ -418,6 +418,59 @@ POOL_HEAL_ROLLBACK_WARN_CHANGED_FILES = frozenset(
 )
 
 
+BIND_KEYS_RESTORE_TZ_CHANGED_FILES = frozenset(
+    {
+        *VERSION_TOUCHPOINTS,
+        "backend/dbas/importers/ecm_settings.py",
+        "backend/operator_time.py",
+        "backend/routers/settings.py",
+        "backend/security/stream_outbound.py",
+    }
+)
+
+
+def _before_bind_keys_restore_tz(manifest):
+    key = "bind_keys_restore_tz_update"
+    update = manifest[key]
+    assert update["base_commit"] == "b9721af53221da7f46f9703303a7c15b1899ecc1"
+    assert update["beads"] == [
+        "enhancedchannelmanager-dragr",
+        "enhancedchannelmanager-hmdmc",
+    ]
+    assert update["version"] == "0.18.2-0169"
+    assert update["previous_manifest_sha256"] == (
+        "7722e3f2a817f4cb3fe75c818da95af6bc74d805e9cabfa952f567aeced9b7fc"
+    )
+    assert update["added_files"] == []
+    assert set(update["changed_files"]) == BIND_KEYS_RESTORE_TZ_CHANGED_FILES
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1203
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_bind_keys_restore_tz_update_preserves_exact_prior_manifest(verifier):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_bind_keys_restore_tz(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert (
+        result["bind_keys_restore_tz_update"]
+        == manifest["bind_keys_restore_tz_update"]
+    )
+
+
 UDP_TIMEOUT_MODAL_FOCUS_CHANGED_FILES = frozenset(
     {
         *VERSION_TOUCHPOINTS,
@@ -432,6 +485,7 @@ UDP_TIMEOUT_MODAL_FOCUS_CHANGED_FILES = frozenset(
 
 
 def _before_udp_timeout_modal_focus(manifest):
+    manifest = _before_bind_keys_restore_tz(manifest)
     key = "udp_timeout_modal_focus_update"
     update = manifest[key]
     assert update["base_commit"] == "5f0a6a5b28f023fa0d0bfe313200294cd127e9f2"

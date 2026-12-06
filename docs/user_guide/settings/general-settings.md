@@ -58,6 +58,14 @@ today keeps running until local midnight, and a rule that starts tomorrow
 starts at local midnight. Changing the timezone changes when existing windows
 open and close; the stored dates themselves do not change.
 
+Through the API, the timezone must be a canonical IANA name such as
+`America/Chicago` (case-sensitive). Names that only some systems know, such
+as `localtime`, `Factory`, or anything under `posix/` or `right/`, are
+refused, so the browser and the server always agree on the day. A refused
+name that was stored earlier is treated as UTC. If a
+restored backup carries a timezone ECM refuses, the restore sets the
+timezone to UTC and says so in its report; choose the timezone again here.
+
 ### Turn up logging to debug an issue
 
 1. Go to **Settings → General**.
