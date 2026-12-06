@@ -3400,6 +3400,7 @@ async def rollback_auto_creation_execution(
                 skipped_numbers = len(result.get("skipped_number_restores") or [])
                 skipped_fields = len(result.get("skipped_field_restores") or [])
                 overwritten_fields = len(result.get("overwritten_field_changes") or [])
+                replaced_lists = len(result.get("stream_list_changes") or [])
                 shared_numbers = len({
                     item.get("channelId") for item in result.get("number_collisions") or []
                 })
@@ -3426,6 +3427,10 @@ async def rollback_auto_creation_execution(
                        if overwritten_fields else "")
                     + (f", could not restore {skipped_fields} field(s)"
                        if skipped_fields else "")
+                    # Review M1 (round 1): recorded stream lists written
+                    # back over a list that had changed.
+                    + (f", replaced {replaced_lists} channel stream list(s) that had changed"
+                       if replaced_lists else "")
                     # Bead 96wbv: a restored number another channel uses.
                     + (f", restored {shared_numbers} channel number(s) another channel also uses"
                        if shared_numbers else "")
@@ -3480,6 +3485,10 @@ async def preview_auto_creation_rollback(
       (``replacedValue``) the rollback would replace with the pre-run value
       (``restoredValue``); a channel number is ``field: "channel_number"``;
     * ``skipped_field_restores`` — fields it cannot restore, with ``reason``;
+    * ``stream_list_changes`` — for a run that merged nothing, each channel
+      whose recorded stream list the rollback writes back over a list that
+      has changed: ``removedStreams`` (taken off), ``restoredStreams`` (put
+      back), ``orderOnly`` (only the order changes) or ``unread``;
     * ``number_collisions`` — restored channel numbers another channel would
       then also use (``number``, ``otherChannelId``, ``otherChannelName``).
       Dispatcharr allows duplicate numbers, so they are restored anyway.

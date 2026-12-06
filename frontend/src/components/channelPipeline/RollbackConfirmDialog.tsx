@@ -25,8 +25,14 @@ import {
   RollbackCollisionTable,
   RollbackOverwriteTable,
   RollbackSkippedTable,
+  RollbackStreamListTable,
 } from './RollbackFieldTables';
-import { COLLISION_EXPLANATION, COLLISIONS_UNCHECKED, previewSummary } from './rollbackFieldText';
+import {
+  COLLISION_EXPLANATION,
+  COLLISIONS_UNCHECKED,
+  collisionHeading,
+  previewSummary,
+} from './rollbackFieldText';
 import '../ModalBase.css';
 
 /** How long the preview may take before the dialog stops waiting for it. */
@@ -56,6 +62,7 @@ export function RollbackConfirmDialog({
   const overwritesHeadingId = useId();
   const skippedHeadingId = useId();
   const collisionsHeadingId = useId();
+  const streamsHeadingId = useId();
   const [state, setState] = useState<PreviewState>({ status: 'loading' });
   const [attempt, setAttempt] = useState(0);
   const confirmRef = useRef<HTMLButtonElement>(null);
@@ -84,17 +91,20 @@ export function RollbackConfirmDialog({
   const skipped = state.status === 'loaded' ? state.preview.skipped_field_restores ?? [] : [];
   const fieldsChecked = state.status === 'loaded' && state.preview.field_restores_checked;
   const collisions = fieldsChecked ? state.preview.number_collisions ?? [] : [];
+  // Review M1 (round 1): stream lists written back over a changed list.
+  const streamLists = fieldsChecked ? state.preview.stream_list_changes ?? [] : [];
   // Bead 96wbv: the channel list could not be read, so restored numbers
   // were not checked against the other channels.
   const collisionsUnchecked = fieldsChecked && state.preview.number_collisions_checked === false;
-  const hasLists = overwrites.length > 0 || skipped.length > 0 || collisions.length > 0;
+  const hasLists = overwrites.length > 0 || skipped.length > 0 || collisions.length > 0
+    || streamLists.length > 0;
 
   let summary = '';
   if (loading) summary = 'Checking for changes made after this run…';
   // A failed check is announced once, by the alert banner below (UX review
   // M2), so the status line stays empty then.
   else if (fieldsChecked) {
-    summary = previewSummary(overwrites, skipped, collisions);
+    summary = previewSummary(overwrites, skipped, collisions, streamLists);
     if (collisionsUnchecked) summary = `${summary} ${COLLISIONS_UNCHECKED}`;
   }
 
@@ -147,7 +157,8 @@ export function RollbackConfirmDialog({
               <div className="rollback-field-section">
                 <p>
                   <strong>Could not check.</strong> If you continue, later edits to logo, TVG-ID,
-                  EPG or stream profile may be replaced, and so may later channel numbers.
+                  EPG or stream profile may be replaced, and so may later channel numbers and
+                  stream lists. A restored channel number may already be used by another channel.
                 </p>
                 <button
                   type="button"
@@ -162,6 +173,18 @@ export function RollbackConfirmDialog({
                 >
                   Retry check
                 </button>
+              </div>
+            </div>
+          )}
+          {skipped.length > 0 && (
+            <div className="revert-warning-banner rollback-field-danger">
+              <span className="material-icons revert-warning-icon" aria-hidden="true">error</span>
+              <div className="rollback-field-section">
+                <h3 id={skippedHeadingId} className="rollback-field-warning-heading">
+                  Cannot be restored ({skipped.length})
+                </h3>
+                <p>Rollback will leave these fields as they are now.</p>
+                <RollbackSkippedTable items={skipped} labelledBy={skippedHeadingId} />
               </div>
             </div>
           )}
@@ -180,15 +203,18 @@ export function RollbackConfirmDialog({
               </div>
             </div>
           )}
-          {skipped.length > 0 && (
-            <div className="revert-warning-banner rollback-field-danger">
-              <span className="material-icons revert-warning-icon" aria-hidden="true">error</span>
+          {streamLists.length > 0 && (
+            <div className="revert-warning-banner">
+              <span className="material-icons revert-warning-icon" aria-hidden="true">warning</span>
               <div className="rollback-field-section">
-                <h3 id={skippedHeadingId} className="rollback-field-warning-heading">
-                  Cannot be restored ({skipped.length})
+                <h3 id={streamsHeadingId} className="rollback-field-warning-heading">
+                  Stream lists replaced ({streamLists.length})
                 </h3>
-                <p>Rollback will leave these fields as they are now.</p>
-                <RollbackSkippedTable items={skipped} labelledBy={skippedHeadingId} />
+                <p>
+                  Rollback writes back the stream list recorded before the run,{' '}
+                  <strong>undoing streams added or removed since</strong>.
+                </p>
+                <RollbackStreamListTable items={streamLists} labelledBy={streamsHeadingId} mode="preview" />
               </div>
             </div>
           )}
@@ -197,12 +223,20 @@ export function RollbackConfirmDialog({
               <span className="material-icons revert-warning-icon" aria-hidden="true">warning</span>
               <div className="rollback-field-section">
                 <h3 id={collisionsHeadingId} className="rollback-field-warning-heading">
-                  Number already in use ({new Set(collisions.map((item) => item.channelId)).size})
+                  {collisionHeading(collisions)}
                 </h3>
                 <p>{COLLISION_EXPLANATION}</p>
                 <RollbackCollisionTable items={collisions} labelledBy={collisionsHeadingId} />
               </div>
             </div>
+          )}
+          {collisionsUnchecked && (
+            // Review round 1 (UX5): a visible cue. The status line above
+            // already announces it, so this copy is hidden from screen readers.
+            <p className="revert-warning-detail" data-testid="rollback-collisions-unchecked" aria-hidden="true">
+              <span className="material-icons revert-warning-icon" aria-hidden="true">warning</span>{' '}
+              {COLLISIONS_UNCHECKED}
+            </p>
           )}
 
         </div>

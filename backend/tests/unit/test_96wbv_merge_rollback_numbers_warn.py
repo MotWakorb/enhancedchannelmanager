@@ -355,3 +355,126 @@ class TestThePreviewListsNumbers:
         client.update_channel.assert_not_awaited()
         assert client.numbers[OTHER] == 555
         assert [r.get("number_restored") for r in _stored(db, execution_id)] == [None] * 3
+
+
+class TestMergedRunStreamsAreNotListed:
+
+    @pytest.mark.asyncio
+    async def test_the_journal_unmerge_keeps_later_streams_so_nothing_is_listed(self, db):
+        """Review M1 is about runs that merged nothing. The journal unmerge
+        removes only the streams the run added, so nothing later is lost and
+        ``stream_list_changes`` stays empty (the key is there)."""
+        execution_id = _merged_run(db, [_number(OTHER, 9, 130)])
+        client = ListingDispatcharr({CHANNEL: 0, OTHER: 130})
+
+        preview = await ChannelPipelineEngine(client).preview_rollback(execution_id)
+        result = await ChannelPipelineEngine(client).rollback_execution(execution_id)
+
+        assert preview["stream_list_changes"] == []
+        assert result["stream_list_changes"] == []
+
+
+def _naive_collisions(channels, restored, deleted):
+    """The round-0 quadratic rule, kept here as the reference the indexed
+    lookup must match."""
+    from channel_number_apply import same_channel_number
+
+    final = {c["id"]: c["channel_number"] for c in channels if c["id"] not in deleted}
+    names = {c["id"]: c["name"] for c in channels}
+    for cid, (_, number) in restored.items():
+        final[cid] = number
+    out = []
+    for cid in sorted(restored):
+        name, number = restored[cid]
+        for other in sorted(o for o, n in final.items() if o != cid and same_channel_number(number, n)):
+            out.append({"channelId": cid, "channelName": name, "number": number,
+                        "otherChannelId": other, "otherChannelName": names.get(other)})
+    return out
+
+
+class _Listing:
+    def __init__(self, channels, count=True):
+        self.rows = channels
+        self.count = count
+
+    async def get_channels(self, page=1, page_size=100, **_):
+        start = (page - 1) * page_size
+        body = {"results": self.rows[start:start + page_size]}
+        if self.count:
+            body["count"] = len(self.rows)
+        return body
+
+
+class TestCollisionLookupIsLinear:
+    """Review M2 (round 1): the collision check compared every restored
+    number with every channel. It now indexes the channels by number once."""
+
+    @pytest.mark.asyncio
+    async def test_the_indexed_lookup_matches_the_pairwise_rule(self):
+        import random
+
+        rng = random.Random(96)
+        values = [None, 5, 5.0, 7.3, 7.30000001, 0.1 + 0.7, 0.8, 12, 12.05, "x"]
+        channels = [
+            {"id": i, "name": f"c{i}", "channel_number": rng.choice(values)} for i in range(300)
+        ]
+        deleted = set(rng.sample(range(300), 20))
+        # A channel the rollback deletes is never also renumbered by it.
+        restored = {
+            i: (f"c{i}", rng.choice(values))
+            for i in rng.sample([i for i in range(320) if i not in deleted], 60)
+        }
+        engine = ChannelPipelineEngine(_Listing(channels))
+
+        checked, collisions = await engine._number_collisions(restored, deleted)
+
+        assert checked is True
+        assert collisions == _naive_collisions(channels, restored, deleted)
+
+    @pytest.mark.asyncio
+    async def test_ten_thousand_channels_and_a_thousand_restores_is_fast(self):
+        import time
+
+        channels = [{"id": i, "name": f"c{i}", "channel_number": i} for i in range(10_000)]
+        restored = {i: (f"c{i}", 10_000 - i) for i in range(1, 1_001)}
+        engine = ChannelPipelineEngine(_Listing(channels))
+
+        started = time.perf_counter()
+        checked, collisions = await engine._number_collisions(restored, set())
+        elapsed = time.perf_counter() - started
+
+        assert checked is True
+        assert len(collisions) == 1_000
+        assert elapsed < 0.5, elapsed
+
+
+class TestCollisionEdgeCases:
+
+    @pytest.mark.asyncio
+    async def test_a_created_channel_whose_delete_failed_still_holds_its_number(self, db):
+        """Review L2a: only channels the rollback actually deleted are left
+        out; one whose delete failed is still on its number."""
+        execution_id = _merged_run(
+            db, [_number(OTHER, 9, 130)],
+            created=[{"type": "channel", "id": 900, "name": "New"}],
+        )
+        client = ListingDispatcharr({CHANNEL: 0, OTHER: 130}, others={900: 9})
+        client.delete_channel.side_effect = BAD_GATEWAY
+
+        result = await ChannelPipelineEngine(client).rollback_execution(execution_id)
+
+        assert result["success"] is False
+        assert client.numbers[OTHER] == 9
+        assert result["number_collisions"] == [_collision(OTHER, 9, 900)]
+
+    @pytest.mark.asyncio
+    async def test_a_listing_without_a_count_is_unchecked(self):
+        """Review L2b: without ``count`` the first page cannot be known to be
+        the last, so the check is reported as not made."""
+        channels = [{"id": i, "name": f"c{i}", "channel_number": i} for i in range(150)]
+        engine = ChannelPipelineEngine(_Listing(channels, count=False))
+
+        checked, collisions = await engine._number_collisions({1: ("c1", 120)}, set())
+
+        assert checked is False
+        assert collisions == []

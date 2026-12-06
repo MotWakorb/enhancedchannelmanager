@@ -2792,6 +2792,29 @@ class TestRollbackExecution:
         )
 
     @pytest.mark.asyncio
+    async def test_replaced_stream_lists_are_reported_and_journaled(self, async_client):
+        """Review M1 (round 1): a run that merged nothing has its recorded
+        stream lists written back; each list that changed is counted."""
+        changes = [{
+            "channelId": 3, "channelName": "CNN", "removedStreams": [{"id": 12}],
+            "restoredStreams": [], "orderOnly": False,
+        }]
+        mock_engine = AsyncMock()
+        mock_engine.rollback_execution.return_value = {
+            "success": True, "rule_name": "Sports Rule",
+            "entities_removed": 0, "entities_restored": 1,
+            "skipped_number_restores": [], "overwritten_field_changes": [],
+            "skipped_field_restores": [], "stream_list_changes": changes,
+        }
+        with patch("channel_pipeline_engine.get_channel_pipeline_engine", return_value=mock_engine), \
+             patch("routers.channel_pipeline.journal") as journal_mock:
+            response = await async_client.post("/api/auto-creation/executions/1/rollback")
+        assert response.status_code == 200
+        assert response.json()["stream_list_changes"] == changes
+        description = journal_mock.log_entry.call_args.kwargs["description"]
+        assert description.endswith(", replaced 1 channel stream list(s) that had changed")
+
+    @pytest.mark.asyncio
     async def test_streams_not_put_back_are_reported_and_journaled(self, async_client):
         """Bead hjtln.9: removed streams the rollback could not put back reach
         the caller and the journal."""

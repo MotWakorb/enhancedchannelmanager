@@ -291,3 +291,143 @@ class TestCollisionsAndPreview:
         assert preview["field_restores_checked"] is False
         assert preview["overwritten_field_changes"] == []
         client.get_channel.assert_not_awaited()
+
+
+def _change(cid, removed=(), restored=(), order_only=False):
+    return {
+        "channelId": cid, "channelName": f"ch-{cid}",
+        "removedStreams": [dict(s) if isinstance(s, dict) else {"id": s} for s in removed],
+        "restoredStreams": [dict(s) if isinstance(s, dict) else {"id": s} for s in restored],
+        "orderOnly": order_only,
+    }
+
+
+class TestStreamListChangesAreWarnedAndReported:
+    """Review M1 (round 1): the stream list a run that merged nothing
+    recorded is written back whole, so a stream added or removed after the
+    run is undone. The preview and the result say which, per channel, in
+    ``stream_list_changes``: the streams the rollback takes off and the
+    streams it puts back. A list that differs only in order is reported as
+    ``orderOnly`` (the order is restored)."""
+
+    def _run(self, db, records, current, extra=()):
+        execution_id = _unmerged_run(db, records)
+        client = _client({CH: 1, OTHER: 2}, channels={CH: list(current), OTHER: []})
+        client.existing_streams |= {11, 12, 13, *extra}
+        return execution_id, client
+
+    @pytest.mark.asyncio
+    async def test_a_stream_added_after_the_run_is_listed_for_removal(self, db):
+        execution_id, client = self._run(db, [_record(CH, {"streams": [10, 11]})], [11, 10, 12])
+
+        preview = await ChannelPipelineEngine(client).preview_rollback(execution_id)
+
+        assert preview["stream_list_changes"] == [_change(CH, removed=[12])]
+        client.update_channel.assert_not_awaited()
+
+        result = await ChannelPipelineEngine(client).rollback_execution(execution_id)
+
+        assert client.channels[CH] == [10, 11]
+        assert result["stream_list_changes"] == [_change(CH, removed=[12])]
+
+    @pytest.mark.asyncio
+    async def test_a_stream_removed_after_the_run_is_listed_as_put_back(self, db):
+        execution_id, client = self._run(db, [_record(CH, {"streams": [10, 11, 13]})], [10, 11])
+
+        preview = await ChannelPipelineEngine(client).preview_rollback(execution_id)
+
+        assert preview["stream_list_changes"] == [_change(CH, restored=[13])]
+
+    @pytest.mark.asyncio
+    async def test_a_list_that_differs_only_in_order_says_the_order_is_restored(self, db):
+        execution_id, client = self._run(db, [_record(CH, {"streams": [11, 10]})], [10, 11])
+
+        preview = await ChannelPipelineEngine(client).preview_rollback(execution_id)
+
+        assert preview["stream_list_changes"] == [_change(CH, order_only=True)]
+
+    @pytest.mark.asyncio
+    async def test_an_unchanged_list_is_not_listed(self, db):
+        execution_id, client = self._run(db, [_record(CH, {"streams": [10, 11]})], [10, 11])
+
+        preview = await ChannelPipelineEngine(client).preview_rollback(execution_id)
+
+        assert preview["stream_list_changes"] == []
+
+    @pytest.mark.asyncio
+    async def test_the_list_compared_is_the_one_the_rollback_ends_on(self, db):
+        """Records are written newest first, so the oldest record's list is
+        the one the channel ends on."""
+        execution_id, client = self._run(db, [
+            _record(CH, {"streams": [10]}), _record(CH, {"streams": [10, 11]}),
+        ], [10, 11, 12])
+
+        preview = await ChannelPipelineEngine(client).preview_rollback(execution_id)
+
+        assert preview["stream_list_changes"] == [_change(CH, removed=[11, 12])]
+
+    @pytest.mark.asyncio
+    async def test_stream_names_are_used_when_the_read_gives_them(self, db):
+        execution_id, client = self._run(db, [_record(CH, {"streams": [10]})], [10, 12])
+        read = client.get_channel.side_effect
+
+        async def named(cid):
+            channel = await read(cid)
+            channel["streams"] = [{"id": s, "name": f"s{s}"} for s in channel["streams"]]
+            return channel
+
+        client.get_channel.side_effect = named
+
+        preview = await ChannelPipelineEngine(client).preview_rollback(execution_id)
+
+        assert preview["stream_list_changes"] == [
+            _change(CH, removed=[{"id": 12, "name": "s12"}]),
+        ]
+
+    @pytest.mark.asyncio
+    async def test_each_channel_is_read_once_for_streams_and_fields(self, db):
+        execution_id, client = self._run(db, [
+            _record(CH, {"streams": [10]}),
+            _record(CH, {"tvg_id": "a"}, {"tvg_id": "b"}),
+        ], [10, 12])
+        client.fields[CH] = {"tvg_id": "b"}
+
+        await ChannelPipelineEngine(client).rollback_execution(execution_id)
+
+        assert [c.args[0] for c in client.get_channel.await_args_list] == [CH]
+        assert client.fields[CH] == {"tvg_id": "a"}
+
+    @pytest.mark.asyncio
+    async def test_an_unreadable_channel_is_listed_as_replaced_unchecked(self, db):
+        execution_id, client = self._run(db, [_record(CH, {"streams": [10]})], [10, 12])
+        client.get_channel.side_effect = BAD_GATEWAY
+
+        result = await ChannelPipelineEngine(client).rollback_execution(execution_id)
+
+        assert client.channels[CH] == [10]
+        assert result["stream_list_changes"] == [{
+            "channelId": CH, "channelName": f"ch-{CH}", "unread": True,
+        }]
+
+    @pytest.mark.asyncio
+    async def test_a_list_whose_write_failed_is_not_reported_as_replaced(self, db):
+        execution_id, client = self._run(db, [_record(CH, {"streams": [10]})], [10, 12])
+        client.update_channel.side_effect = BAD_GATEWAY
+
+        result = await ChannelPipelineEngine(client).rollback_execution(execution_id)
+
+        assert result["success"] is False
+        assert result["stream_list_changes"] == []
+        assert [e["reason"] for e in result["entities_not_reverted"]] == ["restore_failed"]
+
+    @pytest.mark.asyncio
+    async def test_a_channel_the_run_created_is_not_listed(self, db):
+        execution_id = _unmerged_run(
+            db, [_record(900, {"streams": [10]})],
+            created=[{"type": "channel", "id": 900, "name": "New"}],
+        )
+        client = _client({CH: 1}, channels={CH: [10], 900: [10, 11]})
+
+        preview = await ChannelPipelineEngine(client).preview_rollback(execution_id)
+
+        assert preview["stream_list_changes"] == []

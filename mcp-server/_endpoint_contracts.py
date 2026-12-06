@@ -448,7 +448,7 @@ ENDPOINTS: dict[str, Endpoint] = {
         response_fields=frozenset({
             "success", "execution_id", "field_restores_checked",
             "overwritten_field_changes", "skipped_field_restores",
-            "number_collisions", "number_collisions_checked",
+            "stream_list_changes", "number_collisions", "number_collisions_checked",
         }),
     ),
     # ADR-010 §D8 / uc51o.4 — full whole-run snapshot restore. ``confirm`` is a

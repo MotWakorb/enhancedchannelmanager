@@ -377,6 +377,47 @@ def _describe_number_collision(item: dict, preview: bool = False) -> str:
     )
 
 
+def _describe_streams(streams) -> str:
+    """Streams as a person reads them: the name when known, else "stream #id"."""
+    return ", ".join(
+        item.get("name") or f"stream #{item.get('id')}" for item in streams or []
+    )
+
+
+def _describe_stream_list_change(item: dict, preview: bool = False) -> str:
+    """One line for a stream list a rollback writes back over a list that
+    had changed (review M1, round 1)."""
+    name = item.get("channelName") or f"Channel {item.get('channelId')}"
+    label = f"{name} (#{item.get('channelId')})"
+    would = "would " if preview else ""
+    if item.get("unread"):
+        verb = "would be" if preview else "was"
+        return f"{label}: could not be read; its stream list {verb} replaced unchecked"
+    if item.get("orderOnly"):
+        return f"{label}: {would}restore{'' if preview else 'd'} the stream order"
+    parts = []
+    if item.get("removedStreams"):
+        parts.append(f"{would}{'take' if preview else 'took'} off {_describe_streams(item['removedStreams'])}")
+    if item.get("restoredStreams"):
+        parts.append(f"{would}put back {_describe_streams(item['restoredStreams'])}")
+    return f"{label}: " + "; ".join(parts)
+
+
+def _stream_list_lines(result: dict, preview: bool = False) -> str:
+    """The stream-list part of a rollback or preview message (review M1)."""
+    changes = (result.get("stream_list_changes") or []) if isinstance(result, dict) else []
+    if not changes:
+        return ""
+    verb = "would be replaced" if preview else "were replaced"
+    msg = (
+        f"\n{len(changes)} channel stream list(s) {verb} with the list "
+        f"recorded before the run, over changes made since:"
+    )
+    for item in changes:
+        msg += "\n  - " + _describe_stream_list_change(item, preview=preview)
+    return msg
+
+
 def _number_collision_lines(result: dict, preview: bool = False) -> str:
     """The collision part of a rollback or preview message (bead 96wbv):
     empty when the result carries no collision keys (a snapshot restore, an
@@ -1735,7 +1776,10 @@ def register(mcp: FastMCP):
         write leaves the rollback incomplete and retryable). A restored
         number that another channel currently uses is restored anyway
         (Dispatcharr allows duplicate numbers) and listed by name ("ESPN
-        (#77) currently uses 105 too"). Call
+        (#77) currently uses 105 too"). For a run that merged nothing, a
+        channel stream list the run recorded is written back whole, and each
+        list that had changed since is listed with the streams taken off and
+        put back. Call
         preview_channel_pipeline_rollback first to see which later changes
         would be overwritten and which numbers would be shared; it changes
         nothing.
@@ -1837,6 +1881,8 @@ def register(mcp: FastMCP):
                 msg += f"\n{len(skipped_fields)} field(s) were not restored:"
                 for item in skipped_fields:
                     msg += "\n  - " + _describe_skipped_field(item)
+            # Review M1 (round 1): stream lists written back whole.
+            msg += _stream_list_lines(result)
             # Bead 96wbv: a restored number another channel also uses.
             msg += _number_collision_lines(result)
             # Bead hjtln.9: a stream the run removed that could not be put
@@ -1904,6 +1950,12 @@ def register(mcp: FastMCP):
         field it cannot restore and why (the channel no longer exists, or its
         pre-run value was not recorded).
 
+        For a run that merged nothing, the rollback writes back the stream
+        list it recorded for a channel whole, so it also names, per channel,
+        the streams it would take off and put back, or that only the stream
+        order would be restored (a run that merged streams removes only the
+        streams it added, so nothing is listed for it).
+
         It also names each restored channel number that another channel
         currently uses ("ESPN (#77) currently uses 105"). Dispatcharr allows
         two channels on one number, so the rollback restores it anyway; the
@@ -1937,7 +1989,8 @@ def register(mcp: FastMCP):
             overwritten = result.get("overwritten_field_changes") or []
             skipped = result.get("skipped_field_restores") or []
             collision_lines = _number_collision_lines(result, preview=True)
-            if not overwritten and not skipped and not collision_lines:
+            stream_lines = _stream_list_lines(result, preview=True)
+            if not overwritten and not skipped and not collision_lines and not stream_lines:
                 return (
                     msg + " No field changed since the run would be overwritten, "
                     "and every field the run wrote can be restored."
@@ -1953,7 +2006,7 @@ def register(mcp: FastMCP):
                 msg += f"\n{len(skipped)} field(s) cannot be restored:"
                 for item in skipped:
                     msg += "\n  - " + _describe_skipped_field(item)
-            return msg + collision_lines
+            return msg + stream_lines + collision_lines
         except Exception as e:
             logger.error("[MCP] preview_channel_pipeline_rollback failed: %s", e)
             return f"Error previewing the rollback of execution {execution_id}: {e}"

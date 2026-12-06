@@ -10,9 +10,11 @@ import type {
   NumberCollision,
   OverwrittenFieldChange,
   SkippedFieldRestore,
+  StreamListChange,
 } from '../../types/channelPipeline';
 import {
   collisionText,
+  rollbackStreamsText,
   overwriteNote,
   rollbackFieldLabel,
   rollbackValueText,
@@ -172,6 +174,52 @@ export function RollbackCollisionTable({ items, labelledBy }: CollisionTableProp
           ))}
         </tbody>
       ))}
+    </table>
+  );
+}
+
+interface StreamListTableProps {
+  items: StreamListChange[];
+  labelledBy: string;
+  /** A preview says what "will" happen; a result what happened. */
+  mode: 'preview' | 'result';
+}
+
+/**
+ * Stream lists a rollback of a run that merged nothing writes back over a
+ * list that had changed (review M1, round 1): one row per channel, the
+ * streams taken off and put back.
+ */
+export function RollbackStreamListTable({ items, labelledBy, mode }: StreamListTableProps) {
+  const unread = mode === 'preview'
+    ? 'Could not be read, so the list will be replaced without checking.'
+    : 'Could not be read, so the list was replaced without checking.';
+  return (
+    <table className="rollback-field-table" aria-labelledby={labelledBy}>
+      <thead>
+        <tr>
+          <th scope="col">Channel</th>
+          <th scope="col">Taken off</th>
+          <th scope="col">Put back</th>
+        </tr>
+      </thead>
+      <tbody>
+        {items.map((item) => (
+          <tr key={item.channelId}>
+            <th scope="row">{item.channelName || `Channel ${item.channelId}`}</th>
+            {item.unread && <td colSpan={2}>{unread}</td>}
+            {!item.unread && item.orderOnly && (
+              <td colSpan={2}>Only the order changes; the order from before the run is restored.</td>
+            )}
+            {!item.unread && !item.orderOnly && (
+              <>
+                <td>{rollbackStreamsText(item.removedStreams)}</td>
+                <td>{rollbackStreamsText(item.restoredStreams)}</td>
+              </>
+            )}
+          </tr>
+        ))}
+      </tbody>
     </table>
   );
 }

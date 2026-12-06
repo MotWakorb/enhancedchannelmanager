@@ -91,30 +91,39 @@ Dry runs cannot be undone because they changed nothing.
 When a run has no snapshot, **Rollback** puts back the streams the run changed
 (taking merged streams off) and the channel number, logo, TVG-ID, EPG and
 stream profile values the run set. This holds whether or not the run merged
-streams. It restores each one to the value the channel had
-before the run, even if you or somebody else changed it after the run. A later
-edit to one of those fields is replaced.
+streams. It restores each one to the value the channel had before the run,
+even if you or somebody else changed it after the run. A later edit to one of
+those fields is replaced.
 
 So that you see this before it happens, the confirmation dialog checks the
 channels first. While it checks, it says "Checking for changes made after this
 run", and **Rollback** does nothing until the check has answered. Then a
 one-line summary (for example, "2 later changes will be overwritten; 1 field
-cannot be restored") and two tables, grouped by channel, appear:
+cannot be restored") and up to four tables appear, each with a count in its
+heading:
 
-- **Changed after this run (N)**: each field whose current value is not the
-  one the run set, with the value it has now and the value the rollback will
-  restore. Confirming replaces those values.
 - **Cannot be restored (N)**: each field the rollback will leave as it is, and
   why: the channel no longer exists in Dispatcharr, or the value before the
   run was not recorded. When you confirm, Dispatcharr can still refuse a value
   (for example an EPG entry that has since been deleted) or the change can
   fail to save; those are reported after the rollback.
-- **Number already in use (N)**: each channel whose restored number another
-  channel uses right now, for example "ESPN currently uses 105". Dispatcharr
-  allows two channels to share a number, so Rollback restores the number
-  anyway. This is a warning, not a block: renumber one of the channels
-  afterwards if the duplicate is not what you want. If the channel list cannot
-  be read, the summary says the numbers could not be checked.
+- **Changed after this run (N)**: each field whose current value is not the
+  one the run set, grouped by channel, with the value it has now and the value
+  the rollback will restore. Confirming replaces those values.
+- **Stream lists replaced (N)**: only for a run that merged no streams. Such a
+  run recorded each channel's whole stream list, and Rollback writes that list
+  back, so any stream added or removed since is undone. Each channel shows the
+  streams Rollback will take off and the ones it will put back (by name when
+  Dispatcharr gives one, otherwise "stream #12"), or says that only the order
+  changes, or that the channel could not be read. A run that merged streams
+  takes off only the streams it added, so this table never appears for it.
+- **Number already in use (N channels)**: each channel whose restored number
+  another channel uses right now, with the number and the other channel's
+  name. Dispatcharr allows two channels to share a number, so Rollback
+  restores the number anyway. This is a warning, not a block: renumber one of
+  the channels afterwards if the duplicate is not what you want. If the
+  channel list cannot be read, a warning says the numbers could not be
+  checked.
 
 Ids are shown with what they refer to (for example "EPG #17" or "stream
 profile #3"), and a value longer than about 60 characters is shortened; hover
@@ -122,21 +131,24 @@ over it to see all of it.
 
 If nothing would be overwritten, the dialog is the plain confirmation. If the
 check fails, or takes longer than 15 seconds, the dialog warns that later edits
-to logo, TVG-ID, EPG or stream profile, and later channel numbers, may be
-replaced if you continue, offers **Retry check**, and lets you roll back
-anyway.
+to logo, TVG-ID, EPG or stream profile, later channel numbers and stream
+lists may be replaced if you continue, and that a restored number may already
+be in use, offers **Retry check**, and lets you roll back anyway.
 
 Channels can change between the check and your confirmation, so the rollback
 reports the lists again when it finishes. A short notice summarises them
 (for example, "3 fields restored over later changes, 1 not restored"), and a
-**Rollback Results** dialog lists them until you close it: **Not restored**
-first (including a value Dispatcharr would not accept, or a change that could
-not be saved), then **Restored over a later change**, then **Number already
-in use**. When the run set a
-field more than once and Dispatcharr refuses one of the run's in-between
-values, Rollback still puts the field back to its value from before the run.
-A change that could not be saved leaves the rollback incomplete, and you can
-run **Rollback** again to retry it.
+**Rollback Results** dialog lists them until you close it, in the same order
+as the confirmation: **Not restored** (including a value Dispatcharr would not
+accept, or a change that could not be saved), **Restored over a later
+change**, **Stream lists replaced**, **Number already in use**. If the
+restored numbers could not be checked for duplicates, the notice and the
+dialog say so even when nothing else is listed. When the run set a field more
+than once and Dispatcharr refuses one of the run's in-between values, Rollback
+still puts the field back to its value from before the run. A change that
+could not be saved leaves the rollback incomplete, and you can run
+**Rollback** again to retry it. A retry checks for duplicates only the numbers
+it puts back itself.
 
 ### What undoing a pipeline run does not cover
 

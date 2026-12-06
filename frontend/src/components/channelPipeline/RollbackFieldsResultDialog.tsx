@@ -14,18 +14,26 @@ import type {
   NumberCollision,
   OverwrittenFieldChange,
   SkippedFieldRestore,
+  StreamListChange,
 } from '../../types/channelPipeline';
 import {
   RollbackCollisionTable,
   RollbackOverwriteTable,
   RollbackSkippedTable,
+  RollbackStreamListTable,
 } from './RollbackFieldTables';
-import { COLLISION_EXPLANATION, COLLISIONS_UNCHECKED } from './rollbackFieldText';
+import {
+  COLLISION_EXPLANATION_DONE,
+  COLLISIONS_UNCHECKED,
+  collisionHeading,
+} from './rollbackFieldText';
 import '../ModalBase.css';
 
 interface RollbackFieldsResultDialogProps {
   overwritten: OverwrittenFieldChange[];
   skipped: SkippedFieldRestore[];
+  /** Stream lists written back over a changed list (review M1, round 1). */
+  streamLists?: StreamListChange[];
   /** Restored numbers another channel uses (bead 96wbv). */
   collisions?: NumberCollision[];
   /** True when the channel list could not be read to check for collisions. */
@@ -38,6 +46,7 @@ interface RollbackFieldsResultDialogProps {
 export function RollbackFieldsResultDialog({
   overwritten,
   skipped,
+  streamLists = [],
   collisions = [],
   collisionsUnchecked = false,
   rolledBack,
@@ -47,6 +56,7 @@ export function RollbackFieldsResultDialog({
   const skippedHeadingId = useId();
   const overwritesHeadingId = useId();
   const collisionsHeadingId = useId();
+  const streamsHeadingId = useId();
   return (
     <ModalOverlay onClose={onClose} role="dialog" aria-modal="true" aria-labelledby={titleId}>
       <div className="modal-container modal-lg pipeline-rollback-confirm" ref={containerRef}>
@@ -83,19 +93,36 @@ export function RollbackFieldsResultDialog({
               </div>
             </div>
           )}
+          {streamLists.length > 0 && (
+            <div className="revert-warning-banner">
+              <span className="material-icons revert-warning-icon" aria-hidden="true">warning</span>
+              <div className="rollback-field-section">
+                <h3 id={streamsHeadingId} className="rollback-field-warning-heading">
+                  Stream lists replaced ({streamLists.length})
+                </h3>
+                <p>Rollback wrote back the stream list recorded before the run, undoing streams added or removed since.</p>
+                <RollbackStreamListTable items={streamLists} labelledBy={streamsHeadingId} mode="result" />
+              </div>
+            </div>
+          )}
           {collisions.length > 0 && (
             <div className="revert-warning-banner">
               <span className="material-icons revert-warning-icon" aria-hidden="true">warning</span>
               <div className="rollback-field-section">
                 <h3 id={collisionsHeadingId} className="rollback-field-warning-heading">
-                  Number already in use ({new Set(collisions.map((item) => item.channelId)).size})
+                  {collisionHeading(collisions)}
                 </h3>
-                <p>{COLLISION_EXPLANATION}</p>
+                <p>{COLLISION_EXPLANATION_DONE}</p>
                 <RollbackCollisionTable items={collisions} labelledBy={collisionsHeadingId} />
               </div>
             </div>
           )}
-          {collisionsUnchecked && <p className="revert-warning-detail">{COLLISIONS_UNCHECKED}</p>}
+          {collisionsUnchecked && (
+            <p className="revert-warning-detail">
+              <span className="material-icons revert-warning-icon" aria-hidden="true">warning</span>{' '}
+              {COLLISIONS_UNCHECKED}
+            </p>
+          )}
         </div>
         <div className="modal-footer">
           <button className="btn-primary" onClick={onClose}>

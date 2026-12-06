@@ -518,6 +518,11 @@ export const STUB_ROUTES: StubRoute[] = [
         channelId: 102, channelName: 'CNN', field: 'logo_id', previousValue: 7,
         reason: 'channel_deleted',
       }],
+      // Review M1 (round 1): a stream list written back over a changed list.
+      stream_list_changes: [{
+        channelId: 101, channelName: 'ESPN', removedStreams: [{ id: 512, name: 'ESPN HD backup' }],
+        restoredStreams: [{ id: 498 }], orderOnly: false,
+      }],
       // Bead 96wbv: a restored number another channel uses.
       number_collisions: [{
         channelId: 101, channelName: 'ESPN', number: 105,

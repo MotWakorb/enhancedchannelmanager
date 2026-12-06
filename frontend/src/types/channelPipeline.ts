@@ -872,6 +872,11 @@ export interface RollbackResponse {
    */
   skipped_field_restores?: SkippedFieldRestore[];
   /**
+   * For a run that merged nothing: channels whose recorded stream list the
+   * rollback wrote back over a list that had changed (review M1, round 1).
+   */
+  stream_list_changes?: StreamListChange[];
+  /**
    * Restored channel numbers another channel also uses (bead 96wbv).
    * Dispatcharr allows that, so the number was restored anyway.
    */
@@ -1000,10 +1005,36 @@ export interface RollbackPreviewResponse {
   field_restores_checked: boolean;
   overwritten_field_changes: OverwrittenFieldChange[];
   skipped_field_restores: SkippedFieldRestore[];
+  /** Stream lists the rollback would write back over a changed list. */
+  stream_list_changes?: StreamListChange[];
   /** Restored numbers another channel would also use (bead 96wbv). */
   number_collisions?: NumberCollision[];
   /** False when the channel list could not be read to check for collisions. */
   number_collisions_checked?: boolean;
+}
+
+/** A stream as a rollback names it: the name when the channel read gave one. */
+export interface RollbackStream {
+  id: number;
+  name?: string | null;
+}
+
+/**
+ * A channel whose recorded stream list a rollback of a run that merged
+ * nothing writes back (or, in a preview, would) over a list that has
+ * changed (review M1, round 1).
+ */
+export interface StreamListChange {
+  channelId: number;
+  channelName?: string | null;
+  /** On the channel now, not in the recorded list: the rollback takes them off. */
+  removedStreams?: RollbackStream[];
+  /** In the recorded list, not on the channel now: the rollback puts them back. */
+  restoredStreams?: RollbackStream[];
+  /** Same streams, another order: the order from before the run is restored. */
+  orderOnly?: boolean;
+  /** The channel could not be read; the list is replaced without checking. */
+  unread?: boolean;
 }
 
 /**
