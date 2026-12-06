@@ -105,7 +105,15 @@ URL-decoded (with `+` as a space) and ending at a decoded NUL, so an encoded
 spelling such as `local%61ddr` is refused too. Keys are matched in any letter
 case. Source filtering stays available, but a `sources` or `block` value must
 be a plain comma-separated list of addresses or host names (letters, digits,
-`.`, `:`, `_`, `-`). Other options, such as `fifo_size`, `pkt_size`,
+`.`, `:`, `_`, `-`). A direct UDP URL's `fifo_size` (FFmpeg's receive ring
+buffer, in 188-byte packets; FFmpeg's default is 28672) must be plain decimal
+digits, after the same URL decoding, no larger than 1,000,000 packets (188 MB,
+`MAX_UDP_FIFO_SIZE_PACKETS`); any other value, including FFmpeg's expression
+and suffix forms such as `10M`, is refused, and the key is matched decoded and
+in any letter case (bead `enhancedchannelmanager-vkckc`,
+`backend/tests/security/test_udp_fifo_size.py`). An RTP URL's `fifo_size` is
+not checked: FFmpeg's RTP protocol ignores it and opens its inner UDP sockets
+with `fifo_size=0`. Other options, such as `pkt_size`,
 `overrun_nonfatal`, `buffer_size` and `connect`, are unchanged. The refusal is
 an ordinary policy refusal: the probe fails before FFmpeg starts, and a preview
 answers 403. Bead `enhancedchannelmanager-dragr`;
@@ -137,6 +145,21 @@ FFmpeg's RTP protocol applies the query left to right, URL-decoding each key, so
 ECM's `timeout`, being last, is the one in effect. FFmpeg's RTP protocol does
 not treat `#` as a fragment, so a direct RTP URL containing one is refused. An
 RTP input that is silent from the start therefore ends on FFmpeg's own timeout.
+RTP probes bind their control socket to the stream's address: FFmpeg's RTP
+protocol opens a second socket on the next port (RTCP), and for a unicast host
+ECM appends `localaddr=<host>` just before its `timeout`, so FFmpeg binds both
+sockets to the URL's host (bead `enhancedchannelmanager-almrn`). The RTP
+demuxer carries `localaddr` into the second open it makes. Multicast
+destinations are refused by ECM's address policy (above), so the control-socket
+binding applies to unicast RTP. As defence in depth, a multicast group address
+would get no `localaddr`, since FFmpeg uses `localaddr` as the interface to
+join a group on. The host is copied
+into the query as written, so a direct RTP URL whose host is not a plain
+address or name (letters, digits, `.`, `:`, `_`, `-`) is refused at the spawn.
+A stream URL's own query cannot set `localaddr` (see above), so ECM's value is
+the only one. `backend/tests/security/test_rtp_control_socket_bind.py` checks
+the URL at each call site and, with the image's FFmpeg, the addresses a live
+IPv4 and IPv6 RTP probe binds.
 A direct UDP input keeps its `-timeout` option and its URL carries the same
 value too, appended last in the same way and with the same re-check: FFmpeg's
 UDP protocol applies its URL query after the option, left to right with each

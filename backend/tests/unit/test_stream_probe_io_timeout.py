@@ -100,8 +100,16 @@ def test_other_inputs_use_the_generic_io_timeout(argument):
         ("rtp://239.0.0.1:5000", "rtp://239.0.0.1:5000?timeout=15000000"),
         ("RTP://239.0.0.1:5000", "RTP://239.0.0.1:5000?timeout=15000000"),
         ("rtp://239.0.0.1:5000?", "rtp://239.0.0.1:5000?timeout=15000000"),
-        ("rtp://[2001:db8::1]:5000", "rtp://[2001:db8::1]:5000?timeout=15000000"),
-        ("rtp://provider.example:5000/feed", "rtp://provider.example:5000/feed?timeout=15000000"),
+        # A unicast host is also the local address of both RTP sockets, just
+        # before ECM's timeout (bead enhancedchannelmanager-almrn).
+        (
+            "rtp://[2001:db8::1]:5000",
+            "rtp://[2001:db8::1]:5000?localaddr=2001:db8::1&timeout=15000000",
+        ),
+        (
+            "rtp://provider.example:5000/feed",
+            "rtp://provider.example:5000/feed?localaddr=provider.example&timeout=15000000",
+        ),
         # An existing query is preserved byte for byte, before ECM's value.
         (
             "rtp://239.0.0.1:5000?sources=192.0.2.7&ttl=4",
@@ -116,7 +124,7 @@ def test_other_inputs_use_the_generic_io_timeout(argument):
         ("rtp://239.0.0.1:5000?time%6Fut=0", "rtp://239.0.0.1:5000?time%6Fut=0&timeout=15000000"),
         ("rtp://239.0.0.1:5000?a=%3F%26&b", "rtp://239.0.0.1:5000?a=%3F%26&b&timeout=15000000"),
         # A query ending in "&": FFmpeg skips the empty key between the two.
-        ("rtp://h:5000?a=1&", "rtp://h:5000?a=1&&timeout=15000000"),
+        ("rtp://h:5000?a=1&", "rtp://h:5000?a=1&&localaddr=h&timeout=15000000"),
     ],
 )
 def test_rtp_input_carries_the_timeout_as_the_last_query_parameter(url, expected):
@@ -333,6 +341,7 @@ async def test_resdet_frame_extraction_bounds_io_with_the_option_for_its_protoco
     [
         "rtp://239.0.0.1:5000",
         "rtp://239.0.0.1:5000?sources=connection-to-192.0.2.7",
+        "rtp://192.168.50.20:5000",  # carries localaddr= too
         "udp://239.0.0.1:1234",
         "udp://239.0.0.1:1234?sources=connection-to-192.0.2.7",
     ],

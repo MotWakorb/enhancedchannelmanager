@@ -22,8 +22,10 @@ from __future__ import annotations
 import asyncio
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
+import ipaddress
 import re
 import secrets
+import socket
 from typing import AsyncIterator, Callable, Mapping
 from urllib.parse import urljoin
 from urllib.parse import urlsplit
@@ -303,7 +305,7 @@ def input_io_timeout_options(argument: str, microseconds: int) -> list[str]:
     return [option, value]
 
 
-def _url_with_query_timeout(url: str, value: str) -> str:
+def _url_with_query_timeout(url: str, value: str, *, local_address: str | None = None) -> str:
     """``url`` with ``timeout=value`` appended as the last query parameter.
 
     FFmpeg's RTP and UDP protocols (8.1.3, ``rtp_open`` and ``udp_open``,
@@ -315,11 +317,15 @@ def _url_with_query_timeout(url: str, value: str) -> str:
     query are unchanged. FFmpeg does not treat ``#`` as a fragment there, so
     a URL with one, whose query Python and FFmpeg would read differently, is
     refused.
+
+    ``local_address``, when given, is appended as ``localaddr`` just before
+    ``timeout`` (see :func:`_rtp_local_address`).
     """
     if "#" in url:
         raise SSRFError("RTP or UDP stream URL must not contain a fragment")
     head, _sep, query = url.partition("?")
-    bounded = f"{head}?" + (f"{query}&" if query else "") + f"timeout={value}"
+    suffix = (f"localaddr={local_address}&" if local_address else "") + f"timeout={value}"
+    bounded = f"{head}?" + (f"{query}&" if query else "") + suffix
     # Re-check the result against the URL that passed address validation: the
     # policy reads only scheme, host and port, and those must be identical.
     before, after = urlsplit(url), urlsplit(bounded)
@@ -328,10 +334,45 @@ def _url_with_query_timeout(url: str, value: str) -> str:
     ) != (
         before.scheme, before.netloc, before.hostname, before.port, before.path, ""
     ) or not (
-        after.query == f"timeout={value}" or after.query.endswith(f"&timeout={value}")
+        after.query == suffix or after.query.endswith(f"&{suffix}")
     ):
         raise SSRFError("RTP or UDP stream URL changed while adding its I/O timeout")
     return bounded
+
+
+# Bead enhancedchannelmanager-almrn. FFmpeg 8.1.3's rtp_open
+# (libavformat/rtpproto.c) opens the RTCP socket (port + 1) for reading and
+# writing, and udp_open (libavformat/udp.c) binds a socket that is not
+# read-only to its ``localaddr`` option rather than to the URL's host, as it
+# does for the read-only RTP socket. ECM sets ``localaddr`` to the URL's host,
+# so both sockets bind the same address. The RTP demuxer carries ``localaddr``
+# from the URL into its second open (rtsp.c sdp_read_header). A multicast
+# group gets none: udp_open binds both sockets to the group already and joins
+# it on the ``localaddr`` interface, which a group address would fail. The
+# host is copied into the query unescaped, so only a plain address or name is
+# accepted: FFmpeg reads it back unchanged.
+_PLAIN_HOST = re.compile(r"[a-z0-9._:-]+")
+
+
+def _rtp_local_address(url: str) -> str | None:
+    """The ``localaddr`` for a direct RTP URL: its host, or None for a group.
+
+    The host is the one FFmpeg binds the RTP socket to: the URL's host as
+    written (lower case). A numeric host is parsed the way the resolver parses
+    it (``AI_NUMERICHOST``, no lookup) to tell a multicast group apart.
+    """
+    host = urlsplit(url).hostname
+    if not host or not _PLAIN_HOST.fullmatch(host):
+        raise SSRFError("RTP stream URL host cannot be used as its local address")
+    try:
+        infos = socket.getaddrinfo(
+            host, None, type=socket.SOCK_DGRAM, flags=socket.AI_NUMERICHOST
+        )
+    except socket.gaierror:
+        return host  # a host name
+    if any(ipaddress.ip_address(info[4][0]).is_multicast for info in infos):
+        return None
+    return host
 
 
 def input_io_timeout(argument: str, microseconds: int) -> tuple[list[str], str]:
@@ -340,14 +381,20 @@ def input_io_timeout(argument: str, microseconds: int) -> tuple[list[str], str]:
     ``argument`` is a validated subprocess input (``ValidatedSubprocessInput``
     ``.argument``). Call this after validation, at the spawn: the options go
     before the input, and the returned input replaces ``argument``. An RTP or
-    UDP URL changes (``timeout`` appended as the last query parameter); every
-    other input is returned unchanged. The options come from
+    UDP URL changes (``timeout`` appended as the last query parameter, and for
+    a unicast RTP URL ``localaddr=<host>`` just before it; see
+    :func:`_rtp_local_address`); every other input is returned unchanged.
+    The options come from
     :func:`input_io_timeout_options`: none for RTP, ``-timeout`` with the same
     value for UDP.
     """
     options = input_io_timeout_options(argument, microseconds)
-    if urlsplit(argument).scheme.lower() in _URL_QUERY_TIMEOUT_SCHEMES:
-        argument = _url_with_query_timeout(argument, _io_timeout_microseconds(microseconds))
+    scheme = urlsplit(argument).scheme.lower()
+    if scheme in _URL_QUERY_TIMEOUT_SCHEMES:
+        local_address = _rtp_local_address(argument) if scheme == "rtp" else None
+        argument = _url_with_query_timeout(
+            argument, _io_timeout_microseconds(microseconds), local_address=local_address
+        )
     return options, argument
 
 
@@ -821,7 +868,9 @@ def validate_stream_subprocess_url(url: str) -> None:
     (or starts with a space), is refused before it is parsed. After the address check, a UDP or RTP URL
     whose query sets FFmpeg's local socket options, or carries a source
     filter that is not a plain address list, is refused
-    (:func:`_refuse_local_socket_options`).
+    (:func:`_refuse_local_socket_options`), as is a UDP URL whose
+    ``fifo_size`` is not a plain number up to
+    :data:`MAX_UDP_FIFO_SIZE_PACKETS` (:func:`_refuse_unbounded_fifo_size`).
     """
 
     # FFmpeg's argv is os.fsencode(url) (surrogateescape): a lone surrogate
@@ -861,6 +910,8 @@ def validate_stream_subprocess_url(url: str) -> None:
     validate_outbound_url(f"http://{authority}/", mode)
     if scheme in _LOCAL_SOCKET_QUERY_SCHEMES:
         _refuse_local_socket_options(url)
+    if scheme == "udp":
+        _refuse_unbounded_fifo_size(url)
 
 
 # Bead enhancedchannelmanager-dragr. FFmpeg 8.1.3's udp and rtp protocols
@@ -958,6 +1009,39 @@ def _refuse_local_socket_options(url: str) -> None:
             raise SSRFError("Direct UDP or RTP stream URL sets a local socket option")
         if name in _SOURCE_FILTER_OPTIONS and not _SOURCE_FILTER_VALUE.fullmatch(value):
             raise SSRFError("Direct UDP or RTP stream URL has an invalid source filter")
+
+
+# Bead enhancedchannelmanager-vkckc. FFmpeg 8.1.3's udp protocol reads
+# ``fifo_size`` (packets of 188 bytes; default 7*4096 = 28672, about 5.4 MB;
+# range 0 to INT_MAX) from the URL query and, for an input, allocates a ring
+# buffer of that size when it opens (udp_open: circular_buffer_size *= 188,
+# then av_fifo_alloc2). av_opt_set also accepts expressions and suffixes
+# ("10M", "0x989680"), so ECM accepts only plain decimal digits, after
+# FFmpeg's URL decoding, up to 1,000,000 packets (188 MB), the value commonly
+# given in provider URLs. The rtp protocol has no fifo_size option and opens
+# its inner udp URLs with fifo_size=0 (rtpproto.c build_udp_url), so RTP URLs
+# are not checked.
+MAX_UDP_FIFO_SIZE_PACKETS = 1_000_000
+_FIFO_SIZE_OPTION = b"fifo_size"
+_DECIMAL_DIGITS = re.compile(rb"[0-9]+")
+
+
+def _refuse_unbounded_fifo_size(url: str) -> None:
+    """Refuse a direct UDP URL whose ``fifo_size`` is not a plain number in bounds."""
+    for name, value in _ffmpeg_query_options(url):
+        if name is None or name.lower() != _FIFO_SIZE_OPTION:
+            continue
+        decoded = _ffmpeg_urldecode(value)
+        # Leading zeros stripped first: the length check keeps int() small.
+        digits = decoded.lstrip(b"0")
+        if (
+            not _DECIMAL_DIGITS.fullmatch(decoded)
+            or len(digits) > len(str(MAX_UDP_FIFO_SIZE_PACKETS))
+            or int(digits or b"0") > MAX_UDP_FIFO_SIZE_PACKETS
+        ):
+            raise SSRFError(
+                "Direct UDP stream URL sets fifo_size above ECM's limit or not as a plain number"
+            )
 
 
 def prepare_stream_http_url(url: str) -> ResolvedTarget:
