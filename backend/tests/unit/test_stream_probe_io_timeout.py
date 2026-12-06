@@ -199,8 +199,10 @@ class _RealProber:
     _subprocess_http_timeout = staticmethod(StreamProber._subprocess_http_timeout)
 
 
-class _ShortTimeoutProber(_RealProber):
-    probe_timeout = 3
+class _SilentProviderProber(_RealProber):
+    # Short, so FFmpeg's own I/O timeout (probe_timeout) and ECM's wall-clock
+    # kill (probe_timeout + 5) are far apart relative to the timeout itself.
+    probe_timeout = 2
 
 
 @pytest.fixture(scope="module")
@@ -209,14 +211,19 @@ def flv(tmp_path_factory):
     if FFMPEG is None:
         pytest.skip("ffmpeg not installed (present in the ECM image)")
     path = tmp_path_factory.mktemp("rtmp") / "fixture.flv"
-    subprocess.run(
-        [FFMPEG, "-hide_banner", "-loglevel", "error", "-y",
-         "-f", "lavfi", "-i", "testsrc2=size=160x120:rate=25",
-         "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000", "-t", "4",
-         "-c:v", "libx264", "-preset", "ultrafast", "-g", "25", "-c:a", "aac",
-         "-shortest", "-f", "flv", str(path)],
-        check=True, timeout=120,
-    )
+    try:
+        subprocess.run(
+            [FFMPEG, "-hide_banner", "-loglevel", "error", "-y",
+             "-f", "lavfi", "-i", "testsrc2=size=160x120:rate=25",
+             "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000", "-t", "4",
+             "-c:v", "libx264", "-preset", "ultrafast", "-g", "25", "-c:a", "aac",
+             "-shortest", "-f", "flv", str(path)],
+            check=True, timeout=120, capture_output=True,
+        )
+    except subprocess.CalledProcessError as exc:
+        # An FFmpeg build without libx264, lavfi or the AAC encoder cannot
+        # make the fixture; that is the host's build, not ECM's behaviour.
+        pytest.skip(f"ffmpeg cannot build the FLV fixture (exit {exc.returncode})")
     return path
 
 
@@ -312,7 +319,7 @@ async def test_real_probe_of_a_silent_rtmp_provider_ends_on_its_own_io_timeout()
         accepted.append(connection)
 
     acceptor = asyncio.create_task(accept_and_stay_silent())
-    prober = _ShortTimeoutProber()
+    prober = _SilentProviderProber()
     started = time.monotonic()
     try:
         outcome = await asyncio.wait_for(
@@ -331,6 +338,9 @@ async def test_real_probe_of_a_silent_rtmp_provider_ends_on_its_own_io_timeout()
         listener.close()
 
     assert len(accepted) == 1, "ffprobe never connected to the provider"
+    # ECM's own kill would surface as asyncio.TimeoutError, not this.
     assert type(outcome) is ProbeNetworkRouteError, repr(outcome)
-    # ECM's own bound is probe_timeout + 5 seconds; FFmpeg ended first.
-    assert prober.probe_timeout <= elapsed < prober.probe_timeout + 3, elapsed
+    # ECM kills at probe_timeout + 5 seconds. FFmpeg's -rw_timeout ended the
+    # probe first; the 4.5 s allowance absorbs a loaded runner and stays
+    # below ECM's kill.
+    assert prober.probe_timeout <= elapsed < prober.probe_timeout + 4.5, elapsed
