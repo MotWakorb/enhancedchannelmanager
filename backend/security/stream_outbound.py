@@ -22,8 +22,10 @@ from __future__ import annotations
 import asyncio
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
+import ipaddress
 import re
 import secrets
+import socket
 from typing import AsyncIterator, Callable, Mapping
 from urllib.parse import urljoin
 from urllib.parse import urlsplit
@@ -303,7 +305,7 @@ def input_io_timeout_options(argument: str, microseconds: int) -> list[str]:
     return [option, value]
 
 
-def _url_with_query_timeout(url: str, value: str) -> str:
+def _url_with_query_timeout(url: str, value: str, *, local_address: str | None = None) -> str:
     """``url`` with ``timeout=value`` appended as the last query parameter.
 
     FFmpeg's RTP and UDP protocols (8.1.3, ``rtp_open`` and ``udp_open``,
@@ -315,11 +317,15 @@ def _url_with_query_timeout(url: str, value: str) -> str:
     query are unchanged. FFmpeg does not treat ``#`` as a fragment there, so
     a URL with one, whose query Python and FFmpeg would read differently, is
     refused.
+
+    ``local_address``, when given, is appended as ``localaddr`` just before
+    ``timeout`` (see :func:`_rtp_local_address`).
     """
     if "#" in url:
         raise SSRFError("RTP or UDP stream URL must not contain a fragment")
     head, _sep, query = url.partition("?")
-    bounded = f"{head}?" + (f"{query}&" if query else "") + f"timeout={value}"
+    suffix = (f"localaddr={local_address}&" if local_address else "") + f"timeout={value}"
+    bounded = f"{head}?" + (f"{query}&" if query else "") + suffix
     # Re-check the result against the URL that passed address validation: the
     # policy reads only scheme, host and port, and those must be identical.
     before, after = urlsplit(url), urlsplit(bounded)
@@ -328,10 +334,45 @@ def _url_with_query_timeout(url: str, value: str) -> str:
     ) != (
         before.scheme, before.netloc, before.hostname, before.port, before.path, ""
     ) or not (
-        after.query == f"timeout={value}" or after.query.endswith(f"&timeout={value}")
+        after.query == suffix or after.query.endswith(f"&{suffix}")
     ):
         raise SSRFError("RTP or UDP stream URL changed while adding its I/O timeout")
     return bounded
+
+
+# Bead enhancedchannelmanager-almrn. FFmpeg 8.1.3's rtp_open
+# (libavformat/rtpproto.c) opens the RTCP socket (port + 1) for reading and
+# writing, and udp_open (libavformat/udp.c) binds a socket that is not
+# read-only to its ``localaddr`` option rather than to the URL's host, as it
+# does for the read-only RTP socket. ECM sets ``localaddr`` to the URL's host,
+# so both sockets bind the same address. The RTP demuxer carries ``localaddr``
+# from the URL into its second open (rtsp.c sdp_read_header). A multicast
+# group gets none: udp_open binds both sockets to the group already and joins
+# it on the ``localaddr`` interface, which a group address would fail. The
+# host is copied into the query unescaped, so only a plain address or name is
+# accepted: FFmpeg reads it back unchanged.
+_PLAIN_HOST = re.compile(r"[a-z0-9._:-]+")
+
+
+def _rtp_local_address(url: str) -> str | None:
+    """The ``localaddr`` for a direct RTP URL: its host, or None for a group.
+
+    The host is the one FFmpeg binds the RTP socket to: the URL's host as
+    written (lower case). A numeric host is parsed the way the resolver parses
+    it (``AI_NUMERICHOST``, no lookup) to tell a multicast group apart.
+    """
+    host = urlsplit(url).hostname
+    if not host or not _PLAIN_HOST.fullmatch(host):
+        raise SSRFError("RTP stream URL host cannot be used as its local address")
+    try:
+        infos = socket.getaddrinfo(
+            host, None, type=socket.SOCK_DGRAM, flags=socket.AI_NUMERICHOST
+        )
+    except socket.gaierror:
+        return host  # a host name
+    if any(ipaddress.ip_address(info[4][0]).is_multicast for info in infos):
+        return None
+    return host
 
 
 def input_io_timeout(argument: str, microseconds: int) -> tuple[list[str], str]:
@@ -340,14 +381,20 @@ def input_io_timeout(argument: str, microseconds: int) -> tuple[list[str], str]:
     ``argument`` is a validated subprocess input (``ValidatedSubprocessInput``
     ``.argument``). Call this after validation, at the spawn: the options go
     before the input, and the returned input replaces ``argument``. An RTP or
-    UDP URL changes (``timeout`` appended as the last query parameter); every
-    other input is returned unchanged. The options come from
+    UDP URL changes (``timeout`` appended as the last query parameter, and for
+    a unicast RTP URL ``localaddr=<host>`` just before it; see
+    :func:`_rtp_local_address`); every other input is returned unchanged.
+    The options come from
     :func:`input_io_timeout_options`: none for RTP, ``-timeout`` with the same
     value for UDP.
     """
     options = input_io_timeout_options(argument, microseconds)
-    if urlsplit(argument).scheme.lower() in _URL_QUERY_TIMEOUT_SCHEMES:
-        argument = _url_with_query_timeout(argument, _io_timeout_microseconds(microseconds))
+    scheme = urlsplit(argument).scheme.lower()
+    if scheme in _URL_QUERY_TIMEOUT_SCHEMES:
+        local_address = _rtp_local_address(argument) if scheme == "rtp" else None
+        argument = _url_with_query_timeout(
+            argument, _io_timeout_microseconds(microseconds), local_address=local_address
+        )
     return options, argument
 
 

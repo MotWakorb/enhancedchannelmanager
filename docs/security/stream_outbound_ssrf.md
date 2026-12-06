@@ -137,6 +137,19 @@ FFmpeg's RTP protocol applies the query left to right, URL-decoding each key, so
 ECM's `timeout`, being last, is the one in effect. FFmpeg's RTP protocol does
 not treat `#` as a fragment, so a direct RTP URL containing one is refused. An
 RTP input that is silent from the start therefore ends on FFmpeg's own timeout.
+RTP probes bind their control socket to the stream's address: FFmpeg's RTP
+protocol opens a second socket on the next port (RTCP), and for a unicast host
+ECM appends `localaddr=<host>` just before its `timeout`, so FFmpeg binds both
+sockets to the URL's host (bead `enhancedchannelmanager-almrn`). The RTP
+demuxer carries `localaddr` into the second open it makes. A multicast group
+address gets no `localaddr`: FFmpeg binds both sockets to the group already,
+and uses `localaddr` as the interface to join the group on. The host is copied
+into the query as written, so a direct RTP URL whose host is not a plain
+address or name (letters, digits, `.`, `:`, `_`, `-`) is refused at the spawn.
+A stream URL's own query cannot set `localaddr` (see above), so ECM's value is
+the only one. `backend/tests/security/test_rtp_control_socket_bind.py` checks
+the URL at each call site and, with the image's FFmpeg, the addresses a live
+IPv4, IPv6 and multicast RTP probe binds.
 A direct UDP input keeps its `-timeout` option and its URL carries the same
 value too, appended last in the same way and with the same re-check: FFmpeg's
 UDP protocol applies its URL query after the option, left to right with each
