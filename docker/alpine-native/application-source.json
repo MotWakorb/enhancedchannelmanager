@@ -519,7 +519,7 @@
     {
       "executable": false,
       "path": "backend/alert_methods.py",
-      "sha256": "04ffcee127e95a93930fc62247eeedbb3dbfa085bcf2ff99d627cb206dc3e0f2",
+      "sha256": "2033d1d4c9dbd50c03d32ec46224914b3dced0fe751991a5f6aa4ac2a5487f84",
       "type": "file"
     },
     {
@@ -990,7 +990,7 @@
     {
       "executable": false,
       "path": "backend/dispatcharr_client.py",
-      "sha256": "d2f733fabeb137eac383f9b64cb8f920269eb5884873c08d7ec8ca2fcebdeca1",
+      "sha256": "a1282e386e382177b2a95ece72f952924b158ce69ccc236288082505729b9e93",
       "type": "file"
     },
     {
@@ -1068,7 +1068,7 @@
     {
       "executable": false,
       "path": "backend/log_utils.py",
-      "sha256": "7b2323d1cc4d5ad718ae35c93d40afde172598ff44241ac53d84198d08bee57d",
+      "sha256": "1c8e67cc1375af148284ace5cbf871513e6b40902992bda33f26423fa31eae0c",
       "type": "file"
     },
     {
@@ -1086,13 +1086,13 @@
     {
       "executable": false,
       "path": "backend/m3u_digest_template.py",
-      "sha256": "c6681bd0aa8c571dc21bac7064cf3b490ddc1657d0bd36a497ba458000cd2d11",
+      "sha256": "d88134bfa9c2ce0faefb55e95e9b9eef582caca2d98462651e3bd8da36356ba0",
       "type": "file"
     },
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "e59d41032571c817103796ea0390812132432b023a7bc13ec25e1833447f0cd9",
+      "sha256": "1cbe7108441dbc6d506ad079c79c92dca630609cef70dfd96a53c33757b0fab4",
       "type": "file"
     },
     {
@@ -1146,7 +1146,7 @@
     {
       "executable": false,
       "path": "backend/obfuscate.py",
-      "sha256": "19400187cd8e7062b5de5c984746da6ebb77b98d34072f2012f709ffb0deeacd",
+      "sha256": "a5f48fe112bcc64ab9b0253914906b16414229ea0f7b8f75d09f09eaffe7aa5f",
       "type": "file"
     },
     {
@@ -1248,7 +1248,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "e6f625ff6a79e12fc73c4146f588bf9af9ffa6bf22d41d2e402d68a146ab0d65",
+      "sha256": "6992e5da8c92e660d3733c4f5137f8e641c2253b3e3e6888d90be2c4657ed404",
       "type": "file"
     },
     {
@@ -1962,7 +1962,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "5bbb96239d656c8dc6469c8404aba4020102d9b691537b23a93930a55270665e",
+      "sha256": "dcb3d1ab05cb44b8a937204eebb1d53a93192962dec315b3f423036a987198e5",
       "type": "file"
     },
     {
@@ -9842,5 +9842,25 @@
     "previous_manifest_sha256": "6e7737893d5958f4bfffd6f575c0fcc57c7c7d7e1f6870d42b761d769c03e1c3",
     "scope": "A direct rtp:// stream URL now has its control socket bound to the stream's own address, so both of the sockets an RTP probe opens use the address in the URL, in stream probes (metadata, resolution detection and black-screen detection) and in stream preview; a direct RTP URL whose host is not a plain address or name is refused before FFmpeg starts, as a URL with a fragment already was. A direct udp:// stream URL's fifo_size must now be a plain number up to 1,000,000 packets; a URL with any other fifo_size value is refused before FFmpeg starts, a refused probe fails like any other address-policy refusal and a preview answers 403. No migration. Changed and added inventoried files are listed explicitly; backend/tests is not inventoried.",
     "version": "0.18.2-0170"
+  },
+  "credential_redaction_update": {
+    "added_files": [],
+    "base_commit": "acf7bc9e6aabff0557a2e713abeb31426806275c",
+    "beads": [
+      "enhancedchannelmanager-f88y3.26"
+    ],
+    "changed_files": {
+      "backend/alert_methods.py": "04ffcee127e95a93930fc62247eeedbb3dbfa085bcf2ff99d627cb206dc3e0f2",
+      "backend/dispatcharr_client.py": "d2f733fabeb137eac383f9b64cb8f920269eb5884873c08d7ec8ca2fcebdeca1",
+      "backend/log_utils.py": "7b2323d1cc4d5ad718ae35c93d40afde172598ff44241ac53d84198d08bee57d",
+      "backend/m3u_digest_template.py": "c6681bd0aa8c571dc21bac7064cf3b490ddc1657d0bd36a497ba458000cd2d11",
+      "backend/main.py": "e59d41032571c817103796ea0390812132432b023a7bc13ec25e1833447f0cd9",
+      "backend/obfuscate.py": "19400187cd8e7062b5de5c984746da6ebb77b98d34072f2012f709ffb0deeacd",
+      "backend/routers/backup.py": "e6f625ff6a79e12fc73c4146f588bf9af9ffa6bf22d41d2e402d68a146ab0d65",
+      "frontend/package.json": "5bbb96239d656c8dc6469c8404aba4020102d9b691537b23a93930a55270665e"
+    },
+    "previous_manifest_sha256": "6edcf62a6e50105e3b9786e6122f95c043a787d64de760d5b569655baec8e128",
+    "scope": "More forms of credential-bearing URL are now masked in logs and notifications: a URL that runs on directly from preceding text, an Xtream Codes stream path whatever follows the account pair, a URL quoted percent-encoded or JSON-escaped, and a scheme-less user:password@host. Every outbound notification channel (the M3U digest email and its Discord copy, and alert deliveries to Discord, Telegram, ntfy, SMTP and webhooks) now scrubs provider-supplied text before it is sent. No migration. Changed and added inventoried files are listed explicitly; backend/tests is not inventoried.",
+    "version": "0.18.2-0171"
   }
 }

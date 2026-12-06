@@ -418,6 +418,54 @@ POOL_HEAL_ROLLBACK_WARN_CHANGED_FILES = frozenset(
 )
 
 
+CREDENTIAL_REDACTION_CHANGED_FILES = frozenset(
+    {
+        *VERSION_TOUCHPOINTS,
+        "backend/alert_methods.py",
+        "backend/dispatcharr_client.py",
+        "backend/log_utils.py",
+        "backend/m3u_digest_template.py",
+        "backend/obfuscate.py",
+    }
+)
+
+
+def _before_credential_redaction(manifest):
+    key = "credential_redaction_update"
+    update = manifest[key]
+    assert update["base_commit"] == "acf7bc9e6aabff0557a2e713abeb31426806275c"
+    assert update["beads"] == ["enhancedchannelmanager-f88y3.26"]
+    assert update["version"] == "0.18.2-0171"
+    assert update["previous_manifest_sha256"] == (
+        "6edcf62a6e50105e3b9786e6122f95c043a787d64de760d5b569655baec8e128"
+    )
+    assert update["added_files"] == []
+    assert set(update["changed_files"]) == CREDENTIAL_REDACTION_CHANGED_FILES
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1203
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_credential_redaction_update_preserves_exact_prior_manifest(verifier):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_credential_redaction(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert result["credential_redaction_update"] == manifest["credential_redaction_update"]
+
+
 RTCP_FIFO_CHANGED_FILES = frozenset(
     {
         *VERSION_TOUCHPOINTS,
@@ -427,6 +475,7 @@ RTCP_FIFO_CHANGED_FILES = frozenset(
 
 
 def _before_rtcp_fifo(manifest):
+    manifest = _before_credential_redaction(manifest)
     key = "rtcp_fifo_update"
     update = manifest[key]
     assert update["base_commit"] == "4c9d5ad2734327df15d3bece2925a80fa3204550"
