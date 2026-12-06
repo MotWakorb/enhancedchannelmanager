@@ -88,6 +88,23 @@ the configured LAN policy immediately before every spawn and retry. Other
 direct schemes are rejected. A direct input's protocol allowlist is
 `tcp,udp,rtp,rtmp`, so it has no HTTP, TLS or file access.
 
+ECM never runs FFmpeg in listen mode for a provider-derived URL. No ECM FFmpeg
+or ffprobe argv sets a listen option (a convention, checked by code review), and
+the stream-probe paths choose their I/O timeout option per protocol, which
+`backend/tests/unit/test_stream_probe_io_timeout.py` enforces.
+
+In the stream-probe paths (metadata probe, resdet frame extraction and
+black-screen detection), the input's network I/O timeout uses the FFmpeg option
+whose meaning is an I/O timeout for its protocol
+(`security.stream_outbound.input_io_timeout_options`, bead
+`enhancedchannelmanager-g0zj1`). Relayed HTTP, UDP and RTP inputs get
+`-timeout`. An RTMP input gets the generic `-rw_timeout`: for RTMP, `-timeout`
+is the wait for an incoming connection and switches FFmpeg into listen mode on
+the provider's address. RTP's demuxer opens its URL itself, so its `-timeout`
+does not reach the protocol; a silent RTP input in these paths ends at the
+probe's wall-clock bound around the subprocess. The same test module probes a
+loopback RTMP server with the image's real ffprobe and ffmpeg.
+
 ### Accepted media formats
 
 Every FFmpeg and ffprobe input also carries an FFmpeg format whitelist, so
