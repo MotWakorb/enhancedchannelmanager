@@ -30,6 +30,10 @@ from dispatcharr_client import DispatcharrClient
 # a range rather than betting on one offset.
 _CANCEL_GAPS = range(0, 8)
 _ROUNDS_PER_GAP = 3
+# Loop steps a call gets, once its response headers are read, to read the
+# stalled body's first bytes (already in the socket) and block for the rest.
+# Extra steps are harmless: nothing else arrives until the call is cancelled.
+_BODY_READ_STEPS = 50
 
 
 async def _serve(reader, writer):
@@ -49,9 +53,6 @@ async def _serve(reader, writer):
                     b"Content-Length: 100000\r\n\r\n[" + b" " * 16
                 )
                 await writer.drain()
-                body_started = _BODY_STARTED.get("event")
-                if body_started is not None:
-                    body_started.set()
                 await asyncio.sleep(3600)
             else:
                 writer.write(
@@ -67,15 +68,22 @@ async def _serve(reader, writer):
 
 
 _HANDLERS: set = set()
-# The event the server sets once a stalled body is on the wire, so a test can
-# cancel a request known to be reading its body rather than guessing a delay.
-_BODY_STARTED: dict = {}
+# The event the client's response hook sets once a call has read its response
+# headers, so a test can cancel a request known to be reading its body rather
+# than guessing a delay.
+_HEADERS_READ: dict = {}
+
+
+async def _on_response(response):
+    headers_read = _HEADERS_READ.get("event")
+    if headers_read is not None:
+        headers_read.set()
 
 
 @pytest.fixture(autouse=True)
 async def _no_leftovers():
     """Fail a test that leaves a child exchange or a server handler running."""
-    _BODY_STARTED.clear()
+    _HEADERS_READ.clear()
     yield
     for _ in range(50):
         if not dispatcharr_client._BACKGROUND_TASKS and not _HANDLERS:
@@ -83,7 +91,7 @@ async def _no_leftovers():
         await asyncio.sleep(0.01)
     assert not dispatcharr_client._BACKGROUND_TASKS, "child exchanges still running after the test"
     assert not _HANDLERS, "loopback server handlers still running after the test"
-    _BODY_STARTED.clear()
+    _HEADERS_READ.clear()
 
 
 @asynccontextmanager
@@ -100,6 +108,7 @@ async def _loopback_client(max_connections: int):
         timeout=httpx.Timeout(5.0, pool=0.5),
         limits=httpx.Limits(max_connections=max_connections, max_keepalive_connections=1),
         trust_env=False,
+        event_hooks={"response": [_on_response]},
     )
     try:
         yield client
@@ -116,26 +125,70 @@ def _active_connections(client: DispatcharrClient) -> int:
     return sum(1 for conn in pool.connections if not conn.is_idle() and not conn.is_closed())
 
 
-async def _cancel_twice(make_call, gap: int) -> None:
-    """Start a call, let it reach the stalled body, then cancel it twice."""
-    body_started = _BODY_STARTED["event"] = asyncio.Event()
-    task = asyncio.create_task(make_call())
-    await asyncio.wait_for(body_started.wait(), timeout=2.0)
-    # Let the client read the headers and the first body bytes.
-    await asyncio.sleep(0.01)
+def _start_reading_call(make_call) -> asyncio.Task:
+    _HEADERS_READ["event"] = asyncio.Event()
+    return asyncio.create_task(make_call())
+
+
+async def _until_reading_body(task: asyncio.Task) -> None:
+    """Wait until ``task`` has read its response headers and first body bytes.
+
+    No wall-clock bound: a fixed timeout here was what a starved runner hit
+    (bead h0tnb). The call's own httpx timeouts bound the wait; a call that
+    ends first, e.g. with ``PoolTimeout`` behind a stranded slot, fails the
+    test with its own error.
+    """
+    headers_read = asyncio.ensure_future(_HEADERS_READ["event"].wait())
+    try:
+        await asyncio.wait({headers_read, task}, return_when=asyncio.FIRST_COMPLETED)
+    finally:
+        headers_read.cancel()
+    if not _HEADERS_READ["event"].is_set():
+        pytest.fail(f"the call ended before its response headers arrived: {task!r}")
+    for _ in range(_BODY_READ_STEPS):
+        await asyncio.sleep(0)
+
+
+async def _drain_exchanges() -> None:
+    """Wait for every child exchange (and clean-up it spawned) to be reaped.
+
+    Polls the set rather than awaiting its tasks: the reaper is what empties
+    it, and nothing here adds callbacks to the tasks it watches. The 30 s
+    bound is only a hang guard, far above any call's own 5 s httpx timeouts;
+    the wait itself ends as soon as the exchanges do.
+    """
+    loop = asyncio.get_running_loop()
+    give_up = loop.time() + 30
+    steps = 0
+    while dispatcharr_client._BACKGROUND_TASKS:
+        assert loop.time() < give_up, f"child exchanges never finished: {dispatcharr_client._BACKGROUND_TASKS}"
+        steps += 1
+        await asyncio.sleep(0 if steps < 100 else 0.005)
+
+
+async def _cancel_twice(client: DispatcharrClient, make_call, gap: int) -> None:
+    """Start a call, let it reach the stalled body, then cancel it twice.
+
+    The slot must be free once the call's clean-up has finished: checked each
+    round, before the next call queues for it.
+    """
+    task = _start_reading_call(make_call)
+    await _until_reading_body(task)
     task.cancel()
     for _ in range(gap):
         await asyncio.sleep(0)
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
         await task
+    await _drain_exchanges()
+    assert _active_connections(client) == 0, "the cancelled call stranded its pool slot"
 
 
 async def _settle() -> None:
     # Clean-up the cancelled call kicked off may still be finishing.
     for _ in range(20):
         await asyncio.sleep(0)
-    await asyncio.sleep(0.02)
+    await _drain_exchanges()
 
 
 async def _assert_pool_serves(client: DispatcharrClient) -> None:
@@ -148,7 +201,7 @@ async def _assert_pool_serves(client: DispatcharrClient) -> None:
 async def test_repeated_cancellation_of_request_does_not_strand_pool_slot(gap):
     async with _loopback_client(max_connections=1) as client:
         for _ in range(_ROUNDS_PER_GAP):
-            await _cancel_twice(lambda: client._request("GET", "/api/slowbody/"), gap)
+            await _cancel_twice(client, lambda: client._request("GET", "/api/slowbody/"), gap)
         await _settle()
         await _assert_pool_serves(client)
 
@@ -158,6 +211,7 @@ async def test_repeated_cancellation_of_bounded_epg_read_does_not_strand_pool_sl
     async with _loopback_client(max_connections=1) as client:
         for _ in range(_ROUNDS_PER_GAP):
             await _cancel_twice(
+                client,
                 lambda: client._get_json_bounded(
                     "/api/slowbody/", params={}, max_bytes=1_000_000
                 ),
@@ -172,7 +226,7 @@ async def test_repeated_cancellation_of_readiness_ping_does_not_strand_pool_slot
     async with _loopback_client(max_connections=1) as client:
         client.base_url = client.base_url + "/api/slowbody/"
         for _ in range(_ROUNDS_PER_GAP):
-            await _cancel_twice(client.ping, gap)
+            await _cancel_twice(client, client.ping, gap)
         client.base_url = client.base_url.removesuffix("/api/slowbody/")
         await _settle()
         await _assert_pool_serves(client)
@@ -204,10 +258,8 @@ async def test_cancelling_a_holder_and_a_queued_request_together_leaves_no_orpha
     not leave the connection holding the slot (found by a full-file run)."""
     async with _loopback_client(max_connections=1) as client:
         for _ in range(_ROUNDS_PER_GAP):
-            body_started = _BODY_STARTED["event"] = asyncio.Event()
-            holder = asyncio.create_task(client._request("GET", "/api/slowbody/"))
-            await asyncio.wait_for(body_started.wait(), timeout=2.0)
-            await asyncio.sleep(0.01)
+            holder = _start_reading_call(lambda: client._request("GET", "/api/slowbody/"))
+            await _until_reading_body(holder)
             queued = asyncio.create_task(client._request("GET", "/api/core/version/"))
             for _ in range(5):
                 await asyncio.sleep(0)
