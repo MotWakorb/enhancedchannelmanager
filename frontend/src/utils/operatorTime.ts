@@ -2,11 +2,13 @@
  * The operator's local calendar day, for Channel Pipeline and Event Sync rule
  * active windows (bead oo2mx).
  *
- * `active_from` / `active_until` are inclusive days in the Settings
+ * `active_from` / `active_until` are inclusive calendar days in the Settings
  * `user_timezone` (an IANA name). Unset means UTC, and so does a name the
  * browser does not recognise, matching the backend's fallback in
  * `backend/operator_time.py`. Uses only `Intl`; no date library.
  */
+
+import { userTimezoneLabel } from '../constants/userTimezones';
 
 const formatters = new Map<string, Intl.DateTimeFormat>();
 
@@ -82,26 +84,51 @@ export function operatorToday(timeZone: string, now: Date = new Date()): string 
   ].join('-');
 }
 
+/** The shortest delay `msUntilNextOperatorMidnight` returns, so a timer cannot spin. */
+export const MIN_RESCHEDULE_MS = 1000;
+
 /**
- * Milliseconds from `now` to the next midnight in `timeZone`. Exact across
- * daylight-saving changes: the offset is read again at the candidate instant,
- * so a 23- or 25-hour day still lands on 00:00 local.
+ * Milliseconds from `now` to the first instant of the next calendar day in
+ * `timeZone`, never less than `MIN_RESCHEDULE_MS`.
+ *
+ * Usually that is 00:00 local. Across daylight-saving changes the offset is
+ * read again at the candidate instant, so a 23- or 25-hour day still lands on
+ * local midnight. Where spring-forward skips midnight itself (00:00 -> 01:00,
+ * e.g. America/Santiago, America/Havana, Asia/Beirut), 00:00 does not exist
+ * and the new day starts at 01:00; that instant is returned instead of a
+ * same-day (or past) one, which would make every reschedule return <= 0.
  */
 export function msUntilNextOperatorMidnight(timeZone: string, now: Date = new Date()): number {
+  const nowMs = now.getTime();
+  const today = operatorToday(timeZone, now);
   const { year, month, day } = wallClock(timeZone, now);
   const nextMidnightWallAsUtc = Date.UTC(year, month - 1, day + 1);
-  const first = nextMidnightWallAsUtc - offsetAt(timeZone, now.getTime());
+  // `first` reads midnight with today's offset; `exact` re-reads the offset
+  // there. One of them is the first instant of the next day.
+  const first = nextMidnightWallAsUtc - offsetAt(timeZone, nowMs);
   const exact = nextMidnightWallAsUtc - offsetAt(timeZone, first);
-  return exact - now.getTime();
+  const startsNextDay = (instant: number) =>
+    instant > nowMs && operatorToday(timeZone, new Date(instant)) !== today;
+  const target = [Math.min(exact, first), Math.max(exact, first)].find(startsNextDay) ?? first;
+  return Math.max(target - nowMs, MIN_RESCHEDULE_MS);
+}
+
+/**
+ * How the rule date-window UI names the operator's zone: the friendly label
+ * Settings shows (e.g. "US: Central Time (CT)"), the raw IANA name for a zone
+ * not in that list, or "UTC" when unset or invalid.
+ */
+export function operatorZoneLabel(userTimezone: string | null | undefined): string {
+  return userTimezoneLabel(resolveOperatorTimeZone(userTimezone));
 }
 
 /**
  * The first sentence of the rule editors' active-window hint: which days the
- * dates mean, and that the zone comes from Settings → General.
+ * dates mean, and that the zone comes from Settings → General → Timezone.
  */
 export function activeWindowZoneHint(userTimezone: string | null | undefined): string {
   const zone = resolveOperatorTimeZone(userTimezone);
   return zone === userTimezone
-    ? `Dates are inclusive calendar days in ${zone}, the timezone set in Settings → General.`
-    : 'Dates are inclusive calendar days in UTC. To use your local days, choose a timezone in Settings → General.';
+    ? `Dates are inclusive calendar days in ${userTimezoneLabel(zone)}, the timezone set in Settings → General → Timezone.`
+    : 'Dates are inclusive calendar days in UTC. To use your local days, choose a timezone in Settings → General → Timezone.';
 }

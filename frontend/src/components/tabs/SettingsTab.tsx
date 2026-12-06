@@ -56,6 +56,7 @@ import {
   verticalListSortingStrategy,
 } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
+import { USER_TIMEZONE_OPTIONS } from '../../constants/userTimezones';
 import './SettingsTab.css';
 
 const PROBE_DEFERRED_MESSAGE = 'Probe deferred: provider capacity was unavailable or could not be verified; see skipped stream reasons';
@@ -2559,7 +2560,8 @@ export function SettingsTab({ onSaved, onThemeChange, channelProfiles = [], onPr
         <div className="form-group-vertical">
           <label htmlFor="userTimezone">Timezone</label>
           <span className="form-description">
-            Timezone used for daily bandwidth statistics, scheduled probe times, and Channel Pipeline rule active dates. "Today" will roll over at midnight in your selected timezone, scheduled probes will run at the configured time in this timezone, and a rule's start and end dates are days in this timezone.
+            Timezone for daily bandwidth statistics, scheduled probe times, and Channel Pipeline and Event Sync rule date windows. "Today" rolls over at midnight in this timezone.
+            {!isAdminUser && ' Only an administrator can change the timezone.'}
           </span>
           <CustomSelect
             value={userTimezone}
@@ -2567,32 +2569,8 @@ export function SettingsTab({ onSaved, onThemeChange, channelProfiles = [], onPr
             className="timezone-select"
             searchable
             searchPlaceholder="Search timezones..."
-            options={[
-              { value: '', label: 'UTC (Default)' },
-              // US & Canada
-              { value: 'America/New_York', label: 'US: Eastern Time (ET)' },
-              { value: 'America/Chicago', label: 'US: Central Time (CT)' },
-              { value: 'America/Denver', label: 'US: Mountain Time (MT)' },
-              { value: 'America/Los_Angeles', label: 'US: Pacific Time (PT)' },
-              { value: 'America/Anchorage', label: 'US: Alaska Time (AKT)' },
-              { value: 'Pacific/Honolulu', label: 'US: Hawaii Time (HT)' },
-              // Europe
-              { value: 'Europe/London', label: 'EU: London (GMT/BST)' },
-              { value: 'Europe/Paris', label: 'EU: Paris (CET/CEST)' },
-              { value: 'Europe/Berlin', label: 'EU: Berlin (CET/CEST)' },
-              { value: 'Europe/Amsterdam', label: 'EU: Amsterdam (CET/CEST)' },
-              { value: 'Europe/Rome', label: 'EU: Rome (CET/CEST)' },
-              { value: 'Europe/Madrid', label: 'EU: Madrid (CET/CEST)' },
-              // Asia & Pacific
-              { value: 'Asia/Tokyo', label: 'Asia: Tokyo (JST)' },
-              { value: 'Asia/Shanghai', label: 'Asia: Shanghai (CST)' },
-              { value: 'Asia/Hong_Kong', label: 'Asia: Hong Kong (HKT)' },
-              { value: 'Asia/Singapore', label: 'Asia: Singapore (SGT)' },
-              { value: 'Asia/Dubai', label: 'Asia: Dubai (GST)' },
-              { value: 'Australia/Sydney', label: 'AU: Sydney (AEST/AEDT)' },
-              { value: 'Australia/Melbourne', label: 'AU: Melbourne (AEST/AEDT)' },
-              { value: 'Pacific/Auckland', label: 'NZ: Auckland (NZST/NZDT)' },
-            ]}
+            options={[...USER_TIMEZONE_OPTIONS]}
+            disabled={!isAdminUser}
           />
         </div>
       </div>

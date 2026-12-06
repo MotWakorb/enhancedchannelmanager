@@ -75,7 +75,7 @@ import {
   selectionIsBuiltinDefaults,
 } from './eventSyncDefaults';
 import { stableStringify } from '../../utils/configDirty';
-import { activeWindowZoneHint, resolveOperatorTimeZone } from '../../utils/operatorTime';
+import { activeWindowZoneHint, operatorZoneLabel } from '../../utils/operatorTime';
 import './EventSyncRuleEditor.css';
 
 /** The four wizard steps. */
@@ -287,7 +287,7 @@ export function EventSyncRuleEditor({
   onRegisterClose,
   userTimezone = '',
 }: EventSyncRuleEditorProps) {
-  const windowZone = resolveOperatorTimeZone(userTimezone);
+  const windowZone = operatorZoneLabel(userTimezone);
   const id = useId();
   const config = rule?.event_sync_config ?? null;
 

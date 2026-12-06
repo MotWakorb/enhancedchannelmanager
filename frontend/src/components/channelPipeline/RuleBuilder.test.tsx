@@ -1590,7 +1590,7 @@ describe('RuleBuilder', () => {
       render(<RuleBuilder rule={rule} onSave={onSave} onCancel={vi.fn()} />);
 
       expect(screen.getByText('Active date window (optional, UTC)')).toBeInTheDocument();
-      expect(screen.getByText(/Dates are inclusive calendar days in UTC\. To use your local days, choose a timezone in Settings → General\./)).toBeInTheDocument();
+      expect(screen.getByText(/Dates are inclusive calendar days in UTC\. To use your local days, choose a timezone in Settings → General → Timezone\./)).toBeInTheDocument();
       expect(screen.getByText(/does not undo prior changes/)).toBeInTheDocument();
       expect(screen.getByLabelText('Start date')).toHaveValue('2026-09-01');
       expect(screen.getByLabelText('End date')).toHaveValue('2027-02-15');
@@ -1614,17 +1614,51 @@ describe('RuleBuilder', () => {
         active_until: '2027-02-15',
       } as ChannelPipelineRule;
 
-      it('names the configured zone in the legend, hint and summary', () => {
+      it('names the configured zone, with its Settings label, in the legend, hint and summary', () => {
         render(
           <RuleBuilder rule={windowedRule} onSave={vi.fn()} onCancel={vi.fn()} userTimezone="America/Chicago" />,
         );
 
-        expect(screen.getByText('Active date window (optional, America/Chicago)')).toBeInTheDocument();
+        expect(screen.getByText('Active date window (optional, US: Central Time (CT))')).toBeInTheDocument();
         expect(screen.getByText(
-          /^Dates are inclusive calendar days in America\/Chicago, the timezone set in Settings → General\. Leaving a date blank/,
+          /^Dates are inclusive calendar days in US: Central Time \(CT\), the timezone set in Settings → General → Timezone\. Leaving a date blank/,
         )).toBeInTheDocument();
-        expect(screen.getByText(/Active from 2026-09-01 through 2027-02-15 \(America\/Chicago\)\./)).toBeInTheDocument();
+        expect(screen.getByText(/Active from 2026-09-01 through 2027-02-15 \(US: Central Time \(CT\)\)\./)).toBeInTheDocument();
         expect(screen.queryByText(/\(UTC\)/)).not.toBeInTheDocument();
+      });
+
+      it('names a zone missing from the Settings list by its IANA name', () => {
+        render(
+          <RuleBuilder rule={windowedRule} onSave={vi.fn()} onCancel={vi.fn()} userTimezone="America/Santiago" />,
+        );
+
+        expect(screen.getByText('Active date window (optional, America/Santiago)')).toBeInTheDocument();
+        expect(screen.getByText(/^Dates are inclusive calendar days in America\/Santiago, the timezone set in/))
+          .toBeInTheDocument();
+      });
+
+      // UX review 1: the hint is the date inputs' description, as in Event Sync.
+      it('describes both date inputs with the hint, plus the error while one shows', async () => {
+        const user = userEvent.setup();
+        render(
+          <RuleBuilder
+            rule={{ ...windowedRule, active_from: '2026-09-10', active_until: '2026-09-01' }}
+            onSave={vi.fn()} onCancel={vi.fn()} userTimezone="America/Chicago"
+          />,
+        );
+        const describedText = (input: HTMLElement) => (input.getAttribute('aria-describedby') ?? '')
+          .split(' ').map(i => document.getElementById(i)?.textContent ?? '').join(' | ');
+
+        for (const input of [screen.getByLabelText('Start date'), screen.getByLabelText('End date')]) {
+          expect(describedText(input)).toMatch(/^Dates are inclusive calendar days in US: Central Time \(CT\)/);
+        }
+
+        await user.click(screen.getByRole('button', { name: /save/i }));
+        for (const input of [screen.getByLabelText('Start date'), screen.getByLabelText('End date')]) {
+          await waitFor(() => expect(input).toHaveAttribute('aria-invalid', 'true'));
+          expect(describedText(input)).toMatch(/End date must be on or after start date/);
+          expect(describedText(input)).toMatch(/Dates are inclusive calendar days in US: Central Time \(CT\)/);
+        }
       });
 
       it.each([
@@ -1635,7 +1669,7 @@ describe('RuleBuilder', () => {
 
         expect(screen.getByText('Active date window (optional, UTC)')).toBeInTheDocument();
         expect(screen.getByText(
-          /^Dates are inclusive calendar days in UTC\. To use your local days, choose a timezone in Settings → General\./,
+          /^Dates are inclusive calendar days in UTC\. To use your local days, choose a timezone in Settings → General → Timezone\./,
         )).toBeInTheDocument();
         expect(screen.getByText(/through 2027-02-15 \(UTC\)\./)).toBeInTheDocument();
       });

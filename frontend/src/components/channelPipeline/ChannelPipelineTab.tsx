@@ -57,6 +57,7 @@ import { OverflowMenu } from '../OverflowMenu';
 import {
   msUntilNextOperatorMidnight,
   operatorToday,
+  operatorZoneLabel,
   resolveOperatorTimeZone,
 } from '../../utils/operatorTime';
 import '../ModalBase.css';
@@ -669,7 +670,19 @@ export function ChannelPipelineTab({ userTimezone = '' }: ChannelPipelineTabProp
       }, msUntilNextOperatorMidnight(windowZone));
     };
     scheduleNextLocalDay();
-    return () => window.clearTimeout(timeoutId);
+    // Timers are throttled or frozen while a laptop sleeps or the tab is in
+    // the background; re-read the day (and re-arm) when the tab is shown again.
+    const handleVisibilityChange = () => {
+      if (document.visibilityState !== 'visible') return;
+      setToday(operatorToday(windowZone));
+      window.clearTimeout(timeoutId);
+      scheduleNextLocalDay();
+    };
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () => {
+      window.clearTimeout(timeoutId);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
   }, [windowZone]);
 
   const selectedRuleEligibility = useMemo(() => {
@@ -1643,7 +1656,7 @@ export function ChannelPipelineTab({ userTimezone = '' }: ChannelPipelineTabProp
                             : rule.enabled ? 'Enabled' : 'Disabled'}
                           {getRuleStatus(rule, today) === 'inactive' && (
                             <span className="visually-hidden">
-                              : enabled, but outside its active date window in {windowZone}
+                              : enabled, but outside its active date window in {operatorZoneLabel(userTimezone)}
                             </span>
                           )}
                         </span>

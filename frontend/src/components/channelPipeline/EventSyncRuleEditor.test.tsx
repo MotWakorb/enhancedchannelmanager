@@ -2276,7 +2276,7 @@ describe('EventSyncRuleEditor', () => {
       render(<EventSyncRuleEditor rule={rule} onSave={onSave} onCancel={vi.fn()} />);
 
       expect(screen.getByText('Active date window (optional, UTC)')).toBeInTheDocument();
-      expect(screen.getByText(/Dates are inclusive calendar days in UTC\. To use your local days, choose a timezone in Settings → General\./)).toBeInTheDocument();
+      expect(screen.getByText(/Dates are inclusive calendar days in UTC\. To use your local days, choose a timezone in Settings → General → Timezone\./)).toBeInTheDocument();
       expect(screen.getByText(/does not undo prior changes/)).toBeInTheDocument();
       expect(screen.getByLabelText('Start date')).toHaveValue('2026-09-01');
       expect(screen.getByLabelText('End date')).toHaveValue('2027-02-15');
@@ -2384,9 +2384,9 @@ describe('EventSyncRuleEditor', () => {
       });
 
       it.each([
-        ['2026-09-01', '2026-09-30', '2026-09-01 to 2026-09-30 (America/Chicago)'],
-        ['2026-09-01', '', 'From 2026-09-01 (America/Chicago), no end date'],
-        ['', '2026-09-30', 'Until 2026-09-30 (America/Chicago), no start date'],
+        ['2026-09-01', '2026-09-30', '2026-09-01 to 2026-09-30 (US: Central Time (CT))'],
+        ['2026-09-01', '', 'From 2026-09-01 (US: Central Time (CT)), no end date'],
+        ['', '2026-09-30', 'Until 2026-09-30 (US: Central Time (CT)), no start date'],
       ])('oo2mx: the Review step names the configured zone (%s / %s)', async (from, until, expected) => {
         seedGroups();
         stubGroupSettings({ 1: true, 2: false });
@@ -2396,9 +2396,9 @@ describe('EventSyncRuleEditor', () => {
           <EventSyncRuleEditor rule={rule} onSave={vi.fn()} onCancel={vi.fn()} userTimezone="America/Chicago" />,
         );
 
-        expect(screen.getByText('Active date window (optional, America/Chicago)')).toBeInTheDocument();
+        expect(screen.getByText('Active date window (optional, US: Central Time (CT))')).toBeInTheDocument();
         expect(screen.getByText(
-          /^Dates are inclusive calendar days in America\/Chicago, the timezone set in Settings → General\. Blank dates/,
+          /^Dates are inclusive calendar days in US: Central Time \(CT\), the timezone set in Settings → General → Timezone\. Blank dates/,
         )).toBeInTheDocument();
         await goToStep(user, 4);
         const review = within(screen.getByTestId('event-sync-review'));

@@ -7,13 +7,14 @@
  * Wiring layer: App's real loaders, with the API module stubbed and the tab
  * replaced by a prop-capturing double.
  */
-import { render, waitFor } from '@testing-library/react';
+import { act, render, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ChannelPipelineTabProps } from './components/channelPipeline/ChannelPipelineTab';
 
 const testState = vi.hoisted(() => ({
   pipelineProps: null as ChannelPipelineTabProps | null,
+  settingsOnSaved: null as (() => Promise<void> | void) | null,
   userTimezone: undefined as string | undefined,
 }));
 
@@ -29,6 +30,13 @@ vi.mock('./components/channelPipeline/ChannelPipelineTab', () => ({
   ChannelPipelineTab: (props: ChannelPipelineTabProps) => {
     testState.pipelineProps = props;
     return <div data-testid="channel-pipeline" />;
+  },
+}));
+
+vi.mock('./components/tabs/SettingsTab', () => ({
+  SettingsTab: ({ onSaved }: { onSaved: () => Promise<void> | void }) => {
+    testState.settingsOnSaved = onSaved;
+    return <div data-testid="settings" />;
   },
 }));
 
@@ -83,6 +91,7 @@ describe('App passes the Settings timezone to the Channel Pipeline tab (oo2mx)',
   beforeEach(() => {
     sessionStorage.clear();
     testState.pipelineProps = null;
+    testState.settingsOnSaved = null;
     window.history.replaceState({}, '', '#channel-pipeline');
   });
 
@@ -101,5 +110,30 @@ describe('App passes the Settings timezone to the Channel Pipeline tab (oo2mx)',
     render(<App />);
     await waitFor(() => expect(testState.pipelineProps).not.toBeNull());
     expect(testState.pipelineProps!.userTimezone).toBe('');
+  });
+
+  // Review W1: a Settings save re-reads the settings; the new zone must reach
+  // the tab without a page reload.
+  it('passes the new zone after Settings are saved', async () => {
+    testState.userTimezone = 'America/Chicago';
+    render(<App />);
+    await waitFor(() => expect(testState.pipelineProps?.userTimezone).toBe('America/Chicago'));
+
+    act(() => {
+      window.history.pushState({}, '', '#settings');
+      window.dispatchEvent(new PopStateEvent('popstate'));
+    });
+    await waitFor(() => expect(testState.settingsOnSaved).toBeTypeOf('function'));
+    testState.userTimezone = 'Asia/Tokyo';
+    await act(async () => {
+      await testState.settingsOnSaved!();
+    });
+
+    testState.pipelineProps = null;
+    act(() => {
+      window.history.pushState({}, '', '#channel-pipeline');
+      window.dispatchEvent(new PopStateEvent('popstate'));
+    });
+    await waitFor(() => expect(testState.pipelineProps?.userTimezone).toBe('Asia/Tokyo'));
   });
 });

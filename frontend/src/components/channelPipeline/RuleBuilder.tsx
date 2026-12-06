@@ -34,7 +34,7 @@ import { ModalOverlay } from '../ModalOverlay';
 import { getNormalizationRules, getChannelGroups, getM3UAccounts } from '../../services/api';
 import { analyzeChannelPipelineRuleBody } from '../../services/channelPipelineApi';
 import { stableStringify } from '../../utils/configDirty';
-import { activeWindowZoneHint, resolveOperatorTimeZone } from '../../utils/operatorTime';
+import { activeWindowZoneHint, operatorZoneLabel } from '../../utils/operatorTime';
 import './RuleBuilder.css';
 
 export interface RuleBuilderProps {
@@ -182,7 +182,7 @@ export function RuleBuilder({
   userTimezone = '',
 }: RuleBuilderProps) {
   const id = useId();
-  const windowZone = resolveOperatorTimeZone(userTimezone);
+  const windowZone = operatorZoneLabel(userTimezone);
   const [name, setName] = useState(rule?.name || '');
   const [description, setDescription] = useState(rule?.description || '');
   const [priority, ] = useState(rule?.priority ?? 0);
@@ -252,6 +252,11 @@ export function RuleBuilder({
   const [availableProviders, setAvailableProviders] = useState<{id: number; name: string}[]>([]);
   const [availableChannelGroups, setAvailableChannelGroups] = useState<{id: number; name: string}[]>([]);
   const [errors, setErrors] = useState<ValidationErrors>({});
+  // Both date inputs are described by the hint (which says whose days the
+  // dates are), plus the window error while one shows (as in Event Sync).
+  const activeWindowDescribedBy = errors.activeWindow
+    ? `${id}-active-window-error ${id}-active-window-hint`
+    : `${id}-active-window-hint`;
   const [saving, setSaving] = useState(false);
   const [showCancelConfirm, setShowCancelConfirm] = useState(false);
   const [analyzerFindings, setAnalyzerFindings] = useState<RuleAnalyzerFinding[]>([]);
@@ -790,6 +795,8 @@ export function RuleBuilder({
                   value={activeFrom}
                   onChange={e => setActiveFrom(e.target.value)}
                   disabled={isLoading}
+                  aria-invalid={errors.activeWindow ? true : undefined}
+                  aria-describedby={activeWindowDescribedBy}
                 />
               </div>
               <div className="form-field">
@@ -801,8 +808,8 @@ export function RuleBuilder({
                   min={activeFrom || undefined}
                   onChange={e => setActiveUntil(e.target.value)}
                   disabled={isLoading}
-                  aria-invalid={!!errors.activeWindow}
-                  aria-describedby={errors.activeWindow ? `${id}-active-window-error` : undefined}
+                  aria-invalid={errors.activeWindow ? true : undefined}
+                  aria-describedby={activeWindowDescribedBy}
                 />
               </div>
             </div>
@@ -811,7 +818,7 @@ export function RuleBuilder({
                 {errors.activeWindow}
               </div>
             )}
-            <span className="form-hint">{activeWindowZoneHint(userTimezone)} Leaving a date blank keeps that side open; expiry stops future runs but does not undo prior changes.</span>
+            <span className="form-hint" id={`${id}-active-window-hint`}>{activeWindowZoneHint(userTimezone)} Leaving a date blank keeps that side open; expiry stops future runs but does not undo prior changes.</span>
           </fieldset>
         </div>
 

@@ -70,7 +70,46 @@ describe('msUntilNextOperatorMidnight', () => {
   });
 
   it('keeps millisecond precision', () => {
-    expect(msUntilNextOperatorMidnight('Asia/Tokyo', new Date('2026-03-14T14:59:59.250Z'))).toBe(750);
+    expect(msUntilNextOperatorMidnight('Asia/Tokyo', new Date('2026-03-14T14:59:58.250Z'))).toBe(1750);
+  });
+
+  it('never schedules sooner than one second', () => {
+    // 23:59:59.900 JST: midnight is 100 ms away, but a timer that fires
+    // early or a clock at the boundary must not spin.
+    expect(msUntilNextOperatorMidnight('Asia/Tokyo', new Date('2026-03-14T14:59:59.900Z'))).toBe(1000);
+  });
+
+  // Review B1: where spring-forward skips midnight itself (00:00 -> 01:00),
+  // the next day starts at 01:00. Midnight must not resolve to a past or
+  // same-day instant, or every reschedule returns <= 0 and the timer spins.
+  it.each([
+    // Santiago: 00:00 -04 on 6 Sep 2026 becomes 01:00 -03 (04:00Z).
+    ['America/Santiago', '2026-09-05T12:00:00Z', '2026-09-06T04:00:00.000Z'],
+    ['America/Santiago', '2026-09-06T03:30:00Z', '2026-09-06T04:00:00.000Z'],
+    // Beirut: 00:00 +02 on 29 Mar 2026 becomes 01:00 +03 (22:00Z on the 28th).
+    ['Asia/Beirut', '2026-03-28T12:00:00Z', '2026-03-28T22:00:00.000Z'],
+    // Havana: 00:00 -05 on 8 Mar 2026 becomes 01:00 -04 (05:00Z).
+    ['America/Havana', '2026-03-07T12:00:00Z', '2026-03-08T05:00:00.000Z'],
+  ])('lands on the first instant of the new day where %s skips midnight (from %s)', (zone, from, expected) => {
+    const now = new Date(from);
+    const at = new Date(now.getTime() + msUntilNextOperatorMidnight(zone, now));
+    expect(at.toISOString()).toBe(expected);
+    expect(operatorToday(zone, at)).not.toBe(operatorToday(zone, now));
+  });
+
+  it('does not spin through the hour before a skipped midnight', () => {
+    // Walk a timer the way the badge does, from 22:00 on 5 Sep in Santiago:
+    // each fire re-schedules from where it fired. It must reach the new day
+    // in a handful of steps, each at least one second long.
+    let now = new Date('2026-09-06T02:00:00Z');
+    const steps: number[] = [];
+    while (operatorToday('America/Santiago', now) === '2026-09-05' && steps.length < 10) {
+      const delay = msUntilNextOperatorMidnight('America/Santiago', now);
+      steps.push(delay);
+      now = new Date(now.getTime() + delay);
+    }
+    expect(operatorToday('America/Santiago', now)).toBe('2026-09-06');
+    expect(steps).toEqual([2 * HOUR]);
   });
 
   it('lands exactly on local midnight across a spring-forward day (23 h)', () => {
