@@ -817,12 +817,20 @@ def validate_stream_subprocess_url(url: str) -> None:
     literal addresses and every current DNS answer at each process start/retry.
     Those direct transports retain a DNS validation-to-connect race.
 
-    A URL containing a control character (or starting with a space) is
-    refused before it is parsed. After the address check, a UDP or RTP URL
+    A URL that is not strict UTF-8, or that contains a control character
+    (or starts with a space), is refused before it is parsed. After the address check, a UDP or RTP URL
     whose query sets FFmpeg's local socket options, or carries a source
     filter that is not a plain address list, is refused
     (:func:`_refuse_local_socket_options`).
     """
+
+    # FFmpeg's argv is os.fsencode(url) (surrogateescape): a lone surrogate
+    # U+DC80..U+DCFF becomes one byte there. Only strict UTF-8 is accepted,
+    # so the bytes the checks below read are the bytes FFmpeg receives.
+    try:
+        url.encode("utf-8")
+    except UnicodeEncodeError:
+        raise SSRFError("Stream URL is not valid UTF-8") from None
 
     # Before urlsplit, which drops tab, CR and LF anywhere and strips leading
     # C0 characters and spaces: FFmpeg receives the URL exactly as given, so
@@ -924,7 +932,7 @@ def _ffmpeg_query_options(url: str):
     ends at a decoded NUL. A name of 128 raw bytes or more is ignored by
     FFmpeg and given as ``None``.
     """
-    _head, separator, query = url.encode("utf-8", "surrogatepass").partition(b"?")
+    _head, separator, query = url.encode("utf-8").partition(b"?")
     if not separator:
         return
     for part in query.split(b"&"):

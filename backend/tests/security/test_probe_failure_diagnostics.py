@@ -350,6 +350,12 @@ def _guard_rejections():
             lambda: validate_stream_subprocess_url(f"udp://{USER}:{PASSWORD}@192.0.2.7\t:1234"),
         ),
         (
+            "subprocess-not-strict-utf8",
+            lambda: validate_stream_subprocess_url(
+                f"udp://{USER}:{PASSWORD}@192.0.2.7:1234?localaddr%00" + "\udc80" * 40 + "=0"
+            ),
+        ),
+        (
             "subprocess-local-socket-option",
             lambda: _refuse_local_socket_options(f"{udp}?local%61ddr=0.0.0.0"),
         ),

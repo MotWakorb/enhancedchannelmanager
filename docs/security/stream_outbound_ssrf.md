@@ -88,17 +88,18 @@ the configured LAN policy immediately before every spawn and retry. Other
 direct schemes are rejected. A direct input's protocol allowlist is
 `tcp,udp,rtp,rtmp`, so it has no HTTP, TLS or file access.
 
-A direct stream URL containing a control character (C0 or DEL), or starting
-with a space, is refused before it is parsed: Python's `urlsplit` drops tab,
-CR and LF and strips leading control characters and spaces, while FFmpeg
-receives the URL as given, so the two would not read the same URL. After the
+A direct stream URL that is not strict UTF-8, contains a control character
+(C0 or DEL), or starts with a space, is refused before it is parsed: Python's
+`urlsplit` drops tab, CR and LF and strips leading control characters and
+spaces, while FFmpeg receives the URL as given, so the two would not read the
+same URL. After the
 address check, a direct UDP or RTP URL is also refused when its query sets one
 of FFmpeg's local socket options: `localaddr`, `localport`, `local_port`,
 `reuse`, `reuse_socket`, `local_rtpport`, `localrtpport`, `local_rtcpport` or
 `localrtcpport` (FFmpeg 8.1.3 `udp` and `rtp` protocols). These choose the
 local address or port FFmpeg binds for the input, or let the socket share its
-port; ECM's input binds where FFmpeg's default puts it, the URL's host and
-port. The check reads the query the way FFmpeg does
+port; ECM never lets a stream URL choose the local address or port FFmpeg
+binds. The check reads the query the way FFmpeg does
 (`ff_parse_opts_from_query_string`): from the first `?`, split on `&`, each key
 URL-decoded (with `+` as a space) and ending at a decoded NUL, so an encoded
 spelling such as `local%61ddr` is refused too. Keys are matched in any letter

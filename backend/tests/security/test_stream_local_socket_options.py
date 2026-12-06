@@ -190,6 +190,7 @@ def test_a_plain_source_filter_is_allowed(scheme, value):
         "?localaddrx=1",
         "?xlocaladdr=1",
         "?local+addr=1",  # '+' decodes to a space: "local addr"
+        "?local+port=5001",  # '+' decodes to a space: "local port"
         "?local%zzaddr=1",  # an invalid escape is copied as-is
         # FFmpeg ignores a key whose raw name is 128 bytes or more (find_opt's
         # 128-byte buffer), so this never reaches the option table.
@@ -214,6 +215,24 @@ def test_multicast_forms_pass_the_option_check():
 def test_rtmp_queries_are_not_read_as_socket_options():
     """RTMP builds its own TCP URL and never parses these keys."""
     validate_stream_subprocess_url(f"rtmp://{HOST}/live/stream?localport=1")
+
+
+# ------------------------------------------------------------ strict UTF-8
+
+UTF8_MESSAGE = "Stream URL is not valid UTF-8"
+
+
+@pytest.mark.parametrize("scheme", ["udp", "rtp", "rtmp"])
+def test_a_url_that_is_not_strict_utf8_is_refused(scheme):
+    """POSIX argv encodes with os.fsencode (surrogateescape): each lone
+    surrogate U+DC80..U+DCFF reaches FFmpeg as ONE byte. This name is 52
+    bytes for FFmpeg (it reads ``localaddr``) but would be 132 bytes under a
+    surrogatepass encoding, past the 128-byte "ignored name" rule."""
+    url = f"{scheme}://{HOST}:5?localaddr%00" + "\udc80" * 40 + "=0.0.0.0"
+    assert len(("localaddr%00" + "\udc80" * 40).encode("utf-8", "surrogateescape")) == 52
+    with patch.object(stream_outbound, "validate_outbound_url") as address_check:
+        _refused(url, UTF8_MESSAGE)
+    address_check.assert_not_called()
 
 
 # ------------------------------------------------------- control characters
