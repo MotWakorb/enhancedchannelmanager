@@ -30,6 +30,7 @@ from security.stream_outbound import (
     DIRECT_FORMAT_WHITELIST,
     RELAY_FORMAT_WHITELIST,
     RETRYABLE_STREAM_HTTP_STATUSES,
+    input_io_timeout_options,
     is_retryable_stream_failure,
     stream_request,
     validated_subprocess_input,
@@ -2600,8 +2601,9 @@ class StreamProber:
                 "json",
                 "-show_format",
                 "-show_streams",
-                "-timeout",
-                str(self.probe_timeout * 1000000),  # microseconds
+                *input_io_timeout_options(
+                    subprocess_input.argument, self.probe_timeout * 1000000
+                ),
                 subprocess_input.argument,
             ]
 
@@ -2737,8 +2739,9 @@ class StreamProber:
                         if subprocess_input.is_http_relay
                         else DIRECT_FORMAT_WHITELIST
                     ),
-                    "-timeout",
-                    str(self.probe_timeout * 1000000),
+                    *input_io_timeout_options(
+                        subprocess_input.argument, self.probe_timeout * 1000000
+                    ),
                     "-i",
                     subprocess_input.argument,
                     "-frames:v",
@@ -3304,7 +3307,7 @@ class StreamProber:
         plus bitrate measurement have already warmed the upstream connection)
         and cold from the standalone Black Screen Scan task. Cold starts on
         slow-to-buffer IPTV providers can exceed a tight asyncio budget. We
-        add an ffmpeg input -timeout for network stall detection and give the
+        add an ffmpeg input I/O timeout for network stall detection and give the
         wait_for a generous grace window so cold-start false-timeouts don't
         flip streams to "clean".
         """
@@ -3334,7 +3337,7 @@ class StreamProber:
                 ),
                 # Network stall guard (microseconds). If the upstream stops
                 # delivering data for this long, ffmpeg bails on its own.
-                "-timeout", "15000000",
+                *input_io_timeout_options(subprocess_input.argument, 15000000),
                 "-i", subprocess_input.argument,
                 "-t", str(self.black_screen_sample_duration),
                 "-vf", "signalstats,metadata=mode=print:key=lavfi.signalstats.YAVG",

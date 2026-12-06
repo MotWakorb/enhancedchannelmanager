@@ -260,6 +260,27 @@ RELAY_FORMAT_WHITELIST = ",".join((
 # Direct inputs have no relay: MPEG-TS over UDP, RTP, and FLV over RTMP.
 DIRECT_FORMAT_WHITELIST = "mpegts,rtp,flv,live_flv"
 
+# FFmpeg's ``-timeout`` input option means something different per protocol
+# (bead enhancedchannelmanager-g0zj1; FFmpeg 8.1.3, ``ffprobe -h protocol=X``).
+# For http (the relay) and udp it is the socket I/O / read timeout in
+# microseconds. For rtp it never reaches the protocol, because the RTP demuxer
+# opens its URL itself; the caller's wall-clock bound ends a silent RTP input.
+# For rtmp it is the wait for an INCOMING connection, in seconds, and it
+# switches the protocol into listen mode. Every other input gets the generic
+# ``-rw_timeout`` (microseconds, any protocol, no mode switch).
+_IO_TIMEOUT_OPTION_SCHEMES = frozenset({"http", "udp", "rtp"})
+
+
+def input_io_timeout_options(argument: str, microseconds: int) -> list[str]:
+    """FFmpeg input options that bound network I/O for ``argument``.
+
+    ``argument`` is the subprocess input (a relay URL or a direct UDP, RTP or
+    RTMP URL); the returned options go before its ``-i``.
+    """
+    scheme = urlsplit(argument).scheme.lower()
+    option = "-timeout" if scheme in _IO_TIMEOUT_OPTION_SCHEMES else "-rw_timeout"
+    return [option, str(microseconds)]
+
 
 @dataclass(frozen=True)
 class ValidatedSubprocessInput:
