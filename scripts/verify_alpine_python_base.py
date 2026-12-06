@@ -51,7 +51,7 @@ RELEASE_KEY = "7169605F62C751356D054A26A821E680E5FA6305"
 SIGNATURE_SHA256 = "abf484364233972765d25d5981ecffc76287317a065761fbe10fca21bcc0a197"
 PUBLIC_KEY_SHA256 = "1de2bbd31e2dd10aab4098c3ab2f937c530d924ddbfa2dd091f0c7cfb2ee182a"
 
-# Bead enhancedchannelmanager-f88y3.6 (PO decision 2026-12-01): the image does
+# Bead enhancedchannelmanager-f88y3.6 (policy decision of 2026-12-01): the image does
 # not ship pip. Its removal is the ONE accepted deviation from the pinned base:
 # exactly the base's pip 25.0.1 (442 files, 103 directories and the bin/pip
 # symlink; identical on amd64 and arm64) plus the ensurepip seed wheel. The

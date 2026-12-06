@@ -193,7 +193,7 @@ class TestPayloadContract:
         return AlertMessage(**values)
 
     def test_exact_v1_shape(self):
-        # PO decision 2026-12-02 (option b): the reporter's field names from
+        # Policy decision of 2026-12-02 (option b): the reporter's field names from
         # #1026 (schema_version, timestamp, category, source, entity_id,
         # metadata), keeping event_id and ecm_version as extras. This replaced
         # the earlier schema / sent_at / source(=category) / details names.
@@ -316,7 +316,7 @@ def _check_against_schema(payload, schema):
 
 
 # ---------------------------------------------------------------------------
-# source / entity_id derivation (PO decision 2026-12-02)
+# source / entity_id derivation (policy decision of 2026-12-02)
 # ---------------------------------------------------------------------------
 # Each case is the metadata a real producer sends (grepped at the call site).
 _SUBJECT_CASES = [

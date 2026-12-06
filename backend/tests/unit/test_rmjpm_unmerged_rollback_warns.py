@@ -4,7 +4,7 @@ run that merged streams (bead enhancedchannelmanager-rmjpm).
 A no-snapshot run that merged no stream rolled back by writing each recorded
 channel state back blind: fields were overwritten with no check and no
 report, and a channel number changed after the run was left as found (bead
-wbqlf). PO decision 2026-12-05: a rollback rolls back, warns first, and
+wbqlf). Policy decision of 2026-12-05: a rollback rolls back, warns first, and
 reports. That path now uses the same code as the merged path (beads hjtln.30
 and 96wbv): stream lists recorded on the run are written back as before, and
 every other recorded field, channel number included, goes through the field

@@ -75,7 +75,7 @@ logger = logging.getLogger(__name__)
 # tests can monkeypatch it (mirrors tasks.dbas_backup.BACKUPS_DIR).
 BACKUPS_DIR = CONFIG_DIR / "backups"
 
-# Ship defaults (PO decision 2026-06-17): keep the newest 7, additionally drop
+# Ship defaults (policy decision of 2026-06-17): keep the newest 7, additionally drop
 # beyond-N artifacts older than 30 days.
 DEFAULT_LAST_N = 7
 DEFAULT_MAX_AGE_DAYS = 30

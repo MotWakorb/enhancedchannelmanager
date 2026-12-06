@@ -4,7 +4,7 @@
  * - WebDAV is offered as a first-class provider and selecting it renders its
  *   credential form (WebDAV URL / Username / Password).
  * - OneDrive and Dropbox are greyed out and labeled "not yet supported" in the
- *   create-target dropdown (PO decision 2026-07-25) — selecting them is a no-op.
+ *   create-target dropdown (policy decision of 2026-07-25) — selecting them is a no-op.
  * - An existing OneDrive target still renders its editor (edit/delete keep
  *   working; only new-target creation gets the disabled affordance).
  */

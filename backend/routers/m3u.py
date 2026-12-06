@@ -1353,7 +1353,7 @@ async def _cascade_to_siblings(client, primary_account_id, desired, all_accounts
 async def _apply_enforced_global_save(
     client, primary_account_id, data, edited_rows, before_groups, all_settings,
 ):
-    """Enforced-global save (GH #720 Part B / PO decision). Finding 3: the
+    """Enforced-global save (GH #720 Part B / policy decision). Finding 3: the
     PRIMARY account PATCH and the sibling cascade are performed while holding the
     changed groups' per-effective-group locks (shared with reconcile + normalize,
     acquired in sorted order), so two concurrent SAME-PROCESS opposing saves

@@ -5,7 +5,7 @@
  * The History toolbar is rendered only in Edit Mode. Undo and Redo there were
  * already the staged `localUndo` / `localRedo`; the checkpoint controls were
  * still the server history's, so Revert replayed recorded changes backwards
- * with immediate PATCHes underneath staged work. PO decision 2026-12-02: in
+ * with immediate PATCHes underneath staged work. Policy decision of 2026-12-02: in
  * Edit Mode the checkpoint controls act on the staged working copy only, and
  * nothing reaches the server until Apply.
  */

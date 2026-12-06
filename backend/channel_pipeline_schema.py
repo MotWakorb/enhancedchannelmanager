@@ -1367,7 +1367,7 @@ def validate_event_sync_config(config: Any) -> list[str]:
     elif (isinstance(attach_threshold, bool)
             or not isinstance(attach_threshold, (int, float))
             or not (0.0 <= float(attach_threshold) <= 1.0)):
-        # bead krkm4-sibling (PO decision): EVENT_ATTACH_FLOOR (0.80) is the
+        # bead krkm4-sibling (policy decision): EVENT_ATTACH_FLOOR (0.80) is the
         # DEFAULT, not a hard clamp. attach_threshold is operator-authoritative
         # and may be any value in [0.0, 1.0] — a rule whose provider data needs
         # a lower auto-attach bar (e.g. teamless events whose master titles

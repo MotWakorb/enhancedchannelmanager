@@ -765,7 +765,7 @@ class TestRestoreInitialIdentityGate:
     async def test_refuses_anonymous_when_operator_disabled_auth(
         self, async_client, test_session
     ):
-        """bead jy006, PO decision 2026-08-13 — REVERSED from what shipped here.
+        """bead jy006, policy decision of 2026-08-13 — REVERSED from what shipped here.
 
         This test asserted 200 until bead jy006. The reasoning then was that
         ``RequireAdminIfEnabled`` already serves anonymous callers on an

@@ -7,7 +7,7 @@ already-installed instances ``manual -> interval`` and left them ENABLED. The
 net effect on upgrade was that auto-creation began firing autonomously on every
 instance — unwanted (bead i2xad).
 
-The PO decision: scheduled auto-creation is now OPT-IN (disabled by default),
+The policy decision: scheduled auto-creation is now OPT-IN (disabled by default),
 and already-flipped-and-enabled instances must be auto-corrected on upgrade by
 disabling auto-creation **once**. Because the bd-5w6jz smart-bootstrap fast-path
 silently skips data-only Alembic migrations on existing installs, this corrective

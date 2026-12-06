@@ -13,8 +13,8 @@
  * than only through the staging callback.
  *
  * Also covers the probe immediacy statement. Probing writes stream stats the
- * instant it finishes while CLEARING the same data stages; per the PO's
- * 2026-08-15 decision probing stays immediate — a probe result staged and
+ * instant it finishes while CLEARING the same data stages; per the policy decision of
+ * 2026-08-15 probing stays immediate — a probe result staged and
  * applied forty minutes later would be worse than none — so Edit Mode's rule is
  * met by saying so at the point of action, without a mandatory acknowledgement
  * on a routine diagnostic.

@@ -695,7 +695,7 @@ label:has(input[type="radio"]) {
   --type-metric-line-height: 1.2;
 
   /* The title of a dialog — 16px.
-     A DISTINCT role, not the 15px section role, by PO decision on bead
+     A DISTINCT role, not the 15px section role, by policy decision on bead
      enhancedchannelmanager-xhldy: a dialog's title is the primary heading of
      its own surface, so it sits closer to a route title than to a panel
      heading inside a page. It reads against the modal's own body copy, not

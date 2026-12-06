@@ -15,7 +15,7 @@ PO policy decision 2026-07-17 (uliyr): auto-purge journal entries older than
   (``automated_client`` NULL) age out; operator-initiated rows
   (``automated_client=False``) are KEPT.
 
-PO decision 2026-07-19 (gjb01): two further buckets on the same settings
+Policy decision of 2026-07-19 (gjb01): two further buckets on the same settings
 surface, defaulting to enabled at the same shared retention:
 
 - Run-on-refresh suppression notices (``category="auto_creation"``,

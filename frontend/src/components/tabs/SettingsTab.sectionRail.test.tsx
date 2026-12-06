@@ -169,7 +169,7 @@ describe('Settings section rail — complete from first paint (bead b32co)', () 
       ['Discord Notification', 'settings-m3u-digest-section-discord-notification'],
       // Bead 0m06f.7.2: the digest can also go to generic webhooks.
       ['Webhook Notification', 'settings-m3u-digest-section-webhook-notification'],
-      // PO decision 2026-11-29 (bead ue130): listed before any digest exists.
+      // Policy decision of 2026-11-29 (bead ue130): listed before any digest exists.
       ['Last Digest', 'settings-m3u-digest-section-last-digest'],
     ]);
   });
@@ -322,7 +322,7 @@ describe('Settings section rail — complete from first paint (bead b32co)', () 
 
     expect(screen.getByText('Loading MCP settings...')).toBeInTheDocument();
     // "Connection" and "Available Tools" are listed even before a key exists
-    // (PO decision 2026-11-29, bead ue130): the rail is a stable map of the page.
+    // (policy decision of 2026-11-29, bead ue130): the rail is a stable map of the page.
     await expectRail(container, [
       ['Server Status', 'settings-mcp-settings-section-server-status'],
       ['API Key', 'settings-mcp-settings-section-api-key'],

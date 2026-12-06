@@ -4,7 +4,7 @@
  *
  * `1.05` is the fixture value because it sits exactly between two in-contract
  * tenths: a rounding implementation would accept it and quietly pick one, and
- * the PO chose rejection over that.
+ * the maintainer chose rejection over that.
  */
 import { describe, it, expect, vi } from 'vitest';
 import { act, render, screen, fireEvent } from '@testing-library/react';

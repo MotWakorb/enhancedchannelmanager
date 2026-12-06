@@ -239,7 +239,7 @@ class MCPAllowedHostMiddleware:
 class APIKeyAuthMiddleware(BaseHTTPMiddleware):
     """Static-key auth for the MCP RS. OAuth offering RETIRED (bd-9axgc).
 
-    The MCP OAuth offering was retired by PO decision (bd-9axgc): ECM no longer
+    The MCP OAuth offering was retired by policy decision (bd-9axgc): ECM no longer
     accepts OAuth 2.1 Bearer tokens for MCP. The ONLY supported credential is
     a non-JWT-shaped ``Bearer <key>``. Query-string credentials are rejected
     because request targets leak into logs, histories, and intermediary URLs.

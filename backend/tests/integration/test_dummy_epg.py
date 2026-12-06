@@ -57,7 +57,7 @@ class TestNestedConditionals:
 
 
 class TestLookupPipeRemovedEndToEnd:
-    """bead enhancedchannelmanager-70u0r.1 / PO decision D2 — the
+    """bead enhancedchannelmanager-70u0r.1 / policy decision D2 — the
     ``|lookup:<table>`` pipe and the lookup_tables feature were removed.
 
     The regression this pins is the preview/production divergence that

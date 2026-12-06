@@ -381,7 +381,7 @@ class ExecutionContext:
     # Each entry {channel_id, failed_profile_ids} for a newly-created channel
     # whose configured default-profile membership could not be fully enforced.
     # Default assignment stays best-effort for the CREATE (never aborts it), but
-    # the PO decision escalates the failure into the run-level aggregation via
+    # the policy decision escalates the failure into the run-level aggregation via
     # the engine, so such a run finalizes completed_with_errors, not green.
     default_profile_failures: list[dict] = field(default_factory=list)
 

@@ -196,7 +196,7 @@ class SkipReason(str, Enum):
     # Dispatcharr's cache endpoint 404s on it too, so there were no bytes to
     # archive and nothing a restore could point at. NEVER A SHORTFALL, for the
     # same reason as SCHEDULE_ALREADY_PAST: a replica missing an image the source
-    # could not serve has lost nothing (PO decision 2026-12-02). Written only by
+    # could not serve has lost nothing (policy decision of 2026-12-02). Written only by
     # :meth:`RestoreReport.record_logo_source_unavailable`, which also keeps the
     # informational aggregate :attr:`RestoreReport.logos_source_unavailable`.
     LOGO_SOURCE_UNAVAILABLE = "logo_source_unavailable"
@@ -305,7 +305,7 @@ class RestoreOutcome(str, Enum):
         restore learned the rule with this bead and the cross-instance sync,
         running on the same orchestrator and sharing the outcome downgrade, kept
         announcing "Task Failed" for a run whose only shortfall was a channel
-        left unable to play (PO decision 2026-08-19).
+        left unable to play (policy decision of 2026-08-19).
 
         Keyed on the OUTCOME rather than on any particular shortfall, because
         :attr:`COMPLETED_WITH_FAILURES` already MEANS "ran to completion and
@@ -1130,7 +1130,7 @@ class RestoreReport(BaseModel):
     # Logos the SOURCE could not serve either (bead …-v4bh6, GH #1061): a url
     # that is neither absolute http(s) nor a Dispatcharr ``/data`` path. Not
     # re-created and NOT a logo miss — deliberately NOT a member of
-    # DELIVERY_SHORTFALL_FIELDS (PO decision 2026-12-02): the replica lacks
+    # DELIVERY_SHORTFALL_FIELDS (policy decision of 2026-12-02): the replica lacks
     # nothing the source had. INFORMATIONAL, so the operator can see the number
     # without it degrading the outcome or raising the red banner. The named
     # drill-down is the LOGO category's ``skip_details`` rows carrying
@@ -1657,7 +1657,7 @@ class RestoreReport(BaseModel):
         :attr:`logos_source_unavailable`, so the count and its drill-down cannot
         drift. Never touches :attr:`logo_misses`: the classification is
         :func:`dbas.importers.logos.logo_source_kind`'s, and a logo it calls
-        unserveable is not a loss (PO decision 2026-12-02).
+        unserveable is not a loss (policy decision of 2026-12-02).
 
         Args:
             label: Operator-facing logo name. Never the url (a path is a leak class).

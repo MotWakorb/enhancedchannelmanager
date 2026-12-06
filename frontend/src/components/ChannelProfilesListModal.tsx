@@ -21,8 +21,8 @@ interface ChannelProfilesListModalProps {
    * (bead enhancedchannelmanager-kz089, fix round 2). Membership is the same
    * data the selection bar stages, so it stages here too rather than through a
    * second, immediate path the change count never saw and Discard could not
-   * reach. Profile create / rename / delete stays immediate per the PO's
-   * 2026-08-15 decision — a staged membership operation needs a real profile id
+   * reach. Profile create / rename / delete stays immediate per the policy decision of
+   * 2026-08-15 — a staged membership operation needs a real profile id
    * to reference — and says so in the list view instead.
    */
   isEditMode?: boolean;

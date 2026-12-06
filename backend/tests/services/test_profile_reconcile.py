@@ -4,7 +4,7 @@ GH #720 Part B / bead enhancedchannelmanager-y3m6o. Verifies that
 ``services.profile_reconcile`` applies a group's stored
 ``channel_profile_ids`` selection SUBTRACTIVELY to that group's channels via
 one bulk profile update per profile (O(P), not O(N*P)), honoring the locked
-PO decisions:
+Policy decisions:
 
 * 1(a) absent/empty selection -> read-only NO-OP;
 * 2(b) pipeline-owned channels excluded from the reconcile, WITH handoff back

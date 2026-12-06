@@ -896,7 +896,7 @@ class TestChannelPipelineEngineRollback:
     def test_rollback_of_a_run_recorded_before_the_check_restores_the_number(
         self, mock_get_session,
     ):
-        """PO decision 2026-11-29: an execution recorded before the run kept the
+        """Policy decision of 2026-11-29: an execution recorded before the run kept the
         number it wrote has no baseline; the number is still restored. Changed
         by bead rmjpm: the channel is now read first, so a different current
         number is reported as possibly the run's own (it was written blind)."""
@@ -953,7 +953,7 @@ class TestChannelPipelineEngineRollback:
 
     @patch("channel_pipeline_engine.get_session")
     def test_a_merge_rollback_restores_the_numbers_after_the_unmerge(self, mock_get_session):
-        """Bead hjtln.8 (PO decision 2026-12-02; replaces review S2's
+        """Bead hjtln.8 (policy decision of 2026-12-02; replaces review S2's
         not_restored_merge_rollback). A run that merged streams rolls back
         through the journal-driven unmerge, then restores its channel
         numbers. Only the number is written from each record (the stream

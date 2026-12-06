@@ -873,7 +873,7 @@ async def test_rollback_without_applied_settings_has_no_settings_note(tmp_path):
 
 @pytest.mark.asyncio
 async def test_rollback_notes_settings_dependency_unresolved_retry_wont_help(tmp_path):
-    # zt3kf (PO decision 2026-08-03, rollback policy): a settings-key
+    # zt3kf (policy decision of 2026-08-03, rollback policy): a settings-key
     # DEPENDENCY_UNRESOLVED failure aborts the WHOLE restore and triggers full
     # rollback exactly like any other failed category — no per-key
     # skip-with-warning. But because this specific reason means "the archive

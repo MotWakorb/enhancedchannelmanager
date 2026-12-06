@@ -1714,7 +1714,7 @@ class ChannelPipelineEngine:
             # Either way, the channel number (bead hjtln.8), logo, tvg_id, EPG
             # and stream profile values the run wrote go back to their pre-run
             # values, even over a later change, which is reported (beads
-            # hjtln.30, 96wbv and rmjpm; PO decision 2026-12-05: a rollback
+            # hjtln.30, 96wbv and rmjpm; policy decision of 2026-12-05: a rollback
             # rolls back). Each write sends only those fields, never a stream
             # list, which on the merged path would clobber the streams the
             # unmerge preserved.
@@ -3607,7 +3607,7 @@ class ChannelPipelineEngine:
         run-level aggregation (y3m6o.1 review — Finding 1 reversal).
 
         Default-profile assignment stays best-effort for CHANNEL CREATION (a
-        failed profile PATCH never aborts the create), but the PO decision
+        failed profile PATCH never aborts the create), but the policy decision
         REVERSES the prior log-only behavior: a partial/total default-profile
         write failure must now escalate through aggregation like every other
         executed-action failure, so a run that could not enforce a new channel's
@@ -7119,7 +7119,7 @@ class ChannelPipelineEngine:
                     )
                     continue
                 # HARD BYPASS for event_sync rules (bead ti939.1.3; epic
-                # ti939 PO decision 6). Dispatcharr owns the master channels'
+                # ti939 policy decision 6). Dispatcharr owns the master channels'
                 # lifecycle (creates/updates/deletes them from the master
                 # auto-sync group, preserving UUIDs); ECM never owns any
                 # channel under an event_sync rule. managed_channel_ids must
@@ -7148,7 +7148,7 @@ class ChannelPipelineEngine:
                     # ECM-promoted channels in promote_target_group_id (the
                     # attach phase registers nothing else; the register site
                     # re-asserts it). Lifecycle is reconciliation-driven by
-                    # PO decision: a promoted channel is current iff its
+                    # Policy decision: a promoted channel is current iff its
                     # justifying unmatched stream was observed in the
                     # provider playlist THIS run — no wall-clock arithmetic,
                     # no timestamps, no run counters anywhere below. The
@@ -8183,7 +8183,7 @@ class ChannelPipelineEngine:
     ) -> tuple[int, list[dict], list[dict], bool]:
         """Put back the channel number, logo, tvg_id, EPG and stream-profile
         values a no-snapshot run wrote, whether or not it merged streams
-        (beads hjtln.30, 96wbv and rmjpm; PO decision 2026-12-05).
+        (beads hjtln.30, 96wbv and rmjpm; policy decision of 2026-12-05).
 
         Returns ``(restored_count, skipped_field_restores,
         overwritten_field_changes, marked)``. ``apply=False`` is the preview:

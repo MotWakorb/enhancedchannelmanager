@@ -1,6 +1,6 @@
 """A restore that completed and rolled nothing back is a WARNING, not a failure.
 
-Beads ``enhancedchannelmanager-daziw`` (PO decision 2) and
+Beads ``enhancedchannelmanager-daziw`` (policy decision 2) and
 ``enhancedchannelmanager-cwmid``. Two layers:
 
 1. **The task layer** (:mod:`tasks.dbas_restore`) — the one-line summary an
@@ -359,7 +359,7 @@ async def _capture_completion_notification(test_engine, monkeypatch, task_cls):
 async def test_a_degraded_result_alerts_as_a_warning(
     test_engine, monkeypatch, _registered_degraded_task
 ):
-    """PO decision 2: unplayable channels are a warning, not "Task Failed"."""
+    """Policy decision 2: unplayable channels are a warning, not "Task Failed"."""
     kwargs = await _capture_completion_notification(
         test_engine, monkeypatch, _DegradedTask
     )

@@ -766,7 +766,7 @@ class TestCloudTargetCRUD:
             })
         target_id = create_resp.json()["id"]
         response = await async_client.delete(f"/api/cloud-targets/{target_id}")
-        # Bead hjtln.7 (PO decision 2026-11-29): 200 with journalRowsUnwritten,
+        # Bead hjtln.7 (policy decision of 2026-11-29): 200 with journalRowsUnwritten,
         # replacing the body-free 204.
         assert response.status_code == 200
         assert response.json() == {"journalRowsUnwritten": 0}

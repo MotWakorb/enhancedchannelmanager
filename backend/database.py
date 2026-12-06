@@ -3367,7 +3367,7 @@ def _migrate_disable_auto_creation_schedule(conn) -> None:
     that auto-creation began firing autonomously on every instance — the
     production incident this migration corrects (enhancedchannelmanager-i2xad).
 
-    PO decision: scheduled auto-creation is now OPT-IN (disabled by default), and
+    Policy decision: scheduled auto-creation is now OPT-IN (disabled by default), and
     already-flipped-and-enabled instances are auto-corrected on upgrade by
     disabling auto-creation once. The PO has ACCEPTED that this also disables it
     for an operator who *deliberately* enabled it — we cannot reliably

@@ -45,7 +45,7 @@
 }
 
 /* Section role. This is a heading over a body paragraph inside the page, which
-   is the case PO decision 3 puts on the 15px section role; 16px/700 -> 15px/600
+   is the case policy decision 3 puts on the 15px section role; 16px/700 -> 15px/600
    (bead enhancedchannelmanager-6z299). Kept above the detail line's 13px so the
    banner still has a headline. Deliberately identical to
    `.auto-creation-gate-banner-title`, this banner's twin. */

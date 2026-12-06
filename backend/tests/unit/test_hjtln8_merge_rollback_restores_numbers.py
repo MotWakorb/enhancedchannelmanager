@@ -4,9 +4,9 @@
 A no-snapshot run that merged any stream rolls back through the
 journal-driven unmerge, which restored stream lists only: every channel
 number the run wrote was listed in ``skipped_number_restores`` with reason
-``not_restored_merge_rollback``. PO decision 2026-12-02: restore them.
+``not_restored_merge_rollback``. Policy decision of 2026-12-02: restore them.
 
-Bead 96wbv (PO decision 2026-12-05) dropped hjtln.8's baseline skip: a number
+Bead 96wbv (policy decision of 2026-12-05) dropped hjtln.8's baseline skip: a number
 somebody changed after the run is restored too and listed in
 ``overwritten_field_changes``, and a number that cannot be restored is listed
 in ``skipped_field_restores``, as the other channel fields are (bead

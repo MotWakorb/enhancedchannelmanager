@@ -2569,7 +2569,7 @@ class TestAuditEpgDuplicates:
 
 
 class TestMatchEmbedsSharedLinks:
-    """The /match preview embeds the shared-EPG-link audit (bead vznut.1 PO decision)."""
+    """The /match preview embeds the shared-EPG-link audit (bead vznut.1 policy decision)."""
 
     @pytest.mark.asyncio
     async def test_match_response_includes_shared_epg_links(self, async_client):

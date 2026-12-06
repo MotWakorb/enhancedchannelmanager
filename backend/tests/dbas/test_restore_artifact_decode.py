@@ -233,7 +233,7 @@ class TestSettingsAgentsDecode:
     def test_non_mapping_settings_blob_refuses_the_restore(self):
         # A malformed (list-shaped) core_settings blob used to decode to nothing,
         # so the restore silently skipped the operator's settings. Bead …-4h9af
-        # (PO decision): a wrong-shape category is refused, naming it, rather
+        # (policy decision): a wrong-shape category is refused, naming it, rather
         # than decoded as empty. It still never reaches the importer.
         from dbas.restore_artifact import ArtifactCategoryRefused
 

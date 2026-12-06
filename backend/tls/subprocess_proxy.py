@@ -1,6 +1,6 @@
 """HTTPS-subprocess -> main-process proxy for the lock-participating write paths.
 
-GH #720 Part B (PO decision: MAIN IS THE SOLE WRITER OF THE AUTO-SYNC RECONCILE).
+GH #720 Part B (policy decision: MAIN IS THE SOLE WRITER OF THE AUTO-SYNC RECONCILE).
 In TLS mode a second request-serving ``uvicorn main:app`` subprocess (env
 ``ECM_HTTPS_SUBPROCESS=1``) can serve requests, while the monitor sweep + the
 scheduler run only in the main process. So a request that triggers the auto-sync

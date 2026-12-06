@@ -728,7 +728,7 @@ class TestEnginePhasePreRefresh:
         assert results["event_sync"][0]["attached"] == 1
 
     def test_dry_run_test_with_flag_still_refreshes(self):
-        """PO decision: the flag applies to the dry-run Test too — so a Test
+        """Policy decision: the flag applies to the dry-run Test too — so a Test
         with the flag on triggers a real refresh (Test is not zero-write)."""
         channels = [_master_channel(100, MASTER_MERCURY, streams=[9001])]
         batch = [{"id": 7001, "name": STREAM_MERCURY, "m3u_account": 1}]

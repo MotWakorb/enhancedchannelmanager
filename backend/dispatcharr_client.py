@@ -513,7 +513,7 @@ def validate_stop_identifier(identifier: int | str) -> str:
 # gap: the operator upgrades Dispatcharr underneath ECM, CI stays green against
 # the recorded snapshot, and nothing says a word until something breaks.
 #
-# The advisory is WARN-ONLY and must stay that way (PO decision 2026-08-03,
+# The advisory is WARN-ONLY and must stay that way (policy decision of 2026-08-03,
 # home-lab tier). ECM has no way to know a new Dispatcharr is actually
 # incompatible, and locking an operator out of their own tool over a version
 # tuple is a worse failure than the drift it would be guarding against.

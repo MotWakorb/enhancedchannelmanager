@@ -161,7 +161,7 @@ export function ProviderScopedGroupPicker({
     );
   };
 
-  // ``asWholeGroup`` (single-provider groups, PO decision): the emitted scope
+  // ``asWholeGroup`` (single-provider groups, policy decision): the emitted scope
   // is the whole group (m3u_account_id null) — the common one-click case —
   // even though we still show the provider name + its sync status. The Fix
   // still targets that provider's junction.
@@ -271,7 +271,7 @@ export function ProviderScopedGroupPicker({
           if (visibleProviders.length === 0) return null;
 
           // Single-provider group -> flat row selecting the WHOLE group
-          // (m3u_account_id null); the provider is unambiguous (PO decision).
+          // (m3u_account_id null); the provider is unambiguous (policy decision).
           if (visibleProviders.length === 1 && node.providers.length === 1) {
             return renderProviderRow(visibleProviders[0], true, true);
           }

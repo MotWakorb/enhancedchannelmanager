@@ -1061,7 +1061,7 @@ def _enrich_system_events_with_usernames(result: dict, db: Session) -> None:
     Resolves the whole batch in ONE query — the most-recent (by ``connected_at``)
     non-null username per distinct IP — never N+1. ``username`` stays ``None``
     when no connection row attributes the IP; the frontend falls back to the IP
-    for display (PO decision). Also lifts the nested ``client_ip`` to a stable
+    for display (policy decision). Also lifts the nested ``client_ip`` to a stable
     top-level ``ip_address`` so the feed renders the IP uniformly.
 
     Mutates ``result["events"]`` in place. Best-effort: any failure here must
@@ -1855,7 +1855,7 @@ def _per_user_breakdown_by_channel(
 # (final bead of EPIC bd-2cenq — Emby user attribution).
 # ---------------------------------------------------------------------------
 #
-# URL shape rationale (PO decision, recorded in the bead):
+# URL shape rationale (policy decision, recorded in the bead):
 #
 #   * ``/api/stats/users/dispatcharr/{id}`` keys on the ECM user_id
 #     (integer) — same as the legacy ``/api/stats/watch-time/{user_id}``

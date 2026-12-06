@@ -148,7 +148,7 @@ class TestMigration0014Fresh:
                 "id", "stream_name", "group_id", "candidate_channel_id",
                 "confidence", "status", "created_at", "resolved_at",
                 "resolution_source", "trigger_context",
-                # Added by 0043 (bead enhancedchannelmanager-i5ic0, PO decision
+                # Added by 0043 (bead enhancedchannelmanager-i5ic0, policy decision
                 # 2026-08-16). This upgrade goes to HEAD, not to 0014, so the
                 # pin is "the shape §D8 specified plus every deliberate
                 # extension since" — a column arriving here without a migration

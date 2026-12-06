@@ -45,7 +45,7 @@ Source IP is used ONLY to RANK connections (trusted/infrastructure IPs
 sort first as most-likely media-mediated). It NEVER rejects: getting the
 ranking wrong can only change tie-break order, never correctness.
 
-Residual ambiguity (PO decision = Option B): when a group of connections
+Residual ambiguity (policy decision = Option B): when a group of connections
 is genuinely indistinguishable (same IP-priority bucket, no per-connection
 signal to order them) AND there are 2+ candidate users for that group, do
 NOT pin a single possibly-wrong name to each row. Instead label each
@@ -839,7 +839,7 @@ def reconcile_channel(
     # via the same anti-collapse / Option-B group walk used in the
     # proxy-free topology. ``user_queue`` is consumed front-to-back; whatever
     # is left over is what the server-proxy connection carries. This is the
-    # PO-approved "never drop the viewer" ordering — a browser-direct viewer
+    # approved "never drop the viewer" ordering — a browser-direct viewer
     # sharing a channel with a proxy pull is reconciled before the proxy, so
     # it always gets its own name when an unconsumed matching user exists.
     user_queue = list(ranked_users)  # consumed front-to-back

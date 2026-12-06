@@ -2545,7 +2545,7 @@ def _gather_logo_binary_subtree(
 # Dispatcharr-hosted logo bytes (bead enhancedchannelmanager-xb58a)
 # ---------------------------------------------------------------------------
 #
-# Dispatcharr is ECM's source of truth for logos (PO decision, 2026-08-04): a
+# Dispatcharr is ECM's source of truth for logos (policy decision, 2026-08-04): a
 # logo uploaded through ECM's own Logo Manager is written to DISPATCHARR's
 # ``/data/logos/``, and ECM's ``/config/uploads/logos/`` (what
 # :func:`_gather_logo_binary_subtree` collects) is empty on a normal install.
@@ -2720,7 +2720,7 @@ def _source_unavailable_logo_ids(source_logos: list[dict]) -> set[int]:
     (:func:`~dbas.importers.logos.logo_source_kind`), so the backup's count is
     the count a restore of this artifact reports. These logos are inventoried
     in ``categories/logos.yaml`` like every other one and are never counted as
-    unarchived: the source has no image to give (PO decision 2026-12-02 —
+    unarchived: the source has no image to give (policy decision of 2026-12-02 —
     informational, not a miss). The caller subtracts every id whose bytes the
     artifact DOES carry (a successful fetch, bead …-260mc L1, or a correlated
     file in ECM's uploads folder), so only a logo with no bytes is counted.
@@ -2753,7 +2753,7 @@ def _drop_superseded_local_logos(
     always the authoritative copy: the operator's channel silently ends up on a
     stale ECM-local image with no failure, no miss, and nothing in the report.
 
-    Dispatcharr is ECM's source of truth for logos (PO decision, 2026-08-04), so
+    Dispatcharr is ECM's source of truth for logos (policy decision, 2026-08-04), so
     the fetched bytes win and the local copy is dropped. This runs only for ids
     a fetch ACTUALLY returned, so a failed fetch still falls back to whatever
     local copy exists.

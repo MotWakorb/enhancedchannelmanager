@@ -1,6 +1,6 @@
 """The STANDARD DBAS artifact carries no identity or credential of any kind.
 
-Bead ``enhancedchannelmanager-gi4zn``. PO decision 2026-08-05: the standard
+Bead ``enhancedchannelmanager-gi4zn``. Policy decision of 2026-08-05: the standard
 (non-encrypted, default) backup is FULLY redacted.
 
 THE PROPERTY THESE TESTS PIN

@@ -404,8 +404,8 @@ def require_admin_if_enabled(
     the endpoint is publicly accessible. When auth is enabled, the
     caller must be an authenticated admin.
 
-    ``enforce_when_auth_disabled`` (bead jy006, PO decision 2026-08-13;
-    extended by bead 2u4e0, PO decision 2026-08-15): when True, the
+    ``enforce_when_auth_disabled`` (bead jy006, policy decision of 2026-08-13;
+    extended by bead 2u4e0, policy decision of 2026-08-15): when True, the
     auth-disabled short-circuit above applies ONLY while the instance holds no
     operator identity. ``require_auth: false`` is a supported ECM operating
     mode and stays fully permissive for ordinary data and configuration routes.
@@ -577,7 +577,7 @@ RequireHumanAdminIfEnabled = Depends(
 # exact principal kgz3k denies on the settings WRITE path able to drive the
 # probe.
 #
-# bead 2u4e0 (PO decision 2026-08-15) — the gate now also ENFORCES WHEN
+# bead 2u4e0 (policy decision of 2026-08-15) — the gate now also ENFORCES WHEN
 # ``require_auth`` IS FALSE, once the instance has an operator identity. It
 # carries twelve routes, and jy006 left every one of them open because the
 # decision it implemented named three identity primitives and none of these.

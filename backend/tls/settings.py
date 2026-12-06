@@ -468,7 +468,7 @@ def verify_tls_settings_integrity_at_startup() -> bool:
     from outside ECM: a manual edit, a restore, a volume copied without
     permissions. That is precisely the misconfiguration this probe exists to
     surface, and it was previously invisible until somebody thought to look.
-    The PO chose this over at-rest encryption on 2026-08-13 for exactly that
+    The maintainer chose this over at-rest encryption on 2026-08-13 for exactly that
     reason.
 
     Posture matches m40pn:

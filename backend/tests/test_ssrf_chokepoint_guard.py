@@ -76,7 +76,7 @@ _SYNC_GLOB = "dbas_sync*.py"
 # bead .8 migrated s3/gdrive/webdav onto the chokepoint (boto3/google imports
 # now carry the `# ssrf-ok:` tag because the endpoint is pre-validated via
 # security.ssrf before the SDK call). onedrive/dropbox were DEFERRED to a
-# v0.18.x follow-up (PO decision 2026-06-17 — drop them from v0.18.0), so they
+# v0.18.x follow-up (policy decision of 2026-06-17 — drop them from v0.18.0), so they
 # keep their raw outbound calls and remain on the baseline.
 _PRE_8_BASELINE = {
     "onedrive_adapter.py",  # DEFERRED (v0.18.x) — raw httpx, not migrated
