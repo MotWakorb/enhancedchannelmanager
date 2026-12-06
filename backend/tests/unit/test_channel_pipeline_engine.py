@@ -5,7 +5,7 @@ Tests the ChannelPipelineEngine class which orchestrates the entire auto-creatio
 pipeline, coordinating rules, streams, and executions.
 """
 from unittest.mock import MagicMock, AsyncMock, patch
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from types import SimpleNamespace
 import asyncio
 import json
@@ -306,7 +306,10 @@ class TestChannelPipelineEngineLoadRules:
         )
 
     def test_load_rules_only_inside_inclusive_active_window(self, test_session):
-        today = datetime.utcnow().date()
+        # "today" is the operator's local date; freeze it (bead oo2mx) so the
+        # windows below cannot straddle a midnight while the test runs.
+        from tests.fixtures.operator_clock import operator_clock
+        today = date(2026, 3, 14)
         rules = [
             self._make_rule("No window", 0),
             self._make_rule("Starts today", 1, active_from=today),
@@ -317,7 +320,8 @@ class TestChannelPipelineEngineLoadRules:
         test_session.add_all(rules)
         test_session.commit()
 
-        with patch("channel_pipeline_engine.get_session", return_value=test_session):
+        with patch("channel_pipeline_engine.get_session", return_value=test_session), \
+                operator_clock(datetime(2026, 3, 15, 4, 30), "America/Chicago"):
             loaded = asyncio.get_event_loop().run_until_complete(
                 self.engine._load_rules()
             )

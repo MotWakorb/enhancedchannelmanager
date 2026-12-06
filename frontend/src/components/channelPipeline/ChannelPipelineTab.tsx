@@ -54,6 +54,12 @@ import { RollbackFieldsResultDialog } from './RollbackFieldsResultDialog';
 import { resultSummary } from './rollbackFieldText';
 import { RouteHeaderSlot } from '../RouteHeaderSlots';
 import { OverflowMenu } from '../OverflowMenu';
+import {
+  msUntilNextOperatorMidnight,
+  operatorToday,
+  operatorZoneLabel,
+  resolveOperatorTimeZone,
+} from '../../utils/operatorTime';
 import '../ModalBase.css';
 import './ChannelPipelineTab.css';
 
@@ -451,7 +457,17 @@ function EventSyncSummaryDetails(
   );
 }
 
-export function ChannelPipelineTab() {
+export interface ChannelPipelineTabProps {
+  /**
+   * Settings `user_timezone` (IANA name; empty means UTC). Rule active dates
+   * are calendar days in this zone (bead oo2mx): the status badge and the
+   * Run Selected eligibility use today's date there, and roll over at its
+   * midnight.
+   */
+  userTimezone?: string;
+}
+
+export function ChannelPipelineTab({ userTimezone = '' }: ChannelPipelineTabProps = {}) {
   const dialogId = useId();
   const { user } = useAuth();
   const isAdmin = Boolean(user?.is_admin);
@@ -640,24 +656,34 @@ export function ChannelPipelineTab() {
     [rules, selectedRuleIds],
   );
 
-  const [today, setToday] = useState(() => new Date().toISOString().slice(0, 10));
+  const windowZone = resolveOperatorTimeZone(userTimezone);
+  const [today, setToday] = useState(() => operatorToday(windowZone));
   useEffect(() => {
     let timeoutId: number;
-    const scheduleNextUtcDay = () => {
-      const now = new Date();
-      const nextUtcMidnight = Date.UTC(
-        now.getUTCFullYear(),
-        now.getUTCMonth(),
-        now.getUTCDate() + 1,
-      );
+    // Re-read today at once (the zone may have just changed), then again at
+    // each local midnight in the operator's zone.
+    setToday(operatorToday(windowZone));
+    const scheduleNextLocalDay = () => {
       timeoutId = window.setTimeout(() => {
-        setToday(new Date().toISOString().slice(0, 10));
-        scheduleNextUtcDay();
-      }, nextUtcMidnight - now.getTime());
+        setToday(operatorToday(windowZone));
+        scheduleNextLocalDay();
+      }, msUntilNextOperatorMidnight(windowZone));
     };
-    scheduleNextUtcDay();
-    return () => window.clearTimeout(timeoutId);
-  }, []);
+    scheduleNextLocalDay();
+    // Timers are throttled or frozen while a laptop sleeps or the tab is in
+    // the background; re-read the day (and re-arm) when the tab is shown again.
+    const handleVisibilityChange = () => {
+      if (document.visibilityState !== 'visible') return;
+      setToday(operatorToday(windowZone));
+      window.clearTimeout(timeoutId);
+      scheduleNextLocalDay();
+    };
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () => {
+      window.clearTimeout(timeoutId);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
+  }, [windowZone]);
 
   const selectedRuleEligibility = useMemo(() => {
     return selectedRules.map(rule => ({
@@ -1630,7 +1656,7 @@ export function ChannelPipelineTab() {
                             : rule.enabled ? 'Enabled' : 'Disabled'}
                           {getRuleStatus(rule, today) === 'inactive' && (
                             <span className="visually-hidden">
-                              : enabled, but outside its active UTC date window
+                              : enabled, but outside its active date window in {operatorZoneLabel(userTimezone)}
                             </span>
                           )}
                         </span>
@@ -2056,6 +2082,7 @@ export function ChannelPipelineTab() {
                   onSave={handleSaveRule}
                   onCancel={handleCancelRuleBuilder}
                   onRegisterClose={registerEventSyncClose}
+                  userTimezone={userTimezone}
                 />
               ) : (
                 <RuleBuilder
@@ -2063,6 +2090,7 @@ export function ChannelPipelineTab() {
                   onSave={handleSaveRule}
                   onCancel={handleCancelRuleBuilder}
                   onRegisterClose={registerStandardClose}
+                  userTimezone={userTimezone}
                 />
               )}
             </div>

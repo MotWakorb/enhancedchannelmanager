@@ -56,6 +56,7 @@ from channel_pipeline_executor import (
 from channel_pipeline_sort import sort_channels_by_name
 from channel_number_apply import _slot_key, numbers_match_baseline
 from log_utils import redact_exception, redact_log_diagnostic, stored_exception_text
+from operator_time import operator_today
 from smart_sort_evaluator import (
     StreamFacts,
     bitrate_rank,
@@ -2180,10 +2181,10 @@ class ChannelPipelineEngine:
             self._existing_groups = []
 
     async def _load_rules(self, rule_ids: list[int] = None) -> list[ChannelPipelineRule]:
-        """Load enabled rules active on today's UTC calendar date."""
+        """Load enabled rules active on the operator's local calendar date."""
         session = get_session()
         try:
-            today = datetime.utcnow().date()
+            today = operator_today()
             query = session.query(ChannelPipelineRule).filter(
                 ChannelPipelineRule.enabled == True,
                 or_(
@@ -9547,7 +9548,7 @@ def _event_sync_pin_master_group_ids() -> list[int]:
 
     session = get_session()
     try:
-        today = datetime.utcnow().date()
+        today = operator_today()
         rules = session.query(ChannelPipelineRule).filter(
             ChannelPipelineRule.enabled == True,  # noqa: E712
             ChannelPipelineRule.event_sync_config.isnot(None),

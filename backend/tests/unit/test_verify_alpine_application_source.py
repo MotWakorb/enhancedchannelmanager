@@ -108,7 +108,7 @@ def test_real_recorded_application_map_retains_date_and_container_adaptations(
     manifest = verifier.load_manifest(
         ROOT / "docker/alpine-native/application-source.json"
     )
-    assert len(manifest["files"]) == 1196
+    assert len(manifest["files"]) == 1203
     assert (
         manifest["baseline_application_commit"]
         == "06cc4bf5a1b9eb1f6ef29f617513d237cda2f531"
@@ -418,6 +418,80 @@ POOL_HEAL_ROLLBACK_WARN_CHANGED_FILES = frozenset(
 )
 
 
+LOCAL_ACTIVE_WINDOW_ADDED_FILES = frozenset(
+    {
+        "backend/operator_time.py",
+        "frontend/src/App.channelPipelineTimezone.test.tsx",
+        "frontend/src/components/tabs/SettingsTab.timezoneControl.test.tsx",
+        "frontend/src/components/tabs/SettingsTab.timezoneGate.test.tsx",
+        "frontend/src/constants/userTimezones.ts",
+        "frontend/src/utils/operatorTime.test.ts",
+        "frontend/src/utils/operatorTime.ts",
+    }
+)
+
+LOCAL_ACTIVE_WINDOW_CHANGED_FILES = frozenset(
+    {
+        *VERSION_TOUCHPOINTS,
+        "backend/bandwidth_tracker.py",
+        "backend/channel_pipeline_engine.py",
+        "backend/models.py",
+        "backend/routers/channel_pipeline.py",
+        "backend/routers/settings.py",
+        "backend/selected_pipeline_rules.py",
+        "backend/tasks/channel_pipeline.py",
+        "frontend/src/App.tsx",
+        "frontend/src/components/CustomSelect.test.tsx",
+        "frontend/src/components/CustomSelect.tsx",
+        "frontend/src/components/channelPipeline/ChannelPipelineTab.test.tsx",
+        "frontend/src/components/channelPipeline/ChannelPipelineTab.tsx",
+        "frontend/src/components/channelPipeline/EventSyncRuleEditor.test.tsx",
+        "frontend/src/components/channelPipeline/EventSyncRuleEditor.tsx",
+        "frontend/src/components/channelPipeline/RuleBuilder.test.tsx",
+        "frontend/src/components/channelPipeline/RuleBuilder.tsx",
+        "frontend/src/components/tabs/SettingsTab.tsx",
+    }
+)
+
+
+def _before_local_active_window(manifest):
+    key = "local_active_window_update"
+    update = manifest[key]
+    assert update["base_commit"] == "283ccdbae3644c125c67b581785dad936e70c434"
+    assert update["beads"] == ["enhancedchannelmanager-oo2mx"]
+    assert update["version"] == "0.18.2-0167"
+    assert update["previous_manifest_sha256"] == (
+        "05cf17f4acfae3e00985ddafe64392bde45166b16b93c55687039d57ff54db24"
+    )
+    assert set(update["added_files"]) == LOCAL_ACTIVE_WINDOW_ADDED_FILES
+    assert set(update["changed_files"]) == LOCAL_ACTIVE_WINDOW_CHANGED_FILES
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        if row["path"] in update["added_files"]:
+            continue
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1196
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_local_active_window_update_preserves_exact_prior_manifest(verifier):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_local_active_window(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert result["local_active_window_update"] == manifest["local_active_window_update"]
+
+
 RTP_PREVIEW_TIMEOUTS_CHANGED_FILES = frozenset(
     {
         *VERSION_TOUCHPOINTS,
@@ -430,6 +504,7 @@ RTP_PREVIEW_TIMEOUTS_CHANGED_FILES = frozenset(
 
 
 def _before_rtp_preview_timeouts(manifest):
+    manifest = _before_local_active_window(manifest)
     key = "rtp_preview_timeouts_update"
     update = manifest[key]
     assert update["base_commit"] == "c63ddbf5b113225982e87e2b536d667c71a315b4"

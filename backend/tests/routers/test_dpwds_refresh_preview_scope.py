@@ -10,7 +10,7 @@ selector the refresh task uses (``select_refresh_eligible_rules``).
 from __future__ import annotations
 
 import json
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -21,12 +21,24 @@ from models import ChannelPipelineRule
 from routers import channel_pipeline as router_module
 from routers.channel_pipeline import RunPipelinePreviewableRequest
 from tasks.channel_pipeline import select_refresh_eligible_rules
+from tests.fixtures.operator_clock import operator_clock
 
-# The refresh selector compares active windows with the UTC date
-# (``datetime.utcnow().date()`` in tasks/channel_pipeline.py). A local
-# ``date.today()`` here is a day ahead of it east of UTC early in the local
-# day, which kept rule 4's closed window open (bead 49so8).
-TODAY = datetime.utcnow().date()
+# The refresh selector compares active windows with the operator's local date
+# (``operator_today()`` in tasks/channel_pipeline.py: the Settings timezone,
+# UTC when unset; bead oo2mx). A host-local ``date.today()`` here was a day
+# ahead of the selector's UTC date east of UTC early in the local day, which
+# kept rule 4's closed window open (bead 49so8). Every test runs on a frozen
+# operator clock instead: 00:30 on the 15th in Tokyo, while UTC is still the
+# 14th, and TODAY is that frozen operator date.
+FROZEN_UTC_NOW = datetime(2026, 3, 14, 15, 30)
+FROZEN_OPERATOR_TIMEZONE = "Asia/Tokyo"
+TODAY = date(2026, 3, 15)
+
+
+@pytest.fixture(autouse=True)
+def _frozen_operator_clock():
+    with operator_clock(FROZEN_UTC_NOW, FROZEN_OPERATOR_TIMEZONE):
+        yield
 
 
 def _rule(session, rule_id, **kw):

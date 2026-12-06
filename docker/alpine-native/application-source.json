@@ -627,7 +627,7 @@
     {
       "executable": false,
       "path": "backend/bandwidth_tracker.py",
-      "sha256": "d96fa17fc902370c506a4401245ca6863b36a628dfeec5a3b37225f01b8263d6",
+      "sha256": "e20a51884a6f311e1aee771fbcf74ae5280e977ee1bee5b989bd70b6728b1f2a",
       "type": "file"
     },
     {
@@ -681,7 +681,7 @@
     {
       "executable": false,
       "path": "backend/channel_pipeline_engine.py",
-      "sha256": "337e89675ac1c50c2c5bff52b2708aa081a948e7c13173fea73ad8c71336ac76",
+      "sha256": "1433fcf34e0ede6aed94b52aedaca774aa79e34b3e89dd3fd9b25c9e6fd86fc8",
       "type": "file"
     },
     {
@@ -1092,7 +1092,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "9895703ced1a0d88f19ffa1698bc9e4dd71fef735b15914c924150ca823dd051",
+      "sha256": "c1ced60a7c632ea1a8e7804b63f9294e41b0ed9228ca496fee6b4d729f4c59c6",
       "type": "file"
     },
     {
@@ -1116,7 +1116,7 @@
     {
       "executable": false,
       "path": "backend/models.py",
-      "sha256": "c92f0d4a73d4fc91e93283a55df37113935ecb93b6b50b42af95688c7ed9c9d9",
+      "sha256": "2afe44de6dd34e3da7ed81a86df2a182a7a14d0c015009b86ac3b644edd574b4",
       "type": "file"
     },
     {
@@ -1153,6 +1153,12 @@
       "executable": false,
       "path": "backend/observability.py",
       "sha256": "88de22719efda062e10cd5b2d66d10a7713c3f3b6c8e6635d7a9602b5583d287",
+      "type": "file"
+    },
+    {
+      "executable": false,
+      "path": "backend/operator_time.py",
+      "sha256": "aad29c93b55c9200c0aa26f6b7c7fce59f78281ea0ec94114c0297d371caf2b1",
       "type": "file"
     },
     {
@@ -1242,7 +1248,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "70799072a2fb693174594ccaa7f94b1c6978b78921b35c88e4ea843004889275",
+      "sha256": "b6554f9fe70fa3d5a1d0239c3f1b471dcf92ee9d1a2ceadcb349e3a756108b97",
       "type": "file"
     },
     {
@@ -1260,7 +1266,7 @@
     {
       "executable": false,
       "path": "backend/routers/channel_pipeline.py",
-      "sha256": "e55eb5fcd9496250aaed9558f3b8e0d0a9da28f63d06cd1f424ef517ee83e658",
+      "sha256": "115932eb152c5fd0d4f794302146245c79e0dc396e794c2c3765ec5ef744c869",
       "type": "file"
     },
     {
@@ -1374,7 +1380,7 @@
     {
       "executable": false,
       "path": "backend/routers/settings.py",
-      "sha256": "51b2e366cf82cba3fbd13c934a3919c01881468f91ca6a13f731030d6b6bb66d",
+      "sha256": "a24fcc799915cb48be80ca56eb9935012d0b3b250dd19cef6637251b13986fb9",
       "type": "file"
     },
     {
@@ -1464,7 +1470,7 @@
     {
       "executable": false,
       "path": "backend/selected_pipeline_rules.py",
-      "sha256": "8d9867ad95265a3a234c07b4de61f09b962dbd2765faabfa85821996363f1da1",
+      "sha256": "65d608d341397593ef072f5840ae3fb19bb4974d9dbe89ec261eb82502ff7ea3",
       "type": "file"
     },
     {
@@ -1692,7 +1698,7 @@
     {
       "executable": false,
       "path": "backend/tasks/channel_pipeline.py",
-      "sha256": "5c59c7ab697c40de934da76f2a136a999e379d9035a84d8a322989145a0cf46b",
+      "sha256": "75f2191bd4e08401b99361dad9340a0f3fc56e0d07330446e6ff7454b86e6c36",
       "type": "file"
     },
     {
@@ -1956,7 +1962,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "8ecaf151f3231a6f2ac2871146a4cc301265809bc1a0472f267d6c93daf0ef5e",
+      "sha256": "4ee82fd4b0621b3300dd5c17be783437da25c9c2bd58b5e81d136bbfd66d740a",
       "type": "file"
     },
     {
@@ -2005,6 +2011,12 @@
       "executable": false,
       "path": "frontend/src/App.changeHistory.test.tsx",
       "sha256": "6b697d0cef3e6862dcf32c5ab3f6c2615a0f07d482d4a6d4eeab10c0266b056b",
+      "type": "file"
+    },
+    {
+      "executable": false,
+      "path": "frontend/src/App.channelPipelineTimezone.test.tsx",
+      "sha256": "760441fddfae95fd2d8f64da5b4deaf3d856de062e5c6f2d4b3ba2b1ca5f662a",
       "type": "file"
     },
     {
@@ -2058,7 +2070,7 @@
     {
       "executable": false,
       "path": "frontend/src/App.tsx",
-      "sha256": "11bf279029506327b379f0e308ff7af26112c8c4aeae9a6ed3e7e1b47eb74418",
+      "sha256": "e12e28f25ad915827becaaf1001c93976a0a3e3bf3b2ead6c395d1055de091e4",
       "type": "file"
     },
     {
@@ -2442,13 +2454,13 @@
     {
       "executable": false,
       "path": "frontend/src/components/CustomSelect.test.tsx",
-      "sha256": "a1392d2609a42a4dd7d69f72f2dbe1d3e0a4b4136044f7b40415676a678eedc5",
+      "sha256": "0ab5fe124bc53c77edad75d4da8b50e84ecc11fb372ad2ba2bd84abaf7d7e88a",
       "type": "file"
     },
     {
       "executable": false,
       "path": "frontend/src/components/CustomSelect.tsx",
-      "sha256": "0de45cca3bdf5ab59362fc883a4c397db75dd08cf8e7033666f5ed32bb3d0ce0",
+      "sha256": "29eb1a8588a4d5f2d3ae92a022b314447a08ea6b6d31a04afa1d2264efb67abf",
       "type": "file"
     },
     {
@@ -3930,13 +3942,13 @@
     {
       "executable": false,
       "path": "frontend/src/components/channelPipeline/ChannelPipelineTab.test.tsx",
-      "sha256": "ddc9ec4b5d84dedbb05a17fecf0f523704d4c3a77748d3bc04fcc6ee9fc18de7",
+      "sha256": "7486a94f802ee184daf29ee28caa41643382cd3bf28ce87854a05788ae93d540",
       "type": "file"
     },
     {
       "executable": false,
       "path": "frontend/src/components/channelPipeline/ChannelPipelineTab.tsx",
-      "sha256": "c5ce5d636252eb40ba8fac8907a7e6beec8deb1d8aaa2618f4daa8acfb063b71",
+      "sha256": "b65b6c4256dd8dcfcc57f22cface8147bf77302763c042e0d77d5887bd5b4a54",
       "type": "file"
     },
     {
@@ -4056,13 +4068,13 @@
     {
       "executable": false,
       "path": "frontend/src/components/channelPipeline/EventSyncRuleEditor.test.tsx",
-      "sha256": "0cf8fe9430a1b8b6216fe64d916c8d371c7a31e5f9fdfefca7606d52b69f134e",
+      "sha256": "0a5bdbd25631fc7f5cc77f0576fbcc952141291e636c1a01800ebdbb9119dd65",
       "type": "file"
     },
     {
       "executable": false,
       "path": "frontend/src/components/channelPipeline/EventSyncRuleEditor.tsx",
-      "sha256": "b11931b6b3ad706191b1a8e6bb4294d094774ad4e82c55e5c0212c427befc0ce",
+      "sha256": "71a2a88f1dffda7bac434859e2cd6342dc2c77afeb92274c0848e5b324902e6b",
       "type": "file"
     },
     {
@@ -4152,13 +4164,13 @@
     {
       "executable": false,
       "path": "frontend/src/components/channelPipeline/RuleBuilder.test.tsx",
-      "sha256": "3c2bd3201019180f267c9c5fd6a7617eeced6fcb388fdf37268311b3e5cd1738",
+      "sha256": "229c6b015459dc3a3675823f95d10e6e8811596197d7a5defcff4d4921bae50b",
       "type": "file"
     },
     {
       "executable": false,
       "path": "frontend/src/components/channelPipeline/RuleBuilder.tsx",
-      "sha256": "4e856f0e651e360540701b6c1134a07950e188f4c8196a5aa979f693b84d781c",
+      "sha256": "c3ee2915b71a4a1f8571ae57f75c3f7dbbe499128412b8f9eaa4807474ff55a3",
       "type": "file"
     },
     {
@@ -5195,6 +5207,18 @@
     },
     {
       "executable": false,
+      "path": "frontend/src/components/tabs/SettingsTab.timezoneControl.test.tsx",
+      "sha256": "002b5ee28749beb382d3e9521e381ee688c66bd53d9f8e0a0dc22a7763f28471",
+      "type": "file"
+    },
+    {
+      "executable": false,
+      "path": "frontend/src/components/tabs/SettingsTab.timezoneGate.test.tsx",
+      "sha256": "6189516c26cc4a5320ec0eef48aba28ef4a35632cbcfb9e43d45c1376343bc55",
+      "type": "file"
+    },
+    {
+      "executable": false,
       "path": "frontend/src/components/tabs/SettingsTab.toastNotifications.test.tsx",
       "sha256": "c8df91b9c7da61226b5fdcac7bca8184a2c49510a299a22e9c960b69e63d0f25",
       "type": "file"
@@ -5202,7 +5226,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/tabs/SettingsTab.tsx",
-      "sha256": "09782276dd525ad73e15f045ba72f9720b1abec64aaf91132b568a1af112f3e6",
+      "sha256": "f53ead6fe8116a72c3ec986a21977501fc760f22aabdb7d729e2f5396d7e3e4c",
       "type": "file"
     },
     {
@@ -5311,6 +5335,12 @@
       "executable": false,
       "path": "frontend/src/constants/streamNormalization.ts",
       "sha256": "b41a024d076c2286f284d79255973ac2935b0d82945fd3b1b418dde67e16f2c9",
+      "type": "file"
+    },
+    {
+      "executable": false,
+      "path": "frontend/src/constants/userTimezones.ts",
+      "sha256": "9efce4d43e28eee9dd2d2618aa261814a8d7404b5cf2f9dc330421b138b443ad",
       "type": "file"
     },
     {
@@ -6361,6 +6391,18 @@
       "executable": false,
       "path": "frontend/src/utils/openTaskEditor.ts",
       "sha256": "abc3f235a81e4741c3ccd37175e22b181c9b0a8a9bf5205e588b49e995ce7c4d",
+      "type": "file"
+    },
+    {
+      "executable": false,
+      "path": "frontend/src/utils/operatorTime.test.ts",
+      "sha256": "615c8c297e52e4b99428ee4929a86ff52de865b4e211f8c4c2a0fc14a610b98b",
+      "type": "file"
+    },
+    {
+      "executable": false,
+      "path": "frontend/src/utils/operatorTime.ts",
+      "sha256": "53edeef253e66b7c31ef0677083828d73ae337d05d65a5d89557f8f0eb87f5c5",
       "type": "file"
     },
     {
@@ -9701,5 +9743,45 @@
     "previous_manifest_sha256": "20dce974323fa5be72a63f2ee47dd66350076caf2526eb37f57927e6f9315239",
     "scope": "Stream probes now read live RTP streams, and an RTP stream that is silent from the start ends on the probe timeout instead of running until the probe wall-clock limit: RTP inputs carry the network timeout in the URL query, where FFmpeg's RTP protocol reads it, and a direct RTP URL containing a fragment is refused. Stream preview now ends when a UDP, RTP or RTMP source sends nothing, using a 30 s network I/O timeout chosen per protocol, and stops a decoder that delivers no output for 60 s; a long preview of a live stream keeps playing, and passthrough mode is unchanged. Test-reliability fixes are included. No migration. Changed and added inventoried files are listed explicitly; backend/tests is not inventoried.",
     "version": "0.18.2-0166"
+  },
+  "local_active_window_update": {
+    "added_files": [
+      "backend/operator_time.py",
+      "frontend/src/App.channelPipelineTimezone.test.tsx",
+      "frontend/src/components/tabs/SettingsTab.timezoneControl.test.tsx",
+      "frontend/src/components/tabs/SettingsTab.timezoneGate.test.tsx",
+      "frontend/src/constants/userTimezones.ts",
+      "frontend/src/utils/operatorTime.test.ts",
+      "frontend/src/utils/operatorTime.ts"
+    ],
+    "base_commit": "283ccdbae3644c125c67b581785dad936e70c434",
+    "beads": [
+      "enhancedchannelmanager-oo2mx"
+    ],
+    "changed_files": {
+      "backend/bandwidth_tracker.py": "d96fa17fc902370c506a4401245ca6863b36a628dfeec5a3b37225f01b8263d6",
+      "backend/channel_pipeline_engine.py": "337e89675ac1c50c2c5bff52b2708aa081a948e7c13173fea73ad8c71336ac76",
+      "backend/main.py": "9895703ced1a0d88f19ffa1698bc9e4dd71fef735b15914c924150ca823dd051",
+      "backend/models.py": "c92f0d4a73d4fc91e93283a55df37113935ecb93b6b50b42af95688c7ed9c9d9",
+      "backend/routers/backup.py": "70799072a2fb693174594ccaa7f94b1c6978b78921b35c88e4ea843004889275",
+      "backend/routers/channel_pipeline.py": "e55eb5fcd9496250aaed9558f3b8e0d0a9da28f63d06cd1f424ef517ee83e658",
+      "backend/routers/settings.py": "51b2e366cf82cba3fbd13c934a3919c01881468f91ca6a13f731030d6b6bb66d",
+      "backend/selected_pipeline_rules.py": "8d9867ad95265a3a234c07b4de61f09b962dbd2765faabfa85821996363f1da1",
+      "backend/tasks/channel_pipeline.py": "5c59c7ab697c40de934da76f2a136a999e379d9035a84d8a322989145a0cf46b",
+      "frontend/package.json": "8ecaf151f3231a6f2ac2871146a4cc301265809bc1a0472f267d6c93daf0ef5e",
+      "frontend/src/App.tsx": "11bf279029506327b379f0e308ff7af26112c8c4aeae9a6ed3e7e1b47eb74418",
+      "frontend/src/components/CustomSelect.test.tsx": "a1392d2609a42a4dd7d69f72f2dbe1d3e0a4b4136044f7b40415676a678eedc5",
+      "frontend/src/components/CustomSelect.tsx": "0de45cca3bdf5ab59362fc883a4c397db75dd08cf8e7033666f5ed32bb3d0ce0",
+      "frontend/src/components/channelPipeline/ChannelPipelineTab.test.tsx": "ddc9ec4b5d84dedbb05a17fecf0f523704d4c3a77748d3bc04fcc6ee9fc18de7",
+      "frontend/src/components/channelPipeline/ChannelPipelineTab.tsx": "c5ce5d636252eb40ba8fac8907a7e6beec8deb1d8aaa2618f4daa8acfb063b71",
+      "frontend/src/components/channelPipeline/EventSyncRuleEditor.test.tsx": "0cf8fe9430a1b8b6216fe64d916c8d371c7a31e5f9fdfefca7606d52b69f134e",
+      "frontend/src/components/channelPipeline/EventSyncRuleEditor.tsx": "b11931b6b3ad706191b1a8e6bb4294d094774ad4e82c55e5c0212c427befc0ce",
+      "frontend/src/components/channelPipeline/RuleBuilder.test.tsx": "3c2bd3201019180f267c9c5fd6a7617eeced6fcb388fdf37268311b3e5cd1738",
+      "frontend/src/components/channelPipeline/RuleBuilder.tsx": "4e856f0e651e360540701b6c1134a07950e188f4c8196a5aa979f693b84d781c",
+      "frontend/src/components/tabs/SettingsTab.tsx": "09782276dd525ad73e15f045ba72f9720b1abec64aaf91132b568a1af112f3e6"
+    },
+    "previous_manifest_sha256": "05cf17f4acfae3e00985ddafe64392bde45166b16b93c55687039d57ff54db24",
+    "scope": "Channel Pipeline and Event Sync rule Start date and End date are now inclusive calendar days in the timezone chosen under Settings > General > Timezone, so a rule's active window opens and closes at local midnight; with no timezone set they are UTC days, as before. Stored dates do not change. Every pipeline run, the automatic run after an M3U refresh and its dry-run preview, selected-rule and scheduled selected-rule runs, the Event Sync master-stream pin used by the stream probe reorder, and the Rules table Inactive status use that day, and both rule editors name the timezone next to the date fields. The Timezone setting is now admin-only and is validated on save: a changed value that is not a valid IANA timezone name is refused. No migration. Changed and added inventoried files are listed explicitly; backend/tests is not inventoried.",
+    "version": "0.18.2-0167"
   }
 }

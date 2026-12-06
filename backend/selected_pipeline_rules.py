@@ -1,10 +1,9 @@
 """Shared selected-rule eligibility and worker snapshot loading."""
 
-from datetime import datetime
-
 from channel_pipeline_schema import validate_event_sync_config, validate_rule
 from database import get_session
 from models import ChannelPipelineRule
+from operator_time import operator_today
 
 
 class SelectedRuleValidationError(ValueError):
@@ -51,8 +50,11 @@ def load_selected_rule_snapshots(rule_ids: list[int]) -> list[ChannelPipelineRul
 def selected_rule_issues(
     rule: ChannelPipelineRule, *, today=None
 ) -> list[dict]:
-    """Return the shared selected-run eligibility issues for one rule."""
-    today = today or datetime.utcnow().date()
+    """Return the shared selected-run eligibility issues for one rule.
+
+    ``today`` defaults to the operator's local date (Settings timezone).
+    """
+    today = today or operator_today()
     if not rule.enabled:
         return [{"rule_id": rule.id, "rule_name": rule.name,
                  "reason": "disabled"}]

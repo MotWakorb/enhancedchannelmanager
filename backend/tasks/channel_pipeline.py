@@ -16,6 +16,7 @@ from config import get_settings, save_settings
 from dispatcharr_client import get_client
 from log_throttle import should_log
 from log_utils import redact_exception, stored_exception_text
+from operator_time import operator_today
 from task_scheduler import TaskScheduler, TaskResult, ScheduleConfig, ScheduleType
 from task_registry import register_task
 
@@ -69,15 +70,16 @@ def _query_refresh_rules(session):
       column, so candidates are selected by SQL (``event_sync_config IS NOT
       NULL``) and the flag is read in Python; only the literal True opts in.
 
-    Both sets honor the rule's active UTC date window. The engine's per-rule
-    trigger gate (``event_sync_trigger_allowed``) is a second, independent
-    layer. Shared by the live refresh task and the ``preview_trigger:
+    Both sets honor the rule's active date window, read in the operator's
+    Settings timezone (``operator_today``; UTC when unset, bead oo2mx).
+    The engine's per-rule trigger gate (``event_sync_trigger_allowed``) is a
+    second, independent layer. Shared by the live refresh task and the ``preview_trigger:
     m3u_refresh`` dry run (dpwds), so the preview scopes to exactly the rules
     the refresh executes.
     """
     from models import ChannelPipelineRule
 
-    today = datetime.utcnow().date()
+    today = operator_today()
     active_window = (
         or_(ChannelPipelineRule.active_from.is_(None),
             ChannelPipelineRule.active_from <= today),
@@ -424,7 +426,7 @@ class ChannelPipelineTask(TaskScheduler):
             ):
                 logger.info(
                     "[%s] Refresh watermark %s is pending, but all enabled "
-                    "run_on_refresh/auto_run rules are outside their active UTC "
+                    "run_on_refresh/auto_run rules are outside their active "
                     "date windows — matching will resume when a rule is in-window",
                     self.task_id, refresh_at,
                 )
@@ -444,7 +446,7 @@ class ChannelPipelineTask(TaskScheduler):
                 )
             return TaskResult(
                 success=True, message=(
-                    "No run_on_refresh rules are active in their UTC date windows"
+                    "No run_on_refresh rules are active in their date windows"
                     if date_gated else
                     "No auto-creation rules with run_on_refresh enabled"
                 ),

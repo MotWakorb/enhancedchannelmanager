@@ -675,11 +675,15 @@ async def get_auto_creation_rules():
                 actions = r.get_actions()
                 action_summary = ", ".join(f"{a.get('type', '?')}" for a in actions)
                 logger.debug("[AUTO-CREATE]   Rule id=%s '%s': actions=[%s], raw_actions=%s", r.id, r.name, action_summary, r.actions)
+            from operator_time import operator_today
             from selected_pipeline_rules import selected_rule_issues
+            # One operator date for the whole list (bead oo2mx): each call
+            # would otherwise read settings and the clock again.
+            today = operator_today()
             payload = []
             for rule in rules:
                 item = rule.to_dict()
-                issues = selected_rule_issues(rule)
+                issues = selected_rule_issues(rule, today=today)
                 item["runnable"] = not issues
                 item["selection_issues"] = issues
                 payload.append(item)

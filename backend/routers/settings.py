@@ -6,6 +6,7 @@ Extracted from main.py (Phase 2 of v0.13.0 backend refactor).
 import asyncio
 import logging
 from typing import Optional
+from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field, field_validator
@@ -102,13 +103,13 @@ _rebuild_lock = asyncio.Lock()
 # POST /api/settings is ONE blob that mixes admin-only configuration
 # (outbound base URLs, integration secrets, notification credentials,
 # Dispatcharr connection) with per-user display preferences (theme,
-# date_format, timezone). The whole endpoint historically had NO admin
+# date_format). The whole endpoint historically had NO admin
 # dependency, so any authenticated caller — INCLUDING the static MCP API
 # key — could rewrite outbound base URLs + API keys, turning the runtime
 # media-server pollers into an SSRF + key-exfiltration primitive.
 #
 # We can't admin-gate the whole endpoint (that would break a non-admin
-# saving their own theme/timezone), and we can't split the endpoint without
+# saving their own theme), and we can't split the endpoint without
 # a frontend rewrite. So the gate is FIELD-LEVEL: a non-admin (auth enabled)
 # may change ONLY non-admin-only fields; any attempt to CHANGE an admin-only
 # field is rejected 403. ``SettingsRequest`` field name -> ``DispatcharrSettings``
@@ -157,6 +158,11 @@ _ADMIN_ONLY_SETTINGS_FIELDS: dict[str, str] = {
     "allow_multi_provider_auto_sync": "allow_multi_provider_auto_sync",
     "backend_log_file_max_bytes": "backend_log_file_max_bytes",
     "backend_log_file_backup_count": "backend_log_file_backup_count",
+    # oo2mx: the operator timezone decides which calendar day Channel Pipeline
+    # and Event Sync rule active windows use, so when admin-configured rules
+    # run (and the bandwidth-stats day and scheduled probe times). An
+    # install-wide schedule input, not a personal display preference.
+    "user_timezone": "user_timezone",
 }
 # Credential fields use preserve-on-omit (None/empty => keep stored value), so
 # a plain attribute compare can't see a "change". They are admin-only by
@@ -263,8 +269,8 @@ def _assert_admin_for_changed_fields(
             status_code=403,
             detail=(
                 "Admin access required to change connection, integration, or "
-                "notification settings. Non-admin users may only update "
-                "personal preferences (theme, date format, timezone)."
+                "notification settings, or the timezone. Non-admin users may "
+                "only update personal preferences (theme, date format)."
             ),
         )
 
@@ -304,6 +310,32 @@ def _validate_outbound_base_url_on_save(field_label: str, raw_url: str) -> str:
             status_code=400, detail=f"Invalid {field_label}: {err}"
         )
     return sanitized
+
+
+def _validate_user_timezone_on_save(name: str) -> None:
+    """Reject (400) a ``user_timezone`` that ``zoneinfo`` does not know.
+
+    Bead oo2mx: rule active windows are read with ``ZoneInfo``, which is
+    case-sensitive, while the browser's ``Intl`` also accepts e.g.
+    ``america/chicago``. Validating on save keeps the two from disagreeing.
+    Empty means UTC and is allowed. The caller validates only a CHANGED value,
+    so an already-stored invalid name (read as UTC at runtime) cannot block an
+    unrelated save.
+    """
+    if not name:
+        return
+    try:
+        ZoneInfo(name)
+    except Exception:
+        logger.info("[SETTINGS] Rejected unknown user_timezone on save")
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                f"Unknown timezone {name!r}. Use an IANA timezone name such as "
+                "America/Chicago or Europe/London (names are case-sensitive), "
+                "or leave it empty for UTC."
+            ),
+        )
 
 
 def _validate_public_base_url_on_save(raw_url: str) -> str:
@@ -956,6 +988,9 @@ async def update_settings(
     # kgz3k field-level admin gate — reject a non-admin (or MCP key) trying to
     # change any admin-only field BEFORE any validation or write side effect.
     _assert_admin_for_changed_fields(request, current_settings, is_settings_admin)
+
+    if request.user_timezone != current_settings.user_timezone:
+        _validate_user_timezone_on_save(request.user_timezone)
 
     # kgz3k SSRF-on-save — validate every CHANGED, NON-EMPTY outbound base URL
     # through the canonical mode-aware chokepoint. Empty = operator disabling an integration

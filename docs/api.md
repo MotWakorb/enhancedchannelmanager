@@ -1217,7 +1217,7 @@ result.
 | Endpoint | Description |
 |-|-|
 | `GET /api/settings` | Get current settings. Secrets are never returned: API keys, tokens and passwords are reduced to `*_configured` booleans for every caller. Discord and Telegram destinations are [Alert Methods](#alert-methods) since GH #1026, so `discord_webhook_url`, `telegram_bot_token` and `telegram_chat_id` are no longer returned; `discord_configured` / `telegram_configured` remain and report whether an enabled Discord / Telegram alert method exists, and `webhook_configured` reports the same for generic webhook methods (it gates the M3U Digest page's webhook option). Includes the admin-only persistent-log policy fields `backend_log_file_max_bytes` (1-100 MiB) and `backend_log_file_backup_count` (1-9). |
-| `POST /api/settings` | Update settings. Admin-only fields are gated per field. `discord_webhook_url`, `telegram_bot_token` and `telegram_chat_id` are ignored if a client still sends them; create or edit a Discord / Telegram alert method instead. `public_base_url` is admin-only, validated as a bare `scheme://host[:port]` origin (400 otherwise) and normalized before storage; omitting the field keeps the stored value, an explicit empty string clears it. Persistent-log policy changes are saved immediately but applied after process restart; `restart_required` remains `true` on later saves while saved values differ from the live handler. |
+| `POST /api/settings` | Update settings. Admin-only fields are gated per field. `discord_webhook_url`, `telegram_bot_token` and `telegram_chat_id` are ignored if a client still sends them; create or edit a Discord / Telegram alert method instead. `public_base_url` is admin-only, validated as a bare `scheme://host[:port]` origin (400 otherwise) and normalized before storage; omitting the field keeps the stored value, an explicit empty string clears it. `user_timezone` (IANA name, empty for UTC) is admin-only because it sets the day rule active windows use (bead oo2mx); a changed non-empty value that Python's `zoneinfo` does not recognise (names are case-sensitive) returns 400 and nothing is saved. Persistent-log policy changes are saved immediately but applied after process restart; `restart_required` remains `true` on later saves while saved values differ from the live handler. |
 | `POST /api/settings/test` | Test Dispatcharr connection. Admin-only when auth is enabled; the MCP service key is refused (bead i4qrp). |
 | `POST /api/settings/test-smtp` | Test SMTP connection. Same gate as `/test`. |
 | `POST /api/settings/test-discord` | Test a Discord webhook URL supplied in the body (`webhook_url`) before it is saved; the Alert Methods dialog uses it for typed credentials. Same gate as `/test`. |
@@ -1681,7 +1681,8 @@ instead of inside `parameters`, they are ignored and a plain artifact is
 produced.
 
 For `auto_creation`, schedule `parameters` must contain a non-empty, unique
-`rule_ids` array. Every rule must be enabled, active for its UTC date window,
+`rule_ids` array. Every rule must be enabled, inside its active date window
+(inclusive calendar days in the Settings `user_timezone`, UTC when unset),
 and valid when the schedule is created or enabled and again when it runs. A
 stale scope fails without falling back to all rules. Schedule-list responses add
 `selection_error` when a stored scope can no longer run; such a schedule may be
