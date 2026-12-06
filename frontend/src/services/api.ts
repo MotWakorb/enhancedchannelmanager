@@ -4602,6 +4602,12 @@ export interface RestoreSkipDetail {
   reason: RestoreSkipReason;
   label: string;
   source_export_id?: number | null;
+  /**
+   * The channels that used this logo (bead 260mc). Present on
+   * `logo_source_unavailable` rows only; empty or absent everywhere else and
+   * on older reports. A dry run never carries a channel id.
+   */
+  channels?: LogoMissChannel[];
 }
 
 /** One failed entity, with the reason and a sanitized operator-facing message. */

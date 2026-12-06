@@ -86,8 +86,14 @@ logo rows, and binds channels to B's corresponding logos. It does not bulk-clear
 A logo whose URL A's Dispatcharr cannot serve (neither `/data` nor an absolute `http(s)`
 address, such as a relative provider path copied from an EPG icon) is not fetched, not
 created on B, and not counted as a miss. It is reported as **Source logo unavailable**, exactly
-as a restore of the same logo reports it. See
+as a restore of the same logo reports it, and the row lists the channels that used it. A
+channel that already exists on B keeps the logo it already has, so B can show a logo where A
+shows none. See
 [Logos Dispatcharr cannot serve](backup-overview.md#logos-dispatcharr-cannot-serve).
+
+When a file in ECM's own logo folder can't be linked to a single logo on A (several logos, or
+several files, share its name), the sync report's notes give the count, as the backup task does.
+Nothing is lost: the file is still sent, without a link to a guessed logo.
 
 ### Never synced
 

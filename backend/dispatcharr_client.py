@@ -2215,6 +2215,7 @@ class DispatcharrClient:
         logo_id: int,
         *,
         timeout: Optional[float] = None,
+        failure_log_level: int = logging.WARNING,
     ) -> Optional[bytes]:
         """Fetch ONE logo's image BYTES from Dispatcharr's cache endpoint.
 
@@ -2235,6 +2236,11 @@ class DispatcharrClient:
             logo_id: The Dispatcharr logo id.
             timeout: Maximum total seconds for authentication, request, and any
                 401 retry. ``None`` uses the client's normal request timeout.
+            failure_log_level: Level for the error-status log line. The DBAS
+                backup passes ``logging.DEBUG`` when it probes a logo whose url
+                Dispatcharr is not expected to serve (bead …-260mc), so an
+                expected 404 per logo does not flood the log; it logs one
+                summary count instead. The request itself is unchanged.
 
         Returns:
             The image bytes, or ``None`` when the upstream returned any error
@@ -2258,7 +2264,8 @@ class DispatcharrClient:
             raise TimeoutError from e
         if response.status_code >= 400:
             # Never log the url or the body: both can carry a path or a token.
-            logger.warning(
+            logger.log(
+                failure_log_level,
                 "[DISPATCHARR] Logo image fetch failed for id=%s: status %s",
                 logo_id, response.status_code,
             )

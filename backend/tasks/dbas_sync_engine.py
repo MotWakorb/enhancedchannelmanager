@@ -888,7 +888,7 @@ def _drop_superseded_local_logos(
     return kept
 
 
-async def _gather_live_logos() -> list[dict]:
+async def _gather_live_logos(notes: Optional[list[str]] = None) -> list[dict]:
     """Gather source-A logos as METADATA-ONLY records (bead 7ipq2.1 — D8).
 
     THREE sources, which is every storage shape a Dispatcharr logo can have,
@@ -931,6 +931,13 @@ async def _gather_live_logos() -> list[dict]:
     assembling every logo's base64 into the plan up front would hold the whole
     logo set in memory and defeat D8.
 
+    Args:
+        notes: The cycle report's ``notes`` (bead …-8if3b L4). When given, a
+            non-zero count of ECM-local logo files the correlation declined to
+            link (several source logos, or several local files, share the name)
+            is appended as one informational line, the sync counterpart of the
+            backup task's ``ambiguous_local_logo_files`` detail.
+
     Returns:
         Metadata-only logo records; empty when no source yields anything.
     """
@@ -943,11 +950,19 @@ async def _gather_live_logos() -> list[dict]:
 
     try:
         (
-            _entries, metadata, _url_mappings, _ambiguous,
+            _entries, metadata, _url_mappings, ambiguous_local_files,
         ) = backup_mod._gather_logo_binary_subtree(source_index)
     except Exception as exc:  # noqa: BLE001 - fail-soft: no logos rather than crash
         logger.warning("[SYNC] Could not enumerate source logos: %s", exc)
         metadata = {"logos": []}
+        ambiguous_local_files = 0
+    if ambiguous_local_files and notes is not None:
+        notes.append(
+            "%d logo file(s) in ECM's own logo folder could not be linked to a "
+            "single source logo (several logos, or several files, share the "
+            "name), so they were sent without one rather than linked to a "
+            "guess. Nothing was lost." % ambiguous_local_files
+        )
 
     # Supersede FIRST, then name: a local file the hosted set replaces must not
     # still be holding the filename its own replacement wants, or the hosted
@@ -1468,6 +1483,7 @@ async def build_live_source_plan(
     include_logos: bool = False,
     schedules_direct_password: Optional[str] = None,
     excluded_core_settings: frozenset[str] = frozenset(),
+    notes: Optional[list[str]] = None,
 ) -> ImportPlan:
     """Gather the LOCAL source-A config, redact it, and assemble an ImportPlan.
 
@@ -1505,6 +1521,8 @@ async def build_live_source_plan(
             ``proxy_settings`` / ``backup_settings`` tensions). Subtracted on top
             of the code-enforced :data:`NEVER_SYNC_CORE_SETTINGS_BLOBS`, which
             it can never override.
+        notes: the cycle report's ``notes``, handed to the logo gather so its
+            informational lines reach the report (bead …-8if3b L4).
 
     Returns:
         An :class:`ImportPlan` of the config categories PLUS the channels
@@ -1605,7 +1623,7 @@ async def build_live_source_plan(
     # the replica holds the same provider credential, so a url it can fetch is
     # worth more than a named miss.
     if include_logos:
-        logo_records = await _gather_live_logos()
+        logo_records = await _gather_live_logos(notes=notes)
         categories.append(
             PlanCategory(entity_type=EntityType.LOGO, entities=logo_records)
         )
@@ -2647,6 +2665,8 @@ async def run_sync(
         # already-narrowed set — NEVER_SYNC_CORE_SETTINGS_BLOBS is subtracted
         # first and unconditionally, so this can never opt INTO network_access.
         excluded_core_settings=target_excluded_core_settings(sync_target),
+        # …-8if3b L4: the logo gather's informational lines land on the report.
+        notes=report.notes,
     )
     credential_records = credential_bearing_records(plan)
     for detail in credential_records:
