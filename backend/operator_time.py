@@ -8,7 +8,8 @@ call, because callers such as the bandwidth tracker run every few seconds.
 Consumers:
 
 * Channel Pipeline and Event Sync rule active windows (``active_from`` /
-  ``active_until``) are inclusive operator-local days (bead oo2mx).
+  ``active_until``) are inclusive calendar days in the operator's timezone
+  (bead oo2mx).
 * Bandwidth statistics roll "today" over at operator-local midnight
   (``bandwidth_tracker`` re-exports these helpers).
 

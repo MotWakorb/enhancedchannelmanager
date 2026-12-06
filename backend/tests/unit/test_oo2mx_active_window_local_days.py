@@ -169,3 +169,21 @@ def test_selected_rule_issues_explicit_today_still_wins():
     rule.id = 1
     with operator_clock(*WEST_23_30):
         assert selected_rule_issues(rule, today=date(2026, 3, 15)) == []
+
+
+@pytest.mark.asyncio
+async def test_list_rules_reads_operator_today_once(async_client, test_session):
+    """GET /rules flags each rule runnable or not; it reads the operator's
+    date once for the whole list, not once per rule (review N2)."""
+    test_session.add_all(_rules())
+    test_session.commit()
+    today = MagicMock(return_value=date(2026, 3, 14))  # local 14th (west case)
+
+    with patch.object(operator_time, "operator_today", today), \
+            patch("selected_pipeline_rules.operator_today", today):
+        response = await async_client.get("/api/channel-pipeline/rules")
+
+    assert response.status_code == 200
+    runnable = {r["name"] for r in response.json()["rules"] if r["runnable"]}
+    assert runnable == {ENDS_14TH, NO_WINDOW, ENDS_15TH}
+    assert today.call_count == 1

@@ -2999,20 +2999,54 @@ class TestSettingsAdminFieldGate:
 
     @pytest.mark.asyncio
     async def test_non_admin_can_change_only_prefs(self, non_admin_client):
-        """Non-admin changing ONLY theme/date_format/timezone -> 200."""
+        """Non-admin changing ONLY theme/date_format -> 200.
+
+        The stored user_timezone is echoed back unchanged, which never trips
+        the gate (it became admin-only with bead oo2mx; see below).
+        """
         current = _mock_settings(theme="dark", date_format="auto", user_timezone="UTC")
         s1, s2, s3, s4, s5 = _save_mocks()
         with patch("routers.settings.get_settings", return_value=current), \
              s1 as mock_save, s2, s3, s4, s5:
             payload = _full_payload(current)
-            payload.update({"theme": "light", "date_format": "iso", "user_timezone": "America/Chicago"})
+            payload.update({"theme": "light", "date_format": "iso"})
             response = await non_admin_client.post("/api/settings", json=payload)
 
         assert response.status_code == 200, response.json()
         saved = mock_save.call_args[0][0]
         assert saved.theme == "light"
         assert saved.date_format == "iso"
-        assert saved.user_timezone == "America/Chicago"
+        assert saved.user_timezone == "UTC"
+
+    @pytest.mark.asyncio
+    async def test_non_admin_changing_user_timezone_rejected(self, non_admin_client):
+        """oo2mx: user_timezone decides which calendar day rule active windows
+        use, so when admin-configured rules run. Changing it is an admin
+        action: a non-admin (or the MCP key) gets 403 and nothing is saved."""
+        current = _mock_settings(user_timezone="UTC")
+        s1, s2, s3, s4, s5 = _save_mocks()
+        with patch("routers.settings.get_settings", return_value=current), \
+             s1 as mock_save, s2, s3, s4, s5:
+            payload = _full_payload(current)
+            payload["user_timezone"] = "America/Chicago"
+            response = await non_admin_client.post("/api/settings", json=payload)
+
+        assert response.status_code == 403
+        assert "personal preferences (theme, date format)." in response.json()["detail"]
+        mock_save.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_admin_can_change_user_timezone(self, admin_client):
+        current = _mock_settings(user_timezone="UTC")
+        s1, s2, s3, s4, s5 = _save_mocks()
+        with patch("routers.settings.get_settings", return_value=current), \
+             s1 as mock_save, s2, s3, s4, s5:
+            payload = _full_payload(current)
+            payload["user_timezone"] = "America/Chicago"
+            response = await admin_client.post("/api/settings", json=payload)
+
+        assert response.status_code == 200, response.json()
+        assert mock_save.call_args[0][0].user_timezone == "America/Chicago"
 
     @pytest.mark.asyncio
     async def test_non_admin_changing_dispatcharr_url_rejected(self, non_admin_client):
@@ -3599,3 +3633,54 @@ class TestSettingsIgnoresRetiredNotificationFields:
 
         assert response.status_code == 200
         assert response.json() == {"success": False, "message": "Invalid Discord webhook URL format"}
+
+
+class TestUserTimezoneValidationOnSave:
+    """oo2mx: user_timezone must be an IANA name Python's zoneinfo knows.
+
+    The backend reads rule active windows with ``ZoneInfo``, which is
+    case-sensitive; the browser's ``Intl`` accepts ``america/chicago``. A save
+    is the one place to stop the two from disagreeing, so a CHANGED, non-empty
+    value that ``ZoneInfo`` rejects is a 400 and nothing is saved. Empty means
+    UTC. An already-stored invalid value round-tripped unchanged is not
+    re-validated (it still reads as UTC at runtime), so it cannot block
+    unrelated saves.
+    """
+
+    async def _post(self, admin_client, current, user_timezone):
+        s1, s2, s3, s4, s5 = _save_mocks()
+        with patch("routers.settings.get_settings", return_value=current), \
+             s1 as mock_save, s2, s3, s4, s5:
+            payload = _full_payload(current)
+            payload["user_timezone"] = user_timezone
+            response = await admin_client.post("/api/settings", json=payload)
+        return response, mock_save
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("bad", ["Not/AZone", "america/chicago", "../etc/passwd", " "])
+    async def test_unknown_timezone_is_rejected(self, admin_client, bad):
+        response, mock_save = await self._post(
+            admin_client, _mock_settings(user_timezone=""), bad)
+
+        assert response.status_code == 400
+        detail = response.json()["detail"]
+        assert "Unknown timezone" in detail
+        assert "America/Chicago" in detail  # the message shows the expected shape
+        mock_save.assert_not_called()
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("good", ["America/Chicago", "Asia/Tokyo", "UTC", ""])
+    async def test_valid_or_empty_timezone_is_saved(self, admin_client, good):
+        response, mock_save = await self._post(
+            admin_client, _mock_settings(user_timezone="Europe/London"), good)
+
+        assert response.status_code == 200, response.json()
+        assert mock_save.call_args[0][0].user_timezone == good
+
+    @pytest.mark.asyncio
+    async def test_stored_invalid_value_round_trips_unchanged(self, admin_client):
+        response, mock_save = await self._post(
+            admin_client, _mock_settings(user_timezone="Not/AZone"), "Not/AZone")
+
+        assert response.status_code == 200, response.json()
+        assert mock_save.call_args[0][0].user_timezone == "Not/AZone"
