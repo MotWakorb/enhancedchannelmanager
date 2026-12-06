@@ -289,7 +289,10 @@ async def test_an_allowed_query_still_gets_ecm_timeout_last(scheme):
     url = f"{scheme}://{HOST}:5000?fifo_size=1000&pkt_size=1316"
     async with validated_subprocess_input(url) as subprocess_input:
         _options, argument = input_io_timeout(subprocess_input.argument, 3_000_000)
-    assert argument == f"{url}&timeout=3000000"
+    # A unicast RTP host is also ECM's own local address for the RTP sockets
+    # (bead enhancedchannelmanager-almrn); the provider's query cannot set it.
+    ecm_query = f"localaddr={HOST}&timeout=3000000" if scheme == "rtp" else "timeout=3000000"
+    assert argument == f"{url}&{ecm_query}"
 
 
 @pytest.mark.asyncio
