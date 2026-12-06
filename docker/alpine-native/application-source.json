@@ -1092,7 +1092,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "9725b859afc667e2518fd2427b5cce000feed1adfe04ab9f17c0508ef6ad29ee",
+      "sha256": "9895703ced1a0d88f19ffa1698bc9e4dd71fef735b15914c924150ca823dd051",
       "type": "file"
     },
     {
@@ -1242,7 +1242,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "01e5cb92667b2998fa2807de36232f0f80f3c895519ff5e453fec58253ce6462",
+      "sha256": "70799072a2fb693174594ccaa7f94b1c6978b78921b35c88e4ea843004889275",
       "type": "file"
     },
     {
@@ -1386,7 +1386,7 @@
     {
       "executable": false,
       "path": "backend/routers/stream_preview.py",
-      "sha256": "ba19e646e8545cede518e9d8cc67a4df6530dfb24f700bfe26d8d9bd773c9d54",
+      "sha256": "4d9c03fcc8ace734eec28785b372d362beaa7264db70e80c3c7b01dad426abf7",
       "type": "file"
     },
     {
@@ -1458,7 +1458,7 @@
     {
       "executable": false,
       "path": "backend/security/stream_outbound.py",
-      "sha256": "2662e1f3ea56956aeff0caf8b96b0c0f6b888aca2dbc5c1af1ce46faa2944754",
+      "sha256": "342d860031d34dfffe875c25a5640058214491893e0be35e01d50fa07dab04f4",
       "type": "file"
     },
     {
@@ -1650,7 +1650,7 @@
     {
       "executable": false,
       "path": "backend/stream_prober.py",
-      "sha256": "23729fa7046307d4c54a643cc3d18d50773db888cc2b64218e962d18530e797a",
+      "sha256": "b77b55c3beb7ca7825892b6a36de064a9837430bae1cd0637bb3fc6709bcca89",
       "type": "file"
     },
     {
@@ -1956,7 +1956,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "0d3a77536943f37435ea431e0f412f200f18208ff2ea14fcb43aa1fb9dc3a431",
+      "sha256": "8ecaf151f3231a6f2ac2871146a4cc301265809bc1a0472f267d6c93daf0ef5e",
       "type": "file"
     },
     {
@@ -4122,7 +4122,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/channelPipeline/RollbackConfirmDialog.test.tsx",
-      "sha256": "c866710ad6fc6514de489c41597c8a5fb9c884de3768d038ccbfae6d7e357912",
+      "sha256": "da1addb7c573a15138667767457237fb43a1f4cd66c989d0201b136da4b35a1f",
       "type": "file"
     },
     {
@@ -9677,5 +9677,29 @@
     "previous_manifest_sha256": "d6237dcc68f76c28fccc6d3cd1fa0026fdb49500e817cde730bd62f51d3e1a72",
     "scope": "Stream probes, resolution detection and black-screen checks of RTMP streams now connect to the provider instead of waiting for an incoming connection, so they no longer fail or run until the probe wall-clock limit. RTMP inputs bound their network I/O with FFmpeg's generic read/write timeout (same value as before), so a provider that accepts the connection and then goes silent is still ended by FFmpeg after the probe timeout. HTTP(S), UDP and RTP probe inputs and the probe wall-clock limits are unchanged. No migration. Changed and added inventoried files are listed explicitly; backend/tests is not inventoried.",
     "version": "0.18.2-0165"
+  },
+  "rtp_preview_timeouts_update": {
+    "added_files": [],
+    "base_commit": "c63ddbf5b113225982e87e2b536d667c71a315b4",
+    "beads": [
+      "enhancedchannelmanager-3b5t2",
+      "enhancedchannelmanager-3nr44",
+      "enhancedchannelmanager-49so8",
+      "enhancedchannelmanager-h0tnb",
+      "enhancedchannelmanager-ia19q",
+      "enhancedchannelmanager-za6ta"
+    ],
+    "changed_files": {
+      "backend/main.py": "9725b859afc667e2518fd2427b5cce000feed1adfe04ab9f17c0508ef6ad29ee",
+      "backend/routers/backup.py": "01e5cb92667b2998fa2807de36232f0f80f3c895519ff5e453fec58253ce6462",
+      "backend/routers/stream_preview.py": "ba19e646e8545cede518e9d8cc67a4df6530dfb24f700bfe26d8d9bd773c9d54",
+      "backend/security/stream_outbound.py": "2662e1f3ea56956aeff0caf8b96b0c0f6b888aca2dbc5c1af1ce46faa2944754",
+      "backend/stream_prober.py": "23729fa7046307d4c54a643cc3d18d50773db888cc2b64218e962d18530e797a",
+      "frontend/package.json": "0d3a77536943f37435ea431e0f412f200f18208ff2ea14fcb43aa1fb9dc3a431",
+      "frontend/src/components/channelPipeline/RollbackConfirmDialog.test.tsx": "c866710ad6fc6514de489c41597c8a5fb9c884de3768d038ccbfae6d7e357912"
+    },
+    "previous_manifest_sha256": "20dce974323fa5be72a63f2ee47dd66350076caf2526eb37f57927e6f9315239",
+    "scope": "Stream probes now read live RTP streams, and an RTP stream that is silent from the start ends on the probe timeout instead of running until the probe wall-clock limit: RTP inputs carry the network timeout in the URL query, where FFmpeg's RTP protocol reads it, and a direct RTP URL containing a fragment is refused. Stream preview now ends when a UDP, RTP or RTMP source sends nothing, using a 30 s network I/O timeout chosen per protocol, and stops a decoder that delivers no output for 60 s; a long preview of a live stream keeps playing, and passthrough mode is unchanged. Test-reliability fixes are included. No migration. Changed and added inventoried files are listed explicitly; backend/tests is not inventoried.",
+    "version": "0.18.2-0166"
   }
 }
