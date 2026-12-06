@@ -843,7 +843,8 @@ def _redact_xc_path_shapes(text: str) -> str:
 #   costs readability, never the shape of the line.
 #
 # The ``:`` and ``@`` may be percent-encoded up to three times (``%3A``,
-# ``%253A``, ``%25253A``; ``%40``, ``%2540``, ``%252540``):
+# ``%253A``, ``%25253A``; ``%40``, ``%2540``, ``%252540``), and so may
+# the ``:`` before a port (``name%3A9191``):
 # ``alice%3Apw%40host.tld``, as a URL query value carries it
 # (enhancedchannelmanager-jnxki). Every rule above applies to the encoded
 # form, with a label read decoded, and the masked output keeps the ``@`` in
@@ -851,9 +852,9 @@ def _redact_xc_path_shapes(text: str) -> str:
 # as a user name, ``bob%40corp.com:pw@host``); only a ``:``, raw or encoded,
 # ends it. A scheme followed by an encoded ``//``
 # (``http:%2F%2Falice:pw@host``) is a URL, not a label: the scheme is kept,
-# and only the userinfo of its authority is masked
-# (:func:`_mask_encoded_url_userinfo`), so an ``@`` in its encoded path or
-# query is left as data.
+# and everything after the ``//`` up to the ``@`` is masked
+# (:func:`_mask_encoded_url_userinfo`). An ``@`` in its encoded path or query
+# can therefore take the host and path with it (trade-off, failing closed).
 #
 # The password may hold ``:`` and ``@``: the LAST ``@`` (or encoded ``@``)
 # that is followed by a host ends it, as in a URL authority.
@@ -871,6 +872,8 @@ def _redact_xc_path_shapes(text: str) -> str:
 # unambiguous (a label cannot contain ``.``).
 _USERINFO_DELIMITERS = r"\s\"'<>/\\,;()\[\]{}=|`"
 _ENCODED_ESCAPE = r"%(?:25){0,2}"
+# A host's port, its ``:`` raw or encoded (``host:8080``, ``host%3A8080``).
+_PORT = r"(?::|" + _ENCODED_ESCAPE + r"3[Aa])[0-9]{1,5}"
 _SCHEMELESS_USERINFO_RE = re.compile(
     r"(?<![^" + _USERINFO_DELIMITERS + r"])"
     r"(?P<user>(?:[^" + _USERINFO_DELIMITERS + r":@%]"
@@ -878,28 +881,19 @@ _SCHEMELESS_USERINFO_RE = re.compile(
     r"(?P<colon>:|" + _ENCODED_ESCAPE + r"3[Aa])"
     r"(?P<password>[^" + _USERINFO_DELIMITERS + r"]+)"
     r"(?P<at>@|" + _ENCODED_ESCAPE + r"40)(?P<host>"
-    r"\[[0-9A-Fa-f:.]{2,64}(?:%[A-Za-z0-9._~\-]{1,32})?\](?::[0-9]{1,5})?"
-    r"|[0-9]{1,3}(?:\.[0-9]{1,3}){3}(?::[0-9]{1,5})?"
+    r"\[[0-9A-Fa-f:.]{2,64}(?:%[A-Za-z0-9._~\-]{1,32})?\](?:" + _PORT + r")?"
+    r"|[0-9]{1,3}(?:\.[0-9]{1,3}){3}(?:" + _PORT + r")?"
     r"|(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z][A-Za-z0-9-]{0,62}"
-    r"(?::[0-9]{1,5})?"
-    r"|[A-Za-z0-9_](?:[A-Za-z0-9_-]{0,61}[A-Za-z0-9_])?:[0-9]{1,5}"
+    r"(?:" + _PORT + r")?"
+    r"|[A-Za-z0-9_](?:[A-Za-z0-9_-]{0,61}[A-Za-z0-9_])?" + _PORT +
     r"|localhost"
     r")(?![A-Za-z0-9_\-])"
 )
 # A userinfo ``:`` or ``@``, raw or encoded up to three times, and an encoded
-# ``//`` after a scheme (capturing its level's escape prefix). The ``@`` of an
-# encoded URL's authority is matched at any level, as in
-# :data:`obfuscate._AUTHORITY_DELIMITER_RE`.
+# ``//`` after a scheme, both slashes at one level.
 _USERINFO_COLON_RE = re.compile(r":|" + _ENCODED_ESCAPE + r"3[Aa]")
 _USERINFO_AT_RE = re.compile(r"@|" + _ENCODED_ESCAPE + r"40")
 _ENCODED_DOUBLE_SLASH_RE = re.compile(r"(?P<level>" + _ENCODED_ESCAPE + r")2[Ff](?P=level)2[Ff]")
-# Where an encoded URL's authority ends: its ``/``, ``?`` or ``#`` encoded at
-# the same level as its ``//``, keyed by that level's escape prefix.
-_ENCODED_AUTHORITY_END_RES = {
-    prefix: re.compile(re.escape(prefix) + r"(?:2[Ff]|3[Ff]|23)")
-    for prefix in ("%", "%25", "%2525")
-}
-_ENCODED_AUTHORITY_AT_RE = re.compile(r"@|%(?:25)*40")
 _USERINFO_LABEL_WORDS = frozenset({
     "mailto", "sip", "sips", "xmpp", "tel", "im", "email", "e-mail", "mail",
     "to", "from", "cc", "bcc", "contact", "reply-to", "sender", "re", "fw", "fwd",
@@ -915,26 +909,20 @@ def _userinfo_prefix_word(user: str) -> bool:
 
 
 def _mask_encoded_url_userinfo(match, text: str, slashes) -> str:
-    """``http:%2F%2F<authority>…``: keep the scheme, mask only the userinfo.
+    """``http:%2F%2F<userinfo>@host``: keep the scheme, mask the rest.
 
-    The authority ends at the first ``/``, ``?`` or ``#`` encoded at the
-    level of the ``//`` (``%2F%2F`` ends at ``%2F``, ``%3F`` or ``%23``;
-    ``%252F%252F`` at ``%252F``, ``%253F`` or ``%2523``). Its userinfo ends at
-    the last ``@`` or encoded ``@`` inside it, as in
-    :func:`obfuscate._redact_authority_userinfo`. An ``@`` past the authority
-    (``…%2Finvite%3Femail%3Dbob%2540corp.com``) is path or query data, so the
-    URL's host and path are kept.
+    Everything from the ``//`` to the matched ``@`` (the last ``@`` in any
+    spelling that a host follows) is masked. The authority is deliberately not
+    cut at an encoded ``/``, ``?`` or ``#``: a password may hold one at the
+    same encoding level as the ``//`` (``quote(url, safe=":@")`` writes
+    ``alice:Pw9%2FSecret@host``), so a cut there could land inside the
+    password. Trade-off, failing closed: when the encoded path or query of
+    such a URL holds an ``@``, its host and path are masked as well.
     """
     begin = slashes.end()
-    tail = text[begin:] + match.group("at") + match.group("host")
-    end = _ENCODED_AUTHORITY_END_RES[slashes.group("level")].search(tail)
-    authority = tail[: end.start()] if end else tail
-    last = None
-    for last in _ENCODED_AUTHORITY_AT_RE.finditer(authority):
-        pass
-    if last is None or authority[: last.start()] in ("", REDACTION_SENTINEL):
+    if begin == len(text) or text[begin:] == REDACTION_SENTINEL:
         return match.group(0)
-    return text[:begin] + REDACTION_SENTINEL + tail[last.start():]
+    return text[:begin] + REDACTION_SENTINEL + match.group("at") + match.group("host")
 
 
 def _mask_schemeless_userinfo(match) -> str:

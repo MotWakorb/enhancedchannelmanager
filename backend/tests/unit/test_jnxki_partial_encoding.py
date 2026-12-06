@@ -227,6 +227,8 @@ SCHEMELESS_ENCODED = {
     "double": f"{USER}%253A{PW}%2540prov.example.com",
     "ipv4-port": f"{USER}%3A{PW}%4010.0.0.1:8080",
     "port-encoded-colon": f"{USER}%3A{PW}%40prov.example.com%3A8080",
+    "single-label-encoded-port": f"{USER}%3A{PW}%40dispatcharr%3A9191",
+    "underscore-encoded-port": f"{USER}%3A{PW}%40dispatcharr_app_1%253A9191",
     "in-query": f"GET https://ecm.local/p?src={USER}%3A{PW}%40prov.example.com&b=1 failed",
     "after-equals": f"source={USER}%3A{PW}%40prov.example.com",
     "mid-sentence": f"connect to {USER}%3A{PW}%40prov.example.com failed",
@@ -324,8 +326,11 @@ def test_encoded_email_text_stays_readable(text):
     assert log_utils._redact_persistent_string(text) == text
 
 
-# An encoded ``@`` past the encoded URL's own path, query or fragment start is
-# data, not a userinfo delimiter: the URL keeps its host and path.
+# An encoded ``@`` past the encoded URL's own path, query or fragment. The
+# userinfo is masked through the last ``@``, so the URL's host and path may go
+# with it (trade-off, failing closed: cutting the authority at an encoded
+# ``/``, ``?`` or ``#`` could land inside a password). The scheme and the text
+# around the URL stay, and the output stays well-formed.
 ENCODED_AT_AFTER_AUTHORITY = [
     "GET /login?return=https%3A%2F%2Fapp.example.com%2Finvite%3Femail%3Dbob%2540corp.com failed",
     "GET /login?next=https%3A%2F%2Fapp.example.com%2Fp%3Fe%3Dbob%40x.com failed",
@@ -336,19 +341,35 @@ ENCODED_AT_AFTER_AUTHORITY = [
 
 
 @pytest.mark.parametrize("text", ENCODED_AT_AFTER_AUTHORITY)
-def test_encoded_at_after_the_encoded_authority_keeps_the_url(text):
-    assert redact_stored_credentials(text) == text
-    assert log_utils._redact_persistent_string(text) == text
+def test_encoded_at_after_the_encoded_authority_fails_closed(text):
+    for out in (redact_stored_credentials(text), log_utils._redact_persistent_string(text)):
+        assert out.startswith("GET /login?") and out.endswith(" failed"), out
+        assert re.search(r"%(?![0-9A-Fa-f]{2})", out) is None, out
+    _assert_well_formed_and_idempotent(text)
 
 
-def test_credential_before_an_encoded_path_at_is_still_masked():
-    # The authority's own userinfo still goes when the path holds an ``@``.
+def test_credential_before_an_encoded_path_at_is_masked():
     text = f"next=http:%2F%2F{USER}:{PW}@prov.example.com%2Fu%2Fbob%40x.com"
     _assert_masked(text, USER, PW)
     _assert_well_formed_and_idempotent(text)
-    assert redact_stored_credentials(text) == (
-        f"next=http:%2F%2F{SENTINEL}@prov.example.com%2Fu%2Fbob%40x.com"
-    )
+    assert redact_stored_credentials(text).startswith(f"next=http:%2F%2F{SENTINEL}")
+
+
+# A password holding ``/``, ``?`` or ``#`` encoded at the ``//`` level, as
+# ``quote(url, safe=":@")`` writes it: the mask must cover the whole password.
+R2_PASSWORD_SEPARATORS = {
+    "slash": "next=http:%2F%2Faliceq:Pw9%2FSecretX@host.com",
+    "question-email-user": "next=http:%2F%2Fbob%40corp.com:Pw9%3FSecretX@host.com",
+    "hash-with-path": "next=http:%2F%2Faliceq:Pw9%23SecretX@host.com%2Flive",
+    "slash-double": "next=http:%252F%252Faliceq:Pw9%252FSecretX@host.com",
+    "question-triple": "next=http:%25252F%25252Faliceq:Pw9%25253FSecretX@host.com",
+}
+
+
+@pytest.mark.parametrize("text", R2_PASSWORD_SEPARATORS.values(), ids=R2_PASSWORD_SEPARATORS.keys())
+def test_password_holding_an_encoded_separator_is_masked_whole(text):
+    _assert_masked(text, "Pw9", "SecretX", "aliceq", "bob%40corp")
+    _assert_well_formed_and_idempotent(text)
 
 
 @pytest.mark.parametrize("text, expected", [
@@ -361,6 +382,59 @@ def test_encoded_scheme_password_holding_an_at_is_masked_whole(text, expected):
     assert redact_stored_credentials(text) == expected
     assert log_utils._redact_persistent_string(text) == expected
     _assert_masked(text, "alice", "ss@", "ss%40")
+
+
+# A seeded regression corpus of URLs built the way the standard library
+# builds them: a credential URL, its password raw or component-encoded, then
+# ``quote`` with a given safe set, one to three times. The password holds
+# ``/``, ``?``, ``#``, ``@`` or ``:``; some users are e-mail addresses. The
+# password must never survive either redactor. A raw ``/`` in a password left
+# raw by the safe set is a known limit, so that combination is not built.
+_CORPUS_SAFE_SETS = ("", ":/", ":@", ":/@")
+_CORPUS_SPECIALS = "/?#@:"
+_CORPUS_HOSTS = ("prov.example.com", "10.0.0.5:8080", "dispatcharr:9191", "prov.example.com:8443")
+
+
+def _corpus():
+    import random
+
+    rng = random.Random(20261206)
+    cases = []
+    for index in range(40):
+        special = _CORPUS_SPECIALS[index % len(_CORPUS_SPECIALS)]
+        head, tail = f"Pw{rng.randrange(10**5, 10**6)}", f"Sx{rng.randrange(10**5, 10**6)}"
+        password = head + special + tail
+        user = rng.choice(("alice", "bob@corp.com", "svc_user", "u1"))
+        host = _CORPUS_HOSTS[index % len(_CORPUS_HOSTS)]
+        path = rng.choice(("", "/", "/live/1.ts", "/get.php?type=m3u"))
+        for component_encoded in (False, True):
+            pw = quote(password, safe="") if component_encoded else password
+            us = quote(user, safe="") if component_encoded else user
+            url = f"http://{us}:{pw}@{host}{path}"
+            for safe in _CORPUS_SAFE_SETS:
+                if special == "/" and "/" in safe and not component_encoded:
+                    continue
+                text = url
+                for passes in (1, 2, 3):
+                    text = quote(text, safe=safe)
+                    cases.append((head, tail, f"next={text} failed"))
+    return cases
+
+
+_CORPUS = _corpus()
+
+
+def test_regression_corpus_is_sizeable():
+    assert len(_CORPUS) >= 300
+
+
+def test_regression_corpus_never_leaks_the_password():
+    leaks = []
+    for head, tail, text in _CORPUS:
+        for out in (redact_stored_credentials(text), redact_log_diagnostic(text)):
+            if head in out or tail in out:
+                leaks.append((text, out))
+    assert not leaks, leaks[:5]
 
 
 # Up to three encoding levels of ``:`` and ``@`` are read (``%3A``, ``%253A``,
@@ -459,6 +533,7 @@ _ADVERSARIAL_UNITS = [
     "_:", ":_@", "%68", "%68%74", "http:%2F%2F", "h:%2F", "%3A%2F%2F",
     "http://a%40", "x://a%40", "x://a:b%40", "a:b%40[", "x://[a%2540",
     "%2525", "%25%40", "%40:", "a%40b%40", "to%3A", "to:",
+    "a:b@c%3A", "a%3Ab%40c_%3A", "%3A9", "a:b%40c%253A1",
 ]
 
 
