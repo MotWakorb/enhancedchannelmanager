@@ -88,6 +88,17 @@ the configured LAN policy immediately before every spawn and retry. Other
 direct schemes are rejected. A direct input's protocol allowlist is
 `tcp,udp,rtp,rtmp`, so it has no HTTP, TLS or file access.
 
+Each input's network I/O timeout uses the FFmpeg option whose meaning is an
+I/O timeout for its protocol (`security.stream_outbound.input_io_timeout_options`,
+bead `enhancedchannelmanager-g0zj1`). Relayed HTTP, UDP and RTP inputs get
+`-timeout`. An RTMP input gets the generic `-rw_timeout`: for RTMP, `-timeout`
+is the wait for an incoming connection and switches FFmpeg into listen mode on
+the provider's address. RTP's demuxer opens its URL itself, so its `-timeout`
+does not reach the protocol; a silent RTP input ends at ECM's wall-clock bound
+around the subprocess. Those wall-clock bounds apply to every input.
+`backend/tests/unit/test_stream_probe_io_timeout.py` probes a loopback RTMP
+server with the image's real ffprobe and ffmpeg.
+
 ### Accepted media formats
 
 Every FFmpeg and ffprobe input also carries an FFmpeg format whitelist, so
