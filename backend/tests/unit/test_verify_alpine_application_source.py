@@ -418,6 +418,63 @@ POOL_HEAL_ROLLBACK_WARN_CHANGED_FILES = frozenset(
 )
 
 
+RTP_PREVIEW_TIMEOUTS_CHANGED_FILES = frozenset(
+    {
+        *VERSION_TOUCHPOINTS,
+        "backend/routers/stream_preview.py",
+        "backend/security/stream_outbound.py",
+        "backend/stream_prober.py",
+        "frontend/src/components/channelPipeline/RollbackConfirmDialog.test.tsx",
+    }
+)
+
+
+def _before_rtp_preview_timeouts(manifest):
+    key = "rtp_preview_timeouts_update"
+    update = manifest[key]
+    assert update["base_commit"] == "c63ddbf5b113225982e87e2b536d667c71a315b4"
+    assert update["beads"] == [
+        "enhancedchannelmanager-3b5t2",
+        "enhancedchannelmanager-3nr44",
+        "enhancedchannelmanager-49so8",
+        "enhancedchannelmanager-h0tnb",
+        "enhancedchannelmanager-ia19q",
+        "enhancedchannelmanager-za6ta",
+    ]
+    assert update["version"] == "0.18.2-0166"
+    assert update["previous_manifest_sha256"] == (
+        "20dce974323fa5be72a63f2ee47dd66350076caf2526eb37f57927e6f9315239"
+    )
+    assert update["added_files"] == []
+    assert set(update["changed_files"]) == RTP_PREVIEW_TIMEOUTS_CHANGED_FILES
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1196
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_rtp_preview_timeouts_update_preserves_exact_prior_manifest(verifier):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_rtp_preview_timeouts(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert (
+        result["rtp_preview_timeouts_update"]
+        == manifest["rtp_preview_timeouts_update"]
+    )
+
+
 RTMP_PROBE_CONNECT_CHANGED_FILES = frozenset(
     {
         *VERSION_TOUCHPOINTS,
@@ -428,6 +485,7 @@ RTMP_PROBE_CONNECT_CHANGED_FILES = frozenset(
 
 
 def _before_rtmp_probe_connect(manifest):
+    manifest = _before_rtp_preview_timeouts(manifest)
     key = "rtmp_probe_connect_update"
     update = manifest[key]
     assert update["base_commit"] == "2b899ef2dad3198555f8f231ab539f665f685499"

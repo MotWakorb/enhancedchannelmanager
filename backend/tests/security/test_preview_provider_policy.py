@@ -42,7 +42,7 @@ async def test_preview_mode_uses_provider_ua_through_downgrade(mode, provider_tr
     client = AsyncMock()
     client.get_stream.return_value = {"url": "https://provider.example/live.ts"}
     process = MagicMock()
-    process.stdout.read.return_value = b""
+    process.stdout.read1.return_value = b""
     with patch.object(preview, "get_client", return_value=client), patch.object(preview, "get_settings", return_value=SimpleNamespace(
         stream_preview_mode=mode, stream_user_agent="tivimate"
     )), patch.object(preview.subprocess, "Popen", return_value=process):
@@ -70,6 +70,7 @@ async def test_disconnect_before_first_body_read_closes_opened_resources(mode, p
             await response({"type": "http", "asgi": {"spec_version": "2.4"}}, AsyncMock(), AsyncMock(side_effect=OSError("disconnected")))
     assert len(requests) == 2
     assert all(response.is_closed for response in responses)
+    process.stdout.read1.assert_not_called()
     process.stdout.read.assert_not_called()
     if mode != "passthrough":
         process.terminate.assert_called_once()

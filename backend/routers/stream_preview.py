@@ -15,6 +15,7 @@ from security.ssrf import DNSResolutionError, SSRFError, SchemeDowngrade
 from security.stream_outbound import (
     DIRECT_FORMAT_WHITELIST,
     RELAY_FORMAT_WHITELIST,
+    input_io_timeout,
     stream_request,
     validated_subprocess_input,
 )
@@ -28,6 +29,16 @@ RELAY_PROTOCOL_WHITELIST = "http,tcp,crypto"
 PREVIEW_SCHEME_DOWNGRADE = SchemeDowngrade.ALLOW_STREAM_PREVIEW
 # Bound provider startup/stalls without limiting total viewing time.
 PREVIEW_TIMEOUT = httpx.Timeout(30.0, connect=10.0)
+# FFmpeg's own network I/O timeout for the preview input, the same inactivity
+# budget the relay gives its upstream reads (bead enhancedchannelmanager-ia19q).
+# Per protocol via input_io_timeout: never ``-timeout`` for RTMP.
+PREVIEW_IO_TIMEOUT_MICROSECONDS = int(PREVIEW_TIMEOUT.read * 1_000_000)
+# A running decoder that delivers no output at all for this many seconds is
+# stopped. It bounds idle time, not the preview's lifetime, so a long preview
+# of a live stream is never cut off. Twice the I/O timeout, so an input silent
+# from the start ends on FFmpeg's own timeout first; this catches a decoder
+# that stays alive without producing output.
+PREVIEW_IDLE_TIMEOUT_SECONDS = 60.0
 _RESPONSE_HEADERS = {
     "Cache-Control": "no-cache, no-store, must-revalidate",
     "Pragma": "no-cache",
@@ -116,6 +127,27 @@ async def stream_generator(process, chunk_size=65536, *, input_context=None):
                     await input_context.__aexit__(None, None, None)
 
 
+async def _read_decoder_output(process, chunk_size=65536):
+    """The decoder's next output, bounded by the idle limit.
+
+    ``read1`` returns as soon as any output is available (up to
+    ``chunk_size``), so any output at all resets the limit. On timeout the
+    abandoned read returns once the caller's cleanup stops the process (its
+    stdout then closes); whatever it held is discarded.
+    """
+    try:
+        return await asyncio.wait_for(
+            asyncio.to_thread(process.stdout.read1, chunk_size),
+            timeout=PREVIEW_IDLE_TIMEOUT_SECONDS,
+        )
+    except asyncio.TimeoutError:
+        logger.warning(
+            "[PREVIEW] Decoder produced no output for %s s; stopping it",
+            PREVIEW_IDLE_TIMEOUT_SECONDS,
+        )
+        raise RuntimeError("Preview decoder stalled") from None
+
+
 async def _preview_response(url, mode, headers, *, provider_media=False):
     policy = PREVIEW_SCHEME_DOWNGRADE if provider_media else SchemeDowngrade.REFUSE
     if mode == "passthrough":
@@ -143,12 +175,15 @@ async def _preview_response(url, mode, headers, *, provider_media=False):
                 finally:
                     await resources.close()
         else:
+            timeout_options, input_argument = input_io_timeout(
+                upstream.argument, PREVIEW_IO_TIMEOUT_MICROSECONDS
+            )
             command = [
                 "ffmpeg", "-hide_banner", "-loglevel", "error",
                 "-protocol_whitelist", RELAY_PROTOCOL_WHITELIST if upstream.is_http_relay else FFMPEG_PROTOCOL_WHITELIST,
                 "-format_whitelist", RELAY_FORMAT_WHITELIST if upstream.is_http_relay else DIRECT_FORMAT_WHITELIST,
                 "-fflags", "+genpts+discardcorrupt", "-analyzeduration", "2000000",
-                "-probesize", "2000000", "-i", upstream.argument, "-c:v", "copy",
+                "-probesize", "2000000", *timeout_options, "-i", input_argument, "-c:v", "copy",
             ]
             command += ["-c:a", "aac", "-b:a", "192k", "-ac", "2"] if mode == "transcode" else ["-an"]
             command += ["-max_muxing_queue_size", "1024", "-f", "mpegts", "-"]
@@ -158,7 +193,7 @@ async def _preview_response(url, mode, headers, *, provider_media=False):
 
             async def chunks():
                 try:
-                    while chunk := await asyncio.to_thread(resources.process.stdout.read, 65536):
+                    while chunk := await _read_decoder_output(resources.process):
                         yield chunk
                     returncode = await asyncio.to_thread(resources.process.wait, timeout=5)
                     if returncode != 0:
