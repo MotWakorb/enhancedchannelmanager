@@ -10,7 +10,7 @@ selector the refresh task uses (``select_refresh_eligible_rules``).
 from __future__ import annotations
 
 import json
-from datetime import date, timedelta
+from datetime import datetime, timedelta
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -22,7 +22,11 @@ from routers import channel_pipeline as router_module
 from routers.channel_pipeline import RunPipelinePreviewableRequest
 from tasks.channel_pipeline import select_refresh_eligible_rules
 
-TODAY = date.today()
+# The refresh selector compares active windows with the UTC date
+# (``datetime.utcnow().date()`` in tasks/channel_pipeline.py). A local
+# ``date.today()`` here is a day ahead of it east of UTC early in the local
+# day, which kept rule 4's closed window open (bead 49so8).
+TODAY = datetime.utcnow().date()
 
 
 def _rule(session, rule_id, **kw):

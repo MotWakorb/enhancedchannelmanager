@@ -4,7 +4,7 @@
  * dialog shows the failed state, which allows the rollback and offers Retry.
  */
 import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from 'vitest';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import {
@@ -65,6 +65,27 @@ describe('RollbackConfirmDialog', () => {
   });
 
   it('keeps focus in the dialog, on Rollback, after Retry check', async () => {
+    // The dialog's open-focus runs on the first animation frame (in jsdom a
+    // ~16 ms timer). A failed check and the Retry click could finish before
+    // that frame, which then moved focus to Cancel (bead 3nr44). Frames run
+    // by hand here: the open-focus frame first, as for a real operator, then
+    // every frame queued by the time the Retry click has been handled.
+    const frames = new Map<number, FrameRequestCallback>();
+    let lastFrameId = 0; // ids only increase, so none repeats after a drain
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation((callback) => {
+      lastFrameId += 1;
+      frames.set(lastFrameId, callback);
+      return lastFrameId;
+    });
+    vi.spyOn(window, 'cancelAnimationFrame').mockImplementation((id) => {
+      frames.delete(id);
+    });
+    const runFrames = () =>
+      act(() => {
+        const due = [...frames.values()];
+        frames.clear();
+        due.forEach((callback) => callback(performance.now()));
+      });
     const user = userEvent.setup();
     let calls = 0;
     server.use(
@@ -76,7 +97,10 @@ describe('RollbackConfirmDialog', () => {
     );
     render(<RollbackConfirmDialog execution={execution()} onCancel={vi.fn()} onConfirm={vi.fn()} />);
     const dialog = screen.getByRole('dialog', { name: 'Confirm Rollback' });
+    runFrames();
+    expect(dialog.contains(document.activeElement)).toBe(true);
     await user.click(await within(dialog).findByRole('button', { name: /retry check/i }));
+    runFrames();
 
     expect(within(dialog).queryByRole('button', { name: /retry check/i })).toBeNull();
     expect(document.activeElement).toBe(within(dialog).getByRole('button', { name: 'Rollback' }));
