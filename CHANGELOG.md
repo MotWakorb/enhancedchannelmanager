@@ -467,6 +467,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- **CI: the backend test job's time limit is raised to 90 minutes while the suite is sped up (build 0.18.2-0172; bead `enhancedchannelmanager-wf6dq.3`).** The dev `Tests` run for 0.18.2-0171 (run 47689178746) had its `Backend Tests` job cancelled at exactly the 60-minute limit twice (the first attempt had reached 99% of the suite), and recent passing runs on slow hosted runners took 58.8 to 59.4 minutes. `timeout-minutes` for that job goes from 60 to 90. The check name `Backend Tests` and every other job are unchanged. This is a stopgap; the lasting fix, running pytest in parallel on the runner's CPUs, follows in the same bead.
+
 - **Channel Pipeline and Event Sync rule date windows now follow your Settings timezone instead of UTC (build 0.18.2-0167; bead `enhancedchannelmanager-oo2mx`).** A rule's **Start date** and **End date** are inclusive calendar days in the timezone chosen under **Settings → General → Timezone**, so a window opens and closes at local midnight. With no timezone set they are UTC days, as before.
 
   **Upgrade note:** if you have set a timezone, existing windows now open and close at local midnight instead of UTC midnight (for example 5 or 6 hours later in US Central, 9 hours earlier in Tokyo). Re-check any window that starts or ends near midnight, or leave **Timezone** unset to keep UTC behaviour. The stored dates do not change and no migration runs.

@@ -1092,7 +1092,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "1cbe7108441dbc6d506ad079c79c92dca630609cef70dfd96a53c33757b0fab4",
+      "sha256": "7fdd7ad1f0dd27d207a0e4a0a37fd22f09d8feb90fc706cf5980000c0e37749c",
       "type": "file"
     },
     {
@@ -1248,7 +1248,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "6992e5da8c92e660d3733c4f5137f8e641c2253b3e3e6888d90be2c4657ed404",
+      "sha256": "5be2d8b8b175e8ef7c951dc853e3b8f0513fe62c2272096b3c0e581e050c17d4",
       "type": "file"
     },
     {
@@ -1962,7 +1962,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "dcb3d1ab05cb44b8a937204eebb1d53a93192962dec315b3f423036a987198e5",
+      "sha256": "2317f4e7dac1d0347ff23d67780d02a05bf56e7c5bc9c9b70541bbdd76d88f50",
       "type": "file"
     },
     {
@@ -9862,5 +9862,21 @@
     "previous_manifest_sha256": "6edcf62a6e50105e3b9786e6122f95c043a787d64de760d5b569655baec8e128",
     "scope": "More forms of credential-bearing URL are now masked in logs and notifications: a URL that runs on directly from preceding text, an Xtream Codes stream path whatever follows the account pair, a URL quoted percent-encoded or JSON-escaped, and a scheme-less user:password@host. Every outbound notification channel (the M3U digest email and its Discord copy, and alert deliveries to Discord, Telegram, ntfy, SMTP and webhooks) now scrubs provider-supplied text before it is sent. No migration. Changed and added inventoried files are listed explicitly; backend/tests is not inventoried.",
     "version": "0.18.2-0171"
+  },
+  "ci_timeout_update": {
+    "added_files": [],
+    "base_commit": "50427553adc1e3e4ffb5a6428b5f55bcfd15ce0f",
+    "beads": [
+      "enhancedchannelmanager-pm23l",
+      "enhancedchannelmanager-wf6dq.3"
+    ],
+    "changed_files": {
+      "backend/main.py": "1cbe7108441dbc6d506ad079c79c92dca630609cef70dfd96a53c33757b0fab4",
+      "backend/routers/backup.py": "6992e5da8c92e660d3733c4f5137f8e641c2253b3e3e6888d90be2c4657ed404",
+      "frontend/package.json": "dcb3d1ab05cb44b8a937204eebb1d53a93192962dec315b3f423036a987198e5"
+    },
+    "previous_manifest_sha256": "3d09a6b94649a29ed99fcd64652b69a954e4dd5cd9f18fc159548e982155a975",
+    "scope": "Release version touchpoints only: the CI backend test job's time limit is raised and an RTP test no longer binds a wildcard address; no application behaviour change. No migration. Changed and added inventoried files are listed explicitly; backend/tests is not inventoried.",
+    "version": "0.18.2-0172"
   }
 }
