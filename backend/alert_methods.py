@@ -76,8 +76,36 @@ def truncate_text(text: str, limit: int) -> str:
     return text[: limit - 1] + "…"
 
 
+def _scrub_outbound(value: Any) -> Any:
+    """``value`` with every string scrubbed of credentials, structure kept.
+
+    Alert text leaves ECM (Discord, Telegram, ntfy, SMTP, webhooks) and can
+    quote provider-supplied names and upstream error text, which can carry a
+    credential-bearing URL. Strings go through
+    :func:`log_utils.redact_stored_credentials`; dicts, lists and tuples are
+    copied with their strings scrubbed; anything else is returned as it is
+    (enhancedchannelmanager-f88y3.26).
+    """
+    if isinstance(value, str):
+        from log_utils import redact_stored_credentials
+
+        return redact_stored_credentials(value)
+    if isinstance(value, dict):
+        return {key: _scrub_outbound(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_scrub_outbound(item) for item in value]
+    if isinstance(value, tuple):
+        return tuple(_scrub_outbound(item) for item in value)
+    return value
+
+
 class AlertMessage:
-    """Represents a message to be sent through alert methods."""
+    """Represents a message to be sent through alert methods.
+
+    The title, message, source and metadata strings are scrubbed of
+    credentials here, once, so every alert method and the digest built from
+    these messages sends the scrubbed text (:func:`_scrub_outbound`).
+    """
 
     def __init__(
         self,
@@ -88,11 +116,11 @@ class AlertMessage:
         metadata: Optional[Dict[str, Any]] = None,
         alert_category: Optional[str] = None,
     ):
-        self.title = title
-        self.message = message
+        self.title = _scrub_outbound(title)
+        self.message = _scrub_outbound(message)
         self.notification_type = notification_type  # info, success, warning, error
-        self.source = source
-        self.metadata = metadata or {}
+        self.source = _scrub_outbound(source)
+        self.metadata = _scrub_outbound(metadata or {})
         # The ALERT_CATEGORIES key the manager filed this alert under; the
         # generic webhook publishes it as ``category`` (GH #1026 part 2).
         self.alert_category = alert_category

@@ -9,12 +9,25 @@ from collections import defaultdict
 from html import escape as _escape_html
 
 from discord_markdown import escape_markdown as _escape_discord
+from log_utils import redact_stored_credentials
 from models import M3UChangeLog
 
 # Longest provider name (group or stream) shown in a Discord digest row, before
 # escaping. Escaping at most doubles it, so five names plus a group stay well
 # inside one 2000-character Discord message.
 _DISCORD_NAME_MAX_LEN = 100
+
+
+def _provider_text(value) -> str:
+    """A provider-supplied group or stream name, scrubbed of credentials.
+
+    Names come from the M3U provider and can hold a credential-bearing URL;
+    the digest is sent outside ECM (email, Discord), so every name goes
+    through :func:`log_utils.redact_stored_credentials` first, before escaping
+    and before any truncation, which could cut a credential past recognition
+    (enhancedchannelmanager-f88y3.26).
+    """
+    return redact_stored_credentials(str(value))
 
 
 class M3UDigestTemplate:
@@ -265,13 +278,13 @@ class M3UDigestTemplate:
                     for change in change_list[:20]:  # Limit to 20 items per type
                         count = _escape_html(str(change.count))
                         if change.group_name:
-                            group_name = _escape_html(change.group_name)
+                            group_name = _escape_html(_provider_text(change.group_name))
                             if change.change_type in ("group_added", "group_removed"):
                                 html += f'<li><strong>{group_name}</strong> <span class="stream-count">({count} streams)</span></li>\n'
                             else:
                                 stream_names = change.get_stream_names()
                                 if stream_names:
-                                    names_preview = ", ".join(_escape_html(str(n)) for n in stream_names[:3])
+                                    names_preview = ", ".join(_escape_html(_provider_text(n)) for n in stream_names[:3])
                                     if len(stream_names) > 3:
                                         names_preview += f" and {len(stream_names) - 3} more"
                                     html += f'<li><strong>{group_name}</strong>: {count} streams <span class="stream-count">({names_preview})</span></li>\n'
@@ -348,9 +361,9 @@ class M3UDigestTemplate:
                     for change in change_list[:20]:
                         if change.group_name:
                             if change.change_type in ("group_added", "group_removed"):
-                                lines.append(f"  * {change.group_name} ({change.count} streams)")
+                                lines.append(f"  * {_provider_text(change.group_name)} ({change.count} streams)")
                             else:
-                                lines.append(f"  * {change.group_name}: {change.count} streams")
+                                lines.append(f"  * {_provider_text(change.group_name)}: {change.count} streams")
                         else:
                             lines.append(f"  * {change.count} items")
 
@@ -435,14 +448,14 @@ class M3UDigestTemplate:
                         # value is escaped so it renders as text, never as
                         # markdown or a mention, and bounded so a row can't
                         # outgrow a message.
-                        group_name = _escape_discord(change.group_name, max_len=_DISCORD_NAME_MAX_LEN)
+                        group_name = _escape_discord(_provider_text(change.group_name), max_len=_DISCORD_NAME_MAX_LEN)
                         if change.change_type in ("group_added", "group_removed"):
                             rows.append(f"• **{group_name}** ({change.count} streams)\n")
                         else:
                             stream_names = change.get_stream_names()
                             if stream_names and len(stream_names) <= 5:
                                 names_str = ", ".join(
-                                    _escape_discord(n, max_len=_DISCORD_NAME_MAX_LEN) for n in stream_names
+                                    _escape_discord(_provider_text(n), max_len=_DISCORD_NAME_MAX_LEN) for n in stream_names
                                 )
                                 rows.append(f"• **{group_name}**: {names_str}\n")
                             else:

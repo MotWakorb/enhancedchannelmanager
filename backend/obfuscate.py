@@ -87,12 +87,16 @@ _IP_RE = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b")
 # Any scheme, not only http(s): ``rtmp://``, ``rtsp://``, ``ftp://`` and
 # ``redis://`` carry ``user:pass@`` userinfo as readily, and only a matched URL
 # reaches the authority rule that destroys it. The scheme is bounded so a long
-# run of letters cannot make each start position rescan it. A bracketed IPv6
+# run of letters cannot make each start position rescan it. There is no ``\b``
+# before it: with one, a URL glued to a run of more than 31 letters, digits or
+# ``_`` (``xxxx…http://u:p@h``) had no start position at all and was missed
+# (enhancedchannelmanager-f88y3.26). Without it the match starts at most 32
+# characters before ``://``, so the userinfo is still reached. A bracketed IPv6
 # authority (optionally after userinfo, optionally with a zone id) is matched
 # as a unit, because ``]`` otherwise ends the match at the host and leaves the
 # path and query behind it unscrubbed.
 _URL_RE = re.compile(
-    r"\b[A-Za-z][A-Za-z0-9+.\-]{0,31}://"
+    r"[A-Za-z][A-Za-z0-9+.\-]{0,31}://"
     r"(?:[^\s\"'<>\[\](){}/@]{0,512}@)?"
     r"(?:\[[0-9A-Fa-f:.]{2,64}(?:%[A-Za-z0-9._~\-]{1,32})?\])?"
     r"[^\s\"'<>\])}]*"

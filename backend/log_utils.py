@@ -22,7 +22,7 @@ import threading
 import traceback
 from dataclasses import dataclass
 from pathlib import Path
-from urllib.parse import quote, quote_plus, urlsplit, urlunsplit
+from urllib.parse import quote, quote_plus, unquote, urlsplit, urlunsplit
 
 from credential_sentinel import REDACTION_SENTINEL, collect_credential_values
 
@@ -206,7 +206,10 @@ def _redact_persistent_string(value: str, min_form_length: int = 0) -> str:
     rules cannot see (no scheme, a relative redirect, a non-canonical tail, a
     percent-encoded inner URL) are masked next by :func:`_redact_xc_path_shapes`,
     which is anchored on a stream-kind segment and so leaves such object paths
-    alone (enhancedchannelmanager-f88y3.24). Registered values are swept last.
+    alone (enhancedchannelmanager-f88y3.24). A scheme-less ``user:pass@host``
+    (:func:`_redact_schemeless_userinfo`) and a URL quoted percent-encoded or
+    JSON-escaped (:func:`_redact_reencoded_urls`) are masked next
+    (enhancedchannelmanager-f88y3.26). Registered values are swept last.
     """
     try:
         import obfuscate
@@ -214,6 +217,8 @@ def _redact_persistent_string(value: str, min_form_length: int = 0) -> str:
 
         redacted = obfuscate.redact_text_url_credentials(redact_secrets(value))
         redacted = _redact_xc_path_shapes(redacted)
+        redacted = _redact_schemeless_userinfo(redacted)
+        redacted = _redact_reencoded_urls(redacted, _redact_decoded_url_layer)
         for form in get_registered_sensitive_value_forms():
             if len(form) >= min_form_length:
                 redacted = redacted.replace(form, "***REDACTED***")
@@ -272,12 +277,14 @@ def redact_stored_credentials(value):
         from obfuscate import _MIN_LITERAL_SWEEP_LENGTH
 
         redacted = _redact_persistent_string(value, _MIN_LITERAL_SWEEP_LENGTH)
-        # A scheme-less Xtream Codes path (``host:port/series/<user>/<pass>/...``)
-        # is invisible to the URL rules, which need a scheme. Here only the
-        # credential pair is masked, so the host and file stay (SEC-9 S9-8).
-        # A token with a scheme was already handled by the URL rules and is
-        # left as it is.
-        redacted = _URL_TOKEN_RE.sub(_mask_schemeless_xc_pair, redacted)
+        # An Xtream Codes pair (``host:port/series/<user>/<pass>/...``) is
+        # masked here whatever follows it, with or without a scheme; the URL
+        # and log rules need a stream id after the pair. Only the pair is
+        # masked, so the host and file stay (SEC-9 S9-8,
+        # enhancedchannelmanager-f88y3.26). The same rule then runs inside a
+        # percent-encoded or JSON-escaped URL (review L1).
+        redacted = _redact_stored_xc_pairs(redacted)
+        redacted = _redact_reencoded_urls(redacted, _redact_stored_decoded_layer)
         return _redact_unregistered_credential_shapes(redacted)
     except Exception:  # noqa: BLE001 - fail closed, never return the raw text
         return "***REDACTED***"
@@ -541,15 +548,39 @@ def journal_url_origin(url):
 # with each segment bounded by the next ``/``.
 _URL_TOKEN_RE = re.compile(r"[^\s\"'<>]+")
 _XC_PAIR_RE = re.compile(
-    r"/(live|movie|series|timeshift)/[^/\s\"'<>]+/[^/\s\"'<>]+", re.IGNORECASE
+    r"/(live|movie|series|timeshift)/([^/\s\"'<>]+)/([^/\s\"'<>]+)", re.IGNORECASE
 )
 
 
-def _mask_schemeless_xc_pair(match) -> str:
+def _mask_stored_xc_pair_match(match) -> str:
+    if _pair_already_masked(match.group(2), match.group(3)):
+        return match.group(0)
+    return f"/{match.group(1)}/{REDACTION_SENTINEL}/{REDACTION_SENTINEL}"
+
+
+def _mask_stored_xc_pair(match) -> str:
+    """The stored-text Xtream Codes rule for one token.
+
+    A token with a scheme is matched from the first ``/`` after its authority
+    only, so a host named like a kind (``http://live/a/b``) is not a pair. A
+    pair the URL rules already blanked (``user``/``pass``) is left alone.
+    """
     token = match.group(0)
-    if "://" in token or "/" not in token:
+    if "/" not in token:
         return token
-    return _XC_PAIR_RE.sub(r"/\1/***REDACTED***/***REDACTED***", token, count=1)
+    head = ""
+    scheme_end = token.find("://")
+    if scheme_end != -1:
+        path_start = token.find("/", scheme_end + 3)
+        if path_start == -1:
+            return token
+        head, token = token[:path_start], token[path_start:]
+    return head + _XC_PAIR_RE.sub(_mask_stored_xc_pair_match, token, count=1)
+
+
+def _redact_stored_xc_pairs(text: str) -> str:
+    """Apply :func:`_mask_stored_xc_pair` to every token of ``text``."""
+    return _URL_TOKEN_RE.sub(_mask_stored_xc_pair, text)
 
 
 # Xtream Codes credential shapes on the log path (enhancedchannelmanager-f88y3.24,
@@ -559,9 +590,10 @@ def _mask_schemeless_xc_pair(match) -> str:
 # relative redirect target, a scheme-less ``host/live/...`` and a URL quoted
 # percent-encoded inside another URL's query are covered too.
 #
-# Linear by construction, like ``_mask_schemeless_xc_pair``: the text is split
-# into tokens first, each token is split once at a ``/`` or a once-encoded
-# ``%2F`` (a two-way alternation of fixed strings), one backward pass records
+# Linear by construction, like ``_mask_stored_xc_pair``: the text is split
+# into tokens first, each token is split once at a ``/``, a once-encoded
+# ``%2F`` or a JSON-escaped ``\/`` (an alternation of fixed strings, each
+# starting with a different character), one backward pass records
 # the next non-empty segment after each segment, and every other test is a set
 # lookup or a ``match`` on one segment with no nested repetition. Each segment
 # is visited once.
@@ -576,8 +608,14 @@ def _mask_schemeless_xc_pair(match) -> str:
 #   and the segment after the pair STARTS with a numeric id: ``123``,
 #   ``123.ts``, ``123-1.ts``, ``123.ts.tmp``, and a URL quoted in prose whose
 #   id is followed by ``:``, ``,``, ``.``, ``)`` or ``]`` (review S24-1).
-#   Anything after the id may follow (``/123/index.m3u8``). Without the id the
-#   pair is kept: ``/live/<a>/<b>`` alone is too common outside Xtream Codes.
+#   Anything after the id may follow (``/123/index.m3u8``). The pair is also
+#   masked when only separators follow it (``/live/<u>/<p>/``) or the segment
+#   after it is a media file name (``/live/<u>/<p>/name.ts``, ``.m3u8``,
+#   ``.mp4``, ``.mkv`` and the like; :data:`_XC_MEDIA_FILE_RE`)
+#   (enhancedchannelmanager-f88y3.26). Otherwise the pair is kept on the log
+#   path: ``/live/<a>/<b>`` and ``/live/<a>/<b>/<words>`` are too common outside
+#   Xtream Codes. The stored-text rule (:func:`_mask_stored_xc_pair`) masks
+#   those too.
 #   A ``?`` or ``#`` in the user or password ends the path, so the pair is kept;
 #   ``&`` is ordinary path data and is masked with the rest (S24-2).
 # * A password holding an encoded slash (``/live/<u>/PA%2FSS/123.ts``): when
@@ -597,11 +635,12 @@ def _mask_schemeless_xc_pair(match) -> str:
 #
 # Known limits, DEFAULTED (PO to review); each still falls to the
 # registered-value sweep when the credential belongs to a configured account:
-# a JSON-escaped ``\/`` separator; a double-encoded ``%252F``; the
+# a scheme-less double-encoded ``%252F`` path (a double-encoded URL with a
+# scheme is decoded by :func:`_redact_reencoded_urls`); the
 # scheme-less short form with no kind (``host:port/<user>/<pass>/123``); a
 # credential split by a quote or a space (the tokenizer ends there); and
 # Unicode slash look-alikes (``∕``, ``／``).
-_PATH_SEPARATOR_RE = re.compile(r"(/|%2[Ff])")
+_PATH_SEPARATOR_RE = re.compile(r"(/|%2[Ff]|\\/)")
 # A numeric id at the start of a segment: a run of digits, raw or
 # percent-encoded (``%31%32%33.ts``, review S24-6), then not a letter or digit
 # (``123_1.ts`` and ``123-1.ts`` are ids; ``123abc`` and ``1080p`` are not).
@@ -611,6 +650,11 @@ _PATH_SEPARATOR_RE = re.compile(r"(/|%2[Ff])")
 _XC_ID_PREFIX_RE = re.compile(r"(?:[0-9]|%3[0-9])+(?![A-Za-z0-9])")
 # Where a path ends inside a segment: the query or the fragment.
 _PATH_END_RE = re.compile(r"[?#]")
+# A media file name after an Xtream Codes pair: a fixed set of extensions at the
+# end of the segment (searched on the segment's path part only).
+_XC_MEDIA_FILE_RE = re.compile(
+    r"\.(?:ts|m3u8|mp4|mkv|avi|flv|mov|m4v|webm|mpd)\Z", re.IGNORECASE
+)
 _API_VERSION_RE = re.compile(r"[Vv][0-9]{1,4}")
 _XC_PAIR_EXTRA_KINDS = frozenset({"timeshift", "hls"})
 _M3U_TOKEN_EXCLUDED_PARENTS = frozenset({"api", "output"})
@@ -659,13 +703,20 @@ def _xc_pair_end(parts: list, following: list, kind_idx: int, pass_idx: int):
     """Locate the id after a stream-kind pair.
 
     Returns ``(last password segment index, id index)``, or ``None`` when no
-    id follows. The password normally ends at ``pass_idx``; it spans one
-    encoded slash under the conditions in the comment block above.
+    id follows. A media file name counts as the id, and when only separators
+    follow the pair the id index is ``pass_idx`` itself. The password normally
+    ends at ``pass_idx``; it spans one encoded slash under the conditions in
+    the comment block above.
     """
     id_idx = following[pass_idx]
     if id_idx is None:
+        # Only separators after the password (``/live/<u>/<p>/``).
+        if pass_idx + 1 < len(parts):
+            return pass_idx, pass_idx
         return None
-    if _is_xc_id_segment(parts[id_idx]):
+    if _is_xc_id_segment(parts[id_idx]) or _XC_MEDIA_FILE_RE.search(
+        _PATH_END_RE.split(parts[id_idx], 1)[0]
+    ):
         return pass_idx, id_idx
     after_idx = following[id_idx]
     if (
@@ -750,6 +801,196 @@ def _redact_xc_path_shapes(text: str) -> str:
     if not any(keyword in lowered for keyword in _XC_SHAPE_KEYWORDS):
         return text
     return _URL_TOKEN_RE.sub(_mask_xc_path_token, text)
+
+
+# Scheme-less ``user:pass@host`` (enhancedchannelmanager-f88y3.26). A URL with
+# a scheme loses its userinfo to the URL rules; without one, nothing saw it.
+#
+# The rule targets the credential shape, not every ``a:b@c`` (DEFAULTED, PO to
+# review): a user, a ``:``, a non-empty password, ``@``, then a host that looks
+# like a network host: a dotted name ending in a label that starts with a
+# letter, an IPv4 address, a bracketed IPv6 address, ``localhost``, or a
+# single-label name WITH a port (``dispatcharr:9191``), optionally with a port.
+# The user and password are replaced by the sentinel; the host and port stay.
+#
+# Trade-offs, each pinned in tests/unit/test_f88y3_26_url_credential_shapes.py:
+# * An e-mail address has no ``:`` before the ``@``, so ``bob@example.com`` is
+#   kept. A colon label in front of one (``mailto:``, ``email:``, ``contact:``,
+#   ``to:``...; :data:`_USERINFO_LABEL_WORDS`) is kept as well. A label is
+#   only skipped, not trusted: when another ``user:pass`` follows it
+#   (``to:alice:pw@host``), that pair is masked and the label kept.
+# * A user that is a two or three letter upper-case country or region code
+#   (``US:CNN@fubo.tv``, ``DE:ARD@zdf.de``: an IPTV channel name) is skipped
+#   the same way. Known limit: an account literally named like one
+#   (``AB:secret@host.tld``) is not masked by this rule; the registered-value
+#   sweep still covers a configured account. A capitalised category word
+#   (``Sports:ESPN@sky.com``) is NOT skipped: it cannot be told from
+#   ``Admin:SECRET1@host.tld``, so such a name is over-masked instead.
+# * A clock time (``10:30@venue.example``, ``9:05@club.example``), meaning one
+#   or two digits, ``:``, then one or two digits (optionally ``:<ss>``), is
+#   kept. A longer numeric pair (an Xtream Codes account such as
+#   ``123456:654321@host.tld``) is masked.
+# * A single-label host with no port (``a:b@myserver``) is kept: it cannot be
+#   told from ordinary text such as ``10:30@venue``. Known limit.
+# * Any other ``word:word@host.tld`` IS masked, even when it is not a
+#   credential (``Error:bob@example.com`` loses ``Error:bob``). Over-masking
+#   costs readability, never the shape of the line.
+#
+# The password may hold ``:`` and ``@``: the LAST ``@`` that is followed by a
+# host ends it, as in a URL authority.
+#
+# Linear by construction: a match can only START right after a delimiter (or
+# at the start of the text), the user and password classes exclude every
+# delimiter, so the delimiter-free runs that different start positions scan
+# do not overlap. Inside a run, backtracking over the password stops only at
+# an ``@``, and the host attempt from one ``@`` cannot pass the next ``@``.
+# Every host alternative has bounded repetition except the dotted labels,
+# which are unambiguous (a label cannot contain ``.``).
+_USERINFO_DELIMITERS = r"\s\"'<>/\\,;()\[\]{}=|`"
+_SCHEMELESS_USERINFO_RE = re.compile(
+    r"(?<![^" + _USERINFO_DELIMITERS + r"])"
+    r"(?P<user>[^" + _USERINFO_DELIMITERS + r":@]+)"
+    r":(?P<password>[^" + _USERINFO_DELIMITERS + r"]+)"
+    r"@(?P<host>"
+    r"\[[0-9A-Fa-f:.]{2,64}(?:%[A-Za-z0-9._~\-]{1,32})?\](?::[0-9]{1,5})?"
+    r"|[0-9]{1,3}(?:\.[0-9]{1,3}){3}(?::[0-9]{1,5})?"
+    r"|(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z][A-Za-z0-9-]{0,62}"
+    r"(?::[0-9]{1,5})?"
+    r"|[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?:[0-9]{1,5}"
+    r"|localhost"
+    r")(?![A-Za-z0-9_\-])"
+)
+_USERINFO_LABEL_WORDS = frozenset({
+    "mailto", "sip", "sips", "xmpp", "tel", "im", "email", "e-mail", "mail",
+    "to", "from", "cc", "bcc", "contact", "reply-to", "sender", "re", "fw", "fwd",
+})
+_COUNTRY_CODE_RE = re.compile(r"[A-Z]{2,3}")
+_CLOCK_HOUR_RE = re.compile(r"[0-9]{1,2}")
+_CLOCK_MINUTE_RE = re.compile(r"[0-9]{1,2}(?::[0-9]{1,2})?")
+
+
+def _userinfo_prefix_word(user: str) -> bool:
+    """A label word or a country code: text in front of a value, not a user."""
+    return user.lower() in _USERINFO_LABEL_WORDS or _COUNTRY_CODE_RE.fullmatch(user) is not None
+
+
+def _mask_schemeless_userinfo(match) -> str:
+    """Mask the user and password, skipping leading label words.
+
+    ``user:password`` is re-read from the left while the user is a label word
+    or a country code, so ``to:alice:pw@host`` masks ``alice:pw`` and keeps
+    ``to:``. Index-based, so a long chain of labels costs one pass.
+    """
+    text = match.group("user") + ":" + match.group("password")
+    start = 0
+    while True:
+        colon = text.find(":", start)
+        if colon == -1:
+            return match.group(0)
+        # The password is never sliced out: each user is read once, so the
+        # whole chain costs one pass over the text.
+        user = text[start:colon]
+        if colon + 1 == len(text):
+            return match.group(0)
+        if not user or "@" in user:
+            # Only reachable after a skipped label: the rest is the credential
+            # (review L-R2-1).
+            return text[:start] + REDACTION_SENTINEL + "@" + match.group("host")
+        if _CLOCK_HOUR_RE.fullmatch(user) and _CLOCK_MINUTE_RE.fullmatch(text, colon + 1):
+            return match.group(0)
+        if not _userinfo_prefix_word(user):
+            return text[:start] + REDACTION_SENTINEL + "@" + match.group("host")
+        start = colon + 1
+
+
+def _redact_schemeless_userinfo(text: str) -> str:
+    """Mask a scheme-less ``user:pass@host`` (see the comment block above)."""
+    if "@" not in text or ":" not in text:
+        return text
+    return _SCHEMELESS_USERINFO_RE.sub(_mask_schemeless_userinfo, text)
+
+
+# A URL quoted percent-encoded (``http%3A%2F%2Fu%3Ap%40host%2F``, typically
+# inside another URL's query) or JSON-escaped (``http:\/\/u:p@host\/``, as a
+# PHP provider writes it in a JSON body) is invisible to the URL rules, which
+# look for a literal ``://`` (enhancedchannelmanager-f88y3.26).
+#
+# DECODE, SCAN, RE-ENCODE (DEFAULTED): the span is decoded, the ordinary rules
+# run on the decoded text, and only when they changed something is the result
+# encoded again, so a clean span is returned byte-identical. Matching the
+# encoded forms directly would need a second copy of every URL rule. The
+# re-encoding follows the span's style rather than reproducing it exactly:
+# characters the original left raw stay raw, every other character is
+# percent-encoded (so a character the original happened to leave raw in one
+# place and encode in another comes back raw everywhere), and the sentinel's
+# ``*`` stays readable (``*`` is legal unencoded in a URL). A JSON-escaped span gets
+# its ``\/`` back. A double-encoded URL (``%253A%252F%252F``) is decoded one
+# level at a time, up to :data:`_REENCODED_URL_MAX_DEPTH` levels, and comes
+# back at its own level.
+#
+# The span is the scheme (bounded, as in ``obfuscate._URL_RE``), the encoded
+# ``://`` and the rest of the token; a percent-encoded span also ends at a raw
+# ``&``, which separates it from the next parameter of the URL around it.
+# Linear: one bounded scheme check per start position, then a greedy class
+# with nothing after it; spans do not overlap, and the depth is bounded.
+_REENCODED_URL_MAX_DEPTH = 2
+_ENCODED_SCHEME = r"[A-Za-z][A-Za-z0-9+.\-]{0,31}"
+_PERCENT_ENCODED_URL_RE = re.compile(
+    _ENCODED_SCHEME + r"%(?:25){0,2}3[Aa](?:%(?:25){0,2}2[Ff]|/){2}[^\s\"'<>&]*"
+)
+_JSON_ESCAPED_URL_RE = re.compile(_ENCODED_SCHEME + r":\\/\\/[^\s\"'<>]*")
+
+
+def _redact_decoded_url_layer(text: str) -> str:
+    """The URL rules of the persistent scrub, for a decoded span."""
+    import obfuscate
+
+    redacted = obfuscate.redact_text_url_credentials(text)
+    redacted = _redact_xc_path_shapes(redacted)
+    return _redact_schemeless_userinfo(redacted)
+
+
+def _redact_stored_decoded_layer(text: str) -> str:
+    """The stored-text URL rules, for a decoded span (review L1)."""
+    return _redact_stored_xc_pairs(_redact_decoded_url_layer(text))
+
+
+def _reencode_percent_span(span: str, redact, depth: int) -> str:
+    decoded = unquote(span, errors="surrogateescape")
+    if decoded == span:
+        return span
+    redacted = _redact_reencoded_urls(redact(decoded), redact, depth + 1)
+    if redacted == decoded:
+        return span
+    raw = "".join(sorted({c for c in span if c.isascii() and not c.isalnum() and c != "%"}))
+    return quote(redacted, safe="*" + raw, errors="surrogateescape")
+
+
+def _reencode_json_span(span: str, redact, depth: int) -> str:
+    decoded = span.replace("\\/", "/")
+    redacted = _redact_reencoded_urls(redact(decoded), redact, depth + 1)
+    if redacted == decoded:
+        return span
+    return redacted.replace("/", "\\/")
+
+
+def _redact_reencoded_urls(text: str, redact, depth: int = 0) -> str:
+    """Run ``redact`` on every percent-encoded or JSON-escaped URL in ``text``.
+
+    ``redact`` maps decoded text to scrubbed text. See the comment block
+    above for the decode-scan-re-encode policy. Idempotent when ``redact`` is.
+    """
+    if depth > _REENCODED_URL_MAX_DEPTH:
+        return text
+    if "%" in text:
+        text = _PERCENT_ENCODED_URL_RE.sub(
+            lambda match: _reencode_percent_span(match.group(0), redact, depth), text
+        )
+    if ":\\/\\/" in text:
+        text = _JSON_ESCAPED_URL_RE.sub(
+            lambda match: _reencode_json_span(match.group(0), redact, depth), text
+        )
+    return text
 
 
 def redact_exception(error: BaseException) -> str:

@@ -41,6 +41,11 @@ _DETAIL_XC_PATH_RE = re.compile(
 )
 # ``user:pass@host`` userinfo, with or without a leading ``//``.
 _DETAIL_USERINFO_RE = re.compile(r"(?://)?[^\s/@:\"'<>]+:[^\s/@\"'<>]+@[^\s\"'<>]+")
+# The same userinfo after ``redact_log_diagnostic`` has already masked it
+# (``***REDACTED***@host/...``, enhancedchannelmanager-f88y3.26): the rest of
+# the URL is still dropped, as for an unmasked one. A fixed literal, then one
+# greedy class with nothing after it: linear.
+_DETAIL_MASKED_USERINFO_RE = re.compile(r"(?://)?\*\*\*REDACTED\*\*\*@[^\s\"'<>]+")
 # Scheme-less provider URLs (``host/get.php?username=...``) escape the URL rule.
 # ``redact_log_diagnostic`` masks ``password=`` and ``token=`` but treats a
 # username as an identity, and has no bare ``key=``, so the provider query keys
@@ -173,6 +178,7 @@ def _scrub_upstream_text(
     text = _DETAIL_URL_RE.sub("[URL omitted]", text)
     text = _DETAIL_XC_PATH_RE.sub("[URL omitted]", text)
     text = _DETAIL_USERINFO_RE.sub("[URL omitted]", text)
+    text = _DETAIL_MASKED_USERINFO_RE.sub("[URL omitted]", text)
     text = _DETAIL_QUERY_CREDENTIAL_RE.sub(r"\1=***REDACTED***", text)
     if collapse_whitespace:
         text = " ".join(text.split())
