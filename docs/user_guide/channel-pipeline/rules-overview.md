@@ -70,11 +70,12 @@ global priority order correctly for rules hidden by the filter. Clear the
 search box and any active filter first, then drag.
 
 **Active date window.** Below the description, an optional **Start date** and
-**End date** limit when a rule runs, for example to a sports season. Both
-dates are inclusive, and they are whole days in the timezone set under
-**Settings → General → Timezone** (UTC if none is set). The field's label
-names that timezone, for example *Active date window (optional,
-America/Chicago)*. Outside its window an enabled rule shows **Inactive** in
+**End date** limit when a rule runs, for example to a sports season. The
+dates are inclusive calendar days in the timezone set under **Settings →
+General → Timezone** (UTC if none is set). The field's label names that
+timezone as Settings lists it, for example *Active date window (optional,
+US: Central Time (CT))*; a timezone set through the API that the Settings
+list does not include is shown by its IANA name. Outside its window an enabled rule shows **Inactive** in
 the Rules table, no run includes it, and **Run selected** refuses it. The
 status changes at midnight in that timezone. Letting a window expire stops
 future runs; it does not undo changes the rule already made.

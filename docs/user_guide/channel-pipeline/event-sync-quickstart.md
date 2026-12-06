@@ -35,9 +35,9 @@ link for depth.
    ![Create Event Sync Rule wizard on the Scope step, showing Basic Information fields and the live "WHAT THIS RULE WILL DO" / Preview panel](../../images/user_guide/channel-pipeline/2-event-sync-scope-step.png)
 
    The Scope step also has an optional **Active date window** (start and end
-   date). The dates are whole days in the timezone set under **Settings →
-   General → Timezone**, or UTC if none is set; the field's label names the
-   timezone in use. Leave both blank for a rule that is always active. If the
+   date). The dates are inclusive calendar days in the timezone set under
+   **Settings → General → Timezone**, or UTC if none is set; the field's
+   label names the timezone in use, for example *US: Central Time (CT)*. Leave both blank for a rule that is always active. If the
    end date is before the start date, both fields are flagged as invalid with
    a message, and Save returns you to the **End date** field on this step from
    any other step. The **Review** step lists the window as **Active window**,
