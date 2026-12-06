@@ -192,6 +192,56 @@ describe('RestoreCompleteSummary — expandable reasons', () => {
     expect(within(details).queryByText('logo_source_unavailable')).not.toBeInTheDocument();
   });
 
+  it('names the channels that used a source-unavailable logo (bead 260mc)', () => {
+    const report = appliedReport({
+      logos_source_unavailable: 2,
+      categories: [
+        category({
+          entity_type: 'logo',
+          skipped: 2,
+          skip_details: [
+            {
+              reason: 'logo_source_unavailable',
+              label: 'Besiktas v Celtic',
+              channels: [
+                { channel_id: 505, name: 'UEFA 1' },
+                { channel_id: null, name: 'UEFA 2' },
+              ],
+            },
+            { reason: 'logo_source_unavailable', label: 'Unused', channels: [] },
+          ],
+        }),
+      ],
+    });
+    render(<RestoreCompleteSummary report={report} />);
+    const row = screen.getByTestId('rcs-category-logo');
+    fireEvent.click(within(row).getByTestId('rcs-skip-toggle'));
+    const channels = within(row).getAllByTestId('rcs-skip-channels');
+    // Only the row with channels names them.
+    expect(channels).toHaveLength(1);
+    expect(channels[0]).toHaveTextContent('Used by: UEFA 1, UEFA 2');
+  });
+
+  it('summarises a long channel list on a skip row (bead 260mc)', () => {
+    const channels = Array.from({ length: 8 }, (_, i) => ({ name: `Ch ${i + 1}` }));
+    const report = appliedReport({
+      logos_source_unavailable: 1,
+      categories: [
+        category({
+          entity_type: 'logo',
+          skipped: 1,
+          skip_details: [{ reason: 'logo_source_unavailable', label: 'Many', channels }],
+        }),
+      ],
+    });
+    render(<RestoreCompleteSummary report={report} />);
+    const row = screen.getByTestId('rcs-category-logo');
+    fireEvent.click(within(row).getByTestId('rcs-skip-toggle'));
+    expect(within(row).getByTestId('rcs-skip-channels')).toHaveTextContent(
+      'Used by: Ch 1, Ch 2, Ch 3, Ch 4, Ch 5 and 3 more',
+    );
+  });
+
   it('notes logos treated as new because their match was ambiguous (bead 5j4sd)', () => {
     const logoCategory = category({ entity_type: 'logo', created: 2, would_create: 2 });
     const { unmount } = render(

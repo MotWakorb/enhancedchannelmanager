@@ -183,7 +183,7 @@ async def test_late_operator_sibling_is_not_overwritten_or_cleaned(
             sibling.symlink_to(victim)
         else:
             sibling.write_bytes(b"operator bytes")
-        return [], [], {}, 0
+        return [], [], {}, []
 
     monkeypatch.setattr(backup, "_gather_dispatcharr_logo_payloads", plant)
     with pytest.raises(FileExistsError):

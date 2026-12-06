@@ -34,6 +34,7 @@
 import { useState } from 'react';
 import type {
   EntityCategoryReport,
+  LogoMissChannel,
   RestoreEntityType,
   RestoreFailureReason,
   RestoreReport,
@@ -195,6 +196,19 @@ function logoAmbiguityNote(report: RestoreReport, mode: RestoreSummaryMode): str
     : `${count} logo(s) were not matched to an existing logo: several share their name or filename, so they were treated as new.`;
 }
 
+/** How many channel names a skip row lists before summarising the rest. */
+const SKIP_CHANNEL_NAME_LIMIT = 5;
+
+/**
+ * "Used by: A, B and 3 more" for a skip row that names its channels (bead
+ * 260mc: a source-unavailable logo). Names only; ids are never shown here.
+ */
+function skipChannelsText(channels: LogoMissChannel[]): string {
+  const names = channels.slice(0, SKIP_CHANNEL_NAME_LIMIT).map((c) => c.name);
+  const rest = channels.length - names.length;
+  return rest > 0 ? `Used by: ${names.join(', ')} and ${rest} more` : `Used by: ${names.join(', ')}`;
+}
+
 function CategoryRow({
   category,
   mode,
@@ -271,6 +285,11 @@ function CategoryRow({
                 <li key={`${d.label}-${i}`} className="rcs-detail-item">
                   <span className="badge badge-warning badge-sm">{SKIP_REASON_LABELS[d.reason]}</span>
                   <span className="rcs-detail-label">{d.label}</span>
+                  {d.channels && d.channels.length > 0 && (
+                    <span className="rcs-detail-message" data-testid="rcs-skip-channels">
+                      {skipChannelsText(d.channels)}
+                    </span>
+                  )}
                 </li>
               ))}
             </ul>

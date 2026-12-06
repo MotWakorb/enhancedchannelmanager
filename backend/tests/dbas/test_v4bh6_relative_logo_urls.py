@@ -95,6 +95,12 @@ _REMOTE = {"id": 21, "name": "ESPN", "url": "https://cdn.example.com/espn.png"}
         ("/media/logos/x.png", LOGO_SOURCE_UNSERVEABLE),
         ("//cdn.example/x.png", LOGO_SOURCE_UNSERVEABLE),
         ("file:///data/logos/x.png", LOGO_SOURCE_UNSERVEABLE),
+        # Bead …-260mc L4: the edges the review asked to pin.
+        ("  https://x/y.png", LOGO_SOURCE_REMOTE),  # leading blanks are trimmed
+        ("Http://x", LOGO_SOURCE_REMOTE),  # the scheme is case-insensitive
+        ("data:image/png;base64,iVBORw0KGgo=", LOGO_SOURCE_UNSERVEABLE),  # not /data
+        ("C:\\logos\\x.png", LOGO_SOURCE_UNSERVEABLE),  # a Windows path
+        ("/data/logos/x.png?v=2#f", LOGO_SOURCE_HOSTED),  # query on a /data url
         # No usable URL at all is NOT a relative path. It keeps the pre-existing
         # treatment (bytes required, a failed fetch is a counted miss): this
         # bead only reclassifies the one shape it has evidence about.
@@ -128,8 +134,10 @@ async def test_backup_of_only_relative_url_logos_is_not_degraded(tmp_path):
     assert "logos" not in art.degraded_categories
     assert art.unarchived_logo_bytes == 0
     assert art.logos_source_unavailable == 2
-    # Never fetched: the cache endpoint can only 404 for this shape.
-    clients[0].fetch_logo_image.assert_not_awaited()
+    # Asked for once each through the same id-keyed endpoint (bead …-260mc
+    # L1); Dispatcharr declined, so they are source unavailable, not misses.
+    fetched = sorted(call.args[0] for call in clients[0].fetch_logo_image.await_args_list)
+    assert fetched == [193, 194]
 
     # Still INVENTORIED: the rows travel as metadata so restore can name them.
     with zipfile.ZipFile(art.zip_path) as zf:
@@ -152,7 +160,8 @@ async def test_a_failed_data_logo_fetch_still_degrades_beside_relative_ones(tmp_
     assert art.unarchived_logo_bytes == 1
     assert art.logos_source_unavailable == 2
     fetched = [call.args[0] for call in clients[0].fetch_logo_image.await_args_list]
-    assert fetched == [13]
+    # The hosted logo first, then the unserveable ones (bead …-260mc L1).
+    assert fetched == [13, 193, 194]
 
 
 @pytest.mark.asyncio

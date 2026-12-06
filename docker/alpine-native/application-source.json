@@ -918,7 +918,7 @@
     {
       "executable": false,
       "path": "backend/dbas/importers/logos.py",
-      "sha256": "4d036c56ff9f49676a6ce00c58aa9b5fc54651d543a47be6b57c30d3bfb5bc97",
+      "sha256": "38592b2e17cbd763c908482e86c19435253ce8207a0d3373be7bc8b1c74755ed",
       "type": "file"
     },
     {
@@ -960,7 +960,7 @@
     {
       "executable": false,
       "path": "backend/dbas/restore_contracts.py",
-      "sha256": "2e6fb0dc9a0ecd854ed4a2d67bc35598adc68d10ac228677e994593f4b13a7cc",
+      "sha256": "a7d57242b60e929888e320acf4148e67ad8dc4ac0906b2d2fb08cb61539c3cca",
       "type": "file"
     },
     {
@@ -990,7 +990,7 @@
     {
       "executable": false,
       "path": "backend/dispatcharr_client.py",
-      "sha256": "2cb8657f24d97fe63a256a82243078e56567d94fa393ded480c2fa886c6b9866",
+      "sha256": "d2f733fabeb137eac383f9b64cb8f920269eb5884873c08d7ec8ca2fcebdeca1",
       "type": "file"
     },
     {
@@ -1092,7 +1092,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "83b9c9988cbf786d819f5a0b2e9807130a439082fda7787ea14ae6305f99989b",
+      "sha256": "5125bf1842e31796425380b1de923639f3832745aba178a30ea177aafb02bf9d",
       "type": "file"
     },
     {
@@ -1242,7 +1242,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "10d09fa6129932f10f221e727b77cea485bf68b752287d26f79b509d710735a0",
+      "sha256": "113773a7c0bb23696cf3f521a504e0b76cdeddf441ed83d2e0c380e6cf5f57fe",
       "type": "file"
     },
     {
@@ -1728,7 +1728,7 @@
     {
       "executable": false,
       "path": "backend/tasks/dbas_sync_engine.py",
-      "sha256": "27889597d1b4c61c4bcaba71518e238aecb0eec8b328c8e96828d3488118666f",
+      "sha256": "0cc23250f15562c3c28d2705a8858557e93f38c4099becf0a153d39e73338f01",
       "type": "file"
     },
     {
@@ -1956,7 +1956,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "7c304434fd7cd7e5c5d9bb05b0938c887a292e792e9a44c4e2986ae92e531ff0",
+      "sha256": "8731e3e7a6dbd37a978e015787866bbfd3422074eb9864d9f526579e10d8f625",
       "type": "file"
     },
     {
@@ -3228,13 +3228,13 @@
     {
       "executable": false,
       "path": "frontend/src/components/RestoreCompleteSummary.test.tsx",
-      "sha256": "27111884aac3241b395a0278f61795a339f4f98efc5858edaeddf51ed2e3ab75",
+      "sha256": "c35d9928c46a7835151f0e3f96291ba8378cfa8312bec4436c057f06800a6c88",
       "type": "file"
     },
     {
       "executable": false,
       "path": "frontend/src/components/RestoreCompleteSummary.tsx",
-      "sha256": "7f1292fa782293892c7e25aa4b1f7b17c2d054f89b3fcedb61b44164009b9361",
+      "sha256": "8ef89c050046178e41ceece40d3bcfd13241ead61e0b0e69c06606eeeb525634",
       "type": "file"
     },
     {
@@ -5826,7 +5826,7 @@
     {
       "executable": false,
       "path": "frontend/src/services/api.ts",
-      "sha256": "f3c1dd90677968c6998bae0680145d45a0f0db46d24bd2fa11d10364a967dfa0",
+      "sha256": "6bade06aeb49c54cb41a7f7645ca203b1e4605ca1e0ef6f4afb3b54ade4614c8",
       "type": "file"
     },
     {
@@ -9562,5 +9562,29 @@
     "previous_manifest_sha256": "239791415de54ada5a63b560c6ed5b57200ee872f367f5864236783cd76cf761",
     "scope": "The Dispatcharr client recovers connection-pool slots that cancelled requests would otherwise strand, and builds a fresh pool to self-heal after repeated pool timeouts. Rolling back a no-snapshot Channel Pipeline run that merged streams now restores the logo, TVG-ID, EPG and stream profile the run set, warns before confirming which later changes the rollback will overwrite through a read-only preview (also available as an MCP tool), lists overwritten and unrestorable fields in a persistent result, and skips only the fields that cannot be restored. No migration. Changed and added inventoried files are listed explicitly; backend/tests is not inventoried.",
     "version": "0.18.2-0162"
+  },
+  "dbas_logo_hygiene_update": {
+    "added_files": [],
+    "base_commit": "304f76208cc3d75a33eba5647052998bee731a98",
+    "beads": [
+      "enhancedchannelmanager-260mc",
+      "enhancedchannelmanager-8if3b",
+      "enhancedchannelmanager-z3ggk"
+    ],
+    "changed_files": {
+      "backend/dbas/importers/logos.py": "4d036c56ff9f49676a6ce00c58aa9b5fc54651d543a47be6b57c30d3bfb5bc97",
+      "backend/dbas/restore_contracts.py": "2e6fb0dc9a0ecd854ed4a2d67bc35598adc68d10ac228677e994593f4b13a7cc",
+      "backend/dispatcharr_client.py": "2cb8657f24d97fe63a256a82243078e56567d94fa393ded480c2fa886c6b9866",
+      "backend/main.py": "83b9c9988cbf786d819f5a0b2e9807130a439082fda7787ea14ae6305f99989b",
+      "backend/routers/backup.py": "10d09fa6129932f10f221e727b77cea485bf68b752287d26f79b509d710735a0",
+      "backend/tasks/dbas_sync_engine.py": "27889597d1b4c61c4bcaba71518e238aecb0eec8b328c8e96828d3488118666f",
+      "frontend/package.json": "7c304434fd7cd7e5c5d9bb05b0938c887a292e792e9a44c4e2986ae92e531ff0",
+      "frontend/src/components/RestoreCompleteSummary.test.tsx": "27111884aac3241b395a0278f61795a339f4f98efc5858edaeddf51ed2e3ab75",
+      "frontend/src/components/RestoreCompleteSummary.tsx": "7f1292fa782293892c7e25aa4b1f7b17c2d054f89b3fcedb61b44164009b9361",
+      "frontend/src/services/api.ts": "f3c1dd90677968c6998bae0680145d45a0f0db46d24bd2fa11d10364a967dfa0"
+    },
+    "previous_manifest_sha256": "a964870827b5d92fc7202a5effe1e43025916c20f6099695d3240296a469cb45",
+    "scope": "DBAS backup logo handling is more accurate. A /data logo whose image Dispatcharr cannot return is no longer counted as a miss when the backup already stored the same image from ECM's own logo folder. A logo whose address Dispatcharr is not expected to serve is now requested from Dispatcharr and stored if an image comes back, and is counted as source-unavailable only when none does. Each Source logo unavailable row on the restore and sync summary lists the channels that used the logo. A query or fragment in a logo address is ignored, and web or relative provider addresses are percent-decoded, when linking a file in ECM's own logo folder; Dispatcharr /data addresses are never decoded. Restore and sync compare filenames the same way, and a cross-instance sync reports how many logo-folder files it could not link to a single logo. No migration. Changed and added inventoried files are listed explicitly; backend/tests is not inventoried.",
+    "version": "0.18.2-0163"
   }
 }

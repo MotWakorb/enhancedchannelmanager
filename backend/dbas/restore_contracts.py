@@ -429,6 +429,16 @@ class SkipDetail(BaseModel):
         default=None,
         description="The entity's id in the export archive, when known.",
     )
+    # Bead …-260mc L2: a LOGO_SOURCE_UNAVAILABLE row names the channels that
+    # used the logo, the same drill-down a logo miss carries. A NEW channel is
+    # created without a logo; a channel that already existed on the destination
+    # keeps the logo it had, so without this list nothing told the operator
+    # which channels the source showed with no image. Empty for every other
+    # skip reason. ADDITIVE — older reports simply lack it.
+    channels: "list[LogoMissChannel]" = Field(
+        default_factory=list,
+        description="Channels that used this logo (LOGO_SOURCE_UNAVAILABLE rows only).",
+    )
 
 
 class FailureDetail(BaseModel):
@@ -463,6 +473,10 @@ class LogoMissChannel(BaseModel):
         description="Destination Dispatcharr channel id, when known. Never a provisional dry-run id.",
     )
     name: str = Field(description="Operator-facing channel name — never a secret.")
+
+
+# SkipDetail names LogoMissChannel before it is defined.
+SkipDetail.model_rebuild()
 
 
 class LogoMissDetail(BaseModel):
@@ -1634,6 +1648,7 @@ class RestoreReport(BaseModel):
         label: str,
         source_export_id: int | None,
         is_dry_run: bool,
+        channels: "list[LogoMissChannel] | None" = None,
     ) -> None:
         """Record ONE logo the source could not serve (bead …-v4bh6, GH #1061).
 
@@ -1648,6 +1663,8 @@ class RestoreReport(BaseModel):
             label: Operator-facing logo name. Never the url (a path is a leak class).
             source_export_id: The archive logo id, if any.
             is_dry_run: Whether this is a preview (counts ``would_skip``).
+            channels: The channels that used the logo (bead …-260mc L2), the
+                same rows a logo miss's drill-down carries.
         """
         cat = self.category(EntityType.LOGO)
         if is_dry_run:
@@ -1659,6 +1676,7 @@ class RestoreReport(BaseModel):
                 reason=SkipReason.LOGO_SOURCE_UNAVAILABLE,
                 label=label,
                 source_export_id=source_export_id,
+                channels=list(channels or []),
             )
         )
         self.logos_source_unavailable += 1
