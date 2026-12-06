@@ -4,7 +4,8 @@ The preview's FFmpeg input gets the same per-protocol I/O timeout as the
 stream probes (``security.stream_outbound.input_io_timeout``, beads g0zj1 and
 3b5t2): ``-timeout`` for the HTTP relay and UDP, ``-rw_timeout`` for RTMP
 (never ``-timeout``, which makes RTMP listen), and ``timeout=`` as the last
-URL query parameter for RTP and, besides its option, for UDP (bead ooi0n). The value matches the relay's own upstream read timeout
+URL query parameter for RTP and, besides its option, for UDP (bead ooi0n).
+The value matches the relay's own upstream read timeout
 (``PREVIEW_TIMEOUT.read``). The decoder's idle bound is tested in
 ``test_preview_startup.py``.
 

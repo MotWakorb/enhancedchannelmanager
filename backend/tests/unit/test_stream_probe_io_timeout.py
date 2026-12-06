@@ -115,6 +115,8 @@ def test_other_inputs_use_the_generic_io_timeout(argument):
         ),
         ("rtp://239.0.0.1:5000?time%6Fut=0", "rtp://239.0.0.1:5000?time%6Fut=0&timeout=15000000"),
         ("rtp://239.0.0.1:5000?a=%3F%26&b", "rtp://239.0.0.1:5000?a=%3F%26&b&timeout=15000000"),
+        # A query ending in "&": FFmpeg skips the empty key between the two.
+        ("rtp://h:5000?a=1&", "rtp://h:5000?a=1&&timeout=15000000"),
     ],
 )
 def test_rtp_input_carries_the_timeout_as_the_last_query_parameter(url, expected):
@@ -171,6 +173,8 @@ def test_rtp_or_udp_input_with_a_fragment_is_refused(url):
         ),
         ("udp://239.0.0.1:1234?time%6Fut=0", "udp://239.0.0.1:1234?time%6Fut=0&timeout=15000000"),
         ("udp://239.0.0.1:1234?a=%3F%26&b", "udp://239.0.0.1:1234?a=%3F%26&b&timeout=15000000"),
+        # A query ending in "&": FFmpeg skips the empty key between the two.
+        ("udp://h:1234?a=1&", "udp://h:1234?a=1&&timeout=15000000"),
     ],
 )
 def test_udp_input_keeps_its_option_and_carries_the_timeout_as_the_last_query_parameter(
