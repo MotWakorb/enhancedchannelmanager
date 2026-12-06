@@ -75,3 +75,10 @@ def test_backend_ci_uses_harness_root_and_bounded_timeout():
     pytest_step = next(step for step in backend["steps"] if step.get("id") == "pytest")
     assert pytest_step["env"]["ECM_TEST_CONFIG_ROOT"] == "${{ runner.temp }}"
     assert "CONFIG_DIR" not in pytest_step["env"]
+    # Parallel workers each write a .coverage.* file when they finish, while
+    # the others still run tests. Inside backend/ those files entered the
+    # application-source inventory test_verify_alpine_application_source walks
+    # (enhancedchannelmanager-wf6dq.3), so the data file stays outside the
+    # checkout whenever the step runs workers.
+    if "--numprocesses" in pytest_step["run"] or " -n " in pytest_step["run"]:
+        assert pytest_step["env"]["COVERAGE_FILE"].startswith("${{ runner.temp }}/")
