@@ -2275,7 +2275,7 @@ describe('EventSyncRuleEditor', () => {
       };
       render(<EventSyncRuleEditor rule={rule} onSave={onSave} onCancel={vi.fn()} />);
 
-      expect(screen.getByText('Active date window (optional, UTC)')).toBeInTheDocument();
+      expect(screen.getByText('Active date window (optional), in UTC')).toBeInTheDocument();
       expect(screen.getByText(/Dates are inclusive calendar days in UTC\. To use your local days, choose a timezone in Settings → General → Timezone\./)).toBeInTheDocument();
       expect(screen.getByText(/does not undo prior changes/)).toBeInTheDocument();
       expect(screen.getByLabelText('Start date')).toHaveValue('2026-09-01');
@@ -2369,13 +2369,13 @@ describe('EventSyncRuleEditor', () => {
         await goToStep(user, 4);
         const review = within(screen.getByTestId('event-sync-review'));
         const term = review.getByText('Active window');
-        expect(term.closest('.event-sync-review-row')).toHaveTextContent('2026-09-01 to 2026-09-30 (UTC)');
+        expect(term.closest('.event-sync-review-row')).toHaveTextContent('2026-09-01 to 2026-09-30, in UTC');
       });
 
       it.each([
         ['', '', /always active/i],
-        ['2026-09-01', '', /from 2026-09-01 \(UTC\), no end date/i],
-        ['', '2026-09-30', /until 2026-09-30 \(UTC\), no start date/i],
+        ['2026-09-01', '', /from 2026-09-01 in UTC, no end date/i],
+        ['', '2026-09-30', /until 2026-09-30 in UTC, no start date/i],
       ])('the Review step words an open window (%s / %s)', async (from, until, expected) => {
         const { user } = await renderWithWindow(from, until);
         await goToStep(user, 4);
@@ -2384,9 +2384,9 @@ describe('EventSyncRuleEditor', () => {
       });
 
       it.each([
-        ['2026-09-01', '2026-09-30', '2026-09-01 to 2026-09-30 (US: Central Time (CT))'],
-        ['2026-09-01', '', 'From 2026-09-01 (US: Central Time (CT)), no end date'],
-        ['', '2026-09-30', 'Until 2026-09-30 (US: Central Time (CT)), no start date'],
+        ['2026-09-01', '2026-09-30', '2026-09-01 to 2026-09-30, in US: Central Time (CT)'],
+        ['2026-09-01', '', 'From 2026-09-01 in US: Central Time (CT), no end date'],
+        ['', '2026-09-30', 'Until 2026-09-30 in US: Central Time (CT), no start date'],
       ])('oo2mx: the Review step names the configured zone (%s / %s)', async (from, until, expected) => {
         seedGroups();
         stubGroupSettings({ 1: true, 2: false });
@@ -2396,7 +2396,7 @@ describe('EventSyncRuleEditor', () => {
           <EventSyncRuleEditor rule={rule} onSave={vi.fn()} onCancel={vi.fn()} userTimezone="America/Chicago" />,
         );
 
-        expect(screen.getByText('Active date window (optional, US: Central Time (CT))')).toBeInTheDocument();
+        expect(screen.getByText('Active date window (optional), in US: Central Time (CT)')).toBeInTheDocument();
         expect(screen.getByText(
           /^Dates are inclusive calendar days in US: Central Time \(CT\), the timezone set in Settings → General → Timezone\. Blank dates/,
         )).toBeInTheDocument();
@@ -2412,12 +2412,12 @@ describe('EventSyncRuleEditor', () => {
         const user = userEvent.setup();
         render(<EventSyncRuleEditor rule={rule} onSave={vi.fn()} onCancel={vi.fn()} userTimezone="Not/AZone" />);
 
-        expect(screen.getByText('Active date window (optional, UTC)')).toBeInTheDocument();
+        expect(screen.getByText('Active date window (optional), in UTC')).toBeInTheDocument();
         expect(screen.getByText(/^Dates are inclusive calendar days in UTC\. To use your local days/)).toBeInTheDocument();
         await goToStep(user, 4);
         const review = within(screen.getByTestId('event-sync-review'));
         expect(review.getByText('Active window').closest('.event-sync-review-row'))
-          .toHaveTextContent('2026-09-01 to 2026-09-30 (UTC)');
+          .toHaveTextContent('2026-09-01 to 2026-09-30, in UTC');
       });
 
       it('the Review step flags an invalid window and its jump-back goes to Step 1', async () => {

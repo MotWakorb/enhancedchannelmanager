@@ -2559,11 +2559,12 @@ export function SettingsTab({ onSaved, onThemeChange, channelProfiles = [], onPr
 
         <div className="form-group-vertical">
           <label htmlFor="userTimezone">Timezone</label>
-          <span className="form-description">
+          <span className="form-description" id="userTimezone-description">
             Timezone for daily bandwidth statistics, scheduled probe times, and Channel Pipeline and Event Sync rule date windows. "Today" rolls over at midnight in this timezone.
             {!isAdminUser && ' Only an administrator can change the timezone.'}
           </span>
           <CustomSelect
+            id="userTimezone"
             value={userTimezone}
             onChange={(val) => setUserTimezone(val)}
             className="timezone-select"
@@ -2571,6 +2572,8 @@ export function SettingsTab({ onSaved, onThemeChange, channelProfiles = [], onPr
             searchPlaceholder="Search timezones..."
             options={[...USER_TIMEZONE_OPTIONS]}
             disabled={!isAdminUser}
+            focusableWhenDisabled
+            ariaDescribedBy="userTimezone-description"
           />
         </div>
       </div>

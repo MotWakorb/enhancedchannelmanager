@@ -73,8 +73,8 @@ search box and any active filter first, then drag.
 **End date** limit when a rule runs, for example to a sports season. The
 dates are inclusive calendar days in the timezone set under **Settings →
 General → Timezone** (UTC if none is set). The field's label names that
-timezone as Settings lists it, for example *Active date window (optional,
-US: Central Time (CT))*; a timezone set through the API that the Settings
+timezone as Settings lists it, for example *Active date window (optional),
+in US: Central Time (CT)*; a timezone set through the API that the Settings
 list does not include is shown by its IANA name. Outside its window an enabled rule shows **Inactive** in
 the Rules table, no run includes it, and **Run selected** refuses it. The
 status changes at midnight in that timezone. Letting a window expire stops

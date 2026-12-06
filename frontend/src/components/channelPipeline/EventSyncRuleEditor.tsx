@@ -1405,7 +1405,7 @@ export function EventSyncRuleEditor({
                   <span>Enabled</span>
                 </label>
                 <fieldset className="rule-active-window">
-                  <legend>Active date window (optional, {windowZone})</legend>
+                  <legend>Active date window (optional), in {windowZone}</legend>
                   <div className="rule-active-window-fields">
                     <div className="form-group">
                       <label htmlFor={`${id}-active-from`}>Start date</label>
@@ -2485,11 +2485,11 @@ export function EventSyncRuleEditor({
                     {dateWindowError ? (
                       <span className="event-sync-review-warn">{dateWindowError}</span>
                     ) : activeFrom && activeUntil ? (
-                      `${activeFrom} to ${activeUntil} (${windowZone})`
+                      `${activeFrom} to ${activeUntil}, in ${windowZone}`
                     ) : activeFrom ? (
-                      `From ${activeFrom} (${windowZone}), no end date`
+                      `From ${activeFrom} in ${windowZone}, no end date`
                     ) : activeUntil ? (
-                      `Until ${activeUntil} (${windowZone}), no start date`
+                      `Until ${activeUntil} in ${windowZone}, no start date`
                     ) : (
                       'Always active (no date limits)'
                     )}

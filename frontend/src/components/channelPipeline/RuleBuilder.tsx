@@ -718,7 +718,7 @@ export function RuleBuilder({
         {stopOnFirstMatch && <> <strong>Stops after the first matching rule.</strong></>}
         {runOnRefresh && <> Runs automatically after each M3U refresh.</>}
         {(activeFrom || activeUntil) && (
-          <> Active {activeFrom ? `from ${activeFrom}` : 'immediately'} through {activeUntil || 'no end date'} ({windowZone}).</>
+          <> Active {activeFrom ? `from ${activeFrom}` : 'immediately'} through {activeUntil || 'no end date'}, in {windowZone}.</>
         )}
       </>
     );
@@ -785,7 +785,7 @@ export function RuleBuilder({
             />
           </div>
           <fieldset className="rule-active-window">
-            <legend>Active date window (optional, {windowZone})</legend>
+            <legend>Active date window (optional), in {windowZone}</legend>
             <div className="rule-active-window-fields">
               <div className="form-field">
                 <label htmlFor={`${id}-active-from`}>Start date</label>

@@ -662,7 +662,7 @@ describe('ChannelPipelineTab', () => {
         await user.click(screen.getByRole('button', { name: /create rule/i }));
         await user.click(await screen.findByRole('button', { name: kind }));
 
-        expect(await screen.findByText('Active date window (optional, US: Central Time (CT))'))
+        expect(await screen.findByText('Active date window (optional), in US: Central Time (CT)'))
           .toBeInTheDocument();
       });
     });

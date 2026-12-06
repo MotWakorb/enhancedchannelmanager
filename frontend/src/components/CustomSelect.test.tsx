@@ -149,3 +149,51 @@ describe('CustomSelect — viewport placement', () => {
     expect(trigger).toHaveFocus();
   });
 });
+
+// Bead oo2mx: an admin-only select stays reachable so its explanation is heard.
+describe('CustomSelect — description and focusable disabled state', () => {
+  const OPTIONS: SelectOption[] = [
+    { value: 'a', label: 'Alpha' },
+    { value: 'b', label: 'Beta' },
+  ];
+
+  it('names the trigger from a <label htmlFor> and describes it with ariaDescribedBy', () => {
+    render(
+      <>
+        <label htmlFor="pick">Picker</label>
+        <span id="pick-help">Pick one letter.</span>
+        <CustomSelect id="pick" value="a" onChange={vi.fn()} options={OPTIONS} ariaDescribedBy="pick-help" />
+      </>,
+    );
+    const trigger = screen.getByRole('button', { name: 'Picker' });
+    expect(trigger).toHaveAccessibleDescription('Pick one letter.');
+  });
+
+  it('keeps the native disabled attribute by default', () => {
+    render(<CustomSelect value="a" onChange={vi.fn()} options={OPTIONS} disabled ariaLabel="Picker" />);
+    expect(screen.getByRole('button', { name: 'Picker' })).toBeDisabled();
+  });
+
+  it('with focusableWhenDisabled, stays in the tab order but cannot be opened or changed', async () => {
+    const user = userEvent.setup();
+    const onChange = vi.fn();
+    render(
+      <CustomSelect value="a" onChange={onChange} options={OPTIONS} disabled focusableWhenDisabled ariaLabel="Picker" />,
+    );
+    const trigger = screen.getByRole('button', { name: 'Picker' });
+    expect(trigger).not.toHaveAttribute('disabled');
+    expect(trigger).toHaveAttribute('aria-disabled', 'true');
+
+    await user.tab();
+    expect(trigger).toHaveFocus();
+    await user.keyboard('{Enter}');
+    fireEventClick(trigger);
+    expect(trigger).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
+    expect(onChange).not.toHaveBeenCalled();
+  });
+});
+
+function fireEventClick(element: HTMLElement) {
+  element.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+}

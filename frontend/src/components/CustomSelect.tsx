@@ -22,6 +22,15 @@ interface CustomSelectProps {
   /** Accessible name for the trigger where no visible <label> can be associated
    *  — this is a custom listbox widget, not a native <select>. */
   ariaLabel?: string;
+  /** Id(s) of the element(s) describing the trigger (hint or error text). */
+  ariaDescribedBy?: string;
+  /**
+   * Keep a disabled trigger in the tab order (`aria-disabled` instead of the
+   * native `disabled`), so a keyboard or screen-reader user can still reach
+   * it and hear its description, e.g. why only an admin can change it.
+   * It still cannot be opened or changed.
+   */
+  focusableWhenDisabled?: boolean;
 }
 
 export function CustomSelect({
@@ -35,6 +44,8 @@ export function CustomSelect({
   searchable = false,
   searchPlaceholder = 'Search...',
   ariaLabel,
+  ariaDescribedBy,
+  focusableWhenDisabled = false,
 }: CustomSelectProps) {
   const listboxId = `${useId()}-custom-select-listbox`;
   const [isOpen, setIsOpen] = useState(false);
@@ -222,7 +233,9 @@ export function CustomSelect({
         type="button"
         className="custom-select-trigger"
         onClick={handleToggle}
-        disabled={disabled}
+        disabled={disabled && !focusableWhenDisabled}
+        aria-disabled={disabled && focusableWhenDisabled ? true : undefined}
+        aria-describedby={ariaDescribedBy}
         aria-haspopup="listbox"
         aria-expanded={isOpen}
         aria-controls={isOpen ? listboxId : undefined}

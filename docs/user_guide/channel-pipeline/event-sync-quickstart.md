@@ -37,7 +37,8 @@ link for depth.
    The Scope step also has an optional **Active date window** (start and end
    date). The dates are inclusive calendar days in the timezone set under
    **Settings → General → Timezone**, or UTC if none is set; the field's
-   label names the timezone in use, for example *US: Central Time (CT)*. Leave both blank for a rule that is always active. If the
+   label names the timezone in use, for example *Active date window
+   (optional), in US: Central Time (CT)*. Leave both blank for a rule that is always active. If the
    end date is before the start date, both fields are flagged as invalid with
    a message, and Save returns you to the **End date** field on this step from
    any other step. The **Review** step lists the window as **Active window**,

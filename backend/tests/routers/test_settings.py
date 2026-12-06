@@ -3635,6 +3635,15 @@ class TestSettingsIgnoresRetiredNotificationFields:
         assert response.json() == {"success": False, "message": "Invalid Discord webhook URL format"}
 
 
+def _zoneinfo_loads(name: str) -> bool:
+    from zoneinfo import ZoneInfo
+    try:
+        ZoneInfo(name)
+    except Exception:
+        return False
+    return True
+
+
 class TestUserTimezoneValidationOnSave:
     """oo2mx: user_timezone must be an IANA name Python's zoneinfo knows.
 
@@ -3657,7 +3666,18 @@ class TestUserTimezoneValidationOnSave:
         return response, mock_save
 
     @pytest.mark.asyncio
-    @pytest.mark.parametrize("bad", ["Not/AZone", "america/chicago", "../etc/passwd", " "])
+    @pytest.mark.parametrize("bad", [
+        "Not/AZone",
+        # Case matters to zoneinfo on a case-sensitive filesystem (Linux, the
+        # container); on a case-insensitive one (default macOS, Windows) the
+        # lower-case name loads, so the case is meaningless there.
+        pytest.param("america/chicago", marks=pytest.mark.skipif(
+            _zoneinfo_loads("america/chicago"),
+            reason="case-insensitive tz database on this host: ZoneInfo('america/chicago') loads",
+        )),
+        "../etc/passwd",
+        " ",
+    ])
     async def test_unknown_timezone_is_rejected(self, admin_client, bad):
         response, mock_save = await self._post(
             admin_client, _mock_settings(user_timezone=""), bad)
