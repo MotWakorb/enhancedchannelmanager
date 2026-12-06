@@ -120,9 +120,14 @@ async def test_probe_subprocesses_carry_the_input_format_whitelist(
 
     command = spawn.await_args.args
     assert command[command.index("-format_whitelist") + 1] == expected
-    # An input option: it must come before the input it governs.
+    # An input option: it must come before the input it governs. A direct UDP
+    # input carries ECM's ``timeout=`` appended to its URL (bead ooi0n).
     argument = "http://127.0.0.1:1234/resource/0" if make_input is _relay_input else url
-    assert command.index("-format_whitelist") < command.index(argument)
+    (position,) = [
+        index for index, part in enumerate(command)
+        if part == argument or part.startswith(f"{argument}?timeout=")
+    ]
+    assert command.index("-format_whitelist") < position
 
 
 # ------------------------------------------------------------ relay refusal

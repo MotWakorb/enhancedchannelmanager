@@ -2637,8 +2637,8 @@ class StreamProber:
             # false network classifications and hide a real marker that comes
             # after a long credential-bearing URL.
             error_text = stderr.decode(errors="replace").strip() if stderr else ""
-            # FFmpeg prints the input it was given. For RTP that carries ECM's
-            # ``timeout=`` (and no longer contains the provider URL as typed),
+            # FFmpeg prints the input it was given. For RTP and UDP that carries
+            # ECM's ``timeout=`` (and no longer contains the provider URL as typed),
             # which would otherwise read as a network failure.
             if input_argument != subprocess_input.argument:
                 error_text = error_text.replace(input_argument, "[REDACTED stream URL]")
