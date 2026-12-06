@@ -2358,7 +2358,9 @@ function App() {
           // that way, rather than creating the channel on top of the occupied
           // number and reporting success. Mirrors the edit-mode refusal
           // `handleBulkCreateFromGroup` already makes.
-          setError('Pushing existing channels down requires edit mode');
+          // An alert, not `setError`: the error state only surfaces in the
+          // service pill and turns it "Offline" (bead enhancedchannelmanager-f3sz2).
+          alert('Pushing existing channels down requires edit mode');
           return;
         }
         if (isEditMode) {
@@ -2516,7 +2518,9 @@ function App() {
       try {
         // Bulk creation requires edit mode
         if (!isEditMode) {
-          setError('Bulk channel creation requires edit mode');
+          // An alert, not `setError`, for the same reason as the push-down
+          // refusal above (bead enhancedchannelmanager-f3sz2).
+          alert('Bulk channel creation requires edit mode');
           return;
         }
 
