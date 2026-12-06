@@ -57,7 +57,12 @@ from security.ssrf import (
     validate_outbound_url,
     validate_redirect,
 )
-from security.stream_outbound import _LocalStreamRelay, validate_stream_subprocess_url
+from security.stream_outbound import (
+    _LocalStreamRelay,
+    _rtp_url_with_timeout,
+    input_io_timeout,
+    validate_stream_subprocess_url,
+)
 from stream_user_agent import StreamUserAgentError
 from stream_prober import (
     OPERATOR_SAFE_EXCEPTION_TYPES,
@@ -247,7 +252,20 @@ def _guard_rejections():
         request = SimpleNamespace(scheme="http", host="127.0.0.1:9")
         relay._rewrite_hls(request, f"#EXTM3U\n#EXTINF:1,\x00{CRED_URL}\n".encode(), CRED_URL)
 
+    rtp = f"rtp://{USER}:{PASSWORD}@192.0.2.7:5000"
+
     return [
+        (
+            "rtp-fragment-refused",
+            lambda: input_io_timeout(f"{rtp}?sources=192.0.2.8#frag", 3_000_000),
+        ),
+        (
+            # The post-rewrite re-check: input_io_timeout only ever passes a
+            # validated int, so the private builder is given a value that
+            # changes the URL's shape (a fragment) to reach it.
+            "rtp-timeout-rewrite-recheck",
+            lambda: _rtp_url_with_timeout(rtp, "3000000#frag"),
+        ),
         (
             "downgrade-refused",
             lambda: validate_redirect(CRED_URL, edge, SSRFMode.LAN_FRIENDLY),

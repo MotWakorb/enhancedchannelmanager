@@ -263,23 +263,84 @@ DIRECT_FORMAT_WHITELIST = "mpegts,rtp,flv,live_flv"
 # FFmpeg's ``-timeout`` input option means something different per protocol
 # (bead enhancedchannelmanager-g0zj1; FFmpeg 8.1.3, ``ffprobe -h protocol=X``).
 # For http (the relay) and udp it is the socket I/O / read timeout in
-# microseconds. For rtp it never reaches the protocol, because the RTP demuxer
-# opens its URL itself; the caller's wall-clock bound ends a silent RTP input.
-# For rtmp it is the wait for an INCOMING connection, in seconds, and it
-# switches the protocol into listen mode. Every other input gets the generic
-# ``-rw_timeout`` (microseconds, any protocol, no mode switch).
-_IO_TIMEOUT_OPTION_SCHEMES = frozenset({"http", "udp", "rtp"})
+# microseconds. For rtmp it is the wait for an INCOMING connection, in seconds,
+# and it switches the protocol into listen mode. Every other input gets the
+# generic ``-rw_timeout`` (microseconds, any protocol, no mode switch), except
+# rtp, which gets no input option at all: the RTP demuxer opens its URL itself,
+# so neither option reaches the protocol, and once packets arrive ffmpeg rejects
+# the unused option ("Option not found") and cannot read a live RTP input. The
+# RTP protocol reads ``timeout`` (microseconds) from its URL query instead
+# (bead enhancedchannelmanager-3b5t2); see :func:`input_io_timeout`.
+_IO_TIMEOUT_OPTION_SCHEMES = frozenset({"http", "udp"})
+_URL_QUERY_TIMEOUT_SCHEMES = frozenset({"rtp"})
+
+
+def _io_timeout_microseconds(microseconds: int) -> str:
+    # The value is spliced into a URL, so only an int ECM chose is accepted.
+    if type(microseconds) is not int:
+        raise TypeError("I/O timeout must be an int number of microseconds")
+    if microseconds <= 0:
+        raise ValueError("I/O timeout must be positive")
+    return str(microseconds)
 
 
 def input_io_timeout_options(argument: str, microseconds: int) -> list[str]:
     """FFmpeg input options that bound network I/O for ``argument``.
 
     ``argument`` is the subprocess input (a relay URL or a direct UDP, RTP or
-    RTMP URL); the returned options go before its ``-i``.
+    RTMP URL); the returned options go before its ``-i``. An RTP input gets
+    none: use :func:`input_io_timeout`, which also bounds it through its URL.
     """
+    value = _io_timeout_microseconds(microseconds)
     scheme = urlsplit(argument).scheme.lower()
+    if scheme in _URL_QUERY_TIMEOUT_SCHEMES:
+        return []
     option = "-timeout" if scheme in _IO_TIMEOUT_OPTION_SCHEMES else "-rw_timeout"
-    return [option, str(microseconds)]
+    return [option, value]
+
+
+def _rtp_url_with_timeout(url: str, value: str) -> str:
+    """``url`` with ``timeout=value`` appended as the last query parameter.
+
+    FFmpeg's RTP protocol (8.1.3, ``ff_parse_opts_from_query_string``) applies
+    the query left to right after URL-decoding each key, so the last
+    ``timeout`` is the one in effect: ECM's, whatever the provider's URL
+    carries. The URL as given is kept whole in front of it, so the scheme,
+    host, port, path and existing query are unchanged. FFmpeg does not treat
+    ``#`` as a fragment there, so a URL with one, whose query Python and
+    FFmpeg would read differently, is refused.
+    """
+    if "#" in url:
+        raise SSRFError("RTP stream URL must not contain a fragment")
+    head, _sep, query = url.partition("?")
+    bounded = f"{head}?" + (f"{query}&" if query else "") + f"timeout={value}"
+    # Re-check the result against the URL that passed address validation: the
+    # policy reads only scheme, host and port, and those must be identical.
+    before, after = urlsplit(url), urlsplit(bounded)
+    if (
+        after.scheme, after.netloc, after.hostname, after.port, after.path, after.fragment
+    ) != (
+        before.scheme, before.netloc, before.hostname, before.port, before.path, ""
+    ) or not (
+        after.query == f"timeout={value}" or after.query.endswith(f"&timeout={value}")
+    ):
+        raise SSRFError("RTP stream URL changed while adding its I/O timeout")
+    return bounded
+
+
+def input_io_timeout(argument: str, microseconds: int) -> tuple[list[str], str]:
+    """FFmpeg input options and the input argument, with network I/O bounded.
+
+    ``argument`` is a validated subprocess input (``ValidatedSubprocessInput``
+    ``.argument``). Call this after validation, at the spawn: the options go
+    before the input, and the returned input replaces ``argument``. Only an
+    RTP URL changes (``timeout`` appended to its query); every other input is returned
+    unchanged with its option from :func:`input_io_timeout_options`.
+    """
+    options = input_io_timeout_options(argument, microseconds)
+    if urlsplit(argument).scheme.lower() in _URL_QUERY_TIMEOUT_SCHEMES:
+        argument = _rtp_url_with_timeout(argument, _io_timeout_microseconds(microseconds))
+    return options, argument
 
 
 @dataclass(frozen=True)
