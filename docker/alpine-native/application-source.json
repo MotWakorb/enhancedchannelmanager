@@ -900,7 +900,7 @@
     {
       "executable": false,
       "path": "backend/dbas/importers/ecm_settings.py",
-      "sha256": "f622aa9c30c5595de2f76d2f4b0e885a6f9b5730c3a0a184d204d0079f98111b",
+      "sha256": "9d6fffd18ba312f207cf2d583c17cdb044a9258d775bfe6eaf2437c5d22d75e0",
       "type": "file"
     },
     {
@@ -1092,7 +1092,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "542e790beb185a8cecf1a9a4284916c880aebebbc32ca0a5df146d0b7a111e50",
+      "sha256": "e905ca3a0c213da2c959ab5939bc904a98b03d71f6cba20e631be89c618447a2",
       "type": "file"
     },
     {
@@ -1158,7 +1158,7 @@
     {
       "executable": false,
       "path": "backend/operator_time.py",
-      "sha256": "aad29c93b55c9200c0aa26f6b7c7fce59f78281ea0ec94114c0297d371caf2b1",
+      "sha256": "572f01961df635a57cdf4e2c8519068f0e8e442a9996fb22bb0945dad813a6aa",
       "type": "file"
     },
     {
@@ -1248,7 +1248,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "e6a8a1ba02a235ccff2595d8d18eb5d08a0660c36be6e361317388503261e5d0",
+      "sha256": "f1a71f4af8e7243bdd2a9be5d2a21078df093530918b20f321c065f3c44df9c5",
       "type": "file"
     },
     {
@@ -1380,7 +1380,7 @@
     {
       "executable": false,
       "path": "backend/routers/settings.py",
-      "sha256": "a24fcc799915cb48be80ca56eb9935012d0b3b250dd19cef6637251b13986fb9",
+      "sha256": "c01684f6f40646cbbbef8d3697b3481d5747997620964b99fb581fb6c3fddb3f",
       "type": "file"
     },
     {
@@ -1464,7 +1464,7 @@
     {
       "executable": false,
       "path": "backend/security/stream_outbound.py",
-      "sha256": "21173b90a20ed357a2054c74fb4a3269cd58a268865ce05024871c4377448d28",
+      "sha256": "f9a130ffcba6a44bbfb8b2bea55dfb414a0b64c3e9858061be7e699d57ed242e",
       "type": "file"
     },
     {
@@ -1962,7 +1962,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "f903c36748448d1c326c27e15ab1b1e144700d49eada4ab45e6f01586e916217",
+      "sha256": "342fa1593c20aa769d8a6d83924b8e80ce21f5f48392a100af4e507d1f2e53b0",
       "type": "file"
     },
     {
@@ -9805,5 +9805,25 @@
     "previous_manifest_sha256": "a65e5e594bdb75f87983ba72892de91ddf6b4491196a54bf016983b25a5eca1d",
     "scope": "ECM's network timeout now always applies to direct udp:// stream inputs in stream probes and in stream preview: a stream URL that carries its own timeout value, plainly or percent-encoded, can no longer override it, so a UDP address that sends nothing ends on ECM's timeout instead of the probe or preview wall-clock limit. A direct UDP URL containing # is refused. Separately, a dialog no longer moves focus away from a field the user already focused in the instant after it opens; initial focus, Tab containment and focus return on close are unchanged. No migration. Changed and added inventoried files are listed explicitly; backend/tests is not inventoried.",
     "version": "0.18.2-0168"
+  },
+  "bind_keys_restore_tz_update": {
+    "added_files": [],
+    "base_commit": "b9721af53221da7f46f9703303a7c15b1899ecc1",
+    "beads": [
+      "enhancedchannelmanager-dragr",
+      "enhancedchannelmanager-hmdmc"
+    ],
+    "changed_files": {
+      "backend/dbas/importers/ecm_settings.py": "f622aa9c30c5595de2f76d2f4b0e885a6f9b5730c3a0a184d204d0079f98111b",
+      "backend/main.py": "542e790beb185a8cecf1a9a4284916c880aebebbc32ca0a5df146d0b7a111e50",
+      "backend/operator_time.py": "aad29c93b55c9200c0aa26f6b7c7fce59f78281ea0ec94114c0297d371caf2b1",
+      "backend/routers/backup.py": "e6a8a1ba02a235ccff2595d8d18eb5d08a0660c36be6e361317388503261e5d0",
+      "backend/routers/settings.py": "a24fcc799915cb48be80ca56eb9935012d0b3b250dd19cef6637251b13986fb9",
+      "backend/security/stream_outbound.py": "21173b90a20ed357a2054c74fb4a3269cd58a268865ce05024871c4377448d28",
+      "frontend/package.json": "f903c36748448d1c326c27e15ab1b1e144700d49eada4ab45e6f01586e916217"
+    },
+    "previous_manifest_sha256": "7722e3f2a817f4cb3fe75c818da95af6bc74d805e9cabfa952f567aeced9b7fc",
+    "scope": "Direct udp:// and rtp:// stream URLs whose query sets a local address or port, or lets the socket share its port, are now refused before FFmpeg starts, in stream probes and in stream preview; a stream URL that is not strict UTF-8, contains a control character, or starts with a space is refused as well. A refused probe fails like any other address-policy refusal and a preview answers 403. Separately, a settings restore (the DBAS restore, the Full Backup ZIP restore and the YAML import) no longer applies a timezone name that Settings would not accept: it restores the timezone as empty (UTC) and reports the archived value, and the server and the browser now accept the same timezone names. No migration. Changed and added inventoried files are listed explicitly; backend/tests is not inventoried.",
+    "version": "0.18.2-0169"
   }
 }
