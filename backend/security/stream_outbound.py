@@ -873,8 +873,8 @@ def validate_stream_subprocess_url(url: str) -> None:
 # localrtcpport and localaddr, which rtp_open copies into the inner udp URLs
 # it opens (build_udp_url). The RTP demuxer also copies a raw ``localaddr``
 # from the URL into the RTP URL it reopens (rtsp.c sdp_read_header). The
-# provider does not choose ECM's local socket, so a URL setting any of them
-# is refused, whatever its value. FFmpeg matches option names exactly; ECM
+# URL's query does not choose ECM's local socket, so a URL setting any of
+# them is refused, whatever its value. FFmpeg matches option names exactly; ECM
 # refuses them in any letter case.
 _LOCAL_SOCKET_QUERY_SCHEMES = frozenset({"udp", "rtp"})
 _REFUSED_LOCAL_SOCKET_OPTIONS = frozenset({
