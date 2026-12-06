@@ -149,7 +149,11 @@ def run_env(unlimited_probe, monkeypatch):
 
 
 def _saturate(prober, *account_ids, monkeypatch, wait):
-    """A live viewer on each 1-connection account; waits run on the real clock."""
+    """A live viewer on each 1-connection account, and ``wait``-second capacity waits.
+
+    The waits run on the clock of the caller's event loop: the real clock,
+    unless the caller runs its scenario through _on_virtual_clock.
+    """
     for account in prober.client.get_m3u_accounts.return_value:
         if account["id"] in account_ids:
             account["max_streams"] = account["profiles"][0]["max_streams"] = 1

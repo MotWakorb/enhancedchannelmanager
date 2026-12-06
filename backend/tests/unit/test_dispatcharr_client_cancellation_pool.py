@@ -133,16 +133,23 @@ def _start_reading_call(make_call) -> asyncio.Task:
 async def _until_reading_body(task: asyncio.Task) -> None:
     """Wait until ``task`` has read its response headers and first body bytes.
 
-    No wall-clock bound: a fixed timeout here was what a starved runner hit
-    (bead h0tnb). The call's own httpx timeouts bound the wait; a call that
+    No tight wall-clock bound: a 2 s timeout here was what a starved runner
+    hit (bead h0tnb). The call's own httpx timeouts end the wait; a call that
     ends first, e.g. with ``PoolTimeout`` behind a stranded slot, fails the
-    test with its own error.
+    test with its own error. The 60 s bound is only a hang guard, far above
+    those 5 s timeouts, and cancels the call before failing.
     """
     headers_read = asyncio.ensure_future(_HEADERS_READ["event"].wait())
     try:
-        await asyncio.wait({headers_read, task}, return_when=asyncio.FIRST_COMPLETED)
+        done, _ = await asyncio.wait(
+            {headers_read, task}, timeout=60, return_when=asyncio.FIRST_COMPLETED
+        )
     finally:
         headers_read.cancel()
+    if not done:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+        pytest.fail(f"no response headers and no end to the call after 60 s: {task!r}")
     if not _HEADERS_READ["event"].is_set():
         pytest.fail(f"the call ended before its response headers arrived: {task!r}")
     for _ in range(_BODY_READ_STEPS):

@@ -70,12 +70,21 @@ describe('RollbackConfirmDialog', () => {
     // that frame, which then moved focus to Cancel (bead 3nr44). Frames run
     // by hand here: the open-focus frame first, as for a real operator, then
     // every frame queued by the time the Retry click has been handled.
-    const frames: FrameRequestCallback[] = [];
-    vi.spyOn(window, 'requestAnimationFrame').mockImplementation((callback) => frames.push(callback));
-    vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => {});
+    const frames = new Map<number, FrameRequestCallback>();
+    let lastFrameId = 0; // ids only increase, so none repeats after a drain
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation((callback) => {
+      lastFrameId += 1;
+      frames.set(lastFrameId, callback);
+      return lastFrameId;
+    });
+    vi.spyOn(window, 'cancelAnimationFrame').mockImplementation((id) => {
+      frames.delete(id);
+    });
     const runFrames = () =>
       act(() => {
-        frames.splice(0).forEach((callback) => callback(performance.now()));
+        const due = [...frames.values()];
+        frames.clear();
+        due.forEach((callback) => callback(performance.now()));
       });
     const user = userEvent.setup();
     let calls = 0;
