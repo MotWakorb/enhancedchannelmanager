@@ -285,8 +285,124 @@ def test_encoded_ordinary_text_is_unchanged(text):
     assert log_utils._redact_persistent_string(text) == text
 
 
+# A user name that is itself an e-mail address, its ``@`` encoded (as a URL
+# encoder writes it). The user may hold an encoded ``@``; only an encoded
+# ``:`` ends it.
+EMAIL_USER = {
+    "raw-colon-raw-at": "connect bob%40corp.com:Pw7secretQ@provider.example.com:8080 refused",
+    "bare": "bob%40corp.com:Pw7secretQ@host.tld",
+    "fully-encoded": "bob%40corp.com%3APw7secretQ%40host.tld",
+    "encoded-colon": "bob%40corp.com%3APw7secretQ%40h.example.com",
+    "double-encoded": "bob%2540corp.com%253APw7secretQ%2540h.example.com",
+    "single-label-port": "bob%40corp.com:Pw7secretQ@dispatcharr:9191",
+}
+
+
+@pytest.mark.parametrize("text", EMAIL_USER.values(), ids=EMAIL_USER.keys())
+def test_email_address_user_is_masked(text):
+    _assert_masked(text, "Pw7secretQ", "bob%40corp", "bob%2540corp")
+    _assert_well_formed_and_idempotent(text)
+
+
+def test_email_address_user_exact_output():
+    text = "connect bob%40corp.com:Pw7secretQ@provider.example.com:8080 refused"
+    assert redact_stored_credentials(text) == (
+        f"connect {SENTINEL}@provider.example.com:8080 refused"
+    )
+    text = "bob%40corp.com%3APw7secretQ%40h.example.com"
+    assert redact_stored_credentials(text) == f"{SENTINEL}%40h.example.com"
+
+
+@pytest.mark.parametrize("text", [
+    "contact bob%40example.com",
+    "mailto%3Abob%40example.com",
+    "US%3ACNN%40fubo.tv",
+    "mail to bob%40corp.com%2C alice%40corp.com",
+])
+def test_encoded_email_text_stays_readable(text):
+    assert redact_stored_credentials(text) == text
+    assert log_utils._redact_persistent_string(text) == text
+
+
+# An encoded ``@`` past the encoded URL's own path, query or fragment start is
+# data, not a userinfo delimiter: the URL keeps its host and path.
+ENCODED_AT_AFTER_AUTHORITY = [
+    "GET /login?return=https%3A%2F%2Fapp.example.com%2Finvite%3Femail%3Dbob%2540corp.com failed",
+    "GET /login?next=https%3A%2F%2Fapp.example.com%2Fp%3Fe%3Dbob%40x.com failed",
+    "GET /login?next=http:%2F%2Fexample.com%2Fu%2Fbob%40x.com failed",
+    "GET /login?next=http:%2F%2Fexample.com%23bob%40x.com failed",
+    "GET /login?next=http%253A%252F%252Fexample.com%252Fu%252Fbob%2540x.com failed",
+]
+
+
+@pytest.mark.parametrize("text", ENCODED_AT_AFTER_AUTHORITY)
+def test_encoded_at_after_the_encoded_authority_keeps_the_url(text):
+    assert redact_stored_credentials(text) == text
+    assert log_utils._redact_persistent_string(text) == text
+
+
+def test_credential_before_an_encoded_path_at_is_still_masked():
+    # The authority's own userinfo still goes when the path holds an ``@``.
+    text = f"next=http:%2F%2F{USER}:{PW}@prov.example.com%2Fu%2Fbob%40x.com"
+    _assert_masked(text, USER, PW)
+    _assert_well_formed_and_idempotent(text)
+    assert redact_stored_credentials(text) == (
+        f"next=http:%2F%2F{SENTINEL}@prov.example.com%2Fu%2Fbob%40x.com"
+    )
+
+
+@pytest.mark.parametrize("text, expected", [
+    ("http:%2F%2Falice:p@ss@prov.example.com%2Fx", f"http:%2F%2F{SENTINEL}@prov.example.com%2Fx"),
+    ("http:%2F%2Falice:p%40ss@prov.example.com%2Fx", f"http:%2F%2F{SENTINEL}@prov.example.com%2Fx"),
+    ("http:%2F%2Falice:p@ss%40prov.example.com%2Fx", f"http:%2F%2F{SENTINEL}%40prov.example.com%2Fx"),
+])
+def test_encoded_scheme_password_holding_an_at_is_masked_whole(text, expected):
+    # The userinfo of an encoded URL's authority ends at its LAST ``@``.
+    assert redact_stored_credentials(text) == expected
+    assert log_utils._redact_persistent_string(text) == expected
+    _assert_masked(text, "alice", "ss@", "ss%40")
+
+
+# Up to three encoding levels of ``:`` and ``@`` are read (``%3A``, ``%253A``,
+# ``%25253A``).
+TRIPLE_ENCODED = {
+    "schemeless": f"{USER}%25253A{PW}%252540prov.example.com",
+    "schemeless-raw-colon": f"{USER}:{PW}%252540prov.example.com",
+    "authority": f"http://{USER}:{PW}%252540prov.example.com/x",
+}
+
+
+@pytest.mark.parametrize("text", TRIPLE_ENCODED.values(), ids=TRIPLE_ENCODED.keys())
+def test_triple_encoded_separators_are_masked(text):
+    _assert_masked(text, USER, PW)
+    _assert_well_formed_and_idempotent(text)
+
+
+def test_triple_encoded_schemeless_exact_output():
+    text = f"{USER}%25253A{PW}%252540prov.example.com"
+    assert redact_stored_credentials(text) == f"{SENTINEL}%252540prov.example.com"
+
+
+def test_all_encoded_scheme_with_raw_separator():
+    # A raw ``://`` is left to the URL rules. ``_URL_RE`` reads the raw
+    # letters before it as the scheme, so a partly encoded scheme is masked.
+    text = f"%68ttp://{USER}:{PW}@dispatcharr/x"
+    assert redact_stored_credentials(text) == f"%68ttp://{SENTINEL}@dispatcharr/x"
+    # With every scheme character encoded, the scheme-less rule masks a host
+    # that is dotted, an IP address or has a port; the stream-path and
+    # credential-query rules still apply.
+    text = f"%68%74%74%70://{USER}:{PW}@prov.example.com/x"
+    assert redact_stored_credentials(text) == f"%68%74%74%70://{SENTINEL}@prov.example.com/x"
+    text = f"%68%74%74%70://prov.example.com/live/{USER}/{PW}/1.ts"
+    _assert_masked(text, USER, PW)
+    # Known limit: a single-label host with no port is not masked in this
+    # shape, which no standard encoder writes.
+    text = f"%68%74%74%70://{USER}:{PW}@dispatcharr/x"
+    assert redact_stored_credentials(text) == text
+
+
 def test_encoded_country_code_user_keeps_the_known_limit():
-    # The DEFAULTED L4 trade-off holds in the encoded form too: a two or three
+    # The country-code trade-off holds in the encoded form too: a two or three
     # letter upper-case user reads as a channel-name prefix.
     text = "AB%3As3cretPW%40prov.example.com"
     assert redact_stored_credentials(text) == text
@@ -319,7 +435,7 @@ def test_underscore_host_exact_output_keeps_host():
 
 
 @pytest.mark.parametrize("text", [
-    # DEFAULTED trade-off: ``_`` is accepted only in a single-label host that
+    # Trade-off: ``_`` is accepted only in a single-label host that
     # carries a port. Without a port (or in a dotted name) a ``word_word`` host
     # cannot be told from a code identifier in an error message.
     f"{USER}:{PW}@dispatcharr_app_1",

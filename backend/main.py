@@ -975,7 +975,7 @@ def _request_body_route_limits() -> dict[str, int]:
         # The logo handler reads the whole file; MAX_LOGO_BYTES is the size
         # ECM already accepts for one logo elsewhere (DBAS logo import).
         "/api/channels/logos/upload": MAX_LOGO_BYTES + envelope,
-        # DEFAULTED (PO to review): the M3U upload handler has no cap of its
+        # Trade-off: the M3U upload handler has no cap of its
         # own. Provider playlists with VOD run to hundreds of MiB, so this is
         # well above the 32 MiB default while still bounding the spool.
         "/api/m3u/upload": 512 * 1024 * 1024,

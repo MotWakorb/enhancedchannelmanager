@@ -666,7 +666,7 @@ class TestConsumersReadAlertMethods:
     async def test_m3u_digest_goes_to_every_discord_destination_that_accepts_it(
         self, async_client, test_session, outbox, manager,
     ):
-        """#1027 review finding 8 (DEFAULTED): the digest is an Info alert in
+        """Design choice: the digest is an Info alert in
         the M3U refreshes category, sent to every enabled Discord destination
         whose filters accept that, not to "the lowest-id enabled row"."""
         from tasks.m3u_digest import M3UDigestTask

@@ -273,7 +273,7 @@ def _is_webhook_root(segments: list, idx: int) -> bool:
 def _redact_token_path_segments(path: str) -> str:
     """Mask a messaging token that a URL carries as a PATH segment.
 
-    Two shapes (security review finding S15-1, enhancedchannelmanager-f88y3.15):
+    Two shapes (enhancedchannelmanager-f88y3.15):
 
     * Telegram's Bot API puts the bot token in the path:
       ``/bot<id>:<secret>/sendMessage`` and ``/file/bot<id>:<secret>/<file>``.

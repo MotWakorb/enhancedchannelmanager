@@ -76,7 +76,7 @@ _EVIL_INPUT_ALT = "a" * 50 + "!"
 # and still trips the bound, but being descheduled while other heavy test runs
 # share the machine does not count against the call: the wall-clock version
 # failed once at 1.269s on a call that does microseconds of work
-# (bead enhancedchannelmanager-wf6dq.1, DEFAULTED PO to review: CPU time over
+# (bead enhancedchannelmanager-wf6dq.1; trade-off: CPU time over
 # step counts or a baseline, because the regex library exposes no step counter
 # and a same-process baseline is itself subject to the same load skew).
 # ``TestCpuBudgetMeasure`` proves the instrument can fail.

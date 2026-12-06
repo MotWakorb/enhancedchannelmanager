@@ -988,7 +988,7 @@ class TestChannelPipelineEngineRollback:
 
     @patch("channel_pipeline_engine.get_session")
     def test_a_restore_whose_write_failed_is_not_counted(self, mock_get_session):
-        """Review S2 (wbqlf), DEFAULTED: entities_restored counts restores whose
+        """Bead wbqlf, a trade-off: entities_restored counts restores whose
         write landed. A failed write is logged, as before, and not counted."""
         self.client.update_channel = AsyncMock(side_effect=[RuntimeError("502"), None])
         # Bead rmjpm: tvg_id, not logo_url, which is no longer written back.

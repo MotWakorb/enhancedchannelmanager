@@ -2567,7 +2567,7 @@ def scrub_stored_error_values(node):
 # (``webhookUrl`` -> ``webhook_url``, ``X-Api-Key`` -> ``x_api_key``). It is then
 # a credential when it is an exact name below, or ends in ``_<suffix>`` (or is
 # the suffix itself) for a suffix below, unless it is a known non-credential.
-# DEFAULTED (PO to review).
+# This is a trade-off.
 _JOURNAL_CREDENTIAL_EXACT_KEYS = frozenset(
     {key.lower() for key in CREDENTIAL_SECRET_KEYS | PROVIDER_IDENTITY_KEYS}
     | {

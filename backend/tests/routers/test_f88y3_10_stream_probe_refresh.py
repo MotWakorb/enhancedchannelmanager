@@ -1,4 +1,4 @@
-"""bead enhancedchannelmanager-f88y3.10, PO decision (DEFAULTED, PO to review):
+"""bead enhancedchannelmanager-f88y3.10, a trade-off:
 a ``stream_probe`` run or schedule a non-admin requests skips the M3U refresh.
 
 WHY. With ``refresh_m3us_before_probe`` on, the ``stream_probe`` task makes

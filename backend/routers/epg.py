@@ -66,7 +66,7 @@ router = APIRouter(prefix="/api/epg", tags=["EPG"])
 # The PATCH body keys an EPG source journal row may carry
 # (enhancedchannelmanager-f88y3.20). An allowlist: a Schedules Direct source's
 # body carries ``username`` and ``api_key`` / ``password``. ``url`` is journaled
-# as its origin only (SEC-10 S10-1). DEFAULTED (PO to review): the operator-visible
+# as its origin only. Trade-off: the operator-visible
 # scalar settings, no credential field.
 _EPG_SOURCE_PATCH_JOURNAL_KEYS = (
     "name", "is_active", "enabled", "priority", "refresh_interval", "source_type", "url",

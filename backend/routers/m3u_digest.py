@@ -317,8 +317,8 @@ async def update_m3u_digest_settings(
 ):
     """Update M3U digest email settings.
 
-    Admin-gated (bead enhancedchannelmanager-f88y3.10, security review;
-    DEFAULTED, PO to review): the settings name the digest e-mail recipients,
+    Admin-gated (bead enhancedchannelmanager-f88y3.10; a trade-off): the
+    settings name the digest e-mail recipients,
     so a non-admin could redirect every digest. Plain admin tier: the 04c0u.4
     matrix admits the MCP principal here for ``update_m3u_digest_settings``.
     """

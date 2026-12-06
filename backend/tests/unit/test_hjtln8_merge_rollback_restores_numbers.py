@@ -100,7 +100,7 @@ class TestMergedRunRollbackRestoresNumbers:
 
     @pytest.mark.asyncio
     async def test_the_unmerge_writes_before_the_numbers(self, db):
-        """DEFAULTED order: stream lists first, then numbers. The two writes
+        """Chosen order: stream lists first, then numbers. The two writes
         touch different fields, so either order lands the same state; the
         unmerge goes first so the number restore reads the channel after it."""
         execution_id = _merged_run(db, [_number_record(CHANNEL, 7, 120)])
@@ -179,7 +179,7 @@ class TestMergedRunRollbackRestoresNumbers:
 
 class TestRecordsFromBeforeTheBaseline:
     """A number record saved before build 0121 has no ``written`` baseline.
-    hjtln.8 (data-integrity review, DEFAULTED) neither read nor wrote it on
+    hjtln.8 neither read nor wrote it on
     the merged path. Changed by bead 96wbv: rollback rolls back, so it is
     restored, and the value it replaces is reported as possibly the run's
     own (``no_baseline``)."""

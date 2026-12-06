@@ -146,7 +146,7 @@ def _descriptions(results) -> list[str]:
 
 
 # =============================================================================
-# Config: validation + DEFAULTED effective value
+# Config: validation + effective value with defaults
 # =============================================================================
 
 

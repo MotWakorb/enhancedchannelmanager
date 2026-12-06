@@ -455,7 +455,7 @@ def _inventory_unsafe_to_diff(account: dict) -> Optional[str]:
     """The status that makes this account's inventory unsafe to diff, or None.
 
     A running refresh (``fetching``/``parsing``) is rewriting the inventory.
-    ``error`` is DEFAULTED unsafe too (bead hjtln.18, PO to review): in
+    ``error`` is treated as unsafe too (bead hjtln.18; a trade-off): in
     Dispatcharr 9914e65 (``apps/m3u/tasks.py``) the parse step commits stream
     batches as it goes, while marking unseen streams stale and cleaning them up
     only runs after every batch; the error handler saves just ``status`` and
@@ -1009,7 +1009,7 @@ class M3URefreshTask(TaskScheduler):
                 # Decoupling means a single failed account no longer suppresses
                 # auto-creation for the rest of the batch (the GH #473 coupling).
                 #
-                # EXCEPT a timeout (bead hjtln.12, DEFAULTED for PO review). A
+                # EXCEPT a timeout (bead hjtln.12; a trade-off). A
                 # timed-out account may still be importing, and advancing would
                 # let the run-on-refresh pipeline fire against its half-imported
                 # streams. An ERROR is a finished refresh and keeps ADR-011's
