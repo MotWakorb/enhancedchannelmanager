@@ -418,6 +418,53 @@ POOL_HEAL_ROLLBACK_WARN_CHANGED_FILES = frozenset(
 )
 
 
+RTCP_FIFO_CHANGED_FILES = frozenset(
+    {
+        *VERSION_TOUCHPOINTS,
+        "backend/security/stream_outbound.py",
+    }
+)
+
+
+def _before_rtcp_fifo(manifest):
+    key = "rtcp_fifo_update"
+    update = manifest[key]
+    assert update["base_commit"] == "4c9d5ad2734327df15d3bece2925a80fa3204550"
+    assert update["beads"] == [
+        "enhancedchannelmanager-almrn",
+        "enhancedchannelmanager-vkckc",
+    ]
+    assert update["version"] == "0.18.2-0170"
+    assert update["previous_manifest_sha256"] == (
+        "6e7737893d5958f4bfffd6f575c0fcc57c7c7d7e1f6870d42b761d769c03e1c3"
+    )
+    assert update["added_files"] == []
+    assert set(update["changed_files"]) == RTCP_FIFO_CHANGED_FILES
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1203
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_rtcp_fifo_update_preserves_exact_prior_manifest(verifier):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_rtcp_fifo(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert result["rtcp_fifo_update"] == manifest["rtcp_fifo_update"]
+
+
 BIND_KEYS_RESTORE_TZ_CHANGED_FILES = frozenset(
     {
         *VERSION_TOUCHPOINTS,
@@ -430,6 +477,7 @@ BIND_KEYS_RESTORE_TZ_CHANGED_FILES = frozenset(
 
 
 def _before_bind_keys_restore_tz(manifest):
+    manifest = _before_rtcp_fifo(manifest)
     key = "bind_keys_restore_tz_update"
     update = manifest[key]
     assert update["base_commit"] == "b9721af53221da7f46f9703303a7c15b1899ecc1"
