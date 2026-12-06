@@ -956,7 +956,6 @@ const RENDERERS = {
         onChannelDrop={stub.noop}
         onBulkStreamDrop={stub.noop}
         onChannelReorder={stub.noop}
-        onCreateChannel={async () => stub.channels[0]}
         onDeleteChannel={stub.asyncNoop}
         searchTerm=""
         onSearchChange={stub.noop}

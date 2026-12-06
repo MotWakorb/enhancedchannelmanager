@@ -76,7 +76,6 @@ function makeMinimalProps(): React.ComponentProps<typeof ChannelManagerTab> {
     onChannelDrop: vi.fn().mockResolvedValue(undefined),
     onBulkStreamDrop: vi.fn().mockResolvedValue(undefined),
     onChannelReorder: vi.fn().mockResolvedValue(undefined),
-    onCreateChannel: vi.fn(),
     onDeleteChannel: vi.fn().mockResolvedValue(undefined),
     channelsLoading: false,
     channelSearch: '',

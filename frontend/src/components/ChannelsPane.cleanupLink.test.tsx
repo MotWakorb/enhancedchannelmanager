@@ -44,7 +44,6 @@ function renderChannelsPane() {
         onChannelDrop={vi.fn()}
         onBulkStreamDrop={vi.fn()}
         onChannelReorder={vi.fn()}
-        onCreateChannel={vi.fn()}
         onDeleteChannel={vi.fn()}
         searchTerm=""
         onSearchChange={vi.fn()}
