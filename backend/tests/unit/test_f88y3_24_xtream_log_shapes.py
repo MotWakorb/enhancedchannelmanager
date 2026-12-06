@@ -139,7 +139,7 @@ def test_ordinary_text_is_unchanged(text):
         assert redact_stored_credentials(text) == text
 
 
-# The stored-text rule (SEC-9 S9-8, ``_mask_schemeless_xc_pair``) masks any
+# The stored-text rule (SEC-9 S9-8, ``_mask_stored_xc_pair``) masks any
 # ``/<kind>/<a>/<b>`` pair on purpose, id or not; that predates this bead and
 # stays stricter than the log path, so these negatives hold on the log path only.
 _STORED_RULE_MASKS = frozenset(
