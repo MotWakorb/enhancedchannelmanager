@@ -418,6 +418,48 @@ POOL_HEAL_ROLLBACK_WARN_CHANGED_FILES = frozenset(
 )
 
 
+CI_TIMEOUT_CHANGED_FILES = frozenset({*VERSION_TOUCHPOINTS})
+
+
+def _before_ci_timeout(manifest):
+    key = "ci_timeout_update"
+    update = manifest[key]
+    assert update["base_commit"] == "50427553adc1e3e4ffb5a6428b5f55bcfd15ce0f"
+    assert update["beads"] == [
+        "enhancedchannelmanager-pm23l",
+        "enhancedchannelmanager-wf6dq.3",
+    ]
+    assert update["version"] == "0.18.2-0172"
+    assert update["previous_manifest_sha256"] == (
+        "3d09a6b94649a29ed99fcd64652b69a954e4dd5cd9f18fc159548e982155a975"
+    )
+    assert update["added_files"] == []
+    assert set(update["changed_files"]) == CI_TIMEOUT_CHANGED_FILES
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1203
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_ci_timeout_update_preserves_exact_prior_manifest(verifier):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_ci_timeout(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert result["ci_timeout_update"] == manifest["ci_timeout_update"]
+
+
 CREDENTIAL_REDACTION_CHANGED_FILES = frozenset(
     {
         *VERSION_TOUCHPOINTS,
@@ -431,6 +473,7 @@ CREDENTIAL_REDACTION_CHANGED_FILES = frozenset(
 
 
 def _before_credential_redaction(manifest):
+    manifest = _before_ci_timeout(manifest)
     key = "credential_redaction_update"
     update = manifest[key]
     assert update["base_commit"] == "acf7bc9e6aabff0557a2e713abeb31426806275c"
