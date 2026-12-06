@@ -90,8 +90,9 @@ direct schemes are rejected. A direct input's protocol allowlist is
 
 ECM never runs FFmpeg in listen mode for a provider-derived URL. No ECM FFmpeg
 or ffprobe argv sets a listen option (a convention, checked by code review), and
-the stream-probe paths choose their I/O timeout option per protocol, which
-`backend/tests/unit/test_stream_probe_io_timeout.py` enforces.
+the stream-probe and stream-preview paths choose their I/O timeout option per
+protocol, which `backend/tests/unit/test_stream_probe_io_timeout.py` and
+`backend/tests/routers/test_preview_io_timeout.py` enforce.
 
 In the stream-probe paths (metadata probe, resdet frame extraction and
 black-screen detection), each input's network I/O is bounded the way its
@@ -113,6 +114,15 @@ RTP input that is silent from the start therefore ends on FFmpeg's own timeout.
 The probe's
 wall-clock bounds around each subprocess are unchanged. The same test module
 probes loopback RTMP and RTP sources with the image's real ffprobe and ffmpeg.
+
+Stream preview's FFmpeg input (transcode and video-only modes) is bounded the
+same way, through the same helper, with the relay's own upstream read timeout
+(30 s, `PREVIEW_TIMEOUT.read`; bead `enhancedchannelmanager-ia19q`). A preview
+also stops its decoder when FFmpeg delivers no output at all for 60 s
+(`PREVIEW_IDLE_TIMEOUT_SECONDS`); any output resets it. That bound is on idle
+time, not on the preview's length, so a long preview of a live stream runs while
+the client stays connected. Passthrough mode streams through ECM's pinned HTTP
+client with the same read timeout and runs no FFmpeg.
 
 ### Accepted media formats
 

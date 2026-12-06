@@ -308,3 +308,114 @@ async def test_decoder_disconnect_reaps_without_failure_warning(stubborn, real_p
     assert_reaped(children[0])
     assert closed == [True]
     assert not any(record.name == preview.__name__ for record in caplog.records)
+
+
+# Bead enhancedchannelmanager-ia19q: the decoder must keep producing output.
+# The bound is on time without any output, not on the preview's lifetime.
+
+
+@pytest.fixture
+def short_idle_bound(monkeypatch):
+    monkeypatch.setattr(preview, "PREVIEW_IDLE_TIMEOUT_SECONDS", 0.5)
+    return 0.5
+
+
+def test_idle_bound_leaves_ffmpeg_io_timeout_room_to_fire_first():
+    # A silent input ends on FFmpeg's own I/O timeout; the idle bound only
+    # catches a decoder that stays alive without output.
+    assert preview.PREVIEW_IDLE_TIMEOUT_SECONDS == 60
+    assert preview.PREVIEW_IDLE_TIMEOUT_SECONDS >= 2 * preview.PREVIEW_IO_TIMEOUT_MICROSECONDS / 1_000_000
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode", ["transcode", "video_only"])
+@pytest.mark.parametrize("stubborn", [False, True])
+@pytest.mark.parametrize("output_first", [False, True], ids=["silent", "stalls-after-output"])
+async def test_decoder_without_output_is_stopped_after_the_idle_bound(
+    mode, stubborn, output_first, short_idle_bound, real_preview_child, caplog
+):
+    launch, children, closed = real_preview_child
+    messages = []
+
+    async def send(message):
+        messages.append(message)
+
+    script = "import os,signal,time; "
+    if stubborn:
+        script += "signal.signal(signal.SIGTERM, signal.SIG_IGN); "
+    if output_first:
+        script += 'os.write(1,b"x"*65536); '
+    script += "time.sleep(60)"
+    started = asyncio.get_running_loop().time()
+    with patch.object(preview.subprocess, "Popen", launch(script)):
+        response = await preview._preview_response("udp://127.0.0.1:1", mode, {})
+        call = response({"type": "http", "asgi": {"spec_version": "2.4"}}, None, send)
+        with pytest.raises(RuntimeError, match="^Preview decoder stalled$"):
+            await asyncio.wait_for(call, 15)
+    elapsed = asyncio.get_running_loop().time() - started
+
+    assert messages[0]["status"] == 200
+    body = b"".join(message.get("body", b"") for message in messages)
+    assert body == (b"x" * 65536 if output_first else b"")
+    # Aborted, not completed: the client must not see a clean end of stream.
+    assert not any(message.get("more_body") is False for message in messages)
+    # Stopped well before the child's own 60 s sleep; a stubborn child is killed
+    # after _stop_process's 5 s grace.
+    assert elapsed < short_idle_bound + (7 if stubborn else 3), elapsed
+    assert children[0].returncode == -(signal.SIGKILL if stubborn else signal.SIGTERM)
+    assert_reaped(children[0])
+    assert closed == [True]
+    assert "[PREVIEW] Decoder produced no output for 0.5 s; stopping it" in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_slow_trickle_of_output_is_not_mistaken_for_an_idle_decoder(
+    short_idle_bound, real_preview_child, caplog
+):
+    """100 bytes every 0.2 s (4 kbit/s): any output resets the idle bound, so
+    a reader that waited for a full 64 KiB chunk would wrongly stop it."""
+    launch, children, closed = real_preview_child
+    messages = []
+
+    async def send(message):
+        messages.append(message)
+
+    script = "import os,time\nfor _ in range(15):\n    os.write(1,b'y'*100); time.sleep(0.2)"
+    with patch.object(preview.subprocess, "Popen", launch(script)):
+        response = await preview._preview_response("udp://127.0.0.1:1", "video_only", {})
+        await asyncio.wait_for(
+            response({"type": "http", "asgi": {"spec_version": "2.4"}}, None, send), 30
+        )
+
+    body = b"".join(message.get("body", b"") for message in messages)
+    assert body == b"y" * 1500
+    assert messages[-1].get("more_body") is False
+    assert children[0].returncode == 0
+    assert_reaped(children[0])
+    assert closed == [True]
+    assert not any(record.name == preview.__name__ for record in caplog.records)
+
+
+@pytest.mark.asyncio
+async def test_long_preview_with_steady_output_is_not_cut_off(short_idle_bound, real_preview_child, caplog):
+    """Output every 0.2 s for six times the idle bound: never stopped."""
+    launch, children, closed = real_preview_child
+    messages = []
+
+    async def send(message):
+        messages.append(message)
+
+    script = "import os,time\nfor _ in range(15):\n    os.write(1,b'x'*65536); time.sleep(0.2)"
+    with patch.object(preview.subprocess, "Popen", launch(script)):
+        response = await preview._preview_response("udp://127.0.0.1:1", "transcode", {})
+        await asyncio.wait_for(
+            response({"type": "http", "asgi": {"spec_version": "2.4"}}, None, send), 30
+        )
+
+    body = b"".join(message.get("body", b"") for message in messages)
+    assert len(body) == 15 * 65536
+    assert messages[-1].get("more_body") is False
+    assert children[0].returncode == 0
+    assert_reaped(children[0])
+    assert closed == [True]
+    assert not any(record.name == preview.__name__ for record in caplog.records)
