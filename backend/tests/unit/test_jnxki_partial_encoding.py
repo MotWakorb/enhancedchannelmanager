@@ -415,7 +415,7 @@ def _corpus():
                 if special == "/" and "/" in safe and not component_encoded:
                     continue
                 text = url
-                for passes in (1, 2, 3):
+                for _ in (1, 2, 3):
                     text = quote(text, safe=safe)
                     cases.append((head, tail, f"next={text} failed"))
     return cases
