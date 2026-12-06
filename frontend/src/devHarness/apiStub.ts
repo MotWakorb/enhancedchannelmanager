@@ -509,11 +509,26 @@ export const STUB_ROUTES: StubRoute[] = [
         channelId: 101, channelName: 'ESPN', field: 'tvg_id',
         replacedValue: 'espn.manual', restoredValue: 'espn.us', runValue: 'espn.run',
         reason: 'changed_since_run',
+      }, {
+        channelId: 101, channelName: 'ESPN', field: 'channel_number',
+        replacedValue: 555, restoredValue: 105, runValue: 130,
+        reason: 'changed_since_run',
       }],
       skipped_field_restores: [{
         channelId: 102, channelName: 'CNN', field: 'logo_id', previousValue: 7,
         reason: 'channel_deleted',
       }],
+      // Review M1 (round 1): a stream list written back over a changed list.
+      stream_list_changes: [{
+        channelId: 101, channelName: 'ESPN', removedStreams: [{ id: 512, name: 'ESPN HD backup' }],
+        restoredStreams: [{ id: 498 }], orderOnly: false,
+      }],
+      // Bead 96wbv: a restored number another channel uses.
+      number_collisions: [{
+        channelId: 101, channelName: 'ESPN', number: 105,
+        otherChannelId: 103, otherChannelName: 'TNT',
+      }],
+      number_collisions_checked: true,
     },
   },
   {

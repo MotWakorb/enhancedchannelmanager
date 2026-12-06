@@ -2408,6 +2408,121 @@ describe('ChannelPipelineTab', () => {
       expect(within(rollbackDialog()).queryByRole('alert')).toBeNull();
     });
 
+    // Bead 96wbv: a restored channel number another channel uses is listed
+    // after the rollback too, beside the field lists.
+    it('lists restored numbers another channel uses in the rollback results', async () => {
+      const user = userEvent.setup();
+      server.use(
+        http.post('/api/channel-pipeline/executions/:id/rollback', () =>
+          HttpResponse.json({
+            success: true, entities_removed: 0, entities_restored: 1,
+            skipped_number_restores: [],
+            overwritten_field_changes: [], skipped_field_restores: [],
+            number_collisions: [{
+              channelId: 3, channelName: 'CNN', number: 105,
+              otherChannelId: 77, otherChannelName: 'ESPN',
+            }],
+            number_collisions_checked: true,
+          }),
+        ),
+      );
+      mockDataStore.channelPipelineExecutions.push(
+        createMockChannelPipelineExecution({ status: 'completed', mode: 'execute' }),
+      );
+
+      renderWithProviders(<ChannelPipelineTab />);
+      await user.click(await screen.findByRole('button', { name: /rollback/i }));
+      await waitForRollbackConfirmReady();
+      await confirmRollback(user);
+
+      expect(
+        await screen.findByText('1 restored number already in use'),
+      ).toBeInTheDocument();
+      const results = await screen.findByRole('dialog', { name: 'Rollback Results' });
+      // Review round 1 (UX3, UX6): heading label and plain channel name.
+      const shared = within(results).getByRole('table', { name: 'Number already in use (1 channel)' });
+      expect(within(shared).getAllByRole('cell').map((c) => c.textContent)).toEqual(['105', 'ESPN']);
+      // Review round 1 (UX2): the results speak in the past tense.
+      expect(results).toHaveTextContent(/so Rollback restored these numbers anyway/);
+      expect(results).not.toHaveTextContent(/restores these numbers anyway/);
+    });
+
+    // Review round 1 (UX1): a duplicate-number check that could not run is
+    // said after the rollback even when nothing else is listed.
+    it('says when restored numbers could not be checked for duplicates', async () => {
+      const user = userEvent.setup();
+      server.use(
+        http.post('/api/channel-pipeline/executions/:id/rollback', () =>
+          HttpResponse.json({
+            success: true, entities_removed: 0, entities_restored: 1,
+            skipped_number_restores: [], overwritten_field_changes: [], skipped_field_restores: [],
+            stream_list_changes: [], number_collisions: [], number_collisions_checked: false,
+          }),
+        ),
+      );
+      mockDataStore.channelPipelineExecutions.push(
+        createMockChannelPipelineExecution({ status: 'completed', mode: 'execute' }),
+      );
+
+      renderWithProviders(<ChannelPipelineTab />);
+      await user.click(await screen.findByRole('button', { name: /rollback/i }));
+      await waitForRollbackConfirmReady();
+      await confirmRollback(user);
+
+      expect(
+        await screen.findByText('restored numbers not checked for duplicates'),
+      ).toBeInTheDocument();
+      const results = await screen.findByRole('dialog', { name: 'Rollback Results' });
+      expect(results).toHaveTextContent(/could not check whether the restored channel numbers are already used/i);
+    });
+
+    // Review M1 (round 1): replaced stream lists are listed after the rollback.
+    it('lists the stream lists the rollback replaced, in the preview order', async () => {
+      const user = userEvent.setup();
+      server.use(
+        http.post('/api/channel-pipeline/executions/:id/rollback', () =>
+          HttpResponse.json({
+            success: true, entities_removed: 0, entities_restored: 2,
+            skipped_number_restores: [],
+            overwritten_field_changes: [{
+              channelId: 3, channelName: 'CNN', field: 'tvg_id', replacedValue: 'x',
+              restoredValue: 'a', runValue: 'b', reason: 'changed_since_run',
+            }],
+            skipped_field_restores: [{
+              channelId: 4, channelName: 'BBC', field: 'logo_id', previousValue: 5, reason: 'channel_deleted',
+            }],
+            stream_list_changes: [{
+              channelId: 3, channelName: 'CNN', removedStreams: [{ id: 12 }], restoredStreams: [], orderOnly: false,
+            }],
+            number_collisions: [{ channelId: 3, channelName: 'CNN', number: 9, otherChannelId: 7, otherChannelName: 'ESPN' }],
+            number_collisions_checked: true,
+          }),
+        ),
+      );
+      mockDataStore.channelPipelineExecutions.push(
+        createMockChannelPipelineExecution({ status: 'completed', mode: 'execute' }),
+      );
+
+      renderWithProviders(<ChannelPipelineTab />);
+      await user.click(await screen.findByRole('button', { name: /rollback/i }));
+      await waitForRollbackConfirmReady();
+      await confirmRollback(user);
+
+      expect(
+        await screen.findByText(
+          '1 field restored over later changes, 1 not restored, 1 stream list replaced, 1 restored number already in use',
+        ),
+      ).toBeInTheDocument();
+      const results = await screen.findByRole('dialog', { name: 'Rollback Results' });
+      expect(within(results).getAllByRole('heading', { level: 3 }).map((h) => h.textContent)).toEqual([
+        'Not restored (1)',
+        'Restored over a later change (1)',
+        'Stream lists replaced (1)',
+        'Number already in use (1 channel)',
+      ]);
+      expect(within(results).getByRole('table', { name: 'Stream lists replaced (1)' })).toHaveTextContent('stream #12');
+    });
+
     it('keeps the fields the rollback overwrote or could not restore on screen until closed', async () => {
       const user = userEvent.setup();
       server.use(

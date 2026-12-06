@@ -720,8 +720,9 @@ class TestUnmergedRunRollbackShape:
 
     @pytest.mark.asyncio
     async def test_the_legacy_result_always_carries_the_field_lists(self, db):
-        """A run that merged nothing writes its records as it always has; the
-        keys are there (empty) so callers read one shape."""
+        """A run that merged nothing carries the same keys. Since bead rmjpm
+        it restores its fields through the same code (here the current value
+        is the run's own, so nothing is listed)."""
         session = db()
         try:
             execution = ChannelPipelineExecution(
@@ -792,9 +793,12 @@ class TestRollbackPreview:
 
     @pytest.mark.asyncio
     async def test_the_preview_says_when_fields_are_not_checked(self, db):
-        """A run that merged nothing, or one with a snapshot, does not go
-        through the field restore, so the preview has nothing to list and
-        says so; the confirmation stays as it was."""
+        """A run with a snapshot does not go through the field restore, so
+        the preview has nothing to list and says so; the confirmation stays
+        as it was. Changed by bead rmjpm: this used a run that merged nothing,
+        which is now checked (``test_rmjpm_unmerged_rollback_warns.py``)."""
+        from models import ChannelPipelineSnapshot
+
         session = db()
         try:
             execution = ChannelPipelineExecution(
@@ -805,6 +809,8 @@ class TestRollbackPreview:
             session.add(execution)
             session.commit()
             execution_id = execution.id
+            session.add(ChannelPipelineSnapshot(execution_id=execution_id))
+            session.commit()
         finally:
             session.close()
         client = FieldDispatcharr({OTHER: {"tvg_id": "x"}})

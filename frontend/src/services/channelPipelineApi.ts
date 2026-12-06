@@ -360,10 +360,12 @@ export async function rollbackChannelPipelineExecution(id: number): Promise<Roll
 
 /**
  * Preview what a rollback would do to channel fields, without doing it (bead
- * hjtln.30). Read-only. Lists the logo, tvg_id, EPG and stream-profile values
- * the rollback would restore over a change made after the run, and the
- * fields it cannot restore. `field_restores_checked` is false when the
- * rollback does not restore those fields at all.
+ * hjtln.30). Read-only. Lists the channel number, logo, tvg_id, EPG and
+ * stream-profile values the rollback would restore over a change made after
+ * the run, the fields it cannot restore, and restored numbers another channel
+ * uses (beads 96wbv and rmjpm). `field_restores_checked` is false when the
+ * rollback does not restore those fields at all (a snapshot run, or one it
+ * would refuse).
  *
  * Status codes: 200 — preview; 404 — unknown execution.
  */

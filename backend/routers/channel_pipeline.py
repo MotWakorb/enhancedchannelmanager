@@ -3400,6 +3400,10 @@ async def rollback_auto_creation_execution(
                 skipped_numbers = len(result.get("skipped_number_restores") or [])
                 skipped_fields = len(result.get("skipped_field_restores") or [])
                 overwritten_fields = len(result.get("overwritten_field_changes") or [])
+                replaced_lists = len(result.get("stream_list_changes") or [])
+                shared_numbers = len({
+                    item.get("channelId") for item in result.get("number_collisions") or []
+                })
                 not_reverted = result.get("streams_not_restored") or []
                 streams_not_removed = sum(
                     1 for item in not_reverted
@@ -3413,7 +3417,8 @@ async def rollback_auto_creation_execution(
                 description = (
                     f"{verb} '{rule_name}': removed {removed} channel(s), "
                     f"restored {restored} entit{'y' if restored == 1 else 'ies'}"
-                    # Bead wbqlf: a number changed since the run is left alone.
+                    # Bead wbqlf: a number left as found. The engine sends
+                    # none since beads 96wbv and rmjpm.
                     + (f", left {skipped_numbers} channel number(s) as found"
                        if skipped_numbers else "")
                     # Bead hjtln.30: a field restored over a later change,
@@ -3422,6 +3427,13 @@ async def rollback_auto_creation_execution(
                        if overwritten_fields else "")
                     + (f", could not restore {skipped_fields} field(s)"
                        if skipped_fields else "")
+                    # Review M1 (round 1): recorded stream lists written
+                    # back over a list that had changed.
+                    + (f", replaced {replaced_lists} channel stream list(s) that had changed"
+                       if replaced_lists else "")
+                    # Bead 96wbv: a restored number another channel uses.
+                    + (f", restored {shared_numbers} channel number(s) another channel also uses"
+                       if shared_numbers else "")
                     # Bead hjtln.9: a removed stream that could not be put back.
                     + (f", could not put back {streams_not_restored} removed stream(s)"
                        if streams_not_restored else "")
@@ -3461,21 +3473,31 @@ async def preview_auto_creation_rollback(
     _admin=RequireAdminIfEnabled,
 ):
     """What a rollback of this execution would do to channel fields, without
-    doing it (bead hjtln.30). Admin only. Read-only: writes nothing to
-    Dispatcharr or ECM and journals nothing.
+    doing it (beads hjtln.30 and 96wbv). Admin only. Read-only: writes
+    nothing to Dispatcharr or ECM and journals nothing.
 
-    A no-snapshot run that merged streams puts the logo, tvg_id, EPG and
-    stream-profile values it wrote back to their pre-run values, even over a
-    change made after the run. The response lists, for the confirmation:
+    A no-snapshot run, whether or not it merged streams (bead rmjpm), puts
+    the channel number, logo, tvg_id, EPG and stream-profile values it wrote
+    back to their pre-run values, even over a change made after the run. The response lists, for
+    the confirmation:
 
     * ``overwritten_field_changes`` — fields whose current value
       (``replacedValue``) the rollback would replace with the pre-run value
-      (``restoredValue``);
-    * ``skipped_field_restores`` — fields it cannot restore, with ``reason``.
+      (``restoredValue``); a channel number is ``field: "channel_number"``;
+    * ``skipped_field_restores`` — fields it cannot restore, with ``reason``;
+    * ``stream_list_changes`` — for a run that merged nothing, each channel
+      whose recorded stream list the rollback writes back over a list that
+      has changed: ``removedStreams`` (taken off), ``restoredStreams`` (put
+      back), ``orderOnly`` (only the order changes) or ``unread``;
+    * ``number_collisions`` — restored channel numbers another channel would
+      then also use (``number``, ``otherChannelId``, ``otherChannelName``).
+      Dispatcharr allows duplicate numbers, so they are restored anyway.
+      ``number_collisions_checked`` is False when the channel list could
+      not be read.
 
     ``field_restores_checked`` is False (lists empty) for any other run. The
-    rollback result lists both again, since the state can change before the
-    rollback runs.
+    rollback result lists all three again, since the state can change before
+    the rollback runs.
 
     Status codes: 200 — preview; 404 — unknown execution.
     """
