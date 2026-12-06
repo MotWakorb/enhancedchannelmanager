@@ -868,7 +868,9 @@ def validate_stream_subprocess_url(url: str) -> None:
     (or starts with a space), is refused before it is parsed. After the address check, a UDP or RTP URL
     whose query sets FFmpeg's local socket options, or carries a source
     filter that is not a plain address list, is refused
-    (:func:`_refuse_local_socket_options`).
+    (:func:`_refuse_local_socket_options`), as is a UDP URL whose
+    ``fifo_size`` is not a plain number up to
+    :data:`MAX_UDP_FIFO_SIZE_PACKETS` (:func:`_refuse_unbounded_fifo_size`).
     """
 
     # FFmpeg's argv is os.fsencode(url) (surrogateescape): a lone surrogate
@@ -908,6 +910,8 @@ def validate_stream_subprocess_url(url: str) -> None:
     validate_outbound_url(f"http://{authority}/", mode)
     if scheme in _LOCAL_SOCKET_QUERY_SCHEMES:
         _refuse_local_socket_options(url)
+    if scheme == "udp":
+        _refuse_unbounded_fifo_size(url)
 
 
 # Bead enhancedchannelmanager-dragr. FFmpeg 8.1.3's udp and rtp protocols
@@ -1005,6 +1009,39 @@ def _refuse_local_socket_options(url: str) -> None:
             raise SSRFError("Direct UDP or RTP stream URL sets a local socket option")
         if name in _SOURCE_FILTER_OPTIONS and not _SOURCE_FILTER_VALUE.fullmatch(value):
             raise SSRFError("Direct UDP or RTP stream URL has an invalid source filter")
+
+
+# Bead enhancedchannelmanager-vkckc. FFmpeg 8.1.3's udp protocol reads
+# ``fifo_size`` (packets of 188 bytes; default 7*4096 = 28672, about 5.4 MB;
+# range 0 to INT_MAX) from the URL query and, for an input, allocates a ring
+# buffer of that size when it opens (udp_open: circular_buffer_size *= 188,
+# then av_fifo_alloc2). av_opt_set also accepts expressions and suffixes
+# ("10M", "0x989680"), so ECM accepts only plain decimal digits, after
+# FFmpeg's URL decoding, up to 1,000,000 packets (188 MB), the value commonly
+# given in provider URLs. The rtp protocol has no fifo_size option and opens
+# its inner udp URLs with fifo_size=0 (rtpproto.c build_udp_url), so RTP URLs
+# are not checked.
+MAX_UDP_FIFO_SIZE_PACKETS = 1_000_000
+_FIFO_SIZE_OPTION = b"fifo_size"
+_DECIMAL_DIGITS = re.compile(rb"[0-9]+")
+
+
+def _refuse_unbounded_fifo_size(url: str) -> None:
+    """Refuse a direct UDP URL whose ``fifo_size`` is not a plain number in bounds."""
+    for name, value in _ffmpeg_query_options(url):
+        if name is None or name.lower() != _FIFO_SIZE_OPTION:
+            continue
+        decoded = _ffmpeg_urldecode(value)
+        # Leading zeros stripped first: the length check keeps int() small.
+        digits = decoded.lstrip(b"0")
+        if (
+            not _DECIMAL_DIGITS.fullmatch(decoded)
+            or len(digits) > len(str(MAX_UDP_FIFO_SIZE_PACKETS))
+            or int(digits or b"0") > MAX_UDP_FIFO_SIZE_PACKETS
+        ):
+            raise SSRFError(
+                "Direct UDP stream URL sets fifo_size above ECM's limit or not as a plain number"
+            )
 
 
 def prepare_stream_http_url(url: str) -> ResolvedTarget:

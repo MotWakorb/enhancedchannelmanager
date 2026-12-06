@@ -105,7 +105,15 @@ URL-decoded (with `+` as a space) and ending at a decoded NUL, so an encoded
 spelling such as `local%61ddr` is refused too. Keys are matched in any letter
 case. Source filtering stays available, but a `sources` or `block` value must
 be a plain comma-separated list of addresses or host names (letters, digits,
-`.`, `:`, `_`, `-`). Other options, such as `fifo_size`, `pkt_size`,
+`.`, `:`, `_`, `-`). A direct UDP URL's `fifo_size` (FFmpeg's receive ring
+buffer, in 188-byte packets; FFmpeg's default is 28672) must be plain decimal
+digits, after the same URL decoding, no larger than 1,000,000 packets (188 MB,
+`MAX_UDP_FIFO_SIZE_PACKETS`); any other value, including FFmpeg's expression
+and suffix forms such as `10M`, is refused, and the key is matched decoded and
+in any letter case (bead `enhancedchannelmanager-vkckc`,
+`backend/tests/security/test_udp_fifo_size.py`). An RTP URL's `fifo_size` is
+not checked: FFmpeg's RTP protocol ignores it and opens its inner UDP sockets
+with `fifo_size=0`. Other options, such as `pkt_size`,
 `overrun_nonfatal`, `buffer_size` and `connect`, are unchanged. The refusal is
 an ordinary policy refusal: the probe fails before FFmpeg starts, and a preview
 answers 403. Bead `enhancedchannelmanager-dragr`;
