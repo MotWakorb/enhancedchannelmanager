@@ -386,6 +386,40 @@ async def test_backoff_wait_expiry_never_marks_an_account_saturated(run_env, mon
     _assert_released(prober)
 
 
+class _VirtualClockLoop(asyncio.SelectorEventLoop):
+    """An event loop whose clock moves only when no task can run.
+
+    When every task is waiting, time jumps straight to the next timer instead
+    of passing in real time. Deadlines, ``asyncio.sleep`` and
+    ``asyncio.timeout`` all read this one clock, so how long the host takes to
+    run each step (a loaded runner, a descheduled process) cannot move a
+    capacity window relative to the work done inside it (bead za6ta).
+    """
+
+    def __init__(self):
+        super().__init__()
+        self._virtual_now = 0.0
+        select = self._selector.select
+
+        def virtual_select(timeout=None):
+            events = select(0)
+            if not events and timeout:
+                self._virtual_now += timeout  # idle: jump to the next timer
+            elif not events and timeout is None:
+                events = select(0.01)  # no timer at all: wait for real I/O
+            return events
+
+        self._selector.select = virtual_select
+
+    def time(self):
+        return self._virtual_now
+
+
+async def _on_virtual_clock(scenario):
+    """Run ``scenario()`` on a _VirtualClockLoop, in a worker thread."""
+    return await asyncio.to_thread(asyncio.run, scenario(), loop_factory=_VirtualClockLoop)
+
+
 async def test_marked_account_is_not_deferred_by_ramp_after_the_viewer_leaves(run_env, monkeypatch):
     """Review M1: the fast path drops the provider wait, never ECM's own pacing wait.
 
@@ -393,6 +427,10 @@ async def test_marked_account_is_not_deferred_by_ramp_after_the_viewer_leaves(ru
     The viewer then leaves; the remaining streams are refused by the probe
     ramp (starting at RAMP_INITIAL_LIMIT) while they take turns, and must wait
     for it instead of being deferred at their first ramp refusal.
+
+    Runs on a virtual clock: on the real clock a stall longer than the 0.5 s
+    window cut first-window waits short as "could not be verified", which
+    never marks the account, so more streams ran before the mark (za6ta).
     """
     prober, state, load = run_env
     prober.max_concurrent_probes = 8
@@ -409,11 +447,19 @@ async def test_marked_account_is_not_deferred_by_ramp_after_the_viewer_leaves(ru
 
     prober.probe_stream = leave_after_first_expiry
 
-    result = await asyncio.wait_for(_probe_all(prober), 60)
+    async def scenario():
+        monkeypatch.setattr(prober, "_capacity_now", asyncio.get_running_loop().time)
+        return await asyncio.wait_for(_probe_all(prober), 60)
 
-    assert any(c["expired"] and "profile capacity is full" in c["reason"] for c in state["calls"])
+    result = await _on_virtual_clock(scenario)
+
+    first_window = [c for c in state["calls"] if not c["fast"]]
     fast = [c for c in state["calls"] if c["fast"]]
-    assert len(fast) >= 10, "the account was marked saturated for the rest of its streams"
+    # Exactly the first window's waiters ran before the mark: each ran out on
+    # the viewer, and every stream started after it took the fast path.
+    assert len(first_window) == prober.max_concurrent_probes, state["calls"]
+    assert all(c["expired"] and "profile capacity is full" in c["reason"] for c in first_window)
+    assert len(fast) == 20 - prober.max_concurrent_probes, "the account was not marked saturated"
     # Before the fix most of these were deferred with the ramp reason.
     assert not any(c["skipped"] for c in fast), [c["reason"] for c in fast if c["skipped"]]
     skipped = sum(c["skipped"] for c in state["calls"])
