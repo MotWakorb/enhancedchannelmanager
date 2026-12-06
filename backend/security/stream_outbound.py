@@ -270,9 +270,13 @@ DIRECT_FORMAT_WHITELIST = "mpegts,rtp,flv,live_flv"
 # so neither option reaches the protocol, and once packets arrive ffmpeg rejects
 # the unused option ("Option not found") and cannot read a live RTP input. The
 # RTP protocol reads ``timeout`` (microseconds) from its URL query instead
-# (bead enhancedchannelmanager-3b5t2); see :func:`input_io_timeout`.
+# (bead enhancedchannelmanager-3b5t2); see :func:`input_io_timeout`. The UDP
+# protocol reads its URL query too, after the ``-timeout`` option and in its
+# place, so a UDP input also carries ECM's value in its URL (bead
+# enhancedchannelmanager-ooi0n).
 _IO_TIMEOUT_OPTION_SCHEMES = frozenset({"http", "udp"})
-_URL_QUERY_TIMEOUT_SCHEMES = frozenset({"rtp"})
+_NO_INPUT_OPTION_SCHEMES = frozenset({"rtp"})
+_URL_QUERY_TIMEOUT_SCHEMES = frozenset({"rtp", "udp"})
 
 
 def _io_timeout_microseconds(microseconds: int) -> str:
@@ -293,25 +297,27 @@ def input_io_timeout_options(argument: str, microseconds: int) -> list[str]:
     """
     value = _io_timeout_microseconds(microseconds)
     scheme = urlsplit(argument).scheme.lower()
-    if scheme in _URL_QUERY_TIMEOUT_SCHEMES:
+    if scheme in _NO_INPUT_OPTION_SCHEMES:
         return []
     option = "-timeout" if scheme in _IO_TIMEOUT_OPTION_SCHEMES else "-rw_timeout"
     return [option, value]
 
 
-def _rtp_url_with_timeout(url: str, value: str) -> str:
+def _url_with_query_timeout(url: str, value: str) -> str:
     """``url`` with ``timeout=value`` appended as the last query parameter.
 
-    FFmpeg's RTP protocol (8.1.3, ``ff_parse_opts_from_query_string``) applies
-    the query left to right after URL-decoding each key, so the last
-    ``timeout`` is the one in effect: ECM's, whatever the provider's URL
-    carries. The URL as given is kept whole in front of it, so the scheme,
-    host, port, path and existing query are unchanged. FFmpeg does not treat
-    ``#`` as a fragment there, so a URL with one, whose query Python and
-    FFmpeg would read differently, is refused.
+    FFmpeg's RTP and UDP protocols (8.1.3, ``rtp_open`` and ``udp_open``,
+    both through ``ff_parse_opts_from_query_string``) apply the query left to
+    right after URL-decoding each key, and UDP applies it after the
+    ``-timeout`` option, so the last ``timeout`` in the query is the one in
+    effect: ECM's, whatever the provider's URL carries. The URL as given is
+    kept whole in front of it, so the scheme, host, port, path and existing
+    query are unchanged. FFmpeg does not treat ``#`` as a fragment there, so
+    a URL with one, whose query Python and FFmpeg would read differently, is
+    refused.
     """
     if "#" in url:
-        raise SSRFError("RTP stream URL must not contain a fragment")
+        raise SSRFError("RTP or UDP stream URL must not contain a fragment")
     head, _sep, query = url.partition("?")
     bounded = f"{head}?" + (f"{query}&" if query else "") + f"timeout={value}"
     # Re-check the result against the URL that passed address validation: the
@@ -324,7 +330,7 @@ def _rtp_url_with_timeout(url: str, value: str) -> str:
     ) or not (
         after.query == f"timeout={value}" or after.query.endswith(f"&timeout={value}")
     ):
-        raise SSRFError("RTP stream URL changed while adding its I/O timeout")
+        raise SSRFError("RTP or UDP stream URL changed while adding its I/O timeout")
     return bounded
 
 
@@ -333,13 +339,15 @@ def input_io_timeout(argument: str, microseconds: int) -> tuple[list[str], str]:
 
     ``argument`` is a validated subprocess input (``ValidatedSubprocessInput``
     ``.argument``). Call this after validation, at the spawn: the options go
-    before the input, and the returned input replaces ``argument``. Only an
-    RTP URL changes (``timeout`` appended to its query); every other input is returned
-    unchanged with its option from :func:`input_io_timeout_options`.
+    before the input, and the returned input replaces ``argument``. An RTP or
+    UDP URL changes (``timeout`` appended as the last query parameter); every
+    other input is returned unchanged. The options come from
+    :func:`input_io_timeout_options`: none for RTP, ``-timeout`` with the same
+    value for UDP.
     """
     options = input_io_timeout_options(argument, microseconds)
     if urlsplit(argument).scheme.lower() in _URL_QUERY_TIMEOUT_SCHEMES:
-        argument = _rtp_url_with_timeout(argument, _io_timeout_microseconds(microseconds))
+        argument = _url_with_query_timeout(argument, _io_timeout_microseconds(microseconds))
     return options, argument
 
 

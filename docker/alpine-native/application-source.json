@@ -1092,7 +1092,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "c1ced60a7c632ea1a8e7804b63f9294e41b0ed9228ca496fee6b4d729f4c59c6",
+      "sha256": "542e790beb185a8cecf1a9a4284916c880aebebbc32ca0a5df146d0b7a111e50",
       "type": "file"
     },
     {
@@ -1248,7 +1248,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "b6554f9fe70fa3d5a1d0239c3f1b471dcf92ee9d1a2ceadcb349e3a756108b97",
+      "sha256": "e6a8a1ba02a235ccff2595d8d18eb5d08a0660c36be6e361317388503261e5d0",
       "type": "file"
     },
     {
@@ -1464,7 +1464,7 @@
     {
       "executable": false,
       "path": "backend/security/stream_outbound.py",
-      "sha256": "342d860031d34dfffe875c25a5640058214491893e0be35e01d50fa07dab04f4",
+      "sha256": "21173b90a20ed357a2054c74fb4a3269cd58a268865ce05024871c4377448d28",
       "type": "file"
     },
     {
@@ -1656,7 +1656,7 @@
     {
       "executable": false,
       "path": "backend/stream_prober.py",
-      "sha256": "b77b55c3beb7ca7825892b6a36de064a9837430bae1cd0637bb3fc6709bcca89",
+      "sha256": "24bdab63a694f94a75ccae30681008f63bc1b90bc621583927e093576cf8e9d3",
       "type": "file"
     },
     {
@@ -1962,7 +1962,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "4ee82fd4b0621b3300dd5c17be783437da25c9c2bd58b5e81d136bbfd66d740a",
+      "sha256": "f903c36748448d1c326c27e15ab1b1e144700d49eada4ab45e6f01586e916217",
       "type": "file"
     },
     {
@@ -5736,13 +5736,13 @@
     {
       "executable": false,
       "path": "frontend/src/hooks/useModalFocusLifecycle.test.tsx",
-      "sha256": "03cc641e4bf250f4f1e395b107ec729e8b9a951d6df8fa15b9f486e20af6454a",
+      "sha256": "e3911baa17687a07ef5a1ca6ad83d811d7b824346e89452dbe42ae324935431a",
       "type": "file"
     },
     {
       "executable": false,
       "path": "frontend/src/hooks/useModalFocusLifecycle.ts",
-      "sha256": "c4b37223b86358824d8a2c671d7854812000be0cc22d6794bd463c461626eae2",
+      "sha256": "1bb67f53ba457ee881c46d77bbf37a259a03ab650c5245c4291d37273794380e",
       "type": "file"
     },
     {
@@ -5772,13 +5772,13 @@
     {
       "executable": false,
       "path": "frontend/src/hooks/useOwnedDialog.test.tsx",
-      "sha256": "dd6220cf4c76bf6965a371906d3ec1d128ba974acc508c23e035f4596441b835",
+      "sha256": "d46740e43765e2f74172cd551a1796ff5fb40d2cc2b4fa272707eccc6ba1773b",
       "type": "file"
     },
     {
       "executable": false,
       "path": "frontend/src/hooks/useOwnedDialog.ts",
-      "sha256": "f3139f3d9b9713fd737a393491ecda59b190a4e03fa36c708c67b0323ab384d1",
+      "sha256": "ad4e2444a4682e522fb92b5e6e296d8b53001c415e950cf4489668d6148bd2e5",
       "type": "file"
     },
     {
@@ -9783,5 +9783,27 @@
     "previous_manifest_sha256": "05cf17f4acfae3e00985ddafe64392bde45166b16b93c55687039d57ff54db24",
     "scope": "Channel Pipeline and Event Sync rule Start date and End date are now inclusive calendar days in the timezone chosen under Settings > General > Timezone, so a rule's active window opens and closes at local midnight; with no timezone set they are UTC days, as before. Stored dates do not change. Every pipeline run, the automatic run after an M3U refresh and its dry-run preview, selected-rule and scheduled selected-rule runs, the Event Sync master-stream pin used by the stream probe reorder, and the Rules table Inactive status use that day, and both rule editors name the timezone next to the date fields. The Timezone setting is now admin-only and is validated on save: a changed value that is not a valid IANA timezone name is refused. No migration. Changed and added inventoried files are listed explicitly; backend/tests is not inventoried.",
     "version": "0.18.2-0167"
+  },
+  "udp_timeout_modal_focus_update": {
+    "added_files": [],
+    "base_commit": "5f0a6a5b28f023fa0d0bfe313200294cd127e9f2",
+    "beads": [
+      "enhancedchannelmanager-85zm1",
+      "enhancedchannelmanager-ooi0n"
+    ],
+    "changed_files": {
+      "backend/main.py": "c1ced60a7c632ea1a8e7804b63f9294e41b0ed9228ca496fee6b4d729f4c59c6",
+      "backend/routers/backup.py": "b6554f9fe70fa3d5a1d0239c3f1b471dcf92ee9d1a2ceadcb349e3a756108b97",
+      "backend/security/stream_outbound.py": "342d860031d34dfffe875c25a5640058214491893e0be35e01d50fa07dab04f4",
+      "backend/stream_prober.py": "b77b55c3beb7ca7825892b6a36de064a9837430bae1cd0637bb3fc6709bcca89",
+      "frontend/package.json": "4ee82fd4b0621b3300dd5c17be783437da25c9c2bd58b5e81d136bbfd66d740a",
+      "frontend/src/hooks/useModalFocusLifecycle.test.tsx": "03cc641e4bf250f4f1e395b107ec729e8b9a951d6df8fa15b9f486e20af6454a",
+      "frontend/src/hooks/useModalFocusLifecycle.ts": "c4b37223b86358824d8a2c671d7854812000be0cc22d6794bd463c461626eae2",
+      "frontend/src/hooks/useOwnedDialog.test.tsx": "dd6220cf4c76bf6965a371906d3ec1d128ba974acc508c23e035f4596441b835",
+      "frontend/src/hooks/useOwnedDialog.ts": "f3139f3d9b9713fd737a393491ecda59b190a4e03fa36c708c67b0323ab384d1"
+    },
+    "previous_manifest_sha256": "a65e5e594bdb75f87983ba72892de91ddf6b4491196a54bf016983b25a5eca1d",
+    "scope": "ECM's network timeout now always applies to direct udp:// stream inputs in stream probes and in stream preview: a stream URL that carries its own timeout value, plainly or percent-encoded, can no longer override it, so a UDP address that sends nothing ends on ECM's timeout instead of the probe or preview wall-clock limit. A direct UDP URL containing # is refused. Separately, a dialog no longer moves focus away from a field the user already focused in the instant after it opens; initial focus, Tab containment and focus return on close are unchanged. No migration. Changed and added inventoried files are listed explicitly; backend/tests is not inventoried.",
+    "version": "0.18.2-0168"
   }
 }
