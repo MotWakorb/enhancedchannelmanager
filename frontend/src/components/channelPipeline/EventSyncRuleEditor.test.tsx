@@ -2275,7 +2275,8 @@ describe('EventSyncRuleEditor', () => {
       };
       render(<EventSyncRuleEditor rule={rule} onSave={onSave} onCancel={vi.fn()} />);
 
-      expect(screen.getByText(/Dates are inclusive UTC calendar days/)).toBeInTheDocument();
+      expect(screen.getByText('Active date window (optional, UTC)')).toBeInTheDocument();
+      expect(screen.getByText(/Dates are inclusive calendar days in UTC\. To use your local days, choose a timezone in Settings → General\./)).toBeInTheDocument();
       expect(screen.getByText(/does not undo prior changes/)).toBeInTheDocument();
       expect(screen.getByLabelText('Start date')).toHaveValue('2026-09-01');
       expect(screen.getByLabelText('End date')).toHaveValue('2027-02-15');
@@ -2380,6 +2381,43 @@ describe('EventSyncRuleEditor', () => {
         await goToStep(user, 4);
         const review = within(screen.getByTestId('event-sync-review'));
         expect(review.getByText('Active window').closest('.event-sync-review-row')).toHaveTextContent(expected);
+      });
+
+      it.each([
+        ['2026-09-01', '2026-09-30', '2026-09-01 to 2026-09-30 (America/Chicago)'],
+        ['2026-09-01', '', 'From 2026-09-01 (America/Chicago), no end date'],
+        ['', '2026-09-30', 'Until 2026-09-30 (America/Chicago), no start date'],
+      ])('oo2mx: the Review step names the configured zone (%s / %s)', async (from, until, expected) => {
+        seedGroups();
+        stubGroupSettings({ 1: true, 2: false });
+        const rule = { ...EXISTING_RULE, active_from: from || undefined, active_until: until || undefined };
+        const user = userEvent.setup();
+        render(
+          <EventSyncRuleEditor rule={rule} onSave={vi.fn()} onCancel={vi.fn()} userTimezone="America/Chicago" />,
+        );
+
+        expect(screen.getByText('Active date window (optional, America/Chicago)')).toBeInTheDocument();
+        expect(screen.getByText(
+          /^Dates are inclusive calendar days in America\/Chicago, the timezone set in Settings → General\. Blank dates/,
+        )).toBeInTheDocument();
+        await goToStep(user, 4);
+        const review = within(screen.getByTestId('event-sync-review'));
+        expect(review.getByText('Active window').closest('.event-sync-review-row')).toHaveTextContent(expected);
+      });
+
+      it('oo2mx: an invalid zone reads as UTC in the legend, hint and Review step', async () => {
+        seedGroups();
+        stubGroupSettings({ 1: true, 2: false });
+        const rule = { ...EXISTING_RULE, active_from: '2026-09-01', active_until: '2026-09-30' };
+        const user = userEvent.setup();
+        render(<EventSyncRuleEditor rule={rule} onSave={vi.fn()} onCancel={vi.fn()} userTimezone="Not/AZone" />);
+
+        expect(screen.getByText('Active date window (optional, UTC)')).toBeInTheDocument();
+        expect(screen.getByText(/^Dates are inclusive calendar days in UTC\. To use your local days/)).toBeInTheDocument();
+        await goToStep(user, 4);
+        const review = within(screen.getByTestId('event-sync-review'));
+        expect(review.getByText('Active window').closest('.event-sync-review-row'))
+          .toHaveTextContent('2026-09-01 to 2026-09-30 (UTC)');
       });
 
       it('the Review step flags an invalid window and its jump-back goes to Step 1', async () => {

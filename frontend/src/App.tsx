@@ -269,6 +269,8 @@ function App() {
   // `settings.allow_multi_provider_auto_sync` (admin-only, default false).
   const [allowMultiProviderAutoSync, setAllowMultiProviderAutoSync] = useState(false);
   const [normalizeOnChannelCreate, setNormalizeOnChannelCreate] = useState(false);
+  // Settings `user_timezone`: rule active dates are days in this zone (oo2mx).
+  const [userTimezone, setUserTimezone] = useState('');
   const [showVLCHelperModal, setShowVLCHelperModal] = useState(false);
   const [vlcModalStreamUrl, setVlcModalStreamUrl] = useState('');
   const [vlcModalStreamName, setVlcModalStreamName] = useState('');
@@ -1049,6 +1051,7 @@ function App() {
         setDedupM3uToastSuppressed(settings.dedup_m3u_toast_suppressed ?? false);
         setAllowMultiProviderAutoSync(settings.allow_multi_provider_auto_sync ?? false);
         setNormalizeOnChannelCreate(settings.normalize_on_channel_create ?? false);
+        setUserTimezone(settings.user_timezone ?? '');
         // Store VLC settings globally for vlc utility to access
         const vlcBehavior = (settings.vlc_open_behavior as 'protocol_only' | 'm3u_fallback' | 'm3u_only') || 'm3u_fallback';
         window.__vlcSettings = { behavior: vlcBehavior };
@@ -1274,6 +1277,7 @@ function App() {
       setEpgAutoMatchThreshold(settings.epg_auto_match_threshold ?? 80);
       setDedupM3uToastSuppressed(settings.dedup_m3u_toast_suppressed ?? false);
       setAllowMultiProviderAutoSync(settings.allow_multi_provider_auto_sync ?? false);
+      setUserTimezone(settings.user_timezone ?? '');
       setChannelDefaults({
         includeChannelNumberInName: settings.include_channel_number_in_name,
         channelNumberSeparator: settings.channel_number_separator,
@@ -3530,7 +3534,7 @@ function App() {
           )}
           {activeTab === 'channel-pipeline' && (
             <ErrorBoundary key="tab-channel-pipeline" scopeLabel="Channel Pipeline tab" reloadMode="reset">
-              <ChannelPipelineTab />
+              <ChannelPipelineTab userTimezone={userTimezone} />
             </ErrorBoundary>
           )}
           {activeTab === 'journal' && (

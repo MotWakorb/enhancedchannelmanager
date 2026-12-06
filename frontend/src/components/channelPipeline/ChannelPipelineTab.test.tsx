@@ -460,7 +460,7 @@ describe('ChannelPipelineTab', () => {
       const futureRow = (await screen.findByText('Future Standard Rule')).closest('tr')!;
       const expiredEventSyncRow = screen.getByText('Expired Event Sync Rule').closest('tr')!;
       const boundaryRow = screen.getByText('Boundary Rule').closest('tr')!;
-      const inactiveLabel = 'Inactive: enabled, but outside its active UTC date window';
+      const inactiveLabel = 'Inactive: enabled, but outside its active date window in UTC';
 
       expect(within(futureRow).getByRole('cell', { name: inactiveLabel })).toBeInTheDocument();
       expect(within(expiredEventSyncRow).getByRole('cell', { name: inactiveLabel })).toBeInTheDocument();
@@ -486,7 +486,7 @@ describe('ChannelPipelineTab', () => {
       const startingRow = screen.getByText('Starts Tomorrow').closest('tr')!;
       expect(within(expiringRow).getByRole('cell', { name: 'Enabled' })).toBeInTheDocument();
       expect(within(startingRow).getByRole('cell', {
-        name: 'Inactive: enabled, but outside its active UTC date window',
+        name: 'Inactive: enabled, but outside its active date window in UTC',
       })).toBeInTheDocument();
 
       await user.click(within(expiringRow).getByRole('checkbox', { name: 'Select Expires Tonight' }));
@@ -500,11 +500,112 @@ describe('ChannelPipelineTab', () => {
 
       expect(view.container).toContainElement(expiringRow);
       expect(within(expiringRow).getByRole('cell', {
-        name: 'Inactive: enabled, but outside its active UTC date window',
+        name: 'Inactive: enabled, but outside its active date window in UTC',
       })).toBeInTheDocument();
       expect(within(startingRow).getByRole('cell', { name: 'Enabled' })).toBeInTheDocument();
       expect(within(dialog).getByText(/outside its active date window/i)).toBeInTheDocument();
       expect(within(dialog).getByRole('button', { name: /^run selected$/i })).toBeDisabled();
+    });
+
+    // oo2mx: active dates are days in the Settings timezone, not UTC days.
+    describe('operator timezone (oo2mx)', () => {
+      const seedTonightAndTomorrow = (tonight: string, tomorrow: string) => {
+        mockDataStore.channelPipelineRules.push(
+          createMockChannelPipelineRule({
+            name: 'Expires Tonight', enabled: true, active_until: tonight,
+          }),
+          createMockChannelPipelineRule({
+            name: 'Starts Tomorrow', enabled: true, active_from: tomorrow,
+          }),
+        );
+      };
+      const statusCell = (row: HTMLElement, name: string) => within(row).getByRole('cell', { name });
+
+      it.each([
+        // 23:59:59.900 on 14 March in US Central; UTC is already the 15th.
+        ['America/Chicago', '2026-03-15T04:59:59.900Z'],
+        // 23:59:59.900 on 14 March in Tokyo; UTC is still the 14th at 14:59.
+        ['Asia/Tokyo', '2026-03-14T14:59:59.900Z'],
+      ])('decides the badge on %s days and rolls over at its midnight', async (zone, instant) => {
+        vi.useFakeTimers({ shouldAdvanceTime: true });
+        vi.setSystemTime(new Date(instant));
+        seedTonightAndTomorrow('2026-03-14', '2026-03-15');
+        const inactive = `Inactive: enabled, but outside its active date window in ${zone}`;
+
+        renderWithProviders(<ChannelPipelineTab userTimezone={zone} />);
+        const expiringRow = (await screen.findByText('Expires Tonight')).closest('tr')!;
+        const startingRow = screen.getByText('Starts Tomorrow').closest('tr')!;
+        expect(statusCell(expiringRow, 'Enabled')).toBeInTheDocument();
+        expect(statusCell(startingRow, inactive)).toBeInTheDocument();
+
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(100);
+        });
+
+        expect(statusCell(expiringRow, inactive)).toBeInTheDocument();
+        expect(statusCell(startingRow, 'Enabled')).toBeInTheDocument();
+      });
+
+      it('does not roll over at UTC midnight west of UTC', async () => {
+        vi.useFakeTimers({ shouldAdvanceTime: true });
+        // 18:59:59.900 on 15 March in US Central, 100 ms before UTC midnight.
+        vi.setSystemTime(new Date('2026-03-15T23:59:59.900Z'));
+        seedTonightAndTomorrow('2026-03-15', '2026-03-16');
+        const inactive = 'Inactive: enabled, but outside its active date window in America/Chicago';
+
+        renderWithProviders(<ChannelPipelineTab userTimezone="America/Chicago" />);
+        const expiringRow = (await screen.findByText('Expires Tonight')).closest('tr')!;
+        const startingRow = screen.getByText('Starts Tomorrow').closest('tr')!;
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(200);
+        });
+
+        expect(statusCell(expiringRow, 'Enabled')).toBeInTheDocument();
+        expect(statusCell(startingRow, inactive)).toBeInTheDocument();
+      });
+
+      it('reads an invalid timezone as UTC', async () => {
+        vi.useFakeTimers({ shouldAdvanceTime: true });
+        // 23:30 on 14 March in US Central, but the UTC date is the 15th.
+        vi.setSystemTime(new Date('2026-03-15T04:30:00Z'));
+        seedTonightAndTomorrow('2026-03-14', '2026-03-15');
+
+        renderWithProviders(<ChannelPipelineTab userTimezone="Not/AZone" />);
+        const expiringRow = (await screen.findByText('Expires Tonight')).closest('tr')!;
+        const startingRow = screen.getByText('Starts Tomorrow').closest('tr')!;
+        expect(statusCell(expiringRow, 'Inactive: enabled, but outside its active date window in UTC'))
+          .toBeInTheDocument();
+        expect(statusCell(startingRow, 'Enabled')).toBeInTheDocument();
+      });
+
+      it('uses the zone for Run Selected eligibility', async () => {
+        vi.useFakeTimers({ shouldAdvanceTime: true });
+        vi.setSystemTime(new Date('2026-03-15T04:30:00Z')); // 23:30 on the 14th in US Central
+        const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+        seedTonightAndTomorrow('2026-03-14', '2026-03-15');
+
+        renderWithProviders(<ChannelPipelineTab userTimezone="America/Chicago" />);
+        const expiringRow = (await screen.findByText('Expires Tonight')).closest('tr')!;
+        await user.click(within(expiringRow).getByRole('checkbox', { name: 'Select Expires Tonight' }));
+        await user.click(screen.getByRole('button', { name: /run selected rules/i }));
+        const dialog = await screen.findByRole('dialog', { name: /run 1 selected rule/i });
+        expect(within(dialog).queryByText(/outside its active date window/i)).not.toBeInTheDocument();
+        expect(within(dialog).getByRole('button', { name: /^run selected$/i })).toBeEnabled();
+      });
+
+      it.each([
+        [/standard rule/i],
+        [/event sync rule/i],
+      ])('names the zone in the rule editor opened from Create Rule (%s)', async (kind) => {
+        const user = userEvent.setup();
+        renderWithProviders(<ChannelPipelineTab userTimezone="America/Chicago" />);
+
+        await user.click(screen.getByRole('button', { name: /create rule/i }));
+        await user.click(await screen.findByRole('button', { name: kind }));
+
+        expect(await screen.findByText('Active date window (optional, America/Chicago)'))
+          .toBeInTheDocument();
+      });
     });
 
     it('keeps disabled status and selected-rule reason ahead of out-of-window status', async () => {

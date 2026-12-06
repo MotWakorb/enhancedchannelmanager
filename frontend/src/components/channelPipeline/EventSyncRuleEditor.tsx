@@ -75,6 +75,7 @@ import {
   selectionIsBuiltinDefaults,
 } from './eventSyncDefaults';
 import { stableStringify } from '../../utils/configDirty';
+import { activeWindowZoneHint, resolveOperatorTimeZone } from '../../utils/operatorTime';
 import './EventSyncRuleEditor.css';
 
 /** The four wizard steps. */
@@ -110,6 +111,11 @@ export interface EventSyncRuleEditorProps {
    * discarding a half-configured rule. Called with null on unmount.
    */
   onRegisterClose?: (attemptClose: (() => void) | null) => void;
+  /**
+   * Settings `user_timezone` (IANA name; empty means UTC). The active date
+   * window is read as calendar days in this zone (bead oo2mx).
+   */
+  userTimezone?: string;
 }
 
 interface GroupPatternDraft {
@@ -279,7 +285,9 @@ export function EventSyncRuleEditor({
   onCancel,
   isLoading = false,
   onRegisterClose,
+  userTimezone = '',
 }: EventSyncRuleEditorProps) {
+  const windowZone = resolveOperatorTimeZone(userTimezone);
   const id = useId();
   const config = rule?.event_sync_config ?? null;
 
@@ -1397,7 +1405,7 @@ export function EventSyncRuleEditor({
                   <span>Enabled</span>
                 </label>
                 <fieldset className="rule-active-window">
-                  <legend>Active date window (optional, UTC)</legend>
+                  <legend>Active date window (optional, {windowZone})</legend>
                   <div className="rule-active-window-fields">
                     <div className="form-group">
                       <label htmlFor={`${id}-active-from`}>Start date</label>
@@ -1430,7 +1438,7 @@ export function EventSyncRuleEditor({
                       {dateWindowError}
                     </span>
                   )}
-                  <span className="form-hint" id={`${id}-active-window-hint`}>Dates are inclusive UTC calendar days. Blank dates are open-ended; expiry stops future runs but does not undo prior changes.</span>
+                  <span className="form-hint" id={`${id}-active-window-hint`}>{activeWindowZoneHint(userTimezone)} Blank dates are open-ended; expiry stops future runs but does not undo prior changes.</span>
                 </fieldset>
               </div>
 
@@ -2477,11 +2485,11 @@ export function EventSyncRuleEditor({
                     {dateWindowError ? (
                       <span className="event-sync-review-warn">{dateWindowError}</span>
                     ) : activeFrom && activeUntil ? (
-                      `${activeFrom} to ${activeUntil} (UTC)`
+                      `${activeFrom} to ${activeUntil} (${windowZone})`
                     ) : activeFrom ? (
-                      `From ${activeFrom} (UTC), no end date`
+                      `From ${activeFrom} (${windowZone}), no end date`
                     ) : activeUntil ? (
-                      `Until ${activeUntil} (UTC), no start date`
+                      `Until ${activeUntil} (${windowZone}), no start date`
                     ) : (
                       'Always active (no date limits)'
                     )}

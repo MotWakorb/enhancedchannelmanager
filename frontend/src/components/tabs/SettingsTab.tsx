@@ -2559,7 +2559,7 @@ export function SettingsTab({ onSaved, onThemeChange, channelProfiles = [], onPr
         <div className="form-group-vertical">
           <label htmlFor="userTimezone">Timezone</label>
           <span className="form-description">
-            Timezone used for daily bandwidth statistics and scheduled probe times. "Today" will roll over at midnight in your selected timezone, and scheduled probes will run at the configured time in this timezone.
+            Timezone used for daily bandwidth statistics, scheduled probe times, and Channel Pipeline rule active dates. "Today" will roll over at midnight in your selected timezone, scheduled probes will run at the configured time in this timezone, and a rule's start and end dates are days in this timezone.
           </span>
           <CustomSelect
             value={userTimezone}
