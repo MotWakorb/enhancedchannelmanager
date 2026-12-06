@@ -205,7 +205,10 @@ jobs:
           # test list aborts the run instead of passing it. Serially the suite
           # reached the 60-minute job limit on slow runners
           # (enhancedchannelmanager-wf6dq.3). `logical` rather than `auto`:
-          # with psutil importable, `auto` counts physical cores, 2 here.
+          # today they agree (4), because psutil is not installed and `auto`
+          # falls back to the CPU affinity count. If psutil ever arrives as a
+          # transitive dependency, `auto` switches to physical cores, 2 on this
+          # runner, and silently halves the workers; `logical` does not.
           python -m pytest \
             --ignore=tests/e2e \
             --ignore=tests/performance \

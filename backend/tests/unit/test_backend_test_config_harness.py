@@ -82,3 +82,59 @@ def test_backend_ci_uses_harness_root_and_bounded_timeout():
     # checkout whenever the step runs workers.
     if "--numprocesses" in pytest_step["run"] or " -n " in pytest_step["run"]:
         assert pytest_step["env"]["COVERAGE_FILE"].startswith("${{ runner.temp }}/")
+
+
+def _backend_job():
+    workflow = yaml.safe_load(
+        (REPO_ROOT / ".github/workflows/test.yml").read_text(encoding="utf-8")
+    )
+    return workflow["jobs"]["backend"]
+
+
+def _pip_install_args(run: str) -> list[str]:
+    """Every argument of every `pip install` line in a step's script."""
+    args: list[str] = []
+    for line in run.splitlines():
+        tokens = line.split("#", 1)[0].split()
+        if tokens[:2] == ["pip", "install"]:
+            args.extend(tokens[2:])
+    return args
+
+
+def test_backend_ci_pins_its_workflow_only_test_tools_exactly():
+    """CI-only test tools are not in requirements.txt, so the workflow pins them.
+
+    pytest-xdist decides how the required check schedules tests and execnet is
+    its transport (enhancedchannelmanager-wf6dq.3); detect-secrets backs the
+    secret-scan tests. An unpinned or loosened install lets a new release change
+    the required check without a reviewed diff.
+    """
+    install = next(
+        step for step in _backend_job()["steps"]
+        if step.get("name") == "Install dependencies"
+    )
+    args = _pip_install_args(install["run"])
+    for pin in ("pytest-xdist==3.8.0", "execnet==2.1.2", "detect-secrets==1.5.0"):
+        assert pin in args, f"{pin} is not installed with that exact pin"
+    for name in ("pytest-xdist", "execnet", "detect-secrets"):
+        spellings = [arg for arg in args if arg.lower().startswith(name)]
+        assert len(spellings) == 1, f"{name} installed more than once or loosely: {spellings}"
+
+
+def test_backend_ci_uploads_the_coverage_file_pytest_writes():
+    """The artifact must name the file COVERAGE_FILE points pytest at.
+
+    COVERAGE_FILE moved out of backend/ (enhancedchannelmanager-wf6dq.3); an
+    upload still pointing at backend/.coverage would pass silently, because the
+    step sets if-no-files-found: ignore, and the artifact would be empty.
+    """
+    steps = _backend_job()["steps"]
+    pytest_step = next(step for step in steps if step.get("id") == "pytest")
+    upload = next(
+        step for step in steps
+        if step.get("uses", "").startswith("actions/upload-artifact@")
+        and step["with"]["name"] == "backend-coverage"
+    )
+    paths = [line.strip() for line in upload["with"]["path"].splitlines() if line.strip()]
+    assert pytest_step["env"]["COVERAGE_FILE"] in paths
+    assert "backend/.coverage" not in paths
