@@ -281,11 +281,10 @@ def redact_stored_credentials(value):
         # masked here whatever follows it, with or without a scheme; the URL
         # and log rules need a stream id after the pair. Only the pair is
         # masked, so the host and file stay (SEC-9 S9-8,
-        # enhancedchannelmanager-f88y3.26). Inside a percent-encoded URL the
-        # log rules apply instead (an id, a trailing slash or a media file
-        # after the pair): an encoded ``/live/<a>/<b>/<words>`` stays readable,
-        # as pinned in test_f88y3_24_xtream_log_shapes.py.
+        # enhancedchannelmanager-f88y3.26). The same rule then runs inside a
+        # percent-encoded or JSON-escaped URL (review L1).
         redacted = _redact_stored_xc_pairs(redacted)
+        redacted = _redact_reencoded_urls(redacted, _redact_stored_decoded_layer)
         return _redact_unregistered_credential_shapes(redacted)
     except Exception:  # noqa: BLE001 - fail closed, never return the raw text
         return "***REDACTED***"
@@ -817,7 +816,16 @@ def _redact_xc_path_shapes(text: str) -> str:
 # Trade-offs, each pinned in tests/unit/test_f88y3_26_url_credential_shapes.py:
 # * An e-mail address has no ``:`` before the ``@``, so ``bob@example.com`` is
 #   kept. A colon label in front of one (``mailto:``, ``email:``, ``contact:``,
-#   ``to:``...; :data:`_USERINFO_LABEL_WORDS`) is kept as well.
+#   ``to:``...; :data:`_USERINFO_LABEL_WORDS`) is kept as well. A label is
+#   only skipped, not trusted: when another ``user:pass`` follows it
+#   (``to:alice:pw@host``), that pair is masked and the label kept.
+# * A user that is a two or three letter upper-case country or region code
+#   (``US:CNN@fubo.tv``, ``DE:ARD@zdf.de``: an IPTV channel name) is skipped
+#   the same way. Known limit: an account literally named like one
+#   (``AB:secret@host.tld``) is not masked by this rule; the registered-value
+#   sweep still covers a configured account. A capitalised category word
+#   (``Sports:ESPN@sky.com``) is NOT skipped: it cannot be told from
+#   ``Admin:SECRET1@host.tld``, so such a name is over-masked instead.
 # * A clock time (``10:30@venue.example``, ``9:05@club.example``), meaning one
 #   or two digits, ``:``, then one or two digits (optionally ``:<ss>``), is
 #   kept. A longer numeric pair (an Xtream Codes account such as
@@ -856,17 +864,39 @@ _USERINFO_LABEL_WORDS = frozenset({
     "mailto", "sip", "sips", "xmpp", "tel", "im", "email", "e-mail", "mail",
     "to", "from", "cc", "bcc", "contact", "reply-to", "sender", "re", "fw", "fwd",
 })
+_COUNTRY_CODE_RE = re.compile(r"[A-Z]{2,3}")
 _CLOCK_HOUR_RE = re.compile(r"[0-9]{1,2}")
 _CLOCK_MINUTE_RE = re.compile(r"[0-9]{1,2}(?::[0-9]{1,2})?")
 
 
+def _userinfo_prefix_word(user: str) -> bool:
+    """A label word or a country code: text in front of a value, not a user."""
+    return user.lower() in _USERINFO_LABEL_WORDS or _COUNTRY_CODE_RE.fullmatch(user) is not None
+
+
 def _mask_schemeless_userinfo(match) -> str:
-    user, password = match.group("user"), match.group("password")
-    if user.lower() in _USERINFO_LABEL_WORDS:
-        return match.group(0)
-    if _CLOCK_HOUR_RE.fullmatch(user) and _CLOCK_MINUTE_RE.fullmatch(password):
-        return match.group(0)
-    return REDACTION_SENTINEL + "@" + match.group("host")
+    """Mask the user and password, skipping leading label words.
+
+    ``user:password`` is re-read from the left while the user is a label word
+    or a country code, so ``to:alice:pw@host`` masks ``alice:pw`` and keeps
+    ``to:``. Index-based, so a long chain of labels costs one pass.
+    """
+    text = match.group("user") + ":" + match.group("password")
+    start = 0
+    while True:
+        colon = text.find(":", start)
+        if colon == -1:
+            return match.group(0)
+        # The password is never sliced out: each user is read once, so the
+        # whole chain costs one pass over the text.
+        user = text[start:colon]
+        if not user or colon + 1 == len(text) or "@" in user:
+            return match.group(0)
+        if _CLOCK_HOUR_RE.fullmatch(user) and _CLOCK_MINUTE_RE.fullmatch(text, colon + 1):
+            return match.group(0)
+        if not _userinfo_prefix_word(user):
+            return text[:start] + REDACTION_SENTINEL + "@" + match.group("host")
+        start = colon + 1
 
 
 def _redact_schemeless_userinfo(text: str) -> str:
@@ -885,9 +915,11 @@ def _redact_schemeless_userinfo(text: str) -> str:
 # run on the decoded text, and only when they changed something is the result
 # encoded again, so a clean span is returned byte-identical. Matching the
 # encoded forms directly would need a second copy of every URL rule. The
-# re-encoding keeps the span's own encoding: the characters the original left
-# raw stay raw, everything else is percent-encoded, and the sentinel's ``*``
-# stays readable (``*`` is legal unencoded in a URL). A JSON-escaped span gets
+# re-encoding follows the span's style rather than reproducing it exactly:
+# characters the original left raw stay raw, every other character is
+# percent-encoded (so a character the original happened to leave raw in one
+# place and encode in another comes back raw everywhere), and the sentinel's
+# ``*`` stays readable (``*`` is legal unencoded in a URL). A JSON-escaped span gets
 # its ``\/`` back. A double-encoded URL (``%253A%252F%252F``) is decoded one
 # level at a time, up to :data:`_REENCODED_URL_MAX_DEPTH` levels, and comes
 # back at its own level.
@@ -912,6 +944,11 @@ def _redact_decoded_url_layer(text: str) -> str:
     redacted = obfuscate.redact_text_url_credentials(text)
     redacted = _redact_xc_path_shapes(redacted)
     return _redact_schemeless_userinfo(redacted)
+
+
+def _redact_stored_decoded_layer(text: str) -> str:
+    """The stored-text URL rules, for a decoded span (review L1)."""
+    return _redact_stored_xc_pairs(_redact_decoded_url_layer(text))
 
 
 def _reencode_percent_span(span: str, redact, depth: int) -> str:

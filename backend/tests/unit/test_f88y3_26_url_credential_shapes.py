@@ -293,6 +293,11 @@ SCHEMELESS_NEGATIVES = [
     "ratio 16:9@cinema.example",
     "M3U refresh warning: 4 streams",
     r"Group C:\_Sports",
+    # IPTV channel names: a country or region code, ``:``, then a name (L4).
+    "US:CNN@fubo.tv",
+    "DE:ARD@zdf.de",
+    "UK:BBC One@bbc.co.uk",
+    "Channel USA:ESPN2@espn.com HD",
 ]
 
 
@@ -300,6 +305,91 @@ SCHEMELESS_NEGATIVES = [
 def test_ordinary_text_with_at_and_colon_is_unchanged(text):
     assert redact_stored_credentials(text) == text
     assert log_utils._redact_persistent_string(text) == text
+
+
+def test_ordinary_credential_after_review_examples_is_masked():
+    for text in (
+        "alice:s3cretPW@prov.example.com",
+        "Us:s3cretPW@prov.example.com",
+        "usa:s3cretPW@prov.example.com",
+        "ABCD:s3cretPW@prov.example.com",
+    ):
+        out = redact_stored_credentials(text)
+        assert "s3cretPW" not in out, out
+        assert out.endswith("***REDACTED***@prov.example.com")
+
+
+def test_known_limit_country_code_user_is_kept():
+    # DEFAULTED trade-off (L4): a user that is a two or three letter upper-case
+    # code reads as a channel-name prefix (``US:CNN@fubo.tv``), so a real
+    # account named like one is not masked by this rule. A registered account
+    # is still swept by value.
+    text = "AB:s3cretPW@prov.example.com"
+    assert redact_stored_credentials(text) == text
+
+
+def test_known_limit_category_word_channel_name_is_masked():
+    # DEFAULTED (L4): ``Sports:ESPN@sky.com`` is NOT excluded. A capitalised
+    # word followed by an upper-case word cannot be told from ``Admin:SECRET1``,
+    # so excluding it would open a credential gap; the name is over-masked.
+    out = redact_stored_credentials("Sports:ESPN@sky.com HD")
+    assert out == "***REDACTED***@sky.com HD"
+
+
+@pytest.mark.parametrize("label", ["to", "email", "sip", "re", "mailto", "US", "to:email"])
+def test_credential_behind_a_label_word_is_masked(label):
+    # L3: a label word (or a country code) in front of ``user:pass@host`` must
+    # not hide the credential after it.
+    text = f"{label}:{USER}:{PW}@prov.example.com"
+    for out in (redact_stored_credentials(text), redact_log_diagnostic(text)):
+        _assert_masked(out, USER, PW)
+    out = redact_stored_credentials(text)
+    assert out == f"{label}:{SENTINEL}@prov.example.com"
+    assert redact_stored_credentials(out) == out
+
+
+def test_label_chain_cost_grows_linearly():
+    # Four times the chain must cost well under sixteen times as much (a
+    # quadratic re-read would); best of three runs to damp timer noise.
+    def best(labels):
+        text = "to:" * labels + f"{USER}:{PW}@prov.example.com"
+        runs = []
+        for _ in range(3):
+            start = time.perf_counter()
+            log_utils._redact_schemeless_userinfo(text)
+            runs.append(time.perf_counter() - start)
+        return min(runs)
+
+    small, large = best(100_000), best(400_000)
+    assert large < 8 * small, (small, large)
+
+
+def test_label_word_before_clock_time_is_kept():
+    text = "re:10:30@venue.example.com"
+    assert redact_stored_credentials(text) == text
+
+
+def test_label_chain_is_linear():
+    for tail, masked in ((f"{USER}:{PW}@prov.example.com", True), ("x@prov.example.com", False)):
+        # 600k characters: a chain re-read with a slice per label (quadratic)
+        # takes many seconds here; one pass takes a fraction of one.
+        text = "to:" * 200_000 + tail
+        start = time.perf_counter()
+        out = redact_stored_credentials(text)
+        assert time.perf_counter() - start < 3.0
+        # A label chain ending in an e-mail address stays; one ending in a
+        # credential loses only the credential.
+        assert (out == "to:" * 200_000 + f"{SENTINEL}@prov.example.com") is masked
+        assert (out == text) is not masked
+
+
+def test_encoded_xc_pair_without_an_id_is_masked_in_stored_text():
+    # L1: the plain form is masked by the stored-text rule; the encoded form too.
+    text = f"http%3A%2F%2Fprov.example.com%2Flive%2F{USER}%2F{PW}"
+    out = redact_stored_credentials(text)
+    _assert_masked(out, USER, PW)
+    assert re.search(r"%(?![0-9A-Fa-f]{2})", out) is None
+    assert redact_stored_credentials(out) == out
 
 
 def test_known_limit_single_label_host_without_port_is_kept():
