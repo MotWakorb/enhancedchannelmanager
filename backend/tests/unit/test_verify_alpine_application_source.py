@@ -418,6 +418,61 @@ POOL_HEAL_ROLLBACK_WARN_CHANGED_FILES = frozenset(
 )
 
 
+UDP_TIMEOUT_MODAL_FOCUS_CHANGED_FILES = frozenset(
+    {
+        *VERSION_TOUCHPOINTS,
+        "backend/security/stream_outbound.py",
+        "backend/stream_prober.py",
+        "frontend/src/hooks/useModalFocusLifecycle.test.tsx",
+        "frontend/src/hooks/useModalFocusLifecycle.ts",
+        "frontend/src/hooks/useOwnedDialog.test.tsx",
+        "frontend/src/hooks/useOwnedDialog.ts",
+    }
+)
+
+
+def _before_udp_timeout_modal_focus(manifest):
+    key = "udp_timeout_modal_focus_update"
+    update = manifest[key]
+    assert update["base_commit"] == "5f0a6a5b28f023fa0d0bfe313200294cd127e9f2"
+    assert update["beads"] == [
+        "enhancedchannelmanager-85zm1",
+        "enhancedchannelmanager-ooi0n",
+    ]
+    assert update["version"] == "0.18.2-0168"
+    assert update["previous_manifest_sha256"] == (
+        "a65e5e594bdb75f87983ba72892de91ddf6b4491196a54bf016983b25a5eca1d"
+    )
+    assert update["added_files"] == []
+    assert set(update["changed_files"]) == UDP_TIMEOUT_MODAL_FOCUS_CHANGED_FILES
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1203
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_udp_timeout_modal_focus_update_preserves_exact_prior_manifest(verifier):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_udp_timeout_modal_focus(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert (
+        result["udp_timeout_modal_focus_update"]
+        == manifest["udp_timeout_modal_focus_update"]
+    )
+
+
 LOCAL_ACTIVE_WINDOW_ADDED_FILES = frozenset(
     {
         "backend/operator_time.py",
@@ -455,6 +510,7 @@ LOCAL_ACTIVE_WINDOW_CHANGED_FILES = frozenset(
 
 
 def _before_local_active_window(manifest):
+    manifest = _before_udp_timeout_modal_focus(manifest)
     key = "local_active_window_update"
     update = manifest[key]
     assert update["base_commit"] == "283ccdbae3644c125c67b581785dad936e70c434"
