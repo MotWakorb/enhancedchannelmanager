@@ -2,8 +2,10 @@
 
 ``user_timezone`` is an IANA name such as ``America/Chicago``. An empty value
 means UTC, so an install that never set it keeps UTC days. An invalid name
-also falls back to UTC; it is logged once per name per process, not on every
-call, because callers such as the bandwidth tracker run every few seconds.
+also falls back to UTC, and so does a name ``ZoneInfo`` loads but the
+accepted-name rule refuses (bead hmdmc). Either is logged once per name per
+process, not on every call, because callers such as the bandwidth tracker run
+every few seconds.
 
 Consumers:
 
@@ -20,6 +22,7 @@ Tests freeze this module's clock with ``tests/fixtures/operator_clock.py``.
 """
 from __future__ import annotations
 
+import functools
 import logging
 import threading
 from datetime import date, datetime, timezone, tzinfo
@@ -46,9 +49,10 @@ def _log_invalid_timezone_once(name: str, error: Exception) -> None:
 
 
 def _reset_invalid_timezone_warnings_for_tests() -> None:
-    """Re-arm the once-per-name invalid-timezone warning (tests only)."""
+    """Re-arm the once-per-name warning and forget runtime decisions (tests only)."""
     with _invalid_names_lock:
         _invalid_names_logged.clear()
+    _runtime_accepts.cache_clear()
 
 
 # Names ``zoneinfo.available_timezones()`` can list that browsers' ``Intl``
@@ -92,6 +96,19 @@ def restored_timezone_note(value: object) -> str | None:
     )
 
 
+@functools.lru_cache(maxsize=32)
+def _runtime_accepts(name: str) -> bool:
+    """:func:`is_accepted_timezone_name`, decided once per name per process.
+
+    The runtime read (:func:`get_user_timezone`) runs on every bandwidth poll,
+    and ``available_timezones()`` walks the tz database (about 5 ms). Only this
+    read is cached: the Settings save and the restores call the rule directly,
+    so they always see the database they run against. A tzdata change takes
+    effect here on restart.
+    """
+    return is_accepted_timezone_name(name)
+
+
 def get_user_timezone() -> tzinfo:
     """The operator's configured timezone, or UTC if unset or invalid."""
     try:
@@ -104,6 +121,11 @@ def get_user_timezone() -> tzinfo:
         )
         return timezone.utc
     if not name:
+        return timezone.utc
+    # Bead hmdmc: a stored name the browser would not read (posix/..., right/...,
+    # localtime, Factory) is UTC here too, so the badge and the backend agree.
+    if not _runtime_accepts(name):
+        _log_invalid_timezone_once(name, ValueError("not an accepted timezone name"))
         return timezone.utc
     try:
         return ZoneInfo(name)

@@ -126,12 +126,13 @@ A standard (non-encrypted) backup applies ECM's structured credential-redaction 
 
 When you restore a **Full Backup (legacy `.zip`)**, or restore from a backup during first-run setup, ECM shows a warning notice for anything the artifact could not carry. The restore-complete panel counts the files that landed; it cannot, by its nature, report what was never there. The notices fill that gap.
 
-There are two, and both are read from your instance *after* the restore rather than guessed from the artifact, so they describe what actually happened. A third, **timezone restored as UTC**, appears when the backup's timezone is one ECM refuses (see above).
+There are three. The first two are read from your instance *after* the restore rather than guessed from the artifact, so they describe what actually happened; the third reports a backup value ECM would not write.
 
 | Notice | When you see it | What to do |
 |-|-|-|
 | **First-run setup required** | The instance ends up with no ECM account, which is the normal outcome of restoring a standard backup onto a fresh instance. | Create your admin account through first-run setup, then sign in. No current backup restore brings accounts back, even an encrypted backup with **Include credentials**. To move accounts to another instance, copy the whole `/config` directory instead. |
 | **Re-establish configured surfaces** | Something you had configured before the restore is gone after it, because a standard backup omits credential stores and personal data. It names only what this instance actually lost: cloud storage targets, sync targets, M3U digest settings, or event-sync exclusions. | Re-create the named items. To keep them across a move, copy the whole `/config` directory instead. |
+| **Timezone restored as UTC** | The backup's timezone is a name ECM refuses on save (see above), so the restore set the timezone to UTC. The notice names the archived value. | Choose the timezone again under **Settings → General**. |
 
 If you restore onto an instance that already has ECM accounts, those accounts are preserved across the restore and you will not see the first notice. The restore does not sign you out.
 
