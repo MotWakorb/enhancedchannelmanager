@@ -453,7 +453,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
-- **Channel Pipeline and Event Sync rule date windows now follow your Settings timezone instead of UTC (bead `enhancedchannelmanager-oo2mx`).** A rule's **Start date** and **End date** are inclusive calendar days in the timezone chosen under **Settings → General → Timezone**, so a window opens and closes at local midnight. With no timezone set they are UTC days, as before.
+- **Channel Pipeline and Event Sync rule date windows now follow your Settings timezone instead of UTC (build 0.18.2-0167; bead `enhancedchannelmanager-oo2mx`).** A rule's **Start date** and **End date** are inclusive calendar days in the timezone chosen under **Settings → General → Timezone**, so a window opens and closes at local midnight. With no timezone set they are UTC days, as before.
 
   **Upgrade note:** if you have set a timezone, existing windows now open and close at local midnight instead of UTC midnight (for example 5 or 6 hours later in US Central, 9 hours earlier in Tokyo). Re-check any window that starts or ends near midnight, or leave **Timezone** unset to keep UTC behaviour. The stored dates do not change and no migration runs.
 
