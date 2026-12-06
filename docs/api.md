@@ -1681,7 +1681,8 @@ instead of inside `parameters`, they are ignored and a plain artifact is
 produced.
 
 For `auto_creation`, schedule `parameters` must contain a non-empty, unique
-`rule_ids` array. Every rule must be enabled, active for its UTC date window,
+`rule_ids` array. Every rule must be enabled, inside its active date window
+(inclusive days in the Settings `user_timezone`, UTC when unset),
 and valid when the schedule is created or enabled and again when it runs. A
 stale scope fails without falling back to all rules. Schedule-list responses add
 `selection_error` when a stored scope can no longer run; such a schedule may be

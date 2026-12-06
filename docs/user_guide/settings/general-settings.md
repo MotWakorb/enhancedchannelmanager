@@ -39,7 +39,7 @@ always displays as `••••••••` regardless of length.
 
 **Result:** The new interval takes effect on save; no restart is required.
 
-### Set the timezone used for daily stats and scheduled probes
+### Set the timezone used for daily stats, scheduled probes and rule dates
 
 1. Go to **Settings → General**.
 2. Under **Stats Polling**, open the **Timezone** dropdown and choose your
@@ -49,7 +49,11 @@ always displays as `••••••••` regardless of length.
 **Result:** "Today" in bandwidth statistics now rolls over at midnight in
 the selected timezone, and any scheduled probe times you configure under
 [Maintenance](maintenance.md) run at the configured clock time in this
-timezone rather than UTC.
+timezone rather than UTC. Channel Pipeline and Event Sync rule **Active date
+windows** are read as days in this timezone too: a rule whose end date is
+today keeps running until local midnight, and a rule that starts tomorrow
+starts at local midnight. Changing the timezone changes when existing windows
+open and close; the stored dates themselves do not change.
 
 ### Turn up logging to debug an issue
 

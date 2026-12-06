@@ -69,6 +69,16 @@ Rules table.** Reordering a filtered subset does not currently preserve the
 global priority order correctly for rules hidden by the filter. Clear the
 search box and any active filter first, then drag.
 
+**Active date window.** Below the description, an optional **Start date** and
+**End date** limit when a rule runs, for example to a sports season. Both
+dates are inclusive, and they are whole days in the timezone set under
+**Settings → General → Timezone** (UTC if none is set). The field's label
+names that timezone, for example *Active date window (optional,
+America/Chicago)*. Outside its window an enabled rule shows **Inactive** in
+the Rules table, no run includes it, and **Run selected** refuses it. The
+status changes at midnight in that timezone. Letting a window expire stops
+future runs; it does not undo changes the rule already made.
+
 **Result:** you know which tab to open for a given change without
 re-reading the whole dialog each time.
 
