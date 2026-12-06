@@ -275,7 +275,13 @@ async def _sampling_binds(ports: tuple[int, ...]):
 
 
 def _free_pair(family: int, address: str) -> int:
-    """An even port whose next port is also free on ``address``."""
+    """An even port whose next port is also free on ``address``.
+
+    Probes on the very address the caller's FFmpeg will bind (a loopback
+    address or a multicast group), never on a wildcard: that is refused.
+    """
+    if ipaddress.ip_address(address).is_unspecified:
+        raise ValueError("probe a concrete address, not a wildcard")
     for _ in range(50):
         with socket.socket(family, socket.SOCK_DGRAM) as rtp:
             rtp.bind((address, 0))
@@ -370,7 +376,9 @@ async def test_real_multicast_probe_still_joins_and_binds_the_group(mpegts):
     group = _multicast_loopback_group()
     if group is None:
         pytest.skip("no multicast route on this host")
-    port = _free_pair(socket.AF_INET, "0.0.0.0")
+    # FFmpeg binds both sockets to the group (asserted below), so probe the
+    # pair on the group itself: free there means free for FFmpeg's binds.
+    port = _free_pair(socket.AF_INET, group)
     outcome, seen = await _probe_live(
         mpegts, f"rtp://{group}:{port}", f"rtp://{group}:{port}?ttl=1", (port, port + 1)
     )
