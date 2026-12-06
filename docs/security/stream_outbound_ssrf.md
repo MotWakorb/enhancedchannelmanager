@@ -98,8 +98,8 @@ of FFmpeg's local socket options: `localaddr`, `localport`, `local_port`,
 `reuse`, `reuse_socket`, `local_rtpport`, `localrtpport`, `local_rtcpport` or
 `localrtcpport` (FFmpeg 8.1.3 `udp` and `rtp` protocols). These choose the
 local address or port FFmpeg binds for the input, or let the socket share its
-port; ECM never lets a stream URL choose the local address or port FFmpeg
-binds. The check reads the query the way FFmpeg does
+port; ECM never lets a stream URL's query set the local address or port
+FFmpeg binds. The check reads the query the way FFmpeg does
 (`ff_parse_opts_from_query_string`): from the first `?`, split on `&`, each key
 URL-decoded (with `+` as a space) and ending at a decoded NUL, so an encoded
 spelling such as `local%61ddr` is refused too. Keys are matched in any letter
