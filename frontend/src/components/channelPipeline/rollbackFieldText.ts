@@ -91,6 +91,20 @@ export const collisionText = (item: NumberCollision): string =>
 export const rollbackStreamsText = (streams: RollbackStream[] | undefined): string =>
   (streams ?? []).map((item) => item.name || `stream #${item.id}`).join(', ') || 'none';
 
+/** How many stream names a table cell shows before "and N more". */
+export const ROLLBACK_STREAMS_SHOWN = 5;
+
+/**
+ * The visible text of a long stream list: the first
+ * {@link ROLLBACK_STREAMS_SHOWN} names and "and N more" (confirmation round,
+ * UX1). The full list is kept for screen readers and on hover.
+ */
+export const rollbackStreamsShort = (streams: RollbackStream[] | undefined): string => {
+  const items = streams ?? [];
+  if (items.length <= ROLLBACK_STREAMS_SHOWN) return rollbackStreamsText(items);
+  return `${rollbackStreamsText(items.slice(0, ROLLBACK_STREAMS_SHOWN))} and ${items.length - ROLLBACK_STREAMS_SHOWN} more`;
+};
+
 /** The one-line summary of a rollback preview, for the live status region. */
 export const previewSummary = (
   overwritten: OverwrittenFieldChange[],

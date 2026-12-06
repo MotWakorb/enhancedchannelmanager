@@ -7967,8 +7967,10 @@ class ChannelPipelineEngine:
         read once, before its first write, into ``cache`` (shared with the
         field restore) and compared with the list the rollback ends on, the
         oldest record's; :meth:`_stream_list_change` describes the
-        difference. The result lists a channel only when its writes landed;
-        a deleted channel is not listed (its write is reported instead).
+        difference. The result compares the read with the list the last
+        landed write left, and omits a channel only when none of its writes
+        landed (confirmation round L1); a deleted channel is not listed (its
+        write is reported instead).
 
         REVERSE order (bd-a7okb): a run that merged several streams into the
         SAME channel records cumulative lists ([A] before B, [A,B] before C,
@@ -7993,31 +7995,43 @@ class ChannelPipelineEngine:
             records.append(record)
             final_lists.setdefault(record.get("id"), (record.get("name"), list(previous["streams"] or [])))
 
-        changes: dict = {}
-        for channel_id, (name, final) in final_lists.items():
-            state = await self._read_channel_once(cache, channel_id)
+        # Each channel is read once, before its first write.
+        states: dict = {}
+        for channel_id in final_lists:
+            states[channel_id] = await self._read_channel_once(cache, channel_id)
+
+        # The list each channel ends on: in the preview, the oldest record's;
+        # after the writes, the list of the last write that LANDED (writes
+        # go newest first, so the oldest landed one). A channel none of
+        # whose writes landed is not reported; one whose newer write failed
+        # but an older one landed is, against the list that landed
+        # (confirmation round L1). Each failed write is in
+        # entities_not_reverted either way.
+        ends_on: dict = {}
+        restored_count = 0
+        if apply:
+            for record in reversed(records):
+                previous = record["previous"]
+                entity = {**record, "previous": {"streams": previous["streams"]}}
+                landed, failure = await self._rollback_modified_entity(entity)
+                if landed:
+                    restored_count += 1
+                    ends_on[record.get("id")] = list(previous["streams"] or [])
+                if failure is not None:
+                    entities_not_reverted.append(self._entity_not_reverted(entity, failure))
+        else:
+            ends_on = {channel_id: final for channel_id, (_, final) in final_lists.items()}
+
+        reported: list[dict] = []
+        for channel_id in sorted(ends_on, key=lambda cid: self._field_key_order((cid, ""))):
+            state = states[channel_id]
             if state == "deleted":
                 continue
-            change = self._stream_list_change(channel_id, name, state, final)
+            change = self._stream_list_change(
+                channel_id, final_lists[channel_id][0], state, ends_on[channel_id],
+            )
             if change is not None:
-                changes[channel_id] = change
-
-        restored_count = 0
-        failed: set = set()
-        for record in reversed(records) if apply else ():
-            previous = record["previous"]
-            entity = {**record, "previous": {"streams": previous["streams"]}}
-            landed, failure = await self._rollback_modified_entity(entity)
-            if landed:
-                restored_count += 1
-            if failure is not None:
-                failed.add(record.get("id"))
-                entities_not_reverted.append(self._entity_not_reverted(entity, failure))
-        reported = [
-            changes[channel_id]
-            for channel_id in sorted(changes, key=lambda cid: self._field_key_order((cid, "")))
-            if channel_id not in failed
-        ]
+                reported.append(change)
         return restored_count, reported
 
     #: Keys of a channel record that :meth:`_restore_record_fields` does not

@@ -81,7 +81,8 @@ class TestStreamListChanges:
         })
         assert "3 channel stream list(s) would be replaced" in text
         assert "CNN (#3): would take off Sky, stream #13; would put back stream #11" in text
-        assert "BBC (#4): would restore the stream order" in text
+        # Confirmation round (UX4): the same words as the UI.
+        assert "BBC (#4): only the order changes; the rollback would restore the order from before the run" in text
         assert "TNT (#5): could not be read; its stream list would be replaced unchecked" in text
         assert "no field changed since the run" not in text.lower()
 
@@ -94,3 +95,25 @@ class TestStreamListChanges:
         })
         assert "1 channel stream list(s) were replaced" in text
         assert "CNN (#3): took off Sky, stream #13; put back stream #11" in text
+
+
+class TestStreamListLineGuards:
+
+    def test_a_change_with_nothing_listed_still_reads_as_a_sentence(self):
+        """Confirmation round (UX5): no orderOnly, no streams."""
+        from tools.channel_pipeline import _describe_stream_list_change
+
+        item = {"channelId": 3, "channelName": "CNN", "removedStreams": [], "restoredStreams": []}
+        assert _describe_stream_list_change(item, preview=True) == (
+            "CNN (#3): its stream list would be replaced with the list recorded before the run"
+        )
+        assert _describe_stream_list_change(item) == (
+            "CNN (#3): its stream list was replaced with the list recorded before the run"
+        )
+
+    def test_the_result_says_the_order_was_restored(self):
+        from tools.channel_pipeline import _describe_stream_list_change
+
+        assert _describe_stream_list_change(
+            {"channelId": 4, "channelName": "BBC", "orderOnly": True},
+        ) == "BBC (#4): only the order changed; the rollback restored the order from before the run"

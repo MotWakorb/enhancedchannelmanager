@@ -14,6 +14,7 @@ import type {
 } from '../../types/channelPipeline';
 import {
   collisionText,
+  rollbackStreamsShort,
   rollbackStreamsText,
   overwriteNote,
   rollbackFieldLabel,
@@ -178,6 +179,19 @@ export function RollbackCollisionTable({ items, labelledBy }: CollisionTableProp
   );
 }
 
+/** A stream list's cell: at most five names shown, the full list kept. */
+function StreamNames({ streams }: { streams: StreamListChange['removedStreams'] }) {
+  const full = rollbackStreamsText(streams);
+  const shown = rollbackStreamsShort(streams);
+  if (shown === full) return <span>{full}</span>;
+  return (
+    <span title={full}>
+      <span aria-hidden="true">{shown}</span>
+      <span className="sr-only">{full}</span>
+    </span>
+  );
+}
+
 interface StreamListTableProps {
   items: StreamListChange[];
   labelledBy: string;
@@ -191,16 +205,21 @@ interface StreamListTableProps {
  * streams taken off and put back.
  */
 export function RollbackStreamListTable({ items, labelledBy, mode }: StreamListTableProps) {
-  const unread = mode === 'preview'
+  const preview = mode === 'preview';
+  const unread = preview
     ? 'Could not be read, so the list will be replaced without checking.'
     : 'Could not be read, so the list was replaced without checking.';
+  // The same words as the MCP tools (confirmation round, UX4).
+  const orderOnly = preview
+    ? 'Only the order changes; Rollback will restore the order from before the run.'
+    : 'Only the order changed; Rollback restored the order from before the run.';
   return (
     <table className="rollback-field-table" aria-labelledby={labelledBy}>
       <thead>
         <tr>
           <th scope="col">Channel</th>
-          <th scope="col">Taken off</th>
-          <th scope="col">Put back</th>
+          <th scope="col">{preview ? 'To take off' : 'Taken off'} (added since the run)</th>
+          <th scope="col">{preview ? 'To put back' : 'Put back'} (removed since the run)</th>
         </tr>
       </thead>
       <tbody>
@@ -209,12 +228,12 @@ export function RollbackStreamListTable({ items, labelledBy, mode }: StreamListT
             <th scope="row">{item.channelName || `Channel ${item.channelId}`}</th>
             {item.unread && <td colSpan={2}>{unread}</td>}
             {!item.unread && item.orderOnly && (
-              <td colSpan={2}>Only the order changes; the order from before the run is restored.</td>
+              <td colSpan={2}>{orderOnly}</td>
             )}
             {!item.unread && !item.orderOnly && (
               <>
-                <td>{rollbackStreamsText(item.removedStreams)}</td>
-                <td>{rollbackStreamsText(item.restoredStreams)}</td>
+                <td><StreamNames streams={item.removedStreams} /></td>
+                <td><StreamNames streams={item.restoredStreams} /></td>
               </>
             )}
           </tr>

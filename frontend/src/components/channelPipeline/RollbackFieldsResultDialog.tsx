@@ -57,6 +57,10 @@ export function RollbackFieldsResultDialog({
   const overwritesHeadingId = useId();
   const collisionsHeadingId = useId();
   const streamsHeadingId = useId();
+  // "Channel fields" only when fields are listed (confirmation round, UX3).
+  const attention = skipped.length > 0 || overwritten.length > 0
+    ? 'These channel fields need your attention.'
+    : 'Review the changes below.';
   return (
     <ModalOverlay onClose={onClose} role="dialog" aria-modal="true" aria-labelledby={titleId}>
       <div className="modal-container modal-lg pipeline-rollback-confirm" ref={containerRef}>
@@ -66,8 +70,8 @@ export function RollbackFieldsResultDialog({
         <div className="modal-body">
           <p>
             {rolledBack
-              ? 'The run was rolled back. These channel fields need your attention.'
-              : 'The rollback is incomplete: run Rollback again to retry. These channel fields need your attention.'}
+              ? `The run was rolled back. ${attention}`
+              : `The rollback is incomplete: run Rollback again to retry. ${attention}`}
           </p>
           {skipped.length > 0 && (
             <div className="revert-warning-banner rollback-field-danger">

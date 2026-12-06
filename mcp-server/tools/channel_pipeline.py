@@ -394,12 +394,25 @@ def _describe_stream_list_change(item: dict, preview: bool = False) -> str:
         verb = "would be" if preview else "was"
         return f"{label}: could not be read; its stream list {verb} replaced unchecked"
     if item.get("orderOnly"):
-        return f"{label}: {would}restore{'' if preview else 'd'} the stream order"
+        # The same words as the UI (confirmation round, UX4).
+        if preview:
+            return (
+                f"{label}: only the order changes; the rollback would restore "
+                f"the order from before the run"
+            )
+        return (
+            f"{label}: only the order changed; the rollback restored the order "
+            f"from before the run"
+        )
     parts = []
     if item.get("removedStreams"):
         parts.append(f"{would}{'take' if preview else 'took'} off {_describe_streams(item['removedStreams'])}")
     if item.get("restoredStreams"):
         parts.append(f"{would}put back {_describe_streams(item['restoredStreams'])}")
+    if not parts:
+        # Nothing named (confirmation round, UX5): still a sentence.
+        verb = "would be" if preview else "was"
+        return f"{label}: its stream list {verb} replaced with the list recorded before the run"
     return f"{label}: " + "; ".join(parts)
 
 

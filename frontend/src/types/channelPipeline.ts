@@ -1031,7 +1031,7 @@ export interface StreamListChange {
   removedStreams?: RollbackStream[];
   /** In the recorded list, not on the channel now: the rollback puts them back. */
   restoredStreams?: RollbackStream[];
-  /** Same streams, another order: the order from before the run is restored. */
+  /** Same streams, another order: Rollback restores the order from before the run. */
   orderOnly?: boolean;
   /** The channel could not be read; the list is replaced without checking. */
   unread?: boolean;

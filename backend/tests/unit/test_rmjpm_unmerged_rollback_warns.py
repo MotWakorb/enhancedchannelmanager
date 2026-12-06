@@ -431,3 +431,34 @@ class TestStreamListChangesAreWarnedAndReported:
         preview = await ChannelPipelineEngine(client).preview_rollback(execution_id)
 
         assert preview["stream_list_changes"] == []
+
+
+class TestAPartlyLandedStreamRestoreIsReported:
+
+    @pytest.mark.asyncio
+    async def test_the_landed_write_is_reported_when_another_write_on_the_channel_failed(self, db):
+        """Confirmation round L1: records [10] then [10, 11]; stream 12 was
+        added after the run. The newer write (back to [10, 11]) fails, the
+        older one lands and ends on [10], so 12 and 11 were taken off. The
+        channel is reported against the list that landed, and the failed
+        write stays in entities_not_reverted."""
+        execution_id = _unmerged_run(db, [
+            _record(CH, {"streams": [10]}), _record(CH, {"streams": [10, 11]}),
+        ])
+        client = _client({CH: 1, OTHER: 2}, channels={CH: [10, 11, 12], OTHER: []})
+        client.existing_streams |= {11, 12}
+        writes = client.update_channel.side_effect
+
+        async def newer_write_fails(cid, payload):
+            if payload == {"streams": [10, 11]}:
+                raise BAD_GATEWAY
+            return await writes(cid, payload)
+
+        client.update_channel.side_effect = newer_write_fails
+
+        result = await ChannelPipelineEngine(client).rollback_execution(execution_id)
+
+        assert client.channels[CH] == [10]
+        assert result["stream_list_changes"] == [_change(CH, removed=[11, 12])]
+        assert [e["reason"] for e in result["entities_not_reverted"]] == ["restore_failed"]
+        assert result["success"] is False

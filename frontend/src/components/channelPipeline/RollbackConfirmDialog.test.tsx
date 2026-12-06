@@ -13,6 +13,7 @@ import {
   createMockChannelPipelineExecution,
 } from '../../test/mocks/server';
 import { RollbackConfirmDialog } from './RollbackConfirmDialog';
+import { RollbackFieldsResultDialog } from './RollbackFieldsResultDialog';
 import type { ChannelPipelineExecution } from '../../types/channelPipeline';
 
 const execution = () =>
@@ -219,14 +220,16 @@ describe('RollbackConfirmDialog — review round 1', () => {
 
     const table = within(dialog).getByRole('table', { name: 'Stream lists replaced (3)' });
     expect(within(table).getAllByRole('columnheader').map((h) => h.textContent)).toEqual([
-      'Channel', 'Taken off', 'Put back',
+      // Confirmation round (UX2): headers say what each column is, in the
+      // preview's tense.
+      'Channel', 'To take off (added since the run)', 'To put back (removed since the run)',
     ]);
     expect(within(table).getAllByRole('rowheader').map((h) => h.textContent)).toEqual([
       'CNN', 'BBC', 'TNT',
     ]);
     expect(within(table).getAllByRole('cell').map((c) => c.textContent)).toEqual([
       'Sky, stream #13', 'stream #11',
-      'Only the order changes; the order from before the run is restored.',
+      'Only the order changes; Rollback will restore the order from before the run.',
       'Could not be read, so the list will be replaced without checking.',
     ]);
     const summary = document.getElementById(dialog.getAttribute('aria-describedby')!);
@@ -292,5 +295,68 @@ describe('RollbackConfirmDialog — review round 1', () => {
     const dialog = await ready();
     const table = within(dialog).getByRole('table', { name: 'Number already in use (1 channel)' });
     expect(within(table).getAllByRole('cell')[0]).toHaveTextContent('no number');
+  });
+});
+
+
+/** Confirmation round: long stream lists and the results wording. */
+describe('Rollback stream lists — confirmation round', () => {
+  it('shows at most five stream names, with the rest counted and kept for screen readers and hover', async () => {
+    const streams = Array.from({ length: 7 }, (_, i) => ({ id: i + 1, name: `s${i + 1}` }));
+    server.use(
+      http.get('/api/channel-pipeline/executions/:id/rollback-preview', () =>
+        HttpResponse.json({
+          success: true, execution_id: 1, field_restores_checked: true,
+          overwritten_field_changes: [], skipped_field_restores: [],
+          stream_list_changes: [{ channelId: 3, channelName: 'CNN', removedStreams: streams, restoredStreams: [], orderOnly: false }],
+          number_collisions: [], number_collisions_checked: true,
+        }),
+      ),
+    );
+    render(<RollbackConfirmDialog execution={execution()} onCancel={vi.fn()} onConfirm={vi.fn()} />);
+    const dialog = screen.getByRole('dialog', { name: 'Confirm Rollback' });
+    const table = await within(dialog).findByRole('table', { name: 'Stream lists replaced (1)' });
+    const cell = within(table).getAllByRole('cell')[0];
+    const full = 's1, s2, s3, s4, s5, s6, s7';
+    expect(within(cell).getByTitle(full)).toBeInTheDocument();
+    expect(cell.querySelector('[aria-hidden="true"]')).toHaveTextContent('s1, s2, s3, s4, s5 and 2 more');
+    expect(cell.querySelector('.sr-only')).toHaveTextContent(full);
+  });
+
+  it('speaks in the past tense after the rollback, with a neutral intro for stream lists alone', () => {
+    render(
+      <RollbackFieldsResultDialog
+        rolledBack
+        overwritten={[]}
+        skipped={[]}
+        streamLists={[
+          { channelId: 3, channelName: 'CNN', removedStreams: [{ id: 12 }], restoredStreams: [], orderOnly: false },
+          { channelId: 4, channelName: 'BBC', removedStreams: [], restoredStreams: [], orderOnly: true },
+        ]}
+        onClose={vi.fn()}
+      />,
+    );
+    const results = screen.getByRole('dialog', { name: 'Rollback Results' });
+    expect(results).not.toHaveTextContent(/channel fields need your attention/);
+    expect(results).toHaveTextContent('The run was rolled back. Review the changes below.');
+    const table = within(results).getByRole('table', { name: 'Stream lists replaced (2)' });
+    expect(within(table).getAllByRole('columnheader').map((h) => h.textContent)).toEqual([
+      'Channel', 'Taken off (added since the run)', 'Put back (removed since the run)',
+    ]);
+    expect(table).toHaveTextContent('Only the order changed; Rollback restored the order from before the run.');
+  });
+
+  it('keeps the field wording when fields are listed', () => {
+    render(
+      <RollbackFieldsResultDialog
+        rolledBack
+        overwritten={[]}
+        skipped={[{ channelId: 4, channelName: 'BBC', field: 'logo_id', previousValue: 5, reason: 'channel_deleted' }]}
+        onClose={vi.fn()}
+      />,
+    );
+    expect(screen.getByRole('dialog', { name: 'Rollback Results' })).toHaveTextContent(
+      'The run was rolled back. These channel fields need your attention.',
+    );
   });
 });
