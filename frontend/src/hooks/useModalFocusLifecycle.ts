@@ -43,6 +43,9 @@ export function useModalFocusLifecycle({
     const frame = window.requestAnimationFrame(() => {
       const container = containerRef.current;
       if (!container) return;
+      // Focus already moved inside the dialog (a click or autofocus before this
+      // frame): do not yank it back to the initial target.
+      if (container.contains(document.activeElement)) return;
       const preferred = initialFocusRef?.current;
       const target = preferred && container.contains(preferred) && preferred.matches(FOCUSABLE_SELECTOR)
         ? preferred

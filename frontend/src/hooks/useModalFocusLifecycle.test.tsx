@@ -119,4 +119,23 @@ describe('useModalFocusLifecycle', () => {
     await waitFor(() => expect(rootOpener).toHaveFocus());
   });
 
+  it('does not move focus when focus is already inside the dialog before the open frame', async () => {
+    render(<TestDialog name="Early" onClose={() => {}} />);
+    const first = screen.getByRole('button', { name: 'First Early' });
+    const last = screen.getByRole('button', { name: 'Last Early' });
+    // Synchronously, before the first animation frame has run.
+    last.focus();
+    expect(last).toHaveFocus();
+    await new Promise((resolve) => window.requestAnimationFrame(() => resolve(null)));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(last).toHaveFocus();
+    expect(first).not.toHaveFocus();
+  });
+
+  it('still moves focus to the initial target when focus is outside the dialog at the open frame', async () => {
+    render(<><button>Outside</button><TestDialog name="Late" onClose={() => {}} /></>);
+    screen.getByRole('button', { name: 'Outside' }).focus();
+    await waitFor(() => expect(screen.getByRole('button', { name: 'First Late' })).toHaveFocus());
+  });
+
 });
