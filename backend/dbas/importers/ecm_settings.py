@@ -55,6 +55,12 @@ WHAT IT WILL NOT WRITE (and why each exclusion is not optional)
 4. **Internal bookkeeping** (:data:`INTERNAL_KEYS`) — one-time heal markers that
    describe what has run on THIS install, not operator intent.
 
+5. **A timezone ECM would refuse on save** (bead hmdmc). An archived
+   ``user_timezone`` that fails :func:`operator_time.is_accepted_timezone_name`
+   is written as empty (UTC) with a report note, rather than shown in Settings
+   as if set while rule windows read UTC days. The rest of the category still
+   restores.
+
 ----------------------------------------------------------------------------
 NOT LEDGERED, NOT ROLLED BACK
 ----------------------------------------------------------------------------
@@ -77,6 +83,7 @@ import logging
 from config import get_settings, save_settings
 from credential_sentinel import is_redaction_sentinel
 from notification_migration import LEGACY_NOTIFICATION_FIELDS
+from operator_time import restored_timezone_note
 from dbas.restore_contracts import (
     EntityType,
     RestoreReport,
@@ -129,9 +136,10 @@ async def import_ecm_settings(
 
     Applies every archived key that (a) exists on this build's settings model,
     (b) is not excluded (:data:`EXCLUDED_KEYS`), (c) is not a redaction sentinel,
-    and (d) actually DIFFERS from the current value — an identical value is a
-    skip, so the ``updated`` count means "settings this restore changed", not
-    "settings this restore looked at".
+    and (d) actually DIFFERS from the current value, once a refused
+    ``user_timezone`` is replaced by empty (:func:`_restorable_user_timezone`).
+    An identical value is a skip, so the ``updated`` count means "settings this
+    restore changed", not "settings this restore looked at".
 
     The whole blob is written in ONE ``save_settings`` call at the end: a
     partially-written ``settings.json`` is the one state that would be worse than
@@ -187,6 +195,8 @@ async def import_ecm_settings(
                 redacted_fields.append(key)
             _skip(cat, SkipReason.ALREADY_EXISTS_IDENTICAL, key, is_dry_run)
             continue
+        if key == "user_timezone":
+            value = _restorable_user_timezone(value, report)
         if getattr(settings, key, None) == value:
             _skip(cat, SkipReason.ALREADY_EXISTS_IDENTICAL, key, is_dry_run)
             continue
@@ -289,6 +299,26 @@ def _note_pre_change_shared_destinations(archive_settings: dict, report: Restore
         "destination of that type to keep. If the backed-up instance used one, add it "
         "again under Settings > Notification Settings > Alert Methods." % labels
     )
+
+
+def _restorable_user_timezone(value, report: RestoreReport) -> str:
+    """The ``user_timezone`` to restore: the archived name, or empty (UTC).
+
+    Bead hmdmc: a name ``POST /api/settings`` would refuse
+    (:func:`operator_time.is_accepted_timezone_name`) would show in Settings as
+    if set while rule windows read UTC days, so it is restored as empty and the
+    report says so. Degraded, not failed, and reported on the preview and the
+    apply alike, the same idiom as the M3U account's dropped user agent.
+    """
+    note = restored_timezone_note(value)
+    if note is None:
+        return value
+    logger.warning(
+        "[DBAS-ECM-SETTINGS] Archived 'user_timezone' is not an accepted "
+        "timezone name; restoring it as empty (UTC)."
+    )
+    report.notes.append(note)
+    return ""
 
 
 def _skip(cat, reason: SkipReason, label: str, is_dry_run: bool) -> None:

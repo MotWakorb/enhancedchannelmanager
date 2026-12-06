@@ -252,6 +252,10 @@ _COLLECTION_VALUES = {
     "auto_creation_excluded_groups": ["Adult"],
     "event_sync_team_aliases": [{"terms": ["Man Utd", "MUFC"], "note": "audit"}],
     "trusted_media_networks": ["10.0.0.0/8"],
+    # Not a collection, but a str the generic "<name>-audit" value cannot fill:
+    # every restore writes a timezone it would refuse on save as empty (bead
+    # hmdmc), so the round trip needs a real, non-default IANA name.
+    "user_timezone": "America/Chicago",
 }
 
 

@@ -3677,6 +3677,14 @@ class TestUserTimezoneValidationOnSave:
         )),
         "../etc/passwd",
         " ",
+        # hmdmc: names zoneinfo can load (where the host's tz database ships
+        # them) but browsers' Intl rejects, so the badge and the backend would
+        # disagree. Factory ships in the container's database; localtime and
+        # the posix/ and right/ trees ship on some hosts.
+        "Factory",
+        "localtime",
+        "posix/America/Chicago",
+        "right/UTC",
     ])
     async def test_unknown_timezone_is_rejected(self, admin_client, bad):
         response, mock_save = await self._post(
