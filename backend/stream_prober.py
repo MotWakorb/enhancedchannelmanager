@@ -30,7 +30,7 @@ from security.stream_outbound import (
     DIRECT_FORMAT_WHITELIST,
     RELAY_FORMAT_WHITELIST,
     RETRYABLE_STREAM_HTTP_STATUSES,
-    input_io_timeout_options,
+    input_io_timeout,
     is_retryable_stream_failure,
     stream_request,
     validated_subprocess_input,
@@ -2583,6 +2583,9 @@ class StreamProber:
             timeout=self._subprocess_http_timeout(self.probe_timeout + 5.0),
             startup_timeout=self.probe_timeout,
         ) as subprocess_input:
+            timeout_options, input_argument = input_io_timeout(
+                subprocess_input.argument, self.probe_timeout * 1000000
+            )
             cmd = [
                 "ffprobe",
                 "-v",
@@ -2601,10 +2604,8 @@ class StreamProber:
                 "json",
                 "-show_format",
                 "-show_streams",
-                *input_io_timeout_options(
-                    subprocess_input.argument, self.probe_timeout * 1000000
-                ),
-                subprocess_input.argument,
+                *timeout_options,
+                input_argument,
             ]
 
             process = await asyncio.create_subprocess_exec(
@@ -2636,6 +2637,11 @@ class StreamProber:
             # false network classifications and hide a real marker that comes
             # after a long credential-bearing URL.
             error_text = stderr.decode(errors="replace").strip() if stderr else ""
+            # FFmpeg prints the input it was given. For RTP that carries ECM's
+            # ``timeout=`` (and no longer contains the provider URL as typed),
+            # which would otherwise read as a network failure.
+            if input_argument != subprocess_input.argument:
+                error_text = error_text.replace(input_argument, "[REDACTED stream URL]")
             error_text = error_text.replace(url, "[REDACTED stream URL]")
             error_text = _PROBE_DIAGNOSTIC_NOISE_RE.sub(" ", error_text)
             if not error_text:
@@ -2719,6 +2725,9 @@ class StreamProber:
                 timeout=self._subprocess_http_timeout(self.probe_timeout + 5.0),
                 startup_timeout=self.probe_timeout,
             ) as subprocess_input:
+                timeout_options, input_argument = input_io_timeout(
+                    subprocess_input.argument, self.probe_timeout * 1000000
+                )
                 ffmpeg = await asyncio.create_subprocess_exec(
                     "/usr/bin/timeout",
                     "--signal=KILL",
@@ -2739,11 +2748,9 @@ class StreamProber:
                         if subprocess_input.is_http_relay
                         else DIRECT_FORMAT_WHITELIST
                     ),
-                    *input_io_timeout_options(
-                        subprocess_input.argument, self.probe_timeout * 1000000
-                    ),
+                    *timeout_options,
                     "-i",
-                    subprocess_input.argument,
+                    input_argument,
                     "-frames:v",
                     "1",
                     "-an",
@@ -3323,6 +3330,11 @@ class StreamProber:
             timeout=self._subprocess_http_timeout(total_timeout),
             startup_timeout=30.0,
         ) as subprocess_input:
+            # Network stall guard (microseconds). If the upstream stops
+            # delivering data for this long, ffmpeg bails on its own.
+            timeout_options, input_argument = input_io_timeout(
+                subprocess_input.argument, 15000000
+            )
             cmd = [
                 "ffmpeg",
                 "-protocol_whitelist", (
@@ -3335,10 +3347,8 @@ class StreamProber:
                     if subprocess_input.is_http_relay
                     else DIRECT_FORMAT_WHITELIST
                 ),
-                # Network stall guard (microseconds). If the upstream stops
-                # delivering data for this long, ffmpeg bails on its own.
-                *input_io_timeout_options(subprocess_input.argument, 15000000),
-                "-i", subprocess_input.argument,
+                *timeout_options,
+                "-i", input_argument,
                 "-t", str(self.black_screen_sample_duration),
                 "-vf", "signalstats,metadata=mode=print:key=lavfi.signalstats.YAVG",
                 "-an", "-f", "null", "-",

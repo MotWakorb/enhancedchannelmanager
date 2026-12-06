@@ -90,20 +90,39 @@ direct schemes are rejected. A direct input's protocol allowlist is
 
 ECM never runs FFmpeg in listen mode for a provider-derived URL. No ECM FFmpeg
 or ffprobe argv sets a listen option (a convention, checked by code review), and
-the stream-probe paths choose their I/O timeout option per protocol, which
-`backend/tests/unit/test_stream_probe_io_timeout.py` enforces.
+the stream-probe and stream-preview paths choose their I/O timeout option per
+protocol, which `backend/tests/unit/test_stream_probe_io_timeout.py` and
+`backend/tests/routers/test_preview_io_timeout.py` enforce.
 
 In the stream-probe paths (metadata probe, resdet frame extraction and
-black-screen detection), the input's network I/O timeout uses the FFmpeg option
-whose meaning is an I/O timeout for its protocol
-(`security.stream_outbound.input_io_timeout_options`, bead
-`enhancedchannelmanager-g0zj1`). Relayed HTTP, UDP and RTP inputs get
-`-timeout`. An RTMP input gets the generic `-rw_timeout`: for RTMP, `-timeout`
-is the wait for an incoming connection and switches FFmpeg into listen mode on
-the provider's address. RTP's demuxer opens its URL itself, so its `-timeout`
-does not reach the protocol; a silent RTP input in these paths ends at the
-probe's wall-clock bound around the subprocess. The same test module probes a
-loopback RTMP server with the image's real ffprobe and ffmpeg.
+black-screen detection), each input's network I/O is bounded the way its
+protocol reads an I/O timeout (`security.stream_outbound.input_io_timeout`,
+beads `enhancedchannelmanager-g0zj1` and `enhancedchannelmanager-3b5t2`).
+Relayed HTTP and UDP inputs get `-timeout`. An RTMP input gets the generic
+`-rw_timeout`: for RTMP, `-timeout` is the wait for an incoming connection and
+switches FFmpeg into listen mode on the provider's address. An RTP input gets
+no input option, because RTP's demuxer opens its URL itself and ffmpeg rejects
+the unused option once packets arrive. Its URL carries the timeout instead:
+after the address validation above, at the spawn, ECM appends
+`timeout=<microseconds>` as the last query parameter. The URL as validated is
+kept whole in front of it, so the scheme, host, port, path and any existing
+query are unchanged, and the result is re-checked against the validated URL.
+FFmpeg's RTP protocol applies the query left to right, URL-decoding each key, so
+ECM's `timeout`, being last, is the one in effect. FFmpeg's RTP protocol does
+not treat `#` as a fragment, so a direct RTP URL containing one is refused. An
+RTP input that is silent from the start therefore ends on FFmpeg's own timeout.
+The probe's
+wall-clock bounds around each subprocess are unchanged. The same test module
+probes loopback RTMP and RTP sources with the image's real ffprobe and ffmpeg.
+
+Stream preview's FFmpeg input (transcode and video-only modes) is bounded the
+same way, through the same helper, with the relay's own upstream read timeout
+(30 s, `PREVIEW_TIMEOUT.read`; bead `enhancedchannelmanager-ia19q`). A preview
+also stops its decoder when FFmpeg delivers no output at all for 60 s
+(`PREVIEW_IDLE_TIMEOUT_SECONDS`); any output resets it. That bound is on idle
+time, not on the preview's length, so a long preview of a live stream runs while
+the client stays connected. Passthrough mode streams through ECM's pinned HTTP
+client with the same read timeout and runs no FFmpeg.
 
 ### Accepted media formats
 
