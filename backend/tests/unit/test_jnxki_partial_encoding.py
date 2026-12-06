@@ -475,6 +475,24 @@ def test_all_encoded_scheme_with_raw_separator():
     assert redact_stored_credentials(text) == text
 
 
+def test_known_limit_userinfo_mixing_encoding_levels():
+    # Known limit: a URL whose userinfo mixes encoding levels (a ``//`` encoded
+    # twice, a raw ``@`` in an e-mail user name, a ``?`` encoded once in the
+    # password and the delimiting ``@`` encoded twice). The scheme-less rule
+    # ends the userinfo at the first ``@`` that a host follows, and decoding
+    # one level cuts the authority at the ``?``, so the password after the
+    # e-mail user's domain is not masked. No standard encoder writes this
+    # shape. Pinned so that a change is deliberate.
+    text = "https%253A%252F%252FbobQ9z@corp.com:S3CRETAAA%3FBBBPW2%2540dispatcharr/live/x/y/1.ts"
+    expected = (
+        "https%253A%252F%252F***REDACTED***@corp.com:S3CRETAAA%3FBBBPW2%2540dispatcharr"
+        "/live/***REDACTED***/***REDACTED***/1.ts"
+    )
+    assert redact_stored_credentials(text) == expected
+    assert log_utils._redact_persistent_string(text) == expected
+    assert redact_log_diagnostic(text) == expected
+
+
 def test_encoded_country_code_user_keeps_the_known_limit():
     # The country-code trade-off holds in the encoded form too: a two or three
     # letter upper-case user reads as a channel-name prefix.
