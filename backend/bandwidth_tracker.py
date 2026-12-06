@@ -20,15 +20,15 @@ import re
 import time
 from collections import OrderedDict
 from dataclasses import dataclass, field
-from datetime import datetime, date, timedelta, timezone
+from datetime import datetime, date, timedelta
 from typing import Any, Callable, ClassVar, NamedTuple, Optional
 from urllib.parse import urlparse
-from zoneinfo import ZoneInfo
 
 from sqlalchemy import distinct, func
 from sqlalchemy.exc import IntegrityError, OperationalError
 
 from database import get_session, maybe_periodic_wal_checkpoint
+import operator_time
 from log_utils import redact_exception, redact_exception_text
 from models import (
     BandwidthDaily,
@@ -1638,22 +1638,12 @@ def _reset_attribution_warn_state_for_tests() -> None:
     _reset_jellyfin_warn_state_for_tests()
 
 
-def get_user_timezone() -> timezone:
-    """Get the user's configured timezone, or UTC if not set/invalid."""
-    try:
-        from config import get_settings
-        settings = get_settings()
-        if settings.user_timezone:
-            return ZoneInfo(settings.user_timezone)
-    except Exception as e:
-        logger.debug("[BANDWIDTH] Could not get user timezone: %s", redact_exception_text(e))
-    return timezone.utc
-
-
-def get_current_date() -> date:
-    """Get current date in user's timezone."""
-    tz = get_user_timezone()
-    return datetime.now(tz).date()
+# The operator's Settings timezone and "today" in it live in operator_time,
+# shared with the Channel Pipeline rule active windows (bead oo2mx). The names
+# stay importable from here: popularity_calculator and the stats tests use
+# ``bandwidth_tracker.get_current_date``.
+get_user_timezone = operator_time.get_user_timezone
+get_current_date = operator_time.operator_today
 
 # Default polling interval in seconds (used if not configured)
 DEFAULT_POLL_INTERVAL = 10

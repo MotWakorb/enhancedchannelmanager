@@ -2189,7 +2189,8 @@ class ChannelPipelineRule(Base):
     enabled = Column(Boolean, default=True, nullable=False)
     priority = Column(Integer, default=0, nullable=False)  # Lower = runs first
     # Optional inclusive calendar-date window. Null bounds are open-ended.
-    # Evaluated against the backend's UTC date before a rule can execute.
+    # Evaluated against the operator's local date (Settings user_timezone,
+    # UTC when unset; operator_time.operator_today) before a rule can execute.
     active_from = Column(Date, nullable=True)
     active_until = Column(Date, nullable=True)
 

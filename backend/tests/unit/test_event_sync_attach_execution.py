@@ -1749,9 +1749,9 @@ class TestWatermarkTaskAutoRunInclusion:
             )
         run_pipeline.assert_not_awaited()
         second_run.assert_not_awaited()
-        assert "active in their UTC date windows" in result.message
-        assert "active in their UTC date windows" in second.message
-        assert caplog.text.count("outside their active UTC date windows") == 1
+        assert "active in their date windows" in result.message
+        assert "active in their date windows" in second.message
+        assert caplog.text.count("outside their active date windows") == 1
         assert "enable run_on_refresh" not in caplog.text
 
     def test_opted_in_event_sync_rule_alone_fires_the_watermark_run(

@@ -11,7 +11,7 @@ whose master cannot be identified keeps its order.
 from __future__ import annotations
 
 import json
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -21,6 +21,7 @@ from sqlalchemy.orm import sessionmaker
 import channel_pipeline_engine
 from models import ChannelPipelineRule
 from stream_prober import StreamProber
+from tests.fixtures.operator_clock import operator_clock
 
 MASTER_CHANNEL_GROUP = 50
 MASTER_STREAM_GROUP = 10
@@ -208,34 +209,25 @@ async def test_pinned_master_is_never_reported_deprioritized(bulk):
 # =============================================================================
 
 
-# The loader compares active windows with ``datetime.utcnow().date()``.
-# Building them from the host's local ``date.today()`` failed between 18:00
-# and midnight US Central, when the UTC date is already tomorrow (bead
-# 49so8). Freeze the loader's clock at exactly such an instant, and build
-# every window from that frozen UTC date, so the result depends on neither
-# the host's hour nor its timezone.
+# The loader compares active windows with the operator's local date
+# (``operator_time.operator_today()``: the Settings timezone, UTC when unset;
+# bead oo2mx). Building them from the host's local ``date.today()`` failed
+# whenever the host's date and the loader's date differed, e.g. between
+# 18:00 and midnight US Central on a UTC loader (bead 49so8). Freeze the
+# operator clock at exactly such an instant, with the operator in US Central
+# (so the loader's date, the 14th, is a day behind the UTC date), and build
+# every window from that frozen operator date, so the result depends on
+# neither the host's hour nor its timezone.
 FROZEN_UTC_NOW = datetime(2026, 3, 15, 4, 30)  # 2026-03-14 23:30 US Central
-FROZEN_UTC_TODAY = FROZEN_UTC_NOW.date()
-
-
-class _FrozenUtcDatetime(datetime):
-    @classmethod
-    def utcnow(cls):
-        return FROZEN_UTC_NOW
-
-    @classmethod
-    def now(cls, tz=None):
-        aware = FROZEN_UTC_NOW.replace(tzinfo=timezone.utc)
-        if tz is None:
-            return aware.astimezone().replace(tzinfo=None)
-        return aware.astimezone(tz)
+FROZEN_OPERATOR_TIMEZONE = "America/Chicago"
+FROZEN_OPERATOR_TODAY = date(2026, 3, 14)
 
 
 @pytest.fixture
 def rule_session_factory(test_engine):
     factory = sessionmaker(bind=test_engine, expire_on_commit=False)
     with patch.object(channel_pipeline_engine, "get_session", factory), \
-            patch.object(channel_pipeline_engine, "datetime", _FrozenUtcDatetime):
+            operator_clock(FROZEN_UTC_NOW, FROZEN_OPERATOR_TIMEZONE):
         yield factory
 
 
@@ -272,7 +264,7 @@ async def test_loader_selects_only_effectively_pinned_live_rules(
     _add_rule(f, config=_cfg(14, pin_master_stream_first=True), enabled=False)
     _add_rule(f, config=_cfg(15, pin_master_stream_first=True, enabled=False))
     _add_rule(f, config=_cfg(16, pin_master_stream_first=True),
-              active_until=FROZEN_UTC_TODAY - timedelta(days=1))
+              active_until=FROZEN_OPERATOR_TODAY - timedelta(days=1))
     _add_rule(f, config=None)                                          # standard
     client = AsyncMock()
     client.get_all_m3u_group_settings.return_value = {
@@ -331,7 +323,7 @@ async def test_loader_excludes_rules_that_start_in_the_future(
     rule_session_factory,
 ):
     _add_rule(rule_session_factory, config=_cfg(10, pin_master_stream_first=True),
-              active_from=FROZEN_UTC_TODAY + timedelta(days=1))
+              active_from=FROZEN_OPERATOR_TODAY + timedelta(days=1))
     client = AsyncMock()
     assert await channel_pipeline_engine.load_event_sync_master_pins(
         client) == {}
