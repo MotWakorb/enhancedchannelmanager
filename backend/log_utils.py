@@ -832,34 +832,61 @@ def _redact_xc_path_shapes(text: str) -> str:
 #   ``123456:654321@host.tld``) is masked.
 # * A single-label host with no port (``a:b@myserver``) is kept: it cannot be
 #   told from ordinary text such as ``10:30@venue``. Known limit.
+# * A single-label host WITH a port may contain ``_``: a Docker container
+#   name such as ``dispatcharr_app_1:9191`` (enhancedchannelmanager-jnxki).
+#   ``_`` is accepted only there, DEFAULTED (PO to review): a dotted name or a
+#   port-less word with ``_`` is how a code identifier reads in an error
+#   message (``handler:on_message@bot_core.dispatch``), so those stay. Known
+#   limits: an underscore host with no port (``a:b@dispatcharr_app_1``) and a
+#   dotted name with ``_`` in it are not masked by this rule.
 # * Any other ``word:word@host.tld`` IS masked, even when it is not a
 #   credential (``Error:bob@example.com`` loses ``Error:bob``). Over-masking
 #   costs readability, never the shape of the line.
 #
-# The password may hold ``:`` and ``@``: the LAST ``@`` that is followed by a
-# host ends it, as in a URL authority.
+# The ``:`` and ``@`` may be percent-encoded, once or twice (``%3A``,
+# ``%253A``; ``%40``, ``%2540``): ``alice%3Apw%40host.tld``, as a URL
+# query value carries it (enhancedchannelmanager-jnxki). Every rule above
+# applies to the encoded form, with a label read decoded, and the masked
+# output keeps the ``@`` in the spelling it had. A scheme followed by an
+# encoded ``//`` (``http:%2F%2Falice:pw@host``) is a URL, not a label: the
+# scheme is kept and everything after the ``//`` is the userinfo.
+#
+# The password may hold ``:`` and ``@``: the LAST ``@`` (or encoded ``@``)
+# that is followed by a host ends it, as in a URL authority.
 #
 # Linear by construction: a match can only START right after a delimiter (or
 # at the start of the text), the user and password classes exclude every
 # delimiter, so the delimiter-free runs that different start positions scan
-# do not overlap. Inside a run, backtracking over the password stops only at
-# an ``@``, and the host attempt from one ``@`` cannot pass the next ``@``.
-# Every host alternative has bounded repetition except the dotted labels,
-# which are unambiguous (a label cannot contain ``.``).
+# do not overlap. The user excludes ``:``, ``@`` and their encodings: a ``%``
+# is a user character only when the fixed-length lookahead says it does not
+# start one, so there is one way to read each character. Inside a run,
+# backtracking over the password stops only at an ``@`` or a ``%``, and the
+# host attempt from one cannot pass the next ``@`` or ``%`` (no host class
+# holds either, except the bounded zone id inside an IPv6 bracket). Every
+# host alternative has bounded repetition except the dotted labels, which are
+# unambiguous (a label cannot contain ``.``).
 _USERINFO_DELIMITERS = r"\s\"'<>/\\,;()\[\]{}=|`"
+_ENCODED_ESCAPE = r"%(?:25){0,2}"
 _SCHEMELESS_USERINFO_RE = re.compile(
     r"(?<![^" + _USERINFO_DELIMITERS + r"])"
-    r"(?P<user>[^" + _USERINFO_DELIMITERS + r":@]+)"
-    r":(?P<password>[^" + _USERINFO_DELIMITERS + r"]+)"
-    r"@(?P<host>"
+    r"(?P<user>(?:[^" + _USERINFO_DELIMITERS + r":@%]"
+    r"|%(?!(?:25){0,2}(?:3[Aa]|40)))+)"
+    r"(?P<colon>:|" + _ENCODED_ESCAPE + r"3[Aa])"
+    r"(?P<password>[^" + _USERINFO_DELIMITERS + r"]+)"
+    r"(?P<at>@|" + _ENCODED_ESCAPE + r"40)(?P<host>"
     r"\[[0-9A-Fa-f:.]{2,64}(?:%[A-Za-z0-9._~\-]{1,32})?\](?::[0-9]{1,5})?"
     r"|[0-9]{1,3}(?:\.[0-9]{1,3}){3}(?::[0-9]{1,5})?"
     r"|(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z][A-Za-z0-9-]{0,62}"
     r"(?::[0-9]{1,5})?"
-    r"|[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?:[0-9]{1,5}"
+    r"|[A-Za-z0-9_](?:[A-Za-z0-9_-]{0,61}[A-Za-z0-9_])?:[0-9]{1,5}"
     r"|localhost"
     r")(?![A-Za-z0-9_\-])"
 )
+# A userinfo ``:`` or ``@``, raw or encoded once or twice, and an encoded
+# ``//`` after a scheme.
+_USERINFO_COLON_RE = re.compile(r":|" + _ENCODED_ESCAPE + r"3[Aa]")
+_USERINFO_AT_RE = re.compile(r"@|" + _ENCODED_ESCAPE + r"40")
+_ENCODED_DOUBLE_SLASH_RE = re.compile(r"(?:" + _ENCODED_ESCAPE + r"2[Ff]){2}")
 _USERINFO_LABEL_WORDS = frozenset({
     "mailto", "sip", "sips", "xmpp", "tel", "im", "email", "e-mail", "mail",
     "to", "from", "cc", "bcc", "contact", "reply-to", "sender", "re", "fw", "fwd",
@@ -879,33 +906,47 @@ def _mask_schemeless_userinfo(match) -> str:
 
     ``user:password`` is re-read from the left while the user is a label word
     or a country code, so ``to:alice:pw@host`` masks ``alice:pw`` and keeps
-    ``to:``. Index-based, so a long chain of labels costs one pass.
+    ``to:``. A ``:`` or ``@`` may be percent-encoded; a label is compared
+    decoded. A scheme followed by an encoded ``//`` is kept and the rest is
+    masked. Index-based, so a long chain of labels costs one pass.
     """
-    text = match.group("user") + ":" + match.group("password")
+    text = match.group("user") + match.group("colon") + match.group("password")
+    masked_tail = REDACTION_SENTINEL + match.group("at") + match.group("host")
     start = 0
     while True:
-        colon = text.find(":", start)
-        if colon == -1:
+        colon = _USERINFO_COLON_RE.search(text, start)
+        if colon is None:
             return match.group(0)
         # The password is never sliced out: each user is read once, so the
         # whole chain costs one pass over the text.
-        user = text[start:colon]
-        if colon + 1 == len(text):
+        user = text[start:colon.start()]
+        rest = colon.end()
+        if rest == len(text):
             return match.group(0)
-        if not user or "@" in user:
+        if not user or _USERINFO_AT_RE.search(user):
             # Only reachable after a skipped label: the rest is the credential
             # (review L-R2-1).
-            return text[:start] + REDACTION_SENTINEL + "@" + match.group("host")
-        if _CLOCK_HOUR_RE.fullmatch(user) and _CLOCK_MINUTE_RE.fullmatch(text, colon + 1):
-            return match.group(0)
-        if not _userinfo_prefix_word(user):
-            return text[:start] + REDACTION_SENTINEL + "@" + match.group("host")
-        start = colon + 1
+            return text[:start] + masked_tail
+        decoded_user = unquote(user) if "%" in user else user
+        slashes = _ENCODED_DOUBLE_SLASH_RE.match(text, rest)
+        if slashes is not None and _URL_SCHEME_RE.fullmatch(decoded_user):
+            # ``http:%2F%2F<userinfo>@host``: keep the scheme, mask the rest.
+            if slashes.end() == len(text) or text[slashes.end():] == REDACTION_SENTINEL:
+                return match.group(0)
+            return text[:slashes.end()] + masked_tail
+        if _CLOCK_HOUR_RE.fullmatch(decoded_user):
+            # Reached at most once per match: a clock hour is never a label.
+            minutes = text[rest:]
+            if _CLOCK_MINUTE_RE.fullmatch(unquote(minutes) if "%" in minutes else minutes):
+                return match.group(0)
+        if not _userinfo_prefix_word(decoded_user):
+            return text[:start] + masked_tail
+        start = rest
 
 
 def _redact_schemeless_userinfo(text: str) -> str:
     """Mask a scheme-less ``user:pass@host`` (see the comment block above)."""
-    if "@" not in text or ":" not in text:
+    if "%" not in text and ("@" not in text or ":" not in text):
         return text
     return _SCHEMELESS_USERINFO_RE.sub(_mask_schemeless_userinfo, text)
 
@@ -928,15 +969,37 @@ def _redact_schemeless_userinfo(text: str) -> str:
 # level at a time, up to :data:`_REENCODED_URL_MAX_DEPTH` levels, and comes
 # back at its own level.
 #
-# The span is the scheme (bounded, as in ``obfuscate._URL_RE``), the encoded
-# ``://`` and the rest of the token; a percent-encoded span also ends at a raw
-# ``&``, which separates it from the next parameter of the URL around it.
-# Linear: one bounded scheme check per start position, then a greedy class
-# with nothing after it; spans do not overlap, and the depth is bounded.
+# The span is the scheme (bounded, as in ``obfuscate._URL_RE``), the ``://``
+# with at least one of its characters encoded, and the rest of the token; a
+# percent-encoded span also ends at a raw ``&``, which separates it from the
+# next parameter of the URL around it. The encoded separator may be the colon
+# (``http%3A//``, ``http%3A%2F%2F``) or only a slash (``http:%2F%2F``,
+# ``http:/%2F``), and the scheme's own letters and digits may be encoded too
+# (``%68%74%74%70%3A%2F%2F``, or ``%68ttp://`` with a raw separator)
+# (enhancedchannelmanager-jnxki). A fully raw ``scheme://`` is left to the URL
+# rules: matching it here would let the span swallow an encoded URL in its
+# query. Linear: one bounded scheme check per start position (at most 32
+# scheme characters, each a raw character or one fixed-length escape, the two
+# starting with different characters), then a greedy class with nothing after
+# it; spans do not overlap, and the depth is bounded.
 _REENCODED_URL_MAX_DEPTH = 2
 _ENCODED_SCHEME = r"[A-Za-z][A-Za-z0-9+.\-]{0,31}"
+_ENCODED_SCHEME_CHAR = (
+    _ENCODED_ESCAPE + r"(?:[46][1-9A-Fa-f]|[57][0-9Aa]|3[0-9]|2[BbDdEe])"
+)
+_SCHEME_CHAR = r"(?:[A-Za-z0-9+.\-]|" + _ENCODED_SCHEME_CHAR + r")"
+_ANY_SCHEME = (
+    r"(?:[A-Za-z]|" + _ENCODED_ESCAPE + r"(?:[46][1-9A-Fa-f]|[57][0-9Aa]))"
+    + _SCHEME_CHAR + r"{0,31}"
+)
+_ENCODED_SLASH = _ENCODED_ESCAPE + r"2[Ff]"
+_ANY_SLASH = r"(?:/|" + _ENCODED_SLASH + r")"
 _PERCENT_ENCODED_URL_RE = re.compile(
-    _ENCODED_SCHEME + r"%(?:25){0,2}3[Aa](?:%(?:25){0,2}2[Ff]|/){2}[^\s\"'<>&]*"
+    r"(?:" + _ANY_SCHEME + r"(?:"
+    + _ENCODED_ESCAPE + r"3[Aa]" + _ANY_SLASH + r"{2}"
+    + r"|:(?:" + _ENCODED_SLASH + _ANY_SLASH + r"|/" + _ENCODED_SLASH + r"))"
+    + r"|[A-Za-z0-9+.\-]{0,31}" + _ENCODED_SCHEME_CHAR + _SCHEME_CHAR + r"{0,31}://)"
+    + r"[^\s\"'<>&]*"
 )
 _JSON_ESCAPED_URL_RE = re.compile(_ENCODED_SCHEME + r":\\/\\/[^\s\"'<>]*")
 
