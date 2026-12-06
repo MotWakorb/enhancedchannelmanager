@@ -59,6 +59,7 @@ from security.ssrf import (
 )
 from security.stream_outbound import (
     _LocalStreamRelay,
+    _refuse_local_socket_options,
     _url_with_query_timeout,
     input_io_timeout,
     validate_stream_subprocess_url,
@@ -343,6 +344,24 @@ def _guard_rejections():
             lambda: validate_stream_subprocess_url(
                 f"udp://{USER}:{PASSWORD}@provider.example:not-a-port"
             ),
+        ),
+        (
+            "subprocess-control-character",
+            lambda: validate_stream_subprocess_url(f"udp://{USER}:{PASSWORD}@192.0.2.7\t:1234"),
+        ),
+        (
+            "subprocess-not-strict-utf8",
+            lambda: validate_stream_subprocess_url(
+                f"udp://{USER}:{PASSWORD}@192.0.2.7:1234?localaddr%00" + "\udc80" * 40 + "=0"
+            ),
+        ),
+        (
+            "subprocess-local-socket-option",
+            lambda: _refuse_local_socket_options(f"{udp}?local%61ddr=0.0.0.0"),
+        ),
+        (
+            "subprocess-source-filter",
+            lambda: _refuse_local_socket_options(f"{rtp}?sources=192.0.2.8%26localaddr%3D0"),
         ),
         ("relay-resource-cap", relay_over_cap),
         ("relay-playlist-refused", relay_playlist_refused),

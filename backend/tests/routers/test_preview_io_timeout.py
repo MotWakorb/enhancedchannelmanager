@@ -24,6 +24,7 @@ from fastapi import HTTPException
 import pytest
 
 from routers import stream_preview as preview
+from security.ssrf import SSRFMode
 from security.stream_outbound import ValidatedSubprocessInput
 from tests.unit.test_stream_probe_io_timeout import (  # noqa: F401 - fixtures
     FFMPEG,
@@ -141,6 +142,28 @@ async def test_preview_refuses_an_rtp_or_udp_url_with_a_fragment_before_spawn(ur
         with pytest.raises(HTTPException) as raised:
             await preview._preview_response(url, "transcode", {})
     assert raised.value.status_code == 403
+    spawn.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "url",
+    [
+        "udp://192.168.50.20:1234?local%61ddr=0.0.0.0",
+        "rtp://192.168.50.20:5000?localrtpport=6000",
+        "udp://192.168.50.20\t:1234",
+    ],
+)
+async def test_preview_refuses_a_url_setting_local_socket_options_before_spawn(url):
+    """Bead enhancedchannelmanager-dragr: the real validator refuses it, and
+    preview answers with its usual constant 403."""
+    with patch(
+        "security.stream_outbound.get_ssrf_mode", return_value=SSRFMode.LAN_FRIENDLY
+    ), patch.object(preview.subprocess, "Popen") as spawn:
+        with pytest.raises(HTTPException) as raised:
+            await preview._preview_response(url, "transcode", {})
+    assert raised.value.status_code == 403
+    assert raised.value.detail == "Stream destination is not permitted"
     spawn.assert_not_called()
 
 
