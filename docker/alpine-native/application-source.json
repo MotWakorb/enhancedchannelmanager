@@ -1092,7 +1092,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "5a6a9d3e939a2a9c3bce2b364625f7fb3d1ced69eb56e3abf6849c647ad942ee",
+      "sha256": "9725b859afc667e2518fd2427b5cce000feed1adfe04ab9f17c0508ef6ad29ee",
       "type": "file"
     },
     {
@@ -1242,7 +1242,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "e0b3ef3cffcc88ee0a3ccf0e78d9f006545f72d3cf89bfb5e494bb1a593db5d5",
+      "sha256": "01e5cb92667b2998fa2807de36232f0f80f3c895519ff5e453fec58253ce6462",
       "type": "file"
     },
     {
@@ -1458,7 +1458,7 @@
     {
       "executable": false,
       "path": "backend/security/stream_outbound.py",
-      "sha256": "c78b3f3a13cfb9cd97f5654aec909db8188c7f8af8d10493fbfc8217508c681f",
+      "sha256": "2662e1f3ea56956aeff0caf8b96b0c0f6b888aca2dbc5c1af1ce46faa2944754",
       "type": "file"
     },
     {
@@ -1650,7 +1650,7 @@
     {
       "executable": false,
       "path": "backend/stream_prober.py",
-      "sha256": "0162d90a11c43e66c92ffafde8c6ac57577e52a5cca81e32e5055020cd842104",
+      "sha256": "23729fa7046307d4c54a643cc3d18d50773db888cc2b64218e962d18530e797a",
       "type": "file"
     },
     {
@@ -1956,7 +1956,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "4221588b5ad611a97c2343218732a957632ee38d403b9a57527d28a39faf29c5",
+      "sha256": "0d3a77536943f37435ea431e0f412f200f18208ff2ea14fcb43aa1fb9dc3a431",
       "type": "file"
     },
     {
@@ -9660,5 +9660,22 @@
     "previous_manifest_sha256": "8820954f77d459037e69aa52553513deb386f30fe2debf08c338046e199e17d3",
     "scope": "Rolling back a Channel Pipeline run with no pre-run snapshot now restores every channel number the run changed, even over a later change, and the Rollback confirmation warns first which later numbers, logos, TVG-IDs, EPG entries and stream profiles it will replace, which fields it cannot restore and why, which restored numbers another channel already uses, and which channels' stream lists will be replaced; the Rollback Results dialog and notice list the same again afterwards. A run that merged no streams now follows the same rule as one that merged streams. The rollback preview endpoint and the rollback and preview MCP tools report the same information. Two Edit Mode refusals (pushing existing channels down to make room, and bulk channel creation) now show a notice instead of turning the header service pill Offline. The channel-create profile picker reads None (hidden from all profiles) when every default profile is unticked. No migration. Changed and added inventoried files are listed explicitly; backend/tests is not inventoried.",
     "version": "0.18.2-0164"
+  },
+  "rtmp_probe_connect_update": {
+    "added_files": [],
+    "base_commit": "2b899ef2dad3198555f8f231ab539f665f685499",
+    "beads": [
+      "enhancedchannelmanager-g0zj1"
+    ],
+    "changed_files": {
+      "backend/main.py": "5a6a9d3e939a2a9c3bce2b364625f7fb3d1ced69eb56e3abf6849c647ad942ee",
+      "backend/routers/backup.py": "e0b3ef3cffcc88ee0a3ccf0e78d9f006545f72d3cf89bfb5e494bb1a593db5d5",
+      "backend/security/stream_outbound.py": "c78b3f3a13cfb9cd97f5654aec909db8188c7f8af8d10493fbfc8217508c681f",
+      "backend/stream_prober.py": "0162d90a11c43e66c92ffafde8c6ac57577e52a5cca81e32e5055020cd842104",
+      "frontend/package.json": "4221588b5ad611a97c2343218732a957632ee38d403b9a57527d28a39faf29c5"
+    },
+    "previous_manifest_sha256": "d6237dcc68f76c28fccc6d3cd1fa0026fdb49500e817cde730bd62f51d3e1a72",
+    "scope": "Stream probes, resolution detection and black-screen checks of RTMP streams now connect to the provider instead of waiting for an incoming connection, so they no longer fail or run until the probe wall-clock limit. RTMP inputs bound their network I/O with FFmpeg's generic read/write timeout (same value as before), so a provider that accepts the connection and then goes silent is still ended by FFmpeg after the probe timeout. HTTP(S), UDP and RTP probe inputs and the probe wall-clock limits are unchanged. No migration. Changed and added inventoried files are listed explicitly; backend/tests is not inventoried.",
+    "version": "0.18.2-0165"
   }
 }

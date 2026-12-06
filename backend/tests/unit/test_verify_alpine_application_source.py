@@ -418,6 +418,51 @@ POOL_HEAL_ROLLBACK_WARN_CHANGED_FILES = frozenset(
 )
 
 
+RTMP_PROBE_CONNECT_CHANGED_FILES = frozenset(
+    {
+        *VERSION_TOUCHPOINTS,
+        "backend/security/stream_outbound.py",
+        "backend/stream_prober.py",
+    }
+)
+
+
+def _before_rtmp_probe_connect(manifest):
+    key = "rtmp_probe_connect_update"
+    update = manifest[key]
+    assert update["base_commit"] == "2b899ef2dad3198555f8f231ab539f665f685499"
+    assert update["beads"] == ["enhancedchannelmanager-g0zj1"]
+    assert update["version"] == "0.18.2-0165"
+    assert update["previous_manifest_sha256"] == (
+        "d6237dcc68f76c28fccc6d3cd1fa0026fdb49500e817cde730bd62f51d3e1a72"
+    )
+    assert update["added_files"] == []
+    assert set(update["changed_files"]) == RTMP_PROBE_CONNECT_CHANGED_FILES
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1196
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_rtmp_probe_connect_update_preserves_exact_prior_manifest(verifier):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_rtmp_probe_connect(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert result["rtmp_probe_connect_update"] == manifest["rtmp_probe_connect_update"]
+
+
 ROLLBACK_WARN_NUMBERS_CHANGED_FILES = frozenset(
     {
         *VERSION_TOUCHPOINTS,
@@ -468,6 +513,7 @@ ROLLBACK_WARN_NUMBERS_ADDED_FILES = frozenset(
 
 
 def _before_rollback_warn_numbers(manifest):
+    manifest = _before_rtmp_probe_connect(manifest)
     key = "rollback_warn_numbers_update"
     update = manifest[key]
     assert update["base_commit"] == "874bc89cb06fb3fa02367370b04510e634f04260"
