@@ -418,6 +418,62 @@ POOL_HEAL_ROLLBACK_WARN_CHANGED_FILES = frozenset(
 )
 
 
+UNDO_HISTORY_LINK_EPG_ADDED_FILES = frozenset()
+
+UNDO_HISTORY_LINK_EPG_CHANGED_FILES = frozenset(
+    {
+        *VERSION_TOUCHPOINTS,
+        "frontend/src/App.changeHistory.test.tsx",
+        "frontend/src/hooks/useChangeHistory.test.ts",
+        "frontend/src/hooks/useChangeHistory.ts",
+        "mcp-server/tests/test_tools.py",
+        "mcp-server/tools/epg.py",
+    }
+)
+
+
+def _before_undo_history_link_epg(manifest):
+    key = "undo_history_link_epg_update"
+    update = manifest[key]
+    assert update["base_commit"] == "9aebc79df3c3936719b7afc89a2553f58de9567f"
+    assert update["beads"] == [
+        "enhancedchannelmanager-hjtln.2",
+        "enhancedchannelmanager-hjtln.4",
+        "enhancedchannelmanager-62rgr",
+    ]
+    assert update["version"] == "0.18.2-0176"
+    assert update["previous_manifest_sha256"] == (
+        "543dd1e3bca6ce0291ec2d06207449dc284f788a6cfd94af07c98d82d9290ea3"
+    )
+    assert set(update["added_files"]) == UNDO_HISTORY_LINK_EPG_ADDED_FILES
+    assert set(update["changed_files"]) == UNDO_HISTORY_LINK_EPG_CHANGED_FILES
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        if row["path"] in update["added_files"]:
+            continue
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1204
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_undo_history_link_epg_update_preserves_exact_prior_manifest(verifier):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_undo_history_link_epg(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert result["undo_history_link_epg_update"] == manifest["undo_history_link_epg_update"]
+
+
 EDITMODE_GROUP_DELETE_ADDED_FILES = frozenset(
     {
         "frontend/src/hooks/useEditMode.groupDeletePreflight.test.ts",
@@ -439,6 +495,7 @@ EDITMODE_GROUP_DELETE_CHANGED_FILES = frozenset(
 
 
 def _before_editmode_group_delete(manifest):
+    manifest = _before_undo_history_link_epg(manifest)
     key = "editmode_group_delete_update"
     update = manifest[key]
     assert update["base_commit"] == "7e6138ef2da9e25f108a299512470ff42bb71922"
