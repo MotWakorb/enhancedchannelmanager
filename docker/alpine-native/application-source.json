@@ -1092,7 +1092,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "45ec3f07289b72235dc82b4414db14793a12f6c8bf5f2ca60c00f959ab9eaa63",
+      "sha256": "d7206e7aa8f221f669fc577b091666979b0df171200529d84e6c041062612da5",
       "type": "file"
     },
     {
@@ -1248,7 +1248,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "3c4b4f646d1a2e3a55cc7eca57c8fe800cbc84613e053e1099725b73a828181b",
+      "sha256": "338030cf904c92af4ad81ae6b109b51a9e293a15533713b1833599fd76e0f233",
       "type": "file"
     },
     {
@@ -1962,7 +1962,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "90a541c0196b70f48c827fac2b7e52334cbfb5e798f337902862cc7e2f81f155",
+      "sha256": "1d8c6d783d2ce520e4f53974dd04d1f4d67716548c29fbfee95d83baf882f81b",
       "type": "file"
     },
     {
@@ -7051,6 +7051,12 @@
     },
     {
       "executable": false,
+      "path": "mcp-server/tests/test_p58el_assign_epg_help.py",
+      "sha256": "80adcf68a4056bbfe050076738afee2d56e27f514d9251f618003b493d9fa966",
+      "type": "file"
+    },
+    {
+      "executable": false,
       "path": "mcp-server/tests/test_p8fx9_batch_caps.py",
       "sha256": "f3def003c9deb6d5e7ec2350829d65727a9805df512be26be7cab897d47c5ce5",
       "type": "file"
@@ -7208,7 +7214,7 @@
     {
       "executable": false,
       "path": "mcp-server/tools/channel_pipeline.py",
-      "sha256": "3d017f483b3af269c0b61c1c91a0ebede19f04a75406f3f65ce6f34ee9e598bb",
+      "sha256": "d55b37257d10b76146b1904eace1fa1eab6f7f26081acb7f2faa635a2105e22e",
       "type": "file"
     },
     {
@@ -10098,5 +10104,25 @@
     "previous_manifest_sha256": "543dd1e3bca6ce0291ec2d06207449dc284f788a6cfd94af07c98d82d9290ea3",
     "scope": "Internal undo-history consistency fixes, with no visible change in the current UI. The MCP link_channel_epg guidance names the ids the tools actually show, and a stale EPG row id now gets a recovery hint. No migration. Changed and added inventoried files are listed explicitly; backend/tests is not inventoried.",
     "version": "0.18.2-0176"
+  },
+  "loop_test_epg_help_update": {
+    "added_files": [
+      "mcp-server/tests/test_p58el_assign_epg_help.py"
+    ],
+    "base_commit": "b546aeb5efea934c87ae6ca631e4ccc9e7a7600f",
+    "beads": [
+      "enhancedchannelmanager-wf6dq.10",
+      "enhancedchannelmanager-p58el",
+      "enhancedchannelmanager-9cmkx"
+    ],
+    "changed_files": {
+      "backend/main.py": "45ec3f07289b72235dc82b4414db14793a12f6c8bf5f2ca60c00f959ab9eaa63",
+      "backend/routers/backup.py": "3c4b4f646d1a2e3a55cc7eca57c8fe800cbc84613e053e1099725b73a828181b",
+      "frontend/package.json": "90a541c0196b70f48c827fac2b7e52334cbfb5e798f337902862cc7e2f81f155",
+      "mcp-server/tools/channel_pipeline.py": "3d017f483b3af269c0b61c1c91a0ebede19f04a75406f3f65ce6f34ee9e598bb"
+    },
+    "previous_manifest_sha256": "836931f4a51e56e2935715ee1773e0c3ad09967491f4f483b082261f38872e9e",
+    "scope": "A flaky CI test now measures event-loop responsiveness deterministically (test-only). The Channel Pipeline MCP help and user guide say assign_epg's epg_id is an EPG source id. No migration. Changed and added inventoried files are listed explicitly; backend/tests is not inventoried. The image build fetches libseccomp 2.6.2's original source from its pinned upstream release while Alpine's distfiles mirror lacks it.",
+    "version": "0.18.2-0177"
   }
 }

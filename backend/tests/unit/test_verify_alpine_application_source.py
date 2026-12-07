@@ -108,7 +108,7 @@ def test_real_recorded_application_map_retains_date_and_container_adaptations(
     manifest = verifier.load_manifest(
         ROOT / "docker/alpine-native/application-source.json"
     )
-    assert len(manifest["files"]) == 1204
+    assert len(manifest["files"]) == 1205
     assert (
         manifest["baseline_application_commit"]
         == "06cc4bf5a1b9eb1f6ef29f617513d237cda2f531"
@@ -418,6 +418,62 @@ POOL_HEAL_ROLLBACK_WARN_CHANGED_FILES = frozenset(
 )
 
 
+LOOP_TEST_EPG_HELP_ADDED_FILES = frozenset(
+    {
+        "mcp-server/tests/test_p58el_assign_epg_help.py",
+    }
+)
+
+LOOP_TEST_EPG_HELP_CHANGED_FILES = frozenset(
+    {
+        *VERSION_TOUCHPOINTS,
+        "mcp-server/tools/channel_pipeline.py",
+    }
+)
+
+
+def _before_loop_test_epg_help(manifest):
+    key = "loop_test_epg_help_update"
+    update = manifest[key]
+    assert update["base_commit"] == "b546aeb5efea934c87ae6ca631e4ccc9e7a7600f"
+    assert update["beads"] == [
+        "enhancedchannelmanager-wf6dq.10",
+        "enhancedchannelmanager-p58el",
+        "enhancedchannelmanager-9cmkx",
+    ]
+    assert update["version"] == "0.18.2-0177"
+    assert update["previous_manifest_sha256"] == (
+        "836931f4a51e56e2935715ee1773e0c3ad09967491f4f483b082261f38872e9e"
+    )
+    assert set(update["added_files"]) == LOOP_TEST_EPG_HELP_ADDED_FILES
+    assert set(update["changed_files"]) == LOOP_TEST_EPG_HELP_CHANGED_FILES
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        if row["path"] in update["added_files"]:
+            continue
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1204
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_loop_test_epg_help_update_preserves_exact_prior_manifest(verifier):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_loop_test_epg_help(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert result["loop_test_epg_help_update"] == manifest["loop_test_epg_help_update"]
+
+
 UNDO_HISTORY_LINK_EPG_ADDED_FILES = frozenset()
 
 UNDO_HISTORY_LINK_EPG_CHANGED_FILES = frozenset(
@@ -433,6 +489,7 @@ UNDO_HISTORY_LINK_EPG_CHANGED_FILES = frozenset(
 
 
 def _before_undo_history_link_epg(manifest):
+    manifest = _before_loop_test_epg_help(manifest)
     key = "undo_history_link_epg_update"
     update = manifest[key]
     assert update["base_commit"] == "9aebc79df3c3936719b7afc89a2553f58de9567f"

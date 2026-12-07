@@ -76,6 +76,8 @@ This matches the original request that prompted this page: a Polish channel
 group numbered from 1, and a US channel group numbered from 400, each kept
 alphabetically sorted as new channels are created.
 
+In these examples `epg_id` is the id of an EPG source, as shown by the `list_epg_sources` MCP tool.
+
 **Rule 1: Polish channels**, actions in order:
 
 ```json
