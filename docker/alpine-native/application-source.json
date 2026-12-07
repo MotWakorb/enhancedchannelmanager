@@ -10112,7 +10112,8 @@
     "base_commit": "b546aeb5efea934c87ae6ca631e4ccc9e7a7600f",
     "beads": [
       "enhancedchannelmanager-wf6dq.10",
-      "enhancedchannelmanager-p58el"
+      "enhancedchannelmanager-p58el",
+      "enhancedchannelmanager-9cmkx"
     ],
     "changed_files": {
       "backend/main.py": "45ec3f07289b72235dc82b4414db14793a12f6c8bf5f2ca60c00f959ab9eaa63",
@@ -10121,7 +10122,7 @@
       "mcp-server/tools/channel_pipeline.py": "3d017f483b3af269c0b61c1c91a0ebede19f04a75406f3f65ce6f34ee9e598bb"
     },
     "previous_manifest_sha256": "836931f4a51e56e2935715ee1773e0c3ad09967491f4f483b082261f38872e9e",
-    "scope": "A flaky CI test now measures event-loop responsiveness deterministically (test-only). The Channel Pipeline MCP help and user guide say assign_epg's epg_id is an EPG source id. No migration. Changed and added inventoried files are listed explicitly; backend/tests is not inventoried.",
+    "scope": "A flaky CI test now measures event-loop responsiveness deterministically (test-only). The Channel Pipeline MCP help and user guide say assign_epg's epg_id is an EPG source id. No migration. Changed and added inventoried files are listed explicitly; backend/tests is not inventoried. The image build fetches libseccomp 2.6.2's original source from its pinned upstream release while Alpine's distfiles mirror lacks it.",
     "version": "0.18.2-0177"
   }
 }

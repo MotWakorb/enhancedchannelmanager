@@ -439,6 +439,7 @@ def _before_loop_test_epg_help(manifest):
     assert update["beads"] == [
         "enhancedchannelmanager-wf6dq.10",
         "enhancedchannelmanager-p58el",
+        "enhancedchannelmanager-9cmkx",
     ]
     assert update["version"] == "0.18.2-0177"
     assert update["previous_manifest_sha256"] == (
