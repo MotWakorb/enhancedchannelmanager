@@ -224,7 +224,7 @@ _RUN_EXPORT = "docker buildx build --cache-to type=gha,mode=min,scope=mcp-arm64 
 @pytest.mark.parametrize(
     "condition",
     [
-        None,  # the reviewer's mutation: no guard at all
+        None,  # no guard at all
         "github.ref == 'refs/heads/dev'",  # dev, but PR/dispatch events too
         "${{ github.event_name == 'pull_request' }}",
         "always() && github.event_name == 'push'",  # unrecognised shape fails closed
