@@ -278,13 +278,16 @@ function withStacks(
 
 /**
  * Whether the history at `head` (the length of `past`) has changes since the
- * latest save point at or below it. A save point above the head is one an
+ * highest save point at or below it. A save point above the head is one an
  * undo stepped back past; it is still reachable by redo, so it is kept, but it
- * is not the one the operator is working from.
+ * is not the one the operator is working from. Highest by position, not the
+ * newest: one created after an undo is appended below older ones.
  */
 function unsavedAt(savePoints: SavePoint[], head: number): boolean {
-  const below = savePoints.filter((sp) => sp.historyIndex <= head);
-  const saved = below.length > 0 ? below[below.length - 1].historyIndex : 0;
+  const saved = savePoints.reduce(
+    (highest, sp) => (sp.historyIndex <= head && sp.historyIndex > highest ? sp.historyIndex : highest),
+    0,
+  );
   return head !== saved;
 }
 

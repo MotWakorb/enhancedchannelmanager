@@ -169,9 +169,10 @@ describe('App undo of an Edit Channel modal change', () => {
   });
 
   // Bead hjtln.4. The history takes its baseline when the first channel load
-  // finishes. The lineup can be on screen before then (here a pipeline refresh
-  // lands first), and an edit saved in that window is already on the server.
-  // Taking the baseline must not throw its undo entry away.
+  // finishes, and taking it must not throw away an entry recorded before then.
+  // The lineup is put on screen early by a pipeline refresh, and the record is
+  // made by calling onChannelUpdate directly. No UI path records outside Edit
+  // Mode today, so this pins the App wiring, not an operator scenario.
   it('an edit saved before the first channel load finishes can still be undone', async () => {
     let finishFirstLoad: (() => void) | undefined;
     vi.mocked(api.getChannels).mockImplementation((params) => {

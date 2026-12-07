@@ -1123,6 +1123,29 @@ describe('useChangeHistory', () => {
       expect(result.current.hasUnsavedChanges).toBe(false);
     });
 
+    it('undo onto a save point reads as no changes since it', async () => {
+      const { result } = renderHistory();
+      buildTwoCheckpoints(result);
+
+      await act(async () => { await result.current.undo(); });
+
+      expect(result.current.undoCount).toBe(1);
+      expect(result.current.hasUnsavedChanges).toBe(false);
+    });
+
+    it('the save point that counts is the highest one at or below the head, not the newest', async () => {
+      // A save point created after an undo is appended out of position order.
+      const { result } = renderHistory();
+      buildTwoCheckpoints(result);
+      await act(async () => { await result.current.undo(); });
+      act(() => result.current.createSavePoint('again at first'));
+
+      await act(async () => { await result.current.redo(); });
+
+      expect(result.current.undoCount).toBe(2);
+      expect(result.current.hasUnsavedChanges).toBe(false);
+    });
+
     it.each([
       ['a single edit', () => renumberOf(2, 200, 210)],
       ['a multi-channel batch', batchRecord],
