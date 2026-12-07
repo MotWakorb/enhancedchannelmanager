@@ -645,7 +645,7 @@
     {
       "executable": false,
       "path": "backend/channel_group_delete.py",
-      "sha256": "d2478c054b6536e5444bccab2a18bf0b0b1f2ea8b4e4bdd2b9ffc41b02f8e9d0",
+      "sha256": "e44153c8a380d8c9e98e6f84a3f5594d48ccfd7a1d7d81cb51574ba59a397492",
       "type": "file"
     },
     {
@@ -1092,7 +1092,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "bc104a4fd247b90a2d13bc6f2bc934f87bc95d7fc5bf47933c38254586c5648d",
+      "sha256": "e97ffefcafcd2f28fb0c74a07703a8561cfa2f517c7307df896679fc9c267c5c",
       "type": "file"
     },
     {
@@ -1248,7 +1248,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "43f48bb6c8fb74c7acf3b0bd2675692d2c1a6a30110492584a80a290d855ef90",
+      "sha256": "35fa17f1fd53a3c5725b826dbda10faaa6ae9221b04ba53c33ec3fc3f1eb5fb3",
       "type": "file"
     },
     {
@@ -1272,7 +1272,7 @@
     {
       "executable": false,
       "path": "backend/routers/channels.py",
-      "sha256": "be324553f0ba0627534bc0e177cecfb79435af438d455fdfb8ccf43ee95d4e57",
+      "sha256": "f66a638a4b595348268a4f4e83d5c6b6a41a02ac84dc4af0ac5731d97c53c11b",
       "type": "file"
     },
     {
@@ -1962,7 +1962,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "9591e9d88fe9e5e065201a6971b849044a76f856ff36713f7835963294aae193",
+      "sha256": "41bec26976dff76265dad7b290b14bbbf232ecef3a8a0c6ba4d9772f92259bce",
       "type": "file"
     },
     {
@@ -2364,7 +2364,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/ChannelsPane.groupActions.test.tsx",
-      "sha256": "ffb10bd9fe06fe4d72cd25b67cebd37ec83634646c6ea20ebc2d9da675b36cd3",
+      "sha256": "caa8a471f77d642eba0526728d415b37422b114557fe637bfe0b39bef4cb26bc",
       "type": "file"
     },
     {
@@ -2412,7 +2412,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/ChannelsPane.tsx",
-      "sha256": "41198fb857a37c290e87b3ff1c0c2bfa1309bffd4e263bc75c2e25baa81e36b1",
+      "sha256": "b4e4eb5cdc2c181ed2322f5211a004e022caac60255b4e7e221de8911a289a4f",
       "type": "file"
     },
     {
@@ -4878,7 +4878,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/tabs/ChannelManagerTab.tsx",
-      "sha256": "52778da9aeb61133ba4817d17cb160feecdb27ff2724e89b1f898c1a7a0fec7c",
+      "sha256": "40c9909c0026559dcd2b2a8234bfcb810bd7870c9e3881b460e9d1ca388318c0",
       "type": "file"
     },
     {
@@ -5645,6 +5645,12 @@
     },
     {
       "executable": false,
+      "path": "frontend/src/hooks/useEditMode.groupDeletePreflight.test.ts",
+      "sha256": "983545e971dde5c74f3e60e8634be33dee9b689614c9b3324a7d8477bd02b826",
+      "type": "file"
+    },
+    {
+      "executable": false,
       "path": "frontend/src/hooks/useEditMode.numberingPreflight.test.ts",
       "sha256": "9b722caeb2f8bd35b6dc6bbbaf4727ab4d13908a7d86a2425957486080c7033b",
       "type": "file"
@@ -5688,7 +5694,7 @@
     {
       "executable": false,
       "path": "frontend/src/hooks/useEditMode.ts",
-      "sha256": "dfd922034522655c07cf28e9d37d2bad9f38096eb978dddfc93dcc3a580023ec",
+      "sha256": "224c13c40f956bd080f30bd6cae56396940543acf91aa6873b4dbd1e5a3eadce",
       "type": "file"
     },
     {
@@ -6066,7 +6072,7 @@
     {
       "executable": false,
       "path": "frontend/src/types/editMode.ts",
-      "sha256": "e4681acc23929d0f840af2f591dd991cf8e442775f23562ddc787536e2d23604",
+      "sha256": "618b9ff3474b2a1d376b3b8618d56460c8861247f3d546e498458590b97bba33",
       "type": "file"
     },
     {
@@ -10046,5 +10052,29 @@
     "previous_manifest_sha256": "698f681e06e8e67eb0aca28084543b37a6e6c996a6269b5a37e779f1a6593e67",
     "scope": "The CI backend test job now runs in parallel, and the time limit of the Alpine job that does not build the whole image is raised. Code comments were reworded into plain design notes, with no behaviour change. No migration. Changed and added inventoried files are listed explicitly; backend/tests is not inventoried.",
     "version": "0.18.2-0174"
+  },
+  "editmode_group_delete_update": {
+    "added_files": [
+      "frontend/src/hooks/useEditMode.groupDeletePreflight.test.ts"
+    ],
+    "base_commit": "7e6138ef2da9e25f108a299512470ff42bb71922",
+    "beads": [
+      "enhancedchannelmanager-hjtln.14"
+    ],
+    "changed_files": {
+      "backend/channel_group_delete.py": "d2478c054b6536e5444bccab2a18bf0b0b1f2ea8b4e4bdd2b9ffc41b02f8e9d0",
+      "backend/main.py": "bc104a4fd247b90a2d13bc6f2bc934f87bc95d7fc5bf47933c38254586c5648d",
+      "backend/routers/backup.py": "43f48bb6c8fb74c7acf3b0bd2675692d2c1a6a30110492584a80a290d855ef90",
+      "backend/routers/channels.py": "be324553f0ba0627534bc0e177cecfb79435af438d455fdfb8ccf43ee95d4e57",
+      "frontend/package.json": "9591e9d88fe9e5e065201a6971b849044a76f856ff36713f7835963294aae193",
+      "frontend/src/components/ChannelsPane.groupActions.test.tsx": "ffb10bd9fe06fe4d72cd25b67cebd37ec83634646c6ea20ebc2d9da675b36cd3",
+      "frontend/src/components/ChannelsPane.tsx": "41198fb857a37c290e87b3ff1c0c2bfa1309bffd4e263bc75c2e25baa81e36b1",
+      "frontend/src/components/tabs/ChannelManagerTab.tsx": "52778da9aeb61133ba4817d17cb160feecdb27ff2724e89b1f898c1a7a0fec7c",
+      "frontend/src/hooks/useEditMode.ts": "dfd922034522655c07cf28e9d37d2bad9f38096eb978dddfc93dcc3a580023ec",
+      "frontend/src/types/editMode.ts": "e4681acc23929d0f840af2f591dd991cf8e442775f23562ddc787536e2d23604"
+    },
+    "previous_manifest_sha256": "27ee8b27c47cdc6103479bf20d2057a0b07844f60657732d12cd64424ba452dc",
+    "scope": "Edit Mode's Delete Group with \"Also delete the N channels\" no longer deletes the channels when the group would only be hidden. Apply All now checks with the server first and writes nothing if any such group would only be hidden. No migration. Changed and added inventoried files are listed explicitly; backend/tests is not inventoried.",
+    "version": "0.18.2-0175"
   }
 }
