@@ -60,8 +60,8 @@ class StreamProbeTask(TaskScheduler):
         self._timeout_override: Optional[int] = None
         self._max_concurrent_override: Optional[int] = None
         # Set by routers.tasks on every run, schedule or config write a
-        # non-admin makes (bead enhancedchannelmanager-f88y3.10; DEFAULTED, PO
-        # to review). Such a run skips the M3U refresh before probing, which
+        # non-admin makes (bead enhancedchannelmanager-f88y3.10; a
+        # trade-off). Such a run skips the M3U refresh before probing, which
         # is admin-only like POST /api/m3u/refresh.
         self._requested_by_non_admin: bool = False
 

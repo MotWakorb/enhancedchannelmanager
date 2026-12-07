@@ -12,7 +12,7 @@ on the CHANNEL NAME. US local guide rows are keyed by station call sign
 reached none of them. The call sign that identifies the station is on the
 attached stream, but streams only fed country detection.
 
-Contract after review (DEFAULTED, PO to review):
+Contract (trade-off):
 - a stream-derived call sign only SEEDS call-sign candidates; it never adds
   the +10 call-sign score to any candidate, so name/exact/prefix scores and
   rankings are exactly what they were without it;

@@ -543,7 +543,7 @@
     {
       "executable": false,
       "path": "backend/alert_methods_telegram.py",
-      "sha256": "e79cff86d4acbc637f3729e7f219c2c415e90a86deb9ce28e021d5947c22a6b9",
+      "sha256": "fb23deeeef8f734dfdea1c1a17db5816fc1ae7cfb445847a0e6d9ade5243803b",
       "type": "file"
     },
     {
@@ -681,7 +681,7 @@
     {
       "executable": false,
       "path": "backend/channel_pipeline_engine.py",
-      "sha256": "1433fcf34e0ede6aed94b52aedaca774aa79e34b3e89dd3fd9b25c9e6fd86fc8",
+      "sha256": "b436367e4b2fb47a16649d225b8734ebd6017a781f40e6af96b57cd960e63947",
       "type": "file"
     },
     {
@@ -807,7 +807,7 @@
     {
       "executable": false,
       "path": "backend/credential_sentinel.py",
-      "sha256": "85b5392ad08ee68bf7f0e3dd363543a1cba14d5bc165882163e331644c729d04",
+      "sha256": "2cb6be75d646f693990f0e7aba56301771557fe060d58d8c0e05ab71880b1458",
       "type": "file"
     },
     {
@@ -888,7 +888,7 @@
     {
       "executable": false,
       "path": "backend/dbas/importers/alert_methods.py",
-      "sha256": "59fe3c9eadcd9a7548bf37b303a1e4634fa173f910d437a2b05dfd34f346bb20",
+      "sha256": "e7a9ea766447d629466dcaed326b245eb823c1f4b01c55d43f8d22e58987246d",
       "type": "file"
     },
     {
@@ -1068,7 +1068,7 @@
     {
       "executable": false,
       "path": "backend/log_utils.py",
-      "sha256": "1c8e67cc1375af148284ace5cbf871513e6b40902992bda33f26423fa31eae0c",
+      "sha256": "a6eb7400ed1421b88e3d0d91786f860310da25c1a73fc87d1b08a4de8a2e9b08",
       "type": "file"
     },
     {
@@ -1092,7 +1092,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "7fdd7ad1f0dd27d207a0e4a0a37fd22f09d8feb90fc706cf5980000c0e37749c",
+      "sha256": "da2e77c0234d79f62d3716e390a2d20e803014ab4f8c065a01e604bdd07e24df",
       "type": "file"
     },
     {
@@ -1116,7 +1116,7 @@
     {
       "executable": false,
       "path": "backend/models.py",
-      "sha256": "2afe44de6dd34e3da7ed81a86df2a182a7a14d0c015009b86ac3b644edd574b4",
+      "sha256": "f388224ae346f1fccc22000b6d25aa41dca97a69526fc1e502523da0da41d319",
       "type": "file"
     },
     {
@@ -1146,7 +1146,7 @@
     {
       "executable": false,
       "path": "backend/obfuscate.py",
-      "sha256": "a5f48fe112bcc64ab9b0253914906b16414229ea0f7b8f75d09f09eaffe7aa5f",
+      "sha256": "b782c306924e93605045e727ee630d6e2654be8ac29aaaaa379b6d1a01a2b606",
       "type": "file"
     },
     {
@@ -1200,7 +1200,7 @@
     {
       "executable": false,
       "path": "backend/request_body_limit.py",
-      "sha256": "f55ae1b817c04170a9a6dc859f62c2aad28712c09f9c09797557b63a50bca15d",
+      "sha256": "f7d28770de171239f88d2d4e309ca42faf4783b23a73c47967b3a65a521b09c6",
       "type": "file"
     },
     {
@@ -1248,7 +1248,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "5be2d8b8b175e8ef7c951dc853e3b8f0513fe62c2272096b3c0e581e050c17d4",
+      "sha256": "d1eec887232c4612915762247f62ccb9cc36f095f77adc20c3f5ecd2213f2151",
       "type": "file"
     },
     {
@@ -1302,7 +1302,7 @@
     {
       "executable": false,
       "path": "backend/routers/epg.py",
-      "sha256": "04c7aa222d5efbc1d1083ee9ffc000f4f8586b071d9db3fc113cbbf564c24577",
+      "sha256": "20304084365adeb016204bc0ae96497d9902e7c2afa3d69f251cf4ccfda77461",
       "type": "file"
     },
     {
@@ -1338,13 +1338,13 @@
     {
       "executable": false,
       "path": "backend/routers/m3u.py",
-      "sha256": "2e34eed235b6f3b8f2bf631472e640b6b9762eb21b94df90c28eeff49929cbe5",
+      "sha256": "ad79aac03f8603eb30faeb4768a651f4db3a469eaa7a3813dad7f269e3a79239",
       "type": "file"
     },
     {
       "executable": false,
       "path": "backend/routers/m3u_digest.py",
-      "sha256": "856ebe8768be7f54aa5abb5a40711020db026feaf79e7f24e8770ee510b490d0",
+      "sha256": "88c6305bce399039eb7f70c0fab92919ad1e3661dec575e47faa8afdf440cd4e",
       "type": "file"
     },
     {
@@ -1398,7 +1398,7 @@
     {
       "executable": false,
       "path": "backend/routers/stream_stats.py",
-      "sha256": "c8ace0a567cba77ec7bad59db3cd6dc919e651f055a7f7a0badd9ba9f8e7c6b6",
+      "sha256": "908e81e0bfb41185abc06c8a6bbaee6408ae210973999f101c2b626282a6e52e",
       "type": "file"
     },
     {
@@ -1422,7 +1422,7 @@
     {
       "executable": false,
       "path": "backend/routers/tasks.py",
-      "sha256": "d86eda46852129d6d3c244a80f31d98b4f7759f446691fcb71cdc1c99fff5d08",
+      "sha256": "3075759e5196a736414394274bca79c060409d5ebd9e4b3be9bed0a5e1a6f1aa",
       "type": "file"
     },
     {
@@ -1770,7 +1770,7 @@
     {
       "executable": false,
       "path": "backend/tasks/m3u_change_monitor.py",
-      "sha256": "48b7460fb0a69323a5c82a066b79ef45990abe8d9ec8aacae1d1be1c83066936",
+      "sha256": "0411698017ee3c427464ca6f5f05b2296fff3cf21de4201039a41b3fa7a9d28a",
       "type": "file"
     },
     {
@@ -1782,7 +1782,7 @@
     {
       "executable": false,
       "path": "backend/tasks/m3u_refresh.py",
-      "sha256": "85b1cb3d168dd769e0110796ec57ccd395f23b3f9f187a57d3d03f1d55df0792",
+      "sha256": "d08cb9c2d6ac74534c3a7cef123299c8f7ce89320c8c9bac09d999f1559694d5",
       "type": "file"
     },
     {
@@ -1812,7 +1812,7 @@
     {
       "executable": false,
       "path": "backend/tasks/stream_probe.py",
-      "sha256": "aee1af454d4fe06f0edfab008e76e44079747a6003b8545a0ecf31c12996434f",
+      "sha256": "21b22c7ff7aa5ff649a446c28557bfff795b133a5fef9fb0e7c38f1117760e17",
       "type": "file"
     },
     {
@@ -1962,7 +1962,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "2317f4e7dac1d0347ff23d67780d02a05bf56e7c5bc9c9b70541bbdd76d88f50",
+      "sha256": "66e6e476d470a4a7881e5270fa61b5b327f6a48c408edb8ed9b49c68292bb476",
       "type": "file"
     },
     {
@@ -9878,5 +9878,36 @@
     "previous_manifest_sha256": "3d09a6b94649a29ed99fcd64652b69a954e4dd5cd9f18fc159548e982155a975",
     "scope": "Release version touchpoints only: the CI backend test job's time limit is raised and an RTP test no longer binds a wildcard address; no application behaviour change. No migration. Changed and added inventoried files are listed explicitly; backend/tests is not inventoried.",
     "version": "0.18.2-0172"
+  },
+  "redact_partial_encoding_update": {
+    "added_files": [],
+    "base_commit": "1b2a2257b7d12afd7b2c2ef66943c11b0b6bb386",
+    "beads": [
+      "enhancedchannelmanager-jnxki"
+    ],
+    "changed_files": {
+      "backend/alert_methods_telegram.py": "e79cff86d4acbc637f3729e7f219c2c415e90a86deb9ce28e021d5947c22a6b9",
+      "backend/channel_pipeline_engine.py": "1433fcf34e0ede6aed94b52aedaca774aa79e34b3e89dd3fd9b25c9e6fd86fc8",
+      "backend/credential_sentinel.py": "85b5392ad08ee68bf7f0e3dd363543a1cba14d5bc165882163e331644c729d04",
+      "backend/dbas/importers/alert_methods.py": "59fe3c9eadcd9a7548bf37b303a1e4634fa173f910d437a2b05dfd34f346bb20",
+      "backend/log_utils.py": "1c8e67cc1375af148284ace5cbf871513e6b40902992bda33f26423fa31eae0c",
+      "backend/main.py": "7fdd7ad1f0dd27d207a0e4a0a37fd22f09d8feb90fc706cf5980000c0e37749c",
+      "backend/models.py": "2afe44de6dd34e3da7ed81a86df2a182a7a14d0c015009b86ac3b644edd574b4",
+      "backend/obfuscate.py": "a5f48fe112bcc64ab9b0253914906b16414229ea0f7b8f75d09f09eaffe7aa5f",
+      "backend/request_body_limit.py": "f55ae1b817c04170a9a6dc859f62c2aad28712c09f9c09797557b63a50bca15d",
+      "backend/routers/backup.py": "5be2d8b8b175e8ef7c951dc853e3b8f0513fe62c2272096b3c0e581e050c17d4",
+      "backend/routers/epg.py": "04c7aa222d5efbc1d1083ee9ffc000f4f8586b071d9db3fc113cbbf564c24577",
+      "backend/routers/m3u.py": "2e34eed235b6f3b8f2bf631472e640b6b9762eb21b94df90c28eeff49929cbe5",
+      "backend/routers/m3u_digest.py": "856ebe8768be7f54aa5abb5a40711020db026feaf79e7f24e8770ee510b490d0",
+      "backend/routers/stream_stats.py": "c8ace0a567cba77ec7bad59db3cd6dc919e651f055a7f7a0badd9ba9f8e7c6b6",
+      "backend/routers/tasks.py": "d86eda46852129d6d3c244a80f31d98b4f7759f446691fcb71cdc1c99fff5d08",
+      "backend/tasks/m3u_change_monitor.py": "48b7460fb0a69323a5c82a066b79ef45990abe8d9ec8aacae1d1be1c83066936",
+      "backend/tasks/m3u_refresh.py": "85b1cb3d168dd769e0110796ec57ccd395f23b3f9f187a57d3d03f1d55df0792",
+      "backend/tasks/stream_probe.py": "aee1af454d4fe06f0edfab008e76e44079747a6003b8545a0ecf31c12996434f",
+      "frontend/package.json": "2317f4e7dac1d0347ff23d67780d02a05bf56e7c5bc9c9b70541bbdd76d88f50"
+    },
+    "previous_manifest_sha256": "b1ebe09d776b65d246cc407fc2b299852e8a41db66fd99246a879977e7a0d407",
+    "scope": "More partially encoded credential-bearing URL forms are now masked in logs and notifications: a URL whose :// is only partly encoded, a scheme-less user:password@host whose : or @ is encoded, and a password that holds an encoded @. Some code comments were also reworded. No migration. Changed and added inventoried files are listed explicitly; backend/tests is not inventoried.",
+    "version": "0.18.2-0173"
   }
 }

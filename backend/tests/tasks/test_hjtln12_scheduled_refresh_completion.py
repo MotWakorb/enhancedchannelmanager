@@ -268,7 +268,7 @@ async def _run_two_accounts(outcome_by_account):
 
 
 class TestTheWatermarkIsHeldWhileAnAccountMayStillBeImporting:
-    """DEFAULTED (PO to review), refining ADR-011's partial-success rule.
+    """A trade-off, refining ADR-011's partial-success rule.
 
     ADR-011 advances the refresh watermark when at least one account
     completed, so one FAILED account does not suppress the run-on-refresh

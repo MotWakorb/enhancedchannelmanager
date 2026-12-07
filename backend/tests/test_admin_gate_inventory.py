@@ -532,7 +532,7 @@ _M3U_FILE_UPLOAD = {
 # filters, profiles or server groups, and so refuses the principal all of
 # them before this dependency runs.
 #
-# DEFAULTED (PO to review): the three refresh triggers are gated. They write
+# Trade-off: the three refresh triggers are gated. They write
 # nothing in ECM, but each makes Dispatcharr re-fetch provider playlists
 # against the providers' connection limits.
 _M3U_ACCOUNT_CONFIGURATION = {

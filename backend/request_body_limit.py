@@ -38,7 +38,7 @@ from fastapi import HTTPException
 
 logger = logging.getLogger(__name__)
 
-# DEFAULTED (PO to review), bead d5ck7. Every route without its own entry gets
+# Trade-off (bead d5ck7). Every route without its own entry gets
 # this. ECM has no pre-existing global request-size setting; the largest
 # capped JSON field is the YAML import ``yaml_content`` at IMPORT_MAX_CHARS
 # (4 Mi characters), which JSON-escapes to at most about 24 MiB. 32 MiB keeps
@@ -46,13 +46,13 @@ logger = logging.getLogger(__name__)
 # other JSON and form body.
 DEFAULT_BODY_LIMIT_BYTES = 32 * 1024 * 1024
 
-# DEFAULTED (PO to review). Routes in main.AUTH_EXEMPT_PATHS answer anonymous
+# Trade-off: routes in main.AUTH_EXEMPT_PATHS answer anonymous
 # callers, so they must not buffer up to the 32 MiB default before their own
 # checks run. Their bodies are credentials, a setup form or a reset token:
 # 64 KiB is far above any of those.
 UNAUTHENTICATED_BODY_LIMIT_BYTES = 64 * 1024
 
-# DEFAULTED (PO to review). /api/session-start takes one UUID and enforces a
+# Trade-off: /api/session-start takes one UUID and enforces a
 # 256-byte cap itself, but only after reading the whole body. 4 KiB bounds that
 # read and still leaves the handler's own 413 (and its log line) to decide
 # anything between 256 bytes and 4 KiB.

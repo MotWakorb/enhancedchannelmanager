@@ -340,7 +340,7 @@ _SUBJECT_CASES = [
     # task_scheduler progress / journal residue / pipeline skips: no item keys.
     ("task_results", {"progress": {"current": 0}}, (None, None)),
     ("channel_pipeline", {}, (None, None)),
-    # profile_conflict_review: a review row, not a named item (DEFAULTED).
+    # profile_conflict_review: a review row, not a named item (a trade-off).
     ("profile_conflicts", {"review_id": 3, "fingerprint": "abc"}, (None, None)),
     # version_check / the notifications API: nothing to name.
     ("other", {"latest_version": "1.0", "current_version": "0.9"}, (None, None)),

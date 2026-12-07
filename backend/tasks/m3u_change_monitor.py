@@ -18,7 +18,7 @@ from models import M3USnapshot
 
 logger = logging.getLogger(__name__)
 
-#: Capture backoff (bead hjtln.18, DEFAULTED for PO review). After the k-th
+#: Capture backoff (bead hjtln.18; a trade-off). After the k-th
 #: consecutive failed capture of an account, the monitor skips its next
 #: ``2**(k-1) - 1`` polls, capped here: the first failure is retried on the
 #: next poll as before, then 1, 3, 7 and at most 12 polls are skipped (about an
@@ -26,7 +26,7 @@ logger = logging.getLogger(__name__)
 #: pull, which a persistent failure used to repeat on every poll.
 CAPTURE_BACKOFF_MAX_SKIPPED_POLLS = 12
 
-#: Review F-B on bead hjtln.18 (DEFAULTED for PO review): warn, and count a
+#: Repeated discards (bead hjtln.18; a trade-off): warn, and count a
 #: task warning, once this many captures of an account in a row recorded
 #: nothing because the inventory was unsafe to diff (discarded after the pull,
 #: or deferred for an ``error`` status). Covers a Dispatcharr refresh interval

@@ -36,7 +36,7 @@ a ``logger.debug``. The Dispatcharr client is replaced with one whose every
 call raises, so an admitted request never reaches an upstream and stops at the
 handler's own error path after the witness has fired.
 
-DEFAULTED (PO to review): the three refresh triggers are gated. They write
+Trade-off: the three refresh triggers are gated. They write
 nothing in ECM's own tables, but each one makes Dispatcharr re-fetch the
 provider playlist (counted against the provider's connection limits) and the
 single-account form spawns a completion poller, so a refresh is an
@@ -97,7 +97,7 @@ GATED = (
     _case("PATCH", "/api/m3u/accounts/{account_id}", f"/api/m3u/accounts/{ACCOUNT}",
           json={"is_active": False}),
     _case("DELETE", "/api/m3u/accounts/{account_id}", f"/api/m3u/accounts/{ACCOUNT}"),
-    # --- refresh (DEFAULTED: gated) ---------------------------------------
+    # --- refresh (trade-off: gated) ------------------------------------
     _case("POST", "/api/m3u/refresh", "/api/m3u/refresh"),
     _case("POST", "/api/m3u/refresh/{account_id}", f"/api/m3u/refresh/{ACCOUNT}"),
     _case("POST", "/api/m3u/accounts/{account_id}/refresh-vod",

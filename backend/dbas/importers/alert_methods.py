@@ -20,8 +20,8 @@ WHAT IT DOES
   type and name as a local one UPDATES it (its config, enabled state, severity
   toggles and category filters); otherwise it is CREATED. Identical rows are a
   skip. Local destinations the archive does not name are LEFT ALONE: a DBAS
-  restore merges into the destination, it does not wipe it (DEFAULTED, PO to
-  review; the legacy ZIP restore, which swaps the whole journal.db, is the
+  restore merges into the destination, it does not wipe it (a trade-off;
+  the legacy ZIP restore, which swaps the whole journal.db, is the
   replace-everything path).
 * **Redaction, same policy as the ECM-settings category.** A STANDARD artifact
   carries ``***REDACTED***`` for every secret and identity key (and an ntfy
@@ -40,9 +40,9 @@ WHAT IT DOES
   Whatever is still a sentinel is dropped and recorded as a credential
   re-entry action item (field NAMES only). If that leaves a required field
   empty, the destination is restored DISABLED so it never sends with half a
-  config (DEFAULTED, PO to review), except that a matched local destination
+  config (a trade-off), except that a matched local destination
   which is itself complete is LEFT UNTOUCHED: a restore never makes a working
-  destination worse (DEFAULTED, PO to review).
+  destination worse (a trade-off).
 * **Validated like an API write.** A complete config goes through the method
   class's ``validate_config`` (the Discord host allowlist, the Telegram token
   shape, the ntfy URL rules); a destination that fails it is not written and is

@@ -418,10 +418,72 @@ POOL_HEAL_ROLLBACK_WARN_CHANGED_FILES = frozenset(
 )
 
 
+REDACT_PARTIAL_ENCODING_CHANGED_FILES = frozenset(
+    {
+        *VERSION_TOUCHPOINTS,
+        "backend/alert_methods_telegram.py",
+        "backend/channel_pipeline_engine.py",
+        "backend/credential_sentinel.py",
+        "backend/dbas/importers/alert_methods.py",
+        "backend/log_utils.py",
+        "backend/models.py",
+        "backend/obfuscate.py",
+        "backend/request_body_limit.py",
+        "backend/routers/epg.py",
+        "backend/routers/m3u.py",
+        "backend/routers/m3u_digest.py",
+        "backend/routers/stream_stats.py",
+        "backend/routers/tasks.py",
+        "backend/tasks/m3u_change_monitor.py",
+        "backend/tasks/m3u_refresh.py",
+        "backend/tasks/stream_probe.py",
+    }
+)
+
+
+def _before_redact_partial_encoding(manifest):
+    key = "redact_partial_encoding_update"
+    update = manifest[key]
+    assert update["base_commit"] == "1b2a2257b7d12afd7b2c2ef66943c11b0b6bb386"
+    assert update["beads"] == ["enhancedchannelmanager-jnxki"]
+    assert update["version"] == "0.18.2-0173"
+    assert update["previous_manifest_sha256"] == (
+        "b1ebe09d776b65d246cc407fc2b299852e8a41db66fd99246a879977e7a0d407"
+    )
+    assert update["added_files"] == []
+    assert set(update["changed_files"]) == REDACT_PARTIAL_ENCODING_CHANGED_FILES
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1203
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_redact_partial_encoding_update_preserves_exact_prior_manifest(verifier):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_redact_partial_encoding(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert result["redact_partial_encoding_update"] == manifest[
+        "redact_partial_encoding_update"
+    ]
+
+
 CI_TIMEOUT_CHANGED_FILES = frozenset({*VERSION_TOUCHPOINTS})
 
 
 def _before_ci_timeout(manifest):
+    manifest = _before_redact_partial_encoding(manifest)
     key = "ci_timeout_update"
     update = manifest[key]
     assert update["base_commit"] == "50427553adc1e3e4ffb5a6428b5f55bcfd15ce0f"

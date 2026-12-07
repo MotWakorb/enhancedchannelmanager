@@ -210,7 +210,7 @@ class TestRollbackReaddsRemovedStreams:
     @pytest.mark.asyncio
     async def test_a_row_journaled_before_the_order_was_recorded_is_appended(self, db):
         """Rows written before this fix carry only the removed id, so its
-        place is unknown: it goes back at the end (DEFAULTED)."""
+        place is unknown: it goes back at the end (a trade-off)."""
         execution_id = _commit_planned_run(
             db, writes=[[10, 30, 40]], before_streams=[10, 30],
             modified_entities=_merge_entity([10, 30]),
@@ -275,7 +275,7 @@ class TestReviewFindings:
 
     @pytest.mark.asyncio
     async def test_f2_an_unreadable_journal_refuses_before_any_write(self, db):
-        """DEFAULTED (PO to review): refuse, leaving the run re-runnable,
+        """Trade-off: refuse, leaving the run re-runnable,
         rather than mark it rolled back with its removals unknown."""
         execution_id = _commit_planned_run(
             db, writes=[[10, 30]], before_streams=[10, 20, 30],
