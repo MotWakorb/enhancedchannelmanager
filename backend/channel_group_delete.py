@@ -69,6 +69,50 @@ def _association_fields(setting: dict) -> dict:
     }
 
 
+@dataclass(frozen=True)
+class GroupAssociation:
+    """An M3U account association that makes ECM hide a group, not delete it."""
+
+    name: str
+    m3u_account_id: int | None = None
+    m3u_account_name: str = ""
+    auto_channel_sync: bool = False
+
+    @property
+    def account_label(self) -> str:
+        """The account as an operator recognises it."""
+        if self.m3u_account_name:
+            return f"M3U account '{self.m3u_account_name}'"
+        if self.m3u_account_id is not None:
+            return f"M3U account {self.m3u_account_id}"
+        return "an M3U account"
+
+
+async def find_group_association(client, group_id: int) -> GroupAssociation | None:
+    """Read-only half of :func:`hide_associated_group`: the association, if any.
+
+    The one place that decides whether a group delete would only hide the
+    group. ``hide_associated_group`` acts on it, and the bulk commit asks it
+    before deleting channels staged on the strength of a group delete (bead
+    ``enhancedchannelmanager-hjtln.14``), so the two cannot disagree.
+
+    Raises:
+        Exception: The association could not be read. Callers must treat that
+            as "cannot establish the group will be deleted", never as "no
+            association".
+    """
+    settings = await client.get_all_m3u_group_settings()
+    if group_id not in settings:
+        return None
+    setting = settings[group_id]
+    association = _association_fields(setting if isinstance(setting, dict) else {})
+    groups = await client.get_channel_groups()
+    name = next(
+        (g.get("name") for g in groups if g.get("id") == group_id), f"Group {group_id}"
+    )
+    return GroupAssociation(name=name, **association)
+
+
 async def hide_associated_group(client, group_id: int) -> HiddenGroupResult | None:
     """Hide an M3U-associated group before any upstream mutation.
 
@@ -84,15 +128,15 @@ async def hide_associated_group(client, group_id: int) -> HiddenGroupResult | No
         Exception: An upstream read or database write failed. Callers must not
             proceed with deletion when protection could not be established.
     """
-    settings = await client.get_all_m3u_group_settings()
-    if group_id not in settings:
+    found = await find_group_association(client, group_id)
+    if found is None:
         return None
-    setting = settings[group_id]
-    association = _association_fields(setting if isinstance(setting, dict) else {})
-    groups = await client.get_channel_groups()
-    name = next(
-        (g.get("name") for g in groups if g.get("id") == group_id), f"Group {group_id}"
-    )
+    name = found.name
+    association = {
+        "m3u_account_id": found.m3u_account_id,
+        "m3u_account_name": found.m3u_account_name,
+        "auto_channel_sync": found.auto_channel_sync,
+    }
     with get_session() as db:
         existing = db.query(HiddenChannelGroup).filter_by(group_id=group_id).first()
         if existing is not None:

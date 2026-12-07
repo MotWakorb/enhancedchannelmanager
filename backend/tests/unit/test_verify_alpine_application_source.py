@@ -108,7 +108,7 @@ def test_real_recorded_application_map_retains_date_and_container_adaptations(
     manifest = verifier.load_manifest(
         ROOT / "docker/alpine-native/application-source.json"
     )
-    assert len(manifest["files"]) == 1203
+    assert len(manifest["files"]) == 1204
     assert (
         manifest["baseline_application_commit"]
         == "06cc4bf5a1b9eb1f6ef29f617513d237cda2f531"
@@ -418,6 +418,64 @@ POOL_HEAL_ROLLBACK_WARN_CHANGED_FILES = frozenset(
 )
 
 
+EDITMODE_GROUP_DELETE_ADDED_FILES = frozenset(
+    {
+        "frontend/src/hooks/useEditMode.groupDeletePreflight.test.ts",
+    }
+)
+
+EDITMODE_GROUP_DELETE_CHANGED_FILES = frozenset(
+    {
+        *VERSION_TOUCHPOINTS,
+        "backend/channel_group_delete.py",
+        "backend/routers/channels.py",
+        "frontend/src/components/ChannelsPane.groupActions.test.tsx",
+        "frontend/src/components/ChannelsPane.tsx",
+        "frontend/src/components/tabs/ChannelManagerTab.tsx",
+        "frontend/src/hooks/useEditMode.ts",
+        "frontend/src/types/editMode.ts",
+    }
+)
+
+
+def _before_editmode_group_delete(manifest):
+    key = "editmode_group_delete_update"
+    update = manifest[key]
+    assert update["base_commit"] == "7e6138ef2da9e25f108a299512470ff42bb71922"
+    assert update["beads"] == ["enhancedchannelmanager-hjtln.14"]
+    assert update["version"] == "0.18.2-0175"
+    assert update["previous_manifest_sha256"] == (
+        "27ee8b27c47cdc6103479bf20d2057a0b07844f60657732d12cd64424ba452dc"
+    )
+    assert set(update["added_files"]) == EDITMODE_GROUP_DELETE_ADDED_FILES
+    assert set(update["changed_files"]) == EDITMODE_GROUP_DELETE_CHANGED_FILES
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        if row["path"] in update["added_files"]:
+            continue
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1203
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_editmode_group_delete_update_preserves_exact_prior_manifest(verifier):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_editmode_group_delete(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert result["editmode_group_delete_update"] == manifest["editmode_group_delete_update"]
+
+
 CI_PARALLEL_NOTES_CHANGED_FILES = frozenset(
     {
         *VERSION_TOUCHPOINTS,
@@ -547,6 +605,7 @@ CI_PARALLEL_NOTES_CHANGED_FILES = frozenset(
 
 
 def _before_ci_parallel_notes(manifest):
+    manifest = _before_editmode_group_delete(manifest)
     key = "ci_parallel_notes_update"
     update = manifest[key]
     assert update["base_commit"] == "9fa7ca74d272cfb5374db26024d723056aa22433"
