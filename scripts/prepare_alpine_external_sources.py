@@ -63,6 +63,12 @@ UPSTREAM_ROUTES = {
         "sha512": "c6eba868e1f9b65a1c8a4829b461ffe8a1411527336de31131e1f2494f271d2f364ec6f884cbcd93bea7dedb85e18a601fb4537ebdee8f7a3c1eb6116ca7d592",
         "url": "https://lib.openmpt.org/files/libopenmpt/src/libopenmpt-0.8.10+release.autotools.tar.gz",
     },
+    # The APKBUILD source= URL; distfiles v3.24 and edge carry only 2.6.0
+    # and 2.6.1, not 2.6.2.
+    ("libseccomp", "libseccomp-2.6.2.tar.gz"): {
+        "sha512": "fffad60003ba2e098d0a3e7df6bf194eaf38fd597b0711c02c9c52e5263f680a1effbc34e11d9b200691b60784e911fc08c21f0b478f964cc185e8a1c86f9bd8",
+        "url": "https://github.com/seccomp/libseccomp/releases/download/v2.6.2/libseccomp-2.6.2.tar.gz",
+    },
     # The APKBUILD source= URL; no Alpine distfiles branch carries 3.5.10.
     ("openssl", "openssl-3.5.10.tar.gz"): {
         "sha512": "49493c3a39e46275140dba404d6f0130a5c9a55523284ac2982954fb4797eeb04ae5bccd01efc86f97444cff2416b3a1f684a664be8d7ca098455d9a741987dd",
