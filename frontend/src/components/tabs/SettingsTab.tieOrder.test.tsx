@@ -119,6 +119,7 @@ describe('Smart Sort tie order setting', () => {
     const { group } = await renderTieOrderGroup(baseSettings());
     expect(group).toHaveTextContent(/manual reorder survives/i);
     expect(group).toHaveTextContent(/lowest stream ID first/i);
+    expect(group).toHaveTextContent(/original rule \(before 0\.18\.2\)/i);
   });
 
   it('is shown in Points mode too', async () => {

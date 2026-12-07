@@ -3663,7 +3663,7 @@ export function SettingsTab({ onSaved, onThemeChange, channelProfiles = [], onPr
               />
               <span className="smart-sort-strategy-title">Sort by stream ID</span>
               <span className="smart-sort-strategy-description">
-                Tied streams go lowest stream ID first, as Smart Sort did before this choice existed. A manual
+                Tied streams go lowest stream ID first, Smart Sort's original rule (before 0.18.2). A manual
                 reorder of tied streams is undone at the next sort.
               </span>
             </label>

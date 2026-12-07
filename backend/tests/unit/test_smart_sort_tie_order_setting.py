@@ -633,3 +633,62 @@ async def test_dbas_ecm_settings_restore_applies_the_tie_order(monkeypatch, arch
 
     assert applied == 1
     assert saved["stream_sort_tie_order"] == archived
+
+
+def _archive_without_tie_order() -> dict:
+    """A backup taken before the setting existed: every other key, not this one."""
+    archived = DispatcharrSettings().model_dump(mode="json")
+    del archived["stream_sort_tie_order"]
+    return archived
+
+
+def _restore_via_zip(tmp_path, monkeypatch, archived: dict) -> str:
+    import routers.backup as backup
+
+    settings_file = tmp_path / "settings.json"
+    settings_file.write_text(json.dumps(
+        DispatcharrSettings(stream_sort_tie_order="stream_id").model_dump(mode="json")
+    ))
+    monkeypatch.setattr(backup, "CONFIG_FILE", settings_file)
+    merged = json.loads(backup._merge_settings_preserving_redacted(json.dumps(archived).encode()))
+    return merged["stream_sort_tie_order"]
+
+
+def _restore_via_yaml(tmp_path, monkeypatch, archived: dict) -> str:
+    import routers.backup as backup
+
+    saved: dict = {}
+    monkeypatch.setattr(
+        backup, "get_settings",
+        lambda: DispatcharrSettings(stream_sort_tie_order="stream_id"),
+    )
+    monkeypatch.setattr(backup, "save_settings", lambda s: saved.update(s.model_dump()))
+    monkeypatch.setattr(backup, "clear_settings_cache", lambda: None)
+    monkeypatch.setattr("notification_migration.migrate_after_settings_restore", lambda: None)
+    backup._restore_settings(archived)
+    return saved["stream_sort_tie_order"]
+
+
+def _restore_via_dbas(tmp_path, monkeypatch, archived: dict) -> str:
+    import asyncio
+
+    from dbas.importers import ecm_settings as ecm_settings_mod
+    from dbas.restore_contracts import RestoreReport
+
+    live = DispatcharrSettings(url="http://live:9191", stream_sort_tie_order="stream_id")
+    monkeypatch.setattr(ecm_settings_mod, "get_settings", lambda: live)
+    monkeypatch.setattr(ecm_settings_mod, "save_settings", lambda s: None)
+    monkeypatch.setattr("notification_migration.migrate_after_settings_restore", lambda: None)
+    asyncio.run(ecm_settings_mod.import_ecm_settings(
+        archive_settings=archived, selected=True, report=RestoreReport(is_dry_run=False),
+    ))
+    return live.stream_sort_tie_order
+
+
+@pytest.mark.parametrize("restore", [_restore_via_zip, _restore_via_yaml, _restore_via_dbas],
+                         ids=["zip", "yaml", "dbas"])
+def test_restoring_an_archive_without_the_key_keeps_the_stored_tie_order(
+    tmp_path, monkeypatch, restore
+):
+    """A backup from before this setting must not reset a stored "stream_id"."""
+    assert restore(tmp_path, monkeypatch, _archive_without_tie_order()) == "stream_id"
