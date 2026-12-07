@@ -1247,6 +1247,7 @@ are sanitized in server logs (bead `enhancedchannelmanager-m8dvz`).
 | `stream_sort_strategy` | `"priority" \| "points"` | Selects the evaluator used by `mode: "smart"`. The default for settings files that predate this field is `"priority"`. |
 | `stream_sort_priority` | `string[]` | Priority-mode criterion order. The implemented criterion names are `resolution`, `bitrate`, `framerate`, `video_codec`, `m3u_priority`, `audio_channels`, `custom_streams`, and `catchup`; `stream_sort_enabled` decides which entries participate. |
 | `stream_sort_point_rules` | object[] | Ordered storage for Points rules. Storage order is returned unchanged for editing, but evaluation adds every matching rule, so order does not create precedence. The default is `[]`. |
+| `stream_sort_tie_order` | `"current_order" \| "stream_id"` | How streams that tie on every chosen criterion are ordered, in both strategies and every Smart Sort caller (manual sort and `compute-sort`, including its direct modes; post-probe reorders; Channel Pipeline and Event Sync Smart Sort). `"current_order"` keeps their order in the channel (or in the submitted `stream_ids`); `"stream_id"` orders them by ascending stream ID. The default, also for settings files that predate this field, is `"current_order"`. |
 
 Each `stream_sort_point_rules` entry has exactly four fields:
 
@@ -1268,7 +1269,7 @@ Each `stream_sort_point_rules` entry has exactly four fields:
 
 Unknown or missing facts do not match a Points rule. For example, unknown
 boolean metadata does not match even when the rule value is `false`. Equal
-totals are resolved by ascending numeric stream ID. Points evaluation does not
+totals are ordered by `stream_sort_tie_order`. Points evaluation does not
 apply Priority mode's failed/black-screen/low-FPS health buckets; model those
 effects with explicit signed rules.
 
@@ -1276,11 +1277,13 @@ The API rejects an unknown strategy, criterion, operator, value type, codec,
 non-finite number, non-integer `points`, or extra rule field with `422
 Unprocessable Entity`. Explicit `null` for `stream_sort_strategy` or
 `stream_sort_point_rules` also returns `422` with an instruction to omit the
-field instead.
+field instead. A `stream_sort_tie_order` other than `"current_order"` or
+`"stream_id"`, `null` included, returns `422`.
 
 Omission is compatibility behavior, not a reset: if a cached or older client
 omits `stream_sort_strategy`, the stored strategy is preserved; if it omits
-`stream_sort_point_rules`, the stored rules are preserved. An explicit empty
+`stream_sort_point_rules`, the stored rules are preserved; if it omits
+`stream_sort_tie_order`, the stored tie order is preserved. An explicit empty
 rule list clears the rules. Priority configuration and Points rules are stored
 at the same time, so changing `stream_sort_strategy` does not erase the inactive
 configuration.
@@ -1367,9 +1370,11 @@ Points strategy. An unsupported mode returns `400 Bad Request`.
 Results follow request channel order. `sorted_stream_ids` is the complete
 computed order for that channel; `changed` compares it with the submitted
 `stream_ids` sequence. Streams with equal Priority values (same health
-category and criterion values) or equal Points totals keep their relative order
-in the submitted `stream_ids`, so submit each channel's current order (GH
-#1065). The output is a pure function of the settings, stream facts, and that
+category and criterion values) or equal Points totals are ordered by
+`stream_sort_tie_order`: with `"current_order"` (the default) they keep their
+relative order in the submitted `stream_ids`, so submit each channel's current
+order (GH #1065); with `"stream_id"` they are ordered by ascending stream ID.
+The output is a pure function of the settings, stream facts, and that
 order. Streams without a `StreamStats` row are supported. If the request
 contains no stream IDs, the response is `{ "results": [] }`.
 

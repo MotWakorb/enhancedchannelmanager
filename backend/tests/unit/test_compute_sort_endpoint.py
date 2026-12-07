@@ -39,6 +39,7 @@ def mock_settings():
     mock.stream_sort_enabled = {"resolution": True, "bitrate": True, "framerate": True}
     mock.stream_sort_strategy = "priority"
     mock.stream_sort_point_rules = []
+    mock.stream_sort_tie_order = "current_order"
     mock.m3u_account_priorities = {}
     mock.deprioritize_failed_streams = True
     return mock

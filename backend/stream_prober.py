@@ -44,6 +44,7 @@ from resdet_lock import RESDET_PIPELINE_LOCK_PATH, ResdetLockError, ResdetPipeli
 from stream_user_agent import StreamUserAgentError, StreamUserAgentResolver
 from smart_sort_evaluator import (
     DEFAULT_FAILED_STREAM_SORT_ORDER,
+    TIE_ORDER_CURRENT,
     PointRule,
     StreamFacts,
     append_health_categories,
@@ -623,14 +624,16 @@ def smart_sort_streams(
     deprioritize_low_bitrate: bool = False,
     deprioritize_unstable: bool = False,
     deprioritize_stalled: bool = False,
+    stream_sort_tie_order: str = TIE_ORDER_CURRENT,
 ) -> list[int]:
     """
     Pure function — sort stream IDs by quality/priority criteria.
 
     Args:
-        stream_ids: The channel's stream IDs in their current order. Streams
-            that tie on every chosen criterion keep this order (GH #1065), so
-            pass the channel's list as-is, never a set-derived list.
+        stream_ids: The channel's stream IDs in their current order. With
+            ``stream_sort_tie_order="current_order"`` streams that tie on
+            every chosen criterion keep this order (GH #1065), so pass the
+            channel's list as-is, never a set-derived list.
         stats_map: Map of stream_id -> StreamStats
         stream_m3u_map: Map of stream_id -> m3u_account_id (for M3U priority sorting)
         stream_sort_priority: Priority order for sort criteria
@@ -647,6 +650,9 @@ def smart_sort_streams(
             (Dispatcharr ``is_custom == True``). Drives the ``custom_streams``
             criterion. When None/omitted the criterion is inert (scores 0
             everywhere) so callers that don't supply it degrade gracefully.
+        stream_sort_tie_order: How streams that tie on every chosen
+            criterion are ordered: ``"current_order"`` (keep ``stream_ids``
+            order) or ``"stream_id"`` (ascending ID; bead ghevq).
     """
     if stream_m3u_map is None:
         stream_m3u_map = {}
@@ -684,8 +690,8 @@ def smart_sort_streams(
     if stream_sort_strategy == "priority" and not active_criteria:
         logger.warning(
             "[STREAM-PROBE-SORT] Channel '%s': no criteria enabled in Settings → Smart Sort; "
-            "only health categories can move streams; ties keep their current order",
-            safe_name,
+            "only health categories can move streams; ties follow the tie order (%s)",
+            safe_name, stream_sort_tie_order,
         )
     logger.info("[STREAM-PROBE-SORT] Channel '%s': Sorting %s streams", safe_name, len(stream_ids))
     logger.info("[STREAM-PROBE-SORT] Sort config: priority=%s, enabled=%s", stream_sort_priority, stream_sort_enabled)
@@ -718,6 +724,7 @@ def smart_sort_streams(
         deprioritize_unstable=deprioritize_unstable,
         deprioritize_stalled=deprioritize_stalled,
         failed_stream_sort_order=failed_stream_sort_order,
+        tie_order=stream_sort_tie_order,
     )
 
     # Log the final sorted order
@@ -921,6 +928,7 @@ class StreamProber:
         playback_start_failure_threshold: int = 2,
         deprioritize_unstable: bool = False,
         deprioritize_stalled: bool = False,
+        stream_sort_tie_order: str = TIE_ORDER_CURRENT,  # How Smart Sort orders tied streams (bead ghevq)
     ):
         self.client = client
         self.probe_timeout = probe_timeout
@@ -956,6 +964,7 @@ class StreamProber:
         self.low_bitrate_threshold = low_bitrate_threshold
         self.deprioritize_unstable = deprioritize_unstable
         self.deprioritize_stalled = deprioritize_stalled
+        self.stream_sort_tie_order = stream_sort_tie_order
         if not math.isfinite(playback_reconnect_threshold) or playback_reconnect_threshold <= 0:
             raise ValueError("playback_reconnect_threshold must be positive and finite")
         self.playback_reconnect_threshold = playback_reconnect_threshold
@@ -1124,6 +1133,7 @@ class StreamProber:
         deprioritize_low_bitrate: bool = None,
         deprioritize_unstable: bool = None,
         deprioritize_stalled: bool = None,
+        stream_sort_tie_order: str = None,
     ) -> None:
         """Update the sort settings.
 
@@ -1136,12 +1146,15 @@ class StreamProber:
             m3u_account_priorities: M3U account priorities (account_id -> priority value).
             deprioritize_black_screen: Per-category override for black screen streams.
             deprioritize_low_fps: Per-category override for low FPS streams.
+            stream_sort_tie_order: How tied streams are ordered; None keeps
+                the current value.
         """
         old_priority = self.stream_sort_priority
         old_enabled = self.stream_sort_enabled
         old_m3u_priorities = self.m3u_account_priorities
         old_failed_order = self.failed_stream_sort_order
         old_strategy = self.stream_sort_strategy
+        old_tie_order = self.stream_sort_tie_order
         self.stream_sort_priority = stream_sort_priority
         self.stream_sort_enabled = stream_sort_enabled
         self.m3u_account_priorities = m3u_account_priorities
@@ -1157,6 +1170,8 @@ class StreamProber:
             self.deprioritize_unstable = deprioritize_unstable
         if deprioritize_stalled is not None:
             self.deprioritize_stalled = deprioritize_stalled
+        if stream_sort_tie_order is not None:
+            self.stream_sort_tie_order = stream_sort_tie_order
         self.failed_stream_sort_order = append_health_categories(self.failed_stream_sort_order)
         if stream_sort_strategy is not None:
             self.stream_sort_strategy = stream_sort_strategy
@@ -1165,12 +1180,13 @@ class StreamProber:
         logger.info("[STREAM-PROBE] Updated sort settings: priority=%s->%s, "
                     "enabled=%s->%s, "
                     "m3u_priorities=%s->%s, "
-                    "failed_order=%s->%s, strategy=%s->%s",
+                    "failed_order=%s->%s, strategy=%s->%s, tie_order=%s->%s",
                     old_priority, self.stream_sort_priority,
                     old_enabled, self.stream_sort_enabled,
                     old_m3u_priorities, self.m3u_account_priorities,
                     old_failed_order, self.failed_stream_sort_order,
-                    old_strategy, self.stream_sort_strategy)
+                    old_strategy, self.stream_sort_strategy,
+                    old_tie_order, self.stream_sort_tie_order)
 
     def _stream_metadata_criteria(self) -> frozenset[str]:
         return self._stream_metadata_criteria_for(
@@ -1191,6 +1207,7 @@ class StreamProber:
             "failed_stream_sort_order": tuple(self.failed_stream_sort_order),
             "stream_sort_strategy": self.stream_sort_strategy,
             "stream_sort_point_rules": tuple(self.stream_sort_point_rules),
+            "stream_sort_tie_order": self.stream_sort_tie_order,
         }
 
     @staticmethod
@@ -5827,6 +5844,7 @@ class StreamProber:
                 "deprioritize_low_bitrate": self.deprioritize_low_bitrate,
                 "deprioritize_unstable": self.deprioritize_unstable,
                 "deprioritize_stalled": self.deprioritize_stalled,
+                "tie_order": self.stream_sort_tie_order,
                 "low_bitrate_threshold": self.low_bitrate_threshold,
                 "playback_reconnect_threshold": self.playback_reconnect_threshold,
                 "playback_start_failure_threshold": self.playback_start_failure_threshold,
@@ -6088,6 +6106,7 @@ def ensure_prober() -> Optional[StreamProber]:
             failed_stream_sort_order=settings.failed_stream_sort_order,
             stream_sort_strategy=settings.stream_sort_strategy,
             stream_sort_point_rules=stream_sort_point_rules_for_evaluator(settings),
+            stream_sort_tie_order=settings.stream_sort_tie_order,
         )
         _prober = prober
         logger.info("[STREAM-PROBE] Auto-created prober instance")
