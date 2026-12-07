@@ -4,7 +4,6 @@ import json
 import logging
 import asyncio
 import threading
-import time
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -162,26 +161,50 @@ async def test_bundle_uses_applied_policy_and_reports_byte_limit_truncation(
 
 @pytest.mark.asyncio
 async def test_blocking_snapshot_does_not_stall_the_event_loop(test_engine):
-    snapshot = _snapshot(_source("ecm.log", [_json_line(1)]))
+    """The loop keeps ticking WHILE the blocking snapshot call is in progress.
 
-    def slow_snapshot(_args, _kwargs):
-        time.sleep(0.08)
+    Ticks are counted only inside the snapshot's own blocking window, not in
+    a wall-clock window that starts before build_bundle runs. A cold process
+    spends most of a second on one-time work before the snapshot (the test
+    harness's first import of routers.channel_pipeline, SQLAlchemy's first
+    mapper configuration), which used to eat a fixed 0.06s window and fail
+    this test with no snapshot on the loop at all.
+
+    The snapshot blocks until the loop has ticked ``required_ticks`` times
+    during it, or until a generous timeout. Offloaded, the loop ticks and
+    releases it quickly. Run on the loop thread, the loop cannot tick at all
+    while the snapshot blocks, so the count is exactly 0 however fast or
+    loaded the machine is.
+    """
+    snapshot = _snapshot(_source("ecm.log", [_json_line(1)]))
+    required_ticks = 5
+    in_snapshot = threading.Event()
+    release = threading.Event()
+    snapshot_result = {}
+
+    def blocking_snapshot(_args, _kwargs):
+        in_snapshot.set()
+        snapshot_result["released"] = release.wait(timeout=5.0)
+        in_snapshot.clear()
 
     build = asyncio.create_task(
         build_bundle(
             test_engine,
             persistent_log_snapshot=snapshot,
-            persistent_snapshot_observer=slow_snapshot,
+            persistent_snapshot_observer=blocking_snapshot,
         )
     )
-    ticks = 0
-    deadline = asyncio.get_running_loop().time() + 0.06
-    while asyncio.get_running_loop().time() < deadline:
-        ticks += 1
+    ticks_during_snapshot = 0
+    while not build.done():
         await asyncio.sleep(0.005)
+        if in_snapshot.is_set():
+            ticks_during_snapshot += 1
+            if ticks_during_snapshot >= required_ticks:
+                release.set()
     payload = await build
 
-    assert ticks >= 5
+    assert ticks_during_snapshot >= required_ticks
+    assert snapshot_result["released"] is True
     assert extract_members(payload)["logs.txt"]
 
 
