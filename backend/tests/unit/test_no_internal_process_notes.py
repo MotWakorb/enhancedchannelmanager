@@ -55,6 +55,7 @@ def test_no_internal_process_notes_in_public_source():
         files = _tracked_files()
     except (OSError, subprocess.CalledProcessError):
         pytest.skip("not a git checkout")
+        return
     hits = []
     for rel in files:
         markers = DOC_MARKERS if rel.startswith("docs/") else CODE_MARKERS
