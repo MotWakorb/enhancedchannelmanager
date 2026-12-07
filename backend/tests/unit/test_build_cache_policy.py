@@ -53,7 +53,7 @@ _TOKEN = re.compile(
 )
 
 
-def evaluate(expression: str, event_name: str, ref: str) -> str:
+def _evaluate_raw(expression: str, event_name: str, ref: str, *, bare: bool = False):
     """Evaluate a cache-to value the way Actions would for this event.
 
     Only the operators and contexts this policy needs are accepted. Anything
@@ -61,9 +61,12 @@ def evaluate(expression: str, event_name: str, ref: str) -> str:
     rather than pass it unexamined.
     """
     match = _EXPRESSION.match(expression.strip())
-    if not match:
+    if match:
+        body = match.group("body")
+    elif bare:
+        body = expression.strip()  # `if:` may omit the ${{ }} wrapper
+    else:
         return expression  # a literal: applies to every event
-    body = match.group("body")
     parts: list[str] = []
     position = 0
     while position < len(body):
@@ -78,8 +81,20 @@ def evaluate(expression: str, event_name: str, ref: str) -> str:
         else:
             parts.append(repr({"github.event_name": event_name, "github.ref": ref}[token.group("ctx")]))
     # Python's and/or return operands just like Actions' && / || do here.
-    result = eval("".join(parts), {"__builtins__": {}}, {})  # noqa: S307 - tokens whitelisted above
+    return eval("".join(parts), {"__builtins__": {}}, {})  # noqa: S307 - tokens whitelisted above
+
+
+def evaluate(expression: str, event_name: str, ref: str) -> str:
+    """The cache-to value Actions would pass for this event ('' = no flag)."""
+    result = _evaluate_raw(expression, event_name, ref)
     return result if isinstance(result, str) else ""
+
+
+def step_runs(condition: object, event_name: str, ref: str) -> bool:
+    """Whether a step with this `if:` runs for the event. No `if:` always runs."""
+    if condition is None:
+        return True
+    return bool(_evaluate_raw(str(condition), event_name, ref, bare=True))
 
 
 def _spec(value: str) -> dict[str, str]:
@@ -151,18 +166,105 @@ def test_digest_is_captured_from_the_archive_the_build_wrote(build_workflow):
         assert f"candidate_image.py digest {archive}" in digest["run"], job_id
 
 
+def _workflow_files() -> dict[str, dict]:
+    files = sorted(WORKFLOWS.glob("*.y*ml")) + sorted((ROOT / ".github/actions").glob("*/action.y*ml"))
+    return {str(path.relative_to(ROOT)): yaml.safe_load(path.read_text()) for path in files}
+
+
+def _steps(document: dict):
+    for job_id, job in (document.get("jobs") or {}).items():
+        for step in job.get("steps") or []:
+            yield job_id, step
+    for step in (document.get("runs") or {}).get("steps") or []:  # composite actions
+        yield "composite", step
+
+
+def gha_export_violations(documents: dict[str, dict]) -> list[str]:
+    """No mode=max anywhere, and no gha cache export a non-dev-push run reaches.
+
+    Covers build-push-action `with: cache-to` and any `run:` step passing
+    `--cache-to` (e.g. `docker buildx build --cache-to type=gha,...`). A run
+    step that exports gha cache must carry a step-level `if:` that is false for
+    every event except a push to dev.
+    """
+    violations = []
+    for name, document in documents.items():
+        for job_id, step in _steps(document or {}):
+            where = f"{name}:{job_id}:{step.get('name') or step.get('uses') or step.get('id')}"
+            cache_to = str((step.get("with") or {}).get("cache-to", ""))
+            if "mode=max" in cache_to:
+                violations.append(f"{where}: cache-to uses mode=max")
+            if "type=gha" in cache_to and name != ".github/workflows/build.yml":
+                violations.append(f"{where}: gha cache-to outside build.yml")
+            run = str(step.get("run", ""))
+            if "--cache-to" not in run:
+                continue
+            if "mode=max" in run:
+                violations.append(f"{where}: run step exports mode=max")
+            if "type=gha" not in run:
+                continue
+            for event_name, ref, may_write in EVENTS:
+                try:
+                    runs = step_runs(step.get("if"), event_name, ref)
+                except AssertionError as error:
+                    violations.append(f"{where}: unrecognised guard on a gha cache export ({error})")
+                    break
+                if runs and not may_write:
+                    violations.append(f"{where}: run step exports gha cache on {event_name} {ref}")
+    return violations
+
+
 def test_no_workflow_exports_mode_max_or_unguarded_gha_cache():
-    for path in sorted(WORKFLOWS.glob("*.y*ml")):
-        workflow = yaml.safe_load(path.read_text())
-        for job_id, job in (workflow.get("jobs") or {}).items():
-            for step in job.get("steps", []):
-                settings = step.get("with") or {}
-                cache_to = str(settings.get("cache-to", ""))
-                assert "mode=max" not in cache_to, f"{path.name}:{job_id}"
-                if "type=gha" in cache_to:
-                    assert path.name == "build.yml", f"{path.name}:{job_id} writes gha cache"
-                run = str(step.get("run", ""))
-                assert "--cache-to" not in run or "mode=max" not in run, f"{path.name}:{job_id}"
+    assert gha_export_violations(_workflow_files()) == []
+
+
+_RUN_EXPORT = "docker buildx build --cache-to type=gha,mode=min,scope=mcp-arm64 --output type=oci,dest=/tmp/x.tar ./mcp-server"
+
+
+@pytest.mark.parametrize(
+    "condition",
+    [
+        None,  # the reviewer's mutation: no guard at all
+        "github.ref == 'refs/heads/dev'",  # dev, but PR/dispatch events too
+        "${{ github.event_name == 'pull_request' }}",
+        "always() && github.event_name == 'push'",  # unrecognised shape fails closed
+    ],
+)
+def test_unguarded_run_step_gha_export_is_rejected(condition):
+    documents = _workflow_files()
+    mutated = copy.deepcopy(documents)
+    step = {"name": "Export cache by hand", "run": _RUN_EXPORT}
+    if condition is not None:
+        step["if"] = condition
+    mutated[".github/workflows/build.yml"]["jobs"]["build-mcp-arm64"]["steps"].append(step)
+    assert gha_export_violations(mutated)
+
+
+@pytest.mark.parametrize(
+    "condition",
+    [
+        "github.event_name == 'push' && github.ref == 'refs/heads/dev'",
+        "${{ github.event_name == 'push' && github.ref == 'refs/heads/dev' }}",
+    ],
+)
+def test_dev_push_guarded_run_step_gha_export_is_allowed(condition):
+    mutated = copy.deepcopy(_workflow_files())
+    mutated[".github/workflows/build.yml"]["jobs"]["build-mcp-arm64"]["steps"].append(
+        {"name": "Export cache by hand", "if": condition, "run": _RUN_EXPORT}
+    )
+    assert gha_export_violations(mutated) == []
+
+
+def test_run_step_mode_max_is_rejected_even_when_guarded():
+    mutated = copy.deepcopy(_workflow_files())
+    mutated[".github/workflows/build.yml"]["jobs"]["build-mcp-arm64"]["steps"].append(
+        {
+            "name": "Export cache by hand",
+            "if": "github.event_name == 'push' && github.ref == 'refs/heads/dev'",
+            "run": _RUN_EXPORT.replace("mode=min", "mode=max"),
+        }
+    )
+    assert gha_export_violations(mutated)
 
 
 def _mutate(workflow: dict, job_id: str, key: str, value: str) -> dict:
