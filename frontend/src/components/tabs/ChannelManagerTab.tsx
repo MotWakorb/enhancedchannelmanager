@@ -3,7 +3,7 @@ import { SplitPane, ChannelsPane, StreamsPane } from '../';
 import { PendingMergesPage } from './PendingMergesPage';
 import * as api from '../../services/api';
 import { logger } from '../../utils/logger';
-import type { Channel, ChannelGroup, ChannelProfile, Stream, StreamGroupInfo, M3UAccount, Logo, EPGData, EPGSource, StreamProfile, M3UGroupSetting, ChannelListFilterSettings, ChangeInfo, SavePointSummary, ChangeRecord, StagedSideEffects, StageUpdateChannelOptions } from '../../types';
+import type { Channel, ChannelGroup, ChannelProfile, Stream, StreamGroupInfo, M3UAccount, Logo, EPGData, EPGSource, StreamProfile, M3UGroupSetting, ChannelListFilterSettings, ChangeInfo, SavePointSummary, ChangeRecord, StagedSideEffects, StageUpdateChannelOptions, StageDeleteChannelOptions } from '../../types';
 import type { TimezonePreference, NumberSeparator, PrefixOrder, ResolvedCreateChannelNames } from '../../services/api';
 import type { BulkCreateFromGroupResult, ChannelDefaults } from '../StreamsPane';
 import type { DedupDropReport } from '../../hooks/useDedupOnDrop';
@@ -103,7 +103,7 @@ export interface ChannelManagerTabProps {
   onStageRemoveStream: (channelId: number, streamId: number, description: string) => void;
   onStageReorderStreams: (channelId: number, streamIds: number[], description: string) => void;
   onStageBulkAssignNumbers: (channelIds: number[], startingNumber: number, description: string) => void;
-  onStageDeleteChannel: (channelId: number, description: string) => void;
+  onStageDeleteChannel: (channelId: number, description: string, options?: StageDeleteChannelOptions) => void;
   onStageDeleteChannelGroup: (groupId: number, description: string) => void;
   onStageRenameChannelGroup: (groupId: number, newName: string, description: string) => void;
   onStageCreateGroup: (name: string) => number;

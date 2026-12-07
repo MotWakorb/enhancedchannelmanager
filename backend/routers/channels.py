@@ -29,7 +29,11 @@ from bulk_commit_accounting import (
     finalize_bulk_commit_result,
     nothing_to_journal,
 )
-from channel_group_delete import group_delete_failure_detail, hide_associated_group
+from channel_group_delete import (
+    find_group_association,
+    group_delete_failure_detail,
+    hide_associated_group,
+)
 from channel_number import (
     CHANNEL_NUMBER_RULE_MESSAGE,
     ChannelNumber,
@@ -62,7 +66,7 @@ from dispatcharr_client import (
     upstream_error_detail,
     upstream_http_exception,
 )
-from log_utils import redact_exception, redact_log_diagnostic
+from log_utils import redact_exception, redact_exception_text, redact_log_diagnostic
 from match_fold import fold_match_key
 from normalization_engine import get_normalization_engine
 from profile_recovery import recovery_binding, recovery_destination_matches, recovery_operator
@@ -771,6 +775,40 @@ class BulkCreateChannelOp(BaseModel):
 class BulkDeleteChannelOp(BaseModel):
     type: Literal["deleteChannel"] = "deleteChannel"
     channelId: int
+    # The channel group whose deletion is the only reason to delete this
+    # channel: Edit Mode's "Also delete the N channels" (bead
+    # enhancedchannelmanager-hjtln.14). ECM only HIDES a group that an M3U
+    # account is associated with, so the delete is refused, before anything in
+    # the request is written, when that group has an association.
+    withGroupId: Optional[int] = None
+
+
+def group_delete_would_hide_message(
+    group_id: int, association, *, one_channel: bool = False,
+) -> str:
+    """Why a channel staged with its group's delete is not deleted (hjtln.14).
+
+    ``association`` is the :class:`channel_group_delete.GroupAssociation` that
+    makes the group delete a hide, or ``None`` when it could not be read.
+    ``one_channel`` is the executor's per-operation form: an Apply split over
+    several requests may already have deleted other channels of the group in
+    an earlier request, so it speaks only for the channel it refuses.
+    """
+    spared = "This channel was not deleted" if one_channel else "Its channels were not deleted"
+    if association is None:
+        return (
+            f"Channel group {group_id}: ECM could not check whether an M3U account "
+            f"is associated with it. {spared}. A group with "
+            "an association is only hidden, never deleted. Try again once "
+            "Dispatcharr is reachable."
+        )
+    return (
+        f"Channel group '{association.name}' ({group_id}) is now associated with "
+        f"{association.account_label}, so ECM would only hide it, not delete it. "
+        f"{spared}: ECM deletes a group's channels only when "
+        "it deletes the group itself. Undo the group delete (or discard it), "
+        "then apply again."
+    )
 
 
 class BulkCreateGroupOp(BaseModel):
@@ -3202,6 +3240,11 @@ async def _run_bulk_commit(
     # ``backend/channel_number_apply.py``.
     compensator = NumberingCompensator()
 
+    # Group id -> (association, lookup failed), read once per group at
+    # execution time before the first channel delete staged with that group's
+    # delete (bead enhancedchannelmanager-hjtln.14).
+    group_delete_rechecked: dict[int, tuple] = {}
+
     class OperatorBulkError(Exception):
         """Trusted local validation/recovery text, never arbitrary upstream errors.
 
@@ -3920,6 +3963,45 @@ async def _run_bulk_commit(
             if numbering_issue.severity == "error":
                 result["validationPassed"] = False
 
+        # Channels deleted only because their group is being deleted (bead
+        # enhancedchannelmanager-hjtln.14). The group is only HIDDEN when an M3U
+        # account is associated with it, and its channels must not be deleted
+        # then. Asked of the same lookup the group delete acts on, once per
+        # group, and a lookup that fails counts as "would hide": nothing here
+        # may read an outage as permission to delete. A temp channel is skipped
+        # because its delete only cancels its own create.
+        group_delete_blocks_request = False
+        tagged_groups: dict[int, int] = {}
+        for idx, op in enumerate(request.operations):
+            if (
+                op.type == "deleteChannel"
+                and op.withGroupId is not None
+                and op.channelId >= 0
+            ):
+                tagged_groups.setdefault(op.withGroupId, idx)
+        for tagged_group_id, first_idx in tagged_groups.items():
+            try:
+                association = await find_group_association(client, tagged_group_id)
+            except Exception as lookup_err:
+                logger.warning(
+                    "[CHANNELS-BULK] Could not read the M3U association of group %s: %s",
+                    tagged_group_id, redact_exception_text(lookup_err),
+                )
+                message = group_delete_would_hide_message(tagged_group_id, None)
+            else:
+                if association is None:
+                    continue
+                message = group_delete_would_hide_message(tagged_group_id, association)
+            result["validationIssues"].append({
+                "type": "group_delete_would_hide",
+                "severity": "error",
+                "message": message,
+                "operationIndex": first_idx,
+                "groupId": tagged_group_id,
+            })
+            result["validationPassed"] = False
+            group_delete_blocks_request = True
+
         # Log validation summary
         logger.debug("[CHANNELS-BULK] Validation complete: passed=%s, issues=%s", result['validationPassed'], len(result['validationIssues']))
         if result['validationIssues']:
@@ -3965,6 +4047,18 @@ async def _run_bulk_commit(
             logger.warning(
                 "[CHANNELS-BULK] Invalid temp-channel stream plan; "
                 "aborting before execution"
+            )
+            result["success"] = False
+            return result
+
+        # Whatever continueOnError says: the channel deletes are the operator's
+        # request only as part of deleting the group, so continuing would delete
+        # them and hide the group, the outcome this refusal exists to prevent
+        # (bead enhancedchannelmanager-hjtln.14).
+        if group_delete_blocks_request:
+            logger.warning(
+                "[CHANNELS-BULK] A group staged for deletion with its channels "
+                "would only be hidden; aborting before execution"
             )
             result["success"] = False
             return result
@@ -4692,6 +4786,31 @@ async def _run_bulk_commit(
                         resolve_id(op.channelId),
                         "deleteChannel",
                     )
+                    if op.withGroupId is not None and op.channelId >= 0:
+                        # Asked again right before the first such delete of
+                        # each group is written: validation ran before this
+                        # request's earlier writes, and an M3U refresh can
+                        # associate the group in between (bead hjtln.14).
+                        if op.withGroupId not in group_delete_rechecked:
+                            try:
+                                group_delete_rechecked[op.withGroupId] = (
+                                    await find_group_association(client, op.withGroupId),
+                                    False,
+                                )
+                            except Exception as lookup_err:
+                                logger.warning(
+                                    "[CHANNELS-BULK] Could not re-read the M3U "
+                                    "association of group %s: %s", op.withGroupId,
+                                    redact_exception_text(lookup_err),
+                                )
+                                group_delete_rechecked[op.withGroupId] = (None, True)
+                        association, lookup_failed = group_delete_rechecked[op.withGroupId]
+                        if association is not None or lookup_failed:
+                            raise OperatorBulkError(
+                                group_delete_would_hide_message(
+                                    op.withGroupId, association, one_channel=True,
+                                )
+                            )
                     logger.debug("[CHANNELS-BULK] [%s/%s] deleteChannel: channel_id=%s", idx+1, len(request.operations), channel_id)
                     deleted_before = existing_channels.get(channel_id)
                     really_deleted = True

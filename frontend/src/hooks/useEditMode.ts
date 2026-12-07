@@ -11,10 +11,12 @@ import type {
   CommitProgress,
   CommitOptions,
   ValidationResult,
+  ValidationIssue,
   UseEditModeReturn,
   ApiCallSpec,
   StagedSideEffects,
   StageUpdateChannelOptions,
+  StageDeleteChannelOptions,
   StagedProfileIntent,
   LocalSavePoint,
   LocalSavePointRevert,
@@ -1190,8 +1192,13 @@ export function useEditMode({
   }, [ensureStagedGroupId, stageOperations]);
 
   const stageDeleteChannel = useCallback(
-    (channelId: number, description: string) => {
-      stageOperation({ type: 'deleteChannel', channelId }, description);
+    (channelId: number, description: string, options?: StageDeleteChannelOptions) => {
+      stageOperation(
+        options?.withGroupId === undefined
+          ? { type: 'deleteChannel', channelId }
+          : { type: 'deleteChannel', channelId, withGroupId: options.withGroupId },
+        description,
+      );
     },
     [stageOperation]
   );
@@ -1918,6 +1925,9 @@ export function useEditMode({
           bulkOperations.push({
             type: 'deleteChannel',
             channelId: apiCall.channelId,
+            // The server refuses this delete when the group would only be
+            // hidden (bead enhancedchannelmanager-hjtln.14).
+            ...(apiCall.withGroupId !== undefined && { withGroupId: apiCall.withGroupId }),
           });
           break;
 
@@ -2231,6 +2241,71 @@ export function useEditMode({
         `${result.validationIssues[0].message} Your changes are still pending.`,
       );
       return result;
+    }
+
+    /**
+     * Channel deletes staged only because their group is being deleted
+     * ("Also delete the N channels", bead enhancedchannelmanager-hjtln.14).
+     *
+     * Delete Group is offered from the M3U settings the page loaded. An M3U
+     * refresh during the session can associate the group with an account, and
+     * then ECM only HIDES it, so the channels must not be deleted. The server
+     * owns that decision: this asks it, through a validate-only bulk commit of
+     * exactly those deletes and their group deletes, BEFORE anything is
+     * written. Apply All is several requests and the create phase writes
+     * first, so the server's own refusal inside a later request would come
+     * too late to keep the rest of the Apply from landing. The server checks
+     * again before each such delete it executes, for the window after this.
+     *
+     * A check that could not run is not a pass: nothing is applied.
+     */
+    const groupDeleteOps: api.BulkOperation[] = [];
+    const taggedGroupIds = new Set<number>();
+    for (const operation of state.stagedOperations) {
+      const { apiCall } = operation;
+      if (apiCall.type === 'deleteChannel' && apiCall.withGroupId !== undefined && apiCall.channelId >= 0) {
+        taggedGroupIds.add(apiCall.withGroupId);
+        groupDeleteOps.push({ type: 'deleteChannel', channelId: apiCall.channelId, withGroupId: apiCall.withGroupId });
+      }
+    }
+    if (taggedGroupIds.size > 0) {
+      for (const operation of state.stagedOperations) {
+        const { apiCall } = operation;
+        if (apiCall.type === 'deleteChannelGroup' && taggedGroupIds.has(apiCall.groupId)) {
+          groupDeleteOps.push({ type: 'deleteChannelGroup', groupId: apiCall.groupId });
+        }
+      }
+      let hideIssues: ValidationIssue[];
+      try {
+        const preflight = await api.bulkCommit({ operations: groupDeleteOps, validateOnly: true });
+        hideIssues = (preflight.validationIssues ?? []).filter(
+          (issue) => issue.type === 'group_delete_would_hide',
+        );
+      } catch (err) {
+        logger.error('[EditMode] Could not check staged group deletes before Apply:', err);
+        hideIssues = [{
+          type: 'group_delete_would_hide',
+          severity: 'error',
+          message:
+            'ECM could not check whether the channel groups staged for deletion with their ' +
+            'channels can still be deleted.',
+        }];
+      }
+      if (hideIssues.length > 0) {
+        logger.warn('[EditMode] Apply refused: a group staged with its channels would only be hidden:', hideIssues);
+        result.success = false;
+        // Nothing was written, so a pending navigation or sign-out must not go
+        // ahead as if the Apply had finished: Edit Mode stays open.
+        result.keepEditing = true;
+        result.validationPassed = false;
+        result.validationIssues = hideIssues;
+        result.updatedChannels = channels;
+        onError?.(
+          `Nothing was applied. ${hideIssues.map((issue) => issue.message).join(' ')} ` +
+          'Your changes are still pending.',
+        );
+        return result;
+      }
     }
 
     setIsCommitting(true);
