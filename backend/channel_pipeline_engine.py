@@ -9173,7 +9173,9 @@ def _smart_sort_streams(
 
     Args:
         stream_ids: The channel's stream IDs in their current order. Streams
-            that tie on every chosen criterion keep this order (GH #1065).
+            that tie on every chosen criterion keep this order (GH #1065)
+            unless ``settings.stream_sort_tie_order`` is ``"stream_id"``,
+            which orders them by ascending stream ID (bead ghevq).
         stats_cache: stream_id -> stats dict (from StreamStats.to_dict())
         stream_m3u_map: stream_id -> m3u_account_id
         channel_name: For logging
@@ -9224,8 +9226,9 @@ def _smart_sort_streams(
 
     logger.info(
         "[AUTO-CREATE-ENGINE] Channel '%s': smart sort with "
-        "active_criteria=%s, deprioritize_failed=%s, failed_order=%s",
-        channel_name, active_criteria, deprioritize_failed, fail_order
+        "active_criteria=%s, deprioritize_failed=%s, failed_order=%s, tie_order=%s",
+        channel_name, active_criteria, deprioritize_failed, fail_order,
+        settings.stream_sort_tie_order,
     )
 
     facts = [
@@ -9252,6 +9255,7 @@ def _smart_sort_streams(
         deprioritize_unstable=getattr(settings, "deprioritize_unstable", False),
         deprioritize_stalled=getattr(settings, "deprioritize_stalled", False),
         failed_stream_sort_order=fail_order,
+        tie_order=settings.stream_sort_tie_order,
     )
 
     logger.info("[AUTO-CREATE-ENGINE] Channel '%s' sorted order:", channel_name)

@@ -1207,6 +1207,8 @@ export type SortEnabledMap = Record<SortCriterion, boolean>;
 export type FailedStreamCategory = 'failed' | 'black_screen' | 'low_fps' | 'low_bitrate' | 'unstable' | 'stalled';
 
 export type StreamSortStrategy = 'priority' | 'points';
+// How Smart Sort orders streams that tie on every chosen criterion (GH #1065).
+export type StreamSortTieOrder = 'current_order' | 'stream_id';
 export type StreamSortPointCriterion = SortCriterion | FailedStreamCategory;
 export type StreamSortPointOperator = 'eq' | 'ne' | 'gt' | 'gte' | 'lt' | 'lte';
 export interface StreamSortPointRule {
@@ -1291,6 +1293,7 @@ export interface SettingsResponse {
   stream_fetch_page_limit: number;  // Max pages when fetching streams (pages * 500 = max streams)
   stream_sort_priority: SortCriterion[];  // Priority order for Smart Sort (e.g., ['resolution', 'bitrate', 'framerate'])
   stream_sort_strategy?: StreamSortStrategy;  // Omitted by older backends; resolves to Priority
+  stream_sort_tie_order?: StreamSortTieOrder;  // Omitted by older backends; resolves to 'current_order'
   stream_sort_point_rules?: StreamSortPointRule[];  // Omitted by older backends; resolves to no Points rules
   stream_sort_enabled: SortEnabledMap;  // Which sort criteria are enabled (e.g., { resolution: true, bitrate: true, framerate: false })
   m3u_account_priorities: M3UAccountPriorities;  // M3U account priorities for sorting (account_id -> priority)
@@ -1473,6 +1476,7 @@ export async function saveSettings(settings: {
   stream_fetch_page_limit?: number;  // Optional - max pages when fetching streams, defaults to 200 (100K streams)
   stream_sort_priority?: SortCriterion[];  // Optional - priority order for Smart Sort, defaults to ['resolution', 'bitrate', 'framerate']
   stream_sort_strategy?: StreamSortStrategy;  // Optional - defaults to 'priority'
+  stream_sort_tie_order?: StreamSortTieOrder;  // Optional - omitted keeps the stored value
   stream_sort_point_rules?: StreamSortPointRule[];  // Optional - defaults to []
   stream_sort_enabled?: SortEnabledMap;  // Optional - which sort criteria are enabled, defaults to all true
   m3u_account_priorities?: M3UAccountPriorities;  // Optional - M3U account priorities for sorting

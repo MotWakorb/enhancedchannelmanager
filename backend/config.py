@@ -477,6 +477,9 @@ _STREAM_SORT_BOOLEAN_CRITERIA = frozenset(
 )
 _STREAM_SORT_ORDERED_OPERATORS = frozenset({"eq", "ne", "gt", "gte", "lt", "lte"})
 StreamSortStrategy = Literal["priority", "points"]
+# How Smart Sort orders streams that tie on every chosen criterion (bead
+# ghevq, GH #1065). Values mirror smart_sort_evaluator.TIE_ORDERS.
+StreamSortTieOrder = Literal["current_order", "stream_id"]
 
 
 class StreamSortPointRule(BaseModel):
@@ -711,6 +714,12 @@ class DispatcharrSettings(BaseModel):
     stream_sort_priority: list[str] = ["resolution", "bitrate", "framerate", "video_codec", "m3u_priority", "audio_channels", "custom_streams", "catchup"]
     stream_sort_strategy: StreamSortStrategy = "priority"
     stream_sort_point_rules: list[StreamSortPointRule] = []
+    # How streams that tie on every chosen criterion are ordered, in every
+    # Smart Sort caller (bead ghevq, GH #1065): "current_order" keeps the
+    # channel's current order (default; a manual reorder survives a re-sort),
+    # "stream_id" orders them by ascending stream ID (the rule before build
+    # 0.18.2-0147). Settings files without the key resolve to the default.
+    stream_sort_tie_order: StreamSortTieOrder = "current_order"
     # Which sort criteria are enabled (users can disable criteria they don't want to use)
     # Only enabled criteria appear in sort dropdown and are used by Smart Sort
     stream_sort_enabled: dict[str, bool] = {"resolution": True, "bitrate": True, "framerate": True, "video_codec": False, "m3u_priority": False, "audio_channels": False, "custom_streams": False, "catchup": False}

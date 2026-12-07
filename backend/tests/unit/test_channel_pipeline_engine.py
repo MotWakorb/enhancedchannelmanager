@@ -2945,6 +2945,7 @@ def _mk_smart_sort_settings(
     failed_stream_sort_order=None,
     stream_sort_strategy="priority",
     stream_sort_point_rules=(),
+    stream_sort_tie_order="current_order",
 ):
     """Build a MagicMock-backed settings object for _smart_sort_streams.
 
@@ -2968,6 +2969,7 @@ def _mk_smart_sort_settings(
     ]
     settings.stream_sort_strategy = stream_sort_strategy
     settings.stream_sort_point_rules = stream_sort_point_rules
+    settings.stream_sort_tie_order = stream_sort_tie_order
     return settings
 
 

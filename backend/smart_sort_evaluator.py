@@ -35,6 +35,12 @@ _BOOLEAN_CRITERIA = {
 _STREAM_METADATA_CRITERIA = frozenset(
     {"m3u_priority", "custom_streams", "catchup"}
 )
+# How streams that tie on every chosen criterion are ordered (bead ghevq,
+# GH #1065): keep the channel's current order (the default since build
+# 0.18.2-0147), or ascending stream ID (the rule before 0147).
+TIE_ORDER_CURRENT = "current_order"
+TIE_ORDER_STREAM_ID = "stream_id"
+TIE_ORDERS = (TIE_ORDER_CURRENT, TIE_ORDER_STREAM_ID)
 # Default order of the Priority health categories (first = sorted higher
 # among deprioritized streams).
 DEFAULT_FAILED_STREAM_SORT_ORDER = (
@@ -289,17 +295,28 @@ def _health_bucket(
 def _current_order_tie_key(
     streams: list[StreamFacts],
     current_order: Iterable[int] | None,
-) -> Callable[[StreamFacts], tuple[int, int]]:
-    """Final tie-break: keep the channel's current order (GH #1065).
+    tie_order: str = TIE_ORDER_CURRENT,
+) -> Callable[[StreamFacts], tuple[int, ...]]:
+    """Final tie-break for streams equal on every chosen criterion.
 
-    Streams that tie on every chosen criterion keep their current relative
-    order, so an admin's manual reorder survives a re-sort. ``current_order``
-    is the channel's stream list; when omitted, the order of ``streams`` is
-    the current order (every caller passes the channel's list as-is). A
-    stream with no current position sorts after the positioned streams it
-    ties with, then by ascending stream ID, so the result stays a pure
-    function of (criteria, stream facts, current order).
+    ``tie_order`` is the ``stream_sort_tie_order`` setting (bead ghevq):
+
+    * ``"current_order"`` (default, GH #1065): tied streams keep their current
+      relative order, so an admin's manual reorder survives a re-sort.
+      ``current_order`` is the channel's stream list; when omitted, the order
+      of ``streams`` is the current order (every caller passes the channel's
+      list as-is). A stream with no current position sorts after the
+      positioned streams it ties with, then by ascending stream ID.
+    * ``"stream_id"``: tied streams are ordered by ascending stream ID, the
+      rule before build 0.18.2-0147; ``current_order`` is ignored.
+
+    Either way the result is a pure function of (criteria, stream facts,
+    tie order, current order). An unknown ``tie_order`` raises ``ValueError``.
     """
+    if tie_order == TIE_ORDER_STREAM_ID:
+        return lambda facts: (facts.stream_id,)
+    if tie_order != TIE_ORDER_CURRENT:
+        raise ValueError(f"Unknown Smart Sort tie order: {tie_order!r}")
     order = (
         [facts.stream_id for facts in streams]
         if current_order is None
@@ -361,13 +378,14 @@ def sort_streams_by_priority(
     deprioritize_stalled: bool = False,
     failed_stream_sort_order: Iterable[str] | None = None,
     current_order: Iterable[int] | None = None,
+    tie_order: str = TIE_ORDER_CURRENT,
 ) -> list[int]:
     """Sort normalized facts using current priority-mode semantics.
 
-    Final ties keep the current order; see :func:`_current_order_tie_key`.
+    Final ties follow ``tie_order``; see :func:`_current_order_tie_key`.
     """
     streams = list(streams)
-    tie_key = _current_order_tie_key(streams, current_order)
+    tie_key = _current_order_tie_key(streams, current_order, tie_order)
     criteria = tuple(criteria)
     fail_order = append_health_categories(
         failed_stream_sort_order
@@ -448,10 +466,11 @@ def sort_streams_by_points(
     rules: Iterable[PointRule],
     *,
     current_order: Iterable[int] | None = None,
+    tie_order: str = TIE_ORDER_CURRENT,
 ) -> list[int]:
-    """Sort by total points descending; equal totals keep the current order."""
+    """Sort by total points descending; equal totals follow ``tie_order``."""
     streams = list(streams)
-    tie_key = _current_order_tie_key(streams, current_order)
+    tie_key = _current_order_tie_key(streams, current_order, tie_order)
     rules = tuple(rules)
     return [
         facts.stream_id
@@ -492,15 +511,18 @@ def sort_streams(
     deprioritize_stalled: bool = False,
     failed_stream_sort_order: Iterable[str] | None = None,
     current_order: Iterable[int] | None = None,
+    tie_order: str = TIE_ORDER_CURRENT,
 ) -> list[int]:
     """Dispatch normalized facts through the explicitly selected strategy.
 
-    ``current_order`` defaults to the order of ``streams``; equal streams keep
-    it (GH #1065).
+    Equal streams follow ``tie_order`` (the ``stream_sort_tie_order``
+    setting): ``"current_order"`` keeps ``current_order``, which defaults to
+    the order of ``streams`` (GH #1065); ``"stream_id"`` orders them by
+    ascending stream ID (bead ghevq).
     """
     if strategy == "points":
         return sort_streams_by_points(
-            streams, point_rules, current_order=current_order
+            streams, point_rules, current_order=current_order, tie_order=tie_order
         )
     if strategy == "priority":
         return sort_streams_by_priority(
@@ -514,5 +536,6 @@ def sort_streams(
             deprioritize_stalled=deprioritize_stalled,
             failed_stream_sort_order=failed_stream_sort_order,
             current_order=current_order,
+            tie_order=tie_order,
         )
     raise ValueError(f"Unknown Smart Sort strategy: {strategy!r}")

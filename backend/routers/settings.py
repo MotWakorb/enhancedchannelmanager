@@ -42,6 +42,7 @@ from config import (
     DispatcharrSettings,
     StreamSortPointRule,
     StreamSortStrategy,
+    StreamSortTieOrder,
     stream_sort_point_rules_for_evaluator,
     MCP_SERVICE_FILE,
     MCP_SERVICE_FILENAME,
@@ -455,6 +456,9 @@ class SettingsRequest(BaseModel):
     stream_sort_priority: list[str] = ["resolution", "bitrate", "framerate", "video_codec", "m3u_priority", "audio_channels", "custom_streams", "catchup"]  # Priority order for Smart Sort
     stream_sort_strategy: Optional[StreamSortStrategy] = None
     stream_sort_point_rules: Optional[list[StreamSortPointRule]] = None
+    # Bead ghevq: how tied streams are ordered. Omitted = keep the stored
+    # value (older clients); an unknown value or null is a 422.
+    stream_sort_tie_order: StreamSortTieOrder = "current_order"
     stream_sort_enabled: dict[str, bool] = {"resolution": True, "bitrate": True, "framerate": True, "video_codec": False, "m3u_priority": False, "audio_channels": False, "custom_streams": False, "catchup": False}  # Which criteria are enabled
     m3u_account_priorities: dict[str, int] = {}  # M3U account priorities (account_id -> priority value)
     black_screen_detection_enabled: bool = False  # Run ffmpeg blackdetect after successful probe
@@ -611,6 +615,7 @@ class SettingsResponse(BaseModel):
     stream_sort_priority: list[str]  # Priority order for Smart Sort
     stream_sort_strategy: StreamSortStrategy
     stream_sort_point_rules: list[StreamSortPointRule]
+    stream_sort_tie_order: StreamSortTieOrder = "current_order"  # Bead ghevq: how tied streams are ordered
     stream_sort_enabled: dict[str, bool]  # Which criteria are enabled
     m3u_account_priorities: dict[str, int]  # M3U account priorities (account_id -> priority value)
     black_screen_detection_enabled: bool  # Run ffmpeg blackdetect after successful probe
@@ -885,6 +890,7 @@ async def get_current_settings(
         stream_sort_priority=settings.stream_sort_priority,
         stream_sort_strategy=settings.stream_sort_strategy,
         stream_sort_point_rules=settings.stream_sort_point_rules,
+        stream_sort_tie_order=settings.stream_sort_tie_order,
         stream_sort_enabled=settings.stream_sort_enabled,
         m3u_account_priorities=settings.m3u_account_priorities,
         black_screen_detection_enabled=settings.black_screen_detection_enabled,
@@ -1204,6 +1210,7 @@ async def update_settings(
         stream_sort_priority=request.stream_sort_priority,
         stream_sort_strategy=stream_sort_strategy,
         stream_sort_point_rules=stream_sort_point_rules,
+        stream_sort_tie_order=(request.stream_sort_tie_order if "stream_sort_tie_order" in request.model_fields_set else current_settings.stream_sort_tie_order),
         stream_sort_enabled=request.stream_sort_enabled,
         m3u_account_priorities=request.m3u_account_priorities,
         black_screen_detection_enabled=request.black_screen_detection_enabled,
@@ -1468,6 +1475,7 @@ async def update_settings(
             new_settings.stream_sort_enabled != current_settings.stream_sort_enabled or
             new_settings.stream_sort_strategy != current_settings.stream_sort_strategy or
             new_settings.stream_sort_point_rules != current_settings.stream_sort_point_rules or
+            new_settings.stream_sort_tie_order != current_settings.stream_sort_tie_order or
             new_settings.m3u_account_priorities != current_settings.m3u_account_priorities or
             new_settings.failed_stream_sort_order != current_settings.failed_stream_sort_order or
             new_settings.deprioritize_low_bitrate != current_settings.deprioritize_low_bitrate or
@@ -1489,6 +1497,7 @@ async def update_settings(
                 deprioritize_stalled=new_settings.deprioritize_stalled,
                 stream_sort_strategy=new_settings.stream_sort_strategy,
                 stream_sort_point_rules=stream_sort_point_rules_for_evaluator(new_settings),
+                stream_sort_tie_order=new_settings.stream_sort_tie_order,
             )
             logger.info("[SETTINGS] Updated prober sort settings from settings")
 
@@ -2451,6 +2460,7 @@ async def _restart_background_services(settings: DispatcharrSettings) -> dict:
                 failed_stream_sort_order=settings.failed_stream_sort_order,
                 stream_sort_strategy=settings.stream_sort_strategy,
                 stream_sort_point_rules=stream_sort_point_rules_for_evaluator(settings),
+                stream_sort_tie_order=settings.stream_sort_tie_order,
             )
             new_prober.set_notification_callbacks(
                 create_callback=create_notification_internal,

@@ -425,6 +425,7 @@ class TestComputeSort:
         mock_settings.stream_sort_enabled = {"resolution": True}
         mock_settings.stream_sort_strategy = "priority"
         mock_settings.stream_sort_point_rules = []
+        mock_settings.stream_sort_tie_order = "current_order"
         mock_settings.m3u_account_priorities = {}
         mock_settings.deprioritize_failed_streams = False
 
@@ -450,6 +451,7 @@ class TestComputeSort:
         mock_settings = MagicMock()
         mock_settings.m3u_account_priorities = {}
         mock_settings.deprioritize_failed_streams = True
+        mock_settings.stream_sort_tie_order = "current_order"
         mock_client = AsyncMock()
         mock_client.get_streams_by_ids.return_value = [
             {"id": 10, "is_catchup": False},

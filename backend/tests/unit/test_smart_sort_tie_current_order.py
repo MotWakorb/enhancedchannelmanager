@@ -229,6 +229,7 @@ def endpoint_settings():
     mock.stream_sort_enabled = {"resolution": True, "bitrate": True, "framerate": True}
     mock.stream_sort_strategy = "priority"
     mock.stream_sort_point_rules = []
+    mock.stream_sort_tie_order = "current_order"
     mock.m3u_account_priorities = {}
     mock.deprioritize_failed_streams = True
     mock.deprioritize_low_bitrate = False
@@ -280,6 +281,7 @@ def _pipeline_settings(strategy="priority"):
     settings.failed_stream_sort_order = ["failed", "black_screen", "low_fps"]
     settings.stream_sort_strategy = strategy
     settings.stream_sort_point_rules = []
+    settings.stream_sort_tie_order = "current_order"
     return settings
 
 
