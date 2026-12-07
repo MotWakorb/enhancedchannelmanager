@@ -101,6 +101,40 @@ describe('useChangeHistory', () => {
       expect(result.current.undoCount).toBe(0);
       expect(result.current.hasUnsavedChanges).toBe(false);
     });
+
+    // Bead hjtln.4. The baseline is taken once the first channel load has
+    // finished, but an operator can already save an edit before then. That
+    // edit is on the server, so its entry must stay undoable.
+    it('keeps changes and save points recorded before the baseline was taken', async () => {
+      const { updateChannel } = await import('../services/api');
+      vi.mocked(updateChannel).mockReset().mockResolvedValue({} as Channel);
+      const { result } = renderHook(() =>
+        useChangeHistory({
+          channels: mockChannels,
+          onChannelsRestore: mockOnChannelsRestore,
+          onError: mockOnError,
+        })
+      );
+      act(() => result.current.createSavePoint('early'));
+      act(() => result.current.recordChange({
+        type: 'channel_name_update',
+        changedFields: ['name'],
+        description: 'Renamed during load',
+        channelIds: [1],
+        before: [{ id: 1, channel_number: 100, name: 'Channel 1', channel_group_id: 1, streams: [] }],
+        after: [{ id: 1, channel_number: 100, name: 'Renamed', channel_group_id: 1, streams: [] }],
+      }));
+
+      act(() => result.current.initializeBaseline(mockChannels));
+
+      expect(result.current.undoCount).toBe(1);
+      expect(result.current.lastChange?.description).toBe('Renamed during load');
+      expect(result.current.savePoints.map((sp) => sp.name)).toEqual(['early']);
+      expect(result.current.hasUnsavedChanges).toBe(true);
+
+      await act(async () => { await result.current.undo(); });
+      expect(vi.mocked(updateChannel).mock.calls).toEqual([[1, { name: 'Channel 1' }, undefined]]);
+    });
   });
 
   describe('recordChange', () => {
@@ -1006,6 +1040,185 @@ describe('useChangeHistory', () => {
 
       act(() => result.current.recordChange(renumberOf(2, 200, 210)));
       expect(result.current.savePoints.map((sp) => sp.name)).toEqual(['start']);
+    });
+  });
+
+  // Bead hjtln.2. A save point is a position in the undo stack. Once a new
+  // change is recorded after an undo, the positions above the old head belong
+  // to a line of history that no longer exists, and must not look valid again
+  // when the new line grows back past them.
+  describe('save points when history branches', () => {
+    function renderHistory() {
+      return renderHook(() => useChangeHistory({
+        channels: mockChannels,
+        onChannelsRestore: mockOnChannelsRestore,
+        onError: mockOnError,
+        onServerChanged: vi.fn(),
+      }));
+    }
+
+    function renumberOf(id: number, from: number, to: number): NewChangeRecord {
+      return {
+        type: 'channel_number_update',
+        changedFields: ['channel_number', 'name'],
+        description: `Changed channel ${id} from ${from} to ${to}`,
+        channelIds: [id],
+        before: [{ id, channel_number: from, name: `Channel ${id}`, channel_group_id: 1, streams: [] }],
+        after: [{ id, channel_number: to, name: `Channel ${id}`, channel_group_id: 1, streams: [] }],
+      };
+    }
+
+    // A bulk number assignment outside Edit Mode: one entry, several channels.
+    function batchRecord(): NewChangeRecord {
+      return {
+        type: 'channel_reorder',
+        description: 'Reordered 2 channels starting at 500',
+        channelIds: [1, 2],
+        before: [
+          { id: 1, channel_number: 100, name: 'Channel 1', channel_group_id: 1, streams: [] },
+          { id: 2, channel_number: 200, name: 'Channel 2', channel_group_id: 1, streams: [] },
+        ],
+        after: [
+          { id: 1, channel_number: 500, name: 'Channel 1', channel_group_id: 1, streams: [] },
+          { id: 2, channel_number: 501, name: 'Channel 2', channel_group_id: 1, streams: [] },
+        ],
+      };
+    }
+
+    let server: Map<number, number | null>;
+
+    beforeEach(async () => {
+      const { updateChannel, getChannel } = await import('../services/api');
+      server = new Map([[1, 100], [2, 200]]);
+      vi.mocked(updateChannel).mockReset().mockImplementation(async (id, data) => {
+        if ('channel_number' in data) server.set(id, data.channel_number ?? null);
+        return {} as Channel;
+      });
+      vi.mocked(getChannel).mockReset().mockImplementation(async (id) => (
+        { id, channel_number: server.get(id) ?? null } as Channel
+      ));
+    });
+
+    /** 'start' at 0, 'after first' at 1, 'after second' at 2; head at 2. */
+    function buildTwoCheckpoints(result: { current: ReturnType<typeof useChangeHistory> }) {
+      act(() => result.current.createSavePoint('start'));
+      act(() => result.current.recordChange(renumberOf(1, 100, 110)));
+      act(() => result.current.createSavePoint('after first'));
+      act(() => result.current.recordChange(renumberOf(1, 110, 120)));
+      act(() => result.current.createSavePoint('after second'));
+      server.set(1, 120);
+    }
+
+    it('undo then redo, with no new change, keeps every save point', async () => {
+      const { result } = renderHistory();
+      buildTwoCheckpoints(result);
+
+      await act(async () => { await result.current.undo(); });
+      await act(async () => { await result.current.undo(); });
+      expect(result.current.savePoints.map((sp) => sp.name)).toEqual(['start', 'after first', 'after second']);
+
+      await act(async () => { await result.current.redo(); });
+      await act(async () => { await result.current.redo(); });
+      expect(result.current.savePoints.map((sp) => sp.name)).toEqual(['start', 'after first', 'after second']);
+      expect(result.current.hasUnsavedChanges).toBe(false);
+    });
+
+    it('undo onto a save point reads as no changes since it', async () => {
+      const { result } = renderHistory();
+      buildTwoCheckpoints(result);
+
+      await act(async () => { await result.current.undo(); });
+
+      expect(result.current.undoCount).toBe(1);
+      expect(result.current.hasUnsavedChanges).toBe(false);
+    });
+
+    it('the save point that counts is the highest one at or below the head, not the newest', async () => {
+      // A save point created after an undo is appended out of position order.
+      const { result } = renderHistory();
+      buildTwoCheckpoints(result);
+      await act(async () => { await result.current.undo(); });
+      act(() => result.current.createSavePoint('again at first'));
+
+      await act(async () => { await result.current.redo(); });
+
+      expect(result.current.undoCount).toBe(2);
+      expect(result.current.hasUnsavedChanges).toBe(false);
+    });
+
+    it.each([
+      ['a single edit', () => renumberOf(2, 200, 210)],
+      ['a multi-channel batch', batchRecord],
+    ])('undo past save points then %s drops every save point above the new branch', async (_label, record) => {
+      const { updateChannel } = await import('../services/api');
+      const { result } = renderHistory();
+      buildTwoCheckpoints(result);
+      await act(async () => { await result.current.undo(); });
+      await act(async () => { await result.current.undo(); });
+
+      act(() => result.current.recordChange(record()));
+      for (const snapshot of record().after) server.set(snapshot.id, snapshot.channel_number ?? null);
+
+      expect(result.current.undoCount).toBe(1);
+      expect(result.current.redoCount).toBe(0);
+      expect(result.current.savePoints.map((sp) => sp.name)).toEqual(['start']);
+      expect(result.current.hasUnsavedChanges).toBe(true);
+
+      // The surviving checkpoint still means what it says: reverting to it
+      // undoes exactly the new change.
+      vi.mocked(updateChannel).mockClear();
+      await act(async () => {
+        await result.current.revertToSavePoint(result.current.savePoints[0].id);
+      });
+      expect(result.current.undoCount).toBe(0);
+      expect(vi.mocked(updateChannel).mock.calls.map(([id]) => id).sort()).toEqual(
+        record().channelIds.slice().sort(),
+      );
+    });
+
+    it('a save point at the new head survives the branch; only the ones above it go', async () => {
+      const { result } = renderHistory();
+      buildTwoCheckpoints(result);
+      await act(async () => { await result.current.undo(); });
+
+      act(() => result.current.recordChange(renumberOf(2, 200, 210)));
+
+      expect(result.current.savePoints.map((sp) => sp.name)).toEqual(['start', 'after first']);
+      expect(result.current.hasUnsavedChanges).toBe(true);
+    });
+
+    it('a save point dropped by a branch does not come back as history grows past it', async () => {
+      const { result } = renderHistory();
+      buildTwoCheckpoints(result);
+      await act(async () => { await result.current.undo(); });
+      await act(async () => { await result.current.undo(); });
+
+      act(() => result.current.recordChange(renumberOf(2, 200, 210)));
+      act(() => result.current.recordChange(renumberOf(2, 210, 220)));
+      act(() => result.current.recordChange(renumberOf(2, 220, 230)));
+
+      expect(result.current.savePoints.map((sp) => sp.name)).toEqual(['start']);
+    });
+
+    it('a change recorded while an undo is in flight drops the save points that held the undone entry', async () => {
+      // The history now reads [first, meanwhile]. 'after second' was taken
+      // when position 2 held the second change, which is undone.
+      const { updateChannel } = await import('../services/api');
+      const { result } = renderHistory();
+      buildTwoCheckpoints(result);
+      let finishWrite!: () => void;
+      vi.mocked(updateChannel).mockImplementationOnce(
+        () => new Promise((resolve) => { finishWrite = () => resolve({} as Channel); }),
+      );
+
+      let undoing!: Promise<void>;
+      act(() => { undoing = result.current.undo(); });
+      act(() => result.current.recordChange(renumberOf(2, 200, 210)));
+      await act(async () => { finishWrite(); await undoing; });
+
+      expect(result.current.undoCount).toBe(2);
+      expect(result.current.savePoints.map((sp) => sp.name)).toEqual(['start', 'after first']);
+      expect(result.current.hasUnsavedChanges).toBe(true);
     });
   });
 

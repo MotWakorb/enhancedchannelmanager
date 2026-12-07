@@ -104,8 +104,8 @@ async function mountApp() {
   window.history.replaceState({}, '', '#channel-manager');
   render(<App />);
   await waitFor(() => expect(shownChannel(ESPN.id)).toBeDefined());
-  // The history takes its baseline once the first load has finished, and
-  // taking it clears the stacks. Recording before then loses the entry.
+  // Settle the first load, so its reload cannot land mid-test. Taking the
+  // history baseline no longer clears the stacks (bead hjtln.4).
   await waitFor(() => expect(props().channelsLoading).toBe(false));
   await act(async () => {});
 }
@@ -166,6 +166,46 @@ describe('App undo of an Edit Channel modal change', () => {
 
     expect(shownChannel(ESPN.id)?.channel_number).toBe(7);
     expect(props().channelsLoading).toBe(false);
+  });
+
+  // Bead hjtln.4. The history takes its baseline when the first channel load
+  // finishes, and taking it must not throw away an entry recorded before then.
+  // The lineup is put on screen early by a pipeline refresh, and the record is
+  // made by calling onChannelUpdate directly. No UI path records outside Edit
+  // Mode today, so this pins the App wiring, not an operator scenario.
+  it('an edit saved before the first channel load finishes can still be undone', async () => {
+    let finishFirstLoad: (() => void) | undefined;
+    vi.mocked(api.getChannels).mockImplementation((params) => {
+      // The mount load: the only read that sends a search key.
+      if (params && 'search' in params && finishFirstLoad === undefined) {
+        return new Promise((resolve) => {
+          finishFirstLoad = () => resolve(page([{ ...ESPN, name: 'ESPN HD' }]));
+        });
+      }
+      return Promise.resolve(page([ESPN]));
+    });
+    window.history.replaceState({}, '', '#channel-manager');
+    render(<App />);
+    await waitFor(() => expect(finishFirstLoad).toBeDefined());
+
+    await act(async () => { window.dispatchEvent(new Event('channels-changed')); });
+    await waitFor(() => expect(shownChannel(ESPN.id)).toBeDefined());
+    expect(props().channelsLoading).toBe(true);
+
+    act(() => props().onChannelUpdate({ ...ESPN, name: 'ESPN HD' }, {
+      type: 'channel_name_update',
+      description: 'Renamed ESPN to ESPN HD',
+      changedFields: ['name'],
+    }));
+    await act(async () => { finishFirstLoad!(); });
+    await waitFor(() => expect(props().channelsLoading).toBe(false));
+    await act(async () => {});
+
+    expect(props().canUndo).toBe(true);
+    await act(async () => { await props().onUndo!(); });
+
+    expect(vi.mocked(api.updateChannel).mock.calls).toEqual([[ESPN.id, { name: 'ESPN' }, undefined]]);
+    expect(shownChannel(ESPN.id)?.name).toBe('ESPN');
   });
 
   it('a modal renumber is undone with the number it left the channel on as the baseline', async () => {

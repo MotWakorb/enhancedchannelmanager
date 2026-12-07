@@ -273,8 +273,22 @@ function withStacks(
   const savePoints = prev.savePoints.filter(
     (sp) => sp.historyIndex <= past.length && sp.historyIndex < droppedFrom,
   );
-  const saved = savePoints.length > 0 ? savePoints[savePoints.length - 1].historyIndex : 0;
-  return { ...prev, past, future, savePoints, hasUnsavedChanges: past.length !== saved };
+  return { ...prev, past, future, savePoints, hasUnsavedChanges: unsavedAt(savePoints, past.length) };
+}
+
+/**
+ * Whether the history at `head` (the length of `past`) has changes since the
+ * highest save point at or below it. A save point above the head is one an
+ * undo stepped back past; it is still reachable by redo, so it is kept, but it
+ * is not the one the operator is working from. Highest by position, not the
+ * newest: one created after an undo is appended below older ones.
+ */
+function unsavedAt(savePoints: SavePoint[], head: number): boolean {
+  const saved = savePoints.reduce(
+    (highest, sp) => (sp.historyIndex <= head && sp.historyIndex > highest ? sp.historyIndex : highest),
+    0,
+  );
+  return head !== saved;
 }
 
 export interface UseChangeHistoryReturn {
@@ -338,17 +352,16 @@ export function useChangeHistory({
     }
   }, [onServerChanged]);
 
-  // Initialize baseline on first load
+  // Take the session baseline once the first channel load has finished.
+  //
+  // Only the baseline is set. The operator can save an edit while that load is
+  // still running, and the edit is on the server by the time it is recorded;
+  // clearing the stacks here would leave it impossible to undo (bead hjtln.4).
+  // Each entry carries its own before and after, so an entry recorded first
+  // undoes the same as one recorded after.
   const initializeBaseline = useCallback((initialChannels: Channel[]) => {
     const baseline = initialChannels.map(createSnapshot);
-
-    setHistory({
-      baseline,
-      past: [],
-      future: [],
-      savePoints: [],
-      hasUnsavedChanges: false,
-    });
+    setHistory((prev) => ({ ...prev, baseline }));
   }, []);
 
   // Record a change
@@ -363,29 +376,29 @@ export function useChangeHistory({
       setHistory((prev) => {
         let newPast = [...prev.past, record];
 
+        // A new change ends the redo line, and with it every save point an
+        // undo stepped back past (bead hjtln.2): those positions belong to a
+        // history that no longer exists, and the new one would grow back over
+        // them and make them look valid. A save point at the head itself is
+        // the state this change starts from, and stays.
+        let savePoints = prev.savePoints.filter((sp) => sp.historyIndex <= prev.past.length);
+
         // Trim oldest entries if exceeding limit
         if (newPast.length > MAX_HISTORY_SIZE) {
           const trimmedCount = newPast.length - MAX_HISTORY_SIZE;
           newPast = newPast.slice(-MAX_HISTORY_SIZE);
 
           // Update save point indices
-          const updatedSavePoints = prev.savePoints
+          savePoints = savePoints
             .map((sp) => ({ ...sp, historyIndex: sp.historyIndex - trimmedCount }))
             .filter((sp) => sp.historyIndex >= 0);
-
-          return {
-            ...prev,
-            past: newPast,
-            future: [], // Clear redo stack on new change
-            savePoints: updatedSavePoints,
-            hasUnsavedChanges: true,
-          };
         }
 
         return {
           ...prev,
           past: newPast,
           future: [], // Clear redo stack on new change
+          savePoints,
           hasUnsavedChanges: true,
         };
       });
@@ -536,14 +549,21 @@ export function useChangeHistory({
       // while this PATCH is in flight, and it is not the entry undone. Such a
       // newer change ends the redo line, as recording one always does.
       setHistory((prev) => {
+        const index = prev.past.findIndex((entry) => entry.id === lastChange.id);
         const past = prev.past.filter((entry) => entry.id !== lastChange.id);
-        const stillNewest = prev.past[prev.past.length - 1]?.id === lastChange.id;
-        return {
-          ...prev,
-          past,
-          future: stillNewest ? [...prev.future, lastChange] : prev.future,
-          hasUnsavedChanges: past.length > 0,
-        };
+        if (index !== -1 && index === prev.past.length - 1) {
+          // Save points above the new head stay: redo can return to them.
+          return {
+            ...prev,
+            past,
+            future: [...prev.future, lastChange],
+            hasUnsavedChanges: unsavedAt(prev.savePoints, past.length),
+          };
+        }
+        // A change recorded meanwhile now sits where the undone entry was, so
+        // every save point taken above that entry described a history that
+        // held it, and goes (bead hjtln.2).
+        return withStacks(prev, past, prev.future, index === -1 ? Infinity : index + 1);
       });
     } catch (err) {
       logger.error('Failed to undo change:', err);
@@ -602,12 +622,15 @@ export function useChangeHistory({
 
       // Success. Removed from redo by id, for the reason undo removes by id;
       // its write landed last, so it is the newest entry.
-      setHistory((prev) => ({
-        ...prev,
-        past: [...prev.past, nextChange],
-        future: prev.future.filter((entry) => entry.id !== nextChange.id),
-        hasUnsavedChanges: true,
-      }));
+      setHistory((prev) => {
+        const past = [...prev.past, nextChange];
+        return {
+          ...prev,
+          past,
+          future: prev.future.filter((entry) => entry.id !== nextChange.id),
+          hasUnsavedChanges: unsavedAt(prev.savePoints, past.length),
+        };
+      });
     } catch (err) {
       logger.error('Failed to redo change:', err);
 
