@@ -1338,7 +1338,10 @@ def register(mcp: FastMCP):
                                    absent (no filter); they ride inside the action dict.
                   assign_logo — params: value (URL or empty for stream logo)
                   assign_tvg_id — params: value
-                  assign_epg — params: epg_id, set_tvg_id (bool)
+                  assign_epg — params: epg_id, set_tvg_id (bool). epg_id is an EPG SOURCE id
+                    (the id= that list_epg_sources prints), NOT an EPG data row id such as
+                    the epg_id in an EPG match candidate. ECM picks that source's best-
+                    matching entry for each channel.
                   assign_profile — params: profile_id
                   assign_channel_profile — params: channel_profile_ids (list)
                   set_channel_number — params: value
