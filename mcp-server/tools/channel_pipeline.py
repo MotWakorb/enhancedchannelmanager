@@ -1680,6 +1680,29 @@ def register(mcp: FastMCP):
             allow_manual_channel_merge=allow_manual_channel_merge,
         )
 
+    def _rollback_leftover_lines(left) -> list[str]:
+        """One line per change an incomplete rollback left (bead hjtln.19)."""
+        if not isinstance(left, dict):
+            return []
+        lines = []
+        for item in left.get("streams_not_restored") or []:
+            where = item.get("channelName") or f"channel {item.get('channelId')}"
+            reason = item.get("reason")
+            verb = "still on" if reason in ("remove_failed", "remove_rejected") else "not put back on"
+            lines.append(f"stream {item.get('streamId')} {verb} {where} ({reason})")
+        for item in left.get("entities_not_reverted") or []:
+            name = item.get("entityName") or "?"
+            lines.append(
+                f"{item.get('entityType')} {name} (#{item.get('entityId')}) "
+                f"not reverted ({item.get('reason')})"
+            )
+        for item in left.get("failed_channels") or []:
+            lines.append(
+                f"channel {item.get('name') or '?'} (#{item.get('id')}) not restored: "
+                f"{item.get('error')}"
+            )
+        return lines
+
     @mcp.tool()
     async def list_channel_pipeline_executions(limit: int = 10) -> str:
         """List recent auto-creation pipeline executions.
@@ -1692,6 +1715,11 @@ def register(mcp: FastMCP):
           - ``[no snapshot]`` — a dry-run, a legacy run, or a run whose snapshot
             capture failed. Only the narrower rollback_channel_pipeline applies
             (deletes created channels, un-merges run-added streams).
+
+        A run whose last rollback did not finish also carries
+        ``[ROLLBACK INCOMPLETE ...]``, followed by one indented line per change
+        that was not reverted. Its status is still completed (or
+        completed_with_errors); run the rollback again to finish it.
 
         Args:
             limit: Number of executions to return (default 10)
@@ -1715,9 +1743,26 @@ def register(mcp: FastMCP):
                 # has_snapshot (ADR-010 §D6) tells the operator/agent which runs
                 # are fully revertible via restore_channel_pipeline_snapshot.
                 snap = "[snapshot]" if ex.get("has_snapshot") else "[no snapshot]"
+                incomplete = ""
+                left_lines: list[str] = []
+                if ex.get("rollback_incomplete"):
+                    # rollback_channel_pipeline picks the same revert the
+                    # first attempt used (the surgical event_sync unmerge
+                    # when the journal covers the run, else the snapshot
+                    # restore); a [snapshot] run needs confirm=true.
+                    retry = (
+                        "rollback_channel_pipeline with confirm=true" if ex.get("has_snapshot")
+                        else "rollback_channel_pipeline"
+                    )
+                    left_lines = _rollback_leftover_lines(ex.get("rollback_not_reverted"))
+                    incomplete = (
+                        f" [ROLLBACK INCOMPLETE — {len(left_lines)} change(s) not "
+                        f"reverted; run {retry} again]"
+                    )
                 lines.append(
-                    f"  #{eid}: {status} — {channels} channels{dry} {snap} ({created})"
+                    f"  #{eid}: {status} — {channels} channels{dry} {snap}{incomplete} ({created})"
                 )
+                lines.extend(f"      - {line}" for line in left_lines)
 
             return "\n".join(lines)
         except Exception as e:

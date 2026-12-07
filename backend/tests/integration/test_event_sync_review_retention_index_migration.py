@@ -82,6 +82,14 @@ def test_migration_0052_adds_and_round_trips_retention_index(tmp_path):
             conn.execute(text(
                 "ALTER TABLE auto_creation_rules ADD COLUMN required_provider_ids TEXT"
             ))
+            # 0065 (hjtln.19): the incomplete-rollback record.
+            conn.execute(text(
+                "ALTER TABLE auto_creation_executions "
+                "ADD COLUMN rollback_incomplete BOOLEAN NOT NULL DEFAULT 0"
+            ))
+            conn.execute(text(
+                "ALTER TABLE auto_creation_executions ADD COLUMN rollback_not_reverted TEXT"
+            ))
             # 0059 / 0060 (0m06f.7.1 / 0m06f.7.2): webhook delivery toggles.
             conn.execute(text(
                 "ALTER TABLE scheduled_tasks ADD COLUMN send_to_webhook BOOLEAN NOT NULL DEFAULT 1"

@@ -21,6 +21,7 @@ import type {
   StreamNotRestored,
   EntityNotReverted,
   RollbackResponse,
+  RollbackNotReverted,
 } from '../../types/channelPipeline';
 import {
   isNormalizationWarning,
@@ -192,18 +193,41 @@ const describeEntitiesNotReverted = (items: EntityNotReverted[]): string => {
  * `retryable` was not marked rolled back (bead hjtln.17), so it says so and
  * asks for a retry instead of saying "Rolled back".
  */
-const describeRollbackLeftovers = (response: RollbackResponse): string | null => {
-  const items = response.streams_not_restored ?? [];
+/**
+ * The sentences for channels a snapshot restore did not restore or delete
+ * (bead hjtln.19).
+ */
+const describeFailedChannels = (items: FailedChannel[]): string => {
+  const count = items.length;
+  const lines = items.map((c) => `${c.name || `Channel ${c.id}`} could not be restored: ${c.error}.`);
+  return (
+    `${count} channel${count === 1 ? ' was' : 's were'} not restored: ` + lines.join(' ')
+  );
+};
+
+/** One sentence group per kind of change a rollback did not revert. */
+const rollbackLeftoverParts = (
+  streams: StreamNotRestored[],
+  entities: EntityNotReverted[],
+  failedChannels: FailedChannel[] = [],
+): string[] => {
   const isAdded = (s: StreamNotRestored) =>
     s.reason === 'remove_failed' || s.reason === 'remove_rejected';
-  const notRemoved = items.filter(isAdded);
-  const notRestored = items.filter((s) => !isAdded(s));
-  const entities = response.entities_not_reverted ?? [];
-  const parts = [
+  const notRemoved = streams.filter(isAdded);
+  const notRestored = streams.filter((s) => !isAdded(s));
+  return [
     notRestored.length > 0 ? describeStreamsNotRestored(notRestored) : null,
     notRemoved.length > 0 ? describeStreamsNotRemoved(notRemoved) : null,
     entities.length > 0 ? describeEntitiesNotReverted(entities) : null,
+    failedChannels.length > 0 ? describeFailedChannels(failedChannels) : null,
   ].filter((part): part is string => part !== null);
+};
+
+const describeRollbackLeftovers = (response: RollbackResponse): string | null => {
+  const parts = rollbackLeftoverParts(
+    response.streams_not_restored ?? [],
+    response.entities_not_reverted ?? [],
+  );
   if (response.retryable) {
     return [
       'Rollback incomplete: some changes could not be reverted, so the run was ' +
@@ -212,6 +236,44 @@ const describeRollbackLeftovers = (response: RollbackResponse): string | null =>
     ].join(' ');
   }
   return parts.length > 0 ? `Rolled back. ${parts.join(' ')}` : null;
+};
+
+/**
+ * The action that retries an incomplete rollback of this run: the same
+ * button the execution list offers for it.
+ */
+const rollbackRetryLabel = (execution: ChannelPipelineExecution) =>
+  execution.has_snapshot ? 'Undo this run' : 'Rollback';
+
+/**
+ * What an incomplete rollback left, as the execution records it (bead
+ * hjtln.19): the marker's tooltip and the run details say the same thing.
+ * Returns the headline and the sentences that follow it.
+ */
+const describeIncompleteRollback = (
+  execution: ChannelPipelineExecution,
+): { headline: string; parts: string[] } => {
+  const left: RollbackNotReverted = {
+    streams_not_restored: execution.rollback_not_reverted?.streams_not_restored ?? [],
+    entities_not_reverted: execution.rollback_not_reverted?.entities_not_reverted ?? [],
+    failed_channels: execution.rollback_not_reverted?.failed_channels ?? [],
+  };
+  const count =
+    left.streams_not_restored.length +
+    left.entities_not_reverted.length +
+    left.failed_channels.length;
+  const what =
+    count > 0
+      ? `${count} change${count === 1 ? ' was' : 's were'} not reverted`
+      : 'some changes were not reverted';
+  return {
+    headline:
+      `Rollback incomplete: ${what}, so the run was not marked rolled back. ` +
+      `Run ${rollbackRetryLabel(execution)} again to retry.`,
+    parts: rollbackLeftoverParts(
+      left.streams_not_restored, left.entities_not_reverted, left.failed_channels,
+    ),
+  };
 };
 
 const getStatusBadgeClass = (status: string) => {
@@ -1798,6 +1860,21 @@ export function ChannelPipelineTab({ userTimezone = '' }: ChannelPipelineTabProp
                     <span className={getStatusBadgeClass(execution.status)}>
                       {EXECUTION_STATUS_LABEL[execution.status] ?? execution.status}
                     </span>
+                    {/* hjtln.19: the last rollback left changes a retry can
+                        revert. The status is unchanged; this marker outlives
+                        the rollback notice. Details list what was left. */}
+                    {execution.rollback_incomplete && (() => {
+                      const { headline, parts } = describeIncompleteRollback(execution);
+                      return (
+                        <span
+                          className="badge badge-sm badge-uppercase badge-warning"
+                          title={[headline, ...parts].join(' ')}
+                          data-testid="rollback-incomplete-marker"
+                        >
+                          Rollback incomplete
+                        </span>
+                      );
+                    })()}
                     <span className="execution-mode">
                       {execution.run_scope === 'selected'
                         ? execution.selected_rule_integrity === 'corrupt'
@@ -2436,6 +2513,45 @@ export function ChannelPipelineTab({ userTimezone = '' }: ChannelPipelineTabProp
                   {details.status}
                 </span>
               </div>
+              {details.rollback_incomplete && (() => {
+                // hjtln.19: what the last rollback left, and the retry. The
+                // retry opens the same confirmation as the list's button.
+                const { headline, parts } = describeIncompleteRollback(details);
+                const canRetry =
+                  details.mode === 'execute' &&
+                  (details.has_snapshot
+                    ? REVERTIBLE_EXECUTION_STATUSES.includes(details.status) || details.status === 'failed'
+                    : LEGACY_ROLLBACK_STATUSES.includes(details.status));
+                return (
+                  <section aria-label="Rollback incomplete" data-testid="rollback-incomplete-details">
+                    <div className="detail-row">
+                      <span className="detail-label">Rollback:</span>
+                      <span className="badge badge-sm badge-uppercase badge-warning">
+                        Rollback incomplete
+                      </span>
+                    </div>
+                    <p role="status">{headline}</p>
+                    {parts.length > 0 && (
+                      <ul>
+                        {parts.map((part) => <li key={part}>{part}</li>)}
+                      </ul>
+                    )}
+                    {canRetry && (
+                      <button
+                        type="button"
+                        className="btn-secondary"
+                        onClick={() => {
+                          setShowExecutionDetails(null);
+                          if (details.has_snapshot) handleRevertClick(details);
+                          else handleRollbackClick(details);
+                        }}
+                      >
+                        Retry rollback
+                      </button>
+                    )}
+                  </section>
+                );
+              })()}
               <div className="detail-row">
                 <span className="detail-label">Mode:</span>
                 <span>{details.mode === 'dry_run' ? 'Dry Run' : 'Execute'}</span>

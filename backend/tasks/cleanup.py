@@ -17,7 +17,7 @@ import logging
 from datetime import datetime, timedelta
 from typing import Optional
 
-from sqlalchemy import inspect, text, update
+from sqlalchemy import inspect, select, text, update
 
 from database import get_session
 from log_utils import redact_exception, stored_exception_text
@@ -305,6 +305,13 @@ class CleanupTask(TaskScheduler):
                 # NULL, so the next pass naturally returns 0 rows (idempotent)
                 # and the log message reflects only rows actually pruned this
                 # run.
+                #
+                # Bead hjtln.19: a run whose last rollback is incomplete
+                # (rollback_incomplete) is skipped. Its created/modified
+                # entities are what the retry reverts; nulling them would
+                # leave the operator no way to finish the rollback. Once a
+                # retry finishes, the flag is cleared and the next pass
+                # prunes the run like any other.
                 self._set_progress(
                     current=4,
                     current_item="Pruning auto_creation_executions BLOB columns",
@@ -317,6 +324,7 @@ class CleanupTask(TaskScheduler):
                     result = session.execute(
                         update(ChannelPipelineExecution)
                         .where(ChannelPipelineExecution.started_at < auto_creation_blob_cutoff)
+                        .where(ChannelPipelineExecution.rollback_incomplete.is_(False))
                         .where(
                             ChannelPipelineExecution.execution_log.isnot(None)
                             | ChannelPipelineExecution.dry_run_results.isnot(None)
@@ -488,9 +496,22 @@ class CleanupTask(TaskScheduler):
                     # 7a. Age window — prune snapshots older than the window by
                     # snapshot_time (the idx_auto_snapshot_time index covers
                     # this scan).
+                    #
+                    # Bead hjtln.19: neither pass touches the snapshot of a run
+                    # whose rollback is incomplete. A retry of that rollback
+                    # restores from it; without it the retry would fall back
+                    # to the narrower no-snapshot rollback. Such snapshots do
+                    # not count toward the cap either, so they never push out
+                    # a newer one. They are pruned normally once the flag is
+                    # cleared.
+                    held_open = select(ChannelPipelineExecution.id).where(
+                        ChannelPipelineExecution.rollback_incomplete.is_(True)
+                    )
+                    prunable = ChannelPipelineSnapshot.execution_id.notin_(held_open)
                     snapshot_cutoff = datetime.utcnow() - timedelta(days=snapshot_days)
                     aged = session.query(ChannelPipelineSnapshot).filter(
                         ChannelPipelineSnapshot.snapshot_time < snapshot_cutoff,
+                        prunable,
                     ).delete(synchronize_session=False)
                     snapshots_pruned += aged
 
@@ -501,6 +522,7 @@ class CleanupTask(TaskScheduler):
                     surplus_ids = [
                         row.id
                         for row in session.query(ChannelPipelineSnapshot.id)
+                        .filter(prunable)
                         .order_by(ChannelPipelineSnapshot.snapshot_time.desc())
                         .offset(snapshot_max)
                         .all()
