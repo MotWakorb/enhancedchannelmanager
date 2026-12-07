@@ -7,7 +7,7 @@ silent-upgrade gap: an operator upgrades Dispatcharr underneath ECM, CI stays
 green, and nothing says a word until something breaks.
 
 ``dispatcharr_version_advisory`` closes the gap with a WARNING, never a block
-(bead ``enhancedchannelmanager-ax0kf``, PO decision 2026-08-03: home-lab tier —
+(bead ``enhancedchannelmanager-ax0kf``, policy decision of 2026-08-03: home-lab tier —
 never lock the operator out of their own tool over a version tuple).
 """
 import pytest

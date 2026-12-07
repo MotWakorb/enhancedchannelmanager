@@ -133,6 +133,12 @@ jobs:
           # pin them here so the CI command is self-documenting.
           pip install pytest pytest-asyncio pytest-cov httpx
           pip install detect-secrets==1.5.0
+          # CI-only, like detect-secrets: the Run pytest step below spreads
+          # the suite over the runner's CPUs (enhancedchannelmanager-wf6dq.3).
+          # Pinned with its one dependency so a release cannot change how the
+          # required check schedules tests. Not in requirements.txt, which is
+          # the image's dependency set and is pinned by sbom/dev/index.json.
+          pip install pytest-xdist==3.8.0 execnet==2.1.2
 
       - name: Verify required test deps are importable (bd-s8kq3)
         if: needs.detect.outputs.code_paths_changed != 'false'
@@ -166,6 +172,13 @@ jobs:
           ECM_TEST_CONFIG_ROOT: ${{ runner.temp }}
           RATE_LIMIT_ENABLED: '0'
           ECM_CI_DB_PATH: /tmp/ecm-test.db
+          # Outside the checkout. Under xdist each worker writes its own
+          # .coverage.<host>.<pid>.* file when it finishes, while the others
+          # are still running tests; in backend/ those files appeared in the
+          # application-source inventory that
+          # test_verify_alpine_application_source walks, and failed it
+          # (enhancedchannelmanager-wf6dq.3). The combined data lands here.
+          COVERAGE_FILE: ${{ runner.temp }}/backend.coverage
         run: |
           # tests/e2e/ hits a running ECM container at localhost:6100 and is
           # only meaningful against a live service. E2E coverage as a CI gate
@@ -184,10 +197,23 @@ jobs:
           # tests/performance/ runs in the dedicated perf-benchmarks
           # workflow (bd-skqln.10) — exclude it here so the unit/integration
           # suite isn't burdened with the 250k-row seed.
+          #
+          # --numprocesses=logical runs one pytest-xdist worker per logical
+          # CPU (4 on ubuntu-latest). It changes scheduling only: the same
+          # tests are selected, pytest-cov combines every worker's data before
+          # --cov-fail-under is checked, and a worker that collects a different
+          # test list aborts the run instead of passing it. Serially the suite
+          # reached the 60-minute job limit on slow runners
+          # (enhancedchannelmanager-wf6dq.3). `logical` rather than `auto`:
+          # today they agree (4), because psutil is not installed and `auto`
+          # falls back to the CPU affinity count. If psutil ever arrives as a
+          # transitive dependency, `auto` switches to physical cores, 2 on this
+          # runner, and silently halves the workers; `logical` does not.
           python -m pytest \
             --ignore=tests/e2e \
             --ignore=tests/performance \
             -m "not slow" --tb=short --no-header -p no:warnings \
+            --numprocesses=logical \
             --junitxml=junit.xml
 
       # `always()` so the count still lands when the suite failed; that is
@@ -212,8 +238,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: backend-coverage
+          # COVERAGE_FILE moved the data file out of backend/; see Run pytest.
           path: |
-            backend/.coverage
+            ${{ runner.temp }}/backend.coverage
             backend/coverage.xml
           if-no-files-found: ignore
           retention-days: 14

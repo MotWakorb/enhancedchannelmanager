@@ -7,7 +7,7 @@
  * click in a mode whose whole promise is "nothing is real until Apply" wrote to
  * Dispatcharr, and Discard could not take it back.
  *
- * PO decision 2026-12-02, option (a): in Edit Mode a checkpoint is a snapshot
+ * Policy decision of 2026-12-02, option (a): in Edit Mode a checkpoint is a snapshot
  * of the STAGED working copy, and reverting to it reverts only the staged
  * working copy. It is field-scoped (decision 2026-09-13): the captured name,
  * number, group and streams win for the captured channels, unrelated pending

@@ -1006,7 +1006,7 @@ def logo_source_kind(logo: dict) -> str:
           protocol-relative ``//host/...`` or a ``file:`` URI. The source cannot
           serve it either, so there are no bytes to fetch and nothing a restore
           could point at. Reported as "source unavailable": INFORMATIONAL, never
-          a logo miss, never re-created (PO decision 2026-12-02).
+          a logo miss, never re-created (policy decision of 2026-12-02).
         * :data:`LOGO_SOURCE_HOSTED` — everything else: bytes only Dispatcharr can
           supply, so a fetch is attempted and a failure is a COUNTED miss.
 
@@ -1472,7 +1472,7 @@ async def import_logos(
                     )
                 continue
 
-            # SOURCE UNAVAILABLE (bead …-v4bh6, GH #1061; PO decision
+            # SOURCE UNAVAILABLE (bead …-v4bh6, GH #1061; policy decision
             # 2026-12-02). A byte-less record whose url is neither absolute
             # http(s) nor a Dispatcharr ``/data`` path names an image the SOURCE
             # instance could not serve either — its own cache endpoint 404s on

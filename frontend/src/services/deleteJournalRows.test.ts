@@ -1,5 +1,5 @@
 /**
- * Bead enhancedchannelmanager-hjtln.7 (PO decision 2026-11-29).
+ * Bead enhancedchannelmanager-hjtln.7 (policy decision of 2026-11-29).
  *
  * DELETE /api/cloud-targets/{id}, /api/sync-targets/{id} and
  * /api/event-sync-exclusions/{id} answer 200 with

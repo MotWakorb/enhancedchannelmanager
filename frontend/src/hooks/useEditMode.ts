@@ -335,7 +335,7 @@ function touchedFieldsOf(apiCall: ApiCallSpec): [number, RevertableField][] {
  * re-based on the server (reconcile, a partial Apply), because past that
  * point a checkpoint value may predate the server's.
  *
- * FIELD-SCOPED, per the PO decision of 2026-09-13: the captured fields are a
+ * FIELD-SCOPED, per the policy decision of 2026-09-13: the captured fields are a
  * channel's number, name, group and streams. Work the checkpoint did not
  * capture is left alone. Compensating operations are APPENDED rather than
  * earlier ones removed, so the operation queue stays the single source of
@@ -2341,7 +2341,7 @@ export function useEditMode({
     // Set once the Apply is known to prune its requests as they settle with
     // no creates (multiBatch below). A throw after that point leaves the
     // remainder staged, so it keeps editing like a returned failure (bead
-    // enhancedchannelmanager-hjtln.3, PO decision 2026-11-29).
+    // enhancedchannelmanager-hjtln.3, policy decision of 2026-11-29).
     let prunesSettledRequests = false;
 
     try {
@@ -2904,7 +2904,7 @@ export function useEditMode({
       // several requests is pruned that way (rhfvb), so a request that RETURNS
       // a failure is treated like one that throws: what landed is gone from
       // the staged list, what did not stays for a retry that sends only it
-      // (bead enhancedchannelmanager-hjtln.3, PO decision 2026-11-29).
+      // (bead enhancedchannelmanager-hjtln.3, policy decision of 2026-11-29).
       const keepPending = (trackSettled || multiBatch) && !result.success
         && consolidatedOps.some(op => rewriteOperation(op).length > 0);
       result.keepEditing = keepPending;

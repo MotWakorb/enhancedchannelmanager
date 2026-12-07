@@ -582,7 +582,7 @@ def _deferred_provider_result(provider_type: str) -> Optional[dict]:
     """Fail-closed test result for a DEFERRED (un-hardened) provider, else None.
 
     OneDrive and Dropbox adapters are not yet routed through the SSRF chokepoint
-    (PO decision 2026-06-17; see ``cloud_storage.SUPPORTED_PROVIDERS``). The
+    (policy decision of 2026-06-17; see ``cloud_storage.SUPPORTED_PROVIDERS``). The
     config-UI "Test Connection" surface must not exercise a deferred adapter's
     raw outbound call, so this returns a non-silent "not supported" result for
     such a provider and ``None`` for a supported one (test proceeds normally).

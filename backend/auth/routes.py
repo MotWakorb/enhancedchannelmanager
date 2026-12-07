@@ -1815,7 +1815,7 @@ async def forgot_password(
         # genuine ECM email deliver a live reset token to a host they control.
         #
         # The unconfigured fallback below is that same unsafe construction,
-        # kept deliberately (PO decision 2026-08-15) so upgrading does not
+        # kept deliberately (policy decision of 2026-08-15) so upgrading does not
         # break the reset email on installs that never set the value.
         # get_public_base_url() warns once per process while it is unset.
         base_url = get_public_base_url()

@@ -316,7 +316,7 @@ async def test_poll_path_unchanged_when_ws_off():
 
 
 # --------------------------------------------------------------------------
-# Poll suppression / cross-validation (ADR-013 §D5 + PO decision #3)
+# Poll suppression / cross-validation (ADR-013 §D5 + policy decision #3)
 # --------------------------------------------------------------------------
 
 

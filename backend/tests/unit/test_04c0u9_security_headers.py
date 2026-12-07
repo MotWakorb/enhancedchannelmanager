@@ -29,7 +29,7 @@ async def test_hsts_is_added_on_direct_https():
 async def test_hsts_carries_no_includesubdomains_and_no_preload():
     """Both would extend the pin past what ECM can promise for this host.
 
-    ``max-age`` itself is a deliberate one-year pin (PO decision). Per RFC 6797
+    ``max-age`` itself is a deliberate one-year pin (policy decision). Per RFC 6797
     section 8.3 that pin is HOST-scoped and PORT-AGNOSTIC, so visiting the HTTPS
     listener also force-upgrades ``http://<host>:6100`` for a year — the
     interaction is documented in README.md under "Port Configuration", together

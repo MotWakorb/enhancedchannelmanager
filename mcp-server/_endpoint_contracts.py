@@ -1373,7 +1373,7 @@ ENDPOINTS: dict[str, Endpoint] = {
                 # `'merged'` with nothing anywhere saying the upstream write
                 # never happened (bead enhancedchannelmanager-i5ic0). `status`
                 # is now `'merged'` or `'pending'` — a merge ECM could not
-                # apply stays queued, flagged, and retryable (PO decision
+                # apply stays queued, flagged, and retryable (policy decision
                 # 2026-08-16).
                 "dispatcharr_updated", "unapplied_reason",
                 "journal_rows_unwritten",

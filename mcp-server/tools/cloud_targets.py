@@ -22,7 +22,7 @@ PLAIN admin tier, which ADMITS the static MCP service principal, so
 ``list_cloud_targets``, ``create_cloud_target``, ``update_cloud_target``
 and ``delete_cloud_target`` all continue to work over MCP.
 
-That was a deliberate PO decision against a human-admin gate for the three
+That was a deliberate policy decision against a human-admin gate for the three
 writes, which 9kwzp.10 initially shipped and which returned 403 to all
 three tools. The residual it accepts, so a caller knows what these tools
 can do: writing a cloud target names the host ``tasks/dbas_backup.py``

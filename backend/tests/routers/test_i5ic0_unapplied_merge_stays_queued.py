@@ -1,6 +1,6 @@
 """An unapplied merge KEEPS ITS QUEUE ROW, flagged, and stays retryable.
 
-PO decision 2026-08-16 (bead ``enhancedchannelmanager-i5ic0`` NOTES). The
+Policy decision of 2026-08-16 (bead ``enhancedchannelmanager-i5ic0`` NOTES). The
 previous shape — transition to ``merged``, leave the queue, carry
 ``dispatcharr_updated: false``, an ``unapplied_reason``, a ``merge_unapplied``
 journal row and a UI notice — was confirmed internally consistent by an

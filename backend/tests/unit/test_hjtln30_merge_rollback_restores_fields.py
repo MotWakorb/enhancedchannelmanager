@@ -7,7 +7,7 @@ hjtln.8 the channel numbers too. The logo, tvg_id, EPG and stream profile
 values the run wrote were neither restored nor reported, so the rollback
 said it succeeded while those fields kept the run's values.
 
-PO decision 2026-12-05: rollback rolls back. Each of those fields goes back
+Policy decision of 2026-12-05: rollback rolls back. Each of those fields goes back
 to its recorded pre-run value even if somebody changed it after the run; a
 later value it replaces is listed in ``overwritten_field_changes``. A field
 is skipped, and listed in ``skipped_field_restores``, only when restoring it
@@ -154,7 +154,7 @@ class TestMergedRunRollbackRestoresFields:
 
     @pytest.mark.asyncio
     async def test_a_field_changed_since_the_run_is_restored_and_reported(self, db):
-        """PO decision: rollback rolls back. A field somebody changed after
+        """Policy decision: rollback rolls back. A field somebody changed after
         the run still goes back to its pre-run value, and the result names
         the later value it replaced."""
         execution_id = _merged_run(db, [

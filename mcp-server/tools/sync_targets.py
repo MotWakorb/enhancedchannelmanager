@@ -15,7 +15,7 @@ endpoints. They were already admin-gated (``RequireAdminIfEnabled``) and
 they stay that way, reads and writes alike. That gate ADMITS the static MCP
 service principal, so all five tools here continue to work over MCP.
 
-That is a deliberate PO decision against a human-admin gate for the three
+That is a deliberate policy decision against a human-admin gate for the three
 writes, which 9kwzp.10 initially shipped and which returned 403 to
 ``create_sync_target``, ``update_sync_target`` and ``delete_sync_target``.
 The residual it accepts, so a caller knows what these tools can do: writing

@@ -76,7 +76,7 @@ class ClearEmbyLogosRequest(BaseModel):
         channel_ids: Optional allowlist of Emby channel ids to target. ``None``
             (default) clears **all** Live TV channels. Present now so the API is
             forward-compatible with a per-group/per-channel filter in the UI
-            (PO decision, GH #475) without a breaking change later.
+            (policy decision, GH #475) without a breaking change later.
     """
 
     logo_types: list[str] = Field(

@@ -9,7 +9,7 @@ Schedules: MANUAL (default), CRON and INTERVAL, via the existing
 ``ScheduleConfig`` mechanism. Manual triggering uses the existing
 ``POST /api/tasks/{task_id}/run`` endpoint — no bespoke endpoint here.
 
-Ships OFF by default (``default_enabled = False``) per the PO decision: a
+Ships OFF by default (``default_enabled = False``) per the policy decision: a
 less-engaged operator can't silently end up with zero backups, so the
 one-time "set one up" banner (a separate frontend sub-task) covers discovery.
 
@@ -34,7 +34,7 @@ Cloud upload (bead 0i2vt.8)
 After the artifact is built, the task uploads it (+ ``.sha256`` sidecar) to each
 target listed in the ``cloud_targets`` config (a list of
 ``{cloud_target_id, cloud_credential_version}``). Per-target tri-state run
-semantics (PO decision 2026-06-17): the run is ``success`` only if ALL
+semantics (policy decision of 2026-06-17): the run is ``success`` only if ALL
 configured+enabled targets succeed, ``partial`` if some, ``failed`` if none;
 ``partial`` and ``failed`` both fire a NotificationCenter notification and
 reconcile against ``ecm_backup_runs_total`` (the run is NOT reported as a clean
@@ -158,7 +158,7 @@ logger = logging.getLogger(__name__)
 BACKUPS_DIR = CONFIG_DIR / "backups"
 
 # Provider types whose upload path is wired in v0.18.0 (bead 0i2vt.8). Dropbox
-# and OneDrive are DEFERRED to a v0.18.x follow-up (PO decision 2026-06-17) —
+# and OneDrive are DEFERRED to a v0.18.x follow-up (policy decision of 2026-06-17) —
 # a configured target of a deferred provider is treated as a non-silent
 # per-target failure rather than silently skipped. Single source of truth lives
 # in cloud_storage (also gates the config-UI test surface — SEC-4).
@@ -320,7 +320,7 @@ class DbasBackupTask(TaskScheduler):
 
         # Retention policy (bead 0i2vt.9). Pruning runs ONLY after a
         # checksum-verified-successful new backup completes, per-destination, and
-        # never below the last-N floor (NEVER-ZERO). Defaults per PO decision:
+        # never below the last-N floor (NEVER-ZERO). Defaults per policy decision:
         # keep the newest 7, additionally drop beyond-N artifacts older than 30
         # days. ``retention_enabled=False`` is the safe default — an operator
         # opts in (a less-engaged operator never silently loses history).
@@ -652,7 +652,7 @@ class DbasBackupTask(TaskScheduler):
                     run_result, upload_summary["succeeded"], upload_summary["failed"],
                 )
 
-            # PO decision: a backup run whose configured uploads did NOT all
+            # Policy decision: a backup run whose configured uploads did NOT all
             # succeed is NOT reported as a clean success — partial/failed
             # reconcile against the scheduled-job health metric. Cloud-upload
             # health takes precedence over gather-completeness when both are
@@ -867,7 +867,7 @@ class DbasBackupTask(TaskScheduler):
         """Upload the sealed artifact (+ .sha256 sidecar) to each configured
         enabled target and compute the tri-state run result.
 
-        PO decision (2026-06-17): run is 'success' only if ALL configured+
+        Policy decision (2026-06-17): run is 'success' only if ALL configured+
         enabled targets succeed, 'partial' if some, 'failed' if none. Both
         'partial' and 'failed' fire a NotificationCenter notification and
         reconcile against the scheduled-job health metric.
@@ -1210,7 +1210,7 @@ class DbasBackupTask(TaskScheduler):
     async def _notify_upload_outcome(
         self, run_result: str, succeeded: int, total: int
     ) -> None:
-        """Fire the run-level partial/failed notification (PO decision).
+        """Fire the run-level partial/failed notification (policy decision).
 
         Accepts ONLY clean scalars — the run-result status word (``success`` /
         ``partial`` / ``failed``) and two integer counts. It deliberately does

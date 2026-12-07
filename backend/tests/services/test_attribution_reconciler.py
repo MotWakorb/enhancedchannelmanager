@@ -540,7 +540,7 @@ class TestOptionBRollup:
 class TestServerProxyBranch:
     """The proxy branch had ZERO coverage on this PR — these pin the B1 fix.
 
-    The PO decision is NEVER DROP THE VIEWER: distinct direct connections
+    The policy decision is NEVER DROP THE VIEWER: distinct direct connections
     are reconciled FIRST, and the server-proxy connection carries only the
     REMAINING (unconsumed) users. A browser-direct viewer sharing a channel
     with a proxy pull therefore always gets its own name when an unconsumed

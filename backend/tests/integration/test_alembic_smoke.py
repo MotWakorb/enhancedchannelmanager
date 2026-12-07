@@ -4175,7 +4175,7 @@ class TestMigration0019:
 class TestMigration0041:
     """Migration 0041 — DESTRUCTIVE drop of ``lookup_tables``.
 
-    PO decision D2 on epic 70u0r retired the Lookup Tables feature outright
+    Policy decision D2 on epic 70u0r retired the Lookup Tables feature outright
     (UI, CRUD router, ``LookupTable`` model, the ``|lookup:<table>`` template
     pipe, and this table). The destination shipped as a reachable Settings page
     in v0.16.0 through v0.18.0, so an upgrading instance may hold rows — which

@@ -6,7 +6,7 @@ channels, and a new run could start mid-revert: the revert wrote N's pre-run
 state over channels N+1 was changing, and N+1 could record the revert as its
 own "previous" values.
 
-PO decision (2026-12-02): one pipeline-wide mutex, in both directions.
+Policy decision (2026-12-02): one pipeline-wide mutex, in both directions.
 
 * A revert (rollback or snapshot restore) is refused while any pipeline run
   is in flight, and while a planned run's replay compensation (hjtln.25) is

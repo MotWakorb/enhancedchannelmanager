@@ -969,7 +969,7 @@ describe('StreamsPane hides groups emptied by "Mapped hidden" (GH #1022, bead en
   });
 });
 
-// PO decision 2026-08-19: Dispatcharr's internal "custom" account is
+// Policy decision of 2026-08-19: Dispatcharr's internal "custom" account is
 // filtered from every list/select surface (bead enhancedchannelmanager-6qvts).
 describe('StreamsPane provider filter hides the internal "custom" account (bead enhancedchannelmanager-6qvts)', () => {
   const PROVIDERS_WITH_CUSTOM = [

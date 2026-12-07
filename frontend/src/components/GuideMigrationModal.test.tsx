@@ -60,7 +60,7 @@ const preview: api.GuideMigrationPreview = {
 // The preview is a mock that resolves immediately, so rendering it takes
 // milliseconds; the only way `findByText('News SD')` can fail is the library's
 // 1000 ms default expiring on a starved runner (bead
-// enhancedchannelmanager-wf6dq.8: seen once in 4194, DEFAULTED PO to review).
+// enhancedchannelmanager-wf6dq.8: seen once in 4194).
 // The wait is still on the rendered row, never on a fixed delay, so a real
 // failure to render still fails; this only moves the starvation threshold.
 //

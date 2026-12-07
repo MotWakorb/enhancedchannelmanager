@@ -194,7 +194,7 @@ describe('ConditionEditor', () => {
   });
 
   describe('provider_is (M3U account dropdown)', () => {
-    // PO decision 2026-08-19 (bead 6qvts): Dispatcharr's internal "custom"
+    // Policy decision of 2026-08-19 (bead 6qvts): Dispatcharr's internal "custom"
     // account is filtered from every list/select surface, including this one.
     it('omits the internal "custom" account from the provider options', async () => {
       const user = userEvent.setup();

@@ -36,7 +36,7 @@
 /* The section role. This is the heading over the page's own content block,
    not the route title — the route title is the 20px/700 string in the frozen
    header band, and at 1.5rem this <h2> was rendering LARGER than it
-   (bead enhancedchannelmanager-6z299.5, PO decision 3 of the P1 spec). */
+   (bead enhancedchannelmanager-6z299.5, policy decision 3 of the P1 spec). */
 .pending-merges-header h2 {
   margin: 0;
   font-size: var(--type-section-size);

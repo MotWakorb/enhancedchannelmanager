@@ -638,7 +638,7 @@ class DispatcharrSettings(BaseModel):
     # (_restart_background_services) reconstructs the tracker, so toggling this
     # re-reads it on the next start.
     use_ws_channel_stats: bool = False
-    # ADR-013 §D5 / PO decision #3. When the WS is healthy: if True, the poll
+    # ADR-013 §D5 / policy decision #3. When the WS is healthy: if True, the poll
     # skips its get_channel_stats() fetch entirely (WS is the sole driver); if
     # False (the soak default), the poll STILL fetches but cross-validates
     # against the last WS snapshot instead of double-processing telemetry. Flip

@@ -633,7 +633,7 @@ class DbasRestoreTask(TaskScheduler):
     def _degraded_not_failed(report, is_apply: bool) -> bool:
         """True when the restore RAN TO COMPLETION and rolled nothing back.
 
-        Beads ``…-daziw`` (PO decision 2) and ``…-cwmid``. Such a run is a
+        Beads ``…-daziw`` (policy decision 2) and ``…-cwmid``. Such a run is a
         WARNING, not a red "Task Failed": the applied state is real and kept, and
         the summary names the shortfall. The task declares that state here;
         ``task_engine`` maps it to the alert severity

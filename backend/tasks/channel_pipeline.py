@@ -914,7 +914,7 @@ class ChannelPipelineTask(TaskScheduler):
             # ``success`` is ``not failed_actions``); the persisted
             # ``execution.status`` stays the honest ``completed_with_errors``.
             #
-            # Per PO decision, the task-layer envelope reports COMPLETED WITH
+            # Per policy decision, the task-layer envelope reports COMPLETED WITH
             # WARNINGS (not a hard failure): we return ``TaskResult(success=True,
             # failed_count=N)`` below, which makes the task engine emit a single
             # "Task Completed with Warnings" warning — with external alerts,
@@ -1064,7 +1064,7 @@ class ChannelPipelineTask(TaskScheduler):
                 )
 
             return TaskResult(
-                # y3m6o.1 (0152) / PO decision: a failed-action run is COMPLETED
+                # y3m6o.1 (0152) / policy decision: a failed-action run is COMPLETED
                 # WITH WARNINGS, not a hard failure. ``success`` stays True and
                 # ``failed_count`` carries the action-failure count, so the task
                 # engine emits ONE "Task Completed with Warnings" warning (with

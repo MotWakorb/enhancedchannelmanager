@@ -102,7 +102,7 @@ class TaskResult:
     # channel-pipeline post-refresh path when a run is BOTH capped AND has
     # failed actions, to avoid emitting two separate warnings.
     suppress_completion_notification: bool = False
-    # daziw (PO decision 2): the run did NOT succeed, but it ran to completion
+    # daziw (policy decision 2): the run did NOT succeed, but it ran to completion
     # and left real, kept state — it is DEGRADED, not failed. Set by the task,
     # read ONLY by the task engine's unsuccessful-result branch, where it selects
     # the "Task Completed with Warnings" / notification_type="warning" alert

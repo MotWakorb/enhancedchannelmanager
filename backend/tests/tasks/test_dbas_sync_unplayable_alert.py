@@ -1,6 +1,6 @@
 """A cross-instance sync that leaves a channel unplayable is a WARNING, not a failure.
 
-Bead ``enhancedchannelmanager-daziw``, PO decision 2026-08-19 (the residual
+Bead ``enhancedchannelmanager-daziw``, policy decision of 2026-08-19 (the residual
 question the bead left open). The restore half shipped in v0.18.1-0027: an apply
 that finishes with :attr:`RestoreReport.channels_with_no_playable_stream` above
 zero returns ``COMPLETED_WITH_FAILURES``, and
@@ -459,7 +459,7 @@ async def _capture_sync_completion_notification(
 
 @pytest.mark.asyncio
 async def test_a_degraded_sync_alerts_as_a_warning(_wire_db):
-    """PO decision 2026-08-19: warning, NOT error, on the unattended path."""
+    """Policy decision of 2026-08-19: warning, NOT error, on the unattended path."""
     kwargs = await _capture_sync_completion_notification(
         _wire_db, report=_unplayable_apply_report(), alert_on_warning=True
     )
@@ -475,7 +475,7 @@ async def test_a_degraded_sync_alerts_as_a_warning(_wire_db):
 async def test_the_operator_can_silence_the_alert_without_silencing_the_outcome(
     _wire_db,
 ):
-    """``alert_on_warning=False`` is the volume control the PO decision names.
+    """``alert_on_warning=False`` is the volume control the policy decision names.
 
     It suppresses the EXTERNAL alert only — the notification is still recorded
     and the run is still not reported as a success."""

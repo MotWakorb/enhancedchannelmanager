@@ -15,7 +15,7 @@
 
 /**
  * The Settings drill-in's sidebar groups, in rendered order (bead
- * `enhancedchannelmanager-70u0r.3`, PO decision D1).
+ * `enhancedchannelmanager-70u0r.3`, policy decision D1).
  *
  * Ordered along the operator's path, mirroring the rationale
  * `navigationGroups.ts` applies to the primary sidebar: what ECM talks to,

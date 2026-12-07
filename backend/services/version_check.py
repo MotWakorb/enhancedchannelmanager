@@ -1,7 +1,7 @@
 """Update-availability check (bead enhancedchannelmanager-nhkd4).
 
 The header used to carry an "Update available" pill fed by a check that ran in
-the BROWSER (``services/api.ts`` → ``checkForUpdates``). PO decision
+the BROWSER (``services/api.ts`` → ``checkForUpdates``). Policy decision
 2026-07-30: the pill goes away and the same information arrives as a
 notification-centre entry instead.
 

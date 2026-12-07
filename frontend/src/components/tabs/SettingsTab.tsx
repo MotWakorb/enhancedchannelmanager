@@ -446,7 +446,7 @@ function SortableFailedCategoryItem({
  * is complete from first paint and its anchor ids never move (see
  * settings/SettingsSectionHeader.tsx; bead enhancedchannelmanager-b32co).
  *
- * "Last Digest" is always listed (PO decision 2026-11-29, bead ue130): before
+ * "Last Digest" is always listed (policy decision of 2026-11-29, bead ue130): before
  * any digest has been sent the section says so in words instead of vanishing
  * from the rail.
  */
@@ -5665,7 +5665,7 @@ export function SettingsTab({ onSaved, onThemeChange, channelProfiles = [], onPr
         </div>
       </div>
 
-      {/* Probe History Section — always listed in the rail (PO decision
+      {/* Probe History Section — always listed in the rail (policy decision
           2026-11-29, bead ue130); an empty history says so in the section. */}
         <div className="settings-section">
           <div className="settings-section-header">

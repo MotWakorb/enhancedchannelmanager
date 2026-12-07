@@ -471,7 +471,7 @@ export function MCPSettingsSection({ isAdmin }: Props) {
       )}
 
       {/* Available Tools — the static catalog, shown whether or not a key is
-          configured (PO decision 2026-11-29, bead ue130). */}
+          configured (policy decision of 2026-11-29, bead ue130). */}
         <div className="settings-section" data-section-id={SECTIONS.availableTools.sectionId}>
           <SettingsSectionHeader section={SECTIONS.availableTools} />
           <div className="mcp-tools-grid">

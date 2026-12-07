@@ -297,7 +297,7 @@ describe('M3UChangesTab', () => {
       expect(screen.getAllByText('Test M3U 2').length).toBeGreaterThan(0);
     });
 
-    // PO decision 2026-08-19 (bead 6qvts): the internal "custom" account is
+    // Policy decision of 2026-08-19 (bead 6qvts): the internal "custom" account is
     // filtered from every list/select surface.
     it('omits the internal "custom" account from the Filter by Account options', async () => {
       vi.mocked(api.getM3UAccounts).mockResolvedValue([

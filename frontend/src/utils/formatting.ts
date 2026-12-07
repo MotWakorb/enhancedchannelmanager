@@ -264,7 +264,7 @@ export function formatFps(fps: number | undefined): string {
 /**
  * Compose a Stats v2 stream-identity label (bd-kh23e).
  *
- * Format per PO directive 2026-05-14: ``[<provider>] - <stream>`` —
+ * Format per the policy of 2026-05-14: ``[<provider>] - <stream>`` —
  * for example ``[Infinity] - US: TNT``. Used by the per-user watch-time
  * breakdown table (UserStatsPanel) and the providers heatmap data-table
  * fallback (ProvidersPanel).

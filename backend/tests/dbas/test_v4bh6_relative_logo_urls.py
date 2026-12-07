@@ -13,7 +13,7 @@ got 298 of 298 404s, and marked the logos category degraded on every nightly
 run. That trains the operator to ignore the one warning that matters: a
 genuinely missing ``/data/logos/*.png`` file.
 
-THE RULE (PO decision 2026-12-02). A logo whose URL is neither absolute
+THE RULE (policy decision of 2026-12-02). A logo whose URL is neither absolute
 ``http(s)`` nor Dispatcharr-hosted is "source unavailable": the source instance
 cannot serve it either, so the replica losing it is not a loss. It is
 INFORMATIONAL, never a miss, never a degraded category, never the red banner,

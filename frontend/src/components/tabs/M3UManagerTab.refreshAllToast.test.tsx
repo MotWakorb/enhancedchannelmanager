@@ -1,7 +1,7 @@
 /**
  * M3U Manager "Refresh All" completion toast (bead enhancedchannelmanager-hmr0e).
  *
- * PO decision 2026-08-19: completion goes through the EXISTING Toast (the
+ * Policy decision of 2026-08-19: completion goes through the EXISTING Toast (the
  * real NotificationProvider here), which is already a polite live region for
  * non-error types, so no second sr-only region is added. The toast carries
  * the number of accounts refreshed, fires only once every account the click

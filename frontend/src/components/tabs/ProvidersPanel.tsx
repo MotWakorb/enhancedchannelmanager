@@ -42,7 +42,7 @@
  *   4. Bitrate by provider over time — multi-series line chart
  *      ``GET /api/stats/providers/bitrate?window=...&bucket=...``
  *
- * Auth posture: admin-only per PO directive 2026-05-13. When useAuth()
+ * Auth posture: admin-only per the policy of 2026-05-13. When useAuth()
  * reports a known non-admin user, render the admin-only notice and never
  * call the API. When useAuth() reports null user (auth-disabled mode),
  * call the API anyway — the backend's admin-only filter is the source of

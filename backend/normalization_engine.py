@@ -1402,7 +1402,7 @@ class NormalizationEngine:
         identically — that is the contract exercised by
         tests/unit/test_normalization_parity.py.
 
-        The prior `preserve_superscripts` kwarg is removed. PO decision
+        The prior `preserve_superscripts` kwarg is removed. Policy decision
         2026-04-22: numerics convert on every path; there is no
         carve-out for intentional marks like ESPN².
         """

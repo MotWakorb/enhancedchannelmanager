@@ -73,7 +73,7 @@ class TestFoldMatchKeyParity:
 
     If either the auto-creation executor or the find-duplicates endpoint
     ever grows its own local canonicalization, this test fails — one shared
-    helper, two call sites (PO-approved design point 3).
+    helper, two call sites (approved design point 3).
     """
 
     def test_executor_uses_shared_helper(self):

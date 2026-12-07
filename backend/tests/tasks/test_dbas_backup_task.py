@@ -148,7 +148,7 @@ def test_task_is_registered():
 
 
 def test_default_enabled_is_false():
-    """PO decision: ships OFF by default."""
+    """Policy decision: ships OFF by default."""
     from tasks.dbas_backup import DbasBackupTask
 
     assert DbasBackupTask.default_enabled is False

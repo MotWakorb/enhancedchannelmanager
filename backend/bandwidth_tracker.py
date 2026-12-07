@@ -1892,7 +1892,7 @@ class BandwidthTracker:
 
     def _ws_suppress_poll_when_healthy(self) -> bool:
         """Read the poll-suppression toggle off the live client settings
-        (ADR-013 §D5 / PO decision #3)."""
+        (ADR-013 §D5 / policy decision #3)."""
         settings = getattr(self.client, "settings", None)
         return bool(getattr(settings, "ws_suppress_poll_when_healthy", False))
 
@@ -2239,7 +2239,7 @@ class BandwidthTracker:
         # int, far longer on 64-bit Python ints).
         self._poll_count += 1
 
-        # ADR-013 §D5 / PO decision #3 — poll behavior when the WS driver is
+        # ADR-013 §D5 / policy decision #3 — poll behavior when the WS driver is
         # enabled and healthy. When the WS is NOT healthy (or the feature is
         # OFF), the poll behaves EXACTLY as it did before this bead: fetch +
         # process. ``_ws_healthy`` short-circuits both branches below to that
@@ -5004,7 +5004,7 @@ class BandwidthTracker:
                 ``"ip"`` (default) groups by client IP; ``"user"`` groups by
                 ``COALESCE(username, ip_address)`` so resolved viewers collapse
                 across their IPs and unresolved viewers fall back to their IP
-                (PO decision, enhancedchannelmanager-2sfpt). Any other value is
+                (policy decision, enhancedchannelmanager-2sfpt). Any other value is
                 treated as ``"ip"``.
 
         Returns:
@@ -5192,7 +5192,7 @@ class BandwidthTracker:
             group_by: Distinct-viewer key — ``"ip"`` (default) counts distinct
                 client IPs; ``"user"`` counts ``distinct(COALESCE(username,
                 ip_address))`` so resolved viewers count once across their IPs
-                and unresolved viewers fall back to their IP (PO decision,
+                and unresolved viewers fall back to their IP (policy decision,
                 enhancedchannelmanager-2sfpt). Any other value is treated as
                 ``"ip"``.
 

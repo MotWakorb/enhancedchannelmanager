@@ -14,7 +14,7 @@ interface CloudTargetEditorProps {
 }
 
 // OneDrive and Dropbox are deferred this release (no SSRF hardening yet —
-// PO decision 2026-07-25): they stay visible but disabled so operators are
+// Policy decision of 2026-07-25): they stay visible but disabled so operators are
 // not invited to configure targets that only fail at Test Connection.
 // Existing onedrive/dropbox rows still render and edit — the provider select
 // is disabled while editing, so the disabled options never block an edit.

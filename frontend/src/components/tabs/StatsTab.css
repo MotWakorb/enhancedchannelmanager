@@ -362,7 +362,7 @@
    Watched Channels", "Bandwidth Usage"). They are tracked uppercase captions
    over a hairline rule, the `.list-header` idiom rather than a card title, and
    they take the MICRO role: a documented deviation from "all panel titles take
-   the section role" (PO decision 3, bead enhancedchannelmanager-6z299), made
+   the section role" (policy decision 3, bead enhancedchannelmanager-6z299), made
    because at 14px/600/uppercase they were off-scale in both directions, too
    big for a caption and too shouty for a heading.
 

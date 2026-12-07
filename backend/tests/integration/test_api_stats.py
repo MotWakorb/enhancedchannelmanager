@@ -316,7 +316,7 @@ def _add_ucc(test_session, *, ip, channel_id, channel_name, username, on_date, c
 class TestUniqueViewersGroupBy:
     """Tests for the by-user / by-IP toggle on the unique-viewers endpoints (#3, #4).
 
-    PO decision: when the username is NULL, fall back to the client IP.
+    Policy decision: when the username is NULL, fall back to the client IP.
     """
 
     @pytest.mark.asyncio

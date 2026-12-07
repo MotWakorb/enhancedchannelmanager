@@ -286,7 +286,7 @@ describe('SettingsTab M3U Digest — account filter (GH #496)', () => {
     expect(screen.getByText('Backup Provider')).toBeInTheDocument();
   });
 
-  // PO decision 2026-08-19 (bead 6qvts): the internal "custom" account is
+  // Policy decision of 2026-08-19 (bead 6qvts): the internal "custom" account is
   // filtered from every list/select surface, the digest filter included.
   it('omits the internal "custom" account from the account multi-select', async () => {
     vi.mocked(api.getM3UAccounts).mockResolvedValue([

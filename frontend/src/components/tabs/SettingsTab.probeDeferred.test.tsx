@@ -56,7 +56,7 @@ describe('capacity-aware probe feedback', () => {
     ));
   });
 
-  // PO decision 2026-08-19 (bead 6qvts): the "custom" account is filtered by
+  // Policy decision of 2026-08-19 (bead 6qvts): the "custom" account is filtered by
   // the shared predicate, not incidentally by its max_streams being 0.
   it('omits the internal "custom" account from the provider capacity guidance even when it has max_streams', async () => {
     vi.mocked(api.getSettings).mockResolvedValue({

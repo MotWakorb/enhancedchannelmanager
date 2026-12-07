@@ -637,7 +637,7 @@ class DbasSyncTask(TaskScheduler):
         ``success=False`` is not one severity. A run that FINISHED and left real,
         kept state is DEGRADED, and is declared as such through
         ``completed_degraded`` so the task engine alerts it as a ``warning``
-        rather than the red "Task Failed" (bead ``…-daziw``, PO decision
+        rather than the red "Task Failed" (bead ``…-daziw``, policy decision
         2026-08-19). See :meth:`_degraded_not_failed`.
         """
         from dbas.restore_contracts import RestoreOutcome
@@ -800,7 +800,7 @@ class DbasSyncTask(TaskScheduler):
     def _degraded_not_failed(report, is_dry_run: bool) -> bool:
         """True when the sync RAN TO COMPLETION and rolled nothing back.
 
-        Bead ``…-daziw``, PO decision 2026-08-19. Such a run is a WARNING, not a
+        Bead ``…-daziw``, policy decision of 2026-08-19. Such a run is a WARNING, not a
         red "Task Failed": target B carries the applied state, and the summary
         names the shortfall. The task declares the state here; ``task_engine``
         maps state to alert severity

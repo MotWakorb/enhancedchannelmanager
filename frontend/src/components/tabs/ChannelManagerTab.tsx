@@ -589,7 +589,7 @@ export function ChannelManagerTab({
          972px of channels against 698px of streams. The panes hold comparable
          amounts of information and neither earns the extra 137px, so the
          starting point is even and the divider is still draggable across the
-         35-70% range (bead enhancedchannelmanager-vh6hh, PO decision). */
+         35-70% range (bead enhancedchannelmanager-vh6hh, policy decision). */
       defaultLeftWidth={50}
       leftLabel="Channels"
       rightLabel="Streams"

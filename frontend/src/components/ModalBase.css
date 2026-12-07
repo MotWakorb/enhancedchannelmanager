@@ -500,7 +500,7 @@
    ============================================================================= */
 
 /* VARIANT NAMING — one spelling, `.modal-btn-<variant>`
-   (bead enhancedchannelmanager-xhldy, PO decision 2).
+   (bead enhancedchannelmanager-xhldy, policy decision 2).
    This family had TWO contradictory spellings: ModalBase's
    `.modal-btn-primary` / `-secondary` / `-danger` (documented in
    docs/css_guidelines.md § Modal Patterns) and ChannelsPane.css's
