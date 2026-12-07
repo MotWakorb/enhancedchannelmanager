@@ -118,7 +118,14 @@ export type ApiCallSpec =
    * ECM bookkeeping and never part of the bulk-commit body.
    */
   | { type: 'createChannel'; name: string; channelNumber?: number; groupId?: number; newGroupName?: string; stagedGroupId?: number; logoId?: number; logoUrl?: string; tvgId?: string; tvcGuideStationId?: string; acknowledgedDuplicate?: DuplicateNumberAcknowledgement; expectedStreamIds?: number[]; profileIntent?: StagedProfileIntent }
-  | { type: 'deleteChannel'; channelId: number }
+  /**
+   * `withGroupId`: the channel group whose deletion is the only reason to
+   * delete this channel ("Also delete the N channels", bead
+   * enhancedchannelmanager-hjtln.14). ECM only hides a group an M3U account is
+   * associated with, and then this delete must not happen, so Apply All and
+   * the server both refuse it.
+   */
+  | { type: 'deleteChannel'; channelId: number; withGroupId?: number }
   | { type: 'createGroup'; name: string; tempGroupId: number }
   | { type: 'deleteChannelGroup'; groupId: number }
   | { type: 'renameChannelGroup'; groupId: number; newName: string }
@@ -426,7 +433,8 @@ export type ValidationIssueType =
   | 'duplicate_channel_number'
   | 'invalid_channel_number'
   | 'numbering_preflight_unavailable'
-  | 'unverifiable_channel_number';
+  | 'unverifiable_channel_number'
+  | 'group_delete_would_hide';
 
 /**
  * Validation issue found during pre-commit validation
@@ -524,6 +532,12 @@ export interface CommitResult {
 /**
  * Props for edit mode context/hook return
  */
+/** Options for {@link UseEditModeReturn.stageDeleteChannel}. */
+export interface StageDeleteChannelOptions {
+  /** The group delete this channel delete rides on (bead hjtln.14). */
+  withGroupId?: number;
+}
+
 export interface UseEditModeReturn {
   // State
   isEditMode: boolean;
@@ -595,7 +609,7 @@ export interface UseEditModeReturn {
     tvcGuideStationId?: string;
     profileIntent?: StagedProfileIntent;
   }) => number;
-  stageDeleteChannel: (channelId: number, description: string) => void;
+  stageDeleteChannel: (channelId: number, description: string, options?: StageDeleteChannelOptions) => void;
   /**
    * Stage a new channel group. Returns the negative temp id the group is known
    * by until commit, so the caller can select it in the group filter or move

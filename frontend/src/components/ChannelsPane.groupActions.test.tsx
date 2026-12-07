@@ -320,3 +320,53 @@ describe('ChannelsPane Delete Group dialog — destination copy', () => {
     expect(message.textContent).not.toContain('will be moved to');
   });
 });
+
+/**
+ * "Also delete the N channels" stages each channel delete tied to the group
+ * delete it rides on (bead enhancedchannelmanager-hjtln.14), so Apply All can
+ * refuse the channel deletes when the group would only be hidden. It never
+ * deletes anything immediately.
+ */
+describe('ChannelsPane Delete Group dialog — also delete the channels', () => {
+  const POPULATED = { id: MANUAL_GROUP_ID, name: 'Drill17 PBS West', channel_count: 2 };
+
+  it('stages the channel deletes tagged with the group, then the group delete', async () => {
+    const user = userEvent.setup();
+    const onStageDeleteChannel = vi.fn();
+    const onStageDeleteChannelGroup = vi.fn();
+    const onStartBatch = vi.fn();
+    const onEndBatch = vi.fn();
+    const onDeleteChannel = vi.fn();
+    const onDeleteChannelGroup = vi.fn();
+    const { container } = renderPane({
+      channelGroups: [POPULATED],
+      channels: [
+        makeChannel(1, 'Alpha', MANUAL_GROUP_ID),
+        makeChannel(2, 'Beta', MANUAL_GROUP_ID),
+        makeChannel(3, 'Elsewhere', PROVIDER_GROUP_ID),
+      ],
+      onStageDeleteChannel,
+      onStageDeleteChannelGroup,
+      onStartBatch,
+      onEndBatch,
+      onDeleteChannel,
+      onDeleteChannelGroup,
+    });
+    await openGroupMenu(container, POPULATED.name);
+    await user.click(screen.getByText('Delete Group'));
+    await user.click(screen.getByLabelText(/Also delete the 2 channels/));
+    await user.click(screen.getByRole('button', { name: 'Delete' }));
+
+    expect(onStartBatch).toHaveBeenCalledTimes(1);
+    expect(onStageDeleteChannel.mock.calls).toEqual([
+      [1, 'Delete channel "Alpha"', { withGroupId: MANUAL_GROUP_ID }],
+      [2, 'Delete channel "Beta"', { withGroupId: MANUAL_GROUP_ID }],
+    ]);
+    expect(onStageDeleteChannelGroup).toHaveBeenCalledWith(
+      MANUAL_GROUP_ID, `Delete group "${POPULATED.name}"`,
+    );
+    expect(onEndBatch).toHaveBeenCalledTimes(1);
+    expect(onDeleteChannel).not.toHaveBeenCalled();
+    expect(onDeleteChannelGroup).not.toHaveBeenCalled();
+  });
+});

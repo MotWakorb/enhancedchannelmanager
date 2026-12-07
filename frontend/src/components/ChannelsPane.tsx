@@ -22,7 +22,7 @@ import {
   verticalListSortingStrategy,
 } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
-import type { Channel, ChannelGroup, ChannelProfile, Stream, StreamStats, M3UAccount, M3UGroupSetting, Logo, ChangeInfo, ChangeRecord, SavePointSummary, EPGData, EPGSource, StreamProfile, ChannelListFilterSettings, SortMode, StagedSideEffects, StageUpdateChannelOptions, DuplicateNumberAcknowledgement } from '../types';
+import type { Channel, ChannelGroup, ChannelProfile, Stream, StreamStats, M3UAccount, M3UGroupSetting, Logo, ChangeInfo, ChangeRecord, SavePointSummary, EPGData, EPGSource, StreamProfile, ChannelListFilterSettings, SortMode, StagedSideEffects, StageUpdateChannelOptions, StageDeleteChannelOptions, DuplicateNumberAcknowledgement } from '../types';
 import { EMPTY_STAGED_SIDE_EFFECTS } from '../types/editMode';
 import { ImmediateActionNote } from './ImmediateActionNote';
 import { logger } from '../utils/logger';
@@ -215,7 +215,7 @@ interface ChannelsPaneProps {
   onStageRemoveStream?: (channelId: number, streamId: number, description: string) => void;
   onStageReorderStreams?: (channelId: number, streamIds: number[], description: string) => void;
   onStageBulkAssignNumbers?: (channelIds: number[], startingNumber: number, description: string) => void;
-  onStageDeleteChannel?: (channelId: number, description: string) => void;
+  onStageDeleteChannel?: (channelId: number, description: string, options?: StageDeleteChannelOptions) => void;
   onStageDeleteChannelGroup?: (groupId: number, description: string) => void;
   onStageRenameChannelGroup?: (groupId: number, newName: string, description: string) => void;
   /** Stage a new channel group; returns its negative temp id (bd-vtapf). */
@@ -2641,32 +2641,30 @@ export function ChannelsPane({
 
     setDeletingGroup(true);
     try {
-      // If "also delete channels" is checked, delete the channels first
+      // "Also delete the N channels". Delete Group is offered only in Edit
+      // Mode (the group menu is), so this only ever STAGES. It used to fall
+      // back to deleting each channel immediately and then the group, an
+      // unreachable branch with the ordering bead
+      // enhancedchannelmanager-hjtln.11 removed from MCP: the channels went
+      // even when the group was only hidden. It is gone (bead hjtln.14).
       if (deleteGroupChannels && groupToDelete.channel_count > 0) {
-        // Find all channels in this group
-        const channelsInGroup = channels.filter((ch) => ch.channel_group_id === groupToDelete.id);
-
-        if (isEditMode && onStageDeleteChannel && onStartBatch && onEndBatch) {
-          // In edit mode, stage all channel deletes as a batch
-          onStartBatch(`Delete group "${groupToDelete.name}" and ${channelsInGroup.length} channels`);
-          for (const channel of channelsInGroup) {
-            onStageDeleteChannel(channel.id, `Delete channel "${channel.name}"`);
-          }
-          // Stage the group delete
-          if (onStageDeleteChannelGroup) {
-            onStageDeleteChannelGroup(groupToDelete.id, `Delete group "${groupToDelete.name}"`);
-          }
-          onEndBatch();
-        } else {
-          // Not in edit mode, delete channels immediately via API
-          for (const channel of channelsInGroup) {
-            await onDeleteChannel(channel.id);
-          }
-          // Then delete the group
-          if (onDeleteChannelGroup) {
-            await onDeleteChannelGroup(groupToDelete.id);
-          }
+        if (!(isEditMode && onStageDeleteChannel && onStageDeleteChannelGroup && onStartBatch && onEndBatch)) {
+          logger.error('Delete group with its channels is only available in Edit Mode');
+          return;
         }
+        const channelsInGroup = channels.filter((ch) => ch.channel_group_id === groupToDelete.id);
+        // One undo step. Each channel delete names the group it rides on, so
+        // Apply All can refuse it when an M3U account has been associated
+        // with the group since the page loaded and the group would only be
+        // hidden.
+        onStartBatch(`Delete group "${groupToDelete.name}" and ${channelsInGroup.length} channels`);
+        for (const channel of channelsInGroup) {
+          onStageDeleteChannel(channel.id, `Delete channel "${channel.name}"`, {
+            withGroupId: groupToDelete.id,
+          });
+        }
+        onStageDeleteChannelGroup(groupToDelete.id, `Delete group "${groupToDelete.name}"`);
+        onEndBatch();
       } else {
         // Just delete the group (channels will be moved to ungrouped)
         if (isEditMode && onStageDeleteChannelGroup) {
