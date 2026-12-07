@@ -147,6 +147,45 @@ async def test_association_that_appears_after_validation_still_spares_the_channe
 
 
 @pytest.mark.asyncio
+async def test_failed_association_reread_at_execution_spares_the_channels(
+    async_client, provider,
+):
+    """The read succeeds at validation and fails at the execution re-check.
+
+    A failed re-read must refuse the tagged delete, exactly like an
+    association: it cannot establish that the group is going to be deleted.
+    The accounts read starts failing as a side effect of the unrelated rename
+    that runs first (unconsolidated, so the order is kept).
+    """
+    provider["channels"][12] = {"id": 12, "name": "Manual member", "channel_group_id": 700}
+    provider["channels"][13] = {"id": 13, "name": "Other", "channel_group_id": 42}
+
+    class _Hook(list):
+        def append(self, item):
+            super().append(item)
+            if item == ("PATCH", "/api/channels/channels/13/"):
+                provider["accounts_status"] = 503
+
+    hooked = _Hook(provider["calls"])
+    provider["calls"] = hooked
+
+    result = await _commit(
+        async_client,
+        [{"type": "updateChannel", "channelId": 13, "data": {"name": "Renamed"}}]
+        + _staged_group_delete([12], 700),
+        continueOnError=True,
+    )
+    assert result["validationPassed"] is True, "validation must have read successfully"
+    assert provider["channels"][13]["name"] == "Renamed"
+    assert 12 in provider["channels"], "tagged channel deleted after a failed re-read"
+    assert ("DELETE", "/api/channels/channels/12/") not in hooked
+    failures = [e for e in result["errors"] if e.get("channelId") == 12]
+    assert len(failures) == 1
+    assert "could not check" in failures[0]["error"]
+    assert "This channel was not deleted" in failures[0]["error"]
+
+
+@pytest.mark.asyncio
 async def test_failed_association_read_refuses_rather_than_deleting(
     async_client, provider,
 ):

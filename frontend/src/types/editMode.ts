@@ -529,15 +529,15 @@ export interface CommitResult {
   serverChannels?: Channel[];
 }
 
-/**
- * Props for edit mode context/hook return
- */
 /** Options for {@link UseEditModeReturn.stageDeleteChannel}. */
 export interface StageDeleteChannelOptions {
   /** The group delete this channel delete rides on (bead hjtln.14). */
   withGroupId?: number;
 }
 
+/**
+ * Props for edit mode context/hook return
+ */
 export interface UseEditModeReturn {
   // State
   isEditMode: boolean;

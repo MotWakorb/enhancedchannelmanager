@@ -806,8 +806,8 @@ def group_delete_would_hide_message(
         f"Channel group '{association.name}' ({group_id}) is now associated with "
         f"{association.account_label}, so ECM would only hide it, not delete it. "
         f"{spared}: ECM deletes a group's channels only when "
-        "it deletes the group itself. Remove the staged delete of this group and "
-        "its channels, then apply again."
+        "it deletes the group itself. Undo the group delete (or discard it), "
+        "then apply again."
     )
 
 
