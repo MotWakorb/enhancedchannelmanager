@@ -150,9 +150,9 @@ export function RollbackConfirmDialog({
           {surgicalRetry ? (
             <>
               <p>
-                This retries the rollback that was left incomplete. It takes off each
-                channel's current stream list only the streams this run added, so changes
-                made since are kept.
+                This retries the rollback that was left incomplete. On each channel's
+                current stream list it takes off only the streams this run added and puts
+                back the streams this run removed, so other changes made since are kept.
               </p>
               <p className="revert-warning-detail">
                 If ECM can no longer match this run's changes in its journal, the retry falls

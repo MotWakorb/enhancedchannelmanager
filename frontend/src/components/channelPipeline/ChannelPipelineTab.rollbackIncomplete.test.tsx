@@ -164,6 +164,8 @@ describe('ChannelPipelineTab: incomplete rollback marker (hjtln.19)', () => {
     const section = await within(details).findByRole('region', { name: 'Rollback incomplete' });
     await user.click(within(section).getByRole('button', { name: 'Retry rollback' }));
     const confirm = await screen.findByRole('dialog', { name: 'Retry Rollback' });
+    expect(confirm).toHaveTextContent(/takes off only the streams this run added/i);
+    expect(confirm).toHaveTextContent(/puts back the streams this run removed/i);
     expect(screen.queryByRole('dialog', { name: /undo this run/i })).toBeNull();
     await user.click(within(confirm).getByRole('button', { name: 'Retry rollback' }));
 
