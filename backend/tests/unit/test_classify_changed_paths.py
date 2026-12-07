@@ -1549,7 +1549,10 @@ def test_called_and_caller_cannot_bridge_reserved_output(tmp_path):
         _workflow_action_contract(tmp_path)
 
 
-@pytest.mark.parametrize("output", tuple(RESERVED_OUTPUTS))
+# sorted(), not tuple(): a set's iteration order follows PYTHONHASHSEED, so
+# every pytest-xdist worker collected these two cases in its own order and the
+# run aborted with "Different tests were collected" (bead wf6dq.3).
+@pytest.mark.parametrize("output", sorted(RESERVED_OUTPUTS))
 def test_innocuously_named_or_swapped_wrapper_cannot_export_reserved(tmp_path, output):
     _write_action_workflow(tmp_path / "good.yml")
     _write_reusable(

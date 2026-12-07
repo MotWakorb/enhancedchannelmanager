@@ -30,7 +30,8 @@ The companion runtime controls assert the actual subprocess argv.
 WHAT THIS MODULE PINS
 ---------------------
 1. ``scripts/backend-gate.sh`` exists and is executable.
-2. Its pytest flags equal the flags in ``.github/workflows/test.yml``.
+2. Its pytest flags equal the flags in ``.github/workflows/test.yml``, except
+   the exact scheduling-only flags named in ``CI_ONLY_SCHEDULING_FLAGS``.
 3. The tests deselected by ``-m "not slow"`` are exactly the two that are
    documented, so "2 deselected" is never an unexplained number again.
 4. ``backend/CLAUDE.md`` cites the script instead of spelling out flags.
@@ -55,6 +56,25 @@ BACKEND_CLAUDE_MD = REPO_ROOT / "backend/CLAUDE.md"
 #: before comparison. ``--junitxml`` writes the report the flake-PR-comment
 #: workflow consumes; it changes no test outcome.
 PLUMBING_PREFIXES = ("--junitxml",)
+
+#: Exact flags CI may carry that the local gate does not, each with the reason.
+#: Exact tokens, not prefixes: any other spelling or worker count, or a
+#: ``--dist`` mode, is still drift and still fails the comparison.
+#:
+#: ``--numprocesses=logical`` (pytest-xdist, bead enhancedchannelmanager-wf6dq.3)
+#: changes how the selected tests are scheduled, not which tests are selected
+#: or how coverage is enforced: pytest-cov combines every worker's data before
+#: ``--cov-fail-under`` is checked, and xdist aborts the run if a worker
+#: collects a different test list. Serially the suite reached the 60-minute
+#: job limit on slow hosted runners. pytest-xdist is installed by the workflow
+#: alone, so the local gate (whose environment is requirements.txt, pinned by
+#: sbom/dev/index.json) stays serial.
+CI_ONLY_SCHEDULING_FLAGS: Dict[str, str] = {
+    "--numprocesses=logical": (
+        "pytest-xdist, one worker per logical CPU on the hosted runner; "
+        "scheduling only, same selection and coverage threshold"
+    ),
+}
 
 #: The complete set of tests excluded by ``-m "not slow"``, each with the
 #: reason it is excluded. "2 deselected" with no explanation is unreadable;
@@ -232,7 +252,7 @@ def test_gate_script_invocation_matches_ci_exactly():
     ci = ci_pytest_flags()
     gate = gate_script_pytest_flags()
 
-    only_ci = sorted(ci - gate)
+    only_ci = sorted(ci - gate - set(CI_ONLY_SCHEDULING_FLAGS))
     only_gate = sorted(gate - ci)
 
     assert not (only_ci or only_gate), (
@@ -242,11 +262,26 @@ def test_gate_script_invocation_matches_ci_exactly():
         "  A local gate that runs a different set than the required check is "
         "not a gate. Change both, or neither.\n"
         "  (Pure-plumbing flags are normalised away: "
-        f"{list(PLUMBING_PREFIXES)}.)"
+        f"{list(PLUMBING_PREFIXES)}; CI-only scheduling flags are exempt: "
+        f"{sorted(CI_ONLY_SCHEDULING_FLAGS)}.)"
     )
     # Guard against a vacuous pass if both parsers silently return nothing.
     assert "--ignore=tests/e2e" in gate
     assert '-m=not slow' in gate
+
+
+def test_ci_only_scheduling_flags_are_live_and_ci_only():
+    """The exemption list names what CI runs today, and nothing the gate runs.
+
+    A stale entry would silently pre-approve a flag nobody re-reviewed; an
+    entry the gate also carries is not CI-only and needs no exemption.
+    """
+    ci = ci_pytest_flags()
+    gate = gate_script_pytest_flags()
+    for flag, reason in CI_ONLY_SCHEDULING_FLAGS.items():
+        assert flag in ci, f"{flag} is exempted but CI no longer passes it; drop the entry"
+        assert flag not in gate, f"{flag} is in the local gate too; drop the exemption"
+        assert reason.strip()
 
 
 # --------------------------------------------------------------------------
@@ -374,6 +409,17 @@ class TestParserMechanics:
         assert ci != drifted
         assert sorted(ci - drifted) == ["--ignore=tests/performance"]
 
+    def test_scheduling_exemption_is_exact_not_a_prefix(self):
+        """Only the reviewed spelling is exempt; other xdist options still drift."""
+        ci = _normalise(
+            'pytest --ignore=tests/e2e -m "not slow" --numprocesses=logical '
+            "--numprocesses=8 --dist=loadfile -n auto"
+        )
+        gate = _normalise('pytest --ignore=tests/e2e -m "not slow"')
+        assert sorted(ci - gate - set(CI_ONLY_SCHEDULING_FLAGS)) == [
+            "--dist=loadfile", "--numprocesses=8", "-n", "auto",
+        ]
+
     def test_policy_parser_detects_a_removed_ignore(self, tmp_path, monkeypatch):
         """Exercise the actual AST parser, not just the flag normalizer."""
         import sys
@@ -381,7 +427,8 @@ class TestParserMechanics:
         path = tmp_path / "drifted_gate.py"
         path.write_text(GATE_POLICY.read_text().replace('"--ignore=tests/performance",', ""))
         monkeypatch.setattr(sys.modules[__name__], "GATE_POLICY", path)
-        assert ci_pytest_flags() - gate_script_pytest_flags() == {"--ignore=tests/performance"}
+        drift = ci_pytest_flags() - gate_script_pytest_flags() - set(CI_ONLY_SCHEDULING_FLAGS)
+        assert drift == {"--ignore=tests/performance"}
 
     def test_slow_detection_finds_a_decorated_function(self, tmp_path):
         src = "import pytest\n\n@pytest.mark.slow\ndef test_x():\n    pass\n"

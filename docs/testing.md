@@ -140,6 +140,40 @@ Historical green runs reported `3 skipped, 2 deselected`; full-tree runs reporte
 9 skipped instead. Counts vary with the tree and environment. They do not prove
 dependency alignment; use the installed-pin check below.
 
+### CI runs the suite in parallel; the local gate runs it serially
+
+The required `Backend Tests` check passes one flag the local gate does not:
+`--numprocesses=logical` (pytest-xdist, one worker per logical CPU, 4 on
+`ubuntu-latest`). Serially the suite reached the job's time limit on slow
+hosted runners (bead `enhancedchannelmanager-wf6dq.3`). The flag changes only
+how tests are scheduled. The same tests are selected, pytest-cov combines every
+worker's data before `--cov-fail-under` is checked, and a worker that collects
+a different test list aborts the run instead of passing it.
+`test_backend_gate_contract.py` exempts exactly that spelling and no other, so
+any other xdist option still fails the drift check.
+
+pytest-xdist is installed by the workflow, pinned there, not by
+`backend/requirements.txt`. That file is the image's dependency set and is
+pinned by `sbom/dev/index.json`, so the local gate stays serial.
+
+Two rules for tests, because CI now runs them on several workers at once:
+
+- **Parametrize from an ordered sequence, never a bare set.** A set's
+  iteration order follows `PYTHONHASHSEED`, which differs per worker, so the
+  workers collect different lists and xdist aborts with "Different tests were
+  collected". Write `sorted(SOME_SET)`.
+- **Write nothing into the source tree.** CI sets `COVERAGE_FILE` under
+  `runner.temp` for this reason: each worker writes a `.coverage.*` file when
+  it finishes, while the others are still running, and in `backend/` those
+  files appeared in the application-source inventory that
+  `test_verify_alpine_application_source.py` walks.
+
+To reproduce CI's scheduling locally, install `pytest-xdist==3.8.0` into a
+private venv, point `COVERAGE_FILE` outside the checkout, and pass the flag
+as a custom argument:
+`COVERAGE_FILE=$(mktemp -d)/backend.coverage ECM_PYTHON=<venv>/bin/python scripts/backend-gate.sh --numprocesses=logical`.
+The receipt records that as `backend-custom`, not as the gate.
+
 ### The interpreter is part of the gate
 
 Ambient `python` commonly resolves an older `cryptography` build and **silently self-skips 9 TLS tests** instead of failing, so the run still reports success. The gap is invisible unless you compare skip counts. `scripts/backend-gate.sh` resolves the interpreter itself — `$ECM_PYTHON`, else the repo `.venv`, else (in a git worktree, which has no `.venv` of its own) the main checkout's, derived from `git rev-parse --git-common-dir` — and **refuses to run rather than fall back** to ambient `python`.

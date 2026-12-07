@@ -116,14 +116,16 @@ def _retain_step():
 def test_job_timeout_leaves_headroom_over_the_slowest_green_run():
     """A fully green 57-minute run was cancelled at the old 60-minute bound.
 
-    Bead enhancedchannelmanager-wf6dq.5. 75 is a bounded stopgap, not a
-    licence to grow without limit.
+    Bead enhancedchannelmanager-wf6dq.5. Then 75 cancelled PR #1171's amd64
+    job at 99% of the suite, about 77 minutes of need (bead
+    enhancedchannelmanager-wf6dq.3). 110 is a bounded stopgap, not a licence
+    to grow without limit.
     """
     workflow = yaml.load(
         (ROOT / ".github/workflows/alpine-python.yml").read_text(),
         Loader=yaml.BaseLoader,
     )
-    assert workflow["jobs"]["application"]["timeout-minutes"] == "75"
+    assert workflow["jobs"]["application"]["timeout-minutes"] == "110"
 
 
 def test_results_hold_no_pytest_basetemp_by_the_time_they_are_uploaded(tmp_path):
