@@ -418,6 +418,173 @@ POOL_HEAL_ROLLBACK_WARN_CHANGED_FILES = frozenset(
 )
 
 
+CI_PARALLEL_NOTES_CHANGED_FILES = frozenset(
+    {
+        *VERSION_TOUCHPOINTS,
+        "backend/alembic/versions/20260516_1300_0014_pending_merges.py",
+        "backend/alembic/versions/20260525_1200_0022_auto_creation_snapshots.py",
+        "backend/alembic/versions/20260711_1200_0031_auto_creation_event_sync_config.py",
+        "backend/alembic/versions/20260730_1200_0041_drop_lookup_tables.py",
+        "backend/alembic/versions/20260816_1200_0043_pending_merges_unapplied_reason.py",
+        "backend/auth/dependencies.py",
+        "backend/auth/routes.py",
+        "backend/bandwidth_tracker.py",
+        "backend/channel_pipeline_engine.py",
+        "backend/channel_pipeline_executor.py",
+        "backend/channel_pipeline_schema.py",
+        "backend/cloud_storage/crypto.py",
+        "backend/cloud_storage/factory.py",
+        "backend/config.py",
+        "backend/database.py",
+        "backend/dbas/importers/logos.py",
+        "backend/dbas/restore_contracts.py",
+        "backend/dbas/restore_orchestrator.py",
+        "backend/dbas/retention.py",
+        "backend/dispatcharr_client.py",
+        "backend/models.py",
+        "backend/normalization_engine.py",
+        "backend/observability.py",
+        "backend/pytest.ini",
+        "backend/routers/channel_merges.py",
+        "backend/routers/channels.py",
+        "backend/routers/cloud_targets.py",
+        "backend/routers/emby.py",
+        "backend/routers/m3u.py",
+        "backend/routers/stats.py",
+        "backend/services/attribution_reconciler.py",
+        "backend/services/event_sync_matcher.py",
+        "backend/services/event_sync_resolver.py",
+        "backend/services/version_check.py",
+        "backend/task_scheduler.py",
+        "backend/tasks/channel_pipeline.py",
+        "backend/tasks/dbas_backup.py",
+        "backend/tasks/dbas_restore.py",
+        "backend/tasks/dbas_sync.py",
+        "backend/tasks/dbas_sync_engine.py",
+        "backend/tasks/journal_noise_purge.py",
+        "backend/tls/routes.py",
+        "backend/tls/settings.py",
+        "backend/tls/subprocess_proxy.py",
+        "frontend/src/App.editModeCheckpoint.test.tsx",
+        "frontend/src/components/ChannelProfilesListModal.tsx",
+        "frontend/src/components/ChannelsPane.css",
+        "frontend/src/components/ChannelsPane.stagedSideEffects.test.tsx",
+        "frontend/src/components/ChannelsPane.tsx",
+        "frontend/src/components/EditChannelModal.channelNumber.test.tsx",
+        "frontend/src/components/EditChannelModal.duplicateNumber.test.tsx",
+        "frontend/src/components/EditModeExitDialog.test.tsx",
+        "frontend/src/components/GuideMigrationModal.test.tsx",
+        "frontend/src/components/M3UGroupsModal.css",
+        "frontend/src/components/ModalBase.css",
+        "frontend/src/components/PrintGuideModal.test.tsx",
+        "frontend/src/components/PrintGuideModal.tsx",
+        "frontend/src/components/StreamsPane.test.tsx",
+        "frontend/src/components/TabNavigation.css",
+        "frontend/src/components/channelPipeline/AutoCreationGateBanner.css",
+        "frontend/src/components/channelPipeline/ChannelPipelineTab.css",
+        "frontend/src/components/channelPipeline/ConditionEditor.test.tsx",
+        "frontend/src/components/channelPipeline/EventSyncExclusionsPanel.css",
+        "frontend/src/components/channelPipeline/EventSyncReviewQueue.css",
+        "frontend/src/components/channelPipeline/ProviderScopedGroupPicker.test.tsx",
+        "frontend/src/components/channelPipeline/ProviderScopedGroupPicker.tsx",
+        "frontend/src/components/routeHierarchy.test.ts",
+        "frontend/src/components/settings/AuthSettingsSection.css",
+        "frontend/src/components/settings/BackupRestoreSection.css",
+        "frontend/src/components/settings/BackupScheduleBanner.css",
+        "frontend/src/components/settings/BackupScheduleBanner.test.tsx",
+        "frontend/src/components/settings/CloudTargetEditor.test.tsx",
+        "frontend/src/components/settings/CloudTargetEditor.tsx",
+        "frontend/src/components/settings/CloudTargetsCard.css",
+        "frontend/src/components/settings/ConfigurationBackupCard.test.tsx",
+        "frontend/src/components/settings/ConfigurationBackupCard.tsx",
+        "frontend/src/components/settings/LinkedAccountsSection.css",
+        "frontend/src/components/settings/MCPSettingsSection.tsx",
+        "frontend/src/components/settings/NormalizationEngineSection.css",
+        "frontend/src/components/settings/TLSSettingsSection.css",
+        "frontend/src/components/settings/TagEngineSection.css",
+        "frontend/src/components/settingsSections.ts",
+        "frontend/src/components/tabs/BandwidthPanel.css",
+        "frontend/src/components/tabs/ChannelManagerTab.tsx",
+        "frontend/src/components/tabs/EPGManagerTab.refreshAllToast.test.tsx",
+        "frontend/src/components/tabs/EnhancedStatsPanel.css",
+        "frontend/src/components/tabs/M3UChangesTab.test.tsx",
+        "frontend/src/components/tabs/M3UManagerTab.refreshAllToast.test.tsx",
+        "frontend/src/components/tabs/PendingMergesPage.css",
+        "frontend/src/components/tabs/PendingMergesPage.tsx",
+        "frontend/src/components/tabs/PendingMergesPage.unappliedMerge.test.tsx",
+        "frontend/src/components/tabs/PopularityPanel.css",
+        "frontend/src/components/tabs/ProviderStreamUsagePanel.css",
+        "frontend/src/components/tabs/ProvidersPanel.css",
+        "frontend/src/components/tabs/ProvidersPanel.tsx",
+        "frontend/src/components/tabs/SettingsTab.css",
+        "frontend/src/components/tabs/SettingsTab.digest.test.tsx",
+        "frontend/src/components/tabs/SettingsTab.probeDeferred.test.tsx",
+        "frontend/src/components/tabs/SettingsTab.sectionRail.test.tsx",
+        "frontend/src/components/tabs/SettingsTab.tsx",
+        "frontend/src/components/tabs/StatsTab.css",
+        "frontend/src/components/tabs/UserStatsPanel.css",
+        "frontend/src/components/tabs/WatchHistoryPanel.css",
+        "frontend/src/hooks/useEditMode.concurrentNumbering.test.ts",
+        "frontend/src/hooks/useEditMode.savePoints.test.ts",
+        "frontend/src/hooks/useEditMode.ts",
+        "frontend/src/hooks/useHashRoute.ts",
+        "frontend/src/index.css",
+        "frontend/src/services/api.ts",
+        "frontend/src/services/deleteJournalRows.test.ts",
+        "frontend/src/shared/common.css",
+        "frontend/src/utils/formatting.ts",
+        "frontend/src/utils/m3uAccountVisibility.ts",
+        "frontend/src/utils/templateEngine.test.ts",
+        "mcp-server/_endpoint_contracts.py",
+        "mcp-server/server.py",
+        "mcp-server/tests/test_dedup.py",
+        "mcp-server/tests/test_i5ic0_unapplied_merge_stays_queued.py",
+        "mcp-server/tools/cloud_targets.py",
+        "mcp-server/tools/dedup.py",
+        "mcp-server/tools/sync_targets.py",
+    }
+)
+
+
+def _before_ci_parallel_notes(manifest):
+    key = "ci_parallel_notes_update"
+    update = manifest[key]
+    assert update["base_commit"] == "9fa7ca74d272cfb5374db26024d723056aa22433"
+    assert update["beads"] == [
+        "enhancedchannelmanager-wf6dq.3",
+        "enhancedchannelmanager-hyr5s",
+    ]
+    assert update["version"] == "0.18.2-0174"
+    assert update["previous_manifest_sha256"] == (
+        "698f681e06e8e67eb0aca28084543b37a6e6c996a6269b5a37e779f1a6593e67"
+    )
+    assert update["added_files"] == []
+    assert set(update["changed_files"]) == CI_PARALLEL_NOTES_CHANGED_FILES
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1203
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_ci_parallel_notes_update_preserves_exact_prior_manifest(verifier):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_ci_parallel_notes(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert result["ci_parallel_notes_update"] == manifest["ci_parallel_notes_update"]
+
+
 REDACT_PARTIAL_ENCODING_CHANGED_FILES = frozenset(
     {
         *VERSION_TOUCHPOINTS,
@@ -442,6 +609,7 @@ REDACT_PARTIAL_ENCODING_CHANGED_FILES = frozenset(
 
 
 def _before_redact_partial_encoding(manifest):
+    manifest = _before_ci_parallel_notes(manifest)
     key = "redact_partial_encoding_update"
     update = manifest[key]
     assert update["base_commit"] == "1b2a2257b7d12afd7b2c2ef66943c11b0b6bb386"
