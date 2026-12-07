@@ -2293,7 +2293,7 @@ class ChannelPipelineRule(Base):
     # value IS an event_sync rule (see is_event_sync()); NULL = standard rule,
     # so every pre-feature row keeps its exact prior behavior. Validated at
     # write time by channel_pipeline_schema.validate_event_sync_config().
-    # Alembic 0031. PO decision (stateless recompute): NO new tables — this
+    # Alembic 0031. Policy decision (stateless recompute): NO new tables — this
     # one nullable column plus journal provenance rows is the feature's entire
     # durable state; channel IDs are never persisted across runs.
     event_sync_config = Column(Text, nullable=True)
@@ -3783,7 +3783,7 @@ class PendingMerge(Base):
     An accept ECM could NOT apply upstream does not transition at all: the row
     stays ``pending`` and carries ``unapplied_reason``, so it remains in front
     of the operator and remains retryable (bead
-    ``enhancedchannelmanager-i5ic0``, PO decision 2026-08-16 — ADR-008 §D1/§D6
+    ``enhancedchannelmanager-i5ic0``, policy decision of 2026-08-16 — ADR-008 §D1/§D6
     amendment pending).
 
     Idempotency invariant (§D5): the partial unique index
@@ -3825,7 +3825,7 @@ class PendingMerge(Base):
     resolution_source = Column(Text, nullable=True)
     # Why the LAST accept could not be applied to Dispatcharr, in
     # operator-actionable prose; NULL when no accept has failed to apply
-    # (bead enhancedchannelmanager-i5ic0, PO decision 2026-08-16).
+    # (bead enhancedchannelmanager-i5ic0, policy decision of 2026-08-16).
     #
     # Orthogonal to ``status``, deliberately (migration 0043 carries the
     # rationale). ``status`` answers "has this left the queue"; this answers

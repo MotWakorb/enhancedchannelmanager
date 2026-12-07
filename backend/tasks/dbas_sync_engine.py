@@ -860,7 +860,7 @@ def _drop_superseded_local_logos(
     ``ALREADY_EXISTS_IDENTICAL`` — a claim of sameness about bytes that are not
     the same.
 
-    Dispatcharr is ECM's source of truth for logos (PO decision, 2026-08-04), so
+    Dispatcharr is ECM's source of truth for logos (policy decision, 2026-08-04), so
     the hosted record wins and the ECM-local file — a mirror that on the live
     instance is months stale — is dropped. This mirrors the ruling
     :func:`routers.backup._drop_superseded_local_logos` makes for the artifact,

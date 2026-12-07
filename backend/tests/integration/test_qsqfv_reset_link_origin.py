@@ -20,7 +20,7 @@ WHAT IS PINNED HERE
 
 The fix is a configurable canonical origin (``public_base_url``). When it is
 set it is used verbatim and the request is not consulted; when it is unset the
-old header-derived behaviour is preserved on purpose (PO decision 2026-08-15)
+old header-derived behaviour is preserved on purpose (policy decision of 2026-08-15)
 so no existing install's reset email breaks, and ECM warns once per process.
 
 :class:`TestEmittedResetLink` asserts on the EMITTED ARTIFACT: the bytes handed

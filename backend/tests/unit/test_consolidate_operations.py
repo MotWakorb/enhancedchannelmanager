@@ -801,7 +801,7 @@ def test_an_omitted_range_start_stays_omitted():
 
     This test used to pin ``startingNumber == 1``: consolidation turned the
     omission into an explicit 1, so consolidate=true asked Dispatcharr to
-    number from 1 while consolidate=false let it choose. The PO decision on
+    number from 1 while consolidate=false let it choose. The policy decision on
     0by9g (2026-08-19), carried into oypsc, keeps the absent start absent on
     every path. Because Dispatcharr's choice depends on the lineup when the call
     lands, no other write may be moved across it either, so the whole request

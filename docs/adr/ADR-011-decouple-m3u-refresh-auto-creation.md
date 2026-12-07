@@ -82,8 +82,7 @@ breaker flag uses):
   it, so a single failed account no longer suppresses auto-creation for the
   batch.
 
-  > **Note (2026-12-01, bead `enhancedchannelmanager-hjtln.12`, DEFAULTED, PO
-  > to review):** an account whose refresh was **seen running** and then timed
+  > **Note (2026-12-01, bead `enhancedchannelmanager-hjtln.12`, policy):** an account whose refresh was **seen running** and then timed
   > out (900s) is not a failure in this sense. It may still be importing, so
   > the scheduled `M3URefreshTask` run does **not** advance the watermark, even
   > if another account completed; the next run that completes advances it.

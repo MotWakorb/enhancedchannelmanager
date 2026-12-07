@@ -28,7 +28,7 @@ stamps ``is_admin=True``. Three tiers now apply, per route:
   credential material. Admin required, MCP principal admitted, which is the
   inventory's default for anything outside the denied classes.
 
-AUTH-DISABLED BEHAVIOUR (beads jy006 and 2u4e0, PO decisions 2026-08-13 and
+AUTH-DISABLED BEHAVIOUR (beads jy006 and 2u4e0, policy decision 2026-08-13 and
 2026-08-15)
 ------------------------------------------------------------
 

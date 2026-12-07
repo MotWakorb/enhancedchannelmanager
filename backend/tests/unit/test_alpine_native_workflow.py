@@ -65,7 +65,7 @@ def test_native_evidence_uses_real_hosts_and_no_publication_or_required_check_al
 
 
 def test_native_compilation_runs_only_on_manual_dispatch():
-    # 1bg2c (PO decision 2026-11-28): the job was red on every PR once the
+    # 1bg2c (policy decision of 2026-11-28): the job was red on every PR once the
     # pinned original artifacts expired; it now runs only when dispatched.
     workflow = yaml.load(
         (ROOT / ".github/workflows/alpine-native.yml").read_text(),

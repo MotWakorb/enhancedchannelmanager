@@ -235,7 +235,7 @@ class TestDeleteEventSyncExclusion:
         resp = await async_client.delete(
             f"/api/event-sync-exclusions/{row.id}"
         )
-        # Bead hjtln.7 (PO decision 2026-11-29): 200 with journalRowsUnwritten,
+        # Bead hjtln.7 (policy decision of 2026-11-29): 200 with journalRowsUnwritten,
         # replacing the body-free 204.
         assert resp.status_code == 200
         assert resp.json() == {"journalRowsUnwritten": 0}

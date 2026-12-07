@@ -3,7 +3,7 @@ way it restores its other fields (bead enhancedchannelmanager-96wbv).
 
 Bead hjtln.8 put a merged run's channel numbers back only when Dispatcharr
 still had the channel on the number the run left; a number somebody changed
-after the run was left as found. PO decision 2026-12-05: rollback rolls back.
+after the run was left as found. Policy decision of 2026-12-05: rollback rolls back.
 A number goes back to its pre-run value like the logo, tvg_id, EPG and stream
 profile fields do (bead hjtln.30): a later change it replaces is listed in
 ``overwritten_field_changes``, and a number is skipped, in

@@ -4,7 +4,7 @@ Revision ID: 0041
 Revises: 0040
 Create Date: 2026-07-30 12:00:00.000000
 
-Bead: enhancedchannelmanager-70u0r.1 (epic 70u0r, PO decision D2 — full
+Bead: enhancedchannelmanager-70u0r.1 (epic 70u0r, policy decision D2 — full
 removal of Lookup Tables including the ``|lookup:<table>`` template pipe).
 
 WHAT IS BEING DROPPED

@@ -18,7 +18,7 @@ deduplication epic (bd-1v4ht / BD-C, ADR-008):
 
 Schema source-of-truth: ``docs/adr/ADR-008-interactive-stream-dedup.md`` §D8.
 
-Deliberate deviations from ADR-008 §D8 (per PO instruction on the BD-C
+Deliberate deviations from ADR-008 §D8 (per the design brief on the BD-C
 implementation brief, 2026-05-16):
 
 * ``pending_merges.trigger_context`` and ``pending_merge_journal.trigger_context``

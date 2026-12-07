@@ -885,7 +885,7 @@ describe('a retry after a multi-request Apply with no creates failed partway', (
 });
 
 /**
- * Bead hjtln.3 (PO decision 2026-11-29: stay open). The same Apply as above,
+ * Bead hjtln.3 (policy decision of 2026-11-29: stay open). The same Apply as above,
  * but the later request RETURNS a failure instead of throwing. Edit Mode used
  * to close and drop every staged operation, landed or not. It now behaves
  * like the thrown path: settled requests are pruned, the unsettled operations
@@ -952,7 +952,7 @@ describe('a returned failure partway through a multi-request Apply with no creat
     expect(view.result.current.stagedOperationCount).toBe(0);
   });
 
-  // PO decision 2026-11-29 (hjtln.3 follow-up): the thrown path matches. The
+  // Policy decision of 2026-11-29 (hjtln.3 follow-up): the thrown path matches. The
   // remainder was already staged; the result now says so, so the dialog
   // shows the still-staged text and Close keeps the user in Edit Mode.
   it('a thrown failure keeps editing the same way a returned one does', async () => {

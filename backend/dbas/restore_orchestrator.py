@@ -73,7 +73,7 @@ the sync engine's config-only registry), but neither default registry carries
 one. PLUGINS are deliberately absent from both (ADR-012 D10).
 
 ----------------------------------------------------------------------------
-ABORT-ON-ANY-FAILED-KEY (PO decision 2026-08-03, enhancedchannelmanager-zt3kf)
+ABORT-ON-ANY-FAILED-KEY (policy decision of 2026-08-03, enhancedchannelmanager-zt3kf)
 ----------------------------------------------------------------------------
 
 The apply loop below aborts the WHOLE restore and rolls back on the FIRST
@@ -1030,7 +1030,7 @@ async def run_restore(
                 f"NOTE: {settings_cat.updated} applied setting(s) were NOT rolled back — "
                 "settings changes are not compensatable and remain applied."
             )
-        # zt3kf (PO decision 2026-08-03, rollback policy — see the module
+        # zt3kf (policy decision of 2026-08-03, rollback policy — see the module
         # docstring's ABORT-ON-ANY-FAILED-KEY section): when the category that
         # aborted the restore is SETTINGS and its failure is
         # DEPENDENCY_UNRESOLVED, the archive references a settings key the

@@ -804,8 +804,8 @@ class BulkSetProfileMembershipOp(BaseModel):
     """Enable or disable one channel in one channel profile.
 
     ``profileId`` is a real Dispatcharr id: Edit Mode has no staged-profile
-    concept (creating a profile stays immediate, per the PO's 2026-08-15
-    decision), so unlike a group id there is never a negative placeholder here.
+    concept (creating a profile stays immediate, per the policy decision of
+    2026-08-15), so unlike a group id there is never a negative placeholder here.
     ``channelId`` MAY be negative — that is the frontend's temp id for a channel
     created earlier in the same batch, resolved through ``tempIdMap`` — and the
     executor rejects one that never resolves rather than sending it upstream.
@@ -2309,7 +2309,7 @@ def _consolidate_operations(
     # so what it picks. Neither can be done without changing the outcome, so
     # the operations go through exactly as submitted, which IS the
     # consolidate=false plan. The absent start stays absent, and the executor
-    # finalises its journal rows from the read-back (PO decision on 0by9g,
+    # finalises its journal rows from the read-back (policy decision on 0by9g,
     # 2026-08-19). The ECM frontend always sends explicit starts, so only API
     # and MCP callers that omit one give up the optimisation.
     if any(

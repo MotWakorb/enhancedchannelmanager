@@ -329,7 +329,7 @@ def _build_metrics(registry: CollectorRegistry) -> Dict[str, Any]:
         # ``tag_group``, ``legacy_tag``, ``other``). Per-rule-id breakdown
         # is NOT a metric label (cardinality bomb — there is no upper
         # bound on user-created rules) — it goes in the sampled INFO log
-        # instead, per PO decision 6 (hybrid metric + log).
+        # instead, per policy decision 6 (hybrid metric + log).
         #
         # ``auto_creation_channels_created_total`` labels by
         # ``normalized`` ∈ {true, false, skipped} (three fixed values).
@@ -1066,7 +1066,7 @@ def _build_metrics(registry: CollectorRegistry) -> Dict[str, Any]:
         #   * ``unapplied`` — accept succeeded and ECM could NOT apply it
         #                   upstream, so the queue row deliberately stays
         #                   ``pending``, flagged and retryable (bead
-        #                   enhancedchannelmanager-i5ic0, PO decision
+        #                   enhancedchannelmanager-i5ic0, policy decision
         #                   2026-08-16). NOT a resolution: SLI-10b's
         #                   numerator is terminal-state transitions out of
         #                   the queue, and this makes none, so counting it
@@ -1638,7 +1638,7 @@ def reset_for_tests() -> None:
 #     is True AND matched_rule_ids is non-empty. Bug-hunting only cares
 #     about decisions that acted; "ran and did nothing" traffic is what
 #     the stride sampler keeps bounded.
-#   * PO decision (grooming 2026-04-22): deterministic every-N stride,
+#   * Policy decision (grooming 2026-04-22): deterministic every-N stride,
 #     not random sampling, so the same traffic produces the same log
 #     content across replays (helps canary failure forensics).
 #

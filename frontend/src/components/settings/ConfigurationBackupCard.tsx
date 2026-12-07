@@ -16,7 +16,7 @@ import { invalidateServerData } from '../../hooks/useServerDataInvalidation';
  * while the page's own "Which one do I need?" helper recommends the DBAS format
  * for disaster recovery.
  *
- * NAMED FOR WHAT IT PRODUCES, not for the action (PO decision D3 on the bead).
+ * NAMED FOR WHAT IT PRODUCES, not for the action (policy decision D3 on the bead).
  * After bead gi4zn the standard artifact is credential-redacted: no provider
  * credentials, no provider usernames, no ECM accounts, no journal history or
  * telemetry. Credential-redacted, NOT sanitised — free text the operator typed

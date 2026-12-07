@@ -1172,7 +1172,7 @@ const DroppableGroupHeader = memo(function DroppableGroupHeader({
               {/* Third probe entry point, and the only one that is Edit-Mode
                   ONLY: this whole menu is. Found by re-enumerating Edit Mode's
                   actions in fix round 2 rather than by the review, which named
-                  the per-channel and bulk probes. Same PO decision, same
+                  the per-channel and bulk probes. Same policy decision, same
                   affordance (bead enhancedchannelmanager-kz089). */}
               {canProbe && (
                 <ImmediateActionNote

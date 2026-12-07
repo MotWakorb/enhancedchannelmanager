@@ -505,7 +505,7 @@ describe('generatePrintHtml — empty-slot placeholders with per-group range (bd
       });
 
       it('skips integer gap-fill entirely for a float group (no placeholder rows)', () => {
-        // PO decision: a group with any float channel renders only its real
+        // Policy decision: a group with any float channel renders only its real
         // channels — the integer gaps (3, 4 between 2.1 and 5.1) are unused
         // major numbers, not "missing channels", so no placeholders appear.
         const rangeMap: GroupRangeMap = { 7: { from: 2.1, to: 5.1 } };

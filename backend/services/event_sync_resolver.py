@@ -56,7 +56,7 @@ to drift. Scoring itself lives one layer down in the pure matcher.
 
 **Pure module.** No Dispatcharr client, no DB, no engine imports — the
 caller fetches; this module only resolves. Master channels are identified
-by NAME only (PO decision: stateless recompute); the caller re-resolves
+by NAME only (policy decision: stateless recompute); the caller re-resolves
 channel IDs against Dispatcharr on every run.
 """
 from __future__ import annotations

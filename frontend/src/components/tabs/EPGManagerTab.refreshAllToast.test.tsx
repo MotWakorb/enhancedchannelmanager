@@ -1,7 +1,7 @@
 /**
  * EPG Manager "Refresh All" completion toast (bead enhancedchannelmanager-hmr0e).
  *
- * PO decision 2026-08-19: announce refresh-all completion through the
+ * Policy decision of 2026-08-19: announce refresh-all completion through the
  * EXISTING Toast, with a quantity, once per click. The refresh is async (the
  * click only triggers Dispatcharr's import; the tab polls source status every
  * 2s), so the toast must wait for real completion and must not fire on the

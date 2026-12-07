@@ -618,7 +618,7 @@ async def test_scenario_e_same_channel_three_clients_no_spillover(
     # proxy) and two of which (.51/.52) are direct — the DIRECT connections
     # are reconciled FIRST. So alice attributes to the top-ranked DIRECT
     # connection (.51, the lower-sorting unknown-bucket IP), and the .50 proxy
-    # carries the empty remainder (User #0). This is the PO-approved
+    # carries the empty remainder (User #0). This is the approved
     # "never drop the viewer" ordering: a single browser-direct viewer is not
     # suppressed in favour of the proxy. Anti-broadcast still holds — alice
     # lands on exactly ONE session, never all three (the bd-cat70 regression).

@@ -174,7 +174,7 @@ describe('EditModeExitDialog — a commit that did not fully apply (bd-udq1j)', 
     expect(screen.getByRole('alert').textContent).toMatch(/0 operations applied/);
   });
 
-  // Bead hjtln.3 (PO decision 2026-11-29): after a partial Apply that keeps
+  // Bead hjtln.3 (policy decision of 2026-11-29): after a partial Apply that keeps
   // Edit Mode open, the dialog says what is still staged and that Apply sends
   // only that, never that the failed operations were not retried.
   it('says the unapplied changes stay staged and a retry sends only them', () => {

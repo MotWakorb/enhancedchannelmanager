@@ -1541,7 +1541,7 @@
   /* Capped so the Edit Mode immediacy note WRAPS instead of laying itself out
      on one line and dragging the menu with it: measured at 535px against a
      180px natural width at the 1280px minimum viewport, and ~693px at 1600px
-     (bead enhancedchannelmanager-kz089 follow-up, PO decision 2026-08-16). The
+     (bead enhancedchannelmanager-kz089 follow-up, policy decision of 2026-08-16). The
      note keeps its full wording — being unmissable is its purpose — so the box
      is what gives. Pinned by e2e/edit-mode-immediacy-surfaces.spec.ts arm 3,
      which asserts the cap AND that the note answered it by wrapping rather
@@ -2152,7 +2152,7 @@
 /* Idle opacity is 0.75, not 0.5. This is an icon-only button with no adjacent
    label, so the glyph IS the affordance and WCAG 1.4.11's 3:1 non-text floor
    applies to it — see `docs/css_guidelines.md` -> "opacity de-emphasises the
-   group, not the ink". PO decision on bead `enhancedchannelmanager-dlavh`: raise
+   group, not the ink". Policy decision on bead `enhancedchannelmanager-dlavh`: raise
    the opacity rather than swap to a lighter ink token, so the de-emphasised
    intent survives while the control stays findable.
 
@@ -2285,7 +2285,7 @@
 /* `.modal-btn.cancel` and `.modal-btn.primary` are gone; `.modal-btn-secondary`
    and `.modal-btn-primary` in ModalBase.css own them now, and the 22 markup
    sites in this file and StreamsPane.tsx were migrated to that spelling
-   (bead enhancedchannelmanager-xhldy, PO decision 2 — see the variant-naming
+   (bead enhancedchannelmanager-xhldy, policy decision 2 — see the variant-naming
    note above `.modal-btn` in ModalBase.css).
    NOT render-neutral, deliberately — these buttons converge on the canonical
    treatment the app's other 108 modal buttons already use:
@@ -4661,7 +4661,7 @@
   /* Capped so the Edit Mode immediacy note WRAPS instead of laying itself out
      on one line and dragging the menu with it: measured at 535px against a
      180px natural width at the 1280px minimum viewport, and ~693px at 1600px
-     (bead enhancedchannelmanager-kz089 follow-up, PO decision 2026-08-16). The
+     (bead enhancedchannelmanager-kz089 follow-up, policy decision of 2026-08-16). The
      note keeps its full wording — being unmissable is its purpose — so the box
      is what gives. Pinned by e2e/edit-mode-immediacy-surfaces.spec.ts arm 3,
      which asserts the cap AND that the note answered it by wrapping rather

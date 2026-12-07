@@ -106,7 +106,7 @@ class TestPipeTransforms:
 
 
 # ----------------------------------------------------------------------------
-# Lookup pipe removal (bead enhancedchannelmanager-70u0r.1, PO decision D2)
+# Lookup pipe removal (bead enhancedchannelmanager-70u0r.1, policy decision D2)
 #
 # ``lookup:<table>`` was removed along with the lookup_tables feature. It is
 # now an ordinary unknown transform. These tests pin that: the engine raises,

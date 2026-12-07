@@ -213,7 +213,7 @@ class PendingMergeRecord(BaseModel):
     #: A row with ``status='pending'`` AND this set is a merge the operator
     #: accepted that ECM could not carry out — it stays in the queue, flagged,
     #: and retrying it is an ordinary accept (bead
-    #: ``enhancedchannelmanager-i5ic0``, PO decision 2026-08-16).
+    #: ``enhancedchannelmanager-i5ic0``, policy decision of 2026-08-16).
     unapplied_reason: Optional[str] = None
 
 
@@ -378,7 +378,7 @@ class AcceptOutcome(BaseModel):
     made against without a second round-trip to the journal.
 
     ``status`` describes the QUEUE ROW, and it is no longer always terminal
-    (PO decision 2026-08-16). ``'merged'`` when the merge was applied upstream
+    (policy decision of 2026-08-16). ``'merged'`` when the merge was applied upstream
     and the row left the queue; ``'pending'`` when ECM could not apply it, in
     which case the row STAYS in the queue carrying ``unapplied_reason``, stays
     counted by the queue badge, and stays retryable — a later accept on that
@@ -714,7 +714,7 @@ def _bump_metric(status: str) -> None:
     ``cancelled`` is reserved for the modal surface and never emitted from
     this router.
 
-    ``unapplied`` was added with the PO decision of 2026-08-16 (bead
+    ``unapplied`` was added with the policy decision of 2026-08-16 (bead
     ``enhancedchannelmanager-i5ic0``) and is REQUIRED by SLI-10b's own
     definition rather than being an extra dimension. ``docs/sre/slos.md``
     defines that SLI's numerator as "terminal-state transitions out of the
@@ -1400,7 +1400,7 @@ async def accept_pending_merge(
         # queue row must not go terminal for a merge Dispatcharr rejected; that
         # residual window is what the queued `stream_add` row below covers.
         #
-        # A MERGE ECM COULD NOT APPLY DOES NOT TRANSITION AT ALL (PO decision
+        # A MERGE ECM COULD NOT APPLY DOES NOT TRANSITION AT ALL (policy decision
         # 2026-08-16, bead …-i5ic0). The previous shape flipped the row to
         # `merged` and let it leave the queue carrying its reason — internally
         # consistent, but the reason then outlived the row where only an
