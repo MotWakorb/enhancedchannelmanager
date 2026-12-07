@@ -120,6 +120,17 @@ def test_current_xz_route_is_the_recipe_declared_archive_not_a_version_substitut
     }
 
 
+def test_current_libseccomp_route_is_the_recipe_declared_release_not_a_version_substitution(producer):
+    # Alpine distfiles v3.24 and edge carry only 2.6.0 and 2.6.1, so the URL
+    # is the APKBUILD source= URL and the digest is the aports a5e691a7
+    # sha512sums row.
+    route = producer.UPSTREAM_ROUTES[("libseccomp", "libseccomp-2.6.2.tar.gz")]
+    assert route == {
+        "sha512": "fffad60003ba2e098d0a3e7df6bf194eaf38fd597b0711c02c9c52e5263f680a1effbc34e11d9b200691b60784e911fc08c21f0b478f964cc185e8a1c86f9bd8",
+        "url": "https://github.com/seccomp/libseccomp/releases/download/v2.6.2/libseccomp-2.6.2.tar.gz",
+    }
+
+
 def test_wrong_source_bytes_never_try_an_alternate_url(producer, tmp_path, monkeypatch):
     calls = []
 
