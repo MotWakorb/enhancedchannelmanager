@@ -1658,6 +1658,32 @@ class ChannelPipelineEngine:
                     ),
                 }
 
+            # A retry of an incomplete rollback whose journal is gone (bead
+            # hjtln.19, review F5). The journal is the only record of the
+            # streams a merged run added; once the cleanup task has deleted
+            # it, the retry would fall back to the recorded stream lists,
+            # report nothing left and clear the record of what was. Refuse
+            # before any write and keep the record.
+            if not journal_changes["channels"] and self._stored_stream_leftovers_retryable(execution):
+                logger.warning(
+                    "[AUTO-CREATE-ENGINE] Refusing retry of execution %s: the "
+                    "journal its incomplete rollback needs has been deleted",
+                    execution_id,
+                )
+                return {
+                    "success": False,
+                    "execution_id": execution_id,
+                    "journal_purged": True,
+                    "rollback_incomplete": True,
+                    "error": (
+                        f"The journal entries execution {execution_id} needs to "
+                        f"retry its incomplete rollback have been deleted by the "
+                        f"cleanup task, so the streams it lists as not reverted "
+                        f"cannot be reverted automatically. Nothing was changed; "
+                        f"revert those streams by hand."
+                    ),
+                }
+
             # Rollback created entities (in reverse order). Every revert that
             # did not land is listed, and holds the run open for a retry
             # (bead hjtln.17).
@@ -8511,6 +8537,17 @@ class ChannelPipelineEngine:
         ) or any(
             item.get("reason") in cls._RETRYABLE_STREAM_REASONS
             for item in streams_not_restored
+        )
+
+    @classmethod
+    def _stored_stream_leftovers_retryable(cls, execution) -> bool:
+        """True when the run's recorded incomplete rollback lists a stream a
+        retry could still revert (bead hjtln.19, review F5)."""
+        left = execution.get_rollback_not_reverted()
+        return bool(left) and any(
+            item.get("reason") in cls._RETRYABLE_STREAM_REASONS
+            for item in left["streams_not_restored"]
+            if isinstance(item, dict)
         )
 
     @staticmethod

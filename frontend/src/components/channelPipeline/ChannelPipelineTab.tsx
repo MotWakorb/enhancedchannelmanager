@@ -239,11 +239,38 @@ const describeRollbackLeftovers = (response: RollbackResponse): string | null =>
 };
 
 /**
- * The action that retries an incomplete rollback of this run: the same
- * button the execution list offers for it.
+ * How an incomplete rollback of this run is retried (bead hjtln.19).
+ *
+ * - `rollback`: a run with no snapshot; the list's Rollback button.
+ * - `surgical`: a snapshot run whose record came from the journal-driven
+ *   surgical Event Sync revert (streams or entities, no failed channels).
+ *   The retry is the same confirmed `/rollback`, which removes only what the
+ *   run added; the snapshot restore would overwrite changes made since
+ *   (review F2). Offered as Retry rollback in the run details.
+ * - `restore`: any other snapshot run; the list's Undo this run, or Recover
+ *   from snapshot on a failed or abandoned run (review F6).
  */
-const rollbackRetryLabel = (execution: ChannelPipelineExecution) =>
-  execution.has_snapshot ? 'Undo this run' : 'Rollback';
+type RollbackRetry = { route: 'rollback' | 'surgical' | 'restore'; label: string };
+
+const rollbackRetry = (execution: ChannelPipelineExecution): RollbackRetry => {
+  if (!execution.has_snapshot) return { route: 'rollback', label: 'Rollback' };
+  const left = execution.rollback_not_reverted;
+  const fromJournal =
+    !!left &&
+    (left.failed_channels ?? []).length === 0 &&
+    (left.streams_not_restored ?? []).length + (left.entities_not_reverted ?? []).length > 0;
+  if (fromJournal) return { route: 'surgical', label: 'Retry rollback' };
+  return {
+    route: 'restore',
+    label:
+      execution.status === 'failed' || execution.status === 'abandoned'
+        ? 'Recover from snapshot'
+        : 'Undo this run',
+  };
+};
+
+/** Leftovers shown per incomplete rollback; the record keeps all (review F4). */
+const MAX_SHOWN_LEFTOVERS = 20;
 
 /**
  * What an incomplete rollback left, as the execution records it (bead
@@ -266,13 +293,28 @@ const describeIncompleteRollback = (
     count > 0
       ? `${count} change${count === 1 ? ' was' : 's were'} not reverted`
       : 'some changes were not reverted';
+  const retry = rollbackRetry(execution);
+  const how =
+    retry.route === 'surgical'
+      ? 'Retry it with Retry rollback in the run details.'
+      : `Run ${retry.label} again to retry.`;
+  // Show the first MAX_SHOWN_LEFTOVERS, in list order, and count the rest.
+  let room = MAX_SHOWN_LEFTOVERS;
+  const take = <T,>(items: T[]): T[] => {
+    const shown = items.slice(0, Math.max(room, 0));
+    room -= shown.length;
+    return shown;
+  };
+  const streams = take(left.streams_not_restored);
+  const entities = take(left.entities_not_reverted);
+  const failed = take(left.failed_channels);
+  const hidden = count - streams.length - entities.length - failed.length;
+  const parts = rollbackLeftoverParts(streams, entities, failed);
+  if (hidden > 0) parts.push(`And ${hidden} more not shown.`);
   return {
     headline:
-      `Rollback incomplete: ${what}, so the run was not marked rolled back. ` +
-      `Run ${rollbackRetryLabel(execution)} again to retry.`,
-    parts: rollbackLeftoverParts(
-      left.streams_not_restored, left.entities_not_reverted, left.failed_channels,
-    ),
+      `Rollback incomplete: ${what}, so the run was not marked rolled back. ${how}`,
+    parts,
   };
 };
 
@@ -1124,7 +1166,9 @@ export function ChannelPipelineTab({ userTimezone = '' }: ChannelPipelineTabProp
   const handleConfirmRollback = useCallback(async () => {
     if (showRollbackConfirm) {
       try {
-        const response = await rollback(showRollbackConfirm.id);
+        // A snapshot run reaches this dialog only to retry an incomplete
+        // surgical revert, which needs the confirmed /rollback (hjtln.19).
+        const response = await rollback(showRollbackConfirm.id, Boolean(showRollbackConfirm.has_snapshot));
         setShowRollbackConfirm(null);
         // Bead wbqlf review W1: name every channel number the rollback left
         // as found, so nobody assumes the old number came back.
@@ -2292,6 +2336,9 @@ export function ChannelPipelineTab({ userTimezone = '' }: ChannelPipelineTabProp
       {showRollbackConfirm && (
         <RollbackConfirmDialog
           execution={showRollbackConfirm}
+          // A snapshot run reaches Rollback only to retry an incomplete
+          // surgical revert (bead hjtln.19, review F2).
+          surgicalRetry={Boolean(showRollbackConfirm.has_snapshot)}
           onCancel={() => setShowRollbackConfirm(null)}
           onConfirm={handleConfirmRollback}
         />
@@ -2517,6 +2564,7 @@ export function ChannelPipelineTab({ userTimezone = '' }: ChannelPipelineTabProp
                 // hjtln.19: what the last rollback left, and the retry. The
                 // retry opens the same confirmation as the list's button.
                 const { headline, parts } = describeIncompleteRollback(details);
+                const retry = rollbackRetry(details);
                 const canRetry =
                   details.mode === 'execute' &&
                   (details.has_snapshot
@@ -2542,7 +2590,10 @@ export function ChannelPipelineTab({ userTimezone = '' }: ChannelPipelineTabProp
                         className="btn-secondary"
                         onClick={() => {
                           setShowExecutionDetails(null);
-                          if (details.has_snapshot) handleRevertClick(details);
+                          // The surgical retry goes through the Rollback
+                          // confirmation (review F2), the rest through the
+                          // list's own button.
+                          if (retry.route === 'restore') handleRevertClick(details);
                           else handleRollbackClick(details);
                         }}
                       >

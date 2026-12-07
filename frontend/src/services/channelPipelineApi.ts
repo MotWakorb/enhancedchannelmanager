@@ -352,8 +352,14 @@ export async function getExecutionDetails(
  *     progress (bead hjtln.20), or the run is still running (bead hjtln.22).
  *     In the last two cases nothing was changed.
  */
-export async function rollbackChannelPipelineExecution(id: number): Promise<RollbackResponse> {
-  return fetchJson<RollbackResponse>(`${API_BASE}/channel-pipeline/executions/${id}/rollback`, {
+export async function rollbackChannelPipelineExecution(
+  id: number,
+  confirm = false,
+): Promise<RollbackResponse> {
+  // `confirm` acknowledges a run with a pre-run snapshot. The UI sends it only
+  // to retry an incomplete surgical Event Sync revert (bead hjtln.19).
+  const query = confirm ? '?confirm=true' : '';
+  return fetchJson<RollbackResponse>(`${API_BASE}/channel-pipeline/executions/${id}/rollback${query}`, {
     method: 'POST',
   });
 }

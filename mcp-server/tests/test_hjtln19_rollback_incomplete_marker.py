@@ -69,3 +69,27 @@ async def test_a_snapshot_run_asks_for_a_confirmed_retry_and_names_failed_channe
     assert "ROLLBACK INCOMPLETE" in text
     assert "run rollback_channel_pipeline with confirm=true again" in text
     assert "channel ch-3 (#3) not restored: Dispatcharr returned HTTP 502" in text
+
+
+@pytest.mark.asyncio
+async def test_a_long_leftover_list_is_capped_with_a_count_of_the_rest():
+    many = {
+        **FLAGGED,
+        "rollback_not_reverted": {
+            "streams_not_restored": [
+                {"channelId": 3, "channelName": "ch-3", "streamId": 100 + i,
+                 "reason": "remove_failed"}
+                for i in range(25)
+            ],
+            "entities_not_reverted": [],
+            "failed_channels": [],
+        },
+    }
+
+    text = await _list([many])
+
+    assert "25 change(s) not reverted" in text
+    assert text.count("still on ch-3") == 20
+    assert "stream 119 still on ch-3" in text
+    assert "stream 120 still on ch-3" not in text
+    assert "... and 5 more" in text

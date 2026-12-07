@@ -66,7 +66,7 @@ export interface UseChannelPipelineExecutionResult {
   /** Run the pipeline */
   runPipeline: (options?: { dryRun?: boolean; ruleIds?: number[]; selected?: boolean; previewTrigger?: 'm3u_refresh' }) => Promise<RunPipelineResponse | undefined>;
   /** Rollback an execution */
-  rollback: (id: number) => Promise<RollbackResponse | undefined>;
+  rollback: (id: number, confirm?: boolean) => Promise<RollbackResponse | undefined>;
   /** Get the most recent execution */
   getLatestExecution: () => ChannelPipelineExecution | undefined;
   /** Get executions filtered by status */
@@ -249,10 +249,10 @@ export function useChannelPipelineExecution(
     }
   }, [fetchExecutions, pollExecutionUntilTerminal]);
 
-  const rollback = useCallback(async (id: number): Promise<RollbackResponse | undefined> => {
+  const rollback = useCallback(async (id: number, confirm = false): Promise<RollbackResponse | undefined> => {
     setError(null);
     try {
-      const response = await api.rollbackChannelPipelineExecution(id);
+      const response = await api.rollbackChannelPipelineExecution(id, confirm);
       // Refresh executions to update status
       await fetchExecutions();
       return response;

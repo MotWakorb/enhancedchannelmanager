@@ -154,6 +154,14 @@ class CleanupTask(TaskScheduler):
         self.event_sync_review_retention_days: int = 0
         self.vacuum_db: bool = True
 
+    @staticmethod
+    def _reverts_in_progress() -> list[int]:
+        """Executions whose rollback or snapshot restore is in flight
+        (bead hjtln.19, review F3). The claim set lives in this process."""
+        from channel_pipeline_engine import _REVERTS_IN_PROGRESS
+
+        return sorted(_REVERTS_IN_PROGRESS)
+
     def get_config(self) -> dict:
         """Get cleanup task configuration."""
         return {
@@ -319,12 +327,19 @@ class CleanupTask(TaskScheduler):
                 auto_creation_blob_cutoff = datetime.utcnow() - timedelta(
                     days=self.auto_creation_blob_days
                 )
+                # Bead hjtln.19, review F3: a run whose rollback or snapshot
+                # restore is in flight in this process is not flagged yet,
+                # but that revert needs its saved changes and snapshot.
+                # Skip it in both prunes; a later pass takes it if the
+                # revert finished.
+                reverting_ids = self._reverts_in_progress()
 
                 try:
                     result = session.execute(
                         update(ChannelPipelineExecution)
                         .where(ChannelPipelineExecution.started_at < auto_creation_blob_cutoff)
                         .where(ChannelPipelineExecution.rollback_incomplete.is_(False))
+                        .where(ChannelPipelineExecution.id.notin_(reverting_ids))
                         .where(
                             ChannelPipelineExecution.execution_log.isnot(None)
                             | ChannelPipelineExecution.dry_run_results.isnot(None)
@@ -507,7 +522,12 @@ class CleanupTask(TaskScheduler):
                     held_open = select(ChannelPipelineExecution.id).where(
                         ChannelPipelineExecution.rollback_incomplete.is_(True)
                     )
-                    prunable = ChannelPipelineSnapshot.execution_id.notin_(held_open)
+                    prunable = (
+                        ChannelPipelineSnapshot.execution_id.notin_(held_open)
+                        & ChannelPipelineSnapshot.execution_id.notin_(
+                            self._reverts_in_progress()
+                        )
+                    )
                     snapshot_cutoff = datetime.utcnow() - timedelta(days=snapshot_days)
                     aged = session.query(ChannelPipelineSnapshot).filter(
                         ChannelPipelineSnapshot.snapshot_time < snapshot_cutoff,

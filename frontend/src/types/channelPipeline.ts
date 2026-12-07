@@ -490,7 +490,8 @@ export interface ChannelPipelineExecution {
   /**
    * True while the last rollback or snapshot restore of this run left a
    * change a retry can still revert, so the run was not marked rolled back
-   * (bead hjtln.19). The status stays `completed` / `completed_with_errors`.
+   * (bead hjtln.19). The status stays what it was (`completed`,
+   * `completed_with_errors`, `capped`, `failed` or `abandoned`).
    */
   rollback_incomplete?: boolean;
   /** What that rollback left; null when `rollback_incomplete` is false. */

@@ -24,9 +24,10 @@ from unittest.mock import patch
 import pytest
 from sqlalchemy.orm import sessionmaker
 
+import channel_pipeline_engine
 import journal
 from channel_pipeline_engine import ChannelPipelineEngine
-from models import ChannelPipelineExecution, ChannelPipelineSnapshot
+from models import ChannelPipelineExecution, ChannelPipelineSnapshot, JournalEntry
 from tasks.cleanup import CleanupTask
 from tests.unit.test_hjtln9_planned_rollback_readds_removed_streams import (  # noqa: F401 - db is a fixture
     CHANNEL, FakeDispatcharr, _commit_planned_run, _merge_entity, _status, db,
@@ -209,6 +210,71 @@ class TestJournalDrivenRollback:
         assert _flag(db, execution_id) == before
 
 
+    @pytest.mark.asyncio
+    async def test_a_retry_replaces_the_stream_list_it_no_longer_reports(self, db):
+        # Review F1: attempt 1 fails the stream write and the delete of the
+        # created channel; attempt 2 lands the streams but not the delete.
+        # The stored streams must be replaced by attempt 2's (none), not
+        # carried over or appended to.
+        execution_id = _commit_planned_run(
+            db, writes=[[10, 40]], before_streams=[10, 20, 30],
+            modified_entities=_merge_entity([10, 20, 30]),
+            created_entities=[{"type": "channel", "id": 900, "name": "New"}],
+        )
+        client = FakeDispatcharr({CHANNEL: [10, 40], 900: []}, existing_streams={10, 20, 30, 40})
+        client.update_channel.side_effect = _fail_first(client._update, 1, BAD_GATEWAY)
+        client.delete_channel.side_effect = _fail_first(client._delete, 2, BAD_GATEWAY)
+        engine = ChannelPipelineEngine(client)
+
+        first = await engine.rollback_execution(execution_id)
+        assert len(_flag(db, execution_id)[1]["streams_not_restored"]) == 3
+        assert first["retryable"] is True
+
+        second = await engine.rollback_execution(execution_id)
+
+        flagged, left = _flag(db, execution_id)
+        assert flagged is True
+        assert second["streams_not_restored"] == []
+        assert left["streams_not_restored"] == []
+        assert [e["entityId"] for e in left["entities_not_reverted"]] == [900]
+        assert left == _left(second)
+
+    @pytest.mark.asyncio
+    async def test_a_retry_after_the_journal_was_purged_keeps_the_flag(self, db):
+        # Review F5: the journal is the only record of the streams a merged
+        # run added. Once the cleanup task has deleted it, a retry would fall
+        # back to the recorded stream lists, find nothing left to report and
+        # clear the record of what was left. It refuses instead.
+        execution_id = _commit_planned_run(
+            db, writes=[[10, 40]], before_streams=[10, 20, 30],
+            modified_entities=_merge_entity([10, 20, 30]),
+        )
+        client = FakeDispatcharr({CHANNEL: [10, 40]}, existing_streams={10, 20, 30, 40})
+        client.update_channel.side_effect = _fail_first(client._update, 1, BAD_GATEWAY)
+        engine = ChannelPipelineEngine(client)
+        await engine.rollback_execution(execution_id)
+        before = _flag(db, execution_id)
+        assert before[0] is True
+        session = db()
+        try:
+            session.query(JournalEntry).filter(
+                JournalEntry.batch_id == str(execution_id)
+            ).delete(synchronize_session=False)
+            session.commit()
+        finally:
+            session.close()
+        writes = client.update_channel.await_count
+
+        retry = await engine.rollback_execution(execution_id)
+
+        assert retry["success"] is False
+        assert retry["journal_purged"] is True
+        assert "journal" in retry["error"].lower()
+        assert _flag(db, execution_id) == before
+        assert _status(db, execution_id) == "completed"
+        assert client.update_channel.await_count == writes
+
+
 # ---------------------------------------------------------------------------
 # Surgical event_sync revert (snapshot present, journal covers the run)
 # ---------------------------------------------------------------------------
@@ -254,6 +320,53 @@ class TestSurgicalEventSyncRevert:
         assert second["success"] is True
         assert _flag(db, execution_id) == (False, None)
         assert _status(db, execution_id) == "rolled_back"
+
+
+    @pytest.mark.asyncio
+    async def test_a_partial_retry_replaces_the_stream_list(self, db):
+        # Review F1: two channels; attempt 1 fails both unmerges, attempt 2
+        # fails only channel 5. The stored list is attempt 2's.
+        execution_id = _record_run(
+            db,
+            modified=[
+                {"type": "channel", "id": 3, "name": "ch-3", "previous": {"streams": [10]}},
+                {"type": "channel", "id": 5, "name": "ch-5", "previous": {"streams": [11]}},
+            ],
+            snapshot_channels=[
+                {"id": 3, "name": "ch-3", "stream_ids": [10]},
+                {"id": 5, "name": "ch-5", "stream_ids": [11]},
+            ],
+        )
+        for cid, before, after in ((3, [10], [10, 40]), (5, [11], [11, 41])):
+            assert journal.log_entry(
+                category="event_sync", action_type="merge_stream", entity_name=f"ch-{cid}",
+                description="attach", entity_id=cid,
+                before_value={"stream_ids": before}, after_value={"stream_ids": after},
+                batch_id=str(execution_id),
+            )
+        client = FakeDispatcharr({3: [10, 40], 5: [11, 41]}, existing_streams={10, 11, 40, 41})
+        failing = {3, 5}
+
+        async def update(cid, payload):
+            if cid in failing:
+                raise BAD_GATEWAY
+            return await client._update(cid, payload)
+
+        client.update_channel.side_effect = update
+        engine = ChannelPipelineEngine(client)
+
+        first = await engine.rollback_execution(execution_id, confirm=True)
+        assert first["surgical_unmerge"] is True
+        assert sorted(r["streamId"] for r in _flag(db, execution_id)[1]["streams_not_restored"]) == [40, 41]
+
+        failing.discard(3)
+        second = await engine.rollback_execution(execution_id, confirm=True)
+
+        flagged, left = _flag(db, execution_id)
+        assert flagged is True
+        assert [(r["channelId"], r["streamId"]) for r in left["streams_not_restored"]] == [(5, 41)]
+        assert left == _left(second)
+        assert client.channels[3] == [10]
 
 
 # ---------------------------------------------------------------------------
@@ -468,3 +581,34 @@ class TestRetentionSkipsFlaggedRuns:
         check.close()
         # Kept: the flagged one, plus the newest two of the rest.
         assert survivors == {flagged_snap, *newer}
+
+    @pytest.mark.asyncio
+    async def test_a_run_being_rolled_back_is_not_purged_meanwhile(self, test_engine):
+        # Review F3: a run just past the blob age whose first rollback is
+        # waiting on Dispatcharr is not flagged yet. The purge and the
+        # snapshot prune skip it while the rollback holds its claim, so the
+        # rollback cannot flag a run whose saved changes are gone.
+        factory = sessionmaker(bind=test_engine, expire_on_commit=False)
+        session = factory()
+        run_id = _old_run(session, flagged=False)
+        snap_id = _snapshot(session, run_id, age_days=40)
+
+        channel_pipeline_engine._REVERTS_IN_PROGRESS.add(run_id)
+        try:
+            result = await _cleanup(factory())
+        finally:
+            channel_pipeline_engine._REVERTS_IN_PROGRESS.discard(run_id)
+
+        assert result.details["deleted"]["auto_creation_blobs_pruned"] == 0
+        check = factory()
+        assert check.get(ChannelPipelineExecution, run_id).created_entities is not None
+        assert check.get(ChannelPipelineSnapshot, snap_id) is not None
+        check.close()
+
+        again = await _cleanup(factory())
+
+        assert again.details["deleted"]["auto_creation_blobs_pruned"] == 1
+        check = factory()
+        assert check.get(ChannelPipelineExecution, run_id).created_entities is None
+        assert check.get(ChannelPipelineSnapshot, snap_id) is None
+        check.close()

@@ -1680,6 +1680,9 @@ def register(mcp: FastMCP):
             allow_manual_channel_merge=allow_manual_channel_merge,
         )
 
+    #: Lines listed per incomplete rollback (bead hjtln.19, review F4).
+    _MAX_LEFTOVER_LINES = 20
+
     def _rollback_leftover_lines(left) -> list[str]:
         """One line per change an incomplete rollback left (bead hjtln.19)."""
         if not isinstance(left, dict):
@@ -1718,8 +1721,9 @@ def register(mcp: FastMCP):
 
         A run whose last rollback did not finish also carries
         ``[ROLLBACK INCOMPLETE ...]``, followed by one indented line per change
-        that was not reverted. Its status is still completed (or
-        completed_with_errors); run the rollback again to finish it.
+        that was not reverted (the first 20, then a count). Its status is
+        unchanged (completed, completed_with_errors, capped, failed or
+        abandoned); run the rollback again to finish it.
 
         Args:
             limit: Number of executions to return (default 10)
@@ -1762,7 +1766,15 @@ def register(mcp: FastMCP):
                 lines.append(
                     f"  #{eid}: {status} — {channels} channels{dry} {snap}{incomplete} ({created})"
                 )
-                lines.extend(f"      - {line}" for line in left_lines)
+                # Review F4: the record is complete; the listing shows the
+                # first _MAX_LEFTOVER_LINES of it.
+                shown = left_lines[:_MAX_LEFTOVER_LINES]
+                lines.extend(f"      - {line}" for line in shown)
+                if len(left_lines) > len(shown):
+                    lines.append(
+                        f"      - ... and {len(left_lines) - len(shown)} more "
+                        f"(see GET /api/channel-pipeline/executions/{eid})"
+                    )
 
             return "\n".join(lines)
         except Exception as e:
