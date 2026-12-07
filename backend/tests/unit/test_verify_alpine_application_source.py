@@ -108,7 +108,7 @@ def test_real_recorded_application_map_retains_date_and_container_adaptations(
     manifest = verifier.load_manifest(
         ROOT / "docker/alpine-native/application-source.json"
     )
-    assert len(manifest["files"]) == 1205
+    assert len(manifest["files"]) == 1206
     assert (
         manifest["baseline_application_commit"]
         == "06cc4bf5a1b9eb1f6ef29f617513d237cda2f531"
@@ -418,6 +418,72 @@ POOL_HEAL_ROLLBACK_WARN_CHANGED_FILES = frozenset(
 )
 
 
+TIE_SETTING_BUILD_CACHE_ADDED_FILES = frozenset(
+    {
+        "frontend/src/components/tabs/SettingsTab.tieOrder.test.tsx",
+    }
+)
+
+TIE_SETTING_BUILD_CACHE_CHANGED_FILES = frozenset(
+    {
+        *VERSION_TOUCHPOINTS,
+        "backend/channel_pipeline_engine.py",
+        "backend/config.py",
+        "backend/routers/settings.py",
+        "backend/routers/stream_stats.py",
+        "backend/smart_sort_evaluator.py",
+        "backend/stream_prober.py",
+        "frontend/src/components/tabs/SettingsTab.tsx",
+        "frontend/src/services/api.ts",
+        "mcp-server/tools/stats.py",
+    }
+)
+
+
+def _before_tie_setting_build_cache(manifest):
+    key = "tie_setting_build_cache_update"
+    update = manifest[key]
+    assert update["base_commit"] == "4a7256d41467006913f254e6960a61851d4b7088"
+    assert update["beads"] == [
+        "enhancedchannelmanager-ghevq",
+        "enhancedchannelmanager-34vey",
+    ]
+    assert update["version"] == "0.18.2-0178"
+    assert update["previous_manifest_sha256"] == (
+        "12d65524e51d0a74932fc64372d2ed66f6717aa654cdff2e14c0a0c79d1ba4ca"
+    )
+    assert set(update["added_files"]) == TIE_SETTING_BUILD_CACHE_ADDED_FILES
+    assert set(update["changed_files"]) == TIE_SETTING_BUILD_CACHE_CHANGED_FILES
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        if row["path"] in update["added_files"]:
+            continue
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1205
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_tie_setting_build_cache_update_preserves_exact_prior_manifest(verifier):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_tie_setting_build_cache(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert (
+        result["tie_setting_build_cache_update"]
+        == manifest["tie_setting_build_cache_update"]
+    )
+
+
 LOOP_TEST_EPG_HELP_ADDED_FILES = frozenset(
     {
         "mcp-server/tests/test_p58el_assign_epg_help.py",
@@ -433,6 +499,7 @@ LOOP_TEST_EPG_HELP_CHANGED_FILES = frozenset(
 
 
 def _before_loop_test_epg_help(manifest):
+    manifest = _before_tie_setting_build_cache(manifest)
     key = "loop_test_epg_help_update"
     update = manifest[key]
     assert update["base_commit"] == "b546aeb5efea934c87ae6ca631e4ccc9e7a7600f"

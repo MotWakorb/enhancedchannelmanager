@@ -681,7 +681,7 @@
     {
       "executable": false,
       "path": "backend/channel_pipeline_engine.py",
-      "sha256": "af6fc5933c68777625cb13f59a1ab9a81c0b7abbd22e8a9b7cfbcfcef8e3739e",
+      "sha256": "7234c260df1d1a1bb7c57403c73ffa0e6bd43767ab3b8e88f1def17f9eede92d",
       "type": "file"
     },
     {
@@ -795,7 +795,7 @@
     {
       "executable": false,
       "path": "backend/config.py",
-      "sha256": "18fd7892f2612d6124ea6ee8ae1278e989d5c7a3fcf52e096dc7d98be146d6b6",
+      "sha256": "34449a160bd6338a0568646e5fc3bd5aefea83f0ac171e682c4bec36c351647e",
       "type": "file"
     },
     {
@@ -1092,7 +1092,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "d7206e7aa8f221f669fc577b091666979b0df171200529d84e6c041062612da5",
+      "sha256": "7ca4b10d1662e65a25cb496c3c28c6af67ae55efe4b4b205156fa3a80b8c0efa",
       "type": "file"
     },
     {
@@ -1248,7 +1248,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "338030cf904c92af4ad81ae6b109b51a9e293a15533713b1833599fd76e0f233",
+      "sha256": "41aed99428880590b474593d26b73943327c076f8557257ab1dcaa02c88a7a83",
       "type": "file"
     },
     {
@@ -1380,7 +1380,7 @@
     {
       "executable": false,
       "path": "backend/routers/settings.py",
-      "sha256": "c01684f6f40646cbbbef8d3697b3481d5747997620964b99fb581fb6c3fddb3f",
+      "sha256": "4bcb5626802198296568051d3dbe83774080655811f985cfd31705497d101d38",
       "type": "file"
     },
     {
@@ -1398,7 +1398,7 @@
     {
       "executable": false,
       "path": "backend/routers/stream_stats.py",
-      "sha256": "908e81e0bfb41185abc06c8a6bbaee6408ae210973999f101c2b626282a6e52e",
+      "sha256": "3e3bce910e83a613b44901f7efafa53704d35d015ae8c4e9895a6b2dddbd026c",
       "type": "file"
     },
     {
@@ -1644,7 +1644,7 @@
     {
       "executable": false,
       "path": "backend/smart_sort_evaluator.py",
-      "sha256": "f773f6a4c8437f75374d2e7890bc8afc4a4d0233b22c79d898fca6bbccfc5573",
+      "sha256": "c5b03ec1770c46c15954bc72efb12da8ac607f37e89fe994b5b31b954a7cd2ef",
       "type": "file"
     },
     {
@@ -1656,7 +1656,7 @@
     {
       "executable": false,
       "path": "backend/stream_prober.py",
-      "sha256": "24bdab63a694f94a75ccae30681008f63bc1b90bc621583927e093576cf8e9d3",
+      "sha256": "7a896d2346f0646a5949d5c5a12141aa22e6ceabe880babe7907f0c48eab5b87",
       "type": "file"
     },
     {
@@ -1962,7 +1962,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "1d8c6d783d2ce520e4f53974dd04d1f4d67716548c29fbfee95d83baf882f81b",
+      "sha256": "cb49e91246e9601aa8622b3f696e2b603f99d9fc37ccbed2c018d9fc819b99bf",
       "type": "file"
     },
     {
@@ -5207,6 +5207,12 @@
     },
     {
       "executable": false,
+      "path": "frontend/src/components/tabs/SettingsTab.tieOrder.test.tsx",
+      "sha256": "7924c21ce91ffc76c441c1d18e74c40451c6729ef70a7b288864ff6541367222",
+      "type": "file"
+    },
+    {
+      "executable": false,
       "path": "frontend/src/components/tabs/SettingsTab.timezoneControl.test.tsx",
       "sha256": "002b5ee28749beb382d3e9521e381ee688c66bd53d9f8e0a0dc22a7763f28471",
       "type": "file"
@@ -5226,7 +5232,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/tabs/SettingsTab.tsx",
-      "sha256": "362ed7428eaab0d24c60216d54edbac5a84a6813c2fde16fa41fd7bd9f278ebe",
+      "sha256": "7e1ec90070bacd9d59a4c2aba2eacf95e4cf220c27a22ea068bc9d07ed7dde1c",
       "type": "file"
     },
     {
@@ -5868,7 +5874,7 @@
     {
       "executable": false,
       "path": "frontend/src/services/api.ts",
-      "sha256": "12df65eb49eb44ef611c779313d35258745bad466808643cf9b12af1274a079b",
+      "sha256": "3f5a411d0f577cac458dbe22e5cc8a18c7ca7563f39aa54d63b180abf512dc94",
       "type": "file"
     },
     {
@@ -7298,7 +7304,7 @@
     {
       "executable": false,
       "path": "mcp-server/tools/stats.py",
-      "sha256": "061eed03857ce3986e1fcde7b6cb660cbc48d6cbb0cda189ccf61ca3aa21a449",
+      "sha256": "330fd91e2a01adf1af74f6eafe07d6f20d331bdcb4c26a54551c88a0f746ec5d",
       "type": "file"
     },
     {
@@ -10124,5 +10130,32 @@
     "previous_manifest_sha256": "836931f4a51e56e2935715ee1773e0c3ad09967491f4f483b082261f38872e9e",
     "scope": "A flaky CI test now measures event-loop responsiveness deterministically (test-only). The Channel Pipeline MCP help and user guide say assign_epg's epg_id is an EPG source id. No migration. Changed and added inventoried files are listed explicitly; backend/tests is not inventoried. The image build fetches libseccomp 2.6.2's original source from its pinned upstream release while Alpine's distfiles mirror lacks it.",
     "version": "0.18.2-0177"
+  },
+  "tie_setting_build_cache_update": {
+    "added_files": [
+      "frontend/src/components/tabs/SettingsTab.tieOrder.test.tsx"
+    ],
+    "base_commit": "4a7256d41467006913f254e6960a61851d4b7088",
+    "beads": [
+      "enhancedchannelmanager-ghevq",
+      "enhancedchannelmanager-34vey"
+    ],
+    "changed_files": {
+      "backend/channel_pipeline_engine.py": "af6fc5933c68777625cb13f59a1ab9a81c0b7abbd22e8a9b7cfbcfcef8e3739e",
+      "backend/config.py": "18fd7892f2612d6124ea6ee8ae1278e989d5c7a3fcf52e096dc7d98be146d6b6",
+      "backend/main.py": "d7206e7aa8f221f669fc577b091666979b0df171200529d84e6c041062612da5",
+      "backend/routers/backup.py": "338030cf904c92af4ad81ae6b109b51a9e293a15533713b1833599fd76e0f233",
+      "backend/routers/settings.py": "c01684f6f40646cbbbef8d3697b3481d5747997620964b99fb581fb6c3fddb3f",
+      "backend/routers/stream_stats.py": "908e81e0bfb41185abc06c8a6bbaee6408ae210973999f101c2b626282a6e52e",
+      "backend/smart_sort_evaluator.py": "f773f6a4c8437f75374d2e7890bc8afc4a4d0233b22c79d898fca6bbccfc5573",
+      "backend/stream_prober.py": "24bdab63a694f94a75ccae30681008f63bc1b90bc621583927e093576cf8e9d3",
+      "frontend/package.json": "1d8c6d783d2ce520e4f53974dd04d1f4d67716548c29fbfee95d83baf882f81b",
+      "frontend/src/components/tabs/SettingsTab.tsx": "362ed7428eaab0d24c60216d54edbac5a84a6813c2fde16fa41fd7bd9f278ebe",
+      "frontend/src/services/api.ts": "12df65eb49eb44ef611c779313d35258745bad466808643cf9b12af1274a079b",
+      "mcp-server/tools/stats.py": "061eed03857ce3986e1fcde7b6cb660cbc48d6cbb0cda189ccf61ca3aa21a449"
+    },
+    "previous_manifest_sha256": "12d65524e51d0a74932fc64372d2ed66f6717aa654cdff2e14c0a0c79d1ba4ca",
+    "scope": "A new Smart Sort setting, \"When streams tie\", chooses between keeping the current channel order (the default) and sorting tied streams by stream ID; it applies everywhere Smart Sort runs. Image builds only write the BuildKit cache on dev pushes, in mode=min, and a lost cache entry no longer fails a completed build. No migration. Changed and added inventoried files are listed explicitly; backend/tests is not inventoried.",
+    "version": "0.18.2-0178"
   }
 }
