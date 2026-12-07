@@ -287,12 +287,18 @@ def register(mcp: FastMCP):
         needs to find the linked entry. Completes the
         match -> link -> set-logo workflow without dropping to the UI.
 
+        Link by ``tvg_id``. ``match_channels_epg`` does not print EPG data row
+        ids, and a row id can stop existing when an EPG source is refreshed or
+        re-added, while a tvg_id is looked up fresh at link time.
+
         Args:
             channel_id: The channel to link.
-            tvg_id: The chosen candidate's tvg_id (resolved server-side to its
-                EPG data row). Either tvg_id or epg_data_id is required.
-            epg_data_id: The EPG data row id directly (preferred when known —
-                e.g. a candidate's "epg_id"). Wins over tvg_id if both given.
+            tvg_id: The chosen candidate's tvg_id, as printed by
+                ``match_channels_epg`` (resolved server-side to its current EPG
+                data row). Either tvg_id or epg_data_id is required.
+            epg_data_id: A Dispatcharr EPG data row id you already hold, such
+                as the "EPG row id" from ``audit_epg_duplicates``. Wins over
+                tvg_id if both are given.
         """
         if tvg_id is None and epg_data_id is None:
             return "Provide either tvg_id or epg_data_id to link."
@@ -319,7 +325,15 @@ def register(mcp: FastMCP):
             )
         except Exception as e:
             logger.error("[MCP] link_channel_epg failed: %s", e)
-            return f"Error linking channel {channel_id} to EPG: {e}"
+            message = f"Error linking channel {channel_id} to EPG: {e}"
+            err = str(e).lower()
+            if epg_data_id is not None and ("invalid pk" in err or "does not exist" in err):
+                message += (
+                    f"\nEPG data id {epg_data_id} does not exist in Dispatcharr; "
+                    "it may be out of date after an EPG source refresh. Run "
+                    "match_channels_epg again and link by the candidate's tvg_id."
+                )
+            return message
 
     @mcp.tool()
     async def create_epg_source(

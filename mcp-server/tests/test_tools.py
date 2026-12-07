@@ -2272,6 +2272,109 @@ class TestLinkChannelEpg:
         assert "Error" in text
         assert "404" in text
 
+    # -- enhancedchannelmanager-62rgr ------------------------------------
+    # The docstring told callers to pass a match candidate's "epg_id" as
+    # epg_data_id, but match_channels_epg never prints epg_id: it prints
+    # tvg_id, name and confidence. A caller following the docstring had no
+    # real source for the number and the link failed with "Invalid pk".
+
+    @pytest.mark.asyncio
+    async def test_docstring_only_names_fields_match_output_shows(self):
+        """Every candidate field the link docstring recommends is in match output."""
+        from tools.epg import register
+        from mcp.server.fastmcp import FastMCP
+
+        mcp = FastMCP("test")
+        register(mcp)
+
+        mock_client = AsyncMock()
+        mock_client.call_endpoint.return_value = {
+            "exact": [],
+            "multiple": [{
+                "channel_id": 12364,
+                "channel_name": "Flo Racing 03",
+                "matches": [
+                    {"epg_id": 11410, "epg_name": "ESPN", "tvg_id": "ESPN.us",
+                     "epg_source": 1, "confidence": 91.0},
+                    {"epg_id": 11411, "epg_name": "ESPN2", "tvg_id": "ESPN2.us",
+                     "epg_source": 1, "confidence": 88.0},
+                ],
+            }],
+            "none": [],
+            "summary": {"total_channels": 1, "exact_count": 0,
+                        "multiple_count": 1, "none_count": 0},
+        }
+        with patch("tools.epg.get_ecm_client", return_value=mock_client):
+            match_text = (await mcp.call_tool("match_channels_epg", {}))[0][0].text
+
+        tools = {t.name: t for t in await mcp.list_tools()}
+        doc = tools["link_channel_epg"].description
+
+        # The candidate handle the docstring recommends must be visible.
+        assert "ESPN.us" in match_text
+        assert "tvg_id" in doc
+        # match output hides the EPG data row id, so the docstring must not
+        # send callers to a candidate's epg_id for it.
+        assert "11410" not in match_text
+        assert 'candidate\'s "epg_id"' not in doc
+        assert "candidate's epg_id" not in doc
+
+    @pytest.mark.asyncio
+    async def test_unknown_epg_data_id_error_points_to_tvg_id(self):
+        """An 'Invalid pk' rejection for epg_data_id says how to recover."""
+        from tools.epg import register
+        from mcp.server.fastmcp import FastMCP
+
+        mcp = FastMCP("test")
+        register(mcp)
+
+        mock_client = AsyncMock()
+        mock_client.call_endpoint.side_effect = RuntimeError(
+            "POST /api/epg/channels/12364/link -> HTTP 400 Bad Request: "
+            'epg_data_id: Invalid pk "11410" - object does not exist.'
+        )
+        with patch("tools.epg.get_ecm_client", return_value=mock_client):
+            result = await mcp.call_tool(
+                "link_channel_epg", {"channel_id": 12364, "epg_data_id": 11410},
+            )
+
+        text = result[0][0].text
+        assert "Invalid pk" in text  # original error still shown
+        assert "EPG data id 11410" in text
+        assert "match_channels_epg" in text
+        assert "tvg_id" in text
+
+    @pytest.mark.asyncio
+    async def test_recovery_hint_only_for_unknown_epg_data_id(self):
+        """No hint when the caller linked by tvg_id or the failure is unrelated."""
+        from tools.epg import register
+        from mcp.server.fastmcp import FastMCP
+
+        mcp = FastMCP("test")
+        register(mcp)
+
+        mock_client = AsyncMock()
+        with patch("tools.epg.get_ecm_client", return_value=mock_client):
+            # tvg_id resolved to a row that vanished before the PATCH: same
+            # upstream text, but the caller never supplied a row id.
+            mock_client.call_endpoint.side_effect = RuntimeError(
+                "POST /api/epg/channels/7/link -> HTTP 400 Bad Request: "
+                'epg_data_id: Invalid pk "99" - object does not exist.'
+            )
+            by_tvg = (await mcp.call_tool(
+                "link_channel_epg", {"channel_id": 7, "tvg_id": "X.us"},
+            ))[0][0].text
+            mock_client.call_endpoint.side_effect = RuntimeError(
+                "POST /api/epg/channels/7/link -> HTTP 500 Internal Server Error: "
+                "EPG link failed"
+            )
+            server_fault = (await mcp.call_tool(
+                "link_channel_epg", {"channel_id": 7, "epg_data_id": 42},
+            ))[0][0].text
+
+        assert "EPG data id" not in by_tvg
+        assert "EPG data id" not in server_fault
+
 
 # --- TestEpgContractRegistry (A2) ---
 class TestEpgContractRegistry:

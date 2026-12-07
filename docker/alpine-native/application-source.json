@@ -1092,7 +1092,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "e97ffefcafcd2f28fb0c74a07703a8561cfa2f517c7307df896679fc9c267c5c",
+      "sha256": "45ec3f07289b72235dc82b4414db14793a12f6c8bf5f2ca60c00f959ab9eaa63",
       "type": "file"
     },
     {
@@ -1248,7 +1248,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "35fa17f1fd53a3c5725b826dbda10faaa6ae9221b04ba53c33ec3fc3f1eb5fb3",
+      "sha256": "3c4b4f646d1a2e3a55cc7eca57c8fe800cbc84613e053e1099725b73a828181b",
       "type": "file"
     },
     {
@@ -1962,7 +1962,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "41bec26976dff76265dad7b290b14bbbf232ecef3a8a0c6ba4d9772f92259bce",
+      "sha256": "90a541c0196b70f48c827fac2b7e52334cbfb5e798f337902862cc7e2f81f155",
       "type": "file"
     },
     {
@@ -2010,7 +2010,7 @@
     {
       "executable": false,
       "path": "frontend/src/App.changeHistory.test.tsx",
-      "sha256": "6b697d0cef3e6862dcf32c5ab3f6c2615a0f07d482d4a6d4eeab10c0266b056b",
+      "sha256": "a3c82c57a2fcc7537a5e50d851efcc280f1a8ab896a4a3770493778421bf9c63",
       "type": "file"
     },
     {
@@ -5544,13 +5544,13 @@
     {
       "executable": false,
       "path": "frontend/src/hooks/useChangeHistory.test.ts",
-      "sha256": "222750bed0065e29567569f19a986541024396655872a82e54e58a536bd5dba4",
+      "sha256": "cd603c3e11442c0957458023769a7a93a210b192a73d9f6c2dd421fa4d43b98b",
       "type": "file"
     },
     {
       "executable": false,
       "path": "frontend/src/hooks/useChangeHistory.ts",
-      "sha256": "e419fb455332ff2e91902f567b76537c99194611662f010c925462ab29336e32",
+      "sha256": "ba51a47da41ff9bad8c0fb24e9c794e34d57a72c61c660f53630ecca15c12b79",
       "type": "file"
     },
     {
@@ -7124,7 +7124,7 @@
     {
       "executable": false,
       "path": "mcp-server/tests/test_tools.py",
-      "sha256": "7fb7aed94e1bf92135ca738302dd35bf98bf436eafc4494a03d7713777eac1b1",
+      "sha256": "b0e4d859e20b1dfd4c43615a42268df5aa46db01b8f17367020d5b218d996b64",
       "type": "file"
     },
     {
@@ -7244,7 +7244,7 @@
     {
       "executable": false,
       "path": "mcp-server/tools/epg.py",
-      "sha256": "e3ea1889e3da281f17a307874f9575eaf166ae913773f4e207ef034b680cb93b",
+      "sha256": "13f297a9585889c9a9319375a57eeec88e10cdaf11dab6a06315c6dd59f4089a",
       "type": "file"
     },
     {
@@ -10076,5 +10076,27 @@
     "previous_manifest_sha256": "27ee8b27c47cdc6103479bf20d2057a0b07844f60657732d12cd64424ba452dc",
     "scope": "Edit Mode's Delete Group with \"Also delete the N channels\" no longer deletes the channels when the group would only be hidden. Apply All now checks with the server first and writes nothing if any such group would only be hidden. No migration. Changed and added inventoried files are listed explicitly; backend/tests is not inventoried.",
     "version": "0.18.2-0175"
+  },
+  "undo_history_link_epg_update": {
+    "added_files": [],
+    "base_commit": "9aebc79df3c3936719b7afc89a2553f58de9567f",
+    "beads": [
+      "enhancedchannelmanager-hjtln.2",
+      "enhancedchannelmanager-hjtln.4",
+      "enhancedchannelmanager-62rgr"
+    ],
+    "changed_files": {
+      "backend/main.py": "e97ffefcafcd2f28fb0c74a07703a8561cfa2f517c7307df896679fc9c267c5c",
+      "backend/routers/backup.py": "35fa17f1fd53a3c5725b826dbda10faaa6ae9221b04ba53c33ec3fc3f1eb5fb3",
+      "frontend/package.json": "41bec26976dff76265dad7b290b14bbbf232ecef3a8a0c6ba4d9772f92259bce",
+      "frontend/src/App.changeHistory.test.tsx": "6b697d0cef3e6862dcf32c5ab3f6c2615a0f07d482d4a6d4eeab10c0266b056b",
+      "frontend/src/hooks/useChangeHistory.test.ts": "222750bed0065e29567569f19a986541024396655872a82e54e58a536bd5dba4",
+      "frontend/src/hooks/useChangeHistory.ts": "e419fb455332ff2e91902f567b76537c99194611662f010c925462ab29336e32",
+      "mcp-server/tests/test_tools.py": "7fb7aed94e1bf92135ca738302dd35bf98bf436eafc4494a03d7713777eac1b1",
+      "mcp-server/tools/epg.py": "e3ea1889e3da281f17a307874f9575eaf166ae913773f4e207ef034b680cb93b"
+    },
+    "previous_manifest_sha256": "543dd1e3bca6ce0291ec2d06207449dc284f788a6cfd94af07c98d82d9290ea3",
+    "scope": "Internal undo-history consistency fixes, with no visible change in the current UI. The MCP link_channel_epg guidance names the ids the tools actually show, and a stale EPG row id now gets a recovery hint. No migration. Changed and added inventoried files are listed explicitly; backend/tests is not inventoried.",
+    "version": "0.18.2-0176"
   }
 }
