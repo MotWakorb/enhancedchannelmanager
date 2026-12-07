@@ -21,15 +21,11 @@ CODE_MARKERS = re.compile(f"{REVIEW_MARKERS}|{POLICY_MARKERS}")
 # deciding role; only the review-process markers are enforced there.
 DOC_MARKERS = re.compile(REVIEW_MARKERS)
 
-# Cleaned in bead jnxki, which another change is still shipping. Drop this
-# exclusion once jnxki has shipped.
-EXCLUDED = {"backend/log_utils.py", "backend/obfuscate.py"}
-
 _TEST_NAME = re.compile(r"(^|/)(test_[^/]*|conftest\.py|[^/]*\.(test|spec)\.[jt]sx?)$")
 
 
 def _is_scanned(path: str) -> bool:
-    if path in EXCLUDED or _TEST_NAME.search(path):
+    if _TEST_NAME.search(path):
         return False
     parts = path.split("/")
     if "tests" in parts or "__tests__" in parts:
