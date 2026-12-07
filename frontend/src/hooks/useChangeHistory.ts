@@ -349,17 +349,16 @@ export function useChangeHistory({
     }
   }, [onServerChanged]);
 
-  // Initialize baseline on first load
+  // Take the session baseline once the first channel load has finished.
+  //
+  // Only the baseline is set. The operator can save an edit while that load is
+  // still running, and the edit is on the server by the time it is recorded;
+  // clearing the stacks here would leave it impossible to undo (bead hjtln.4).
+  // Each entry carries its own before and after, so an entry recorded first
+  // undoes the same as one recorded after.
   const initializeBaseline = useCallback((initialChannels: Channel[]) => {
     const baseline = initialChannels.map(createSnapshot);
-
-    setHistory({
-      baseline,
-      past: [],
-      future: [],
-      savePoints: [],
-      hasUnsavedChanges: false,
-    });
+    setHistory((prev) => ({ ...prev, baseline }));
   }, []);
 
   // Record a change

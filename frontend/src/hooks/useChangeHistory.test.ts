@@ -101,6 +101,40 @@ describe('useChangeHistory', () => {
       expect(result.current.undoCount).toBe(0);
       expect(result.current.hasUnsavedChanges).toBe(false);
     });
+
+    // Bead hjtln.4. The baseline is taken once the first channel load has
+    // finished, but an operator can already save an edit before then. That
+    // edit is on the server, so its entry must stay undoable.
+    it('keeps changes and save points recorded before the baseline was taken', async () => {
+      const { updateChannel } = await import('../services/api');
+      vi.mocked(updateChannel).mockReset().mockResolvedValue({} as Channel);
+      const { result } = renderHook(() =>
+        useChangeHistory({
+          channels: mockChannels,
+          onChannelsRestore: mockOnChannelsRestore,
+          onError: mockOnError,
+        })
+      );
+      act(() => result.current.createSavePoint('early'));
+      act(() => result.current.recordChange({
+        type: 'channel_name_update',
+        changedFields: ['name'],
+        description: 'Renamed during load',
+        channelIds: [1],
+        before: [{ id: 1, channel_number: 100, name: 'Channel 1', channel_group_id: 1, streams: [] }],
+        after: [{ id: 1, channel_number: 100, name: 'Renamed', channel_group_id: 1, streams: [] }],
+      }));
+
+      act(() => result.current.initializeBaseline(mockChannels));
+
+      expect(result.current.undoCount).toBe(1);
+      expect(result.current.lastChange?.description).toBe('Renamed during load');
+      expect(result.current.savePoints.map((sp) => sp.name)).toEqual(['early']);
+      expect(result.current.hasUnsavedChanges).toBe(true);
+
+      await act(async () => { await result.current.undo(); });
+      expect(vi.mocked(updateChannel).mock.calls).toEqual([[1, { name: 'Channel 1' }, undefined]]);
+    });
   });
 
   describe('recordChange', () => {
