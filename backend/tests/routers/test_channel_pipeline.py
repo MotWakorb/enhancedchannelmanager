@@ -3131,6 +3131,75 @@ class TestRestoreSnapshot:
         assert len(data["failed_channels"]) == 1
         assert data["failed_channels"][0]["id"] == 11
 
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(("path", "prefix"), [
+        ("restore-snapshot", "Restored snapshot for 'Sports Rule'"),
+        ("rollback", "Rolled back 'Sports Rule' via snapshot restore"),
+    ])
+    async def test_a_channel_deleted_since_the_run_is_returned_and_journaled_as_skipped(
+        self, async_client, path, prefix,
+    ):
+        """Bead hjtln.36: a snapshot channel deleted since the run is listed
+        in ``skipped_channels`` and named in the journal line, on a restore
+        that otherwise succeeded."""
+        skipped = [{"id": 11, "name": "GONE", "reason": "channel_deleted", "statusCode": 404}]
+        mock_engine = AsyncMock()
+        engine_result = {
+            "success": True,
+            "execution_id": 1,
+            "rule_name": "Sports Rule",
+            "removed_channels": 1,
+            "restored_channels": 4,
+            "skipped_channels": skipped,
+            "failed_channels": [],
+        }
+        mock_engine.restore_snapshot.return_value = engine_result
+        mock_engine.rollback_execution.return_value = engine_result
+        with patch("channel_pipeline_engine.get_channel_pipeline_engine", return_value=mock_engine), \
+             patch("routers.channel_pipeline.journal") as mock_journal:
+            response = await async_client.post(
+                f"/api/auto-creation/executions/1/{path}?confirm=true"
+            )
+        assert response.status_code == 200
+        data = response.json()
+        assert data["success"] is True
+        assert data["skipped_channels"] == skipped
+        assert mock_journal.log_entry.call_args.kwargs["description"] == (
+            f"{prefix}: removed 1 created channel(s), restored 4 channel(s), "
+            f"skipped 1 not found since the run (channels 11)"
+        )
+
+    @pytest.mark.asyncio
+    async def test_the_journal_names_the_first_20_skipped_channels_and_counts_the_rest(
+        self, async_client,
+    ):
+        skipped = [
+            {"id": 100 + n, "name": f"ch-{n}", "reason": "channel_deleted", "statusCode": 404}
+            for n in range(23)
+        ]
+        mock_engine = AsyncMock()
+        mock_engine.restore_snapshot.return_value = {
+            "success": True,
+            "execution_id": 1,
+            "rule_name": "Sports Rule",
+            "removed_channels": 0,
+            "restored_channels": 2,
+            "skipped_channels": skipped,
+            "failed_channels": [],
+        }
+        with patch("channel_pipeline_engine.get_channel_pipeline_engine", return_value=mock_engine), \
+             patch("routers.channel_pipeline.journal") as mock_journal:
+            response = await async_client.post(
+                "/api/auto-creation/executions/1/restore-snapshot?confirm=true"
+            )
+        assert response.status_code == 200
+        named = ", ".join(str(100 + n) for n in range(20))
+        assert mock_journal.log_entry.call_args.kwargs["description"] == (
+            "Restored snapshot for 'Sports Rule': removed 0 created channel(s), "
+            f"restored 2 channel(s), skipped 23 not found since the run "
+            f"(channels {named} and 3 more)"
+        )
+
 
 class TestExportYAML:
     """Tests for GET /api/auto-creation/export/yaml."""

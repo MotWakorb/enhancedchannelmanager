@@ -108,7 +108,7 @@ def test_real_recorded_application_map_retains_date_and_container_adaptations(
     manifest = verifier.load_manifest(
         ROOT / "docker/alpine-native/application-source.json"
     )
-    assert len(manifest["files"]) == 1208
+    assert len(manifest["files"]) == 1209
     assert (
         manifest["baseline_application_commit"]
         == "06cc4bf5a1b9eb1f6ef29f617513d237cda2f531"
@@ -464,6 +464,69 @@ TEST_HYGIENE_UNDO_CACHE_REMOVED_FILES = frozenset(
 )
 
 
+SNAPSHOT_DELETED_CHANNEL_CHANGED_FILES = frozenset(
+    {
+        *VERSION_TOUCHPOINTS,
+        "backend/channel_pipeline_engine.py",
+        "backend/routers/channel_pipeline.py",
+        "frontend/src/components/channelPipeline/ChannelPipelineTab.test.tsx",
+        "frontend/src/components/channelPipeline/ChannelPipelineTab.tsx",
+        "frontend/src/types/channelPipeline.ts",
+        "mcp-server/tools/channel_pipeline.py",
+    }
+)
+
+SNAPSHOT_DELETED_CHANNEL_ADDED_FILES = frozenset(
+    {"mcp-server/tests/test_hjtln36_restore_skipped_deleted_channel.py"}
+)
+
+
+def _before_snapshot_deleted_channel(manifest):
+    key = "snapshot_deleted_channel_update"
+    update = manifest[key]
+    assert update["base_commit"] == "30f0c950ddd29bf01130bbff3cceec2b873a9147"
+    assert update["beads"] == ["enhancedchannelmanager-hjtln.36"]
+    assert update["version"] == "0.18.2-0185"
+    assert update["previous_manifest_sha256"] == (
+        "90e6ec2bb0b27a38fec6bb0599b48b34532b5904a9230ae99d843a63dfafb307"
+    )
+    assert set(update["added_files"]) == SNAPSHOT_DELETED_CHANNEL_ADDED_FILES
+    assert set(update["changed_files"]) == SNAPSHOT_DELETED_CHANNEL_CHANGED_FILES
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        if row["path"] in update["added_files"]:
+            continue
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1208
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_snapshot_deleted_channel_update_preserves_exact_prior_manifest(verifier):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_snapshot_deleted_channel(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert (
+        result["snapshot_deleted_channel_update"]
+        == manifest["snapshot_deleted_channel_update"]
+    )
+    added = {row["path"]: row for row in manifest["files"]}
+    assert all(
+        added[name]["executable"] is False
+        for name in SNAPSHOT_DELETED_CHANNEL_ADDED_FILES
+    )
+
+
 VITEST5_CHANGED_FILES = frozenset(
     {
         *VERSION_TOUCHPOINTS,
@@ -479,6 +542,7 @@ VITEST5_ADDED_FILES = frozenset({"frontend/src/test/setupNodeEnvironment.test.ts
 
 
 def _before_vitest5(manifest):
+    manifest = _before_snapshot_deleted_channel(manifest)
     key = "vitest5_update"
     update = manifest[key]
     assert update["base_commit"] == "deed0e55e2008ab8e30ea521aafd52354c4b1cf5"

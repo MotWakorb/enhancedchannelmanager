@@ -316,7 +316,7 @@ async def test_restore_failure_error_is_the_safe_mapping(SessionLocal, caplog):
 @pytest.mark.parametrize(
     ("status", "expected"),
     [
-        (404, "Failed to restore channel 11: Dispatcharr could not find the requested item (HTTP 404)."),
+        (400, "Failed to restore channel 11: Dispatcharr rejected the request (HTTP 400)."),
         (500, "Failed to restore channel 11: Dispatcharr returned an error (HTTP 500)."),
     ],
 )
@@ -342,6 +342,40 @@ async def test_restore_failed_channel_error_is_the_safe_mapping(SessionLocal, st
 
     assert result["restored_channels"] == 1
     assert result["failed_channels"] == [{"id": 11, "name": "GONE", "error": expected}]
+    _assert_clean(_logged(caplog))
+
+
+@pytest.mark.asyncio
+async def test_restore_skipped_deleted_channel_carries_no_upstream_text(SessionLocal, caplog):
+    # A 404 is a channel deleted since the run (bead hjtln.36): it is skipped
+    # with a fixed reason, and neither the result nor the log carries the
+    # upstream body or host.
+    error = await _real_error("update_channel", 11, {}, status=404, body="<html>gone</html>")
+    assert INTERNAL_HOST in str(error)
+    execution_id = _seed(
+        SessionLocal,
+        channels=[{"id": 10, "name": "ESPN", "stream_ids": [1]}, {"id": 11, "name": "GONE", "stream_ids": [2]}],
+    )
+    client = MagicMock()
+
+    async def update(channel_id, payload):
+        if channel_id == 11:
+            raise error
+        return {}
+
+    client.update_channel = AsyncMock(side_effect=update)
+    # The connection check before a channel 404 is trusted (bead hjtln.36).
+    client.get_channels = AsyncMock(return_value={"count": 1, "next": None, "results": []})
+
+    with patch("channel_pipeline_engine.get_session", side_effect=SessionLocal), \
+            caplog.at_level("INFO"):
+        result = await ChannelPipelineEngine(client).restore_snapshot(execution_id)
+
+    assert result["failed_channels"] == []
+    assert result["skipped_channels"] == [
+        {"id": 11, "name": "GONE", "reason": "channel_deleted", "statusCode": 404},
+    ]
+    assert INTERNAL_HOST not in repr(result)
     _assert_clean(_logged(caplog))
 
 
