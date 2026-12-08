@@ -135,4 +135,32 @@ describe('ending Edit Mode', () => {
     expect(api.updateChannel).not.toHaveBeenCalled();
     expect(onStageUpdateChannel).not.toHaveBeenCalled();
   });
+
+  it('closes the inline number editor opened in Edit Mode, and nothing is written', async () => {
+    const { onStageUpdateChannel, endEditMode } = renderInEditMode();
+    expandGroup();
+    fireEvent.doubleClick(numberCell('4'));
+    expect(document.querySelector('.channel-number-input')).not.toBeNull();
+
+    await act(async () => { endEditMode(); });
+
+    expect(document.querySelector('.channel-number-input')).toBeNull();
+    expect(api.updateChannel).not.toHaveBeenCalled();
+    expect(onStageUpdateChannel).not.toHaveBeenCalled();
+  });
+
+  it('closes the inline name editor opened in Edit Mode, and nothing is written', async () => {
+    const { onStageUpdateChannel, endEditMode } = renderInEditMode();
+    expandGroup();
+    const nameCell = Array.from(document.querySelectorAll('.channel-name'))
+      .find((cell) => cell.textContent?.trim() === 'Alpha') as HTMLElement;
+    fireEvent.doubleClick(nameCell);
+    expect(document.querySelector('.channel-name-input')).not.toBeNull();
+
+    await act(async () => { endEditMode(); });
+
+    expect(document.querySelector('.channel-name-input')).toBeNull();
+    expect(api.updateChannel).not.toHaveBeenCalled();
+    expect(onStageUpdateChannel).not.toHaveBeenCalled();
+  });
 });

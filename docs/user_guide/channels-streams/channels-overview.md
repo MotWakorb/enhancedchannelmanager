@@ -137,7 +137,7 @@ While Edit Mode is on:
 
 ### Outside Edit Mode
 
-With Edit Mode off there is no undo history, and **Cmd+Z** / **Ctrl+Z** does nothing. Channel edits (inline name and number edits, drag reorders, and the **Edit Channel** dialog) are only available in Edit Mode. Ending Edit Mode closes an **Edit Channel** dialog or a channel-number warning that was still open, so a save from it cannot reach Dispatcharr outside the session.
+With Edit Mode off there is no undo history, and **Cmd+Z** / **Ctrl+Z** does nothing. In the Channel Manager, channel edits (inline name and number edits, drag reorders, and the **Edit Channel** dialog) are only available in Edit Mode. The Guide tab's edit dialog is the exception: it writes to Dispatcharr straight away, after checking the channel number the Guide showed, and records no undo history. Ending Edit Mode closes an **Edit Channel** dialog or a channel-number warning that was still open, so a save from it cannot reach Dispatcharr outside the session.
 
 ## Going deeper
 
