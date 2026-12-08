@@ -72,7 +72,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
-- **The digest group picker no longer drops keyboard focus on the search box after Retry when the earlier failure's focus update was still pending (bead `enhancedchannelmanager-wf6dq.21`).** After a failed Load more, choosing Retry before the picker had finished handling that failure could leave focus on the search box instead of the first new row. The focus target is now recorded when a load settles rather than when the button is clicked. This also fixes an intermittent CI failure in `DigestGroupPicker.test.tsx`; no test assertion changed.
+- **Choosing Retry quickly after a failed Load more in the digest group picker could leave keyboard focus on the search box instead of the first new row (bead `enhancedchannelmanager-wf6dq.21`).** Focus now moves to the first new row once the retried page loads.
 
 - **`test_no_double_fire_when_already_running` no longer depends on test order (build 0.18.2-0182; bead `enhancedchannelmanager-wf6dq.18`).** Test-only. The test looks up the `auto_creation` task, which exists in the registry only once `tasks.channel_pipeline` has been imported; it passed in file order because an earlier test imported that module, and failed with `Task not found` when run alone or in reverse order. The test now imports the module itself.
 
