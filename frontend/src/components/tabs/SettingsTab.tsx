@@ -2,7 +2,7 @@ import { useState, useEffect, useRef, useCallback } from 'react';
 import * as api from '../../services/api';
 import * as channelPipelineApi from '../../services/channelPipelineApi';
 import { useNotifications } from '../../contexts/NotificationContext';
-import type { Theme, ProbeHistoryEntry, SortCriterion, SortEnabledMap, FailedStreamCategory, GracenoteConflictMode, StreamPreviewMode, StreamSortStrategy, StreamSortPointCriterion, StreamSortPointOperator, StreamSortPointRule } from '../../services/api';
+import type { Theme, ProbeHistoryEntry, SortCriterion, SortEnabledMap, FailedStreamCategory, GracenoteConflictMode, StreamPreviewMode, StreamSortStrategy, StreamSortTieOrder, StreamSortPointCriterion, StreamSortPointOperator, StreamSortPointRule } from '../../services/api';
 import type { StreamUserAgent } from '../../services/api';
 import { NormalizationEngineSection } from '../settings/NormalizationEngineSection';
 import { MappedChannels } from '../MappedChannels';
@@ -685,6 +685,7 @@ export function SettingsTab({ onSaved, onThemeChange, channelProfiles = [], onPr
   const [streamSortPriority, setStreamSortPriority] = useState<SortCriterion[]>(['resolution', 'bitrate', 'framerate', 'video_codec', 'm3u_priority', 'audio_channels', 'custom_streams', 'catchup']);
   const [streamSortEnabled, setStreamSortEnabled] = useState<SortEnabledMap>({ resolution: true, bitrate: true, framerate: true, video_codec: false, m3u_priority: false, audio_channels: false, custom_streams: false, catchup: false });
   const [streamSortStrategy, setStreamSortStrategy] = useState<StreamSortStrategy>('priority');
+  const [streamSortTieOrder, setStreamSortTieOrder] = useState<StreamSortTieOrder>('current_order');
   const [streamSortPointRules, setStreamSortPointRules] = useState<StreamSortPointRule[]>([]);
   const [streamSortPointRulesDirty, setStreamSortPointRulesDirty] = useState(false);
   const streamSortPointRulesRevisionRef = useRef(0);
@@ -969,7 +970,7 @@ export function SettingsTab({ onSaved, onThemeChange, channelProfiles = [], onPr
     lowBitrateThreshold, deprioritizeLowBitrate,
     playbackReconnectThreshold, playbackStartFailureThreshold, deprioritizeUnstable,
     streamSortPriority, streamSortEnabled, streamSortStrategy, streamSortPointRules,
-    m3uAccountPriorities,
+    streamSortTieOrder, m3uAccountPriorities,
     deprioritizeFailedStreams, deprioritizeBlackScreen, deprioritizeLowFps, deprioritizeStalled,
     failedStreamSortOrder, strikeThreshold, publicBaseUrl, smtpHost, smtpPort, smtpUser,
     smtpPassword, smtpFromEmail, smtpFromName, smtpUseTls, smtpUseSsl,
@@ -1326,6 +1327,7 @@ export function SettingsTab({ onSaved, onThemeChange, channelProfiles = [], onPr
       setStreamSortPriority(merged.priority);
       setStreamSortEnabled(merged.enabled);
       setStreamSortStrategy(settings.stream_sort_strategy ?? 'priority');
+      setStreamSortTieOrder(settings.stream_sort_tie_order ?? 'current_order');
       setStreamSortPointRules((settings.stream_sort_point_rules ?? []).map((rule) => ({ ...rule })));
       setStreamSortPointRulesDirty(false);
       setM3uAccountPriorities(settings.m3u_account_priorities ?? {});
@@ -1819,6 +1821,7 @@ export function SettingsTab({ onSaved, onThemeChange, channelProfiles = [], onPr
         stream_fetch_page_limit: streamFetchPageLimit,
         stream_sort_priority: streamSortPriority,
         stream_sort_strategy: streamSortStrategy,
+        stream_sort_tie_order: streamSortTieOrder,
         ...(streamSortPointRulesDirty ? { stream_sort_point_rules: streamSortPointRules } : {}),
         stream_sort_enabled: streamSortEnabled,
         m3u_account_priorities: m3uAccountPriorities,
@@ -3620,6 +3623,52 @@ export function SettingsTab({ onSaved, onThemeChange, channelProfiles = [], onPr
             </button>
           </div>
         )}
+
+        <div className="form-group">
+          <label className="form-label" id="smart-sort-tie-order-label">When streams tie</label>
+          <p className="form-hint" style={{ marginTop: 0, marginBottom: '0.75rem' }}>
+            Applies wherever Smart Sort runs, in both strategies, to streams the chosen criteria cannot
+            tell apart.
+          </p>
+          <div className="smart-sort-strategy" role="radiogroup" aria-labelledby="smart-sort-tie-order-label">
+            <label
+              className={`smart-sort-strategy-option ${streamSortTieOrder === 'current_order' ? 'is-active' : ''}`}
+            >
+              <input
+                type="radio"
+                className="sr-only"
+                name="stream-sort-tie-order"
+                value="current_order"
+                checked={streamSortTieOrder === 'current_order'}
+                onChange={() => setStreamSortTieOrder('current_order')}
+                aria-label="Keep my current order"
+              />
+              <span className="smart-sort-strategy-title">Keep my current order</span>
+              <span className="smart-sort-strategy-description">
+                Default. Tied streams stay in their current order in the channel, so a manual reorder survives
+                the next sort.
+              </span>
+            </label>
+            <label
+              className={`smart-sort-strategy-option ${streamSortTieOrder === 'stream_id' ? 'is-active' : ''}`}
+            >
+              <input
+                type="radio"
+                className="sr-only"
+                name="stream-sort-tie-order"
+                value="stream_id"
+                checked={streamSortTieOrder === 'stream_id'}
+                onChange={() => setStreamSortTieOrder('stream_id')}
+                aria-label="Sort by stream ID"
+              />
+              <span className="smart-sort-strategy-title">Sort by stream ID</span>
+              <span className="smart-sort-strategy-description">
+                Tied streams go lowest stream ID first, Smart Sort's original rule (before 0.18.2). A manual
+                reorder of tied streams is undone at the next sort.
+              </span>
+            </label>
+          </div>
+        </div>
       </div>
 
       <div className="settings-actions">

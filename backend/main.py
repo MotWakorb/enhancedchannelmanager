@@ -164,7 +164,7 @@ handle authentication automatically when accessed through the web UI.
 Login endpoints are rate-limited to 5 requests per minute per IP address.
     """,
 
-    version="0.18.2-0177",
+    version="0.18.2-0178",
     openapi_tags=tags_metadata,
     docs_url="/api/docs",
     redoc_url="/api/redoc",
@@ -1792,6 +1792,7 @@ async def startup_event():
                 failed_stream_sort_order=settings.failed_stream_sort_order,
                 stream_sort_strategy=settings.stream_sort_strategy,
                 stream_sort_point_rules=stream_sort_point_rules_for_evaluator(settings),
+                stream_sort_tie_order=settings.stream_sort_tie_order,
             )
             prober.set_notification_callbacks(
                 create_callback=create_notification_internal,

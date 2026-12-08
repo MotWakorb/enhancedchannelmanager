@@ -484,6 +484,9 @@ async def compute_sort(request: ComputeSortRequest):
             stream_sort_strategy=sort_strategy,
             stream_sort_point_rules=point_rules,
             stream_metadata_known_ids=stream_metadata_known_ids,
+            # Bead ghevq: the tie order applies to the direct one-field modes
+            # too, exactly as the old stream-ID tie-break did.
+            stream_sort_tie_order=settings.stream_sort_tie_order,
         )
         changed = sorted_ids != ch.stream_ids
         results.append(ChannelSortResult(

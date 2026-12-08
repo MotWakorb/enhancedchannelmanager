@@ -83,6 +83,8 @@ def _mock_settings(**overrides):
         "stream_sort_priority": ["resolution"],
         "stream_sort_strategy": "priority",
         "stream_sort_point_rules": [],
+        # Bead ghevq: real value; the POST handler preserves it when omitted.
+        "stream_sort_tie_order": "current_order",
         "stream_sort_enabled": {"resolution": True},
         "m3u_account_priorities": {},
         "deprioritize_failed_streams": False,

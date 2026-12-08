@@ -94,7 +94,9 @@ not erase the point rules.
 1. Go to **Settings → Channel Defaults**.
 2. Under **Smart Sort**, choose **Priority** or **Points**.
 3. Configure the selected strategy as described below.
-4. Save.
+4. Under **When streams tie**, choose how equal streams are ordered (see
+   [When streams tie](#when-streams-tie)).
+5. Save.
 
 Smart Sort is used by manual **Smart Sort**, probe-completion reordering when
 **Automatically reorder streams in channels after probe completes** is on,
@@ -292,19 +294,32 @@ for every stream it probes.
   burst), so even with the toggle off the **Bitrate** criterion ranks it
   below every measured stream, and no Bitrate points rule matches it.
 
-After the selected strategy has finished, streams that are still equal keep
-their current order in the channel. Equal means the same health category and
-the same value on every enabled criterion in Priority mode, or the same total
-score in Points mode. So when you drag a preferred stream above another stream
-that the chosen criteria cannot tell apart, a later probe, manual Smart Sort,
-or Channel Pipeline Smart Sort leaves your order alone. It moves the stream
-only when a chosen criterion, or its health category, now ranks it
-differently. If nothing changes, the channel is not rewritten.
+#### When streams tie
 
-The result is always the same for the same criteria, stream facts, and current
-order. Displayed rule order does not break ties. Before this behavior (GH
-#1065), equal streams were sorted by stream ID, which undid manual reordering;
-a channel already sorted that way keeps that order until you change it.
+After the selected strategy has finished, some streams can still be equal:
+the same health category and the same value on every enabled criterion in
+Priority mode, or the same total score in Points mode. **When streams tie**,
+under **Settings → Channel Defaults → Smart Sort**, decides their order. It
+applies in both strategies and everywhere Smart Sort runs: manual Smart Sort
+and the single-criterion sorts, probe-completion and scheduled-probe
+reordering, and Channel Pipeline and Event Sync rules that select **Smart
+Sort**.
+
+- **Keep my current order** (default): equal streams keep their current
+  order in the channel. When you drag a preferred stream above another stream
+  that the chosen criteria cannot tell apart, a later probe or Smart Sort
+  leaves your order alone. It moves the stream only when a chosen criterion,
+  or its health category, now ranks it differently.
+- **Sort by stream ID**: equal streams go lowest stream ID first, the order
+  Smart Sort used before GH #1065. A manual reorder of equal streams is undone
+  at the next sort. Choose this if you want tied streams in the same fixed
+  order every time, whatever order they are in now.
+
+Either way the result is always the same for the same criteria, stream facts,
+and current order, and displayed rule order does not break ties. If the
+computed order is the order the channel already has, the channel is not
+rewritten. Switching to **Sort by stream ID** reorders tied streams at the
+next sort; switching back keeps whatever order they are in at that point.
 
 #### Worked example: additive scoring
 

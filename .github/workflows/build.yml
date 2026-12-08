@@ -444,6 +444,29 @@ jobs:
             fi
           } >> "$GITHUB_STEP_SUMMARY"
 
+  # BuildKit cache policy (bead enhancedchannelmanager-34vey). The repo's
+  # Actions cache is capped at 10 GB and evicts least-recently-used entries
+  # once it is full. Every push and pull request exported a mode=max cache of
+  # every intermediate stage of the native source build; a single pull request
+  # run left about 12 GB of cache, so runs evicted the entries other runs were
+  # still writing, and builds failed at the very end with "failed to copy:
+  # cache entry no longer exists".
+  #   - Only pushes to dev write cache. PRs and main pushes read and never write.
+  #   - mode=min exports only the final image layers (~1.8 GB per ECM arch).
+  #   - ignore-error=true applies to the cache EXPORT only. It runs after the
+  #     OCI archive has been written, so a lost cache entry can no longer fail
+  #     a build whose image is already complete. Every other build or
+  #     archive error still fails the step.
+  # What a PR into dev reuses today is small: only the runtime-base layers.
+  # The final stage sets GIT_COMMIT (and the frontend stage sets it before
+  # `npm run build`) early, so every later layer, including each COPY --from
+  # of builder output, misses on every commit and the builder stages run
+  # again. A follow-up moves the per-commit metadata later so more layers are
+  # reusable. This change is about builds not failing, not about speed.
+  # The cache is acceleration only: it never changes the archive, its digest,
+  # or what is scanned and attested. backend/tests/unit/test_build_cache_policy.py
+  # pins this policy.
+
   # Each architecture is built once into an OCI archive. Verification jobs
   # consume that exact archive; publication later promotes it without rebuilding.
   build-amd64:
@@ -476,7 +499,7 @@ jobs:
             ECM_VERSION=${{ steps.version.outputs.version }}
             RELEASE_CHANNEL=${{ steps.version.outputs.channel }}
           cache-from: type=gha,scope=amd64
-          cache-to: type=gha,mode=max,scope=amd64
+          cache-to: ${{ github.event_name == 'push' && github.ref == 'refs/heads/dev' && 'type=gha,mode=min,scope=amd64,ignore-error=true' || '' }}
       - name: Capture non-empty OCI manifest digest
         id: digest
         run: echo "digest=$(python scripts/candidate_image.py digest /tmp/ecm-amd64.oci.tar)" >> "$GITHUB_OUTPUT"
@@ -517,7 +540,7 @@ jobs:
             ECM_VERSION=${{ steps.version.outputs.version }}
             RELEASE_CHANNEL=${{ steps.version.outputs.channel }}
           cache-from: type=gha,scope=arm64
-          cache-to: type=gha,mode=max,scope=arm64
+          cache-to: ${{ github.event_name == 'push' && github.ref == 'refs/heads/dev' && 'type=gha,mode=min,scope=arm64,ignore-error=true' || '' }}
       - name: Capture non-empty OCI manifest digest
         id: digest
         run: echo "digest=$(python scripts/candidate_image.py digest /tmp/ecm-arm64.oci.tar)" >> "$GITHUB_OUTPUT"
@@ -547,7 +570,7 @@ jobs:
           platforms: linux/amd64
           outputs: type=oci,dest=/tmp/mcp-amd64.oci.tar
           cache-from: type=gha,scope=mcp-amd64
-          cache-to: type=gha,mode=max,scope=mcp-amd64
+          cache-to: ${{ github.event_name == 'push' && github.ref == 'refs/heads/dev' && 'type=gha,mode=min,scope=mcp-amd64,ignore-error=true' || '' }}
       - name: Capture non-empty OCI manifest digest
         id: digest
         run: echo "digest=$(python scripts/candidate_image.py digest /tmp/mcp-amd64.oci.tar)" >> "$GITHUB_OUTPUT"
@@ -577,7 +600,7 @@ jobs:
           platforms: linux/arm64
           outputs: type=oci,dest=/tmp/mcp-arm64.oci.tar
           cache-from: type=gha,scope=mcp-arm64
-          cache-to: type=gha,mode=max,scope=mcp-arm64
+          cache-to: ${{ github.event_name == 'push' && github.ref == 'refs/heads/dev' && 'type=gha,mode=min,scope=mcp-arm64,ignore-error=true' || '' }}
       - name: Capture non-empty OCI manifest digest
         id: digest
         run: echo "digest=$(python scripts/candidate_image.py digest /tmp/mcp-arm64.oci.tar)" >> "$GITHUB_OUTPUT"

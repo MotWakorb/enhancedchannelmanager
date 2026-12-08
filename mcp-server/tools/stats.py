@@ -301,8 +301,10 @@ def register(mcp: FastMCP):
 
         Uses server-side sort settings (priority, enabled criteria, M3U priorities) to
         determine the best stream order. Supports video_codec as a sort criterion.
-        Streams that tie on every criterion keep their order in 'stream_ids', so pass
-        each channel's streams in their current order.
+        Streams that tie on every criterion are ordered by the saved
+        stream_sort_tie_order setting: by default they keep their order in
+        'stream_ids', so pass each channel's streams in their current order;
+        with "stream_id" they go by ascending stream ID.
 
         Args:
             channels: List of channel dicts, each with 'channel_id' (int) and 'stream_ids' (list of int,
