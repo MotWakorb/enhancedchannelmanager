@@ -74,6 +74,16 @@ UPSTREAM_ROUTES = {
         "sha512": "49493c3a39e46275140dba404d6f0130a5c9a55523284ac2982954fb4797eeb04ae5bccd01efc86f97444cff2416b3a1f684a664be8d7ca098455d9a741987dd",
         "url": "https://github.com/openssl/openssl/releases/download/openssl-3.5.10/openssl-3.5.10.tar.gz",
     },
+    # Alpine's own distfiles mirror for edge, which carries the identical
+    # bytes (APKBUILD sha512sums rows). v3.24 lacks 3.54.1.
+    ("sqlite", "sqlite-autoconf-3540100.tar.gz"): {
+        "sha512": "3df4348f54f5cd0554eec6d91e1d08a70535b7b78f497b2c6f24910b5087f6ef70483c9e35fa388bd8f38483cb8d1cb84e98ccdd58b9f525a10e0cf48c8c6742",
+        "url": "https://distfiles.alpinelinux.org/distfiles/edge/sqlite-autoconf-3540100.tar.gz",
+    },
+    ("sqlite", "sqlite-src-3540100.zip"): {
+        "sha512": "1c728b93da228d2c135096a5896728934d7d3eda4bdaa2dd05bb02812691ed56c8a4a9181b3b00215f5849d5cd8a191a7cbbc132f11b1fa2ebb6f8abaa92c677",
+        "url": "https://distfiles.alpinelinux.org/distfiles/edge/sqlite-src-3540100.zip",
+    },
     # The APKBUILD source= URL; no Alpine distfiles branch carries 5.8.5.
     ("xz", "xz-5.8.5.tar.gz"): {
         "sha512": "7b1f6439cf69fac45cc5a70e038a6794eb0cbcbe00717e33da93ba20d01d01339d237dd3a8a6d683ffe111566a4d3d977ba2099ca4c76e7e861651b860252481",
