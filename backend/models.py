@@ -161,6 +161,36 @@ class JournalEntry(Base):
         return f"<JournalEntry(id={self.id}, category={self.category}, action={self.action_type}, entity={self.entity_name})>"
 
 
+#: The journal rows a Channel Pipeline rollback reads (bead hjtln.35): those
+#: of these action types whose ``batch_id`` is the execution id
+#: (``ChannelPipelineEngine._journal_stream_changes`` and
+#: ``_event_sync_journal_covers_run``). They are the only record of the
+#: streams a merged run added or removed.
+ROLLBACK_JOURNAL_ACTION_TYPES = ("merge_stream", "remove_stream")
+
+
+def journal_purgeable(held_execution_ids):
+    """Predicate for the journal purges: false for the rows a rollback of one
+    of ``held_execution_ids`` reads (bead hjtln.35), true for every other row.
+
+    The purges pass the runs whose rollback is incomplete, and those whose
+    rollback is in flight, so a retry still finds the journal it reverts
+    from. Every other row of those runs ages out as before. ``batch_id`` is
+    nullable, so a row without one is named purgeable explicitly: ``NOT IN``
+    alone would read NULL and keep it.
+    """
+    from sqlalchemy import or_, true
+
+    batch_ids = sorted({str(execution_id) for execution_id in held_execution_ids})
+    if not batch_ids:
+        return true()
+    return or_(
+        JournalEntry.batch_id.is_(None),
+        JournalEntry.batch_id.notin_(batch_ids),
+        JournalEntry.action_type.notin_(ROLLBACK_JOURNAL_ACTION_TYPES),
+    )
+
+
 class BandwidthDaily(Base):
     """
     Daily aggregated bandwidth statistics.

@@ -38,6 +38,7 @@ from models import (
     ChannelPipelineExecution,
     ChannelPipelineConflict,
     ChannelPipelineSnapshot,
+    ROLLBACK_JOURNAL_ACTION_TYPES,
     StreamStats
 )
 from channel_pipeline_schema import (
@@ -8844,7 +8845,9 @@ class ChannelPipelineEngine:
         ordered list it was removed from}}}}``.
         """
         rows: list = []
-        for action_type in ("merge_stream", "remove_stream"):
+        # The cleanup purges keep these rows while the run's rollback is
+        # incomplete or in flight (bead hjtln.35).
+        for action_type in ROLLBACK_JOURNAL_ACTION_TYPES:
             entries = self._read_journal_batch(execution_id, action_type)
             if entries is None:
                 return None

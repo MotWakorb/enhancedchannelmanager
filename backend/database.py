@@ -3155,18 +3155,24 @@ def _add_dummy_epg_profiles_channel_group_ids_column(conn) -> None:
 
 def _perform_maintenance(engine) -> None:
     """Perform database maintenance on startup: purge old entries and vacuum."""
-    from sqlalchemy import text
+    from sqlalchemy import delete, text
     from datetime import datetime, timedelta
+    from models import JournalEntry, journal_purgeable
 
     PURGE_DAYS = 30  # Keep 30 days of journal entries
 
     with engine.connect() as conn:
         try:
-            # Purge old journal entries
+            # Purge old journal entries, except the rows a Channel Pipeline
+            # rollback retry reads for a run whose rollback is incomplete
+            # (bead hjtln.35, the same exemption CleanupTask applies). No
+            # rollback can be in flight this early in startup.
             cutoff_date = datetime.utcnow() - timedelta(days=PURGE_DAYS)
             result = conn.execute(
-                text("DELETE FROM journal_entries WHERE timestamp < :cutoff"),
-                {"cutoff": cutoff_date}
+                delete(JournalEntry.__table__).where(
+                    JournalEntry.timestamp < cutoff_date,
+                    journal_purgeable(_rollback_incomplete_execution_ids(conn)),
+                )
             )
             deleted_count = result.rowcount
             if deleted_count > 0:
@@ -3195,6 +3201,25 @@ def _perform_maintenance(engine) -> None:
     # than here, so database.py does not import observability — that
     # database→observability edge closed the observability↔database static
     # import cycle (bd-0nabr). See the matching note in init_db().
+
+
+def _rollback_incomplete_execution_ids(conn) -> list[int]:
+    """Channel Pipeline runs whose rollback is incomplete (bead hjtln.35).
+
+    Empty when the column is absent (a schema before revision 0065 has no
+    flagged runs), so the startup purge never fails on it.
+    """
+    from sqlalchemy import inspect, text
+
+    columns = {
+        column["name"]
+        for column in inspect(conn).get_columns("auto_creation_executions")
+    } if inspect(conn).has_table("auto_creation_executions") else set()
+    if "rollback_incomplete" not in columns:
+        return []
+    return list(conn.execute(text(
+        "SELECT id FROM auto_creation_executions WHERE rollback_incomplete = 1"
+    )).scalars())
 
 
 def close_db() -> None:
