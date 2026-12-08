@@ -11,7 +11,7 @@ import stat
 from pathlib import Path, PurePosixPath
 
 ROOT = Path(__file__).resolve().parents[1]
-MANIFEST_SHA256 = "90e6ec2bb0b27a38fec6bb0599b48b34532b5904a9230ae99d843a63dfafb307"
+MANIFEST_SHA256 = "51f949ed9bca134d59ee107595238451e99b01fe5a25a103b9c5a4b6a0f23897"
 IGNORED_DIRECTORIES = frozenset(
     {
         "node_modules",
@@ -213,6 +213,9 @@ def verify(root: Path, manifest: dict) -> dict:
             "focus_journal_retention_update"
         ),
         "vitest5_update": manifest.get("vitest5_update"),
+        "snapshot_deleted_channel_update": manifest.get(
+            "snapshot_deleted_channel_update"
+        ),
         "test_guards_buildkit_pin_update": manifest.get(
             "test_guards_buildkit_pin_update"
         ),
