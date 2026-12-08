@@ -268,6 +268,29 @@ describe('Digest group picker', () => {
     expect(within(dialog).queryByRole('alert')).toBeNull();
   });
 
+  it('focuses the first new row when Retry is pressed in the same task the failure renders', async () => {
+    getGroups.mockResolvedValueOnce(page([{ m3u_account_id: 1, group_name: 'Alpha' }], 2, 2));
+    render(<Harness />);
+    open();
+    const dialog = await screen.findByRole('dialog');
+    await within(dialog).findByText('Alpha');
+    getGroups.mockRejectedValueOnce(new Error('boom'));
+    getGroups.mockResolvedValueOnce(page([{ m3u_account_id: 1, group_name: 'Beta' }], 2, 2));
+    // Press Retry the instant the failure commits, before React flushes that commit's passive
+    // effects. A focus request taken at click time would be consumed by those effects.
+    const observer = new MutationObserver(() => {
+      const retry = dialog.querySelector<HTMLButtonElement>('[role="alert"] button');
+      if (!retry) return;
+      observer.disconnect();
+      retry.click();
+    });
+    observer.observe(dialog, { childList: true, subtree: true });
+    fireEvent.click(within(dialog).getByRole('button', { name: /load more/i }));
+    await within(dialog).findByText('Beta');
+    await waitFor(() => expect(within(dialog).getByRole('checkbox', { name: /Beta/ })).toHaveFocus());
+    observer.disconnect();
+  });
+
   it('limits the search box to the backend maximum of 255 characters', async () => {
     render(<Harness />);
     open();

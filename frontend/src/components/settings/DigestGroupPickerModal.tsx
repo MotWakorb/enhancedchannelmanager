@@ -50,7 +50,11 @@ export function DigestGroupPickerModal({ title, patterns, accountNames, onAdd, o
   const [failedPage, setFailedPage] = useState<number | null>(null);
   const requestId = useRef(0);
   const listRef = useRef<HTMLDivElement>(null);
-  /** Row index to focus once a keyboard-triggered load settles (Retry / Load more unmount while loading). */
+  /**
+   * Row index to focus once a keyboard-triggered load settles (Retry / Load more unmount while loading).
+   * Written only when the load itself settles, never at click time: a passive effect still pending from
+   * the previous settle must not be able to consume a request that belongs to the next load.
+   */
   const focusRowAfterLoad = useRef<number | null>(null);
 
   useEffect(() => {
@@ -59,13 +63,14 @@ export function DigestGroupPickerModal({ title, patterns, accountNames, onAdd, o
   }, [searchInput]);
 
   // A new search or account filter restarts at page 1; "Load more" appends.
-  const load = (targetPage: number) => {
+  const load = (targetPage: number, focusIndex: number | null = null) => {
     const id = ++requestId.current;
     setLoading(true);
     setFailedPage(null);
     api.getM3UChangeGroups({ page: targetPage, pageSize: PAGE_SIZE, search, m3uAccountId: accountId })
       .then((res) => {
         if (id !== requestId.current) return;
+        focusRowAfterLoad.current = focusIndex;
         setGroups((prev) => {
           if (targetPage === 1) return res.results;
           // Offset paging can repeat a row when groups change between pages.
@@ -77,6 +82,7 @@ export function DigestGroupPickerModal({ title, patterns, accountNames, onAdd, o
       })
       .catch(() => {
         if (id !== requestId.current) return;
+        focusRowAfterLoad.current = focusIndex;
         setFailedPage(targetPage);
         if (targetPage === 1) {
           setGroups([]);
@@ -151,8 +157,7 @@ export function DigestGroupPickerModal({ title, patterns, accountNames, onAdd, o
               <button
                 className="modal-btn modal-btn-secondary"
                 onClick={() => {
-                  focusRowAfterLoad.current = failedPage === 1 ? 0 : groups.length;
-                  load(failedPage);
+                  load(failedPage, failedPage === 1 ? 0 : groups.length);
                 }}
               >
                 Retry
@@ -205,8 +210,7 @@ export function DigestGroupPickerModal({ title, patterns, accountNames, onAdd, o
             <button
               className="modal-btn modal-btn-secondary"
               onClick={() => {
-                focusRowAfterLoad.current = groups.length;
-                load(page + 1);
+                load(page + 1, groups.length);
               }}
             >
               Load more
