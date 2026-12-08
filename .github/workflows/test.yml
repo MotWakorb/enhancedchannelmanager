@@ -81,13 +81,10 @@ jobs:
   backend:
     name: Backend Tests
     runs-on: ubuntu-latest
-    # Hosted runner speed varies about 1.7x: identical trees ran 1569s and
-    # 2618s, and dev Tests run 46259012341 was cancelled at the old 45-minute
-    # bound (enhancedchannelmanager-4tckk). Run 47689178746 was then cancelled
-    # at the 60-minute bound, twice (enhancedchannelmanager-wf6dq.3). 90 is a
-    # stopgap that keeps a finite deadlock bound; the lasting fix (parallel
-    # pytest) is tracked in that bead.
-    timeout-minutes: 90
+    # pytest-xdist parallel runs take 16 to 28 minutes on dev (the last serial
+    # run took 50.5). Hosted runner speed varies about 1.7x. 60 gives headroom
+    # for that while still bounding a hung test (enhancedchannelmanager-u7ljj).
+    timeout-minutes: 60
     needs: [detect]
     if: ${{ !cancelled() }}
     steps:

@@ -61,12 +61,10 @@ def test_backend_ci_uses_harness_root_and_bounded_timeout():
         (REPO_ROOT / ".github/workflows/test.yml").read_text(encoding="utf-8")
     )
     backend = workflow["jobs"]["backend"]
-    # Runner speed varies about 1.7x: identical trees ran 1569s and 2618s,
-    # and dev Tests run 46259012341 was cancelled at the old 45-minute bound
-    # (enhancedchannelmanager-4tckk). Run 47689178746 was cancelled at 60,
-    # twice (enhancedchannelmanager-wf6dq.3). 90 is a stopgap that stays
-    # bounded; the lasting fix (parallel pytest) is tracked in that bead.
-    assert backend["timeout-minutes"] == 90
+    # With pytest-xdist the backend suite runs in 16 to 28 minutes on dev
+    # (the last serial run took 50.5). 60 gives headroom for slow hosted
+    # runners (about 1.7x spread) while still bounding a hung test.
+    assert backend["timeout-minutes"] == 60
     # Every log records the runner's hardware class, on both verdicts, before
     # any other step. It is cheap and ungated by design.
     first = backend["steps"][0]
