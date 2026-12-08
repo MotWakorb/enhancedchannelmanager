@@ -84,9 +84,16 @@ get depends on whether the run captured a snapshot before it started:
   it is listed under **Skipped (not found in Dispatcharr)** in the results and
   the undo still finishes. If ECM cannot read Dispatcharr's channel list at
   that moment (a wrong URL or a failed login, for example), it does not trust
-  the "not found" answer and lists the channel as failed instead. A channel
-  that could not be saved for any other reason is listed under **Failed
-  channels**, and the run stays open so you can undo it again to retry.
+  the "not found" answer and lists the channel as failed instead. When a
+  stream, channel group or EPG entry a channel used before the run has since
+  been deleted from Dispatcharr, ECM checks that it is really gone, restores
+  the rest of the channel without it, and lists it under **Left out (no
+  longer in Dispatcharr)**; the channel keeps its current group or EPG entry
+  in place of a deleted one. If ECM cannot confirm the deletion (Dispatcharr
+  did not answer, for example), nothing is left out and the channel is
+  listed as failed. A channel that could not be saved for any other reason
+  is listed under **Failed channels**, and the run stays open so you can
+  undo it again to retry.
 - **Rollback** is the older mechanism, offered on runs that have no snapshot. It
   deletes the channels the run created and reverts the ones it modified, working
   from the run's own record of what it did.

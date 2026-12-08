@@ -12,6 +12,7 @@ import type {
   RestoreSnapshotResponse,
   FailedChannel,
   SkippedChannel,
+  DroppedReference,
   EventSyncExecutionSummary,
   SelectedRuleOutcome,
   SkippedNumberRestore,
@@ -68,6 +69,13 @@ import './ChannelPipelineTab.css';
 type FilterMode = 'all' | 'enabled' | 'disabled';
 
 const numberText = (n: number | null | undefined) => (n == null ? 'no number' : String(n));
+
+/** How the Undo this run result names each kind of dropped reference (bead hjtln.38). */
+const DROPPED_REFERENCE_LABELS: Record<string, string> = {
+  streams: 'stream',
+  channel_group_id: 'group',
+  epg_data_id: 'EPG entry',
+};
 
 /**
  * The notice for channel numbers a rollback left as found (bead wbqlf): one
@@ -2467,6 +2475,14 @@ export function ChannelPipelineTab({ userTimezone = '' }: ChannelPipelineTabProp
                     </span>
                   </div>
                 )}
+                {(revertResult.dropped_references ?? []).length > 0 && (
+                  <div className="detail-row">
+                    <span className="detail-label">Left out (no longer in Dispatcharr):</span>
+                    <span data-testid="revert-dropped-count">
+                      {(revertResult.dropped_references ?? []).length}
+                    </span>
+                  </div>
+                )}
                 {revertResult.failed_channels.length > 0 && (
                   <div className="detail-row">
                     <span className="detail-label">Failed:</span>
@@ -2499,6 +2515,23 @@ export function ChannelPipelineTab({ userTimezone = '' }: ChannelPipelineTabProp
                     {(revertResult.skipped_channels ?? []).map((ch: SkippedChannel) => (
                       <li key={ch.id} className="revert-failed-item">
                         <span className="revert-failed-name">{ch.name}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+              {/* Bead hjtln.38: a stream, group or EPG entry Dispatcharr no
+                  longer has was left out of its channel's restore; the rest
+                  of the channel was restored. Named, not a failure. */}
+              {(revertResult.dropped_references ?? []).length > 0 && (
+                <div className="revert-failed-channels" data-testid="revert-dropped-references">
+                  <h4 className="revert-failed-title">Left out (no longer in Dispatcharr)</h4>
+                  <ul className="revert-failed-list">
+                    {(revertResult.dropped_references ?? []).map((ref: DroppedReference) => (
+                      <li key={`${ref.id}-${ref.field}-${ref.referenceId}`} className="revert-failed-item">
+                        <span className="revert-failed-name">
+                          {`${ref.name}: ${DROPPED_REFERENCE_LABELS[ref.field] ?? 'reference'} ${ref.referenceId}`}
+                        </span>
                       </li>
                     ))}
                   </ul>

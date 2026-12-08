@@ -166,12 +166,17 @@ class TestOnlyAConfirmedDeletionIsSkipped:
 
     @pytest.mark.asyncio
     async def test_a_refused_write_is_still_a_failure(self, db):
-        # A vanished stream id makes Dispatcharr refuse the write (400): the
-        # channel exists, so it is a real leftover, not a deleted channel.
+        # Dispatcharr refuses the write (400) though every stream it names
+        # exists: the channel exists, so it is a real leftover, not a deleted
+        # channel. (A 400 for a stream that no longer exists is restored
+        # without that stream since bead hjtln.38.)
         execution_id = _record_run(
-            db, snapshot_channels=[{"id": CHANNEL, "name": "ch-3", "stream_ids": [10, 99]}],
+            db, snapshot_channels=[{"id": CHANNEL, "name": "ch-3", "stream_ids": [10, 40]}],
         )
-        client = FakeDispatcharr({CHANNEL: [10, 40]}, existing_streams={10, 40})
+        client = FakeDispatcharr({CHANNEL: [10]}, existing_streams={10, 40})
+        client.update_channel.side_effect = _http_error(
+            400, "PATCH", f"/api/channels/channels/{CHANNEL}/",
+        )
 
         result = await ChannelPipelineEngine(client).restore_snapshot(execution_id)
 

@@ -398,6 +398,9 @@ _RETRYABLE_CLIENT_STATUSES = frozenset({401, 403, 408, 409, 425, 429})
 _DISPATCHARR_RESOURCE_PATHS = {
     "channel": "/api/channels/channels/{}/",
     "group": "/api/channels/groups/{}/",
+    # ``get_epg_data_by_id``: the snapshot restore reads an EPG entry back
+    # before it leaves it out of a refused write (bead hjtln.38).
+    "epg_data": "/api/epg/epgdata/{}/",
 }
 
 
@@ -2041,6 +2044,141 @@ class ChannelPipelineEngine:
             and await self._revert_connection_confirmed()
         )
 
+    #: The snapshot payload keys that name another Dispatcharr object, with
+    #: the reason a vanished one is reported under (bead hjtln.38).
+    _SNAPSHOT_REFERENCE_REASONS = {
+        "streams": "stream_deleted",
+        "channel_group_id": "group_deleted",
+        "epg_data_id": "epg_deleted",
+    }
+
+    async def _write_snapshot_channel(self, channel_id, channel_name, payload: dict) -> list[dict]:
+        """Write one snapshot channel; the references it had to leave out.
+
+        Dispatcharr refuses a whole channel PATCH with 400 when a stream,
+        group or EPG entry it names no longer exists (bead hjtln.38). On a
+        400, :meth:`_vanished_snapshot_references` reads them back; when a
+        read confirms some are gone, the write is sent once more without
+        them, and they are returned as ``dropped_references`` entries. Raises
+        the 400 when nothing is confirmed gone (it is about something else,
+        or a read could not tell), and the retry's error when the second
+        write fails, so the channel stays a failure either way.
+        """
+        try:
+            await self.client.update_channel(channel_id, payload)
+            return []
+        except Exception as exc:
+            if getattr(getattr(exc, "response", None), "status_code", None) != 400:
+                raise
+            reduced, dropped = await self._vanished_snapshot_references(
+                channel_id, channel_name, payload,
+            )
+            if not dropped:
+                raise
+        logger.warning(
+            "[AUTO-CREATE-ENGINE] Restoring channel %s without %d reference(s) "
+            "Dispatcharr no longer has: %s",
+            channel_id, len(dropped),
+            ", ".join(f"{d['field']} {d['referenceId']}" for d in dropped),
+        )
+        await self.client.update_channel(channel_id, reduced)
+        return dropped
+
+    async def _vanished_snapshot_references(
+        self, channel_id, channel_name, payload: dict,
+    ) -> tuple[dict, list[dict]]:
+        """``(payload without vanished references, dropped entries)``.
+
+        A reference counts as vanished only when the connection check passes
+        (:meth:`_revert_connection_confirmed`) and a read positively shows it
+        is absent (bead hjtln.38):
+
+        * a stream: ``get_streams_by_ids`` returns a list of stream objects,
+          each with an id, and the stream is not among them;
+        * the channel group: ``get_channel_groups`` returns a list of group
+          objects, each with an id, and the group is not among them;
+        * the EPG entry: ``get_epg_data_by_id`` answers 404 on the entry's
+          own URL (``/api/epg/epgdata/{id}/``).
+
+        A read that raises, answers in any other shape, or 404s elsewhere
+        confirms nothing, so that reference stays in the payload. A vanished
+        stream is taken out of ``streams``; a vanished group or EPG entry is
+        left out of the payload, so the channel keeps its current one. Each
+        entry is ``{"id", "name", "field", "referenceId", "reason"}``.
+        """
+        if not await self._revert_connection_confirmed():
+            return payload, []
+        reduced = dict(payload)
+        dropped: list[dict] = []
+
+        def drop(field, reference_id):
+            dropped.append({
+                "id": channel_id, "name": channel_name, "field": field,
+                "referenceId": reference_id,
+                "reason": self._SNAPSHOT_REFERENCE_REASONS[field],
+            })
+
+        stream_ids = list(payload.get("streams") or [])
+        if stream_ids:
+            existing = await self._read_reference_ids(
+                lambda: self.client.get_streams_by_ids(stream_ids), channel_id, "streams",
+            )
+            if existing is not None:
+                vanished = [sid for sid in stream_ids if str(sid) not in existing]
+                for sid in vanished:
+                    drop("streams", sid)
+                if vanished:
+                    reduced["streams"] = [sid for sid in stream_ids if sid not in vanished]
+
+        group_id = payload.get("channel_group_id")
+        if group_id is not None:
+            existing = await self._read_reference_ids(
+                self.client.get_channel_groups, channel_id, "channel_group_id",
+            )
+            if existing is not None and str(group_id) not in existing:
+                drop("channel_group_id", group_id)
+                reduced.pop("channel_group_id")
+
+        epg_id = payload.get("epg_data_id")
+        if epg_id is not None:
+            try:
+                await self.client.get_epg_data_by_id(epg_id)
+            except Exception as exc:  # noqa: BLE001 - only an own-URL 404 confirms
+                if _is_entity_not_found(exc, "epg_data", epg_id):
+                    drop("epg_data_id", epg_id)
+                    reduced.pop("epg_data_id")
+                else:
+                    logger.warning(
+                        "[AUTO-CREATE-ENGINE] Could not read EPG entry %s of "
+                        "channel %s to check it still exists: %s",
+                        epg_id, channel_id, redact_exception(exc),
+                    )
+        return reduced, dropped
+
+    @staticmethod
+    async def _read_reference_ids(read, channel_id, field) -> Optional[set]:
+        """The ids a list read (``read()``) returned, as strings so an id
+        held as ``"5"`` matches ``5``, or None when it does not confirm
+        anything: it raised, or it was not a list of objects each with an id
+        (bead hjtln.38)."""
+        try:
+            rows = await read()
+        except Exception as exc:  # noqa: BLE001 - a failed read confirms nothing
+            logger.warning(
+                "[AUTO-CREATE-ENGINE] Could not read %s of channel %s to check "
+                "they still exist: %s", field, channel_id, redact_exception(exc),
+            )
+            return None
+        if not isinstance(rows, list) or not all(
+            isinstance(row, dict) and row.get("id") is not None for row in rows
+        ):
+            logger.warning(
+                "[AUTO-CREATE-ENGINE] The %s read for channel %s did not return "
+                "a list of objects; keeping every reference", field, channel_id,
+            )
+            return None
+        return {str(row["id"]) for row in rows}
+
     async def restore_snapshot(self, execution_id: int, restored_by: str = "manual") -> dict:
         """Whole-run revert from the pre-run snapshot; see
         :meth:`_restore_snapshot_claimed` for what a restore does.
@@ -2122,6 +2260,14 @@ class ChannelPipelineEngine:
              ``rollback_incomplete`` (bead hjtln.36). A timeout, a conflict,
              a rate limit, a 5xx, a network error or a refused write is still
              a failure.
+          7. A channel write Dispatcharr refuses with 400 is checked for
+             references that no longer exist (a stream, the channel group or
+             the EPG entry; bead hjtln.38): once the connection check passes
+             and a read confirms one is gone, the write is sent again without
+             it and the reference is listed in ``dropped_references``. A
+             reference no read could confirm is kept, and a 400 with nothing
+             confirmed gone, or a second write that fails, is still a
+             failure (:meth:`_write_snapshot_channel`).
 
         Args:
             execution_id: ID of the execution whose pre-run state to restore.
@@ -2132,7 +2278,8 @@ class ChannelPipelineEngine:
             "no_snapshot": bool}``. On a restore attempt: ``{"success": bool,
             "execution_id", "rule_name", "removed_channels", "restored_channels",
             "skipped_channels": [{"id", "name", "reason", "statusCode"}],
-            "failed_channels": [{"id", "name", "error"}]}``.
+            "dropped_references": [{"id", "name", "field", "referenceId",
+            "reason"}], "failed_channels": [{"id", "name", "error"}]}``.
         """
         session = get_session()
         try:
@@ -2224,6 +2371,9 @@ class ChannelPipelineEngine:
             channels = snapshot.get_channels_data().get("channels", [])
             restored_channels = 0
             skipped_channels: list[dict] = []
+            # References left out of a write because Dispatcharr no longer
+            # has them (bead hjtln.38).
+            dropped_references: list[dict] = []
             for ch in channels:
                 channel_id = ch.get("id")
                 channel_name = ch.get("name")
@@ -2258,7 +2408,9 @@ class ChannelPipelineEngine:
                             "epg_data_id": ch.get("epg_data_id"),
                             "tvg_id": ch.get("tvg_id"),
                         }
-                    await self.client.update_channel(channel_id, payload)
+                    dropped_references.extend(
+                        await self._write_snapshot_channel(channel_id, channel_name, payload)
+                    )
                     restored_channels += 1
                 except Exception as e:
                     # A channel Dispatcharr reports as not found (HTTP 404 on
@@ -2325,9 +2477,10 @@ class ChannelPipelineEngine:
             logger.info(
                 "[AUTO-CREATE-ENGINE] Restore complete for execution %s: "
                 "%s created channel(s) removed, %s channel(s) restored, "
-                "%s skipped (not found in Dispatcharr), %s failed",
+                "%s skipped (not found in Dispatcharr), %s reference(s) "
+                "dropped (no longer in Dispatcharr), %s failed",
                 execution_id, removed_channels, restored_channels,
-                len(skipped_channels), len(failed_channels),
+                len(skipped_channels), len(dropped_references), len(failed_channels),
             )
 
             return {
@@ -2339,6 +2492,7 @@ class ChannelPipelineEngine:
                 "removed_channels": removed_channels,
                 "restored_channels": restored_channels,
                 "skipped_channels": skipped_channels,
+                "dropped_references": dropped_references,
                 "failed_channels": failed_channels,
             }
 

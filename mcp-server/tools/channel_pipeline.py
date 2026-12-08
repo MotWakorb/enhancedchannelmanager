@@ -2128,11 +2128,13 @@ def register(mcp: FastMCP):
           - confirm=False (default) → NOTHING is restored. The tool returns the
             warning (including how many channels would be overwritten, when the
             snapshot was taken) and tells you to re-invoke with confirm=true.
-          - confirm=true → the restore runs. Partial failures (a stream id that
-            no longer resolves, a failed write) are SURFACED per-channel —
-            never a silent partial success. A channel Dispatcharr reports as
-            not found (deleted since the run) has nothing left to restore: it
-            is listed as skipped, not failed, and does not keep the run open.
+          - confirm=true → the restore runs. Partial failures (a failed
+            write) are SURFACED per-channel — never a silent partial success.
+            A channel Dispatcharr reports as not found (deleted since the run)
+            has nothing left to restore: it is listed as skipped, not failed,
+            and does not keep the run open. A stream, channel group or EPG
+            entry Dispatcharr no longer has is left out of its channel's
+            restore and listed; the rest of the channel is restored.
 
         Args:
             execution_id: The execution whose pre-run snapshot to restore.
@@ -2251,6 +2253,22 @@ def register(mcp: FastMCP):
                 f"\n{len(skipped_channels)} channel(s) skipped because Dispatcharr "
                 f"reports them as not found (deleted since the run; nothing left "
                 f"to restore): {detail}"
+            )
+        # Bead hjtln.38: a stream, group or EPG entry deleted since the run
+        # was left out of its channel's write; the rest of the channel was
+        # restored. Not a failure, but named so nobody expects it back.
+        dropped_refs = [d for d in result.get("dropped_references") or [] if isinstance(d, dict)]
+        if dropped_refs:
+            labels = {"streams": "stream", "channel_group_id": "group", "epg_data_id": "EPG entry"}
+            detail = "; ".join(
+                f"#{d.get('id', '?')} {d.get('name', '')}".strip()
+                + f": {labels.get(d.get('field'), 'reference')} {d.get('referenceId', '?')}"
+                for d in dropped_refs
+            )
+            msg += (
+                f"\n{len(dropped_refs)} reference(s) left out because they no "
+                f"longer exist in Dispatcharr (the rest of each channel was "
+                f"restored): {detail}"
             )
         if failed_channels:
             # Partial failure — surface exactly which channels failed and why.

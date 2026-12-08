@@ -1123,19 +1123,34 @@ export interface SkippedChannel {
 }
 
 /**
+ * A reference a snapshot restore left out of a channel's write because
+ * Dispatcharr no longer has it (bead hjtln.38): a stream, the channel group
+ * or the EPG entry. The rest of the channel was restored.
+ */
+export interface DroppedReference {
+  id: number;
+  name: string;
+  field: 'streams' | 'channel_group_id' | 'epg_data_id' | string;
+  referenceId: number;
+  reason: 'stream_deleted' | 'group_deleted' | 'epg_deleted' | string;
+}
+
+/**
  * Response from POST /channel-pipeline/executions/{id}/restore-snapshot (ADR-010 §D8).
  *
  * ``success`` is false when any channel failed (partial failures are surfaced
  * in ``failed_channels``). A 200 with ``success: false`` is a partial-failure
  * result, NOT a server error. ``skipped_channels`` lists snapshot channels
  * Dispatcharr reports as not found; it is absent from an older server and
- * from responses that are not a snapshot restore.
+ * from responses that are not a snapshot restore. ``dropped_references``
+ * likewise lists references left out because Dispatcharr no longer has them.
  */
 export interface RestoreSnapshotResponse {
   success: boolean;
   removed_channels: number;
   restored_channels: number;
   skipped_channels?: SkippedChannel[];
+  dropped_references?: DroppedReference[];
   failed_channels: FailedChannel[];
   error?: string;
 }
