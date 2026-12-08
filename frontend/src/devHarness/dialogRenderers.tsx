@@ -766,7 +766,6 @@ const RENDERERS = {
         canRedo
         undoCount={3}
         redoCount={1}
-        lastChange={null}
         savePoints={[]}
         hasUnsavedChanges
         isOperationPending={false}
@@ -775,7 +774,6 @@ const RENDERERS = {
         onCreateSavePoint={stub.noop}
         onRevertToSavePoint={stub.noop}
         onDeleteSavePoint={stub.noop}
-        isEditMode
       />
     ),
     open: [click('Create checkpoint')],
@@ -959,10 +957,8 @@ const RENDERERS = {
         providers={stub.m3uAccounts}
         selectedChannelId={null}
         onChannelSelect={stub.noop}
-        onChannelUpdate={stub.noop}
         onChannelDrop={stub.noop}
         onBulkStreamDrop={stub.noop}
-        onChannelReorder={stub.noop}
         onDeleteChannel={stub.asyncNoop}
         searchTerm=""
         onSearchChange={stub.noop}

@@ -311,7 +311,6 @@ Do not consolidate these just to reduce line count.
 Located in `frontend/src/`, run with `cd frontend && npm test`
 
 **Hook Tests:**
-- `hooks/useChangeHistory.test.ts` - Change history tracking hook
 - `hooks/useAsyncOperation.test.ts` - Async operation management hook
 - `hooks/useSelection.test.ts` - Selection state management hook
 - `hooks/useChannelPipelineRules.test.ts` - Channel Pipeline rules hook

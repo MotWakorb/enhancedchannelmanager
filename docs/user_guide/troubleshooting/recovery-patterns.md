@@ -11,7 +11,7 @@ should do next.
 
 | What you did | What to reach for |
 |-|-|
-| Edited or renumbered channels in the workspace, in this browser session | [Undo and redo](#undo-and-redo-in-channel-manager) |
+| Staged channel edits in Edit Mode, in this browser session | [Undo and redo](#undo-and-redo-in-channel-manager) |
 | Staged edits in Edit Mode and have not committed them | [Discard staged changes](#discard-staged-changes) |
 | Ran the Channel Pipeline and it did the wrong thing | [Undo a pipeline run](#undo-a-pipeline-run) |
 | Applied normalization to existing channels | No undo. See [When there is no undo](#when-there-is-no-undo) |
@@ -41,22 +41,22 @@ See [Journal](../journal/index.md).
 
 ## Undo and redo in Channel Manager
 
-Channel Manager keeps an undo history, up to 100 steps, for changes made in the
-current browser session.
+Channel Manager keeps an undo history of your staged changes while Edit Mode is
+on.
 
 - **Undo** is Ctrl+Z (Cmd+Z on a Mac).
 - **Redo** is Ctrl+Shift+Z (Cmd+Shift+Z).
 
-The visible toolbar carrying these controls, along with **Create checkpoint** and
-a **Checkpoints** list you can revert to, appears **only while Edit Mode is on**.
-There, Undo, Redo and reverting to a checkpoint all act on your staged changes
-and send nothing to Dispatcharr until **Apply All**. Outside Edit Mode the
-history still works, but only through the keyboard shortcuts.
+The toolbar carrying these controls, along with **Create checkpoint** and a
+**Checkpoints** list you can revert to, appears only while Edit Mode is on.
+Undo, Redo and reverting to a checkpoint all act on your staged changes and send
+nothing to Dispatcharr until **Apply All**. Outside Edit Mode there is no undo
+history, and the shortcuts do nothing.
 
 Two limits matter:
 
-- **It is session-local.** Reloading the page or closing the browser discards the
-  history and the checkpoints. This is not a durable undo log.
+- **It belongs to the Edit Mode session.** Applying, discarding or leaving Edit
+  Mode clears the history and the checkpoints. This is not a durable undo log.
 - **It covers what you did in the UI**, not what an automation did. A Channel
   Pipeline run is not on this stack.
 

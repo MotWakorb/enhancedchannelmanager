@@ -266,55 +266,6 @@ describe('App bulk-create staging', () => {
     },
   );
 
-  it('outside Edit Mode, a range renumber sends the numbers of the lineup the UI loaded', async () => {
-    const template: Channel = {
-      id: 44, name: 'Original', channel_number: 80, streams: [],
-      channel_group_id: null, tvg_id: null, tvc_guide_stationid: null, epg_data_id: null,
-      stream_profile_id: null, uuid: 'existing-44', logo_id: null,
-      auto_created: false, auto_created_by: null, auto_created_by_name: null,
-    };
-    const loaded = [template, { ...template, id: 45, uuid: 'existing-45', channel_number: null }];
-    vi.mocked(api.getChannels).mockResolvedValue({ results: loaded, count: 2, next: null, previous: null });
-    vi.mocked(api.bulkAssignChannelNumbers).mockClear();
-
-    render(<App />);
-    await waitFor(() => expect(testState.channelManagerProps?.channels.map(ch => ch.id)).toEqual([44, 45]));
-    expect(testState.channelManagerProps!.isEditMode).toBe(false);
-    await act(async () => {
-      await testState.channelManagerProps!.onChannelReorder([44, 45], 100);
-    });
-
-    expect(api.bulkAssignChannelNumbers).toHaveBeenCalledWith([44, 45], 100, { 44: 80, 45: null });
-  });
-
-  it('outside Edit Mode, a refused range renumber shows why the server refused it', async () => {
-    const template: Channel = {
-      id: 44, name: 'Original', channel_number: 80, streams: [],
-      channel_group_id: null, tvg_id: null, tvc_guide_stationid: null, epg_data_id: null,
-      stream_profile_id: null, uuid: 'existing-44', logo_id: null,
-      auto_created: false, auto_created_by: null, auto_created_by_name: null,
-    };
-    vi.mocked(api.getChannels).mockResolvedValue({ results: [template], count: 1, next: null, previous: null });
-    const message = 'Channel was not renumbered: channel 44 is on channel number 81, and this '
-      + 'request expected 80. Somebody else changed it.';
-    vi.mocked(api.bulkAssignChannelNumbers).mockRejectedValueOnce(new HttpError(message, 409, {
-      message,
-      concurrentNumberChanges: [{ channelId: 44, baselineNumber: 80, serverNumber: 81 }],
-    }));
-
-    const { container } = render(<App />);
-    await waitFor(() => expect(testState.channelManagerProps?.channels.map(ch => ch.id)).toEqual([44]));
-    await act(async () => {
-      await testState.channelManagerProps!.onChannelReorder([44], 100);
-    });
-
-    await waitFor(() => {
-      const status = container.querySelector('.service-status');
-      expect(status?.getAttribute('title')).toContain('Somebody else changed it');
-    });
-    expect(container.querySelector('.service-status')?.getAttribute('title')).toContain('channel 44');
-  });
-
   describe('direct PATCH numbering writes carry the displayed baseline', () => {
     const shown: Channel = {
       id: 44, name: 'Original', channel_number: 80, streams: [],
@@ -375,38 +326,6 @@ describe('App bulk-create staging', () => {
         expect(container.querySelector('.service-status')?.getAttribute('title')).toContain('Somebody else changed it');
       });
       await waitFor(() => expect(vi.mocked(api.getChannels).mock.calls.length).toBeGreaterThan(readsBefore));
-    });
-
-    it('undo outside Edit Mode expects the number the change recorded, and a refusal reloads', async () => {
-      const { container } = render(<App />);
-      await waitFor(() => expect(testState.channelManagerProps?.channels.map(ch => ch.id)).toEqual([44]));
-      act(() => {
-        testState.channelManagerProps!.onChannelUpdate(
-          { ...shown, channel_number: 90 },
-          {
-            type: 'channel_number_update',
-            description: 'Changed channel number from 80 to 90',
-            changedFields: ['channel_number'],
-          },
-        );
-      });
-      await waitFor(() => expect(testState.channelManagerProps!.canUndo).toBe(true));
-      vi.mocked(api.updateChannel).mockRejectedValueOnce(conflict());
-      const readsBefore = vi.mocked(api.getChannels).mock.calls.length;
-
-      await act(async () => { await testState.channelManagerProps!.onUndo(); });
-
-      // A number-only edit is undone with the number alone: the name was not
-      // the operator's change, so it is not written back (review B1).
-      expect(api.updateChannel).toHaveBeenCalledWith(
-        44, { channel_number: 80 }, { expectedNumber: 90 },
-      );
-      await waitFor(() => {
-        expect(container.querySelector('.service-status')?.getAttribute('title')).toContain('Somebody else changed it');
-      });
-      await waitFor(() => expect(vi.mocked(api.getChannels).mock.calls.length).toBeGreaterThan(readsBefore));
-      expect(testState.channelManagerProps!.canUndo).toBe(false);
-      expect(testState.channelManagerProps!.canRedo).toBe(false);
     });
   });
 
