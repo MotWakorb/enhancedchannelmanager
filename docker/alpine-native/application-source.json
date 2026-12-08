@@ -1098,7 +1098,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "f75405e747c1001d20830323e9843dc8b65151e95eb49af4178abb7e3ca2418d",
+      "sha256": "c29d46c5edfcb778cf4c5a6c166764b7b032a9874947f2827e82550f7b3ca7fe",
       "type": "file"
     },
     {
@@ -1254,7 +1254,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "9e90b3e433041debe255c455b5b613c338237448a257d4127d6f0a071aa3b01b",
+      "sha256": "5a1a27adc17de14087012fbe2b948717674a0ea1697e10b1ab3fd7440573a2be",
       "type": "file"
     },
     {
@@ -1968,7 +1968,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "d30f795d16077d1b6d220e8cf6e849b6fc0c25dc7c8b5999df03e9d959e266bb",
+      "sha256": "ff955c832509390ac5ce82b44a3f102c5915d3647222910ed55397c45308d84d",
       "type": "file"
     },
     {
@@ -6626,7 +6626,7 @@
       "path": "mcp-server/Dockerfile",
       "baseline_sha256": "c5362f558ffbb15522bda00cc3a088b6e3e82429123c06720549c8a93e56b125",
       "adaptation_reason": "ADR-017 stable Alpine 3.24 release-qualified Python base alignment; package floors and application instructions unchanged",
-      "sha256": "fe973e7d4512b599b8337dee1ddb56b88fd1622ef13dcfbcd334927d2e3af7ed",
+      "sha256": "e72f83e2ad52094acda50c2993bef5856bde5cec85e8257314c1f0cfbee6766d",
       "type": "file"
     },
     {
@@ -10379,5 +10379,21 @@
     "previous_manifest_sha256": "90e6ec2bb0b27a38fec6bb0599b48b34532b5904a9230ae99d843a63dfafb307",
     "scope": "A Channel Pipeline snapshot restore no longer stays open when Dispatcharr reports a channel it covers as not found: the restore lists that channel as skipped with reason channel_deleted and completes, and guards stop a broken Dispatcharr connection from being read as deletions. Besides the version touchpoints, the inventoried application source changes in 6 files (2 backend, 3 frontend, 1 MCP), and one MCP test file is added. No files are removed. Changed and added files are listed explicitly; backend/tests and docs are not inventoried.",
     "version": "0.18.2-0185"
+  },
+  "mcp_sqlite_floor_update": {
+    "added_files": [],
+    "base_commit": "46b2925c0e28024fc1c718640f629ac66e3340c2",
+    "beads": [
+      "enhancedchannelmanager-wf6dq.22"
+    ],
+    "changed_files": {
+      "backend/main.py": "f75405e747c1001d20830323e9843dc8b65151e95eb49af4178abb7e3ca2418d",
+      "backend/routers/backup.py": "9e90b3e433041debe255c455b5b613c338237448a257d4127d6f0a071aa3b01b",
+      "frontend/package.json": "d30f795d16077d1b6d220e8cf6e849b6fc0c25dc7c8b5999df03e9d959e266bb",
+      "mcp-server/Dockerfile": "fe973e7d4512b599b8337dee1ddb56b88fd1622ef13dcfbcd334927d2e3af7ed"
+    },
+    "previous_manifest_sha256": "51f949ed9bca134d59ee107595238451e99b01fe5a25a103b9c5a4b6a0f23897",
+    "scope": "The MCP image build now requires Alpine sqlite-libs 3.54.1-r0 or newer, which closes three HIGH SQLite advisories reported against the previously cached 3.53.4-r0 layer. Besides the version touchpoints, the inventoried application source changes in 1 file (mcp-server/Dockerfile). No files are added or removed. Changed files are listed explicitly; the supply-chain gate script, backend/tests and docs are not inventoried.",
+    "version": "0.18.2-0186"
   }
 }

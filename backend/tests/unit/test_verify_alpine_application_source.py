@@ -464,6 +464,47 @@ TEST_HYGIENE_UNDO_CACHE_REMOVED_FILES = frozenset(
 )
 
 
+MCP_SQLITE_FLOOR_CHANGED_FILES = frozenset(
+    {*VERSION_TOUCHPOINTS, "mcp-server/Dockerfile"}
+)
+
+
+def _before_mcp_sqlite_floor(manifest):
+    key = "mcp_sqlite_floor_update"
+    update = manifest[key]
+    assert update["base_commit"] == "46b2925c0e28024fc1c718640f629ac66e3340c2"
+    assert update["beads"] == ["enhancedchannelmanager-wf6dq.22"]
+    assert update["version"] == "0.18.2-0186"
+    assert update["previous_manifest_sha256"] == (
+        "51f949ed9bca134d59ee107595238451e99b01fe5a25a103b9c5a4b6a0f23897"
+    )
+    assert update["added_files"] == []
+    assert set(update["changed_files"]) == MCP_SQLITE_FLOOR_CHANGED_FILES
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1209
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_mcp_sqlite_floor_update_preserves_exact_prior_manifest(verifier):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_mcp_sqlite_floor(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert result["mcp_sqlite_floor_update"] == manifest["mcp_sqlite_floor_update"]
+
+
 SNAPSHOT_DELETED_CHANNEL_CHANGED_FILES = frozenset(
     {
         *VERSION_TOUCHPOINTS,
@@ -482,6 +523,7 @@ SNAPSHOT_DELETED_CHANNEL_ADDED_FILES = frozenset(
 
 
 def _before_snapshot_deleted_channel(manifest):
+    manifest = _before_mcp_sqlite_floor(manifest)
     key = "snapshot_deleted_channel_update"
     update = manifest[key]
     assert update["base_commit"] == "30f0c950ddd29bf01130bbff3cceec2b873a9147"
