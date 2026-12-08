@@ -464,7 +464,54 @@ TEST_HYGIENE_UNDO_CACHE_REMOVED_FILES = frozenset(
 )
 
 
+def _before_test_guards_buildkit_pin(manifest):
+    key = "test_guards_buildkit_pin_update"
+    update = manifest[key]
+    assert update["base_commit"] == "2eac491e038698d52362f46a08671e59e285191f"
+    assert update["beads"] == [
+        "enhancedchannelmanager-wf6dq.15",
+        "enhancedchannelmanager-wf6dq.17",
+        "enhancedchannelmanager-wf6dq.18",
+        "enhancedchannelmanager-9cmkx",
+    ]
+    assert update["version"] == "0.18.2-0182"
+    assert update["previous_manifest_sha256"] == (
+        "ae8ae7d7dc695564500be672ba06944d629b2ce3fa90b73f81622efc922a1709"
+    )
+    assert set(update["added_files"]) == set()
+    assert set(update["changed_files"]) == set(VERSION_TOUCHPOINTS)
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        if row["path"] in update["added_files"]:
+            continue
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1207
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_test_guards_buildkit_pin_update_preserves_exact_prior_manifest(verifier):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_test_guards_buildkit_pin(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert (
+        result["test_guards_buildkit_pin_update"]
+        == manifest["test_guards_buildkit_pin_update"]
+    )
+
+
 def _before_coverage_sysmon(manifest):
+    manifest = _before_test_guards_buildkit_pin(manifest)
     key = "coverage_sysmon_update"
     update = manifest[key]
     assert update["base_commit"] == "0a238691608802823b5ce9ce929e0155c874fbf6"

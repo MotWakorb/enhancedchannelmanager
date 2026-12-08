@@ -131,6 +131,20 @@ def test_current_libseccomp_route_is_the_recipe_declared_release_not_a_version_s
     }
 
 
+def test_current_sqlite_routes_are_alpine_edge_distfiles_not_a_version_substitution(producer):
+    # Alpine distfiles v3.24 lacks 3.54.1 and edge carries it, so each URL is
+    # Alpine's own edge distfiles copy and each digest is the aports
+    # 3.24-stable ba70cf54 sha512sums row.
+    assert producer.UPSTREAM_ROUTES[("sqlite", "sqlite-autoconf-3540100.tar.gz")] == {
+        "sha512": "3df4348f54f5cd0554eec6d91e1d08a70535b7b78f497b2c6f24910b5087f6ef70483c9e35fa388bd8f38483cb8d1cb84e98ccdd58b9f525a10e0cf48c8c6742",
+        "url": "https://distfiles.alpinelinux.org/distfiles/edge/sqlite-autoconf-3540100.tar.gz",
+    }
+    assert producer.UPSTREAM_ROUTES[("sqlite", "sqlite-src-3540100.zip")] == {
+        "sha512": "1c728b93da228d2c135096a5896728934d7d3eda4bdaa2dd05bb02812691ed56c8a4a9181b3b00215f5849d5cd8a191a7cbbc132f11b1fa2ebb6f8abaa92c677",
+        "url": "https://distfiles.alpinelinux.org/distfiles/edge/sqlite-src-3540100.zip",
+    }
+
+
 def test_wrong_source_bytes_never_try_an_alternate_url(producer, tmp_path, monkeypatch):
     calls = []
 

@@ -1098,7 +1098,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "e8c3dd692511ea124f1d1359f3a43e48b73d4f4f43062ff3b9a61648ea4a77a8",
+      "sha256": "98b80ffb579ad73213378336ee0e428527856f89a7eb3dae33fc37b5e6cb2623",
       "type": "file"
     },
     {
@@ -1254,7 +1254,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "5ef13d1ca3a8e108897dbf4eedfcf4111d1e3907ce5774d9eb75cb8c7a441150",
+      "sha256": "b77dfff40edfedf48ace36d7a26af12bfdb67130da69b42f4baa7f5319547ed0",
       "type": "file"
     },
     {
@@ -1968,7 +1968,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "6129c4d7ccd8b88624abd1fee464090c730d0db33caa7625b228e4ca28be5ceb",
+      "sha256": "3e1b8807858e7998d0f3aa0c2d3f9482ceee9145051f86d21cdb857fcb44e330",
       "type": "file"
     },
     {
@@ -10280,5 +10280,23 @@
     "previous_manifest_sha256": "5e744b2e8a24c0122571e387831cf81da1e21b2efb2264dfd4b992da6b3f25f2",
     "scope": "The Backend Tests job measures coverage through sys.monitoring (COVERAGE_CORE=sysmon); only the version touchpoints change in the inventoried application source. No files are added or removed. Changed files are listed explicitly; backend/tests is not inventoried.",
     "version": "0.18.2-0181"
+  },
+  "test_guards_buildkit_pin_update": {
+    "added_files": [],
+    "base_commit": "2eac491e038698d52362f46a08671e59e285191f",
+    "beads": [
+      "enhancedchannelmanager-wf6dq.15",
+      "enhancedchannelmanager-wf6dq.17",
+      "enhancedchannelmanager-wf6dq.18",
+      "enhancedchannelmanager-9cmkx"
+    ],
+    "changed_files": {
+      "backend/main.py": "e8c3dd692511ea124f1d1359f3a43e48b73d4f4f43062ff3b9a61648ea4a77a8",
+      "backend/routers/backup.py": "5ef13d1ca3a8e108897dbf4eedfcf4111d1e3907ce5774d9eb75cb8c7a441150",
+      "frontend/package.json": "6129c4d7ccd8b88624abd1fee464090c730d0db33caa7625b228e4ca28be5ceb"
+    },
+    "previous_manifest_sha256": "ae8ae7d7dc695564500be672ba06944d629b2ce3fa90b73f81622efc922a1709",
+    "scope": "Every backend test now fails if it leaves a module holding a stand-in get_session; one backend test no longer depends on test order; every docker/setup-buildx-action step pins its BuildKit daemon image by version and digest. Only the version touchpoints change in the inventoried application source. No files are added or removed. Changed files are listed explicitly; backend/tests is not inventoried. The image build fetches sqlite 3.54.1's original sources from Alpine's edge distfiles while the v3.24 distfiles mirror lacks them.",
+    "version": "0.18.2-0182"
   }
 }
