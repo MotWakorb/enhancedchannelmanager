@@ -1098,7 +1098,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "f5089baaf3dc1818be8f0c505072cab4ddcb64a0975a413b086432d56e220a73",
+      "sha256": "9c6d60673fee8c02b80a6fa82772f7379e7462fe0f5ddc5f9b1545821efd5710",
       "type": "file"
     },
     {
@@ -1254,7 +1254,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "8f0be2a29ba5cab2ff9adba36143d662dbf5d4f8ae36da1108e70c2b1eff5f1e",
+      "sha256": "4ee7ba9453b85453394a0755aeb566a4318c040a45feeb574f1181a30c9d7c51",
       "type": "file"
     },
     {
@@ -1962,13 +1962,13 @@
     {
       "executable": false,
       "path": "frontend/package-lock.json",
-      "sha256": "cc306d93b0ca9041391d3c9367fa59061fe8fd4d2813305501933d8d18575d91",
+      "sha256": "76718e3a77854d00d6b163bcd302c96314930e248e68b75e580bbcfb6fa80405",
       "type": "file"
     },
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "d04d75dd8dabf4762547dd41c42846df45728866ef9a0b9e61a45d65eb550fee",
+      "sha256": "85a35a7189cdacd7753a8f96f231b81e334ebac70a8784298a01964f4dbf9753",
       "type": "file"
     },
     {
@@ -6012,13 +6012,13 @@
     {
       "executable": false,
       "path": "frontend/src/test/jsdomBlobBridge.test.ts",
-      "sha256": "c4d8ad772c9c0879325cf87f3e0108c29b934a3643c1fcf380050c8669109149",
+      "sha256": "fd5f0752cf89b51eb8ea77cc0d5ad8068001ecf17ff1562ec9b027d7c0a41ab3",
       "type": "file"
     },
     {
       "executable": false,
       "path": "frontend/src/test/jsdomBlobBridge.ts",
-      "sha256": "21bf99f59fbe3c64275f8ff2b49a91a315f61ace0cb666a1aa5983e3ffb28d42",
+      "sha256": "ba5771d5758eea7dc8bafc948b733127e22b2478d52e91f322cf1b450622516f",
       "type": "file"
     },
     {
@@ -6048,7 +6048,13 @@
     {
       "executable": false,
       "path": "frontend/src/test/setup.ts",
-      "sha256": "e1d774a6f07b44ed7d3204f3c9e9a9532e475362da598b5661ed7f571bea1248",
+      "sha256": "4b648b30ca9ccf559831df0ef0eccd1ce4e7bc81fa25dad0d9d405978eee64d4",
+      "type": "file"
+    },
+    {
+      "executable": false,
+      "path": "frontend/src/test/setupNodeEnvironment.test.ts",
+      "sha256": "8e24cd91a7d77ed2dd6d6854edaaa37cc5ddd731b4231a7cb981032c51548384",
       "type": "file"
     },
     {
@@ -6606,7 +6612,7 @@
     {
       "executable": false,
       "path": "frontend/vitest.config.ts",
-      "sha256": "b3c1ad0fd06a7e50c68a5ae30b0c33629844c20a7823a0fd00e7581e9c30b78c",
+      "sha256": "63faab2dd1bb6c97a1dd26fd0858e96d02fb6fdd0ea1fe97990d0b7300861d90",
       "type": "file"
     },
     {
@@ -10322,5 +10328,27 @@
     "previous_manifest_sha256": "b578fe651a3ceaf82d9db2141620baaa3cef93c507f6c3431dbc45b3710863c5",
     "scope": "A Channel Pipeline rollback that did not finish keeps the journal rows its retry needs past the retention window, in the cleanup task, the startup purge and the manual purge; the digest group picker moves focus to the first new row when Retry follows a failed Load more; a documentation note is added under docs/validation. Besides the version touchpoints, the inventoried application source changes in 5 backend files and 2 frontend files. No files are added or removed. Changed files are listed explicitly; backend/tests is not inventoried.",
     "version": "0.18.2-0183"
+  },
+  "vitest5_update": {
+    "added_files": [
+      "frontend/src/test/setupNodeEnvironment.test.ts"
+    ],
+    "base_commit": "deed0e55e2008ab8e30ea521aafd52354c4b1cf5",
+    "beads": [
+      "enhancedchannelmanager-wf6dq.7"
+    ],
+    "changed_files": {
+      "backend/main.py": "f5089baaf3dc1818be8f0c505072cab4ddcb64a0975a413b086432d56e220a73",
+      "backend/routers/backup.py": "8f0be2a29ba5cab2ff9adba36143d662dbf5d4f8ae36da1108e70c2b1eff5f1e",
+      "frontend/package-lock.json": "cc306d93b0ca9041391d3c9367fa59061fe8fd4d2813305501933d8d18575d91",
+      "frontend/package.json": "d04d75dd8dabf4762547dd41c42846df45728866ef9a0b9e61a45d65eb550fee",
+      "frontend/src/test/jsdomBlobBridge.test.ts": "c4d8ad772c9c0879325cf87f3e0108c29b934a3643c1fcf380050c8669109149",
+      "frontend/src/test/jsdomBlobBridge.ts": "21bf99f59fbe3c64275f8ff2b49a91a315f61ace0cb666a1aa5983e3ffb28d42",
+      "frontend/src/test/setup.ts": "e1d774a6f07b44ed7d3204f3c9e9a9532e475362da598b5661ed7f571bea1248",
+      "frontend/vitest.config.ts": "b3c1ad0fd06a7e50c68a5ae30b0c33629844c20a7823a0fd00e7581e9c30b78c"
+    },
+    "previous_manifest_sha256": "f136787ad7667f81cb6f6dfd7cf1f0347d1d22bea627627202cace8d3346360f",
+    "scope": "Frontend tests move to Vitest 5.1.2 with @vitest/coverage-v8 5.1.2; the test setup declares the jest-dom matcher types for Vitest, its browser mocks skip themselves in a node-environment test file, and one frontend test file is added. Besides the version touchpoints, the inventoried application source changes in 5 frontend files, and one frontend file is added. No files are removed. Changed and added files are listed explicitly; backend/tests and docs are not inventoried.",
+    "version": "0.18.2-0184"
   }
 }
