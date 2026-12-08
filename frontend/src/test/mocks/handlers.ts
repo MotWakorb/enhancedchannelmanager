@@ -5,7 +5,7 @@
  * enabling realistic API testing without a backend.
  */
 import { http, HttpResponse } from 'msw'
-import type { ExecutionLogEntry, ExecutionLogFilterCategory } from '../../types/channelPipeline'
+import type { ExecutionLogEntry, ExecutionLogFilterCategory, RollbackNotReverted } from '../../types/channelPipeline'
 
 // API base URL
 const API_BASE = '/api'
@@ -190,6 +190,8 @@ export function createMockChannelPipelineExecution(overrides: Partial<MockChanne
     dry_run_results: overrides.dry_run_results ?? undefined,
     rolled_back_at: overrides.rolled_back_at ?? undefined,
     rolled_back_by: overrides.rolled_back_by ?? undefined,
+    rollback_incomplete: overrides.rollback_incomplete ?? false,
+    rollback_not_reverted: overrides.rollback_not_reverted ?? null,
     error: overrides.error ?? undefined,
     has_snapshot: overrides.has_snapshot ?? false,
     has_non_reversible_profile_changes: overrides.has_non_reversible_profile_changes ?? false,
@@ -380,6 +382,8 @@ interface MockChannelPipelineExecution {
   dry_run_results?: object[]
   rolled_back_at?: string
   rolled_back_by?: string
+  rollback_incomplete?: boolean
+  rollback_not_reverted?: RollbackNotReverted | null
   error?: string
   /** ADR-010 §D6 — true when a pre-run ChannelPipelineSnapshot row exists. */
   has_snapshot?: boolean

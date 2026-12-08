@@ -17,7 +17,7 @@ import logging
 from datetime import datetime, timedelta
 from typing import Optional
 
-from sqlalchemy import inspect, text, update
+from sqlalchemy import inspect, select, text, update
 
 from database import get_session
 from log_utils import redact_exception, stored_exception_text
@@ -153,6 +153,14 @@ class CleanupTask(TaskScheduler):
         self.notifications_days: int = 30
         self.event_sync_review_retention_days: int = 0
         self.vacuum_db: bool = True
+
+    @staticmethod
+    def _reverts_in_progress() -> list[int]:
+        """Executions whose rollback or snapshot restore is in flight
+        (bead hjtln.19, review F3). The claim set lives in this process."""
+        from channel_pipeline_engine import _REVERTS_IN_PROGRESS
+
+        return sorted(_REVERTS_IN_PROGRESS)
 
     def get_config(self) -> dict:
         """Get cleanup task configuration."""
@@ -305,6 +313,13 @@ class CleanupTask(TaskScheduler):
                 # NULL, so the next pass naturally returns 0 rows (idempotent)
                 # and the log message reflects only rows actually pruned this
                 # run.
+                #
+                # Bead hjtln.19: a run whose last rollback is incomplete
+                # (rollback_incomplete) is skipped. Its created/modified
+                # entities are what the retry reverts; nulling them would
+                # leave the operator no way to finish the rollback. Once a
+                # retry finishes, the flag is cleared and the next pass
+                # prunes the run like any other.
                 self._set_progress(
                     current=4,
                     current_item="Pruning auto_creation_executions BLOB columns",
@@ -312,11 +327,19 @@ class CleanupTask(TaskScheduler):
                 auto_creation_blob_cutoff = datetime.utcnow() - timedelta(
                     days=self.auto_creation_blob_days
                 )
+                # Bead hjtln.19, review F3: a run whose rollback or snapshot
+                # restore is in flight in this process is not flagged yet,
+                # but that revert needs its saved changes and snapshot.
+                # Skip it in both prunes; a later pass takes it if the
+                # revert finished.
+                reverting_ids = self._reverts_in_progress()
 
                 try:
                     result = session.execute(
                         update(ChannelPipelineExecution)
                         .where(ChannelPipelineExecution.started_at < auto_creation_blob_cutoff)
+                        .where(ChannelPipelineExecution.rollback_incomplete.is_(False))
+                        .where(ChannelPipelineExecution.id.notin_(reverting_ids))
                         .where(
                             ChannelPipelineExecution.execution_log.isnot(None)
                             | ChannelPipelineExecution.dry_run_results.isnot(None)
@@ -488,9 +511,27 @@ class CleanupTask(TaskScheduler):
                     # 7a. Age window — prune snapshots older than the window by
                     # snapshot_time (the idx_auto_snapshot_time index covers
                     # this scan).
+                    #
+                    # Bead hjtln.19: neither pass touches the snapshot of a run
+                    # whose rollback is incomplete. A retry of that rollback
+                    # restores from it; without it the retry would fall back
+                    # to the narrower no-snapshot rollback. Such snapshots do
+                    # not count toward the cap either, so they never push out
+                    # a newer one. They are pruned normally once the flag is
+                    # cleared.
+                    held_open = select(ChannelPipelineExecution.id).where(
+                        ChannelPipelineExecution.rollback_incomplete.is_(True)
+                    )
+                    prunable = (
+                        ChannelPipelineSnapshot.execution_id.notin_(held_open)
+                        & ChannelPipelineSnapshot.execution_id.notin_(
+                            self._reverts_in_progress()
+                        )
+                    )
                     snapshot_cutoff = datetime.utcnow() - timedelta(days=snapshot_days)
                     aged = session.query(ChannelPipelineSnapshot).filter(
                         ChannelPipelineSnapshot.snapshot_time < snapshot_cutoff,
+                        prunable,
                     ).delete(synchronize_session=False)
                     snapshots_pruned += aged
 
@@ -501,6 +542,7 @@ class CleanupTask(TaskScheduler):
                     surplus_ids = [
                         row.id
                         for row in session.query(ChannelPipelineSnapshot.id)
+                        .filter(prunable)
                         .order_by(ChannelPipelineSnapshot.snapshot_time.desc())
                         .offset(snapshot_max)
                         .all()

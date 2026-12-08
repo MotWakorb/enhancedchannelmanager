@@ -1906,6 +1906,17 @@ class TestSmartBootstrapFastPath:
                     "ALTER TABLE m3u_digest_settings "
                     "ADD COLUMN include_stream_patterns TEXT"
                 ))
+                # 0065 (enhancedchannelmanager-hjtln.19): the
+                # incomplete-rollback record on the baseline
+                # auto_creation_executions table.
+                conn.execute(text(
+                    "ALTER TABLE auto_creation_executions "
+                    "ADD COLUMN rollback_incomplete BOOLEAN NOT NULL DEFAULT 0"
+                ))
+                conn.execute(text(
+                    "ALTER TABLE auto_creation_executions "
+                    "ADD COLUMN rollback_not_reverted TEXT"
+                ))
 
             # Sanity: alembic_version is still at 0005 (create_all does not
             # touch the version row), but every model table is now present.

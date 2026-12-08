@@ -49,13 +49,28 @@ interface RollbackConfirmDialogProps {
   onConfirm: () => void;
   /** Overridable for tests; defaults to {@link ROLLBACK_PREVIEW_TIMEOUT_MS}. */
   previewTimeoutMs?: number;
+  /**
+   * Retry of an incomplete surgical Event Sync revert on a snapshot run
+   * (bead hjtln.19). The rollback removes only the streams the run added and
+   * restores no fields, so there is nothing to preview.
+   */
+  surgicalRetry?: boolean;
 }
+
+const NO_PREVIEW = (executionId: number): RollbackPreviewResponse => ({
+  success: true,
+  execution_id: executionId,
+  field_restores_checked: false,
+  overwritten_field_changes: [],
+  skipped_field_restores: [],
+});
 
 export function RollbackConfirmDialog({
   execution,
   onCancel,
   onConfirm,
   previewTimeoutMs = ROLLBACK_PREVIEW_TIMEOUT_MS,
+  surgicalRetry = false,
 }: RollbackConfirmDialogProps) {
   const { titleId, containerRef } = useOwnedDialog();
   const statusId = useId();
@@ -74,6 +89,10 @@ export function RollbackConfirmDialog({
       settled = true;
       setState(next);
     };
+    if (surgicalRetry) {
+      setState({ status: 'loaded', preview: NO_PREVIEW(execution.id) });
+      return undefined;
+    }
     setState({ status: 'loading' });
     const timer = window.setTimeout(() => settle({ status: 'failed' }), previewTimeoutMs);
     channelPipelineApi
@@ -84,7 +103,7 @@ export function RollbackConfirmDialog({
       settled = true;
       window.clearTimeout(timer);
     };
-  }, [execution.id, previewTimeoutMs, attempt]);
+  }, [execution.id, previewTimeoutMs, attempt, surgicalRetry]);
 
   const loading = state.status === 'loading';
   const overwrites = state.status === 'loaded' ? state.preview.overwritten_field_changes ?? [] : [];
@@ -125,9 +144,23 @@ export function RollbackConfirmDialog({
         ref={containerRef}
       >
         <div className="modal-header">
-          <h2 id={titleId}>Confirm Rollback</h2>
+          <h2 id={titleId}>{surgicalRetry ? 'Retry Rollback' : 'Confirm Rollback'}</h2>
         </div>
         <div className="modal-body">
+          {surgicalRetry ? (
+            <>
+              <p>
+                This retries the rollback that was left incomplete. On each channel's
+                current stream list it takes off only the streams this run added and puts
+                back the streams this run removed, so other changes made since are kept.
+              </p>
+              <p className="revert-warning-detail">
+                If ECM can no longer match this run's changes in its journal, the retry falls
+                back to the full snapshot restore, which overwrites changes made since the run.
+              </p>
+            </>
+          ) : (
+          <>
           <p>
             This is the legacy per-run undo: it deletes the{' '}
             <strong>{execution.channels_created}</strong> channel(s) this run
@@ -138,6 +171,8 @@ export function RollbackConfirmDialog({
             This run has <strong>no pre-run snapshot</strong>, so this legacy rollback is
             the only restore available for it.
           </p>
+          </>
+          )}
           {execution.has_non_reversible_profile_changes && (
             <p className="revert-warning-detail" data-testid="rollback-profile-disclosure">
               <span className="material-icons revert-warning-icon" aria-hidden="true">warning</span>{' '}
@@ -251,7 +286,7 @@ export function RollbackConfirmDialog({
             aria-disabled={loading}
             aria-describedby={loading ? statusId : undefined}
           >
-            Rollback
+            {surgicalRetry ? 'Retry rollback' : 'Rollback'}
           </button>
         </div>
       </div>

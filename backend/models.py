@@ -2798,7 +2798,9 @@ def scrub_execution_log_errors(node, scrub=scrub_execution_error_text):
     return scrubbed
 
 
-_SCRUBBED_EXECUTION_KEYS = ("event_sync_summary", "dry_run_results", "execution_log")
+_SCRUBBED_EXECUTION_KEYS = (
+    "event_sync_summary", "dry_run_results", "execution_log", "rollback_not_reverted",
+)
 
 
 def scrub_execution_payloads(payloads: list, scrub=scrub_execution_error_text) -> list:
@@ -2959,6 +2961,19 @@ class ChannelPipelineExecution(Base):
     rolled_back_at = Column(DateTime, nullable=True)
     rolled_back_by = Column(String(100), nullable=True)  # username or "system"
 
+    # Incomplete rollback (bead hjtln.19, Alembic 0065). True while the last
+    # rollback or snapshot restore of this run left a change a retry can still
+    # revert, so the run was NOT marked rolled_back (no separate status: the
+    # run stays completed / completed_with_errors). rollback_not_reverted is
+    # the JSON object of what that attempt left: its streams_not_restored,
+    # entities_not_reverted and failed_channels lists. A retry replaces it; a
+    # finished rollback clears both. While set, CleanupTask keeps this run's
+    # saved entities and pre-run snapshot, which the retry needs.
+    rollback_incomplete = Column(
+        Boolean, nullable=False, server_default=sa_text("0"), default=False
+    )
+    rollback_not_reverted = Column(Text, nullable=True)
+
     # Timestamps
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
 
@@ -3018,6 +3033,50 @@ class ChannelPipelineExecution(Base):
             entity["name"] = name
         entities.append(entity)
         self.modified_entities = json.dumps(entities)
+
+    #: The lists an incomplete rollback records, as its response names them.
+    _ROLLBACK_LEFTOVER_KEYS = (
+        "streams_not_restored", "entities_not_reverted", "failed_channels",
+    )
+
+    def get_rollback_not_reverted(self) -> dict | None:
+        """What the last incomplete rollback left, or None when none is open.
+
+        Always the three lists of :attr:`_ROLLBACK_LEFTOVER_KEYS` (empty when
+        the attempt reported none of that kind).
+        """
+        if not self.rollback_incomplete:
+            return None
+        try:
+            stored = json.loads(self.rollback_not_reverted or "{}")
+        except (ValueError, TypeError):
+            stored = {}
+        if not isinstance(stored, dict):
+            stored = {}
+        return {
+            key: stored.get(key) if isinstance(stored.get(key), list) else []
+            for key in self._ROLLBACK_LEFTOVER_KEYS
+        }
+
+    def mark_rollback_incomplete(
+        self,
+        streams_not_restored: list | None = None,
+        entities_not_reverted: list | None = None,
+        failed_channels: list | None = None,
+    ) -> None:
+        """Record that a rollback left changes a retry can still revert
+        (bead hjtln.19). Replaces whatever an earlier attempt recorded."""
+        self.rollback_incomplete = True
+        self.rollback_not_reverted = json.dumps({
+            "streams_not_restored": list(streams_not_restored or []),
+            "entities_not_reverted": list(entities_not_reverted or []),
+            "failed_channels": list(failed_channels or []),
+        })
+
+    def clear_rollback_incomplete(self) -> None:
+        """Forget an incomplete rollback: the run was rolled back."""
+        self.rollback_incomplete = False
+        self.rollback_not_reverted = None
 
     def get_dry_run_results(self) -> list:
         """Parse dry_run_results JSON into list."""
@@ -3236,6 +3295,10 @@ class ChannelPipelineExecution(Base):
             "streams_excluded": self.streams_excluded,
             "rolled_back_at": self.rolled_back_at.isoformat() + "Z" if self.rolled_back_at else None,
             "rolled_back_by": self.rolled_back_by,
+            # Bead hjtln.19: the last rollback left changes a retry can still
+            # revert. bool() coerces the pre-flush None.
+            "rollback_incomplete": bool(self.rollback_incomplete),
+            "rollback_not_reverted": self.get_rollback_not_reverted(),
             "created_at": self.created_at.isoformat() + "Z" if self.created_at else None,
             # Advisory, non-fatal run warnings (e.g. disabled normalization
             # groups). Always present so the UI can render unconditionally.
