@@ -4,8 +4,6 @@ FROM node:22-alpine@sha256:1314fb30ec37592d5845e5a160d522c0e680972aa534549940b8d
 WORKDIR /app/frontend
 COPY frontend/package.json frontend/package-lock.json ./
 RUN npm ci
-ARG GIT_COMMIT=unknown
-ENV GIT_COMMIT=$GIT_COMMIT
 COPY frontend/ ./
 RUN npm run build
 
@@ -88,10 +86,6 @@ RUN --mount=type=bind,source=scripts,target=/build-scripts \
 
 FROM runtime-base AS application-candidate
 LABEL io.ecm.alpine.source-and-advisory-closure=pending
-ARG GIT_COMMIT=unknown
-ARG ECM_VERSION=unknown
-ARG RELEASE_CHANNEL=latest
-ENV GIT_COMMIT=$GIT_COMMIT ECM_VERSION=$ECM_VERSION RELEASE_CHANNEL=$RELEASE_CHANNEL
 WORKDIR /app
 RUN groupadd --gid 1000 appuser \
     && useradd --uid 1000 --gid appuser --create-home --shell /bin/bash appuser
@@ -146,3 +140,11 @@ EXPOSE 6100 6143
 HEALTHCHECK --interval=30s --timeout=10s --start-period=120s --retries=3 \
   CMD py="${ECM_PYTHON:-/opt/venv/bin/python}"; [ -x "$py" ] || py="$(command -v python3)" || exit 1; "$py" -I -c "import urllib.request, os; port = os.environ.get('ECM_PORT', '6100'); urllib.request.urlopen(f'http://localhost:{port}/api/health')" || exit 1
 ENTRYPOINT ["/app/entrypoint.sh"]
+# Build identity last (bead enhancedchannelmanager-wf6dq.14). GIT_COMMIT changes
+# on every commit, and BuildKit passes a stage's ARG and ENV values to every
+# later RUN, so declaring them earlier made every later layer miss the cache.
+# Nothing above reads them; they only set the image config environment.
+ARG GIT_COMMIT=unknown
+ARG ECM_VERSION=unknown
+ARG RELEASE_CHANNEL=latest
+ENV GIT_COMMIT=$GIT_COMMIT ECM_VERSION=$ECM_VERSION RELEASE_CHANNEL=$RELEASE_CHANNEL
