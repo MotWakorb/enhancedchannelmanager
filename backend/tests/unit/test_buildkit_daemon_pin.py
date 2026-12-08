@@ -12,6 +12,11 @@ and that daemon builds the attested image. The policy pinned here:
   so a bump is a reviewed change to this file;
 * no step switches to a driver that ignores the image option.
 
+Matching is case-insensitive for the action name and its input names, and
+each driver-opts line is split on commas as buildx does, since the last
+image= option wins. Out of scope: `append:` nodes, raw `docker buildx create`
+run steps, and composite actions deeper than .github/actions/*/.
+
 Run: python -m pytest --no-cov tests/unit/test_buildkit_daemon_pin.py
 """
 
@@ -25,14 +30,14 @@ import pytest
 import yaml
 
 ROOT = Path(__file__).resolve().parents[3]
-SETUP_BUILDX = "docker/setup-buildx-action@"
+SETUP_BUILDX = "docker/setup-buildx-action@"  # compared case-insensitively
 
 # Multi-arch OCI index digest of moby/buildkit:v0.35.1 on Docker Hub.
 PINNED_VERSION = "v0.35.1"
 PINNED_DIGEST = "sha256:baf6138eb8c37644800c7c913fba051e840ebb9ba13eaf92d92ef9a1712d0b4c"
 PINNED_IMAGE = f"moby/buildkit:{PINNED_VERSION}@{PINNED_DIGEST}"
 
-_IMAGE_OPT = re.compile(r"^image=moby/buildkit:(?P<version>v\d+\.\d+\.\d+)@(?P<digest>sha256:[0-9a-f]{64})$")
+_IMAGE_VALUE = re.compile(r"^moby/buildkit:(?P<version>v\d+\.\d+\.\d+)@(?P<digest>sha256:[0-9a-f]{64})$")
 
 
 def _workflow_files() -> dict[str, dict]:
@@ -50,8 +55,13 @@ def _setup_buildx_steps(documents: dict[str, dict]):
             jobs["composite"] = composite
         for job_id, steps in jobs.items():
             for index, step in enumerate(steps):
-                if str(step.get("uses", "")).startswith(SETUP_BUILDX):
+                if str(step.get("uses", "")).strip().lower().startswith(SETUP_BUILDX):
                     yield f"{path}:{job_id}:step{index}", step
+
+
+def _inputs(settings: dict, name: str) -> list[str]:
+    """Every value given for an action input; Actions input names ignore case."""
+    return [str(value) for key, value in settings.items() if str(key).lower() == name]
 
 
 def pin_violations(documents: dict[str, dict]) -> list[str]:
@@ -59,16 +69,24 @@ def pin_violations(documents: dict[str, dict]) -> list[str]:
     pins = set()
     for where, step in _setup_buildx_steps(documents):
         settings = step.get("with") or {}
-        if settings.get("driver", "docker-container") != "docker-container":
-            violations.append(f"{where}: driver {settings['driver']!r} ignores the image option")
-        options = [line.strip() for line in str(settings.get("driver-opts", "")).splitlines() if line.strip()]
-        images = [option for option in options if option.startswith("image=")]
+        for driver in _inputs(settings, "driver"):
+            if driver.strip() != "docker-container":
+                violations.append(f"{where}: driver {driver!r} ignores the image option")
+        # buildx splits every driver-opts line on commas; the last image= wins.
+        fields = [
+            field.strip()
+            for value in _inputs(settings, "driver-opts")
+            for line in value.splitlines()
+            for field in line.split(",")
+        ]
+        pairs = [field.split("=", 1) for field in fields if "=" in field]
+        images = [value.strip() for key, value in pairs if key.strip().lower() == "image"]
         if len(images) != 1:
             violations.append(f"{where}: needs exactly one driver-opts image=, found {images}")
             continue
-        match = _IMAGE_OPT.match(images[0])
+        match = _IMAGE_VALUE.match(images[0])
         if not match:
-            violations.append(f"{where}: {images[0]!r} is not moby/buildkit:vX.Y.Z@sha256:<64 hex>")
+            violations.append(f"{where}: image={images[0]!r} is not moby/buildkit:vX.Y.Z@sha256:<64 hex>")
             continue
         pins.add((match.group("version"), match.group("digest")))
     if len(pins) > 1:
@@ -138,6 +156,8 @@ def _with_driver_opts(documents: dict[str, dict], value: str | None, **extra) ->
         f"image={PINNED_IMAGE}\nimage=moby/buildkit:buildx-stable-1",  # two images
         f"image=moby/buildkit:v0.35.0@{PINNED_DIGEST}",  # disagrees with the others
         f"image=moby/buildkit:{PINNED_VERSION}@sha256:{'a' * 64}",  # disagrees with the others
+        # buildx splits each line on commas and the last image= wins
+        f"image={PINNED_IMAGE}\nnetwork=host,image=moby/buildkit:buildx-stable-1",
     ],
 )
 def test_pin_check_rejects_unpinned_or_inconsistent_images(pinned, value):
@@ -151,8 +171,19 @@ def test_pin_check_rejects_a_bump_of_every_step_without_updating_this_file(pinne
     assert any("differs from the reviewed" in violation for violation in pin_violations(bumped))
 
 
-def test_pin_check_rejects_a_driver_that_ignores_the_image(pinned):
-    assert pin_violations(_with_driver_opts(pinned, f"image={PINNED_IMAGE}", driver="docker"))
+@pytest.mark.parametrize("key", ["driver", "Driver", "DRIVER"])
+def test_pin_check_rejects_a_driver_that_ignores_the_image(pinned, key):
+    # Actions input names are case-insensitive.
+    assert pin_violations(_with_driver_opts(pinned, f"image={PINNED_IMAGE}", **{key: "docker"}))
+
+
+@pytest.mark.parametrize("action", ["Docker/setup-buildx-action", "DOCKER/SETUP-BUILDX-ACTION"])
+def test_pin_check_sees_setup_buildx_in_any_case(pinned, action):
+    mutated = copy.deepcopy(pinned)
+    mutated[".github/workflows/build.yml"]["jobs"]["build-amd64"]["steps"].insert(
+        1, {"uses": f"{action}@bb05f3f5519dd87d3ba754cc423b652a5edd6d2c"}
+    )
+    assert pin_violations(mutated)
 
 
 def test_pin_check_accepts_extra_driver_options(pinned):
