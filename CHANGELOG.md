@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- **CI: the backend test job's time limit goes back from 90 to 60 minutes (bead `enhancedchannelmanager-u7ljj`).** The 90-minute limit was a stopgap from before the suite ran in parallel. With pytest-xdist the `Backend Tests` job took 15.7 to 28.0 minutes on its last five dev runs (the last serial run took 50.5), so 60 leaves headroom while still bounding a hung test. The check name and every other job are unchanged.
 - **Channel Pipeline help now says the Assign EPG action's `epg_id` is an EPG source id (build 0.18.2-0177; bead `enhancedchannelmanager-p58el`).** The MCP rule help said only "params: epg_id", which is easy to confuse with the `epg_id` of an EPG match candidate (an EPG data row). The MCP help and the Conditions and Actions guide now say it is the id of an EPG source, as `list_epg_sources` shows. Wording only; saved rules are unchanged.
 
 ### Added
