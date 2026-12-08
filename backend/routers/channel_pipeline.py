@@ -3291,11 +3291,22 @@ def _revert_refused_before_start(result: dict) -> bool:
     return any(result.get(flag) for flag in _REVERT_REFUSAL_FLAGS)
 
 
+#: Skipped channel ids a restore's journal line names; the rest are counted.
+_MAX_JOURNALED_SKIPPED_IDS = 20
+
+
 def _skipped_deleted_suffix(result: dict) -> str:
-    """The journal's note on snapshot channels a restore skipped because they
-    were deleted after the run (bead hjtln.36); empty when there are none."""
-    skipped = len(result.get("skipped_channels") or [])
-    return f", skipped {skipped} deleted since the run" if skipped else ""
+    """The journal's note on snapshot channels a restore skipped because
+    Dispatcharr reports them as not found (bead hjtln.36), naming the first
+    :data:`_MAX_JOURNALED_SKIPPED_IDS` ids and counting the rest; empty when
+    there are none."""
+    skipped = [item for item in result.get("skipped_channels") or [] if isinstance(item, dict)]
+    if not skipped:
+        return ""
+    shown = ", ".join(str(item.get("id")) for item in skipped[:_MAX_JOURNALED_SKIPPED_IDS])
+    hidden = len(skipped) - _MAX_JOURNALED_SKIPPED_IDS
+    more = f" and {hidden} more" if hidden > 0 else ""
+    return f", skipped {len(skipped)} not found since the run (channels {shown}{more})"
 
 
 @router.post("/executions/{execution_id}/rollback")
@@ -3564,10 +3575,11 @@ async def restore_auto_creation_snapshot(
     counts plus per-item ``skipped_channels`` and ``failed_channels`` lists.
     Partial failures are SURFACED (a vanished stream id, a failed write): the
     operation does NOT abort on the first failure and does NOT report blanket
-    success if any item failed. A snapshot channel deleted since the run
-    (Dispatcharr 404) is listed in ``skipped_channels`` with reason
-    ``channel_deleted``; it is not a failure and does not hold the run open
-    (bead hjtln.36).
+    success if any item failed. A snapshot channel Dispatcharr reports as not
+    found (a 404 on its own resource, deleted since the run, with the
+    connection confirmed by a channel-list read) is listed in
+    ``skipped_channels`` with reason ``channel_deleted``; it is not a failure
+    and does not hold the run open (bead hjtln.36).
 
     Status codes:
       * 400 — ``confirm`` not set (warning unacknowledged), or the execution is

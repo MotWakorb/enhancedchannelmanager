@@ -392,14 +392,36 @@ _REDACTED = "[REDACTED]"
 _RETRYABLE_CLIENT_STATUSES = frozenset({401, 403, 408, 409, 425, 429})
 
 
-def _permanent_rollback_failure(exc: BaseException) -> Optional[tuple[str, int]]:
+def _is_channel_not_found(exc: BaseException, channel_id) -> bool:
+    """True when ``exc`` is a 404 for the channel's own Dispatcharr resource
+    (``/api/channels/channels/{channel_id}/``), bead hjtln.36.
+
+    A 404 from anywhere else, such as the login (``/api/accounts/token/``)
+    or a sub-resource, says nothing about whether the channel exists, so it
+    is not read as a deleted channel. A 404 without a request is not either.
+    """
+    status = getattr(getattr(exc, "response", None), "status_code", None)
+    if status != 404 or channel_id is None or isinstance(channel_id, bool):
+        return False
+    try:
+        path = exc.request.url.path  # type: ignore[attr-defined]
+    except (AttributeError, RuntimeError):
+        return False
+    return isinstance(path, str) and path.endswith(f"/api/channels/channels/{channel_id}/")
+
+
+def _permanent_rollback_failure(
+    exc: BaseException, channel_id=None,
+) -> Optional[tuple[str, int]]:
     """``(reason, status)`` when a rollback write failed for good, else None.
 
     A retry cannot fix a Dispatcharr answer that rejects the request itself
-    (DI-6 review F-2, bead hjtln.17): a 404 means the channel was deleted
-    (``channel_deleted``), and any other 4xx outside
-    :data:`_RETRYABLE_CLIENT_STATUSES` means the write was refused
-    (``rejected``). Network errors, 5xx and the retryable 4xx return None.
+    (DI-6 review F-2, bead hjtln.17): a 404 for the channel's own resource
+    means the channel was deleted (``channel_deleted``; see
+    :func:`_is_channel_not_found`), and any other 4xx outside
+    :data:`_RETRYABLE_CLIENT_STATUSES` and 404 means the write was refused
+    (``rejected``). Network errors, 5xx, the retryable 4xx, and a 404 that
+    is not the channel's own resource (a login 404, say) return None.
     Trade-off: which 4xx count as permanent.
     """
     status = getattr(getattr(exc, "response", None), "status_code", None)
@@ -407,7 +429,9 @@ def _permanent_rollback_failure(exc: BaseException) -> Optional[tuple[str, int]]
         return None
     if status < 400 or status >= 500 or status in _RETRYABLE_CLIENT_STATUSES:
         return None
-    return ("channel_deleted" if status == 404 else "rejected", status)
+    if status == 404:
+        return ("channel_deleted", status) if _is_channel_not_found(exc, channel_id) else None
+    return ("rejected", status)
 
 
 def _bounded(text: str, limit: int) -> str:
@@ -1933,6 +1957,26 @@ class ChannelPipelineEngine:
         })
         return result
 
+    async def _dispatcharr_channels_readable(self) -> bool:
+        """True when a one-row read of Dispatcharr's channel list succeeds.
+
+        The snapshot restore asks this once, at the first channel 404, before
+        it reports any channel as deleted (bead hjtln.36). A misconfigured
+        URL or a failing login 404s every request, which must not be read as
+        every channel having been deleted.
+        """
+        try:
+            await self.client.get_channels(page=1, page_size=1)
+        except Exception as exc:  # noqa: BLE001 - any failure means "not confirmed"
+            logger.warning(
+                "[AUTO-CREATE-ENGINE] Could not read the Dispatcharr channel "
+                "list to confirm a missing channel; treating channel 404s in "
+                "this restore as failures: %s",
+                redact_exception(exc),
+            )
+            return False
+        return True
+
     async def restore_snapshot(self, execution_id: int, restored_by: str = "manual") -> dict:
         """Whole-run revert from the pre-run snapshot; see
         :meth:`_restore_snapshot_claimed` for what a restore does.
@@ -1998,9 +2042,13 @@ class ChannelPipelineEngine:
              ``success=False`` (success-with-warnings) carrying the failures —
              NEVER a blanket success that hides them, and the run stays open
              for a retry.
-          6. A snapshot channel Dispatcharr answers 404 for (deleted since the
-             run; the ``channel_deleted`` rule of
-             :func:`_permanent_rollback_failure`) has nothing left to restore.
+          6. A snapshot channel Dispatcharr reports as not found (a 404 on its
+             own resource, deleted since the run; the ``channel_deleted`` rule
+             of :func:`_permanent_rollback_failure`) has nothing left to
+             restore, once a one-row channel-list read at the first such 404
+             shows the connection works (a wrong URL prefix 404s every
+             channel; if the read fails, every 404 in this restore is a
+             failure).
              It is listed in ``skipped_channels`` (``reason``
              ``channel_deleted``, ``statusCode`` 404) and does not count as a
              failure, so it neither holds the run open nor keeps it flagged
@@ -2108,6 +2156,9 @@ class ChannelPipelineEngine:
             channels = snapshot.get_channels_data().get("channels", [])
             restored_channels = 0
             skipped_channels: list[dict] = []
+            # None until the first channel 404, then whether Dispatcharr's
+            # channel list could be read (bead hjtln.36).
+            connection_ok: Optional[bool] = None
 
             for ch in channels:
                 channel_id = ch.get("id")
@@ -2146,13 +2197,23 @@ class ChannelPipelineEngine:
                     await self.client.update_channel(channel_id, payload)
                     restored_channels += 1
                 except Exception as e:
-                    # A channel Dispatcharr confirms is gone (HTTP 404, the
-                    # same ``channel_deleted`` rule the no-snapshot rollback
-                    # uses) has nothing left to restore, and no retry can
-                    # bring it back: report it as skipped, so it does not
-                    # hold the run open (bead hjtln.36).
-                    permanent = _permanent_rollback_failure(e)
+                    # A channel Dispatcharr reports as not found (HTTP 404 on
+                    # its own resource, the same ``channel_deleted`` rule the
+                    # no-snapshot rollback uses) has nothing left to restore,
+                    # and no retry can bring it back: report it as skipped,
+                    # so it does not hold the run open (bead hjtln.36). The
+                    # first such 404 is trusted only once a channel-list read
+                    # shows the connection works; a wrong URL prefix 404s
+                    # every channel too. The answer holds for this restore.
+                    permanent = _permanent_rollback_failure(e, channel_id)
                     if permanent is not None and permanent[0] == "channel_deleted":
+                        if connection_ok is None:
+                            connection_ok = await self._dispatcharr_channels_readable()
+                    if (
+                        permanent is not None
+                        and permanent[0] == "channel_deleted"
+                        and connection_ok
+                    ):
                         skipped_channels.append({
                             "id": channel_id,
                             "name": channel_name,
@@ -2161,7 +2222,7 @@ class ChannelPipelineEngine:
                         })
                         logger.info(
                             "[AUTO-CREATE-ENGINE] Skipped restoring channel %s: "
-                            "it was deleted after the run",
+                            "Dispatcharr reports it as not found",
                             channel_id,
                         )
                         continue
@@ -2202,7 +2263,7 @@ class ChannelPipelineEngine:
             logger.info(
                 "[AUTO-CREATE-ENGINE] Restore complete for execution %s: "
                 "%s created channel(s) removed, %s channel(s) restored, "
-                "%s skipped (deleted since the run), %s failed",
+                "%s skipped (not found in Dispatcharr), %s failed",
                 execution_id, removed_channels, restored_channels,
                 len(skipped_channels), len(failed_channels),
             )
@@ -7910,18 +7971,25 @@ class ChannelPipelineEngine:
                 "[AUTO-CREATE-ENGINE] Failed to rollback %s %s: %s",
                 entity_type, entity_id, redact_log_diagnostic(str(e)),
             )
-            return self._failure_reason(e, "delete_failed")
+            return self._failure_reason(
+                e, "delete_failed",
+                channel_id=entity_id if entity_type == "channel" else None,
+            )
         return None
 
     @staticmethod
-    def _failure_reason(exc: BaseException, retryable_reason: str) -> dict:
+    def _failure_reason(
+        exc: BaseException, retryable_reason: str, channel_id=None,
+    ) -> dict:
         """The reason a failed rollback write is reported under (bead hjtln.17).
 
         ``retryable_reason`` for a failure a retry may fix; otherwise the
         permanent reason from :func:`_permanent_rollback_failure` with the
-        HTTP ``statusCode``.
+        HTTP ``statusCode``. ``channel_id`` is the channel the write was for,
+        so a 404 counts as ``channel_deleted`` only when it is that channel's
+        own resource (bead hjtln.36).
         """
-        permanent = _permanent_rollback_failure(exc)
+        permanent = _permanent_rollback_failure(exc, channel_id)
         if permanent is None:
             return {"reason": retryable_reason}
         reason, status = permanent
@@ -7955,7 +8023,10 @@ class ChannelPipelineEngine:
                 landed = True
                 logger.info("[AUTO-CREATE-ENGINE] Restored channel %s to previous state", entity_id)
         except Exception as e:
-            failure = self._failure_reason(e, "restore_failed")
+            failure = self._failure_reason(
+                e, "restore_failed",
+                channel_id=entity_id if entity_type == "channel" else None,
+            )
             logger.error(
                 "[AUTO-CREATE-ENGINE] Failed to restore %s %s: %s",
                 entity_type, entity_id, redact_log_diagnostic(str(e)),
@@ -7971,9 +8042,11 @@ class ChannelPipelineEngine:
                 fresh = await self.client.get_channel(channel_id)
                 cache[channel_id] = dict(fresh) if isinstance(fresh, dict) else None
             except Exception as exc:  # noqa: BLE001 - a failed read is reported, not fatal
-                status = getattr(getattr(exc, "response", None), "status_code", None)
-                cache[channel_id] = "deleted" if status == 404 else None
-                if status != 404:
+                # Only a 404 for the channel's own resource means it is
+                # gone; a login 404 is a failed read (bead hjtln.36).
+                deleted = _is_channel_not_found(exc, channel_id)
+                cache[channel_id] = "deleted" if deleted else None
+                if not deleted:
                     logger.warning(
                         "[AUTO-CREATE-ENGINE] Could not read channel %s before "
                         "restoring it: %s",
@@ -8229,7 +8302,7 @@ class ChannelPipelineEngine:
             await self.client.update_channel(channel_id, dict(restore))
             return {field_name: None for field_name in restore}
         except Exception as exc:  # noqa: BLE001 - every failed write is reported
-            failure = self._failure_reason(exc, "restore_failed")
+            failure = self._failure_reason(exc, "restore_failed", channel_id=channel_id)
             logger.error(
                 "[AUTO-CREATE-ENGINE] Failed to restore fields %s of channel %s: %s",
                 sorted(restore), channel_id, redact_log_diagnostic(str(exc)),
@@ -8242,7 +8315,9 @@ class ChannelPipelineEngine:
                 await self.client.update_channel(channel_id, {field_name: value})
                 outcomes[field_name] = None
             except Exception as exc:  # noqa: BLE001 - every failed write is reported
-                outcomes[field_name] = self._failure_reason(exc, "restore_failed")
+                outcomes[field_name] = self._failure_reason(
+                    exc, "restore_failed", channel_id=channel_id,
+                )
                 logger.error(
                     "[AUTO-CREATE-ENGINE] Failed to restore field %s of channel %s: %s",
                     field_name, channel_id, redact_log_diagnostic(str(exc)),
@@ -9056,7 +9131,7 @@ class ChannelPipelineEngine:
                     sorted(added) if current is None
                     else [sid for sid in current if sid in added]
                 )
-                permanent = None if write_refused else _permanent_rollback_failure(e)
+                permanent = None if write_refused else _permanent_rollback_failure(e, channel_id)
                 if permanent is None:
                     not_restored(unrestored, "restore_failed")
                     not_restored(still_added, "remove_failed")

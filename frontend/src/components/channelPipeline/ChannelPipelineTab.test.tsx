@@ -3256,7 +3256,7 @@ describe('ChannelPipelineTab', () => {
       });
 
       const skipped = screen.getByTestId('revert-skipped-channels');
-      expect(within(skipped).getByText(/skipped \(deleted since the run\)/i)).toBeInTheDocument();
+      expect(within(skipped).getByText(/skipped \(not found in dispatcharr\)/i)).toBeInTheDocument();
       expect(within(skipped).getByText('ESPN HD')).toBeInTheDocument();
       expect(screen.getByTestId('revert-skipped-count').textContent).toBe('1');
       expect(screen.queryByTestId('revert-partial-failure')).not.toBeInTheDocument();

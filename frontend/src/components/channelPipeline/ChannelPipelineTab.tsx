@@ -2461,7 +2461,7 @@ export function ChannelPipelineTab({ userTimezone = '' }: ChannelPipelineTabProp
                 )}
                 {(revertResult.skipped_channels ?? []).length > 0 && (
                   <div className="detail-row">
-                    <span className="detail-label">Skipped (deleted since the run):</span>
+                    <span className="detail-label">Skipped (not found in Dispatcharr):</span>
                     <span data-testid="revert-skipped-count">
                       {(revertResult.skipped_channels ?? []).length}
                     </span>
@@ -2489,11 +2489,12 @@ export function ChannelPipelineTab({ userTimezone = '' }: ChannelPipelineTabProp
                   </ul>
                 </div>
               )}
-              {/* Bead hjtln.36: a channel deleted since the run has nothing
-                  left to restore. Named here, but not counted as a failure. */}
+              {/* Bead hjtln.36: a channel Dispatcharr reports as not found
+                  (deleted since the run) has nothing left to restore. Named
+                  here, but not counted as a failure. */}
               {(revertResult.skipped_channels ?? []).length > 0 && (
                 <div className="revert-failed-channels" data-testid="revert-skipped-channels">
-                  <h4 className="revert-failed-title">Skipped (deleted since the run)</h4>
+                  <h4 className="revert-failed-title">Skipped (not found in Dispatcharr)</h4>
                   <ul className="revert-failed-list">
                     {(revertResult.skipped_channels ?? []).map((ch: SkippedChannel) => (
                       <li key={ch.id} className="revert-failed-item">

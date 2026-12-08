@@ -20,22 +20,44 @@ and ``CleanupTask`` on a real SQLite database. Only Dispatcharr is faked.
 """
 from datetime import datetime, timedelta
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
+import httpx
 import pytest
 from sqlalchemy.orm import sessionmaker
 
-from channel_pipeline_engine import ChannelPipelineEngine
+from channel_pipeline_engine import ChannelPipelineEngine, _permanent_rollback_failure
+from config import DispatcharrSettings
+from dispatcharr_client import DispatcharrClient
 from models import ChannelPipelineExecution, ChannelPipelineSnapshot, JournalEntry
 from tasks.cleanup import CleanupTask
 from tests.unit.test_hjtln9_planned_rollback_readds_removed_streams import (  # noqa: F401 - db is a fixture
-    CHANNEL, FakeDispatcharr, _http_error, _status, db,
+    CHANNEL, _http_error, _status, db,
+)
+from tests.unit.test_hjtln9_planned_rollback_readds_removed_streams import (
+    FakeDispatcharr as _BaseFakeDispatcharr,
 )
 from tests.unit.test_hjtln17_rollback_failure_stays_retryable import (
     BAD_GATEWAY, _fail_first, _record_run,
 )
 
 GONE = 11
+
+
+class FakeDispatcharr(_BaseFakeDispatcharr):
+    """The shared fake, plus the one-row channel list read the restore uses
+    to check the connection before it trusts a 404."""
+
+    def __init__(self, channels, existing_streams):
+        super().__init__(channels, existing_streams)
+        self.get_channels = AsyncMock(side_effect=self._list)
+
+    async def _list(self, page=1, page_size=100, **_):
+        ids = sorted(self.channels)[:page_size]
+        return {
+            "count": len(self.channels), "next": None, "previous": None,
+            "results": [{"id": cid} for cid in ids],
+        }
 
 
 def _flag(db, execution_id):
@@ -120,17 +142,11 @@ class TestADeletedChannelLetsTheRestoreComplete:
 class TestOnlyAConfirmedDeletionIsSkipped:
 
     @pytest.mark.asyncio
-    @pytest.mark.parametrize("error", [
-        BAD_GATEWAY,
-        _http_error(500),
-        _http_error(503),
-        _http_error(408),
-        _http_error(409),
-        _http_error(425),
-        _http_error(429),
-        _http_error(401),
-        _http_error(403),
-    ], ids=["network", "500", "503", "408", "409", "425", "429", "401", "403"])
+    # Each error names GONE's own URL, so only its status can decide it.
+    @pytest.mark.parametrize("error", [BAD_GATEWAY] + [
+        _http_error(status, "PATCH", f"/api/channels/channels/{GONE}/")
+        for status in (500, 503, 408, 409, 425, 429, 401, 403, 410, 422)
+    ], ids=["network", "500", "503", "408", "409", "425", "429", "401", "403", "410", "422"])
     async def test_a_transient_error_still_holds_the_run_open(self, db, error):
         execution_id = _record_run(db, snapshot_channels=_snapshot_channels())
         client = FakeDispatcharr(
@@ -302,3 +318,207 @@ class TestRetentionIsReleased:
         assert _retained(factory, execution_id, snapshot_id, rows) == {
             "blobs": False, "snapshot": False, "journal_rows": 0,
         }
+
+
+# ---------------------------------------------------------------------------
+# A broken connection is not a deletion
+# ---------------------------------------------------------------------------
+
+
+API_KEY = "test-only-hjtln36-api-key-5c1e"
+
+
+def _real_client(handler, *, url="http://dispatcharr.test", auth_method="api_key"):
+    """The real client over a mock transport answering with ``handler``."""
+    if auth_method == "api_key":
+        settings = DispatcharrSettings(url=url, auth_method="api_key", api_key=API_KEY)
+    else:
+        settings = DispatcharrSettings(
+            url=url, auth_method="password", username="ecm", password="test-only-pw",
+        )
+    client = DispatcharrClient(settings)
+    client._client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    return client
+
+
+def _everything_404(request: httpx.Request) -> httpx.Response:
+    return httpx.Response(404, text="<html>Not Found</html>")
+
+
+def _assert_held_open(db, execution_id, result, failed_ids):
+    assert result["success"] is False
+    assert result["skipped_channels"] == []
+    assert sorted(f["id"] for f in result["failed_channels"]) == sorted(failed_ids)
+    flagged, left = _flag(db, execution_id)
+    assert flagged is True
+    assert sorted(f["id"] for f in left["failed_channels"]) == sorted(failed_ids)
+    assert _status(db, execution_id) == "completed"
+
+
+class TestABrokenConnectionIsNotADeletion:
+
+    @pytest.mark.asyncio
+    async def test_api_key_mode_at_a_wrong_url_prefix_skips_nothing(self, db):
+        # Every request 404s, including the channel PATCHes, whose paths still
+        # end in /api/channels/channels/{id}/. Only the connection check can
+        # tell this from deleted channels.
+        execution_id = _record_run(db, snapshot_channels=_snapshot_channels())
+        client = _real_client(_everything_404, url="http://dispatcharr.test/wrong-prefix")
+        try:
+            result = await ChannelPipelineEngine(client).restore_snapshot(execution_id)
+        finally:
+            await client._client.aclose()
+
+        assert result["restored_channels"] == 0
+        _assert_held_open(db, execution_id, result, [CHANNEL, GONE])
+
+    @pytest.mark.asyncio
+    async def test_password_mode_with_a_login_404_skips_nothing(self, db):
+        execution_id = _record_run(db, snapshot_channels=_snapshot_channels())
+        client = _real_client(_everything_404, auth_method="password")
+        try:
+            result = await ChannelPipelineEngine(client).restore_snapshot(execution_id)
+        finally:
+            await client._client.aclose()
+
+        assert result["restored_channels"] == 0
+        _assert_held_open(db, execution_id, result, [CHANNEL, GONE])
+
+    @pytest.mark.asyncio
+    async def test_a_failed_connection_check_keeps_every_404_a_failure(self, db):
+        execution_id = _record_run(db, snapshot_channels=_snapshot_channels())
+        client = FakeDispatcharr({CHANNEL: [10, 40]}, existing_streams={10, 20, 30, 40})
+        client.get_channels.side_effect = BAD_GATEWAY
+
+        result = await ChannelPipelineEngine(client).restore_snapshot(execution_id)
+
+        assert result["restored_channels"] == 1
+        _assert_held_open(db, execution_id, result, [GONE])
+
+    @pytest.mark.asyncio
+    async def test_the_connection_check_runs_once_per_restore(self, db):
+        execution_id = _record_run(db, snapshot_channels=[
+            {"id": CHANNEL, "name": "ch-3", "stream_ids": [10]},
+            {"id": GONE, "name": "Gone Sports", "stream_ids": [30]},
+            {"id": 12, "name": "Gone News", "stream_ids": [31]},
+        ])
+        client = FakeDispatcharr({CHANNEL: [10, 40]}, existing_streams={10, 30, 31, 40})
+
+        result = await ChannelPipelineEngine(client).restore_snapshot(execution_id)
+
+        assert result["success"] is True
+        assert [s["id"] for s in result["skipped_channels"]] == [GONE, 12]
+        assert client.get_channels.await_count == 1
+
+    @pytest.mark.asyncio
+    async def test_a_restore_without_a_404_does_not_check(self, db):
+        execution_id = _record_run(db, snapshot_channels=_snapshot_channels())
+        client = FakeDispatcharr(
+            {CHANNEL: [10, 40], GONE: [31]}, existing_streams={10, 20, 30, 31, 40},
+        )
+
+        result = await ChannelPipelineEngine(client).restore_snapshot(execution_id)
+
+        assert result["success"] is True
+        client.get_channels.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_the_real_client_skips_a_channel_only_its_own_url_404s(self, db):
+        # Healthy connection: the list read and CHANNEL's write land, only
+        # GONE's own resource answers 404.
+        def handler(request: httpx.Request) -> httpx.Response:
+            if request.url.path == f"/api/channels/channels/{GONE}/":
+                return httpx.Response(404, json={"detail": "Not found."})
+            if request.url.path == "/api/channels/channels/":
+                return httpx.Response(200, json={"count": 1, "next": None, "results": [{"id": CHANNEL}]})
+            return httpx.Response(200, json={"id": CHANNEL})
+
+        execution_id = _record_run(db, snapshot_channels=_snapshot_channels())
+        client = _real_client(handler)
+        try:
+            result = await ChannelPipelineEngine(client).restore_snapshot(execution_id)
+        finally:
+            await client._client.aclose()
+
+        assert result["success"] is True
+        assert result["skipped_channels"] == [SKIPPED_GONE]
+        assert _flag(db, execution_id) == (False, None)
+        assert _status(db, execution_id) == "rolled_back"
+
+
+def _error_at(status, path, method="PATCH"):
+    request = httpx.Request(method, f"http://dispatcharr.test{path}")
+    return httpx.HTTPStatusError(
+        f"{status} error", request=request, response=httpx.Response(status, request=request),
+    )
+
+
+class TestTheDeletionRuleNamesTheChannelsOwnResource:
+
+    def test_a_404_on_the_channels_own_url_is_a_deletion(self):
+        error = _error_at(404, f"/api/channels/channels/{GONE}/")
+        assert _permanent_rollback_failure(error, GONE) == ("channel_deleted", 404)
+
+    @pytest.mark.parametrize("path", [
+        "/api/accounts/token/",
+        f"/api/channels/channels/{GONE + 1}/",
+        f"/api/channels/channels/{GONE}/streams/",
+        "/api/channels/groups/4/",
+        "/api/channels/channels/",
+    ])
+    def test_a_404_anywhere_else_is_retryable(self, path):
+        assert _permanent_rollback_failure(_error_at(404, path), GONE) is None
+
+    def test_a_404_without_a_channel_is_retryable(self):
+        error = _error_at(404, f"/api/channels/channels/{GONE}/")
+        assert _permanent_rollback_failure(error) is None
+
+    def test_a_404_without_a_request_is_retryable(self):
+        error = RuntimeError("404")
+        error.response = SimpleNamespace(status_code=404)
+        assert _permanent_rollback_failure(error, GONE) is None
+
+    def test_other_permanent_4xx_are_still_rejected(self):
+        assert _permanent_rollback_failure(_error_at(400, "/anything/"), GONE) == ("rejected", 400)
+
+
+class TestNoSnapshotRollbackLogin404:
+    """The rule is shared: the no-snapshot rollback must not take a login 404
+    for a deleted channel either."""
+
+    @pytest.mark.asyncio
+    async def test_a_login_404_leaves_the_rollback_retryable(self, db):
+        execution_id = _record_run(db, modified=[{
+            "type": "channel", "id": CHANNEL, "name": "ch-3",
+            "previous": {"tvg_id": "old.us"}, "written": {"tvg_id": "new.us"},
+        }])
+        client = _real_client(_everything_404, auth_method="password")
+        try:
+            result = await ChannelPipelineEngine(client).rollback_execution(execution_id)
+        finally:
+            await client._client.aclose()
+
+        assert result["success"] is False
+        assert result["retryable"] is True
+        assert [s["reason"] for s in result["skipped_field_restores"]] == ["restore_failed"]
+        assert [e["reason"] for e in result["entities_not_reverted"]] == ["restore_failed"]
+        assert _flag(db, execution_id)[0] is True
+        assert _status(db, execution_id) == "completed"
+
+    @pytest.mark.asyncio
+    async def test_a_channel_404_on_its_own_url_is_still_channel_deleted(self, db):
+        execution_id = _record_run(db, modified=[{
+            "type": "channel", "id": CHANNEL, "name": "ch-3",
+            "previous": {"tvg_id": "old.us"}, "written": {"tvg_id": "new.us"},
+        }])
+        client = _real_client(_everything_404)
+        try:
+            result = await ChannelPipelineEngine(client).rollback_execution(execution_id)
+        finally:
+            await client._client.aclose()
+
+        # Unchanged no-snapshot behaviour: the channel's own GET 404s, so the
+        # field is skipped as channel_deleted and does not hold the run open.
+        assert result["success"] is True
+        assert [s["reason"] for s in result["skipped_field_restores"]] == ["channel_deleted"]
+        assert _status(db, execution_id) == "rolled_back"

@@ -54,6 +54,7 @@ class TestSkippedDeletedChannels:
         })
 
         assert "1 channel(s) skipped" in text
+        assert "Dispatcharr reports them as not found" in text
         assert "deleted since the run" in text
         assert "#11 Gone Sports" in text
         assert "FAILED" not in text

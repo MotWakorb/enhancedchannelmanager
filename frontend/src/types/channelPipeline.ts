@@ -1111,9 +1111,9 @@ export interface FailedChannel {
 }
 
 /**
- * A snapshot channel the restore skipped because it was deleted after the
- * run (bead hjtln.36): there is nothing left to restore, so it is not a
- * failure and does not hold the run open.
+ * A snapshot channel the restore skipped because Dispatcharr reports it as
+ * not found (deleted since the run; bead hjtln.36): there is nothing left to
+ * restore, so it is not a failure and does not hold the run open.
  */
 export interface SkippedChannel {
   id: number;
@@ -1128,7 +1128,8 @@ export interface SkippedChannel {
  * ``success`` is false when any channel failed (partial failures are surfaced
  * in ``failed_channels``). A 200 with ``success: false`` is a partial-failure
  * result, NOT a server error. ``skipped_channels`` lists snapshot channels
- * deleted since the run (absent from an older server).
+ * Dispatcharr reports as not found; it is absent from an older server and
+ * from responses that are not a snapshot restore.
  */
 export interface RestoreSnapshotResponse {
   success: boolean;

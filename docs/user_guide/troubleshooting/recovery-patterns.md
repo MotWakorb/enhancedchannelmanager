@@ -79,12 +79,14 @@ Rows carry an action icon on the right when the run can be undone. Which one you
 get depends on whether the run captured a snapshot before it started:
 
 - **Undo this run** restores every channel the run touched to its pre-run state:
-  its streams and its metadata. This is the good case. A channel that has been
-  deleted since the run has nothing left to restore, so it is listed under
-  **Skipped (deleted since the run)** in the results and the undo still
-  finishes. A channel that could not be saved for any other reason is listed
-  under **Failed channels**, and the run stays open so you can undo it again
-  to retry.
+  its streams and its metadata. This is the good case. A channel Dispatcharr
+  reports as not found (deleted since the run) has nothing left to restore, so
+  it is listed under **Skipped (not found in Dispatcharr)** in the results and
+  the undo still finishes. If ECM cannot read Dispatcharr's channel list at
+  that moment (a wrong URL or a failed login, for example), it does not trust
+  the "not found" answer and lists the channel as failed instead. A channel
+  that could not be saved for any other reason is listed under **Failed
+  channels**, and the run stays open so you can undo it again to retry.
 - **Rollback** is the older mechanism, offered on runs that have no snapshot. It
   deletes the channels the run created and reverts the ones it modified, working
   from the run's own record of what it did.

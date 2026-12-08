@@ -107,6 +107,9 @@ def _make_engine_with_client():
     client.update_channel = AsyncMock()
     client.delete_channel = AsyncMock()
     client.delete_channel_group = AsyncMock()
+    # The connection check a restore runs before it trusts a channel 404
+    # (bead hjtln.36): the channel list reads fine.
+    client.get_channels = AsyncMock(return_value={"count": 0, "next": None, "results": []})
     return ChannelPipelineEngine(client), client
 
 

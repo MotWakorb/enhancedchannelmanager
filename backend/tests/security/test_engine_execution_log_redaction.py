@@ -364,6 +364,8 @@ async def test_restore_skipped_deleted_channel_carries_no_upstream_text(SessionL
         return {}
 
     client.update_channel = AsyncMock(side_effect=update)
+    # The connection check before a channel 404 is trusted (bead hjtln.36).
+    client.get_channels = AsyncMock(return_value={"count": 1, "next": None, "results": []})
 
     with patch("channel_pipeline_engine.get_session", side_effect=SessionLocal), \
             caplog.at_level("INFO"):
