@@ -7,6 +7,8 @@ WORKDIR /app
 # step closes fixed OS advisories until the next intentional digest refresh.
 # Alpine v3.24 secdb requires libuuid 2.42.3-r1 for CVE-2026-78408.
 # Its vendor backport fixes CVE-2026-107891 in both musl packages at 1.2.6-r3.
+# Alpine v3.24 sqlite-libs 3.54.1-r0 fixes CVE-2026-119373, CVE-2026-119374 and
+# CVE-2026-119379; a stale upgrade layer once shipped 3.53.4-r0.
 RUN apk upgrade --no-cache \
     && apk add --no-cache \
         'libcrypto3>=3.5.8-r0' \
@@ -14,6 +16,7 @@ RUN apk upgrade --no-cache \
         'libuuid>=2.42.3-r1' \
         'musl>=1.2.6-r3' \
         'musl-utils>=1.2.6-r3' \
+        'sqlite-libs>=3.54.1-r0' \
     && addgroup -g 1000 appgroup \
     && adduser -D -u 1000 -G appgroup appuser
 
