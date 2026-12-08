@@ -518,6 +518,12 @@
     },
     {
       "executable": false,
+      "path": "backend/alembic/versions/20261207_1200_0065_rollback_incomplete.py",
+      "sha256": "4545e488da8571a7caf757df947ab867ba8d13ebc57143154c0b23a085389da8",
+      "type": "file"
+    },
+    {
+      "executable": false,
       "path": "backend/alert_methods.py",
       "sha256": "2033d1d4c9dbd50c03d32ec46224914b3dced0fe751991a5f6aa4ac2a5487f84",
       "type": "file"
@@ -681,7 +687,7 @@
     {
       "executable": false,
       "path": "backend/channel_pipeline_engine.py",
-      "sha256": "7234c260df1d1a1bb7c57403c73ffa0e6bd43767ab3b8e88f1def17f9eede92d",
+      "sha256": "55694d9972717d82956264f46f94c981e5ad2b38fad2cbc3c32814a49d6295ac",
       "type": "file"
     },
     {
@@ -1092,7 +1098,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "7ca4b10d1662e65a25cb496c3c28c6af67ae55efe4b4b205156fa3a80b8c0efa",
+      "sha256": "962909b6ed146497359c70e2e03153524e73dd0af908f4f4fbdeb3115260b482",
       "type": "file"
     },
     {
@@ -1116,7 +1122,7 @@
     {
       "executable": false,
       "path": "backend/models.py",
-      "sha256": "f66ab6165adf628abd24f1f9b2a45ed09e828508d3da5ef2b22ff41a31d9c9ac",
+      "sha256": "c7d0cae4e3a7d58725f9ea2e23448c05191f062563999763c96143bda7b0b31d",
       "type": "file"
     },
     {
@@ -1248,7 +1254,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "41aed99428880590b474593d26b73943327c076f8557257ab1dcaa02c88a7a83",
+      "sha256": "da55eed4d995e4e43572d2d2c4c6963091d362eb073c3073bd760d88f126c0d5",
       "type": "file"
     },
     {
@@ -1704,7 +1710,7 @@
     {
       "executable": false,
       "path": "backend/tasks/cleanup.py",
-      "sha256": "a5d9b6c03f928561067f037b6004782ef445b31286a08197f6bf9d97cdcf3f59",
+      "sha256": "468046a1a50c8412db1e8e37dfe54ea7ef55105654b1c6849491054d73584cc3",
       "type": "file"
     },
     {
@@ -1962,7 +1968,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "cb49e91246e9601aa8622b3f696e2b603f99d9fc37ccbed2c018d9fc819b99bf",
+      "sha256": "751f5003f3fbb4889de1747ae0b7464a92bdbbc8984c2a47219a30f594c84c77",
       "type": "file"
     },
     {
@@ -3941,6 +3947,12 @@
     },
     {
       "executable": false,
+      "path": "frontend/src/components/channelPipeline/ChannelPipelineTab.rollbackIncomplete.test.tsx",
+      "sha256": "f5035c7594c388f39972a532b3bbc75332f60478429c930677443981a8a8355f",
+      "type": "file"
+    },
+    {
+      "executable": false,
       "path": "frontend/src/components/channelPipeline/ChannelPipelineTab.test.tsx",
       "sha256": "7486a94f802ee184daf29ee28caa41643382cd3bf28ce87854a05788ae93d540",
       "type": "file"
@@ -3948,7 +3960,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/channelPipeline/ChannelPipelineTab.tsx",
-      "sha256": "b65b6c4256dd8dcfcc57f22cface8147bf77302763c042e0d77d5887bd5b4a54",
+      "sha256": "1432bfaffab0574a4e4e265735078ade8789bec132338dc9911b9f5543dc96ea",
       "type": "file"
     },
     {
@@ -4140,7 +4152,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/channelPipeline/RollbackConfirmDialog.tsx",
-      "sha256": "c3f34724a1c023d54097b19b6d3e7f5372f9718826e68ba7f8841c03ff99440b",
+      "sha256": "c71bea3de6972cb58bdd4a6f5670ae83822df727dcbaff101313426bab51feee",
       "type": "file"
     },
     {
@@ -5568,7 +5580,7 @@
     {
       "executable": false,
       "path": "frontend/src/hooks/useChannelPipelineExecution.ts",
-      "sha256": "1233f17a5556c8346b8fd4ab8a95492ff555d1076c822d2fc0c839ac9555594c",
+      "sha256": "d9af34abce04165043de85fda97be5017389f434a159ddf40f6f1a74ae9a1fb3",
       "type": "file"
     },
     {
@@ -5892,7 +5904,7 @@
     {
       "executable": false,
       "path": "frontend/src/services/channelPipelineApi.ts",
-      "sha256": "240248fb406b908a69385f1b13257eac67bcdeff4a8bceb2c6cd0b1fcb739371",
+      "sha256": "092ecfd8f37ab33ae5826f7cca9bb74da16b977088b82a1a6bd9c13e9ce621ee",
       "type": "file"
     },
     {
@@ -6030,7 +6042,7 @@
     {
       "executable": false,
       "path": "frontend/src/test/mocks/handlers.ts",
-      "sha256": "7f11d517eeb604325958c12d04eab62aa05d8a5ef78bc3d1806667cc809f1057",
+      "sha256": "4772db4da3a4771fa355437a7aa0a27f0016f48e1a3a759ee0aead024ad352a3",
       "type": "file"
     },
     {
@@ -6066,7 +6078,7 @@
     {
       "executable": false,
       "path": "frontend/src/types/channelPipeline.ts",
-      "sha256": "4276113b5bc04db8a19b4a70f13399abfbf511dd9bc4dad50376851d751e411d",
+      "sha256": "ef301cabae447b571a40ca9cecc367c648aeb1262d86aff671666e68bbb94a64",
       "type": "file"
     },
     {
@@ -6913,6 +6925,12 @@
     },
     {
       "executable": false,
+      "path": "mcp-server/tests/test_hjtln19_rollback_incomplete_marker.py",
+      "sha256": "b48c2e1e36eb096ce0c6ab968db47d642194249419998ede4e2012d4f0333246",
+      "type": "file"
+    },
+    {
+      "executable": false,
       "path": "mcp-server/tests/test_hjtln20_rollback_in_progress.py",
       "sha256": "281a8dd4b5f92e4f860b454a53e38377e5751694b002e8da3f970084a3f13bfa",
       "type": "file"
@@ -7220,7 +7238,7 @@
     {
       "executable": false,
       "path": "mcp-server/tools/channel_pipeline.py",
-      "sha256": "d55b37257d10b76146b1904eace1fa1eab6f7f26081acb7f2faa635a2105e22e",
+      "sha256": "86e60bdce638fe7535a200549a855aef4b81afd2275bf6e15f42f1397889830a",
       "type": "file"
     },
     {
@@ -10157,5 +10175,34 @@
     "previous_manifest_sha256": "12d65524e51d0a74932fc64372d2ed66f6717aa654cdff2e14c0a0c79d1ba4ca",
     "scope": "A new Smart Sort setting, \"When streams tie\", chooses between keeping the current channel order (the default) and sorting tied streams by stream ID; it applies everywhere Smart Sort runs. Image builds only write the BuildKit cache on dev pushes, in mode=min, and a lost cache entry no longer fails a completed build. No migration. Changed and added inventoried files are listed explicitly; backend/tests is not inventoried.",
     "version": "0.18.2-0178"
+  },
+  "rollback_incomplete_update": {
+    "added_files": [
+      "backend/alembic/versions/20261207_1200_0065_rollback_incomplete.py",
+      "frontend/src/components/channelPipeline/ChannelPipelineTab.rollbackIncomplete.test.tsx",
+      "mcp-server/tests/test_hjtln19_rollback_incomplete_marker.py"
+    ],
+    "base_commit": "bcc69b9a8ada64e7d09151139c1bae51a76a33b3",
+    "beads": [
+      "enhancedchannelmanager-hjtln.19"
+    ],
+    "changed_files": {
+      "backend/channel_pipeline_engine.py": "7234c260df1d1a1bb7c57403c73ffa0e6bd43767ab3b8e88f1def17f9eede92d",
+      "backend/main.py": "7ca4b10d1662e65a25cb496c3c28c6af67ae55efe4b4b205156fa3a80b8c0efa",
+      "backend/models.py": "f66ab6165adf628abd24f1f9b2a45ed09e828508d3da5ef2b22ff41a31d9c9ac",
+      "backend/routers/backup.py": "41aed99428880590b474593d26b73943327c076f8557257ab1dcaa02c88a7a83",
+      "backend/tasks/cleanup.py": "a5d9b6c03f928561067f037b6004782ef445b31286a08197f6bf9d97cdcf3f59",
+      "frontend/package.json": "cb49e91246e9601aa8622b3f696e2b603f99d9fc37ccbed2c018d9fc819b99bf",
+      "frontend/src/components/channelPipeline/ChannelPipelineTab.tsx": "b65b6c4256dd8dcfcc57f22cface8147bf77302763c042e0d77d5887bd5b4a54",
+      "frontend/src/components/channelPipeline/RollbackConfirmDialog.tsx": "c3f34724a1c023d54097b19b6d3e7f5372f9718826e68ba7f8841c03ff99440b",
+      "frontend/src/hooks/useChannelPipelineExecution.ts": "1233f17a5556c8346b8fd4ab8a95492ff555d1076c822d2fc0c839ac9555594c",
+      "frontend/src/services/channelPipelineApi.ts": "240248fb406b908a69385f1b13257eac67bcdeff4a8bceb2c6cd0b1fcb739371",
+      "frontend/src/test/mocks/handlers.ts": "7f11d517eeb604325958c12d04eab62aa05d8a5ef78bc3d1806667cc809f1057",
+      "frontend/src/types/channelPipeline.ts": "4276113b5bc04db8a19b4a70f13399abfbf511dd9bc4dad50376851d751e411d",
+      "mcp-server/tools/channel_pipeline.py": "d55b37257d10b76146b1904eace1fa1eab6f7f26081acb7f2faa635a2105e22e"
+    },
+    "previous_manifest_sha256": "2253a1c84c6140e2b66a135eedd0d4102ebd6a24ad9db8df24c7016b20adc071",
+    "scope": "A Channel Pipeline rollback that did not finish now stays marked on the run until it completes: the run records that its rollback is incomplete and which changes were not reverted, the history shows a Rollback incomplete marker with the retry button to use, and the cleanup task no longer clears the saved changes of a run whose rollback is incomplete. Adds Alembic migration 0065. Changed and added inventoried files are listed explicitly; backend/tests is not inventoried.",
+    "version": "0.18.2-0179"
   }
 }

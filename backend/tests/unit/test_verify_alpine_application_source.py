@@ -108,7 +108,7 @@ def test_real_recorded_application_map_retains_date_and_container_adaptations(
     manifest = verifier.load_manifest(
         ROOT / "docker/alpine-native/application-source.json"
     )
-    assert len(manifest["files"]) == 1206
+    assert len(manifest["files"]) == 1209
     assert (
         manifest["baseline_application_commit"]
         == "06cc4bf5a1b9eb1f6ef29f617513d237cda2f531"
@@ -418,6 +418,69 @@ POOL_HEAL_ROLLBACK_WARN_CHANGED_FILES = frozenset(
 )
 
 
+ROLLBACK_INCOMPLETE_ADDED_FILES = frozenset(
+    {
+        "backend/alembic/versions/20261207_1200_0065_rollback_incomplete.py",
+        "frontend/src/components/channelPipeline/ChannelPipelineTab.rollbackIncomplete.test.tsx",
+        "mcp-server/tests/test_hjtln19_rollback_incomplete_marker.py",
+    }
+)
+
+ROLLBACK_INCOMPLETE_CHANGED_FILES = frozenset(
+    {
+        *VERSION_TOUCHPOINTS,
+        "backend/channel_pipeline_engine.py",
+        "backend/models.py",
+        "backend/tasks/cleanup.py",
+        "frontend/src/components/channelPipeline/ChannelPipelineTab.tsx",
+        "frontend/src/components/channelPipeline/RollbackConfirmDialog.tsx",
+        "frontend/src/hooks/useChannelPipelineExecution.ts",
+        "frontend/src/services/channelPipelineApi.ts",
+        "frontend/src/test/mocks/handlers.ts",
+        "frontend/src/types/channelPipeline.ts",
+        "mcp-server/tools/channel_pipeline.py",
+    }
+)
+
+
+def _before_rollback_incomplete(manifest):
+    key = "rollback_incomplete_update"
+    update = manifest[key]
+    assert update["base_commit"] == "bcc69b9a8ada64e7d09151139c1bae51a76a33b3"
+    assert update["beads"] == ["enhancedchannelmanager-hjtln.19"]
+    assert update["version"] == "0.18.2-0179"
+    assert update["previous_manifest_sha256"] == (
+        "2253a1c84c6140e2b66a135eedd0d4102ebd6a24ad9db8df24c7016b20adc071"
+    )
+    assert set(update["added_files"]) == ROLLBACK_INCOMPLETE_ADDED_FILES
+    assert set(update["changed_files"]) == ROLLBACK_INCOMPLETE_CHANGED_FILES
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        if row["path"] in update["added_files"]:
+            continue
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1206
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_rollback_incomplete_update_preserves_exact_prior_manifest(verifier):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_rollback_incomplete(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert result["rollback_incomplete_update"] == manifest["rollback_incomplete_update"]
+
+
 TIE_SETTING_BUILD_CACHE_ADDED_FILES = frozenset(
     {
         "frontend/src/components/tabs/SettingsTab.tieOrder.test.tsx",
@@ -441,6 +504,7 @@ TIE_SETTING_BUILD_CACHE_CHANGED_FILES = frozenset(
 
 
 def _before_tie_setting_build_cache(manifest):
+    manifest = _before_rollback_incomplete(manifest)
     key = "tie_setting_build_cache_update"
     update = manifest[key]
     assert update["base_commit"] == "4a7256d41467006913f254e6960a61851d4b7088"
