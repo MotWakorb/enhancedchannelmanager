@@ -488,6 +488,15 @@ export interface ChannelPipelineExecution {
   rolled_back_at?: string;
   rolled_back_by?: string;
   /**
+   * True while the last rollback or snapshot restore of this run left a
+   * change a retry can still revert, so the run was not marked rolled back
+   * (bead hjtln.19). The status stays what it was (`completed`,
+   * `completed_with_errors`, `capped`, `failed` or `abandoned`).
+   */
+  rollback_incomplete?: boolean;
+  /** What that rollback left; null when `rollback_incomplete` is false. */
+  rollback_not_reverted?: RollbackNotReverted | null;
+  /**
    * True when a pre-run snapshot exists for this execution (ADR-010 §D6).
    * Derived by the backend from the existence of a ChannelPipelineSnapshot row;
    * gates the snapshot-restore affordance in the UI. False / absent for
@@ -902,6 +911,17 @@ export interface RollbackResponse {
    */
   retryable?: boolean;
   error?: string;
+}
+
+/**
+ * The changes an incomplete rollback left, as the execution records them
+ * (bead hjtln.19): the lists its rollback or snapshot-restore response
+ * returned. A list the path does not report is empty.
+ */
+export interface RollbackNotReverted {
+  streams_not_restored: StreamNotRestored[];
+  entities_not_reverted: EntityNotReverted[];
+  failed_channels: FailedChannel[];
 }
 
 /** One channel or group a rollback did not revert (bead hjtln.17). */

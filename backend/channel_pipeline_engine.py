@@ -1496,6 +1496,7 @@ class ChannelPipelineEngine:
                     execution.status = "rolled_back"
                     execution.rolled_back_at = datetime.utcnow()
                     execution.rolled_back_by = rolled_back_by
+                    execution.clear_rollback_incomplete()
                     session.commit()
                 return {**result, "execution_id": execution_id}
 
@@ -1550,7 +1551,13 @@ class ChannelPipelineEngine:
                             execution.status = "rolled_back"
                             execution.rolled_back_at = datetime.utcnow()
                             execution.rolled_back_by = rolled_back_by
-                            session.commit()
+                        # Bead hjtln.19: keep (or clear) the record of what
+                        # a retry still has to revert.
+                        self._record_rollback_outcome(
+                            execution, incomplete,
+                            streams_not_restored=streams_not_restored,
+                        )
+                        session.commit()
                         logger.info(
                             "[AUTO-CREATE-ENGINE] Rollback of execution %s "
                             "%s via surgical journal-driven unmerge "
@@ -1648,6 +1655,32 @@ class ChannelPipelineEngine:
                         f"The stream journal for execution {execution_id} could "
                         f"not be read in full, so the streams the run removed "
                         f"are unknown. Nothing was changed; retry the rollback."
+                    ),
+                }
+
+            # A retry of an incomplete rollback whose journal is gone (bead
+            # hjtln.19, review F5). The journal is the only record of the
+            # streams a merged run added; once the cleanup task has deleted
+            # it, the retry would fall back to the recorded stream lists,
+            # report nothing left and clear the record of what was. Refuse
+            # before any write and keep the record.
+            if not journal_changes["channels"] and self._stored_stream_leftovers_retryable(execution):
+                logger.warning(
+                    "[AUTO-CREATE-ENGINE] Refusing retry of execution %s: the "
+                    "journal its incomplete rollback needs has been deleted",
+                    execution_id,
+                )
+                return {
+                    "success": False,
+                    "execution_id": execution_id,
+                    "journal_purged": True,
+                    "rollback_incomplete": True,
+                    "error": (
+                        f"The journal entries execution {execution_id} needs to "
+                        f"retry its incomplete rollback have been deleted by the "
+                        f"cleanup task, so the streams it lists as not reverted "
+                        f"cannot be reverted automatically. Nothing was changed; "
+                        f"revert those streams by hand."
                     ),
                 }
 
@@ -1760,8 +1793,14 @@ class ChannelPipelineEngine:
                 execution.status = "rolled_back"
                 execution.rolled_back_at = datetime.utcnow()
                 execution.rolled_back_by = rolled_back_by
-            if numbers_marked or not incomplete:
-                session.commit()
+            # Bead hjtln.19: record what a retry still has to revert, so it
+            # outlives the response; a finished rollback clears the record.
+            self._record_rollback_outcome(
+                execution, incomplete,
+                streams_not_restored=streams_not_restored,
+                entities_not_reverted=entities_not_reverted,
+            )
+            session.commit()
 
             logger.info(
                 "[AUTO-CREATE-ENGINE] Rollback %s: %s created entities removed, "
@@ -2121,6 +2160,12 @@ class ChannelPipelineEngine:
                 execution.status = "rolled_back"
                 execution.rolled_back_at = datetime.utcnow()
                 execution.rolled_back_by = restored_by
+            # Bead hjtln.19: every failed_channels entry holds this path open
+            # (a channel deleted since the run included, per its contract),
+            # so any of them leaves the run flagged until a restore finishes.
+            self._record_rollback_outcome(
+                execution, bool(failed_channels), failed_channels=failed_channels,
+            )
             session.commit()
 
             logger.info(
@@ -8493,6 +8538,43 @@ class ChannelPipelineEngine:
             item.get("reason") in cls._RETRYABLE_STREAM_REASONS
             for item in streams_not_restored
         )
+
+    @classmethod
+    def _stored_stream_leftovers_retryable(cls, execution) -> bool:
+        """True when the run's recorded incomplete rollback lists a stream a
+        retry could still revert (bead hjtln.19, review F5)."""
+        left = execution.get_rollback_not_reverted()
+        return bool(left) and any(
+            item.get("reason") in cls._RETRYABLE_STREAM_REASONS
+            for item in left["streams_not_restored"]
+            if isinstance(item, dict)
+        )
+
+    @staticmethod
+    def _record_rollback_outcome(
+        execution, incomplete: bool, *,
+        streams_not_restored: list | tuple = (),
+        entities_not_reverted: list | tuple = (),
+        failed_channels: list | tuple = (),
+    ) -> None:
+        """Persist whether a rollback attempt left the run open (bead hjtln.19).
+
+        ``incomplete`` is the attempt's own verdict: the run was not marked
+        rolled back because a change a retry can still revert did not land.
+        Then the execution keeps the lists the response reports, replacing
+        whatever an earlier attempt recorded, so a partial retry leaves only
+        what is still left. Otherwise the run was rolled back and the record
+        is cleared. A leftover no retry can fix never makes an attempt
+        incomplete, so it never sets or keeps the flag. The caller commits.
+        """
+        if incomplete:
+            execution.mark_rollback_incomplete(
+                streams_not_restored=list(streams_not_restored),
+                entities_not_reverted=list(entities_not_reverted),
+                failed_channels=list(failed_channels),
+            )
+        else:
+            execution.clear_rollback_incomplete()
 
     @staticmethod
     def _incomplete_rollback_fields(execution_id: int) -> dict:
