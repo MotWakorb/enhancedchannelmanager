@@ -13,20 +13,25 @@
  *   jsdom 31 the same upload throws "Cannot read properties of undefined
  *   (reading '_buffer')".
  *
- * Vitest 5 fixed this by reading the impl through jsdom's exported
- * `implForWrapper` and accepting either field name. This module backports that
- * byte access for Vitest 4 and converts jsdom bodies before Vitest's subclass
- * sees them. It keeps a File's name, which Vitest's conversion dropped.
+ * Vitest 5 fixed that byte access by reading the impl through jsdom's exported
+ * `implForWrapper` and accepting either field name, but its FormData
+ * conversion (checked on 5.1.2 and 5.2.0-beta.1) still falls short:
  *
- * A FormData body is serialized here into one multipart/form-data Node Blob
- * (the same encoding Node's fetch produces) instead of a Node FormData: on
- * Node 24, Node's fetch never finishes streaming a FormData that holds a Blob
- * once jsdom's File/Blob shadow Node's globals (with jsdom 29 too), so the body
- * could not be read. A plain Blob body streams on every Node version.
+ * - It appends each file as a plain Node Blob, so every file part reaches the
+ *   handler named "blob" instead of the File's name.
+ * - It builds a Node FormData, and Node 24's fetch cannot stream one that holds
+ *   a Blob once jsdom's File/Blob shadow Node's globals: on Node 24.13 reading
+ *   the body hangs, and on Node 24.23 every file part arrives empty. Node 22
+ *   is unaffected.
  *
- * Remove this module when the project moves to Vitest 5
- * (enhancedchannelmanager-wf6dq.7). It is test-environment plumbing only;
- * browsers need none of it.
+ * So this module converts jsdom bodies before Vitest's subclass sees them,
+ * using the same byte access as Vitest 5. A FormData body is serialized into
+ * one multipart/form-data Node Blob (the same encoding Node's fetch produces),
+ * keeping each File's name; a plain Blob body streams on every Node version.
+ *
+ * Remove this module once Vitest's jsdom FormData conversion keeps file names
+ * and file bytes on Node 24 (enhancedchannelmanager-wf6dq.7). It is
+ * test-environment plumbing only; browsers need none of it.
  */
 import { Blob as NodeBufferBlob } from 'node:buffer'
 import { createRequire } from 'node:module'

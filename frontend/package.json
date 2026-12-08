@@ -36,7 +36,7 @@
     "@types/react": "19.2.18",
     "@types/react-dom": "19.2.5",
     "@vitejs/plugin-react": "6.1.0",
-    "@vitest/coverage-v8": "4.1.12",
+    "@vitest/coverage-v8": "5.1.2",
     "eslint": "10.16.0",
     "eslint-plugin-react-hooks": "7.1.1",
     "eslint-plugin-react-refresh": "0.5.4",
@@ -48,7 +48,7 @@
     "typescript": "6.0.3",
     "typescript-eslint": "8.74.0",
     "vite": "8.2.4",
-    "vitest": "4.1.12"
+    "vitest": "5.1.2"
   },
   "overrides": {
     "minimatch": ">=10.2.1"

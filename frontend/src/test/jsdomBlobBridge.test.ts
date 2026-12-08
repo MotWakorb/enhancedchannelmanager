@@ -1,7 +1,8 @@
 /**
  * The jsdom Blob bridge (installed by setup.ts) carries real bytes and file
- * names into Node's Request. Without it, Vitest 4 on jsdom 31 throws on a File
- * in a FormData body, and on jsdom 28-29 it sent the text "undefined".
+ * names into Node's Request. Without it, Vitest 5 names every file part "blob",
+ * and on Node 24 a File in a FormData body arrives empty or never finishes
+ * streaming. (Vitest 4 on jsdom 31 threw; on jsdom 28-29 it sent "undefined".)
  *
  * Bodies are read back as raw text, not with formData(): on Node 24, parsing
  * multipart hangs once jsdom's File/Blob shadow Node's (jsdom 29 as well).
