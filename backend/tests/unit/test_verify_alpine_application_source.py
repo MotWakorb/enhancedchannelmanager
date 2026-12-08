@@ -108,7 +108,7 @@ def test_real_recorded_application_map_retains_date_and_container_adaptations(
     manifest = verifier.load_manifest(
         ROOT / "docker/alpine-native/application-source.json"
     )
-    assert len(manifest["files"]) == 1209
+    assert len(manifest["files"]) == 1207
     assert (
         manifest["baseline_application_commit"]
         == "06cc4bf5a1b9eb1f6ef29f617513d237cda2f531"
@@ -418,6 +418,123 @@ POOL_HEAL_ROLLBACK_WARN_CHANGED_FILES = frozenset(
 )
 
 
+TEST_HYGIENE_UNDO_CACHE_ADDED_FILES = frozenset(
+    {
+        "frontend/src/App.channelReload.test.tsx",
+        "frontend/src/components/ChannelsPane.editModeExit.test.tsx",
+    }
+)
+
+TEST_HYGIENE_UNDO_CACHE_CHANGED_FILES = frozenset(
+    {
+        *VERSION_TOUCHPOINTS,
+        "frontend/src/App.bulkCreateStaging.test.tsx",
+        "frontend/src/App.editModeCheckpoint.test.tsx",
+        "frontend/src/App.tsx",
+        "frontend/src/components/ChannelsPane.channelNumber.test.tsx",
+        "frontend/src/components/ChannelsPane.cleanupLink.test.tsx",
+        "frontend/src/components/ChannelsPane.crossGroupMove.test.tsx",
+        "frontend/src/components/ChannelsPane.duplicateNumber.test.tsx",
+        "frontend/src/components/ChannelsPane.groupActions.test.tsx",
+        "frontend/src/components/ChannelsPane.renumberRange.test.tsx",
+        "frontend/src/components/ChannelsPane.renumberShift.test.tsx",
+        "frontend/src/components/ChannelsPane.renumberStart.test.tsx",
+        "frontend/src/components/ChannelsPane.selectionBar.test.tsx",
+        "frontend/src/components/ChannelsPane.stagedImmediates.test.tsx",
+        "frontend/src/components/ChannelsPane.stagedSideEffects.test.tsx",
+        "frontend/src/components/ChannelsPane.tsx",
+        "frontend/src/components/HistoryToolbar.tsx",
+        "frontend/src/components/tabs/ChannelManagerTab.test.tsx",
+        "frontend/src/components/tabs/ChannelManagerTab.tsx",
+        "frontend/src/devHarness/dialogRenderers.tsx",
+        "frontend/src/hooks/index.ts",
+        "frontend/src/types/editMode.ts",
+        "frontend/src/types/history.ts",
+        "frontend/src/utils/channelSnapshot.ts",
+    }
+)
+
+TEST_HYGIENE_UNDO_CACHE_REMOVED_FILES = frozenset(
+    {
+        "frontend/src/App.changeHistory.test.tsx",
+        "frontend/src/components/ChannelsPane.directNumberWrite.test.tsx",
+        "frontend/src/hooks/useChangeHistory.test.ts",
+        "frontend/src/hooks/useChangeHistory.ts",
+    }
+)
+
+
+def _before_test_hygiene_undo_cache(manifest):
+    key = "test_hygiene_undo_cache_update"
+    update = manifest[key]
+    assert update["base_commit"] == "8b8b322d7ac8da2a7510cbcbd3c235e891ace25f"
+    assert update["beads"] == [
+        "enhancedchannelmanager-wf6dq.12",
+        "enhancedchannelmanager-wf6dq.13",
+        "enhancedchannelmanager-wf6dq.9",
+        "enhancedchannelmanager-u7ljj",
+        "enhancedchannelmanager-wf6dq.14",
+        "enhancedchannelmanager-hjtln.33",
+        "enhancedchannelmanager-hjtln.32",
+    ]
+    assert update["version"] == "0.18.2-0180"
+    assert update["previous_manifest_sha256"] == (
+        "a5cebb703cfca5ad40d15e7094a3baa78d4a688eb2ef8d7b33c81fd678e96ad6"
+    )
+    assert set(update["added_files"]) == TEST_HYGIENE_UNDO_CACHE_ADDED_FILES
+    assert set(update["changed_files"]) == TEST_HYGIENE_UNDO_CACHE_CHANGED_FILES
+    assert set(update["removed_files"]) == TEST_HYGIENE_UNDO_CACHE_REMOVED_FILES
+    current_paths = {row["path"] for row in manifest["files"]}
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        if row["path"] in update["added_files"]:
+            continue
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    for path, row in update["removed_files"].items():
+        assert path not in current_paths
+        assert row["path"] == path
+        assert set(row) == {"executable", "path", "sha256", "type"}
+        previous["files"].append(dict(row))
+    previous["files"].sort(key=lambda row: row["path"])
+    assert len(previous["files"]) == 1209
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_test_hygiene_undo_cache_update_preserves_exact_prior_manifest(verifier):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_test_hygiene_undo_cache(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert (
+        result["test_hygiene_undo_cache_update"]
+        == manifest["test_hygiene_undo_cache_update"]
+    )
+
+
+def test_test_hygiene_undo_cache_reconstruction_rejects_a_tampered_removed_row(
+    verifier,
+):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    tampered = json.loads(json.dumps(manifest))
+    removed = tampered["test_hygiene_undo_cache_update"]["removed_files"]
+    row = removed["frontend/src/hooks/useChangeHistory.ts"]
+    row["sha256"] = "0" * 64
+    with pytest.raises(AssertionError):
+        _before_test_hygiene_undo_cache(tampered)
+
+
 ROLLBACK_INCOMPLETE_ADDED_FILES = frozenset(
     {
         "backend/alembic/versions/20261207_1200_0065_rollback_incomplete.py",
@@ -444,6 +561,7 @@ ROLLBACK_INCOMPLETE_CHANGED_FILES = frozenset(
 
 
 def _before_rollback_incomplete(manifest):
+    manifest = _before_test_hygiene_undo_cache(manifest)
     key = "rollback_incomplete_update"
     update = manifest[key]
     assert update["base_commit"] == "bcc69b9a8ada64e7d09151139c1bae51a76a33b3"

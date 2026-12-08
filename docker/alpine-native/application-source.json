@@ -1098,7 +1098,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "962909b6ed146497359c70e2e03153524e73dd0af908f4f4fbdeb3115260b482",
+      "sha256": "53c4c50cb67e9371eb2abf522921130f297304e06125b31a7c705ada479d8eb2",
       "type": "file"
     },
     {
@@ -1254,7 +1254,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "da55eed4d995e4e43572d2d2c4c6963091d362eb073c3073bd760d88f126c0d5",
+      "sha256": "1f06b748bf5f71b8ce4e2e13bb4abd0a560668923abfdf10cb0c2f45fef990f6",
       "type": "file"
     },
     {
@@ -1968,7 +1968,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "751f5003f3fbb4889de1747ae0b7464a92bdbbc8984c2a47219a30f594c84c77",
+      "sha256": "00d4285c502a29e891487f965f91c139ff3ff082547e684583061986d6dc2b35",
       "type": "file"
     },
     {
@@ -2010,19 +2010,19 @@
     {
       "executable": false,
       "path": "frontend/src/App.bulkCreateStaging.test.tsx",
-      "sha256": "9a4de5b95f4128e2a89f41d0289bbca2b06f703d48af5a5578d18c3ae8e5ffeb",
-      "type": "file"
-    },
-    {
-      "executable": false,
-      "path": "frontend/src/App.changeHistory.test.tsx",
-      "sha256": "a3c82c57a2fcc7537a5e50d851efcc280f1a8ab896a4a3770493778421bf9c63",
+      "sha256": "c66d98e4235df9a025f36b7f5be288ef175a619e4a3f888577dd01655b199a5d",
       "type": "file"
     },
     {
       "executable": false,
       "path": "frontend/src/App.channelPipelineTimezone.test.tsx",
       "sha256": "760441fddfae95fd2d8f64da5b4deaf3d856de062e5c6f2d4b3ba2b1ca5f662a",
+      "type": "file"
+    },
+    {
+      "executable": false,
+      "path": "frontend/src/App.channelReload.test.tsx",
+      "sha256": "2d77cf8c17311916ccb2b24b8e62513cad21da908cd303460caf1d55b8d78a3e",
       "type": "file"
     },
     {
@@ -2040,7 +2040,7 @@
     {
       "executable": false,
       "path": "frontend/src/App.editModeCheckpoint.test.tsx",
-      "sha256": "e13ea6c97b76d211ee0b3b4ef5df0c95a35a6dffa158526f0323d93cd1ce25d5",
+      "sha256": "0900db842cfaab1319685745ec2bcf7f97c09e62c8e4a5e68958afb43139d22f",
       "type": "file"
     },
     {
@@ -2076,7 +2076,7 @@
     {
       "executable": false,
       "path": "frontend/src/App.tsx",
-      "sha256": "e12e28f25ad915827becaaf1001c93976a0a3e3bf3b2ead6c395d1055de091e4",
+      "sha256": "2aff3de6d912632c8975bcbe1b68e9e57cd728742d5c3a8522f1a80466af4d14",
       "type": "file"
     },
     {
@@ -2334,19 +2334,19 @@
     {
       "executable": false,
       "path": "frontend/src/components/ChannelsPane.channelNumber.test.tsx",
-      "sha256": "8cdb3175c564c48d1038c23936e1b8f83cf85b84b2d6a5d6c0aeca50e2c1bfff",
+      "sha256": "9b02f3651b6ebee6e4ef388d0285336c1b533deaa885548d7c9b555dad08302f",
       "type": "file"
     },
     {
       "executable": false,
       "path": "frontend/src/components/ChannelsPane.cleanupLink.test.tsx",
-      "sha256": "62c5ee3669b95def9aa3ae7bfc3f384421e86af574ddf772b2ea631944469590",
+      "sha256": "918f9f8b644cec2091738628d1648c52a11059a6ddfd8922b9082d06cd21afcc",
       "type": "file"
     },
     {
       "executable": false,
       "path": "frontend/src/components/ChannelsPane.crossGroupMove.test.tsx",
-      "sha256": "1e04e9d6ae04f7b715bf8bcc224d04289ee9c177f1953c2dba6743c027ba7504",
+      "sha256": "3fd4f7b598ea6dd71d7a88ce9496f20f84fb3990193de299193a3bf78154d8c4",
       "type": "file"
     },
     {
@@ -2357,20 +2357,20 @@
     },
     {
       "executable": false,
-      "path": "frontend/src/components/ChannelsPane.directNumberWrite.test.tsx",
-      "sha256": "86e5bbe021f03725432297dedd81ea062e7610f93e8525e55421831425052f56",
+      "path": "frontend/src/components/ChannelsPane.duplicateNumber.test.tsx",
+      "sha256": "bf526b0ced6a424ebe90c2c69f4ae2e27723ec2543442c421b2b3a1a53653ed5",
       "type": "file"
     },
     {
       "executable": false,
-      "path": "frontend/src/components/ChannelsPane.duplicateNumber.test.tsx",
-      "sha256": "2607572ac081c460f8a11183fc3189b702b37005261b6f1ea7eae487359f3e38",
+      "path": "frontend/src/components/ChannelsPane.editModeExit.test.tsx",
+      "sha256": "0007840bd28d843700a82f7edba6ee7d28783b788bf15642e3b1f15a4c6e90e0",
       "type": "file"
     },
     {
       "executable": false,
       "path": "frontend/src/components/ChannelsPane.groupActions.test.tsx",
-      "sha256": "caa8a471f77d642eba0526728d415b37422b114557fe637bfe0b39bef4cb26bc",
+      "sha256": "3c46818d77debe9a9e5d479c82a521bdd29d5f881d0756b8b360eace9135fdeb",
       "type": "file"
     },
     {
@@ -2382,43 +2382,43 @@
     {
       "executable": false,
       "path": "frontend/src/components/ChannelsPane.renumberRange.test.tsx",
-      "sha256": "94ee404c1bef657e4e758a3d200839e8847083d1972094becf86f34961654b7a",
+      "sha256": "4abfd2f2c1d9a51368a22dc7ef633a3a05c1d62cb8e5d642fb874da2f6e682d4",
       "type": "file"
     },
     {
       "executable": false,
       "path": "frontend/src/components/ChannelsPane.renumberShift.test.tsx",
-      "sha256": "fc4f3da46c84d2d597af1235db01316626b0ea32898dd4fc6d961d0777729498",
+      "sha256": "a1a4a014b5c7a056bb4f1a933acd9d7ca0348d36645be7f60d87e1a2d24f1830",
       "type": "file"
     },
     {
       "executable": false,
       "path": "frontend/src/components/ChannelsPane.renumberStart.test.tsx",
-      "sha256": "4b810860d7ea6b294fa075b6235fa786d9c382b563a0309146b8c5c839f0394b",
+      "sha256": "6589ca0c3853a47ef321f506d790cd38f6ef994afd5c75aa03186b6c6f6e10fe",
       "type": "file"
     },
     {
       "executable": false,
       "path": "frontend/src/components/ChannelsPane.selectionBar.test.tsx",
-      "sha256": "2249f736b5accfa3ea0dc3d12cb2149f4c8e9d47fccd8b416bb61496504831f9",
+      "sha256": "e5a4fe278c5e8e0ce907825e7472ac9a8cc340f08cf6bda8d23e41a36f66506c",
       "type": "file"
     },
     {
       "executable": false,
       "path": "frontend/src/components/ChannelsPane.stagedImmediates.test.tsx",
-      "sha256": "9291136fb6b956467dec7d60ed49c427ec3ffaeab4174a3f1fe79213a4533da2",
+      "sha256": "b9aba93d8c4cf244347cf5c9f6430a0581c2910bfb2419b35eb0eee6efec11b7",
       "type": "file"
     },
     {
       "executable": false,
       "path": "frontend/src/components/ChannelsPane.stagedSideEffects.test.tsx",
-      "sha256": "52d9955470d553591469e3a33960895d84b2211694de1813f2da6be086dfd28e",
+      "sha256": "e95b568e5054d3f0adef6512deb43868314728db7786203336c94d2f06cf92cc",
       "type": "file"
     },
     {
       "executable": false,
       "path": "frontend/src/components/ChannelsPane.tsx",
-      "sha256": "b4e4eb5cdc2c181ed2322f5211a004e022caac60255b4e7e221de8911a289a4f",
+      "sha256": "4b604b4ca50663c104f69641162f843157726c6d78faf48cf176a542fd519c4a",
       "type": "file"
     },
     {
@@ -2832,7 +2832,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/HistoryToolbar.tsx",
-      "sha256": "1f17211e5928fc5e77ad1787138529f39cc2d3c589fb4d0fb20414651695a0de",
+      "sha256": "38b680def3b22f7722e888a88fc8f4f378521e1a5619b17f2f5d18f8b734d06b",
       "type": "file"
     },
     {
@@ -4884,13 +4884,13 @@
     {
       "executable": false,
       "path": "frontend/src/components/tabs/ChannelManagerTab.test.tsx",
-      "sha256": "1301b76cae4452f0d116678878913c10bd949674e825b19f0661f32aa209deed",
+      "sha256": "fbabc76e8d839c2f415303cf9355f655922fdb9b43d387b1944a928882fc20db",
       "type": "file"
     },
     {
       "executable": false,
       "path": "frontend/src/components/tabs/ChannelManagerTab.tsx",
-      "sha256": "40c9909c0026559dcd2b2a8234bfcb810bd7870c9e3881b460e9d1ca388318c0",
+      "sha256": "3bcc33253ff71d7867a0ceda47ec06e16711fe4d1a5ffd14a369c87f1ded4007",
       "type": "file"
     },
     {
@@ -5472,7 +5472,7 @@
     {
       "executable": false,
       "path": "frontend/src/devHarness/dialogRenderers.tsx",
-      "sha256": "7672fe6f349629e94cedd820ff8ab3a9ac01939b0221d2d7b864fd7ae6c88770",
+      "sha256": "51d63f7040f24942d37e39177a016a4b048893d153a355ae35a0c1372ceb4ffe",
       "type": "file"
     },
     {
@@ -5520,7 +5520,7 @@
     {
       "executable": false,
       "path": "frontend/src/hooks/index.ts",
-      "sha256": "74d1c3b3b611beec84a097f6d120518c98c5bc070832b2b814feea87e01c0dff",
+      "sha256": "bfc5acce5ad54b77fc37c5bb6786b3d63447acd716aea46382ffb7e388699143",
       "type": "file"
     },
     {
@@ -5557,18 +5557,6 @@
       "executable": false,
       "path": "frontend/src/hooks/useAuth.tsx",
       "sha256": "ecd937d69aa96474195241d51556794ef3f67a1aca956e154435a20808dd0709",
-      "type": "file"
-    },
-    {
-      "executable": false,
-      "path": "frontend/src/hooks/useChangeHistory.test.ts",
-      "sha256": "cd603c3e11442c0957458023769a7a93a210b192a73d9f6c2dd421fa4d43b98b",
-      "type": "file"
-    },
-    {
-      "executable": false,
-      "path": "frontend/src/hooks/useChangeHistory.ts",
-      "sha256": "ba51a47da41ff9bad8c0fb24e9c794e34d57a72c61c660f53630ecca15c12b79",
       "type": "file"
     },
     {
@@ -6090,7 +6078,7 @@
     {
       "executable": false,
       "path": "frontend/src/types/editMode.ts",
-      "sha256": "618b9ff3474b2a1d376b3b8618d56460c8861247f3d546e498458590b97bba33",
+      "sha256": "929ea85e3961e066b7e7cbc3075a0289706fc2191775a4a1142e3663ffb9646a",
       "type": "file"
     },
     {
@@ -6102,7 +6090,7 @@
     {
       "executable": false,
       "path": "frontend/src/types/history.ts",
-      "sha256": "24eae7bf6195141fb92881fddc6f8ea17258fd5fcb3d169b055d5b60a80d40fa",
+      "sha256": "8afeb88ff620f15ed04466dfb09552a54b582de6efde51bf33ccda5f0123409e",
       "type": "file"
     },
     {
@@ -6234,7 +6222,7 @@
     {
       "executable": false,
       "path": "frontend/src/utils/channelSnapshot.ts",
-      "sha256": "a6289d1e91062401abb789a012028ec9bbdee8a563fe9ac35362b5ee564fcc56",
+      "sha256": "9b398eca570f76f1113130b05091775a996681e69ac516db8961e5423c98ee77",
       "type": "file"
     },
     {
@@ -10204,5 +10192,78 @@
     "previous_manifest_sha256": "2253a1c84c6140e2b66a135eedd0d4102ebd6a24ad9db8df24c7016b20adc071",
     "scope": "A Channel Pipeline rollback that did not finish now stays marked on the run until it completes: the run records that its rollback is incomplete and which changes were not reverted, the history shows a Rollback incomplete marker with the retry button to use, and the cleanup task no longer clears the saved changes of a run whose rollback is incomplete. Adds Alembic migration 0065. Changed and added inventoried files are listed explicitly; backend/tests is not inventoried.",
     "version": "0.18.2-0179"
+  },
+  "test_hygiene_undo_cache_update": {
+    "added_files": [
+      "frontend/src/App.channelReload.test.tsx",
+      "frontend/src/components/ChannelsPane.editModeExit.test.tsx"
+    ],
+    "base_commit": "8b8b322d7ac8da2a7510cbcbd3c235e891ace25f",
+    "beads": [
+      "enhancedchannelmanager-wf6dq.12",
+      "enhancedchannelmanager-wf6dq.13",
+      "enhancedchannelmanager-wf6dq.9",
+      "enhancedchannelmanager-u7ljj",
+      "enhancedchannelmanager-wf6dq.14",
+      "enhancedchannelmanager-hjtln.33",
+      "enhancedchannelmanager-hjtln.32"
+    ],
+    "changed_files": {
+      "backend/main.py": "962909b6ed146497359c70e2e03153524e73dd0af908f4f4fbdeb3115260b482",
+      "backend/routers/backup.py": "da55eed4d995e4e43572d2d2c4c6963091d362eb073c3073bd760d88f126c0d5",
+      "frontend/package.json": "751f5003f3fbb4889de1747ae0b7464a92bdbbc8984c2a47219a30f594c84c77",
+      "frontend/src/App.bulkCreateStaging.test.tsx": "9a4de5b95f4128e2a89f41d0289bbca2b06f703d48af5a5578d18c3ae8e5ffeb",
+      "frontend/src/App.editModeCheckpoint.test.tsx": "e13ea6c97b76d211ee0b3b4ef5df0c95a35a6dffa158526f0323d93cd1ce25d5",
+      "frontend/src/App.tsx": "e12e28f25ad915827becaaf1001c93976a0a3e3bf3b2ead6c395d1055de091e4",
+      "frontend/src/components/ChannelsPane.channelNumber.test.tsx": "8cdb3175c564c48d1038c23936e1b8f83cf85b84b2d6a5d6c0aeca50e2c1bfff",
+      "frontend/src/components/ChannelsPane.cleanupLink.test.tsx": "62c5ee3669b95def9aa3ae7bfc3f384421e86af574ddf772b2ea631944469590",
+      "frontend/src/components/ChannelsPane.crossGroupMove.test.tsx": "1e04e9d6ae04f7b715bf8bcc224d04289ee9c177f1953c2dba6743c027ba7504",
+      "frontend/src/components/ChannelsPane.duplicateNumber.test.tsx": "2607572ac081c460f8a11183fc3189b702b37005261b6f1ea7eae487359f3e38",
+      "frontend/src/components/ChannelsPane.groupActions.test.tsx": "caa8a471f77d642eba0526728d415b37422b114557fe637bfe0b39bef4cb26bc",
+      "frontend/src/components/ChannelsPane.renumberRange.test.tsx": "94ee404c1bef657e4e758a3d200839e8847083d1972094becf86f34961654b7a",
+      "frontend/src/components/ChannelsPane.renumberShift.test.tsx": "fc4f3da46c84d2d597af1235db01316626b0ea32898dd4fc6d961d0777729498",
+      "frontend/src/components/ChannelsPane.renumberStart.test.tsx": "4b810860d7ea6b294fa075b6235fa786d9c382b563a0309146b8c5c839f0394b",
+      "frontend/src/components/ChannelsPane.selectionBar.test.tsx": "2249f736b5accfa3ea0dc3d12cb2149f4c8e9d47fccd8b416bb61496504831f9",
+      "frontend/src/components/ChannelsPane.stagedImmediates.test.tsx": "9291136fb6b956467dec7d60ed49c427ec3ffaeab4174a3f1fe79213a4533da2",
+      "frontend/src/components/ChannelsPane.stagedSideEffects.test.tsx": "52d9955470d553591469e3a33960895d84b2211694de1813f2da6be086dfd28e",
+      "frontend/src/components/ChannelsPane.tsx": "b4e4eb5cdc2c181ed2322f5211a004e022caac60255b4e7e221de8911a289a4f",
+      "frontend/src/components/HistoryToolbar.tsx": "1f17211e5928fc5e77ad1787138529f39cc2d3c589fb4d0fb20414651695a0de",
+      "frontend/src/components/tabs/ChannelManagerTab.test.tsx": "1301b76cae4452f0d116678878913c10bd949674e825b19f0661f32aa209deed",
+      "frontend/src/components/tabs/ChannelManagerTab.tsx": "40c9909c0026559dcd2b2a8234bfcb810bd7870c9e3881b460e9d1ca388318c0",
+      "frontend/src/devHarness/dialogRenderers.tsx": "7672fe6f349629e94cedd820ff8ab3a9ac01939b0221d2d7b864fd7ae6c88770",
+      "frontend/src/hooks/index.ts": "74d1c3b3b611beec84a097f6d120518c98c5bc070832b2b814feea87e01c0dff",
+      "frontend/src/types/editMode.ts": "618b9ff3474b2a1d376b3b8618d56460c8861247f3d546e498458590b97bba33",
+      "frontend/src/types/history.ts": "24eae7bf6195141fb92881fddc6f8ea17258fd5fcb3d169b055d5b60a80d40fa",
+      "frontend/src/utils/channelSnapshot.ts": "a6289d1e91062401abb789a012028ec9bbdee8a563fe9ac35362b5ee564fcc56"
+    },
+    "previous_manifest_sha256": "a5cebb703cfca5ad40d15e7094a3baa78d4a688eb2ef8d7b33c81fd678e96ad6",
+    "removed_files": {
+      "frontend/src/App.changeHistory.test.tsx": {
+        "executable": false,
+        "path": "frontend/src/App.changeHistory.test.tsx",
+        "sha256": "a3c82c57a2fcc7537a5e50d851efcc280f1a8ab896a4a3770493778421bf9c63",
+        "type": "file"
+      },
+      "frontend/src/components/ChannelsPane.directNumberWrite.test.tsx": {
+        "executable": false,
+        "path": "frontend/src/components/ChannelsPane.directNumberWrite.test.tsx",
+        "sha256": "86e5bbe021f03725432297dedd81ea062e7610f93e8525e55421831425052f56",
+        "type": "file"
+      },
+      "frontend/src/hooks/useChangeHistory.test.ts": {
+        "executable": false,
+        "path": "frontend/src/hooks/useChangeHistory.test.ts",
+        "sha256": "cd603c3e11442c0957458023769a7a93a210b192a73d9f6c2dd421fa4d43b98b",
+        "type": "file"
+      },
+      "frontend/src/hooks/useChangeHistory.ts": {
+        "executable": false,
+        "path": "frontend/src/hooks/useChangeHistory.ts",
+        "sha256": "ba51a47da41ff9bad8c0fb24e9c794e34d57a72c61c660f53630ecca15c12b79",
+        "type": "file"
+      }
+    },
+    "scope": "Dialogs opened in Edit Mode now close when Edit Mode ends, and the channel change history that recorded direct edits made outside Edit Mode is removed, with its hook and tests; the image build sets its per-commit identity values at the end of the final stage so a new commit reuses the cached layers before them; the backend test job time limit is 60 minutes; two backend tests use a virtual clock and no longer leak a patched database session. Changed, added and removed inventoried files are listed explicitly; removed files keep their full previous rows; backend/tests is not inventoried.",
+    "version": "0.18.2-0180"
   }
 }
