@@ -11,9 +11,12 @@ Dispatcharr channels. These tests pin the restore contract:
   metadata restored.
 * Idempotency — calling restore twice yields the same end state; the second
   call is clean (no double-delete crash, re-issues the same PATCHes).
-* Partial failure — a missing channel / vanished stream is COLLECTED into
-  ``failed_channels`` and the loop CONTINUES; the result reports it and is NOT
-  a blanket success.
+* Partial failure — a failed write (a 5xx, a vanished stream) is COLLECTED
+  into ``failed_channels`` and the loop CONTINUES; the result reports it and is
+  NOT a blanket success, and the run stays re-runnable.
+* Deleted channel — a snapshot channel Dispatcharr 404s (deleted since the
+  run) is reported in ``skipped_channels`` and does not hold the run open
+  (bead hjtln.36).
 * 404-equivalent — an execution with no snapshot returns ``no_snapshot=True``.
 * Guards — dry-run / already-reverted executions are refused.
 
@@ -104,6 +107,9 @@ def _make_engine_with_client():
     client.update_channel = AsyncMock()
     client.delete_channel = AsyncMock()
     client.delete_channel_group = AsyncMock()
+    # The connection check a restore runs before it trusts a channel 404
+    # (bead hjtln.36): the channel list reads fine.
+    client.get_channels = AsyncMock(return_value={"count": 0, "next": None, "results": []})
     return ChannelPipelineEngine(client), client
 
 
@@ -246,10 +252,81 @@ class TestRestoreIdempotency:
         assert client.update_channel.await_count == 2
 
 
+def _http_status_error(status: int, channel_id: int) -> httpx.HTTPStatusError:
+    """The shape the real client raises for a Dispatcharr 4xx/5xx answer."""
+    request = httpx.Request(
+        "PATCH", f"http://dispatcharr.invalid/api/channels/channels/{channel_id}/",
+    )
+    return httpx.HTTPStatusError(
+        f"Server error '{status}'", request=request,
+        response=httpx.Response(status, request=request, text="<html>gone</html>"),
+    )
+
+
+def _execution_status(session_factory, execution_id: int) -> str:
+    session = session_factory()
+    try:
+        return session.query(ChannelPipelineExecution).filter(
+            ChannelPipelineExecution.id == execution_id
+        ).first().status
+    finally:
+        session.close()
+
+
 class TestRestorePartialFailure:
-    """Missing channel / vanished stream is collected and surfaced, not fatal."""
+    """A failed write is collected and surfaced, not fatal; a channel deleted
+    since the run is skipped (bead hjtln.36)."""
 
     def test_failure_on_one_channel_does_not_abort_others(self, db_session_factory):
+        channels = [
+            {"id": 10, "name": "ESPN", "stream_ids": [501]},
+            {"id": 11, "name": "FLAKY", "stream_ids": [601]},   # write hits a 503
+            {"id": 12, "name": "CNN", "stream_ids": [701]},
+        ]
+        execution_id = _seed_execution_and_snapshot(
+            db_session_factory, channels=channels,
+        )
+
+        engine, client = _make_engine_with_client()
+
+        async def _update(channel_id, payload):
+            if channel_id == 11:
+                raise _http_status_error(503, 11)
+            return {}
+
+        client.update_channel = AsyncMock(side_effect=_update)
+
+        with patch("channel_pipeline_engine.get_session", side_effect=db_session_factory):
+            result = _run(engine.restore_snapshot(execution_id))
+
+        # NOT a blanket success — one item failed.
+        assert result["success"] is False
+        # The other two were still restored (loop did not abort on first failure).
+        assert result["restored_channels"] == 2
+        assert result["skipped_channels"] == []
+        assert len(result["failed_channels"]) == 1
+        failed = result["failed_channels"][0]
+        assert failed["id"] == 11
+        assert failed["name"] == "FLAKY"
+        assert failed["error"] == (
+            "Failed to restore channel 11: Dispatcharr returned an error (HTTP 503)."
+        )
+
+        # All three were ATTEMPTED.
+        assert client.update_channel.await_count == 3
+
+        # A partial restore stays re-runnable: execution NOT marked terminal.
+        assert _execution_status(db_session_factory, execution_id) == "completed", (
+            "partial restore must stay re-runnable"
+        )
+
+    def test_a_channel_deleted_since_the_run_is_skipped_and_the_restore_completes(
+        self, db_session_factory,
+    ):
+        """Bead hjtln.36: a 404 means the channel is gone, so there is nothing
+        left to restore for it and no retry can change that. It is reported in
+        ``skipped_channels``, the other channels are still restored, and the
+        run is marked reverted instead of being held open for good."""
         channels = [
             {"id": 10, "name": "ESPN", "stream_ids": [501]},
             {"id": 11, "name": "GONE", "stream_ids": [601]},   # channel deleted
@@ -263,12 +340,7 @@ class TestRestorePartialFailure:
 
         async def _update(channel_id, payload):
             if channel_id == 11:
-                # The shape the real client raises for a deleted channel.
-                request = httpx.Request("PATCH", "http://dispatcharr.invalid/api/channels/channels/11/")
-                raise httpx.HTTPStatusError(
-                    "Client error '404 Not Found'", request=request,
-                    response=httpx.Response(404, request=request, text="<html>gone</html>"),
-                )
+                raise _http_status_error(404, 11)
             return {}
 
         client.update_channel = AsyncMock(side_effect=_update)
@@ -276,31 +348,14 @@ class TestRestorePartialFailure:
         with patch("channel_pipeline_engine.get_session", side_effect=db_session_factory):
             result = _run(engine.restore_snapshot(execution_id))
 
-        # NOT a blanket success — one item failed.
-        assert result["success"] is False
-        # The other two were still restored (loop did not abort on first failure).
+        assert result["success"] is True
         assert result["restored_channels"] == 2
-        assert len(result["failed_channels"]) == 1
-        failed = result["failed_channels"][0]
-        assert failed["id"] == 11
-        assert failed["name"] == "GONE"
-        assert failed["error"] == (
-            "Failed to restore channel 11: Dispatcharr could not find the "
-            "requested item (HTTP 404)."
-        )
-
-        # All three were ATTEMPTED.
+        assert result["failed_channels"] == []
+        assert result["skipped_channels"] == [
+            {"id": 11, "name": "GONE", "reason": "channel_deleted", "statusCode": 404},
+        ]
         assert client.update_channel.await_count == 3
-
-        # A partial restore stays re-runnable: execution NOT marked terminal.
-        session = db_session_factory()
-        try:
-            ex = session.query(ChannelPipelineExecution).filter(
-                ChannelPipelineExecution.id == execution_id
-            ).first()
-            assert ex.status == "completed", "partial restore must stay re-runnable"
-        finally:
-            session.close()
+        assert _execution_status(db_session_factory, execution_id) == "rolled_back"
 
 
 class TestRestoreGuards:
