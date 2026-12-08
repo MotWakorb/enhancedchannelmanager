@@ -1098,7 +1098,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "53c4c50cb67e9371eb2abf522921130f297304e06125b31a7c705ada479d8eb2",
+      "sha256": "e8c3dd692511ea124f1d1359f3a43e48b73d4f4f43062ff3b9a61648ea4a77a8",
       "type": "file"
     },
     {
@@ -1254,7 +1254,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "1f06b748bf5f71b8ce4e2e13bb4abd0a560668923abfdf10cb0c2f45fef990f6",
+      "sha256": "5ef13d1ca3a8e108897dbf4eedfcf4111d1e3907ce5774d9eb75cb8c7a441150",
       "type": "file"
     },
     {
@@ -1968,7 +1968,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "00d4285c502a29e891487f965f91c139ff3ff082547e684583061986d6dc2b35",
+      "sha256": "6129c4d7ccd8b88624abd1fee464090c730d0db33caa7625b228e4ca28be5ceb",
       "type": "file"
     },
     {
@@ -10265,5 +10265,20 @@
     },
     "scope": "Dialogs opened in Edit Mode now close when Edit Mode ends, and the channel change history that recorded direct edits made outside Edit Mode is removed, with its hook and tests; the image build sets its per-commit identity values at the end of the final stage so a new commit reuses the cached layers before them; the backend test job time limit is 60 minutes; two backend tests use a virtual clock and no longer leak a patched database session. Changed, added and removed inventoried files are listed explicitly; removed files keep their full previous rows; backend/tests is not inventoried.",
     "version": "0.18.2-0180"
+  },
+  "coverage_sysmon_update": {
+    "added_files": [],
+    "base_commit": "0a238691608802823b5ce9ce929e0155c874fbf6",
+    "beads": [
+      "enhancedchannelmanager-wf6dq.11"
+    ],
+    "changed_files": {
+      "backend/main.py": "53c4c50cb67e9371eb2abf522921130f297304e06125b31a7c705ada479d8eb2",
+      "backend/routers/backup.py": "1f06b748bf5f71b8ce4e2e13bb4abd0a560668923abfdf10cb0c2f45fef990f6",
+      "frontend/package.json": "00d4285c502a29e891487f965f91c139ff3ff082547e684583061986d6dc2b35"
+    },
+    "previous_manifest_sha256": "5e744b2e8a24c0122571e387831cf81da1e21b2efb2264dfd4b992da6b3f25f2",
+    "scope": "The Backend Tests job measures coverage through sys.monitoring (COVERAGE_CORE=sysmon); only the version touchpoints change in the inventoried application source. No files are added or removed. Changed files are listed explicitly; backend/tests is not inventoried.",
+    "version": "0.18.2-0181"
   }
 }
