@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import configparser
 import json
 from pathlib import Path
 
@@ -141,10 +142,11 @@ def test_backend_ci_uploads_the_coverage_file_pytest_writes():
 def test_backend_ci_measures_coverage_with_sys_monitoring():
     """The pytest step selects coverage.py's sysmon core explicitly.
 
-    sys.monitoring needs Python 3.12 or later and, for branch measurement, a
-    coverage.py/Python pair that supports it; otherwise coverage.py warns and
-    falls back to the default core. The workflow sets the core itself, so the
-    inputs it depends on are pinned here too (enhancedchannelmanager-wf6dq.11).
+    sys.monitoring needs Python 3.12 or later, and it can measure branches
+    only on Python 3.14 or later. CI runs 3.12, so turning on branch coverage
+    or dynamic contexts makes coverage.py warn and silently fall back to the
+    default core. The workflow sets the core itself, so the inputs that would
+    defeat it are pinned here too (enhancedchannelmanager-wf6dq.11).
     """
     steps = _backend_job()["steps"]
     pytest_step = next(step for step in steps if step.get("id") == "pytest")
@@ -154,5 +156,11 @@ def test_backend_ci_measures_coverage_with_sys_monitoring():
     )
     major, minor = (int(part) for part in str(setup["with"]["python-version"]).split(".")[:2])
     assert (major, minor) >= (3, 12)
-    coveragerc = (REPO_ROOT / "backend/.coveragerc").read_text(encoding="utf-8")
-    assert "branch = False" in coveragerc
+    coveragerc = configparser.ConfigParser()
+    coveragerc.read(REPO_ROOT / "backend/.coveragerc", encoding="utf-8")
+    assert coveragerc.getboolean("run", "branch", fallback=False) is False
+    pytest_ini = configparser.ConfigParser()
+    pytest_ini.read(REPO_ROOT / "backend/pytest.ini", encoding="utf-8")
+    addopts = pytest_ini.get("pytest", "addopts")
+    assert "--cov-branch" not in addopts
+    assert "--cov-context" not in addopts
