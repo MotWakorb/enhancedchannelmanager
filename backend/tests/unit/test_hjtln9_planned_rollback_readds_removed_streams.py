@@ -54,6 +54,16 @@ class FakeDispatcharr:
         self.get_streams_by_ids = AsyncMock(side_effect=self._by_ids)
         self.delete_channel = AsyncMock(side_effect=self._delete)
         self.delete_channel_group = AsyncMock()
+        # The one-row channel-list read a rollback makes before it trusts a
+        # 404 (beads hjtln.36 and hjtln.39): this Dispatcharr is reachable.
+        self.get_channels = AsyncMock(side_effect=self._list)
+
+    async def _list(self, page=1, page_size=100, **_):
+        ids = sorted(self.channels)[:page_size]
+        return {
+            "count": len(self.channels), "next": None, "previous": None,
+            "results": [{"id": cid} for cid in ids],
+        }
 
     async def _delete(self, cid):
         self.channels.pop(cid, None)

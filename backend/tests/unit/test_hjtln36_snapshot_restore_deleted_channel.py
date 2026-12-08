@@ -511,14 +511,22 @@ class TestNoSnapshotRollbackLogin404:
             "type": "channel", "id": CHANNEL, "name": "ch-3",
             "previous": {"tvg_id": "old.us"}, "written": {"tvg_id": "new.us"},
         }])
-        client = _real_client(_everything_404)
+        # The channel list reads fine; only the channel's own URL 404s. (When
+        # everything 404s, a wrong URL prefix cannot be told from a deleted
+        # channel, so that is a failure since bead hjtln.39.)
+        def handler(request: httpx.Request) -> httpx.Response:
+            if request.url.path == "/api/channels/channels/":
+                return httpx.Response(200, json={"count": 0, "next": None, "results": []})
+            return httpx.Response(404, json={"detail": "Not found."})
+
+        client = _real_client(handler)
         try:
             result = await ChannelPipelineEngine(client).rollback_execution(execution_id)
         finally:
             await client._client.aclose()
 
-        # Unchanged no-snapshot behaviour: the channel's own GET 404s, so the
-        # field is skipped as channel_deleted and does not hold the run open.
+        # The channel's own GET 404s on a working connection, so the field
+        # is skipped as channel_deleted and does not hold the run open.
         assert result["success"] is True
         assert [s["reason"] for s in result["skipped_field_restores"]] == ["channel_deleted"]
         assert _status(db, execution_id) == "rolled_back"

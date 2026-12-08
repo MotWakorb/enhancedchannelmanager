@@ -392,22 +392,47 @@ _REDACTED = "[REDACTED]"
 _RETRYABLE_CLIENT_STATUSES = frozenset({401, 403, 408, 409, 425, 429})
 
 
-def _is_channel_not_found(exc: BaseException, channel_id) -> bool:
-    """True when ``exc`` is a 404 for the channel's own Dispatcharr resource
-    (``/api/channels/channels/{channel_id}/``), bead hjtln.36.
+#: The Dispatcharr resource URL of each entity type a rollback deletes or
+#: writes, relative to the base URL (``DispatcharrClient.delete_channel`` /
+#: ``update_channel`` / ``get_channel`` and ``delete_channel_group``).
+_DISPATCHARR_RESOURCE_PATHS = {
+    "channel": "/api/channels/channels/{}/",
+    "group": "/api/channels/groups/{}/",
+}
 
-    A 404 from anywhere else, such as the login (``/api/accounts/token/``)
-    or a sub-resource, says nothing about whether the channel exists, so it
-    is not read as a deleted channel. A 404 without a request is not either.
+
+def _is_entity_not_found(exc: BaseException, entity_type, entity_id) -> bool:
+    """True when ``exc`` is a 404 for the entity's own Dispatcharr resource
+    (see :data:`_DISPATCHARR_RESOURCE_PATHS`), beads hjtln.36 and hjtln.39.
+
+    A 404 from anywhere else, such as the login (``/api/accounts/token/``),
+    another resource or a sub-resource, says nothing about whether the
+    entity exists, so it is not read as the entity being gone. A 404 without
+    a request is not either, nor one for an entity type with no known URL.
+    The match is on the path's end, so a base URL with a path prefix
+    (``https://host/dispatcharr``) still matches; a wrong prefix matches too,
+    which is why a rollback trusts the 404 only once the connection check
+    passes (``ChannelPipelineEngine._revert_connection_confirmed``).
     """
+    template = _DISPATCHARR_RESOURCE_PATHS.get(entity_type)
     status = getattr(getattr(exc, "response", None), "status_code", None)
-    if status != 404 or channel_id is None or isinstance(channel_id, bool):
+    if (
+        template is None or status != 404
+        or entity_id is None or isinstance(entity_id, bool)
+    ):
         return False
     try:
         path = exc.request.url.path  # type: ignore[attr-defined]
     except (AttributeError, RuntimeError):
         return False
-    return isinstance(path, str) and path.endswith(f"/api/channels/channels/{channel_id}/")
+    return isinstance(path, str) and path.endswith(template.format(entity_id))
+
+
+def _is_channel_not_found(exc: BaseException, channel_id) -> bool:
+    """True when ``exc`` is a 404 for the channel's own Dispatcharr resource
+    (``/api/channels/channels/{channel_id}/``), bead hjtln.36; see
+    :func:`_is_entity_not_found`."""
+    return _is_entity_not_found(exc, "channel", channel_id)
 
 
 def _permanent_rollback_failure(
@@ -699,6 +724,9 @@ class ChannelPipelineEngine:
             client: Dispatcharr API client instance
         """
         self.client = client
+        # Whether this rollback or restore confirmed the Dispatcharr
+        # connection; None until a 404 first asks (bead hjtln.39).
+        self._revert_connection_ok: Optional[bool] = None
         self._existing_channels = None
         self._existing_groups = None
         self._stream_stats_cache = {}
@@ -1407,6 +1435,8 @@ class ChannelPipelineEngine:
                 execution_id, refusal["error"],
             )
             return refusal
+        # Each rollback checks the connection afresh (bead hjtln.39).
+        self._revert_connection_ok = None
         try:
             return await self._rollback_execution_claimed(
                 execution_id, rolled_back_by=rolled_back_by, confirm=confirm,
@@ -1897,6 +1927,8 @@ class ChannelPipelineEngine:
             "number_collisions": [],
             "number_collisions_checked": False,
         }
+        # The preview reads channels too; it checks the connection afresh.
+        self._revert_connection_ok = None
         session = get_session()
         try:
             execution = session.query(ChannelPipelineExecution).filter(
@@ -1958,24 +1990,56 @@ class ChannelPipelineEngine:
         return result
 
     async def _dispatcharr_channels_readable(self) -> bool:
-        """True when a one-row read of Dispatcharr's channel list succeeds.
+        """True when a one-row read of Dispatcharr's channel list returns a
+        channel-list page: an object with a ``results`` list (bead hjtln.39).
 
-        The snapshot restore asks this once, at the first channel 404, before
-        it reports any channel as deleted (bead hjtln.36). A misconfigured
+        A rollback or restore asks this once, at the first 404 it would
+        otherwise read as a deleted channel or group (beads hjtln.36 and
+        hjtln.39; see :meth:`_revert_connection_confirmed`). A misconfigured
         URL or a failing login 404s every request, which must not be read as
-        every channel having been deleted.
+        everything having been deleted. A read that raises, or that answers
+        200 with anything other than a channel-list page (a proxy's or another
+        service's JSON at a wrong URL), does not confirm the connection.
         """
         try:
-            await self.client.get_channels(page=1, page_size=1)
+            page = await self.client.get_channels(page=1, page_size=1)
         except Exception as exc:  # noqa: BLE001 - any failure means "not confirmed"
             logger.warning(
                 "[AUTO-CREATE-ENGINE] Could not read the Dispatcharr channel "
-                "list to confirm a missing channel; treating channel 404s in "
-                "this restore as failures: %s",
+                "list to confirm a missing entity; treating 404s in this "
+                "rollback as failures: %s",
                 redact_exception(exc),
             )
             return False
+        if not isinstance(page, dict) or not isinstance(page.get("results"), list):
+            logger.warning(
+                "[AUTO-CREATE-ENGINE] The Dispatcharr channel list read did not "
+                "return a channel list; treating 404s in this rollback as "
+                "failures",
+            )
+            return False
         return True
+
+    async def _revert_connection_confirmed(self) -> bool:
+        """Whether this rollback or restore may trust a 404 (bead hjtln.39).
+
+        Asks :meth:`_dispatcharr_channels_readable` the first time and keeps
+        the answer until the next rollback, restore or preview starts, so one
+        run reads the channel list at most once however many 404s it meets.
+        """
+        if self._revert_connection_ok is None:
+            self._revert_connection_ok = await self._dispatcharr_channels_readable()
+        return self._revert_connection_ok
+
+    async def _is_entity_gone(self, exc: BaseException, entity_type, entity_id) -> bool:
+        """True when ``exc`` shows the entity no longer exists: a 404 on its
+        own resource URL (:func:`_is_entity_not_found`) while the connection
+        check passes (bead hjtln.39). Every rollback path asks this before it
+        counts a 404 as "already gone" or "deleted"."""
+        return (
+            _is_entity_not_found(exc, entity_type, entity_id)
+            and await self._revert_connection_confirmed()
+        )
 
     async def restore_snapshot(self, execution_id: int, restored_by: str = "manual") -> dict:
         """Whole-run revert from the pre-run snapshot; see
@@ -1995,6 +2059,8 @@ class ChannelPipelineEngine:
                 execution_id, refusal["error"],
             )
             return refusal
+        # Each restore checks the connection afresh (bead hjtln.39).
+        self._revert_connection_ok = None
         try:
             return await self._restore_snapshot_claimed(execution_id, restored_by=restored_by)
         finally:
@@ -2031,8 +2097,9 @@ class ChannelPipelineEngine:
           4. Idempotent: re-running re-issues the same PATCHes / deletes →
              same end state. A retry after a partial failure finds the
              created channels an earlier attempt deleted already gone (a
-             delete 404 counts as done in ``_rollback_created_entity``) and
-             re-writes the same stream-sets.
+             delete 404 on the entity's own URL counts as done in
+             ``_rollback_created_entity`` once the connection check passes,
+             bead hjtln.39) and re-writes the same stream-sets.
           5. Partial failures are COLLECTED and SURFACED, never silent and
              never fatal mid-run: a metadata/stream write that fails is
              recorded in ``failed_channels`` and the loop CONTINUES. The result
@@ -2133,7 +2200,8 @@ class ChannelPipelineEngine:
             # channel that did NOT exist at snapshot time (and therefore is not
             # in the snapshot) is removed rather than left as an orphan. Deletes
             # in reverse order, mirroring rollback. _rollback_created_entity
-            # counts a 404 (already deleted) as done, so a retry is safe. A
+            # counts a 404 on the entity's own URL (already deleted) as done
+            # once the connection check passes, so a retry is safe. A
             # delete that fails is listed in failed_channels and holds the run
             # open for that retry (bead hjtln.17).
             created = execution.get_created_entities()
@@ -2156,10 +2224,6 @@ class ChannelPipelineEngine:
             channels = snapshot.get_channels_data().get("channels", [])
             restored_channels = 0
             skipped_channels: list[dict] = []
-            # None until the first channel 404, then whether Dispatcharr's
-            # channel list could be read (bead hjtln.36).
-            connection_ok: Optional[bool] = None
-
             for ch in channels:
                 channel_id = ch.get("id")
                 channel_name = ch.get("name")
@@ -2204,15 +2268,13 @@ class ChannelPipelineEngine:
                     # so it does not hold the run open (bead hjtln.36). The
                     # first such 404 is trusted only once a channel-list read
                     # shows the connection works; a wrong URL prefix 404s
-                    # every channel too. The answer holds for this restore.
+                    # every channel too. The answer holds for this restore,
+                    # created-entity deletes included (bead hjtln.39).
                     permanent = _permanent_rollback_failure(e, channel_id)
-                    if permanent is not None and permanent[0] == "channel_deleted":
-                        if connection_ok is None:
-                            connection_ok = await self._dispatcharr_channels_readable()
                     if (
                         permanent is not None
                         and permanent[0] == "channel_deleted"
-                        and connection_ok
+                        and await self._revert_connection_confirmed()
                     ):
                         skipped_channels.append({
                             "id": channel_id,
@@ -7942,12 +8004,16 @@ class ChannelPipelineEngine:
     async def _rollback_created_entity(self, entity: dict) -> Optional[dict]:
         """Rollback a created entity by deleting it.
 
-        Returns None when the entity is gone: deleted now, or already deleted
-        (Dispatcharr answers 404), which is what a retried rollback finds for
-        an entity an earlier attempt removed (bead hjtln.17). When the delete
-        failed and the entity may still exist, returns ``{"reason":
-        "delete_failed"}``, or ``{"reason": "rejected", "statusCode": n}``
-        when Dispatcharr refused it for good (see :meth:`_failure_reason`).
+        Returns None when the entity is gone: deleted now, or already deleted,
+        which is what a retried rollback finds for an entity an earlier
+        attempt removed (bead hjtln.17). "Already deleted" is a 404 on the
+        entity's own resource URL while the connection check passes
+        (:meth:`_is_entity_gone`, bead hjtln.39); a 404 anywhere else (a
+        login 404) or under a broken connection (a wrong URL prefix) is a
+        failed delete. When the delete failed and the entity may still exist,
+        returns ``{"reason": "delete_failed"}``, or ``{"reason": "rejected",
+        "statusCode": n}`` when Dispatcharr refused it for good (see
+        :meth:`_failure_reason`).
         """
         entity_type = entity.get("type")
         entity_id = entity.get("id")
@@ -7960,8 +8026,7 @@ class ChannelPipelineEngine:
                 await self.client.delete_channel_group(entity_id)
                 logger.info("[AUTO-CREATE-ENGINE] Deleted group %s (%s)", entity_id, entity.get('name'))
         except Exception as e:
-            status_code = getattr(getattr(e, "response", None), "status_code", None)
-            if status_code == 404:
+            if await self._is_entity_gone(e, entity_type, entity_id):
                 logger.info(
                     "[AUTO-CREATE-ENGINE] %s %s was already deleted",
                     entity_type, entity_id,
@@ -7971,7 +8036,7 @@ class ChannelPipelineEngine:
                 "[AUTO-CREATE-ENGINE] Failed to rollback %s %s: %s",
                 entity_type, entity_id, redact_log_diagnostic(str(e)),
             )
-            return self._failure_reason(
+            return await self._trusted_failure_reason(
                 e, "delete_failed",
                 channel_id=entity_id if entity_type == "channel" else None,
             )
@@ -7994,6 +8059,21 @@ class ChannelPipelineEngine:
             return {"reason": retryable_reason}
         reason, status = permanent
         return {"reason": reason, "statusCode": status}
+
+    async def _trusted_failure_reason(
+        self, exc: BaseException, retryable_reason: str, channel_id=None,
+    ) -> dict:
+        """:meth:`_failure_reason`, with ``channel_deleted`` only while the
+        connection check passes (bead hjtln.39); otherwise the 404 is the
+        retryable ``retryable_reason``, as a wrong URL prefix 404s every
+        channel's own URL too."""
+        failure = self._failure_reason(exc, retryable_reason, channel_id=channel_id)
+        if (
+            failure.get("reason") == "channel_deleted"
+            and not await self._revert_connection_confirmed()
+        ):
+            return {"reason": retryable_reason}
+        return failure
 
     async def _rollback_modified_entity(
         self, entity: dict,
@@ -8023,7 +8103,7 @@ class ChannelPipelineEngine:
                 landed = True
                 logger.info("[AUTO-CREATE-ENGINE] Restored channel %s to previous state", entity_id)
         except Exception as e:
-            failure = self._failure_reason(
+            failure = await self._trusted_failure_reason(
                 e, "restore_failed",
                 channel_id=entity_id if entity_type == "channel" else None,
             )
@@ -8035,16 +8115,19 @@ class ChannelPipelineEngine:
 
     async def _read_channel_once(self, cache: dict, channel_id):
         """The channel's state for the rollback, read at most once per
-        rollback: a dict, ``"deleted"`` (Dispatcharr answered 404) or None
-        (the read failed). ``cache`` holds the answer for the next caller."""
+        rollback: a dict, ``"deleted"`` (Dispatcharr answered 404 on the
+        channel's own URL while the connection check passes, bead hjtln.39)
+        or None (the read failed). ``cache`` holds the answer for the next
+        caller."""
         if channel_id not in cache:
             try:
                 fresh = await self.client.get_channel(channel_id)
                 cache[channel_id] = dict(fresh) if isinstance(fresh, dict) else None
             except Exception as exc:  # noqa: BLE001 - a failed read is reported, not fatal
                 # Only a 404 for the channel's own resource means it is
-                # gone; a login 404 is a failed read (bead hjtln.36).
-                deleted = _is_channel_not_found(exc, channel_id)
+                # gone; a login 404 is a failed read (bead hjtln.36), and so
+                # is any 404 under a broken connection (bead hjtln.39).
+                deleted = await self._is_entity_gone(exc, "channel", channel_id)
                 cache[channel_id] = "deleted" if deleted else None
                 if not deleted:
                     logger.warning(
@@ -8302,7 +8385,9 @@ class ChannelPipelineEngine:
             await self.client.update_channel(channel_id, dict(restore))
             return {field_name: None for field_name in restore}
         except Exception as exc:  # noqa: BLE001 - every failed write is reported
-            failure = self._failure_reason(exc, "restore_failed", channel_id=channel_id)
+            failure = await self._trusted_failure_reason(
+                exc, "restore_failed", channel_id=channel_id,
+            )
             logger.error(
                 "[AUTO-CREATE-ENGINE] Failed to restore fields %s of channel %s: %s",
                 sorted(restore), channel_id, redact_log_diagnostic(str(exc)),
@@ -8315,7 +8400,7 @@ class ChannelPipelineEngine:
                 await self.client.update_channel(channel_id, {field_name: value})
                 outcomes[field_name] = None
             except Exception as exc:  # noqa: BLE001 - every failed write is reported
-                outcomes[field_name] = self._failure_reason(
+                outcomes[field_name] = await self._trusted_failure_reason(
                     exc, "restore_failed", channel_id=channel_id,
                 )
                 logger.error(
@@ -9019,8 +9104,9 @@ class ChannelPipelineEngine:
         stream the run added that is still on the channel (all of them, if
         the channel could not be read) is reported as ``remove_failed``
         (bead hjtln.17). When Dispatcharr answered with a permanent 4xx
-        (DI-6 review F-2), a 404 reports the removed streams as
-        ``channel_deleted`` (the added ones went with the channel) and any
+        (DI-6 review F-2), a 404 on the channel's own URL, while the
+        connection check passes (bead hjtln.39), reports the removed streams
+        as ``channel_deleted`` (the added ones went with the channel) and any
         other reports ``rejected`` / ``remove_rejected``, each with its
         ``statusCode``; none of these hold the run open. Channels in ``skip_channel_ids`` were created by
         the run and deleted by this rollback: they are not touched or
@@ -9132,6 +9218,14 @@ class ChannelPipelineEngine:
                     else [sid for sid in current if sid in added]
                 )
                 permanent = None if write_refused else _permanent_rollback_failure(e, channel_id)
+                if (
+                    permanent is not None
+                    and permanent[0] == "channel_deleted"
+                    and not await self._revert_connection_confirmed()
+                ):
+                    # A 404 under a broken connection is no deletion
+                    # (bead hjtln.39).
+                    permanent = None
                 if permanent is None:
                     not_restored(unrestored, "restore_failed")
                     not_restored(still_added, "remove_failed")

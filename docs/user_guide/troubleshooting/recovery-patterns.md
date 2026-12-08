@@ -91,6 +91,13 @@ get depends on whether the run captured a snapshot before it started:
   deletes the channels the run created and reverts the ones it modified, working
   from the run's own record of what it did.
 
+Both trust a "not found" answer from Dispatcharr only when it is about that
+channel or group itself and ECM can read Dispatcharr's channel list during the
+same undo. With a wrong Dispatcharr URL or a failed login, nothing is counted as
+already deleted: the undo reports the changes it could not make and the run
+stays open (marked **Rollback incomplete**) until you fix the connection and
+retry.
+
 Dry runs cannot be undone because they changed nothing.
 
 ### Rollback puts channel fields back, even over later edits
