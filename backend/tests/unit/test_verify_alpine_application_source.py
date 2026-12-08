@@ -108,7 +108,7 @@ def test_real_recorded_application_map_retains_date_and_container_adaptations(
     manifest = verifier.load_manifest(
         ROOT / "docker/alpine-native/application-source.json"
     )
-    assert len(manifest["files"]) == 1207
+    assert len(manifest["files"]) == 1208
     assert (
         manifest["baseline_application_commit"]
         == "06cc4bf5a1b9eb1f6ef29f617513d237cda2f531"
@@ -464,6 +464,60 @@ TEST_HYGIENE_UNDO_CACHE_REMOVED_FILES = frozenset(
 )
 
 
+VITEST5_CHANGED_FILES = frozenset(
+    {
+        *VERSION_TOUCHPOINTS,
+        "frontend/package-lock.json",
+        "frontend/src/test/jsdomBlobBridge.test.ts",
+        "frontend/src/test/jsdomBlobBridge.ts",
+        "frontend/src/test/setup.ts",
+        "frontend/vitest.config.ts",
+    }
+)
+
+VITEST5_ADDED_FILES = frozenset({"frontend/src/test/setupNodeEnvironment.test.ts"})
+
+
+def _before_vitest5(manifest):
+    key = "vitest5_update"
+    update = manifest[key]
+    assert update["base_commit"] == "deed0e55e2008ab8e30ea521aafd52354c4b1cf5"
+    assert update["beads"] == ["enhancedchannelmanager-wf6dq.7"]
+    assert update["version"] == "0.18.2-0184"
+    assert update["previous_manifest_sha256"] == (
+        "f136787ad7667f81cb6f6dfd7cf1f0347d1d22bea627627202cace8d3346360f"
+    )
+    assert set(update["added_files"]) == VITEST5_ADDED_FILES
+    assert set(update["changed_files"]) == VITEST5_CHANGED_FILES
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        if row["path"] in update["added_files"]:
+            continue
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1207
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_vitest5_update_preserves_exact_prior_manifest(verifier):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_vitest5(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert result["vitest5_update"] == manifest["vitest5_update"]
+    added = {row["path"]: row for row in manifest["files"]}
+    assert all(added[name]["executable"] is False for name in VITEST5_ADDED_FILES)
+
+
 FOCUS_JOURNAL_RETENTION_CHANGED_FILES = frozenset(
     {
         *VERSION_TOUCHPOINTS,
@@ -479,6 +533,7 @@ FOCUS_JOURNAL_RETENTION_CHANGED_FILES = frozenset(
 
 
 def _before_focus_journal_retention(manifest):
+    manifest = _before_vitest5(manifest)
     key = "focus_journal_retention_update"
     update = manifest[key]
     assert update["base_commit"] == "f9f0f7c4a1bc264e1e6e4c06a50be0c01b79b62a"
