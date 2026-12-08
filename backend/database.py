@@ -3165,8 +3165,11 @@ def _perform_maintenance(engine) -> None:
         try:
             # Purge old journal entries, except the rows a Channel Pipeline
             # rollback retry reads for a run whose rollback is incomplete
-            # (bead hjtln.35, the same exemption CleanupTask applies). No
-            # rollback can be in flight this early in startup.
+            # (bead hjtln.35, the exemption CleanupTask applies). Only the
+            # flag is held here, not in-flight rollbacks: init_db runs at
+            # process start and after a backup restore, and the restore
+            # replaces the database, so a rollback claimed before it was
+            # working against a database that is gone.
             cutoff_date = datetime.utcnow() - timedelta(days=PURGE_DAYS)
             result = conn.execute(
                 delete(JournalEntry.__table__).where(

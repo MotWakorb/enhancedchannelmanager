@@ -20,6 +20,7 @@ from typing import Optional
 from sqlalchemy import inspect, select, text, update
 
 from database import get_session
+from journal import rollback_held_execution_ids
 from log_utils import redact_exception, stored_exception_text
 from models import (
     ChannelPipelineExecution,
@@ -288,24 +289,16 @@ class CleanupTask(TaskScheduler):
 
                 try:
                     # Bead hjtln.35: keep the journal rows a rollback retry
-                    # reads (its merge_stream / remove_stream rows) for a
+                    # reads (models.ROLLBACK_JOURNAL_ACTION_TYPES) for a
                     # run whose rollback is incomplete, and, as for its
                     # saved changes (hjtln.19 review F3), for a run whose
                     # rollback is in flight in this process and not flagged
                     # yet. The ids are read with no await before the delete,
                     # so no rollback can claim a run in between. Once the
                     # flag is cleared the next pass takes them.
-                    held_ids = [
-                        *session.execute(
-                            select(ChannelPipelineExecution.id).where(
-                                ChannelPipelineExecution.rollback_incomplete.is_(True)
-                            )
-                        ).scalars(),
-                        *self._reverts_in_progress(),
-                    ]
                     result = session.query(JournalEntry).filter(
                         JournalEntry.timestamp < journal_cutoff,
-                        journal_purgeable(held_ids),
+                        journal_purgeable(rollback_held_execution_ids(session)),
                     ).delete(synchronize_session=False)
                     deleted_counts["journal_entries"] = result
                     session.commit()

@@ -161,12 +161,16 @@ class JournalEntry(Base):
         return f"<JournalEntry(id={self.id}, category={self.category}, action={self.action_type}, entity={self.entity_name})>"
 
 
-#: The journal rows a Channel Pipeline rollback reads (bead hjtln.35): those
-#: of these action types whose ``batch_id`` is the execution id
-#: (``ChannelPipelineEngine._journal_stream_changes`` and
-#: ``_event_sync_journal_covers_run``). They are the only record of the
-#: streams a merged run added or removed.
-ROLLBACK_JOURNAL_ACTION_TYPES = ("merge_stream", "remove_stream")
+#: The journal rows the retention purges keep for a run whose rollback is
+#: incomplete or in flight (bead hjtln.35): rows of these action types whose
+#: ``batch_id`` is the execution id. A superset of what each rollback reader
+#: takes: the Channel Pipeline replay reads ``merge_stream`` and
+#: ``remove_stream`` (``ChannelPipelineEngine._JOURNAL_REPLAY_ACTION_TYPES``;
+#: its event_sync coverage check reads ``merge_stream``), and the Event Sync
+#: cleanup rollback (``services.event_sync_cleanup.rollback_batch``) reads the
+#: run's ``event_sync`` rows, which are ``merge_stream`` and ``detach_stream``.
+#: These rows are the only record of the streams a run added or removed.
+ROLLBACK_JOURNAL_ACTION_TYPES = ("merge_stream", "remove_stream", "detach_stream")
 
 
 def journal_purgeable(held_execution_ids):

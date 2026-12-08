@@ -26,6 +26,7 @@ from sqlalchemy.orm import sessionmaker
 
 import channel_pipeline_engine
 import database
+import journal
 from channel_pipeline_engine import ChannelPipelineEngine
 from models import ChannelPipelineExecution, JournalEntry
 from tasks.cleanup import CleanupTask
@@ -185,6 +186,45 @@ class TestCleanupTaskJournalRetention:
         await _cleanup(factory())
 
         assert _surviving(factory).isdisjoint(rows.values())
+
+
+class TestManualJournalPurge:
+    """The Journal tab's Purge Old Entries (``DELETE /api/journal/purge``)."""
+
+    @pytest.mark.asyncio
+    async def test_the_purge_route_keeps_a_flagged_runs_retry_rows(self, async_client, test_session):
+        _, flagged_rows = _run_with_journal(test_session, flagged=True)
+        _, plain_rows = _run_with_journal(test_session, flagged=False)
+        before = test_session.query(JournalEntry).count()
+
+        response = await async_client.delete("/api/journal/purge", params={"days": 90})
+
+        assert response.status_code == 200
+        test_session.expire_all()
+        survivors = {row.id for row in test_session.query(JournalEntry.id).all()}
+        assert flagged_rows["merge_stream"] in survivors
+        assert flagged_rows["remove_stream"] in survivors
+        assert flagged_rows["update_channel"] not in survivors
+        assert survivors.isdisjoint(plain_rows.values())
+        # The reported count is the rows actually deleted, not the rows
+        # past the cutoff.
+        assert response.json()["deleted"] == before - len(survivors) == 4
+
+    def test_a_run_being_rolled_back_keeps_its_rows_meanwhile(self, factory):
+        run_id, rows = _run_with_journal(factory(), flagged=False)
+
+        channel_pipeline_engine._REVERTS_IN_PROGRESS.add(run_id)
+        try:
+            with patch("journal.get_session", return_value=factory()):
+                deleted = journal.purge_old_entries(days=90)
+        finally:
+            channel_pipeline_engine._REVERTS_IN_PROGRESS.discard(run_id)
+
+        assert deleted == 1
+        survivors = _surviving(factory)
+        assert rows["merge_stream"] in survivors
+        assert rows["remove_stream"] in survivors
+        assert rows["update_channel"] not in survivors
 
 
 class TestStartupMaintenanceJournalPurge:
