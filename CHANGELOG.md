@@ -8,6 +8,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- **CI: every `docker/setup-buildx-action` step now starts its BuildKit daemon from `moby/buildkit:v0.35.1@sha256:baf6138eb8c37644800c7c913fba051e840ebb9ba13eaf92d92ef9a1712d0b4c`, pinned by version and multi-arch index digest, instead of the floating `moby/buildkit:buildx-stable-1` tag (bead `enhancedchannelmanager-wf6dq.15`).** v0.35.1 is the version the builds already ran, and `buildx-stable-1` currently resolves to the same digest. The change covers the image build, publish and Alpine evidence workflows, and `backend/tests/unit/test_buildkit_daemon_pin.py` keeps every step on the same reviewed pin.
+
 - **CI: the backend test job's time limit goes back from 90 to 60 minutes (build 0.18.2-0180; bead `enhancedchannelmanager-u7ljj`).** The 90-minute limit was a stopgap from before the suite ran in parallel. With pytest-xdist the `Backend Tests` job took 15.7 to 28.0 minutes on its last five dev runs (the last serial run took 50.5), so 60 leaves headroom while still bounding a hung test. The check name and every other job are unchanged.
 
 - **The image Dockerfile sets `GIT_COMMIT`, `ECM_VERSION` and `RELEASE_CHANNEL` after the last RUN and COPY --from step of the final stage, so a new commit no longer invalidates the cached layers before it (build 0.18.2-0180; bead `enhancedchannelmanager-wf6dq.14`).** The image still carries the same three environment values; the unused `GIT_COMMIT` in the frontend build stage is removed.

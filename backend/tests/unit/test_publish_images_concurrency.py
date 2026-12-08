@@ -414,7 +414,12 @@ TRIGGERS_SHA256 = "ef2ba0aca9d2b8589ea4d01812edbc8dc131b8f0f1b739a1f0f14ffdc1aee
 # authorize step's script and the authorize job's timeout-minutes changed
 # (parsed-YAML diff). Its behaviour and fail-closed paths are pinned in
 # test_publish_authorization_wait.py.
-JOBS_SHA256 = "2728962d098526b1cf41986d312fd0ae8ba6695956dd76db565aa1c8eb1bb75f"
+# Re-pinned for bead wf6dq.15: the only parsed-YAML change is the
+# publish-manifests setup-buildx-action step gaining
+# `with: driver-opts: image=moby/buildkit:<version>@<digest>` (removing that
+# `with` restores the previous hash, 2728962d...b75f). The pin itself is
+# checked in test_buildkit_daemon_pin.py.
+JOBS_SHA256 = "d5025eafd3610d66ee418d4db25917cb9d6e449bdc836a9fac11963782ca89cb"
 
 
 def _canonical_sha256(value) -> str:
