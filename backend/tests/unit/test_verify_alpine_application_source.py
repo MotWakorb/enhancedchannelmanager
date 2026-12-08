@@ -464,7 +464,46 @@ TEST_HYGIENE_UNDO_CACHE_REMOVED_FILES = frozenset(
 )
 
 
+def _before_coverage_sysmon(manifest):
+    key = "coverage_sysmon_update"
+    update = manifest[key]
+    assert update["base_commit"] == "0a238691608802823b5ce9ce929e0155c874fbf6"
+    assert update["beads"] == ["enhancedchannelmanager-wf6dq.11"]
+    assert update["version"] == "0.18.2-0181"
+    assert update["previous_manifest_sha256"] == (
+        "5e744b2e8a24c0122571e387831cf81da1e21b2efb2264dfd4b992da6b3f25f2"
+    )
+    assert set(update["added_files"]) == set()
+    assert set(update["changed_files"]) == set(VERSION_TOUCHPOINTS)
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        if row["path"] in update["added_files"]:
+            continue
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1207
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_coverage_sysmon_update_preserves_exact_prior_manifest(verifier):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_coverage_sysmon(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert result["coverage_sysmon_update"] == manifest["coverage_sysmon_update"]
+
+
 def _before_test_hygiene_undo_cache(manifest):
+    manifest = _before_coverage_sysmon(manifest)
     key = "test_hygiene_undo_cache_update"
     update = manifest[key]
     assert update["base_commit"] == "8b8b322d7ac8da2a7510cbcbd3c235e891ace25f"
