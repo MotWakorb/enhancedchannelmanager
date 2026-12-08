@@ -108,7 +108,7 @@ def test_real_recorded_application_map_retains_date_and_container_adaptations(
     manifest = verifier.load_manifest(
         ROOT / "docker/alpine-native/application-source.json"
     )
-    assert len(manifest["files"]) == 1209
+    assert len(manifest["files"]) == 1210
     assert (
         manifest["baseline_application_commit"]
         == "06cc4bf5a1b9eb1f6ef29f617513d237cda2f531"
@@ -464,12 +464,74 @@ TEST_HYGIENE_UNDO_CACHE_REMOVED_FILES = frozenset(
 )
 
 
+ROLLBACK_CONNECTION_GUARDS_CHANGED_FILES = frozenset(
+    {
+        *VERSION_TOUCHPOINTS,
+        "backend/channel_pipeline_engine.py",
+        "backend/routers/channel_pipeline.py",
+        "frontend/src/components/channelPipeline/ChannelPipelineTab.test.tsx",
+        "frontend/src/components/channelPipeline/ChannelPipelineTab.tsx",
+        "frontend/src/types/channelPipeline.ts",
+        "mcp-server/tools/channel_pipeline.py",
+    }
+)
+
+ROLLBACK_CONNECTION_GUARDS_ADDED_FILES = frozenset(
+    {"mcp-server/tests/test_hjtln38_restore_dropped_references.py"}
+)
+
+
+def _before_rollback_connection_guards(manifest):
+    key = "rollback_connection_guards_update"
+    update = manifest[key]
+    assert update["base_commit"] == "bf74d8b60f0ed473343ab8654b7f77e46d94e5c4"
+    assert update["beads"] == [
+        "enhancedchannelmanager-hjtln.39",
+        "enhancedchannelmanager-hjtln.38",
+    ]
+    assert update["version"] == "0.18.2-0187"
+    assert update["previous_manifest_sha256"] == (
+        "dcd1b197b2f262eaf5769af3700b312997ecbeb61b1d20274f3da6ef8528c593"
+    )
+    assert set(update["added_files"]) == ROLLBACK_CONNECTION_GUARDS_ADDED_FILES
+    assert set(update["changed_files"]) == ROLLBACK_CONNECTION_GUARDS_CHANGED_FILES
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        if row["path"] in update["added_files"]:
+            continue
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1209
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_rollback_connection_guards_update_preserves_exact_prior_manifest(verifier):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_rollback_connection_guards(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert (
+        result["rollback_connection_guards_update"]
+        == manifest["rollback_connection_guards_update"]
+    )
+
+
 MCP_SQLITE_FLOOR_CHANGED_FILES = frozenset(
     {*VERSION_TOUCHPOINTS, "mcp-server/Dockerfile"}
 )
 
 
 def _before_mcp_sqlite_floor(manifest):
+    manifest = _before_rollback_connection_guards(manifest)
     key = "mcp_sqlite_floor_update"
     update = manifest[key]
     assert update["base_commit"] == "46b2925c0e28024fc1c718640f629ac66e3340c2"

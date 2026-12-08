@@ -3309,6 +3309,44 @@ def _skipped_deleted_suffix(result: dict) -> str:
     return f", skipped {len(skipped)} not found since the run (channels {shown}{more})"
 
 
+#: How the journal names each kind of reference a restore dropped.
+_DROPPED_REFERENCE_LABELS = {
+    "streams": "stream",
+    "channel_group_id": "group",
+    "epg_data_id": "EPG entry",
+}
+
+#: How the journal names what a restore did with each dropped reference.
+_DROPPED_REFERENCE_RESULTS = {
+    "removed": " removed",
+    "kept_current": " kept as current",
+    "set_to_none": " set to none",
+}
+
+
+def _dropped_references_suffix(result: dict) -> str:
+    """The journal's note on references a snapshot restore left out because
+    Dispatcharr no longer has them (bead hjtln.38), naming the first
+    :data:`_MAX_JOURNALED_SKIPPED_IDS` and counting the rest; empty when
+    there are none."""
+    dropped = [item for item in result.get("dropped_references") or [] if isinstance(item, dict)]
+    if not dropped:
+        return ""
+    shown = ", ".join(
+        f"channel {item.get('id')} "
+        f"{_DROPPED_REFERENCE_LABELS.get(item.get('field'), 'reference')} "
+        f"{item.get('referenceId')}"
+        f"{_DROPPED_REFERENCE_RESULTS.get(item.get('result'), '')}"
+        for item in dropped[:_MAX_JOURNALED_SKIPPED_IDS]
+    )
+    hidden = len(dropped) - _MAX_JOURNALED_SKIPPED_IDS
+    more = f" and {hidden} more" if hidden > 0 else ""
+    return (
+        f", dropped {len(dropped)} reference(s) no longer in Dispatcharr "
+        f"({shown}{more})"
+    )
+
+
 @router.post("/executions/{execution_id}/rollback")
 async def rollback_auto_creation_execution(
     execution_id: int,
@@ -3414,6 +3452,7 @@ async def rollback_auto_creation_execution(
                     f"removed {removed} created channel(s), "
                     f"restored {restored} channel(s)"
                     + _skipped_deleted_suffix(result)
+                    + _dropped_references_suffix(result)
                     + (f", {failed} failed" if failed else "")
                 )
             else:
@@ -3572,14 +3611,18 @@ async def restore_auto_creation_snapshot(
     cannot skip it.
 
     Returns a structured result — ``removed_channels`` / ``restored_channels``
-    counts plus per-item ``skipped_channels`` and ``failed_channels`` lists.
-    Partial failures are SURFACED (a vanished stream id, a failed write): the
+    counts plus per-item ``skipped_channels``, ``dropped_references`` and
+    ``failed_channels`` lists. Partial failures are SURFACED (a failed write): the
     operation does NOT abort on the first failure and does NOT report blanket
     success if any item failed. A snapshot channel Dispatcharr reports as not
     found (a 404 on its own resource, deleted since the run, with the
     connection confirmed by a channel-list read) is listed in
     ``skipped_channels`` with reason ``channel_deleted``; it is not a failure
-    and does not hold the run open (bead hjtln.36).
+    and does not hold the run open (bead hjtln.36). A stream, channel group
+    or EPG entry a read confirms Dispatcharr no longer has is listed in
+    ``dropped_references`` with its ``result``: a stream is ``removed`` from
+    the list, the group is ``kept_current`` (left out of the write), the EPG
+    entry is ``set_to_none`` (bead hjtln.38).
 
     Status codes:
       * 400 — ``confirm`` not set (warning unacknowledged), or the execution is
@@ -3655,6 +3698,7 @@ async def restore_auto_creation_snapshot(
                     f"removed {removed} created channel(s), "
                     f"restored {restored} channel(s)"
                     + _skipped_deleted_suffix(result)
+                    + _dropped_references_suffix(result)
                     + (f", {failed} failed" if failed else "")
                 ),
             )

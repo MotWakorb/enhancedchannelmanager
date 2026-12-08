@@ -3201,6 +3201,84 @@ class TestRestoreSnapshot:
         )
 
 
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(("path", "prefix"), [
+        ("restore-snapshot", "Restored snapshot for 'Sports Rule'"),
+        ("rollback", "Rolled back 'Sports Rule' via snapshot restore"),
+    ])
+    async def test_dropped_references_are_returned_and_journaled(
+        self, async_client, path, prefix,
+    ):
+        """Bead hjtln.38: references a restore left out because Dispatcharr no
+        longer has them are returned in ``dropped_references`` and named in
+        the journal line."""
+        dropped = [
+            {"id": 3, "name": "ch-3", "field": "streams", "referenceId": 30,
+             "reason": "stream_deleted", "result": "removed"},
+            {"id": 4, "name": "ch-4", "field": "channel_group_id", "referenceId": 5,
+             "reason": "group_deleted", "result": "kept_current"},
+            {"id": 4, "name": "ch-4", "field": "epg_data_id", "referenceId": 9,
+             "reason": "epg_deleted", "result": "set_to_none"},
+        ]
+        mock_engine = AsyncMock()
+        engine_result = {
+            "success": True,
+            "execution_id": 1,
+            "rule_name": "Sports Rule",
+            "removed_channels": 0,
+            "restored_channels": 2,
+            "skipped_channels": [],
+            "dropped_references": dropped,
+            "failed_channels": [],
+        }
+        mock_engine.restore_snapshot.return_value = engine_result
+        mock_engine.rollback_execution.return_value = engine_result
+        with patch("channel_pipeline_engine.get_channel_pipeline_engine", return_value=mock_engine), \
+             patch("routers.channel_pipeline.journal") as mock_journal:
+            response = await async_client.post(
+                f"/api/auto-creation/executions/1/{path}?confirm=true"
+            )
+        assert response.status_code == 200
+        assert response.json()["dropped_references"] == dropped
+        assert mock_journal.log_entry.call_args.kwargs["description"] == (
+            f"{prefix}: removed 0 created channel(s), restored 2 channel(s), "
+            f"dropped 3 reference(s) no longer in Dispatcharr "
+            f"(channel 3 stream 30 removed, channel 4 group 5 kept as current, "
+            f"channel 4 EPG entry 9 set to none)"
+        )
+
+    @pytest.mark.asyncio
+    async def test_the_journal_names_the_first_20_dropped_references(self, async_client):
+        dropped = [
+            {"id": 3, "name": "ch-3", "field": "streams", "referenceId": 100 + n,
+             "reason": "stream_deleted", "result": "removed"}
+            for n in range(22)
+        ]
+        mock_engine = AsyncMock()
+        mock_engine.restore_snapshot.return_value = {
+            "success": True,
+            "execution_id": 1,
+            "rule_name": "Sports Rule",
+            "removed_channels": 0,
+            "restored_channels": 1,
+            "skipped_channels": [],
+            "dropped_references": dropped,
+            "failed_channels": [],
+        }
+        with patch("channel_pipeline_engine.get_channel_pipeline_engine", return_value=mock_engine), \
+             patch("routers.channel_pipeline.journal") as mock_journal:
+            response = await async_client.post(
+                "/api/auto-creation/executions/1/restore-snapshot?confirm=true"
+            )
+        assert response.status_code == 200
+        named = ", ".join(f"channel 3 stream {100 + n} removed" for n in range(20))
+        assert mock_journal.log_entry.call_args.kwargs["description"] == (
+            "Restored snapshot for 'Sports Rule': removed 0 created channel(s), "
+            f"restored 1 channel(s), dropped 22 reference(s) no longer in "
+            f"Dispatcharr ({named} and 2 more)"
+        )
+
+
 class TestExportYAML:
     """Tests for GET /api/auto-creation/export/yaml."""
 
