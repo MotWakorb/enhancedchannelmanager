@@ -36,7 +36,7 @@ graph TB
         end
 
         subgraph Hooks["Custom Hooks (15)"]
-            useAuth & useEditMode & useChangeHistory
+            useAuth & useEditMode
             useSelection & useAsyncOperation
         end
 
@@ -452,9 +452,7 @@ UI changes are not applied immediately. They're staged in memory, undo/redo-trac
 
 ```
 User interaction
-  └─ useEditMode              [stages change in memory]
-       │
-       ├─ useChangeHistory    [undo/redo]
+  └─ useEditMode              [stages change in memory, undo/redo]
        │
        └─ on commit:
             ├─ api.bulkCommit()              → POST /api/channels/bulk-commit

@@ -298,10 +298,9 @@ export interface EditModeSummary {
  * A checkpoint of the Edit Mode working copy (bead
  * enhancedchannelmanager-62ja6).
  *
- * Not the server history's `SavePoint`: that one indexes changes already
- * applied upstream, and reverting to it writes. This one captures what the
- * operator was looking at in the staged working copy, and reverting to it
- * stages the difference, so nothing reaches the server until Apply.
+ * It captures what the operator was looking at in the staged working copy,
+ * and reverting to it stages the difference, so nothing reaches the server
+ * until Apply.
  */
 export interface LocalSavePoint {
   id: string;

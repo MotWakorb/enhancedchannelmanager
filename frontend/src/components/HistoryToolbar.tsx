@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect } from 'react';
-import type { ChangeRecord, SavePointSummary } from '../types';
+import type { SavePointSummary } from '../types';
 import { ModalOverlay } from './ModalOverlay';
 import { useOwnedDialog } from '../hooks/useOwnedDialog';
 import { getDateLocale } from '../utils/formatting';
@@ -10,7 +10,6 @@ interface HistoryToolbarProps {
   canRedo: boolean;
   undoCount: number;
   redoCount: number;
-  lastChange: ChangeRecord | null;
   savePoints: SavePointSummary[];
   hasUnsavedChanges: boolean;
   isOperationPending: boolean;
@@ -19,7 +18,6 @@ interface HistoryToolbarProps {
   onCreateSavePoint: (name?: string) => void;
   onRevertToSavePoint: (id: string) => void;
   onDeleteSavePoint: (id: string) => void;
-  isEditMode?: boolean;
 }
 
 export function HistoryToolbar({
@@ -27,7 +25,6 @@ export function HistoryToolbar({
   canRedo,
   undoCount,
   redoCount,
-  lastChange,
   savePoints,
   hasUnsavedChanges,
   isOperationPending,
@@ -36,7 +33,6 @@ export function HistoryToolbar({
   onCreateSavePoint,
   onRevertToSavePoint,
   onDeleteSavePoint,
-  isEditMode = false,
 }: HistoryToolbarProps) {
   const [savePointDropdownOpen, setSavePointDropdownOpen] = useState(false);
   const [showNameModal, setShowNameModal] = useState(false);
@@ -95,15 +91,9 @@ export function HistoryToolbar({
     });
   };
 
-  const undoTitle = isEditMode
-    ? `Undo staged change (Cmd+Z)`
-    : lastChange
-      ? `Undo: ${lastChange.description} (Cmd+Z)`
-      : 'Undo (Cmd+Z)';
-
-  const redoTitle = isEditMode
-    ? 'Redo staged change (Cmd+Shift+Z)'
-    : 'Redo (Cmd+Shift+Z)';
+  // The toolbar is only shown in Edit Mode, where it acts on staged changes.
+  const undoTitle = 'Undo staged change (Cmd+Z)';
+  const redoTitle = 'Redo staged change (Cmd+Shift+Z)';
 
   return (
     <div className="history-toolbar">

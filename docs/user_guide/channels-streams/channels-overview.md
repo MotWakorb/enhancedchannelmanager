@@ -135,13 +135,9 @@ While Edit Mode is on:
 
 **Result:** Undo, redo, and checkpoints all operate on the current staged batch only. Once you click **Apply All**, that batch is committed and there's nothing left in the undo stack to step through. A fresh Edit Mode session starts with a clean history.
 
-### Undo and redo outside Edit Mode
+### Outside Edit Mode
 
-With Edit Mode off, an edit you save is written to Dispatcharr straight away, and **Cmd+Z** / **Ctrl+Z** (redo: add **Shift**) writes it back. This covers inline name and number edits, range renumbers, stream changes, and saves from the **Edit Channel** dialog.
-
-Undo and redo write only the fields you changed in that edit: number, name, logo, TVG-ID, Station ID, EPG, or stream profile. A field you did not touch is left as it is now, even if someone or something else changed it in the meantime. For the fields you did change, the last write wins: if someone set a different logo on that channel since, undo puts yours back over it. Only the channel number is checked first.
-
-If a channel's number has moved on the server since the step was recorded, or the channel has been deleted, undo refuses rather than overwrite it. The same goes for a logo, EPG entry or stream profile that has since been deleted, which undo cannot put back. You are told why, the step is removed from the history, and the channel list reloads. Undo and redo stay unavailable until that reload has finished, so the list you see afterwards is never older than your next undo.
+With Edit Mode off there is no undo history, and **Cmd+Z** / **Ctrl+Z** does nothing. In the Channel Manager, channel edits (inline name and number edits, drag reorders, and the **Edit Channel** dialog) are only available in Edit Mode. The Guide tab's edit dialog is the exception: it writes to Dispatcharr straight away, after checking the channel number the Guide showed, and records no undo history. Ending Edit Mode closes an **Edit Channel** dialog or a channel-number warning that was still open, so a save from it cannot reach Dispatcharr outside the session.
 
 ## Going deeper
 

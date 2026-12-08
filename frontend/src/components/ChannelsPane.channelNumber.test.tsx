@@ -52,7 +52,6 @@ const groups: ChannelGroup[] = [{ id: 10, name: 'News', channel_count: 0 }];
 
 function renderPane() {
   const onStageUpdateChannel = vi.fn();
-  const onChannelUpdate = vi.fn();
   render(
     <NotificationProvider>
       <ChannelsPane
@@ -62,10 +61,8 @@ function renderPane() {
         providers={[]}
         selectedChannelId={null}
         onChannelSelect={vi.fn()}
-        onChannelUpdate={onChannelUpdate}
         onChannelDrop={vi.fn()}
         onBulkStreamDrop={vi.fn()}
-        onChannelReorder={vi.fn()}
         onDeleteChannel={vi.fn()}
         searchTerm=""
         onSearchChange={vi.fn()}
@@ -82,7 +79,7 @@ function renderPane() {
       />
     </NotificationProvider>,
   );
-  return { onStageUpdateChannel, onChannelUpdate };
+  return { onStageUpdateChannel };
 }
 
 /** Open the inline editor on the first channel row and return its input.

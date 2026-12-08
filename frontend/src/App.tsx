@@ -18,20 +18,19 @@ import {
 } from './components';
 import { ChannelManagerTab } from './components/tabs/ChannelManagerTab';
 import { OperatorDashboard } from './components/tabs/OperatorDashboard';
-import { useChangeHistory, useEditMode, useHashRoute, useDedupOnDrop, useServerDataInvalidation } from './hooks';
+import { useEditMode, useHashRoute, useDedupOnDrop, useServerDataInvalidation } from './hooks';
 import { useAuth } from './hooks/useAuth';
 import { operatorLedgerKey, planLedgerRestore } from './utils/stagedLedgerStorage';
 import type { DedupDropReport } from './hooks';
 import { StreamDedupModal } from './components/StreamDedupModal';
 import * as api from './services/api';
 import { HttpError } from './services/httpClient';
-import type { Channel, ChannelGroup, ChannelProfile, Stream, StreamGroupInfo, M3UAccount, M3UGroupSetting, Logo, ChangeInfo, EPGData, StreamProfile, EPGSource, ChannelListFilterSettings, CommitProgress, CommitFailure, StagedProfileIntent } from './types';
+import type { Channel, ChannelGroup, ChannelProfile, Stream, StreamGroupInfo, M3UAccount, M3UGroupSetting, Logo, EPGData, StreamProfile, EPGSource, ChannelListFilterSettings, CommitProgress, CommitFailure, StagedProfileIntent } from './types';
 import packageJson from '../package.json';
 import { logger } from './utils/logger';
 import { setDateFormatLocale } from './utils/formatting';
 import { OPEN_TASK_EDITOR_EVENT, OPEN_TASK_EDITOR_STORAGE_KEY } from './utils/openTaskEditor';
 import { computeAutoRename } from './utils/channelRename';
-import { createHistorySnapshot } from './utils/channelSnapshot';
 import { planChannelNumberShift, type PlannedChannelShift } from './utils/channelNumberShift';
 import { NumberingConflictDialog } from './components/NumberingConflictDialog';
 import type { NumberingConflict, ReconcileDecision } from './utils/channelNumberConcurrency';
@@ -167,7 +166,6 @@ function App() {
   const [selectedChannel, setSelectedChannel] = useState<Channel | null>(null);
   const [selectedChannelIds, setSelectedChannelIds] = useState<Set<number>>(new Set());
   const [lastSelectedChannelId, setLastSelectedChannelId] = useState<number | null>(null);
-  const [channelToEditFromGuide, setChannelToEditFromGuide] = useState<Channel | null>(null);
 
   // Channel filters - grouped state
   const [channelFilters, setChannelFilters] = useState({
@@ -320,9 +318,6 @@ function App() {
   const [newlyCreatedGroupIds, setNewlyCreatedGroupIds] = useState<Set<number>>(new Set());
 
   const editProfileScope = useRef<{ operator: string; destination?: string } | null>(null);
-
-  // Track if baseline has been initialized
-  const baselineInitialized = useRef(false);
 
   // Track if channel group filter has been auto-initialized
   const channelGroupFilterInitialized = useRef(false);
@@ -596,67 +591,6 @@ function App() {
     }
   }, [stagedOperationCount, rawExitEditMode]);
 
-  // Bumped whenever the history writes the channel view, and again when its
-  // step settles. A channel reload that started before either and lands after
-  // it read the lineup from before that write, so it must not repaint the
-  // channels (bead 1d7g0, review S3). Separate from the load ticket so the
-  // discarded load still clears the loading flags it set.
-  const historyWriteGenRef = useRef(0);
-  const restoreChannelsFromHistory = useCallback((restored: Channel[]) => {
-    historyWriteGenRef.current += 1;
-    setChannels(restored);
-  }, []);
-
-  // Change history for undo/redo
-  const {
-    canUndo,
-    canRedo,
-    undoCount,
-    redoCount,
-    savePoints,
-    hasUnsavedChanges,
-    lastChange,
-    isOperationPending,
-    recordChange,
-    undo,
-    redo,
-    createSavePoint,
-    revertToSavePoint,
-    deleteSavePoint,
-    initializeBaseline,
-    clearHistory,
-  } = useChangeHistory({
-    channels,
-    onChannelsRestore: restoreChannelsFromHistory,
-    onError: setError,
-    // Called only after render, by which time `loadChannels` is initialised.
-    // The history waits on the reload before its next step (bead 1d7g0).
-    onServerChanged: () => loadChannels(),
-  });
-
-  // A step settling is a write too: a reload started while its PATCH was in
-  // flight may have read the lineup from before it landed. The history's own
-  // reload has already been awaited by then, so it is not affected.
-  // Only on the change from pending to settled, so mounting drops nothing.
-  //
-  // A reload dropped while the step was pending is run again here, once per
-  // settle (review S3-a). Without it a dropped search reload never shows its
-  // results, because the search effect already counts the term as loaded.
-  // The re-run reads after the step landed, so only a later history write can
-  // drop it in turn: there is no loop.
-  const historyWasPendingRef = useRef(false);
-  const reloadAfterHistoryRef = useRef(false);
-  useEffect(() => {
-    if (historyWasPendingRef.current && !isOperationPending) {
-      historyWriteGenRef.current += 1;
-      if (reloadAfterHistoryRef.current) {
-        reloadAfterHistoryRef.current = false;
-        void loadChannelsRef.current();
-      }
-    }
-    historyWasPendingRef.current = isOperationPending;
-  }, [isOperationPending]);
-
   // Every "the operator chose to leave" path ends the same way: honour what
   // the exit dialog was holding back. Deliberately NOT a cancel path — none of
   // these abandon the request, so none of them may fire `onCancel`.
@@ -760,11 +694,9 @@ function App() {
     setShowExitDialog(false);
     // Clear selection when exiting edit mode
     setSelectedChannelIds(new Set());
-    // Clear checkpoints when exiting edit mode
-    clearHistory();
     // Carry the operator wherever they were trying to go — or sign them out
     completeDeferredExit();
-  }, [commit, clearHistory, completeDeferredExit, createdChannelProfiles.enqueue, profileDestination]);
+  }, [commit, completeDeferredExit, createdChannelProfiles.enqueue, profileDestination]);
 
   /**
    * Fold the operator's per-channel answers into the staged plan, then Apply
@@ -822,19 +754,16 @@ function App() {
       return;
     }
     setSelectedChannelIds(new Set());
-    clearHistory();
     completeDeferredExit();
-  }, [clearHistory, completeDeferredExit, commitFailure, replacePendingRouteChange]);
+  }, [completeDeferredExit, commitFailure, replacePendingRouteChange]);
 
   const handleDiscardChanges = useCallback(() => {
     discard();
     setSelectedChannelIds(new Set());
     setShowExitDialog(false);
-    // Clear checkpoints when exiting edit mode
-    clearHistory();
     // Carry the operator wherever they were trying to go — or sign them out
     completeDeferredExit();
-  }, [discard, clearHistory, completeDeferredExit]);
+  }, [discard, completeDeferredExit]);
 
   // Revert to an Edit Mode checkpoint stages the difference and writes nothing
   // (bead enhancedchannelmanager-62ja6). A captured channel that is no longer
@@ -1411,8 +1340,8 @@ function App() {
   }, []);
 
   // Every channel reload takes a ticket, and only the latest one may touch
-  // state (bead enhancedchannelmanager-1d7g0). The history's reloads, the 409
-  // reloads and the search reload all share this function; without the ticket
+  // state (bead enhancedchannelmanager-1d7g0). The 409 reloads and the
+  // search reload share this function; without the ticket
   // an older read that finished last painted over a newer one.
   const channelsLoadTicketRef = useRef(0);
 
@@ -1420,7 +1349,6 @@ function App() {
     channelsLoadTicketRef.current += 1;
     const ticket = channelsLoadTicketRef.current;
     const isLatest = () => ticket === channelsLoadTicketRef.current;
-    const historyWriteGen = historyWriteGenRef.current;
     const isUnfilteredInventory = channelFilters.search === '';
     if (isUnfilteredInventory) {
       setChannelInventoryState((current) => ({ ...current, state: 'loading' }));
@@ -1451,19 +1379,7 @@ function App() {
       }
 
       if (!isLatest()) return;
-      // Read before the history last wrote: the history's view is newer.
-      if (historyWriteGen === historyWriteGenRef.current) {
-        setChannels(allChannels);
-      } else if (historyWasPendingRef.current) {
-        // Still the newest load, so nothing else will bring the list up to
-        // date. Run it again once the step settles (see that effect).
-        logger.debug('Dropped a channel reload an undo or redo overtook; reloading when it settles');
-        reloadAfterHistoryRef.current = true;
-      } else {
-        // The step has settled: it can no longer overtake a fresh read.
-        logger.debug('Dropped a channel reload an undo or redo overtook; reloading now');
-        void loadChannelsRef.current();
-      }
+      setChannels(allChannels);
       if (isUnfilteredInventory) {
         setChannelInventoryTotal(responseTotal);
         setChannelInventoryState({ state: 'success', hasSnapshot: true });
@@ -1992,15 +1908,8 @@ function App() {
     };
   }, [streamFilters.search, streamFilters.providerFilter, streamFilters.groupFilter]);
 
-  // Initialize baseline when channels first load
-  useEffect(() => {
-    if (channels.length > 0 && !loadingStates.channels && !baselineInitialized.current) {
-      initializeBaseline(channels);
-      baselineInitialized.current = true;
-    }
-  }, [channels, loadingStates.channels, initializeBaseline]);
-
-  // Keyboard shortcuts for undo/redo
+  // Keyboard shortcuts for undo/redo. Only Edit Mode has a history; outside
+  // it the shortcuts do nothing.
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       // Don't trigger when typing in inputs
@@ -2011,34 +1920,24 @@ function App() {
       // Cmd/Ctrl+Z for undo
       if ((e.metaKey || e.ctrlKey) && e.key === 'z' && !e.shiftKey) {
         e.preventDefault();
-        // In edit mode, use local undo; otherwise global undo
-        if (isEditMode) {
-          if (canLocalUndo) localUndo();
-        } else {
-          if (canUndo && !isOperationPending) undo();
-        }
+        if (isEditMode && canLocalUndo) localUndo();
       }
 
       // Cmd/Ctrl+Shift+Z for redo
       if ((e.metaKey || e.ctrlKey) && e.key === 'z' && e.shiftKey) {
         e.preventDefault();
-        // In edit mode, use local redo; otherwise global redo
-        if (isEditMode) {
-          if (canLocalRedo) localRedo();
-        } else {
-          if (canRedo && !isOperationPending) redo();
-        }
+        if (isEditMode && canLocalRedo) localRedo();
       }
     };
 
     document.addEventListener('keydown', handleKeyDown);
     return () => document.removeEventListener('keydown', handleKeyDown);
-  }, [canUndo, canRedo, isOperationPending, undo, redo, isEditMode, canLocalUndo, canLocalRedo, localUndo, localRedo]);
+  }, [isEditMode, canLocalUndo, canLocalRedo, localUndo, localRedo]);
 
-  // Warn before leaving with unsaved changes or staged edit mode changes
+  // Warn before leaving with staged Edit Mode changes
   useEffect(() => {
     const handleBeforeUnload = (e: BeforeUnloadEvent) => {
-      if (hasUnsavedChanges || (isEditMode && stagedOperationCount > 0)) {
+      if (isEditMode && stagedOperationCount > 0) {
         e.preventDefault();
         e.returnValue = 'You have unsaved changes. Are you sure you want to leave?';
         return e.returnValue;
@@ -2047,7 +1946,7 @@ function App() {
 
     window.addEventListener('beforeunload', handleBeforeUnload);
     return () => window.removeEventListener('beforeunload', handleBeforeUnload);
-  }, [hasUnsavedChanges, isEditMode, stagedOperationCount]);
+  }, [isEditMode, stagedOperationCount]);
 
   const handleChannelSelect = (channel: Channel | null) => {
     setSelectedChannel(channel);
@@ -2085,11 +1984,6 @@ function App() {
       }
       throw err;
     }
-  }, []);
-
-  // Clear the external channel edit trigger after it's been handled
-  const handleExternalChannelEditHandled = useCallback(() => {
-    setChannelToEditFromGuide(null);
   }, []);
 
   // Handle logo creation from URL (for Guide tab edit modal)
@@ -2166,33 +2060,6 @@ function App() {
       setLastSelectedChannelId(channelIds[0]);
     }
   }, []);
-
-  const handleChannelUpdate = useCallback(
-    (updatedChannel: Channel, changeInfo?: ChangeInfo) => {
-      const originalChannel = channels.find((ch) => ch.id === updatedChannel.id);
-
-      // Record change if change info provided and original channel exists
-      if (changeInfo && originalChannel) {
-        // `changeInfo` carries the type and, for a field edit, what the
-        // operator submitted. `updatedChannel` is the server's response and
-        // may carry other callers' changes too (review B1).
-        recordChange({
-          ...changeInfo,
-          channelIds: [updatedChannel.id],
-          before: [createHistorySnapshot(originalChannel)],
-          after: [createHistorySnapshot(updatedChannel)],
-        });
-      }
-
-      setChannels((prev) =>
-        prev.map((ch) => (ch.id === updatedChannel.id ? updatedChannel : ch))
-      );
-      if (selectedChannel?.id === updatedChannel.id) {
-        setSelectedChannel(updatedChannel);
-      }
-    },
-    [selectedChannel, channels, recordChange]
-  );
 
   const handleStreamDropOnChannel = useCallback(
     async (channelId: number, streamId: number) => {
@@ -2890,78 +2757,6 @@ function App() {
     [selectedChannel]
   );
 
-  const handleChannelReorder = useCallback(
-    async (channelIds: number[], startingNumber: number) => {
-      // Use displayChannels in edit mode, channels in normal mode
-      const channelSource = isEditMode ? displayChannels : channels;
-
-      // Capture before state for all affected channels
-      const beforeSnapshots = channelIds.map((id) => {
-        const ch = channelSource.find((c) => c.id === id)!;
-        return {
-          id: ch.id,
-          channel_number: ch.channel_number,
-          name: ch.name,
-          channel_group_id: ch.channel_group_id,
-          streams: [...ch.streams],
-        };
-      });
-
-      // Calculate after state
-      const afterSnapshots = channelIds.map((id, index) => {
-        const ch = channelSource.find((c) => c.id === id)!;
-        return {
-          id: ch.id,
-          channel_number: startingNumber + index,
-          name: ch.name,
-          channel_group_id: ch.channel_group_id,
-          streams: [...ch.streams],
-        };
-      });
-
-      const description = `Reordered ${channelIds.length} channel${channelIds.length > 1 ? 's' : ''} starting at ${startingNumber}`;
-
-      if (isEditMode) {
-        // Stage the bulk assign operation
-        stageBulkAssignNumbers(channelIds, startingNumber, description);
-      } else {
-        // Normal mode - call API directly
-        try {
-          // The numbers this view loaded, so the server refuses the range
-          // rather than overwrite a change made since.
-          const expectedNumbers = Object.fromEntries(
-            beforeSnapshots.map((snapshot) => [snapshot.id, snapshot.channel_number ?? null]),
-          );
-          await api.bulkAssignChannelNumbers(channelIds, startingNumber, expectedNumbers);
-
-          // Record the change
-          recordChange({
-            type: 'channel_reorder',
-            description,
-            channelIds,
-            before: beforeSnapshots,
-            after: afterSnapshots,
-          });
-
-          // Reload channels to get updated numbers from server
-          loadChannels();
-        } catch (err) {
-          logger.error('Failed to reorder channels:', err);
-          // A 409 is the server refusing because a channel moved since this
-          // view loaded it. Its message, which HttpError already carries via
-          // extractDetail, names the channel; the generic text would not.
-          setError(err instanceof HttpError && err.status === 409
-            ? err.message
-            : 'Failed to reorder channels');
-          // Reload to revert optimistic update
-          loadChannels();
-        }
-      }
-    },
-    [channels, displayChannels, isEditMode, stageBulkAssignNumbers, recordChange]
-  );
-
-
   // Merge real channel groups with staged groups when in edit mode
   const displayChannelGroups = isEditMode && stagedGroups.length > 0
     ? [...channelGroups, ...stagedGroups]
@@ -3325,10 +3120,8 @@ function App() {
               onCSVImportComplete={handleCSVImportComplete}
               selectedChannelId={selectedChannel?.id ?? null}
               onChannelSelect={handleChannelSelect}
-              onChannelUpdate={handleChannelUpdate}
               onChannelDrop={handleStreamDropOnChannel}
               onBulkStreamDrop={handleBulkStreamDropOnChannel}
-              onChannelReorder={handleChannelReorder}
               onDeleteChannel={handleDeleteChannel}
               channelsLoading={loadingStates.channels}
               channelSources={channelWorkspaceSources}
@@ -3370,23 +3163,19 @@ function App() {
               onStartBatch={startBatch}
               onEndBatch={endBatch}
 
-              // History
-              canUndo={isEditMode ? canLocalUndo : canUndo}
-              canRedo={isEditMode ? canLocalRedo : canRedo}
-              undoCount={isEditMode ? stagedOperationCount : undoCount}
-              redoCount={isEditMode ? 0 : redoCount}
-              lastChange={lastChange}
-              // In Edit Mode the checkpoint controls act on the staged working
-              // copy, as Undo and Redo do; the server history's would write
-              // upstream underneath staged work (bead 62ja6).
-              savePoints={isEditMode ? localSavePoints : savePoints}
-              hasUnsavedChanges={isEditMode ? localHasChangesSinceSavePoint : hasUnsavedChanges}
-              isOperationPending={isOperationPending}
-              onUndo={isEditMode ? localUndo : undo}
-              onRedo={isEditMode ? localRedo : redo}
-              onCreateSavePoint={isEditMode ? localCreateSavePoint : createSavePoint}
-              onRevertToSavePoint={isEditMode ? handleLocalRevertToSavePoint : revertToSavePoint}
-              onDeleteSavePoint={isEditMode ? localDeleteSavePoint : deleteSavePoint}
+              // History. The toolbar only shows in Edit Mode, and acts on the
+              // staged working copy (bead 62ja6).
+              canUndo={canLocalUndo}
+              canRedo={canLocalRedo}
+              undoCount={stagedOperationCount}
+              redoCount={0}
+              savePoints={localSavePoints}
+              hasUnsavedChanges={localHasChangesSinceSavePoint}
+              onUndo={localUndo}
+              onRedo={localRedo}
+              onCreateSavePoint={localCreateSavePoint}
+              onRevertToSavePoint={handleLocalRevertToSavePoint}
+              onDeleteSavePoint={localDeleteSavePoint}
 
               // Logos
               logos={logos}
@@ -3478,8 +3267,6 @@ function App() {
               onChannelsChanged={loadChannels}
 
               // External trigger to open edit modal from Guide tab
-              externalChannelToEdit={channelToEditFromGuide}
-              onExternalChannelEditHandled={handleExternalChannelEditHandled}
 
               // Lazy loading - load only the expanded group's streams
               onStreamGroupExpand={loadStreamGroup}
