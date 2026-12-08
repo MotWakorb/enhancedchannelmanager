@@ -8,7 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
-- **The image Dockerfile sets `GIT_COMMIT`, `ECM_VERSION` and `RELEASE_CHANNEL` after its last build step, so a new commit no longer invalidates the cached layers before it (bead `enhancedchannelmanager-wf6dq.14`).** The image still carries the same three environment values; the unused `GIT_COMMIT` in the frontend build stage is removed.
+- **The image Dockerfile sets `GIT_COMMIT`, `ECM_VERSION` and `RELEASE_CHANNEL` after the last RUN and COPY --from step of the final stage, so a new commit no longer invalidates the cached layers before it (bead `enhancedchannelmanager-wf6dq.14`).** The image still carries the same three environment values; the unused `GIT_COMMIT` in the frontend build stage is removed.
 
 - **Channel Pipeline help now says the Assign EPG action's `epg_id` is an EPG source id (build 0.18.2-0177; bead `enhancedchannelmanager-p58el`).** The MCP rule help said only "params: epg_id", which is easy to confuse with the `epg_id` of an EPG match candidate (an EPG data row). The MCP help and the Conditions and Actions guide now say it is the id of an EPG source, as `list_epg_sources` shows. Wording only; saved rules are unchanged.
 

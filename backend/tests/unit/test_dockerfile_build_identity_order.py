@@ -51,6 +51,16 @@ def _declares(kind: str, args: str) -> bool:
     return False
 
 
+def _copies_from_stage(args: str) -> bool:
+    """True when any leading COPY flag is --from=, in any flag order."""
+    for token in args.split():
+        if not token.startswith("--"):
+            return False
+        if token.startswith("--from="):
+            return True
+    return False
+
+
 def _violations(text: str, source: str) -> list[str]:
     problems = []
     for stage in _docker_stages(text, source):
@@ -69,7 +79,7 @@ def _violations(text: str, source: str) -> list[str]:
                     "before its declaration"
                 )
         for kind, args, line in instructions[first:]:
-            if kind in {"RUN", "ADD"} or (kind == "COPY" and args.startswith("--from=")):
+            if kind in {"RUN", "ADD"} or (kind == "COPY" and _copies_from_stage(args)):
                 problems.append(f"{name} line {line}: {kind} after the build-identity declarations")
             elif kind == "COPY" and REFERENCE.search(args):
                 problems.append(f"{name} line {line}: COPY uses a build-identity value")
@@ -96,6 +106,8 @@ def test_final_stage_still_sets_the_build_identity_environment(recipe):
     [
         ("RUN true", "RUN after"),
         ("COPY --from=python-builder /opt/venv /tmp/venv", "COPY after"),
+        ("COPY --link --from=python-builder /opt/venv /tmp/venv", "COPY after"),
+        ("COPY --chown=appuser --from=python-builder /opt/venv /tmp/venv", "COPY after"),
         ("ADD backend/ /tmp/backend/", "ADD after"),
         ("COPY backend/${GIT_COMMIT} /tmp/", "COPY uses"),
     ],

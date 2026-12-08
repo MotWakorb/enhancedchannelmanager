@@ -457,12 +457,15 @@ jobs:
   #     OCI archive has been written, so a lost cache entry can no longer fail
   #     a build whose image is already complete. Every other build or
   #     archive error still fails the step.
-  # What a PR into dev reuses today is small: only the runtime-base layers.
-  # The final stage sets GIT_COMMIT (and the frontend stage sets it before
-  # `npm run build`) early, so every later layer, including each COPY --from
-  # of builder output, misses on every commit and the builder stages run
-  # again. A follow-up moves the per-commit metadata later so more layers are
-  # reusable. This change is about builds not failing, not about speed.
+  # The final stage declares GIT_COMMIT, ECM_VERSION and RELEASE_CHANNEL after
+  # its last RUN and COPY --from step, and the frontend stage no longer sets
+  # GIT_COMMIT (bead enhancedchannelmanager-wf6dq.14). A new commit therefore
+  # no longer invalidates the final-stage layers before them: those layers,
+  # including each COPY --from of builder output, can be reused from the cache
+  # while their inputs are unchanged. Layers from the first changed input
+  # onward (usually COPY backend/) are still rebuilt. With mode=min only final
+  # image layers are cached, so a builder stage still runs in full when a
+  # layer that copies from it misses.
   # The cache is acceleration only: it never changes the archive, its digest,
   # or what is scanned and attested. backend/tests/unit/test_build_cache_policy.py
   # pins this policy.

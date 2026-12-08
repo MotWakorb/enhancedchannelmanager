@@ -140,10 +140,12 @@ EXPOSE 6100 6143
 HEALTHCHECK --interval=30s --timeout=10s --start-period=120s --retries=3 \
   CMD py="${ECM_PYTHON:-/opt/venv/bin/python}"; [ -x "$py" ] || py="$(command -v python3)" || exit 1; "$py" -I -c "import urllib.request, os; port = os.environ.get('ECM_PORT', '6100'); urllib.request.urlopen(f'http://localhost:{port}/api/health')" || exit 1
 ENTRYPOINT ["/app/entrypoint.sh"]
-# Build identity last (bead enhancedchannelmanager-wf6dq.14). GIT_COMMIT changes
-# on every commit, and BuildKit passes a stage's ARG and ENV values to every
-# later RUN, so declaring them earlier made every later layer miss the cache.
-# Nothing above reads them; they only set the image config environment.
+# Build identity after the last RUN and COPY --from step (bead
+# enhancedchannelmanager-wf6dq.14). GIT_COMMIT changes on every commit, and
+# BuildKit passes a stage's ARG and ENV values to every later RUN, so declaring
+# them earlier made every later layer miss the cache. Nothing above reads them;
+# they only set the image config environment. The context COPY of the root
+# Dockerfile that compose_alpine_dockerfile.py appends is not affected by them.
 ARG GIT_COMMIT=unknown
 ARG ECM_VERSION=unknown
 ARG RELEASE_CHANNEL=latest
