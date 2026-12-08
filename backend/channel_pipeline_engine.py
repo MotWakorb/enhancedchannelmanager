@@ -2062,6 +2062,18 @@ class ChannelPipelineEngine:
         "epg_data_id": "epg_deleted",
     }
 
+    #: What the restore writes in place of each kind of vanished reference,
+    #: reported as the entry's ``result`` (bead hjtln.38): the stream leaves
+    #: the list (``removed``); the group is left out of the write, so the
+    #: channel keeps its current one, because Dispatcharr refuses a null
+    #: group (``kept_current``); the EPG entry is written as null, the state
+    #: the channel would have had without the run (``set_to_none``).
+    _SNAPSHOT_REFERENCE_RESULTS = {
+        "streams": "removed",
+        "channel_group_id": "kept_current",
+        "epg_data_id": "set_to_none",
+    }
+
     async def _write_snapshot_channel(self, channel_id, channel_name, payload: dict) -> list[dict]:
         """Write one snapshot channel; the references it had to leave out.
 
@@ -2112,9 +2124,11 @@ class ChannelPipelineEngine:
 
         A read that raises, answers in any other shape, or 404s elsewhere
         confirms nothing, so that reference stays in the payload. A vanished
-        stream is taken out of ``streams``; a vanished group or EPG entry is
-        left out of the payload, so the channel keeps its current one. Each
-        entry is ``{"id", "name", "field", "referenceId", "reason"}``.
+        stream is taken out of ``streams``; a vanished group is left out of
+        the payload, so the channel keeps its current one (Dispatcharr
+        refuses a null group); a vanished EPG entry is written as null. Each
+        entry is ``{"id", "name", "field", "referenceId", "reason",
+        "result"}``, ``result`` from :data:`_SNAPSHOT_REFERENCE_RESULTS`.
         """
         reduced = dict(payload)
         dropped: list[dict] = []
@@ -2124,6 +2138,7 @@ class ChannelPipelineEngine:
                 "id": channel_id, "name": channel_name, "field": field,
                 "referenceId": reference_id,
                 "reason": self._SNAPSHOT_REFERENCE_REASONS[field],
+                "result": self._SNAPSHOT_REFERENCE_RESULTS[field],
             })
 
         stream_ids = list(payload.get("streams") or [])
@@ -2154,7 +2169,8 @@ class ChannelPipelineEngine:
             except Exception as exc:  # noqa: BLE001 - only an own-URL 404 confirms
                 if _is_entity_not_found(exc, "epg_data", epg_id):
                     drop("epg_data_id", epg_id)
-                    reduced.pop("epg_data_id")
+                    # The entry is gone: the channel ends up with none.
+                    reduced["epg_data_id"] = None
                 else:
                     logger.warning(
                         "[AUTO-CREATE-ENGINE] Could not read EPG entry %s of "
@@ -2277,7 +2293,9 @@ class ChannelPipelineEngine:
              references that no longer exist (a stream, the channel group or
              the EPG entry; bead hjtln.38): once the connection check passes
              and a read confirms one is gone, the write is sent again without
-             it and the reference is listed in ``dropped_references``. A
+             it (a vanished EPG entry is written as null; a vanished group is
+             left out, keeping the current one) and the reference is listed
+             in ``dropped_references`` with its ``result``. A
              reference no read could confirm is kept, and a 400 with nothing
              confirmed gone, or a second write that fails, is still a
              failure (:meth:`_write_snapshot_channel`).
@@ -2292,7 +2310,8 @@ class ChannelPipelineEngine:
             "execution_id", "rule_name", "removed_channels", "restored_channels",
             "skipped_channels": [{"id", "name", "reason", "statusCode"}],
             "dropped_references": [{"id", "name", "field", "referenceId",
-            "reason"}], "failed_channels": [{"id", "name", "error"}]}``.
+            "reason", "result"}], "failed_channels": [{"id", "name",
+            "error"}]}``.
         """
         session = get_session()
         try:

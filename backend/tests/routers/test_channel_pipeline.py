@@ -3213,9 +3213,12 @@ class TestRestoreSnapshot:
         longer has them are returned in ``dropped_references`` and named in
         the journal line."""
         dropped = [
-            {"id": 3, "name": "ch-3", "field": "streams", "referenceId": 30, "reason": "stream_deleted"},
-            {"id": 4, "name": "ch-4", "field": "channel_group_id", "referenceId": 5, "reason": "group_deleted"},
-            {"id": 4, "name": "ch-4", "field": "epg_data_id", "referenceId": 9, "reason": "epg_deleted"},
+            {"id": 3, "name": "ch-3", "field": "streams", "referenceId": 30,
+             "reason": "stream_deleted", "result": "removed"},
+            {"id": 4, "name": "ch-4", "field": "channel_group_id", "referenceId": 5,
+             "reason": "group_deleted", "result": "kept_current"},
+            {"id": 4, "name": "ch-4", "field": "epg_data_id", "referenceId": 9,
+             "reason": "epg_deleted", "result": "set_to_none"},
         ]
         mock_engine = AsyncMock()
         engine_result = {
@@ -3240,13 +3243,15 @@ class TestRestoreSnapshot:
         assert mock_journal.log_entry.call_args.kwargs["description"] == (
             f"{prefix}: removed 0 created channel(s), restored 2 channel(s), "
             f"dropped 3 reference(s) no longer in Dispatcharr "
-            f"(channel 3 stream 30, channel 4 group 5, channel 4 EPG entry 9)"
+            f"(channel 3 stream 30 removed, channel 4 group 5 kept as current, "
+            f"channel 4 EPG entry 9 set to none)"
         )
 
     @pytest.mark.asyncio
     async def test_the_journal_names_the_first_20_dropped_references(self, async_client):
         dropped = [
-            {"id": 3, "name": "ch-3", "field": "streams", "referenceId": 100 + n, "reason": "stream_deleted"}
+            {"id": 3, "name": "ch-3", "field": "streams", "referenceId": 100 + n,
+             "reason": "stream_deleted", "result": "removed"}
             for n in range(22)
         ]
         mock_engine = AsyncMock()
@@ -3266,7 +3271,7 @@ class TestRestoreSnapshot:
                 "/api/auto-creation/executions/1/restore-snapshot?confirm=true"
             )
         assert response.status_code == 200
-        named = ", ".join(f"channel 3 stream {100 + n}" for n in range(20))
+        named = ", ".join(f"channel 3 stream {100 + n} removed" for n in range(20))
         assert mock_journal.log_entry.call_args.kwargs["description"] == (
             "Restored snapshot for 'Sports Rule': removed 0 created channel(s), "
             f"restored 1 channel(s), dropped 22 reference(s) no longer in "

@@ -88,8 +88,11 @@ get depends on whether the run captured a snapshot before it started:
   stream, channel group or EPG entry a channel used before the run has since
   been deleted from Dispatcharr, ECM checks that it is really gone, restores
   the rest of the channel without it, and lists it under **Left out (no
-  longer in Dispatcharr)**; the channel keeps its current group or EPG entry
-  in place of a deleted one. If ECM cannot confirm the deletion (Dispatcharr
+  longer in Dispatcharr)** with what the channel got instead: a deleted
+  stream is removed from the channel, a deleted EPG entry is set to none (as
+  if the run never happened), and a deleted group is kept as the channel's
+  current group, because Dispatcharr does not allow a channel without one.
+  If ECM cannot confirm the deletion (Dispatcharr
   did not answer, for example), nothing is left out and the channel is
   listed as failed. A channel that could not be saved for any other reason
   is listed under **Failed channels**, and the run stays open so you can

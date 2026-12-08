@@ -1123,9 +1123,10 @@ export interface SkippedChannel {
 }
 
 /**
- * A reference a snapshot restore left out of a channel's write because
- * Dispatcharr no longer has it (bead hjtln.38): a stream, the channel group
- * or the EPG entry. The rest of the channel was restored.
+ * A reference a snapshot restore could not write back because Dispatcharr
+ * no longer has it (bead hjtln.38): a stream (removed from the list), the
+ * channel group (kept as current) or the EPG entry (set to none). The rest of
+ * the channel was restored.
  */
 export interface DroppedReference {
   id: number;
@@ -1133,6 +1134,8 @@ export interface DroppedReference {
   field: 'streams' | 'channel_group_id' | 'epg_data_id' | string;
   referenceId: number;
   reason: 'stream_deleted' | 'group_deleted' | 'epg_deleted' | string;
+  /** What the channel got instead; absent from an older server. */
+  result?: 'removed' | 'kept_current' | 'set_to_none' | string;
 }
 
 /**

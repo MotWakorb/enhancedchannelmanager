@@ -88,10 +88,16 @@ def _snapshot(stream_ids=(10, 30)):
     }]
 
 
+#: What a restore does with each kind of vanished reference: the stream
+#: leaves the list, the channel keeps its current group (Dispatcharr refuses
+#: a null group), the EPG entry is set to none.
+RESULTS = {"streams": "removed", "channel_group_id": "kept_current", "epg_data_id": "set_to_none"}
+
+
 def _dropped(field, reference_id, reason):
     return {
         "id": CHANNEL, "name": "ch-3", "field": field,
-        "referenceId": reference_id, "reason": reason,
+        "referenceId": reference_id, "reason": reason, "result": RESULTS[field],
     }
 
 
@@ -151,7 +157,13 @@ class TestAVanishedReferenceIsDroppedAndTheRestRestored:
 
         _assert_restored(db, execution_id, result)
         assert result["dropped_references"] == [_dropped("epg_data_id", EPG, "epg_deleted")]
-        assert client.meta[CHANNEL] == {"name": "ch-3", "channel_group_id": GROUP, "tvg_id": "news.us"}
+        # The entry is gone, so the channel ends up with no EPG entry, as it
+        # would have had the run never happened.
+        assert client.meta[CHANNEL] == {
+            "name": "ch-3", "channel_group_id": GROUP, "epg_data_id": None, "tvg_id": "news.us",
+        }
+        second_write = client.update_channel.await_args_list[1].args[1]
+        assert second_write["epg_data_id"] is None
 
     @pytest.mark.asyncio
     async def test_all_three_at_once_in_one_more_write(self, db):
@@ -168,6 +180,9 @@ class TestAVanishedReferenceIsDroppedAndTheRestRestored:
         ]
         assert client.update_channel.await_count == 2
         assert client.channels[CHANNEL] == [10]
+        # The group is left out (kept as it is now); the EPG entry is cleared.
+        assert client.meta[CHANNEL] == {"name": "ch-3", "epg_data_id": None, "tvg_id": "news.us"}
+        assert "channel_group_id" not in client.update_channel.await_args_list[1].args[1]
 
     @pytest.mark.asyncio
     async def test_a_group_id_held_as_text_still_matches(self, db):
@@ -459,3 +474,36 @@ class TestAConnectionThatBreaksMidRestore:
         assert [f["id"] for f in result["failed_channels"]] == [4]
         assert client.channels[4] == [10]
         assert _flag(db, execution_id)[0] is True
+
+
+class TestTheRealClientClearsAVanishedEpgEntry:
+
+    @pytest.mark.asyncio
+    async def test_the_second_write_sends_a_null_epg_entry(self, db):
+        class NoEpgDispatcharr(RealDispatcharr):
+            groups = {GROUP}
+            epg: set = set()
+
+            def __call__(self, request):
+                if request.method == "PATCH":
+                    body = json.loads(request.content)
+                    if body.get("epg_data_id") not in (None, *self.epg):
+                        return httpx.Response(400, json={
+                            "epg_data_id": [f'Invalid pk "{body["epg_data_id"]}" - object does not exist.'],
+                        })
+                return super().__call__(request)
+
+        execution_id = _record_run(db, snapshot_channels=_snapshot(stream_ids=(10,)))
+        dispatcharr = NoEpgDispatcharr()
+        client = _real_client(dispatcharr)
+        try:
+            result = await ChannelPipelineEngine(client).restore_snapshot(execution_id)
+        finally:
+            await client._client.aclose()
+
+        _assert_restored(db, execution_id, result)
+        assert result["dropped_references"] == [_dropped("epg_data_id", EPG, "epg_deleted")]
+        assert dispatcharr.patches == [{
+            "streams": [10], "name": "ch-3", "channel_group_id": GROUP,
+            "epg_data_id": None, "tvg_id": "news.us",
+        }]

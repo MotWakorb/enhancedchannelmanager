@@ -2133,8 +2133,9 @@ def register(mcp: FastMCP):
             A channel Dispatcharr reports as not found (deleted since the run)
             has nothing left to restore: it is listed as skipped, not failed,
             and does not keep the run open. A stream, channel group or EPG
-            entry Dispatcharr no longer has is left out of its channel's
-            restore and listed; the rest of the channel is restored.
+            entry Dispatcharr no longer has is listed with what the channel
+            got instead (stream removed, group kept as current, EPG entry set
+            to none); the rest of the channel is restored.
 
         Args:
             execution_id: The execution whose pre-run snapshot to restore.
@@ -2260,9 +2261,14 @@ def register(mcp: FastMCP):
         dropped_refs = [d for d in result.get("dropped_references") or [] if isinstance(d, dict)]
         if dropped_refs:
             labels = {"streams": "stream", "channel_group_id": "group", "epg_data_id": "EPG entry"}
+            outcomes = {
+                "removed": " removed", "kept_current": " kept as current",
+                "set_to_none": " set to none",
+            }
             detail = "; ".join(
                 f"#{d.get('id', '?')} {d.get('name', '')}".strip()
                 + f": {labels.get(d.get('field'), 'reference')} {d.get('referenceId', '?')}"
+                + outcomes.get(d.get("result"), "")
                 for d in dropped_refs
             )
             msg += (

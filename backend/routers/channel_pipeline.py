@@ -3316,6 +3316,13 @@ _DROPPED_REFERENCE_LABELS = {
     "epg_data_id": "EPG entry",
 }
 
+#: How the journal names what a restore did with each dropped reference.
+_DROPPED_REFERENCE_RESULTS = {
+    "removed": " removed",
+    "kept_current": " kept as current",
+    "set_to_none": " set to none",
+}
+
 
 def _dropped_references_suffix(result: dict) -> str:
     """The journal's note on references a snapshot restore left out because
@@ -3329,6 +3336,7 @@ def _dropped_references_suffix(result: dict) -> str:
         f"channel {item.get('id')} "
         f"{_DROPPED_REFERENCE_LABELS.get(item.get('field'), 'reference')} "
         f"{item.get('referenceId')}"
+        f"{_DROPPED_REFERENCE_RESULTS.get(item.get('result'), '')}"
         for item in dropped[:_MAX_JOURNALED_SKIPPED_IDS]
     )
     hidden = len(dropped) - _MAX_JOURNALED_SKIPPED_IDS
@@ -3611,8 +3619,10 @@ async def restore_auto_creation_snapshot(
     connection confirmed by a channel-list read) is listed in
     ``skipped_channels`` with reason ``channel_deleted``; it is not a failure
     and does not hold the run open (bead hjtln.36). A stream, channel group
-    or EPG entry a read confirms Dispatcharr no longer has is left out of the
-    channel's write and listed in ``dropped_references`` (bead hjtln.38).
+    or EPG entry a read confirms Dispatcharr no longer has is listed in
+    ``dropped_references`` with its ``result``: a stream is ``removed`` from
+    the list, the group is ``kept_current`` (left out of the write), the EPG
+    entry is ``set_to_none`` (bead hjtln.38).
 
     Status codes:
       * 400 — ``confirm`` not set (warning unacknowledged), or the execution is

@@ -36,9 +36,12 @@ async def _restore(response: dict) -> str:
 
 
 DROPPED = [
-    {"id": 3, "name": "News", "field": "streams", "referenceId": 30, "reason": "stream_deleted"},
-    {"id": 4, "name": "Sports", "field": "channel_group_id", "referenceId": 5, "reason": "group_deleted"},
-    {"id": 4, "name": "Sports", "field": "epg_data_id", "referenceId": 9, "reason": "epg_deleted"},
+    {"id": 3, "name": "News", "field": "streams", "referenceId": 30,
+     "reason": "stream_deleted", "result": "removed"},
+    {"id": 4, "name": "Sports", "field": "channel_group_id", "referenceId": 5,
+     "reason": "group_deleted", "result": "kept_current"},
+    {"id": 4, "name": "Sports", "field": "epg_data_id", "referenceId": 9,
+     "reason": "epg_deleted", "result": "set_to_none"},
 ]
 
 
@@ -60,9 +63,9 @@ class TestDroppedReferences:
         line = next(line for line in text.splitlines() if "reference(s)" in line)
         assert line.startswith("3 reference(s) left out")
         assert "no longer exist in Dispatcharr" in line
-        assert "#3 News: stream 30" in line
-        assert "#4 Sports: group 5" in line
-        assert "#4 Sports: EPG entry 9" in line
+        assert "#3 News: stream 30 removed" in line
+        assert "#4 Sports: group 5 kept as current" in line
+        assert "#4 Sports: EPG entry 9 set to none" in line
         assert "FAILED" not in text
         assert "re-running" not in text.lower()
 
@@ -83,7 +86,7 @@ class TestDroppedReferences:
 
         dropped_line = next(line for line in text.splitlines() if "reference(s)" in line)
         failed_line = next(line for line in text.splitlines() if "FAILED" in line)
-        assert "#3 News: stream 30" in dropped_line
+        assert "#3 News: stream 30 removed" in dropped_line
         assert "Flaky" not in dropped_line
         assert "#12 Flaky" in failed_line
         assert "News" not in failed_line
@@ -101,3 +104,16 @@ class TestDroppedReferences:
 
         assert "3 channel(s) restored" in text
         assert "reference(s)" not in text
+
+    @pytest.mark.asyncio
+    async def test_an_entry_without_a_result_still_renders(self):
+        # A server from before the per-reference outcome was reported.
+        text = await _restore({
+            "success": True, "execution_id": 9, "rule_name": "News Rule",
+            "removed_channels": 0, "restored_channels": 1, "failed_channels": [],
+            "dropped_references": [
+                {"id": 3, "name": "News", "field": "streams", "referenceId": 30, "reason": "stream_deleted"},
+            ],
+        })
+
+        assert "#3 News: stream 30" in text

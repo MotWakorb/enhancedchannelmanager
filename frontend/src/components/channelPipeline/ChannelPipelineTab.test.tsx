@@ -3310,18 +3310,18 @@ describe('ChannelPipelineTab', () => {
         restored_channels: 2,
         skipped_channels: [],
         dropped_references: [
-          { id: 101, name: 'ESPN HD', field: 'streams', referenceId: 30, reason: 'stream_deleted' },
-          { id: 102, name: 'CNN', field: 'channel_group_id', referenceId: 5, reason: 'group_deleted' },
-          { id: 102, name: 'CNN', field: 'epg_data_id', referenceId: 9, reason: 'epg_deleted' },
+          { id: 101, name: 'ESPN HD', field: 'streams', referenceId: 30, reason: 'stream_deleted', result: 'removed' },
+          { id: 102, name: 'CNN', field: 'channel_group_id', referenceId: 5, reason: 'group_deleted', result: 'kept_current' },
+          { id: 102, name: 'CNN', field: 'epg_data_id', referenceId: 9, reason: 'epg_deleted', result: 'set_to_none' },
         ],
         failed_channels: [],
       });
 
       const dropped = screen.getByTestId('revert-dropped-references');
       expect(within(dropped).getByText(/left out \(no longer in Dispatcharr\)/i)).toBeInTheDocument();
-      expect(within(dropped).getByText('ESPN HD: stream 30')).toBeInTheDocument();
-      expect(within(dropped).getByText('CNN: group 5')).toBeInTheDocument();
-      expect(within(dropped).getByText('CNN: EPG entry 9')).toBeInTheDocument();
+      expect(within(dropped).getByText('ESPN HD: stream 30 removed')).toBeInTheDocument();
+      expect(within(dropped).getByText('CNN: group 5 kept as current')).toBeInTheDocument();
+      expect(within(dropped).getByText('CNN: EPG entry 9 set to none')).toBeInTheDocument();
       expect(screen.getByTestId('revert-dropped-count').textContent).toBe('3');
       expect(screen.queryByTestId('revert-partial-failure')).not.toBeInTheDocument();
       expect(screen.queryByTestId('revert-failed-channels')).not.toBeInTheDocument();
@@ -3333,7 +3333,7 @@ describe('ChannelPipelineTab', () => {
         removed_channels: 0,
         restored_channels: 1,
         dropped_references: [
-          { id: 101, name: 'ESPN HD', field: 'streams', referenceId: 30, reason: 'stream_deleted' },
+          { id: 101, name: 'ESPN HD', field: 'streams', referenceId: 30, reason: 'stream_deleted', result: 'removed' },
         ],
         failed_channels: [
           { id: 102, name: 'CNN', error: 'Dispatcharr returned an error (HTTP 503).' },
@@ -3344,7 +3344,7 @@ describe('ChannelPipelineTab', () => {
       const dropped = screen.getByTestId('revert-dropped-references');
       expect(within(failed).getByText('CNN')).toBeInTheDocument();
       expect(within(failed).queryByText(/ESPN HD/)).not.toBeInTheDocument();
-      expect(within(dropped).getByText('ESPN HD: stream 30')).toBeInTheDocument();
+      expect(within(dropped).getByText('ESPN HD: stream 30 removed')).toBeInTheDocument();
       expect(within(dropped).queryByText(/CNN/)).not.toBeInTheDocument();
       expect(screen.getByTestId('revert-dropped-count').textContent).toBe('1');
     });
