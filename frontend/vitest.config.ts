@@ -49,9 +49,6 @@ export default defineConfig({
     // Reporter configuration
     reporters: ['default'],
 
-    // Watch mode options
-    watchExclude: ['node_modules', 'dist'],
-
     // Clear mocks between tests
     clearMocks: true,
     restoreMocks: true,

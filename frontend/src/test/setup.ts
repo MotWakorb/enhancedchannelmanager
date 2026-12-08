@@ -8,11 +8,21 @@
  * - MSW server setup (when handlers are defined)
  */
 import '@testing-library/jest-dom'
+import type { TestingLibraryMatchers } from '@testing-library/jest-dom/matchers'
 import { cleanup } from '@testing-library/react'
 import { afterEach, beforeEach, vi } from 'vitest'
 import { installJsdomBlobBridge } from './jsdomBlobBridge'
 
-// File/Blob/FormData request bodies under Vitest 4 + jsdom 31; see the module.
+// Vitest 5 types custom matchers through its own `Matchers<R, T>` interface
+// and no longer reads the global `jest.Matchers` that jest-dom 7 augments.
+// The import above still registers the matchers at runtime; this declaration
+// gives `expect(...)` their types.
+declare module 'vitest' {
+  // eslint-disable-next-line @typescript-eslint/no-empty-object-type, @typescript-eslint/no-unused-vars
+  interface Matchers<R, T> extends TestingLibraryMatchers<unknown, R> {}
+}
+
+// File names and FormData file bytes in request bodies; see the module.
 installJsdomBlobBridge()
 
 // Cleanup after each test case (e.g. clearing jsdom)
@@ -51,12 +61,16 @@ function ensureClipboardWritable() {
     });
   }
 }
+
+// A `// @vitest-environment node` file has no DOM: skip the browser mocks.
+const hasDom = typeof window !== 'undefined'
+
 beforeEach(() => {
-  ensureClipboardWritable();
+  if (hasDom) ensureClipboardWritable();
 })
 
 // Mock window.matchMedia (used by responsive components)
-Object.defineProperty(window, 'matchMedia', {
+if (hasDom) Object.defineProperty(window, 'matchMedia', {
   writable: true,
   value: vi.fn().mockImplementation((query: string) => ({
     matches: false,
@@ -77,7 +91,7 @@ class ResizeObserverMock {
   unobserve = vi.fn()
   disconnect = vi.fn()
 }
-window.ResizeObserver = ResizeObserverMock
+if (hasDom) window.ResizeObserver = ResizeObserverMock
 
 // Mock IntersectionObserver (used by lazy loading, infinite scroll)
 class IntersectionObserverMock {
@@ -91,14 +105,18 @@ class IntersectionObserverMock {
   disconnect = vi.fn()
   takeRecords = vi.fn().mockReturnValue([])
 }
-window.IntersectionObserver = IntersectionObserverMock as unknown as typeof IntersectionObserver
+if (hasDom) {
+  window.IntersectionObserver = IntersectionObserverMock as unknown as typeof IntersectionObserver
+}
 
 // Run once at file scope too (covers beforeAll blocks that run before beforeEach)
-ensureClipboardWritable();
+if (hasDom) ensureClipboardWritable();
 
 // Mock scrollTo (JSDOM doesn't implement it)
-Element.prototype.scrollTo = vi.fn() as unknown as typeof Element.prototype.scrollTo
-window.scrollTo = vi.fn() as unknown as typeof window.scrollTo
+if (hasDom) {
+  Element.prototype.scrollTo = vi.fn() as unknown as typeof Element.prototype.scrollTo
+  window.scrollTo = vi.fn() as unknown as typeof window.scrollTo
+}
 
 // Mock fetch if not using MSW (basic mock, MSW preferred for API mocking)
 // Uncomment if needed:
