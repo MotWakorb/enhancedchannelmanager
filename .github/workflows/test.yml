@@ -176,6 +176,13 @@ jobs:
           # test_verify_alpine_application_source walks, and failed it
           # (enhancedchannelmanager-wf6dq.3). The combined data lands here.
           COVERAGE_FILE: ${{ runner.temp }}/backend.coverage
+          # coverage.py 7.15.4 on Python 3.12 can measure through sys.monitoring
+          # (PEP 669), which costs less per executed line than the default C
+          # tracer. Line coverage only: backend/.coveragerc has branch = False,
+          # and coverage.py falls back to the default core with a warning if
+          # branch measurement is ever turned on here
+          # (enhancedchannelmanager-wf6dq.11).
+          COVERAGE_CORE: sysmon
         run: |
           # tests/e2e/ hits a running ECM container at localhost:6100 and is
           # only meaningful against a live service. E2E coverage as a CI gate

@@ -8,6 +8,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- **CI: the backend test job measures coverage through `sys.monitoring` (`COVERAGE_CORE=sysmon`; bead `enhancedchannelmanager-wf6dq.11`).** Python 3.12 and coverage.py 7.15.4 support it for line coverage, which is what `backend/.coveragerc` measures, and it adds less per-line overhead than the default C tracer. The totals on a local subset were identical with and without it.
+
 - **CI: the backend test job's time limit goes back from 90 to 60 minutes (build 0.18.2-0180; bead `enhancedchannelmanager-u7ljj`).** The 90-minute limit was a stopgap from before the suite ran in parallel. With pytest-xdist the `Backend Tests` job took 15.7 to 28.0 minutes on its last five dev runs (the last serial run took 50.5), so 60 leaves headroom while still bounding a hung test. The check name and every other job are unchanged.
 
 - **The image Dockerfile sets `GIT_COMMIT`, `ECM_VERSION` and `RELEASE_CHANNEL` after the last RUN and COPY --from step of the final stage, so a new commit no longer invalidates the cached layers before it (build 0.18.2-0180; bead `enhancedchannelmanager-wf6dq.14`).** The image still carries the same three environment values; the unused `GIT_COMMIT` in the frontend build stage is removed.

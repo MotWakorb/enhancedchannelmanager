@@ -136,3 +136,23 @@ def test_backend_ci_uploads_the_coverage_file_pytest_writes():
     paths = [line.strip() for line in upload["with"]["path"].splitlines() if line.strip()]
     assert pytest_step["env"]["COVERAGE_FILE"] in paths
     assert "backend/.coverage" not in paths
+
+
+def test_backend_ci_measures_coverage_with_sys_monitoring():
+    """The pytest step selects coverage.py's sysmon core explicitly.
+
+    sys.monitoring needs Python 3.12 or later and, for branch measurement, a
+    coverage.py/Python pair that supports it; otherwise coverage.py warns and
+    falls back to the default core. The workflow sets the core itself, so the
+    inputs it depends on are pinned here too (enhancedchannelmanager-wf6dq.11).
+    """
+    steps = _backend_job()["steps"]
+    pytest_step = next(step for step in steps if step.get("id") == "pytest")
+    assert pytest_step["env"]["COVERAGE_CORE"] == "sysmon"
+    setup = next(
+        step for step in steps if step.get("uses", "").startswith("actions/setup-python@")
+    )
+    major, minor = (int(part) for part in str(setup["with"]["python-version"]).split(".")[:2])
+    assert (major, minor) >= (3, 12)
+    coveragerc = (REPO_ROOT / "backend/.coveragerc").read_text(encoding="utf-8")
+    assert "branch = False" in coveragerc
