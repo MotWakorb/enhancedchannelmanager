@@ -280,9 +280,8 @@ describe('App: Revert to this checkpoint in Edit Mode', () => {
   });
 
   it('a checkpoint left over from an earlier Edit Mode session cannot write upstream', async () => {
-    // The path the bead described: a checkpoint survives an Edit Mode exit
-    // with nothing staged, a change is then made outside Edit Mode, and the
-    // operator comes back into Edit Mode and reverts.
+    // A checkpoint taken in one Edit Mode session, then Edit Mode is left
+    // and entered again, and the operator reverts to the old checkpoint.
     await mountApp();
     await enterEditMode();
     act(() => props().onCreateSavePoint('Earlier session'));
@@ -290,11 +289,6 @@ describe('App: Revert to this checkpoint in Edit Mode', () => {
     fireEvent.click(screen.getByTitle('Apply changes'));
     await waitFor(() => expect(props().isEditMode).toBe(false));
 
-    act(() => props().onChannelUpdate({ ...ESPN, name: 'ESPN Live' }, {
-      type: 'channel_name_update',
-      description: 'Renamed ESPN',
-      changedFields: ['name'],
-    }));
     vi.mocked(api.updateChannel).mockClear();
 
     await enterEditMode();

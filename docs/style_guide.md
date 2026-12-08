@@ -67,7 +67,7 @@ container names) in nature.
 
 - **Components**: `PascalCase` for both the symbol and the file
   (`ChannelsPane`, `ChannelsPane.tsx`).
-- **Hooks**: `camelCase` with `use` prefix (`useEditMode`, `useChangeHistory`,
+- **Hooks**: `camelCase` with `use` prefix (`useEditMode`, `useSelection`,
   `useAsyncOperation`).
 - **Utilities, services, helpers**: `camelCase` for functions, `PascalCase`
   for types/interfaces/classes.
@@ -202,7 +202,7 @@ Conventions:
 - **State management.** No Redux. State is centralized in `App.tsx` via
   `useState`, lifted into Context for cross-cutting concerns
   (`AuthContext`, `NotificationContext`), and decomposed into custom hooks
-  for complex per-feature logic (`useEditMode`, `useChangeHistory`).
+  for complex per-feature logic (`useEditMode`, `useSelection`).
 - **Dropdowns use `CustomSelect`.** Never use the native `<select>`
   element. It doesn't theme correctly under the dark/light token system.
 - **Icons use Material Icons spans.**

@@ -320,7 +320,7 @@ async def test_task_cancellation_mid_run_joins_workers(run_env, kind):
     assert not _orphans(before)
 
 
-# Real-clock capacity windows: a saturated waiter holds its slot for a window.
+# Capacity windows: a saturated waiter holds its slot for a window.
 
 
 @pytest.mark.parametrize("kind", RUNS)
@@ -332,13 +332,19 @@ async def test_two_saturated_accounts_do_not_stall_healthy_accounts(run_env, mon
     streams = load(20)
     wait = 1.0
     _saturate(prober, 11, 21, monkeypatch=monkeypatch, wait=wait)
-    loop = asyncio.get_running_loop()
-    started = loop.time()
+
+    async def scenario():
+        loop = asyncio.get_running_loop()
+        monkeypatch.setattr(prober, "_capacity_now", loop.time)
+        started = loop.time()
+        result = await asyncio.wait_for(_run(prober, streams, kind), wait * 10)
+        return result, loop.time() - started
+
+    # Runs on a virtual clock, so elapsed counts capacity windows, not host
+    # speed: a loaded host stretched the real-clock run past the bound.
+    result, elapsed = await _on_virtual_clock(scenario)
 
     # Before: 20 streams / 5 workers = 4 windows per saturated account.
-    result = await asyncio.wait_for(_run(prober, streams, kind), wait * 10)
-    elapsed = loop.time() - started
-
     assert elapsed < wait * 2.5, elapsed
     assert result["status"] == "deferred", result
     assert state["measured"] == {31: 20, 41: 20}

@@ -40,10 +40,8 @@ function renderChannelsPane() {
         providers={[]}
         selectedChannelId={null}
         onChannelSelect={vi.fn()}
-        onChannelUpdate={vi.fn()}
         onChannelDrop={vi.fn()}
         onBulkStreamDrop={vi.fn()}
-        onChannelReorder={vi.fn()}
         onDeleteChannel={vi.fn()}
         searchTerm=""
         onSearchChange={vi.fn()}

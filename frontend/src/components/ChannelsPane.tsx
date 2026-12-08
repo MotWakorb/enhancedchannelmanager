@@ -22,7 +22,7 @@ import {
   verticalListSortingStrategy,
 } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
-import type { Channel, ChannelGroup, ChannelProfile, Stream, StreamStats, M3UAccount, M3UGroupSetting, Logo, ChangeInfo, ChangeRecord, SavePointSummary, EPGData, EPGSource, StreamProfile, ChannelListFilterSettings, SortMode, StagedSideEffects, StageUpdateChannelOptions, StageDeleteChannelOptions, DuplicateNumberAcknowledgement } from '../types';
+import type { Channel, ChannelGroup, ChannelProfile, Stream, StreamStats, M3UAccount, M3UGroupSetting, Logo, SavePointSummary, EPGData, EPGSource, StreamProfile, ChannelListFilterSettings, SortMode, StagedSideEffects, StageUpdateChannelOptions, StageDeleteChannelOptions, DuplicateNumberAcknowledgement } from '../types';
 import { EMPTY_STAGED_SIDE_EFFECTS } from '../types/editMode';
 import { ImmediateActionNote } from './ImmediateActionNote';
 import { logger } from '../utils/logger';
@@ -45,7 +45,6 @@ import {
 import { ChannelProfilesListModal } from './ChannelProfilesListModal';
 import type { ChannelDefaults } from './StreamsPane';
 import * as api from '../services/api';
-import { HttpError } from '../services/httpClient';
 import type { GracenoteConflictMode } from '../services/api';
 import { HistoryToolbar } from './HistoryToolbar';
 import { BulkEPGAssignModal, type EPGAssignment } from './BulkEPGAssignModal';
@@ -191,10 +190,8 @@ interface ChannelsPaneProps {
   providers: M3UAccount[];
   selectedChannelId: number | null;
   onChannelSelect: (channel: Channel | null) => void;
-  onChannelUpdate: (channel: Channel, changeInfo?: ChangeInfo) => void;
   onChannelDrop: (channelId: number, streamId: number) => void;
   onBulkStreamDrop: (channelId: number, streamIds: number[]) => void;
-  onChannelReorder: (channelIds: number[], startingNumber: number) => void;
   onDeleteChannel: (channelId: number) => Promise<void>;
   searchTerm: string;
   onSearchChange: (term: string) => void;
@@ -245,10 +242,8 @@ interface ChannelsPaneProps {
   canRedo?: boolean;
   undoCount?: number;
   redoCount?: number;
-  lastChange?: ChangeRecord | null;
   savePoints?: SavePointSummary[];
   hasUnsavedChanges?: boolean;
-  isOperationPending?: boolean;
   onUndo?: () => void;
   onRedo?: () => void;
   onCreateSavePoint?: (name?: string) => void;
@@ -311,9 +306,6 @@ interface ChannelsPaneProps {
   epgAutoMatchThreshold?: number;
   // Gracenote conflict handling
   gracenoteConflictMode?: GracenoteConflictMode;
-  // External trigger to open edit modal for a specific channel
-  externalChannelToEdit?: Channel | null;
-  onExternalChannelEditHandled?: () => void;
 }
 
 interface GroupState {
@@ -342,12 +334,6 @@ interface PendingNumberChange {
   strandsNumberInName: boolean;
   /** Exactly what was typed, so backing out reopens the editor on it. */
   rawText: string;
-  /**
-   * The number the channel showed when the change was decided, so a reload
-   * while this dialog is open cannot change what the write is based on.
-   * `undefined` when the channel was not in the list.
-   */
-  baselineNumber: number | null | undefined;
 }
 
 // ChannelListItem component extracted to ChannelListItem.tsx
@@ -1338,10 +1324,8 @@ export function ChannelsPane({
   providers,
   selectedChannelId,
   onChannelSelect,
-  onChannelUpdate,
   onChannelDrop,
   onBulkStreamDrop,
-  onChannelReorder,
   onDeleteChannel,
   searchTerm,
   onSearchChange,
@@ -1372,10 +1356,8 @@ export function ChannelsPane({
   canRedo = false,
   undoCount = 0,
   redoCount = 0,
-  lastChange = null,
   savePoints = [],
   hasUnsavedChanges = false,
-  isOperationPending = false,
   onUndo,
   onRedo,
   onCreateSavePoint,
@@ -1428,9 +1410,6 @@ export function ChannelsPane({
   epgAutoMatchThreshold = 80,
   // Gracenote conflict handling
   gracenoteConflictMode = 'ask',
-  // External trigger to open edit modal
-  externalChannelToEdit,
-  onExternalChannelEditHandled,
 }: ChannelsPaneProps) {
   // Suppress unused variable warnings - these are passed through but handled in parent
   void _onStageBulkAssignNumbers;
@@ -1528,6 +1507,20 @@ export function ChannelsPane({
   // Edit channel modal state
   const editChannelModal = useModal();
   const [channelToEdit, setChannelToEdit] = useState<Channel | null>(null);
+
+  // Every edit these hold is staged, so none of them may outlive Edit Mode.
+  // Done with nothing staged ends the mode without leaving this tab, and the
+  // header's Done button is reachable by keyboard while a dialog is open.
+  // Left open, a later Save or "Use It Anyway" would have nowhere to stage.
+  const closeEditChannelModal = editChannelModal.close;
+  useEffect(() => {
+    if (isEditMode) return;
+    closeEditChannelModal();
+    setChannelToEdit(null);
+    setPendingNumberChange(null);
+    setEditingChannelId(null);
+    setEditingNameChannelId(null);
+  }, [isEditMode, closeEditChannelModal]);
 
   // Copy to clipboard feedback state
   const { copySuccess, copyError, handleCopy } = useCopyFeedback();
@@ -1734,15 +1727,6 @@ export function ChannelsPane({
       setGroupFilterSearch('');
     }
   }, [groupDropdownOpen]);
-
-  // Handle external trigger to open edit modal from Guide tab
-  useEffect(() => {
-    if (externalChannelToEdit) {
-      setChannelToEdit(externalChannelToEdit);
-      editChannelModal.open();
-      onExternalChannelEditHandled?.();
-    }
-  }, [externalChannelToEdit, onExternalChannelEditHandled, editChannelModal]);
 
   // Create a Map for O(1) logo lookups instead of O(n) array.find()
   const logoMap = useMemo(() => {
@@ -3488,7 +3472,7 @@ export function ChannelsPane({
   };
 
   /**
-   * Put a decided channel-number change through, staged or written.
+   * Stage a decided channel-number change.
    *
    * Split out of `handleSaveChannelNumber` so the confirmation dialog lands on
    * exactly the same path an unconfirmed change takes: the ONLY difference a
@@ -3498,56 +3482,25 @@ export function ChannelsPane({
    * That is not cosmetic — it keeps a plain edit's call shape identical to what
    * it has always been, so nothing downstream has to learn a new signature to
    * keep behaving the way it did.
+   *
+   * The editor and the confirmation only exist in Edit Mode, and both are
+   * closed when it ends, so there is no immediate write here.
    */
-  const applyChannelNumberChange = async (
+  const applyChannelNumberChange = (
     channelId: number,
     updateData: { channel_number: number | null; name?: string },
     description: string,
-    baselineNumber: number | null | undefined,
     acknowledgedDuplicate?: DuplicateNumberAcknowledgement,
   ) => {
-    const nameChanged = updateData.name !== undefined;
-    if (isEditMode && onStageUpdateChannel) {
-      // In edit mode, stage the operation locally
-      if (acknowledgedDuplicate === undefined) {
-        onStageUpdateChannel(channelId, updateData, description);
-      } else {
-        onStageUpdateChannel(channelId, updateData, description, { acknowledgedDuplicate });
-      }
+    if (!isEditMode || !onStageUpdateChannel) return;
+    if (acknowledgedDuplicate === undefined) {
+      onStageUpdateChannel(channelId, updateData, description);
     } else {
-      // Normal mode - call API directly. The number this pane displayed is
-      // the baseline, so the server refuses a write over a change made since.
-      // A channel this pane did not display has no number anyone saw, and
-      // sending null for it would claim one.
-      if (baselineNumber === undefined) {
-        notifications.error(
-          `Channel ${channelId} is not in the list, so its number was not changed. Reload and try again.`,
-          'Channel Number Not Changed',
-        );
-        return;
-      }
-      try {
-        const updatedChannel = await api.updateChannel(
-          channelId,
-          updateData,
-          { expectedNumber: baselineNumber },
-        );
-        const changeType = nameChanged ? 'channel_name_update' : 'channel_number_update';
-        onChannelUpdate(updatedChannel, {
-          type: changeType, description, changedFields: nameChanged ? ['channel_number', 'name'] : ['channel_number'],
-        });
-      } catch (err) {
-        logger.error('Failed to update channel number:', err);
-        if (err instanceof HttpError && err.status === 409) {
-          notifications.error(err.message, 'Channel Number Changed');
-          // Show the number the server holds, which the refusal just named.
-          onChannelsChange?.();
-        }
-      }
+      onStageUpdateChannel(channelId, updateData, description, { acknowledgedDuplicate });
     }
   };
 
-  const handleSaveChannelNumber = async (channelId: number) => {
+  const handleSaveChannelNumber = (channelId: number) => {
     // The canonical contract gates the inline editor: an out-of-contract entry
     // is refused with the same sentence the API would return, and the editor
     // stays open on the offending value so the operator can correct it rather
@@ -3608,31 +3561,24 @@ export function ChannelsPane({
         conflicts: conflicts.map((c) => ({ id: c.id, name: c.name })),
         strandsNumberInName,
         rawText: editingChannelNumber,
-        baselineNumber: channel === undefined ? undefined : channel.channel_number ?? null,
       });
       setEditingChannelId(null);
       return;
     }
 
-    await applyChannelNumberChange(
-      channelId,
-      updateData,
-      description,
-      channel === undefined ? undefined : channel.channel_number ?? null,
-    );
+    applyChannelNumberChange(channelId, updateData, description);
     setEditingChannelId(null);
   };
 
   /** Proceed with the change the operator was warned about. */
-  const handleConfirmPendingNumberChange = async () => {
+  const handleConfirmPendingNumberChange = () => {
     const pending = pendingNumberChange;
     if (!pending) return;
     setPendingNumberChange(null);
-    await applyChannelNumberChange(
+    applyChannelNumberChange(
       pending.channelId,
       pending.updateData,
       pending.description,
-      pending.baselineNumber,
       // Only a duplicate is acknowledged. Confirming a clear says nothing
       // about any number, and recording one would tell the preflight the
       // operator accepted a collision they were never shown.
@@ -3703,7 +3649,7 @@ export function ChannelsPane({
     setEditingChannelName(channel.name);
   };
 
-  const handleSaveChannelName = async (channelId: number) => {
+  const handleSaveChannelName = (channelId: number) => {
     const newName = editingChannelName.trim();
     const channel = channels.find((c) => c.id === channelId);
 
@@ -3715,17 +3661,9 @@ export function ChannelsPane({
 
     const description = `Renamed channel "${channel?.name}" to "${newName}"`;
 
+    // The name editor only opens in Edit Mode and is closed when it ends.
     if (isEditMode && onStageUpdateChannel) {
-      // In edit mode, stage the operation locally
       onStageUpdateChannel(channelId, { name: newName }, description);
-    } else {
-      // Normal mode - call API directly
-      try {
-        const updatedChannel = await api.updateChannel(channelId, { name: newName });
-        onChannelUpdate(updatedChannel, { type: 'channel_name_update', description, changedFields: ['name'] });
-      } catch (err) {
-        logger.error('Failed to update channel name:', err);
-      }
     }
     setEditingNameChannelId(null);
   };
@@ -4626,12 +4564,6 @@ export function ChannelsPane({
         if (channelUpdates.length > 1 && onEndBatch) {
           onEndBatch();
         }
-      } else {
-        // Call API to persist the reorder (without auto-rename - server would need to handle it)
-        onChannelReorder(
-          reorderedGroup.map((c) => c.id),
-          startingNumber
-        );
       }
     } else {
       // Channels are NOT contiguous - insert and shift channel numbers
@@ -4805,22 +4737,6 @@ export function ChannelsPane({
         // End the batch
         if (channelUpdates.length > 1 && onEndBatch) {
           onEndBatch();
-        }
-      } else {
-        // Normal mode - update via API (this path shouldn't happen since we block non-edit mode earlier)
-        for (const update of channelUpdates) {
-          const ch = localChannels.find((c) => c.id === update.id);
-          if (ch) {
-            const updateData: Partial<Channel> = { channel_number: update.newNumber };
-            if (update.newName) updateData.name = update.newName;
-            const description = update.newName
-              ? `Changed "${update.oldName}" to "${update.newName}"`
-              : `Changed channel number from ${update.oldNumber} to ${update.newNumber}`;
-            onChannelUpdate({ ...ch, ...updateData }, {
-              type: 'channel_number_update', description,
-              changedFields: update.newName ? ['channel_number', 'name'] : ['channel_number'],
-            });
-          }
         }
       }
     }
@@ -6238,16 +6154,14 @@ export function ChannelsPane({
               canRedo={canRedo}
               undoCount={undoCount}
               redoCount={redoCount}
-              lastChange={lastChange}
               savePoints={savePoints}
               hasUnsavedChanges={hasUnsavedChanges}
-              isOperationPending={isOperationPending || isCommitting}
+              isOperationPending={isCommitting}
               onUndo={onUndo}
               onRedo={onRedo}
               onCreateSavePoint={onCreateSavePoint}
               onRevertToSavePoint={onRevertToSavePoint}
               onDeleteSavePoint={onDeleteSavePoint}
-              isEditMode={isEditMode}
             />
           )}
           {isEditMode && (
@@ -6880,27 +6794,9 @@ export function ChannelsPane({
                   acknowledgedDuplicate: saveOptions.acknowledgedDuplicate,
                 });
               }
-            } else {
-              try {
-                // The channel the modal opened on is the one the operator saw.
-                const updated = await api.updateChannel(
-                  channelToEdit.id, changes, api.numberBaselineFor(channelToEdit, changes),
-                );
-                onChannelUpdate(updated, {
-                  type: 'channel_metadata_update',
-                  description,
-                  // What the operator changed, not what the response holds:
-                  // undo puts back only these (review B1).
-                  changedFields: Object.keys(changes) as (keyof ChannelMetadataChanges)[],
-                });
-              } catch (err) {
-                logger.error('Failed to update channel:', err);
-                if (err instanceof HttpError && err.status === 409) {
-                  notifications.error(err.message, 'Channel Number Changed');
-                  onChannelsChange?.();
-                }
-              }
             }
+            // The modal only opens in Edit Mode and is closed when it ends,
+            // so there is no immediate write here.
             editChannelModal.close();
             setChannelToEdit(null);
           }}

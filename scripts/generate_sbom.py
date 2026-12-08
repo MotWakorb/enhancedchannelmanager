@@ -799,7 +799,13 @@ def _validate_suse_stages(stages: list[dict[str, Any]], source: str) -> None:
 # permissions/pip-check RUN that removes pip (base pip 25.0.1, its ensurepip
 # seed wheel and the venv's pip) and runs the base verifier's pinned
 # exact-removal check. Every other stage and instruction is byte-identical.
-ALPINE_GRAPH_SHA256 = "b698e0643a16e9ce35b9e9c211f42a8cc4739fcd3b137aa1204254a29ed48b2a"
+# Re-pinned for bead enhancedchannelmanager-wf6dq.14. Relative to b698e064...b2a
+# no instruction changed text and none was added. The frontend-builder drops its
+# unused ARG/ENV GIT_COMMIT (vite build reads no such variable), and the
+# application-candidate moves its three build-identity ARGs and their ENV from
+# the top of the stage to after the ENTRYPOINT, so no RUN or COPY --from follows
+# them. Every other stage and the order of every other instruction is unchanged.
+ALPINE_GRAPH_SHA256 = "42dae3fe1bbbd7bf348951edd88468169b2120e29c7234e18b5c38915df9dd81"
 ALPINE_RESDET_DOCUMENT_SHA256 = "43b58514faeddd9bc81580c464a9d2097a5079fa7fca644e632b40536c66817e"
 
 

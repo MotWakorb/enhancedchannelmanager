@@ -3,7 +3,7 @@ import { SplitPane, ChannelsPane, StreamsPane } from '../';
 import { PendingMergesPage } from './PendingMergesPage';
 import * as api from '../../services/api';
 import { logger } from '../../utils/logger';
-import type { Channel, ChannelGroup, ChannelProfile, Stream, StreamGroupInfo, M3UAccount, Logo, EPGData, EPGSource, StreamProfile, M3UGroupSetting, ChannelListFilterSettings, ChangeInfo, SavePointSummary, ChangeRecord, StagedSideEffects, StageUpdateChannelOptions, StageDeleteChannelOptions } from '../../types';
+import type { Channel, ChannelGroup, ChannelProfile, Stream, StreamGroupInfo, M3UAccount, Logo, EPGData, EPGSource, StreamProfile, M3UGroupSetting, ChannelListFilterSettings, SavePointSummary, StagedSideEffects, StageUpdateChannelOptions, StageDeleteChannelOptions } from '../../types';
 import type { TimezonePreference, NumberSeparator, PrefixOrder, ResolvedCreateChannelNames } from '../../services/api';
 import type { BulkCreateFromGroupResult, ChannelDefaults } from '../StreamsPane';
 import type { DedupDropReport } from '../../hooks/useDedupOnDrop';
@@ -49,10 +49,8 @@ export interface ChannelManagerTabProps {
   onCSVImportComplete?: () => Promise<void>;
   selectedChannelId: number | null;
   onChannelSelect: (channel: Channel | null) => void;
-  onChannelUpdate: (channel: Channel, changeInfo?: ChangeInfo) => void;
   onChannelDrop: (channelId: number, streamId: number) => Promise<void>;
   onBulkStreamDrop: (channelId: number, streamIds: number[]) => Promise<void>;
-  onChannelReorder: (channelIds: number[], startingNumber: number) => Promise<void>;
   onDeleteChannel: (channelId: number) => Promise<void>;
   channelsLoading: boolean;
   channelsError?: Extract<SourceLoadState, 'error' | 'permission'> | null;
@@ -115,10 +113,8 @@ export interface ChannelManagerTabProps {
   canRedo: boolean;
   undoCount: number;
   redoCount: number;
-  lastChange: ChangeRecord | null;
   savePoints: SavePointSummary[];
   hasUnsavedChanges: boolean;
-  isOperationPending: boolean;
   onUndo: () => void;
   onRedo: () => void;
   onCreateSavePoint: (name?: string) => void;
@@ -268,10 +264,6 @@ export interface ChannelManagerTabProps {
   // Callback to get the highest existing channel number (for "insert at end" option)
   onGetHighestChannelNumber?: () => number;
 
-  // External trigger to open edit modal from Guide tab
-  externalChannelToEdit?: Channel | null;
-  onExternalChannelEditHandled?: () => void;
-
   // Lazy loading - callback when a stream group is expanded
   // Passes the group name so only that group's streams can be loaded
   onStreamGroupExpand?: (groupName: string) => void;
@@ -289,10 +281,8 @@ export function ChannelManagerTab({
   onCSVImportComplete,
   selectedChannelId,
   onChannelSelect,
-  onChannelUpdate,
   onChannelDrop,
   onBulkStreamDrop,
-  onChannelReorder,
   onDeleteChannel,
   channelsLoading,
   channelsError = null,
@@ -341,10 +331,8 @@ export function ChannelManagerTab({
   canRedo,
   undoCount,
   redoCount,
-  lastChange,
   savePoints,
   hasUnsavedChanges,
-  isOperationPending,
   onUndo,
   onRedo,
   onCreateSavePoint,
@@ -440,10 +428,6 @@ export function ChannelManagerTab({
   onCheckConflicts,
   onCountPushDownShift,
   onGetHighestChannelNumber,
-
-  // External trigger to open edit modal from Guide tab
-  externalChannelToEdit,
-  onExternalChannelEditHandled,
 
   // Lazy loading
   onStreamGroupExpand,
@@ -617,10 +601,8 @@ export function ChannelManagerTab({
           providers={providers}
           selectedChannelId={selectedChannelId}
           onChannelSelect={onChannelSelect}
-          onChannelUpdate={onChannelUpdate}
           onChannelDrop={onChannelDrop}
           onBulkStreamDrop={onBulkStreamDrop}
-          onChannelReorder={onChannelReorder}
           onDeleteChannel={onDeleteChannel}
           searchTerm={channelSearch}
           onSearchChange={onChannelSearchChange}
@@ -650,10 +632,8 @@ export function ChannelManagerTab({
           canRedo={canRedo}
           undoCount={undoCount}
           redoCount={redoCount}
-          lastChange={lastChange}
           savePoints={savePoints}
           hasUnsavedChanges={hasUnsavedChanges}
-          isOperationPending={isOperationPending}
           onUndo={onUndo}
           onRedo={onRedo}
           onCreateSavePoint={onCreateSavePoint}
@@ -692,8 +672,6 @@ export function ChannelManagerTab({
           strikeThreshold={strikeThreshold}
           epgAutoMatchThreshold={epgAutoMatchThreshold}
           gracenoteConflictMode={gracenoteConflictMode}
-          externalChannelToEdit={externalChannelToEdit}
-          onExternalChannelEditHandled={onExternalChannelEditHandled}
         /></div>
       }
       right={
