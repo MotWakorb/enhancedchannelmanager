@@ -401,7 +401,9 @@ class TestABrokenConnectionIsNotADeletion:
         _assert_held_open(db, execution_id, result, [GONE])
 
     @pytest.mark.asyncio
-    async def test_the_connection_check_runs_once_per_restore(self, db):
+    async def test_the_connection_check_runs_for_each_trusted_404(self, db):
+        # A passed check is not kept (bead hjtln.39): a connection can break
+        # partway through, so each 404 gets its own check.
         execution_id = _record_run(db, snapshot_channels=[
             {"id": CHANNEL, "name": "ch-3", "stream_ids": [10]},
             {"id": GONE, "name": "Gone Sports", "stream_ids": [30]},
@@ -413,7 +415,7 @@ class TestABrokenConnectionIsNotADeletion:
 
         assert result["success"] is True
         assert [s["id"] for s in result["skipped_channels"]] == [GONE, 12]
-        assert client.get_channels.await_count == 1
+        assert client.get_channels.await_count == 2
 
     @pytest.mark.asyncio
     async def test_a_restore_without_a_404_does_not_check(self, db):

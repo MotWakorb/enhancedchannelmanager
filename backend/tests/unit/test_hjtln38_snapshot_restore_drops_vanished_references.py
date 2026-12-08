@@ -408,3 +408,34 @@ class TestTheRealClient:
         assert dispatcharr.patches == [
             {"streams": [10], "name": "ch-3", "epg_data_id": EPG, "tvg_id": "news.us"},
         ]
+
+
+class TestAConnectionThatBreaksMidRestore:
+    """Bead hjtln.39: a passed connection check is not kept, so a drop made
+    after the connection broke is refused."""
+
+    @pytest.mark.asyncio
+    async def test_a_later_channel_drops_nothing(self, db):
+        execution_id = _record_run(db, snapshot_channels=[
+            {"id": CHANNEL, "name": "ch-3", "stream_ids": [10, 30]},
+            {"id": 4, "name": "ch-4", "stream_ids": [10, 31]},
+        ])
+        client = RefDispatcharr({CHANNEL: [10], 4: [10]}, existing_streams={10})
+        healthy = client.get_channels.side_effect
+        calls = {"n": 0}
+
+        async def list_then_fail(*args, **kwargs):
+            calls["n"] += 1
+            if calls["n"] > 1:
+                raise BAD_GATEWAY
+            return await healthy(*args, **kwargs)
+
+        client.get_channels.side_effect = list_then_fail
+
+        result = await ChannelPipelineEngine(client).restore_snapshot(execution_id)
+
+        assert result["success"] is False
+        assert result["dropped_references"] == [_dropped("streams", 30, "stream_deleted")]
+        assert [f["id"] for f in result["failed_channels"]] == [4]
+        assert client.channels[4] == [10]
+        assert _flag(db, execution_id)[0] is True

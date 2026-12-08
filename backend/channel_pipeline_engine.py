@@ -727,8 +727,9 @@ class ChannelPipelineEngine:
             client: Dispatcharr API client instance
         """
         self.client = client
-        # Whether this rollback or restore confirmed the Dispatcharr
-        # connection; None until a 404 first asks (bead hjtln.39).
+        # False once this rollback, restore or preview failed its Dispatcharr
+        # connection check; None otherwise. A passed check is never kept
+        # (bead hjtln.39).
         self._revert_connection_ok: Optional[bool] = None
         self._existing_channels = None
         self._existing_groups = None
@@ -1438,7 +1439,8 @@ class ChannelPipelineEngine:
                 execution_id, refusal["error"],
             )
             return refusal
-        # Each rollback checks the connection afresh (bead hjtln.39).
+        # A failed connection check of an earlier run does not carry over
+        # (bead hjtln.39).
         self._revert_connection_ok = None
         try:
             return await self._rollback_execution_claimed(
@@ -1930,7 +1932,8 @@ class ChannelPipelineEngine:
             "number_collisions": [],
             "number_collisions_checked": False,
         }
-        # The preview reads channels too; it checks the connection afresh.
+        # The preview reads channels too; a failed connection check of an
+        # earlier run does not carry over (bead hjtln.39).
         self._revert_connection_ok = None
         session = get_session()
         try:
@@ -1996,9 +1999,9 @@ class ChannelPipelineEngine:
         """True when a one-row read of Dispatcharr's channel list returns a
         channel-list page: an object with a ``results`` list (bead hjtln.39).
 
-        A rollback or restore asks this once, at the first 404 it would
-        otherwise read as a deleted channel or group (beads hjtln.36 and
-        hjtln.39; see :meth:`_revert_connection_confirmed`). A misconfigured
+        A rollback or restore asks this before each 404 it would otherwise
+        read as a deleted channel or group (beads hjtln.36 and hjtln.39; see
+        :meth:`_revert_connection_confirmed`). A misconfigured
         URL or a failing login 404s every request, which must not be read as
         everything having been deleted. A read that raises, or that answers
         200 with anything other than a channel-list page (a proxy's or another
@@ -2026,13 +2029,20 @@ class ChannelPipelineEngine:
     async def _revert_connection_confirmed(self) -> bool:
         """Whether this rollback or restore may trust a 404 (bead hjtln.39).
 
-        Asks :meth:`_dispatcharr_channels_readable` the first time and keeps
-        the answer until the next rollback, restore or preview starts, so one
-        run reads the channel list at most once however many 404s it meets.
+        Asks :meth:`_dispatcharr_channels_readable` each time a 404 is about
+        to be trusted: a connection can break partway through a revert (a
+        proxy that starts answering 404 for every path once its upstream
+        route disappears), so a check that passed earlier says nothing about
+        a later 404. A failed check is kept until the next rollback, restore
+        or preview starts, since treating a 404 as a failure is the safe
+        side; each of them clears it on entry.
         """
-        if self._revert_connection_ok is None:
-            self._revert_connection_ok = await self._dispatcharr_channels_readable()
-        return self._revert_connection_ok
+        if self._revert_connection_ok is False:
+            return False
+        if not await self._dispatcharr_channels_readable():
+            self._revert_connection_ok = False
+            return False
+        return True
 
     async def _is_entity_gone(self, exc: BaseException, entity_type, entity_id) -> bool:
         """True when ``exc`` shows the entity no longer exists: a 404 on its
@@ -2106,8 +2116,6 @@ class ChannelPipelineEngine:
         left out of the payload, so the channel keeps its current one. Each
         entry is ``{"id", "name", "field", "referenceId", "reason"}``.
         """
-        if not await self._revert_connection_confirmed():
-            return payload, []
         reduced = dict(payload)
         dropped: list[dict] = []
 
@@ -2153,6 +2161,10 @@ class ChannelPipelineEngine:
                         "channel %s to check it still exists: %s",
                         epg_id, channel_id, redact_exception(exc),
                     )
+        # Checked after the reads, right before their answer is trusted
+        # (bead hjtln.39): a connection that broke meanwhile drops nothing.
+        if dropped and not await self._revert_connection_confirmed():
+            return payload, []
         return reduced, dropped
 
     @staticmethod
@@ -2197,7 +2209,8 @@ class ChannelPipelineEngine:
                 execution_id, refusal["error"],
             )
             return refusal
-        # Each restore checks the connection afresh (bead hjtln.39).
+        # A failed connection check of an earlier run does not carry over
+        # (bead hjtln.39).
         self._revert_connection_ok = None
         try:
             return await self._restore_snapshot_claimed(execution_id, restored_by=restored_by)
@@ -2250,10 +2263,10 @@ class ChannelPipelineEngine:
           6. A snapshot channel Dispatcharr reports as not found (a 404 on its
              own resource, deleted since the run; the ``channel_deleted`` rule
              of :func:`_permanent_rollback_failure`) has nothing left to
-             restore, once a one-row channel-list read at the first such 404
+             restore, once a one-row channel-list read made for that 404
              shows the connection works (a wrong URL prefix 404s every
-             channel; if the read fails, every 404 in this restore is a
-             failure).
+             channel; once the read fails, every later 404 in this restore
+             is a failure).
              It is listed in ``skipped_channels`` (``reason``
              ``channel_deleted``, ``statusCode`` 404) and does not count as a
              failure, so it neither holds the run open nor keeps it flagged
@@ -2417,11 +2430,11 @@ class ChannelPipelineEngine:
                     # its own resource, the same ``channel_deleted`` rule the
                     # no-snapshot rollback uses) has nothing left to restore,
                     # and no retry can bring it back: report it as skipped,
-                    # so it does not hold the run open (bead hjtln.36). The
-                    # first such 404 is trusted only once a channel-list read
-                    # shows the connection works; a wrong URL prefix 404s
-                    # every channel too. The answer holds for this restore,
-                    # created-entity deletes included (bead hjtln.39).
+                    # so it does not hold the run open (bead hjtln.36). Each
+                    # such 404 is trusted only once a channel-list read shows
+                    # the connection works; a wrong URL prefix 404s every
+                    # channel too. A failed read holds for the rest of this
+                    # restore (bead hjtln.39).
                     permanent = _permanent_rollback_failure(e, channel_id)
                     if (
                         permanent is not None

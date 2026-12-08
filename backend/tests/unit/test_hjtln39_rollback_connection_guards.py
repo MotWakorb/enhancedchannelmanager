@@ -262,8 +262,8 @@ class TestAHealthyConnectionStillTrustsTheEntitysOwn404:
         assert [s["reason"] for s in result["skipped_field_restores"]] == ["channel_deleted"]
         assert _status(db, execution_id) == "rolled_back"
         assert _flag(db, execution_id) == (False, None)
-        # Three 404s, one connection check for the whole rollback.
-        assert len(dispatcharr.list_reads()) == 1
+        # Each 404 is trusted only after a check made for it.
+        assert len(dispatcharr.list_reads()) == 3
 
     @pytest.mark.asyncio
     async def test_the_snapshot_restore_counts_them_too(self, db):
@@ -284,7 +284,7 @@ class TestAHealthyConnectionStillTrustsTheEntitysOwn404:
         assert result["removed_channels"] == 1
         assert result["failed_channels"] == []
         assert [s["id"] for s in result["skipped_channels"]] == [GONE]
-        assert len(dispatcharr.list_reads()) == 1
+        assert len(dispatcharr.list_reads()) == 3
 
     @pytest.mark.asyncio
     async def test_a_rollback_without_a_404_does_not_check(self, db):
@@ -359,6 +359,8 @@ class TestTheConnectionCheckNeedsTheListShape:
         assert result["skipped_channels"] == []
         assert sorted(f["id"] for f in result["failed_channels"]) == [GONE, NEW_CHANNEL]
         assert _flag(db, execution_id)[0] is True
+        # A failed check holds for the rest of the restore: two 404s, one read.
+        assert len(dispatcharr.list_reads()) == 1
 
     @pytest.mark.asyncio
     async def test_an_empty_results_page_confirms_it(self):
@@ -450,3 +452,120 @@ class TestTheOwnUrlRulePerEntityType:
         error = RuntimeError("404")
         error.response = SimpleNamespace(status_code=404)
         assert engine_module._is_entity_not_found(error, "group", 5) is False
+
+
+# ---------------------------------------------------------------------------
+# A passed check is not kept: a connection that breaks mid-revert
+# ---------------------------------------------------------------------------
+
+
+class FlakyListDispatcharr(Dispatcharr):
+    """Answers the channel-list read for the first ``healthy_reads`` reads,
+    then 404s it, as a proxy does once its upstream route disappears."""
+
+    def __init__(self, healthy_reads, **kwargs):
+        super().__init__(**kwargs)
+        self.healthy_reads = healthy_reads
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        if request.method == "GET" and request.url.path == "/api/channels/channels/":
+            self.requests.append(("GET", "/api/channels/channels/"))
+            if len(self.list_reads()) > self.healthy_reads:
+                return httpx.Response(404, text="<html>404 page not found</html>")
+            return httpx.Response(200, json=self.list_body)
+        return super().__call__(request)
+
+
+class TestAConnectionThatBreaksMidRevert:
+
+    @pytest.mark.asyncio
+    async def test_a_later_404_on_the_no_snapshot_rollback_is_not_gone(self, db):
+        # Created entities are deleted newest first: the channel, then the group.
+        execution_id = _record_run(db, created=CREATED)
+        dispatcharr = FlakyListDispatcharr(healthy_reads=1, missing={
+            f"/api/channels/channels/{NEW_CHANNEL}/", f"/api/channels/groups/{NEW_GROUP}/",
+        })
+        client = _real_client(dispatcharr)
+
+        result = await _rollback(client, execution_id)
+
+        assert result["success"] is False
+        assert result["entities_removed"] == 1
+        assert [(e["entityId"], e["reason"]) for e in result["entities_not_reverted"]] == [
+            (NEW_GROUP, "delete_failed"),
+        ]
+        assert _flag(db, execution_id)[0] is True
+        assert _status(db, execution_id) == "completed"
+        assert len(dispatcharr.list_reads()) == 2
+
+    @pytest.mark.asyncio
+    async def test_a_later_404_on_the_snapshot_restore_is_not_skipped(self, db):
+        execution_id = _record_run(db, snapshot_channels=[
+            {"id": GONE, "name": "Gone", "stream_ids": [30]},
+            {"id": 12, "name": "Gone News", "stream_ids": [31]},
+        ])
+        dispatcharr = FlakyListDispatcharr(healthy_reads=1, missing={
+            f"/api/channels/channels/{GONE}/", "/api/channels/channels/12/",
+        })
+        client = _real_client(dispatcharr)
+
+        result = await _rollback(client, execution_id, snapshot=True)
+
+        assert result["success"] is False
+        assert [s["id"] for s in result["skipped_channels"]] == [GONE]
+        assert [f["id"] for f in result["failed_channels"]] == [12]
+        assert _flag(db, execution_id)[0] is True
+        assert _status(db, execution_id) == "completed"
+
+
+# ---------------------------------------------------------------------------
+# A failed check is kept only within one revert or preview
+# ---------------------------------------------------------------------------
+
+
+class TestAFailedCheckDoesNotOutliveItsRun:
+
+    @pytest.mark.asyncio
+    async def test_the_snapshot_restore_asks_again_on_the_retry(self, db):
+        execution_id = _record_run(db, snapshot_channels=[{"id": GONE, "name": "Gone", "stream_ids": [30]}])
+        dispatcharr = Dispatcharr(
+            missing={f"/api/channels/channels/{GONE}/"}, list_status=502,
+            list_body={"detail": "bad gateway"},
+        )
+        client = _real_client(dispatcharr)
+        engine = ChannelPipelineEngine(client)
+        try:
+            first = await engine.restore_snapshot(execution_id)
+            assert first["success"] is False
+            assert [f["id"] for f in first["failed_channels"]] == [GONE]
+
+            dispatcharr.list_status = 200
+            dispatcharr.list_body = {"count": 0, "next": None, "previous": None, "results": []}
+            second = await engine.restore_snapshot(execution_id)
+        finally:
+            await client._client.aclose()
+
+        assert second["success"] is True
+        assert [s["id"] for s in second["skipped_channels"]] == [GONE]
+        assert _status(db, execution_id) == "rolled_back"
+
+    @pytest.mark.asyncio
+    async def test_the_preview_asks_again(self, db):
+        execution_id = _record_run(db, modified=[_field_record(GONE, "Gone")])
+        dispatcharr = Dispatcharr(
+            missing={f"/api/channels/channels/{GONE}/"}, list_status=502,
+            list_body={"detail": "bad gateway"},
+        )
+        client = _real_client(dispatcharr)
+        engine = ChannelPipelineEngine(client)
+        try:
+            first = await engine.preview_rollback(execution_id)
+            dispatcharr.list_status = 200
+            dispatcharr.list_body = {"count": 0, "next": None, "previous": None, "results": []}
+            second = await engine.preview_rollback(execution_id)
+        finally:
+            await client._client.aclose()
+
+        # Under a failed check the 404 is an unread channel, not a deleted one.
+        assert [s["reason"] for s in first["skipped_field_restores"]] == []
+        assert [s["reason"] for s in second["skipped_field_restores"]] == ["channel_deleted"]
