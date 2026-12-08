@@ -3303,7 +3303,7 @@ describe('ChannelPipelineTab', () => {
 
     // Bead hjtln.38: a stream, group or EPG entry deleted since the run is
     // left out of its channel's restore. Named, but not shown as a failure.
-    it('lists references left out because Dispatcharr no longer has them', async () => {
+    it('lists references Dispatcharr no longer has, with what each channel got', async () => {
       await confirmRevertWith({
         success: true,
         removed_channels: 0,
@@ -3318,7 +3318,7 @@ describe('ChannelPipelineTab', () => {
       });
 
       const dropped = screen.getByTestId('revert-dropped-references');
-      expect(within(dropped).getByText(/left out \(no longer in Dispatcharr\)/i)).toBeInTheDocument();
+      expect(within(dropped).getByText(/^no longer in Dispatcharr$/i)).toBeInTheDocument();
       expect(within(dropped).getByText('ESPN HD: stream 30 removed')).toBeInTheDocument();
       expect(within(dropped).getByText('CNN: group 5 kept as current')).toBeInTheDocument();
       expect(within(dropped).getByText('CNN: EPG entry 9 set to none')).toBeInTheDocument();

@@ -2484,7 +2484,7 @@ export function ChannelPipelineTab({ userTimezone = '' }: ChannelPipelineTabProp
                 )}
                 {(revertResult.dropped_references ?? []).length > 0 && (
                   <div className="detail-row">
-                    <span className="detail-label">Left out (no longer in Dispatcharr):</span>
+                    <span className="detail-label">No longer in Dispatcharr:</span>
                     <span data-testid="revert-dropped-count">
                       {(revertResult.dropped_references ?? []).length}
                     </span>
@@ -2533,7 +2533,7 @@ export function ChannelPipelineTab({ userTimezone = '' }: ChannelPipelineTabProp
                   EPG entry set to none). Named, not a failure. */}
               {(revertResult.dropped_references ?? []).length > 0 && (
                 <div className="revert-failed-channels" data-testid="revert-dropped-references">
-                  <h4 className="revert-failed-title">Left out (no longer in Dispatcharr)</h4>
+                  <h4 className="revert-failed-title">No longer in Dispatcharr</h4>
                   <ul className="revert-failed-list">
                     {(revertResult.dropped_references ?? []).map((ref: DroppedReference) => (
                       <li key={`${ref.id}-${ref.field}-${ref.referenceId}`} className="revert-failed-item">

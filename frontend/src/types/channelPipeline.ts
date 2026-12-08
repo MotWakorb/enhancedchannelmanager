@@ -1146,7 +1146,8 @@ export interface DroppedReference {
  * result, NOT a server error. ``skipped_channels`` lists snapshot channels
  * Dispatcharr reports as not found; it is absent from an older server and
  * from responses that are not a snapshot restore. ``dropped_references``
- * likewise lists references left out because Dispatcharr no longer has them.
+ * likewise lists references Dispatcharr no longer has, with what each
+ * channel got instead.
  */
 export interface RestoreSnapshotResponse {
   success: boolean;

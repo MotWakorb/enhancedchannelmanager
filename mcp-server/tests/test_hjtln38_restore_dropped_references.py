@@ -1,5 +1,5 @@
 """enhancedchannelmanager-hjtln.38 — the snapshot restore tool names the
-references it left out because Dispatcharr no longer has them.
+references Dispatcharr no longer has, with what each channel got instead.
 
 The backend now restores a snapshot channel whose stream, channel group or
 EPG entry was deleted since the run without that reference, and reports it
@@ -61,8 +61,8 @@ class TestDroppedReferences:
         })
 
         line = next(line for line in text.splitlines() if "reference(s)" in line)
-        assert line.startswith("3 reference(s) left out")
-        assert "no longer exist in Dispatcharr" in line
+        assert line.startswith("3 reference(s) no longer in Dispatcharr")
+        assert "the rest of each channel was restored" in line
         assert "#3 News: stream 30 removed" in line
         assert "#4 Sports: group 5 kept as current" in line
         assert "#4 Sports: EPG entry 9 set to none" in line

@@ -2272,9 +2272,8 @@ def register(mcp: FastMCP):
                 for d in dropped_refs
             )
             msg += (
-                f"\n{len(dropped_refs)} reference(s) left out because they no "
-                f"longer exist in Dispatcharr (the rest of each channel was "
-                f"restored): {detail}"
+                f"\n{len(dropped_refs)} reference(s) no longer in Dispatcharr "
+                f"(the rest of each channel was restored): {detail}"
             )
         if failed_channels:
             # Partial failure — surface exactly which channels failed and why.
