@@ -161,6 +161,40 @@ class JournalEntry(Base):
         return f"<JournalEntry(id={self.id}, category={self.category}, action={self.action_type}, entity={self.entity_name})>"
 
 
+#: The journal rows the retention purges keep for a run whose rollback is
+#: incomplete or in flight (bead hjtln.35): rows of these action types whose
+#: ``batch_id`` is the execution id. A superset of what each rollback reader
+#: takes: the Channel Pipeline replay reads ``merge_stream`` and
+#: ``remove_stream`` (``ChannelPipelineEngine._JOURNAL_REPLAY_ACTION_TYPES``;
+#: its event_sync coverage check reads ``merge_stream``), and the Event Sync
+#: cleanup rollback (``services.event_sync_cleanup.rollback_batch``) reads the
+#: run's ``event_sync`` rows, which are ``merge_stream`` and ``detach_stream``.
+#: These rows are the only record of the streams a run added or removed.
+ROLLBACK_JOURNAL_ACTION_TYPES = ("merge_stream", "remove_stream", "detach_stream")
+
+
+def journal_purgeable(held_execution_ids):
+    """Predicate for the journal purges: false for the rows a rollback of one
+    of ``held_execution_ids`` reads (bead hjtln.35), true for every other row.
+
+    The purges pass the runs whose rollback is incomplete, and those whose
+    rollback is in flight, so a retry still finds the journal it reverts
+    from. Every other row of those runs ages out as before. ``batch_id`` is
+    nullable, so a row without one is named purgeable explicitly: ``NOT IN``
+    alone would read NULL and keep it.
+    """
+    from sqlalchemy import or_, true
+
+    batch_ids = sorted({str(execution_id) for execution_id in held_execution_ids})
+    if not batch_ids:
+        return true()
+    return or_(
+        JournalEntry.batch_id.is_(None),
+        JournalEntry.batch_id.notin_(batch_ids),
+        JournalEntry.action_type.notin_(ROLLBACK_JOURNAL_ACTION_TYPES),
+    )
+
+
 class BandwidthDaily(Base):
     """
     Daily aggregated bandwidth statistics.

@@ -148,7 +148,9 @@ than once and Dispatcharr refuses one of the run's in-between values, Rollback
 still puts the field back to its value from before the run. A change that
 could not be saved leaves the rollback incomplete, and you can run
 **Rollback** again to retry it. A retry checks for duplicates only the numbers
-it puts back itself.
+it puts back itself. Until the rollback finishes, Database Cleanup keeps what
+the retry needs: the run's saved changes, its pre-run snapshot and the journal
+entries for the streams it added or removed, however old they are.
 
 ### What undoing a pipeline run does not cover
 

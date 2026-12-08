@@ -81,7 +81,7 @@ manual-only task just means nobody has run it yet, not that it's failing.
 | EPG Refresh | Refresh EPG data from configured sources. |
 | M3U Refresh | Refresh M3U playlists from providers. |
 | M3U Change Monitor | Watch M3U playlists for external changes. |
-| Database Cleanup | Clean up old probe history, task execution history, and journal entries. |
+| Database Cleanup | Clean up old probe history, task execution history, and journal entries. The journal entries a Channel Pipeline rollback retry needs are kept until that rollback finishes. |
 | Stream Probe | Probe streams to collect metadata (resolution, bitrate, codecs). See [Maintenance](maintenance.md) for the probing settings themselves. |
 | M3U Change Digest | Send the email/Discord digest configured on [M3U Change Digest](m3u-digest.md). |
 | Popularity Calculation | Calculate channel popularity rankings from watch history. |
