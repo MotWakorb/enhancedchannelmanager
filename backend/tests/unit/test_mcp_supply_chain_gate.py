@@ -310,6 +310,31 @@ def test_policy_enforces_fixed_mcp_libuuid_package_floor(tmp_path, replacement):
     assert any("libuuid package floor" in failure for failure in failures), failures
 
 
+@pytest.mark.parametrize(
+    "replacement",
+    ["", "'sqlite-libs>=3.53.4-r0'", "'sqlite-libs>=3.54.0-r0'", "sqlite-libs"],
+)
+def test_policy_enforces_fixed_mcp_sqlite_libs_package_floor(tmp_path, replacement):
+    # Alpine v3.24 sqlite-libs 3.54.1-r0 fixes CVE-2026-119373, CVE-2026-119374
+    # and CVE-2026-119379; a stale 3.53.4-r0 layer failed both MCP Trivy scans.
+    gate = _load_gate()
+    _copy_policy_files(gate, tmp_path)
+    dockerfile = tmp_path / "mcp-server/Dockerfile"
+    contents = dockerfile.read_text(encoding="utf-8")
+    required = "'sqlite-libs>=3.54.1-r0'"
+    assert required in contents
+    assert gate.check_repository(tmp_path) == []
+    dockerfile.write_text(
+        f"# Retain reviewed floor {required}\n"
+        + contents.replace(required, replacement, 1),
+        encoding="utf-8",
+    )
+
+    failures = gate.check_repository(tmp_path)
+
+    assert any("sqlite-libs package floor" in failure for failure in failures), failures
+
+
 def test_policy_rejects_a_different_digest_pinned_mcp_base(tmp_path):
     gate = _load_gate()
     _copy_policy_files(gate, tmp_path)
