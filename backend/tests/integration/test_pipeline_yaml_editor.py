@@ -14,6 +14,7 @@ from sqlalchemy import create_engine, event, text
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
+import channel_pipeline_engine
 import database
 from auth import RequireAdminIfEnabled
 from models import ChannelPipelineRule
@@ -250,8 +251,11 @@ def test_mid_transaction_failure_rolls_back_all_changes(editor):
 
 
 def test_actual_stats_completion_cannot_overwrite_or_resurrect(editor, monkeypatch):
+    # channel_pipeline_engine is imported at module top, not here: the editor
+    # fixture has already patched database.get_session, so a first import
+    # here would bind the fixture's sessionmaker as the module's get_session
+    # for the rest of the session (bead wf6dq.17).
     from channel_pipeline_engine import ChannelPipelineEngine
-    import channel_pipeline_engine
 
     client, sessions, _, _ = editor
     monkeypatch.setattr(channel_pipeline_engine, "get_session", sessions)
@@ -444,7 +448,6 @@ def test_busy_existing_writer_rejects_without_losing_draft_revision(editor, monk
 
 @pytest.mark.parametrize("orphan_action,managed", [("none", "[88]"), ("delete", None), ("delete", "[88]")])
 def test_actual_reconciliation_completion_cannot_undo_save(editor, monkeypatch, orphan_action, managed):
-    import channel_pipeline_engine
     from channel_pipeline_engine import ChannelPipelineEngine
 
     client, sessions, _, _ = editor

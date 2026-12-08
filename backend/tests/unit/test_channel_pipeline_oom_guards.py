@@ -24,6 +24,13 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+# Imported now, with the real database.get_session: tests here patch
+# database.get_session and then construct ChannelPipelineTask, whose
+# ``from task_engine import ...`` would otherwise import task_engine for the
+# first time under that patch and keep the stand-in as its get_session for
+# the rest of the session (bead wf6dq.17).
+import task_engine  # noqa: F401
+
 from channel_pipeline_engine import ChannelPipelineEngine, BoundedExecutionLog
 
 

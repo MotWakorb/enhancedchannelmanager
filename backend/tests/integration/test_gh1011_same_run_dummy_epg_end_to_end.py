@@ -31,6 +31,13 @@ import pytest
 from sqlalchemy.orm import sessionmaker
 
 import channel_pipeline_engine as engine_module
+# Imported now, with the real database.get_session: run_patches() patches
+# database.get_session before patching names in these two modules, and a
+# patch target is imported when the patch starts. Imported for the first time
+# under that patch, each would keep the stand-in as its own get_session for
+# the rest of the session (bead wf6dq.17).
+import selected_pipeline_rules  # noqa: F401
+import tasks.dummy_epg_refresh  # noqa: F401
 from channel_pipeline_engine import ChannelPipelineEngine
 from models import ChannelPipelineExecution, ChannelPipelineRule, DummyEPGProfile
 

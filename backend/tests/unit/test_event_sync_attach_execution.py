@@ -38,6 +38,12 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 import database
+# Imported now, with the real database.get_session: the unattended-run
+# tests patch database.get_session and then reach ``from task_engine import
+# ...`` in tasks.channel_pipeline. Imported for the first time under that
+# patch, task_engine would keep the stand-in for the rest of the session
+# (bead wf6dq.17).
+import task_engine  # noqa: F401
 from channel_pipeline_engine import ChannelPipelineEngine
 from channel_pipeline_executor import ActionExecutor, ExecutionContext
 from config import DispatcharrSettings

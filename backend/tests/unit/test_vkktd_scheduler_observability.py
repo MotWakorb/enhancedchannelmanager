@@ -23,6 +23,14 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from sqlalchemy.orm import sessionmaker
 
+# Imported now, with the real database.get_session: the ChannelPipelineTask
+# test patches database.get_session and then reaches the lazy
+# ``from channel_pipeline_engine import ...`` and ``from task_engine import
+# ...`` in tasks.channel_pipeline. Imported for the first time under that
+# patch, either module would keep the stand-in for the rest of the session
+# (bead wf6dq.17).
+import channel_pipeline_engine  # noqa: F401
+import task_engine  # noqa: F401
 import log_throttle
 from models import ScheduledTask, TaskSchedule
 from task_scheduler import ScheduleConfig, ScheduleType, TaskScheduler, TaskResult

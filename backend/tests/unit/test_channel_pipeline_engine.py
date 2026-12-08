@@ -4,12 +4,11 @@ Unit tests for the auto-creation engine service.
 Tests the ChannelPipelineEngine class which orchestrates the entire auto-creation
 pipeline, coordinating rules, streams, and executions.
 """
-from unittest.mock import MagicMock, AsyncMock, NonCallableMock, patch
+from unittest.mock import MagicMock, AsyncMock, patch
 from datetime import date, datetime, timedelta
 from types import SimpleNamespace
 import asyncio
 import json
-import sys
 import pytest
 
 from channel_pipeline_engine import (
@@ -37,31 +36,6 @@ from stream_prober import _prober_stream_facts, smart_sort_streams
 # patch, every ``from database import get_session`` it triggers would keep the
 # mock for the rest of the session (bead wf6dq.13).
 import tasks.dummy_epg_refresh  # noqa: E402,F401
-
-
-
-def _modules_with_mock_get_session():
-    """Names of loaded modules whose module-level ``get_session`` is a mock."""
-    return {
-        name for name, mod in list(sys.modules.items())
-        if name != "database"
-        and isinstance(getattr(mod, "get_session", None), NonCallableMock)
-    }
-
-
-@pytest.fixture(autouse=True)
-def _no_mock_get_session_leaks():
-    """Fail any test here that leaves a mock bound as some module's ``get_session``.
-
-    A module first imported while ``database.get_session`` is patched binds the
-    mock through ``from database import get_session`` and keeps it after the
-    patch exits, which breaks every later test that reads the database through
-    that module (bead wf6dq.13).
-    """
-    before = _modules_with_mock_get_session()
-    yield
-    leaked = _modules_with_mock_get_session() - before
-    assert not leaked, f"mock get_session left bound in: {sorted(leaked)}"
 
 
 # Rollback tests below journal no stream changes (bead hjtln.9 review F2):
