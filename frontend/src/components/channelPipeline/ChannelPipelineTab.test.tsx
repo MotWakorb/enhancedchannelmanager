@@ -3221,6 +3221,84 @@ describe('ChannelPipelineTab', () => {
         expect(screen.getByTestId('revert-failed-count').textContent).toBe('2');
       });
     });
+
+    // Bead hjtln.36: a snapshot channel deleted since the run is skipped, not
+    // failed. It is named, but the result is not shown as a failure.
+    const confirmRevertWith = async (body: Record<string, unknown>) => {
+      const user = userEvent.setup();
+      server.use(
+        http.post('/api/channel-pipeline/executions/:id/restore-snapshot', () =>
+          HttpResponse.json(body),
+        ),
+      );
+      mockDataStore.channelPipelineExecutions.push(
+        createMockChannelPipelineExecution({ status: 'completed', mode: 'execute', has_snapshot: true })
+      );
+      renderWithProviders(<ChannelPipelineTab />);
+      await waitFor(() => {
+        expect(screen.getByRole('button', { name: /undo this run/i })).toBeInTheDocument();
+      });
+      await user.click(screen.getByRole('button', { name: /undo this run/i }));
+      await waitFor(() => screen.getByTestId('revert-confirm-btn'));
+      await user.click(screen.getByTestId('revert-confirm-btn'));
+      await waitFor(() => screen.getByTestId('revert-result-stats'));
+    };
+
+    it('lists a channel deleted since the run as skipped, not as a failure', async () => {
+      await confirmRevertWith({
+        success: true,
+        removed_channels: 0,
+        restored_channels: 4,
+        skipped_channels: [
+          { id: 101, name: 'ESPN HD', reason: 'channel_deleted', statusCode: 404 },
+        ],
+        failed_channels: [],
+      });
+
+      const skipped = screen.getByTestId('revert-skipped-channels');
+      expect(within(skipped).getByText(/skipped \(deleted since the run\)/i)).toBeInTheDocument();
+      expect(within(skipped).getByText('ESPN HD')).toBeInTheDocument();
+      expect(screen.getByTestId('revert-skipped-count').textContent).toBe('1');
+      expect(screen.queryByTestId('revert-partial-failure')).not.toBeInTheDocument();
+      expect(screen.queryByTestId('revert-failed-channels')).not.toBeInTheDocument();
+      expect(screen.queryByTestId('revert-failed-count')).not.toBeInTheDocument();
+    });
+
+    it('keeps a deleted channel and a failed channel in separate lists', async () => {
+      await confirmRevertWith({
+        success: false,
+        removed_channels: 0,
+        restored_channels: 2,
+        skipped_channels: [
+          { id: 101, name: 'ESPN HD', reason: 'channel_deleted', statusCode: 404 },
+        ],
+        failed_channels: [
+          { id: 102, name: 'CNN', error: 'Dispatcharr returned an error (HTTP 503).' },
+        ],
+      });
+
+      const failed = screen.getByTestId('revert-failed-channels');
+      const skipped = screen.getByTestId('revert-skipped-channels');
+      expect(within(failed).getByText('CNN')).toBeInTheDocument();
+      expect(within(failed).queryByText('ESPN HD')).not.toBeInTheDocument();
+      expect(within(skipped).getByText('ESPN HD')).toBeInTheDocument();
+      expect(within(skipped).queryByText('CNN')).not.toBeInTheDocument();
+      expect(screen.getByTestId('revert-partial-failure')).toHaveTextContent(/1 failure\b/);
+      expect(screen.getByTestId('revert-failed-count').textContent).toBe('1');
+      expect(screen.getByTestId('revert-skipped-count').textContent).toBe('1');
+    });
+
+    it('renders a response without skipped_channels from an older server', async () => {
+      await confirmRevertWith({
+        success: true,
+        removed_channels: 1,
+        restored_channels: 3,
+        failed_channels: [],
+      });
+
+      expect(screen.getByTestId('revert-restored-count').textContent).toBe('3');
+      expect(screen.queryByTestId('revert-skipped-channels')).not.toBeInTheDocument();
+    });
   });
 
   describe('import/export', () => {

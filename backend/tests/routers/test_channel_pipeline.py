@@ -3131,6 +3131,44 @@ class TestRestoreSnapshot:
         assert len(data["failed_channels"]) == 1
         assert data["failed_channels"][0]["id"] == 11
 
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(("path", "prefix"), [
+        ("restore-snapshot", "Restored snapshot for 'Sports Rule'"),
+        ("rollback", "Rolled back 'Sports Rule' via snapshot restore"),
+    ])
+    async def test_a_channel_deleted_since_the_run_is_returned_and_journaled_as_skipped(
+        self, async_client, path, prefix,
+    ):
+        """Bead hjtln.36: a snapshot channel deleted since the run is listed
+        in ``skipped_channels`` and named in the journal line, on a restore
+        that otherwise succeeded."""
+        skipped = [{"id": 11, "name": "GONE", "reason": "channel_deleted", "statusCode": 404}]
+        mock_engine = AsyncMock()
+        engine_result = {
+            "success": True,
+            "execution_id": 1,
+            "rule_name": "Sports Rule",
+            "removed_channels": 1,
+            "restored_channels": 4,
+            "skipped_channels": skipped,
+            "failed_channels": [],
+        }
+        mock_engine.restore_snapshot.return_value = engine_result
+        mock_engine.rollback_execution.return_value = engine_result
+        with patch("channel_pipeline_engine.get_channel_pipeline_engine", return_value=mock_engine), \
+             patch("routers.channel_pipeline.journal") as mock_journal:
+            response = await async_client.post(
+                f"/api/auto-creation/executions/1/{path}?confirm=true"
+            )
+        assert response.status_code == 200
+        data = response.json()
+        assert data["success"] is True
+        assert data["skipped_channels"] == skipped
+        assert mock_journal.log_entry.call_args.kwargs["description"] == (
+            f"{prefix}: removed 1 created channel(s), restored 4 channel(s), "
+            f"skipped 1 deleted since the run"
+        )
+
 
 class TestExportYAML:
     """Tests for GET /api/auto-creation/export/yaml."""

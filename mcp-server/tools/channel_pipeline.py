@@ -2128,9 +2128,11 @@ def register(mcp: FastMCP):
           - confirm=False (default) → NOTHING is restored. The tool returns the
             warning (including how many channels would be overwritten, when the
             snapshot was taken) and tells you to re-invoke with confirm=true.
-          - confirm=true → the restore runs. Partial failures (a channel deleted
-            since the run, a stream id that no longer resolves) are SURFACED
-            per-channel — never a silent partial success.
+          - confirm=true → the restore runs. Partial failures (a stream id that
+            no longer resolves, a failed write) are SURFACED per-channel —
+            never a silent partial success. A channel deleted since the run
+            has nothing left to restore: it is listed as skipped, not failed,
+            and does not keep the run open.
 
         Args:
             execution_id: The execution whose pre-run snapshot to restore.
@@ -2236,6 +2238,19 @@ def register(mcp: FastMCP):
             f"{restored} channel(s) restored to their pre-run state, "
             f"{removed} run-created channel(s) deleted."
         )
+        # Bead hjtln.36: a snapshot channel deleted since the run has nothing
+        # left to restore. It is not a failure and does not hold the run
+        # open, but it is named so nobody expects it back.
+        skipped_channels = result.get("skipped_channels") or []
+        if skipped_channels:
+            detail = "; ".join(
+                f"#{sc.get('id', '?')} {sc.get('name', '')}".strip()
+                for sc in skipped_channels
+            )
+            msg += (
+                f"\n{len(skipped_channels)} channel(s) skipped because they were "
+                f"deleted since the run (nothing left to restore): {detail}"
+            )
         if failed_channels:
             # Partial failure — surface exactly which channels failed and why.
             detail = "; ".join(

@@ -1990,14 +1990,23 @@ class ChannelPipelineEngine:
              delete 404 counts as done in ``_rollback_created_entity``) and
              re-writes the same stream-sets.
           5. Partial failures are COLLECTED and SURFACED, never silent and
-             never fatal mid-run: a snapshot channel that 404s in Dispatcharr
-             (deleted since the run) or a metadata/stream write that fails is
+             never fatal mid-run: a metadata/stream write that fails is
              recorded in ``failed_channels`` and the loop CONTINUES. The result
              reports ``restored_channels`` / ``removed_channels`` counts plus
              the per-item ``failed_channels`` list. ``success`` is True only
              when nothing failed; a run that failed on some items returns
              ``success=False`` (success-with-warnings) carrying the failures —
-             NEVER a blanket success that hides them.
+             NEVER a blanket success that hides them, and the run stays open
+             for a retry.
+          6. A snapshot channel Dispatcharr answers 404 for (deleted since the
+             run; the ``channel_deleted`` rule of
+             :func:`_permanent_rollback_failure`) has nothing left to restore.
+             It is listed in ``skipped_channels`` (``reason``
+             ``channel_deleted``, ``statusCode`` 404) and does not count as a
+             failure, so it neither holds the run open nor keeps it flagged
+             ``rollback_incomplete`` (bead hjtln.36). A timeout, a conflict,
+             a rate limit, a 5xx, a network error or a refused write is still
+             a failure.
 
         Args:
             execution_id: ID of the execution whose pre-run state to restore.
@@ -2007,6 +2016,7 @@ class ChannelPipelineEngine:
             On no-snapshot / guard failure: ``{"success": False, "error": ...,
             "no_snapshot": bool}``. On a restore attempt: ``{"success": bool,
             "execution_id", "rule_name", "removed_channels", "restored_channels",
+            "skipped_channels": [{"id", "name", "reason", "statusCode"}],
             "failed_channels": [{"id", "name", "error"}]}``.
         """
         session = get_session()
@@ -2097,6 +2107,7 @@ class ChannelPipelineEngine:
             # --- Step 3-5: full-replace each snapshot channel -----------------
             channels = snapshot.get_channels_data().get("channels", [])
             restored_channels = 0
+            skipped_channels: list[dict] = []
 
             for ch in channels:
                 channel_id = ch.get("id")
@@ -2135,9 +2146,28 @@ class ChannelPipelineEngine:
                     await self.client.update_channel(channel_id, payload)
                     restored_channels += 1
                 except Exception as e:
-                    # Collect-and-continue: a deleted channel (404), a
-                    # vanished referenced stream id (IDs-only can't recreate a
-                    # deleted stream — ADR-010 negative consequence #2), or any
+                    # A channel Dispatcharr confirms is gone (HTTP 404, the
+                    # same ``channel_deleted`` rule the no-snapshot rollback
+                    # uses) has nothing left to restore, and no retry can
+                    # bring it back: report it as skipped, so it does not
+                    # hold the run open (bead hjtln.36).
+                    permanent = _permanent_rollback_failure(e)
+                    if permanent is not None and permanent[0] == "channel_deleted":
+                        skipped_channels.append({
+                            "id": channel_id,
+                            "name": channel_name,
+                            "reason": "channel_deleted",
+                            "statusCode": permanent[1],
+                        })
+                        logger.info(
+                            "[AUTO-CREATE-ENGINE] Skipped restoring channel %s: "
+                            "it was deleted after the run",
+                            channel_id,
+                        )
+                        continue
+                    # Collect-and-continue: a vanished referenced stream id
+                    # (IDs-only can't recreate a deleted stream — ADR-010
+                    # negative consequence #2), a timeout, a 5xx or any other
                     # write error is recorded and the loop proceeds. NEVER
                     # abort on the first failure; NEVER report blanket success.
                     failed_channels.append({
@@ -2160,9 +2190,10 @@ class ChannelPipelineEngine:
                 execution.status = "rolled_back"
                 execution.rolled_back_at = datetime.utcnow()
                 execution.rolled_back_by = restored_by
-            # Bead hjtln.19: every failed_channels entry holds this path open
-            # (a channel deleted since the run included, per its contract),
+            # Bead hjtln.19: every failed_channels entry holds this path open,
             # so any of them leaves the run flagged until a restore finishes.
+            # A channel deleted since the run is in skipped_channels instead
+            # and never holds it open (bead hjtln.36).
             self._record_rollback_outcome(
                 execution, bool(failed_channels), failed_channels=failed_channels,
             )
@@ -2171,9 +2202,9 @@ class ChannelPipelineEngine:
             logger.info(
                 "[AUTO-CREATE-ENGINE] Restore complete for execution %s: "
                 "%s created channel(s) removed, %s channel(s) restored, "
-                "%s failed",
+                "%s skipped (deleted since the run), %s failed",
                 execution_id, removed_channels, restored_channels,
-                len(failed_channels),
+                len(skipped_channels), len(failed_channels),
             )
 
             return {
@@ -2184,6 +2215,7 @@ class ChannelPipelineEngine:
                 "rule_name": execution.rule_name or f"Execution {execution_id}",
                 "removed_channels": removed_channels,
                 "restored_channels": restored_channels,
+                "skipped_channels": skipped_channels,
                 "failed_channels": failed_channels,
             }
 
