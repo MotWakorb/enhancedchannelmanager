@@ -310,6 +310,10 @@ async def test_no_double_fire_when_already_running():
     """The engine's "already running" guard prevents an overlapping tick from
     starting a second auto_creation run while one is in flight."""
     from task_engine import TaskEngine
+    # Importing the module runs its @register_task decorator, which is what puts
+    # "auto_creation" in the registry. Without it this test only passed when an
+    # earlier test in the file had already imported the module.
+    import tasks.channel_pipeline  # noqa: F401
 
     engine = TaskEngine()
     # Simulate a run already in flight for the auto_creation task.
