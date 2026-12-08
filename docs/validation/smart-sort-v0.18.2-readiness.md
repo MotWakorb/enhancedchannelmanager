@@ -21,6 +21,24 @@ v0.18.2. It does not record or imply manual verification.
 | Cached-client settings writes | Omitting `stream_sort_strategy` preserves the stored strategy; omitting `stream_sort_point_rules` preserves stored rules. Explicit `null` is rejected with an actionable `422`, while an explicit empty rule list clears the rules. | `backend/tests/routers/test_smart_sort_point_settings.py::test_omitted_stream_sort_strategy_preserves_stored_value`; `backend/tests/routers/test_smart_sort_point_settings.py::test_omitted_stream_sort_point_rules_preserves_stored_value`; `backend/tests/routers/test_smart_sort_point_settings.py::test_explicit_null_smart_sort_setting_returns_actionable_422`; `backend/tests/routers/test_smart_sort_point_settings.py::test_explicit_empty_point_rules_are_valid` |
 | Settings persistence and mode switching | Points rules persist through real settings GET/POST and reload. Priority settings and Points rules survive Priority/Points round trips, and the resulting real compute-sort order is rendered by manual sorting. | `e2e/smart-sort-points.spec.ts`; `frontend/src/components/settings/SmartSortPointsStrategy.test.tsx` tests `defaults omitted strategy settings to the unchanged Priority editor` and `adds, edits, deletes, reorders, saves, and reloads rules without changing rule contents` |
 
+**Note on the Legacy Priority mode row.** This record is evidence for candidate
+`d890fd283996ad1929e93b792ca48c9d0efbeb94` and predates builds 0.18.2-0147 and
+0.18.2-0178, so it is left as recorded. The test it cites for ascending-ID final
+ties, `test_priority_mode_final_ties_use_ascending_stream_id`, no longer exists:
+build 0.18.2-0147 renamed it to `test_priority_mode_final_ties_keep_current_order`
+and changed the default so that tied streams keep the channel's current order.
+Build 0.18.2-0178 then added the `stream_sort_tie_order` setting, with
+`current_order` (the default) and `stream_id`. Today:
+
+- Ascending stream ID ties, `stream_id` mode:
+  `backend/tests/unit/test_smart_sort_tie_order_setting.py::test_priority_ties_follow_the_tie_order`,
+  `::test_points_ties_follow_the_tie_order`, `::test_stream_id_mode_orders_health_bucket_ties_by_id`
+  and `::test_stream_id_mode_reproduces_the_pre_0147_order_exactly`.
+- Current-order ties, the default:
+  `backend/tests/unit/test_smart_sort_evaluator.py::test_priority_mode_final_ties_keep_current_order`
+  and `backend/tests/unit/test_smart_sort_tie_current_order.py::test_priority_ties_keep_input_order`
+  and `::test_points_ties_keep_input_order`.
+
 ## Browser E2E evidence
 
 The exact-build Chromium run used temporary settings and database state on

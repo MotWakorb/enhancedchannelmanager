@@ -8775,6 +8775,11 @@ class ChannelPipelineEngine:
     #: Rows per journal page when reading a run's stream journal.
     _JOURNAL_PAGE_SIZE = 1000
 
+    #: The journal action types :meth:`_journal_stream_changes` replays. The
+    #: retention purges hold a superset (``models.ROLLBACK_JOURNAL_ACTION_TYPES``)
+    #: while the run's rollback is incomplete or in flight (bead hjtln.35).
+    _JOURNAL_REPLAY_ACTION_TYPES = ("merge_stream", "remove_stream")
+
     def _read_journal_batch(self, execution_id: int, action_type: str) -> Optional[list]:
         """Every ``action_type`` journal row of the run, or None (review F1).
 
@@ -8844,7 +8849,7 @@ class ChannelPipelineEngine:
         ordered list it was removed from}}}}``.
         """
         rows: list = []
-        for action_type in ("merge_stream", "remove_stream"):
+        for action_type in self._JOURNAL_REPLAY_ACTION_TYPES:
             entries = self._read_journal_batch(execution_id, action_type)
             if entries is None:
                 return None

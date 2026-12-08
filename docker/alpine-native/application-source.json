@@ -687,7 +687,7 @@
     {
       "executable": false,
       "path": "backend/channel_pipeline_engine.py",
-      "sha256": "55694d9972717d82956264f46f94c981e5ad2b38fad2cbc3c32814a49d6295ac",
+      "sha256": "58179bf90f514e5f208aa5b035ee01658dde239b11dd6ab94ff0e6c00d51de41",
       "type": "file"
     },
     {
@@ -831,7 +831,7 @@
     {
       "executable": false,
       "path": "backend/database.py",
-      "sha256": "e68982a0c0ebe6f13d9572b53bf199b72d2dd73a6a3d360ab3137e068613c5e8",
+      "sha256": "37e79ab111f8d9952b0a1b8cf3c8b84e72bf2a7507dc48f6eb033a68f5095ecc",
       "type": "file"
     },
     {
@@ -1056,7 +1056,7 @@
     {
       "executable": false,
       "path": "backend/journal.py",
-      "sha256": "66549b01e2dea78cfff496b2ad835a32e84963ceacabdb7f245b147102284442",
+      "sha256": "93f8e126d5d059003657f5e286d6a4d85234dc7438207a2d3b7242887afdedad",
       "type": "file"
     },
     {
@@ -1098,7 +1098,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "98b80ffb579ad73213378336ee0e428527856f89a7eb3dae33fc37b5e6cb2623",
+      "sha256": "f5089baaf3dc1818be8f0c505072cab4ddcb64a0975a413b086432d56e220a73",
       "type": "file"
     },
     {
@@ -1122,7 +1122,7 @@
     {
       "executable": false,
       "path": "backend/models.py",
-      "sha256": "c7d0cae4e3a7d58725f9ea2e23448c05191f062563999763c96143bda7b0b31d",
+      "sha256": "f5cef0b2804988c9a5b938392887beedc9c3c40db9588f62270b914039752dfb",
       "type": "file"
     },
     {
@@ -1254,7 +1254,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "b77dfff40edfedf48ace36d7a26af12bfdb67130da69b42f4baa7f5319547ed0",
+      "sha256": "8f0be2a29ba5cab2ff9adba36143d662dbf5d4f8ae36da1108e70c2b1eff5f1e",
       "type": "file"
     },
     {
@@ -1710,7 +1710,7 @@
     {
       "executable": false,
       "path": "backend/tasks/cleanup.py",
-      "sha256": "468046a1a50c8412db1e8e37dfe54ea7ef55105654b1c6849491054d73584cc3",
+      "sha256": "1dca690bc7d4e5187d8b13a5c0ea7081c5736be2e2db0bc2ef7adc62f1de9892",
       "type": "file"
     },
     {
@@ -1968,7 +1968,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "3e1b8807858e7998d0f3aa0c2d3f9482ceee9145051f86d21cdb857fcb44e330",
+      "sha256": "d04d75dd8dabf4762547dd41c42846df45728866ef9a0b9e61a45d65eb550fee",
       "type": "file"
     },
     {
@@ -4578,13 +4578,13 @@
     {
       "executable": false,
       "path": "frontend/src/components/settings/DigestGroupPicker.test.tsx",
-      "sha256": "d9c6c618d7d729f73240636e1ea81beb52fcda0370e9239f1680e38c13b69d58",
+      "sha256": "e1712d6f1585f425a3354e64c0d22960b959ba3f10de571e01d9ab4e39f4bf20",
       "type": "file"
     },
     {
       "executable": false,
       "path": "frontend/src/components/settings/DigestGroupPickerModal.tsx",
-      "sha256": "b7b9ce2134d67dced209f38f2a28abb1d5fe14508da5a0fbdacf671a8edf422e",
+      "sha256": "95efc5b919e8464e35325f484a201e70d93ee7ca0464f274cdf00f088e3b8d02",
       "type": "file"
     },
     {
@@ -10298,5 +10298,29 @@
     "previous_manifest_sha256": "ae8ae7d7dc695564500be672ba06944d629b2ce3fa90b73f81622efc922a1709",
     "scope": "Every backend test now fails if it leaves a module holding a stand-in get_session; one backend test no longer depends on test order; every docker/setup-buildx-action step pins its BuildKit daemon image by version and digest. Only the version touchpoints change in the inventoried application source. No files are added or removed. Changed files are listed explicitly; backend/tests is not inventoried. The image build fetches sqlite 3.54.1's original sources from Alpine's edge distfiles while the v3.24 distfiles mirror lacks them.",
     "version": "0.18.2-0182"
+  },
+  "focus_journal_retention_update": {
+    "added_files": [],
+    "base_commit": "f9f0f7c4a1bc264e1e6e4c06a50be0c01b79b62a",
+    "beads": [
+      "enhancedchannelmanager-hjtln.35",
+      "enhancedchannelmanager-wf6dq.21",
+      "enhancedchannelmanager-cjrze"
+    ],
+    "changed_files": {
+      "backend/channel_pipeline_engine.py": "55694d9972717d82956264f46f94c981e5ad2b38fad2cbc3c32814a49d6295ac",
+      "backend/database.py": "e68982a0c0ebe6f13d9572b53bf199b72d2dd73a6a3d360ab3137e068613c5e8",
+      "backend/journal.py": "66549b01e2dea78cfff496b2ad835a32e84963ceacabdb7f245b147102284442",
+      "backend/main.py": "98b80ffb579ad73213378336ee0e428527856f89a7eb3dae33fc37b5e6cb2623",
+      "backend/models.py": "c7d0cae4e3a7d58725f9ea2e23448c05191f062563999763c96143bda7b0b31d",
+      "backend/routers/backup.py": "b77dfff40edfedf48ace36d7a26af12bfdb67130da69b42f4baa7f5319547ed0",
+      "backend/tasks/cleanup.py": "468046a1a50c8412db1e8e37dfe54ea7ef55105654b1c6849491054d73584cc3",
+      "frontend/package.json": "3e1b8807858e7998d0f3aa0c2d3f9482ceee9145051f86d21cdb857fcb44e330",
+      "frontend/src/components/settings/DigestGroupPicker.test.tsx": "d9c6c618d7d729f73240636e1ea81beb52fcda0370e9239f1680e38c13b69d58",
+      "frontend/src/components/settings/DigestGroupPickerModal.tsx": "b7b9ce2134d67dced209f38f2a28abb1d5fe14508da5a0fbdacf671a8edf422e"
+    },
+    "previous_manifest_sha256": "b578fe651a3ceaf82d9db2141620baaa3cef93c507f6c3431dbc45b3710863c5",
+    "scope": "A Channel Pipeline rollback that did not finish keeps the journal rows its retry needs past the retention window, in the cleanup task, the startup purge and the manual purge; the digest group picker moves focus to the first new row when Retry follows a failed Load more; a documentation note is added under docs/validation. Besides the version touchpoints, the inventoried application source changes in 5 backend files and 2 frontend files. No files are added or removed. Changed files are listed explicitly; backend/tests is not inventoried.",
+    "version": "0.18.2-0183"
   }
 }

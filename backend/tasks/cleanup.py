@@ -20,6 +20,7 @@ from typing import Optional
 from sqlalchemy import inspect, select, text, update
 
 from database import get_session
+from journal import rollback_held_execution_ids
 from log_utils import redact_exception, stored_exception_text
 from models import (
     ChannelPipelineExecution,
@@ -31,6 +32,7 @@ from models import (
     StreamStats,
     TaskExecution,
     UniqueClientConnection,
+    journal_purgeable,
 )
 from task_scheduler import TaskScheduler, TaskResult, ScheduleConfig, ScheduleType
 from task_registry import register_task
@@ -51,7 +53,9 @@ class CleanupTask(TaskScheduler):
     Configuration options (stored in task config JSON):
     - probe_history_days: Keep probe history for this many days (default: 30)
     - task_history_days: Keep task execution history for this many days (default: 30)
-    - journal_days: Keep journal entries for this many days (default: 90)
+    - journal_days: Keep journal entries for this many days (default: 90).
+      A Channel Pipeline run whose rollback is incomplete keeps the journal
+      rows its retry reads until the rollback completes (bead hjtln.35).
     - auto_creation_blob_days: NULL out ChannelPipelineExecution BLOB columns
       older than this many days (default: 30) — see bd-ia28g
     - health_checks_days: Delete health_checks rows older than this many days
@@ -284,8 +288,17 @@ class CleanupTask(TaskScheduler):
                 journal_cutoff = datetime.utcnow() - timedelta(days=self.journal_days)
 
                 try:
+                    # Bead hjtln.35: keep the journal rows a rollback retry
+                    # reads (models.ROLLBACK_JOURNAL_ACTION_TYPES) for a
+                    # run whose rollback is incomplete, and, as for its
+                    # saved changes (hjtln.19 review F3), for a run whose
+                    # rollback is in flight in this process and not flagged
+                    # yet. The ids are read with no await before the delete,
+                    # so no rollback can claim a run in between. Once the
+                    # flag is cleared the next pass takes them.
                     result = session.query(JournalEntry).filter(
                         JournalEntry.timestamp < journal_cutoff,
+                        journal_purgeable(rollback_held_execution_ids(session)),
                     ).delete(synchronize_session=False)
                     deleted_counts["journal_entries"] = result
                     session.commit()

@@ -464,7 +464,67 @@ TEST_HYGIENE_UNDO_CACHE_REMOVED_FILES = frozenset(
 )
 
 
+FOCUS_JOURNAL_RETENTION_CHANGED_FILES = frozenset(
+    {
+        *VERSION_TOUCHPOINTS,
+        "backend/channel_pipeline_engine.py",
+        "backend/database.py",
+        "backend/journal.py",
+        "backend/models.py",
+        "backend/tasks/cleanup.py",
+        "frontend/src/components/settings/DigestGroupPicker.test.tsx",
+        "frontend/src/components/settings/DigestGroupPickerModal.tsx",
+    }
+)
+
+
+def _before_focus_journal_retention(manifest):
+    key = "focus_journal_retention_update"
+    update = manifest[key]
+    assert update["base_commit"] == "f9f0f7c4a1bc264e1e6e4c06a50be0c01b79b62a"
+    assert update["beads"] == [
+        "enhancedchannelmanager-hjtln.35",
+        "enhancedchannelmanager-wf6dq.21",
+        "enhancedchannelmanager-cjrze",
+    ]
+    assert update["version"] == "0.18.2-0183"
+    assert update["previous_manifest_sha256"] == (
+        "b578fe651a3ceaf82d9db2141620baaa3cef93c507f6c3431dbc45b3710863c5"
+    )
+    assert set(update["added_files"]) == set()
+    assert set(update["changed_files"]) == FOCUS_JOURNAL_RETENTION_CHANGED_FILES
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        if row["path"] in update["added_files"]:
+            continue
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1207
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_focus_journal_retention_update_preserves_exact_prior_manifest(verifier):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_focus_journal_retention(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert (
+        result["focus_journal_retention_update"]
+        == manifest["focus_journal_retention_update"]
+    )
+
+
 def _before_test_guards_buildkit_pin(manifest):
+    manifest = _before_focus_journal_retention(manifest)
     key = "test_guards_buildkit_pin_update"
     update = manifest[key]
     assert update["base_commit"] == "2eac491e038698d52362f46a08671e59e285191f"

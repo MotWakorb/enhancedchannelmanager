@@ -10,7 +10,13 @@ from sqlalchemy import func, desc
 from sqlalchemy.orm import Session
 
 from database import get_session
-from models import JournalEntry, scrub_journal_description, scrub_journal_row_value
+from models import (
+    ChannelPipelineExecution,
+    JournalEntry,
+    journal_purgeable,
+    scrub_journal_description,
+    scrub_journal_row_value,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -644,9 +650,32 @@ def purge_noise_entries(
         session.close()
 
 
+def rollback_held_execution_ids(session: Session) -> list[int]:
+    """Channel Pipeline runs whose journal rows a rollback still needs (bead
+    hjtln.35): those flagged ``rollback_incomplete``, and those whose rollback
+    or snapshot restore is in flight in this process and not flagged yet
+    (the in-flight guard of bead hjtln.19, review F3).
+
+    The journal purges pass these to :func:`models.journal_purgeable`. A
+    caller reads them with no ``await`` before its delete, so no rollback can
+    claim a run in between on the one event loop.
+    """
+    from channel_pipeline_engine import _REVERTS_IN_PROGRESS
+
+    flagged = session.query(ChannelPipelineExecution.id).filter(
+        ChannelPipelineExecution.rollback_incomplete.is_(True)
+    ).all()
+    return sorted({row.id for row in flagged} | set(_REVERTS_IN_PROGRESS))
+
+
 def purge_old_entries(days: int = 90) -> int:
     """
     Delete journal entries older than the specified number of days.
+
+    The rows a Channel Pipeline rollback retry reads are kept while that
+    run's rollback is incomplete or in flight (bead hjtln.35), as the
+    Database Cleanup task keeps them. The count returned is the rows
+    actually deleted.
 
     Args:
         days: Delete entries older than this many days
@@ -666,8 +695,11 @@ def purge_old_entries(days: int = 90) -> int:
         cutoff_date = datetime.utcnow() - timedelta(days=days)
         deleted_count = (
             session.query(JournalEntry)
-            .filter(JournalEntry.timestamp < cutoff_date)
-            .delete()
+            .filter(
+                JournalEntry.timestamp < cutoff_date,
+                journal_purgeable(rollback_held_execution_ids(session)),
+            )
+            .delete(synchronize_session=False)
         )
         session.commit()
         logger.info("[JOURNAL] Purged %s journal entries older than %s days", deleted_count, days)
