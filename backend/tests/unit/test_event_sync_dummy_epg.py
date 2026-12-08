@@ -42,6 +42,14 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 import database
+# Imported now, with the real database.get_session: the helpers below patch
+# database.get_session before patching names in tasks.dummy_epg_refresh, and
+# the unattended-run test reaches ``from task_engine import ...``. Imported for
+# the first time under that patch, every ``from database import get_session``
+# they trigger would keep the stand-in for the rest of the session (bead
+# wf6dq.17).
+import task_engine  # noqa: F401
+import tasks.dummy_epg_refresh  # noqa: F401
 from channel_pipeline_engine import ChannelPipelineEngine
 from models import ChannelPipelineRule, DummyEPGProfile
 from tests.event_sync_fixtures import (

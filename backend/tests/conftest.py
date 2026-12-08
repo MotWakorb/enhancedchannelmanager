@@ -79,6 +79,60 @@ def _isolate_pipeline_revert_run_mutex():
         engine._REVERTS_IN_PROGRESS.clear()
 
 
+# The one real ``database.get_session``, captured before any test can patch it.
+_REAL_GET_SESSION = database.get_session
+_BACKEND_PREFIX = os.path.join(os.path.realpath(backend_dir), "")
+
+
+def _foreign_get_session_bindings():
+    """Map each loaded backend module whose ``get_session`` is not the real one.
+
+    ``database`` is the only backend module that defines ``get_session``;
+    every other backend module binds it with ``from database import
+    get_session``. Third-party packages (``botocore.session``, for one) define
+    their own, so only modules loaded from the backend tree are considered.
+    Reads module ``__dict__`` directly so lazy ``__getattr__`` hooks never run.
+    """
+    found = {}
+    for name, mod in list(sys.modules.items()):
+        namespace = getattr(mod, "__dict__", None)
+        if type(namespace) is not dict:
+            continue
+        bound = namespace.get("get_session", _REAL_GET_SESSION)
+        if bound is _REAL_GET_SESSION:
+            continue
+        path = os.path.realpath(namespace.get("__file__") or os.devnull)
+        if path.startswith(_BACKEND_PREFIX) and "site-packages" not in path:
+            found[name] = bound
+    return found
+
+
+@pytest.fixture(autouse=True)
+def _no_foreign_get_session_leaks(request):
+    """Fail any test that leaves a module bound to a non-real ``get_session``.
+
+    A module first imported while ``database.get_session`` is patched binds
+    the stand-in through ``from database import get_session`` and keeps it
+    after the patch exits, breaking every later test that reads the database
+    through that module (beads wf6dq.13, wf6dq.17). Only bindings that are new
+    or changed during this test are reported, so a binding a test patches and
+    restores, or one a wider-scoped fixture holds for its whole scope, passes.
+    """
+    before = _foreign_get_session_bindings()
+    yield
+    leaked = sorted(
+        name for name, bound in _foreign_get_session_bindings().items()
+        if before.get(name) is not bound
+    )
+    if leaked:
+        pytest.fail(
+            f"{request.node.nodeid} left a non-real get_session bound in "
+            f"{len(leaked)} module(s): {', '.join(leaked)}. Import those "
+            "modules before patching database.get_session.",
+            pytrace=False,
+        )
+
+
 def pytest_sessionfinish(session, exitstatus):
     """Clean up only the uniquely marked directory this process created."""
     del session, exitstatus
