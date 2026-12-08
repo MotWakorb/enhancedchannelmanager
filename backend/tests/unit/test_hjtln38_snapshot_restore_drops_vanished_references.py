@@ -64,6 +64,9 @@ class RefDispatcharr(FakeDispatcharr):
         return {"id": eid, "tvg_id": f"epg{eid}"}
 
     async def _update(self, cid, payload):
+        if cid in self.channels and "channel_group_id" in payload and payload["channel_group_id"] is None:
+            # Dispatcharr's channel serializer does not allow a null group.
+            raise _http_error(400, "PATCH", f"/api/channels/channels/{cid}/")
         if cid in self.channels:
             group = payload.get("channel_group_id")
             epg = payload.get("epg_data_id")
@@ -178,6 +181,23 @@ class TestAVanishedReferenceIsDroppedAndTheRestRestored:
         _assert_restored(db, execution_id, result)
         # Only the stream is gone; "5" is the group Dispatcharr lists as 5.
         assert result["dropped_references"] == [_dropped("streams", 30, "stream_deleted")]
+
+    @pytest.mark.asyncio
+    async def test_a_snapshot_channel_with_no_group_keeps_its_current_group(self, db):
+        # The group was already gone (null) when the snapshot was taken.
+        # Dispatcharr refuses a null group, so the write leaves it out.
+        snapshot = _snapshot(stream_ids=(10,))
+        snapshot[0]["channel_group_id"] = None
+        execution_id = _record_run(db, snapshot_channels=snapshot)
+        client = RefDispatcharr({CHANNEL: [10, 40]}, existing_streams={10, 40})
+
+        result = await ChannelPipelineEngine(client).restore_snapshot(execution_id)
+
+        _assert_restored(db, execution_id, result)
+        assert result["dropped_references"] == []
+        assert client.update_channel.await_count == 1
+        assert client.channels[CHANNEL] == [10]
+        assert client.meta[CHANNEL] == {"name": "ch-3", "epg_data_id": EPG, "tvg_id": "news.us"}
 
     @pytest.mark.asyncio
     async def test_through_the_rollback_route_too(self, db):

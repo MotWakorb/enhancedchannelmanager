@@ -2421,6 +2421,13 @@ class ChannelPipelineEngine:
                             "epg_data_id": ch.get("epg_data_id"),
                             "tvg_id": ch.get("tvg_id"),
                         }
+                        # Dispatcharr's channel serializer refuses a null
+                        # group (no allow_null), so a snapshot channel that
+                        # had none, its group already deleted before the
+                        # run, keeps its current group instead of failing
+                        # on every retry (bead hjtln.38).
+                        if payload["channel_group_id"] is None:
+                            del payload["channel_group_id"]
                     dropped_references.extend(
                         await self._write_snapshot_channel(channel_id, channel_name, payload)
                     )
