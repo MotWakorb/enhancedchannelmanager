@@ -10287,7 +10287,8 @@
     "beads": [
       "enhancedchannelmanager-wf6dq.15",
       "enhancedchannelmanager-wf6dq.17",
-      "enhancedchannelmanager-wf6dq.18"
+      "enhancedchannelmanager-wf6dq.18",
+      "enhancedchannelmanager-9cmkx"
     ],
     "changed_files": {
       "backend/main.py": "e8c3dd692511ea124f1d1359f3a43e48b73d4f4f43062ff3b9a61648ea4a77a8",
@@ -10295,7 +10296,7 @@
       "frontend/package.json": "6129c4d7ccd8b88624abd1fee464090c730d0db33caa7625b228e4ca28be5ceb"
     },
     "previous_manifest_sha256": "ae8ae7d7dc695564500be672ba06944d629b2ce3fa90b73f81622efc922a1709",
-    "scope": "Every backend test now fails if it leaves a module holding a stand-in get_session; one backend test no longer depends on test order; every docker/setup-buildx-action step pins its BuildKit daemon image by version and digest. Only the version touchpoints change in the inventoried application source. No files are added or removed. Changed files are listed explicitly; backend/tests is not inventoried.",
+    "scope": "Every backend test now fails if it leaves a module holding a stand-in get_session; one backend test no longer depends on test order; every docker/setup-buildx-action step pins its BuildKit daemon image by version and digest. Only the version touchpoints change in the inventoried application source. No files are added or removed. Changed files are listed explicitly; backend/tests is not inventoried. The image build fetches sqlite 3.54.1's original sources from Alpine's edge distfiles while the v3.24 distfiles mirror lacks them.",
     "version": "0.18.2-0182"
   }
 }

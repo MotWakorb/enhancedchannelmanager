@@ -472,6 +472,7 @@ def _before_test_guards_buildkit_pin(manifest):
         "enhancedchannelmanager-wf6dq.15",
         "enhancedchannelmanager-wf6dq.17",
         "enhancedchannelmanager-wf6dq.18",
+        "enhancedchannelmanager-9cmkx",
     ]
     assert update["version"] == "0.18.2-0182"
     assert update["previous_manifest_sha256"] == (
