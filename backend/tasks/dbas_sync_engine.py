@@ -2595,7 +2595,9 @@ async def run_sync(
         )
         if reason is not None:
             logger.warning("[SYNC] Aborting sync for %s: %s", target_label, reason)
-            report = RestoreReport(is_dry_run=not confirm_apply)
+            report = RestoreReport(
+                is_dry_run=not confirm_apply, aborted_by_gate="freshness"
+            )
             report.notes.append("sync aborted: %s" % reason)
             # This cycle stopped BEFORE a client existed, so it read nothing of
             # the destination. Without the marker the aborted preview reaches
@@ -2627,7 +2629,9 @@ async def run_sync(
             "[SYNC] Aborting sync for %s — destination unreadable: %s",
             target_label, unread_reason,
         )
-        report = RestoreReport(is_dry_run=not confirm_apply)
+        report = RestoreReport(
+            is_dry_run=not confirm_apply, aborted_by_gate="destination_read"
+        )
         report.notes.append("sync aborted: %s" % unread_reason)
         _mark_destination_unread(report, unread_reason)
         _journal_sync_run(
