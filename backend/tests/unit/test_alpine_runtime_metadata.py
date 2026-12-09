@@ -298,7 +298,7 @@ def _security_root(metadata, tmp_path, *, owned_libxml2=False):
 
 
 def _installed(libxml2_version="2.13.9-r5", libxml2_origin="libxml2"):
-    rows = [
+    rows = _ffmpeg_installed() + [
         {"name": "ca-certificates", "origin": "ca-certificates", "version": "1-r0"},
         {
             "name": "ca-certificates-bundle",
@@ -325,6 +325,11 @@ def _command(rows, installed, libxml2_owner):
             for path in args[3:]:
                 if path == "/usr/lib/libxml2.so.2":
                     lines.append(path + " is owned by " + libxml2_owner)
+                elif any(path in files for files in FFMPEG_FILES.values()):
+                    package = next(
+                        n for n, files in FFMPEG_FILES.items() if path in files
+                    )
+                    lines.append(path + " is owned by " + package + "-8.1.4-r0")
                 else:
                     lines.append(path + " is owned by ecm-owned-native-1.0.1-r0")
             return "\n".join(lines) + "\n"
@@ -368,3 +373,130 @@ def test_security_runtime_rejects_missing_old_or_substituted_libxml2(
     with pytest.raises(AssertionError, match=message):
         metadata.security_runtime_packages(_command(rows, installed, owner), tmp_path)
 
+
+# Bead enhancedchannelmanager-fvbx4: FFmpeg is Alpine's signed ffmpeg package.
+FFMPEG_FILES = {
+    "ffmpeg": ["/usr/bin/ffmpeg", "/usr/bin/ffprobe"],
+    "ffmpeg-libavcodec": ["/usr/lib/libavcodec.so.62"],
+    "ffmpeg-libavdevice": ["/usr/lib/libavdevice.so.62"],
+    "ffmpeg-libavfilter": ["/usr/lib/libavfilter.so.11"],
+    "ffmpeg-libavformat": ["/usr/lib/libavformat.so.62"],
+    "ffmpeg-libavutil": ["/usr/lib/libavutil.so.60"],
+    "ffmpeg-libswresample": ["/usr/lib/libswresample.so.6"],
+    "ffmpeg-libswscale": ["/usr/lib/libswscale.so.9"],
+}
+
+
+@pytest.mark.parametrize(
+    "version,current",
+    [
+        ("8.1.4-r0", True),
+        ("8.1.4-r1", True),
+        ("8.1.5-r0", True),
+        ("8.2-r0", True),
+        ("9.0-r0", True),
+        ("8.1.3-r9", False),
+        ("8.1.3-r0", False),
+        ("8.1-r5", False),
+        ("8.1.4", False),
+        ("8.1.4-r", False),
+        ("garbage", False),
+    ],
+)
+def test_vendor_ffmpeg_floor_is_the_8_1_4_r0_fixed_release(metadata, version, current):
+    assert metadata.vendor_ffmpeg_current(version) is current
+
+
+def _ffmpeg_installed(version="8.1.4-r0", origin="ffmpeg", skip=None, versions=None):
+    rows = []
+    for name in FFMPEG_FILES:
+        if name == skip:
+            continue
+        rows.append(
+            {
+                "name": name,
+                "origin": origin,
+                "version": (versions or {}).get(name, version),
+            }
+        )
+    return rows
+
+
+def _ffmpeg_command(installed, owners=None):
+    def command(*args):
+        if args[:3] == ("/sbin/apk", "info", "--who-owns"):
+            by_name = {row["name"]: row["version"] for row in installed}
+            lines = []
+            for path in args[3:]:
+                package = next(n for n, files in FFMPEG_FILES.items() if path in files)
+                owner = (owners or {}).get(path, package + "-" + by_name.get(package, "?"))
+                lines.append(path + " is owned by " + owner)
+            return "\n".join(lines) + "\n"
+        assert args[:3] == ("/sbin/apk", "query", "--from")
+        return json.dumps(installed)
+
+    return command
+
+
+def test_vendor_ffmpeg_runtime_binds_every_split_package_and_file(metadata, tmp_path):
+    result = metadata.ffmpeg_runtime_packages(
+        _ffmpeg_command(_ffmpeg_installed()), tmp_path
+    )
+    assert result["package"] == "ffmpeg" and result["version"] == "8.1.4-r0"
+    assert set(result["packages"]) == set(FFMPEG_FILES)
+    assert result["owned_ffmpeg_copies"] == []
+
+
+@pytest.mark.parametrize(
+    "defect,message",
+    [
+        ("absent-libavformat", "missing official Alpine FFmpeg package"),
+        ("foreign-origin", "missing official Alpine FFmpeg package"),
+        ("old-release", "8.1.4-r0 floor"),
+        ("mixed-versions", "one Alpine ffmpeg release"),
+        ("file-owner", "not the official Alpine package"),
+        ("owned-usr-local-ffmpeg", "owned FFmpeg copy"),
+        ("owned-usr-local-lib64-libavcodec", "owned FFmpeg copy"),
+    ],
+)
+def test_vendor_ffmpeg_runtime_rejects_missing_old_mixed_or_owned_copies(
+    metadata, tmp_path, defect, message
+):
+    installed = {
+        "absent-libavformat": _ffmpeg_installed(skip="ffmpeg-libavformat"),
+        "foreign-origin": _ffmpeg_installed(origin="ecm-owned-native"),
+        "old-release": _ffmpeg_installed(version="8.1.3-r0"),
+        "mixed-versions": _ffmpeg_installed(
+            versions={"ffmpeg-libavcodec": "8.1.4-r1"}
+        ),
+    }.get(defect, _ffmpeg_installed())
+    owners = (
+        {"/usr/bin/ffprobe": "ecm-owned-native-1.0.1-r0"}
+        if defect == "file-owner"
+        else None
+    )
+    if defect == "owned-usr-local-ffmpeg":
+        (tmp_path / "usr/local/bin").mkdir(parents=True)
+        (tmp_path / "usr/local/bin/ffmpeg").write_bytes(b"owned build")
+    elif defect == "owned-usr-local-lib64-libavcodec":
+        (tmp_path / "usr/local/lib64").mkdir(parents=True)
+        (tmp_path / "usr/local/lib64/libavcodec.so.62.28.100").write_bytes(b"owned")
+    with pytest.raises(AssertionError, match=message):
+        metadata.ffmpeg_runtime_packages(_ffmpeg_command(installed, owners), tmp_path)
+
+
+def test_security_runtime_reports_the_vendor_ffmpeg_package(metadata, monkeypatch):
+    """The final-image runtime gate runs the vendor check, not only a unit seam."""
+    source = (ROOT / "tests/native_image/alpine_runtime_metadata.py").read_text()
+    tree = ast.parse(source)
+    function = next(
+        node
+        for node in tree.body
+        if isinstance(node, ast.FunctionDef) and node.name == "security_runtime_packages"
+    )
+    calls = {
+        node.func.id
+        for node in ast.walk(function)
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+    }
+    assert "ffmpeg_runtime_packages" in calls

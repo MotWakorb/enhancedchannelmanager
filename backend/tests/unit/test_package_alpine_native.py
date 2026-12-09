@@ -26,26 +26,20 @@ def packager(monkeypatch):
 
 
 def test_complete_component_set_is_required_not_a_subset_with_the_same_claim(packager):
-    assert set(packager.COMPONENTS) == {
-        "codecs",
-        "security",
-        "jxl",
-        "ffmpeg",
-        "gosu",
-        "resdet",
-    }
-    assert packager.COMPONENTS["jxl"][1] == "BUILT_JXL_API_ONLY"
+    # Bead enhancedchannelmanager-fvbx4: FFmpeg is Alpine's ffmpeg package, so
+    # the owned codec (Codec2/TwoLAME/Shine), JPEG XL and FFmpeg components are
+    # gone. The remaining owned set is still required in full.
+    assert set(packager.COMPONENTS) == {"security", "gosu", "resdet"}
     with pytest.raises(packager.BuildError, match="complete component set"):
         packager.validate_inputs({}, "amd64")
 
 
-def test_original_gosu_and_ffmpeg_notices_remain_in_their_real_namespaces(packager):
+def test_original_gosu_notice_remains_in_its_real_namespace(packager):
     packager.validate_runtime_path("usr/local/share/licenses/gosu/LICENSE")
-    packager.validate_runtime_path("usr/local/share/licenses/ffmpeg/COPYING.GPLv3")
 
 
 def test_package_version_changes_when_the_packaging_source_changes(packager):
-    components = {"codecs": {"recipe_sha256": "a" * 64, "receipt_sha256": "b" * 64}}
+    components = {"security": {"recipe_sha256": "a" * 64, "receipt_sha256": "b" * 64}}
     assert packager.package_version(components, "c" * 64) == packager.package_version(
         components, "c" * 64
     )
@@ -57,7 +51,7 @@ def test_package_version_changes_when_the_packaging_source_changes(packager):
 def test_default_package_version_is_apk_scanner_compatible_and_keeps_all_digest_bits(
     packager,
 ):
-    components = {"codecs": {"recipe_sha256": "a" * 64, "receipt_sha256": "b" * 64}}
+    components = {"security": {"recipe_sha256": "a" * 64, "receipt_sha256": "b" * 64}}
     digest = hashlib.sha256(
         json.dumps(
             {
@@ -86,7 +80,7 @@ def test_packaging_locations_cannot_modify_component_evidence(packager, tmp_path
         (tmp_path / "work", source / "new-output"),
     ]:
         with pytest.raises(packager.BuildError, match="component evidence"):
-            packager.validate_locations({"codecs": source}, work, output)
+            packager.validate_locations({"security": source}, work, output)
         assert not work.exists() and not output.exists()
 
 
@@ -149,14 +143,16 @@ def test_source_or_runtime_inventory_cannot_smuggle_a_key_or_setuid_file(
         packager.validate_runtime_path("etc/apk/keys/owned.pub")
 
 
-def test_packaging_rejects_different_component_builds_than_ffmpeg_consumed(
-    packager, tmp_path
-):
+def _component_inputs(packager, tmp_path, extra=None):
     directories, records = {}, {}
     for name, (recipe, status) in packager.COMPONENTS.items():
         directory = tmp_path / name
         (directory / "root/usr/local/lib").mkdir(parents=True)
         (directory / "root/usr/local/lib" / (name + ".so")).write_bytes(b"owned bytes")
+        for relative in (extra or {}).get(name, []):
+            path = directory / "root" / relative
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b"smuggled owned media bytes")
         (directory / "sources").mkdir()
         (directory / "sources/source.tar").write_bytes(b"opaque source archive")
         records[name] = {
@@ -167,17 +163,64 @@ def test_packaging_rejects_different_component_builds_than_ffmpeg_consumed(
             "source_files": packager.owned_artifacts(directory / "sources"),
         }
         directories[name] = directory
-    records["ffmpeg"]["component_receipts"] = {
-        name: json.loads(json.dumps(records[name]))
-        for name in ["codecs", "security", "jxl"]
-    }
     for name, record in records.items():
         (directories[name] / "build-output.json").write_text(json.dumps(record))
+    return directories, records
+
+
+def test_packaging_binds_exactly_the_remaining_owned_component_receipts(
+    packager, tmp_path
+):
+    directories, records = _component_inputs(packager, tmp_path)
     assert packager.validate_inputs(directories, "amd64") == records
-    records["jxl"]["extra_build_identity"] = "a different independently built output"
-    (directories["jxl"] / "build-output.json").write_text(json.dumps(records["jxl"]))
-    with pytest.raises(packager.BuildError, match="composed component receipt"):
+    records["gosu"]["status"] = "BUILT_FFMPEG_ONLY"
+    (directories["gosu"] / "build-output.json").write_text(json.dumps(records["gosu"]))
+    with pytest.raises(packager.BuildError, match="recipe/status"):
         packager.validate_inputs(directories, "amd64")
+
+
+def test_retired_owned_ffmpeg_component_cannot_be_packaged(packager, tmp_path):
+    directories, _records = _component_inputs(packager, tmp_path)
+    retired = tmp_path / "ffmpeg"
+    retired.mkdir()
+    directories["ffmpeg"] = retired
+    with pytest.raises(packager.BuildError, match="complete component set"):
+        packager.validate_inputs(directories, "amd64")
+
+
+@pytest.mark.parametrize(
+    "relative",
+    [
+        "usr/local/bin/ffmpeg",
+        "usr/local/bin/ffprobe",
+        "usr/local/lib64/libavcodec.so.62.28.100",
+        "usr/local/lib64/libavformat.so.62",
+        "usr/local/lib64/libswscale.so.9",
+        "usr/local/lib64/libswresample.so.6",
+        "usr/local/lib/libpostproc.so.59",
+        "usr/lib/libjxl.so.0.12.0",
+        "usr/lib/libjxl_threads.so.0.12",
+        "usr/lib/libcodec2.so.1.2",
+        "usr/lib/libtwolame.so.0",
+        "usr/lib/libshine.so.3",
+        "usr/local/share/licenses/ffmpeg/COPYING.GPLv3",
+    ],
+)
+def test_owned_package_rejects_reentry_of_retired_ffmpeg_providers(
+    packager, tmp_path, relative
+):
+    """FFmpeg and its retired owned providers come only from Alpine (fvbx4)."""
+    directories, _records = _component_inputs(
+        packager, tmp_path, {"security": [relative]}
+    )
+    with pytest.raises(packager.BuildError, match="Alpine's ffmpeg package"):
+        packager.validate_inputs(directories, "amd64")
+
+
+def test_owned_package_no_longer_claims_libjxl_or_an_ffmpeg_loader_purpose(packager):
+    source = Path(packager.__file__).read_text()
+    assert "libjxl=" not in source
+    assert "FFMPEG" not in source and "build_alpine_ffmpeg" not in source
 
 
 def test_existing_resdet_is_part_of_the_required_signed_component_set(packager):

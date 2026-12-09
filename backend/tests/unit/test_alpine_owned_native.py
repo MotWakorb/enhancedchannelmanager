@@ -1,4 +1,12 @@
-"""Original six-component receipts and every live path remain separate joins."""
+"""Owned component receipts and every live path remain separate joins.
+
+The recorded fixtures are real six-component CI receipts from before bead
+enhancedchannelmanager-fvbx4 moved FFmpeg to Alpine's ffmpeg package and
+retired the owned codec, JPEG XL and FFmpeg components. Production now binds
+only security, gosu and resdet; the six-component receipts are proved to be
+rejected, and the join logic is exercised on the same real bytes with the
+retired components removed (``current``).
+"""
 
 import copy
 import gzip
@@ -64,6 +72,13 @@ HISTORICAL_SECURITY_RECIPE_SHA256 = (
 )
 
 
+RETIRED_COMPONENTS = ("codecs", "jxl", "ffmpeg")
+# Recorded security + gosu + resdet inventories (identical on both arches):
+# 405 delivered source files, 25 runtime artifacts, and 435 package entries
+# (those plus three raw receipts, the musl loader path and the packager).
+SOURCE_FILES, COMPONENT_ARTIFACTS, PACKAGE_ENTRIES = 405, 25, 435
+
+
 @pytest.fixture
 def historical(consumer, original, monkeypatch):
     monkeypatch.setitem(
@@ -77,10 +92,38 @@ def historical(consumer, original, monkeypatch):
     return original
 
 
+def _without_retired(consumer, recorded):
+    """The real recorded receipt bytes minus the retired owned FFmpeg chain."""
+    receipt, raw, arch = recorded
+    receipt = copy.deepcopy(receipt)
+    retired = set()
+    for name in RETIRED_COMPONENTS:
+        record = json.loads(raw[name])
+        retired.add(f"{consumer.PROVENANCE}/{name}.json")
+        retired.update(row["path"] for row in record["owned_artifacts"])
+        retired.update(
+            f"{consumer.SOURCES}/{name}/{row['path']}" for row in record["source_files"]
+        )
+        del receipt["components"][name]
+    receipt["installed_artifacts"] = [
+        row for row in receipt["installed_artifacts"] if row["path"] not in retired
+    ]
+    receipt["package"]["version"] = consumer.package_version(
+        receipt["components"], receipt["helper_sha256"], legacy=True
+    )
+    kept = {name: data for name, data in raw.items() if name not in RETIRED_COMPONENTS}
+    return receipt, kept, arch
+
+
+@pytest.fixture
+def current(consumer, historical):
+    return _without_retired(consumer, historical)
+
+
 def test_historical_owned_libxml2_security_receipt_no_longer_binds(
     consumer, original, monkeypatch
 ):
-    receipt, components, arch = original
+    receipt, components, arch = _without_retired(consumer, original)
     security = json.loads(components["security"])
     assert security["recipe_sha256"] == HISTORICAL_SECURITY_RECIPE_SHA256
     assert "libxml2" in {item["name"] for item in security["libraries"]}
@@ -94,7 +137,7 @@ def test_historical_owned_libxml2_security_receipt_no_longer_binds(
 
 
 def test_historical_go_1_26_10_gosu_receipt_no_longer_binds(consumer, original):
-    receipt, components, arch = original
+    receipt, components, arch = _without_retired(consumer, original)
     gosu = json.loads(components["gosu"])
     assert gosu["recipe_sha256"] == HISTORICAL_GOSU_RECIPE_SHA256
     assert gosu["gosu"]["compiler_version"].startswith("go version go1.26.10 ")
@@ -103,29 +146,33 @@ def test_historical_go_1_26_10_gosu_receipt_no_longer_binds(consumer, original):
         consumer.bind_components(receipt, components, arch)
 
 
-def test_all_original_raw_receipts_join_version_and_every_signed_artifact(
+def test_retired_owned_ffmpeg_six_component_receipts_no_longer_bind(
     consumer, historical
 ):
+    """Bead fvbx4: an owned FFmpeg/codec/JPEG XL package is refused outright."""
     receipt, components, arch = historical
+    assert set(components) == set(consumer.COMPONENTS) | set(RETIRED_COMPONENTS)
+    assert not set(RETIRED_COMPONENTS) & set(consumer.COMPONENTS)
+    with pytest.raises(consumer.InputError, match="complete reviewed owned component"):
+        consumer.bind_components(receipt, components, arch)
+
+
+def test_all_original_raw_receipts_join_version_and_every_signed_artifact(
+    consumer, current
+):
+    receipt, components, arch = current
     result = consumer.bind_components(receipt, components, arch)
-    assert set(result["components"]) == {
-        "codecs",
-        "ffmpeg",
-        "gosu",
-        "jxl",
-        "resdet",
-        "security",
-    }
-    assert result["source_files_verified"] == 506
-    assert result["component_artifacts_verified"] == 77
-    assert result["complete_package_entries_verified"] == 591
+    assert set(result["components"]) == {"gosu", "resdet", "security"}
+    assert result["source_files_verified"] == SOURCE_FILES
+    assert result["component_artifacts_verified"] == COMPONENT_ARTIFACTS
+    assert result["complete_package_entries_verified"] == PACKAGE_ENTRIES
     assert result["full_runtime_source_acceptance"] is False
 
 
 def test_legacy_receipts_require_exact_retained_packager_bytes(
-    consumer, historical, monkeypatch, tmp_path
+    consumer, current, monkeypatch, tmp_path
 ):
-    receipt, components, arch = historical
+    receipt, components, arch = current
     retained = tmp_path / "retained/package_alpine_native-v1.py.gz"
     retained.parent.mkdir()
     raw = gzip.decompress(
@@ -139,8 +186,8 @@ def test_legacy_receipts_require_exact_retained_packager_bytes(
         consumer.bind_components(receipt, components, arch)
 
 
-def test_current_producer_binds_numeric_version_and_exact_helper(consumer, historical):
-    receipt, components, arch = historical
+def test_current_producer_binds_numeric_version_and_exact_helper(consumer, current):
+    receipt, components, arch = current
     receipt = copy.deepcopy(receipt)
     helper = Path(consumer.package_alpine_native.__file__).read_bytes()
     receipt["helper_sha256"] = hashlib.sha256(helper).hexdigest()
@@ -171,7 +218,7 @@ def test_current_producer_binds_numeric_version_and_exact_helper(consumer, histo
         "component-recipe",
         "source-omission",
         "runtime-omission",
-        "ffmpeg-composition",
+        "retired-ffmpeg-component",
         "package-version",
         "packager-bytes",
         "unattributed-package-file",
@@ -180,9 +227,9 @@ def test_current_producer_binds_numeric_version_and_exact_helper(consumer, histo
     ],
 )
 def test_package_label_and_self_reported_status_never_clear_incomplete_components(
-    consumer, historical, mutation
+    consumer, current, mutation
 ):
-    receipt, raw, arch = historical
+    receipt, raw, arch = current
     receipt, raw = copy.deepcopy(receipt), dict(raw)
     if mutation == "receipt-bytes":
         raw["resdet"] += b" "
@@ -196,10 +243,9 @@ def test_package_label_and_self_reported_status_never_clear_incomplete_component
         "component-recipe",
         "source-omission",
         "runtime-omission",
-        "ffmpeg-composition",
         "receipt-path-collision",
     }:
-        name = "ffmpeg" if mutation == "ffmpeg-composition" else "resdet"
+        name = "resdet"
         record = json.loads(raw[name])
         if mutation == "component-recipe":
             record["recipe_sha256"] = "0" * 64
@@ -211,8 +257,6 @@ def test_package_label_and_self_reported_status_never_clear_incomplete_component
             record["owned_artifacts"][0]["path"] = (
                 "usr/share/ecm/provenance/owned/resdet.json"
             )
-        else:
-            record["component_receipts"]["codecs"]["architecture"] = "unreviewed"
         raw[name] = (json.dumps(record, sort_keys=True) + "\n").encode()
         receipt["components"][name]["receipt_sha256"] = hashlib.sha256(
             raw[name]
@@ -220,6 +264,9 @@ def test_package_label_and_self_reported_status_never_clear_incomplete_component
         receipt["package"]["version"] = consumer.package_version(
             receipt["components"], receipt["helper_sha256"], legacy=True
         )
+    elif mutation == "retired-ffmpeg-component":
+        raw["ffmpeg"] = raw["resdet"]
+        receipt["components"]["ffmpeg"] = receipt["components"]["resdet"]
     elif mutation == "package-version":
         receipt["package"]["version"] = "1.0~" + "0" * 64 + "-r0"
     elif mutation == "packager-bytes":

@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import json
 import platform
+import re
 import stat
 import subprocess
 from pathlib import Path, PurePosixPath
@@ -33,6 +34,28 @@ def vendor_libxml2_current(version: str) -> bool:
         return False
     floor, floor_revision = VENDOR_LIBXML2_FLOOR
     return numbers > floor or (numbers == floor and revision >= floor_revision)
+
+
+# FFmpeg is Alpine's signed ffmpeg package (PO decision 2026-12-09, bead
+# enhancedchannelmanager-fvbx4). 8.1.4-r0 is the vendor release that fixes the
+# CVE IDs ECM's own 8.1.3 build carried. Every split package must be the same
+# official release, own the files ECM loads, and no owned copy may shadow it.
+FFMPEG_FLOOR = ((8, 1, 4), 0)
+FFMPEG_FILES = {
+    "ffmpeg": ("/usr/bin/ffmpeg", "/usr/bin/ffprobe"),
+    "ffmpeg-libavcodec": ("/usr/lib/libavcodec.so.62",),
+    "ffmpeg-libavdevice": ("/usr/lib/libavdevice.so.62",),
+    "ffmpeg-libavfilter": ("/usr/lib/libavfilter.so.11",),
+    "ffmpeg-libavformat": ("/usr/lib/libavformat.so.62",),
+    "ffmpeg-libavutil": ("/usr/lib/libavutil.so.60",),
+    "ffmpeg-libswresample": ("/usr/lib/libswresample.so.6",),
+    "ffmpeg-libswscale": ("/usr/lib/libswscale.so.9",),
+}
+OWNED_FFMPEG = re.compile(
+    r"(?:ff(?:mpeg|probe|play)"
+    r"|lib(?:av(?:codec|device|filter|format|util)|sw(?:resample|scale)|postproc)"
+    r"\.so(?:\..*)?)"
+)
 
 
 def sha256(path: Path) -> str:
@@ -100,6 +123,63 @@ def verify_owned(root: Path, rows: list[dict]) -> None:
                 and str(path.readlink()) == row["target"]
                 and sha256(path) == row["target_sha256"]
             ), "owned library link differs: " + row["path"]
+
+
+def vendor_ffmpeg_current(version: str) -> bool:
+    match = re.fullmatch(r"(\d+(?:\.\d+)+)-r(\d+)", str(version))
+    return (
+        match is not None
+        and (tuple(map(int, match[1].split("."))), int(match[2])) >= FFMPEG_FLOOR
+    )
+
+
+def ffmpeg_runtime_packages(command, root: Path = Path("/")) -> dict:
+    installed = json.loads(
+        command(
+            "/sbin/apk",
+            "query",
+            "--from",
+            "installed",
+            "--format",
+            "json",
+            "--all-matches",
+            "ffmpeg*",
+        )
+    )
+    by_name = {row.get("name"): row for row in installed if isinstance(row, dict)}
+    for name in FFMPEG_FILES:
+        assert name in by_name and by_name[name].get("origin") == "ffmpeg", (
+            "missing official Alpine FFmpeg package: " + name
+        )
+    versions = {by_name[name].get("version") for name in FFMPEG_FILES}
+    assert len(versions) == 1, "FFmpeg packages are not one Alpine ffmpeg release"
+    version = versions.pop()
+    assert vendor_ffmpeg_current(version), (
+        "Alpine ffmpeg " + str(version) + " is below the 8.1.4-r0 floor"
+    )
+    paths = [path for files in FFMPEG_FILES.values() for path in files]
+    ownership = command("/sbin/apk", "info", "--who-owns", *paths).splitlines()
+    assert ownership == [
+        path + " is owned by " + name + "-" + version
+        for name, files in FFMPEG_FILES.items()
+        for path in files
+    ], "FFmpeg files are not the official Alpine package's"
+    copies = sorted(
+        str(path.relative_to(root))
+        for directory in ("usr/local/bin", "usr/local/lib", "usr/local/lib64")
+        if (root / directory).is_dir()
+        for path in (root / directory).iterdir()
+        if OWNED_FFMPEG.fullmatch(path.name)
+    )
+    assert not copies, "owned FFmpeg copy shadows Alpine's: " + ", ".join(copies)
+    return {
+        "package": "ffmpeg",
+        "origin": "ffmpeg",
+        "version": version,
+        "packages": {name: by_name[name]["version"] for name in FFMPEG_FILES},
+        "file_owners": ownership,
+        "owned_ffmpeg_copies": copies,
+    }
 
 
 def security_runtime_packages(command, root: Path = Path("/")) -> dict:
@@ -191,9 +271,11 @@ def security_runtime_packages(command, root: Path = Path("/")) -> dict:
     assert command("/sbin/apk", "info", "--who-owns", library).strip() == (
         library + " is owned by libxml2-" + by_name["libxml2"]["version"]
     ), "libxml2.so.2 is not the official Alpine package's file"
+    vendor_ffmpeg = ffmpeg_runtime_packages(command, root)
     return {
         "distribution": "alpine",
         "release": release,
+        "vendor_ffmpeg": vendor_ffmpeg,
         "owned_security_recipe_sha256": SECURITY_RECIPE_SHA256,
         "owned_security_libraries": {
             name: {"version": version, "soname": soname}

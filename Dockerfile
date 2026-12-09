@@ -7,7 +7,6 @@ FROM python:3.12-alpine3.24@sha256:e064671ca452259bab50e8e2c7bd896e39e9a343bb06c
 COPY scripts/ /proof/source/scripts/
 COPY docker/alpine-native/ /proof/source/docker/alpine-native/
 COPY docker/alpine-busybox/ /proof/source/docker/alpine-busybox/
-COPY docker/native/ /proof/source/docker/native/
 COPY docker/python-third-party/ /proof/source/docker/python-third-party/
 COPY backend/requirements.txt /proof/source/backend/requirements.txt
 COPY sbom/native-dependencies.json /proof/source/sbom/native-dependencies.json
@@ -18,10 +17,7 @@ FROM input-preparer AS native-input-preparer
 RUN python /proof/source/scripts/prepare_alpine_native_cache.py --output-dir /proof/inputs
 FROM scratch AS native-inputs
 COPY --from=native-input-preparer /proof/inputs/ /
-FROM native-inputs AS owned-cache
 FROM native-inputs AS security-cache
-FROM native-inputs AS jxl-cache
-FROM native-inputs AS ffmpeg-cache
 FROM native-inputs AS resdet-cache
 
 FROM input-preparer AS busybox-input-preparer
@@ -40,28 +36,6 @@ RUN python /proof/source/scripts/prepare_musllinux_gnu_sources.py --work-dir /pr
     --output-dir /proof/gnu-sources --receipt-file /proof/gnu-receipt.json
 FROM scratch AS gnu-sources
 COPY --from=gnu-input-preparer /proof/gnu-sources/ /
-
-# Incremental proof builder ONLY. Not the ECM production/native runtime.
-# Supply a content-addressed owned-cache build context containing the three
-# reviewed archives. Offline compilation still rehashes every cached input.
-FROM python:3.12-alpine3.24@sha256:e064671ca452259bab50e8e2c7bd896e39e9a343bb06ca25234adf6fe18d0fc7 AS codec-builder
-COPY scripts/alpine_repository_policy.py /proof/scripts/alpine_repository_policy.py
-RUN python /proof/scripts/alpine_repository_policy.py \
-    && apk upgrade --no-cache \
-    && apk add --no-cache build-base cmake pkgconf binutils patch bash coreutils
-COPY scripts/build_native_runtime.py scripts/build_alpine_codecs.py /proof/scripts/
-COPY docker/alpine-native/ /proof/recipe/
-COPY --from=owned-cache / /proof/cache/
-RUN --network=none case "$(uname -m)" in \
-        x86_64) arch=amd64 ;; aarch64) arch=arm64 ;; *) exit 1 ;; \
-    esac \
-    && python /proof/scripts/build_alpine_codecs.py \
-        --manifest /proof/recipe/codecs.json --arch "$arch" \
-        --work-dir /proof/work --output-dir /proof/output --cache-dir /proof/cache
-
-# Local proof export, not a runnable/publishable image.
-FROM scratch AS codec-evidence
-COPY --from=codec-builder /proof/output/ /
 
 # Incremental owned security-provider builder. Not a production runtime image.
 FROM python:3.12-alpine3.24@sha256:e064671ca452259bab50e8e2c7bd896e39e9a343bb06ca25234adf6fe18d0fc7 AS security-builder
@@ -82,57 +56,6 @@ RUN --network=none --mount=type=cache,target=/proof/cargo-target \
 
 FROM scratch AS security-evidence
 COPY --from=security-builder /proof/output/ /
-
-# Approved seventh source-owned provider; not a production runtime image.
-FROM python:3.12-alpine3.24@sha256:e064671ca452259bab50e8e2c7bd896e39e9a343bb06ca25234adf6fe18d0fc7 AS jxl-builder
-COPY scripts/alpine_repository_policy.py /proof/scripts/alpine_repository_policy.py
-RUN python /proof/scripts/alpine_repository_policy.py \
-    && apk upgrade --no-cache \
-    && apk add --no-cache build-base cmake pkgconf binutils patch bash coreutils \
-        brotli-dev highway-dev
-COPY scripts/build_native_runtime.py scripts/build_alpine_codecs.py scripts/build_alpine_security_libraries.py scripts/build_alpine_jxl.py /proof/scripts/
-COPY docker/alpine-native/ /proof/recipe/
-COPY --from=jxl-cache / /proof/cache/
-RUN --network=none case "$(uname -m)" in x86_64) arch=amd64 ;; aarch64) arch=arm64 ;; *) exit 1 ;; esac \
-    && python /proof/scripts/build_alpine_jxl.py --manifest /proof/recipe/libjxl.json \
-        --arch "$arch" --work-dir /proof/work --output-dir /proof/output --cache-dir /proof/cache
-
-FROM scratch AS jxl-evidence
-COPY --from=jxl-builder /proof/output/ /
-
-# Intermediate provider-composition build, not a production image.
-FROM python:3.12-alpine3.24@sha256:e064671ca452259bab50e8e2c7bd896e39e9a343bb06ca25234adf6fe18d0fc7 AS ffmpeg-builder
-COPY scripts/alpine_repository_policy.py /proof/scripts/alpine_repository_policy.py
-RUN python /proof/scripts/alpine_repository_policy.py \
-    && apk upgrade --no-cache \
-    && apk add --no-cache build-base bash coreutils binutils patch pkgconf gnupg nasm \
-        openssl-dev zlib-dev bzip2-dev xz-dev gnu-libiconv-dev libxml2-dev \
-        x264-dev x265-dev libvpx-dev aom-dev dav1d-dev opus-dev libvorbis-dev \
-        lame-dev libass-dev freetype-dev fontconfig-dev fribidi-dev harfbuzz-dev \
-        brotli-dev highway-dev libgme-dev libopenmpt-dev libwebp-dev zimg-dev gsm-dev \
-        openjpeg-dev libtheora-dev xvidcore-dev rav1e-dev svt-av1-dev snappy-dev \
-        cairo-dev gdk-pixbuf-dev glib-dev pango-dev
-COPY --from=codec-evidence / /proof/codecs/
-COPY --from=security-evidence / /proof/security/
-COPY --from=jxl-evidence / /proof/jxl/
-# libxml2 (--enable-libxml2) is Alpine's signed package, not an owned provider
-# (bead m8m42); the runtime gets it as an external APK dependency.
-# Headers/pkgconfig/runtime providers are builder-only; final runtime installation
-# and APK attribution are deliberately not claimed by this intermediate stage.
-COPY --from=codec-evidence /sdk/ /
-COPY --from=security-evidence /sdk/ /
-COPY --from=jxl-evidence /sdk/ /
-COPY scripts/build_native_runtime.py scripts/build_alpine_codecs.py scripts/build_alpine_security_libraries.py scripts/build_alpine_jxl.py scripts/build_alpine_ffmpeg.py /proof/scripts/
-COPY docker/native/ /proof/native/
-COPY docker/alpine-native/ffmpeg.json docker/alpine-native/Dockerfile.ffmpeg /proof/recipe/
-COPY --from=ffmpeg-cache / /proof/cache/
-RUN --network=none case "$(uname -m)" in x86_64) arch=amd64 ;; aarch64) arch=arm64 ;; *) exit 1 ;; esac \
-    && python /proof/scripts/build_alpine_ffmpeg.py --manifest /proof/recipe/ffmpeg.json \
-        --assets /proof/native --arch "$arch" --work-dir /proof/work --output-dir /proof/output \
-        --codecs-dir /proof/codecs --security-dir /proof/security --jxl-dir /proof/jxl --cache-dir /proof/cache
-
-FROM scratch AS ffmpeg-evidence
-COPY --from=ffmpeg-builder /proof/output/ /
 
 FROM golang:1.26.11-alpine3.24@sha256:ecb67f987aa1a57794c91d19ade7ae0209f2f0f5496aaef9e6ae85ddf92d02ab AS gosu-builder
 # Bootstrap only from the pinned official Go base's exact stable feed files.
@@ -174,16 +97,12 @@ COPY scripts/alpine_repository_policy.py /proof/scripts/alpine_repository_policy
 RUN python /proof/scripts/alpine_repository_policy.py \
     && apk upgrade --no-cache && apk add --no-cache openssl binutils
 COPY scripts/build_native_runtime.py scripts/build_alpine_*.py scripts/build_resdet.py scripts/generate_sbom.py scripts/package_alpine_native.py /proof/scripts/
-COPY --from=codec-evidence / /proof/components/codecs/
 COPY --from=security-evidence / /proof/components/security/
-COPY --from=jxl-evidence / /proof/components/jxl/
-COPY --from=ffmpeg-evidence / /proof/components/ffmpeg/
 COPY --from=gosu-evidence / /proof/components/gosu/
 COPY --from=resdet-evidence / /proof/components/resdet/
 RUN --network=none case "$(uname -m)" in x86_64) arch=amd64 ;; aarch64) arch=arm64 ;; *) exit 1 ;; esac \
     && python /proof/scripts/package_alpine_native.py --arch "$arch" \
-        --codecs-dir /proof/components/codecs --security-dir /proof/components/security \
-        --jxl-dir /proof/components/jxl --ffmpeg-dir /proof/components/ffmpeg \
+        --security-dir /proof/components/security \
         --gosu-dir /proof/components/gosu --resdet-dir /proof/components/resdet --work-dir /proof/work --output-dir /proof/output
 
 FROM python:3.12-alpine3.24@sha256:e064671ca452259bab50e8e2c7bd896e39e9a343bb06ca25234adf6fe18d0fc7 AS installation-proof
@@ -193,7 +112,9 @@ COPY scripts/build_native_runtime.py scripts/build_alpine_*.py scripts/build_res
 COPY --from=packager /proof/output/ /proof/packages/
 # Resolve only real ELF dependencies through the signed stable repositories.
 # External APK/source/advisory closure is a separate final-image gate.
-RUN python -c 'import json, subprocess; from pathlib import Path; p=json.loads(Path("/proof/packages/package-output.json").read_text()); subprocess.run(["/sbin/apk", "add", "--no-cache", *p["external_dependencies"]], check=True)'
+# FFmpeg is Alpine's signed package (bead enhancedchannelmanager-fvbx4).
+RUN apk add --no-cache 'ffmpeg>=8.1.4-r0' \
+    && python -c 'import json, subprocess; from pathlib import Path; p=json.loads(Path("/proof/packages/package-output.json").read_text()); subprocess.run(["/sbin/apk", "add", "--no-cache", *p["external_dependencies"]], check=True)'
 RUN --network=none case "$(uname -m)" in x86_64) arch=amd64 ;; aarch64) arch=arm64 ;; *) exit 1 ;; esac \
     && python /proof/scripts/install_alpine_native.py --arch "$arch" \
         --packages-dir /proof/packages --evidence-file /proof/install-output.json \
@@ -202,8 +123,7 @@ RUN --network=none case "$(uname -m)" in x86_64) arch=amd64 ;; aarch64) arch=arm
     && test "$(gosu 1571:1572 /usr/bin/id -g)" = 1572
 COPY scripts/verify_alpine_ffmpeg.py /proof/scripts/verify_alpine_ffmpeg.py
 COPY docker/alpine-native/ffmpeg-baseline.json /proof/docker/alpine-native/ffmpeg-baseline.json
-COPY docs/design/evidence/stable-alpine-native-original-arm64-20261109.json.gz /proof/docs/design/evidence/stable-alpine-native-original-arm64-20261109.json.gz
-COPY tests/native_image/runtime_checks.py tests/native_image/rare_inputs.json /proof/fixtures/
+COPY tests/native_image/runtime_checks.py tests/native_image/rare_inputs.json tests/native_image/alpine_runtime_metadata.py /proof/fixtures/
 RUN --network=none python /proof/scripts/verify_alpine_ffmpeg.py \
     --fixtures-dir /proof/fixtures --output-file /proof/ffmpeg-behavior.json
 
@@ -271,7 +191,7 @@ RUN --mount=type=bind,source=scripts,target=/build-scripts \
     --mount=type=bind,from=native-packages,target=/native-packages \
     python /build-scripts/alpine_repository_policy.py \
     && apk upgrade --no-cache \
-    && apk add --no-cache bash coreutils shadow findutils grep sed tar gzip tzdata ca-certificates \
+    && apk add --no-cache 'ffmpeg>=8.1.4-r0' bash coreutils shadow findutils grep sed tar gzip tzdata ca-certificates \
     && python -c 'import json,subprocess; from pathlib import Path; p=json.loads(Path("/native-packages/package-output.json").read_text()); subprocess.run(["/sbin/apk","add","--no-cache",*p["external_dependencies"]],check=True)'
 RUN --network=none --mount=type=bind,source=scripts,target=/build-scripts \
     --mount=type=bind,source=docker/alpine-busybox/manifest.json,target=/build-policy/manifest.json \

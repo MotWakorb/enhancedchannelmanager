@@ -39,10 +39,7 @@ def test_all_component_contexts_are_internal_previous_stages(composition):
         for source in re.findall(r"(?:--from=|,from=)([a-z0-9-]+)", line):
             assert source in completed, f"unresolved external context: {source}"
     assert {
-        "owned-cache",
         "security-cache",
-        "jxl-cache",
-        "ffmpeg-cache",
         "resdet-cache",
         "busybox-cache",
         "proof-wheels",
@@ -95,13 +92,8 @@ def test_source_sbom_includes_all_owned_alpine_provider_identities(monkeypatch):
     sources = {}
     packages = _alpine_runtime_native_inputs(ROOT, sources)
     assert {p["id"] for p in packages} == {
-        "codec2",
-        "twolame",
-        "shine",
         "librsvg",
         "speex",
-        "libjxl",
-        "ffmpeg",
         "gosu",
         "busybox",
     }
@@ -110,3 +102,75 @@ def test_source_sbom_includes_all_owned_alpine_provider_identities(monkeypatch):
     # libxml2 is Alpine's packaged library (bead m8m42): its source identity is
     # the external APK source delivery, never an owned generic SBOM row.
     assert "libxml2" not in {p["name"] for p in packages}
+    # FFmpeg and the libraries only it needed are Alpine packages (bead fvbx4):
+    # their source identity is the external APK source delivery, never an
+    # owned generic SBOM row, and the retired recipes are not build inputs.
+    assert not {"ffmpeg", "codec2", "twolame", "shine", "libjxl"} & {
+        p["id"] for p in packages
+    }
+    assert not any(path.startswith("docker/native/") for path in sources)
+
+
+RETIRED_STAGES = {
+    "owned-cache",
+    "jxl-cache",
+    "ffmpeg-cache",
+    "codec-builder",
+    "codec-evidence",
+    "jxl-builder",
+    "jxl-evidence",
+    "ffmpeg-builder",
+    "ffmpeg-evidence",
+}
+
+
+def test_owned_ffmpeg_codec_and_jxl_builders_are_gone(composition):
+    text = composition.render(ROOT)
+    aliases = {
+        line.split()[3] for line in text.splitlines() if line.startswith("FROM ")
+    }
+    assert not RETIRED_STAGES & aliases
+    for retired in [
+        "build_alpine_ffmpeg.py",
+        "build_alpine_jxl.py",
+        "ffmpeg.json",
+        "libjxl.json",
+        "codecs.json",
+        "--codecs-dir",
+        "--jxl-dir",
+        "--ffmpeg-dir",
+        "docker/native/",
+        "/usr/local/bin/ffmpeg",
+    ]:
+        assert retired not in text, retired
+    for relative in [
+        "docker/alpine-native/Dockerfile.codecs",
+        "docker/alpine-native/Dockerfile.libjxl",
+        "docker/alpine-native/Dockerfile.ffmpeg",
+    ]:
+        assert relative not in composition.COMPONENTS
+        assert not (ROOT / relative).exists()
+
+
+def _stage(text, alias):
+    return text.split(" AS " + alias + "\n", 1)[1].split("\nFROM ", 1)[0]
+
+
+def test_runtime_and_installation_proof_install_alpines_signed_ffmpeg_package(
+    composition,
+):
+    """FFmpeg comes from the signed stable feed, at or above the fixed 8.1.4-r0."""
+    text = composition.render(ROOT)
+    requirement = "'ffmpeg>=8.1.4-r0'"
+    for alias in ["runtime-base", "installation-proof"]:
+        stage = _stage(text, alias)
+        assert stage.count(requirement) == 1, alias
+        install = next(
+            line for line in stage.splitlines() if requirement in line
+        )
+        assert "apk add --no-cache" in install and "--allow-untrusted" not in install
+        # The stable-feed policy runs before the package is fetched.
+        assert stage.index("alpine_repository_policy.py") < stage.index(requirement)
+    assert "--network=none" not in next(
+        line for line in _stage(text, "runtime-base").splitlines() if requirement in line
+    )

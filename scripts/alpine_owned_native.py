@@ -18,11 +18,8 @@ from pathlib import Path, PurePosixPath
 import package_alpine_native
 from alpine_owned_apk_v3 import relative
 from alpine_source_inputs import InputError, require
-from build_alpine_codecs import load_recipe as codecs_recipe
-from build_alpine_ffmpeg import load_recipe as ffmpeg_recipe
 from build_alpine_gosu import go_source_name
 from build_alpine_gosu import load_recipe as gosu_recipe
-from build_alpine_jxl import load_recipe as jxl_recipe
 from build_alpine_resdet import source_input as resdet_input
 from build_alpine_security_libraries import load_recipe as security_recipe
 from build_native_runtime import BuildError, owned_artifacts
@@ -94,7 +91,11 @@ def reviewed_package_basename(receipt: dict) -> str:
 def bind_components(
     receipt: dict, original_receipts: dict[str, bytes], architecture: str
 ) -> dict:
-    """Join all six original raw receipts to the complete signed artifact set.
+    """Join every owned component's raw receipt to the complete signed artifact set.
+
+    The components are security, gosu and resdet. FFmpeg and the codec and JPEG
+    XL builds only it needed are Alpine packages since bead fvbx4, so recorded
+    six-component receipts no longer satisfy the complete component set.
 
     The caller MUST first authenticate receipt.installed_artifacts with the
     original signed APK. This function alone authenticates neither input.
@@ -163,11 +164,6 @@ def bind_components(
                 artifacts.append({**row, "path": prefix + row["path"]})
             source_count += len(inventory) if prefix else 0
             runtime_count += 0 if prefix else len(inventory)
-    for name in ["codecs", "security", "jxl"]:
-        require(
-            records["ffmpeg"]["component_receipts"][name] == records[name],
-            "FFmpeg original component composition differs",
-        )
     machine = {"amd64": "x86_64", "arm64": "aarch64"}[architecture]
     loader = f"etc/ld-musl-{machine}.path"
     require(receipt["loader_path"] == loader, "reviewed owned musl loader path differs")
@@ -332,29 +328,19 @@ def verify_sources(root: Path, records: dict) -> dict:
         "complete owned source namespace inventory differs",
     )
     try:
-        codecs = codecs_recipe(base / "codecs/recipe/codecs.json")
         security = security_recipe(base / "security/recipe/security-libraries.json")
-        jxl = jxl_recipe(base / "jxl/recipe/libjxl.json")
-        ffmpeg = ffmpeg_recipe(
-            base / "ffmpeg/recipe/ffmpeg.json", base / "ffmpeg/recipe"
-        )
         gosu = gosu_recipe(base / "gosu/gosu.json")
         resdet = resdet_input(base / "resdet/native-dependencies.json")
     except BuildError as exc:
         raise InputError(
             "owned sealed recipe/input validation failed: " + str(exc)
         ) from exc
-    inputs = []
-    for name, recipe in [("codecs", codecs), ("security", security)]:
-        inputs.extend(
-            (base / name / item["archive"]["filename"], item["archive"])
-            for item in recipe["libraries"]
-        )
+    inputs = [
+        (base / "security" / item["archive"]["filename"], item["archive"])
+        for item in security["libraries"]
+    ]
     inputs.extend(
         [
-            (base / "jxl" / jxl["archive"]["filename"], jxl["archive"]),
-            (base / "ffmpeg/ffmpeg-8.1.3.tar.xz", ffmpeg["ffmpeg"]),
-            (base / "ffmpeg/ffmpeg-8.1.3.tar.xz.asc", ffmpeg["ffmpeg"]["signature"]),
             (base / "gosu/gosu.tar.gz", gosu["gosu"]),
             (base / "gosu" / go_source_name(gosu), gosu["go_source"]),
             (base / "resdet/resdet.tar.gz", resdet),
@@ -375,5 +361,5 @@ def verify_sources(root: Path, records: dict) -> dict:
         "full_runtime_source_acceptance": False,
         "source_patch_replay_established": False,
         "historical_compiler_linkage_established": False,
-        "scope": "Complete six delivered original source inventories, reviewed existing recipe/patch/configuration/equivalence/vendor/CMS asset identities and eleven original upstream/compiler archives plus FFmpeg signature bytes. Not fresh release GPG replay, source-to-patched-tree replay, language/static/compiler closure, historical build reproduction, complete license/advisory or runtime source acceptance.",
+        "scope": "Complete delivered source inventories of the owned security, gosu and resdet components, reviewed existing recipe/patch/configuration/vendor/CMS asset identities and their upstream/compiler archives. FFmpeg sources are delivered as Alpine package sources. Not fresh release GPG replay, source-to-patched-tree replay, language/static/compiler closure, historical build reproduction, complete license/advisory or runtime source acceptance.",
     }

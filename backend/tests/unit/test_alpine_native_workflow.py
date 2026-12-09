@@ -14,9 +14,13 @@ def test_native_evidence_uses_real_hosts_and_no_publication_or_required_check_al
     workflow = yaml.load(text, Loader=yaml.BaseLoader)
     assert workflow["permissions"] == {"contents": "read"}
     assert "${{ github.sha }}" in workflow["concurrency"]["group"]
-    assert "scripts/run_alpine_codec_matrix.py" in text
+    # Bead fvbx4: FFmpeg is Alpine's package; no owned codec/JPEG XL/FFmpeg
+    # build, codec matrix or FFmpeg evidence context remains.
+    assert "run_alpine_codec_matrix.py" not in text
     assert "Dockerfile.packages" in text
-    assert "--build-context ffmpeg-evidence=" in text
+    for retired in ["ffmpeg-evidence", "codec-evidence", "jxl-evidence", "ffmpeg-cache"]:
+        assert retired not in text, retired
+    assert "--build-context security-evidence=" in text
     assert "--build-context gosu-evidence=" in text
     assert "--build-context resdet-evidence=" in text
     assert "Dockerfile.resdet" in text
@@ -56,12 +60,10 @@ def test_native_evidence_uses_real_hosts_and_no_publication_or_required_check_al
         ]
         if name in text
     } == {
-        "Dockerfile.codecs",
         "Dockerfile.security-libraries",
-        "Dockerfile.libjxl",
-        "Dockerfile.ffmpeg",
         "Dockerfile.gosu",
     }
+    assert not (ROOT / ".github/workflows/codec2-numeric-diagnostic.yml").exists()
 
 
 def test_native_compilation_runs_only_on_manual_dispatch():

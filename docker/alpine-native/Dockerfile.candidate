@@ -29,7 +29,7 @@ RUN --mount=type=bind,source=scripts,target=/build-scripts \
     --mount=type=bind,from=native-packages,target=/native-packages \
     python /build-scripts/alpine_repository_policy.py \
     && apk upgrade --no-cache \
-    && apk add --no-cache bash coreutils shadow findutils grep sed tar gzip tzdata ca-certificates \
+    && apk add --no-cache 'ffmpeg>=8.1.4-r0' bash coreutils shadow findutils grep sed tar gzip tzdata ca-certificates \
     && python -c 'import json,subprocess; from pathlib import Path; p=json.loads(Path("/native-packages/package-output.json").read_text()); subprocess.run(["/sbin/apk","add","--no-cache",*p["external_dependencies"]],check=True)'
 RUN --network=none --mount=type=bind,source=scripts,target=/build-scripts \
     --mount=type=bind,source=docker/alpine-busybox/manifest.json,target=/build-policy/manifest.json \

@@ -20,21 +20,35 @@ def prepare(monkeypatch):
     return module
 
 
-def test_cache_plan_covers_all_six_libraries_signed_ffmpeg_and_original_resdet(
+def test_cache_plan_covers_the_owned_security_libraries_and_original_resdet(
     prepare,
 ):
     plan = prepare.inputs()
-    # Six owned libraries since bead m8m42 returned libxml2 to Alpine's package.
-    assert len(plan) == 9
+    security = prepare.security_recipe(
+        ROOT / "docker/alpine-native/security-libraries.json"
+    )
+    assert plan == [
+        *[item["archive"] for item in security["libraries"]],
+        prepare.resdet_input(ROOT / "sbom/native-dependencies.json"),
+    ]
+    assert all(p["url"].startswith("https://") for p in plan)
+    # libxml2 is Alpine's package since bead m8m42: never fetched as owned source.
     assert not any("libxml2" in p["url"] for p in plan)
-    assert {p["sha256"] for p in plan} >= {
+
+
+def test_cache_plan_no_longer_fetches_the_retired_owned_ffmpeg_chain(prepare):
+    """Bead fvbx4: FFmpeg, its codecs and JPEG XL come from Alpine packages."""
+    plan = prepare.inputs()
+    retired = {
+        # FFmpeg 8.1.3 archive and detached signature.
         "7138d28c96d9d3e3af4ee3d8cad72741f8ffb40da90c1112235dea3ecd3178a3",
         "5f2880c7fea01f8694d30cb9d06362f77241ee67ce5926b157a226b18f08a538",
-        "cbccae52b2c2ecc5d2757e407da567eb681241ff8dadce39d779a7219dbcf449",
-        "03e9be69a30be4011f559da75328b6d7cea8ad921fabfbd551ce10bf45cdc992",
-        "7c818aae4131b1fb4b36c20d3d8e4009e6ace209468ed8272747e5a42657be3d",
     }
-    assert all(p["url"].startswith("https://") for p in plan)
+    assert not retired & {p["sha256"] for p in plan}
+    for word in ["ffmpeg", "codec2", "twolame", "shine", "libjxl"]:
+        assert not any(word in p["url"].lower() for p in plan), word
+    for name in ["ffmpeg_recipe", "codecs_recipe", "jxl_recipe"]:
+        assert not hasattr(prepare, name), name
 
 
 def test_preparation_never_overwrites_existing_operator_or_evidence_files(

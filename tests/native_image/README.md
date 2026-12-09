@@ -50,9 +50,12 @@ cleanup. There is no process-table search or global kill. These checks retain
 the synthetic upstream seam and do not claim DNS/redirect-policy coverage.
 
 `software_input_format_support` reads actual `ffmpeg -decoders`, `-demuxers`, and
-input `-protocols` inventories. It requires Codec2 (`libcodec2`), JPEG XL (`libjxl`),
-SVG (`librsvg`), Sonic registration, `libgme`/`libopenmpt` demuxers, common software
-video/audio codecs, and the normal HTTP/TLS/crypto/UDP/RTP/RTMP/internal transports.
+input `-protocols` inventories. It requires JPEG XL (`libjxl`), Sonic registration,
+the `codec2`/`codec2raw`/`svg_pipe`/`jpegxl_pipe`/`libopenmpt` demuxers, common
+software video/audio codecs, and the normal HTTP/TLS/crypto/UDP/RTP/RTMP/internal
+transports. Since FFmpeg became Alpine's `ffmpeg` package (bead
+`enhancedchannelmanager-fvbx4`), the `libcodec2` and `librsvg` decoders and the
+`libgme` demuxer are accepted losses and are no longer required.
 Codec descriptors, configure flags, output-only protocols, or unrelated hardware
 implementations do not satisfy missing input registrations. Native GSM/GSM-MS
 implementations are accepted in place of libgsm names; reviewed v308/v408/v410
@@ -69,21 +72,24 @@ Required `synthetic_rare_input_decode` goes beyond registration: it probes and
 decodes five original, owned fixtures from the 4,788-byte text-only
 `rare_inputs.json`. The loader pins the exact five names, byte sizes, SHA-256
 values, generator provenance and expected metadata; substituted/unknown inputs
-or altered expectations fail before a decoder runs. The check requires:
+or altered expectations fail before a decoder runs. All five fixtures are still
+validated; with Alpine's `ffmpeg` package three are accepted losses (bead
+`enhancedchannelmanager-fvbx4`) and report their reason instead of a decode:
 
-| Input | Probed format/codec | Required metadata |
-|---|---|---|
-| `synthetic.c2` | codec2 / codec2 | mono, 8000 Hz |
-| `synthetic.jxl` | jpegxl_pipe / jpegxl | 16x16 video |
-| `synthetic.svg` | svg_pipe / svg | 16x16 video |
-| `synthetic.vgm` | libgme / pcm_s16le | stereo, 44100 Hz |
-| `synthetic.mod` | libopenmpt / pcm_f32le | stereo, 48000 Hz |
+| Input | Probed format/codec | Required metadata | Decoded |
+|---|---|---|---|
+| `synthetic.c2` | codec2 / codec2 | mono, 8000 Hz | no: no Codec2 decoder (libcodec2) |
+| `synthetic.jxl` | jpegxl_pipe / jpegxl | 16x16 video | yes |
+| `synthetic.svg` | svg_pipe / svg | none: probed without dimensions | no: no SVG decoder (librsvg) |
+| `synthetic.vgm` | not probed | none | no: no libgme demuxer |
+| `synthetic.mod` | libopenmpt / pcm_f32le | stereo, 48000 Hz | yes |
 
-Each input runs `ffprobe -show_streams -show_format -of json` and a real
-`ffmpeg -i <fixture> -t 0.2 -f framemd5 -` decode, with bounded subprocesses and
-generated files only. Nonzero exits fail even with plausible stdout. Valid
-positive-duration, positive-size frame rows and matching decoded media kind,
-dimensions or audio rate/layout are required for **every** fixture. Empty,
+Each probed input runs `ffprobe -show_streams -show_format -of json`, and each
+decoded input a real `ffmpeg -i <fixture> -t 0.2 -f framemd5 -` decode, with
+bounded subprocesses and generated files only. Nonzero exits fail even with
+plausible stdout. Valid positive-duration, positive-size frame rows and matching
+decoded media kind, dimensions or audio rate/layout are required for every
+decoded fixture. Empty,
 header-only or zero-size output cannot pass. Checksums must be well formed but
 are not compared across library versions: there is no claim of bit-identical
 PCM/audio, pixels, or arbitrary rare-media compatibility. Experimental decoding
