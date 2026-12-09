@@ -2,7 +2,8 @@
 
 Covers the empty-group_ids safety fix:
 - empty group_ids without all_groups=True must be rejected locally (no backend call)
-- all_groups=True retains its request shape (the real backend rejects missing group_ids)
+- all_groups=True sends the resolved group ids (the real backend rejects
+  missing group_ids; enhancedchannelmanager-0m06f.8.4)
 - a non-empty group_ids list clears flags in those groups and reports the count
 """
 import re
@@ -97,7 +98,7 @@ class TestClearAutoCreatedEmptyGroupIds:
 
 
 class TestClearAutoCreatedAllGroupsFlag:
-    """Legacy all_groups request shape with a synthetic successful response."""
+    """all_groups request shape with a synthetic successful response."""
 
     @pytest.mark.asyncio
     async def test_all_groups_true_sends_request_and_reports_scope(self):
@@ -124,6 +125,9 @@ class TestClearAutoCreatedAllGroupsFlag:
             )
 
         text = result[0][0].text
+        assert mock_client.call_endpoint.await_args_list[-1] == call(
+            ENDPOINTS["channels_clear_auto_created"], body={"group_ids": [5, 6]}
+        )
         # Scope must say "all groups" (not "in 0 groups" or "in 1 groups")
         assert "all" in text.lower(), (
             f"Expected 'all groups' scope in result, got: {text!r}"

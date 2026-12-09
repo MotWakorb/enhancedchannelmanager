@@ -32,7 +32,8 @@ async def test_discovery_describes_flags_and_keeps_destructive_confirmation_tier
     assert "auto_created_by=None" in description
     assert "does not delete channels" in description
     assert "first 10 channel IDs" in description
-    assert "requires explicit group_ids" in description
+    # 0m06f.8.4: all_groups applies by resolving explicit group ids.
+    assert "sends exactly those group ids" in description
     assert "would be deleted" not in description
     assert tool.annotations.destructiveHint is True
 
@@ -56,7 +57,8 @@ async def test_preview_and_stale_preview_name_flags_without_mutation(scope):
         assert "clear auto-created flags" in _text(result)
         assert "No channels will be deleted" in _text(result)
         if scope.get("all_groups"):
-            assert "requires explicit group_ids" in _text(result)
+            # 0m06f.8.4: the all-groups preview names the resolved group set.
+            assert "group_ids [5]" in _text(result)
     assert "did not match" in _text(stale)
     assert all(call.args[0] is ENDPOINTS["channels_list"] for call in upstream.call_endpoint.await_args_list)
 
