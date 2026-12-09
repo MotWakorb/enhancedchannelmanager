@@ -1098,7 +1098,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "3954f2cc588ed7d0da03ffbb0213965d3d4b1883fa9d4cab18adcbf4543323cc",
+      "sha256": "bb48c30a89b3d1904433b24a58f0362278b30789060af84c618ee23870bee70c",
       "type": "file"
     },
     {
@@ -1254,7 +1254,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "2bf2056b555833d5fc1f85c5ab651df61f6442a4d52a21a38e311f47363ca9a0",
+      "sha256": "35e3c4ce91af3360e451e7e76959038e580c0aa57707017d448bdeb844aa4a81",
       "type": "file"
     },
     {
@@ -1968,7 +1968,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "52fc78707757549d1a1c88f2e0c64fb52b6b1b16e7239c2975e7cce2f8491caa",
+      "sha256": "a46288eb9c243bb684d937f0df88f485c7ea1ee837ab8b623c43971ff0502df5",
       "type": "file"
     },
     {
@@ -10573,5 +10573,20 @@
     "previous_manifest_sha256": "b8e6bbc3d87d4ca4b714a581edf0f7900802861cb918428c8047c70b9e3ffe37",
     "scope": "The MCP clear_auto_created tool resolves and sends explicit group ids when all_groups is requested, names groups and channels instead of id numbers in its preview and result, and reports channels the backend failed to clear. Besides the version touchpoints, the inventoried application source changes in 1 mcp-server tool file (tools/channels.py) and 3 mcp-server test files whose pinned expectations followed the tool, plus 1 added mcp-server test file (tests/test_0m06f_clear_all_groups.py); none are removed. Changed files are listed explicitly; backend/tests, docs and the changelog are not inventoried.",
     "version": "0.18.2-0194"
+  },
+  "libxml2_package_update": {
+    "added_files": [],
+    "base_commit": "dcd1901b07753b4408f5a87c963bb7f4301883b0",
+    "beads": [
+      "enhancedchannelmanager-m8m42"
+    ],
+    "changed_files": {
+      "backend/main.py": "3954f2cc588ed7d0da03ffbb0213965d3d4b1883fa9d4cab18adcbf4543323cc",
+      "backend/routers/backup.py": "2bf2056b555833d5fc1f85c5ab651df61f6442a4d52a21a38e311f47363ca9a0",
+      "frontend/package.json": "52fc78707757549d1a1c88f2e0c64fb52b6b1b16e7239c2975e7cce2f8491caa"
+    },
+    "previous_manifest_sha256": "ca116a71af3d7c80931cda372d9f989e7e009866bbf006bfba4d65f94dc9711a",
+    "scope": "The Alpine native image uses Alpine's packaged libxml2 (2.13.9-r5 or later) instead of an ECM-owned build, and the runtime and image-scan gates require it. That change is in the owned-native build recipe, its patches, the generated Dockerfile, the native-image gates and the docs, none of which are in this inventory; the inventoried application source changes only in the version touchpoints. No files are added or removed. Changed files are listed explicitly; scripts, docker, backend/tests and the changelog are not inventoried.",
+    "version": "0.18.2-0195"
   }
 }
