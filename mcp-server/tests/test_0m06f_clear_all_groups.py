@@ -38,13 +38,26 @@ def _token(result):
 class _FakeBackend:
     """Enumerates channels and applies the real route's group_ids contract."""
 
-    def __init__(self, channels):
+    def __init__(self, channels, groups=None, fail_ids=(), groups_error=None):
         self.channels = [dict(c) for c in channels]
         self.clear_bodies: list[dict] = []
+        # ``GET /api/channel-groups`` returns a bare list of group objects
+        # (backend/routers/channel_groups.py get_channel_groups), hidden groups
+        # excluded. ``None`` means the fake serves the default name table.
+        self.groups = _GROUPS if groups is None else groups
+        self.groups_error = groups_error
+        self.group_list_calls = 0
+        # Channels whose per-channel update fails inside the route.
+        self.fail_ids = set(fail_ids)
 
     async def call_endpoint(self, endpoint, **kwargs):
         if endpoint is ENDPOINTS["channels_list"]:
             return {"results": [dict(c) for c in self.channels], "next": None}
+        if endpoint is ENDPOINTS["groups_list"]:
+            self.group_list_calls += 1
+            if self.groups_error is not None:
+                raise self.groups_error
+            return [dict(g) for g in self.groups]
         if endpoint is ENDPOINTS["channels_clear_auto_created"]:
             body = kwargs.get("body")
             self.clear_bodies.append(body)
@@ -53,13 +66,32 @@ class _FakeBackend:
             groups = set(body["group_ids"])
             if not groups:
                 raise _BackendRejected("POST /api/channels/clear-auto-created failed: HTTP 400")
-            updated = 0
+            # Mirrors the route's response shape (backend/routers/channels.py
+            # clear_auto_created_flag): failed_channels carries the channel
+            # summary plus a sanitized ``error`` string per failure.
+            updated, failed = [], []
             for ch in self.channels:
                 if ch.get("auto_created") and ch.get("channel_group_id") in groups:
+                    summary = {
+                        "id": ch["id"],
+                        "name": ch.get("name"),
+                        "channel_number": ch.get("channel_number"),
+                        "channel_group_id": ch.get("channel_group_id"),
+                    }
+                    if ch["id"] in self.fail_ids:
+                        failed.append({**summary, "error": "Failed to clear auto_created flag: upstream 500"})
+                        continue
                     ch["auto_created"] = False
                     ch["auto_created_by"] = None
-                    updated += 1
-            return {"status": "ok", "updated_count": updated, "failed_channels": []}
+                    updated.append(summary)
+            return {
+                "status": "ok",
+                "message": f"Cleared auto_created flag from {len(updated)} channel(s)",
+                "updated_count": len(updated),
+                "updated_channels": updated[:20],
+                "failed_channels": failed,
+                "journalRowsUnwritten": 0,
+            }
         raise AssertionError(f"unexpected endpoint {endpoint.name}")
 
 
@@ -68,6 +100,12 @@ def _client(backend):
     client.call_endpoint.side_effect = backend.call_endpoint
     return client
 
+
+_GROUPS = [
+    {"id": 3, "name": "Sports", "channel_count": 1},
+    {"id": 7, "name": "News", "channel_count": 2},
+    {"id": 9, "name": "Manual Only", "channel_count": 1},
+]
 
 _CHANNELS = [
     {"id": 11, "name": "A", "auto_created": True, "auto_created_by": 4, "channel_group_id": 7},
@@ -240,3 +278,172 @@ async def test_discovery_describes_working_all_groups_apply():
     assert "all_groups=True" in description
     assert "does not delete channels" in description
     assert tool.annotations.destructiveHint is True
+
+
+# ---------------------------------------------------------------------------
+# Group names in the preview, and per-channel failures in the result
+# (0m06f.8.4 follow-ups a and b).
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_all_groups_preview_names_each_resolved_group_with_its_id():
+    backend = _FakeBackend(_CHANNELS)
+    with patch("tools.channels.get_ecm_client", return_value=_client(backend)):
+        preview = await mcp.call_tool("clear_auto_created", {"all_groups": True})
+
+    text = _text(preview)
+    assert "groups: Sports (id 3), News (id 7)" in text
+    # The manual-only group is not a target, so it is not named.
+    assert "Manual Only" not in text
+    # One list call resolves every name: no per-group lookups.
+    assert backend.group_list_calls == 1
+    assert backend.clear_bodies == []
+
+
+@pytest.mark.asyncio
+async def test_group_scoped_preview_names_each_requested_group_with_its_id():
+    backend = _FakeBackend(_CHANNELS)
+    with patch("tools.channels.get_ecm_client", return_value=_client(backend)):
+        preview = await mcp.call_tool("clear_auto_created", {"group_ids": [7, 3]})
+
+    text = _text(preview)
+    assert "groups: Sports (id 3), News (id 7)" in text
+    assert backend.group_list_calls == 1
+    assert backend.clear_bodies == []
+
+
+@pytest.mark.asyncio
+async def test_preview_falls_back_to_id_for_a_group_the_list_does_not_name():
+    """A hidden group is absent from GET /api/channel-groups; the preview
+    still renders, shows that group by id, and says the name is unavailable."""
+    backend = _FakeBackend(_CHANNELS, groups=[{"id": 3, "name": "Sports"}])
+    with patch("tools.channels.get_ecm_client", return_value=_client(backend)):
+        preview = await mcp.call_tool("clear_auto_created", {"all_groups": True})
+        result = await mcp.call_tool(
+            "clear_auto_created", {"all_groups": True, "confirm_token": _token(preview)}
+        )
+
+    text = _text(preview)
+    assert "groups: Sports (id 3), id 7 (name unavailable)" in text
+    assert "1 group name(s) could not be resolved" in text
+    # The fallback does not weaken the gate: the preview's token still confirms.
+    assert backend.clear_bodies == [{"group_ids": [3, 7]}]
+    assert "Cleared auto-created flags from 3 channel(s)" in _text(result)
+
+
+@pytest.mark.asyncio
+async def test_preview_survives_a_failed_group_name_lookup():
+    backend = _FakeBackend(
+        _CHANNELS, groups_error=_BackendRejected("GET /api/channel-groups failed: HTTP 500")
+    )
+    with patch("tools.channels.get_ecm_client", return_value=_client(backend)):
+        preview = await mcp.call_tool("clear_auto_created", {"all_groups": True})
+        scoped = await mcp.call_tool("clear_auto_created", {"group_ids": [3]})
+
+    for text in (_text(preview), _text(scoped)):
+        assert text.startswith("Preview:"), text
+        assert "confirm_token='v3-" in text
+        assert "group names could not be looked up" in text
+    assert "groups: id 3 (name unavailable), id 7 (name unavailable)" in _text(preview)
+    assert "groups: id 3 (name unavailable)" in _text(scoped)
+    assert backend.clear_bodies == []
+
+
+@pytest.mark.asyncio
+async def test_preview_ignores_a_malformed_group_list():
+    backend = _FakeBackend(_CHANNELS, groups=[{"id": 3}, "junk", {"id": "7", "name": "X"}])
+    with patch("tools.channels.get_ecm_client", return_value=_client(backend)):
+        preview = await mcp.call_tool("clear_auto_created", {"all_groups": True})
+
+    assert "groups: id 3 (name unavailable), id 7 (name unavailable)" in _text(preview)
+
+
+@pytest.mark.asyncio
+async def test_preview_bounds_the_named_group_list_at_fifty():
+    channels = [
+        {"id": 1000 + g, "name": f"C{g}", "auto_created": True, "channel_group_id": g}
+        for g in range(1, 56)
+    ]
+    groups = [{"id": g, "name": f"G{g}"} for g in range(1, 56)]
+    backend = _FakeBackend(channels, groups=groups)
+    with patch("tools.channels.get_ecm_client", return_value=_client(backend)):
+        preview = await mcp.call_tool("clear_auto_created", {"all_groups": True})
+
+    text = _text(preview)
+    assert "G50 (id 50) (+5 more)" in text
+    assert "G51 (id 51)" not in text
+
+
+@pytest.mark.asyncio
+async def test_all_groups_result_reports_failed_channels_and_does_not_claim_full_success():
+    backend = _FakeBackend(_CHANNELS, fail_ids={13})
+    with patch("tools.channels.get_ecm_client", return_value=_client(backend)):
+        preview = await mcp.call_tool("clear_auto_created", {"all_groups": True})
+        result = await mcp.call_tool(
+            "clear_auto_created", {"all_groups": True, "confirm_token": _token(preview)}
+        )
+
+    text = _text(result)
+    assert text.startswith("Partially cleared"), text
+    assert "Cleared auto-created flags from 2 channel(s)" in text
+    assert "1 channel(s) failed and still carry auto-created flags: channel ids [13]" in text
+    assert "First error: Failed to clear auto_created flag: upstream 500" in text
+    assert "No channels were deleted." in text
+    assert backend.group_list_calls == 1  # preview only; confirm does no name lookup
+
+
+@pytest.mark.asyncio
+async def test_group_scoped_result_reports_failed_channels_and_does_not_claim_full_success():
+    backend = _FakeBackend(_CHANNELS, fail_ids={11, 13})
+    with patch("tools.channels.get_ecm_client", return_value=_client(backend)):
+        preview = await mcp.call_tool("clear_auto_created", {"group_ids": [7]})
+        result = await mcp.call_tool(
+            "clear_auto_created", {"group_ids": [7], "confirm_token": _token(preview)}
+        )
+
+    text = _text(result)
+    assert text.startswith("Partially cleared"), text
+    assert "Cleared auto-created flags from 0 channel(s) in 1 group" in text
+    assert "2 channel(s) failed and still carry auto-created flags: channel ids [11, 13]" in text
+
+
+@pytest.mark.asyncio
+async def test_result_bounds_the_failed_channel_id_list():
+    channels = [
+        {"id": i, "name": f"C{i}", "auto_created": True, "channel_group_id": 7}
+        for i in range(1, 26)
+    ]
+    backend = _FakeBackend(channels, fail_ids=set(range(1, 26)))
+    with patch("tools.channels.get_ecm_client", return_value=_client(backend)):
+        preview = await mcp.call_tool("clear_auto_created", {"all_groups": True})
+        result = await mcp.call_tool(
+            "clear_auto_created", {"all_groups": True, "confirm_token": _token(preview)}
+        )
+
+    text = _text(result)
+    assert "25 channel(s) failed" in text
+    assert f"channel ids {list(range(1, 21))} (+5 more)" in text
+
+
+@pytest.mark.asyncio
+async def test_unrecognized_clear_response_is_not_reported_as_success():
+    backend = _FakeBackend(_CHANNELS)
+    real = backend.call_endpoint
+
+    async def _list_response(endpoint, **kwargs):
+        if endpoint is ENDPOINTS["channels_clear_auto_created"]:
+            return ["unexpected"]
+        return await real(endpoint, **kwargs)
+
+    client = AsyncMock()
+    client.call_endpoint.side_effect = _list_response
+    with patch("tools.channels.get_ecm_client", return_value=client):
+        preview = await mcp.call_tool("clear_auto_created", {"group_ids": [3]})
+        result = await mcp.call_tool(
+            "clear_auto_created", {"group_ids": [3], "confirm_token": _token(preview)}
+        )
+
+    text = _text(result)
+    assert "outcome is unknown" in text
+    assert not text.startswith("Cleared")

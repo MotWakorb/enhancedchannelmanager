@@ -68,6 +68,82 @@ def _id_list_preview(ids: list[int], limit: int) -> str:
     return f"{ids[:limit]}{f' (+{extra} more)' if extra > 0 else ''}"
 
 
+async def _group_names_preview(client, group_ids: list[int], limit: int = 50) -> str:
+    """``groups: Sports (id 3), News (id 7)`` for a clear_auto_created preview.
+
+    Names come from ONE ``GET /api/channel-groups`` call (a bare list of group
+    objects), never a per-group lookup. That list excludes hidden groups, and
+    any entry without an int ``id`` and str ``name`` is ignored, so a group can
+    go unnamed: it is then shown by id and marked ``(name unavailable)``. A
+    failed lookup never fails the preview; every group is shown by id and the
+    preview says the names could not be looked up (0m06f.8.4).
+    """
+    names: dict[int, str] = {}
+    lookup_failed = False
+    try:
+        groups = await client.call_endpoint(ENDPOINTS["groups_list"])
+        if isinstance(groups, list):
+            for g in groups:
+                if (
+                    isinstance(g, dict)
+                    and isinstance(g.get("id"), int)
+                    and isinstance(g.get("name"), str)
+                    and g["name"]
+                ):
+                    names[g["id"]] = g["name"]
+    except Exception as e:  # name lookup is advisory; the preview must render
+        logger.warning("[MCP] clear_auto_created group name lookup failed: %s", e)
+        lookup_failed = True
+
+    labels = [
+        f"{names[gid]} (id {gid})" if gid in names else f"id {gid} (name unavailable)"
+        for gid in group_ids
+    ]
+    extra = len(labels) - limit
+    text = "groups: " + ", ".join(labels[:limit]) + (f" (+{extra} more)" if extra > 0 else "")
+    if lookup_failed:
+        text += " (group names could not be looked up; groups shown by id)"
+    else:
+        unnamed = sum(1 for gid in group_ids if gid not in names)
+        if unnamed:
+            text += f" ({unnamed} group name(s) could not be resolved; shown by id)"
+    return text
+
+
+def _clear_result_summary(result, scope: str) -> str:
+    """Summarize the clear-auto-created route's response, failures included.
+
+    The route (backend/routers/channels.py ``clear_auto_created_flag``)
+    returns ``updated_count`` and ``failed_channels``: one object per channel
+    whose update failed, carrying ``id``, ``name``, ``channel_number``,
+    ``channel_group_id`` and a sanitized ``error``. Those channels keep their
+    auto-created flag, so any failure makes the summary a partial result.
+    """
+    if not isinstance(result, dict):
+        return (
+            "The clear request was sent, but the backend response was not "
+            f"recognized ({type(result).__name__}), so the outcome is unknown. "
+            "Check the channels' auto_created flags. No channels were deleted."
+        )
+    updated =result.get("deleted", result.get("updated_count", result.get("count", 0)))
+    cleared = f"Cleared auto-created flags from {updated} channel(s) {scope}."
+    failed = result.get("failed_channels")
+    failed = [f for f in failed if isinstance(f, dict)] if isinstance(failed, list) else []
+    if not failed:
+        return f"{cleared} No channels were deleted."
+    failed_ids = sorted(f["id"] for f in failed if isinstance(f.get("id"), int))
+    first_error = next((f["error"] for f in failed if isinstance(f.get("error"), str)), None)
+    error_note = f" First error: {first_error}" if first_error else ""
+    if error_note and not error_note.endswith("."):
+        error_note += "."
+    return (
+        f"Partially cleared: not every flag was cleared. {cleared} "
+        f"{len(failed)} channel(s) failed and still carry auto-created flags: "
+        f"channel ids {_id_list_preview(failed_ids, 20)}.{error_note} "
+        "No channels were deleted."
+    )
+
+
 async def _clear_auto_created_all_groups(client, confirm_token: str | None) -> str:
     """``clear_auto_created(all_groups=True)``: resolve explicit groups, then clear.
 
@@ -107,10 +183,11 @@ async def _clear_auto_created_all_groups(client, confirm_token: str | None) -> s
             " (the token you supplied did not match: it is invalid, expired, "
             "already used, or the target set changed)"
         ) if confirm_token else ""
+        group_names = await _group_names_preview(client, target_groups)
         return (
             f"Preview: clear auto-created flags from {len(target_ids)} channel(s) "
             f"across all groups, resolved to {len(target_groups)} group(s): "
-            f"group_ids {_id_list_preview(target_groups, 50)}; "
+            f"group_ids {_id_list_preview(target_groups, 50)}; {group_names}; "
             f"channel ids {_id_list_preview(target_ids, 10)}. "
             f"No channels will be deleted.{ungrouped_note} "
             f"Re-invoke with all_groups=True and confirm_token='{token}' "
@@ -121,13 +198,9 @@ async def _clear_auto_created_all_groups(client, confirm_token: str | None) -> s
         ENDPOINTS["channels_clear_auto_created"],
         body={"group_ids": target_groups},
     )
-    updated = result.get("deleted", result.get("updated_count", result.get("count", 0)))
     n = len(target_groups)
     group_word = "group" if n == 1 else "groups"
-    return (
-        f"Cleared auto-created flags from {updated} channel(s) across all groups "
-        f"({n} {group_word}). No channels were deleted."
-    )
+    return _clear_result_summary(result, f"across all groups ({n} {group_word})")
 
 # bd-ggxks: bulk-commit moved to a 202+poll contract. validateOnly stays
 # synchronous (200 with the BulkCommitResponse body); every other call now
@@ -1226,14 +1299,23 @@ def register(mcp: FastMCP):
         CONFIRM-TOKEN GATING (bd-onazy / bd-p8fx9): this is ALWAYS a two-call
         operation. The first call (no ``confirm_token``) ENUMERATES the
         channels whose flags would be cleared, returns a preview (count +
-        first 10 channel IDs + a ``confirm_token`` derived from the resolved id set),
-        and changes nothing. Re-invoke with the same arguments and that token
+        first 10 channel IDs + the target groups by name and id, up to 50 +
+        a ``confirm_token`` derived from the resolved id set), and changes
+        nothing. Group names come from one channel-group list call; a group
+        that list does not name (a hidden group, say) or a failed lookup is
+        shown by id and marked ``name unavailable``, never failing the preview. Re-invoke with the same arguments and that token
         echoed back to execute. The token is recomputed from the CURRENT
         resolved set; if channels were added/removed since the preview, the
         supplied token is stale and the call is REFUSED with a fresh token.
         Tokens expire after five minutes and are single-use. The
         ``all_groups=True`` path is gated regardless of count, as is the
         per-group path.
+
+        RESULT: on confirm, the summary reports how many flags were cleared.
+        If the backend could not update some channels, the summary starts
+        with "Partially cleared", gives the failed count, their channel ids
+        (first 20, then "+N more") and the first error; those channels still
+        carry their auto-created flags.
 
         Args:
             group_ids: Non-empty list of group IDs whose channel flags to clear.
@@ -1280,9 +1362,11 @@ def register(mcp: FastMCP):
                     " (the token you supplied did not match: it is invalid, expired, "
                     "already used, or the target set changed)"
                 ) if confirm_token else ""
+                group_names = await _group_names_preview(client, sorted(set(group_ids or [])))
                 return (
                     f"Preview: clear auto-created flags from {len(target_ids)} channel(s) "
-                    f"across {len(group_ids or [])} group(s): {_id_list_preview(target_ids, 10)}. "
+                    f"across {len(group_ids or [])} group(s): {_id_list_preview(target_ids, 10)}; "
+                    f"{group_names}. "
                     "No channels will be deleted. "
                     f"Re-invoke with confirm_token='{token}' to clear flags{stale}."
                 )
@@ -1291,10 +1375,9 @@ def register(mcp: FastMCP):
                 ENDPOINTS["channels_clear_auto_created"],
                 body={"group_ids": group_ids},
             )
-            updated = result.get("deleted", result.get("updated_count", result.get("count", 0)))
             n = len(group_ids)
             group_word = "group" if n == 1 else "groups"
-            return f"Cleared auto-created flags from {updated} channel(s) in {n} {group_word}. No channels were deleted."
+            return _clear_result_summary(result, f"in {n} {group_word}")
         except Exception as e:
             logger.error("[MCP] clear_auto_created failed: %s", e)
             return f"Error clearing auto-created flags: {e}"

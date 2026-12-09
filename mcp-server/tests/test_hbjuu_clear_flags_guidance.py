@@ -60,7 +60,13 @@ async def test_preview_and_stale_preview_name_flags_without_mutation(scope):
             # 0m06f.8.4: the all-groups preview names the resolved group set.
             assert "group_ids [5]" in _text(result)
     assert "did not match" in _text(stale)
-    assert all(call.args[0] is ENDPOINTS["channels_list"] for call in upstream.call_endpoint.await_args_list)
+    # Previews only read: the channel enumeration plus (0m06f.8.4) the one
+    # group-list call that supplies group names. The clear route is never hit.
+    read_only = (ENDPOINTS["channels_list"], ENDPOINTS["groups_list"])
+    assert all(
+        any(call.args[0] is ep for ep in read_only)
+        for call in upstream.call_endpoint.await_args_list
+    )
 
 
 @pytest.mark.asyncio
