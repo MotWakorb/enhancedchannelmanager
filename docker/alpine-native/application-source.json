@@ -996,7 +996,7 @@
     {
       "executable": false,
       "path": "backend/dispatcharr_client.py",
-      "sha256": "6d5cdde35691a3333c98a09c08b3592dcd674d63488319b0cbdab97bece6efb3",
+      "sha256": "d2dd06966100870b1bdba01b9a0c3e01302d305ecb5a133b2adbdcff42adf323",
       "type": "file"
     },
     {
@@ -1098,7 +1098,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "7d4227f9149435ffb3aedc5ab100b4d2a5ff4bae764c4c121f01625b8d43a36a",
+      "sha256": "a3654572c965ae39944115895f679a864c0ba431ebae6e74d5dd26eb9b8dc528",
       "type": "file"
     },
     {
@@ -1254,7 +1254,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "d9dc8b00dba86ef55350b8d38be17e084b277834755af970dcc5e7a85676bf14",
+      "sha256": "006f92335c16ff3631a06171d70ef78ce071eb02921d15ac6cd88de86661d1cf",
       "type": "file"
     },
     {
@@ -1536,7 +1536,7 @@
     {
       "executable": false,
       "path": "backend/services/event_sync_preflight.py",
-      "sha256": "9390892fb04af00a41514a88753969b37c49b3260a81165d85bae9c5bf48a6a5",
+      "sha256": "f3aebfb2a5a403af15bffa89cfd669b287fcfadca0d3713f1614db57ade1d366",
       "type": "file"
     },
     {
@@ -1638,7 +1638,7 @@
     {
       "executable": false,
       "path": "backend/services/profile_reconcile.py",
-      "sha256": "9dd9b1d3ac3690daff49882582263230ac884a57cd2513ea3e7e4aa38d11dffa",
+      "sha256": "de86c9339a9c59b9e33ead2b7c359fbb6929c107c852b7a74e4f11ba39142846",
       "type": "file"
     },
     {
@@ -1968,7 +1968,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "217355b446281c5cf2ab8d39a84658bfe906b6092caec79967e92f224a668dca",
+      "sha256": "cfd8cd53b780869ff4e19abd5d9f1c2ec9fd1936ba5ac70c944b03cba4412e7f",
       "type": "file"
     },
     {
@@ -10465,5 +10465,23 @@
     "previous_manifest_sha256": "f6c9c5487cd83cf2249d19722e8b16a8d39ebc2fe599b53d2f56e2424082a1da",
     "scope": "The MCP rollback_channel_pipeline tool renders a snapshot restore result in full. In the inventoried application source, mcp-server/tools/channel_pipeline.py changes, one MCP test file is added, and the version touchpoints change (4 changed files, 1 added, none removed). The probe test change, the changelog and the backend tests are not inventoried. Changed and added files are listed explicitly.",
     "version": "0.18.2-0189"
+  },
+  "group_settings_quadratic_update": {
+    "added_files": [],
+    "base_commit": "2ee2b08a76ec7badec646adf97714124585ab0c1",
+    "beads": [
+      "enhancedchannelmanager-3s8xh"
+    ],
+    "changed_files": {
+      "backend/dispatcharr_client.py": "6d5cdde35691a3333c98a09c08b3592dcd674d63488319b0cbdab97bece6efb3",
+      "backend/main.py": "7d4227f9149435ffb3aedc5ab100b4d2a5ff4bae764c4c121f01625b8d43a36a",
+      "backend/routers/backup.py": "d9dc8b00dba86ef55350b8d38be17e084b277834755af970dcc5e7a85676bf14",
+      "backend/services/event_sync_preflight.py": "9390892fb04af00a41514a88753969b37c49b3260a81165d85bae9c5bf48a6a5",
+      "backend/services/profile_reconcile.py": "9dd9b1d3ac3690daff49882582263230ac884a57cd2513ea3e7e4aa38d11dffa",
+      "frontend/package.json": "217355b446281c5cf2ab8d39a84658bfe906b6092caec79967e92f224a668dca"
+    },
+    "previous_manifest_sha256": "a65355fcb2d8b5ebf6b648eca784b7868e337ebf61fccf5fd68c627d0964f9a7",
+    "scope": "Reading the M3U group settings and the profile-reconcile steps that resolve many groups at once build the Channel Group Override table once instead of once per group, which removes a quadratic CPU stall on instances with thousands of groups. Besides the version touchpoints, the inventoried application source changes in 3 backend files (dispatcharr_client.py, services/event_sync_preflight.py, services/profile_reconcile.py); none are added or removed. Changed files are listed explicitly; backend/tests, docs and the changelog are not inventoried.",
+    "version": "0.18.2-0190"
   }
 }

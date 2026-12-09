@@ -104,6 +104,18 @@ def resolve_effective_master_group_id(
     return source_to_target.get(master_group_id, master_group_id)
 
 
+def effective_group_resolver(all_settings: dict):
+    """Return ``gid -> effective group id`` with the override maps built once.
+
+    Same answer as :func:`resolve_effective_master_group_id`, for callers that
+    resolve many group ids against one ``all_settings``. Calling that function
+    per gid rebuilds the override maps every time, which is quadratic in the
+    group count: about 4s of event-loop time at 2,358 groups (bead 3s8xh).
+    """
+    _target_to_source, source_to_target = _build_override_maps(all_settings)
+    return lambda gid: source_to_target.get(gid, gid)
+
+
 def resolve_master_stream_group_ids(
     all_settings: dict, master_group_id: int
 ) -> set[int]:
