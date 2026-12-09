@@ -578,8 +578,11 @@ jobs:
           context: ./mcp-server
           platforms: linux/amd64
           outputs: type=oci,dest=/tmp/mcp-amd64.oci.tar
-          cache-from: type=gha,scope=mcp-amd64
-          cache-to: ${{ github.event_name == 'push' && github.ref == 'refs/heads/dev' && 'type=gha,mode=min,scope=mcp-amd64,ignore-error=true' || '' }}
+          # Never reuse layer cache (bead wf6dq.23): BuildKit keys the
+          # `apk upgrade` layer on the base digest and RUN text, not on the
+          # Alpine package index, so a cached layer silently skips new Alpine
+          # security fixes. scripts/check_mcp_supply_chain.py enforces this.
+          no-cache: true
       - name: Capture non-empty OCI manifest digest
         id: digest
         run: echo "digest=$(python scripts/candidate_image.py digest /tmp/mcp-amd64.oci.tar)" >> "$GITHUB_OUTPUT"
@@ -610,8 +613,11 @@ jobs:
           context: ./mcp-server
           platforms: linux/arm64
           outputs: type=oci,dest=/tmp/mcp-arm64.oci.tar
-          cache-from: type=gha,scope=mcp-arm64
-          cache-to: ${{ github.event_name == 'push' && github.ref == 'refs/heads/dev' && 'type=gha,mode=min,scope=mcp-arm64,ignore-error=true' || '' }}
+          # Never reuse layer cache (bead wf6dq.23): BuildKit keys the
+          # `apk upgrade` layer on the base digest and RUN text, not on the
+          # Alpine package index, so a cached layer silently skips new Alpine
+          # security fixes. scripts/check_mcp_supply_chain.py enforces this.
+          no-cache: true
       - name: Capture non-empty OCI manifest digest
         id: digest
         run: echo "digest=$(python scripts/candidate_image.py digest /tmp/mcp-arm64.oci.tar)" >> "$GITHUB_OUTPUT"
