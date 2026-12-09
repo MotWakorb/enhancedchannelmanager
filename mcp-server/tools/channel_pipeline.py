@@ -132,6 +132,71 @@ def _other_revert_text(execution_id: int, other_execution_id) -> str:
     )
 
 
+def _snapshot_restore_text(execution_id: int, result: dict) -> str:
+    """The operator-facing text for a snapshot-restore result.
+
+    Shared by restore_channel_pipeline_snapshot and by rollback_channel_pipeline
+    when the backend reverts a snapshot run through the restore (bead
+    hjtln.37), so both name the same failed, skipped and dropped items.
+    """
+    removed = result.get("removed_channels", 0)
+    restored = result.get("restored_channels", 0)
+    failed_channels = result.get("failed_channels", []) or []
+
+    msg = (
+        f"Snapshot restore for execution {execution_id}: "
+        f"{restored} channel(s) restored to their pre-run state, "
+        f"{removed} run-created channel(s) deleted."
+    )
+    # Bead hjtln.36: a snapshot channel Dispatcharr reports as not found
+    # has nothing left to restore. It is not a failure and does not hold
+    # the run open, but it is named so nobody expects it back.
+    skipped_channels = result.get("skipped_channels") or []
+    if skipped_channels:
+        detail = "; ".join(
+            f"#{sc.get('id', '?')} {sc.get('name', '')}".strip()
+            for sc in skipped_channels
+        )
+        msg += (
+            f"\n{len(skipped_channels)} channel(s) skipped because Dispatcharr "
+            f"reports them as not found (deleted since the run; nothing left "
+            f"to restore): {detail}"
+        )
+    # Bead hjtln.38: a stream, group or EPG entry deleted since the run
+    # was left out of its channel's write; the rest of the channel was
+    # restored. Not a failure, but named so nobody expects it back.
+    dropped_refs = [d for d in result.get("dropped_references") or [] if isinstance(d, dict)]
+    if dropped_refs:
+        labels = {"streams": "stream", "channel_group_id": "group", "epg_data_id": "EPG entry"}
+        outcomes = {
+            "removed": " removed", "kept_current": " kept as current",
+            "set_to_none": " set to none",
+        }
+        detail = "; ".join(
+            f"#{d.get('id', '?')} {d.get('name', '')}".strip()
+            + f": {labels.get(d.get('field'), 'reference')} {d.get('referenceId', '?')}"
+            + outcomes.get(d.get("result"), "")
+            for d in dropped_refs
+        )
+        msg += (
+            f"\n{len(dropped_refs)} reference(s) no longer in Dispatcharr "
+            f"(the rest of each channel was restored): {detail}"
+        )
+    if failed_channels:
+        # Partial failure — surface exactly which channels failed and why.
+        detail = "; ".join(
+            f"#{fc.get('id', '?')} {fc.get('name', '')}".strip()
+            + (f" ({fc.get('error')})" if fc.get("error") else "")
+            for fc in failed_channels
+        )
+        msg += (
+            f"\nWARNING — {len(failed_channels)} channel(s) FAILED to restore "
+            f"(re-running the restore is safe and idempotent): {detail}"
+        )
+    return msg
+
+
+
 def _revert_refusal_text(execution_id: int, error=None, result=None) -> str | None:
     """What to tell the caller when the backend refused a revert before it
     started, from the HTTP error or the result dict; None otherwise."""
@@ -1889,6 +1954,12 @@ def register(mcp: FastMCP):
             refusal = _revert_refusal_text(execution_id, result=result)
             if refusal is not None:
                 return refusal
+            # Bead hjtln.37: a run with a pre-run snapshot is reverted by the
+            # snapshot restore, whose response carries restored_channels (the
+            # no-snapshot path never does; the backend router tells the two
+            # apart by the same key). Render it as the restore tool does.
+            if isinstance(result, dict) and "restored_channels" in result:
+                return _snapshot_restore_text(execution_id, result)
             incomplete = isinstance(result, dict) and result.get("retryable") is True
             if not incomplete and isinstance(result, dict) and (
                 result.get("success") is False or result.get("error")
@@ -2232,61 +2303,7 @@ def register(mcp: FastMCP):
                 f"be restored. Use rollback_channel_pipeline({execution_id}) instead."
             )
 
-        removed = result.get("removed_channels", 0)
-        restored = result.get("restored_channels", 0)
-        failed_channels = result.get("failed_channels", []) or []
-
-        msg = (
-            f"Snapshot restore for execution {execution_id}: "
-            f"{restored} channel(s) restored to their pre-run state, "
-            f"{removed} run-created channel(s) deleted."
-        )
-        # Bead hjtln.36: a snapshot channel Dispatcharr reports as not found
-        # has nothing left to restore. It is not a failure and does not hold
-        # the run open, but it is named so nobody expects it back.
-        skipped_channels = result.get("skipped_channels") or []
-        if skipped_channels:
-            detail = "; ".join(
-                f"#{sc.get('id', '?')} {sc.get('name', '')}".strip()
-                for sc in skipped_channels
-            )
-            msg += (
-                f"\n{len(skipped_channels)} channel(s) skipped because Dispatcharr "
-                f"reports them as not found (deleted since the run; nothing left "
-                f"to restore): {detail}"
-            )
-        # Bead hjtln.38: a stream, group or EPG entry deleted since the run
-        # was left out of its channel's write; the rest of the channel was
-        # restored. Not a failure, but named so nobody expects it back.
-        dropped_refs = [d for d in result.get("dropped_references") or [] if isinstance(d, dict)]
-        if dropped_refs:
-            labels = {"streams": "stream", "channel_group_id": "group", "epg_data_id": "EPG entry"}
-            outcomes = {
-                "removed": " removed", "kept_current": " kept as current",
-                "set_to_none": " set to none",
-            }
-            detail = "; ".join(
-                f"#{d.get('id', '?')} {d.get('name', '')}".strip()
-                + f": {labels.get(d.get('field'), 'reference')} {d.get('referenceId', '?')}"
-                + outcomes.get(d.get("result"), "")
-                for d in dropped_refs
-            )
-            msg += (
-                f"\n{len(dropped_refs)} reference(s) no longer in Dispatcharr "
-                f"(the rest of each channel was restored): {detail}"
-            )
-        if failed_channels:
-            # Partial failure — surface exactly which channels failed and why.
-            detail = "; ".join(
-                f"#{fc.get('id', '?')} {fc.get('name', '')}".strip()
-                + (f" ({fc.get('error')})" if fc.get("error") else "")
-                for fc in failed_channels
-            )
-            msg += (
-                f"\nWARNING — {len(failed_channels)} channel(s) FAILED to restore "
-                f"(re-running the restore is safe and idempotent): {detail}"
-            )
-        return msg
+        return _snapshot_restore_text(execution_id, result)
 
     @mcp.tool()
     async def restore_auto_creation_snapshot(
