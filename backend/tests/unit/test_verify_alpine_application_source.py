@@ -492,7 +492,47 @@ CLEAR_ALL_GROUPS_ADDED_FILES = frozenset(
 )
 
 
+LIBXML2_PACKAGE_CHANGED_FILES = frozenset(VERSION_TOUCHPOINTS)
+
+
+def _before_libxml2_package(manifest):
+    key = "libxml2_package_update"
+    update = manifest[key]
+    assert update["base_commit"] == "dcd1901b07753b4408f5a87c963bb7f4301883b0"
+    assert update["beads"] == ["enhancedchannelmanager-m8m42"]
+    assert update["version"] == "0.18.2-0195"
+    assert update["previous_manifest_sha256"] == (
+        "ca116a71af3d7c80931cda372d9f989e7e009866bbf006bfba4d65f94dc9711a"
+    )
+    assert update["added_files"] == []
+    assert set(update["changed_files"]) == LIBXML2_PACKAGE_CHANGED_FILES
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1213
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_libxml2_package_update_preserves_exact_prior_manifest(verifier):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_libxml2_package(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert result["libxml2_package_update"] == manifest["libxml2_package_update"]
+
+
 def _before_clear_all_groups(manifest):
+    manifest = _before_libxml2_package(manifest)
     key = "clear_all_groups_update"
     update = manifest[key]
     assert update["base_commit"] == "0527e0b2551dd0bd879e4efd6b20a7362488d266"

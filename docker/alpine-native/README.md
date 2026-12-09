@@ -91,7 +91,9 @@ above; its bounded evidence and maintenance details remain applicable.
 
 Tracks `enhancedchannelmanager-g3vd3`. The PO approved maintaining pinned,
 reviewed Alpine-native sources/backports for seven library providers: Codec2,
-TwoLAME, Shine, libxml2, librsvg, Speex and libjxl. Separate builders also build
+TwoLAME, Shine, libxml2, librsvg, Speex and libjxl. libxml2 was later returned to
+Alpine's signed package (2026-12-09, bead `enhancedchannelmanager-m8m42`; see
+`docs/design/stable-alpine-owned-native.md`), leaving six. Separate builders also build
 the existing signed FFmpeg and gosu contracts. Native hosted AMD64/ARM64 CI is
 in `.github/workflows/alpine-native.yml`. Production images remain unchanged;
 component builds do not complete final-image packaging/source/security work.

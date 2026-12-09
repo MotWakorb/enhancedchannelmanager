@@ -150,9 +150,12 @@ def test_real_final_scans_refuse_the_original_scanner_invisible_owned_package(
         architecture,
         recorded["runtime_inventory"],
     )
+    # These images predate bead m8m42: they carried the owned libxml2, so the
+    # vendor-package floor now also refuses them.
     assert failures == [
         "complete Alpine scan/query/database identity or source/checksum mismatch",
         "missing required Alpine ECM runtime providers",
+        "missing/outdated expected Alpine package libxml2",
         "missing Go package detection inventory",
     ]
     if architecture == "amd64":
@@ -170,5 +173,43 @@ def test_real_final_scans_refuse_the_original_scanner_invisible_owned_package(
                 architecture,
                 recorded["runtime_inventory"],
             )
-            == failures[:2]
+            == failures[:3]
         )
+
+
+@pytest.mark.parametrize(
+    "version,fixed",
+    [
+        (None, False),
+        ("2.13.9-r3", False),
+        ("2.13.9-r4", False),
+        ("2.13.9-r5", True),
+        ("2.13.9-r6", True),
+        ("2.13.10-r0", True),
+    ],
+)
+def test_vendor_libxml2_must_be_present_at_the_vendor_fixed_revision(
+    scan, version, fixed
+):
+    """libxml2 is Alpine's package since bead m8m42; r5 is the fixed floor."""
+    path = ROOT / "backend/tests/fixtures/native_scan/alpine-ecm-20261110-amd64.json.gz"
+    recorded = json.loads(gzip.decompress(path.read_bytes()))
+    report = recorded["report"]
+    packages = report["Results"][0]["Packages"]
+    assert not any(p["Name"] == "libxml2" for p in packages)
+    if version is not None:
+        packages.append({"Name": "libxml2", "Version": version})
+    failures = scan.check_report(
+        report,
+        recorded["identity"],
+        recorded["scanner"],
+        "amd64",
+        recorded["runtime_inventory"],
+    )
+    libxml2 = [f for f in failures if "libxml2" in f]
+    if fixed:
+        assert libxml2 == []
+    elif version is None:
+        assert libxml2 == ["missing/outdated expected Alpine package libxml2"]
+    else:
+        assert libxml2 == ["missing vendor-fixed Alpine libxml2 revision"]

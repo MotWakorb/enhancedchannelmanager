@@ -14,8 +14,25 @@ import subprocess
 from pathlib import Path, PurePosixPath
 
 SECURITY_RECIPE_SHA256 = (
-    "4940090f0dd959262a986933a43856279f5f33bda1c37980371939cf183f7bfa"
+    "4e7f78e4f13350dced668f3a1dc35ee94745aa7571fd7deab4d70b0d1deabab2"
 )
+# libxml2 is Alpine's signed package, not an owned provider (PO decision
+# 2026-12-09, bead enhancedchannelmanager-m8m42). 2.13.9-r5 is the first stable
+# revision carrying every backport the retired owned build had (CVE-2026-6732,
+# CVE-2026-86137..86144) plus CVE-2026-0989, CVE-2026-11979 and CVE-2026-1757.
+VENDOR_LIBXML2_FLOOR = ((2, 13, 9), 5)
+
+
+def vendor_libxml2_current(version: str) -> bool:
+    """True when an Alpine libxml2 version is at least the vendor-fixed floor."""
+    upstream, _, release = str(version).partition("-r")
+    try:
+        numbers = tuple(int(part) for part in upstream.split("."))
+        revision = int(release)
+    except ValueError:
+        return False
+    floor, floor_revision = VENDOR_LIBXML2_FLOOR
+    return numbers > floor or (numbers == floor and revision >= floor_revision)
 
 
 def sha256(path: Path) -> str:
@@ -124,7 +141,6 @@ def security_runtime_packages(command, root: Path = Path("/")) -> dict:
         == {"x86_64": "amd64", "aarch64": "arm64"}[platform.machine()]
     ), "owned security architecture differs"
     expected = {
-        "libxml2": ("2.13.9", "libxml2.so.2"),
         "speex": ("1.2.1", "libspeex.so.1"),
         "librsvg": ("2.63.4", "librsvg-2.so.2"),
     }
@@ -156,6 +172,7 @@ def security_runtime_packages(command, root: Path = Path("/")) -> dict:
         ("ca-certificates", "ca-certificates"),
         ("ca-certificates-bundle", "ca-certificates"),
         ("brotli-libs", "brotli"),
+        ("libxml2", "libxml2"),
     ]:
         assert name in by_name and by_name[name].get("origin") == origin, (
             "missing official runtime security provider: " + name
@@ -163,6 +180,17 @@ def security_runtime_packages(command, root: Path = Path("/")) -> dict:
     assert by_name["brotli-libs"]["version"].split("-r")[0] == "1.2.1", (
         "Brotli upstream version differs"
     )
+    assert vendor_libxml2_current(by_name["libxml2"]["version"]), (
+        "vendor libxml2 older than the vendor-fixed 2.13.9-r5 floor"
+    )
+    assert not any(
+        PurePosixPath(row["path"]).name.startswith("libxml2.")
+        for row in receipt["owned_artifacts"]
+    ), "owned libxml2 provider must not be packaged"
+    library = "/usr/lib/libxml2.so.2"
+    assert command("/sbin/apk", "info", "--who-owns", library).strip() == (
+        library + " is owned by libxml2-" + by_name["libxml2"]["version"]
+    ), "libxml2.so.2 is not the official Alpine package's file"
     return {
         "distribution": "alpine",
         "release": release,
@@ -173,7 +201,12 @@ def security_runtime_packages(command, root: Path = Path("/")) -> dict:
         },
         "official_runtime_packages": {
             name: by_name[name]
-            for name in ["ca-certificates", "ca-certificates-bundle", "brotli-libs"]
+            for name in [
+                "ca-certificates",
+                "ca-certificates-bundle",
+                "brotli-libs",
+                "libxml2",
+            ]
         },
         "scope": "Actual installed owned-library bytes/links/APK ownership and official package origins only; complete source and advisory gates remain separate.",
     }

@@ -28,39 +28,18 @@ def builder(monkeypatch):
     return module
 
 
-def test_real_security_recipe_keeps_stable_xml_abi_and_all_reviewed_corrections(
-    builder,
-):
+def test_real_security_recipe_owns_only_speex_and_librsvg_never_libxml2(builder):
+    """libxml2 is Alpine's signed package (PO decision 2026-12-09, bead m8m42).
+
+    The retired owned build and its port patches must not come back: a recipe
+    entry, a retained patch, or an owned library would silently replace the
+    vendor package the runtime gates now require.
+    """
     recipe = builder.load_recipe(ASSETS / "security-libraries.json")
-    assert {item["name"] for item in recipe["libraries"]} == {
-        "libxml2",
-        "speex",
-        "librsvg",
-    }
-    xml = next(item for item in recipe["libraries"] if item["name"] == "libxml2")
-    assert xml["version"] == "2.13.9" and xml["soname"] == "libxml2.so.2"
-    assert (
-        xml["archive"]["sha256"]
-        == "a2c9ae7b770da34860050c309f903221c67830c86e4a7e760692b803df95143a"
-    )
-    assert {p["id"] for p in xml["patches"]} == {
-        "CVE-2026-6732",
-        "CVE-2026-86138",
-        "CVE-2026-86139",
-        "CVE-2026-86140",
-        "CVE-2026-86142",
-        "CVE-2026-86143",
-        "CVE-2026-86144",
-        "CVE-2026-86137",
-        "CVE-2026-86141",
-    }
-    patches = xml["patches"]
-    bounds = next(i for i, p in enumerate(patches) if p["id"] == "CVE-2026-86137")
-    assert patches[bounds + 1]["id"] == "CVE-2026-86141"
-    assert (
-        patches[bounds]["witnesses"][0]["after_sha256"]
-        == patches[bounds + 1]["witnesses"][0]["before_sha256"]
-    )
+    assert {item["name"] for item in recipe["libraries"]} == {"speex", "librsvg"}
+    assert not any("retained_upstream_patches" in item for item in recipe["libraries"])
+    assert not list((ASSETS / "patches").rglob("*libxml2*"))
+    assert not list((ASSETS / "patches").rglob("CVE-2026-6732*"))
     speex = next(item for item in recipe["libraries"] if item["name"] == "speex")
     assert any(p["id"] == "CVE-2026-116741" for p in speex["patches"])
     assert any(p["id"] == "ecm-checked-append-capacity" for p in speex["patches"])
@@ -84,7 +63,15 @@ def test_real_security_recipe_keeps_stable_xml_abi_and_all_reviewed_corrections(
 
 
 @pytest.mark.parametrize(
-    "mutation", ["omit-provider", "omit-patch", "source", "abi", "vendor"]
+    "mutation",
+    [
+        "omit-provider",
+        "omit-patch",
+        "source",
+        "abi",
+        "vendor",
+        "reintroduce-owned-libxml2",
+    ],
 )
 def test_security_source_or_patch_drift_is_not_an_operator_override(
     builder, tmp_path, mutation
@@ -97,8 +84,12 @@ def test_security_source_or_patch_drift_is_not_an_operator_override(
     elif mutation == "source":
         recipe["libraries"][0]["archive"]["sha256"] = "0" * 64
     elif mutation == "abi":
-        recipe["libraries"][0]["soname"] = "libxml2.so.16"
-    else:
+        recipe["libraries"][0]["soname"] = "libspeex.so.2"
+    elif mutation == "reintroduce-owned-libxml2":
+        recipe["libraries"].insert(
+            0, {**recipe["libraries"][0], "name": "libxml2", "patches": []}
+        )
+    elif mutation == "vendor":
         recipe["libraries"][-1]["vendor"]["sha256"] = "0" * 64
     path = tmp_path / "security-libraries.json"
     path.write_text(json.dumps(recipe))
@@ -269,3 +260,26 @@ def test_failure_injection_uses_native_stable_clang_sanitizers_on_both_architect
         inject_realloc=False,
     )
     assert native[0] == "/usr/bin/cc" and "-lspeex" in native
+
+
+def test_vendor_libxml2_guard_rejects_any_owned_copy(builder, tmp_path):
+    root, sdk = tmp_path / "root", tmp_path / "sdk"
+    for base in [root, sdk]:
+        (base / "usr/lib").mkdir(parents=True)
+    (root / "usr/lib/libspeex.so.1").write_bytes(b"owned speex")
+    builder.require_vendor_libxml2(root, sdk)
+    for planted in [
+        root / "usr/lib/libxml2.so.2",
+        sdk / "usr/lib/libxml2.so.2.13.9",
+        sdk / "usr/include/libxml2",
+    ]:
+        if planted.name == "libxml2":
+            planted.mkdir(parents=True)
+        else:
+            planted.write_bytes(b"owned libxml2")
+        with pytest.raises(builder.BuildError, match="vendor Alpine package"):
+            builder.require_vendor_libxml2(root, sdk)
+        if planted.is_dir():
+            planted.rmdir()
+        else:
+            planted.unlink()

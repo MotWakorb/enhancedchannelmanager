@@ -21,7 +21,7 @@ FIXTURES = (
     "synthetic.vgm",
 )
 FIXTURE_HASHES = {
-    "runtime_checks.py": "5e222186609623f9b08b6be0d305d4659551a7ad8f8f2f5d04c73938e259278d",
+    "runtime_checks.py": "1a9e927957dcc676148b2467305df9e11d026830462845428a9bb36a85a502ed",
     "rare_inputs.json": "7be7374b29e2c4ac43871b2fb1dff27eaa599a8ef434c2c914c53ca9981c0071",
 }
 
