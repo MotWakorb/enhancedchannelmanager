@@ -48,10 +48,26 @@ MCP_PIP_REMOVAL = (
 )
 
 MCP_BUILD_JOBS = ("build-mcp-amd64", "build-mcp-arm64")
+ECM_BUILD_JOBS = ("build-amd64", "build-arm64")
+ATTESTATION_JOB = "attest-image-candidates"
+ATTESTATION_MCP_NEEDS = (
+    "trivy-scan-mcp-amd64",
+    "trivy-scan-mcp-arm64",
+    "build-mcp-amd64",
+    "build-mcp-arm64",
+)
 
 _FULL_SHA = re.compile(r"^[0-9a-f]{40}$")
 _JOB_HEADER = re.compile(r"^  [A-Za-z0-9_-]+:[ \t]*$")
 _STEP_START = re.compile(r"^      - ")
+# Image builds outside docker/build-push-action. Any of these can import a
+# stale cache (a bake file, --cache-from, a buildkitd config) that the
+# cache-from/cache-to check never sees, so none may run in an MCP build job,
+# and none may run in a job that is not a reviewed image build.
+_IMAGE_BUILD_COMMAND = re.compile(
+    r"\b(?:docker\s+(?:image\s+)?build|docker\s+buildx|docker\s+compose\s+build"
+    r"|buildctl|buildah|podman\s+(?:image\s+)?build|nerdctl\s+build|kaniko|bake)\b"
+)
 _USES = re.compile(r"^\s*-?\s*uses:\s*([^\s#]+)", re.MULTILINE)
 _FROM = re.compile(r"^FROM\s+(\S+)", re.MULTILINE)
 
@@ -110,6 +126,61 @@ def _has_canonical_mcp_instructions(dockerfile: str) -> bool:
     return not instruction_lines and instructions == expected
 
 
+def _workflow_jobs(workflow: str) -> dict[str, list[str]] | None:
+    """Map each job id under top-level `jobs:` to its non-comment lines."""
+    lines = workflow.split("\n")
+    if "jobs:" not in lines:
+        return None
+    jobs: dict[str, list[str]] = {}
+    current: list[str] | None = None
+    for line in lines[lines.index("jobs:") + 1 :]:
+        if line and not line[0].isspace() and not line.startswith("#"):
+            break
+        header = _JOB_HEADER.match(line)
+        if header:
+            current = jobs.setdefault(line.strip().removesuffix(":").strip(), [])
+            continue
+        if current is not None and not line.lstrip().startswith("#"):
+            current.append(line)
+    return jobs
+
+
+def _attestation_needs(jobs: dict[str, list[str]]) -> set[str]:
+    """The exact job ids the attestation job needs, from a block or flow list."""
+    lines = jobs.get(ATTESTATION_JOB, [])
+    needs: set[str] = set()
+    for index, line in enumerate(lines):
+        flow = re.match(r"^    needs:\s*\[(.*)\]\s*$", line)
+        if flow:
+            needs.update(item.strip() for item in flow.group(1).split(","))
+        elif line.rstrip() == "    needs:":
+            for entry in lines[index + 1 :]:
+                item = re.match(r"^      - ([A-Za-z0-9_-]+)\s*$", entry)
+                if not item:
+                    break
+                needs.add(item.group(1))
+    return needs
+
+
+def _unreviewed_image_build_jobs(jobs: dict[str, list[str]]) -> list[str]:
+    """Jobs other than the four reviewed image builds that build an image,
+    and ECM build jobs that reference the MCP server tree."""
+    unreviewed = []
+    for name, lines in jobs.items():
+        if name in MCP_BUILD_JOBS:
+            continue
+        builds = any(
+            "docker/build-push-action@" in line or _IMAGE_BUILD_COMMAND.search(line)
+            for line in lines
+        )
+        if name in ECM_BUILD_JOBS:
+            if any("mcp-server" in line for line in lines):
+                unreviewed.append(name)
+        elif builds:
+            unreviewed.append(name)
+    return unreviewed
+
+
 def _mcp_build_is_uncached(workflow: str, job: str) -> bool:
     """Bead wf6dq.23: the MCP image build must not reuse BuildKit layer cache.
 
@@ -118,8 +189,9 @@ def _mcp_build_is_uncached(workflow: str, job: str) -> bool:
     every Alpine security fix released after it was written, until a scan
     blocks the publish. Require exactly one build-push step whose own `with:`
     block sets the literal `no-cache: true`, exactly one `no-cache` key in the
-    job, and no cache import or export anywhere in the job. Comment lines are
-    ignored; any other shape fails closed.
+    job, no cache import or export anywhere in the job, and no other image
+    build command (buildx, bake, docker build, buildctl and the like) in any
+    of its steps. Comment lines are ignored; any other shape fails closed.
     """
     lines = workflow.split("\n")
     try:
@@ -132,6 +204,8 @@ def _mcp_build_is_uncached(workflow: str, job: str) -> bool:
     )
     job_lines = [line for line in lines[start:end] if not line.lstrip().startswith("#")]
     if any("cache-from" in line or "cache-to" in line for line in job_lines):
+        return False
+    if any(_IMAGE_BUILD_COMMAND.search(line) for line in job_lines):
         return False
     if sum(line.strip().startswith("no-cache:") for line in job_lines) != 1:
         return False
@@ -227,14 +301,20 @@ def check_repository(root: Path) -> list[str]:
     if publish.count("image_publish_policy.py") != 2:
         failures.append("publication does not enforce the exact-SHA policy")
 
-    for required in (
-        "- trivy-scan-mcp-amd64",
-        "- trivy-scan-mcp-arm64",
-        "- build-mcp-amd64",
-        "- build-mcp-arm64",
-    ):
-        if required not in build:
+    jobs = _workflow_jobs(build)
+    if jobs is None:
+        failures.append("build.yml has no top-level jobs: block")
+        jobs = {}
+    attestation_needs = _attestation_needs(jobs)
+    for required in ATTESTATION_MCP_NEEDS:
+        if required not in attestation_needs:
             failures.append("candidate attestation is not gated by both MCP architectures")
+    for name in _unreviewed_image_build_jobs(jobs):
+        failures.append(
+            f"unreviewed image build in job {name}: only build-mcp-amd64 and "
+            "build-mcp-arm64 may build the MCP image, and only build-amd64 and "
+            "build-arm64 may build the ECM image"
+        )
     for job in MCP_BUILD_JOBS:
         if not _mcp_build_is_uncached(build, job):
             failures.append(

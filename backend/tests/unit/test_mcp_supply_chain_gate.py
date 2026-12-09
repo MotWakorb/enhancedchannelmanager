@@ -466,6 +466,138 @@ def test_policy_rejects_a_cached_mcp_image_build(tmp_path, job, mutation):
     ), failures
 
 
+@pytest.mark.parametrize("job", MCP_BUILD_JOBS)
+@pytest.mark.parametrize(
+    "step",
+    [
+        "        run: docker buildx build --output type=oci,dest=/tmp/x.tar ./mcp-server\n",
+        "        run: docker buildx bake --file mcp.hcl\n",
+        "        run: docker build ./mcp-server\n",
+        "        run: docker image build ./mcp-server\n",
+        "        run: buildctl build --frontend dockerfile.v0 --local context=mcp-server\n",
+        "        run: |\n          set -euo pipefail\n          docker buildx build ./mcp-server\n",
+        "        uses: docker/bake-action@0000000000000000000000000000000000000000\n",
+    ],
+    ids=["buildx-build", "buildx-bake", "docker-build", "image-build", "buildctl", "multiline-run", "bake-action"],
+)
+def test_policy_rejects_an_out_of_band_build_command_in_an_mcp_build_job(
+    tmp_path, job, step
+):
+    """A run step can rebuild the OCI archive from a stale cache that the
+    `cache-from`/`cache-to` check never sees, e.g. a bake file setting cache-from."""
+    gate = _load_gate()
+    _copy_policy_files(gate, tmp_path)
+    workflow = tmp_path / ".github/workflows/build.yml"
+    contents = workflow.read_text(encoding="utf-8")
+    start, end = _job_section(contents, job)
+    section = contents[start:end]
+    marker = "      - name: Capture non-empty OCI manifest digest\n"
+    assert section.count(marker) == 1
+    section = section.replace(marker, "      - name: Rebuild\n" + step + marker, 1)
+    workflow.write_text(contents[:start] + section + contents[end:], encoding="utf-8")
+
+    failures = gate.check_repository(tmp_path)
+
+    assert any(
+        f"{job} must build without layer cache" in failure for failure in failures
+    ), failures
+
+
+@pytest.mark.parametrize(
+    "needed", ["build-mcp-amd64", "build-mcp-arm64", "trivy-scan-mcp-amd64", "trivy-scan-mcp-arm64"]
+)
+def test_policy_matches_attestation_needs_exactly(tmp_path, needed):
+    gate = _load_gate()
+    _copy_policy_files(gate, tmp_path)
+    workflow = tmp_path / ".github/workflows/build.yml"
+    contents = workflow.read_text(encoding="utf-8")
+    entry = f"      - {needed}\n"
+    assert contents.count(entry) == 1
+    workflow.write_text(contents.replace(entry, f"      - {needed}-fast\n", 1), encoding="utf-8")
+
+    failures = gate.check_repository(tmp_path)
+
+    assert any("not gated by both MCP architectures" in failure for failure in failures), failures
+
+
+_EXTRA_JOB_HEADER = (
+    "  {name}:\n"
+    "    runs-on: ubuntu-latest\n"
+    "    permissions:\n"
+    "      contents: read\n"
+    "    steps:\n"
+    "      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6\n"
+)
+
+
+@pytest.mark.parametrize(
+    "name,steps",
+    [
+        (
+            "build-mcp-amd64-fast",
+            "      - uses: docker/build-push-action@53b7df96c91f9c12dcc8a07bcb9ccacbed38856a # v7\n"
+            "        with:\n"
+            "          context: ./mcp-server\n"
+            "          outputs: type=oci,dest=/tmp/mcp-amd64.oci.tar\n"
+            "          cache-from: type=gha,scope=mcp-amd64\n",
+        ),
+        (
+            "build-mcp-dockerfile",
+            "      - uses: docker/build-push-action@53b7df96c91f9c12dcc8a07bcb9ccacbed38856a # v7\n"
+            "        with:\n"
+            "          context: .\n"
+            "          file: mcp-server/Dockerfile\n",
+        ),
+        (
+            "build-frontend-image",
+            "      - uses: docker/build-push-action@53b7df96c91f9c12dcc8a07bcb9ccacbed38856a # v7\n"
+            "        with:\n"
+            "          context: ./frontend\n",
+        ),
+        (
+            "rebuild-mcp",
+            "      - run: docker buildx build --cache-from type=registry,ref=x ./mcp-server\n",
+        ),
+    ],
+    ids=["mcp-context", "mcp-dockerfile", "other-image", "run-step"],
+)
+def test_policy_rejects_any_other_job_that_builds_an_image(tmp_path, name, steps):
+    gate = _load_gate()
+    _copy_policy_files(gate, tmp_path)
+    workflow = tmp_path / ".github/workflows/build.yml"
+    contents = workflow.read_text(encoding="utf-8")
+    anchor = "\n  native-runtime-amd64:\n"
+    assert contents.count(anchor) == 1
+    workflow.write_text(
+        contents.replace(anchor, "\n" + _EXTRA_JOB_HEADER.format(name=name) + steps + anchor, 1),
+        encoding="utf-8",
+    )
+
+    failures = gate.check_repository(tmp_path)
+
+    assert any(f"unreviewed image build in job {name}" in failure for failure in failures), failures
+
+
+@pytest.mark.parametrize("job,platform", [("build-amd64", "amd64"), ("build-arm64", "arm64")])
+def test_policy_rejects_an_ecm_build_job_that_builds_the_mcp_image(tmp_path, job, platform):
+    gate = _load_gate()
+    _copy_policy_files(gate, tmp_path)
+    workflow = tmp_path / ".github/workflows/build.yml"
+    contents = workflow.read_text(encoding="utf-8")
+    old = f"          context: .\n          platforms: linux/{platform}\n"
+    assert contents.count(old) == 1
+    workflow.write_text(
+        contents.replace(
+            old, f"          context: .\n          file: mcp-server/Dockerfile\n          platforms: linux/{platform}\n", 1
+        ),
+        encoding="utf-8",
+    )
+
+    failures = gate.check_repository(tmp_path)
+
+    assert any(f"unreviewed image build in job {job}" in failure for failure in failures), failures
+
+
 def test_policy_rejects_a_missing_mcp_image_build_job(tmp_path):
     gate = _load_gate()
     _copy_policy_files(gate, tmp_path)
