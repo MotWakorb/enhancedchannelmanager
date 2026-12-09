@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- **Settings > MCP > Available Tools now lists every tool the MCP server offers, and a test keeps it that way (build 0.18.2-0191; bead `enhancedchannelmanager-s5qh1`).** The grid described about 85 of the 201 tools the server registers, so most of what Claude can do through ECM (tags, logos, Event Sync, dummy EPG, Schedules Direct lineups, backups, dedup merges, channel CSV, cloud and sync targets) was missing. Each card now has a "Show tools" disclosure naming every tool in the category with a one-line description, and the card count is the number of tools listed. Tags, Logos and Event Sync are new categories. The deprecated `*_auto_creation_*` aliases are listed and marked as aliases of their `*_channel_pipeline_*` replacements. `mcpToolCategories.test.ts` reads the `@mcp.tool()` registrations under `mcp-server/` and fails if a registered tool is missing from the grid or the grid names a tool the server does not register. It runs in the frontend suite, whose CI job is a required check; the MCP Server Tests job is not required. Adding or removing an MCP tool now means editing `mcpToolCategories.ts` in the same change.
+
 ### Changed
 
 - **Pages that load channel groups (Channels, M3U group settings, stream groups) no longer sit through a multi-second CPU stall on instances with thousands of groups (build 0.18.2-0190; bead `enhancedchannelmanager-3s8xh`).** Reading the group settings worked out, for every group, where its channels end up after a Channel Group Override by rebuilding the override table over all groups each time, so the work grew with the square of the group count: roughly 4 seconds at 2,358 groups in a synthetic timing, spent without yielding, so every other request waited behind it. The table is now built once per read and looked up per group, in the group-settings read and in the profile-reconcile steps that resolve many groups at once. The groups resolved are identical to before; only the repeated rebuilding is gone. The improvement on a live instance has not been measured.

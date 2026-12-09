@@ -108,7 +108,7 @@ def test_real_recorded_application_map_retains_date_and_container_adaptations(
     manifest = verifier.load_manifest(
         ROOT / "docker/alpine-native/application-source.json"
     )
-    assert len(manifest["files"]) == 1211
+    assert len(manifest["files"]) == 1212
     assert (
         manifest["baseline_application_commit"]
         == "06cc4bf5a1b9eb1f6ef29f617513d237cda2f531"
@@ -474,7 +474,63 @@ GROUP_SETTINGS_QUADRATIC_CHANGED_FILES = frozenset(
 )
 
 
+MCP_TOOL_GRID_CHANGED_FILES = frozenset(
+    {
+        *VERSION_TOUCHPOINTS,
+        "frontend/src/components/settings/MCPSettingsSection.css",
+        "frontend/src/components/settings/MCPSettingsSection.test.tsx",
+        "frontend/src/components/settings/MCPSettingsSection.tsx",
+        "frontend/src/components/settings/mcpToolCategories.ts",
+    }
+)
+
+MCP_TOOL_GRID_ADDED_FILES = frozenset(
+    {"frontend/src/components/settings/mcpToolCategories.test.ts"}
+)
+
+
+def _before_mcp_tool_grid(manifest):
+    key = "mcp_tool_grid_inventory_update"
+    update = manifest[key]
+    assert update["base_commit"] == "70da06164e02f4eba7778237c5e47916de75ca43"
+    assert update["beads"] == ["enhancedchannelmanager-s5qh1"]
+    assert update["version"] == "0.18.2-0191"
+    assert update["previous_manifest_sha256"] == (
+        "3a7e9e5fe081119c7c50c2b42d02d9742430eb1af92035c29f80d52e3e8b5d83"
+    )
+    assert set(update["added_files"]) == MCP_TOOL_GRID_ADDED_FILES
+    assert set(update["changed_files"]) == MCP_TOOL_GRID_CHANGED_FILES
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        if row["path"] in update["added_files"]:
+            continue
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1211
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_mcp_tool_grid_update_preserves_exact_prior_manifest(verifier):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_mcp_tool_grid(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert result[
+        "mcp_tool_grid_inventory_update"
+    ] == manifest["mcp_tool_grid_inventory_update"]
+
+
 def _before_group_settings_quadratic(manifest):
+    manifest = _before_mcp_tool_grid(manifest)
     key = "group_settings_quadratic_update"
     update = manifest[key]
     assert update["base_commit"] == "2ee2b08a76ec7badec646adf97714124585ab0c1"
