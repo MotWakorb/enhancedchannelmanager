@@ -325,9 +325,19 @@ def build(
         manifest.parent / "Dockerfile.security-libraries",
         sources / "recipe/Dockerfile.security-libraries",
     )
-    shutil.copytree(
-        manifest.parent / "patches/security", sources / "recipe/patches/security"
+    # Once no owned provider carries a patch (libxml2 moved to Alpine's package
+    # in m8m42, Speex was removed in fvbx4) git has no patches/security tree.
+    patches = manifest.parent / "patches/security"
+    _require(
+        patches.is_dir()
+        or not any(
+            item["patches"] or item.get("retained_upstream_patches")
+            for item in recipe["libraries"]
+        ),
+        "reviewed security patch directory missing",
     )
+    if patches.is_dir():
+        shutil.copytree(patches, sources / "recipe/patches/security")
     for helper in [
         Path(__file__),
         Path(__file__).with_name("build_alpine_codecs.py"),
