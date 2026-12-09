@@ -108,11 +108,26 @@ _GROUPS = [
 ]
 
 _CHANNELS = [
-    {"id": 11, "name": "A", "auto_created": True, "auto_created_by": 4, "channel_group_id": 7},
-    {"id": 12, "name": "B", "auto_created": True, "auto_created_by": 4, "channel_group_id": 3},
-    {"id": 13, "name": "C", "auto_created": True, "auto_created_by": 4, "channel_group_id": 7},
-    {"id": 14, "name": "Manual", "auto_created": False, "auto_created_by": None, "channel_group_id": 9},
+    {"id": 11, "name": "CNN", "channel_number": 201, "auto_created": True,
+     "auto_created_by": 4, "channel_group_id": 7},
+    {"id": 12, "name": "ESPN", "channel_number": 101.0, "auto_created": True,
+     "auto_created_by": 4, "channel_group_id": 3},
+    {"id": 13, "name": "BBC News", "channel_number": 202, "auto_created": True,
+     "auto_created_by": 4, "channel_group_id": 7},
+    {"id": 14, "name": "Manual", "channel_number": 300, "auto_created": False,
+     "auto_created_by": None, "channel_group_id": 9},
 ]
+
+
+def _assert_no_ids(text, *ids):
+    """Operator-facing text names things; it never prints id numbers."""
+    for needle in ("group_ids", "channel ids", "(id ", "id="):
+        assert needle not in text, (needle, text)
+    # Counts ("3 channel(s)", "2 groups") and the token are numbers, not ids.
+    bare = re.sub(r"confirm_token='[^']*'", "", text)
+    bare = re.sub(r"\b\d+ (?:channel|group|auto-created)\w*(?:\(s\))?", "", bare)
+    for i in ids:
+        assert not re.search(rf"(?<![\w.#]){i}(?![\w.])", bare), (i, text)
 
 
 @pytest.mark.asyncio
@@ -145,8 +160,9 @@ async def test_all_groups_preview_shows_resolved_groups_and_channels_without_mut
     assert backend.clear_bodies == []
     assert "3 channel(s)" in text
     assert "2 group(s)" in text
-    assert "group_ids [3, 7]" in text
-    assert "channel ids [11, 12, 13]" in text
+    assert "(Sports, News)" in text
+    assert "Channels: #101 ESPN, #201 CNN, #202 BBC News." in text
+    _assert_no_ids(text, 3, 7, 11, 12, 13)
     assert "No channels will be deleted" in text
     assert "all_groups=True" in text and "confirm_token='v3-" in text
     # The old dead-end advice must be gone: all_groups now applies.
@@ -183,8 +199,9 @@ async def test_all_groups_ungrouped_auto_created_channels_are_reported_not_targe
         )
 
     assert "1 channel(s)" in _text(preview)
-    assert "channel ids [11]" in _text(preview)
-    assert "1 auto-created channel(s) with no group" in _text(preview)
+    assert "Channels: A." in _text(preview)
+    assert "1 auto-created channel(s) with no group (Loose)" in _text(preview)
+    _assert_no_ids(_text(preview), 7, 11, 15)
     assert backend.clear_bodies == [{"group_ids": [7]}]
     assert "Cleared auto-created flags from 1 channel(s)" in _text(result)
 
@@ -199,7 +216,8 @@ async def test_all_groups_only_ungrouped_channels_returns_message_without_call()
 
     text = _text(result)
     assert "No auto-created channels" in text
-    assert "1 auto-created channel(s) with no group" in text
+    assert "1 auto-created channel(s) with no group (Loose)" in text
+    _assert_no_ids(text, 15)
     assert "confirm_token" not in text
     assert backend.clear_bodies == []
 
@@ -219,7 +237,8 @@ async def test_all_groups_drift_since_preview_refuses_without_mutation():
     assert backend.clear_bodies == []
     assert "did not match" in _text(stale)
     # The fresh preview shows the newly resolved group set.
-    assert "group_ids [3, 7, 8]" in _text(stale)
+    assert "(Sports, News, 1 group whose name couldn't be looked up)" in _text(stale)
+    _assert_no_ids(_text(stale), 3, 7, 8, 16)
 
 
 @pytest.mark.asyncio
@@ -287,13 +306,14 @@ async def test_discovery_describes_working_all_groups_apply():
 
 
 @pytest.mark.asyncio
-async def test_all_groups_preview_names_each_resolved_group_with_its_id():
+async def test_all_groups_preview_names_each_resolved_group_without_ids():
     backend = _FakeBackend(_CHANNELS)
     with patch("tools.channels.get_ecm_client", return_value=_client(backend)):
         preview = await mcp.call_tool("clear_auto_created", {"all_groups": True})
 
     text = _text(preview)
-    assert "groups: Sports (id 3), News (id 7)" in text
+    assert "(Sports, News)" in text
+    _assert_no_ids(text, 3, 7)
     # The manual-only group is not a target, so it is not named.
     assert "Manual Only" not in text
     # One list call resolves every name: no per-group lookups.
@@ -302,21 +322,23 @@ async def test_all_groups_preview_names_each_resolved_group_with_its_id():
 
 
 @pytest.mark.asyncio
-async def test_group_scoped_preview_names_each_requested_group_with_its_id():
+async def test_group_scoped_preview_names_each_requested_group_without_ids():
     backend = _FakeBackend(_CHANNELS)
     with patch("tools.channels.get_ecm_client", return_value=_client(backend)):
         preview = await mcp.call_tool("clear_auto_created", {"group_ids": [7, 3]})
 
     text = _text(preview)
-    assert "groups: Sports (id 3), News (id 7)" in text
+    assert "across 2 group(s) (Sports, News)" in text
+    assert "Channels: #101 ESPN, #201 CNN, #202 BBC News." in text
+    _assert_no_ids(text, 3, 7, 11, 12, 13)
     assert backend.group_list_calls == 1
     assert backend.clear_bodies == []
 
 
 @pytest.mark.asyncio
-async def test_preview_falls_back_to_id_for_a_group_the_list_does_not_name():
+async def test_preview_counts_a_group_the_list_does_not_name_without_printing_its_id():
     """A hidden group is absent from GET /api/channel-groups; the preview
-    still renders, shows that group by id, and says the name is unavailable."""
+    still renders and says one group's name could not be looked up."""
     backend = _FakeBackend(_CHANNELS, groups=[{"id": 3, "name": "Sports"}])
     with patch("tools.channels.get_ecm_client", return_value=_client(backend)):
         preview = await mcp.call_tool("clear_auto_created", {"all_groups": True})
@@ -325,8 +347,8 @@ async def test_preview_falls_back_to_id_for_a_group_the_list_does_not_name():
         )
 
     text = _text(preview)
-    assert "groups: Sports (id 3), id 7 (name unavailable)" in text
-    assert "1 group name(s) could not be resolved" in text
+    assert "(Sports, 1 group whose name couldn't be looked up)" in text
+    _assert_no_ids(text, 3, 7)
     # The fallback does not weaken the gate: the preview's token still confirms.
     assert backend.clear_bodies == [{"group_ids": [3, 7]}]
     assert "Cleared auto-created flags from 3 channel(s)" in _text(result)
@@ -344,9 +366,11 @@ async def test_preview_survives_a_failed_group_name_lookup():
     for text in (_text(preview), _text(scoped)):
         assert text.startswith("Preview:"), text
         assert "confirm_token='v3-" in text
-        assert "group names could not be looked up" in text
-    assert "groups: id 3 (name unavailable), id 7 (name unavailable)" in _text(preview)
-    assert "groups: id 3 (name unavailable)" in _text(scoped)
+        assert "couldn't be looked up" in text
+    assert "(2 groups whose names couldn't be looked up)" in _text(preview)
+    assert "(1 group whose name couldn't be looked up)" in _text(scoped)
+    _assert_no_ids(_text(preview), 3, 7)
+    _assert_no_ids(_text(scoped), 3)
     assert backend.clear_bodies == []
 
 
@@ -356,7 +380,8 @@ async def test_preview_ignores_a_malformed_group_list():
     with patch("tools.channels.get_ecm_client", return_value=_client(backend)):
         preview = await mcp.call_tool("clear_auto_created", {"all_groups": True})
 
-    assert "groups: id 3 (name unavailable), id 7 (name unavailable)" in _text(preview)
+    assert "(2 groups whose names couldn't be looked up)" in _text(preview)
+    _assert_no_ids(_text(preview), 3, 7)
 
 
 @pytest.mark.asyncio
@@ -371,8 +396,9 @@ async def test_preview_bounds_the_named_group_list_at_fifty():
         preview = await mcp.call_tool("clear_auto_created", {"all_groups": True})
 
     text = _text(preview)
-    assert "G50 (id 50) (+5 more)" in text
-    assert "G51 (id 51)" not in text
+    assert "G50 (+5 more)" in text
+    assert "G51" not in text
+    _assert_no_ids(text, 50)
 
 
 @pytest.mark.asyncio
@@ -387,7 +413,8 @@ async def test_all_groups_result_reports_failed_channels_and_does_not_claim_full
     text = _text(result)
     assert text.startswith("Partially cleared"), text
     assert "Cleared auto-created flags from 2 channel(s)" in text
-    assert "1 channel(s) failed and still carry auto-created flags: channel ids [13]" in text
+    assert "1 channel(s) failed and still carry auto-created flags: #202 BBC News." in text
+    _assert_no_ids(text, 13)
     assert "First error: Failed to clear auto_created flag: upstream 500" in text
     assert "No channels were deleted." in text
     assert backend.group_list_calls == 1  # preview only; confirm does no name lookup
@@ -405,16 +432,19 @@ async def test_group_scoped_result_reports_failed_channels_and_does_not_claim_fu
     text = _text(result)
     assert text.startswith("Partially cleared"), text
     assert "Cleared auto-created flags from 0 channel(s) in 1 group" in text
-    assert "2 channel(s) failed and still carry auto-created flags: channel ids [11, 13]" in text
+    assert (
+        "2 channel(s) failed and still carry auto-created flags: #201 CNN, #202 BBC News."
+    ) in text
+    _assert_no_ids(text, 11, 13)
 
 
 @pytest.mark.asyncio
-async def test_result_bounds_the_failed_channel_id_list():
+async def test_result_bounds_the_failed_channel_list():
     channels = [
-        {"id": i, "name": f"C{i}", "auto_created": True, "channel_group_id": 7}
+        {"id": 1000 + i, "name": f"C{i:02d}", "auto_created": True, "channel_group_id": 7}
         for i in range(1, 26)
     ]
-    backend = _FakeBackend(channels, fail_ids=set(range(1, 26)))
+    backend = _FakeBackend(channels, fail_ids=set(range(1001, 1026)))
     with patch("tools.channels.get_ecm_client", return_value=_client(backend)):
         preview = await mcp.call_tool("clear_auto_created", {"all_groups": True})
         result = await mcp.call_tool(
@@ -423,7 +453,35 @@ async def test_result_bounds_the_failed_channel_id_list():
 
     text = _text(result)
     assert "25 channel(s) failed" in text
-    assert f"channel ids {list(range(1, 21))} (+5 more)" in text
+    assert "C20 (+5 more)" in text
+    assert "C21" not in text
+    _assert_no_ids(text, 1001, 1020)
+
+
+@pytest.mark.asyncio
+async def test_result_names_a_failed_channel_whose_summary_lacks_a_name():
+    backend = _FakeBackend(_CHANNELS)
+    real = backend.call_endpoint
+
+    async def _nameless(endpoint, **kwargs):
+        if endpoint is ENDPOINTS["channels_clear_auto_created"]:
+            return {"updated_count": 0, "failed_channels": [
+                {"id": 99, "name": None, "channel_number": None, "error": "boom"},
+                {"id": 98, "name": "Named", "channel_number": 7.5, "error": "boom"},
+            ]}
+        return await real(endpoint, **kwargs)
+
+    client = AsyncMock()
+    client.call_endpoint.side_effect = _nameless
+    with patch("tools.channels.get_ecm_client", return_value=client):
+        preview = await mcp.call_tool("clear_auto_created", {"group_ids": [3]})
+        result = await mcp.call_tool(
+            "clear_auto_created", {"group_ids": [3], "confirm_token": _token(preview)}
+        )
+
+    text = _text(result)
+    assert "#7.5 Named, 1 channel whose name couldn't be looked up" in text
+    _assert_no_ids(text, 98, 99)
 
 
 @pytest.mark.asyncio

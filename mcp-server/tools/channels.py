@@ -15,14 +15,16 @@ logger = logging.getLogger(__name__)
 
 async def _enumerate_auto_created(
     client, group_ids: list[int] | None
-) -> dict[int, int | None]:
+) -> dict[int, dict]:
     """Resolve the channels whose auto-created flags would be cleared.
 
     Pages ``GET /api/channels`` and keeps only ``auto_created`` channels,
-    returning ``{channel_id: channel_group_id}``. When ``group_ids`` is given,
-    filters each page to those groups; otherwise enumerates every group
-    (all_groups). Used to compute the W2 confirm token over the
-    *server-resolved* target set so a drift since the preview is detected.
+    returning ``{channel_id: {"group_id", "name", "number"}}``. When
+    ``group_ids`` is given, filters each page to those groups; otherwise
+    enumerates every group (all_groups). Used to compute the W2 confirm token
+    over the *server-resolved* target set so a drift since the preview is
+    detected. The name and number ride along from the same pages so the
+    preview can name channels without any extra call; ids stay internal.
     """
     targets = set(group_ids) if group_ids else None
 
@@ -33,7 +35,7 @@ async def _enumerate_auto_created(
             return True
         return ch.get("channel_group_id") in targets
 
-    found: dict[int, int | None] = {}
+    found: dict[int, dict] = {}
     page = 1
     while True:
         result = await client.call_endpoint(
@@ -50,7 +52,11 @@ async def _enumerate_auto_created(
             break
         for c in batch:
             if _is_target(c) and c.get("id") is not None:
-                found[c["id"]] = c.get("channel_group_id")
+                found[c["id"]] = {
+                    "group_id": c.get("channel_group_id"),
+                    "name": c.get("name"),
+                    "number": c.get("channel_number"),
+                }
         if not has_next:
             break
         page += 1
@@ -62,24 +68,50 @@ async def _enumerate_auto_created_ids(client, group_ids: list[int] | None) -> li
     return sorted(await _enumerate_auto_created(client, group_ids))
 
 
-def _id_list_preview(ids: list[int], limit: int) -> str:
-    """``[1, 2, 3]`` for short lists, ``[1, 2] (+N more)`` past ``limit``."""
-    extra = len(ids) - limit
-    return f"{ids[:limit]}{f' (+{extra} more)' if extra > 0 else ''}"
+def _channel_names_preview(channels: list[dict], limit: int) -> str:
+    """``#101 ESPN, #201 CNN (+N more)``: channels by number and name, no ids.
+
+    ``channels`` holds dicts with ``name`` and ``number`` keys. They are
+    ordered by channel number (unnumbered last), then name. A channel with no
+    usable name is counted, not shown, in a trailing
+    ``N channel(s) whose name couldn't be looked up`` item. ``limit`` bounds
+    the named entries.
+    """
+    named, unnamed = [], 0
+    for ch in channels:
+        name = ch.get("name")
+        if not isinstance(name, str) or not name:
+            unnamed += 1
+            continue
+        num = ch.get("number")
+        if isinstance(num, bool) or not isinstance(num, (int, float)):
+            num = None
+        elif float(num).is_integer():
+            num = int(num)
+        label = name if num is None else f"#{num} {name}"
+        named.append((num is None, num if num is not None else 0, name, label))
+    named.sort(key=lambda t: t[:3])
+    labels = [t[3] for t in named]
+    extra = len(labels) - limit
+    parts = [", ".join(labels[:limit]) + (f" (+{extra} more)" if extra > 0 else "")] if labels else []
+    if unnamed:
+        word = "channel whose name" if unnamed == 1 else "channels whose names"
+        parts.append(f"{unnamed} {word} couldn't be looked up")
+    return ", ".join(parts)
 
 
 async def _group_names_preview(client, group_ids: list[int], limit: int = 50) -> str:
-    """``groups: Sports (id 3), News (id 7)`` for a clear_auto_created preview.
+    """``Sports, News`` for a clear_auto_created preview; never prints an id.
 
     Names come from ONE ``GET /api/channel-groups`` call (a bare list of group
     objects), never a per-group lookup. That list excludes hidden groups, and
     any entry without an int ``id`` and str ``name`` is ignored, so a group can
-    go unnamed: it is then shown by id and marked ``(name unavailable)``. A
-    failed lookup never fails the preview; every group is shown by id and the
-    preview says the names could not be looked up (0m06f.8.4).
+    go unnamed. Unnamed groups, and every group when the lookup itself fails,
+    are counted in a trailing ``N group(s) whose name(s) couldn't be looked up``
+    item rather than shown by id. A failed lookup never fails the preview
+    (0m06f.8.4).
     """
     names: dict[int, str] = {}
-    lookup_failed = False
     try:
         groups = await client.call_endpoint(ENDPOINTS["groups_list"])
         if isinstance(groups, list):
@@ -93,21 +125,15 @@ async def _group_names_preview(client, group_ids: list[int], limit: int = 50) ->
                     names[g["id"]] = g["name"]
     except Exception as e:  # name lookup is advisory; the preview must render
         logger.warning("[MCP] clear_auto_created group name lookup failed: %s", e)
-        lookup_failed = True
 
-    labels = [
-        f"{names[gid]} (id {gid})" if gid in names else f"id {gid} (name unavailable)"
-        for gid in group_ids
-    ]
+    labels = [names[gid] for gid in group_ids if gid in names]
+    unnamed = len(group_ids) - len(labels)
     extra = len(labels) - limit
-    text = "groups: " + ", ".join(labels[:limit]) + (f" (+{extra} more)" if extra > 0 else "")
-    if lookup_failed:
-        text += " (group names could not be looked up; groups shown by id)"
-    else:
-        unnamed = sum(1 for gid in group_ids if gid not in names)
-        if unnamed:
-            text += f" ({unnamed} group name(s) could not be resolved; shown by id)"
-    return text
+    parts = [", ".join(labels[:limit]) + (f" (+{extra} more)" if extra > 0 else "")] if labels else []
+    if unnamed:
+        word = "group whose name" if unnamed == 1 else "groups whose names"
+        parts.append(f"{unnamed} {word} couldn't be looked up")
+    return ", ".join(parts)
 
 
 def _clear_result_summary(result, scope: str) -> str:
@@ -118,6 +144,7 @@ def _clear_result_summary(result, scope: str) -> str:
     whose update failed, carrying ``id``, ``name``, ``channel_number``,
     ``channel_group_id`` and a sanitized ``error``. Those channels keep their
     auto-created flag, so any failure makes the summary a partial result.
+    Failed channels are listed by number and name; ids are not printed.
     """
     if not isinstance(result, dict):
         return (
@@ -125,13 +152,15 @@ def _clear_result_summary(result, scope: str) -> str:
             f"recognized ({type(result).__name__}), so the outcome is unknown. "
             "Check the channels' auto_created flags. No channels were deleted."
         )
-    updated =result.get("deleted", result.get("updated_count", result.get("count", 0)))
+    updated = result.get("deleted", result.get("updated_count", result.get("count", 0)))
     cleared = f"Cleared auto-created flags from {updated} channel(s) {scope}."
     failed = result.get("failed_channels")
     failed = [f for f in failed if isinstance(f, dict)] if isinstance(failed, list) else []
     if not failed:
         return f"{cleared} No channels were deleted."
-    failed_ids = sorted(f["id"] for f in failed if isinstance(f.get("id"), int))
+    listing = _channel_names_preview(
+        [{"name": f.get("name"), "number": f.get("channel_number")} for f in failed], 20
+    )
     first_error = next((f["error"] for f in failed if isinstance(f.get("error"), str)), None)
     error_note = f" First error: {first_error}" if first_error else ""
     if error_note and not error_note.endswith("."):
@@ -139,8 +168,19 @@ def _clear_result_summary(result, scope: str) -> str:
     return (
         f"Partially cleared: not every flag was cleared. {cleared} "
         f"{len(failed)} channel(s) failed and still carry auto-created flags: "
-        f"channel ids {_id_list_preview(failed_ids, 20)}.{error_note} "
+        f"{listing}.{error_note} "
         "No channels were deleted."
+    )
+
+
+def _ungrouped_note(ungrouped: list[dict]) -> str:
+    """Names the auto-created channels a group-scoped route cannot reach."""
+    if not ungrouped:
+        return ""
+    return (
+        f" {len(ungrouped)} auto-created channel(s) with no group "
+        f"({_channel_names_preview(ungrouped, 10)}) cannot be cleared by group "
+        "and will be left unchanged."
     )
 
 
@@ -160,16 +200,14 @@ async def _clear_auto_created_all_groups(client, confirm_token: str | None) -> s
     channels in them, and every such channel is in the confirmed set.
 
     Auto-created channels with no group cannot be addressed through a
-    group-scoped route; they are excluded from the target set and reported.
+    group-scoped route; they are excluded from the target set and reported
+    by name. Ids stay internal: the preview text names groups and channels.
     """
     resolved = await _enumerate_auto_created(client, None)
-    target_ids = sorted(cid for cid, gid in resolved.items() if gid is not None)
-    ungrouped = len(resolved) - len(target_ids)
-    target_groups = sorted({resolved[cid] for cid in target_ids})
-    ungrouped_note = (
-        f" {ungrouped} auto-created channel(s) with no group cannot be cleared by "
-        "group and will be left unchanged."
-    ) if ungrouped else ""
+    target_ids = sorted(cid for cid, info in resolved.items() if info["group_id"] is not None)
+    ungrouped = [info for info in resolved.values() if info["group_id"] is None]
+    target_groups = sorted({resolved[cid]["group_id"] for cid in target_ids})
+    ungrouped_note = _ungrouped_note(ungrouped)
 
     if not target_ids:
         return (
@@ -184,11 +222,11 @@ async def _clear_auto_created_all_groups(client, confirm_token: str | None) -> s
             "already used, or the target set changed)"
         ) if confirm_token else ""
         group_names = await _group_names_preview(client, target_groups)
+        channel_names = _channel_names_preview([resolved[cid] for cid in target_ids], 10) or "none"
         return (
             f"Preview: clear auto-created flags from {len(target_ids)} channel(s) "
-            f"across all groups, resolved to {len(target_groups)} group(s): "
-            f"group_ids {_id_list_preview(target_groups, 50)}; {group_names}; "
-            f"channel ids {_id_list_preview(target_ids, 10)}. "
+            f"across all groups, resolved to {len(target_groups)} group(s) "
+            f"({group_names}). Channels: {channel_names}. "
             f"No channels will be deleted.{ungrouped_note} "
             f"Re-invoke with all_groups=True and confirm_token='{token}' "
             f"to clear flags{stale}."
@@ -1285,10 +1323,10 @@ def register(mcp: FastMCP):
         * To clear flags in specific groups: pass a non-empty ``group_ids`` list (and
           leave ``all_groups`` at its default of ``False``).
         * To clear flags in every group: pass ``all_groups=True``. The tool
-          resolves the groups that currently hold auto-created channels and
-          sends exactly those group ids; the preview lists them. Auto-created
-          channels with no group cannot be addressed by group, so they are
-          counted in the preview and left unchanged. If no group holds an
+          works out which groups currently hold auto-created channels and
+          clears exactly those; the preview names them. Auto-created
+          channels with no group cannot be cleared by group, so the preview
+          names them and they are left unchanged. If no group holds an
           auto-created channel, the tool says so and changes nothing.
 
         Passing an empty ``group_ids=[]`` without ``all_groups=True`` is
@@ -1297,32 +1335,32 @@ def register(mcp: FastMCP):
         ``all_groups=True`` is also rejected as contradictory.
 
         CONFIRM-TOKEN GATING (bd-onazy / bd-p8fx9): this is ALWAYS a two-call
-        operation. The first call (no ``confirm_token``) ENUMERATES the
-        channels whose flags would be cleared, returns a preview (count +
-        first 10 channel IDs + the target groups by name and id, up to 50 +
-        a ``confirm_token`` derived from the resolved id set), and changes
-        nothing. Group names come from one channel-group list call; a group
-        that list does not name (a hidden group, say) or a failed lookup is
-        shown by id and marked ``name unavailable``, never failing the preview. Re-invoke with the same arguments and that token
-        echoed back to execute. The token is recomputed from the CURRENT
-        resolved set; if channels were added/removed since the preview, the
-        supplied token is stale and the call is REFUSED with a fresh token.
-        Tokens expire after five minutes and are single-use. The
+        operation. The first call (no ``confirm_token``) lists what would
+        change and changes nothing: the number of channels, the target groups
+        by name (up to 50), the first 10 channels by number and name, and a
+        ``confirm_token``. A group whose name cannot be looked up (a hidden
+        group, say) is counted as "a group whose name couldn't be looked
+        up", never failing the preview. Re-invoke with the same arguments and
+        that token echoed back to execute. The token is recomputed from the
+        channels as they are NOW; if channels were added or removed since the
+        preview, the supplied token is stale and the call is REFUSED with a
+        fresh token. Tokens expire after five minutes and are single-use. The
         ``all_groups=True`` path is gated regardless of count, as is the
         per-group path.
 
         RESULT: on confirm, the summary reports how many flags were cleared.
         If the backend could not update some channels, the summary starts
-        with "Partially cleared", gives the failed count, their channel ids
-        (first 20, then "+N more") and the first error; those channels still
-        carry their auto-created flags.
+        with "Partially cleared", gives the failed count, names those
+        channels by number and name (first 20, then "+N more") and the first
+        error; those channels still carry their auto-created flags.
 
         Args:
-            group_ids: Non-empty list of group IDs whose channel flags to clear.
+            group_ids: Non-empty list of group IDs (from list_channel_groups)
+                       whose channel flags to clear.
                        Mutually exclusive with ``all_groups=True``.
             all_groups: Clear flags in every group that holds an auto-created
-                        channel (resolved to explicit group ids and shown in
-                        the preview). Mutually exclusive with ``group_ids``.
+                        channel (the preview names those groups). Mutually
+                        exclusive with ``group_ids``.
             confirm_token: Echo back the token from the preview to execute.
         """
         # --- Input validation (local, before any backend call) ---------------
@@ -1355,7 +1393,8 @@ def register(mcp: FastMCP):
             # Enumerate the resolved target ids so the token is over the exact
             # set whose flags would be cleared. Keep every path token-gated:
             # clearing provenance remains in the existing destructive tier.
-            target_ids = await _enumerate_auto_created_ids(client, list(group_ids or []))
+            resolved = await _enumerate_auto_created(client, list(group_ids or []))
+            target_ids = sorted(resolved)
             if not _guardrails.token_matches(confirm_token, target_ids):
                 token = _guardrails.derive_token(target_ids)
                 stale = (
@@ -1363,10 +1402,11 @@ def register(mcp: FastMCP):
                     "already used, or the target set changed)"
                 ) if confirm_token else ""
                 group_names = await _group_names_preview(client, sorted(set(group_ids or [])))
+                channel_names = _channel_names_preview([resolved[cid] for cid in target_ids], 10) or "none"
                 return (
                     f"Preview: clear auto-created flags from {len(target_ids)} channel(s) "
-                    f"across {len(group_ids or [])} group(s): {_id_list_preview(target_ids, 10)}; "
-                    f"{group_names}. "
+                    f"across {len(group_ids or [])} group(s) ({group_names}). "
+                    f"Channels: {channel_names}. "
                     "No channels will be deleted. "
                     f"Re-invoke with confirm_token='{token}' to clear flags{stale}."
                 )

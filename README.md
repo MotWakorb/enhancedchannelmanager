@@ -476,7 +476,7 @@ If running ECM locally, use `localhost` as your host. If the MCP container is on
 | `bulk_merge_duplicate_channels` | Merge multiple groups of duplicates at once |
 | `bulk_commit_channels` | Commit a batch of channel operations atomically |
 | `build_channel_lineup` | Bulk-create channels and fuzzy-match streams |
-| `clear_auto_created` | Clear auto-created flags in chosen groups or in every group (`all_groups=True`), with a previewed, confirm-token-gated apply; channels are kept |
+| `clear_auto_created` | Clear auto-created flags in chosen groups or in every group (`all_groups=True`); the preview names the groups and channels, you confirm with a token, and channels are kept |
 | `bulk_add_streams_to_channel` | Add multiple streams to a channel in one backend call (single Dispatcharr roundtrip) |
 | `bulk_assign_epg` | Assign EPG IDs (tvg_id) to multiple channels |
 | `set_logo_from_epg` | Set channel logos from their linked EPG entry's icon_url |
