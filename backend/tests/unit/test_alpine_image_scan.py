@@ -272,6 +272,41 @@ def test_vendor_ffmpeg_must_be_present_at_the_vendor_fixed_release(
         assert ffmpeg == ["missing/outdated vendor Alpine ffmpeg 8.1.4-r0 package set"]
 
 
-def test_owned_ffmpeg_only_dependency_floors_are_not_required_any_more(scan):
-    """OpenJPEG was linked only by the retired owned FFmpeg build (bead fvbx4)."""
+@pytest.mark.parametrize(
+    "version,failure",
+    [
+        (None, None),
+        ("2.5.4-r0", None),
+        ("2.5.4-r2", None),
+        ("2.6.0-r0", None),
+        ("2.5.3-r1", "outdated Alpine package openjpeg"),
+        ("2.4.0-r9", "outdated Alpine package openjpeg"),
+        ("unparsable", "outdated Alpine package openjpeg"),
+    ],
+)
+def test_openjpeg_floor_applies_only_when_openjpeg_is_installed(scan, version, failure):
+    """OpenJPEG was linked only by the retired owned FFmpeg build (bead fvbx4).
+
+    Alpine's ffmpeg does not link it, so it is no longer required; but if any
+    package brings it back, it must still be at the fixed 2.5.4 floor (bead
+    enhancedchannelmanager-zazmk.4).
+    """
     assert "openjpeg" not in scan.ALPINE_PACKAGE_FLOORS
+    path = ROOT / "backend/tests/fixtures/native_scan/alpine-ecm-20261110-amd64.json.gz"
+    recorded = json.loads(gzip.decompress(path.read_bytes()))
+    report = recorded["report"]
+    packages = report["Results"][0]["Packages"]
+    row = next(p for p in packages if p["Name"] == "openjpeg")
+    if version is None:
+        packages.remove(row)
+    else:
+        row["Version"] = version
+    failures = scan.check_report(
+        report,
+        recorded["identity"],
+        recorded["scanner"],
+        "amd64",
+        recorded["runtime_inventory"],
+    )
+    openjpeg = [f for f in failures if "openjpeg" in f]
+    assert openjpeg == ([] if failure is None else [failure])

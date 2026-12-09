@@ -808,20 +808,18 @@ def _validate_suse_stages(stages: list[dict[str, Any]], source: str) -> None:
 # Re-pinned for bead enhancedchannelmanager-m8m42 (cc5fd01a...db63): the
 # ffmpeg-builder package RUN added libxml2-dev, because libxml2 became Alpine's
 # signed package rather than an owned provider shipped in the security SDK.
-# Re-pinned again for bead enhancedchannelmanager-fvbx4. Relative to 42dae3fe...dd81
-# FFmpeg is Alpine's signed ffmpeg package: the owned-cache, jxl-cache,
-# ffmpeg-cache, codec-builder/evidence, jxl-builder/evidence and
-# ffmpeg-builder/evidence stages are removed; input-preparer no longer copies
-# docker/native; the packager drops the three retired component copies and
-# arguments; installation-proof and runtime-base add 'ffmpeg>=8.1.4-r0' to an
-# apk add from the stable-feed policy; installation-proof copies the Alpine
-# metadata adapter to its fixtures instead of the original ARM evidence. Every
-# other stage is byte-identical. The m8m42 libxml2-dev instruction lived only in
-# the removed ffmpeg-builder, so the digest is the same on top of cc5fd01a.
-# Re-pinned again for bead enhancedchannelmanager-fvbx4 (owned Speex removed).
-# Relative to 8eacb968...016a exactly one instruction changed: the
-# security-builder apk add drops clang22 and compiler-rt, which only the Speex
-# capacity sanitizer proof used. Every other instruction is byte-identical.
+# Re-pinned for bead enhancedchannelmanager-fvbx4 (d8665e22...7065), relative to
+# cc5fd01a...db63: FFmpeg is Alpine's signed ffmpeg package. The owned-cache,
+# jxl-cache, ffmpeg-cache, codec-builder/evidence, jxl-builder/evidence and
+# ffmpeg-builder/evidence stages are removed (the m8m42 libxml2-dev instruction
+# lived only in ffmpeg-builder); input-preparer no longer copies docker/native;
+# the packager drops the three retired component copies and arguments;
+# installation-proof and runtime-base add 'ffmpeg>=8.1.4-r0' to an apk add from
+# the stable-feed policy; installation-proof copies the Alpine metadata adapter
+# to its fixtures instead of the original ARM evidence; and the security-builder
+# apk add drops clang22 and compiler-rt, which only the retired Speex capacity
+# sanitizer proof used (intermediate pin 8eacb968...016a before that last step).
+# Every other stage and instruction is byte-identical.
 ALPINE_GRAPH_SHA256 = "d8665e225458a08bba7a4cffafa0a689ae94be5ec125b038fbcf3e2321137065"
 ALPINE_RESDET_DOCUMENT_SHA256 = "43b58514faeddd9bc81580c464a9d2097a5079fa7fca644e632b40536c66817e"
 

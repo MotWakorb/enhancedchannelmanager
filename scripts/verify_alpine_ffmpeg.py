@@ -14,6 +14,13 @@ paths (FMA x86 against non-FMA x86 and aarch64). That frame must keep the exact
 framemd5 header and frame size, and its pixels may differ from the recorded
 reference only within the recorded bound. Every other frame stays exact.
 
+Capabilities Alpine's build adds beyond the owned one (QSV, VA-API, Vulkan and
+V4L2 codecs, capture devices, SRT/RIST/SFTP/ZeroMQ/Blu-ray protocols) are pinned
+per category (bead enhancedchannelmanager-zazmk.4). Anything outside required,
+accepted losses and the pinned additions fails until it is reviewed, because ECM
+runs ffmpeg on untrusted input. The installed versions of the libraries that
+decode the compared frames (libjxl, libopenmpt) are recorded for diagnosis.
+
 This supplements, never replaces, the existing native-image/application gates.
 """
 
@@ -34,7 +41,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 REFERENCE = ROOT / "docker/alpine-native/ffmpeg-baseline.json"
-REFERENCE_SHA256 = "f4a0a14ed02fb6d62ade4b177aea331a7f53ae2417ca0e5f785babfaee134322"
+REFERENCE_SHA256 = "35db09aa725abe8b1a6e8a1cbd98d7a323a6839c13518fe6cb3b854b9e3c0dda"
 FIXTURE_HASHES = {
     "runtime_checks.py": "bd4af3a41ca5e67bbd5f5d310dd03f374ba53080d976dfacd12ceb559578a11a",
     "rare_inputs.json": "7be7374b29e2c4ac43871b2fb1dff27eaa599a8ef434c2c914c53ca9981c0071",
@@ -48,6 +55,9 @@ OWNED_FFMPEG = re.compile(
     r"\.so(?:\..*)?)"
 )
 SEPARATOR = re.compile(r"\s*-{3,}\s*")
+# Alpine packages whose bytes decide the compared synthetic.jxl/synthetic.mod
+# frames; their installed versions are recorded, never compared.
+FRAME_LIBRARIES = ("libjxl", "libopenmpt")
 
 
 class VerificationError(RuntimeError):
@@ -107,12 +117,45 @@ def validate_capabilities(listings: dict, reference: dict) -> dict:
                 "missing required FFmpeg " + kind + ": " + ", ".join(missing)
             )
         lost = set(reference["accepted_capability_losses"][kind])
+        pinned = set(reference["pinned_capability_additions"][kind])
+        unreviewed = sorted(available - required - lost - pinned)
+        if unreviewed:
+            raise VerificationError(
+                "unreviewed FFmpeg " + kind + ": " + ", ".join(unreviewed)
+            )
         result[kind] = {
             "required": len(required),
-            "additional": sorted(available - required - lost),
+            "additional": sorted(available & pinned),
+            "pinned_additions_absent": sorted(pinned - available),
             "accepted_losses_absent": sorted(lost - available),
             "no_longer_required_present": sorted(lost & available),
         }
+    return result
+
+
+def frame_library_versions(command) -> dict:
+    """Installed Alpine libraries that decode the compared frames.
+
+    Exactly one installed package per library; its version and origin are
+    recorded for diagnosis, never compared.
+    """
+    rows = json.loads(
+        command(
+            "/sbin/apk",
+            "query",
+            "--from",
+            "installed",
+            "--format",
+            "json",
+            *FRAME_LIBRARIES,
+        )
+    )
+    result = {}
+    for name in FRAME_LIBRARIES:
+        found = [row for row in rows if isinstance(row, dict) and row.get("name") == name]
+        if len(found) != 1 or not found[0].get("version"):
+            raise VerificationError("expected exactly one installed " + name + " package")
+        result[name] = {key: found[0].get(key) for key in ("version", "origin")}
     return result
 
 
@@ -192,19 +235,6 @@ def validate_bounded_frame(name: str, framemd5: str, raw: bytes, spec: dict) -> 
     return observed
 
 
-def installed_libjxl(command) -> dict:
-    """The one installed libjxl package Alpine's ffmpeg decodes JPEG XL with."""
-    rows = json.loads(
-        command(
-            "/sbin/apk", "query", "--from", "installed", "--format", "json", "libjxl"
-        )
-    )
-    found = [row for row in rows if isinstance(row, dict) and row.get("name") == "libjxl"]
-    if len(found) != 1:
-        raise VerificationError("expected exactly one installed libjxl package")
-    return {key: found[0].get(key) for key in ("name", "version", "origin")}
-
-
 def vendor_executables(root: Path, which=shutil.which) -> dict:
     found = {name: which(name) for name in EXECUTABLES}
     if found != EXECUTABLES:
@@ -248,12 +278,12 @@ def verify(fixtures: Path, output: Path) -> None:
         record["package"] = checks.alpine_metadata_adapter().ffmpeg_runtime_packages(
             checks.command
         )
+        record["frame_libraries"] = frame_library_versions(checks.command)
         listings = {
             kind: checks.command(EXECUTABLES["ffmpeg"], "-hide_banner", "-" + kind)
             for kind in CATEGORIES
         }
         record["capabilities"] = validate_capabilities(listings, reference)
-        record["libjxl"] = installed_libjxl(checks.command)
         record["existing_gate"] = checks.synthetic_rare_input_decode()
         bounded = reference["bounded_frames"]
         frames = {}
@@ -328,7 +358,7 @@ def verify(fixtures: Path, output: Path) -> None:
             json.dumps(
                 {
                     "machine": record["machine"],
-                    "libjxl": record.get("libjxl"),
+                    "frame_libraries": record.get("frame_libraries"),
                     "frames": record.get("frames", {}).get("observed_sha256"),
                     "framemd5": record.get("frames", {}).get("framemd5"),
                     "failures": record["failures"],
