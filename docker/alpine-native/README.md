@@ -42,6 +42,48 @@ different recipe. Keep tests and source-manifest SBOM fingerprints current.
 `docker/native/Dockerfile.suse` is retained only for historical regression tests,
 not a fallback build or runtime base.
 
+## FFmpeg is Alpine's package
+
+Since bead `enhancedchannelmanager-fvbx4` (PO decision 2026-12-09, recorded as
+an [ADR-017 amendment](../../docs/adr/ADR-017-stable-alpine-runtime.md)), the
+image installs Alpine v3.24's signed `ffmpeg` package, `8.1.4-r0` or later, from
+the stable community feed. ECM no longer builds FFmpeg, Codec2, TwoLAME, Shine
+or JPEG XL. Their recipes, patches, builders and CI steps are removed; the owned
+signed APK now holds the security, gosu and resdet components only.
+
+- `runtime-base` and the build-only `installation-proof` stage both run
+  `apk add --no-cache 'ffmpeg>=8.1.4-r0'` after the stable repository policy.
+  Its source, notice, SBOM and advisory records come through the same
+  external-APK delivery as every other packaged APK.
+- `scripts/verify_alpine_ffmpeg.py` checks the installed package against
+  `ffmpeg-baseline.json`. It requires `/usr/bin/ffmpeg` and `/usr/bin/ffprobe`
+  from Alpine's package, all eight split packages at one release at or above
+  the floor, and no owned FFmpeg copy under `/usr/local`. It requires every
+  capability the original owned build registered except the documented accepted
+  losses, and compares decoded frames exactly, ignoring only the `#software:`
+  line. The MOD frame is unchanged from the owned build. The JPEG XL frame is
+  re-baselined to Alpine's libjxl 0.11 output and is the one bounded
+  exception: libjxl picks a SIMD path at run time, and the paths differ by one
+  8-bit step in a few samples, so that frame keeps an exact framemd5 header and
+  frame size, while its rgb24 pixels may differ from the recorded reference by
+  at most 1 in at most 38 of 768 samples. The verifier records the installed
+  libjxl version, and on failure prints the observed frame hashes to the build
+  log.
+- The runtime gate (`tests/native_image/runtime_checks.py` and its Alpine
+  adapter) applies the same package checks inside the final image. Codec2 and
+  SVG inputs are still probed for their recorded metadata; the libgme VGM input
+  is reported as an accepted loss.
+- `scripts/check_native_image_scan.py` refuses an image whose `ffmpeg` package
+  set is missing, mixed or older than `8.1.4-r0`. The OpenJPEG floor is gone:
+  only the owned FFmpeg build linked it.
+
+The accepted losses, each with its reason, are listed in `ffmpeg-baseline.json`.
+Alpine's build adds capture devices, extra network protocols, a DVD-Video
+demuxer and hardware acceleration. The `ffmpeg` package depends on every split
+library, so these cannot be avoided by choosing subpackages; ECM's explicit
+protocol and format whitelists keep them unreachable, and a unit test enforces
+that.
+
 ## Verification and remaining security work
 
 Run `scripts/native_image_gate.py` with the full immutable image ID, not a tag.
@@ -89,6 +131,12 @@ above; its bounded evidence and maintenance details remain applicable.
 
 ### Incremental owned Alpine library builds
 
+> **Historical.** The Codec2/TwoLAME/Shine, JPEG XL and FFmpeg builders described
+> below, with `Dockerfile.codecs`, `Dockerfile.libjxl`, `Dockerfile.ffmpeg`, their
+> recipes, patches, smoke programs and the codec matrix, were removed in bead
+> `enhancedchannelmanager-fvbx4`. See "FFmpeg is Alpine's package" above. The
+> text is kept as the record of what was built and proven.
+
 Tracks `enhancedchannelmanager-g3vd3`. The PO approved maintaining pinned,
 reviewed Alpine-native sources/backports for seven library providers: Codec2,
 TwoLAME, Shine, libxml2, librsvg, Speex and libjxl. libxml2 was later returned to
@@ -107,7 +155,8 @@ component builds do not complete final-image packaging/source/security work.
 - All three upstream archives were downloaded and independently matched against
   the exact signed baseline source-RPM payloads. Live upstream latest-release
   responses on 2026-11-08 still reported these three versions. The recorded
-  payload fixture is `backend/tests/fixtures/alpine/codec-sources.json`.
+  payload fixture was `backend/tests/fixtures/alpine/codec-sources.json`
+  (removed with the builders).
 - Codec2's install-binaries patch and Shine's GCC 15 prototype correction are
   retained byte-for-byte from those authenticated payloads. Each application
   requires exact whole-file before/after witnesses and zero fuzz. The Shine

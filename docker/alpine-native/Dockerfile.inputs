@@ -4,7 +4,6 @@ FROM python:3.12-alpine3.24@sha256:e064671ca452259bab50e8e2c7bd896e39e9a343bb06c
 COPY scripts/ /proof/source/scripts/
 COPY docker/alpine-native/ /proof/source/docker/alpine-native/
 COPY docker/alpine-busybox/ /proof/source/docker/alpine-busybox/
-COPY docker/native/ /proof/source/docker/native/
 COPY docker/python-third-party/ /proof/source/docker/python-third-party/
 COPY backend/requirements.txt /proof/source/backend/requirements.txt
 COPY sbom/native-dependencies.json /proof/source/sbom/native-dependencies.json
@@ -15,10 +14,7 @@ FROM input-preparer AS native-input-preparer
 RUN python /proof/source/scripts/prepare_alpine_native_cache.py --output-dir /proof/inputs
 FROM scratch AS native-inputs
 COPY --from=native-input-preparer /proof/inputs/ /
-FROM native-inputs AS owned-cache
 FROM native-inputs AS security-cache
-FROM native-inputs AS jxl-cache
-FROM native-inputs AS ffmpeg-cache
 FROM native-inputs AS resdet-cache
 
 FROM input-preparer AS busybox-input-preparer

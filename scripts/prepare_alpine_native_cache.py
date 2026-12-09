@@ -1,5 +1,10 @@
 #!/usr/bin/env python3
-"""Fetch the complete reviewed native inputs before networkless compilation."""
+"""Fetch the complete reviewed native inputs before networkless compilation.
+
+FFmpeg, its codec libraries and JPEG XL are Alpine packages (bead
+enhancedchannelmanager-fvbx4): they arrive signed from the stable feed in the
+image stages, not as owned source inputs here.
+"""
 
 from __future__ import annotations
 
@@ -7,9 +12,6 @@ import argparse
 import json
 from pathlib import Path
 
-from build_alpine_codecs import load_recipe as codecs_recipe
-from build_alpine_ffmpeg import load_recipe as ffmpeg_recipe
-from build_alpine_jxl import load_recipe as jxl_recipe
 from build_alpine_resdet import source_input as resdet_input
 from build_alpine_security_libraries import load_recipe as security_recipe
 from build_native_runtime import BuildError, _require, fetch_input
@@ -18,16 +20,9 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def inputs() -> list[dict]:
-    assets = ROOT / "docker/alpine-native"
-    codecs = codecs_recipe(assets / "codecs.json")
-    security = security_recipe(assets / "security-libraries.json")
-    ffmpeg = ffmpeg_recipe(assets / "ffmpeg.json", ROOT / "docker/native")
-    jxl = jxl_recipe(assets / "libjxl.json")
+    security = security_recipe(ROOT / "docker/alpine-native/security-libraries.json")
     return [
-        *[p["archive"] for p in codecs["libraries"] + security["libraries"]],
-        jxl["archive"],
-        ffmpeg["ffmpeg"],
-        ffmpeg["ffmpeg"]["signature"],
+        *[p["archive"] for p in security["libraries"]],
         resdet_input(ROOT / "sbom/native-dependencies.json"),
     ]
 

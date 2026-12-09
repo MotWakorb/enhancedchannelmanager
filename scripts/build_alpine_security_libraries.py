@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build reviewed Speex/librsvg sources in a disposable Alpine builder.
+"""Build the reviewed librsvg source in a disposable Alpine builder.
 
 This installs owned build products into the builder's /usr for dependent builds.
 Never invoke on a host or application runtime. Final package/source/scan binding
@@ -10,6 +10,10 @@ native provider where Alpine ships the fixes). ECM uses Alpine's signed stable
 ``libxml2`` package. librsvg and the security smoke link
 the builder's ``libxml2-dev``; the runtime receives the vendor package as an
 ordinary external APK dependency (``so:libxml2.so.2``).
+
+Speex is not built (bead enhancedchannelmanager-fvbx4): it existed only for
+ECM's own FFmpeg. Alpine's ffmpeg package does not link libspeex and nothing
+else in the image needs it.
 """
 
 from __future__ import annotations
@@ -38,8 +42,8 @@ from build_native_runtime import (
     verify_elf,
 )
 
-RECIPE_SHA256 = "4e7f78e4f13350dced668f3a1dc35ee94745aa7571fd7deab4d70b0d1deabab2"
-SMOKE_SHA256 = "c30e55b7265151165d04e973e43be391b582dd6c30b2d20ff5b370ea8577b547"
+RECIPE_SHA256 = "1080908e9cdeb3d84c85a41250fe252e7a8d8426b257a8f2fe4aaeb3a791274e"
+SMOKE_SHA256 = "f759cb12c8abafeba760fd94c5e5066a3acd4b8b4c37dbc12fda359dc0384537"
 
 
 def load_recipe(path: Path) -> dict:
@@ -48,13 +52,6 @@ def load_recipe(path: Path) -> dict:
         "reviewed security recipe identity mismatch",
     )
     recipe = json.loads(path.read_text())
-    capacity = path.parent / recipe["capacity_smoke"]["file"]
-    _require(
-        capacity.is_file()
-        and not capacity.is_symlink()
-        and sha256(capacity) == recipe["capacity_smoke"]["sha256"],
-        "reviewed Speex capacity smoke identity mismatch",
-    )
     smoke = path.parent / "security-smoke.c"
     _require(
         smoke.is_file() and not smoke.is_symlink() and sha256(smoke) == SMOKE_SHA256,
@@ -244,7 +241,6 @@ def validate_smoke(text: str) -> dict:
                 "xml_nonet_xml",
                 "xml_tree_nonet_text",
                 "xml_tree_nonet_xml",
-                "speex_external_buffer_canary",
             }
             and all(value is True for value in result.values()),
             "security smoke result mismatch",
@@ -283,39 +279,14 @@ def _install_builder_sdk(sdk: Path) -> None:
         shutil.copy2(path, target, follow_symlinks=False)
 
 
-def capacity_command(
-    fixture: Path, sdk: Path, source: Path, executable: Path, *, inject_realloc: bool
-) -> list[str]:
-    # Stable Alpine's ARM64 GCC package does not ship sanitizer runtimes. Use
-    # its native Clang/compiler-rt providers on both architectures; never skip.
-    compiler = "/usr/bin/clang-22" if inject_realloc else "/usr/bin/cc"
-    command = [
-        compiler,
-        "-O1",
-        "-g",
-        str(fixture),
-        "-I" + str(sdk / "usr/include"),
-        "-o",
-        str(executable),
-    ]
-    if inject_realloc:
-        command += [
-            "-fsanitize=address,undefined",
-            "-fno-sanitize-recover=all",
-            "-DHAVE_CONFIG_H",
-            "-DECM_SPEEX_REALLOC_FAILURE",
-            "-I" + str(source),
-            "-I" + str(source / "libspeex"),
-        ]
-    else:
-        command += [
-            "-Wall",
-            "-Wextra",
-            "-Werror",
-            "-L" + str(sdk / "usr/lib"),
-            "-lspeex",
-        ]
-    return command
+def require_no_owned_speex(root: Path, sdk: Path) -> None:
+    """Fail closed if an owned Speex build re-enters the security payload."""
+    for base in [root, sdk]:
+        _require(
+            not any((base / "usr/lib").glob("libspeex*"))
+            and not (base / "usr/include/speex").exists(),
+            "owned Speex must not be built; nothing in the image needs it",
+        )
 
 
 def build(
@@ -351,16 +322,22 @@ def build(
         manifest.parent / "security-smoke.c", sources / "recipe/security-smoke.c"
     )
     shutil.copy2(
-        manifest.parent / recipe["capacity_smoke"]["file"],
-        sources / "recipe" / recipe["capacity_smoke"]["file"],
-    )
-    shutil.copy2(
         manifest.parent / "Dockerfile.security-libraries",
         sources / "recipe/Dockerfile.security-libraries",
     )
-    shutil.copytree(
-        manifest.parent / "patches/security", sources / "recipe/patches/security"
+    # Once no owned provider carries a patch (libxml2 moved to Alpine's package
+    # in m8m42, Speex was removed in fvbx4) git has no patches/security tree.
+    patches = manifest.parent / "patches/security"
+    _require(
+        patches.is_dir()
+        or not any(
+            item["patches"] or item.get("retained_upstream_patches")
+            for item in recipe["libraries"]
+        ),
+        "reviewed security patch directory missing",
     )
+    if patches.is_dir():
+        shutil.copytree(patches, sources / "recipe/patches/security")
     for helper in [
         Path(__file__),
         Path(__file__).with_name("build_alpine_codecs.py"),
@@ -445,34 +422,6 @@ def build(
                 ["/usr/bin/make", "install", "DESTDIR=" + str(sdk)], cwd=source, env=env
             )
         _install_builder_sdk(sdk)
-        capacity_proof = None
-        if item["name"] == "speex":
-            fixture = manifest.parent / recipe["capacity_smoke"]["file"]
-            capacity_proof = {}
-            for kind in ["native-library", "realloc-failure-sanitized-source"]:
-                executable = work / ("speex-capacity-" + kind)
-                command = capacity_command(
-                    fixture,
-                    sdk,
-                    source,
-                    executable,
-                    inject_realloc=kind == "realloc-failure-sanitized-source",
-                )
-                run(command, cwd=work, env=env)
-                result = run(
-                    [str(executable)],
-                    cwd=work,
-                    env={**env, "LD_LIBRARY_PATH": str(sdk / "usr/lib")},
-                )
-                _require(
-                    result.strip() == "SPEEX_CAPACITY_BOUNDARIES_PASS",
-                    "Speex capacity behavior mismatch",
-                )
-                capacity_proof[kind] = {
-                    "command": command,
-                    "result": result,
-                    "executable_sha256": sha256(executable),
-                }
         family = item["soname"].split(".so.")[0] + ".so*"
         selected = sorted((sdk / "usr/lib").glob(family))
         _require(bool(selected), "required owned security library missing")
@@ -484,7 +433,7 @@ def build(
         needed = dynamic_dependencies(dynamic, item["soname"], arch)
         notice = (
             source
-            / {"speex": "COPYING", "librsvg": "COPYING.LIB"}[
+            / {"librsvg": "COPYING.LIB"}[
                 item["name"]
             ]
         )
@@ -500,10 +449,10 @@ def build(
                 "dynamic": dynamic,
                 "needed": needed,
                 "vendor_proof": vendor_record,
-                "capacity_proof": capacity_proof,
             }
         )
     require_vendor_libxml2(root, sdk)
+    require_no_owned_speex(root, sdk)
     smoke = work / "security-smoke"
     run(
         [
@@ -519,7 +468,6 @@ def build(
             "-I" + str(sdk / "usr/include"),
             "-L" + str(root / "usr/lib"),
             "-lxml2",
-            "-lspeex",
             "-o",
             str(smoke),
         ],
@@ -563,7 +511,7 @@ def build(
         "owned_artifacts": owned_artifacts(root),
         "sdk_artifacts": owned_artifacts(sdk),
         "source_files": owned_artifacts(sources),
-        "scope": "Two owned security providers (Speex, librsvg) only; libxml2 is the vendor Alpine package; final packages/source/inventory/scans and both native whole-image gates remain separate.",
+        "scope": "One owned security provider (librsvg) only; libxml2 is the vendor Alpine package and Speex is not built; final packages/source/inventory/scans and both native whole-image gates remain separate.",
     }
     (output / "build-output.json").write_text(json.dumps(record, indent=2) + "\n")
     return record

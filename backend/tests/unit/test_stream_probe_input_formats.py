@@ -73,6 +73,37 @@ def test_no_whitelist_admits_a_demuxer_that_opens_named_resources(whitelist):
     assert OPENS_NAMED_RESOURCES.isdisjoint(whitelist.split(","))
 
 
+# Bead enhancedchannelmanager-fvbx4: Alpine's ffmpeg package registers input
+# surface ECM's own build never had: network protocols (SRT, RIST, SFTP via
+# libssh, ZeroMQ, Blu-ray), capture devices (ALSA, PulseAudio, V4L2, X11,
+# framebuffer, KMS, OSS) and a DVD-Video demuxer. None may become reachable
+# through a probe, preview or playback subprocess.
+ALPINE_ADDED_PROTOCOLS = frozenset({"bluray", "rist", "sftp", "srt", "zmq"})
+ALPINE_ADDED_INPUTS = frozenset(
+    {
+        "alsa", "pulse", "video4linux2", "v4l2", "x11grab", "fbdev",
+        "kmsgrab", "oss", "dvdvideo", "lavfi",
+    }
+)
+
+
+def test_alpine_ffmpeg_added_protocols_and_devices_are_never_admitted():
+    from routers import stream_preview
+    from tasks import playback_probe
+
+    protocol_lists = {
+        stream_prober.FFPROBE_PROTOCOL_WHITELIST,
+        stream_prober.RELAY_PROTOCOL_WHITELIST,
+        stream_preview.FFMPEG_PROTOCOL_WHITELIST,
+        stream_preview.RELAY_PROTOCOL_WHITELIST,
+        playback_probe.RELAY_PROTOCOL_WHITELIST,
+    }
+    for whitelist in protocol_lists:
+        assert ALPINE_ADDED_PROTOCOLS.isdisjoint(whitelist.split(",")), whitelist
+    for whitelist in (RELAY_FORMAT_WHITELIST, DIRECT_FORMAT_WHITELIST):
+        assert ALPINE_ADDED_INPUTS.isdisjoint(whitelist.split(",")), whitelist
+
+
 def _relay_input(_url, **_kwargs):
     @asynccontextmanager
     async def context():

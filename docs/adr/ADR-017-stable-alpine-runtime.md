@@ -77,6 +77,53 @@ flowchart LR
     F --> G[Protected review and verified publication]
 ```
 
+### Amendment 2026-12-09: FFmpeg is Alpine's package
+
+Bead `enhancedchannelmanager-fvbx4`, epic `enhancedchannelmanager-zazmk`. The
+text above stays as the record of the earlier decisions. Where it conflicts
+with this amendment, this amendment wins.
+
+The PO decided that ECM installs Alpine v3.24's signed `ffmpeg` package
+(community, `8.1.4-r0` or later) instead of its own FFmpeg 8.1.3 build. There
+is no interim own-build bump. The vendor release closes 139 CVE IDs that the
+owned build carried. Two earlier requirements are superseded for FFmpeg:
+
+- **"Own builds"** no longer applies to FFmpeg, nor to the Codec2, TwoLAME,
+  Shine and JPEG XL builds that existed only to feed it. They are removed.
+  Speex is removed for the same reason: Alpine's ffmpeg does not link libspeex,
+  no Alpine `speex` package is installed, and nothing else in the image needs
+  it. CVE-2026-116741 therefore no longer applies to the image. librsvg is tracked separately in `enhancedchannelmanager-zazmk.3`; after this
+  change only the owned security build still produces it, and nothing in the
+  image loads it. resdet and gosu stay owned.
+- **"100% compatibility: it must work identically"** is replaced, for FFmpeg,
+  by the recorded corpus in `docker/alpine-native/ffmpeg-baseline.json`. Every
+  capability the owned build registered is still required, except these
+  accepted losses: Codec2, TwoLAME, Shine, GSM (libgsm), OpenJPEG, gme, Snappy
+  (the HAP encoder), SVG input (librsvg), Speex (libspeex), lzma, GNU iconv, and
+  byte-identical JPEG XL output from libjxl 0.12 (Alpine links libjxl 0.11).
+  FFmpeg's native GSM, Speex, JPEG 2000 and HAP decoders remain. Decoded frames
+  are still compared exactly; only the `#software:` line, which names the
+  libavformat build, is ignored. The JPEG XL frame is the one exception:
+  libjxl's output depends on the SIMD path it picks at run time, so that frame
+  is compared within a recorded bound (exact header and size, each sample
+  within one 8-bit step of the reference, in at most 38 of 768 samples).
+
+FFmpeg now arrives like every other packaged APK: from the signed stable feed,
+with its source, notice, SBOM and advisory records delivered through the
+external-APK path. The gates require Alpine's package at or above `8.1.4-r0`,
+require every split library package to be the same release, and refuse any
+owned FFmpeg copy under `/usr/local`.
+
+Alpine's build also enables surface the owned build did not have: capture
+devices (ALSA, PulseAudio, V4L2, X11, framebuffer, KMS, OSS), network protocols
+(SRT, RIST, SFTP, ZeroMQ, Blu-ray), a DVD-Video demuxer, and VA-API, VDPAU,
+Vulkan and Intel QSV support. The `ffmpeg` package depends on every split
+library, including `ffmpeg-libavdevice`, so these libraries cannot be left out
+by choosing subpackages. ECM never admits them: every probe, preview and
+playback subprocess passes explicit protocol and format whitelists, and
+`backend/tests/unit/test_stream_probe_input_formats.py` fails if any of them
+appears in a whitelist.
+
 ## Why change
 
 The previous security remediation selected Tumbleweed to obtain a sufficiently

@@ -3,6 +3,10 @@
 
 No host installation, repository addition, permanent trust change or security
 clearance. The matching source and component receipts travel inside the package.
+
+FFmpeg is not an owned component: since bead enhancedchannelmanager-fvbx4 ECM
+installs Alpine's signed ``ffmpeg`` package, and the owned Codec2/TwoLAME/Shine
+and JPEG XL builds that existed only for ECM's own FFmpeg are retired.
 """
 
 from __future__ import annotations
@@ -18,11 +22,8 @@ import tempfile
 from pathlib import Path, PurePosixPath
 
 from alpine_repository_policy import validate_repositories
-from build_alpine_codecs import RECIPE_SHA256 as CODECS_SHA
 from build_alpine_codecs import create_locations, validate_platform
-from build_alpine_ffmpeg import RECIPE_SHA256 as FFMPEG_SHA
 from build_alpine_gosu import RECIPE_SHA256 as GOSU_SHA
-from build_alpine_jxl import RECIPE_SHA256 as JXL_SHA
 from build_alpine_resdet import RECIPE_SHA256 as RESDET_SHA
 from build_alpine_security_libraries import RECIPE_SHA256 as SECURITY_SHA
 from build_native_runtime import (
@@ -36,15 +37,20 @@ from build_native_runtime import (
 )
 
 COMPONENTS = {
-    "codecs": (CODECS_SHA, "BUILT_API_SMOKE_ONLY"),
     "security": (SECURITY_SHA, "BUILT_SECURITY_API_ONLY"),
-    "jxl": (JXL_SHA, "BUILT_JXL_API_ONLY"),
-    "ffmpeg": (FFMPEG_SHA, "BUILT_FFMPEG_ONLY"),
     "gosu": (GOSU_SHA, "BUILT_GOSU_ONLY"),
     "resdet": (RESDET_SHA, "BUILT_RESDET_ONLY"),
 }
 PACKAGE_NAME = "ecm-owned-native"
 SONAME = re.compile(r"[A-Za-z0-9_+.-]+\.so(?:\.[A-Za-z0-9_+.-]+)*")
+# FFmpeg, its libraries and the providers only ECM's own FFmpeg build needed
+# come solely from Alpine's signed packages (bead fvbx4). Fail closed if any
+# owned component ever ships one again; no "replaces" or overwrite is allowed.
+RETIRED_PROVIDERS = re.compile(
+    r"(?:ffmpeg|ffprobe|ffplay"
+    r"|lib(?:av(?:codec|device|filter|format|util)|sw(?:resample|scale)|postproc"
+    r"|jxl[a-z_]*|codec2|twolame|shine)\.so(?:\..*)?)"
+)
 
 
 def checked_path(value: str) -> Path:
@@ -148,13 +154,14 @@ def validate_inputs(directories: dict[str, Path], arch: str) -> dict[str, dict]:
         for row in record["owned_artifacts"]:
             validate_runtime_path(row["path"])
         records[name] = record
-    # FFmpeg must bind the same three component builds we are packaging, not
-    # different outputs that happen to use the same source recipe.
-    for name in ["codecs", "security", "jxl"]:
-        _require(
-            records["ffmpeg"]["component_receipts"][name] == records[name],
-            "FFmpeg composed component receipt mismatch",
-        )
+    for record in records.values():
+        for row in record["owned_artifacts"]:
+            path = PurePosixPath(row["path"])
+            _require(
+                RETIRED_PROVIDERS.fullmatch(path.name) is None
+                and "ffmpeg" not in path.parts,
+                "FFmpeg and its libraries must come from Alpine's ffmpeg package",
+            )
     return records
 
 
@@ -246,8 +253,9 @@ def package(directories: dict[str, Path], arch: str, work: Path, output: Path) -
             "recipe_sha256": record["recipe_sha256"],
             "receipt_sha256": sha256(target),
         }
-    # musl does not process glibc ldconfig caches. Keep the real existing FFmpeg
-    # lib64 location without aliases, RPATH, or relying on operator PATH/env.
+    # musl does not process glibc ldconfig caches. The search path is the
+    # unchanged reviewed package contract (it first served ECM's own FFmpeg in
+    # /usr/local/lib64); no RPATH, aliases or operator PATH/env are relied on.
     loader_path = f"etc/ld-musl-{ARCHES[arch][0]}.path"
     (stage / "etc").mkdir()
     (stage / loader_path).write_text(
@@ -287,7 +295,6 @@ def package(directories: dict[str, Path], arch: str, work: Path, output: Path) -
         item["name"] + "=" + item["package_version"]
         for item in records["security"]["libraries"]
     ]
-    provides += ["libjxl=0.12.0-r0"]
     version = package_version(components, sha256(Path(__file__)))
     archive = output / f"{PACKAGE_NAME}-{version}.apk"
     helper = stage / "usr/share/ecm/sources/owned/package_alpine_native.py"
@@ -301,8 +308,7 @@ def package(directories: dict[str, Path], arch: str, work: Path, output: Path) -
             "Apache-2.0",
             *[
                 item["license"]
-                for name in ["codecs", "security"]
-                for item in records[name]["libraries"]
+                for item in records["security"]["libraries"]
             ],
         }
     )

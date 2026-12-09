@@ -805,12 +805,24 @@ def _validate_suse_stages(stages: list[dict[str, Any]], source: str) -> None:
 # application-candidate moves its three build-identity ARGs and their ENV from
 # the top of the stage to after the ENTRYPOINT, so no RUN or COPY --from follows
 # them. Every other stage and the order of every other instruction is unchanged.
-# Re-pinned for bead enhancedchannelmanager-m8m42. Relative to 42dae3fe...dd81
-# exactly one instruction changed: the ffmpeg-builder package RUN adds
-# libxml2-dev, because libxml2 is now Alpine's signed package rather than an
-# owned provider shipped in the security SDK. Every other instruction is
-# byte-identical (the added Dockerfile comment is not part of the graph).
-ALPINE_GRAPH_SHA256 = "cc5fd01ac29d95d5450b0dbd95a966b568e3b71e885e424679857b03daacdb63"
+# Re-pinned for bead enhancedchannelmanager-m8m42 (cc5fd01a...db63): the
+# ffmpeg-builder package RUN added libxml2-dev, because libxml2 became Alpine's
+# signed package rather than an owned provider shipped in the security SDK.
+# Re-pinned again for bead enhancedchannelmanager-fvbx4. Relative to 42dae3fe...dd81
+# FFmpeg is Alpine's signed ffmpeg package: the owned-cache, jxl-cache,
+# ffmpeg-cache, codec-builder/evidence, jxl-builder/evidence and
+# ffmpeg-builder/evidence stages are removed; input-preparer no longer copies
+# docker/native; the packager drops the three retired component copies and
+# arguments; installation-proof and runtime-base add 'ffmpeg>=8.1.4-r0' to an
+# apk add from the stable-feed policy; installation-proof copies the Alpine
+# metadata adapter to its fixtures instead of the original ARM evidence. Every
+# other stage is byte-identical. The m8m42 libxml2-dev instruction lived only in
+# the removed ffmpeg-builder, so the digest is the same on top of cc5fd01a.
+# Re-pinned again for bead enhancedchannelmanager-fvbx4 (owned Speex removed).
+# Relative to 8eacb968...016a exactly one instruction changed: the
+# security-builder apk add drops clang22 and compiler-rt, which only the Speex
+# capacity sanitizer proof used. Every other instruction is byte-identical.
+ALPINE_GRAPH_SHA256 = "d8665e225458a08bba7a4cffafa0a689ae94be5ec125b038fbcf3e2321137065"
 ALPINE_RESDET_DOCUMENT_SHA256 = "43b58514faeddd9bc81580c464a9d2097a5079fa7fca644e632b40536c66817e"
 
 
@@ -1088,17 +1100,17 @@ def _alpine_runtime_native_inputs(root: Path, sources: dict[str, str]) -> list[d
         })
 
     directory = root / "docker/alpine-native"
-    for filename in ("codecs.json", "security-libraries.json"):
-        for row in _read_json(directory / filename)["libraries"]:
-            add(row["name"], row["version"], row["archive"], row["license"])
-    jxl = _read_json(directory / "libjxl.json")
-    add("libjxl", jxl["version"], jxl["archive"])
-    for name in ("ffmpeg", "gosu"):
-        row = _read_json(directory / f"{name}.json")[name]
-        add(name, row["version"], row)
+    for row in _read_json(directory / "security-libraries.json")["libraries"]:
+        add(row["name"], row["version"], row["archive"], row["license"])
+    # FFmpeg and the codec/JPEG XL libraries only ECM's own FFmpeg needed are
+    # Alpine packages since bead fvbx4. Their source identities travel with the
+    # external APK source delivery, like every other packaged APK; the
+    # historical SUSE recipe in docker/native is no Alpine build input.
+    row = _read_json(directory / "gosu.json")["gosu"]
+    add("gosu", row["version"], row)
     busybox = _read_json(root / "docker/alpine-busybox/manifest.json")
     add("busybox", busybox["upstream_version"], busybox["source"])
-    for relative in ("docker/alpine-native", "docker/alpine-busybox", "docker/native", "docker/trust"):
+    for relative in ("docker/alpine-native", "docker/alpine-busybox", "docker/trust"):
         base = root / relative
         if base.is_symlink():
             raise SbomError(f"native source input must not be a symlink: {base}")

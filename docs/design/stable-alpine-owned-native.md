@@ -9,6 +9,22 @@ composes those same recipes into the root `Dockerfile`; native verification of
 that integration is tracked separately. No image publication or deployment is
 authorized by these implementation notes.
 
+> **Update 2026-12-09 (bead `enhancedchannelmanager-fvbx4`).** FFmpeg is now
+> Alpine's signed `ffmpeg` package (`8.1.4-r0` or later), by PO decision recorded
+> in the [ADR-017 amendment](../adr/ADR-017-stable-alpine-runtime.md). The owned
+> Codec2/TwoLAME/Shine (`codecs`), JPEG XL (`jxl`) and FFmpeg (`ffmpeg`)
+> components, their recipes, patches, builders, codec matrix and Codec2 numeric
+> diagnostic are removed. The owned Speex build, its patches and capacity proof
+> are removed from the `security` component too: nothing in the image needs
+> libspeex any more. `ecm-owned-native` now binds three components:
+> `security`, `gosu` and `resdet`. Its packager refuses any FFmpeg, libav*,
+> libsw*, libpostproc, libjxl, libcodec2, libtwolame or libshine artifact. The
+> recorded six-component receipts under `backend/tests/fixtures/alpine/` stay as
+> historical evidence and no longer satisfy the consumer. FFmpeg behavior is
+> checked against `docker/alpine-native/ffmpeg-baseline.json`, which lists the
+> accepted losses. Sections below that describe the codec, JPEG XL and FFmpeg
+> builds are the historical record of the owned build.
+
 ## Unfixed-aware advisory input decoding (not yet a complete gate)
 
 `scripts/alpine_advisories.py` decodes complete recorded official stable-branch

@@ -98,6 +98,24 @@ _RARE_INPUTS = {
         },
     ),
 }
+# Accepted losses with Alpine's ffmpeg package (PO decision 2026-12-09, bead
+# enhancedchannelmanager-fvbx4). The fixture identities and metadata contracts
+# above stay unchanged and are still validated; each lost input asserts only
+# what Alpine's build can still prove, and its reason is reported.
+_RARE_ACCEPTED_LOSSES = {
+    "synthetic.c2": (
+        "Codec2 decoding (libcodec2) is not in Alpine's ffmpeg; the native codec2 demuxer still probes it",
+        ("format_name", "codec_type", "codec_name", "sample_rate", "channels"),
+    ),
+    "synthetic.svg": (
+        "SVG decoding (librsvg) is not in Alpine's ffmpeg; the native svg_pipe demuxer still identifies it, without dimensions",
+        ("format_name", "codec_type", "codec_name"),
+    ),
+    "synthetic.vgm": (
+        "Game-music input (libgme) is not in Alpine's ffmpeg; no demuxer opens it",
+        (),
+    ),
+}
 _RARE_PROVENANCE = {
     "image": "ghcr.io/motwakorb/enhancedchannelmanager@sha256:8ac2b20f9f85416d088d3adf8479a7c3b6c55236b282dad0a91a63b2bb4319f9",
     "commit": "bdef595bafc40128e7df49b8dcb55dde98e9aee2",
@@ -150,7 +168,6 @@ _INPUT_DEMUXERS = frozenset(
         "codec2raw",
         "jpegxl_pipe",
         "svg_pipe",
-        "libgme",
         "libopenmpt",
     )
 )
@@ -289,7 +306,7 @@ def validate_software_inputs(decoders, demuxers, protocols):
     """Require actual software registrations, not codec descriptors/build flags."""
     available = set(_DECODER_RE.findall(decoders))
     missing = sorted(
-        (_COMMON_DECODERS | {"libcodec2", "libjxl", "librsvg", "sonic"}) - available
+        (_COMMON_DECODERS | {"libjxl", "sonic"}) - available
     )
     # Reviewed implementation-name equivalents only. v308/v408/v410 MOV tags
     # may use rawvideo in newer FFmpeg; rawvideo remains required independently.
@@ -434,37 +451,47 @@ def synthetic_rare_input_decode(fixture_path=None):
         for name, fixture in fixtures.items():
             path = Path(temporary) / name
             path.write_bytes(fixture["data"])
-            metadata = json.loads(
-                command(
-                    "ffprobe",
-                    "-v",
-                    "error",
-                    "-show_streams",
-                    "-show_format",
-                    "-of",
-                    "json",
-                    str(path),
-                )
-            )
             expected = fixture["expected"]
-            assert isinstance(metadata, dict) and isinstance(
-                metadata.get("format"), dict
-            ), name
-            assert metadata["format"].get("format_name") == expected["format_name"], (
-                f"{name}: wrong probed format"
-            )
-            streams = metadata.get("streams")
-            assert (
-                isinstance(streams, list)
-                and len(streams) == 1
-                and isinstance(streams[0], dict)
-            ), name
-            for key, value in expected.items():
-                if key != "format_name":
-                    actual = streams[0].get(key)
-                    assert type(actual) is type(value) and actual == value, (
-                        f"{name}: wrong probed {key}"
+            reason, checked = _RARE_ACCEPTED_LOSSES.get(name, (None, tuple(expected)))
+            probed = {key: expected[key] for key in checked}
+            if probed:
+                metadata = json.loads(
+                    command(
+                        "ffprobe",
+                        "-v",
+                        "error",
+                        "-show_streams",
+                        "-show_format",
+                        "-of",
+                        "json",
+                        str(path),
                     )
+                )
+                assert isinstance(metadata, dict) and isinstance(
+                    metadata.get("format"), dict
+                ), name
+                assert metadata["format"].get("format_name") == expected["format_name"], (
+                    f"{name}: wrong probed format"
+                )
+                streams = metadata.get("streams")
+                assert (
+                    isinstance(streams, list)
+                    and len(streams) == 1
+                    and isinstance(streams[0], dict)
+                ), name
+                for key, value in probed.items():
+                    if key != "format_name":
+                        actual = streams[0].get(key)
+                        assert type(actual) is type(value) and actual == value, (
+                            f"{name}: wrong probed {key}"
+                        )
+            if reason is not None:
+                results[name] = {
+                    "fixture_sha256": fixture["sha256"],
+                    "accepted_loss": reason,
+                    **({"probed": probed} if probed else {}),
+                }
+                continue
             output = command(
                 "ffmpeg",
                 "-hide_banner",
@@ -1029,7 +1056,7 @@ def timeout_checks():
 def alpine_metadata_adapter():
     """Read-only platform metadata adapter; behavioral/source gates stay shared."""
     path = Path(__file__).with_name('alpine_runtime_metadata.py')
-    assert hashlib.sha256(path.read_bytes()).hexdigest() == 'c5e084bf95cbeb65d26c0b75fcefbb7b066c321c9714077751af5bb671498e86', 'Alpine metadata adapter identity differs'
+    assert hashlib.sha256(path.read_bytes()).hexdigest() == '708b842e3220d8a6a9bfd59058a9bba1810c5d6ec3345b09ecc6e5136f46a52a', 'Alpine metadata adapter identity differs'
     spec = importlib.util.spec_from_file_location('alpine_runtime_metadata',path)
     assert spec is not None and spec.loader is not None, 'Alpine metadata adapter unavailable'
     module = importlib.util.module_from_spec(spec)

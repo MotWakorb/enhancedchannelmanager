@@ -31,6 +31,15 @@ candidates requiring adaptation. The separate xmlcatalog shell correction also
 exists, but its complete upstream patch does not apply to the retained old test
 layout. None of the four owned subjects is silently removed from the pending set.
 
+> **Update 2026-12-09 (bead `enhancedchannelmanager-fvbx4`).** FFmpeg is no
+> longer an owned component. ECM installs Alpine v3.24's signed `ffmpeg` package,
+> `8.1.4-r0` or later, so its advisories are the vendor package's, tracked like
+> every other packaged APK. See [FFmpeg after the switch to Alpine's
+> package](#ffmpeg-after-the-switch-to-alpines-package). The `ecm-owned-native`
+> aggregate now binds three component groups: security libraries, gosu and
+> resdet. The FFmpeg section below is kept as the record of the owned 8.1.3
+> build.
+
 ## Evidence and limitations
 
 - Native CI run [42753734801](https://github.com/MotWakorb/enhancedchannelmanager/actions/runs/42753734801)
@@ -146,9 +155,76 @@ silently removed or replaced with BusyBox behavior to make the finding disappear
 | `busybox` | Existing reviewed owned source corrects **CVE-2025-60876**. Paired native receipts bind the source recipe, signed package and existing runtime checks. | Advisory consumer must resolve the real upstream source and correction witnesses instead of comparing the synthetic package version to an official version string. Existing source/compiler/complete-advisory obligations remain. |
 | `busybox-binsh` | `/bin/sh` is the signed link into that same BusyBox build, not an independent unknown shell source. | Join its exact signed link/provider and shared source disposition; do not create a blanket name exemption. |
 | `ssl_client` | Companion output from the same original BusyBox recipe, separately signed and installed. | Bind the separate payload and its actual crypto dependency versions; a wget correction alone is not complete TLS/advisory clearance. |
-| `ecm-owned-native` | Both candidate artifacts bind six component groups and exact raw receipts: codecs, security libraries, JPEG XL, FFmpeg, gosu and resdet. | Evaluate actual component versions/patches and bundled/static dependencies. One aggregate package's synthetic version cannot stand in for all component advisory coverage. |
+| `ecm-owned-native` | Both candidate artifacts bind six component groups and exact raw receipts: codecs, security libraries, JPEG XL, FFmpeg, gosu and resdet. Since bead `enhancedchannelmanager-fvbx4` it binds three: security libraries, gosu and resdet. | Evaluate actual component versions/patches and bundled/static dependencies. One aggregate package's synthetic version cannot stand in for all component advisory coverage. |
 
-### FFmpeg records inside the aggregate
+### FFmpeg after the switch to Alpine's package
+
+Bead `enhancedchannelmanager-fvbx4`, PO decision 2026-12-09. Alpine's
+`community/ffmpeg` APKBUILD for `8.1.4-r0` lists **139 CVE IDs** under
+`secfixes` for that release. They are credited to the vendor package: ECM's
+owned 8.1.3 build carried them, and Alpine's package fixes them. The owned
+build's own patch for CVE-2026-107696 (`docker/native/patches/`) is among them.
+
+```text
+CVE-2026-107676 CVE-2026-107677 CVE-2026-107696 CVE-2026-120243 CVE-2026-120244
+CVE-2026-120245 CVE-2026-120246 CVE-2026-120247 CVE-2026-125064 CVE-2026-125065
+CVE-2026-125066 CVE-2026-125067 CVE-2026-125068 CVE-2026-125069 CVE-2026-125070
+CVE-2026-125071 CVE-2026-125072 CVE-2026-125073 CVE-2026-125095 CVE-2026-125096
+CVE-2026-125097 CVE-2026-125098 CVE-2026-125099 CVE-2026-125100 CVE-2026-125101
+CVE-2026-125102 CVE-2026-125103 CVE-2026-125104 CVE-2026-125170 CVE-2026-125171
+CVE-2026-125175 CVE-2026-125176 CVE-2026-125177 CVE-2026-125178 CVE-2026-125179
+CVE-2026-125180 CVE-2026-125182 CVE-2026-125183 CVE-2026-125184 CVE-2026-125185
+CVE-2026-125186 CVE-2026-125187 CVE-2026-125189 CVE-2026-125190 CVE-2026-125191
+CVE-2026-125192 CVE-2026-125193 CVE-2026-125194 CVE-2026-125197 CVE-2026-125199
+CVE-2026-125200 CVE-2026-125202 CVE-2026-125204 CVE-2026-125205 CVE-2026-125207
+CVE-2026-125213 CVE-2026-125215 CVE-2026-125216 CVE-2026-125217 CVE-2026-125218
+CVE-2026-125219 CVE-2026-125220 CVE-2026-125221 CVE-2026-125222 CVE-2026-125223
+CVE-2026-125225 CVE-2026-125226 CVE-2026-125227 CVE-2026-125229 CVE-2026-125230
+CVE-2026-125231 CVE-2026-125232 CVE-2026-125233 CVE-2026-125234 CVE-2026-125235
+CVE-2026-125236 CVE-2026-125237 CVE-2026-125241 CVE-2026-125242 CVE-2026-125245
+CVE-2026-125246 CVE-2026-125247 CVE-2026-125249 CVE-2026-125250 CVE-2026-125251
+CVE-2026-125252 CVE-2026-125253 CVE-2026-125254 CVE-2026-125255 CVE-2026-125257
+CVE-2026-125258 CVE-2026-125259 CVE-2026-125260 CVE-2026-125261 CVE-2026-125264
+CVE-2026-125266 CVE-2026-125268 CVE-2026-125269 CVE-2026-135703 CVE-2026-135704
+CVE-2026-135705 CVE-2026-135707 CVE-2026-135708 CVE-2026-135710 CVE-2026-135711
+CVE-2026-135712 CVE-2026-135713 CVE-2026-135714 CVE-2026-135715 CVE-2026-135716
+CVE-2026-135718 CVE-2026-135721 CVE-2026-135722 CVE-2026-135723 CVE-2026-135724
+CVE-2026-135725 CVE-2026-135726 CVE-2026-135727 CVE-2026-135728 CVE-2026-135729
+CVE-2026-135730 CVE-2026-135731 CVE-2026-135732 CVE-2026-135734 CVE-2026-135735
+CVE-2026-135736 CVE-2026-135737 CVE-2026-135738 CVE-2026-135739 CVE-2026-135740
+CVE-2026-135741 CVE-2026-135742 CVE-2026-135743 CVE-2026-135744 CVE-2026-135745
+CVE-2026-137908 CVE-2026-137909 CVE-2026-137910 CVE-2026-137911
+```
+
+Speex: Alpine's `ffmpeg` does not link libspeex, so the owned Speex build,
+which existed only for ECM's own FFmpeg, is removed with it. No Alpine `speex`
+package is installed (only `speexdsp`, a separate library), so
+**CVE-2026-116741 no longer applies** to the image. If a future dependency pulls
+in Alpine's `speex`, the scan will report the CVE against that package and it
+must be tracked as vendor-unfixed.
+
+How this is enforced and tracked:
+
+- `scripts/check_native_image_scan.py` refuses an image unless `ffmpeg` and all
+  seven `ffmpeg-lib*` packages are installed at one release, `8.1.4-r0` or
+  later. The runtime gate checks the same thing inside the image, plus file
+  ownership and the absence of any owned FFmpeg copy.
+- FFmpeg's source and notices are delivered by the external APK source path, and
+  its advisories are scanned against the package's real Alpine version. There is
+  no owned pseudo-version and no suppression.
+- **Vendor-unfixed FFmpeg CVEs:** none were found in the audit evidence used for
+  this change (the APKBUILD `secfixes` and the stable APKINDEX). The unsuppressed
+  Trivy scan of each final image is the authority. Any finding it reports for
+  the `ffmpeg` packages is tracked as vendor-unfixed, not waived.
+
+Alpine's package also links libraries the owned build did not, among them
+libbluray, libdvdread/libdvdnav, librist, libsrt, libssh, libzmq, PulseAudio,
+ALSA, libv4l, libX11/libxcb, libva, libvdpau, Vulkan (libplacebo, shaderc) and,
+on x86_64, libvpl. Their advisories are scanned as ordinary packaged APKs. ECM
+never admits the matching protocols, devices or demuxers to a probe, preview or
+playback subprocess.
+
+### FFmpeg records inside the aggregate (historical, owned 8.1.3 build)
 
 All 11 additional stable-tracker records were investigated against the exact
 `ffmpeg-8.1.3.tar.xz` used by both native builds (SHA256
@@ -220,7 +296,8 @@ kept for its record, but its owned-backport plan no longer applies.
 No matching unfixed stable-tracker rows for the inspected owned source names
 were found for the other owned libraries/tools. **That is limited feed coverage,
 not proof of no vulnerabilities**, especially for bundled crates, Go modules,
-KISS FFT, skcms and compiler/static support. Existing Speex capacity corrections,
+KISS FFT, skcms and compiler/static support. Existing Speex capacity corrections
+(owned Speex was later removed in bead `enhancedchannelmanager-fvbx4`; see below),
 Rust/GNU source obligations and all four pending package subjects are retained.
 
 ## Risk, priority and recommended sequence

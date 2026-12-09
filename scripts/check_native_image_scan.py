@@ -9,11 +9,11 @@ for advisory review.
 
 Stable Alpine/APK reports require an exact live query/database inventory bound
 to the same immutable image; historical openSUSE/RPM reports retain their own
-contract. Native FFmpeg and official-base CPython source/live bindings remain
-separate runtime-gate conditions, never inferred from an OS scan or owned
-pseudo-version. libxml2 is Alpine's signed package (bead m8m42) and is held to
-a vendor-fixed revision floor here. Accepting this report alone never authorizes
-publication.
+contract. Official-base CPython source/live bindings remain a separate
+runtime-gate condition, never inferred from an OS scan or owned pseudo-version.
+libxml2 (bead m8m42) and FFmpeg (bead fvbx4) are Alpine's signed packages and
+are held to vendor-fixed floors here; the runtime gate separately binds their
+installed files. Accepting this report alone never authorizes publication.
 """
 
 from __future__ import annotations
@@ -80,8 +80,10 @@ REQUIRED_NATIVE_PACKAGES = set(PACKAGE_FLOORS) | {
     "libx265-215",
 }
 # Stable Alpine detection baselines from the paired 122-row real candidates,
-# not RPM version-equivalence claims or advisory waivers. Source-built FFmpeg
-# and CPython are verified by their independent source/live-file gates.
+# not RPM version-equivalence claims or advisory waivers. Source-built CPython
+# is verified by its independent source/live-file gates; libxml2 (bead m8m42)
+# and FFmpeg (bead fvbx4) are Alpine's signed packages.
+# OpenJPEG has no floor: only ECM's retired own FFmpeg build linked it.
 ALPINE_PACKAGE_FLOORS = {
     "aom-libs": (3, 14, 1),
     "fontconfig": (2, 17, 1),
@@ -102,11 +104,36 @@ ALPINE_PACKAGE_FLOORS = {
     "libxml2": (2, 13, 9),
     "musl": (1, 2, 6),
     "musl-utils": (1, 2, 6),
-    "openjpeg": (2, 5, 4),
     "opus": (1, 6, 1),
     "x264-libs": (0, 164, 3108),
     "x265-libs": (4, 1),
 }
+# FFmpeg is Alpine's signed package since bead enhancedchannelmanager-fvbx4.
+# 8.1.4-r0 is the vendor release fixing the 139 CVE IDs the owned 8.1.3 build
+# carried. The binaries package and every split library package must be one
+# release at or above it, so no stale library can hide behind a current binary.
+ALPINE_FFMPEG_FLOOR = ((8, 1, 4), 0)
+ALPINE_FFMPEG_PACKAGES = (
+    "ffmpeg",
+    "ffmpeg-libavcodec",
+    "ffmpeg-libavdevice",
+    "ffmpeg-libavfilter",
+    "ffmpeg-libavformat",
+    "ffmpeg-libavutil",
+    "ffmpeg-libswresample",
+    "ffmpeg-libswscale",
+)
+
+
+def alpine_ffmpeg_current(installed: dict) -> bool:
+    versions = {installed.get(name) for name in ALPINE_FFMPEG_PACKAGES}
+    if len(versions) != 1:
+        return False
+    match = re.fullmatch(r"(\d+(?:\.\d+)+)-r(\d+)", str(versions.pop()))
+    return (
+        match is not None
+        and (tuple(map(int, match[1].split("."))), int(match[2])) >= ALPINE_FFMPEG_FLOOR
+    )
 
 
 def _timestamp(value: object) -> bool:
@@ -325,6 +352,10 @@ def check_report(
                 for p in apk_packages
                 if isinstance(p, dict) and isinstance(p.get("Name"), str)
             }
+            if not alpine_ffmpeg_current(installed):
+                failures.append(
+                    "missing/outdated vendor Alpine ffmpeg 8.1.4-r0 package set"
+                )
             for name, floor in ALPINE_PACKAGE_FLOORS.items():
                 match = re.fullmatch(
                     r"(\d+(?:\.\d+)+)-r(\d+)", str(installed.get(name))

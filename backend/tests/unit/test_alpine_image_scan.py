@@ -150,11 +150,13 @@ def test_real_final_scans_refuse_the_original_scanner_invisible_owned_package(
         architecture,
         recorded["runtime_inventory"],
     )
-    # These images predate bead m8m42: they carried the owned libxml2, so the
-    # vendor-package floor now also refuses them.
+    # These images predate beads m8m42 and fvbx4: they carried the owned
+    # libxml2 and FFmpeg builds, so the vendor-package requirements for both
+    # now also refuse them.
     assert failures == [
         "complete Alpine scan/query/database identity or source/checksum mismatch",
         "missing required Alpine ECM runtime providers",
+        "missing/outdated vendor Alpine ffmpeg 8.1.4-r0 package set",
         "missing/outdated expected Alpine package libxml2",
         "missing Go package detection inventory",
     ]
@@ -173,7 +175,7 @@ def test_real_final_scans_refuse_the_original_scanner_invisible_owned_package(
                 architecture,
                 recorded["runtime_inventory"],
             )
-            == failures[:3]
+            == failures[:4]
         )
 
 
@@ -213,3 +215,63 @@ def test_vendor_libxml2_must_be_present_at_the_vendor_fixed_revision(
         assert libxml2 == ["missing/outdated expected Alpine package libxml2"]
     else:
         assert libxml2 == ["missing vendor-fixed Alpine libxml2 revision"]
+
+
+FFMPEG_PACKAGES = [
+    "ffmpeg",
+    "ffmpeg-libavcodec",
+    "ffmpeg-libavdevice",
+    "ffmpeg-libavfilter",
+    "ffmpeg-libavformat",
+    "ffmpeg-libavutil",
+    "ffmpeg-libswresample",
+    "ffmpeg-libswscale",
+]
+
+
+@pytest.mark.parametrize(
+    "versions,fixed",
+    [
+        (dict.fromkeys(FFMPEG_PACKAGES, "8.1.4-r0"), True),
+        (dict.fromkeys(FFMPEG_PACKAGES, "8.1.4-r1"), True),
+        (dict.fromkeys(FFMPEG_PACKAGES, "8.2.1-r0"), True),
+        ({}, False),
+        (dict.fromkeys(FFMPEG_PACKAGES, "8.1.3-r0"), False),
+        (dict.fromkeys(FFMPEG_PACKAGES[:-1], "8.1.4-r0"), False),
+        (
+            {**dict.fromkeys(FFMPEG_PACKAGES, "8.1.4-r0"), "ffmpeg-libavcodec": "8.1.3-r2"},
+            False,
+        ),
+        (
+            {**dict.fromkeys(FFMPEG_PACKAGES, "8.1.4-r0"), "ffmpeg-libavutil": "8.1.4-r1"},
+            False,
+        ),
+    ],
+)
+def test_vendor_ffmpeg_must_be_present_at_the_vendor_fixed_release(
+    scan, versions, fixed
+):
+    """FFmpeg is Alpine's package since bead fvbx4; 8.1.4-r0 is the floor."""
+    path = ROOT / "backend/tests/fixtures/native_scan/alpine-ecm-20261110-amd64.json.gz"
+    recorded = json.loads(gzip.decompress(path.read_bytes()))
+    report = recorded["report"]
+    packages = report["Results"][0]["Packages"]
+    assert not any(p["Name"].startswith("ffmpeg") for p in packages)
+    packages.extend({"Name": name, "Version": v} for name, v in versions.items())
+    failures = scan.check_report(
+        report,
+        recorded["identity"],
+        recorded["scanner"],
+        "amd64",
+        recorded["runtime_inventory"],
+    )
+    ffmpeg = [f for f in failures if "ffmpeg" in f]
+    if fixed:
+        assert ffmpeg == []
+    else:
+        assert ffmpeg == ["missing/outdated vendor Alpine ffmpeg 8.1.4-r0 package set"]
+
+
+def test_owned_ffmpeg_only_dependency_floors_are_not_required_any_more(scan):
+    """OpenJPEG was linked only by the retired owned FFmpeg build (bead fvbx4)."""
+    assert "openjpeg" not in scan.ALPINE_PACKAGE_FLOORS

@@ -620,11 +620,11 @@ def test_software_input_inventory_preserves_registration_not_experimental_decodi
 @pytest.mark.parametrize(
     "kind,name",
     [
-        ("decoders", "libcodec2"),
         ("decoders", "libjxl"),
-        ("decoders", "librsvg"),
         ("decoders", "sonic"),
-        ("demuxers", "libgme"),
+        ("demuxers", "codec2"),
+        ("demuxers", "svg_pipe"),
+        ("demuxers", "jpegxl_pipe"),
         ("demuxers", "libopenmpt"),
         ("decoders", "h264"),
         ("decoders", "aac"),
@@ -646,6 +646,22 @@ def test_software_input_inventory_rejects_missing_formats(
     software_inventory[kind] += f"\n{name} descriptor only\n"
     with pytest.raises(AssertionError, match=name):
         runtime_checks.validate_software_inputs(**software_inventory)
+
+
+@pytest.mark.parametrize(
+    "kind,name",
+    [("decoders", "libcodec2"), ("decoders", "librsvg"), ("demuxers", "libgme")],
+)
+def test_alpine_ffmpeg_accepted_losses_are_not_required_registrations(
+    runtime_checks, software_inventory, kind, name
+):
+    """PO decision 2026-12-09 (bead fvbx4): Alpine's ffmpeg lacks these."""
+    software_inventory[kind] = "\n".join(
+        line
+        for line in software_inventory[kind].splitlines()
+        if name not in line.split()
+    )
+    runtime_checks.validate_software_inputs(**software_inventory)
 
 
 def test_documented_gsm_and_rawvideo_inventory_equivalents(
@@ -987,10 +1003,25 @@ def test_recorded_baseline_metadata_and_frames_satisfy_real_decode_check(
 ):
     _, calls = rare_process
     report = runtime_checks.synthetic_rare_input_decode()["synthetic_rare_input_decode"]
-    assert len(report) == 5 and all(
-        item["decoded_frames"] > 0 for item in report.values()
-    )
-    assert len(calls) == 10 and sum(args[0] == "ffprobe" for args in calls) == 5
+    assert len(report) == 5
+    decoded = {"synthetic.jxl", "synthetic.mod"}
+    assert all(report[name]["decoded_frames"] > 0 for name in decoded)
+    # Accepted losses with Alpine's ffmpeg (bead fvbx4): the identity-checked
+    # fixtures stay in the report with their reason; Codec2 and SVG are still
+    # probed by their native demuxers, VGM (libgme) is not probed at all.
+    for name in {"synthetic.c2", "synthetic.svg", "synthetic.vgm"}:
+        assert report[name]["accepted_loss"] and "decoded_frames" not in report[name]
+    assert report["synthetic.c2"]["probed"]["codec_name"] == "codec2"
+    assert report["synthetic.svg"]["probed"] == {
+        "format_name": "svg_pipe",
+        "codec_type": "video",
+        "codec_name": "svg",
+    }
+    assert "probed" not in report["synthetic.vgm"]
+    assert sum(args[0] == "ffprobe" for args in calls) == 4
+    assert sorted(
+        Path(args[args.index("-i") + 1]).name for args in calls if args[0] == "ffmpeg"
+    ) == sorted(decoded)
 
 
 @pytest.mark.parametrize("mode", ["nonzero", "empty", "zero_size", "wrong_kind"])
@@ -1010,8 +1041,9 @@ def test_rare_decode_rejects_nonzero_or_nonframe_success(
         ("synthetic.c2", "codec_name"),
         ("synthetic.c2", "channels"),
         ("synthetic.jxl", "width"),
-        ("synthetic.svg", "height"),
-        ("synthetic.vgm", "sample_rate"),
+        ("synthetic.svg", "codec_name"),
+        ("synthetic.svg", "format_name"),
+        ("synthetic.mod", "sample_rate"),
         ("synthetic.mod", "codec_name"),
     ],
 )
