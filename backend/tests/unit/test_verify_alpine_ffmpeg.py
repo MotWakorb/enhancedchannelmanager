@@ -3,9 +3,12 @@
 PO decision 2026-12-09 (bead enhancedchannelmanager-fvbx4): ECM installs Alpine
 v3.24's signed ``ffmpeg`` package (8.1.4-r0 or later) instead of its own build.
 The corpus still requires every capability the owned build had, except the
-documented accepted losses, and still compares decoded frames exactly.
+documented accepted losses, and still compares decoded frames exactly, except
+the JPEG XL frame, which libjxl's run-time SIMD dispatch makes CPU-dependent and
+which is compared within a recorded bound.
 """
 
+import base64
 import gzip
 import hashlib
 import importlib.util
@@ -66,7 +69,8 @@ def test_reference_is_pinned_and_names_the_alpine_package_floor(verifier):
     assert reference["provider"]["origin"] == "ffmpeg"
     assert reference["provider"]["minimum_version"] == "8.1.4-r0"
     assert set(reference["required_capabilities"]) == CATEGORIES
-    assert set(reference["frames"]) == {"synthetic.jxl", "synthetic.mod"}
+    assert set(reference["frames"]) == {"synthetic.mod"}
+    assert set(reference["bounded_frames"]) == {"synthetic.jxl"}
     assert set(reference["accepted_frame_losses"]) == {
         "synthetic.c2",
         "synthetic.svg",
@@ -176,21 +180,185 @@ def test_frame_comparison_is_exact_except_the_lavf_identity_line(verifier, origi
         )
 
 
+def test_exact_comparison_names_every_mismatching_input(verifier, original):
+    reference = dict(verifier.load_reference())
+    reference["frames"] = {
+        "synthetic.mod": reference["frames"]["synthetic.mod"],
+        "synthetic.other": "0" * 64,
+    }
+    frames = {"synthetic.mod": "changed\n", "synthetic.other": "changed\n"}
+    with pytest.raises(
+        verifier.VerificationError, match="synthetic.mod, synthetic.other$"
+    ):
+        verifier.validate_frames(frames, reference, sorted(frames))
+
+
+# Alpine ffmpeg 8.1.4-r0 with libjxl 0.11.2-r1 decoding synthetic.jxl. libjxl
+# picks a SIMD path at run time. The FMA x86 paths (AVX2, AVX-512) reproduce
+# the reference pixels; the no-FMA x86 paths (SSE2, SSE4, AVX) and the aarch64
+# paths tried under QEMU (NEON, SVE, SVE2) give these pixels: 13 of 768 rgb24
+# samples one step away.
+JXL_HEADER = (
+    "#format: frame checksums\n#version: 2\n#hash: MD5\n"
+    "#software: Lavf62.12.104\n#tb 0: 1/25\n#media_type 0: video\n"
+    "#codec_id 0: rawvideo\n#dimensions 0: 16x16\n#sar 0: 0/1\n"
+    "#stream#, dts,        pts, duration,     size, hash\n"
+)
+JXL_NO_FMA_RGB24 = base64.b64decode(
+    "JWaqJmerJWaqJmerJWaqJWerJGaqJGerI2aqJGerI2eqI2erImeqI2erImeqImerJmerJWaq"
+    "JmerJWeqJWerJWeqJWerJGeqJGerI2eqJGerI2erI2erImeqI2erImerJWaqJmerJWaqJWer"
+    "JWaqJWerJGaqJGerJGeqJGerI2eqI2erImeqI2erImeqImerJmerJWeqJmerJWeqJWerJWer"
+    "JWerJGeqJGerI2erJGerI2eqI2erI2erI2erImerJWaqJWerJWaqJWerJGaqJGerJGaqJGer"
+    "I2aqI2erI2eqI2erImeqI2erImeqI2erJWerJWeqJWerJWeqJWerJGeqJGerJGeqJGerI2eq"
+    "JGerI2erI2erImeqI2erImerJGeqJWerJGaqJGerJGeqJGerI2aqJGerI2eqJGerI2eqI2er"
+    "I2eqI2erImeqI2erJWerJGerJWerJGeqJGerJGerJGerI2eqJGerI2erI2erI2erI2erI2er"
+    "I2erImeqI2aqJGerI2eqJGerI2aqJGerI2eqJGerI2aqI2erI2eqI2erImeqI2erImeqI2er"
+    "JGerI2eqJGerI2erJGerI2eqJGerI2erI2erI2eqI2erI2erI2erI2eqI2erI2erI2eqI2er"
+    "I2eqI2erI2eqI2erI2eqI2erI2eqI2erI2eqI2erI2eqI2erImeqI2erI2erI2erI2erI2eq"
+    "I2erI2erI2erI2eqI2erI2erI2erI2eqI2erI2erI2erI2eqImeqI2erImeqI2erImeqI2er"
+    "ImeqI2erImeqI2erI2eqI2erImaqI2erI2eqI2erI2erImeqI2erImerI2erImeqI2erI2er"
+    "I2erI2eqI2erI2erI2erI2eqI2erI2erImeqI2erImeqI2erImeqI2erImeqI2erImeqI2er"
+    "ImeqI2erI2eqI2erI2eqI2erI2irImerI2erImerI2erImerI2erImeqI2erI2erI2erI2er"
+    "I2erI2erI2erI2eq"
+)
+
+
+def jxl_framemd5(pixels: bytes, header: str = JXL_HEADER) -> str:
+    md5 = hashlib.md5(pixels, usedforsecurity=False).hexdigest()
+    return header + (
+        "0,          0,          0,        1,      "
+        + str(len(pixels))
+        + ", "
+        + md5
+        + "\n"
+    )
+
+
+@pytest.fixture
+def jxl(verifier):
+    reference = verifier.load_reference()
+    spec = reference["bounded_frames"]["synthetic.jxl"]
+    return spec, base64.b64decode(spec["reference_base64"])
+
+
 def test_jxl_is_rebaselined_because_owned_libjxl_0_12_bytes_are_an_accepted_loss(
-    verifier, original
+    verifier, original, jxl
 ):
     reference = verifier.load_reference()
+    spec, _ = jxl
     owned = verifier.digest(
         verifier.normalize_frames(original["frames"]["synthetic.jxl"]).encode()
     )
-    assert reference["frames"]["synthetic.jxl"] != owned
+    assert owned not in spec["observed_outputs"]
     assert "0.11" in reference["frame_provenance"]["synthetic.jxl"]
-    with pytest.raises(verifier.VerificationError, match="frames"):
-        verifier.validate_frames(
-            {"synthetic.jxl": original["frames"]["synthetic.jxl"]},
-            reference,
-            ["synthetic.jxl"],
+
+
+def test_jxl_is_the_only_bounded_frame_and_its_bound_is_tight(verifier, jxl):
+    reference = verifier.load_reference()
+    assert set(reference["frames"]) == {"synthetic.mod"}
+    assert set(reference["bounded_frames"]) == {"synthetic.jxl"}
+    spec, pixels = jxl
+    assert (spec["pix_fmt"], spec["width"], spec["height"]) == ("rgb24", 16, 16)
+    assert spec["bytes_per_pixel"] == 3 and len(pixels) == 768
+    assert hashlib.sha256(pixels).hexdigest() == spec["reference_sha256"]
+    assert spec["max_sample_difference"] == 1
+    assert spec["max_differing_samples"] == 38
+    assert len(spec["observed_outputs"]) == 2
+    assert all(spec["observed_outputs"].values())
+    provenance = reference["frame_provenance"]["synthetic.jxl"]
+    assert "unconfirmed" in provenance and "aarch64" in provenance
+
+
+@pytest.mark.parametrize("variant", ["fma", "no-fma"])
+def test_jxl_observed_simd_outputs_pass_within_the_bound(verifier, jxl, variant):
+    spec, pixels = jxl
+    raw = pixels if variant == "fma" else JXL_NO_FMA_RGB24
+    framemd5 = jxl_framemd5(raw)
+    result = verifier.validate_bounded_frame("synthetic.jxl", framemd5, raw, spec)
+    assert result["sha256"] == verifier.digest(
+        verifier.normalize_frames(framemd5).encode()
+    )
+    assert result["known_output"] == spec["observed_outputs"][result["sha256"]]
+    if variant == "fma":
+        assert (result["max_sample_difference"], result["differing_samples"]) == (0, 0)
+    else:
+        assert (result["max_sample_difference"], result["differing_samples"]) == (1, 13)
+
+
+def _shift(pixels: bytes, count: int, step: int) -> bytes:
+    data = bytearray(pixels)
+    for index in range(count):
+        data[index] = (data[index] + step) % 256
+    return bytes(data)
+
+
+@pytest.mark.parametrize(
+    ("defect", "reason"),
+    [
+        ("two-step-sample", "sample difference 2 exceeds 1"),
+        ("too-many-samples", "39 differing samples exceed 38"),
+        ("header", "framemd5 header differs"),
+        ("dimensions", "framemd5 header differs"),
+        ("two-frames", "exactly one frame"),
+        ("short-frame", "frame size differs"),
+        ("raw-is-another-frame", "raw frame is not the framemd5 frame"),
+    ],
+)
+def test_jxl_frames_outside_the_bound_are_refused(verifier, jxl, defect, reason):
+    spec, pixels = jxl
+    raw = pixels
+    framemd5 = jxl_framemd5(raw)
+    if defect == "two-step-sample":
+        raw = _shift(pixels, 1, 2)
+        framemd5 = jxl_framemd5(raw)
+    elif defect == "too-many-samples":
+        raw = _shift(pixels, 39, 1)
+        framemd5 = jxl_framemd5(raw)
+    elif defect == "header":
+        framemd5 = jxl_framemd5(raw, JXL_HEADER.replace("1/25", "1/24"))
+    elif defect == "dimensions":
+        framemd5 = jxl_framemd5(raw, JXL_HEADER.replace("16x16", "16x15"))
+    elif defect == "two-frames":
+        framemd5 = jxl_framemd5(raw) + framemd5.splitlines(keepends=True)[-1]
+    elif defect == "short-frame":
+        raw = pixels[:-3]
+        framemd5 = jxl_framemd5(raw)
+    elif defect == "raw-is-another-frame":
+        raw = JXL_NO_FMA_RGB24
+    with pytest.raises(verifier.VerificationError, match="frames mismatch") as info:
+        verifier.validate_bounded_frame("synthetic.jxl", framemd5, raw, spec)
+    assert reason in str(info.value)
+
+
+def test_jxl_reference_pixels_are_pinned(verifier, jxl):
+    spec, _ = jxl
+    forged = dict(spec, reference_base64=base64.b64encode(JXL_NO_FMA_RGB24).decode())
+    with pytest.raises(verifier.VerificationError, match="reference identity"):
+        verifier.validate_bounded_frame(
+            "synthetic.jxl", jxl_framemd5(JXL_NO_FMA_RGB24), JXL_NO_FMA_RGB24, forged
         )
+
+
+def test_installed_libjxl_is_recorded(verifier):
+    rows = [{"name": "libjxl", "version": "0.11.2-r1", "origin": "libjxl", "arch": "x"}]
+
+    def command(*args):
+        assert args == (
+            "/sbin/apk", "query", "--from", "installed", "--format", "json", "libjxl"
+        )
+        return json.dumps(rows)
+
+    assert verifier.installed_libjxl(command) == {
+        "name": "libjxl",
+        "version": "0.11.2-r1",
+        "origin": "libjxl",
+    }
+    rows.append(dict(rows[0]))
+    with pytest.raises(verifier.VerificationError, match="libjxl"):
+        verifier.installed_libjxl(command)
+    rows.clear()
+    with pytest.raises(verifier.VerificationError, match="libjxl"):
+        verifier.installed_libjxl(command)
 
 
 def test_fixture_and_adapter_identities_are_pinned(verifier):

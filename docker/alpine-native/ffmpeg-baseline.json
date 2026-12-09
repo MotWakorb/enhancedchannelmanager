@@ -1854,16 +1854,32 @@
     "protocols": {}
   },
   "frames": {
-    "synthetic.jxl": "e7b94af8e9e5859c8b9ef4e4d83687bb5e1afa33e204668ac872b4967ab064f8",
     "synthetic.mod": "045d5eb2d2b950837f1dfdee55cf6dafcf800daa12eead3fd4e151800348d332"
   },
   "frame_provenance": {
     "synthetic.mod": "Unchanged from the original owned build (libopenmpt); only the #software: line differs.",
-    "synthetic.jxl": "Re-baselined: Alpine's ffmpeg links Alpine libjxl 0.11, whose decoded frame differs from the owned libjxl 0.12 output (accepted loss). Recorded from Alpine ffmpeg 8.1.4-r0 on amd64; arm64 equality is proven by the native CI job."
+    "synthetic.jxl": "Re-baselined: Alpine's ffmpeg links Alpine libjxl 0.11 (0.11.2-r1 when recorded), whose decoded frame differs from the owned libjxl 0.12 output (accepted loss). libjxl selects a SIMD path at run time and the frame depends on it, so this input is compared within a bound, not exactly: the framemd5 header and frame size must match exactly, and each rgb24 sample may differ from the reference by at most 1, in at most 38 of 768 samples. Reference pixels: Alpine ffmpeg 8.1.4-r0 on native amd64 (AVX-512). Observed: the FMA x86 path reproduces them exactly; the no-FMA x86 path and every aarch64 path tried under QEMU (cortex-a57, neoverse-n1, neoverse-n2, SVE 128-bit, max) differ by 1 in 13 samples. The aarch64 observation is emulated and unconfirmed until the native ARM64 CI job passes; the verifier prints observed frame hashes and libjxl version on failure."
   },
   "accepted_frame_losses": {
     "synthetic.c2": "No Codec2 decoder in Alpine's ffmpeg; the runtime gate still probes the input's codec2 metadata.",
     "synthetic.svg": "No SVG decoder in Alpine's ffmpeg; the runtime gate still checks the svg_pipe format and svg codec identity.",
     "synthetic.vgm": "No libgme demuxer in Alpine's ffmpeg; nothing opens this input."
+  },
+  "bounded_frames": {
+    "synthetic.jxl": {
+      "pix_fmt": "rgb24",
+      "width": 16,
+      "height": 16,
+      "bytes_per_pixel": 3,
+      "header_sha256": "ff31dced79d8a6439d782b4aa43a9bb9279f08ad0963a487afbef2fcc48e0323",
+      "reference_base64": "JWaqJmerJWaqJmerJWaqJWerJGaqJGerI2aqJGerI2eqI2erImeqI2erImeqImerJmerJWaqJmerJWeqJWerJWeqJWerJGeqJGerI2eqJGerI2erI2erImeqI2erImerJWaqJmerJWaqJWerJWaqJWerJGaqJGerJGeqJGerI2eqI2erImeqI2erImeqImerJmerJWeqJmerJWeqJWerJWerJWerJGeqJGerI2erJGerI2eqI2erI2erI2erImeqJWaqJWerJWaqJWerJGaqJWerJGeqJGerI2aqI2erI2eqI2erImeqI2erImeqI2erJWerJWeqJWerJWeqJWerJGeqJGerJGerJGerI2eqJGerI2erI2erImeqI2erImerJGeqJWerJGaqJGerJGeqJGerI2aqJGerI2eqJGerI2eqI2erI2eqI2erImeqI2erJWerJGerJWerJGeqJGerJGerJGerI2eqJGerI2erI2erI2erI2erI2erI2erI2erI2aqJGerI2eqJGerI2aqJGerI2eqJGerI2aqI2erI2eqI2erImaqI2erImeqI2erJGerI2eqJGerI2erJGerI2eqJGerI2erI2erI2eqI2erI2erI2erI2eqI2erI2erI2eqI2erI2eqI2erI2eqI2erI2eqI2erI2eqI2erI2eqI2erI2eqI2erImeqI2erI2erI2erI2erI2eqI2erI2erI2erI2eqI2erI2erI2erI2eqI2erI2erI2erI2eqImeqI2erImeqI2erImeqI2erImeqI2erImeqI2erI2eqI2erI2eqI2erI2eqI2erI2erImeqI2erImerI2erImeqI2erI2erI2erI2eqI2erI2erI2erI2eqI2erI2erImeqI2erImeqI2erImeqI2erImeqI2erImeqI2erImeqI2erI2eqI2erI2eqI2erI2irImerI2erImerI2irImerI2erI2erI2erI2erI2erI2erI2erI2erI2erI2er",
+      "reference_sha256": "af8ba8f23cc85cd492058fe20e231ac1d8337b482c6ef913cbc22beaa3fb5f21",
+      "max_sample_difference": 1,
+      "max_differing_samples": 38,
+      "observed_outputs": {
+        "e7b94af8e9e5859c8b9ef4e4d83687bb5e1afa33e204668ac872b4967ab064f8": "FMA x86 dispatch (AVX2, AVX-512): native AMD Zen 4 and GitHub amd64 CI; the reference pixels",
+        "350ca6e095bd6c6e2a4de7c833479e88eee8e64810b797bc045c46f08c6e058b": "no-FMA x86 dispatch (SSE2, SSE4, AVX) and aarch64 (NEON, SVE, SVE2), all QEMU-emulated; unconfirmed on native aarch64 hardware"
+      }
+    }
   }
 }

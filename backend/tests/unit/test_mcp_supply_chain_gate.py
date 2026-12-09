@@ -91,7 +91,11 @@ def test_policy_accepts_reviewed_self_contained_alpine_graph(tmp_path):
     ("install_alpine_native.py --arch", "echo install_alpine_native.py --arch"),
     ("build_busybox_provider.py check", "echo build_busybox_provider.py check"),
     ("/usr/share/ecm/sources/apk/", "/tmp/withheld-sources/"),
-    ("COPY docker/native/", "ENV LD_PRELOAD=/tmp/evil.so\nCOPY docker/native/"),
+    # input-preparer's first recipe COPY (it copied docker/native/ before fvbx4).
+    (
+        "COPY docker/alpine-native/ /proof/source/",
+        "ENV LD_PRELOAD=/tmp/evil.so\nCOPY docker/alpine-native/ /proof/source/",
+    ),
 ])
 def test_policy_enforces_the_reviewed_ecm_native_contract(tmp_path, old, new):
     gate = _load_gate()

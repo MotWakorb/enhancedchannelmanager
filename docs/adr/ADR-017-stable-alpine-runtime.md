@@ -103,7 +103,10 @@ owned build carried. Two earlier requirements are superseded for FFmpeg:
   byte-identical JPEG XL output from libjxl 0.12 (Alpine links libjxl 0.11).
   FFmpeg's native GSM, Speex, JPEG 2000 and HAP decoders remain. Decoded frames
   are still compared exactly; only the `#software:` line, which names the
-  libavformat build, is ignored.
+  libavformat build, is ignored. The JPEG XL frame is the one exception:
+  libjxl's output depends on the SIMD path it picks at run time, so that frame
+  is compared within a recorded bound (exact header and size, each sample
+  within one 8-bit step of the reference, in at most 38 of 768 samples).
 
 FFmpeg now arrives like every other packaged APK: from the signed stable feed,
 with its source, notice, SBOM and advisory records delivered through the

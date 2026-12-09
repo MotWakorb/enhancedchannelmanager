@@ -8,12 +8,19 @@ registered, except the documented accepted losses, and still compares decoded
 frames exactly. Only the ``#software:`` line, which names the libavformat
 build, is left out of the frame comparison.
 
+One input is the bounded exception. libjxl picks a SIMD path at run time, and
+its decoded JPEG XL frame differs by one 8-bit step in a few samples between
+paths (FMA x86 against non-FMA x86 and aarch64). That frame must keep the exact
+framemd5 header and frame size, and its pixels may differ from the recorded
+reference only within the recorded bound. Every other frame stays exact.
+
 This supplements, never replaces, the existing native-image/application gates.
 """
 
 from __future__ import annotations
 
 import argparse
+import base64
 import hashlib
 import importlib.util
 import json
@@ -21,12 +28,13 @@ import platform
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 REFERENCE = ROOT / "docker/alpine-native/ffmpeg-baseline.json"
-REFERENCE_SHA256 = "cdcab0b0ca5ceb27479dd5f42376c0e039f30e3f83875964f5fe5889df066d4c"
+REFERENCE_SHA256 = "f4a0a14ed02fb6d62ade4b177aea331a7f53ae2417ca0e5f785babfaee134322"
 FIXTURE_HASHES = {
     "runtime_checks.py": "bd4af3a41ca5e67bbd5f5d310dd03f374ba53080d976dfacd12ceb559578a11a",
     "rare_inputs.json": "7be7374b29e2c4ac43871b2fb1dff27eaa599a8ef434c2c914c53ca9981c0071",
@@ -117,13 +125,84 @@ def normalize_frames(text: str) -> str:
 
 
 def validate_frames(frames: dict, reference: dict, names) -> dict:
+    """Exact comparison; reports every mismatching input, not just the first."""
     result = {}
+    mismatched = []
     for name in names:
         actual = digest(normalize_frames(frames[name]).encode())
         if actual != reference["frames"][name]:
-            raise VerificationError("exact FFmpeg decoded frames mismatch: " + name)
+            mismatched.append(name)
         result[name] = actual
+    if mismatched:
+        raise VerificationError(
+            "exact FFmpeg decoded frames mismatch: " + ", ".join(mismatched)
+        )
     return result
+
+
+def validate_bounded_frame(name: str, framemd5: str, raw: bytes, spec: dict) -> dict:
+    """One decoded frame: exact header and size, pixels within the bound.
+
+    ``raw`` is the same frame decoded to ``spec["pix_fmt"]`` rawvideo; its MD5
+    must be the framemd5 frame hash, so both decodes are the one frame.
+    """
+    normalized = normalize_frames(framemd5)
+    lines = normalized.splitlines()
+    header = "".join(line + "\n" for line in lines if line.startswith("#"))
+    data = [line for line in lines if line and not line.startswith("#")]
+    observed = {
+        "sha256": digest(normalized.encode()),
+        "known_output": spec["observed_outputs"].get(digest(normalized.encode())),
+    }
+
+    def refuse(reason: str) -> VerificationError:
+        return VerificationError(
+            "bounded FFmpeg decoded frames mismatch: " + name + " (" + reason + ")"
+        )
+
+    if digest(header.encode()) != spec["header_sha256"]:
+        raise refuse("framemd5 header differs")
+    if len(data) != 1:
+        raise refuse("expected exactly one frame")
+    fields = [field.strip() for field in data[0].split(",")]
+    expected_size = spec["width"] * spec["height"] * spec["bytes_per_pixel"]
+    if len(fields) != 6 or fields[4] != str(expected_size) or len(raw) != expected_size:
+        raise refuse("frame size differs")
+    if hashlib.md5(raw, usedforsecurity=False).hexdigest() != fields[5]:
+        raise refuse("raw frame is not the framemd5 frame")
+    pixels = base64.b64decode(spec["reference_base64"], validate=True)
+    if digest(pixels) != spec["reference_sha256"] or len(pixels) != expected_size:
+        raise VerificationError("bounded FFmpeg frame reference identity mismatch")
+    differences = [abs(left - right) for left, right in zip(raw, pixels)]
+    observed["max_sample_difference"] = max(differences)
+    observed["differing_samples"] = sum(1 for value in differences if value)
+    if observed["max_sample_difference"] > spec["max_sample_difference"]:
+        raise refuse(
+            "sample difference "
+            + str(observed["max_sample_difference"])
+            + " exceeds "
+            + str(spec["max_sample_difference"])
+        )
+    if observed["differing_samples"] > spec["max_differing_samples"]:
+        raise refuse(
+            str(observed["differing_samples"])
+            + " differing samples exceed "
+            + str(spec["max_differing_samples"])
+        )
+    return observed
+
+
+def installed_libjxl(command) -> dict:
+    """The one installed libjxl package Alpine's ffmpeg decodes JPEG XL with."""
+    rows = json.loads(
+        command(
+            "/sbin/apk", "query", "--from", "installed", "--format", "json", "libjxl"
+        )
+    )
+    found = [row for row in rows if isinstance(row, dict) and row.get("name") == "libjxl"]
+    if len(found) != 1:
+        raise VerificationError("expected exactly one installed libjxl package")
+    return {key: found[0].get(key) for key in ("name", "version", "origin")}
 
 
 def vendor_executables(root: Path, which=shutil.which) -> dict:
@@ -174,11 +253,14 @@ def verify(fixtures: Path, output: Path) -> None:
             for kind in CATEGORIES
         }
         record["capabilities"] = validate_capabilities(listings, reference)
+        record["libjxl"] = installed_libjxl(checks.command)
         record["existing_gate"] = checks.synthetic_rare_input_decode()
+        bounded = reference["bounded_frames"]
         frames = {}
+        raw = {}
         with tempfile.TemporaryDirectory(prefix="ecm-ffmpeg-fixtures-") as temporary:
             for name, fixture in checks.load_rare_inputs().items():
-                if name not in reference["frames"]:
+                if name not in reference["frames"] and name not in bounded:
                     continue
                 path = Path(temporary) / name
                 path.write_bytes(fixture["data"])
@@ -195,7 +277,34 @@ def verify(fixtures: Path, output: Path) -> None:
                     "framemd5",
                     "-",
                 )
-        record["frames"] = {"framemd5": frames}
+                if name in bounded:
+                    raw[name] = checks.command(
+                        EXECUTABLES["ffmpeg"],
+                        "-hide_banner",
+                        "-loglevel",
+                        "error",
+                        "-i",
+                        str(path),
+                        "-frames:v",
+                        "1",
+                        "-f",
+                        "rawvideo",
+                        "-pix_fmt",
+                        bounded[name]["pix_fmt"],
+                        "-",
+                        binary=True,
+                    )
+        record["frames"] = {
+            "framemd5": frames,
+            "observed_sha256": {
+                name: digest(normalize_frames(text).encode())
+                for name, text in sorted(frames.items())
+            },
+        }
+        record["frames"]["bounded"] = {
+            name: validate_bounded_frame(name, frames[name], raw[name], bounded[name])
+            for name in sorted(bounded)
+        }
         record["frames"]["normalized_sha256"] = validate_frames(
             frames, reference, sorted(reference["frames"])
         )
@@ -214,6 +323,20 @@ def verify(fixtures: Path, output: Path) -> None:
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(json.dumps(record, indent=2) + "\n")
     if record["failures"]:
+        # The build log is the only place a failed image build leaves evidence.
+        print(
+            json.dumps(
+                {
+                    "machine": record["machine"],
+                    "libjxl": record.get("libjxl"),
+                    "frames": record.get("frames", {}).get("observed_sha256"),
+                    "framemd5": record.get("frames", {}).get("framemd5"),
+                    "failures": record["failures"],
+                },
+                indent=2,
+            ),
+            file=sys.stderr,
+        )
         raise VerificationError("; ".join(record["failures"]))
     print(record["status"])
 

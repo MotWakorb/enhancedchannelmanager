@@ -61,8 +61,14 @@ signed APK now holds the security, gosu and resdet components only.
   the floor, and no owned FFmpeg copy under `/usr/local`. It requires every
   capability the original owned build registered except the documented accepted
   losses, and compares decoded frames exactly, ignoring only the `#software:`
-  line. The JPEG XL frame is re-baselined to Alpine's libjxl 0.11 output; the
-  MOD frame is unchanged from the owned build.
+  line. The MOD frame is unchanged from the owned build. The JPEG XL frame is
+  re-baselined to Alpine's libjxl 0.11 output and is the one bounded
+  exception: libjxl picks a SIMD path at run time, and the paths differ by one
+  8-bit step in a few samples, so that frame keeps an exact framemd5 header and
+  frame size, while its rgb24 pixels may differ from the recorded reference by
+  at most 1 in at most 38 of 768 samples. The verifier records the installed
+  libjxl version, and on failure prints the observed frame hashes to the build
+  log.
 - The runtime gate (`tests/native_image/runtime_checks.py` and its Alpine
   adapter) applies the same package checks inside the final image. Codec2 and
   SVG inputs are still probed for their recorded metadata; the libgme VGM input
