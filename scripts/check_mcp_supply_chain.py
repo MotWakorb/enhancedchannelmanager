@@ -47,7 +47,11 @@ MCP_PIP_REMOVAL = (
     'sys.exit(importlib.util.find_spec("pip") is not None)\''
 )
 
+MCP_BUILD_JOBS = ("build-mcp-amd64", "build-mcp-arm64")
+
 _FULL_SHA = re.compile(r"^[0-9a-f]{40}$")
+_JOB_HEADER = re.compile(r"^  [A-Za-z0-9_-]+:[ \t]*$")
+_STEP_START = re.compile(r"^      - ")
 _USES = re.compile(r"^\s*-?\s*uses:\s*([^\s#]+)", re.MULTILINE)
 _FROM = re.compile(r"^FROM\s+(\S+)", re.MULTILINE)
 
@@ -104,6 +108,64 @@ def _has_canonical_mcp_instructions(dockerfile: str) -> bool:
         instructions.append(re.sub(r"[ \t]+", " ", " ".join(instruction_lines)))
         instruction_lines = []
     return not instruction_lines and instructions == expected
+
+
+def _mcp_build_is_uncached(workflow: str, job: str) -> bool:
+    """Bead wf6dq.23: the MCP image build must not reuse BuildKit layer cache.
+
+    BuildKit keys the `apk upgrade` layer on the base digest and the RUN text,
+    never on the Alpine package index. A cached layer therefore silently skips
+    every Alpine security fix released after it was written, until a scan
+    blocks the publish. Require exactly one build-push step whose own `with:`
+    block sets the literal `no-cache: true`, exactly one `no-cache` key in the
+    job, and no cache import or export anywhere in the job. Comment lines are
+    ignored; any other shape fails closed.
+    """
+    lines = workflow.split("\n")
+    try:
+        start = lines.index(f"  {job}:") + 1
+    except ValueError:
+        return False
+    end = next(
+        (i for i in range(start, len(lines)) if _JOB_HEADER.match(lines[i])),
+        len(lines),
+    )
+    job_lines = [line for line in lines[start:end] if not line.lstrip().startswith("#")]
+    if any("cache-from" in line or "cache-to" in line for line in job_lines):
+        return False
+    if sum(line.strip().startswith("no-cache:") for line in job_lines) != 1:
+        return False
+    build_steps = [
+        i
+        for i, line in enumerate(job_lines)
+        if re.match(r"^      (- |  )uses: docker/build-push-action@", line)
+    ]
+    if len(build_steps) != 1:
+        return False
+    step_start = build_steps[0]
+    while not _STEP_START.match(job_lines[step_start]):
+        step_start -= 1
+        if step_start < 0:
+            return False
+    step_end = next(
+        (
+            i
+            for i in range(step_start + 1, len(job_lines))
+            if _STEP_START.match(job_lines[i])
+        ),
+        len(job_lines),
+    )
+    step = job_lines[step_start:step_end]
+    if "        with:" not in step:
+        return False
+    settings = step[step.index("        with:") + 1 :]
+    settings = settings[
+        : next(
+            (i for i, line in enumerate(settings) if not line.startswith("          ")),
+            len(settings),
+        )
+    ]
+    return "          no-cache: true" in settings
 
 
 def check_repository(root: Path) -> list[str]:
@@ -173,6 +235,13 @@ def check_repository(root: Path) -> list[str]:
     ):
         if required not in build:
             failures.append("candidate attestation is not gated by both MCP architectures")
+    for job in MCP_BUILD_JOBS:
+        if not _mcp_build_is_uncached(build, job):
+            failures.append(
+                f"MCP image job {job} must build without layer cache: a cached "
+                "'apk upgrade' layer skips Alpine security fixes; require "
+                "'no-cache: true' on its one build-push step and no cache-from/cache-to"
+            )
     for job in ("trivy-scan-mcp-amd64:", "trivy-scan-mcp-arm64:"):
         if job not in build:
             failures.append(f"MCP image scan job missing: {job[:-1]}")
