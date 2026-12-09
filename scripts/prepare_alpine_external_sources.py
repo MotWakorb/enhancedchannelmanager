@@ -54,10 +54,11 @@ UPSTREAM_ROUTES = {
         "sha512": "0276d83dee90e76d50a506d22901e658212094c1191fc09b8510273b4bfc56195ab1dd1c80b5fd8288b4aa9323c62f0b60ab3f6227ea113b4712bc54cb144abb",
         "url": "https://web.mit.edu/kerberos/dist/krb5/1.22/krb5-1.22.3.tar.gz",
     },
-    # The APKBUILD source= URL; used only while the distfiles mirror lacks it.
-    ("libffi", "libffi-3.8.2.tar.gz"): {
-        "sha512": "35e863cb05ee0a36ac8ecaea1754be7931ed41da3b43f1b65e36abc0581de3cd4b0a020b78d20283502acd6d34385584f8bb5d15d94422c2bab444982b957af6",
-        "url": "https://github.com/libffi/libffi/releases/download/v3.8.2/libffi-3.8.2.tar.gz",
+    # The APKBUILD source= URL; distfiles v3.24 and edge lack 3.8.3
+    # (aports 3.24-stable 45a0d26f security upgrade).
+    ("libffi", "libffi-3.8.3.tar.gz"): {
+        "sha512": "893b89cb647e2b7384fd75261513124b594637e7c9e228e9797cb9dda70f35516b8797e7240ab4d4c27c9dc64243b76bcf2287f34174572a8a9d738f1f4f0cc4",
+        "url": "https://github.com/libffi/libffi/releases/download/v3.8.3/libffi-3.8.3.tar.gz",
     },
     ("libopenmpt", "libopenmpt-0.8.10+release.autotools.tar.gz"): {
         "sha512": "c6eba868e1f9b65a1c8a4829b461ffe8a1411527336de31131e1f2494f271d2f364ec6f884cbcd93bea7dedb85e18a601fb4537ebdee8f7a3c1eb6116ca7d592",
@@ -101,7 +102,23 @@ class SourceFetchError(InputError):
     fallback and wrong bytes are unchanged: neither is ever retried.
     """
 
-    def __init__(self, message: str, attempts: list[dict]):
+    def __init__(
+        self,
+        message: str,
+        attempts: list[dict],
+        *,
+        origin: str | None = None,
+        filename: str | None = None,
+    ):
+        # Name the failing source in the message itself: a build log shows
+        # only the traceback, not the receipt. Every attempted URL is a
+        # public distfiles/upstream URL built here, never a credential.
+        if origin is not None:
+            last = attempts[-1] if attempts else {}
+            message += (
+                f" (origin {origin}, source {filename},"
+                f" url {last.get('url')}, status {last.get('status')})"
+            )
         super().__init__(message)
         self.attempts = attempts
 
@@ -193,7 +210,10 @@ def fetch_source(origin: str, filename: str, expected: str, target: Path) -> dic
         route = UPSTREAM_ROUTES.get((origin, filename))
         if exc.code != 404 or route is None or route["sha512"] != expected:
             raise SourceFetchError(
-                "source retrieval failed; no authorized alternate route", attempts
+                "source retrieval failed; no authorized alternate route",
+                attempts,
+                origin=origin,
+                filename=filename,
             ) from exc
         try:
             attempts.append(download_url(route["url"], target))
@@ -204,19 +224,27 @@ def fetch_source(origin: str, filename: str, expected: str, target: Path) -> dic
                 )
             )
             raise SourceFetchError(
-                "exact official upstream source retrieval failed", attempts
+                "exact official upstream source retrieval failed",
+                attempts,
+                origin=origin,
+                filename=filename,
             ) from failed
     except (URLError, OSError) as exc:
         attempts.append(_failed_attempt(primary, exc))
         raise SourceFetchError(
             "source retrieval failed; no alternate on transport/authentication error",
             attempts,
+            origin=origin,
+            filename=filename,
         ) from exc
     with target.open("rb") as stream:
         actual = hashlib.file_digest(stream, "sha512").hexdigest()
     if actual != expected:
         raise SourceFetchError(
-            "source SHA512 mismatch; no alternate on wrong bytes", attempts
+            "source SHA512 mismatch; no alternate on wrong bytes",
+            attempts,
+            origin=origin,
+            filename=filename,
         )
     return {
         "filename": filename,

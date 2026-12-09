@@ -79,12 +79,18 @@ def test_current_krb5_route_is_exact_official_original_source_not_a_version_subs
 
 
 def test_current_libffi_route_is_the_recipe_declared_release_not_a_version_substitution(producer):
-    # The URL is the APKBUILD source= URL and the digest is its sha512sums row.
-    route = producer.UPSTREAM_ROUTES[("libffi", "libffi-3.8.2.tar.gz")]
+    # Alpine distfiles v3.24 and edge lack 3.8.3, so the URL is the APKBUILD
+    # source= URL and the digest is the aports 3.24-stable 45a0d26f
+    # sha512sums row. The superseded 3.8.2 route is gone: no allowlist entry
+    # outlives the package version it was granted for.
+    route = producer.UPSTREAM_ROUTES[("libffi", "libffi-3.8.3.tar.gz")]
     assert route == {
-        "sha512": "35e863cb05ee0a36ac8ecaea1754be7931ed41da3b43f1b65e36abc0581de3cd4b0a020b78d20283502acd6d34385584f8bb5d15d94422c2bab444982b957af6",
-        "url": "https://github.com/libffi/libffi/releases/download/v3.8.2/libffi-3.8.2.tar.gz",
+        "sha512": "893b89cb647e2b7384fd75261513124b594637e7c9e228e9797cb9dda70f35516b8797e7240ab4d4c27c9dc64243b76bcf2287f34174572a8a9d738f1f4f0cc4",
+        "url": "https://github.com/libffi/libffi/releases/download/v3.8.3/libffi-3.8.3.tar.gz",
     }
+    assert [key for key in producer.UPSTREAM_ROUTES if key[0] == "libffi"] == [
+        ("libffi", "libffi-3.8.3.tar.gz")
+    ]
 
 
 def test_current_apk_tools_route_is_alpine_edge_distfiles_not_a_version_substitution(producer):
@@ -164,6 +170,26 @@ def test_wrong_source_bytes_never_try_an_alternate_url(producer, tmp_path, monke
             "component", "source.tar.gz", "a" * 128, tmp_path / "source"
         )
     assert len(calls) == 1
+
+
+def test_fetch_failure_names_the_source_and_url_in_the_build_log(
+    producer, tmp_path, monkeypatch
+):
+    # The build log shows only the traceback, so the message itself must say
+    # which source broke (0190/0191 logged only "HTTP Error 404").
+    def download(url, path):
+        raise HTTPError(url, 404, "Not Found", {}, None)
+
+    monkeypatch.setattr(producer, "download_url", download)
+    with pytest.raises(producer.SourceFetchError) as failure:
+        producer.fetch_source(
+            "unknown", "source-1.0.tar.gz", "a" * 128, tmp_path / "source"
+        )
+    message = str(failure.value)
+    assert message.startswith("source retrieval failed; no authorized alternate route")
+    assert "origin unknown" in message and "source source-1.0.tar.gz" in message
+    assert producer.DISTFILES + "source-1.0.tar.gz" in message
+    assert "status 404" in message
 
 
 @pytest.mark.parametrize("status", [401, 403, 404, 500])
