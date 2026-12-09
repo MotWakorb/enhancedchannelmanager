@@ -93,7 +93,6 @@ def test_source_sbom_includes_all_owned_alpine_provider_identities(monkeypatch):
     packages = _alpine_runtime_native_inputs(ROOT, sources)
     assert {p["id"] for p in packages} == {
         "librsvg",
-        "speex",
         "gosu",
         "busybox",
     }
@@ -105,7 +104,7 @@ def test_source_sbom_includes_all_owned_alpine_provider_identities(monkeypatch):
     # FFmpeg and the libraries only it needed are Alpine packages (bead fvbx4):
     # their source identity is the external APK source delivery, never an
     # owned generic SBOM row, and the retired recipes are not build inputs.
-    assert not {"ffmpeg", "codec2", "twolame", "shine", "libjxl"} & {
+    assert not {"ffmpeg", "codec2", "twolame", "shine", "libjxl", "speex"} & {
         p["id"] for p in packages
     }
     assert not any(path.startswith("docker/native/") for path in sources)

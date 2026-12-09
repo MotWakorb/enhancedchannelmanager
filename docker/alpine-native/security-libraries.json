@@ -1,74 +1,7 @@
 {
   "schema_version": 1,
   "alpine_release": "3.24",
-  "capacity_smoke": {
-    "file": "speex-capacity-smoke.c",
-    "sha256": "674c7db1311b57399e37bb7b5b65214d491c61cf6bc3c4aab3fc1cf430782ab4"
-  },
   "libraries": [
-    {
-      "name": "speex",
-      "version": "1.2.1",
-      "package_version": "1.2.1-r3",
-      "soname": "libspeex.so.1",
-      "license": "BSD-3-Clause",
-      "archive": {
-        "filename": "speex-1.2.1.tar.gz",
-        "url": "https://downloads.xiph.org/releases/speex/speex-1.2.1.tar.gz",
-        "sha256": "4b44d4f2b38a370a2d98a78329fefc56a0cf93d1c1be70029217baae6628feea",
-        "size": 1043278
-      },
-      "configure": [
-        "--prefix=/usr",
-        "--libdir=/usr/lib",
-        "--enable-shared",
-        "--disable-static"
-      ],
-      "patches": [
-        {
-          "id": "reproducible-version",
-          "file": "patches/security/speex-no-build-date.patch",
-          "sha256": "2db61e1f5f4d1c235394dca6d39f6a3cae2fa97ae4b7c5571f9efc287c161f57",
-          "witnesses": [
-            {
-              "path": "src/speexdec.c",
-              "before_sha256": "6633a83d805665fe27b6b2ce067ebbbe7cd873806bf8ed5c50b461d1869e8b5e",
-              "after_sha256": "185c97a2accee1f176572c4a30d793d735b54487f63944b0fce78ccfebd13b7c"
-            },
-            {
-              "path": "src/speexenc.c",
-              "before_sha256": "5f8d9c05d7fbb2ff1839a0e21440da08d60d4875e41536e3390e4ace88b821fa",
-              "after_sha256": "d7c49d68f999dd2d7b17eea84216ad51575604f1c2fa0b7757ccd483ee0479d6"
-            }
-          ]
-        },
-        {
-          "id": "CVE-2026-116741",
-          "file": "patches/security/speex-CVE-2026-116741.patch",
-          "sha256": "3216e4824db62a8d481e3a54e9b51501759881e343aa9747879e4dcb294a0782",
-          "witnesses": [
-            {
-              "path": "libspeex/bits.c",
-              "before_sha256": "bd36b8081282f5a6e9558b2ed8a0acace0a6c3c976587802b466ff8c628a335a",
-              "after_sha256": "c8c8c32c0dc086eab1adb07d5bd61daa6709732fe2b5689664b86ebdabd340c1"
-            }
-          ]
-        },
-        {
-          "id": "ecm-checked-append-capacity",
-          "file": "patches/security/speex-checked-append-capacity.patch",
-          "sha256": "990da1108575a44b590aacb9bae84d8d53526bf0272df76c022fb084f7c09a07",
-          "origin": "ECM-owned follow-up: nonnegative truncation, overflow-free capacity and signed bit-count bounds",
-          "witnesses": [
-            {
-              "path": "libspeex/bits.c",
-              "before_sha256": "c8c8c32c0dc086eab1adb07d5bd61daa6709732fe2b5689664b86ebdabd340c1",
-              "after_sha256": "0f93bf653a32a96a1fc0d92daa596513a0feb8e39fd1a532a04393afca91e5e9"
-            }
-          ]
-        }
-      ]
-    },
     {
       "name": "librsvg",
       "version": "2.63.4",

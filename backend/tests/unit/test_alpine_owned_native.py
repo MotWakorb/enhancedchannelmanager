@@ -63,10 +63,12 @@ def original(request):
 HISTORICAL_GOSU_RECIPE_SHA256 = (
     "a7c8145518dc921cca773823709a016556d1663e884cd6eb52db7d04548acd37"
 )
-# Same for the security component: these receipts predate bead
-# enhancedchannelmanager-m8m42, which removed the owned libxml2 build in favor
-# of Alpine's packaged libxml2. Their security receipt binds the previous
-# three-library recipe; production COMPONENTS rejects it (proved below).
+# Same for the security component: these receipts predate beads
+# enhancedchannelmanager-m8m42 and enhancedchannelmanager-fvbx4, which removed
+# the owned libxml2 build (Alpine's packaged libxml2 instead) and the owned
+# Speex build (only ECM's own FFmpeg needed it). Their security receipt binds
+# the previous three-library recipe; production COMPONENTS rejects it (proved
+# below).
 HISTORICAL_SECURITY_RECIPE_SHA256 = (
     "4940090f0dd959262a986933a43856279f5f33bda1c37980371939cf183f7bfa"
 )
@@ -120,13 +122,13 @@ def current(consumer, historical):
     return _without_retired(consumer, historical)
 
 
-def test_historical_owned_libxml2_security_receipt_no_longer_binds(
+def test_historical_owned_libxml2_and_speex_security_receipt_no_longer_binds(
     consumer, original, monkeypatch
 ):
     receipt, components, arch = _without_retired(consumer, original)
     security = json.loads(components["security"])
     assert security["recipe_sha256"] == HISTORICAL_SECURITY_RECIPE_SHA256
-    assert "libxml2" in {item["name"] for item in security["libraries"]}
+    assert {"libxml2", "speex"} <= {item["name"] for item in security["libraries"]}
     assert consumer.COMPONENTS["security"][0] != HISTORICAL_SECURITY_RECIPE_SHA256
     # Isolate the security rejection from the separately pinned gosu history.
     monkeypatch.setitem(

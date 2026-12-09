@@ -90,7 +90,9 @@ owned build carried. Two earlier requirements are superseded for FFmpeg:
 
 - **"Own builds"** no longer applies to FFmpeg, nor to the Codec2, TwoLAME,
   Shine and JPEG XL builds that existed only to feed it. They are removed.
-  librsvg is tracked separately in `enhancedchannelmanager-zazmk.3`; after this
+  Speex is removed for the same reason: Alpine's ffmpeg does not link libspeex,
+  no Alpine `speex` package is installed, and nothing else in the image needs
+  it. CVE-2026-116741 therefore no longer applies to the image. librsvg is tracked separately in `enhancedchannelmanager-zazmk.3`; after this
   change only the owned security build still produces it, and nothing in the
   image loads it. resdet and gosu stay owned.
 - **"100% compatibility: it must work identically"** is replaced, for FFmpeg,

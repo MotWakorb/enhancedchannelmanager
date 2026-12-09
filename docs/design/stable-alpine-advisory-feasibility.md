@@ -196,6 +196,13 @@ CVE-2026-135741 CVE-2026-135742 CVE-2026-135743 CVE-2026-135744 CVE-2026-135745
 CVE-2026-137908 CVE-2026-137909 CVE-2026-137910 CVE-2026-137911
 ```
 
+Speex: Alpine's `ffmpeg` does not link libspeex, so the owned Speex build,
+which existed only for ECM's own FFmpeg, is removed with it. No Alpine `speex`
+package is installed (only `speexdsp`, a separate library), so
+**CVE-2026-116741 no longer applies** to the image. If a future dependency pulls
+in Alpine's `speex`, the scan will report the CVE against that package and it
+must be tracked as vendor-unfixed.
+
 How this is enforced and tracked:
 
 - `scripts/check_native_image_scan.py` refuses an image unless `ffmpeg` and all
@@ -289,7 +296,8 @@ kept for its record, but its owned-backport plan no longer applies.
 No matching unfixed stable-tracker rows for the inspected owned source names
 were found for the other owned libraries/tools. **That is limited feed coverage,
 not proof of no vulnerabilities**, especially for bundled crates, Go modules,
-KISS FFT, skcms and compiler/static support. Existing Speex capacity corrections,
+KISS FFT, skcms and compiler/static support. Existing Speex capacity corrections
+(owned Speex was later removed in bead `enhancedchannelmanager-fvbx4`; see below),
 Rust/GNU source obligations and all four pending package subjects are retained.
 
 ## Risk, priority and recommended sequence

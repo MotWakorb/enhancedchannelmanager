@@ -14,7 +14,9 @@ authorized by these implementation notes.
 > in the [ADR-017 amendment](../adr/ADR-017-stable-alpine-runtime.md). The owned
 > Codec2/TwoLAME/Shine (`codecs`), JPEG XL (`jxl`) and FFmpeg (`ffmpeg`)
 > components, their recipes, patches, builders, codec matrix and Codec2 numeric
-> diagnostic are removed. `ecm-owned-native` now binds three components:
+> diagnostic are removed. The owned Speex build, its patches and capacity proof
+> are removed from the `security` component too: nothing in the image needs
+> libspeex any more. `ecm-owned-native` now binds three components:
 > `security`, `gosu` and `resdet`. Its packager refuses any FFmpeg, libav*,
 > libsw*, libpostproc, libjxl, libcodec2, libtwolame or libshine artifact. The
 > recorded six-component receipts under `backend/tests/fixtures/alpine/` stay as

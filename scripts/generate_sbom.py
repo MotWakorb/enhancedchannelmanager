@@ -818,7 +818,11 @@ def _validate_suse_stages(stages: list[dict[str, Any]], source: str) -> None:
 # metadata adapter to its fixtures instead of the original ARM evidence. Every
 # other stage is byte-identical. The m8m42 libxml2-dev instruction lived only in
 # the removed ffmpeg-builder, so the digest is the same on top of cc5fd01a.
-ALPINE_GRAPH_SHA256 = "8eacb968eeb6d4cb898ed14a7f3e93433f0bc40cdc60078028863238474c016a"
+# Re-pinned again for bead enhancedchannelmanager-fvbx4 (owned Speex removed).
+# Relative to 8eacb968...016a exactly one instruction changed: the
+# security-builder apk add drops clang22 and compiler-rt, which only the Speex
+# capacity sanitizer proof used. Every other instruction is byte-identical.
+ALPINE_GRAPH_SHA256 = "d8665e225458a08bba7a4cffafa0a689ae94be5ec125b038fbcf3e2321137065"
 ALPINE_RESDET_DOCUMENT_SHA256 = "43b58514faeddd9bc81580c464a9d2097a5079fa7fca644e632b40536c66817e"
 
 

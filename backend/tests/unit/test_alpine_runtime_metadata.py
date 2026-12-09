@@ -154,7 +154,7 @@ def test_shared_runtime_loads_only_the_pinned_read_only_platform_adapter():
     adapter = module.alpine_metadata_adapter()
     assert (
         adapter.SECURITY_RECIPE_SHA256
-        == "4e7f78e4f13350dced668f3a1dc35ee94745aa7571fd7deab4d70b0d1deabab2"
+        == "1080908e9cdeb3d84c85a41250fe252e7a8d8426b257a8f2fe4aaeb3a791274e"
     )
 
 
@@ -239,7 +239,7 @@ def test_vendor_libxml2_floor_requires_the_vendor_fixed_revision(
 
 
 def _security_root(metadata, tmp_path, *, owned_libxml2=False):
-    """A minimal installed tree: owned Speex/librsvg plus vendor libxml2."""
+    """A minimal installed tree: owned librsvg plus vendor libxml2."""
     (tmp_path / "etc/apk").mkdir(parents=True)
     (tmp_path / "etc/alpine-release").write_text("3.24.4\n")
     (tmp_path / "etc/apk/repositories").write_text(
@@ -247,7 +247,7 @@ def _security_root(metadata, tmp_path, *, owned_libxml2=False):
         "https://dl-cdn.alpinelinux.org/alpine/v3.24/community\n"
     )
     rows = []
-    names = ["libspeex.so.1.5.2", "librsvg-2.so.2.63.4"]
+    names = ["librsvg-2.so.2.63.4"]
     if owned_libxml2:
         names.append("libxml2.so.2.13.9")
     for name in names:
@@ -269,7 +269,6 @@ def _security_root(metadata, tmp_path, *, owned_libxml2=False):
         "recipe_sha256": metadata.SECURITY_RECIPE_SHA256,
         "architecture": {"x86_64": "amd64", "aarch64": "arm64"}[platform.machine()],
         "libraries": [
-            {"name": "speex", "version": "1.2.1", "soname": "libspeex.so.1"},
             {"name": "librsvg", "version": "2.63.4", "soname": "librsvg-2.so.2"},
         ],
         "owned_artifacts": rows,

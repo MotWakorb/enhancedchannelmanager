@@ -15,7 +15,7 @@ import subprocess
 from pathlib import Path, PurePosixPath
 
 SECURITY_RECIPE_SHA256 = (
-    "4e7f78e4f13350dced668f3a1dc35ee94745aa7571fd7deab4d70b0d1deabab2"
+    "1080908e9cdeb3d84c85a41250fe252e7a8d8426b257a8f2fe4aaeb3a791274e"
 )
 # libxml2 is Alpine's signed package, not an owned provider (PO decision
 # 2026-12-09, bead enhancedchannelmanager-m8m42). 2.13.9-r5 is the first stable
@@ -221,7 +221,6 @@ def security_runtime_packages(command, root: Path = Path("/")) -> dict:
         == {"x86_64": "amd64", "aarch64": "arm64"}[platform.machine()]
     ), "owned security architecture differs"
     expected = {
-        "speex": ("1.2.1", "libspeex.so.1"),
         "librsvg": ("2.63.4", "librsvg-2.so.2"),
     }
     assert {

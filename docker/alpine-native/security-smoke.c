@@ -1,10 +1,8 @@
 /* Benign bounded regressions: no network loader or hostile media is executed. */
 #include <libxml/parser.h>
 #include <libxml/xinclude.h>
-#include <speex/speex_bits.h>
 #include <stdio.h>
 #include <stdlib.h>
-#include <string.h>
 
 static int loader_calls, missing_nonet;
 
@@ -47,16 +45,6 @@ int main(void) {
     nonet_case("text", 1);
     nonet_case("xml", 1);
     xmlSetExternalEntityLoader(original);
-
-    unsigned char buffer[16];
-    memset(buffer, 0x5a, sizeof(buffer));
-    SpeexBits bits;
-    speex_bits_set_bit_buffer(&bits, buffer, 8);
-    bits.nbBits = 32;
-    speex_bits_read_whole_bytes(&bits, "abcdefgh", 8);
-    for (int i = 8; i < 16; ++i) require(buffer[i] == 0x5a, "Speex external buffer canary");
-    require(bits.nbBits <= 64, "Speex bounded bit count");
-    speex_bits_destroy(&bits);
-    puts("{\"xml_nonet_text\":true,\"xml_nonet_xml\":true,\"xml_tree_nonet_text\":true,\"xml_tree_nonet_xml\":true,\"speex_external_buffer_canary\":true}");
+    puts("{\"xml_nonet_text\":true,\"xml_nonet_xml\":true,\"xml_tree_nonet_text\":true,\"xml_tree_nonet_xml\":true}");
     return 0;
 }

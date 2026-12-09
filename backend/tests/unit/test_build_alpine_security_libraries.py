@@ -28,24 +28,22 @@ def builder(monkeypatch):
     return module
 
 
-def test_real_security_recipe_owns_only_speex_and_librsvg_never_libxml2(builder):
+def test_real_security_recipe_owns_only_librsvg_never_libxml2_or_speex(builder):
     """libxml2 is Alpine's signed package (PO decision 2026-12-09, bead m8m42).
 
     The retired owned build and its port patches must not come back: a recipe
     entry, a retained patch, or an owned library would silently replace the
-    vendor package the runtime gates now require.
+    vendor package the runtime gates now require. Speex is not built either
+    (bead fvbx4): only ECM's own FFmpeg needed it.
     """
     recipe = builder.load_recipe(ASSETS / "security-libraries.json")
-    assert {item["name"] for item in recipe["libraries"]} == {"speex", "librsvg"}
+    assert {item["name"] for item in recipe["libraries"]} == {"librsvg"}
     assert not any("retained_upstream_patches" in item for item in recipe["libraries"])
     assert not list((ASSETS / "patches").rglob("*libxml2*"))
     assert not list((ASSETS / "patches").rglob("CVE-2026-6732*"))
-    speex = next(item for item in recipe["libraries"] if item["name"] == "speex")
-    assert any(p["id"] == "CVE-2026-116741" for p in speex["patches"])
-    assert any(p["id"] == "ecm-checked-append-capacity" for p in speex["patches"])
-    assert recipe["capacity_smoke"]["sha256"] == builder.sha256(
-        ASSETS / "speex-capacity-smoke.c"
-    )
+    assert not list((ASSETS / "patches").rglob("speex-*"))
+    assert "capacity_smoke" not in recipe
+    assert not (ASSETS / "speex-capacity-smoke.c").exists()
     rsvg = next(item for item in recipe["libraries"] if item["name"] == "librsvg")
     assert rsvg["version"] == "2.63.4"
     assert (
@@ -66,7 +64,7 @@ def test_real_security_recipe_owns_only_speex_and_librsvg_never_libxml2(builder)
     "mutation",
     [
         "omit-provider",
-        "omit-patch",
+        "add-patch",
         "source",
         "abi",
         "vendor",
@@ -79,12 +77,15 @@ def test_security_source_or_patch_drift_is_not_an_operator_override(
     recipe = json.loads((ASSETS / "security-libraries.json").read_text())
     if mutation == "omit-provider":
         recipe["libraries"].pop()
-    elif mutation == "omit-patch":
-        recipe["libraries"][0]["patches"].pop()
+    elif mutation == "add-patch":
+        # librsvg carries no patches; an unreviewed one must not slip in.
+        recipe["libraries"][0]["patches"].append(
+            {"id": "unreviewed", "file": "patches/security/x.patch", "sha256": "0" * 64}
+        )
     elif mutation == "source":
         recipe["libraries"][0]["archive"]["sha256"] = "0" * 64
     elif mutation == "abi":
-        recipe["libraries"][0]["soname"] = "libspeex.so.2"
+        recipe["libraries"][0]["soname"] = "librsvg-2.so.3"
     elif mutation == "reintroduce-owned-libxml2":
         recipe["libraries"].insert(
             0, {**recipe["libraries"][0], "name": "libxml2", "patches": []}
@@ -127,13 +128,12 @@ def test_shared_library_dependencies_reject_foreign_abi_and_build_paths(builder)
             builder.dynamic_dependencies(bad, "libxml2.so.2", "amd64")
 
 
-def test_security_behavior_receipt_requires_xml_nonet_and_bounded_speex_buffer(builder):
+def test_security_behavior_receipt_requires_xml_nonet(builder):
     good = {
         "xml_nonet_text": True,
         "xml_nonet_xml": True,
         "xml_tree_nonet_text": True,
         "xml_tree_nonet_xml": True,
-        "speex_external_buffer_canary": True,
     }
     assert builder.validate_smoke(json.dumps(good)) == good
     for name in good:
@@ -238,35 +238,11 @@ def test_retained_real_cargo_graph_has_complete_lock_and_file_closure(
         builder.verify_vendor(source, vendor["lock_sha256"])
 
 
-def test_failure_injection_uses_native_stable_clang_sanitizers_on_both_architectures(
-    builder, tmp_path
-):
-    command = builder.capacity_command(
-        tmp_path / "fixture.c",
-        tmp_path / "sdk",
-        tmp_path / "source",
-        tmp_path / "out",
-        inject_realloc=True,
-    )
-    assert command[0] == "/usr/bin/clang-22"
-    assert "-fsanitize=address,undefined" in command
-    assert "-fno-sanitize-recover=all" in command
-    assert "-DECM_SPEEX_REALLOC_FAILURE" in command
-    native = builder.capacity_command(
-        tmp_path / "fixture.c",
-        tmp_path / "sdk",
-        tmp_path / "source",
-        tmp_path / "out",
-        inject_realloc=False,
-    )
-    assert native[0] == "/usr/bin/cc" and "-lspeex" in native
-
-
 def test_vendor_libxml2_guard_rejects_any_owned_copy(builder, tmp_path):
     root, sdk = tmp_path / "root", tmp_path / "sdk"
     for base in [root, sdk]:
         (base / "usr/lib").mkdir(parents=True)
-    (root / "usr/lib/libspeex.so.1").write_bytes(b"owned speex")
+    (root / "usr/lib/librsvg-2.so.2").write_bytes(b"owned librsvg")
     builder.require_vendor_libxml2(root, sdk)
     for planted in [
         root / "usr/lib/libxml2.so.2",
@@ -283,3 +259,43 @@ def test_vendor_libxml2_guard_rejects_any_owned_copy(builder, tmp_path):
             planted.rmdir()
         else:
             planted.unlink()
+
+
+def test_owned_speex_is_retired(builder):
+    """Bead fvbx4: Alpine's ffmpeg does not link libspeex and nothing else in
+    the image needs it, so ECM no longer builds or ships Speex."""
+    recipe = builder.load_recipe(ASSETS / "security-libraries.json")
+    assert "capacity_smoke" not in recipe
+    assert not hasattr(builder, "capacity_command")
+    assert not (ASSETS / "speex-capacity-smoke.c").exists()
+    assert not list((ASSETS / "patches/security").glob("speex-*"))
+    assert "speex" not in (ASSETS / "security-smoke.c").read_text().lower()
+    dockerfile = (ASSETS / "Dockerfile.security-libraries").read_text()
+    # The sanitizer toolchain existed only for the Speex capacity proof.
+    assert "clang22" not in dockerfile and "compiler-rt" not in dockerfile
+    smoke = {
+        "xml_nonet_text": True,
+        "xml_nonet_xml": True,
+        "xml_tree_nonet_text": True,
+        "xml_tree_nonet_xml": True,
+        "speex_external_buffer_canary": True,
+    }
+    with pytest.raises(builder.BuildError, match="smoke"):
+        builder.validate_smoke(json.dumps(smoke))
+
+
+@pytest.mark.parametrize(
+    "relative", ["usr/lib/libspeex.so.1", "usr/lib/libspeex.so.1.5.2", "usr/include/speex"]
+)
+def test_owned_speex_cannot_reenter_the_security_payload(builder, tmp_path, relative):
+    root, sdk = tmp_path / "root", tmp_path / "sdk"
+    for base in (root, sdk):
+        (base / "usr/lib").mkdir(parents=True)
+    builder.require_no_owned_speex(root, sdk)
+    target = sdk / relative
+    if relative.endswith("speex"):
+        target.mkdir(parents=True)
+    else:
+        target.write_bytes(b"owned")
+    with pytest.raises(builder.BuildError, match="Speex"):
+        builder.require_no_owned_speex(root, sdk)
