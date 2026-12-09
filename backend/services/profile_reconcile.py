@@ -72,7 +72,10 @@ import logging
 
 from log_utils import redact_log_diagnostic
 
-from services.event_sync_preflight import resolve_effective_master_group_id
+from services.event_sync_preflight import (
+    effective_group_resolver,
+    resolve_effective_master_group_id,
+)
 from services.m3u_group_state import (
     acquire_effective_group_locks,
     coerce_profile_id,
@@ -807,9 +810,10 @@ def dedupe_gids_by_effective_group(all_settings: dict, gids) -> list[int]:
     the deterministic representative. Representatives only remove duplicate
     work; conflicted effective groups are refused before any membership write.
     """
+    resolve_effective = effective_group_resolver(all_settings)
     effective_to_gid: dict[int, int] = {}
     for gid in sorted(set(gids)):
-        eff = resolve_effective_master_group_id(all_settings, gid)
+        eff = resolve_effective(gid)
         if eff not in effective_to_gid or gid == eff:
             effective_to_gid[eff] = gid
     return [effective_to_gid[eff] for eff in sorted(effective_to_gid)]
@@ -829,13 +833,9 @@ def resolve_save_reconcile_targets(all_settings: dict, edited_gids) -> list[int]
     sweep_winners = dedupe_gids_by_effective_group(
         all_settings, groups_with_selection(all_settings)
     )
-    touched_effective = {
-        resolve_effective_master_group_id(all_settings, gid) for gid in edited_gids
-    }
-    return [
-        w for w in sweep_winners
-        if resolve_effective_master_group_id(all_settings, w) in touched_effective
-    ]
+    resolve_effective = effective_group_resolver(all_settings)
+    touched_effective = {resolve_effective(gid) for gid in edited_gids}
+    return [w for w in sweep_winners if resolve_effective(w) in touched_effective]
 
 
 async def normalize_group_selections(client, all_settings: dict, cancel_check=None) -> dict:

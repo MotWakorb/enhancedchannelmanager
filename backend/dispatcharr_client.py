@@ -1800,11 +1800,12 @@ class DispatcharrClient:
         # groups can redirect into the same effective target and carry different
         # selections. Bucket the already-collapsed raw groups by that effective
         # target, then stamp every participant so no representative can write.
-        from services.event_sync_preflight import resolve_effective_master_group_id
+        from services.event_sync_preflight import effective_group_resolver
 
+        resolve_effective = effective_group_resolver(all_settings)
         by_effective: dict[int, list[int]] = {}
         for gid in all_settings:
-            effective_gid = resolve_effective_master_group_id(all_settings, gid)
+            effective_gid = resolve_effective(gid)
             by_effective.setdefault(effective_gid, []).append(gid)
 
         for effective_gid, source_gids in by_effective.items():

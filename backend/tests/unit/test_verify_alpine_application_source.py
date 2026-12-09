@@ -464,6 +464,55 @@ TEST_HYGIENE_UNDO_CACHE_REMOVED_FILES = frozenset(
 )
 
 
+GROUP_SETTINGS_QUADRATIC_CHANGED_FILES = frozenset(
+    {
+        *VERSION_TOUCHPOINTS,
+        "backend/dispatcharr_client.py",
+        "backend/services/event_sync_preflight.py",
+        "backend/services/profile_reconcile.py",
+    }
+)
+
+
+def _before_group_settings_quadratic(manifest):
+    key = "group_settings_quadratic_update"
+    update = manifest[key]
+    assert update["base_commit"] == "2ee2b08a76ec7badec646adf97714124585ab0c1"
+    assert update["beads"] == ["enhancedchannelmanager-3s8xh"]
+    assert update["version"] == "0.18.2-0190"
+    assert update["previous_manifest_sha256"] == (
+        "a65355fcb2d8b5ebf6b648eca784b7868e337ebf61fccf5fd68c627d0964f9a7"
+    )
+    assert update["added_files"] == []
+    assert set(update["changed_files"]) == GROUP_SETTINGS_QUADRATIC_CHANGED_FILES
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1211
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_group_settings_quadratic_update_preserves_exact_prior_manifest(verifier):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_group_settings_quadratic(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert (
+        result["group_settings_quadratic_update"]
+        == manifest["group_settings_quadratic_update"]
+    )
+
+
 ROLLBACK_RENDER_CHANGED_FILES = frozenset(
     {*VERSION_TOUCHPOINTS, "mcp-server/tools/channel_pipeline.py"}
 )
@@ -474,6 +523,7 @@ ROLLBACK_RENDER_ADDED_FILES = frozenset(
 
 
 def _before_rollback_render(manifest):
+    manifest = _before_group_settings_quadratic(manifest)
     key = "rollback_render_update"
     update = manifest[key]
     assert update["base_commit"] == "c82debfcf76072214dea5b0a34bc979e94c31201"
