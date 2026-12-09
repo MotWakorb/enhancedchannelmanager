@@ -966,7 +966,7 @@
     {
       "executable": false,
       "path": "backend/dbas/restore_contracts.py",
-      "sha256": "8e8f5f0e690c308231e7f3dd287c35ead2e5471084d2776620329c3d052ed1ed",
+      "sha256": "dd1fda6699d1534bc9e0e1fc98b713564b7cad36085b1cc90f0cd780ccf46354",
       "type": "file"
     },
     {
@@ -1098,7 +1098,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "4467c530b434424aed31e2a6486e13d83bafab00a448158eceb4b3b9d39686aa",
+      "sha256": "95eabae1ef438b3278269ee49f63d8019f0ea06e32d2a05a7273274e38b79d82",
       "type": "file"
     },
     {
@@ -1254,13 +1254,13 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "21562ab9120a201687cebe294e3a42681b4d1d71bd1aea2a4e34c1c3f4b47a34",
+      "sha256": "021643dcdaeb93b1205ea1c21dacdbf99c1a1c407297906b1f72625cad94fc7c",
       "type": "file"
     },
     {
       "executable": false,
       "path": "backend/routers/channel_groups.py",
-      "sha256": "300ed0dfb749711b3fffad10ad6bac2677aa99c639285271463306d4c8981f82",
+      "sha256": "b952b994700462a1154100745e2097255f044d93d6f57518eab06933b8f531a6",
       "type": "file"
     },
     {
@@ -1728,7 +1728,7 @@
     {
       "executable": false,
       "path": "backend/tasks/dbas_sync.py",
-      "sha256": "1d70474a1a531958c328f4f4e32918a798252643dd55452b673a5bb55078f7fd",
+      "sha256": "2f6b7c6a765cde1c8aaf6dc8da0257cba3f0ed48bced4a7b0bbef1d9f6c1f7e1",
       "type": "file"
     },
     {
@@ -1740,7 +1740,7 @@
     {
       "executable": false,
       "path": "backend/tasks/dbas_sync_engine.py",
-      "sha256": "23f35ab458d966d73de8acdf7ed56074493565a8524e792eb199667da4ed7530",
+      "sha256": "95626dedf6512079191e3a6ced2e62175f8304b0ac944468a90ec69ca9827ad5",
       "type": "file"
     },
     {
@@ -1968,7 +1968,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "76401206e441ba9163d63e877631b052fd4a4b0e2533fdfb660c5aeea006e1d2",
+      "sha256": "7620f9ad738606c506cd1597e86633c8eae424b40243736b69af6dadf31c4b2b",
       "type": "file"
     },
     {
@@ -5880,7 +5880,7 @@
     {
       "executable": false,
       "path": "frontend/src/services/api.ts",
-      "sha256": "3f5a411d0f577cac458dbe22e5cc8a18c7ca7563f39aa54d63b180abf512dc94",
+      "sha256": "23debf02fac483a95f8cc75c40cfe6371f3ac5fd617c61f1a0364755eacb35e2",
       "type": "file"
     },
     {
@@ -10510,5 +10510,26 @@
     "previous_manifest_sha256": "3a7e9e5fe081119c7c50c2b42d02d9742430eb1af92035c29f80d52e3e8b5d83",
     "scope": "The MCP Settings Available Tools grid lists every tool the MCP server registers, with a per-category tool disclosure, and a frontend test fails when the grid and the server's tool registrations drift apart. Besides the version touchpoints, the inventoried application source changes in 4 frontend files (components/settings/MCPSettingsSection.css, MCPSettingsSection.test.tsx, MCPSettingsSection.tsx, mcpToolCategories.ts) and adds 1 (components/settings/mcpToolCategories.test.ts); none are removed. Changed and added files are listed explicitly; the changelog and backend tests are not inventoried.",
     "version": "0.18.2-0191"
+  },
+  "bundle_groups_preview_abort_update": {
+    "added_files": [],
+    "base_commit": "e6b7ae879fc6b541c6e2d255c340d86165d87967",
+    "beads": [
+      "enhancedchannelmanager-0la8g",
+      "enhancedchannelmanager-xyfdv"
+    ],
+    "changed_files": {
+      "backend/dbas/restore_contracts.py": "8e8f5f0e690c308231e7f3dd287c35ead2e5471084d2776620329c3d052ed1ed",
+      "backend/main.py": "4467c530b434424aed31e2a6486e13d83bafab00a448158eceb4b3b9d39686aa",
+      "backend/routers/backup.py": "21562ab9120a201687cebe294e3a42681b4d1d71bd1aea2a4e34c1c3f4b47a34",
+      "backend/routers/channel_groups.py": "300ed0dfb749711b3fffad10ad6bac2677aa99c639285271463306d4c8981f82",
+      "backend/tasks/dbas_sync.py": "1d70474a1a531958c328f4f4e32918a798252643dd55452b673a5bb55078f7fd",
+      "backend/tasks/dbas_sync_engine.py": "23f35ab458d966d73de8acdf7ed56074493565a8524e792eb199667da4ed7530",
+      "frontend/package.json": "76401206e441ba9163d63e877631b052fd4a4b0e2533fdfb660c5aeea006e1d2",
+      "frontend/src/services/api.ts": "3f5a411d0f577cac458dbe22e5cc8a18c7ca7563f39aa54d63b180abf512dc94"
+    },
+    "previous_manifest_sha256": "11b97cbc8f6a091a39e9dc4c0ac31f4f9ce464a38a62ae854d1d5b1f54770cf8",
+    "scope": "The debug bundle's channel-groups diagnostic also writes the groups list the rule analyzer reads, so MERGE_STREAMS_NO_TARGET_CHANNELS can fire from an uploaded bundle; and a cross-instance sync stopped at the freshness or destination-read gate carries a structured aborted_by_gate marker, so a gate-aborted preview records the outcome aborted, matching its journal row. Besides the version touchpoints, the inventoried application source changes in 4 backend files (dbas/restore_contracts.py, routers/channel_groups.py, tasks/dbas_sync.py, tasks/dbas_sync_engine.py) and 1 frontend file (services/api.ts, the RestoreReport type mirror); none are added or removed. Changed files are listed explicitly; backend/tests, docs and the changelog are not inventoried.",
+    "version": "0.18.2-0192"
   }
 }

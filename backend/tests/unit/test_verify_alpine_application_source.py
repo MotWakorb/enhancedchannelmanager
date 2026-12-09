@@ -474,6 +474,59 @@ GROUP_SETTINGS_QUADRATIC_CHANGED_FILES = frozenset(
 )
 
 
+BUNDLE_GROUPS_PREVIEW_ABORT_CHANGED_FILES = frozenset(
+    {
+        *VERSION_TOUCHPOINTS,
+        "backend/dbas/restore_contracts.py",
+        "backend/routers/channel_groups.py",
+        "backend/tasks/dbas_sync.py",
+        "backend/tasks/dbas_sync_engine.py",
+        "frontend/src/services/api.ts",
+    }
+)
+
+
+def _before_bundle_groups_preview_abort(manifest):
+    key = "bundle_groups_preview_abort_update"
+    update = manifest[key]
+    assert update["base_commit"] == "e6b7ae879fc6b541c6e2d255c340d86165d87967"
+    assert update["beads"] == [
+        "enhancedchannelmanager-0la8g",
+        "enhancedchannelmanager-xyfdv",
+    ]
+    assert update["version"] == "0.18.2-0192"
+    assert update["previous_manifest_sha256"] == (
+        "11b97cbc8f6a091a39e9dc4c0ac31f4f9ce464a38a62ae854d1d5b1f54770cf8"
+    )
+    assert update["added_files"] == []
+    assert set(update["changed_files"]) == BUNDLE_GROUPS_PREVIEW_ABORT_CHANGED_FILES
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1212
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_bundle_groups_preview_abort_update_preserves_exact_prior_manifest(verifier):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_bundle_groups_preview_abort(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert result[
+        "bundle_groups_preview_abort_update"
+    ] == manifest["bundle_groups_preview_abort_update"]
+
+
 MCP_TOOL_GRID_CHANGED_FILES = frozenset(
     {
         *VERSION_TOUCHPOINTS,
@@ -490,6 +543,7 @@ MCP_TOOL_GRID_ADDED_FILES = frozenset(
 
 
 def _before_mcp_tool_grid(manifest):
+    manifest = _before_bundle_groups_preview_abort(manifest)
     key = "mcp_tool_grid_inventory_update"
     update = manifest[key]
     assert update["base_commit"] == "70da06164e02f4eba7778237c5e47916de75ca43"
