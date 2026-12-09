@@ -108,7 +108,7 @@ def test_real_recorded_application_map_retains_date_and_container_adaptations(
     manifest = verifier.load_manifest(
         ROOT / "docker/alpine-native/application-source.json"
     )
-    assert len(manifest["files"]) == 1210
+    assert len(manifest["files"]) == 1211
     assert (
         manifest["baseline_application_commit"]
         == "06cc4bf5a1b9eb1f6ef29f617513d237cda2f531"
@@ -464,10 +464,61 @@ TEST_HYGIENE_UNDO_CACHE_REMOVED_FILES = frozenset(
 )
 
 
+ROLLBACK_RENDER_CHANGED_FILES = frozenset(
+    {*VERSION_TOUCHPOINTS, "mcp-server/tools/channel_pipeline.py"}
+)
+
+ROLLBACK_RENDER_ADDED_FILES = frozenset(
+    {"mcp-server/tests/test_hjtln37_rollback_renders_snapshot_restore.py"}
+)
+
+
+def _before_rollback_render(manifest):
+    key = "rollback_render_update"
+    update = manifest[key]
+    assert update["base_commit"] == "c82debfcf76072214dea5b0a34bc979e94c31201"
+    assert update["beads"] == [
+        "enhancedchannelmanager-hjtln.37",
+        "enhancedchannelmanager-nzxew",
+    ]
+    assert update["version"] == "0.18.2-0189"
+    assert update["previous_manifest_sha256"] == (
+        "f6c9c5487cd83cf2249d19722e8b16a8d39ebc2fe599b53d2f56e2424082a1da"
+    )
+    assert set(update["added_files"]) == ROLLBACK_RENDER_ADDED_FILES
+    assert set(update["changed_files"]) == ROLLBACK_RENDER_CHANGED_FILES
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        if row["path"] in update["added_files"]:
+            continue
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1210
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_rollback_render_update_preserves_exact_prior_manifest(verifier):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_rollback_render(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert result["rollback_render_update"] == manifest["rollback_render_update"]
+
+
 MCP_NO_CACHE_CHANGED_FILES = frozenset(VERSION_TOUCHPOINTS)
 
 
 def _before_mcp_no_cache(manifest):
+    manifest = _before_rollback_render(manifest)
     key = "mcp_no_cache_update"
     update = manifest[key]
     assert update["base_commit"] == "93dda66a27f20525e501138086bc5a9c3912c396"
