@@ -492,10 +492,53 @@ CLEAR_ALL_GROUPS_ADDED_FILES = frozenset(
 )
 
 
+ALPINE_FFMPEG_PACKAGE_CHANGED_FILES = frozenset(VERSION_TOUCHPOINTS)
+
+
+def _before_alpine_ffmpeg_package(manifest):
+    key = "alpine_ffmpeg_package_update"
+    update = manifest[key]
+    assert update["base_commit"] == "24597b067f7f1683b660e59c18fd9d186c5707ff"
+    assert update["beads"] == ["enhancedchannelmanager-fvbx4"]
+    assert update["version"] == "0.18.2-0196"
+    assert update["previous_manifest_sha256"] == (
+        "6e4e3ad429a6a47465d54dc5938ba2542a7fe7d2eca781bcd834b41f9d5b047b"
+    )
+    assert update["added_files"] == []
+    assert set(update["changed_files"]) == ALPINE_FFMPEG_PACKAGE_CHANGED_FILES
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1213
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_alpine_ffmpeg_package_update_preserves_exact_prior_manifest(verifier):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_alpine_ffmpeg_package(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert (
+        result["alpine_ffmpeg_package_update"]
+        == manifest["alpine_ffmpeg_package_update"]
+    )
+
+
 LIBXML2_PACKAGE_CHANGED_FILES = frozenset(VERSION_TOUCHPOINTS)
 
 
 def _before_libxml2_package(manifest):
+    manifest = _before_alpine_ffmpeg_package(manifest)
     key = "libxml2_package_update"
     update = manifest[key]
     assert update["base_commit"] == "dcd1901b07753b4408f5a87c963bb7f4301883b0"

@@ -1098,7 +1098,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "bb48c30a89b3d1904433b24a58f0362278b30789060af84c618ee23870bee70c",
+      "sha256": "8900ae1aad5622b44c1fe6afbee698621ff38baf6cbafa924a3f92ec1155b7a2",
       "type": "file"
     },
     {
@@ -1254,7 +1254,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "35e3c4ce91af3360e451e7e76959038e580c0aa57707017d448bdeb844aa4a81",
+      "sha256": "b56217a8ee5a926dd0e48c9d62fe8dbe3ebb55f8a0d10097c1a5ee36741b58a2",
       "type": "file"
     },
     {
@@ -1968,7 +1968,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "a46288eb9c243bb684d937f0df88f485c7ea1ee837ab8b623c43971ff0502df5",
+      "sha256": "a2f34b201ffdd8c9840e6938d8b0894c7550a83ec6f4270db51ecc2b774f07a0",
       "type": "file"
     },
     {
@@ -10588,5 +10588,20 @@
     "previous_manifest_sha256": "ca116a71af3d7c80931cda372d9f989e7e009866bbf006bfba4d65f94dc9711a",
     "scope": "The Alpine native image uses Alpine's packaged libxml2 (2.13.9-r5 or later) instead of an ECM-owned build, and the runtime and image-scan gates require it. That change is in the owned-native build recipe, its patches, the generated Dockerfile, the native-image gates and the docs, none of which are in this inventory; the inventoried application source changes only in the version touchpoints. No files are added or removed. Changed files are listed explicitly; scripts, docker, backend/tests and the changelog are not inventoried.",
     "version": "0.18.2-0195"
+  },
+  "alpine_ffmpeg_package_update": {
+    "added_files": [],
+    "base_commit": "24597b067f7f1683b660e59c18fd9d186c5707ff",
+    "beads": [
+      "enhancedchannelmanager-fvbx4"
+    ],
+    "changed_files": {
+      "backend/main.py": "bb48c30a89b3d1904433b24a58f0362278b30789060af84c618ee23870bee70c",
+      "backend/routers/backup.py": "35e3c4ce91af3360e451e7e76959038e580c0aa57707017d448bdeb844aa4a81",
+      "frontend/package.json": "a46288eb9c243bb684d937f0df88f485c7ea1ee837ab8b623c43971ff0502df5"
+    },
+    "previous_manifest_sha256": "6e4e3ad429a6a47465d54dc5938ba2542a7fe7d2eca781bcd834b41f9d5b047b",
+    "scope": "The Alpine native image uses Alpine's packaged FFmpeg (8.1.4-r0 or later) instead of an ECM-owned build, and no longer builds the owned Codec2, TwoLAME, Shine, JPEG XL and Speex libraries that only that build needed; the runtime and image-scan gates require the vendor package set. That change is in the owned-native build recipes, the generated Dockerfile, the native-image gates, the FFmpeg baseline and the docs, none of which are in this inventory; the inventoried application source changes only in the version touchpoints. No files are added or removed. Changed files are listed explicitly; scripts, docker, backend/tests and the changelog are not inventoried.",
+    "version": "0.18.2-0196"
   }
 }
