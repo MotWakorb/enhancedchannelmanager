@@ -1098,7 +1098,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "95eabae1ef438b3278269ee49f63d8019f0ea06e32d2a05a7273274e38b79d82",
+      "sha256": "d26350055d7acd519cf2d3461d70441d4e7a638e11aaab79e51d3936732ef827",
       "type": "file"
     },
     {
@@ -1254,7 +1254,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "021643dcdaeb93b1205ea1c21dacdbf99c1a1c407297906b1f72625cad94fc7c",
+      "sha256": "db52d58f0a14d441a19ac295bc1389ebd7a8608b1131299de31df9bf31dc550b",
       "type": "file"
     },
     {
@@ -1968,7 +1968,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "7620f9ad738606c506cd1597e86633c8eae424b40243736b69af6dadf31c4b2b",
+      "sha256": "1c779acbe4c5be2387c68c2de7ea070afb7d4536bc4189a316e0928556914a15",
       "type": "file"
     },
     {
@@ -10531,5 +10531,20 @@
     "previous_manifest_sha256": "11b97cbc8f6a091a39e9dc4c0ac31f4f9ce464a38a62ae854d1d5b1f54770cf8",
     "scope": "The debug bundle's channel-groups diagnostic also writes the groups list the rule analyzer reads, so MERGE_STREAMS_NO_TARGET_CHANNELS can fire from an uploaded bundle; and a cross-instance sync stopped at the freshness or destination-read gate carries a structured aborted_by_gate marker, so a gate-aborted preview records the outcome aborted, matching its journal row. Besides the version touchpoints, the inventoried application source changes in 4 backend files (dbas/restore_contracts.py, routers/channel_groups.py, tasks/dbas_sync.py, tasks/dbas_sync_engine.py) and 1 frontend file (services/api.ts, the RestoreReport type mirror); none are added or removed. Changed files are listed explicitly; backend/tests, docs and the changelog are not inventoried.",
     "version": "0.18.2-0192"
+  },
+  "libffi_source_route_update": {
+    "added_files": [],
+    "base_commit": "557df69f79bca9fbcd4be5bbb7256adacfdaa50f",
+    "beads": [
+      "enhancedchannelmanager-9cmkx"
+    ],
+    "changed_files": {
+      "backend/main.py": "95eabae1ef438b3278269ee49f63d8019f0ea06e32d2a05a7273274e38b79d82",
+      "backend/routers/backup.py": "021643dcdaeb93b1205ea1c21dacdbf99c1a1c407297906b1f72625cad94fc7c",
+      "frontend/package.json": "7620f9ad738606c506cd1597e86633c8eae424b40243736b69af6dadf31c4b2b"
+    },
+    "previous_manifest_sha256": "93e3b6ddb82069b21048d182d8c269ceffe7019b596f3abf1e40bc3f57b8f8e2",
+    "scope": "External source acquisition authorizes the libffi 3.8.3 release URL, pinned to the aports 3.24-stable APKBUILD sha512, while the Alpine distfiles mirror lacks it, and a failed source fetch names its origin, file, URL and status. That change is in scripts/prepare_alpine_external_sources.py, which is a build script outside this inventory; the inventoried application source changes only in the version touchpoints. No files are added or removed. Changed files are listed explicitly; scripts, backend/tests and the changelog are not inventoried.",
+    "version": "0.18.2-0193"
   }
 }

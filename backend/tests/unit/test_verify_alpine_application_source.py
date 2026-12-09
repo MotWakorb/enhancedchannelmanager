@@ -474,6 +474,47 @@ GROUP_SETTINGS_QUADRATIC_CHANGED_FILES = frozenset(
 )
 
 
+LIBFFI_SOURCE_ROUTE_CHANGED_FILES = frozenset(VERSION_TOUCHPOINTS)
+
+
+def _before_libffi_source_route(manifest):
+    key = "libffi_source_route_update"
+    update = manifest[key]
+    assert update["base_commit"] == "557df69f79bca9fbcd4be5bbb7256adacfdaa50f"
+    assert update["beads"] == ["enhancedchannelmanager-9cmkx"]
+    assert update["version"] == "0.18.2-0193"
+    assert update["previous_manifest_sha256"] == (
+        "93e3b6ddb82069b21048d182d8c269ceffe7019b596f3abf1e40bc3f57b8f8e2"
+    )
+    assert update["added_files"] == []
+    assert set(update["changed_files"]) == LIBFFI_SOURCE_ROUTE_CHANGED_FILES
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1212
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_libffi_source_route_update_preserves_exact_prior_manifest(verifier):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_libffi_source_route(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert result["libffi_source_route_update"] == manifest[
+        "libffi_source_route_update"
+    ]
+
+
 BUNDLE_GROUPS_PREVIEW_ABORT_CHANGED_FILES = frozenset(
     {
         *VERSION_TOUCHPOINTS,
@@ -487,6 +528,7 @@ BUNDLE_GROUPS_PREVIEW_ABORT_CHANGED_FILES = frozenset(
 
 
 def _before_bundle_groups_preview_abort(manifest):
+    manifest = _before_libffi_source_route(manifest)
     key = "bundle_groups_preview_abort_update"
     update = manifest[key]
     assert update["base_commit"] == "e6b7ae879fc6b541c6e2d255c340d86165d87967"
