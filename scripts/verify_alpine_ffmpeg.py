@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Check Alpine's installed ffmpeg package against the recorded FFmpeg corpus.
 
-PO decision 2026-12-09 (bead enhancedchannelmanager-fvbx4): ECM installs
+Policy (bead enhancedchannelmanager-fvbx4): ECM installs
 Alpine v3.24's signed ``ffmpeg`` package, 8.1.4-r0 or later, instead of its own
 FFmpeg build. The reference keeps every capability the original owned build
 registered, except the documented accepted losses, and still compares decoded

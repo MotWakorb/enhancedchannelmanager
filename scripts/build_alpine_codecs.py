@@ -2,9 +2,8 @@
 """Shared helpers for ECM's remaining owned stable-Alpine builders.
 
 The file name is historical. It used to build ECM's own Codec2/TwoLAME/Shine
-for ECM's own FFmpeg. PO decision 2026-12-09 (bead
-enhancedchannelmanager-fvbx4) moved FFmpeg to Alpine's signed ``ffmpeg``
-package, so that build and its recipe are gone. The security-library, gosu,
+for ECM's own FFmpeg. Policy: FFmpeg is Alpine's signed ``ffmpeg`` package
+(bead enhancedchannelmanager-fvbx4), so that build and its recipe are gone. The security-library, gosu,
 resdet and BusyBox builders still import the platform, location and patch
 helpers below, and still deliver this file with their sources, so it keeps
 its name.
