@@ -1,6 +1,7 @@
 """88yso: real admission policy, recorded account + synthetic finite profiles."""
 
 import asyncio
+import time
 from copy import deepcopy
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -110,7 +111,11 @@ async def test_status_cache_expires_at_thirty_seconds(finite_probe, monkeypatch)
 @pytest.mark.parametrize("lane", ["bulk", "all_parallel", "all_sequential", "quality", "queued"])
 async def test_full_provider_wait_does_not_block_another_provider(finite_probe, lane, monkeypatch):
     prober, account, stream = finite_probe
-    prober.probe_capacity_wait_timeout = 1
+    # Wall-clock-independent: the capacity deadline runs on a clock the test
+    # advances itself, so the full provider stays queued however slow the host is.
+    prober.probe_capacity_wait_timeout = 300
+    offset = [0.0]
+    monkeypatch.setattr(prober, "_capacity_now", lambda: time.monotonic() + offset[0])
     other = deepcopy(account)
     other["id"] = 20
     other["profiles"][0]["id"] = 21
@@ -150,6 +155,7 @@ async def test_full_provider_wait_does_not_block_another_provider(finite_probe, 
     try:
         await asyncio.wait_for(measured.wait(), 0.3)
         assert not task.done(), "full provider should still be queued"
+        offset[0] += 301  # expire the queued probes' capacity deadline
         result = await asyncio.wait_for(task, 4)
         if lane in ("quality", "queued"):
             assert "3 skipped" in str(results["execution_log"])
@@ -165,7 +171,7 @@ async def test_full_provider_wait_does_not_block_another_provider(finite_probe, 
 async def test_global_media_limit_applies_across_single_callers(finite_probe):
     prober, _, stream = finite_probe
     prober.max_concurrent_probes = 1
-    prober.probe_capacity_wait_timeout = 1
+    prober.probe_capacity_wait_timeout = 300
     started, release = asyncio.Event(), asyncio.Event()
     active = 0
     peak = 0
@@ -270,7 +276,7 @@ async def test_unusable_counts_cannot_authorize_media(finite_probe, fault):
 
 async def test_two_configured_probes_downshift_to_one_available_slot(finite_probe):
     prober, _, stream = finite_probe
-    prober.probe_capacity_wait_timeout = 1
+    prober.probe_capacity_wait_timeout = 300
     prober.client.get_channel_stats.return_value = {"channels": [{"m3u_profile_id": 12}]}
     release, started = asyncio.Event(), asyncio.Event()
     peak = 0
@@ -298,7 +304,7 @@ async def test_two_configured_probes_downshift_to_one_available_slot(finite_prob
 
 async def test_scan_local_media_ceiling_is_not_held_by_capacity_waiters(finite_probe):
     prober, account, stream = finite_probe
-    prober.probe_capacity_wait_timeout = 1
+    prober.probe_capacity_wait_timeout = 300
     other = deepcopy(account)
     other["id"] = 20
     other["profiles"][0]["id"] = 21
