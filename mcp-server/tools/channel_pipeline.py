@@ -132,12 +132,16 @@ def _other_revert_text(execution_id: int, other_execution_id) -> str:
     )
 
 
-def _snapshot_restore_text(execution_id: int, result: dict) -> str:
+def _snapshot_restore_text(
+    execution_id: int, result: dict, retry_tool: str | None = None
+) -> str:
     """The operator-facing text for a snapshot-restore result.
 
     Shared by restore_channel_pipeline_snapshot and by rollback_channel_pipeline
     when the backend reverts a snapshot run through the restore (bead
     hjtln.37), so both name the same failed, skipped and dropped items.
+    ``retry_tool`` names the tool to call again after a failure; None keeps
+    the restore tool's own wording.
     """
     removed = result.get("removed_channels", 0)
     restored = result.get("restored_channels", 0)
@@ -183,6 +187,10 @@ def _snapshot_restore_text(execution_id: int, result: dict) -> str:
             f"(the rest of each channel was restored): {detail}"
         )
     if failed_channels:
+        retry_phrase = (
+            "re-running the restore" if retry_tool is None
+            else f"re-running {retry_tool}"
+        )
         # Partial failure — surface exactly which channels failed and why.
         detail = "; ".join(
             f"#{fc.get('id', '?')} {fc.get('name', '')}".strip()
@@ -191,10 +199,9 @@ def _snapshot_restore_text(execution_id: int, result: dict) -> str:
         )
         msg += (
             f"\nWARNING — {len(failed_channels)} channel(s) FAILED to restore "
-            f"(re-running the restore is safe and idempotent): {detail}"
+            f"({retry_phrase} is safe and idempotent): {detail}"
         )
     return msg
-
 
 
 def _revert_refusal_text(execution_id: int, error=None, result=None) -> str | None:
@@ -1959,7 +1966,9 @@ def register(mcp: FastMCP):
             # no-snapshot path never does; the backend router tells the two
             # apart by the same key). Render it as the restore tool does.
             if isinstance(result, dict) and "restored_channels" in result:
-                return _snapshot_restore_text(execution_id, result)
+                return _snapshot_restore_text(
+                    execution_id, result, retry_tool="rollback_channel_pipeline"
+                )
             incomplete = isinstance(result, dict) and result.get("retryable") is True
             if not incomplete and isinstance(result, dict) and (
                 result.get("success") is False or result.get("error")

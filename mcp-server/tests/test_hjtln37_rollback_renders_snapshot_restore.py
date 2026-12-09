@@ -86,7 +86,7 @@ class TestSnapshotShapedRollback:
         assert "#15 Kids: EPG entry 88 set to none" in text
         assert "WARNING" in text and "1 channel(s) FAILED to restore" in text
         assert "#12 Flaky (Dispatcharr returned an error (HTTP 503).)" in text
-        assert "re-running the restore is safe and idempotent" in text
+        assert "re-running rollback_channel_pipeline is safe and idempotent" in text
         # Not the no-snapshot wording.
         assert "rolled back. " not in text
 
@@ -100,18 +100,25 @@ class TestSnapshotShapedRollback:
         )
 
     @pytest.mark.asyncio
-    async def test_rollback_and_restore_tools_render_identically(self):
+    async def test_rollback_and_restore_tools_differ_only_in_the_retry_hint(self):
         response = _snapshot_response(
             skipped_channels=[GONE], dropped_references=DROPPED,
             failed_channels=[FAILED],
         )
-        rolled = await _rollback(response)
-        restored = await _call(
+        rolled = (await _rollback(response)).splitlines()
+        restored = (await _call(
             "restore_channel_pipeline_snapshot",
             {"execution_id": 9, "confirm": True}, response,
-        )
+        )).splitlines()
 
-        assert rolled == restored
+        assert len(rolled) == len(restored)
+        assert rolled[:-1] == restored[:-1]
+        assert "WARNING" in rolled[-1] and "WARNING" in restored[-1]
+        assert "re-running the restore is safe and idempotent" in restored[-1]
+        assert "re-running rollback_channel_pipeline is safe and idempotent" in rolled[-1]
+        assert "the restore is" not in rolled[-1]
+        # Everything after the hint (the failed-channel detail) is the same.
+        assert rolled[-1].split("): ", 1)[1] == restored[-1].split("): ", 1)[1]
 
     @pytest.mark.asyncio
     async def test_a_snapshot_response_with_zero_restored_is_still_snapshot_shaped(self):
