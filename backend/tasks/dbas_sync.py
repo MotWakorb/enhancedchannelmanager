@@ -652,8 +652,15 @@ class DbasSyncTask(TaskScheduler):
         # counts are not a prediction (bead lfv4g). An apply it refused already
         # fails below, because it has no SUCCESS outcome.
         preflight_refused = bool(getattr(report, "preflight_refused", False))
+        # A cycle a run_sync gate stopped is journalled as aborted in either
+        # mode, so its outcome says so too; checked before the dry-run branch
+        # because an aborted preview otherwise has a finished preview's shape
+        # (bead xyfdv).
+        aborted_by_gate = getattr(report, "aborted_by_gate", None)
         if report.outcome:
             outcome = report.outcome.value
+        elif aborted_by_gate is not None:
+            outcome = "aborted"
         elif is_dry_run:
             outcome = "dry_run"
         else:

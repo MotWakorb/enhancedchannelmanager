@@ -45,7 +45,7 @@ import logging
 from collections.abc import Iterable, Sequence
 from datetime import datetime, timezone
 from enum import Enum
-from typing import ClassVar
+from typing import ClassVar, Literal
 
 from pydantic import BaseModel, Field
 
@@ -1514,6 +1514,24 @@ class RestoreReport(BaseModel):
             "describe (auth rejected, rate-limited, unreachable, or aborted "
             "before any read). A report carrying this is never a success, and "
             "its counts describe the source, not the destination. No secrets."
+        ),
+    )
+
+    # Which cross-instance sync gate stopped the cycle before any work ran
+    # (enhancedchannelmanager-xyfdv). The sync journal row of such a cycle says
+    # ``aborted``; without this marker a gate-aborted PREVIEW reached the task
+    # wrapper looking like a finished one (``is_dry_run=True``, no outcome),
+    # and the only trace of the abort was notes text. ``destination_unreadable``
+    # cannot stand in for it: a preview that passed both gates and then lost an
+    # importer read carries that marker too, and it completed. Additive and
+    # optional, so no CONTRACT_VERSION bump.
+    aborted_by_gate: Literal["freshness", "destination_read"] | None = Field(
+        default=None,
+        description=(
+            "Set when a cross-instance sync gate aborted the cycle before any "
+            "plan or write: 'freshness' (target stale, revoked or disabled) "
+            "or 'destination_read' (the destination refused its readback "
+            "probe). Such a run's outcome is 'aborted', in preview and apply."
         ),
     )
 

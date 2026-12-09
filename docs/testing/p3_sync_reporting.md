@@ -12,7 +12,10 @@ Beads `c7ll3`, `zcnl5`, `cruhd`; candidate based on protected `dev` `0bc12600`.
   The archive restore task applies the same rule: an apply refused at pre-flight
   records `unknown` in its task details and log line, matching its summary.
   A sync apply stopped at a destination-read gate records `aborted`, matching
-  its journal row. Pre-flight refusal is a structured report field
+  its journal row. So does a preview stopped at the freshness or
+  destination-read gate (bead xyfdv): the report's structured `aborted_by_gate`
+  field (`freshness` or `destination_read`) marks the abort, so the outcome no
+  longer reads `dry_run`. Pre-flight refusal is a structured report field
   (`preflight_refused`) and maps to `SYNC_PREFLIGHT_REFUSED` or
   `RESTORE_PREFLIGHT_REFUSED`. That holds for a dry run too (bead lfv4g): a
   refused preview reports `success=False` with the same code, keeps

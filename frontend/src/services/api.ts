@@ -4938,6 +4938,12 @@ export interface RestoreReport {
   destination_unreadable?: string | null;
   /** True when pre-flight refused the plan before any importer ran; the reasons are in `notes`. */
   preflight_refused?: boolean;
+  /**
+   * Which cross-instance sync gate aborted the cycle before any plan or write
+   * (enhancedchannelmanager-xyfdv). Such a run's outcome is `aborted` in both
+   * preview and apply, matching its sync journal row.
+   */
+  aborted_by_gate?: 'freshness' | 'destination_read' | null;
   started_at?: string | null;
   completed_at?: string | null;
   notes: string[];
