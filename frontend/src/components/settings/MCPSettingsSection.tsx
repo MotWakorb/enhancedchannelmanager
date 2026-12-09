@@ -480,9 +480,20 @@ export function MCPSettingsSection({ isAdmin }: Props) {
                 <div className="mcp-tool-card-header">
                   <span className="material-icons">{t.icon}</span>
                   <span className="mcp-tool-card-title">{t.category}</span>
-                  <span className="mcp-tool-card-count">{t.count}</span>
+                  <span className="mcp-tool-card-count">{t.tools.length}</span>
                 </div>
                 <p>{t.desc}</p>
+                <details className="mcp-tool-card-tools">
+                  <summary>Show tools</summary>
+                  <ul>
+                    {t.tools.map(tool => (
+                      <li key={tool.name}>
+                        <code>{tool.name}</code>
+                        <span>{tool.desc}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </details>
               </div>
             ))}
           </div>

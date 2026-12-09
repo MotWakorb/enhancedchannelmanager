@@ -276,3 +276,37 @@
   color: var(--text-secondary);
   line-height: var(--type-body-line-height);
 }
+
+/* Per-tool disclosure inside a tool-group card. */
+.mcp-tool-card-tools {
+  margin-top: 0.5rem;
+}
+
+.mcp-tool-card-tools summary {
+  cursor: pointer;
+  font-size: var(--type-body-size);
+  color: var(--accent-primary);
+}
+
+.mcp-tool-card-tools ul {
+  list-style: none;
+  margin: 0.5rem 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.mcp-tool-card-tools li {
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+  font-size: var(--type-body-size);
+  color: var(--text-secondary);
+  line-height: var(--type-body-line-height);
+}
+
+.mcp-tool-card-tools code {
+  color: var(--text-primary);
+  word-break: break-all;
+}

@@ -36,9 +36,9 @@ vi.mock('../../contexts/NotificationContext', () => ({
 // anchor tracked the catalog, the anchor assertions below would move.
 vi.mock('./mcpToolCategories', () => ({
   MCP_TOOL_CATEGORIES: [
-    { category: 'Alpha', count: 7, icon: 'build', desc: 'a' },
-    { category: 'Beta', count: 11, icon: 'build', desc: 'b' },
-    { category: 'Gamma', count: 2, icon: 'build', desc: 'c' },
+    { category: 'Alpha', icon: 'build', desc: 'a', tools: Array.from({ length: 7 }, (_, i) => ({ name: `a${i}`, desc: 'd' })) },
+    { category: 'Beta', icon: 'build', desc: 'b', tools: Array.from({ length: 11 }, (_, i) => ({ name: `b${i}`, desc: 'd' })) },
+    { category: 'Gamma', icon: 'build', desc: 'c', tools: Array.from({ length: 2 }, (_, i) => ({ name: `c${i}`, desc: 'd' })) },
   ],
   MCP_TOOL_TOTAL: 20,
 }));
