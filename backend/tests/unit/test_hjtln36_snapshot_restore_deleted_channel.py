@@ -166,12 +166,17 @@ class TestOnlyAConfirmedDeletionIsSkipped:
 
     @pytest.mark.asyncio
     async def test_a_refused_write_is_still_a_failure(self, db):
-        # A vanished stream id makes Dispatcharr refuse the write (400): the
-        # channel exists, so it is a real leftover, not a deleted channel.
+        # Dispatcharr refuses the write (400) though every stream it names
+        # exists: the channel exists, so it is a real leftover, not a deleted
+        # channel. (A 400 for a stream that no longer exists is restored
+        # without that stream since bead hjtln.38.)
         execution_id = _record_run(
-            db, snapshot_channels=[{"id": CHANNEL, "name": "ch-3", "stream_ids": [10, 99]}],
+            db, snapshot_channels=[{"id": CHANNEL, "name": "ch-3", "stream_ids": [10, 40]}],
         )
-        client = FakeDispatcharr({CHANNEL: [10, 40]}, existing_streams={10, 40})
+        client = FakeDispatcharr({CHANNEL: [10]}, existing_streams={10, 40})
+        client.update_channel.side_effect = _http_error(
+            400, "PATCH", f"/api/channels/channels/{CHANNEL}/",
+        )
 
         result = await ChannelPipelineEngine(client).restore_snapshot(execution_id)
 
@@ -396,7 +401,9 @@ class TestABrokenConnectionIsNotADeletion:
         _assert_held_open(db, execution_id, result, [GONE])
 
     @pytest.mark.asyncio
-    async def test_the_connection_check_runs_once_per_restore(self, db):
+    async def test_the_connection_check_runs_for_each_trusted_404(self, db):
+        # A passed check is not kept (bead hjtln.39): a connection can break
+        # partway through, so each 404 gets its own check.
         execution_id = _record_run(db, snapshot_channels=[
             {"id": CHANNEL, "name": "ch-3", "stream_ids": [10]},
             {"id": GONE, "name": "Gone Sports", "stream_ids": [30]},
@@ -408,7 +415,7 @@ class TestABrokenConnectionIsNotADeletion:
 
         assert result["success"] is True
         assert [s["id"] for s in result["skipped_channels"]] == [GONE, 12]
-        assert client.get_channels.await_count == 1
+        assert client.get_channels.await_count == 2
 
     @pytest.mark.asyncio
     async def test_a_restore_without_a_404_does_not_check(self, db):
@@ -511,14 +518,22 @@ class TestNoSnapshotRollbackLogin404:
             "type": "channel", "id": CHANNEL, "name": "ch-3",
             "previous": {"tvg_id": "old.us"}, "written": {"tvg_id": "new.us"},
         }])
-        client = _real_client(_everything_404)
+        # The channel list reads fine; only the channel's own URL 404s. (When
+        # everything 404s, a wrong URL prefix cannot be told from a deleted
+        # channel, so that is a failure since bead hjtln.39.)
+        def handler(request: httpx.Request) -> httpx.Response:
+            if request.url.path == "/api/channels/channels/":
+                return httpx.Response(200, json={"count": 0, "next": None, "results": []})
+            return httpx.Response(404, json={"detail": "Not found."})
+
+        client = _real_client(handler)
         try:
             result = await ChannelPipelineEngine(client).rollback_execution(execution_id)
         finally:
             await client._client.aclose()
 
-        # Unchanged no-snapshot behaviour: the channel's own GET 404s, so the
-        # field is skipped as channel_deleted and does not hold the run open.
+        # The channel's own GET 404s on a working connection, so the field
+        # is skipped as channel_deleted and does not hold the run open.
         assert result["success"] is True
         assert [s["reason"] for s in result["skipped_field_restores"]] == ["channel_deleted"]
         assert _status(db, execution_id) == "rolled_back"

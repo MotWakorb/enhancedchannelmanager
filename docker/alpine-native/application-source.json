@@ -687,7 +687,7 @@
     {
       "executable": false,
       "path": "backend/channel_pipeline_engine.py",
-      "sha256": "8683ee957dd1001313ac5895fd97ce8ba34073e0e84b15c967b85701fc19149b",
+      "sha256": "1ba2dc9397493eaeca398a5fd2a1ed451e3d782b4b0c3e2b454954871001f638",
       "type": "file"
     },
     {
@@ -1098,7 +1098,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "c29d46c5edfcb778cf4c5a6c166764b7b032a9874947f2827e82550f7b3ca7fe",
+      "sha256": "a6b1165cfcf2f69acdec4dd382e2ad5d0b742f6125153b68538d6d858ceef0ee",
       "type": "file"
     },
     {
@@ -1254,7 +1254,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "5a1a27adc17de14087012fbe2b948717674a0ea1697e10b1ab3fd7440573a2be",
+      "sha256": "1fdf58c335cfef0ebad8b4d27395e4570d1db47c6db2b310c158177362d99ffd",
       "type": "file"
     },
     {
@@ -1272,7 +1272,7 @@
     {
       "executable": false,
       "path": "backend/routers/channel_pipeline.py",
-      "sha256": "9ae46c666ee362112684cd82919d937d24bb96748dab2d2ea30e7c6adc094bb6",
+      "sha256": "d92d5acca37a947c35a3f7287fee4cf19da1c05f564322f640be34037a132aa1",
       "type": "file"
     },
     {
@@ -1968,7 +1968,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "ff955c832509390ac5ce82b44a3f102c5915d3647222910ed55397c45308d84d",
+      "sha256": "deb438ac02fa7115cb29d7832645b45abae42f2f352dd88efb71ed823e32a94c",
       "type": "file"
     },
     {
@@ -3954,13 +3954,13 @@
     {
       "executable": false,
       "path": "frontend/src/components/channelPipeline/ChannelPipelineTab.test.tsx",
-      "sha256": "fb19507a6ee759993fe4b85f24da021bb3c0b3c6412fea72718ec10b35bea0b4",
+      "sha256": "bc904bb23e81b5941fd7d053fe980274ce01cf4c17b4223bef938f9d8afbf80a",
       "type": "file"
     },
     {
       "executable": false,
       "path": "frontend/src/components/channelPipeline/ChannelPipelineTab.tsx",
-      "sha256": "55dd42e2231b6195407df06b79a79e13b16d529076051b81f11f47c7d7fab1c3",
+      "sha256": "d526f6381be5c80f6e94548969d1f70a9e5c56500728fed9489b3ecf691304f4",
       "type": "file"
     },
     {
@@ -6072,7 +6072,7 @@
     {
       "executable": false,
       "path": "frontend/src/types/channelPipeline.ts",
-      "sha256": "8b23df768bd13fc705092848cf890d7cf639edccd48373d28f67c8a43bf43266",
+      "sha256": "87974a2ba1136890de2d99324fbd8686b6e097a03459fa2daf9f97e2163b4f24",
       "type": "file"
     },
     {
@@ -6961,6 +6961,12 @@
     },
     {
       "executable": false,
+      "path": "mcp-server/tests/test_hjtln38_restore_dropped_references.py",
+      "sha256": "c3ada5e1da857f308712119855e8cf3df1475cc66b5d212a4b8217d56aab6d8c",
+      "type": "file"
+    },
+    {
+      "executable": false,
       "path": "mcp-server/tests/test_hjtln7_journal_residue_note.py",
       "sha256": "40f6e5f582160ebe5bb3ddffb97ddb1b9638b429249421546fff8bd3ae638f96",
       "type": "file"
@@ -7238,7 +7244,7 @@
     {
       "executable": false,
       "path": "mcp-server/tools/channel_pipeline.py",
-      "sha256": "b6265851b8c6ec46dfac804b0073515c4b75f5e49851acb347529190380988dd",
+      "sha256": "f06d0b5125667cdfc94d2ee0782328ffc29fa9e746a7a5d0d0e9efc4a97c9eac",
       "type": "file"
     },
     {
@@ -10395,5 +10401,29 @@
     "previous_manifest_sha256": "51f949ed9bca134d59ee107595238451e99b01fe5a25a103b9c5a4b6a0f23897",
     "scope": "The MCP image build now requires Alpine sqlite-libs 3.54.1-r0 or newer, which closes three HIGH SQLite advisories reported against the previously cached 3.53.4-r0 layer. Besides the version touchpoints, the inventoried application source changes in 1 file (mcp-server/Dockerfile). No files are added or removed. Changed files are listed explicitly; the supply-chain gate script, backend/tests and docs are not inventoried.",
     "version": "0.18.2-0186"
+  },
+  "rollback_connection_guards_update": {
+    "added_files": [
+      "mcp-server/tests/test_hjtln38_restore_dropped_references.py"
+    ],
+    "base_commit": "bf74d8b60f0ed473343ab8654b7f77e46d94e5c4",
+    "beads": [
+      "enhancedchannelmanager-hjtln.39",
+      "enhancedchannelmanager-hjtln.38"
+    ],
+    "changed_files": {
+      "backend/channel_pipeline_engine.py": "8683ee957dd1001313ac5895fd97ce8ba34073e0e84b15c967b85701fc19149b",
+      "backend/main.py": "c29d46c5edfcb778cf4c5a6c166764b7b032a9874947f2827e82550f7b3ca7fe",
+      "backend/routers/backup.py": "5a1a27adc17de14087012fbe2b948717674a0ea1697e10b1ab3fd7440573a2be",
+      "backend/routers/channel_pipeline.py": "9ae46c666ee362112684cd82919d937d24bb96748dab2d2ea30e7c6adc094bb6",
+      "frontend/package.json": "ff955c832509390ac5ce82b44a3f102c5915d3647222910ed55397c45308d84d",
+      "frontend/src/components/channelPipeline/ChannelPipelineTab.test.tsx": "fb19507a6ee759993fe4b85f24da021bb3c0b3c6412fea72718ec10b35bea0b4",
+      "frontend/src/components/channelPipeline/ChannelPipelineTab.tsx": "55dd42e2231b6195407df06b79a79e13b16d529076051b81f11f47c7d7fab1c3",
+      "frontend/src/types/channelPipeline.ts": "8b23df768bd13fc705092848cf890d7cf639edccd48373d28f67c8a43bf43266",
+      "mcp-server/tools/channel_pipeline.py": "b6265851b8c6ec46dfac804b0073515c4b75f5e49851acb347529190380988dd"
+    },
+    "previous_manifest_sha256": "dcd1b197b2f262eaf5769af3700b312997ecbeb61b1d20274f3da6ef8528c593",
+    "scope": "A Channel Pipeline rollback now trusts a not-found result only when it comes from the entity's own URL, and re-checks the Dispatcharr connection before each trusted not-found result, on every rollback path. A snapshot restore that gets a 400 reads back the stream, channel group and EPG references, drops the ones Dispatcharr confirms are deleted (an EPG reference is set to none, a channel group is left as it is), restores the rest, and reports each dropped reference. Besides the version touchpoints, the inventoried application source changes in 6 files (2 backend, 3 frontend, 1 MCP), and one MCP test file is added. No files are removed. Changed and added files are listed explicitly; backend/tests, docs and the changelog are not inventoried.",
+    "version": "0.18.2-0187"
   }
 }
