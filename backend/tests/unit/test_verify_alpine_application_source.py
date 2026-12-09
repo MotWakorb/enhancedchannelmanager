@@ -464,6 +464,45 @@ TEST_HYGIENE_UNDO_CACHE_REMOVED_FILES = frozenset(
 )
 
 
+MCP_NO_CACHE_CHANGED_FILES = frozenset(VERSION_TOUCHPOINTS)
+
+
+def _before_mcp_no_cache(manifest):
+    key = "mcp_no_cache_update"
+    update = manifest[key]
+    assert update["base_commit"] == "93dda66a27f20525e501138086bc5a9c3912c396"
+    assert update["beads"] == ["enhancedchannelmanager-wf6dq.23"]
+    assert update["version"] == "0.18.2-0188"
+    assert update["previous_manifest_sha256"] == (
+        "f7c94bf79fb9192356a3d8498ec5beb5eab85e82f86b9b5fbe344b370717d1c7"
+    )
+    assert update["added_files"] == []
+    assert set(update["changed_files"]) == MCP_NO_CACHE_CHANGED_FILES
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1210
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_mcp_no_cache_update_preserves_exact_prior_manifest(verifier):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_mcp_no_cache(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert result["mcp_no_cache_update"] == manifest["mcp_no_cache_update"]
+
+
 ROLLBACK_CONNECTION_GUARDS_CHANGED_FILES = frozenset(
     {
         *VERSION_TOUCHPOINTS,
@@ -482,6 +521,7 @@ ROLLBACK_CONNECTION_GUARDS_ADDED_FILES = frozenset(
 
 
 def _before_rollback_connection_guards(manifest):
+    manifest = _before_mcp_no_cache(manifest)
     key = "rollback_connection_guards_update"
     update = manifest[key]
     assert update["base_commit"] == "bf74d8b60f0ed473343ab8654b7f77e46d94e5c4"

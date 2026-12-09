@@ -1098,7 +1098,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "a6b1165cfcf2f69acdec4dd382e2ad5d0b742f6125153b68538d6d858ceef0ee",
+      "sha256": "8a9d3acbf0a34ab05d949adfdc94aca96ce5a7df9cc6b7398c301b479a1f9be4",
       "type": "file"
     },
     {
@@ -1254,7 +1254,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "1fdf58c335cfef0ebad8b4d27395e4570d1db47c6db2b310c158177362d99ffd",
+      "sha256": "99897a72c9179a0375e481350a72baaf2db1f14c3b280a5d0a0d1c5b0584715e",
       "type": "file"
     },
     {
@@ -1968,7 +1968,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "deb438ac02fa7115cb29d7832645b45abae42f2f352dd88efb71ed823e32a94c",
+      "sha256": "fbb61fe335a5b41461f4e30189b27a8ad44ab42093e5612288c0fdaee0af00fd",
       "type": "file"
     },
     {
@@ -10425,5 +10425,20 @@
     "previous_manifest_sha256": "dcd1b197b2f262eaf5769af3700b312997ecbeb61b1d20274f3da6ef8528c593",
     "scope": "A Channel Pipeline rollback now trusts a not-found result only when it comes from the entity's own URL, and re-checks the Dispatcharr connection before each trusted not-found result, on every rollback path. A snapshot restore that gets a 400 reads back the stream, channel group and EPG references, drops the ones Dispatcharr confirms are deleted (an EPG reference is set to none, a channel group is left as it is), restores the rest, and reports each dropped reference. Besides the version touchpoints, the inventoried application source changes in 6 files (2 backend, 3 frontend, 1 MCP), and one MCP test file is added. No files are removed. Changed and added files are listed explicitly; backend/tests, docs and the changelog are not inventoried.",
     "version": "0.18.2-0187"
+  },
+  "mcp_no_cache_update": {
+    "added_files": [],
+    "base_commit": "93dda66a27f20525e501138086bc5a9c3912c396",
+    "beads": [
+      "enhancedchannelmanager-wf6dq.23"
+    ],
+    "changed_files": {
+      "backend/main.py": "a6b1165cfcf2f69acdec4dd382e2ad5d0b742f6125153b68538d6d858ceef0ee",
+      "backend/routers/backup.py": "1fdf58c335cfef0ebad8b4d27395e4570d1db47c6db2b310c158177362d99ffd",
+      "frontend/package.json": "deb438ac02fa7115cb29d7832645b45abae42f2f352dd88efb71ed823e32a94c"
+    },
+    "previous_manifest_sha256": "f7c94bf79fb9192356a3d8498ec5beb5eab85e82f86b9b5fbe344b370717d1c7",
+    "scope": "The two MCP image builds in the build workflow no longer use the BuildKit layer cache, and the MCP supply-chain check enforces that. Only the version touchpoints change in the inventoried application source (3 changed files, none added or removed). The workflow, the supply-chain check script, the unit tests and the changelog are not inventoried. Changed files are listed explicitly.",
+    "version": "0.18.2-0188"
   }
 }
