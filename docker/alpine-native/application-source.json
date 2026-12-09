@@ -1098,7 +1098,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "8a9d3acbf0a34ab05d949adfdc94aca96ce5a7df9cc6b7398c301b479a1f9be4",
+      "sha256": "7d4227f9149435ffb3aedc5ab100b4d2a5ff4bae764c4c121f01625b8d43a36a",
       "type": "file"
     },
     {
@@ -1254,7 +1254,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "99897a72c9179a0375e481350a72baaf2db1f14c3b280a5d0a0d1c5b0584715e",
+      "sha256": "d9dc8b00dba86ef55350b8d38be17e084b277834755af970dcc5e7a85676bf14",
       "type": "file"
     },
     {
@@ -1968,7 +1968,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "fbb61fe335a5b41461f4e30189b27a8ad44ab42093e5612288c0fdaee0af00fd",
+      "sha256": "217355b446281c5cf2ab8d39a84658bfe906b6092caec79967e92f224a668dca",
       "type": "file"
     },
     {
@@ -6961,6 +6961,12 @@
     },
     {
       "executable": false,
+      "path": "mcp-server/tests/test_hjtln37_rollback_renders_snapshot_restore.py",
+      "sha256": "829b11f8c99b5b8b7f1f91cd59695950658042533094950d082019d681c65127",
+      "type": "file"
+    },
+    {
+      "executable": false,
       "path": "mcp-server/tests/test_hjtln38_restore_dropped_references.py",
       "sha256": "c3ada5e1da857f308712119855e8cf3df1475cc66b5d212a4b8217d56aab6d8c",
       "type": "file"
@@ -7244,7 +7250,7 @@
     {
       "executable": false,
       "path": "mcp-server/tools/channel_pipeline.py",
-      "sha256": "f06d0b5125667cdfc94d2ee0782328ffc29fa9e746a7a5d0d0e9efc4a97c9eac",
+      "sha256": "6204fec615b78a6c0059c5ee6c0db32b5d0347d0f745da875ad62855d85d590d",
       "type": "file"
     },
     {
@@ -10440,5 +10446,24 @@
     "previous_manifest_sha256": "f7c94bf79fb9192356a3d8498ec5beb5eab85e82f86b9b5fbe344b370717d1c7",
     "scope": "The two MCP image builds in the build workflow no longer use the BuildKit layer cache, and the MCP supply-chain check enforces that. Only the version touchpoints change in the inventoried application source (3 changed files, none added or removed). The workflow, the supply-chain check script, the unit tests and the changelog are not inventoried. Changed files are listed explicitly.",
     "version": "0.18.2-0188"
+  },
+  "rollback_render_update": {
+    "added_files": [
+      "mcp-server/tests/test_hjtln37_rollback_renders_snapshot_restore.py"
+    ],
+    "base_commit": "c82debfcf76072214dea5b0a34bc979e94c31201",
+    "beads": [
+      "enhancedchannelmanager-hjtln.37",
+      "enhancedchannelmanager-nzxew"
+    ],
+    "changed_files": {
+      "backend/main.py": "8a9d3acbf0a34ab05d949adfdc94aca96ce5a7df9cc6b7398c301b479a1f9be4",
+      "backend/routers/backup.py": "99897a72c9179a0375e481350a72baaf2db1f14c3b280a5d0a0d1c5b0584715e",
+      "frontend/package.json": "fbb61fe335a5b41461f4e30189b27a8ad44ab42093e5612288c0fdaee0af00fd",
+      "mcp-server/tools/channel_pipeline.py": "f06d0b5125667cdfc94d2ee0782328ffc29fa9e746a7a5d0d0e9efc4a97c9eac"
+    },
+    "previous_manifest_sha256": "f6c9c5487cd83cf2249d19722e8b16a8d39ebc2fe599b53d2f56e2424082a1da",
+    "scope": "The MCP rollback_channel_pipeline tool renders a snapshot restore result in full. In the inventoried application source, mcp-server/tools/channel_pipeline.py changes, one MCP test file is added, and the version touchpoints change (4 changed files, 1 added, none removed). The probe test change, the changelog and the backend tests are not inventoried. Changed and added files are listed explicitly.",
+    "version": "0.18.2-0189"
   }
 }
