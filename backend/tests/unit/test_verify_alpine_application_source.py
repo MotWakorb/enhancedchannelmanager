@@ -108,7 +108,7 @@ def test_real_recorded_application_map_retains_date_and_container_adaptations(
     manifest = verifier.load_manifest(
         ROOT / "docker/alpine-native/application-source.json"
     )
-    assert len(manifest["files"]) == 1212
+    assert len(manifest["files"]) == 1213
     assert (
         manifest["baseline_application_commit"]
         == "06cc4bf5a1b9eb1f6ef29f617513d237cda2f531"
@@ -477,7 +477,61 @@ GROUP_SETTINGS_QUADRATIC_CHANGED_FILES = frozenset(
 LIBFFI_SOURCE_ROUTE_CHANGED_FILES = frozenset(VERSION_TOUCHPOINTS)
 
 
+CLEAR_ALL_GROUPS_CHANGED_FILES = frozenset(
+    {
+        *VERSION_TOUCHPOINTS,
+        "mcp-server/tests/test_hbjuu_clear_flags_guidance.py",
+        "mcp-server/tests/test_onazy_destructive_guardrails.py",
+        "mcp-server/tests/test_p2_clear_auto_created.py",
+        "mcp-server/tools/channels.py",
+    }
+)
+
+CLEAR_ALL_GROUPS_ADDED_FILES = frozenset(
+    {"mcp-server/tests/test_0m06f_clear_all_groups.py"}
+)
+
+
+def _before_clear_all_groups(manifest):
+    key = "clear_all_groups_update"
+    update = manifest[key]
+    assert update["base_commit"] == "0527e0b2551dd0bd879e4efd6b20a7362488d266"
+    assert update["beads"] == ["enhancedchannelmanager-0m06f.8.4"]
+    assert update["version"] == "0.18.2-0194"
+    assert update["previous_manifest_sha256"] == (
+        "b8e6bbc3d87d4ca4b714a581edf0f7900802861cb918428c8047c70b9e3ffe37"
+    )
+    assert set(update["added_files"]) == CLEAR_ALL_GROUPS_ADDED_FILES
+    assert set(update["changed_files"]) == CLEAR_ALL_GROUPS_CHANGED_FILES
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        if row["path"] in update["added_files"]:
+            continue
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1212
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_clear_all_groups_update_preserves_exact_prior_manifest(verifier):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_clear_all_groups(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert result["clear_all_groups_update"] == manifest["clear_all_groups_update"]
+
+
 def _before_libffi_source_route(manifest):
+    manifest = _before_clear_all_groups(manifest)
     key = "libffi_source_route_update"
     update = manifest[key]
     assert update["base_commit"] == "557df69f79bca9fbcd4be5bbb7256adacfdaa50f"

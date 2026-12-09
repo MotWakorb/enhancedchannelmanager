@@ -329,9 +329,9 @@ class TestClearAutoCreatedToken:
         assert _mutation_calls(mock_client) == []
 
     @pytest.mark.asyncio
-    async def test_all_groups_correct_token_forwards_existing_request(self):
-        # Synthetic success for the legacy wire shape. The real backend
-        # rejects omitted group_ids; hbjuu's route test pins that limit.
+    async def test_all_groups_correct_token_forwards_resolved_group_ids(self):
+        # The real backend rejects omitted group_ids (hbjuu's route test pins
+        # that), so all_groups sends the resolved groups (0m06f.8.4).
         mcp = _register("channels")
         mock_client = AsyncMock()
 
@@ -353,7 +353,7 @@ class TestClearAutoCreatedToken:
         muts = _mutation_calls(mock_client)
         assert len(muts) == 1
         assert muts[0].args[0].name == "channels_clear_auto_created"
-        assert muts[0].kwargs == {"body": {}}
+        assert muts[0].kwargs == {"body": {"group_ids": [1, 2]}}
         assert "Cleared auto-created flags from 2 channel(s)" in _text(result)
 
     @pytest.mark.asyncio

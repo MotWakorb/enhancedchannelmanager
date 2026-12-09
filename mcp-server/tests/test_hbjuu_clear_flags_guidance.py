@@ -31,8 +31,11 @@ async def test_discovery_describes_flags_and_keeps_destructive_confirmation_tier
     assert "auto_created=False" in description
     assert "auto_created_by=None" in description
     assert "does not delete channels" in description
-    assert "first 10 channel IDs" in description
-    assert "requires explicit group_ids" in description
+    # 0m06f.8.4: operator-facing text is name-first; no id-centric wording.
+    assert "first 10 channels by number and name" in description
+    assert "channel IDs" not in description
+    assert "group ids" not in description
+    assert "the preview names them" in description
     assert "would be deleted" not in description
     assert tool.annotations.destructiveHint is True
 
@@ -56,9 +59,18 @@ async def test_preview_and_stale_preview_name_flags_without_mutation(scope):
         assert "clear auto-created flags" in _text(result)
         assert "No channels will be deleted" in _text(result)
         if scope.get("all_groups"):
-            assert "requires explicit group_ids" in _text(result)
+            # 0m06f.8.4: the all-groups preview describes the resolved group
+            # set without printing ids (these fixtures carry no names).
+            assert "1 group whose name couldn't be looked up" in _text(result)
+            assert "group_ids" not in _text(result)
     assert "did not match" in _text(stale)
-    assert all(call.args[0] is ENDPOINTS["channels_list"] for call in upstream.call_endpoint.await_args_list)
+    # Previews only read: the channel enumeration plus (0m06f.8.4) the one
+    # group-list call that supplies group names. The clear route is never hit.
+    read_only = (ENDPOINTS["channels_list"], ENDPOINTS["groups_list"])
+    assert all(
+        any(call.args[0] is ep for ep in read_only)
+        for call in upstream.call_endpoint.await_args_list
+    )
 
 
 @pytest.mark.asyncio

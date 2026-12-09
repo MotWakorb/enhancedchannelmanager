@@ -1098,7 +1098,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "d26350055d7acd519cf2d3461d70441d4e7a638e11aaab79e51d3936732ef827",
+      "sha256": "3954f2cc588ed7d0da03ffbb0213965d3d4b1883fa9d4cab18adcbf4543323cc",
       "type": "file"
     },
     {
@@ -1254,7 +1254,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "db52d58f0a14d441a19ac295bc1389ebd7a8608b1131299de31df9bf31dc550b",
+      "sha256": "2bf2056b555833d5fc1f85c5ab651df61f6442a4d52a21a38e311f47363ca9a0",
       "type": "file"
     },
     {
@@ -1968,7 +1968,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "1c779acbe4c5be2387c68c2de7ea070afb7d4536bc4189a316e0928556914a15",
+      "sha256": "52fc78707757549d1a1c88f2e0c64fb52b6b1b16e7239c2975e7cce2f8491caa",
       "type": "file"
     },
     {
@@ -6799,6 +6799,12 @@
     },
     {
       "executable": false,
+      "path": "mcp-server/tests/test_0m06f_clear_all_groups.py",
+      "sha256": "54edfb68757134bdfa52445cab3a3ba52669eef5403cbcbfde505b2347b69818",
+      "type": "file"
+    },
+    {
+      "executable": false,
       "path": "mcp-server/tests/test_0wmeg_dbas_backup.py",
       "sha256": "bc5039418d7f142b002ca83e2372cd6b658cd9bace0a4d6449e10756afd5d5fd",
       "type": "file"
@@ -6914,7 +6920,7 @@
     {
       "executable": false,
       "path": "mcp-server/tests/test_hbjuu_clear_flags_guidance.py",
-      "sha256": "b55f2aff474c41b6db374bc039c5917122294258fefccbc83a48666ab59d5551",
+      "sha256": "54bf0f54d1a491667aff221625a7b16212860e68bea80b8ff770e344c3613cf3",
       "type": "file"
     },
     {
@@ -7058,7 +7064,7 @@
     {
       "executable": false,
       "path": "mcp-server/tests/test_onazy_destructive_guardrails.py",
-      "sha256": "84b5795068ab682ab9154f25940eb706870c6512f7114df52bc5478cbf0f923c",
+      "sha256": "07a8b71eec1848beb6fbd15b280f9b217dc34296c914754c42c817dfad40dd06",
       "type": "file"
     },
     {
@@ -7076,7 +7082,7 @@
     {
       "executable": false,
       "path": "mcp-server/tests/test_p2_clear_auto_created.py",
-      "sha256": "c7a1df0a0218d630587215315b4b509fd61db3e8a26cde450b6fb58b9127ae41",
+      "sha256": "8fcce06184cfb64af7c21672ec04c00df9c5feaf44d13741b438b50cdb41fe13",
       "type": "file"
     },
     {
@@ -7262,7 +7268,7 @@
     {
       "executable": false,
       "path": "mcp-server/tools/channels.py",
-      "sha256": "3310103f7e7a546fd4bd9b857d53d87d2120c9069f83643a28f6b8a153254758",
+      "sha256": "198b36e3646f26fc08e9734b7ff9a3982af6d5f9a83251a7597edcc18d9d0974",
       "type": "file"
     },
     {
@@ -10546,5 +10552,26 @@
     "previous_manifest_sha256": "93e3b6ddb82069b21048d182d8c269ceffe7019b596f3abf1e40bc3f57b8f8e2",
     "scope": "External source acquisition authorizes the libffi 3.8.3 release URL, pinned to the aports 3.24-stable APKBUILD sha512, while the Alpine distfiles mirror lacks it, and a failed source fetch names its origin, file, URL and status. That change is in scripts/prepare_alpine_external_sources.py, which is a build script outside this inventory; the inventoried application source changes only in the version touchpoints. No files are added or removed. Changed files are listed explicitly; scripts, backend/tests and the changelog are not inventoried.",
     "version": "0.18.2-0193"
+  },
+  "clear_all_groups_update": {
+    "added_files": [
+      "mcp-server/tests/test_0m06f_clear_all_groups.py"
+    ],
+    "base_commit": "0527e0b2551dd0bd879e4efd6b20a7362488d266",
+    "beads": [
+      "enhancedchannelmanager-0m06f.8.4"
+    ],
+    "changed_files": {
+      "backend/main.py": "d26350055d7acd519cf2d3461d70441d4e7a638e11aaab79e51d3936732ef827",
+      "backend/routers/backup.py": "db52d58f0a14d441a19ac295bc1389ebd7a8608b1131299de31df9bf31dc550b",
+      "frontend/package.json": "1c779acbe4c5be2387c68c2de7ea070afb7d4536bc4189a316e0928556914a15",
+      "mcp-server/tests/test_hbjuu_clear_flags_guidance.py": "b55f2aff474c41b6db374bc039c5917122294258fefccbc83a48666ab59d5551",
+      "mcp-server/tests/test_onazy_destructive_guardrails.py": "84b5795068ab682ab9154f25940eb706870c6512f7114df52bc5478cbf0f923c",
+      "mcp-server/tests/test_p2_clear_auto_created.py": "c7a1df0a0218d630587215315b4b509fd61db3e8a26cde450b6fb58b9127ae41",
+      "mcp-server/tools/channels.py": "3310103f7e7a546fd4bd9b857d53d87d2120c9069f83643a28f6b8a153254758"
+    },
+    "previous_manifest_sha256": "b8e6bbc3d87d4ca4b714a581edf0f7900802861cb918428c8047c70b9e3ffe37",
+    "scope": "The MCP clear_auto_created tool resolves and sends explicit group ids when all_groups is requested, names groups and channels instead of id numbers in its preview and result, and reports channels the backend failed to clear. Besides the version touchpoints, the inventoried application source changes in 1 mcp-server tool file (tools/channels.py) and 3 mcp-server test files whose pinned expectations followed the tool, plus 1 added mcp-server test file (tests/test_0m06f_clear_all_groups.py); none are removed. Changed files are listed explicitly; backend/tests, docs and the changelog are not inventoried.",
+    "version": "0.18.2-0194"
   }
 }
