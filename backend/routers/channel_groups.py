@@ -283,6 +283,28 @@ def build_channel_groups_diagnostic(groups: list[dict], channels: list[dict]) ->
 
     return {
         "dispatcharr_group_count": len(groups),
+        # The shape the rule analyzer reads for MERGE_STREAMS_NO_TARGET_CHANNELS
+        # (enhancedchannelmanager-0la8g). channels_by_group_id below cannot
+        # stand in for it: it only holds groups that HAVE channels, so an empty
+        # target group is absent, not zero. channel_count is Dispatcharr's own
+        # per-group field, the source /rules/analyze-body also uses, and not a
+        # count of ``channels``: a partially fetched catalog would turn a
+        # skipped page into false zeros. A missing upstream count stays None,
+        # which the analyzer treats as unknown.
+        "groups": [
+            {
+                "id": g.get("id"),
+                "name": g.get("name"),
+                "channel_count": (
+                    g.get("channel_count")
+                    if isinstance(g.get("channel_count"), int)
+                    and not isinstance(g.get("channel_count"), bool)
+                    else None
+                ),
+            }
+            for g in groups
+            if isinstance(g, dict)
+        ],
         "duplicate_group_names": duplicate_names,
         "hidden_records": hidden_analysis,
         "channel_count": len(channels),
