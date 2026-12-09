@@ -1098,7 +1098,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "8900ae1aad5622b44c1fe6afbee698621ff38baf6cbafa924a3f92ec1155b7a2",
+      "sha256": "73d95315ee2a756e7e42f58aa2004a8ae85ada1035c9dc8e3549c42bb7023ae8",
       "type": "file"
     },
     {
@@ -1254,7 +1254,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "b56217a8ee5a926dd0e48c9d62fe8dbe3ebb55f8a0d10097c1a5ee36741b58a2",
+      "sha256": "60786c88de59a3e04c860143dbc90bed41e1bf04ecebfb8cc728f5ba8eca37c5",
       "type": "file"
     },
     {
@@ -1968,7 +1968,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "a2f34b201ffdd8c9840e6938d8b0894c7550a83ec6f4270db51ecc2b774f07a0",
+      "sha256": "5c2b0d9bd9e2b6188ee080e188d5ed12415c01c53c0421681f60dc025cf4ce7d",
       "type": "file"
     },
     {
@@ -10603,5 +10603,20 @@
     "previous_manifest_sha256": "6e4e3ad429a6a47465d54dc5938ba2542a7fe7d2eca781bcd834b41f9d5b047b",
     "scope": "The Alpine native image uses Alpine's packaged FFmpeg (8.1.4-r0 or later) instead of an ECM-owned build, and no longer builds the owned Codec2, TwoLAME, Shine, JPEG XL and Speex libraries that only that build needed; the runtime and image-scan gates require the vendor package set. That change is in the owned-native build recipes, the generated Dockerfile, the native-image gates, the FFmpeg baseline and the docs, none of which are in this inventory; the inventoried application source changes only in the version touchpoints. No files are added or removed. Changed files are listed explicitly; scripts, docker, backend/tests and the changelog are not inventoried.",
     "version": "0.18.2-0196"
+  },
+  "ffmpeg_gate_hardening_update": {
+    "added_files": [],
+    "base_commit": "d1ba81d79860c4880a2dac7348e7d85f47854c1e",
+    "beads": [
+      "enhancedchannelmanager-zazmk.4"
+    ],
+    "changed_files": {
+      "backend/main.py": "8900ae1aad5622b44c1fe6afbee698621ff38baf6cbafa924a3f92ec1155b7a2",
+      "backend/routers/backup.py": "b56217a8ee5a926dd0e48c9d62fe8dbe3ebb55f8a0d10097c1a5ee36741b58a2",
+      "frontend/package.json": "a2f34b201ffdd8c9840e6938d8b0894c7550a83ec6f4270db51ecc2b774f07a0"
+    },
+    "previous_manifest_sha256": "75c0c5066164d74d81582e0d2a66b58f2acef49e14d62bb593c02d71fa8f1c80",
+    "scope": "The Alpine FFmpeg gates are hardened: the FFmpeg baseline pins the capabilities Alpine's package adds and the verifier fails on any unreviewed one, the verifier records the installed libjxl and libopenmpt packages, the image-scan OpenJPEG floor becomes conditional, and a unit test requires explicit protocol and format whitelists before every ffmpeg/ffprobe input. That change is in scripts, the FFmpeg baseline, backend/tests and the docs, none of which are in this inventory; the inventoried application source changes only in the version touchpoints. No files are added or removed. Changed files are listed explicitly; scripts, docker, backend/tests and the changelog are not inventoried.",
+    "version": "0.18.2-0197"
   }
 }

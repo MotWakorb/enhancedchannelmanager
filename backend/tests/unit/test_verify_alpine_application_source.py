@@ -492,10 +492,50 @@ CLEAR_ALL_GROUPS_ADDED_FILES = frozenset(
 )
 
 
+FFMPEG_GATE_HARDENING_CHANGED_FILES = frozenset(VERSION_TOUCHPOINTS)
+
+
+def _before_ffmpeg_gate_hardening(manifest):
+    key = "ffmpeg_gate_hardening_update"
+    update = manifest[key]
+    assert update["base_commit"] == "d1ba81d79860c4880a2dac7348e7d85f47854c1e"
+    assert update["beads"] == ["enhancedchannelmanager-zazmk.4"]
+    assert update["version"] == "0.18.2-0197"
+    assert update["previous_manifest_sha256"] == (
+        "75c0c5066164d74d81582e0d2a66b58f2acef49e14d62bb593c02d71fa8f1c80"
+    )
+    assert update["added_files"] == []
+    assert set(update["changed_files"]) == FFMPEG_GATE_HARDENING_CHANGED_FILES
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1213
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_ffmpeg_gate_hardening_update_preserves_exact_prior_manifest(verifier):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_ffmpeg_gate_hardening(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert result["ffmpeg_gate_hardening_update"] == manifest["ffmpeg_gate_hardening_update"]
+
+
 ALPINE_FFMPEG_PACKAGE_CHANGED_FILES = frozenset(VERSION_TOUCHPOINTS)
 
 
 def _before_alpine_ffmpeg_package(manifest):
+    manifest = _before_ffmpeg_gate_hardening(manifest)
     key = "alpine_ffmpeg_package_update"
     update = manifest[key]
     assert update["base_commit"] == "24597b067f7f1683b660e59c18fd9d186c5707ff"
