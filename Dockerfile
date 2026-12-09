@@ -106,7 +106,7 @@ COPY scripts/alpine_repository_policy.py /proof/scripts/alpine_repository_policy
 RUN python /proof/scripts/alpine_repository_policy.py \
     && apk upgrade --no-cache \
     && apk add --no-cache build-base bash coreutils binutils patch pkgconf gnupg nasm \
-        openssl-dev zlib-dev bzip2-dev xz-dev gnu-libiconv-dev \
+        openssl-dev zlib-dev bzip2-dev xz-dev gnu-libiconv-dev libxml2-dev \
         x264-dev x265-dev libvpx-dev aom-dev dav1d-dev opus-dev libvorbis-dev \
         lame-dev libass-dev freetype-dev fontconfig-dev fribidi-dev harfbuzz-dev \
         brotli-dev highway-dev libgme-dev libopenmpt-dev libwebp-dev zimg-dev gsm-dev \
@@ -115,6 +115,8 @@ RUN python /proof/scripts/alpine_repository_policy.py \
 COPY --from=codec-evidence / /proof/codecs/
 COPY --from=security-evidence / /proof/security/
 COPY --from=jxl-evidence / /proof/jxl/
+# libxml2 (--enable-libxml2) is Alpine's signed package, not an owned provider
+# (bead m8m42); the runtime gets it as an external APK dependency.
 # Headers/pkgconfig/runtime providers are builder-only; final runtime installation
 # and APK attribution are deliberately not claimed by this intermediate stage.
 COPY --from=codec-evidence /sdk/ /

@@ -9,9 +9,11 @@ for advisory review.
 
 Stable Alpine/APK reports require an exact live query/database inventory bound
 to the same immutable image; historical openSUSE/RPM reports retain their own
-contract. Native FFmpeg/libxml2 and official-base CPython source/live bindings
-remain separate runtime-gate conditions, never inferred from an OS scan or owned
-pseudo-version. Accepting this report alone never authorizes publication.
+contract. Native FFmpeg and official-base CPython source/live bindings remain
+separate runtime-gate conditions, never inferred from an OS scan or owned
+pseudo-version. libxml2 is Alpine's signed package (bead m8m42) and is held to
+a vendor-fixed revision floor here. Accepting this report alone never authorizes
+publication.
 """
 
 from __future__ import annotations
@@ -78,8 +80,8 @@ REQUIRED_NATIVE_PACKAGES = set(PACKAGE_FLOORS) | {
     "libx265-215",
 }
 # Stable Alpine detection baselines from the paired 122-row real candidates,
-# not RPM version-equivalence claims or advisory waivers. Source-built libxml2,
-# FFmpeg and CPython are verified by their independent source/live-file gates.
+# not RPM version-equivalence claims or advisory waivers. Source-built FFmpeg
+# and CPython are verified by their independent source/live-file gates.
 ALPINE_PACKAGE_FLOORS = {
     "aom-libs": (3, 14, 1),
     "fontconfig": (2, 17, 1),
@@ -95,6 +97,9 @@ ALPINE_PACKAGE_FLOORS = {
     "libvorbis": (1, 3, 7),
     "libvpx": (1, 15, 2),
     "libwebp": (1, 6, 0),
+    # Policy: the vendor package, not an owned build (bead m8m42). The revision
+    # floor below requires 2.13.9-r5 or later.
+    "libxml2": (2, 13, 9),
     "musl": (1, 2, 6),
     "musl-utils": (1, 2, 6),
     "openjpeg": (2, 5, 4),
@@ -336,6 +341,12 @@ def check_report(
                     )
                 elif name == "libuuid" and match[1] == "2.42.3" and int(match[2]) < 1:
                     failures.append("missing vendor-fixed Alpine libuuid revision")
+                elif (
+                    name == "libxml2" and match[1] == "2.13.9" and int(match[2]) < 5
+                ):
+                    # r5 carries CVE-2026-0989/-11979/-1757 and every backport
+                    # the retired owned build had (6732, 86137..86144).
+                    failures.append("missing vendor-fixed Alpine libxml2 revision")
     elif len(os_results) != 1 or os_results[0].get("Type") != "opensuse-tumbleweed":
         failures.append("missing/ambiguous openSUSE Tumbleweed RPM scan")
     else:

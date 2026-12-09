@@ -805,7 +805,12 @@ def _validate_suse_stages(stages: list[dict[str, Any]], source: str) -> None:
 # application-candidate moves its three build-identity ARGs and their ENV from
 # the top of the stage to after the ENTRYPOINT, so no RUN or COPY --from follows
 # them. Every other stage and the order of every other instruction is unchanged.
-ALPINE_GRAPH_SHA256 = "42dae3fe1bbbd7bf348951edd88468169b2120e29c7234e18b5c38915df9dd81"
+# Re-pinned for bead enhancedchannelmanager-m8m42. Relative to 42dae3fe...dd81
+# exactly one instruction changed: the ffmpeg-builder package RUN adds
+# libxml2-dev, because libxml2 is now Alpine's signed package rather than an
+# owned provider shipped in the security SDK. Every other instruction is
+# byte-identical (the added Dockerfile comment is not part of the graph).
+ALPINE_GRAPH_SHA256 = "cc5fd01ac29d95d5450b0dbd95a966b568e3b71e885e424679857b03daacdb63"
 ALPINE_RESDET_DOCUMENT_SHA256 = "43b58514faeddd9bc81580c464a9d2097a5079fa7fca644e632b40536c66817e"
 
 

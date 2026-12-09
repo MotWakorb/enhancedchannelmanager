@@ -4,6 +4,7 @@ import ast
 import hashlib
 import importlib.util
 import json
+import platform
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -153,7 +154,7 @@ def test_shared_runtime_loads_only_the_pinned_read_only_platform_adapter():
     adapter = module.alpine_metadata_adapter()
     assert (
         adapter.SECURITY_RECIPE_SHA256
-        == "4940090f0dd959262a986933a43856279f5f33bda1c37980371939cf183f7bfa"
+        == "4e7f78e4f13350dced668f3a1dc35ee94745aa7571fd7deab4d70b0d1deabab2"
     )
 
 
@@ -215,3 +216,155 @@ def test_shared_runtime_selects_alpine_metadata_explicitly_and_preserves_failure
     else:
         assert getattr(runtime, check)() == {"selected": "alpine-exact-metadata"}
     assert len(calls) == 1
+
+
+@pytest.mark.parametrize(
+    "version,current",
+    [
+        ("2.13.9-r5", True),
+        ("2.13.9-r6", True),
+        ("2.13.10-r0", True),
+        ("2.14.0-r0", True),
+        ("2.13.9-r4", False),
+        ("2.13.9-r3", False),
+        ("2.13.8-r9", False),
+        ("2.13.9", False),
+        ("garbage", False),
+    ],
+)
+def test_vendor_libxml2_floor_requires_the_vendor_fixed_revision(
+    metadata, version, current
+):
+    assert metadata.vendor_libxml2_current(version) is current
+
+
+def _security_root(metadata, tmp_path, *, owned_libxml2=False):
+    """A minimal installed tree: owned Speex/librsvg plus vendor libxml2."""
+    (tmp_path / "etc/apk").mkdir(parents=True)
+    (tmp_path / "etc/alpine-release").write_text("3.24.4\n")
+    (tmp_path / "etc/apk/repositories").write_text(
+        "https://dl-cdn.alpinelinux.org/alpine/v3.24/main\n"
+        "https://dl-cdn.alpinelinux.org/alpine/v3.24/community\n"
+    )
+    rows = []
+    names = ["libspeex.so.1.5.2", "librsvg-2.so.2.63.4"]
+    if owned_libxml2:
+        names.append("libxml2.so.2.13.9")
+    for name in names:
+        path = tmp_path / "usr/lib" / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(name.encode())
+        path.chmod(0o755)
+        rows.append(
+            {
+                "path": "usr/lib/" + name,
+                "type": "file",
+                "size": len(name),
+                "mode": 0o755,
+                "sha256": hashlib.sha256(name.encode()).hexdigest(),
+            }
+        )
+    receipt = {
+        "status": "BUILT_SECURITY_API_ONLY",
+        "recipe_sha256": metadata.SECURITY_RECIPE_SHA256,
+        "architecture": {"x86_64": "amd64", "aarch64": "arm64"}[platform.machine()],
+        "libraries": [
+            {"name": "speex", "version": "1.2.1", "soname": "libspeex.so.1"},
+            {"name": "librsvg", "version": "2.63.4", "soname": "librsvg-2.so.2"},
+        ],
+        "owned_artifacts": rows,
+    }
+    provenance = tmp_path / "usr/share/ecm/provenance"
+    (provenance / "owned").mkdir(parents=True)
+    security = provenance / "owned/security.json"
+    security.write_text(json.dumps(receipt))
+    (provenance / "native-package.json").write_text(
+        json.dumps(
+            {
+                "status": "SIGNED_OWNED_APK_ONLY",
+                "package": {"name": "ecm-owned-native", "version": "1.0.1-r0"},
+                "components": {
+                    "security": {
+                        "recipe_sha256": metadata.SECURITY_RECIPE_SHA256,
+                        "receipt_sha256": hashlib.sha256(
+                            security.read_bytes()
+                        ).hexdigest(),
+                    }
+                },
+            }
+        )
+    )
+    return rows
+
+
+def _installed(libxml2_version="2.13.9-r5", libxml2_origin="libxml2"):
+    rows = [
+        {"name": "ca-certificates", "origin": "ca-certificates", "version": "1-r0"},
+        {
+            "name": "ca-certificates-bundle",
+            "origin": "ca-certificates",
+            "version": "1-r0",
+        },
+        {"name": "brotli-libs", "origin": "brotli", "version": "1.2.1-r0"},
+    ]
+    if libxml2_version is not None:
+        rows.append(
+            {
+                "name": "libxml2",
+                "origin": libxml2_origin,
+                "version": libxml2_version,
+            }
+        )
+    return rows
+
+
+def _command(rows, installed, libxml2_owner):
+    def command(*args):
+        if args[:3] == ("/sbin/apk", "info", "--who-owns"):
+            lines = []
+            for path in args[3:]:
+                if path == "/usr/lib/libxml2.so.2":
+                    lines.append(path + " is owned by " + libxml2_owner)
+                else:
+                    lines.append(path + " is owned by ecm-owned-native-1.0.1-r0")
+            return "\n".join(lines) + "\n"
+        assert args[:3] == ("/sbin/apk", "query", "--from")
+        return json.dumps(installed)
+
+    return command
+
+
+def test_security_runtime_requires_the_vendor_libxml2_package(metadata, tmp_path):
+    rows = _security_root(metadata, tmp_path)
+    result = metadata.security_runtime_packages(
+        _command(rows, _installed(), "libxml2-2.13.9-r5"), tmp_path
+    )
+    assert "libxml2" not in result["owned_security_libraries"]
+    assert result["official_runtime_packages"]["libxml2"]["version"] == "2.13.9-r5"
+
+
+@pytest.mark.parametrize(
+    "defect,message",
+    [
+        ("absent", "missing official runtime security provider: libxml2"),
+        ("foreign-origin", "missing official runtime security provider: libxml2"),
+        ("old-revision", "vendor-fixed 2.13.9-r5 floor"),
+        ("file-owner", "not the official Alpine package"),
+        ("owned-copy", "security provider version/ABI set differs|owned libxml2"),
+    ],
+)
+def test_security_runtime_rejects_missing_old_or_substituted_libxml2(
+    metadata, tmp_path, defect, message
+):
+    rows = _security_root(metadata, tmp_path, owned_libxml2=defect == "owned-copy")
+    installed = {
+        "absent": _installed(libxml2_version=None),
+        "foreign-origin": _installed(libxml2_origin="ecm-owned-native"),
+        "old-revision": _installed(libxml2_version="2.13.9-r4"),
+    }.get(defect, _installed())
+    owner = (
+        "ecm-owned-native-1.0.1-r0" if defect == "file-owner" else "libxml2-2.13.9-r5"
+    )
+    with pytest.raises(AssertionError, match=message):
+        metadata.security_runtime_packages(_command(rows, installed, owner), tmp_path)
+

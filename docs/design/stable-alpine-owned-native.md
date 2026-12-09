@@ -66,7 +66,28 @@ tar/chroot contracts, existing FFmpeg/libxml2 corrections and remaining backport
 
 ## Implemented providers
 
-### Additional libxml2 advisory reconciliation (bounded native proof only)
+### libxml2 is Alpine's package, not an owned build (2026-12-09)
+
+PO decision 2026-12-09 (bead `enhancedchannelmanager-m8m42`), following
+decision #18 of 2026-11-26 (no owned native providers; take fixes when Alpine
+ships them): ECM no longer builds libxml2. The owned 2.13.9 build (ADR-017 "Own
+builds") existed because stable `2.13.9-r2` lacked six reviewed corrections
+(CVE-2026-86138, -86139, -86140, -86142, -86143, -86144), later joined by
+CVE-2026-86137/-86141; it also carried CVE-2026-6732. Stable `libxml2-2.13.9-r5`
+now carries all nine, plus CVE-2026-0989, CVE-2026-11979 and CVE-2026-1757, so the owned
+recipe entry and its nine port patches (plus ten retained upstream originals)
+were removed. CVE-2025-8732 (SGML catalog recursion) is unfixed in every Alpine
+version and stays tracked as vendor-unfixed until Alpine ships a fix.
+
+FFmpeg (`--enable-libxml2`) and librsvg now build against the builder's
+`libxml2-dev`; the signed owned APK no longer provides `so:libxml2.so.2`, so
+the runtime installs the vendor `libxml2` package as an ordinary external
+dependency with external source delivery. Both runtime gates require it:
+`tests/native_image/alpine_runtime_metadata.py` checks origin, `/usr/lib/libxml2.so.2`
+file ownership and a `2.13.9-r5` floor; `scripts/check_native_image_scan.py`
+rejects a missing package or a 2.13.9 revision below r5.
+
+### Additional libxml2 advisory reconciliation (historical, superseded 2026-12-09)
 
 The official unfixed-aware tracker identified two additional regexp advisories
 for review. The primary upstream corrections `76fe08d97de88bfaef2f7d5cd27f11954cc5bee2`
@@ -715,7 +736,7 @@ hash-verified input preparation.
 |---|---|
 | Codec2 1.2.0 | Original vendor install patch, all seven modes, baseline symbol surface, explicit codec-local numerical selection and separate initialization of two error accumulators |
 | TwoLAME 0.4.0, Shine 3.1.1 | Original source hashes, Shine vendor GCC fix, unchanged bounded MP2/MP3 outputs |
-| libxml2 2.13.9 | ABI-preserving `libxml2.so.2`, seven selected security backports with complete pre/post file witnesses and original patches retained |
+| libxml2 2.13.9 | **Retired 2026-12-09** (bead `m8m42`): now Alpine's `libxml2-2.13.9-r5`, which carries the former nine backports. Historical: ABI-preserving `libxml2.so.2` with pre/post file witnesses |
 | Speex 1.2.1 | Original reproducibility/vendor security patches, plus separately owned checked-capacity follow-up described below |
 | librsvg 2.63.4 | Baseline version and retained Cargo graph: 352 registry crates and nine workspace packages, offline/locked builds, complete crate/file/lock checksum joins |
 | libjxl 0.12.0 | Authenticated baseline SKCMS and original vendor patch; threads/CMS, JPEG transcoding, boxes and original public exports |
@@ -825,7 +846,8 @@ compiler installation is used. Corrected hosted run `42519704878` passed both
 native architectures, including ARM's real Clang ASan+UBSan fixture. This run
 predates the seventh provider and SDK/matrix additions; it does not verify them.
 
-Libxml2's selected backports also received independent source review. Its
+(Historical, before the 2026-12-09 switch to Alpine's package.) Libxml2's
+selected backports also received independent source review. Its
 four-path NONET smoke and supplied 6732 upstream regression do **not** imply that
 seven individual native exploit regressions ran. Upstream `make check` reports
 missing optional external conformance suites; no complete-suite claim is made.

@@ -56,6 +56,11 @@ unverified build, library downgrade or cutover. Track implementation in
 `enhancedchannelmanager-g3vd3` and the source/scanner follow-ups linked from
 `enhancedchannelmanager-2ixgf`.
 
+**Amendment 2026-12-09:** libxml2 is no longer an owned build. Under PO decision
+#18 (2026-11-26, no owned native providers) and the 2026-12-09 decision on
+`enhancedchannelmanager-m8m42`, ECM uses Alpine's stable `libxml2` package
+(`2.13.9-r5` or later), which carries every backport the owned build had.
+
 Authenticated historical vendor source payloads may establish the exact baseline
 upstream/patch identities. They do not authorize installing foreign RPM binaries
 or enabling a rolling repository in an Alpine build. The first codec build uses

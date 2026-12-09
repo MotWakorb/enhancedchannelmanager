@@ -1,9 +1,15 @@
 #!/usr/bin/env python3
-"""Build reviewed libxml2/Speex/librsvg sources in a disposable Alpine builder.
+"""Build reviewed Speex/librsvg sources in a disposable Alpine builder.
 
 This installs owned build products into the builder's /usr for dependent builds.
 Never invoke on a host or application runtime. Final package/source/scan binding
 belongs to the composite runtime gate, not this intermediate build receipt.
+
+Policy: libxml2 is not owned (bead enhancedchannelmanager-m8m42; no owned
+native provider where Alpine ships the fixes). ECM uses Alpine's signed stable
+``libxml2`` package. librsvg and the security smoke link
+the builder's ``libxml2-dev``; the runtime receives the vendor package as an
+ordinary external APK dependency (``so:libxml2.so.2``).
 """
 
 from __future__ import annotations
@@ -32,7 +38,7 @@ from build_native_runtime import (
     verify_elf,
 )
 
-RECIPE_SHA256 = "4940090f0dd959262a986933a43856279f5f33bda1c37980371939cf183f7bfa"
+RECIPE_SHA256 = "4e7f78e4f13350dced668f3a1dc35ee94745aa7571fd7deab4d70b0d1deabab2"
 SMOKE_SHA256 = "c30e55b7265151165d04e973e43be391b582dd6c30b2d20ff5b370ea8577b547"
 
 
@@ -246,6 +252,19 @@ def validate_smoke(text: str) -> dict:
         return result
     except (TypeError, ValueError) as exc:
         raise BuildError("invalid security smoke result") from exc
+
+
+def require_vendor_libxml2(root: Path, sdk: Path) -> None:
+    """Fail closed if an owned libxml2 copy re-enters the security payload.
+
+    The runtime must receive libxml2 only from Alpine's signed package.
+    """
+    for base in [root, sdk]:
+        _require(
+            not any((base / "usr/lib").glob("libxml2.so*"))
+            and not (base / "usr/include/libxml2").exists(),
+            "owned libxml2 must not be built; use the vendor Alpine package",
+        )
 
 
 def _install_builder_sdk(sdk: Path) -> None:
@@ -465,7 +484,7 @@ def build(
         needed = dynamic_dependencies(dynamic, item["soname"], arch)
         notice = (
             source
-            / {"libxml2": "Copyright", "speex": "COPYING", "librsvg": "COPYING.LIB"}[
+            / {"speex": "COPYING", "librsvg": "COPYING.LIB"}[
                 item["name"]
             ]
         )
@@ -484,6 +503,7 @@ def build(
                 "capacity_proof": capacity_proof,
             }
         )
+    require_vendor_libxml2(root, sdk)
     smoke = work / "security-smoke"
     run(
         [
@@ -493,7 +513,9 @@ def build(
             "-Wextra",
             "-Werror",
             str(manifest.parent / "security-smoke.c"),
-            "-I" + str(sdk / "usr/include/libxml2"),
+            # Vendor libxml2-dev headers; the library resolves to Alpine's
+            # packaged libxml2.so.2, never an owned copy (root has none).
+            "-I/usr/include/libxml2",
             "-I" + str(sdk / "usr/include"),
             "-L" + str(root / "usr/lib"),
             "-lxml2",
@@ -541,7 +563,7 @@ def build(
         "owned_artifacts": owned_artifacts(root),
         "sdk_artifacts": owned_artifacts(sdk),
         "source_files": owned_artifacts(sources),
-        "scope": "Three owned security providers only; final packages/source/inventory/scans and both native whole-image gates remain separate.",
+        "scope": "Two owned security providers (Speex, librsvg) only; libxml2 is the vendor Alpine package; final packages/source/inventory/scans and both native whole-image gates remain separate.",
     }
     (output / "build-output.json").write_text(json.dumps(record, indent=2) + "\n")
     return record

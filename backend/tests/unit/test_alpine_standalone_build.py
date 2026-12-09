@@ -98,7 +98,6 @@ def test_source_sbom_includes_all_owned_alpine_provider_identities(monkeypatch):
         "codec2",
         "twolame",
         "shine",
-        "libxml2",
         "librsvg",
         "speex",
         "libjxl",
@@ -108,3 +107,6 @@ def test_source_sbom_includes_all_owned_alpine_provider_identities(monkeypatch):
     }
     assert "docker/alpine-native/Dockerfile.inputs" in sources
     assert "scripts/compose_alpine_dockerfile.py" in sources
+    # libxml2 is Alpine's packaged library (bead m8m42): its source identity is
+    # the external APK source delivery, never an owned generic SBOM row.
+    assert "libxml2" not in {p["name"] for p in packages}

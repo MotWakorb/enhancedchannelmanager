@@ -176,6 +176,21 @@ proof is claimed by these source checks.
 
 ### libxml2 records inside the aggregate
 
+**Update 2026-12-09 (bead `enhancedchannelmanager-m8m42`):** libxml2 is no
+longer an owned subject. ECM now installs Alpine's stable package, and the
+records below are credited as follows:
+
+| Record | Disposition |
+| --- | --- |
+| CVE-2026-6732, CVE-2026-86137 through CVE-2026-86144 | Vendor-fixed in Alpine `libxml2-2.13.9-r2`/`-r3`/`-r4` (APKBUILD secfixes); ECM requires `2.13.9-r5` or later. |
+| CVE-2026-0989 | Vendor-fixed in `2.13.9-r5` (`CVE-2026-0989.patch`). |
+| CVE-2026-11979 | Vendor-fixed in `2.13.9-r5` (`CVE-2026-11979.patch`). `xmlcatalog` ships in `libxml2-utils`, which is not in the runtime. |
+| CVE-2026-1757 | Vendor-fixed in `2.13.9-r5` (`CVE-2026-1757.patch`). |
+| CVE-2025-8732 | **Vendor-unfixed.** Alpine marks it `fixed: false` on 3.24 and edge for every version. It stays tracked until Alpine ships a fix; it is not waived. |
+
+The analysis that follows is the 2026-11-10 assessment of the owned build. It is
+kept for its record, but its owned-backport plan no longer applies.
+
 - **CVE-2026-86137 through CVE-2026-86144:** all eight have existing reviewed
   patches. This investigation replayed them, plus the existing CVE-2026-6732
   patch, against the original 2.13.9 archive and verified every recorded full-file
@@ -223,8 +238,8 @@ Unresolved security/source acceptance remains **P1, pre-promotion blocking**.
    AMD64/ARM64. This addresses ten findings without changing application pins.
 2. **Coreutils and GLib:** approve same-version backports or obtain stable vendor
    updates; preserve the full upstream regression tests, including musl cases.
-3. **Existing owned libxml2:** adapt the remaining depth/catalog/shell corrections
-   with explicit old-harness tests; retain all nine existing patches and ABI.
+3. **libxml2:** superseded 2026-12-09. ECM uses Alpine's `2.13.9-r5`, which
+   carries 0989, 11979 and 1757; CVE-2025-8732 waits on an Alpine fix.
 4. **Cairo and GNU tar/chroot:** resolve the unmatched Cairo diagnosis and review
    the complete confinement/session contracts. Any compatibility-affecting remedy
    or contextual acceptance needs an explicit decision, not a scanner waiver.
@@ -242,4 +257,5 @@ Follow-up tracking under the original assessment issue:
 - `enhancedchannelmanager-evy2p`: decide maintained SQLite/coreutils/GLib remedies.
 - `enhancedchannelmanager-eeh2i`: resolve Cairo's unmatched diagnosis/correction.
 - `enhancedchannelmanager-4yxbm`: establish complete GNU tar confinement remedies.
-- `enhancedchannelmanager-m8m42`: faithfully adapt remaining libxml2 corrections.
+- `enhancedchannelmanager-m8m42`: libxml2 moved to Alpine's packaged build
+  (2026-12-09); CVE-2025-8732 remains vendor-unfixed.
