@@ -492,10 +492,50 @@ CLEAR_ALL_GROUPS_ADDED_FILES = frozenset(
 )
 
 
+BUSYBOX_ALPINE_PACKAGE_CHANGED_FILES = frozenset(VERSION_TOUCHPOINTS)
+
+
+def _before_busybox_alpine_package(manifest):
+    key = "busybox_alpine_package_update"
+    update = manifest[key]
+    assert update["base_commit"] == "90c23b39f201faa76643da0654b434f0bb739cc8"
+    assert update["beads"] == ["enhancedchannelmanager-zazmk.1"]
+    assert update["version"] == "0.18.2-0199"
+    assert update["previous_manifest_sha256"] == (
+        "05991234a71acb2de12969589c113e0eee8aa3b54919e68f1ed58a36ca7e35c3"
+    )
+    assert update["added_files"] == []
+    assert set(update["changed_files"]) == BUSYBOX_ALPINE_PACKAGE_CHANGED_FILES
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1213
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_busybox_alpine_package_update_preserves_exact_prior_manifest(verifier):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_busybox_alpine_package(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert result["busybox_alpine_package_update"] == manifest["busybox_alpine_package_update"]
+
+
 LIBRSVG_REMOVAL_CHANGED_FILES = frozenset(VERSION_TOUCHPOINTS)
 
 
 def _before_librsvg_removal(manifest):
+    manifest = _before_busybox_alpine_package(manifest)
     key = "librsvg_removal_update"
     update = manifest[key]
     assert update["base_commit"] == "f29252f98bd368118f601f0438f3271476efdd64"
