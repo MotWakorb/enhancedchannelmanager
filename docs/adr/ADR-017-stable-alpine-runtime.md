@@ -181,9 +181,9 @@ patches: the wget fix and a numeric-timezone fix for `date -d`. Under the
 package"), ECM now installs Alpine v3.24's signed `busybox`, `busybox-binsh` and
 `ssl_client`, `1.37.0-r32` or later, from the stable main feed.
 
-- **CVE-2025-60876 is vendor-unfixed and tracked, not waived.** Alpine's
-  3.24 `1.37.0-r32` APKBUILD carries no wget fix, its secdb lists none, and
-  Alpine's tracker marks every 3.24 and edge release `fixed: false`. ECM does
+- **CVE-2025-60876 is vendor-unfixed and tracked, not waived** (bead
+  `enhancedchannelmanager-yoq8i`). Alpine's 3.24 `1.37.0-r32` APKBUILD
+  carries no wget fix, its secdb lists none, and Alpine's tracker marks every 3.24 and edge release `fixed: false`. ECM does
   not run BusyBox `wget` or `ssl_client`: no backend code, entrypoint,
   healthcheck or scheduled task calls them (the healthcheck and the backend
   use Python's `urllib`/HTTP clients), and neither GNU wget nor curl is

@@ -122,8 +122,8 @@ alone.
 
 The owned build's two extra patches are not carried over. CVE-2025-60876
 (BusyBox `wget` header injection) is vendor-unfixed in every Alpine 3.24
-release and is tracked, not waived; ECM never runs BusyBox `wget` or
-`ssl_client`. The numeric-timezone `date` fix is moot: GNU `coreutils` owns
+release and is tracked in bead `enhancedchannelmanager-yoq8i`, not waived;
+ECM never runs BusyBox `wget` or `ssl_client`. The numeric-timezone `date` fix is moot: GNU `coreutils` owns
 `/bin/date` in the image, so `date` is never BusyBox's applet.
 
 The runtime gate (`tests/native_image/alpine_runtime_metadata.py`) requires the

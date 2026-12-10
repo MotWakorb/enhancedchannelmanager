@@ -182,8 +182,8 @@ clients. Neither GNU wget nor curl is installed, so `wget` on `PATH` is
 BusyBox's, reachable only by an operator running it by hand inside the
 container. Trivy's Alpine data lists fixed versions only, so the image scan
 will not report this record; this table is the
-record (epic `enhancedchannelmanager-zazmk`), and the floor is raised when Alpine
-ships a fix.
+record (tracking bead `enhancedchannelmanager-yoq8i`), and the floor is raised
+when Alpine ships a fix.
 
 The owned build's numeric-timezone `date` patch is not carried over. GNU
 `coreutils` is installed and owns `/bin/date` in the image, so `date` is GNU's,
@@ -379,3 +379,5 @@ Follow-up tracking under the original assessment issue:
   (2026-12-09); CVE-2025-8732 remains vendor-unfixed.
 - `enhancedchannelmanager-zazmk.1`: BusyBox moved to Alpine's packaged build
   (2026-12-09); CVE-2025-60876 remains vendor-unfixed.
+- `enhancedchannelmanager-yoq8i`: track BusyBox CVE-2025-60876 until Alpine
+  ships a fix, then raise the BusyBox floor to it.
