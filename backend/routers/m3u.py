@@ -1487,6 +1487,44 @@ async def _cascade_to_siblings(client, primary_account_id, desired, all_accounts
     return err, changed, failures
 
 
+class _PrimaryClearRejected(Exception):
+    """The primary's CLEAR write failed after sibling accounts were cleared.
+
+    Raised by :func:`_apply_enforced_global_save` so the route can report and
+    journal the siblings that already changed (enhancedchannelmanager-tkx0i)
+    instead of letting the primary's error escape as if nothing had happened.
+    The original error is ``__cause__``.
+    """
+
+    def __init__(self, cleared_ids: list, cleared_names: list[str]):
+        super().__init__("primary group-settings clear rejected after sibling clears")
+        self.cleared_ids = cleared_ids
+        self.cleared_names = cleared_names
+
+
+def _account_names_for(accounts, account_ids) -> list[str]:
+    """Quoted names for ``account_ids`` from an account list, in that order.
+
+    Operator-facing text names accounts, never ID numbers: an account with no
+    usable name is counted in words instead.
+    """
+    by_id = {a.get("id"): a for a in accounts if isinstance(a, dict)}
+    names = []
+    unnamed = 0
+    for aid in account_ids:
+        name = (by_id.get(aid) or {}).get("name")
+        if isinstance(name, str) and name.strip():
+            names.append(f"'{name.strip()}'")
+        else:
+            unnamed += 1
+    if unnamed:
+        names.append(
+            "1 account whose name could not be read" if unnamed == 1
+            else f"{unnamed} accounts whose names could not be read"
+        )
+    return names
+
+
 async def _apply_enforced_global_save(
     client, primary_account_id, data, edited_rows, before_groups, all_settings,
 ):
@@ -1587,7 +1625,19 @@ async def _apply_enforced_global_save(
                 logger.warning("[M3U] enforced-global clear ABORTED before primary write: %s", detail)
                 return None, detail, False, changed
             # All siblings cleared — now clear the AUTHORITATIVE primary LAST.
-            result = await client.update_m3u_group_settings(primary_account_id, data)
+            # Clearing it first would reopen the resurrection hole above, and
+            # Dispatcharr has no dry run to validate against, so a rejection
+            # here is reported with the siblings it leaves cleared (tkx0i).
+            # The primary keeps its selection, so the next normalize sweep
+            # re-fills them unless the operator re-saves.
+            try:
+                result = await client.update_m3u_group_settings(primary_account_id, data)
+            except Exception as e:
+                if not changed:
+                    raise
+                raise _PrimaryClearRejected(
+                    changed, _account_names_for(all_accounts, changed),
+                ) from e
             return result, None, True, changed
 
         # SET (or non-clear) change: primary FIRST under the lock, then cascade.
@@ -1599,6 +1649,67 @@ async def _apply_enforced_global_save(
             )
             propagation_error = propagation_error or sibling_err
         return result, propagation_error, True, []
+
+
+def _primary_clear_rejected_response(
+    account_id: int, account_name: str, rejected: _PrimaryClearRejected,
+) -> HTTPException:
+    """Journal the siblings a failed CLEAR left cleared and build the error (tkx0i).
+
+    The status and reason are the primary's own error through the shared
+    upstream policy; any other fault (Dispatcharr 5xx, network, ECM-internal)
+    answers 503 with fixed text, as the sibling-failure partial clear does. The
+    detail then names, by name, the accounts already cleared. The Journal row
+    has the shape the sibling-failure partial clear already writes.
+    """
+    error = rejected.__cause__ or rejected
+    mapped = upstream_http_exception(error)
+    if mapped is not None:
+        logger.warning(
+            "[M3U] Group settings for account %s rejected by Dispatcharr after clearing "
+            "sibling account(s) %s: %s",
+            account_id, rejected.cleared_ids, redact_log_diagnostic(str(error)),
+        )
+        status_code, reason, headers = mapped.status_code, mapped.detail, mapped.headers
+    else:
+        logger.error(
+            "[M3U] Failed to clear group settings for account %s after clearing sibling "
+            "account(s) %s: %s",
+            account_id, rejected.cleared_ids, redact_exception(error),
+        )
+        # Not 500: the global handler blanks every 500 detail, which would hide
+        # the cleared accounts. 503 matches the sibling-failure partial clear.
+        status_code, headers = 503, None
+        reason = "Saving this account's group settings failed; see the ECM log for details."
+    cleared = ", ".join(rejected.cleared_names)
+    if not str(reason).rstrip().endswith((".", "!", "?")):
+        reason = f"{reason}."
+    journaled = journal_residue.note(
+        journal.log_entry(
+            category="m3u",
+            action_type="update",
+            entity_id=account_id,
+            entity_name=account_name,
+            description=(
+                f"Partial channel-profile CLEAR — cleared on {cleared} before the save "
+                f"of '{account_name}' failed; '{account_name}' NOT cleared (re-save to complete)"
+            ),
+            before_value={"aborted": True},
+            after_value={"cleared_siblings": rejected.cleared_ids},
+        ),
+        kind=journal_residue.MUTATION,
+        context=f"partial profile clear account {account_id}",
+        log_tag="M3U",
+    )
+    detail = (
+        f"{reason} Before this failed, the channel-profile selection had already been "
+        f"cleared on {cleared}. This account keeps its selection; fix the problem and "
+        f"re-save to complete the change."
+    )
+    if not journaled:
+        detail += (" The Journal row naming the accounts already cleared could not be "
+                   "written; see the ECM log.")
+    return HTTPException(status_code=status_code, detail=detail, headers=headers)
 
 
 @router.patch("/accounts/{account_id}/group-settings")
@@ -1975,6 +2086,8 @@ async def update_m3u_group_settings(
         # Deliberate validation rejections (e.g. 422 non-integer
         # channel_profile_ids) must reach the client, not be masked as 500.
         raise
+    except _PrimaryClearRejected as rejected:
+        raise _primary_clear_rejected_response(account_id, account_name, rejected) from rejected
     except Exception as e:  # noqa: BLE001 - router boundary; log the scrubbed chain
         # Dispatcharr's group-settings field errors (the bead's original case)
         # reach the caller as a 400 with the safe detail (ooli5).
