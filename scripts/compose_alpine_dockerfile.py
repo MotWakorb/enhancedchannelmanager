@@ -18,7 +18,6 @@ COMPONENTS = (
     "docker/alpine-native/Dockerfile.gosu",
     "docker/alpine-native/Dockerfile.resdet",
     "docker/alpine-native/Dockerfile.packages",
-    "docker/alpine-busybox/Dockerfile",
 )
 CANDIDATE = "docker/alpine-native/Dockerfile.candidate"
 
@@ -30,9 +29,8 @@ def render(root: Path) -> str:
     ]
     parts.extend((root / relative).read_text().strip() for relative in COMPONENTS)
     parts.append(
-        "# Resolve the candidate's last two input contexts from this build graph.\n"
-        "FROM package-evidence AS native-packages\n"
-        "FROM busybox-evidence AS busybox-packages"
+        "# Resolve the candidate's last input context from this build graph.\n"
+        "FROM package-evidence AS native-packages"
     )
     # Keep the proven integration recipe byte-for-byte; its input context names
     # now resolve to previous scratch stages rather than caller-supplied paths.

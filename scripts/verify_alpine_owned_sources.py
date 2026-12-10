@@ -9,7 +9,6 @@ Compiler/static/language/advisory and complete runtime acceptance remain separat
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import platform
 import re
@@ -17,9 +16,7 @@ import stat
 import subprocess
 from pathlib import Path
 
-from alpine_apk_v2 import parts
 from alpine_owned_apk_v3 import verify_owned_apk
-from alpine_owned_busybox import bind_installed_record, replay_original_sources
 from alpine_owned_native import (
     reviewed_package_basename,
     COMPONENTS,
@@ -31,16 +28,13 @@ from alpine_owned_native import (
 from alpine_source_inputs import InputError, require
 from alpine_source_inventory import InventoryError, payload_record, source_plan
 from build_native_runtime import BuildError, owned_artifacts
-from install_busybox_provider import load_packages, verify_control_scripts
-from verify_alpine_external_sources import read_json, sha256, unique, verify_signature
+from verify_alpine_external_sources import read_json, sha256, unique
 
 NAMESPACE = "usr/share/ecm/provenance/owned-signatures"
-OWNED = {
-    "busybox": "busybox",
-    "busybox-binsh": "busybox",
-    "ssl_client": "busybox",
-    "ecm-owned-native": "ecm-owned-native",
-}
+# BusyBox is Alpine's signed package since bead enhancedchannelmanager-zazmk.1:
+# its source travels with the external APK delivery. Only the owned native
+# package (gosu and resdet) keeps owned evidence.
+OWNED = {"ecm-owned-native": "ecm-owned-native"}
 
 
 def regular(path: Path, maximum: int = 512 * 1024**2) -> None:
@@ -84,7 +78,7 @@ def read_namespace(root: Path, architecture: str) -> dict:
             type(index["schema_version"]) is int
             and index["schema_version"] == 1
             and type(index["selected_packages"]) is int
-            and index["selected_packages"] == 4,
+            and index["selected_packages"] == 1,
             "owned evidence schema/package count differs",
         )
         require(
@@ -96,60 +90,29 @@ def read_namespace(root: Path, architecture: str) -> dict:
             and bool(index["scope"]),
             "owned evidence scope/architecture differs",
         )
-        records = {}
-        for name in [
-            "native/package-output.json",
-            "busybox/build-output.json",
-            "busybox/check-output.json",
-        ]:
-            regular(proof / name, 32 * 1024**2)
-            records[name] = read_json(proof / name)
-            require(isinstance(records[name], dict), "owned receipt object required")
-        native, busy = (
-            records["native/package-output.json"],
-            records["busybox/build-output.json"],
+        regular(proof / "native/package-output.json", 32 * 1024**2)
+        native = read_json(proof / "native/package-output.json")
+        require(isinstance(native, dict), "owned receipt object required")
+        require(
+            native["architecture"] == architecture, "owned receipt architecture differs"
         )
         require(
-            native["architecture"] == busy["architecture"] == architecture,
-            "owned receipt architecture differs",
-        )
-        require(
-            native["public_key"]["file"] == "ecm-build.pub"
-            and busy["public_key"]["file"] == "ecm-busybox.rsa.pub",
+            native["public_key"]["file"] == "ecm-build.pub",
             "original public key basenames required",
         )
         reviewed_package_basename(native)
-        require(
-            [row["name"] for row in busy["runtime_packages"]]
-            == ["busybox", "busybox-binsh", "ssl_client"],
-            "all three original BusyBox packages required",
-        )
         expected = {
             "index.json",
             "native/ecm-build.pub",
             "native/package-output.json",
             "native/" + native["package"]["file"],
-            "busybox/ecm-busybox.rsa.pub",
-            "busybox/build-output.json",
-            "busybox/check-output.json",
-            "busybox/check.log",
             "recipe/retain_alpine_owned_evidence.py",
         }
         bound = [
             ("native/" + native["package"]["file"], native["package"]["sha256"]),
             ("native/ecm-build.pub", native["public_key"]["sha256"]),
-            ("busybox/ecm-busybox.rsa.pub", busy["public_key"]["sha256"]),
         ]
-        for row in busy["runtime_packages"]:
-            require(
-                row["file"] == row["name"] + "-" + busy["package_version"] + ".apk"
-                and Path(row["file"]).name == row["file"],
-                "safe original BusyBox package basename required",
-            )
-            name = "busybox/runtime-packages/" + row["file"]
-            expected.add(name)
-            bound.append((name, row["sha256"]))
-        directories = {"native", "busybox", "busybox/runtime-packages", "recipe"}
+        directories = {"native", "recipe"}
         actual_files, actual_dirs = set(), set()
         for path in proof.rglob("*"):
             require(not path.is_symlink(), "owned evidence aliases forbidden")
@@ -169,7 +132,7 @@ def read_namespace(root: Path, architecture: str) -> dict:
         )
         require(
             isinstance(index["files"], list)
-            and len(index["files"]) == 11
+            and len(index["files"]) == 4
             and [row for row in owned_artifacts(proof) if row["path"] != "index.json"]
             == index["files"],
             "complete owned evidence inventory differs",
@@ -185,7 +148,7 @@ def read_namespace(root: Path, architecture: str) -> dict:
             require(
                 sha256(proof / name) == digest, "owned receipt file binding differs"
             )
-        for name in ["native/ecm-build.pub", "busybox/ecm-busybox.rsa.pub"]:
+        for name in ["native/ecm-build.pub"]:
             regular(proof / name, 16 * 1024)
             require(
                 re.fullmatch(
@@ -195,7 +158,7 @@ def read_namespace(root: Path, architecture: str) -> dict:
                 is not None,
                 "only public PEM envelopes allowed in owned evidence",
             )
-        return {"index": index, "native": native, "busybox": busy}
+        return {"index": index, "native": native}
     except (
         OSError,
         ValueError,
@@ -236,36 +199,8 @@ def owned_records(capture: dict, machine: str) -> dict:
         raise InputError("invalid owned installed cohort: " + str(exc)) from exc
 
 
-def busybox_live_artifacts(receipt: dict) -> dict:
-    """Only call after authenticating all three APK payloads/receipt inventories."""
-    regulars = {
-        row["path"]: row
-        for package in receipt["runtime_packages"]
-        for row in package["installed_payload"]
-        if row["type"] == "file"
-    }
-    result = {}
-    for package in receipt["runtime_packages"]:
-        artifacts = []
-        for original in package["installed_payload"]:
-            if original["type"] == "directory":
-                continue
-            row = dict(original)
-            if row["type"] == "symlink":
-                require(
-                    row["path"] == "bin/sh"
-                    and row["target"] == "/bin/busybox"
-                    and "bin/busybox" in regulars,
-                    "reviewed separately signed BusyBox link referent required",
-                )
-                row["target_sha256"] = regulars["bin/busybox"]["sha256"]
-            artifacts.append(row)
-        result[package["name"]] = artifacts
-    return result
-
-
 def verify(root: Path, capture: dict, architecture: str) -> dict:
-    """Compose all four original APK signatures/DB/live/control/source joins."""
+    """Compose the owned native APK signature/DB/live/source joins."""
     namespace = read_namespace(root, architecture)
     machine = {"amd64": "x86_64", "arm64": "aarch64"}[architecture]
     cohort = owned_records(capture, machine)
@@ -295,77 +230,25 @@ def verify(root: Path, capture: dict, architecture: str) -> dict:
         raw_receipts[name] = path.read_bytes()
     components = bind_components(native_record, raw_receipts, architecture)
     native_sources = verify_sources(root, components["components"])
-    source = root / "usr/share/ecm/sources/busybox"
-    busy = load_packages(
-        proof / "busybox",
-        architecture,
-        source / "owned-recipe/manifest.json",
-        source_root=source,
+    result = subprocess.run(
+        ["/sbin/apk", "verify", "--network=no", str(native_package)],
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=120,
     )
     require(
-        busy == namespace["busybox"],
-        "original BusyBox receipt changed during validation",
+        result.returncode != 0 and "UNTRUSTED signature" in result.stdout + result.stderr,
+        "owned APK unexpectedly trusted by default runtime keys",
     )
-    corresponding_sources = replay_original_sources(
-        source,
-        corresponding_plan=root
-        / "usr/share/ecm/provenance/busybox-source-replay/source-replay.json",
-    )
-    packages, all_packages, expected_scripts = [], [native_package], {}
-    # Authenticate EVERY payload before deriving cross-package link referents.
-    for expected in busy["runtime_packages"]:
-        package = proof / "busybox/runtime-packages" / expected["file"]
-        verify_signature(package, proof / "busybox")
-        bound = bind_installed_record(
-            package, blocks[expected["name"]], expected, architecture
-        )
-        all_packages.append(package)
-        packages.append(
-            {"name": expected["name"], "signature_verified": True, "database": bound}
-        )
-        control_digest = hashlib.sha1(parts(package)[1]).hexdigest()
-        for script in expected["control_scripts"]:
-            name = (
-                expected["name"]
-                + "-"
-                + busy["package_version"]
-                + ".X1"
-                + control_digest
-                + script["path"]
-            )
-            require(name not in expected_scripts, "duplicate BusyBox control script")
-            expected_scripts[name] = script
-    live_artifacts = busybox_live_artifacts(busy)
-    for package in packages:
-        parsed = payload_record(blocks[package["name"]], machine)
-        package["live"] = bind_live_paths(
-            root, live_artifacts[package["name"]], parsed["directories"]
-        )
-    scripts_path = root / "lib/apk/db/scripts.tar.gz"
-    regular(scripts_path, 32 * 1024**2)
-    scripts = verify_control_scripts(scripts_path, expected_scripts)
-    denials = []
-    for package in all_packages:
-        result = subprocess.run(
-            ["/sbin/apk", "verify", "--network=no", str(package)],
-            check=False,
-            capture_output=True,
-            text=True,
-            timeout=120,
-        )
-        require(
-            result.returncode != 0
-            and "UNTRUSTED signature" in result.stdout + result.stderr,
-            "owned APK unexpectedly trusted by default runtime keys",
-        )
-        denials.append(
-            {
-                "package": package.name,
-                "exit_code": result.returncode,
-                "stdout": result.stdout,
-                "stderr": result.stderr,
-            }
-        )
+    denials = [
+        {
+            "package": native_package.name,
+            "exit_code": result.returncode,
+            "stdout": result.stdout,
+            "stderr": result.stderr,
+        }
+    ]
     require(
         trust == {str(path): owned_artifacts(path) for path in trust_paths}
         and (root / "etc/apk/repositories").read_bytes() == repositories,
@@ -383,16 +266,12 @@ def verify(root: Path, capture: dict, architecture: str) -> dict:
         "native": native,
         "native_live": native_live,
         "native_component_sources": native_sources,
-        "busybox_packages": packages,
-        "busybox_corresponding_sources": corresponding_sources,
-        "busybox_original_check_pass_lines": busy["upstream_pass_lines"],
-        "installed_busybox_control_scripts": scripts,
         "default_runtime_trust_denials": denials,
         "runtime_keys_and_repositories_unchanged": True,
         "source_plan": cohort["plan"],
         "full_runtime_source_acceptance": False,
         "historical_compiler_linkage_established": False,
-        "scope": "Four original delivered APKs independently verified with separate public evidence and full actual installed records, live bytes/raw links/identities/modes, six native component sources, original BusyBox sources/static/check records and installed control scripts. The separately sealed source-only corresponding patch plan replays full patched source bytes in memory; it is not a builder patch substitution or proof of compiled features. No package installation or delivered code execution; historical logs are not reproduced tests. Compiler/language/static features, GNU wheels, frontend/MCP and independent unsuppressed advisories/aggregate acceptance remain separate. The complete source plan and unresolved partition are preserved, not waived.",
+        "scope": "The original delivered ecm-owned-native APK independently verified with separate public evidence and its full actual installed record, live bytes/identities/modes and gosu/resdet component sources. BusyBox is Alpine's signed package (bead enhancedchannelmanager-zazmk.1), joined by the external APK source delivery instead. No package installation or delivered code execution. Compiler/language/static features, GNU wheels, frontend/MCP and independent unsuppressed advisories/aggregate acceptance remain separate. The complete source plan and unresolved partition are preserved, not waived.",
     }
 
 

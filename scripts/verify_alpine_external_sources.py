@@ -37,9 +37,10 @@ KEYS = {
         "alpine-devel@lists.alpinelinux.org-6165ee59.rsa.pub": "207e4696d3c05f7cb05966aee557307151f1f00217af4143c1bcaf33b8df733f",
     },
 }
-OWNED_PENDING = frozenset(
-    {"busybox", "busybox-binsh", "ssl_client", "ecm-owned-native"}
-)
+# Only ECM's owned native package (gosu and resdet) has a separate owned-source
+# proof. BusyBox is Alpine's signed package since bead
+# enhancedchannelmanager-zazmk.1 and is delivered here like every other APK.
+OWNED_PENDING = frozenset({"ecm-owned-native"})
 
 
 def sha256(path: Path) -> str:

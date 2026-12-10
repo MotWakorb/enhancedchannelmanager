@@ -229,6 +229,8 @@ def _security_root(tmp_path, *, components=("gosu", "resdet"), provides=()):
         "https://dl-cdn.alpinelinux.org/alpine/v3.24/main\n"
         "https://dl-cdn.alpinelinux.org/alpine/v3.24/community\n"
     )
+    # Alpine's signed BusyBox (bead zazmk.1) is part of every runtime.
+    _busybox_database(tmp_path, _busybox_installed())
     provenance = tmp_path / "usr/share/ecm/provenance"
     (provenance / "owned").mkdir(parents=True)
     for name in components:
@@ -249,7 +251,7 @@ def _security_root(tmp_path, *, components=("gosu", "resdet"), provides=()):
 
 
 def _installed(libxml2_version="2.13.9-r5", libxml2_origin="libxml2", extra=()):
-    rows = _ffmpeg_installed() + [
+    rows = _ffmpeg_installed() + _busybox_installed() + [
         {"name": "ca-certificates", "origin": "ca-certificates", "version": "1-r0"},
         {
             "name": "ca-certificates-bundle",
@@ -282,6 +284,11 @@ def _command(installed, libxml2_owner):
                         n for n, files in FFMPEG_FILES.items() if path in files
                     )
                     lines.append(path + " is owned by " + package + "-8.1.4-r0")
+                elif any(path in files for files in BUSYBOX_FILES.values()):
+                    package = next(
+                        n for n, files in BUSYBOX_FILES.items() if path in files
+                    )
+                    lines.append(path + " is owned by " + package + "-1.37.0-r32")
                 else:
                     lines.append(path + " is owned by ecm-owned-native-1.0.1-r0")
             return "\n".join(lines) + "\n"
@@ -501,3 +508,159 @@ def test_security_runtime_reports_the_vendor_ffmpeg_package(metadata, monkeypatc
         if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
     }
     assert "ffmpeg_runtime_packages" in calls
+
+
+# Bead enhancedchannelmanager-zazmk.1: BusyBox is Alpine's signed package. The
+# retired owned build was 1.37.0_p20261109-r0, which apk orders ABOVE 1.37.0-r32,
+# so a plain version comparison would wrongly accept it.
+BUSYBOX_FILES = {
+    "busybox": ["/bin/busybox"],
+    "busybox-binsh": ["/bin/sh"],
+    "ssl_client": ["/usr/bin/ssl_client"],
+}
+OWNED_BUSYBOX_VERSION = "1.37.0_p20261109-r0"
+ALPINE_COMMIT = "c3ef5d10e6ef6528852c51f0564963e2f8c1be19"
+
+
+@pytest.mark.parametrize(
+    "version,current",
+    [
+        ("1.37.0-r32", True),
+        ("1.37.0-r33", True),
+        ("1.37.1-r0", True),
+        ("1.38.0-r0", True),
+        ("1.37.0-r31", False),
+        ("1.36.1-r40", False),
+        (OWNED_BUSYBOX_VERSION, False),
+        ("1.37.0", False),
+        ("garbage", False),
+    ],
+)
+def test_vendor_busybox_floor_is_alpine_1_37_0_r32_not_an_owned_suffix(
+    metadata, version, current
+):
+    assert metadata.vendor_busybox_current(version) is current
+
+
+def _busybox_installed(version="1.37.0-r32", origin="busybox", skip=None, versions=None):
+    return [
+        {
+            "name": name,
+            "origin": origin,
+            "version": (versions or {}).get(name, version),
+        }
+        for name in BUSYBOX_FILES
+        if name != skip
+    ]
+
+
+def _busybox_database(root, installed, commit=ALPINE_COMMIT):
+    """Installed-database records; Alpine's builder stamps the aports commit."""
+    path = root / "lib/apk/db/installed"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    blocks = []
+    for row in installed:
+        lines = ["P:" + row["name"], "V:" + row["version"], "o:" + row["origin"]]
+        if commit is not None:
+            lines.append("c:" + commit)
+        blocks.append("\n".join(lines))
+    path.write_text("\n\n".join(blocks) + "\n\n")
+
+
+def _busybox_command(installed, owners=None):
+    def command(*args):
+        if args[:3] == ("/sbin/apk", "info", "--who-owns"):
+            by_name = {row["name"]: row["version"] for row in installed}
+            lines = []
+            for path in args[3:]:
+                package = next(n for n, files in BUSYBOX_FILES.items() if path in files)
+                owner = (owners or {}).get(path, package + "-" + by_name.get(package, "?"))
+                lines.append(path + " is owned by " + owner)
+            return "\n".join(lines) + "\n"
+        assert args[:3] == ("/sbin/apk", "query", "--from")
+        return json.dumps(installed)
+
+    return command
+
+
+def test_vendor_busybox_runtime_binds_alpine_packages_and_shell(metadata, tmp_path):
+    installed = _busybox_installed()
+    _busybox_database(tmp_path, installed)
+    result = metadata.busybox_runtime_packages(_busybox_command(installed), tmp_path)
+    assert result["package"] == "busybox" and result["version"] == "1.37.0-r32"
+    assert set(result["packages"]) == set(BUSYBOX_FILES)
+    assert result["file_owners"] == [
+        "/bin/busybox is owned by busybox-1.37.0-r32",
+        "/bin/sh is owned by busybox-binsh-1.37.0-r32",
+        "/usr/bin/ssl_client is owned by ssl_client-1.37.0-r32",
+    ]
+    assert result["owned_busybox_copies"] == []
+
+
+@pytest.mark.parametrize(
+    "defect,message",
+    [
+        ("absent-binsh", "missing official Alpine BusyBox package"),
+        ("foreign-origin", "missing official Alpine BusyBox package"),
+        ("old-release", "1.37.0-r32 floor"),
+        ("owned-version", "1.37.0-r32 floor"),
+        ("mixed-versions", "one Alpine busybox release"),
+        ("no-aports-commit", "not an Alpine-built package"),
+        ("shell-owner", "not the official Alpine package"),
+        ("busybox-owner", "not the official Alpine package"),
+        ("owned-usr-local-busybox", "owned BusyBox copy"),
+        ("owned-provenance-receipt", "owned BusyBox copy"),
+        ("owned-sources", "owned BusyBox copy"),
+        ("owned-signature-evidence", "owned BusyBox copy"),
+        ("owned-signing-key", "owned BusyBox copy"),
+    ],
+)
+def test_vendor_busybox_runtime_rejects_missing_old_owned_or_substituted(
+    metadata, tmp_path, defect, message
+):
+    installed = {
+        "absent-binsh": _busybox_installed(skip="busybox-binsh"),
+        "foreign-origin": _busybox_installed(origin="ecm-owned-busybox"),
+        "old-release": _busybox_installed(version="1.37.0-r31"),
+        "owned-version": _busybox_installed(version=OWNED_BUSYBOX_VERSION),
+        "mixed-versions": _busybox_installed(versions={"ssl_client": "1.37.0-r33"}),
+    }.get(defect, _busybox_installed())
+    _busybox_database(
+        tmp_path, installed, commit=None if defect == "no-aports-commit" else ALPINE_COMMIT
+    )
+    owners = {
+        "shell-owner": {"/bin/sh": "bash-5.3.3-r1"},
+        "busybox-owner": {"/bin/busybox": "ecm-owned-native-1.0.1-r0"},
+    }.get(defect)
+    files = {
+        "owned-usr-local-busybox": "usr/local/bin/busybox",
+        "owned-provenance-receipt": "usr/share/ecm/provenance/busybox-installed.json",
+        "owned-sources": "usr/share/ecm/sources/busybox/owned-recipe/manifest.json",
+        "owned-signature-evidence": (
+            "usr/share/ecm/provenance/owned-signatures/busybox/build-output.json"
+        ),
+        "owned-signing-key": "etc/apk/keys/ecm-busybox.rsa.pub",
+    }
+    if defect in files:
+        path = tmp_path / files[defect]
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"owned")
+    with pytest.raises(AssertionError, match=message):
+        metadata.busybox_runtime_packages(_busybox_command(installed, owners), tmp_path)
+
+
+def test_security_runtime_reports_the_vendor_busybox_package():
+    """The final-image runtime gate runs the BusyBox check, not only a unit seam."""
+    source = (ROOT / "tests/native_image/alpine_runtime_metadata.py").read_text()
+    tree = ast.parse(source)
+    function = next(
+        node
+        for node in tree.body
+        if isinstance(node, ast.FunctionDef) and node.name == "security_runtime_packages"
+    )
+    calls = {
+        node.func.id
+        for node in ast.walk(function)
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+    }
+    assert "busybox_runtime_packages" in calls

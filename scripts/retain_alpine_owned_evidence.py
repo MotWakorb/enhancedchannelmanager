@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Retain selected original public APK evidence, not source/signature clearance.
 
-Used after the existing candidate installers authenticate and install the owned
-packages. Copies original archives/receipts/public keys/check evidence only;
+Used after the existing candidate installer authenticates and installs the owned
+native package. Copies the original archive/receipt/public key only;
 never copies private keys or changes runtime repositories/trusted key stores.
 Independent native signature/installed DB/live/source checks remain mandatory.
 """
@@ -18,7 +18,6 @@ from pathlib import Path
 from alpine_owned_native import reviewed_package_basename
 from build_native_runtime import BuildError, _require, owned_artifacts, sha256
 from install_alpine_native import load_package
-from install_busybox_provider import load_packages
 from verify_alpine_external_sources import unique
 
 
@@ -46,139 +45,65 @@ def checked_file(
     return digest
 
 
-def retain(
-    native: Path,
-    busybox: Path,
-    architecture: str,
-    output: Path,
-    *,
-    busybox_source_root: Path | None = None,
-) -> dict:
+def retain(native: Path, architecture: str, output: Path) -> dict:
     _require(
         architecture in {"amd64", "arm64"},
         "reviewed owned evidence architecture required",
     )
-    for directory in [native, busybox, output.parent]:
+    for directory in [native, output.parent]:
         canonical_directory(directory)
     _require(
         not output.exists() and not output.is_symlink(),
         "owned evidence output must be fresh",
     )
-    source = busybox / "sources" if busybox_source_root is None else busybox_source_root
-    canonical_directory(source)
-    metadata = {
-        "native/package-output.json": native / "package-output.json",
-        "busybox/build-output.json": busybox / "build-output.json",
-        "busybox/check-output.json": busybox / "check-output.json",
-        "busybox/check.log": busybox / "check.log",
-    }
-    metadata_hashes = {
-        name: checked_file(path, maximum=32 * 1024**2)
-        for name, path in metadata.items()
-    }
+    receipt = native / "package-output.json"
+    receipt_hash = checked_file(receipt, maximum=32 * 1024**2)
     try:
-        decoded = {
-            name: json.loads(path.read_text(), object_pairs_hook=unique)
-            for name, path in metadata.items()
-            if name.endswith(".json")
-        }
+        decoded = json.loads(receipt.read_text(), object_pairs_hook=unique)
     except (ValueError, RecursionError) as exc:
         raise BuildError("invalid or ambiguous owned public evidence receipt") from exc
-    _require(
-        all(isinstance(record, dict) for record in decoded.values()),
-        "owned evidence JSON objects required",
-    )
-    # Reuse ALL existing BusyBox source/static/check validators, without a second
-    # source tree. Neither loader alone authenticates copied package signatures.
+    _require(isinstance(decoded, dict), "owned evidence JSON objects required")
     native_record = load_package(native, architecture)
-    busybox_record = load_packages(
-        busybox, architecture, source / "owned-recipe/manifest.json", source_root=source
-    )
     _require(
-        decoded["native/package-output.json"] == native_record
-        and decoded["busybox/build-output.json"] == busybox_record,
+        decoded == native_record,
         "original raw owned evidence receipt changed during validation",
     )
     _require(
-        native_record["architecture"] == busybox_record["architecture"] == architecture,
+        native_record["architecture"] == architecture,
         "owned evidence architecture differs",
     )
     _require(
-        native_record["public_key"]["file"] == "ecm-build.pub"
-        and busybox_record["public_key"]["file"] == "ecm-busybox.rsa.pub",
+        native_record["public_key"]["file"] == "ecm-build.pub",
         "reviewed owned public-key basenames required",
     )
     reviewed_package_basename(native_record)
+    key = native / native_record["public_key"]["file"]
+    checked_file(key, native_record["public_key"]["sha256"], maximum=16 * 1024)
+    # Public-only PEM envelope, not a cryptographic validity/signature claim.
+    # The exact original key is separately hash-bound and natively verified.
     _require(
-        [row["name"] for row in busybox_record["runtime_packages"]]
-        == ["busybox", "busybox-binsh", "ssl_client"],
-        "all three reviewed BusyBox packages required",
-    )
-    selected = []
-    for directory, prefix, record in [
-        (native, "native", native_record),
-        (busybox, "busybox", busybox_record),
-    ]:
-        key = directory / record["public_key"]["file"]
-        checked_file(key, record["public_key"]["sha256"], maximum=16 * 1024)
-        # Public-only PEM envelope, not a cryptographic validity/signature claim.
-        # Exact original keys are separately hash-bound and natively verified.
-        _require(
-            re.fullmatch(
-                rb"-----BEGIN PUBLIC KEY-----\n(?:[A-Za-z0-9+/=]+\n)+-----END PUBLIC KEY-----\n",
-                key.read_bytes(),
-            )
-            is not None,
-            "only original public-key PEM evidence may be delivered",
+        re.fullmatch(
+            rb"-----BEGIN PUBLIC KEY-----\n(?:[A-Za-z0-9+/=]+\n)+-----END PUBLIC KEY-----\n",
+            key.read_bytes(),
         )
-        selected.append((key, prefix + "/" + key.name, record["public_key"]["sha256"]))
-    selected += [
-        (
-            native / "package-output.json",
-            "native/package-output.json",
-            metadata_hashes["native/package-output.json"],
-        ),
+        is not None,
+        "only original public-key PEM evidence may be delivered",
+    )
+    selected = [
+        (key, "native/" + key.name, native_record["public_key"]["sha256"]),
+        (receipt, "native/package-output.json", receipt_hash),
         (
             native / native_record["package"]["file"],
             "native/" + native_record["package"]["file"],
             native_record["package"]["sha256"],
         ),
-        (
-            busybox / "build-output.json",
-            "busybox/build-output.json",
-            metadata_hashes["busybox/build-output.json"],
-        ),
-        (
-            busybox / "check-output.json",
-            "busybox/check-output.json",
-            metadata_hashes["busybox/check-output.json"],
-        ),
-        (
-            busybox / "check.log",
-            "busybox/check.log",
-            metadata_hashes["busybox/check.log"],
-        ),
         (Path(__file__).resolve(), "recipe/retain_alpine_owned_evidence.py", None),
     ]
-    for row in busybox_record["runtime_packages"]:
-        _require(
-            row["file"]
-            == row["name"] + "-" + busybox_record["package_version"] + ".apk"
-            and Path(row["file"]).name == row["file"],
-            "reviewed BusyBox evidence basename required",
-        )
-        selected.append(
-            (
-                busybox / "runtime-packages" / row["file"],
-                "busybox/runtime-packages/" + row["file"],
-                row["sha256"],
-            )
-        )
     bound = [
         (path, name, checked_file(path, expected)) for path, name, expected in selected
     ]
     _require(
-        len(bound) == 11 and len({name for _, name, _ in bound}) == 11,
+        len(bound) == 4 and len({name for _, name, _ in bound}) == 4,
         "complete unique owned evidence selection required",
     )
     output.mkdir(mode=0o755)
@@ -192,12 +117,12 @@ def retain(
         "schema_version": 1,
         "status": "SELECTED_ORIGINAL_OWNED_APK_EVIDENCE_COPIED_ONLY",
         "architecture": architecture,
-        "selected_packages": 4,
+        "selected_packages": 1,
         "files": owned_artifacts(output),
         "helper_sha256": sha256(Path(__file__)),
         "signature_verification_required": True,
         "full_runtime_source_acceptance": False,
-        "scope": "Original four signed APK archives, raw native/BusyBox receipts, separate original-basename public keys, BusyBox original check receipt/log and trusted copier source. No separate source-tree duplicate, private key or runtime trust/repository change. Public-only evidence transport, not cryptographic authentication, reproduced builds/tests, historical compiler linkage or complete source/advisory/MCP acceptance; independent native signature/DB/live/source composition remains required.",
+        "scope": "Original signed ecm-owned-native APK archive, its raw receipt, the original-basename public key and trusted copier source. BusyBox is Alpine's signed package since bead enhancedchannelmanager-zazmk.1 and has no owned evidence. No private key or runtime trust/repository change. Public-only evidence transport, not cryptographic authentication, reproduced builds/tests, historical compiler linkage or complete source/advisory/MCP acceptance; independent native signature/DB/live/source composition remains required.",
     }
     with (output / "index.json").open("x") as stream:
         stream.write(json.dumps(result, sort_keys=True, indent=2) + "\n")
@@ -208,17 +133,11 @@ def retain(
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--native-packages", type=Path, required=True)
-    parser.add_argument("--busybox-packages", type=Path, required=True)
     parser.add_argument("--arch", choices=("amd64", "arm64"), required=True)
     parser.add_argument("--output-dir", type=Path, required=True)
     options = parser.parse_args()
     try:
-        result = retain(
-            options.native_packages,
-            options.busybox_packages,
-            options.arch,
-            options.output_dir,
-        )
+        result = retain(options.native_packages, options.arch, options.output_dir)
     except (BuildError, OSError, ValueError, KeyError, TypeError) as exc:
         parser.exit(1, "owned public evidence delivery failed: " + str(exc) + "\n")
     print(json.dumps(result, sort_keys=True))

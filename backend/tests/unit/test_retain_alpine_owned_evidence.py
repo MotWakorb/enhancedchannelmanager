@@ -1,7 +1,7 @@
 """Public-evidence copying unit boundary; real signed packages checked separately.
 
-Recorded native/BusyBox receipt shapes, tiny unsigned transport stand-ins. The
-BusyBox source/check validator is stubbed here, not claimed as authentication.
+Recorded native receipt shapes, tiny unsigned transport stand-ins. BusyBox is
+Alpine's signed package since bead zazmk.1 and has no owned evidence.
 """
 
 import gzip
@@ -29,96 +29,49 @@ def copier(monkeypatch):
 
 
 @pytest.fixture(params=["amd64", "arm64"])
-def subject(tmp_path, request, copier, monkeypatch):
+def subject(tmp_path, request, copier):
     arch = request.param
     native = tmp_path / "native-input"
-    busy = tmp_path / "busybox-input"
     native.mkdir()
-    (busy / "runtime-packages").mkdir(parents=True)
     fixtures = ROOT / "backend/tests/fixtures/alpine"
     receipt = json.loads(
         gzip.decompress((fixtures / f"owned-components-{arch}.json.gz").read_bytes())
     )["package_receipt"]
-    busy_receipt = json.loads(
-        gzip.decompress((fixtures / f"owned-busybox-{arch}.json.gz").read_bytes())
-    )["build_receipt"]
-    for directory, record, packages in [
-        (native, receipt, [receipt["package"]]),
-        (busy, busy_receipt, busy_receipt["runtime_packages"]),
-    ]:
-        (directory / record["public_key"]["file"]).write_bytes(PUBLIC)
-        record["public_key"]["sha256"] = hashlib.sha256(PUBLIC).hexdigest()
-        for package in packages:
-            data = (
-                "unsigned transport stand-in: " + package.get("name", "native")
-            ).encode()
-            package["sha256"] = hashlib.sha256(data).hexdigest()
-            path = (
-                directory
-                / ("runtime-packages" if directory == busy else "")
-                / package["file"]
-            )
-            path.write_bytes(data)
-        (directory / "private.pem").write_bytes(b"DO NOT DELIVER PRIVATE KEY")
+    (native / receipt["public_key"]["file"]).write_bytes(PUBLIC)
+    receipt["public_key"]["sha256"] = hashlib.sha256(PUBLIC).hexdigest()
+    data = b"unsigned transport stand-in: native"
+    receipt["package"]["sha256"] = hashlib.sha256(data).hexdigest()
+    (native / receipt["package"]["file"]).write_bytes(data)
+    (native / "private.pem").write_bytes(b"DO NOT DELIVER PRIVATE KEY")
     (native / "package-output.json").write_text(json.dumps(receipt))
-    (busy / "build-output.json").write_text(json.dumps(busy_receipt))
-    (busy / "check-output.json").write_text('{"unit_transport_fixture":true}\n')
-    (busy / "check.log").write_bytes(b"unsigned unit check log stand-in\n")
-    source = busy / "sources"
-    (source / "owned-recipe").mkdir(parents=True)
-    (source / "owned-recipe/manifest.json").write_bytes(
-        (ROOT / "docker/alpine-busybox/manifest.json").read_bytes()
-    )
-    calls = []
-
-    def load(directory, selected_arch, manifest, *, source_root=None):
-        assert directory == busy and selected_arch == arch
-        assert (
-            manifest.read_bytes()
-            == (ROOT / "docker/alpine-busybox/manifest.json").read_bytes()
-        )
-        calls.append((manifest, source_root))
-        return json.loads((busy / "build-output.json").read_text())
-
-    monkeypatch.setattr(copier, "load_packages", load)
-    return native, busy, arch, source, tmp_path / "delivered", calls
+    return native, arch, tmp_path / "delivered"
 
 
 def test_closed_public_evidence_namespace_keeps_original_bytes_and_no_private_inputs(
     copier, subject
 ):
-    native, busy, arch, _source, out, calls = subject
-    result = copier.retain(native, busy, arch, out)
-    assert len(calls) == 1
+    native, arch, out = subject
+    result = copier.retain(native, arch, out)
     assert result["status"] == "SELECTED_ORIGINAL_OWNED_APK_EVIDENCE_COPIED_ONLY"
     assert result["architecture"] == arch
     assert result["signature_verification_required"] is True
     assert result["full_runtime_source_acceptance"] is False
-    assert result["selected_packages"] == 4
-    assert len(result["files"]) == 11  # Ten original inputs and the copier source.
+    assert result["selected_packages"] == 1
+    assert len(result["files"]) == 4  # Three original inputs and the copier source.
     assert json.loads((out / "index.json").read_text()) == result
     expected = {"index.json", "recipe/retain_alpine_owned_evidence.py"}
-    for directory, prefix in [(native, "native"), (busy, "busybox")]:
-        for path in directory.rglob("*"):
-            name = path.relative_to(directory).as_posix()
-            if (
-                not path.is_file()
-                or name == "private.pem"
-                or name.startswith("sources/")
-            ):
-                continue
-            target = out / prefix / name
-            assert target.read_bytes() == path.read_bytes()
-            expected.add(prefix + "/" + name)
+    for path in native.iterdir():
+        if path.name == "private.pem":
+            continue
+        assert (out / "native" / path.name).read_bytes() == path.read_bytes()
+        expected.add("native/" + path.name)
     assert {
         path.relative_to(out).as_posix() for path in out.rglob("*") if path.is_file()
     } == expected
-    assert (
-        not (out / "native/private.pem").exists()
-        and not (out / "busybox/sources").exists()
-    )
+    assert not (out / "native/private.pem").exists()
+    # Bead zazmk.1: no owned BusyBox evidence is delivered any more.
+    assert not (out / "busybox").exists()
     assert {p.name for p in (out / "native").glob("*.pub")} == {"ecm-build.pub"}
-    assert {p.name for p in (out / "busybox").glob("*.pub")} == {"ecm-busybox.rsa.pub"}
 
 
 def test_every_delivered_evidence_file_has_the_exact_recorded_mode_under_any_umask(
@@ -126,26 +79,15 @@ def test_every_delivered_evidence_file_has_the_exact_recorded_mode_under_any_uma
 ):
     """The owned-evidence reader requires exactly 0644 for every delivered file,
     index.json included; the copier must set it rather than inherit the umask."""
-    native, busy, arch, _source, out, _calls = subject
-    copier.retain(native, busy, arch, out)
+    native, arch, out = subject
+    copier.retain(native, arch, out)
     modes = {
         path.relative_to(out).as_posix(): stat.S_IMODE(path.stat().st_mode)
         for path in out.rglob("*")
         if path.is_file()
     }
-    assert len(modes) == 12  # eleven selected files plus index.json
+    assert len(modes) == 5  # four selected files plus index.json
     assert {name: mode for name, mode in modes.items() if mode != 0o644} == {}
-
-
-def test_separate_original_busybox_source_root_reuses_all_existing_validation(
-    copier, subject
-):
-    native, busy, arch, source, out, calls = subject
-    separate = busy.parent / "separate-sources"
-    source.rename(separate)
-    copier.retain(native, busy, arch, out, busybox_source_root=separate)
-    assert calls == [(separate / "owned-recipe/manifest.json", separate)]
-    assert not (out / "busybox/sources").exists()
 
 
 def test_current_producer_filename_crosses_retainer_and_namespace_reader(
@@ -155,7 +97,7 @@ def test_current_producer_filename_crosses_retainer_and_namespace_reader(
     import package_alpine_native as packager
     import verify_alpine_owned_sources as reader
 
-    native, busy, arch, _source, out, _calls = subject
+    native, arch, out = subject
     path = native / "package-output.json"
     record = json.loads(path.read_text())
     old_name = record["package"]["file"]
@@ -170,7 +112,7 @@ def test_current_producer_filename_crosses_retainer_and_namespace_reader(
     root = out / "runtime-root"
     delivered = root / reader.NAMESPACE
     delivered.parent.mkdir(parents=True)
-    copier.retain(native, busy, arch, delivered)
+    copier.retain(native, arch, delivered)
     result = reader.read_namespace(root, arch)
     assert result["native"] == record
     assert (delivered / "native" / record["package"]["file"]).read_bytes() == (
@@ -188,7 +130,7 @@ def test_current_producer_filename_crosses_retainer_and_namespace_reader(
     with pytest.raises(
         (copier.BuildError, ValueError), match="package.*(basename|identity|version)"
     ):
-        copier.retain(native, busy, arch, out / "invalid-copy")
+        copier.retain(native, arch, out / "invalid-copy")
 
 
 @pytest.mark.parametrize(
@@ -209,7 +151,7 @@ def test_current_producer_filename_crosses_retainer_and_namespace_reader(
 def test_public_evidence_delivery_fails_closed_without_overwriting_originals(
     copier, subject, tmp_path, monkeypatch, defect
 ):
-    native, busy, arch, _source, out, _ = subject
+    native, arch, out = subject
     original = (native / "package-output.json").read_bytes()
     if defect == "existing-output":
         out.mkdir()
@@ -251,23 +193,7 @@ def test_public_evidence_delivery_fails_closed_without_overwriting_originals(
             copier.shutil, "copyfile", lambda src, dst: dst.write_bytes(b"corrupt copy")
         )
     with pytest.raises(copier.BuildError):
-        copier.retain(native, busy, arch, out)
+        copier.retain(native, arch, out)
     assert not (out / "index.json").exists()
     if defect == "existing-output":
         assert (out / "operator-file").read_bytes() == b"keep"
-
-
-def test_busybox_original_source_and_check_validation_is_mandatory(
-    copier, subject, monkeypatch
-):
-    native, busy, arch, _source, out, _ = subject
-    monkeypatch.setattr(
-        copier,
-        "load_packages",
-        lambda *args, **kwargs: (_ for _ in ()).throw(
-            copier.BuildError("source/check rejected")
-        ),
-    )
-    with pytest.raises(copier.BuildError, match="source/check rejected"):
-        copier.retain(native, busy, arch, out)
-    assert not out.exists()

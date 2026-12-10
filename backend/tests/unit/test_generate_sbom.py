@@ -1193,7 +1193,7 @@ def test_current_native_recovery_contract_validates(sbom):
     ("COPY --from=gnu-sources / /usr/share/ecm/sources/wheel-gnu/\n", ""),
     ("python:3.12-alpine3.24@sha256:", "python:3.12-alpine@sha256:"),
     ("install_alpine_native.py", "echo install_alpine_native.py"),
-    ("build_busybox_provider.py check", "build_busybox_provider.py skipped-check"),
+    ("'busybox>=1.37.0-r32' busybox-binsh", "busybox busybox-binsh"),
 ])
 def test_recovery_does_not_relax_exact_native_docker_contract(sbom, before, after):
     original = (ROOT / "Dockerfile").read_text()

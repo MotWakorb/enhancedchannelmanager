@@ -27,8 +27,11 @@ def gate(monkeypatch):
     return module
 
 
-@pytest.fixture
-def subject(gate, monkeypatch, tmp_path):
+OWNED_BUSYBOX = ("busybox", "busybox-binsh", "ssl_client")
+OWNED_BUSYBOX_VERSION = "1.37.0_p20261109-r0"
+
+
+def recorded_capture():
     bundle = json.loads(
         gzip.decompress(
             (
@@ -37,19 +40,50 @@ def subject(gate, monkeypatch, tmp_path):
             ).read_bytes()
         )
     )
-    capture = json.loads(
+    return json.loads(
         next(
             row["original_utf8"]
             for row in bundle["records"]
             if row["path"] == "native-amd64/runtime-inventory.json"
         )
     )
+
+
+def as_alpine_busybox(capture):
+    """Project the recorded image onto Alpine's signed BusyBox (bead zazmk.1).
+
+    The recorded 20261110 image carried ECM's owned BusyBox build, whose
+    installed records have no aports commit, so it stayed an unresolved owned
+    source subject. Alpine's packages carry the commit and join the external
+    APK source delivery like every other packaged APK.
+    """
+    capture = copy.deepcopy(capture)
+    blocks = capture["installed_database"].strip("\n").split("\n\n")
+    for index, block in enumerate(blocks):
+        lines = block.split("\n")
+        if next(line for line in lines if line.startswith("P:"))[2:] in OWNED_BUSYBOX:
+            lines = [line.replace(OWNED_BUSYBOX_VERSION, "1.37.0-r32") for line in lines]
+            lines.insert(
+                next(i for i, line in enumerate(lines) if line.startswith("t:")) + 1,
+                "c:" + "1" * 40,
+            )
+            blocks[index] = "\n".join(lines)
+    capture["installed_database"] = "\n\n".join(blocks) + "\n\n"
+    for row in capture["packages"]:
+        if row["name"] in OWNED_BUSYBOX:
+            row["version"] = "1.37.0-r32"
+    return capture
+
+
+@pytest.fixture
+def subject(gate, monkeypatch, tmp_path):
+    capture = as_alpine_busybox(recorded_capture())
     calls = []
     plan = gate.source_plan(capture, "x86_64")
     external = {
         "status": "EXTERNAL_APK_SOURCE_DELIVERY_ONLY",
         "package_set_sha256": plan["package_set_sha256"],
-        "external_packages": 117,
+        "external_packages": 120,
         "unresolved_owned_packages": plan["unresolved_packages"],
         "full_runtime_source_acceptance": False,
     }
@@ -87,12 +121,7 @@ def test_all_existing_source_consumers_are_required_not_rpm_or_advisory_clearanc
         "verify_rust",
     ]
     assert result["installed_packages"] == 122
-    assert result["owned_packages_verified"] == [
-        "busybox",
-        "busybox-binsh",
-        "ecm-owned-native",
-        "ssl_client",
-    ]
+    assert result["owned_packages_verified"] == ["ecm-owned-native"]
     assert result["full_runtime_source_acceptance"] is False
     assert result["full_runtime_advisory_acceptance"] is False
     assert set(result["consumers"]) == {
@@ -184,3 +213,34 @@ def test_native_entrypoint_dispatches_alpine_without_requesting_an_rpm_index(
 
     monkeypatch.setattr(module, "_rpm_sources", forbidden)
     assert module.native_source_and_artifact_integrity(tmp_path) == expected
+
+
+def test_recorded_owned_busybox_image_is_refused_by_the_source_gate(gate, monkeypatch):
+    """Bead zazmk.1: only ecm-owned-native may remain an owned source subject.
+
+    The real 20261110 image carried ECM's owned BusyBox. Even when every
+    consumer is stubbed to agree with it, the composition refuses it.
+    """
+    capture = recorded_capture()
+    plan = gate.source_plan(capture, "x86_64")
+    assert {row["name"] for row in plan["unresolved_packages"]} == {
+        "ecm-owned-native",
+        *OWNED_BUSYBOX,
+    }
+    for name, result in [
+        (
+            "verify_external",
+            {
+                "package_set_sha256": plan["package_set_sha256"],
+                "external_packages": 117,
+                "unresolved_owned_packages": plan["unresolved_packages"],
+            },
+        ),
+        ("verify_owned", {"source_plan": plan}),
+        ("verify_python_base", {}),
+        ("verify_wheels", {}),
+        ("verify_rust", {}),
+    ]:
+        monkeypatch.setattr(gate, name, lambda *args, result=result: result)
+    with pytest.raises(gate.InputError, match="same complete subject"):
+        gate.verify(Path("/nonexistent-unit-root"), capture, "amd64")

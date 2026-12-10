@@ -11,7 +11,10 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[3]
-ASSETS = ROOT / "docker/alpine-busybox"
+# Real signed stable-feed inputs (x86_64 APKINDEX, busybox-binsh/ssl_client
+# 1.37.0-r31, skalibs) recorded by the retired owned BusyBox recipe (bead
+# zazmk.1), kept as fixtures for the generic APK/source verifiers.
+ASSETS = ROOT / "backend/tests/fixtures/alpine/busybox-r31-feed"
 
 
 @pytest.fixture

@@ -11,9 +11,10 @@ Stable Alpine/APK reports require an exact live query/database inventory bound
 to the same immutable image; historical openSUSE/RPM reports retain their own
 contract. Official-base CPython source/live bindings remain a separate
 runtime-gate condition, never inferred from an OS scan or owned pseudo-version.
-libxml2 (bead m8m42) and FFmpeg (bead fvbx4) are Alpine's signed packages and
-are held to vendor-fixed floors here; the runtime gate separately binds their
-installed files. Accepting this report alone never authorizes publication.
+libxml2 (bead m8m42), FFmpeg (bead fvbx4) and BusyBox (bead zazmk.1) are
+Alpine's signed packages and are held to vendor floors here; the runtime gate
+separately binds their installed files. Accepting this report alone never
+authorizes publication.
 """
 
 from __future__ import annotations
@@ -128,6 +129,26 @@ ALPINE_FFMPEG_PACKAGES = (
     "ffmpeg-libswresample",
     "ffmpeg-libswscale",
 )
+
+# BusyBox is Alpine's signed package since bead enhancedchannelmanager-zazmk.1.
+# busybox, busybox-binsh and ssl_client must be one plain Alpine release at or
+# above 1.37.0-r32. The retired owned build, 1.37.0_p20261109-r0, does not match
+# the plain release form, so it cannot pass as newer. CVE-2025-60876 is
+# vendor-unfixed in every Alpine release and tracked, not waived.
+ALPINE_BUSYBOX_FLOOR = ((1, 37, 0), 32)
+ALPINE_BUSYBOX_PACKAGES = ("busybox", "busybox-binsh", "ssl_client")
+
+
+def alpine_busybox_current(installed: dict) -> bool:
+    versions = {installed.get(name) for name in ALPINE_BUSYBOX_PACKAGES}
+    if len(versions) != 1:
+        return False
+    match = re.fullmatch(r"(\d+(?:\.\d+)+)-r(\d+)", str(versions.pop()))
+    return (
+        match is not None
+        and (tuple(map(int, match[1].split("."))), int(match[2]))
+        >= ALPINE_BUSYBOX_FLOOR
+    )
 
 
 # Nothing in the image needs librsvg since FFmpeg became Alpine's package, so
@@ -390,6 +411,10 @@ def check_report(
             if not alpine_ffmpeg_current(installed):
                 failures.append(
                     "missing/outdated vendor Alpine ffmpeg 8.1.4-r0 package set"
+                )
+            if not alpine_busybox_current(installed):
+                failures.append(
+                    "missing/outdated vendor Alpine busybox 1.37.0-r32 package set"
                 )
             if librsvg_present(names, capture):
                 failures.append(

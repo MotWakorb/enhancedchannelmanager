@@ -31,13 +31,19 @@ def consumer(monkeypatch):
 
 @pytest.fixture(params=["amd64", "arm64"])
 def capsule(consumer, tmp_path, request):
-    """Unsigned stand-ins test copying/hash/namespace only, not APK authentication."""
+    """Unsigned stand-ins test copying/hash/namespace only, not APK authentication.
+
+    The recorded index predates bead zazmk.1 and also listed owned BusyBox
+    evidence; BusyBox is now Alpine's package, so only native rows remain.
+    """
     arch = request.param
     index = recorded(f"owned-public-evidence-index-{arch}.json.gz")
     native = recorded(f"owned-components-{arch}.json.gz")["package_receipt"]
-    busy = recorded(f"owned-busybox-{arch}.json.gz")["build_receipt"]
+    index["selected_packages"] = 1
     proof = tmp_path / "usr/share/ecm/provenance/owned-signatures"
     for row in index["files"]:
+        if row["path"].startswith("busybox/"):
+            continue
         path = proof / row["path"]
         path.parent.mkdir(parents=True, exist_ok=True)
         data = ("unsigned transport unit fixture: " + row["path"]).encode()
@@ -47,23 +53,13 @@ def capsule(consumer, tmp_path, request):
             data = (ROOT / "scripts/retain_alpine_owned_evidence.py").read_bytes()
         path.write_bytes(data)
         path.chmod(0o644)
-    for directory, record, packages in [
-        (proof / "native", native, [native["package"]]),
-        (proof / "busybox", busy, busy["runtime_packages"]),
-    ]:
-        record["public_key"]["sha256"] = hashlib.sha256(
-            (directory / record["public_key"]["file"]).read_bytes()
-        ).hexdigest()
-        for package in packages:
-            path = (
-                directory
-                / ("runtime-packages" if directory.name == "busybox" else "")
-                / package["file"]
-            )
-            package["sha256"] = hashlib.sha256(path.read_bytes()).hexdigest()
+    native["public_key"]["sha256"] = hashlib.sha256(
+        (proof / "native" / native["public_key"]["file"]).read_bytes()
+    ).hexdigest()
+    native["package"]["sha256"] = hashlib.sha256(
+        (proof / "native" / native["package"]["file"]).read_bytes()
+    ).hexdigest()
     (proof / "native/package-output.json").write_text(json.dumps(native))
-    (proof / "busybox/build-output.json").write_text(json.dumps(busy))
-    (proof / "busybox/check-output.json").write_text('{"unit_only":true}\n')
     index["helper_sha256"] = hashlib.sha256(
         (ROOT / "scripts/retain_alpine_owned_evidence.py").read_bytes()
     ).hexdigest()
@@ -82,8 +78,9 @@ def test_real_producer_index_shape_is_a_closed_namespace_not_signature_clearance
     root, arch, _proof, index = capsule
     result = consumer.read_namespace(root, arch)
     assert result["index"] == index
-    assert len(index["files"]) == 11
-    assert result["native"]["architecture"] == result["busybox"]["architecture"] == arch
+    assert len(index["files"]) == 4
+    assert result["native"]["architecture"] == arch
+    assert "busybox" not in result
     assert result["index"]["signature_verification_required"] is True
     assert result["index"]["full_runtime_source_acceptance"] is False
 
@@ -111,6 +108,7 @@ def test_real_producer_index_shape_is_a_closed_namespace_not_signature_clearance
         "resealed-file-mode",
         "resealed-helper",
         "resealed-private-key",
+        "owned-busybox-evidence",
     ],
 )
 def test_closed_namespace_rejects_forged_or_incomplete_evidence(
@@ -174,6 +172,17 @@ def test_closed_namespace_rejects_forged_or_incomplete_evidence(
         (proof / "native").symlink_to(outside, target_is_directory=True)
     elif mutation == "extra-directory":
         (proof / "unselected").mkdir()
+    elif mutation == "owned-busybox-evidence":
+        # Bead zazmk.1: a returning owned BusyBox namespace is refused even
+        # when the index is resealed over it.
+        (proof / "busybox").mkdir()
+        (proof / "busybox/build-output.json").write_text("{}")
+        (proof / "busybox/build-output.json").chmod(0o644)
+        index["files"] = [
+            row
+            for row in consumer.owned_artifacts(proof)
+            if row["path"] != "index.json"
+        ]
     elif mutation == "duplicate-json":
         (proof / "index.json").write_text(
             '{"schema_version":1,' + json.dumps(index)[1:]
@@ -208,12 +217,7 @@ def test_recorded_live_query_and_full_database_match_with_one_exact_virtual_pack
 ):
     capture = recorded("owned-runtime-base-amd64-inventory.json.gz")
     result = consumer.owned_records(capture, "x86_64")
-    assert set(result["blocks"]) == {
-        "ecm-owned-native",
-        "busybox",
-        "busybox-binsh",
-        "ssl_client",
-    }
+    assert set(result["blocks"]) == {"ecm-owned-native"}
     assert len(capture["packages"]) == 122
     assert [row["name"] for row in result["plan"]["virtual_packages"]] == [
         ".python-rundeps"
@@ -222,64 +226,28 @@ def test_recorded_live_query_and_full_database_match_with_one_exact_virtual_pack
 
 
 @pytest.mark.parametrize(
-    "mutation", ["missing-owned", "extra-busybox-origin", "query-mismatch"]
+    "mutation", ["missing-owned", "extra-owned-origin", "query-mismatch"]
 )
 def test_live_owned_cohort_is_exact_not_a_name_prefix_or_missing_origin_exemption(
     consumer, mutation
 ):
     capture = recorded("owned-runtime-base-amd64-inventory.json.gz")
     blocks = capture["installed_database"].strip("\n").split("\n\n")
-    block = next(b for b in blocks if "\nP:busybox-binsh\n" in "\n" + b + "\n")
-    row = next(row for row in capture["packages"] if row["name"] == "busybox-binsh")
+    block = next(b for b in blocks if "\nP:ecm-owned-native\n" in "\n" + b + "\n")
+    row = next(row for row in capture["packages"] if row["name"] == "ecm-owned-native")
     if mutation == "missing-owned":
         blocks.remove(block)
         capture["packages"].remove(row)
-    elif mutation == "extra-busybox-origin":
-        blocks.append(block.replace("P:busybox-binsh\n", "P:busybox-extras\n", 1))
+    elif mutation == "extra-owned-origin":
+        blocks.append(block.replace("P:ecm-owned-native\n", "P:ecm-owned-extra\n", 1))
         extra = copy.deepcopy(row)
-        extra["name"] = "busybox-extras"
+        extra["name"] = "ecm-owned-extra"
         capture["packages"].append(extra)
     else:
         row["version"] = "changed"
     capture["installed_database"] = "\n\n".join(blocks) + "\n\n"
     with pytest.raises(consumer.InputError):
         consumer.owned_records(capture, "x86_64")
-
-
-def test_busybox_absolute_link_referent_hash_comes_from_signed_regular_metadata(
-    consumer,
-):
-    receipt = recorded("owned-busybox-amd64.json.gz")["build_receipt"]
-    artifacts = consumer.busybox_live_artifacts(receipt)
-    regular = next(row for row in artifacts["busybox"] if row["path"] == "bin/busybox")
-    link = artifacts["busybox-binsh"]
-    assert len(link) == 1 and link[0]["target"] == "/bin/busybox"
-    assert link[0]["target_sha256"] == regular["sha256"]
-    assert all(
-        row["type"] != "directory" for rows in artifacts.values() for row in rows
-    )
-
-
-@pytest.mark.parametrize(
-    "mutation", ["missing-referent", "changed-link", "relative-link"]
-)
-def test_busybox_link_referent_cannot_be_invented_from_live_bytes(consumer, mutation):
-    receipt = recorded("owned-busybox-amd64.json.gz")["build_receipt"]
-    if mutation == "missing-referent":
-        receipt["runtime_packages"][0]["installed_payload"] = [
-            row
-            for row in receipt["runtime_packages"][0]["installed_payload"]
-            if row["path"] != "bin/busybox"
-        ]
-    else:
-        link = next(
-            row
-            for row in receipt["runtime_packages"][1]["installed_payload"]
-            if row["type"] == "symlink"
-        )
-        link["target"] = "/bin/other" if mutation == "changed-link" else "busybox"
-    with pytest.raises(consumer.InputError):
-        consumer.busybox_live_artifacts(receipt)
 
 
 @pytest.fixture
@@ -290,7 +258,6 @@ def composition(consumer, capsule, monkeypatch):
     """
     root, arch, proof, _index = capsule
     native = json.loads((proof / "native/package-output.json").read_text())
-    busy = json.loads((proof / "busybox/build-output.json").read_text())
     component_fixture = recorded(f"owned-components-{arch}.json.gz")
     for name, raw in component_fixture["original_component_receipts"].items():
         path = root / consumer.PROVENANCE / (name + ".json")
@@ -299,9 +266,6 @@ def composition(consumer, capsule, monkeypatch):
     repository = root / "etc/apk/repositories"
     repository.parent.mkdir(parents=True)
     repository.write_text("https://unit.invalid/stable/main\n")
-    scripts = root / "lib/apk/db/scripts.tar.gz"
-    scripts.parent.mkdir(parents=True)
-    scripts.write_bytes(b"unsigned orchestration stand-in")
     blocks = {name: "P:" + name for name in consumer.OWNED}
     plan = {
         "status": "UNAUTHENTICATED_APK_SOURCE_PLAN_ONLY",
@@ -350,30 +314,6 @@ def composition(consumer, capsule, monkeypatch):
         stage("native-sources", {"unit": "source binder stub"}),
     )
     monkeypatch.setattr(
-        consumer, "load_packages", stage("busybox-source-static-check", busy)
-    )
-    monkeypatch.setattr(
-        consumer,
-        "replay_original_sources",
-        stage("corresponding-source-replay", {"unit": "replay stub"}),
-    )
-    monkeypatch.setattr(consumer, "verify_signature", stage("busybox-signature", None))
-    monkeypatch.setattr(
-        consumer,
-        "bind_installed_record",
-        stage("busybox-db", {"unit": "DB binder stub"}),
-    )
-    monkeypatch.setattr(
-        consumer,
-        "parts",
-        lambda package: [b"unit signature", package.name.encode(), b"unit data"],
-    )
-    monkeypatch.setattr(
-        consumer,
-        "verify_control_scripts",
-        stage("installed-scripts", [{"unit": "control binder stub"}]),
-    )
-    monkeypatch.setattr(
         consumer.subprocess,
         "run",
         stage(
@@ -381,32 +321,20 @@ def composition(consumer, capsule, monkeypatch):
             SimpleNamespace(returncode=1, stdout="", stderr="UNTRUSTED signature"),
         ),
     )
-    return root, arch, busy, blocks, plan, calls
+    return root, arch, blocks, plan, calls
 
 
 def test_composition_requires_every_binder_and_preserves_unresolved_source_plan(
     consumer, composition
 ):
-    root, arch, busy, blocks, plan, calls = composition
+    root, arch, blocks, plan, calls = composition
     result = consumer.verify(root, {}, arch)
     names = [name for name, _, _ in calls]
     assert names.count("native-signature") == 1
-    assert names.count("busybox-signature") == names.count("busybox-db") == 3
-    assert names.count("live") == 4 and names.count("default-trust-denial") == 4
+    assert names.count("live") == 1 and names.count("default-trust-denial") == 1
     assert all(
         names.count(name) == 1
-        for name in [
-            "complete-plan",
-            "components",
-            "native-sources",
-            "busybox-source-static-check",
-            "corresponding-source-replay",
-            "installed-scripts",
-        ]
-    )
-    assert (
-        max(i for i, name in enumerate(names) if name == "busybox-db")
-        < [i for i, name in enumerate(names) if name == "live"][1]
+        for name in ["complete-plan", "components", "native-sources"]
     )
     assert (
         next(kwargs for name, _, kwargs in calls if name == "native-signature")[
@@ -414,20 +342,7 @@ def test_composition_requires_every_binder_and_preserves_unresolved_source_plan(
         ]
         == blocks["ecm-owned-native"]
     )
-    assert (
-        next(
-            kwargs for name, _, kwargs in calls if name == "corresponding-source-replay"
-        )["corresponding_plan"]
-        == root / "usr/share/ecm/provenance/busybox-source-replay/source-replay.json"
-    )
-    expected_scripts = next(
-        args[1] for name, args, _ in calls if name == "installed-scripts"
-    )
-    assert (
-        len(expected_scripts)
-        == sum(len(row["control_scripts"]) for row in busy["runtime_packages"])
-        == 3
-    )
+    assert not any("busybox" in key for key in result)
     assert result["source_plan"] == plan
     assert result["full_runtime_source_acceptance"] is False
     assert result["historical_compiler_linkage_established"] is False
@@ -440,11 +355,6 @@ def test_composition_requires_every_binder_and_preserves_unresolved_source_plan(
         "bind_live_paths",
         "verify_sources",
         "bind_components",
-        "load_packages",
-        "replay_original_sources",
-        "verify_signature",
-        "bind_installed_record",
-        "verify_control_scripts",
     ],
 )
 def test_no_partial_composition_receipt_when_any_required_binder_rejects(
@@ -482,3 +392,8 @@ def test_composition_requires_specific_default_trust_denials_and_unchanged_trust
     monkeypatch.setattr(consumer.subprocess, "run", result)
     with pytest.raises(consumer.InputError):
         consumer.verify(root, {}, arch)
+
+
+def test_owned_cohort_is_only_the_native_package_after_the_busybox_move(consumer):
+    """Bead zazmk.1: BusyBox is Alpine's signed package, not an owned subject."""
+    assert consumer.OWNED == {"ecm-owned-native": "ecm-owned-native"}

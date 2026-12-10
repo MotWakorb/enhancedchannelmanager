@@ -15,6 +15,3 @@ docker/alpine-native/patches/libjxl-notail.patch -text -diff
 docker/python-third-party/gnu-source-assets/notices/* -text -diff
 # Verbatim pinned GNU config input; never normalize its manifest-bound bytes.
 docker/python-third-party/gnu-source-assets/config.sub -text -diff
-# Literal corresponding-source proof diffs retain exact context bytes. They are
-# not build inputs; sealed original/full pre/post hashes independently bind them.
-docker/alpine-busybox/source-replay/patches/*.patch -text -diff

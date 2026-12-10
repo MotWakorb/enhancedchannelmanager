@@ -133,15 +133,10 @@ def test_full_application_candidate_uses_current_components_and_retains_real_gat
         '--build-context native-packages="$RUNNER_TEMP/alpine-evidence/packages"'
         in commands
     )
-    assert (
-        '--build-context busybox-packages="$RUNNER_TEMP/alpine-evidence/busybox"'
-        in commands
-    )
+    # BusyBox is Alpine's signed package (bead zazmk.1): no owned build/context.
+    assert "busybox" not in commands
     assert '--build-context proof-wheels="$RUNNER_TEMP/application-wheels"' in commands
-    assert (
-        "prepare_musllinux_wheels.py" in commands
-        and "prepare_busybox_cache.py" in commands
-    )
+    assert "prepare_musllinux_wheels.py" in commands
     assert (
         "scripts/native_image_gate.py" in commands
         and "--phase bootstrap" in commands

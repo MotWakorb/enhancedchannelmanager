@@ -69,6 +69,29 @@ OWNED_FFMPEG = re.compile(
     r"\.so(?:\..*)?)"
 )
 
+# BusyBox is Alpine's signed package (PO decision 2026-12-09, bead
+# enhancedchannelmanager-zazmk.1). 1.37.0-r32 is the current stable release.
+# The retired owned build was 1.37.0_p20261109-r0, which apk orders ABOVE r32,
+# so the version must be a plain Alpine release and the installed record must
+# carry the aports commit Alpine's builder stamps (the owned build had none).
+# CVE-2025-60876 (wget) is vendor-unfixed and tracked, not patched by ECM.
+BUSYBOX_FLOOR = ((1, 37, 0), 32)
+BUSYBOX_FILES = {
+    "busybox": ("/bin/busybox",),
+    "busybox-binsh": ("/bin/sh",),
+    "ssl_client": ("/usr/bin/ssl_client",),
+}
+OWNED_BUSYBOX_PATHS = (
+    "usr/share/ecm/sources/busybox",
+    "usr/share/ecm/provenance/busybox-installed.json",
+    "usr/share/ecm/provenance/busybox-runtime.json",
+    "usr/share/ecm/provenance/busybox-package.json",
+    "usr/share/ecm/provenance/busybox-signing-public-key.pub",
+    "usr/share/ecm/provenance/busybox-source-replay",
+    "usr/share/ecm/provenance/owned-signatures/busybox",
+)
+OWNED_BUSYBOX_DIRECTORIES = ("usr/local/bin", "usr/local/sbin", "etc/apk/keys")
+
 
 def sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
@@ -191,6 +214,79 @@ def ffmpeg_runtime_packages(command, root: Path = Path("/")) -> dict:
     }
 
 
+def vendor_busybox_current(version: str) -> bool:
+    match = re.fullmatch(r"(\d+(?:\.\d+)+)-r(\d+)", str(version))
+    return (
+        match is not None
+        and (tuple(map(int, match[1].split("."))), int(match[2])) >= BUSYBOX_FLOOR
+    )
+
+
+def busybox_runtime_packages(command, root: Path = Path("/")) -> dict:
+    """Require Alpine's busybox, busybox-binsh and ssl_client (bead zazmk.1)."""
+    installed = json.loads(
+        command(
+            "/sbin/apk",
+            "query",
+            "--from",
+            "installed",
+            "--format",
+            "json",
+            "--all-matches",
+            "*",
+        )
+    )
+    by_name = {row.get("name"): row for row in installed if isinstance(row, dict)}
+    for name in BUSYBOX_FILES:
+        assert name in by_name and by_name[name].get("origin") == "busybox", (
+            "missing official Alpine BusyBox package: " + name
+        )
+    versions = {by_name[name].get("version") for name in BUSYBOX_FILES}
+    assert len(versions) == 1, "BusyBox packages are not one Alpine busybox release"
+    version = versions.pop()
+    assert vendor_busybox_current(version), (
+        "Alpine busybox " + str(version) + " is below the 1.37.0-r32 floor"
+    )
+    records = {}
+    database = (root / "lib/apk/db/installed").read_text()
+    for block in database.strip("\n").split("\n\n"):
+        lines = block.split("\n")
+        name = next((line[2:] for line in lines if line.startswith("P:")), None)
+        if name in BUSYBOX_FILES:
+            records[name] = lines
+    for name in BUSYBOX_FILES:
+        lines = records.get(name, [])
+        assert "V:" + version in lines and any(
+            re.fullmatch(r"c:[0-9a-f]{40}", line) for line in lines
+        ), name + " is not an Alpine-built package (no aports commit)"
+    paths = [path for files in BUSYBOX_FILES.values() for path in files]
+    ownership = command("/sbin/apk", "info", "--who-owns", *paths).splitlines()
+    assert ownership == [
+        path + " is owned by " + name + "-" + version
+        for name, files in BUSYBOX_FILES.items()
+        for path in files
+    ], "BusyBox files are not the official Alpine package's"
+    copies = sorted(
+        {path for path in OWNED_BUSYBOX_PATHS if (root / path).exists()}
+        | {
+            str(path.relative_to(root))
+            for directory in OWNED_BUSYBOX_DIRECTORIES
+            if (root / directory).is_dir()
+            for path in (root / directory).iterdir()
+            if "busybox" in path.name
+        }
+    )
+    assert not copies, "owned BusyBox copy in the image: " + ", ".join(copies)
+    return {
+        "package": "busybox",
+        "origin": "busybox",
+        "version": version,
+        "packages": {name: by_name[name]["version"] for name in BUSYBOX_FILES},
+        "file_owners": ownership,
+        "owned_busybox_copies": copies,
+    }
+
+
 def security_runtime_packages(command, root: Path = Path("/")) -> dict:
     release = (root / "etc/alpine-release").read_text().strip()
     assert release.startswith("3.24."), "unexpected Alpine runtime branch"
@@ -251,10 +347,12 @@ def security_runtime_packages(command, root: Path = Path("/")) -> dict:
         library + " is owned by libxml2-" + by_name["libxml2"]["version"]
     ), "libxml2.so.2 is not the official Alpine package's file"
     vendor_ffmpeg = ffmpeg_runtime_packages(command, root)
+    vendor_busybox = busybox_runtime_packages(command, root)
     return {
         "distribution": "alpine",
         "release": release,
         "vendor_ffmpeg": vendor_ffmpeg,
+        "vendor_busybox": vendor_busybox,
         "owned_components": list(OWNED_COMPONENTS),
         "librsvg": "absent",
         "official_runtime_packages": {
@@ -266,5 +364,5 @@ def security_runtime_packages(command, root: Path = Path("/")) -> dict:
                 "libxml2",
             ]
         },
-        "scope": "Owned component set, librsvg absence, official package origins and file ownership only; owned live bytes, complete source and advisory gates remain separate.",
+        "scope": "Owned component set, librsvg absence, official package origins (FFmpeg, BusyBox, libxml2) and file ownership only; owned live bytes, complete source and advisory gates remain separate.",
     }

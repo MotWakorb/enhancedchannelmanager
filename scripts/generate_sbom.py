@@ -826,7 +826,16 @@ def _validate_suse_stages(stages: list[dict[str, Any]], source: str) -> None:
 # security-evidence stages are gone, and the packager drops its security
 # evidence copy and --security-dir argument. Every other stage and instruction
 # is byte-identical.
-ALPINE_GRAPH_SHA256 = "4facd1e7c8e74f1c37ad2f6972172c7d3c37f2978332fd162cc181c92938e1ef"
+# Re-pinned for bead enhancedchannelmanager-zazmk.1 (c98e0685...0414), relative
+# to 4facd1e7...e1ef: BusyBox is Alpine's signed package. The
+# busybox-input-preparer, busybox-cache, busybox-builder, busybox-evidence and
+# busybox-packages stages are removed; input-preparer no longer copies
+# docker/alpine-busybox; runtime-base adds 'busybox>=1.37.0-r32' busybox-binsh
+# ssl_client to its stable-feed apk add, drops the owned BusyBox install, probe,
+# receipt, source and signing-key copies and the --busybox-packages argument of
+# the evidence copier, and no longer copies the BusyBox source-replay plan.
+# Every other stage and instruction is byte-identical.
+ALPINE_GRAPH_SHA256 = "c98e0685af14e18720a737e20f2f16406a33835e8a7d251b73bed454ded80414"
 ALPINE_RESDET_DOCUMENT_SHA256 = "43b58514faeddd9bc81580c464a9d2097a5079fa7fca644e632b40536c66817e"
 
 
@@ -1109,11 +1118,11 @@ def _alpine_runtime_native_inputs(root: Path, sources: dict[str, str]) -> list[d
     # Alpine packages since bead fvbx4. Their source identities travel with the
     # external APK source delivery, like every other packaged APK; the
     # historical SUSE recipe in docker/native is no Alpine build input.
+    # BusyBox is Alpine's signed package since bead zazmk.1; its source
+    # identity travels with the external APK source delivery as well.
     row = _read_json(directory / "gosu.json")["gosu"]
     add("gosu", row["version"], row)
-    busybox = _read_json(root / "docker/alpine-busybox/manifest.json")
-    add("busybox", busybox["upstream_version"], busybox["source"])
-    for relative in ("docker/alpine-native", "docker/alpine-busybox", "docker/trust"):
+    for relative in ("docker/alpine-native", "docker/trust"):
         base = root / relative
         if base.is_symlink():
             raise SbomError(f"native source input must not be a symlink: {base}")
