@@ -10,7 +10,7 @@ the same way, which is what hid ``/opt/venv`` in the first place.
 The entrypoint now:
 
 - puts the image virtualenv back at the front of ``PATH`` and exports it, so
-  every later lookup (preflight, ``gosu``, the ``uvicorn`` process and the
+  every later lookup (preflight, ``su-exec``, the ``uvicorn`` process and the
   app's own ``ffprobe``/``ffmpeg`` resolution) sees it;
 - warns when ``ECM_VERSION`` disagrees with the version baked into the code
   (``APP_VERSION`` in ``routers/backup.py``, one of the version touchpoints
@@ -67,7 +67,7 @@ class TestPathIsRepaired:
         assert f"PATH=/opt/venv/bin:{BASE_PATH}" in out
 
     def test_repaired_path_is_exported_to_children(self):
-        # gosu, uvicorn and the app inherit the environment, not shell vars.
+        # su-exec, uvicorn and the app inherit the environment, not shell vars.
         rc, out = _run(
             "sh -c 'echo \"CHILD=$PATH\"'", {"PATH": BASE_PATH},
         )

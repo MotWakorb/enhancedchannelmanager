@@ -30,25 +30,6 @@ RUN python /proof/source/scripts/prepare_musllinux_gnu_sources.py --work-dir /pr
 FROM scratch AS gnu-sources
 COPY --from=gnu-input-preparer /proof/gnu-sources/ /
 
-FROM golang:1.26.12-alpine3.24@sha256:f473c015711368d851c672cbbffac9492ca04923772cac4ca142e41a1c18f183 AS gosu-builder
-# Bootstrap only from the pinned official Go base's exact stable feed files.
-# The Python policy runs immediately after its verified stable APK bootstrap.
-RUN printf '%s\n' \
-        https://dl-cdn.alpinelinux.org/alpine/v3.24/main \
-        https://dl-cdn.alpinelinux.org/alpine/v3.24/community > /tmp/expected-repositories \
-    && cmp /tmp/expected-repositories /etc/apk/repositories \
-    && grep -Eq '^3\.24\.[0-9]+$' /etc/alpine-release \
-    && apk add --no-cache python3 binutils
-COPY scripts/alpine_repository_policy.py scripts/build_native_runtime.py scripts/build_alpine_codecs.py scripts/build_alpine_gosu.py /proof/scripts/
-COPY docker/alpine-native/gosu.json docker/alpine-native/Dockerfile.gosu /proof/recipe/
-RUN python3 /proof/scripts/alpine_repository_policy.py \
-    && case "$(uname -m)" in x86_64) arch=amd64 ;; aarch64) arch=arm64 ;; *) exit 1 ;; esac \
-    && python3 /proof/scripts/build_alpine_gosu.py --manifest /proof/recipe/gosu.json \
-        --arch "$arch" --work-dir /proof/work --output-dir /proof/output
-
-FROM scratch AS gosu-evidence
-COPY --from=gosu-builder /proof/output/ /
-
 # Original resdet/KISS FFT recipe, built natively and offline on stable Alpine.
 FROM python:3.12-alpine3.24@sha256:e064671ca452259bab50e8e2c7bd896e39e9a343bb06ca25234adf6fe18d0fc7 AS resdet-builder
 COPY scripts/alpine_repository_policy.py /proof/scripts/alpine_repository_policy.py
@@ -70,11 +51,10 @@ COPY scripts/alpine_repository_policy.py /proof/scripts/alpine_repository_policy
 RUN python /proof/scripts/alpine_repository_policy.py \
     && apk upgrade --no-cache && apk add --no-cache openssl binutils
 COPY scripts/build_native_runtime.py scripts/build_alpine_*.py scripts/build_resdet.py scripts/generate_sbom.py scripts/package_alpine_native.py /proof/scripts/
-COPY --from=gosu-evidence / /proof/components/gosu/
 COPY --from=resdet-evidence / /proof/components/resdet/
 RUN --network=none case "$(uname -m)" in x86_64) arch=amd64 ;; aarch64) arch=arm64 ;; *) exit 1 ;; esac \
     && python /proof/scripts/package_alpine_native.py --arch "$arch" \
-        --gosu-dir /proof/components/gosu --resdet-dir /proof/components/resdet --work-dir /proof/work --output-dir /proof/output
+        --resdet-dir /proof/components/resdet --work-dir /proof/work --output-dir /proof/output
 
 FROM python:3.12-alpine3.24@sha256:e064671ca452259bab50e8e2c7bd896e39e9a343bb06ca25234adf6fe18d0fc7 AS installation-proof
 COPY scripts/alpine_repository_policy.py /proof/scripts/alpine_repository_policy.py
@@ -89,9 +69,7 @@ RUN apk add --no-cache 'ffmpeg>=8.1.4-r0' \
 RUN --network=none case "$(uname -m)" in x86_64) arch=amd64 ;; aarch64) arch=arm64 ;; *) exit 1 ;; esac \
     && python /proof/scripts/install_alpine_native.py --arch "$arch" \
         --packages-dir /proof/packages --evidence-file /proof/install-output.json \
-    && ffmpeg -version && ffprobe -version && resdet -V \
-    && test "$(gosu 1571:1572 /usr/bin/id -u)" = 1571 \
-    && test "$(gosu 1571:1572 /usr/bin/id -g)" = 1572
+    && ffmpeg -version && ffprobe -version && resdet -V
 COPY scripts/verify_alpine_ffmpeg.py /proof/scripts/verify_alpine_ffmpeg.py
 COPY docker/alpine-native/ffmpeg-baseline.json /proof/docker/alpine-native/ffmpeg-baseline.json
 COPY tests/native_image/runtime_checks.py tests/native_image/rare_inputs.json tests/native_image/alpine_runtime_metadata.py /proof/fixtures/
@@ -137,7 +115,7 @@ RUN --mount=type=bind,source=scripts,target=/build-scripts \
     --mount=type=bind,from=native-packages,target=/native-packages \
     python /build-scripts/alpine_repository_policy.py \
     && apk upgrade --no-cache \
-    && apk add --no-cache 'ffmpeg>=8.1.4-r0' 'busybox>=1.37.0-r32' busybox-binsh ssl_client bash coreutils shadow findutils grep sed tar gzip tzdata ca-certificates \
+    && apk add --no-cache 'ffmpeg>=8.1.4-r0' 'busybox>=1.37.0-r32' busybox-binsh ssl_client 'su-exec>=0.3-r0' bash coreutils shadow findutils grep sed tar gzip tzdata ca-certificates \
     && python -c 'import json,subprocess; from pathlib import Path; p=json.loads(Path("/native-packages/package-output.json").read_text()); subprocess.run(["/sbin/apk","add","--no-cache",*p["external_dependencies"]],check=True)'
 RUN --network=none --mount=type=bind,source=scripts,target=/build-scripts \
     --mount=type=bind,from=native-packages,target=/native-packages \
@@ -215,7 +193,11 @@ RUN --network=none mkdir -p /config /config/tls /config/uploads/logos /run/ecm \
     && chown root:root /app/entrypoint.sh \
     && chmod 0755 /app/entrypoint.sh \
     && /opt/venv/bin/python -m pip check \
-    && resdet -V && ffmpeg -version && ffprobe -version
+    && resdet -V && ffmpeg -version && ffprobe -version \
+    && test "$(su-exec 1571:1572 /usr/bin/id -u)" = 1571 \
+    && test "$(su-exec 1571:1572 /usr/bin/id -g)" = 1572 \
+    && test "$(su-exec appuser /usr/bin/id -u)" = 1000 \
+    && ! command -v gosu
 # Bead enhancedchannelmanager-f88y3.6: the shipped image carries no pip. After
 # the last pip use above, remove exactly the base's pip 25.0.1, its ensurepip
 # seed wheel and the venv's pip (rm without -f fails if any path is missing),

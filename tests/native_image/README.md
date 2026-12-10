@@ -14,7 +14,9 @@ dependencies, or inspect an existing application's configuration.
 Each container uses `--pull never --network none`. Test code is mounted read-only.
 Runtime media, TLS certificates, and AES keys are synthetic. Bootstrap uses fresh,
 uniquely named config volumes for `1000:1000` and `1571:1572`. It checks PID 1's
-actual credentials, file ownership, `/run/ecm` mode 0700, executes the configured
+actual credentials, that PID 1 is the exec'd uvicorn (no `su-exec`, shell or
+other wrapper left in its place) with no supplementary group beyond its gid,
+file ownership, `/run/ecm` mode 0700, executes the configured
 absolute-venv healthcheck, then verifies restart and recreation persistence. No
 credentials or credential digests are printed. Only this invocation's containers
 and volumes are removed. Cleanup failure also fails the gate.

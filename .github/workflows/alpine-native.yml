@@ -49,11 +49,6 @@ jobs:
           python3 scripts/verify_alpine_application_source.py --output-file "$RUNNER_TEMP/alpine-evidence/application-source.json"
           python3 scripts/prepare_alpine_native_cache.py --output-dir "$RUNNER_TEMP/alpine-inputs"
           git rev-parse HEAD > "$RUNNER_TEMP/alpine-evidence/source-commit.txt"
-      - name: Build reviewed static gosu using native Alpine Go
-        run: |
-          docker buildx build --platform linux/${{ matrix.arch }} --progress plain \
-            --file docker/alpine-native/Dockerfile.gosu \
-            --output type=local,dest="$RUNNER_TEMP/alpine-evidence/gosu" .
       - name: Build original resdet and bundled KISS FFT without network
         run: |
           docker buildx build --platform linux/${{ matrix.arch }} --progress plain \
@@ -63,7 +58,6 @@ jobs:
       - name: Sign and install the exact native APK without changing runtime trust
         run: |
           docker buildx build --platform linux/${{ matrix.arch }} --progress plain \
-            --build-context gosu-evidence="$RUNNER_TEMP/alpine-evidence/gosu" \
             --build-context resdet-evidence="$RUNNER_TEMP/alpine-evidence/resdet" \
             --file docker/alpine-native/Dockerfile.packages \
             --output type=local,dest="$RUNNER_TEMP/alpine-evidence/packages" .

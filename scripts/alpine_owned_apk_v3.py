@@ -165,8 +165,9 @@ def bind_metadata(
     )
     machine = {"amd64": "x86_64", "arm64": "aarch64"}[architecture]
     # apk omits the provides field from both records when a package declares
-    # none, as the gosu/resdet-only package does since bead zazmk.3 removed
-    # librsvg. Require it exactly when the signed receipt lists provides.
+    # none, as the owned package has since bead zazmk.3 removed librsvg (it now
+    # binds resdet only, bead zazmk.2). Require it exactly when the signed
+    # receipt lists provides.
     provided = bool(receipt.get("provides"))
     require(
         set(installed_fields)

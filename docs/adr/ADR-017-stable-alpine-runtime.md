@@ -94,7 +94,8 @@ owned build carried. Two earlier requirements are superseded for FFmpeg:
   no Alpine `speex` package is installed, and nothing else in the image needs
   it. CVE-2026-116741 therefore no longer applies to the image. librsvg was
   tracked separately in `enhancedchannelmanager-zazmk.3` and is removed by the
-  amendment below. resdet and gosu stay owned.
+  amendment below. resdet and gosu stay owned (gosu was later replaced by
+  Alpine's su-exec; see the 2026-12-10 amendment).
 - **"100% compatibility: it must work identically"** is replaced, for FFmpeg,
   by the recorded corpus in `docker/alpine-native/ffmpeg-baseline.json`. Every
   capability the owned build registered is still required, except these
@@ -146,7 +147,8 @@ not apply to the image.
   builder, recipe, smoke program, retained source-equivalence records and the
   vendored crate archive are deleted, with the `security-cache`,
   `security-builder` and `security-evidence` build stages. The signed
-  `ecm-owned-native` package now binds only gosu and resdet.
+  `ecm-owned-native` package now binds only gosu and resdet (resdet alone
+  since the 2026-12-10 su-exec amendment).
 - With librsvg go 15 Alpine packages that only it pulled in: `cairo`,
   `cairo-gobject`, `pango`, `pixman`, `libxft`, `libxrender`, `gdk-pixbuf`,
   `shared-mime-info`, `libglycin`, `glycin-svg`, `glycin-image-rs`,
@@ -212,6 +214,65 @@ packages, and fails on any owned BusyBox receipt, source tree, signing key or
 the source gates leave only `ecm-owned-native` as an owned subject. Admitting an
 owned BusyBox again needs an amendment to this ADR and a change to those
 checks.
+
+### Amendment 2026-12-10: su-exec replaces gosu
+
+Bead `enhancedchannelmanager-zazmk.2`, epic `enhancedchannelmanager-zazmk`. The
+text above stays as the record of the earlier decisions. Where it conflicts
+with this amendment, this amendment wins.
+
+ECM built gosu 1.19 itself, with a pinned `golang` builder image, the Go source
+tarball and gosu's vendored Go modules, because Alpine's `gosu-1.19-r6` embeds
+go1.26.9 and old `golang.org/x/sys` and `moby/sys/user` modules (Trivy reports a
+HIGH, CVE-2026-111943, which fails the image gate). Keeping the owned build
+meant chasing every Go standard-library advisory (beads
+`enhancedchannelmanager-udo2d`, `enhancedchannelmanager-zazmk.5`, and the
+tracking beads `enhancedchannelmanager-antg0` and
+`enhancedchannelmanager-pqo4j`). On 2026-12-10 the PO chose Alpine v3.24's
+signed `su-exec` package instead: a 13.8 KiB C program from the stable `main`
+feed with the same exec semantics, and no Go. Under PO decision #18 (no owned
+native builds where Alpine packages them) ECM keeps building resdet only.
+
+- The image installs `su-exec` `0.3-r0` or later (origin `su-exec`, MIT,
+  `/sbin/su-exec`) from the stable feed. Every privilege drop in
+  `backend/entrypoint.sh` uses it: the config write probe, the MCP projection
+  write probe, the application import probe and the final
+  `exec su-exec appuser "$ECM_UVICORN" ...`.
+- Behavior was compared on the real images, gosu in 0.18.2-0200 against
+  su-exec in the new build. Both exec in place (uvicorn is PID 1 and receives
+  `docker stop`'s SIGTERM directly), set the target uid and gid, set `HOME`
+  from the passwd entry (`/home/appuser`; `/` for an unlisted numeric uid),
+  keep the rest of the environment, accept `user` and numeric `uid:gid`, add
+  the supplementary groups `/etc/group` lists for the user, propagate the
+  command's exit status, and exit 1 for an unknown user or a missing command.
+  One difference: su-exec also lists the primary gid in the kernel's
+  supplementary group list (`Groups: 1000` in `/proc/<pid>/status`, where gosu
+  showed none). The process already has that gid, so it gains no access; `id`
+  output is identical.
+- Removed: the `gosu-builder` (golang base) and `gosu-evidence` stages, the
+  packager's gosu input, `docker/alpine-native/Dockerfile.gosu`, `gosu.json`,
+  `scripts/build_alpine_gosu.py`, its tests and the `alpine-native.yml` gosu
+  step. `ecm-owned-native` binds resdet only, so the image no longer carries
+  `/usr/local/bin/gosu`, its Go and module notices, its owned receipt, or the
+  41 MiB of delivered gosu sources (the Go source tarball and the vendored
+  modules). Nothing else in the build graph uses Go. The historical SUSE
+  recipe under `docker/native/` and its regression tests keep their gosu
+  records; they are not an Alpine build input.
+- The Go standard-library findings Trivy reported on gosu leave the image with
+  it (CVE-2026-97050 is the one 0.18.2-0200 still carried; bead `pqo4j`). The
+  Alpine `gosu-1.19-r6` findings tracked in bead `antg0` never ship.
+
+gosu must not return unreviewed. The build proves `su-exec 1571:1572` and
+`su-exec appuser` give the expected ids and that no `gosu` is on `PATH`. The
+runtime gate requires `su-exec` from origin `su-exec` at a plain Alpine release
+at or above `0.3-r0` with the aports commit Alpine's builder stamps, requires
+`/sbin/su-exec` to belong to it, and fails on any installed package or any path
+anywhere in the image whose name contains `gosu`. The scan gate requires the
+same package and floor, refuses a `gosu` package, and refuses any Go binary in
+an Alpine image (Go inventory used to be required because gosu was the only Go
+binary). The packager refuses an owned `gosu` component or artifact. Admitting
+gosu or another Go binary again needs an amendment to this ADR and a change to
+those checks.
 
 ## Why change
 

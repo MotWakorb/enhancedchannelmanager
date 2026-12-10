@@ -50,6 +50,19 @@ authorized by these implementation notes.
 > because GNU coreutils provides `date`. Sections below that describe the owned BusyBox provider are the historical
 > record.
 
+> **Update 2026-12-10 (bead `enhancedchannelmanager-zazmk.2`).** gosu is
+> replaced by Alpine's signed `su-exec` package (`0.3-r0` or later), as recorded
+> in the [ADR-017 amendment](../adr/ADR-017-stable-alpine-runtime.md). The owned
+> gosu build is removed: `Dockerfile.gosu`, `gosu.json`,
+> `scripts/build_alpine_gosu.py`, the `gosu-builder` and `gosu-evidence` stages,
+> the pinned `golang` builder image, the Go source tarball and the vendored Go
+> modules. `ecm-owned-native` binds one component, `resdet`, and the packager
+> refuses any gosu component or artifact. Go leaves the build and the image,
+> and with it the Go standard-library findings tracked in beads
+> `enhancedchannelmanager-antg0` and `enhancedchannelmanager-pqo4j`. Sections
+> below that describe the gosu build and its Go toolchain are the historical
+> record.
+
 ## Unfixed-aware advisory input decoding (not yet a complete gate)
 
 `scripts/alpine_advisories.py` decodes complete recorded official stable-branch

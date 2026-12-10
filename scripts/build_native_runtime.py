@@ -899,9 +899,10 @@ def validate_configuration(text: str, expected: list[str]) -> None:
 
 
 # The historical SUSE recipe's compiler, passed explicitly by that path only.
-# The Alpine gosu recipe passes its own reviewed go_version
-# (docker/alpine-native/gosu.json). There is deliberately no default: an
-# omitted version must raise, never fall back to an affected release.
+# The Alpine gosu recipe that passed its own go_version is gone (bead
+# enhancedchannelmanager-zazmk.2: Alpine's su-exec replaces gosu). There is
+# deliberately no default: an omitted version must raise, never fall back to
+# an affected release.
 SUSE_GO_VERSION = "1.26.10"
 
 

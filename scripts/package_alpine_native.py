@@ -8,7 +8,9 @@ FFmpeg is not an owned component: since bead enhancedchannelmanager-fvbx4 ECM
 installs Alpine's signed ``ffmpeg`` package, and the owned Codec2/TwoLAME/Shine
 and JPEG XL builds that existed only for ECM's own FFmpeg are retired. The owned
 security component (librsvg) is retired too (bead enhancedchannelmanager-zazmk.3):
-nothing in the image needs librsvg, so the package binds only gosu and resdet.
+nothing in the image needs librsvg. gosu is retired as well (bead
+enhancedchannelmanager-zazmk.2): Alpine's signed su-exec package drops
+privileges, so the package binds only resdet.
 """
 
 from __future__ import annotations
@@ -25,7 +27,6 @@ from pathlib import Path, PurePosixPath
 
 from alpine_repository_policy import validate_repositories
 from build_alpine_codecs import create_locations, validate_platform
-from build_alpine_gosu import RECIPE_SHA256 as GOSU_SHA
 from build_alpine_resdet import RECIPE_SHA256 as RESDET_SHA
 from build_native_runtime import (
     ARCHES,
@@ -38,9 +39,12 @@ from build_native_runtime import (
 )
 
 COMPONENTS = {
-    "gosu": (GOSU_SHA, "BUILT_GOSU_ONLY"),
     "resdet": (RESDET_SHA, "BUILT_RESDET_ONLY"),
 }
+# resdet (MIT AND LGPL-2.1-only) and its bundled KISS FFT (BSD-3-Clause), as
+# sbom/native-dependencies.json records them. gosu's Apache-2.0 left with gosu
+# (bead zazmk.2); the GPL entry was the retired owned FFmpeg's (bead fvbx4).
+LICENSES = ("BSD-3-Clause", "LGPL-2.1-only", "MIT")
 PACKAGE_NAME = "ecm-owned-native"
 SONAME = re.compile(r"[A-Za-z0-9_+.-]+\.so(?:\.[A-Za-z0-9_+.-]+)*")
 # FFmpeg, its libraries and the providers only ECM's own FFmpeg build needed
@@ -54,6 +58,9 @@ RETIRED_PROVIDERS = re.compile(
 # Nothing in the image needs librsvg (bead zazmk.3). No owned component may
 # ship the library, its tool or its notices again without a reviewed decision.
 RETIRED_LIBRSVG = re.compile(r"(?:lib)?rsvg[-.a-z0-9_]*")
+# Alpine's su-exec replaces gosu (bead zazmk.2). No owned component may ship
+# gosu, its notices or its vendored Go module notices again.
+RETIRED_GOSU = re.compile(r"gosu", re.IGNORECASE)
 
 
 def checked_path(value: str) -> Path:
@@ -168,6 +175,10 @@ def validate_inputs(directories: dict[str, Path], arch: str) -> dict[str, dict]:
             _require(
                 not any(RETIRED_LIBRSVG.fullmatch(part) for part in path.parts),
                 "librsvg is retired from the image (bead zazmk.3); not packaged",
+            )
+            _require(
+                not any(RETIRED_GOSU.search(part) for part in path.parts),
+                "gosu is retired from the image (bead zazmk.2); not packaged",
             )
     return records
 
@@ -301,7 +312,7 @@ def package(directories: dict[str, Path], arch: str, work: Path, output: Path) -
     helper = stage / "usr/share/ecm/sources/owned/package_alpine_native.py"
     shutil.copy2(Path(__file__), helper)
     inventory = owned_artifacts(stage)
-    licenses = sorted({"GPL-3.0-or-later", "BSD-3-Clause", "MIT", "Apache-2.0"})
+    licenses = sorted(LICENSES)
     with tempfile.TemporaryDirectory(prefix="build-only-key-", dir=work) as temporary:
         keydir = Path(temporary)
         private, public = keydir / "private.pem", output / "ecm-build.pub"

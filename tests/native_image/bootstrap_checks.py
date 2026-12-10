@@ -10,6 +10,35 @@ import urllib.request
 from pathlib import Path
 
 
+def pid1_identity(status_text, cmdline, uid, gid):
+    """PID 1 is the exec'd uvicorn with exactly uid/gid and no extra group.
+
+    The entrypoint ends in ``exec su-exec appuser uvicorn`` (bead
+    enhancedchannelmanager-zazmk.2; gosu before it). Both exec in place, so no
+    wrapper or shell may remain as PID 1, and the only supplementary group
+    allowed is the target gid itself (su-exec lists it; gosu listed none).
+    """
+    status = dict(
+        line.split(":", 1) for line in status_text.splitlines() if ":" in line
+    )
+    assert [int(value) for value in status["Uid"].split()] == [uid] * 4, (
+        "PID 1 UID mismatch"
+    )
+    assert [int(value) for value in status["Gid"].split()] == [gid] * 4, (
+        "PID 1 GID mismatch"
+    )
+    groups = [int(value) for value in status.get("Groups", "").split()]
+    assert set(groups) <= {gid}, "PID 1 has a supplementary group beyond its gid"
+    argv = [part.decode() for part in cmdline.split(b"\x00") if part]
+    assert (
+        len(argv) >= 3
+        and argv[0].startswith("/opt/venv/bin/python")
+        and argv[1] == "/opt/venv/bin/uvicorn"
+        and argv[2] == "main:app"
+    ), "PID 1 is not the exec'd uvicorn"
+    return {"pid1": "uvicorn", "groups": groups}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--uid", type=int, required=True)
@@ -19,16 +48,11 @@ def main():
     args = parser.parse_args()
     assert sys.prefix == "/opt/venv", "not running the image virtualenv"
     assert (os.getuid(), os.getgid()) == (args.uid, args.gid), "exec identity mismatch"
-    status = dict(
-        line.split(":", 1)
-        for line in Path("/proc/1/status").read_text().splitlines()
-        if ":" in line
-    )
-    assert [int(value) for value in status["Uid"].split()] == [args.uid] * 4, (
-        "PID 1 UID mismatch"
-    )
-    assert [int(value) for value in status["Gid"].split()] == [args.gid] * 4, (
-        "PID 1 GID mismatch"
+    pid1_identity(
+        Path("/proc/1/status").read_text(),
+        Path("/proc/1/cmdline").read_bytes(),
+        args.uid,
+        args.gid,
     )
     runtime = Path("/run/ecm").stat()
     assert (runtime.st_uid, runtime.st_gid, stat.S_IMODE(runtime.st_mode)) == (

@@ -542,13 +542,13 @@ with something containing spaces, globs, or extra words.
 
 ```sh
 # Good — quoted, cannot be word-split or glob-expanded by the shell
-exec gosu appuser uvicorn main:app \
+exec su-exec appuser uvicorn main:app \
     --port "${ECM_PORT}" \
     --limit-concurrency "${ECM_LIMIT_CONCURRENCY}"
 
 # Bad — unquoted expansion on an exec argv is subject to word-splitting
 # and pathname expansion before uvicorn ever sees it
-exec gosu appuser uvicorn main:app \
+exec su-exec appuser uvicorn main:app \
     --port ${ECM_PORT}
 ```
 

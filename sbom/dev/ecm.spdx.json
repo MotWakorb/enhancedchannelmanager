@@ -2,8 +2,8 @@
   "spdxVersion": "SPDX-2.3",
   "dataLicense": "CC0-1.0",
   "SPDXID": "SPDXRef-DOCUMENT",
-  "name": "ecm-0.18.2-0201",
-  "documentNamespace": "https://github.com/motwakorb/enhancedchannelmanager/sbom/v0.18.2-0201/ecm-ad0bfe39b9554ad1badcf25a23b21d0baeb6e68855d676427e689438d531da08",
+  "name": "ecm-0.18.2-0202",
+  "documentNamespace": "https://github.com/motwakorb/enhancedchannelmanager/sbom/v0.18.2-0202/ecm-4f0d8f4e85284c446478f5c269b522cb45f8be0ad3920ad6b8808898b440f4c5",
   "creationInfo": {
     "created": "2026-11-18T20:52:32Z",
     "creators": [
@@ -18,7 +18,7 @@
     {
       "SPDXID": "SPDXRef-Package-ecm",
       "name": "enhanced-channel-manager",
-      "versionInfo": "0.18.2-0201",
+      "versionInfo": "0.18.2-0202",
       "downloadLocation": "NOASSERTION",
       "filesAnalyzed": false,
       "supplier": "NOASSERTION",
@@ -26,30 +26,6 @@
       "licenseDeclared": "NOASSERTION",
       "copyrightText": "NOASSERTION",
       "primaryPackagePurpose": "CONTAINER"
-    },
-    {
-      "SPDXID": "SPDXRef-Package-native-gosu-1.19",
-      "name": "gosu",
-      "versionInfo": "1.19",
-      "downloadLocation": "https://codeload.github.com/tianon/gosu/tar.gz/6456aaa0f3c854d199d0f037f068eb97515b7513",
-      "filesAnalyzed": false,
-      "supplier": "NOASSERTION",
-      "licenseConcluded": "NOASSERTION",
-      "licenseDeclared": "NOASSERTION",
-      "copyrightText": "NOASSERTION",
-      "externalRefs": [
-        {
-          "referenceCategory": "PACKAGE-MANAGER",
-          "referenceType": "purl",
-          "referenceLocator": "pkg:generic/gosu@1.19"
-        }
-      ],
-      "checksums": [
-        {
-          "algorithm": "SHA256",
-          "checksumValue": "33d7537d588ea49458b9509bcf4554bdf5ceacc66da71e5caa1058ea3b689c3b"
-        }
-      ]
     },
     {
       "SPDXID": "SPDXRef-Package-native-kissfft-131.1.0",
@@ -6776,31 +6752,6 @@
       "comment": "Build-time only; not present in the published image."
     },
     {
-      "SPDXID": "SPDXRef-Package-oci-golang.1.26.12-alpine3.24-f473c0157113",
-      "name": "golang:1.26.12-alpine3.24",
-      "versionInfo": "sha256:f473c015711368d851c672cbbffac9492ca04923772cac4ca142e41a1c18f183",
-      "downloadLocation": "NOASSERTION",
-      "filesAnalyzed": false,
-      "supplier": "NOASSERTION",
-      "licenseConcluded": "NOASSERTION",
-      "licenseDeclared": "NOASSERTION",
-      "copyrightText": "NOASSERTION",
-      "checksums": [
-        {
-          "algorithm": "SHA256",
-          "checksumValue": "f473c015711368d851c672cbbffac9492ca04923772cac4ca142e41a1c18f183"
-        }
-      ],
-      "comment": "Intermediate build-stage base image; not published. Its own OS package set is NOT enumerated by this document, and the Dockerfile applies OS security upgrades on top of it at build time.",
-      "externalRefs": [
-        {
-          "referenceCategory": "PACKAGE-MANAGER",
-          "referenceType": "purl",
-          "referenceLocator": "pkg:oci/golang@sha256:f473c015711368d851c672cbbffac9492ca04923772cac4ca142e41a1c18f183?repository_url=docker.io%2Flibrary%2Fgolang&tag=1.26.12-alpine3.24"
-        }
-      ]
-    },
-    {
       "SPDXID": "SPDXRef-Package-oci-node.22-alpine-1314fb30ec37",
       "name": "node:22-alpine",
       "versionInfo": "sha256:1314fb30ec37592d5845e5a160d522c0e680972aa534549940b8d73bde88481a",
@@ -8450,11 +8401,6 @@
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
     {
-      "spdxElementId": "SPDXRef-Package-oci-golang.1.26.12-alpine3.24-f473c0157113",
-      "relationshipType": "BUILD_DEPENDENCY_OF",
-      "relatedSpdxElement": "SPDXRef-Package-ecm"
-    },
-    {
       "spdxElementId": "SPDXRef-Package-oci-node.22-alpine-1314fb30ec37",
       "relationshipType": "BUILD_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-ecm"
@@ -8468,11 +8414,6 @@
       "spdxElementId": "SPDXRef-Package-ecm",
       "relationshipType": "CONTAINS",
       "relatedSpdxElement": "SPDXRef-Package-native-resdet-2.4.3"
-    },
-    {
-      "spdxElementId": "SPDXRef-Package-ecm",
-      "relationshipType": "CONTAINS",
-      "relatedSpdxElement": "SPDXRef-Package-native-gosu-1.19"
     },
     {
       "spdxElementId": "SPDXRef-Package-native-resdet-2.4.3",

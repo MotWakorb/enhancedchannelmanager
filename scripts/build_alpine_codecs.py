@@ -6,9 +6,10 @@ for ECM's own FFmpeg. Policy: FFmpeg is Alpine's signed ``ffmpeg`` package
 (bead enhancedchannelmanager-fvbx4), so that build and its recipe are gone,
 the owned security-library (librsvg) builder is gone (bead
 enhancedchannelmanager-zazmk.3) and so is the owned BusyBox builder (bead
-enhancedchannelmanager-zazmk.1). The gosu and resdet builders still import the
-platform, location and patch helpers below, and still deliver this file with
-their sources, so it keeps its name.
+enhancedchannelmanager-zazmk.1), and so is the owned gosu builder (bead
+enhancedchannelmanager-zazmk.2; Alpine's su-exec replaces it). The resdet
+builder and the packager still import the platform and location helpers below,
+so the file keeps its name.
 
 Never invoke on a host or application runtime.
 """

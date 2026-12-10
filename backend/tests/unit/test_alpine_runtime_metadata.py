@@ -133,7 +133,8 @@ def test_shared_runtime_loads_only_the_pinned_read_only_platform_adapter():
     spec.loader.exec_module(module)
     adapter = module.alpine_metadata_adapter()
     # Bead zazmk.3: the owned security component (librsvg) is removed.
-    assert adapter.OWNED_COMPONENTS == ("gosu", "resdet")
+    # Bead zazmk.2: gosu is replaced by Alpine's su-exec; only resdet is owned.
+    assert adapter.OWNED_COMPONENTS == ("resdet",)
     assert not hasattr(adapter, "SECURITY_RECIPE_SHA256")
 
 
@@ -217,11 +218,12 @@ def test_vendor_libxml2_floor_requires_the_vendor_fixed_revision(
     assert metadata.vendor_libxml2_current(version) is current
 
 
-def _security_root(tmp_path, *, components=("gosu", "resdet"), provides=()):
-    """A minimal installed tree: owned gosu/resdet package, vendor libxml2.
+def _security_root(tmp_path, *, components=("resdet",), provides=()):
+    """A minimal installed tree: owned resdet package, vendor libxml2.
 
     Since bead enhancedchannelmanager-zazmk.3 the owned package has no
-    security component and nothing in the image provides librsvg.
+    security component and nothing in the image provides librsvg. Since bead
+    zazmk.2 it has no gosu component either: Alpine's su-exec drops privileges.
     """
     (tmp_path / "etc/apk").mkdir(parents=True)
     (tmp_path / "etc/alpine-release").write_text("3.24.4\n")
@@ -229,8 +231,9 @@ def _security_root(tmp_path, *, components=("gosu", "resdet"), provides=()):
         "https://dl-cdn.alpinelinux.org/alpine/v3.24/main\n"
         "https://dl-cdn.alpinelinux.org/alpine/v3.24/community\n"
     )
-    # Alpine's signed BusyBox (bead zazmk.1) is part of every runtime.
-    _busybox_database(tmp_path, _busybox_installed())
+    # Alpine's signed BusyBox (bead zazmk.1) and su-exec (bead zazmk.2) are
+    # part of every runtime.
+    _busybox_database(tmp_path, _busybox_installed() + _su_exec_installed())
     provenance = tmp_path / "usr/share/ecm/provenance"
     (provenance / "owned").mkdir(parents=True)
     for name in components:
@@ -251,7 +254,7 @@ def _security_root(tmp_path, *, components=("gosu", "resdet"), provides=()):
 
 
 def _installed(libxml2_version="2.13.9-r5", libxml2_origin="libxml2", extra=()):
-    rows = _ffmpeg_installed() + _busybox_installed() + [
+    rows = _ffmpeg_installed() + _busybox_installed() + _su_exec_installed() + [
         {"name": "ca-certificates", "origin": "ca-certificates", "version": "1-r0"},
         {
             "name": "ca-certificates-bundle",
@@ -289,6 +292,8 @@ def _command(installed, libxml2_owner):
                         n for n, files in BUSYBOX_FILES.items() if path in files
                     )
                     lines.append(path + " is owned by " + package + "-1.37.0-r32")
+                elif path == SU_EXEC_FILE:
+                    lines.append(path + " is owned by su-exec-0.3-r0")
                 else:
                     lines.append(path + " is owned by ecm-owned-native-1.0.1-r0")
             return "\n".join(lines) + "\n"
@@ -303,8 +308,10 @@ def test_security_runtime_requires_the_vendor_libxml2_package(metadata, tmp_path
     result = metadata.security_runtime_packages(
         _command(_installed(), "libxml2-2.13.9-r5"), tmp_path
     )
-    assert result["owned_components"] == ["gosu", "resdet"]
+    assert result["owned_components"] == ["resdet"]
     assert result["librsvg"] == "absent"
+    assert result["vendor_su_exec"]["version"] == "0.3-r0"
+    assert result["vendor_su_exec"]["gosu_paths"] == []
     assert result["official_runtime_packages"]["libxml2"]["version"] == "2.13.9-r5"
 
 
@@ -351,11 +358,11 @@ def test_librsvg_must_not_return_owned_or_alpine_without_review(
     metadata, tmp_path, route, message
 ):
     """Bead zazmk.3: nothing needs librsvg; no route may bring it back."""
-    components = ("gosu", "resdet")
+    components = ("resdet",)
     provides = ()
     extra = ()
     if route == "owned-security-component":
-        components = ("gosu", "resdet", "security")
+        components = ("resdet", "security")
     elif route == "owned-provides-librsvg":
         provides = ("librsvg=2.63.4-r0",)
     elif route == "owned-provides-soname":
@@ -664,3 +671,128 @@ def test_security_runtime_reports_the_vendor_busybox_package():
         if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
     }
     assert "busybox_runtime_packages" in calls
+
+
+# Bead enhancedchannelmanager-zazmk.2 (PO decision 2026-12-10): gosu is replaced
+# by Alpine's signed su-exec package; ECM's owned gosu build, its Go toolchain
+# and its sources leave the image. su-exec-0.3-r0 is the v3.24 stable release.
+SU_EXEC_FILE = "/sbin/su-exec"
+
+
+def _su_exec_installed(version="0.3-r0", origin="su-exec", name="su-exec"):
+    return [{"name": name, "origin": origin, "version": version}]
+
+
+def _su_exec_command(installed, owner=None):
+    def command(*args):
+        if args[:3] == ("/sbin/apk", "info", "--who-owns"):
+            assert args[3:] == (SU_EXEC_FILE,)
+            by_name = {row["name"]: row["version"] for row in installed}
+            return (
+                SU_EXEC_FILE
+                + " is owned by "
+                + (owner or "su-exec-" + by_name.get("su-exec", "?"))
+                + "\n"
+            )
+        assert args[:3] == ("/sbin/apk", "query", "--from")
+        return json.dumps(installed)
+
+    return command
+
+
+@pytest.mark.parametrize(
+    "version,current",
+    [
+        ("0.3-r0", True),
+        ("0.3-r1", True),
+        ("0.3.1-r0", True),
+        ("0.4-r0", True),
+        ("1.0-r0", True),
+        ("0.2-r3", False),
+        ("0.2.9-r9", False),
+        ("0.3", False),
+        ("0.3_p1-r0", False),
+        ("garbage", False),
+    ],
+)
+def test_vendor_su_exec_floor_is_the_alpine_0_3_r0_release(metadata, version, current):
+    assert metadata.vendor_su_exec_current(version) is current
+
+
+def test_vendor_su_exec_runtime_binds_the_alpine_package_and_file(metadata, tmp_path):
+    installed = _su_exec_installed()
+    _busybox_database(tmp_path, installed)
+    result = metadata.su_exec_runtime_packages(_su_exec_command(installed), tmp_path)
+    assert result["package"] == "su-exec" and result["version"] == "0.3-r0"
+    assert result["file_owner"] == "/sbin/su-exec is owned by su-exec-0.3-r0"
+    assert result["gosu_paths"] == []
+
+
+@pytest.mark.parametrize(
+    "defect,message",
+    [
+        ("absent", "missing official Alpine su-exec package"),
+        ("foreign-origin", "missing official Alpine su-exec package"),
+        ("old-release", "0.3-r0 floor"),
+        ("no-aports-commit", "not an Alpine-built package"),
+        ("file-owner", "not the official Alpine package"),
+        ("alpine-gosu-package", "gosu in the image"),
+        ("owned-gosu-binary", "gosu in the image"),
+        ("gosu-on-another-path", "gosu in the image"),
+        ("owned-gosu-receipt", "gosu in the image"),
+        ("owned-gosu-sources", "gosu in the image"),
+        ("owned-gosu-notices", "gosu in the image"),
+    ],
+)
+def test_vendor_su_exec_runtime_rejects_missing_old_substituted_or_gosu(
+    metadata, tmp_path, defect, message
+):
+    installed = {
+        "absent": [],
+        "foreign-origin": _su_exec_installed(origin="ecm-owned-native"),
+        "old-release": _su_exec_installed(version="0.2-r3"),
+        "alpine-gosu-package": _su_exec_installed()
+        + [{"name": "gosu", "origin": "gosu", "version": "1.19-r6"}],
+    }.get(defect, _su_exec_installed())
+    _busybox_database(
+        tmp_path, installed, commit=None if defect == "no-aports-commit" else ALPINE_COMMIT
+    )
+    owner = "ecm-owned-native-1.0.1-r0" if defect == "file-owner" else None
+    files = {
+        "owned-gosu-binary": "usr/local/bin/gosu",
+        "gosu-on-another-path": "opt/tools/bin/gosu",
+        "owned-gosu-receipt": "usr/share/ecm/provenance/owned/gosu.json",
+        "owned-gosu-sources": "usr/share/ecm/sources/owned/gosu/gosu.json",
+        "owned-gosu-notices": "usr/local/share/licenses/gosu/LICENSE",
+    }
+    if defect in files:
+        path = tmp_path / files[defect]
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"owned")
+    with pytest.raises(AssertionError, match=message):
+        metadata.su_exec_runtime_packages(_su_exec_command(installed, owner), tmp_path)
+
+
+def test_owned_gosu_component_is_refused_by_the_security_runtime(metadata, tmp_path):
+    """A native package still binding the owned gosu component fails (zazmk.2)."""
+    _security_root(tmp_path, components=("gosu", "resdet"))
+    command = _command(_installed(), "libxml2-2.13.9-r5")
+    with pytest.raises(AssertionError, match="owned native component set differs"):
+        metadata.security_runtime_packages(command, tmp_path)
+
+
+def test_security_runtime_reports_the_vendor_su_exec_package():
+    """The final-image runtime gate runs the su-exec check, not only a unit seam."""
+    source = (ROOT / "tests/native_image/alpine_runtime_metadata.py").read_text()
+    tree = ast.parse(source)
+    function = next(
+        node
+        for node in tree.body
+        if isinstance(node, ast.FunctionDef) and node.name == "security_runtime_packages"
+    )
+    calls = {
+        node.func.id
+        for node in ast.walk(function)
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+    }
+    assert "su_exec_runtime_packages" in calls

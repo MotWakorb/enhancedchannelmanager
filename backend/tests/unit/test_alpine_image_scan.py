@@ -123,7 +123,9 @@ def test_alpine_scan_requires_immutable_live_binding_and_full_ecm_not_a_sidecar(
     failures = scan.check_report(report, identity, scanner, "amd64", bound)
     assert not any("immutable Alpine live inventory binding" in r for r in failures)
     assert "missing required Alpine ECM runtime providers" in failures
-    assert "missing Go package detection inventory" in failures
+    # Bead zazmk.2: gosu was the image's only Go binary; an Alpine image has
+    # none now, so Go inventory is no longer required (its presence fails).
+    assert "missing Go package detection inventory" not in failures
     bound["ConfigDigest"] = "sha256:" + "0" * 64
     assert any(
         "immutable Alpine live inventory binding" in r
@@ -150,35 +152,35 @@ def test_real_final_scans_refuse_the_original_scanner_invisible_owned_package(
         architecture,
         recorded["runtime_inventory"],
     )
-    # These images predate beads m8m42, fvbx4, zazmk.3 and zazmk.1: they
-    # carried the owned libxml2, FFmpeg, librsvg and BusyBox builds, so the
-    # vendor-package requirements and the no-librsvg rule now also refuse them.
+    # These images predate beads m8m42, fvbx4, zazmk.3, zazmk.1 and zazmk.2:
+    # they carried the owned libxml2, FFmpeg, librsvg, BusyBox and gosu builds,
+    # so the vendor-package requirements and the no-librsvg rule refuse them.
+    # The base report never detected gosu's Go binary (bead zazmk.2 makes Go
+    # absence the Alpine expectation, so that is no longer a failure).
     assert failures == [
         "complete Alpine scan/query/database identity or source/checksum mismatch",
         "missing required Alpine ECM runtime providers",
         "missing/outdated vendor Alpine ffmpeg 8.1.4-r0 package set",
         "missing/outdated vendor Alpine busybox 1.37.0-r32 package set",
+        "missing/outdated vendor Alpine su-exec 0.3-r0 package",
         "librsvg present in the image without review (bead zazmk.3)",
         "missing/outdated expected Alpine package libxml2",
-        "missing Go package detection inventory",
     ]
     if architecture == "amd64":
         comprehensive = recorded["comprehensive_report"]
         go = [r for r in comprehensive["Results"] if r.get("Type") == "gobinary"]
         assert len(go) == 1 and go[0]["Target"] == "usr/local/bin/gosu"
         assert len(go[0]["Packages"]) == 4
-        # Broader analysis restores Go detection; it must NOT paper over the
-        # invalid original APK version or turn the 121-row report into a pass.
-        assert (
-            scan.check_report(
-                comprehensive,
-                recorded["identity"],
-                recorded["scanner"],
-                architecture,
-                recorded["runtime_inventory"],
-            )
-            == failures[:6]
-        )
+        # Broader analysis detects the owned gosu Go binary. Since bead
+        # zazmk.2 any Go binary in an Alpine image is refused, and it must
+        # NOT paper over the invalid original APK version either.
+        assert scan.check_report(
+            comprehensive,
+            recorded["identity"],
+            recorded["scanner"],
+            architecture,
+            recorded["runtime_inventory"],
+        ) == [*failures, GO_BINARY_FAILURE + "usr/local/bin/gosu"]
 
 
 @pytest.mark.parametrize(
@@ -431,3 +433,112 @@ def test_vendor_busybox_must_be_alpine_at_the_r32_floor(scan, versions, fixed):
     )
     busybox = [f for f in failures if "busybox" in f]
     assert busybox == ([] if fixed else [BUSYBOX_FAILURE])
+
+
+# Bead enhancedchannelmanager-zazmk.2 (PO decision 2026-12-10): Alpine's signed
+# su-exec replaces gosu, so ECM's owned Go build leaves the image.
+SU_EXEC_FAILURE = "missing/outdated vendor Alpine su-exec 0.3-r0 package"
+GOSU_FAILURE = "gosu present in the image without review (bead zazmk.2)"
+GO_BINARY_FAILURE = "Go binary in the Alpine image without review (bead zazmk.2): "
+
+
+def _recorded_amd64():
+    path = ROOT / "backend/tests/fixtures/native_scan/alpine-ecm-20261110-amd64.json.gz"
+    return json.loads(gzip.decompress(path.read_bytes()))
+
+
+def _failures(scan, recorded, report):
+    return scan.check_report(
+        report,
+        recorded["identity"],
+        recorded["scanner"],
+        "amd64",
+        recorded["runtime_inventory"],
+    )
+
+
+@pytest.mark.parametrize(
+    "version,fixed",
+    [
+        (None, False),
+        ("0.2-r3", False),
+        ("0.3", False),
+        ("0.3-r0", True),
+        ("0.3-r1", True),
+        ("0.4-r0", True),
+    ],
+)
+def test_vendor_su_exec_must_be_alpine_at_the_0_3_r0_floor(scan, version, fixed):
+    recorded = _recorded_amd64()
+    report = recorded["report"]
+    packages = report["Results"][0]["Packages"]
+    if version is not None:
+        packages.append({"Name": "su-exec", "Version": version})
+    su_exec = [f for f in _failures(scan, recorded, report) if "su-exec" in f]
+    assert su_exec == ([] if fixed else [SU_EXEC_FAILURE])
+
+
+def test_su_exec_is_a_required_alpine_runtime_provider(scan):
+    """The provider set alone refuses an image without su-exec."""
+    recorded = _recorded_amd64()
+    report = recorded["report"]
+    packages = report["Results"][0]["Packages"]
+    required = {
+        "bash", "coreutils", "shadow", "ca-certificates", "musl", "libcrypto3",
+        "libssl3", "ecm-owned-native", "busybox", "busybox-binsh", "ssl_client",
+    }
+    present = {p["Name"] for p in packages}
+    packages.extend({"Name": n, "Version": "1.0-r0"} for n in required - present)
+    without = _failures(scan, recorded, report)
+    assert "missing required Alpine ECM runtime providers" in without
+    packages.append({"Name": "su-exec", "Version": "0.3-r0"})
+    assert "missing required Alpine ECM runtime providers" not in _failures(
+        scan, recorded, report
+    )
+
+
+@pytest.mark.parametrize("name", [None, "gosu", "gosu-doc"])
+def test_gosu_apk_must_not_return_without_review(scan, name):
+    recorded = _recorded_amd64()
+    report = recorded["report"]
+    report["Results"][0]["Packages"].append({"Name": "su-exec", "Version": "0.3-r0"})
+    if name is not None:
+        report["Results"][0]["Packages"].append({"Name": name, "Version": "1.19-r6"})
+    gosu = [f for f in _failures(scan, recorded, report) if "gosu" in f]
+    assert gosu == ([] if name is None else [GOSU_FAILURE])
+
+
+def test_any_go_binary_in_an_alpine_image_is_refused(scan):
+    """No Go remains after bead zazmk.2; a new Go binary needs review."""
+    recorded = _recorded_amd64()
+    report = recorded["report"]
+    assert not any(r.get("Type") == "gobinary" for r in report["Results"])
+    assert not any("Go" in f for f in _failures(scan, recorded, report))
+    report["Results"].append(
+        {
+            "Target": "usr/bin/some-tool",
+            "Class": "lang-pkgs",
+            "Type": "gobinary",
+            "Packages": [
+                {"Name": "stdlib", "Version": "v1.26.12", "AnalyzedBy": "gobinary"}
+            ],
+        }
+    )
+    assert GO_BINARY_FAILURE + "usr/bin/some-tool" in _failures(scan, recorded, report)
+
+
+def test_historical_suse_reports_still_require_go_inventory(scan):
+    """The RPM contract is unchanged: its recorded gosu is its Go inventory."""
+    source = (ROOT / "scripts/check_native_image_scan.py").read_text()
+    assert '("gobinary", "Go")' in source
+    report = json.loads(
+        (ROOT / "backend/tests/fixtures/native_scan/opensuse-tumbleweed.json").read_text()
+    )
+    report["Results"] = [r for r in report["Results"] if r.get("Type") != "gobinary"]
+    identity = {
+        "ConfigDigest": report["Metadata"].get("ImageID"),
+        "RootFSDiffIDs": report["Metadata"].get("DiffIDs"),
+        "Architecture": "amd64",
+    }
+    failures = scan.check_report(report, identity, {}, "amd64")
+    assert "missing Go package detection inventory" in failures

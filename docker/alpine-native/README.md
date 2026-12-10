@@ -58,7 +58,8 @@ longer builds librsvg. Only ECM's own FFmpeg used it for SVG input; Alpine's
 `security` component, which last carried only librsvg, is gone with
 `Dockerfile.security-libraries`, `security-libraries.json`, `security-smoke.c`,
 the retained librsvg records and the 352-crate vendored archive. The owned
-signed APK now holds the gosu and resdet components only. The Cairo, Pango,
+signed APK then held the gosu and resdet components only (resdet alone since
+bead `enhancedchannelmanager-zazmk.2`). The Cairo, Pango,
 gdk-pixbuf and glycin packages that only librsvg pulled in leave the image too,
 so the nested Rust source delivery covers only `rav1e`.
 
@@ -133,6 +134,36 @@ and `/usr/bin/ssl_client` to belong to them, and fails on any owned BusyBox
 receipt, source tree, signing key or `/usr/local` copy. The scan gate
 (`scripts/check_native_image_scan.py`) requires the same package set and floor.
 
+## su-exec replaces gosu
+
+Since bead `enhancedchannelmanager-zazmk.2` (recorded as an
+[ADR-017 amendment](../../docs/adr/ADR-017-stable-alpine-runtime.md)), ECM no
+longer builds gosu. `runtime-base` installs Alpine's signed `su-exec`, `0.3-r0`
+or later, from the stable main feed (`'su-exec>=0.3-r0'` in the same
+`apk add --no-cache` as BusyBox), and `backend/entrypoint.sh` drops privileges
+with `su-exec appuser`. The `gosu-builder` and `gosu-evidence` stages,
+`Dockerfile.gosu`, `gosu.json`, `scripts/build_alpine_gosu.py` and the
+`alpine-native.yml` gosu step are gone, and with them the pinned `golang`
+builder image, the Go source tarball and gosu's vendored Go modules. Nothing
+else in the build uses Go. The owned signed APK now holds the resdet component
+only. su-exec's source, notices and advisories come through the external APK
+source delivery.
+
+su-exec execs in place like gosu, so uvicorn stays PID 1 and receives
+`docker stop`'s SIGTERM directly. It sets the uid, gid, `HOME` and the
+supplementary groups `/etc/group` lists for `appuser`; the one visible
+difference is that it also lists the primary gid as a supplementary group.
+The application-candidate stage proves `su-exec 1571:1572` and
+`su-exec appuser` give the expected ids, and that no `gosu` is on `PATH`.
+
+The runtime gate (`tests/native_image/alpine_runtime_metadata.py`) requires
+`su-exec` from origin `su-exec` at a plain Alpine release at or above the floor
+with Alpine's aports commit, requires `/sbin/su-exec` to belong to it, and fails
+on any installed package or any path in the image whose name contains `gosu`.
+The scan gate (`scripts/check_native_image_scan.py`) requires the same package
+and floor, refuses a `gosu` package, and refuses any Go binary in an Alpine
+image. The packager refuses an owned `gosu` component or artifact.
+
 ## Verification and remaining security work
 
 Run `scripts/native_image_gate.py` with the full immutable image ID, not a tag.
@@ -191,8 +222,9 @@ reviewed Alpine-native sources/backports for seven library providers: Codec2,
 TwoLAME, Shine, libxml2, librsvg, Speex and libjxl. libxml2 was later returned to
 Alpine's signed package (2026-12-09, bead `enhancedchannelmanager-m8m42`; see
 `docs/design/stable-alpine-owned-native.md`), leaving six; librsvg was later
-removed (bead `enhancedchannelmanager-zazmk.3`). Separate builders also build
-the existing signed FFmpeg and gosu contracts. Native hosted AMD64/ARM64 CI is
+removed (bead `enhancedchannelmanager-zazmk.3`). Separate builders also built
+the existing signed FFmpeg and gosu contracts (gosu was replaced by Alpine's
+su-exec in bead `enhancedchannelmanager-zazmk.2`). Native hosted AMD64/ARM64 CI is
 in `.github/workflows/alpine-native.yml`. Production images remain unchanged;
 component builds do not complete final-image packaging/source/security work.
 
