@@ -16,6 +16,8 @@ names is a loopback canary that records zero requests.
 
 import asyncio
 from contextlib import asynccontextmanager
+import json
+from pathlib import Path
 import shutil
 import socket
 import subprocess
@@ -77,14 +79,29 @@ def test_no_whitelist_admits_a_demuxer_that_opens_named_resources(whitelist):
 # surface ECM's own build never had: network protocols (SRT, RIST, SFTP via
 # libssh, ZeroMQ, Blu-ray), capture devices (ALSA, PulseAudio, V4L2, X11,
 # framebuffer, KMS, OSS) and a DVD-Video demuxer. None may become reachable
-# through a probe, preview or playback subprocess.
-ALPINE_ADDED_PROTOCOLS = frozenset({"bluray", "rist", "sftp", "srt", "zmq"})
+# through a probe, preview or playback subprocess. The sets come from the
+# reviewed additions pinned in ffmpeg-baseline.json (bead zazmk.4), so a newly
+# pinned addition is checked here too; the literal sets are a floor in case the
+# pin is ever emptied. That every spawn actually passes these whitelists is
+# test_ffmpeg_call_site_whitelists.py's job.
+_PINNED_ADDITIONS = json.loads(
+    (
+        Path(__file__).resolve().parents[3] / "docker/alpine-native/ffmpeg-baseline.json"
+    ).read_text()
+)["pinned_capability_additions"]
+ALPINE_ADDED_PROTOCOLS = frozenset({"bluray", "rist", "sftp", "srt", "zmq"}) | {
+    name.split(":", 1)[1] for name in _PINNED_ADDITIONS["protocols"]
+}
 ALPINE_ADDED_INPUTS = frozenset(
     {
         "alsa", "pulse", "video4linux2", "v4l2", "x11grab", "fbdev",
-        "kmsgrab", "oss", "dvdvideo", "lavfi",
+        "kmsgrab", "oss", "dvdvideo",
     }
-)
+) | {alias for entry in _PINNED_ADDITIONS["demuxers"] for alias in entry.split(",")}
+# lavfi is not an Alpine addition: the owned build had it too. It turns the
+# input name into a filter graph, so it is refused like any device input (it is
+# also in OPENS_NAMED_RESOURCES above).
+NEVER_ADMITTED_INPUTS = ALPINE_ADDED_INPUTS | {"lavfi"}
 
 
 def test_alpine_ffmpeg_added_protocols_and_devices_are_never_admitted():
@@ -101,7 +118,7 @@ def test_alpine_ffmpeg_added_protocols_and_devices_are_never_admitted():
     for whitelist in protocol_lists:
         assert ALPINE_ADDED_PROTOCOLS.isdisjoint(whitelist.split(",")), whitelist
     for whitelist in (RELAY_FORMAT_WHITELIST, DIRECT_FORMAT_WHITELIST):
-        assert ALPINE_ADDED_INPUTS.isdisjoint(whitelist.split(",")), whitelist
+        assert NEVER_ADMITTED_INPUTS.isdisjoint(whitelist.split(",")), whitelist
 
 
 def _relay_input(_url, **_kwargs):

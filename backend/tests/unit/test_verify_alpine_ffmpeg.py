@@ -64,7 +64,7 @@ def original():
 
 def test_reference_is_pinned_and_names_the_alpine_package_floor(verifier):
     reference = verifier.load_reference()
-    assert reference["schema_version"] == 2
+    assert reference["schema_version"] == 3
     assert reference["provider"]["package"] == "ffmpeg"
     assert reference["provider"]["origin"] == "ffmpeg"
     assert reference["provider"]["minimum_version"] == "8.1.4-r0"
@@ -339,28 +339,6 @@ def test_jxl_reference_pixels_are_pinned(verifier, jxl):
         )
 
 
-def test_installed_libjxl_is_recorded(verifier):
-    rows = [{"name": "libjxl", "version": "0.11.2-r1", "origin": "libjxl", "arch": "x"}]
-
-    def command(*args):
-        assert args == (
-            "/sbin/apk", "query", "--from", "installed", "--format", "json", "libjxl"
-        )
-        return json.dumps(rows)
-
-    assert verifier.installed_libjxl(command) == {
-        "name": "libjxl",
-        "version": "0.11.2-r1",
-        "origin": "libjxl",
-    }
-    rows.append(dict(rows[0]))
-    with pytest.raises(verifier.VerificationError, match="libjxl"):
-        verifier.installed_libjxl(command)
-    rows.clear()
-    with pytest.raises(verifier.VerificationError, match="libjxl"):
-        verifier.installed_libjxl(command)
-
-
 def test_fixture_and_adapter_identities_are_pinned(verifier):
     for name, expected in verifier.FIXTURE_HASHES.items():
         actual = hashlib.sha256(
@@ -411,3 +389,170 @@ def test_vendor_executables_are_alpines_not_an_owned_usr_local_copy(
     else:
         with pytest.raises(verifier.VerificationError, match="Alpine ffmpeg"):
             verifier.vendor_executables(tmp_path, found.get)
+
+
+# --- Alpine additions are pinned, not just recorded (bead enhancedchannelmanager-zazmk.4) ---
+#
+# Alpine's ffmpeg registers capabilities ECM's owned build never had: QSV,
+# VA-API, Vulkan and V4L2 M2M codecs, capture devices, and the SRT, RIST, SFTP,
+# ZeroMQ and Blu-ray protocols. ECM runs ffmpeg on untrusted IPTV input, so a
+# new package release that adds anything else must fail the image gate until it
+# is reviewed and pinned, instead of only appearing in the behaviour record.
+
+ALPINE_LISTINGS = (
+    ROOT
+    / "docs/design/evidence/stable-alpine-ffmpeg-8.1.4-r0-amd64-listings-20261209.json.gz"
+)
+ALPINE_LISTINGS_SHA256 = (
+    "67407fa258f4cb332555fb426182190775d847901b8362028cfa71a526300d70"
+)
+
+
+@pytest.fixture
+def alpine():
+    """Real ``ffmpeg -<kind>`` listings from Alpine v3.24 ffmpeg 8.1.4-r0 (amd64)."""
+    data = ALPINE_LISTINGS.read_bytes()
+    assert hashlib.sha256(data).hexdigest() == ALPINE_LISTINGS_SHA256
+    return json.loads(gzip.decompress(data))
+
+
+def test_recorded_alpine_listings_are_the_8_1_4_r0_package(alpine):
+    assert "ffmpeg-8.1.4-r0" in alpine["packages"]
+    assert alpine["base_image"].startswith("python:3.12-alpine3.24@sha256:")
+    x86 = set(alpine["configure"]["x86_64"].split())
+    arm = set(alpine["configure"]["aarch64"].split())
+    # aarch64 differs only by lacking Intel QSV, so its additions are a subset.
+    assert x86 - arm == {"--enable-libvpl"} and arm <= x86
+
+
+def test_pinned_additions_are_exactly_what_alpine_8_1_4_adds(verifier, alpine):
+    reference = verifier.load_reference()
+    pinned = reference["pinned_capability_additions"]
+    assert set(pinned) == CATEGORIES
+    for kind in CATEGORIES:
+        available = verifier.listing_names(kind, alpine["capabilities"][kind])
+        expected = (
+            available
+            - set(reference["required_capabilities"][kind])
+            - set(reference["accepted_capability_losses"][kind])
+        )
+        assert pinned[kind] == sorted(expected), kind
+        assert not set(pinned[kind]) & set(reference["required_capabilities"][kind])
+        assert not set(pinned[kind]) & set(reference["accepted_capability_losses"][kind])
+    assert pinned["protocols"] == [
+        "input:bluray",
+        "input:rist",
+        "input:sftp",
+        "input:srt",
+        "input:zmq",
+        "output:rist",
+        "output:sftp",
+        "output:srt",
+        "output:zmq",
+    ]
+
+
+def test_recorded_alpine_listings_pass_the_capability_gate(verifier, alpine):
+    reference = verifier.load_reference()
+    result = verifier.validate_capabilities(alpine["capabilities"], reference)
+    for kind in CATEGORIES:
+        assert result[kind]["additional"] == reference["pinned_capability_additions"][kind]
+        assert result[kind]["pinned_additions_absent"] == []
+
+
+def test_pinned_additions_absent_on_aarch64_do_not_fail(verifier, alpine):
+    """aarch64 has no QSV; a pinned addition that is absent is not a loss."""
+    reference = verifier.load_reference()
+    listings = dict(alpine["capabilities"])
+    listings["decoders"] = "".join(
+        line
+        for line in listings["decoders"].splitlines(keepends=True)
+        if "_qsv " not in line
+    )
+    result = verifier.validate_capabilities(listings, reference)
+    assert "h264_qsv" in result["decoders"]["pinned_additions_absent"]
+    assert "h264_qsv" not in result["decoders"]["additional"]
+
+
+@pytest.mark.parametrize(
+    ("kind", "line", "name"),
+    [
+        ("protocols", None, "input:whip"),
+        ("decoders", " V....D h264_amf             AMD AMF H.264 decoder\n", "h264_amf"),
+        ("demuxers", " D d decklink         Blackmagic DeckLink input\n", "decklink"),
+        ("muxers", "  Ed sdl,sdl2        SDL2 output device\n", "sdl,sdl2"),
+        ("filters", " .. zmqx              V->V       New filter\n", "zmqx"),
+        ("encoders", " V....D av1_amf              AMD AMF AV1 encoder\n", "av1_amf"),
+    ],
+)
+def test_a_capability_alpine_newly_adds_fails_the_gate(verifier, alpine, kind, line, name):
+    reference = verifier.load_reference()
+    listings = dict(alpine["capabilities"])
+    if kind == "protocols":
+        listings[kind] = listings[kind].replace("\nOutput:\n", "\n  whip\nOutput:\n", 1)
+    else:
+        listings[kind] += line
+    assert name in verifier.listing_names(kind, listings[kind])
+    with pytest.raises(
+        verifier.VerificationError, match="unreviewed FFmpeg " + kind + ": " + name + "$"
+    ):
+        verifier.validate_capabilities(listings, reference)
+
+
+def test_frame_library_versions_are_recorded(verifier):
+    """Alpine's libjxl/libopenmpt decide the compared frames; record their versions."""
+    rows = [
+        {"name": "libjxl", "version": "0.11.2-r1", "origin": "libjxl", "arch": "x"},
+        {"name": "libopenmpt", "version": "0.8.10-r0", "origin": "libopenmpt"},
+    ]
+    calls = []
+
+    def command(*args):
+        calls.append(args)
+        return json.dumps(rows)
+
+    assert verifier.frame_library_versions(command) == {
+        "libjxl": {"version": "0.11.2-r1", "origin": "libjxl"},
+        "libopenmpt": {"version": "0.8.10-r0", "origin": "libopenmpt"},
+    }
+    assert calls == [
+        (
+            "/sbin/apk",
+            "query",
+            "--from",
+            "installed",
+            "--format",
+            "json",
+            "libjxl",
+            "libopenmpt",
+        )
+    ]
+
+
+@pytest.mark.parametrize(
+    "rows, library",
+    [
+        ([{"name": "libopenmpt", "version": "0.8.10-r0"}], "libjxl"),
+        ([{"name": "libjxl", "version": "0.11.2-r1"}], "libopenmpt"),
+        (
+            [
+                {"name": "libjxl", "version": "0.11.2-r1"},
+                {"name": "libjxl", "version": "0.11.2-r1"},
+                {"name": "libopenmpt", "version": "0.8.10-r0"},
+            ],
+            "libjxl",
+        ),
+        (
+            [{"name": "libjxl"}, {"name": "libopenmpt", "version": "0.8.10-r0"}],
+            "libjxl",
+        ),
+        ([], "libjxl"),
+    ],
+)
+def test_frame_library_versions_need_exactly_one_installed_package(
+    verifier, rows, library
+):
+    with pytest.raises(
+        verifier.VerificationError, match="exactly one installed " + library + " package"
+    ):
+        verifier.frame_library_versions(lambda *args: json.dumps(rows))

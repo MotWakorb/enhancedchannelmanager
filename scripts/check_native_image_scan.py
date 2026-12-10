@@ -83,7 +83,7 @@ REQUIRED_NATIVE_PACKAGES = set(PACKAGE_FLOORS) | {
 # not RPM version-equivalence claims or advisory waivers. Source-built CPython
 # is verified by its independent source/live-file gates; libxml2 (bead m8m42)
 # and FFmpeg (bead fvbx4) are Alpine's signed packages.
-# OpenJPEG has no floor: only ECM's retired own FFmpeg build linked it.
+# OpenJPEG is no longer required: only ECM's retired own FFmpeg build linked it.
 ALPINE_PACKAGE_FLOORS = {
     "aom-libs": (3, 14, 1),
     "fontconfig": (2, 17, 1),
@@ -107,6 +107,11 @@ ALPINE_PACKAGE_FLOORS = {
     "opus": (1, 6, 1),
     "x264-libs": (0, 164, 3108),
     "x265-libs": (4, 1),
+}
+# Packages no ECM component requires any more, still held to their fixed floor
+# if anything installs them again (bead enhancedchannelmanager-zazmk.4).
+ALPINE_CONDITIONAL_PACKAGE_FLOORS = {
+    "openjpeg": (2, 5, 4),
 }
 # FFmpeg is Alpine's signed package since bead enhancedchannelmanager-fvbx4.
 # 8.1.4-r0 is the vendor release fixing the 139 CVE IDs the owned 8.1.3 build
@@ -356,6 +361,14 @@ def check_report(
                 failures.append(
                     "missing/outdated vendor Alpine ffmpeg 8.1.4-r0 package set"
                 )
+            for name, floor in ALPINE_CONDITIONAL_PACKAGE_FLOORS.items():
+                if name not in installed:
+                    continue
+                match = re.fullmatch(
+                    r"(\d+(?:\.\d+)+)-r(\d+)", str(installed[name])
+                )
+                if match is None or tuple(map(int, match[1].split("."))) < floor:
+                    failures.append(f"outdated Alpine package {name}")
             for name, floor in ALPINE_PACKAGE_FLOORS.items():
                 match = re.fullmatch(
                     r"(\d+(?:\.\d+)+)-r(\d+)", str(installed.get(name))

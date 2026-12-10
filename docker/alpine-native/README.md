@@ -67,22 +67,29 @@ signed APK now holds the security, gosu and resdet components only.
   8-bit step in a few samples, so that frame keeps an exact framemd5 header and
   frame size, while its rgb24 pixels may differ from the recorded reference by
   at most 1 in at most 38 of 768 samples. The verifier records the installed
-  libjxl version, and on failure prints the observed frame hashes to the build
-  log.
+  libjxl and libopenmpt versions (`frame_libraries` in `ffmpeg-behavior.json`),
+  the libraries that decode the compared frames, and on failure prints them
+  with the observed frame hashes to the build log. Every capability Alpine adds
+  beyond the owned build is pinned per category in
+  `pinned_capability_additions`, from the recorded 8.1.4-r0 listings; anything
+  else fails the gate as unreviewed.
 - The runtime gate (`tests/native_image/runtime_checks.py` and its Alpine
   adapter) applies the same package checks inside the final image. Codec2 and
   SVG inputs are still probed for their recorded metadata; the libgme VGM input
   is reported as an accepted loss.
 - `scripts/check_native_image_scan.py` refuses an image whose `ffmpeg` package
-  set is missing, mixed or older than `8.1.4-r0`. The OpenJPEG floor is gone:
-  only the owned FFmpeg build linked it.
+  set is missing, mixed or older than `8.1.4-r0`. OpenJPEG is no longer
+  required (only the owned FFmpeg build linked it), but if anything installs it
+  again it must be at least 2.5.4.
 
 The accepted losses, each with its reason, are listed in `ffmpeg-baseline.json`.
 Alpine's build adds capture devices, extra network protocols, a DVD-Video
 demuxer and hardware acceleration. The `ffmpeg` package depends on every split
 library, so these cannot be avoided by choosing subpackages; ECM's explicit
-protocol and format whitelists keep them unreachable, and a unit test enforces
-that.
+protocol and format whitelists keep them unreachable.
+`backend/tests/unit/test_ffmpeg_call_site_whitelists.py` reads the application
+source and fails if any ffmpeg/ffprobe spawn lacks `-protocol_whitelist` or
+`-format_whitelist` before its input.
 
 ## Verification and remaining security work
 
