@@ -1039,6 +1039,22 @@ async def refresh_all_m3u_accounts(_admin=RequireAdminIfEnabled):
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
+def _refresh_trigger_failed_message(account_name: str | None) -> str:
+    """The alert text for a refresh that could not be triggered.
+
+    Operator-facing text names the account, never its ID number
+    (enhancedchannelmanager-r8noe). When the account's name could not be read
+    (the lookup is what failed, or Dispatcharr returned no name) it says so in
+    words instead of falling back to the ID.
+    """
+    if account_name:
+        return f"Failed to trigger M3U refresh for '{account_name}'; check server logs for details."
+    return (
+        "Failed to trigger an M3U refresh; ECM could not read the account's name "
+        "from Dispatcharr. Check server logs for details."
+    )
+
+
 @router.post("/refresh/{account_id}")
 async def refresh_m3u_account(account_id: int, _admin=RequireAdminIfEnabled):
     """Trigger refresh for a single M3U account.
@@ -1048,10 +1064,15 @@ async def refresh_m3u_account(account_id: int, _admin=RequireAdminIfEnabled):
     """
     logger.debug("[M3U-REFRESH] POST /api/m3u/refresh/%s", account_id)
     client = get_client()
+    # The name the failure alert uses; stays None if the lookup itself fails.
+    known_name = None
     try:
         # Get account info and capture initial state for polling
         start = time.time()
         account = await client.get_m3u_account(account_id)
+        raw_name = account.get("name")
+        if isinstance(raw_name, str) and raw_name.strip():
+            known_name = raw_name.strip()
         account_name = account.get("name", "Unknown")
         initial_updated = account.get("updated_at") or account.get("last_refresh")
 
@@ -1076,8 +1097,7 @@ async def refresh_m3u_account(account_id: int, _admin=RequireAdminIfEnabled):
         try:
             await send_alert(
                 title="M3U Refresh Failed",
-                message=(f"Failed to trigger M3U refresh for account (ID: {account_id}); "
-                         "check server logs for details."),
+                message=_refresh_trigger_failed_message(known_name),
                 notification_type="error",
                 source="M3U Refresh",
                 metadata={"account_id": account_id, "error": "refresh trigger failed"},

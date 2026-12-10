@@ -342,11 +342,57 @@ async def test_refresh_trigger_notification_carries_no_upstream_text(
         await async_client.post("/api/m3u/refresh/11")
     alert.assert_awaited_once()
     kwargs = alert.await_args.kwargs
+    # The account lookup itself failed, so ECM has no name; the alert says so
+    # in words rather than naming the ID (enhancedchannelmanager-r8noe).
     assert kwargs["message"] == (
-        "Failed to trigger M3U refresh for account (ID: 11); check server logs for details."
+        "Failed to trigger an M3U refresh; ECM could not read the account's name "
+        "from Dispatcharr. Check server logs for details."
     )
+    assert "11" not in kwargs["message"]
     assert kwargs["metadata"] == {"account_id": 11, "error": "refresh trigger failed"}
     assert_body_safe(str(kwargs))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("make", [lambda: upstream_error("runtime"), mapped_error])
+async def test_refresh_trigger_notification_names_the_account(async_client, log_outputs, make):
+    """When the trigger fails after the lookup, the alert names the account (r8noe)."""
+    client = AsyncMock()
+    client.get_m3u_account.return_value = _account(11, 1304, [12]) | {"name": "Sling TV"}
+    client.refresh_m3u_account.side_effect = make()
+    alert = AsyncMock()
+    with (
+        patch("routers.m3u.get_client", return_value=client),
+        patch("routers.m3u.send_alert", alert),
+    ):
+        await async_client.post("/api/m3u/refresh/11")
+    alert.assert_awaited_once()
+    kwargs = alert.await_args.kwargs
+    assert kwargs["message"] == (
+        "Failed to trigger M3U refresh for 'Sling TV'; check server logs for details."
+    )
+    assert "ID" not in kwargs["message"]
+    assert kwargs["metadata"] == {"account_id": 11, "error": "refresh trigger failed"}
+    assert kwargs["entity_id"] == 11
+    assert_body_safe(str(kwargs))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("name", [None, "", "   "])
+async def test_refresh_trigger_notification_without_a_usable_name(async_client, name):
+    """A blank or missing account name falls back to words, never the ID (r8noe)."""
+    client = AsyncMock()
+    client.get_m3u_account.return_value = {"id": 11, "name": name}
+    client.refresh_m3u_account.side_effect = upstream_error("runtime")
+    alert = AsyncMock()
+    with (
+        patch("routers.m3u.get_client", return_value=client),
+        patch("routers.m3u.send_alert", alert),
+    ):
+        await async_client.post("/api/m3u/refresh/11")
+    message = alert.await_args.kwargs["message"]
+    assert message.startswith("Failed to trigger an M3U refresh; ECM could not read the account's name")
+    assert "11" not in message
 
 
 # ---------------------------------------------------------------------------
