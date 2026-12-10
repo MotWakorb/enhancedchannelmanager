@@ -996,7 +996,7 @@
     {
       "executable": false,
       "path": "backend/dispatcharr_client.py",
-      "sha256": "d2dd06966100870b1bdba01b9a0c3e01302d305ecb5a133b2adbdcff42adf323",
+      "sha256": "38fba24e0dd81dc2c5ba71dbf2f434eea62da8cb6c727c9cc9c3d4b3627487be",
       "type": "file"
     },
     {
@@ -1098,7 +1098,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "414370908717d6b0ccc6e27db442eafe6c0d5c50b6a6ce41dfe4a14f4b00fbb5",
+      "sha256": "39a1613a929ff684d36edfa140e81fd9bd3dc626f4638b10127003b073c07561",
       "type": "file"
     },
     {
@@ -1254,7 +1254,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "7191a8adfaba7c85beabc2b2595b359775011b1d54bc73822f452f7b13562305",
+      "sha256": "955e9895b2fe26abdd3f8ead90511140804a78cdb3a248da1b4c300b36dc87fc",
       "type": "file"
     },
     {
@@ -1344,7 +1344,7 @@
     {
       "executable": false,
       "path": "backend/routers/m3u.py",
-      "sha256": "39a35d8a295408fea0753abe549146f9fa07d921b1d59226a60018c1ac4c99dd",
+      "sha256": "4abf596cedb1d32a35637b43c6dfda178f3a30c021664aec6c519d6997158e40",
       "type": "file"
     },
     {
@@ -1968,7 +1968,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "18c2f6fa402e8114fd76dbe1796d3989cb1bbeca78c98c1538b35b71c6dd9142",
+      "sha256": "89b53858be2d6f9abae4f6738e4b613d0065ce58c00ddd9c2cd43b57bd361742",
       "type": "file"
     },
     {
@@ -10663,5 +10663,26 @@
     "previous_manifest_sha256": "b368c7cec5b39b853ecf1c4ac6a45571e571d18dc28d1ee67ea4c06f4861007f",
     "scope": "ECM's owned gosu is built with Go 1.26.12 (builder image golang:1.26.12-alpine3.24 pinned by digest, Go source tarball pinned by go.dev's sha256), fixing the Go standard-library advisories CVE-2026-97044, CVE-2026-97047, CVE-2026-97048, CVE-2026-97049 and CVE-2026-97053 in /usr/local/bin/gosu; the gosu commit and modules are unchanged. That change is in scripts, docker, the Dockerfile, backend/tests and the docs, none of which are in this inventory; the inventoried application source changes only in the version touchpoints. No files are added or removed. Changed files are listed explicitly; scripts, docker, backend/tests and the changelog are not inventoried.",
     "version": "0.18.2-0200"
+  },
+  "m3u_upstream_errors_update": {
+    "added_files": [],
+    "base_commit": "9b591055ef7d6dc6dcfbd00392874cc005c9901e",
+    "beads": [
+      "enhancedchannelmanager-2vqp5",
+      "enhancedchannelmanager-ooli5",
+      "enhancedchannelmanager-r8noe",
+      "enhancedchannelmanager-s2ti6",
+      "enhancedchannelmanager-tkx0i"
+    ],
+    "changed_files": {
+      "backend/dispatcharr_client.py": "d2dd06966100870b1bdba01b9a0c3e01302d305ecb5a133b2adbdcff42adf323",
+      "backend/main.py": "414370908717d6b0ccc6e27db442eafe6c0d5c50b6a6ce41dfe4a14f4b00fbb5",
+      "backend/routers/backup.py": "7191a8adfaba7c85beabc2b2595b359775011b1d54bc73822f452f7b13562305",
+      "backend/routers/m3u.py": "39a35d8a295408fea0753abe549146f9fa07d921b1d59226a60018c1ac4c99dd",
+      "frontend/package.json": "18c2f6fa402e8114fd76dbe1796d3989cb1bbeca78c98c1538b35b71c6dd9142"
+    },
+    "previous_manifest_sha256": "e4466464e361656bf58e0598e973567b5eb33efb1c7a55e134b87b790f4ff1f3",
+    "scope": "M3U routes report Dispatcharr's own rejection reason (an upstream 404 stays 404, other 4xx become a 400 with the safe field-level detail; credentials are never relayed) instead of a generic 500; the shared upstream-error policy in dispatcharr_client.py maps Dispatcharr 429 to 503 with a clamped Retry-After and 401/403 to 502 with fixed text, for every Dispatcharr-backed route; the M3U refresh-failure alert names the account; the M3U filter, profile and server-group write routes take typed pass-through bodies so malformed bodies get a 422 naming the field; a rejected group-settings clear reports and journals the sibling accounts already cleared. Inventoried source changes are backend/routers/m3u.py, backend/dispatcharr_client.py and the version touchpoints. No files are added or removed. Changed files are listed explicitly; backend/tests, docs and the changelog are not inventoried.",
+    "version": "0.18.2-0201"
   }
 }
