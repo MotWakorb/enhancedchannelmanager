@@ -152,9 +152,10 @@ def alpine_busybox_current(installed: dict) -> bool:
     )
 
 
-# su-exec is Alpine's signed package since bead enhancedchannelmanager-zazmk.2
-# (PO decision 2026-12-10). It replaces gosu: ECM's owned gosu build, its Go
-# toolchain and Go source leave the image, and with them the only Go binary.
+# Policy: su-exec is Alpine's signed package since bead
+# enhancedchannelmanager-zazmk.2 (2026-12-10). It replaces gosu: ECM's owned
+# gosu build, its Go toolchain and Go source leave the image, and with them
+# the only Go binary.
 # 0.3-r0 is the v3.24 stable release. gosu must not return as an Alpine
 # package, and any Go binary in an Alpine image needs review; neither is a
 # scan allowlist entry.
