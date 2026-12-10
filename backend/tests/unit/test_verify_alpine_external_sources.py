@@ -303,7 +303,7 @@ def test_only_the_owned_native_package_may_stay_an_unresolved_source_subject(
 ):
     """Bead zazmk.1: BusyBox is Alpine's package, delivered like every other APK.
 
-    Only ecm-owned-native (gosu and resdet) keeps its separate owned-source
+    Only ecm-owned-native (resdet since bead zazmk.2) keeps its separate owned-source
     proof; an owned busybox/busybox-binsh/ssl_client must not be skipped.
     """
     assert consumer.OWNED_PENDING == frozenset({"ecm-owned-native"})

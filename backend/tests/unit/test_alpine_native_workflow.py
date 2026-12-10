@@ -27,9 +27,14 @@ def test_native_evidence_uses_real_hosts_and_no_publication_or_required_check_al
         "security-evidence",
         "security-cache",
         "Dockerfile.security-libraries",
+        # The owned gosu and its Go toolchain are removed (bead zazmk.2):
+        # Alpine's signed su-exec package drops privileges instead.
+        "gosu",
+        "Dockerfile.gosu",
+        "gosu-evidence",
+        "Alpine Go",
     ]:
         assert retired not in text, retired
-    assert "--build-context gosu-evidence=" in text
     assert "--build-context resdet-evidence=" in text
     assert "Dockerfile.resdet" in text
     assert 'tar -C "$RUNNER_TEMP/alpine-evidence" -czf' in text
@@ -67,7 +72,7 @@ def test_native_evidence_uses_real_hosts_and_no_publication_or_required_check_al
             "Dockerfile.gosu",
         ]
         if name in text
-    } == {"Dockerfile.gosu"}
+    } == set()
     assert not (ROOT / ".github/workflows/codec2-numeric-diagnostic.yml").exists()
 
 

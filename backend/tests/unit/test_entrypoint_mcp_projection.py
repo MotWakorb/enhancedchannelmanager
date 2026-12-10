@@ -3,7 +3,7 @@
 ``docker-compose.mcp.yml`` mounts a dedicated named volume at
 ``MCP_SECRETS_DIR`` in the **ecm** service. Docker creates a new named volume's
 root as ``root:root 0755`` and a bind mount arrives owned by whatever host uid
-made it, so after ``entrypoint.sh`` drops to ``gosu appuser`` the backend
+made it, so after ``entrypoint.sh`` drops to ``su-exec appuser`` the backend
 cannot create ``api-key`` or ``mcp-service.json`` there.
 
 That is not a degraded sidecar. ``backend/main.py`` materializes the private
@@ -20,7 +20,7 @@ trace at import time.
 
 Layer note: shell-level behavioral tests over the real ``entrypoint.sh``. The
 function takes its owner and its probe runner as parameters precisely so these
-tests can drive it without root or ``gosu`` — no new operator-settable
+tests can drive it without root or ``su-exec`` — no new operator-settable
 environment seam is introduced (the mistake the former ``ECM_MOUNTINFO`` made,
 bead ``enhancedchannelmanager-nz8q4`` item 2).
 """
@@ -42,7 +42,7 @@ SH = shutil.which("sh") or "/bin/sh"
 def _run_prepare(projection_dir, config_dir="/config", runner="env"):
     """Execute the real prepare_mcp_projection_dir() out of entrypoint.sh.
 
-    ``runner`` stands in for production's ``gosu appuser``: the tests run it as
+    ``runner`` stands in for production's ``su-exec appuser``: the tests run it as
     the current account, which is the account that owns the fixture directory.
     """
     script = ENTRYPOINT.read_text()
@@ -174,7 +174,7 @@ class TestGenuineFailureIsANamedPreflightError:
 
 
 class TestRootPrivilegedPreparationRefusesUnsafeTargets:
-    """The chown/chmod run as root, before the ``gosu`` drop, on an operator
+    """The chown/chmod run as root, before the ``su-exec`` drop, on an operator
     string. That makes ``MCP_SECRETS_DIR`` a privileged sink, so preparation
     has to refuse the shapes where "prepare this directory" turns into
     "re-own something else".

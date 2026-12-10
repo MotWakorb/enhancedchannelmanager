@@ -3,7 +3,8 @@
 Bead enhancedchannelmanager-fvbx4 moved FFmpeg to Alpine's ``ffmpeg`` package,
 so ECM no longer builds Codec2, TwoLAME or Shine. ``build_alpine_codecs.py``
 keeps only the platform/location/patch helpers that the remaining owned
-builders (gosu and resdet) import.
+builder (resdet) and the packager import; the owned gosu builder is gone
+(bead enhancedchannelmanager-zazmk.2).
 """
 
 from __future__ import annotations

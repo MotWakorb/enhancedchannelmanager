@@ -3,10 +3,12 @@
 The recorded fixtures are real six-component CI receipts from before bead
 enhancedchannelmanager-fvbx4 moved FFmpeg to Alpine's ffmpeg package and
 retired the owned codec, JPEG XL and FFmpeg components, and before bead
-enhancedchannelmanager-zazmk.3 removed the owned security (librsvg) component.
-Production now binds only gosu and resdet; the six- and three-component
-receipts are proved to be rejected, and the join logic is exercised on the same
-real bytes with the retired components removed (``current``).
+enhancedchannelmanager-zazmk.3 removed the owned security (librsvg) component,
+and before bead enhancedchannelmanager-zazmk.2 replaced the owned gosu with
+Alpine's su-exec. Production now binds only resdet; the six-, three- and
+two-component receipts are proved to be rejected, and the join logic is
+exercised on the same real bytes with the retired components removed
+(``current``).
 """
 
 import copy
@@ -54,13 +56,9 @@ def original(request):
     )
 
 
-# The recorded receipts are real CI output built before bead
-# enhancedchannelmanager-udo2d moved gosu to Go 1.26.11. Their gosu receipt
-# binds the previous gosu recipe (Go 1.26.10, affected by CVE-2026-97054).
-# Tests that exercise the join logic against these real bytes bind that
-# historical recipe explicitly; production COMPONENTS is never relaxed, and
-# test_historical_go_1_26_10_gosu_receipt_no_longer_binds proves it rejects
-# them. Refresh the fixtures from the next native CI receipts to drop this.
+# The recorded gosu receipt binds the owned gosu recipe built with Go 1.26.10
+# (before beads udo2d and zazmk.5). The whole gosu component is retired now
+# (bead zazmk.2): Alpine's signed su-exec package drops privileges instead.
 HISTORICAL_GOSU_RECIPE_SHA256 = (
     "a7c8145518dc921cca773823709a016556d1663e884cd6eb52db7d04548acd37"
 )
@@ -73,19 +71,16 @@ HISTORICAL_SECURITY_RECIPE_SHA256 = (
 
 
 FFMPEG_CHAIN = ("codecs", "jxl", "ffmpeg")
-RETIRED_COMPONENTS = (*FFMPEG_CHAIN, "security")
-# Recorded gosu + resdet inventories (identical on both arches):
-# SOURCE_FILES delivered source files, COMPONENT_ARTIFACTS runtime artifacts,
-# and PACKAGE_ENTRIES package entries (those plus two raw receipts, the musl
-# loader path and the packager).
-SOURCE_FILES, COMPONENT_ARTIFACTS, PACKAGE_ENTRIES = 368, 13, 385
+RETIRED_COMPONENTS = (*FFMPEG_CHAIN, "security", "gosu")
+# Recorded resdet inventory (identical on both arches): SOURCE_FILES delivered
+# source files, COMPONENT_ARTIFACTS runtime artifacts, and PACKAGE_ENTRIES
+# package entries (those plus one raw receipt, the musl loader path and the
+# packager).
+SOURCE_FILES, COMPONENT_ARTIFACTS, PACKAGE_ENTRIES = 5, 6, 14
 
 
 @pytest.fixture
-def historical(consumer, original, monkeypatch):
-    monkeypatch.setitem(
-        consumer.COMPONENTS, "gosu", (HISTORICAL_GOSU_RECIPE_SHA256, "BUILT_GOSU_ONLY")
-    )
+def historical(original):
     return original
 
 
@@ -122,10 +117,12 @@ def test_retired_owned_librsvg_security_component_receipts_no_longer_bind(
 ):
     """Bead zazmk.3: a receipt still carrying the security component is refused.
 
-    Even with the retired FFmpeg chain already stripped and its own recipe
-    as recorded, the owned librsvg component is not part of the complete set.
+    Even with the retired FFmpeg chain and gosu already stripped and its own
+    recipe as recorded, the owned librsvg component is not part of the set.
     """
-    receipt, components, arch = _without_retired(consumer, historical, FFMPEG_CHAIN)
+    receipt, components, arch = _without_retired(
+        consumer, historical, (*FFMPEG_CHAIN, "gosu")
+    )
     security = json.loads(components["security"])
     assert security["recipe_sha256"] == HISTORICAL_SECURITY_RECIPE_SHA256
     assert "librsvg" in {item["name"] for item in security["libraries"]}
@@ -134,14 +131,23 @@ def test_retired_owned_librsvg_security_component_receipts_no_longer_bind(
         consumer.bind_components(receipt, components, arch)
 
 
-def test_historical_go_1_26_10_gosu_receipt_no_longer_binds(consumer, original):
-    receipt, components, arch = _without_retired(consumer, original)
+def test_retired_owned_gosu_component_receipts_no_longer_bind(consumer, original):
+    """Bead zazmk.2: a receipt still carrying the owned gosu is refused.
+
+    Even with every other retired component stripped, gosu and its Go
+    toolchain are not part of the complete set: Alpine's su-exec replaces it.
+    """
+    receipt, components, arch = _without_retired(
+        consumer, original, (*FFMPEG_CHAIN, "security")
+    )
     gosu = json.loads(components["gosu"])
     assert gosu["recipe_sha256"] == HISTORICAL_GOSU_RECIPE_SHA256
     assert gosu["gosu"]["compiler_version"].startswith("go version go1.26.10 ")
-    assert consumer.COMPONENTS["gosu"][0] != HISTORICAL_GOSU_RECIPE_SHA256
-    with pytest.raises(consumer.InputError, match="receipt identity/recipe"):
+    assert "gosu" not in consumer.COMPONENTS
+    with pytest.raises(consumer.InputError, match="complete reviewed owned component"):
         consumer.bind_components(receipt, components, arch)
+    source = Path(consumer.__file__).read_text()
+    assert "build_alpine_gosu" not in source and "go_source" not in source
 
 
 def test_retired_owned_ffmpeg_six_component_receipts_no_longer_bind(
@@ -160,7 +166,7 @@ def test_all_original_raw_receipts_join_version_and_every_signed_artifact(
 ):
     receipt, components, arch = current
     result = consumer.bind_components(receipt, components, arch)
-    assert set(result["components"]) == {"gosu", "resdet"}
+    assert set(result["components"]) == {"resdet"}
     assert result["source_files_verified"] == SOURCE_FILES
     assert result["component_artifacts_verified"] == COMPONENT_ARTIFACTS
     assert result["complete_package_entries_verified"] == PACKAGE_ENTRIES
@@ -232,9 +238,9 @@ def test_package_label_and_self_reported_status_never_clear_incomplete_component
     if mutation == "receipt-bytes":
         raw["resdet"] += b" "
     elif mutation == "missing-component":
-        raw.pop("gosu")
+        raw.pop("resdet")
     elif mutation == "extra-component":
-        raw["unreviewed"] = raw["gosu"]
+        raw["unreviewed"] = raw["resdet"]
     elif mutation == "cross-architecture":
         arch = "arm64" if arch == "amd64" else "amd64"
     elif mutation in {

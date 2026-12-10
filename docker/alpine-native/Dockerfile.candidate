@@ -29,7 +29,7 @@ RUN --mount=type=bind,source=scripts,target=/build-scripts \
     --mount=type=bind,from=native-packages,target=/native-packages \
     python /build-scripts/alpine_repository_policy.py \
     && apk upgrade --no-cache \
-    && apk add --no-cache 'ffmpeg>=8.1.4-r0' 'busybox>=1.37.0-r32' busybox-binsh ssl_client bash coreutils shadow findutils grep sed tar gzip tzdata ca-certificates \
+    && apk add --no-cache 'ffmpeg>=8.1.4-r0' 'busybox>=1.37.0-r32' busybox-binsh ssl_client 'su-exec>=0.3-r0' bash coreutils shadow findutils grep sed tar gzip tzdata ca-certificates \
     && python -c 'import json,subprocess; from pathlib import Path; p=json.loads(Path("/native-packages/package-output.json").read_text()); subprocess.run(["/sbin/apk","add","--no-cache",*p["external_dependencies"]],check=True)'
 RUN --network=none --mount=type=bind,source=scripts,target=/build-scripts \
     --mount=type=bind,from=native-packages,target=/native-packages \
@@ -107,7 +107,11 @@ RUN --network=none mkdir -p /config /config/tls /config/uploads/logos /run/ecm \
     && chown root:root /app/entrypoint.sh \
     && chmod 0755 /app/entrypoint.sh \
     && /opt/venv/bin/python -m pip check \
-    && resdet -V && ffmpeg -version && ffprobe -version
+    && resdet -V && ffmpeg -version && ffprobe -version \
+    && test "$(su-exec 1571:1572 /usr/bin/id -u)" = 1571 \
+    && test "$(su-exec 1571:1572 /usr/bin/id -g)" = 1572 \
+    && test "$(su-exec appuser /usr/bin/id -u)" = 1000 \
+    && ! command -v gosu
 # Bead enhancedchannelmanager-f88y3.6: the shipped image carries no pip. After
 # the last pip use above, remove exactly the base's pip 25.0.1, its ensurepip
 # seed wheel and the venv's pip (rm without -f fails if any path is missing),

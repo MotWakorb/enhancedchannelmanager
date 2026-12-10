@@ -11,10 +11,11 @@ Stable Alpine/APK reports require an exact live query/database inventory bound
 to the same immutable image; historical openSUSE/RPM reports retain their own
 contract. Official-base CPython source/live bindings remain a separate
 runtime-gate condition, never inferred from an OS scan or owned pseudo-version.
-libxml2 (bead m8m42), FFmpeg (bead fvbx4) and BusyBox (bead zazmk.1) are
-Alpine's signed packages and are held to vendor floors here; the runtime gate
-separately binds their installed files. Accepting this report alone never
-authorizes publication.
+libxml2 (bead m8m42), FFmpeg (bead fvbx4), BusyBox (bead zazmk.1) and su-exec
+(bead zazmk.2) are Alpine's signed packages and are held to vendor floors here;
+the runtime gate separately binds their installed files. gosu, the image's only
+Go binary, is gone since bead zazmk.2, so a stable Alpine report must carry no
+Go inventory at all. Accepting this report alone never authorizes publication.
 """
 
 from __future__ import annotations
@@ -148,6 +149,25 @@ def alpine_busybox_current(installed: dict) -> bool:
         match is not None
         and (tuple(map(int, match[1].split("."))), int(match[2]))
         >= ALPINE_BUSYBOX_FLOOR
+    )
+
+
+# su-exec is Alpine's signed package since bead enhancedchannelmanager-zazmk.2
+# (PO decision 2026-12-10). It replaces gosu: ECM's owned gosu build, its Go
+# toolchain and Go source leave the image, and with them the only Go binary.
+# 0.3-r0 is the v3.24 stable release. gosu must not return as an Alpine
+# package, and any Go binary in an Alpine image needs review; neither is a
+# scan allowlist entry.
+ALPINE_SU_EXEC_FLOOR = ((0, 3), 0)
+GOSU_NAME = re.compile(r"gosu", re.IGNORECASE)
+
+
+def alpine_su_exec_current(installed: dict) -> bool:
+    match = re.fullmatch(r"(\d+(?:\.\d+)+)-r(\d+)", str(installed.get("su-exec")))
+    return (
+        match is not None
+        and (tuple(map(int, match[1].split("."))), int(match[2]))
+        >= ALPINE_SU_EXEC_FLOOR
     )
 
 
@@ -399,6 +419,7 @@ def check_report(
                     "busybox",
                     "busybox-binsh",
                     "ssl_client",
+                    "su-exec",
                 }
                 <= names
             ):
@@ -415,6 +436,14 @@ def check_report(
             if not alpine_busybox_current(installed):
                 failures.append(
                     "missing/outdated vendor Alpine busybox 1.37.0-r32 package set"
+                )
+            if not alpine_su_exec_current(installed):
+                failures.append(
+                    "missing/outdated vendor Alpine su-exec 0.3-r0 package"
+                )
+            if any(GOSU_NAME.search(str(name)) for name in names):
+                failures.append(
+                    "gosu present in the image without review (bead zazmk.2)"
                 )
             if librsvg_present(names, capture):
                 failures.append(
@@ -521,6 +550,15 @@ def check_report(
             for r in results
             if r.get("Class") == "lang-pkgs" and r.get("Type") == kind
         ]
+        if alpine and kind == "gobinary":
+            # Bead zazmk.2: gosu was the only Go binary. No Go inventory is
+            # expected, and any detected Go binary fails until reviewed.
+            for result in language_results:
+                failures.append(
+                    "Go binary in the Alpine image without review (bead zazmk.2): "
+                    + str(result.get("Target"))
+                )
+            continue
         if not language_results or any(
             not isinstance(r.get("Packages"), list) or not r["Packages"]
             for r in language_results

@@ -30,7 +30,7 @@ BACKEND_DIR = Path(__file__).resolve().parents[2]
 
 def _run_entrypoint_launch_logic(loop_env_value, extra_env=None):
     """Execute the real launch tail of entrypoint.sh (defaults + whitelist
-    case-block + exec line) in a POSIX shell, with the final ``exec gosu
+    case-block + exec line) in a POSIX shell, with the final ``exec su-exec
     appuser uvicorn`` swapped for an argv dumper.
 
     ``extra_env`` overlays additional environment variables (e.g. the
@@ -48,7 +48,7 @@ def _run_entrypoint_launch_logic(loop_env_value, extra_env=None):
     # ``$ECM_UVICORN`` is resolved at the top of the script (bead
     # enhancedchannelmanager-0oi96) and so is supplied via the harness env
     # below; leaving the expansion in place keeps its quoting under test.
-    exec_prefix = 'exec gosu appuser "$ECM_UVICORN"'
+    exec_prefix = 'exec su-exec appuser "$ECM_UVICORN"'
     assert exec_prefix in tail, "entrypoint.sh launch line moved — update test"
     tail = tail.replace(exec_prefix, 'dump_argv "$ECM_UVICORN"')
     harness = (

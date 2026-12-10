@@ -378,8 +378,8 @@ def test_native_authentication_failure_cannot_be_overridden_by_good_metadata(
 def _without_provides(recorded):
     """The recorded package as apk records it when nothing is provided.
 
-    Since bead enhancedchannelmanager-zazmk.3 the owned package (gosu and
-    resdet only) declares no provides. apk then omits ``provides`` from the
+    Since bead enhancedchannelmanager-zazmk.3 the owned package (then gosu
+    and resdet, resdet only since zazmk.2) declares no provides. apk then omits ``provides`` from the
     ADB info and the ``p:`` line from the installed record (observed on the
     real 0.18.2-0197 amd64 build).
     """

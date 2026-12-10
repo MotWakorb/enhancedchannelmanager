@@ -29,18 +29,19 @@ def test_complete_component_set_is_required_not_a_subset_with_the_same_claim(pac
     # Bead enhancedchannelmanager-fvbx4: FFmpeg is Alpine's ffmpeg package, so
     # the owned codec (Codec2/TwoLAME/Shine), JPEG XL and FFmpeg components are
     # gone. Bead zazmk.3 removed the security component (librsvg), which nothing
-    # needed after that. The remaining owned set is still required in full.
-    assert set(packager.COMPONENTS) == {"gosu", "resdet"}
+    # needed after that. Bead zazmk.2 removed gosu: Alpine's su-exec replaces
+    # it. The remaining owned set is still required in full.
+    assert set(packager.COMPONENTS) == {"resdet"}
     with pytest.raises(packager.BuildError, match="complete component set"):
         packager.validate_inputs({}, "amd64")
 
 
-def test_original_gosu_notice_remains_in_its_real_namespace(packager):
-    packager.validate_runtime_path("usr/local/share/licenses/gosu/LICENSE")
+def test_owned_notices_remain_in_their_real_namespace(packager):
+    packager.validate_runtime_path("usr/local/share/licenses/resdet/COPYING")
 
 
 def test_package_version_changes_when_the_packaging_source_changes(packager):
-    components = {"gosu": {"recipe_sha256": "a" * 64, "receipt_sha256": "b" * 64}}
+    components = {"resdet": {"recipe_sha256": "a" * 64, "receipt_sha256": "b" * 64}}
     assert packager.package_version(components, "c" * 64) == packager.package_version(
         components, "c" * 64
     )
@@ -52,7 +53,7 @@ def test_package_version_changes_when_the_packaging_source_changes(packager):
 def test_default_package_version_is_apk_scanner_compatible_and_keeps_all_digest_bits(
     packager,
 ):
-    components = {"gosu": {"recipe_sha256": "a" * 64, "receipt_sha256": "b" * 64}}
+    components = {"resdet": {"recipe_sha256": "a" * 64, "receipt_sha256": "b" * 64}}
     digest = hashlib.sha256(
         json.dumps(
             {
@@ -81,7 +82,7 @@ def test_packaging_locations_cannot_modify_component_evidence(packager, tmp_path
         (tmp_path / "work", source / "new-output"),
     ]:
         with pytest.raises(packager.BuildError, match="component evidence"):
-            packager.validate_locations({"gosu": source}, work, output)
+            packager.validate_locations({"resdet": source}, work, output)
         assert not work.exists() and not output.exists()
 
 
@@ -174,8 +175,10 @@ def test_packaging_binds_exactly_the_remaining_owned_component_receipts(
 ):
     directories, records = _component_inputs(packager, tmp_path)
     assert packager.validate_inputs(directories, "amd64") == records
-    records["gosu"]["status"] = "BUILT_FFMPEG_ONLY"
-    (directories["gosu"] / "build-output.json").write_text(json.dumps(records["gosu"]))
+    records["resdet"]["status"] = "BUILT_FFMPEG_ONLY"
+    (directories["resdet"] / "build-output.json").write_text(
+        json.dumps(records["resdet"])
+    )
     with pytest.raises(packager.BuildError, match="recipe/status"):
         packager.validate_inputs(directories, "amd64")
 
@@ -244,7 +247,7 @@ def test_retired_owned_security_component_cannot_be_packaged(packager, tmp_path)
     assert "build_alpine_security_libraries" not in parser_source
 
 
-@pytest.mark.parametrize("component", ["gosu", "resdet"])
+@pytest.mark.parametrize("component", ["resdet"])
 @pytest.mark.parametrize(
     "relative",
     [
@@ -265,3 +268,38 @@ def test_owned_package_rejects_reentry_of_librsvg(
     )
     with pytest.raises(packager.BuildError, match="librsvg"):
         packager.validate_inputs(directories, "amd64")
+
+
+def test_retired_owned_gosu_component_cannot_be_packaged(packager, tmp_path):
+    """Bead zazmk.2: Alpine's su-exec replaces gosu; an owned gosu is refused."""
+    directories, _records = _component_inputs(packager, tmp_path)
+    retired = tmp_path / "gosu"
+    retired.mkdir()
+    directories["gosu"] = retired
+    with pytest.raises(packager.BuildError, match="complete component set"):
+        packager.validate_inputs(directories, "amd64")
+    source = Path(packager.__file__).read_text()
+    assert "--gosu-dir" not in source and "build_alpine_gosu" not in source
+
+
+@pytest.mark.parametrize(
+    "relative",
+    [
+        "usr/local/bin/gosu",
+        "usr/local/lib/gosu/helper",
+        "usr/local/share/licenses/gosu/LICENSE",
+        "usr/local/share/licenses/gosu/vendor/golang.org/x/sys/LICENSE",
+    ],
+)
+def test_owned_package_rejects_reentry_of_gosu(packager, tmp_path, relative):
+    """No owned component may ship gosu or its notices again (bead zazmk.2)."""
+    directories, _records = _component_inputs(
+        packager, tmp_path, {"resdet": [relative]}
+    )
+    with pytest.raises(packager.BuildError, match="gosu"):
+        packager.validate_inputs(directories, "amd64")
+
+
+def test_owned_package_license_metadata_is_resdet_and_kiss_fft_only(packager):
+    """gosu's Apache-2.0 and the retired FFmpeg's GPL leave the APK metadata."""
+    assert packager.LICENSES == ("BSD-3-Clause", "LGPL-2.1-only", "MIT")

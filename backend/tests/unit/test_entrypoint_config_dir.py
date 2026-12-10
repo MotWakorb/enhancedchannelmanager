@@ -13,9 +13,10 @@ Making ``CONFIG_DIR`` drive a root ``chown -R`` turns it into a privileged
 sink, so the same unsafe-target refusals that guard ``MCP_SECRETS_DIR`` apply.
 
 Layer note: shell-level behavioral tests over the real ``entrypoint.sh``.
-``mkdir``, ``chown``, ``chmod`` and ``gosu`` are replaced by recording shell
-functions, so the tests see the exact privileged operations the root-run
-preflight would perform without needing root. ``mkdir`` really creates
+``mkdir``, ``chown`` and ``chmod`` are replaced by recording shell functions,
+and ``su-exec`` by a stub executable first on ``PATH`` (POSIX sh cannot name a
+function ``su-exec``), so the tests see the exact privileged operations the
+root-run preflight would perform without needing root. ``mkdir`` really creates
 directories inside the test's own tmp tree and only records anything else.
 """
 import os
@@ -44,8 +45,27 @@ mkdir() {
 }
 chown() { echo "CALL chown $*"; return 0; }
 chmod() { echo "CALL chmod $*"; return 0; }
-gosu() { shift; "$@"; }
 """
+
+# Stand-in for Alpine's su-exec (bead enhancedchannelmanager-zazmk.2): drop the
+# user argument and run the rest as the current account, or fail outright when
+# ECM_TEST_SU_EXEC_FAIL is set, which stands in for an account that cannot
+# write the directory.
+SU_EXEC_STUB = """#!/bin/sh
+[ -n "$ECM_TEST_SU_EXEC_FAIL" ] && exit 1
+shift
+exec "$@"
+"""
+
+
+def _stub_bin(root):
+    directory = root / "su-exec-stub-bin"
+    if not directory.is_dir():
+        directory.mkdir()
+        stub = directory / "su-exec"
+        stub.write_text(SU_EXEC_STUB)
+        stub.chmod(0o755)
+    return directory
 
 
 def _definitions():
@@ -64,6 +84,7 @@ def _run(call, config_dir, root, extra_env=None, shell=(SH,)):
     }
     if extra_env:
         env.update(extra_env)
+    env["PATH"] = f"{_stub_bin(root)}:{env['PATH']}"
     proc = subprocess.run(
         [*shell, "-c", _definitions() + STUBS + "\n" + call + "\n"],
         capture_output=True,
@@ -105,9 +126,12 @@ class TestCheckFilesystemUsesConfigDir:
         data = tmp_path / "data"
         data.mkdir()
 
-        # A gosu that always fails stands in for an account that cannot
+        # A su-exec that always fails stands in for an account that cannot
         # write the directory.
-        rc, out = _run("gosu() { return 1; }\ncheck_filesystem", data, tmp_path)
+        rc, out = _run(
+            "check_filesystem", data, tmp_path,
+            extra_env={"ECM_TEST_SU_EXEC_FAIL": "1"},
+        )
 
         assert rc == 1
         assert f"Config directory {data} is not writable" in out
@@ -370,7 +394,7 @@ class TestMcpProjectionKeepsItsOwnList:
 
     def _prepare(self, target, root, shell):
         return _run(
-            f'prepare_mcp_projection_dir "{target}" appuser appuser gosu appuser',
+            f'prepare_mcp_projection_dir "{target}" appuser appuser su-exec appuser',
             root / "cfg", root, extra_env=shell["env"], shell=shell["shell"],
         )
 

@@ -85,7 +85,7 @@ VENV_BIN=/opt/venv/bin
 # enhancedchannelmanager-v7n0d). The Dockerfile's ENV PATH=/opt/venv/bin:...
 # is exactly what a Portainer/Unraid/Watchtower recreate overwrites with the
 # old container's value. The pins below rescue the interpreter and launcher,
-# but gosu, the uvicorn process and the app's own ffprobe/ffmpeg lookups all
+# but su-exec, the uvicorn process and the app's own ffprobe/ffmpeg lookups all
 # inherit PATH, so put the virtualenv back in front for every later caller.
 # The container's own value is kept for the diagnostics and the stale-PATH
 # warning: that is the value the operator has to edit. Deliberately not done
@@ -529,7 +529,7 @@ refuse_unsafe_root_target() {
 #   * a brand-new Docker named volume is created root:root 0755, and
 #   * a bind mount arrives owned by whatever host uid created the directory,
 #
-# so after the exec-time drop to `gosu appuser` the backend cannot create
+# so after the exec-time drop to `su-exec appuser` the backend cannot create
 # ``api-key`` or ``mcp-service.json`` there. That is not a degraded sidecar:
 # backend/main.py materializes the private projection inside the FastAPI
 # startup handler, and an exception out of a startup handler aborts the ASGI
@@ -540,7 +540,7 @@ refuse_unsafe_root_target() {
 #
 # Parameterised rather than hardcoded so backend/tests/unit/
 # test_entrypoint_mcp_projection.py can exercise the real function without
-# root or gosu, and so no new operator-settable environment seam is created
+# root or su-exec, and so no new operator-settable environment seam is created
 # (the mistake the former ECM_MOUNTINFO made, bead
 # enhancedchannelmanager-nz8q4 item 2).
 #
@@ -561,7 +561,7 @@ prepare_mcp_projection_dir() {
     fi
 
     # Everything below this point runs as ROOT, before the exec-time drop to
-    # `gosu appuser`, on a path taken verbatim from MCP_SECRETS_DIR. That makes
+    # `su-exec appuser`, on a path taken verbatim from MCP_SECRETS_DIR. That makes
     # this a privileged sink, so refuse the shapes where "prepare this
     # directory" becomes "re-own something else".
     refuse_unsafe_root_target MCP_SECRETS_DIR "$projection_dir" \
@@ -657,7 +657,7 @@ check_filesystem() {
     chmod 700 "${_config_real}/tls"
 
     # Check if writable
-    if gosu appuser touch "${_config_real}/.write_test" 2>/dev/null; then
+    if su-exec appuser touch "${_config_real}/.write_test" 2>/dev/null; then
         rm -f "${_config_real}/.write_test"
         print_success "Config directory is writable"
     else
@@ -667,7 +667,7 @@ check_filesystem() {
 
     # MCP sidecar credential projection (…-04c0u.8) — see the function above.
     prepare_mcp_projection_dir \
-        "${MCP_SECRETS_DIR:-}" appuser appuser gosu appuser || return 1
+        "${MCP_SECRETS_DIR:-}" appuser appuser su-exec appuser || return 1
 
     # Check frontend build
     if [ -d "/app/static" ]; then
@@ -716,13 +716,13 @@ check_application() {
     # account the app itself runs as, never as root (bead
     # enhancedchannelmanager-f88y3.3).
     cd /app
-    if gosu appuser "$ECM_PYTHON" -c "import main" 2>/dev/null; then
+    if su-exec appuser "$ECM_PYTHON" -c "import main" 2>/dev/null; then
         print_success "Application module loads successfully"
     else
         print_error "Application module failed to load"
         echo ""
         echo "${RED}Full traceback:${NC}"
-        gosu appuser "$ECM_PYTHON" -c "import main" 2>&1
+        su-exec appuser "$ECM_PYTHON" -c "import main" 2>&1
         echo ""
         print_python_diagnostics
         return 1
@@ -877,7 +877,10 @@ esac
 # per-process state that is only correct in one process (the rollback claim,
 # the planned-run lock, the engine and scheduler singletons), and uvicorn
 # would otherwise take a worker count from $WEB_CONCURRENCY.
-exec gosu appuser "$ECM_UVICORN" main:app \
+# su-exec is Alpine's signed package (bead enhancedchannelmanager-zazmk.2).
+# It execs in place, so uvicorn becomes PID 1 and receives docker stop's
+# SIGTERM directly; it sets HOME and the groups /etc/group lists for appuser.
+exec su-exec appuser "$ECM_UVICORN" main:app \
     --workers 1 \
     --host 0.0.0.0 \
     --port "${ECM_PORT}" \

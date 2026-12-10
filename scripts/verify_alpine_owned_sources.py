@@ -31,9 +31,10 @@ from build_native_runtime import BuildError, owned_artifacts
 from verify_alpine_external_sources import read_json, sha256, unique
 
 NAMESPACE = "usr/share/ecm/provenance/owned-signatures"
-# BusyBox is Alpine's signed package since bead enhancedchannelmanager-zazmk.1:
-# its source travels with the external APK delivery. Only the owned native
-# package (gosu and resdet) keeps owned evidence.
+# BusyBox is Alpine's signed package since bead enhancedchannelmanager-zazmk.1,
+# and su-exec replaces the owned gosu since bead enhancedchannelmanager-zazmk.2:
+# their sources travel with the external APK delivery. Only the owned native
+# package (resdet) keeps owned evidence.
 OWNED = {"ecm-owned-native": "ecm-owned-native"}
 
 
@@ -271,7 +272,7 @@ def verify(root: Path, capture: dict, architecture: str) -> dict:
         "source_plan": cohort["plan"],
         "full_runtime_source_acceptance": False,
         "historical_compiler_linkage_established": False,
-        "scope": "The original delivered ecm-owned-native APK independently verified with separate public evidence and its full actual installed record, live bytes/identities/modes and gosu/resdet component sources. BusyBox is Alpine's signed package (bead enhancedchannelmanager-zazmk.1), joined by the external APK source delivery instead. No package installation or delivered code execution. Compiler/language/static features, GNU wheels, frontend/MCP and independent unsuppressed advisories/aggregate acceptance remain separate. The complete source plan and unresolved partition are preserved, not waived.",
+        "scope": "The original delivered ecm-owned-native APK independently verified with separate public evidence and its full actual installed record, live bytes/identities/modes and resdet component sources. BusyBox (bead enhancedchannelmanager-zazmk.1) and su-exec (bead enhancedchannelmanager-zazmk.2) are Alpine's signed packages, joined by the external APK source delivery instead. No package installation or delivered code execution. Compiler/language/static features, GNU wheels, frontend/MCP and independent unsuppressed advisories/aggregate acceptance remain separate. The complete source plan and unresolved partition are preserved, not waived.",
     }
 
 

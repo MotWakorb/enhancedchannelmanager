@@ -839,7 +839,15 @@ def _validate_suse_stages(stages: list[dict[str, Any]], source: str) -> None:
 # to c98e0685...0414: exactly one instruction changed, the gosu-builder base,
 # golang 1.26.11 -> 1.26.12-alpine3.24 (index f473c015...), the Go release
 # fixing CVE-2026-97044, -97047, -97048, -97049 and -97053.
-ALPINE_GRAPH_SHA256 = "15b9b209bdce40c4910a6481bbbd3f8d7861e8bf560255dad7bf3d3a5f359942"
+# Re-pinned for bead enhancedchannelmanager-zazmk.2 (977dec96...4cbf), relative
+# to 15b9b209...9942: Alpine's signed su-exec replaces the owned gosu. The
+# gosu-builder (golang base) and gosu-evidence stages are removed; the packager
+# drops the gosu evidence copy and --gosu-dir argument; installation-proof drops
+# the two gosu identity checks; runtime-base adds 'su-exec>=0.3-r0' to its
+# stable-feed apk add; and the application-candidate permissions RUN appends
+# the su-exec 1571:1572 and appuser identity checks and `! command -v gosu`.
+# Every other stage and instruction is byte-identical.
+ALPINE_GRAPH_SHA256 = "977dec96cf2c7fc13c0b488684cb3d98072e9eef3f63c407d1d7bead00ff4cbf"
 ALPINE_RESDET_DOCUMENT_SHA256 = "43b58514faeddd9bc81580c464a9d2097a5079fa7fca644e632b40536c66817e"
 
 
@@ -1100,32 +1108,22 @@ def _native_package(entry: dict[str, str]) -> dict[str, Any]:
 
 
 def _alpine_runtime_native_inputs(root: Path, sources: dict[str, str]) -> list[dict[str, str]]:
-    """Project owned source identities; APK inventories remain image evidence."""
-    packages = []
+    """Fingerprint the Alpine build inputs; APK inventories remain image evidence.
 
-    def add(name: str, version: str, archive: dict, license: str = NOASSERTION) -> None:
-        if not isinstance(version, str) or not version or not isinstance(archive, dict):
-            raise SbomError(f"malformed Alpine owned source identity: {name}")
-        digest = archive.get("sha256")
-        if not isinstance(digest, str) or SHA256.fullmatch(digest) is None:
-            raise SbomError(f"missing Alpine owned source checksum: {name}")
-        _validate_https_url(archive.get("url"), name, "ecm", 0)
-        packages.append({
-            "id": name, "name": name, "version": version, "license": license,
-            "purl": f"pkg:generic/{name}@{version}",
-            "downloadLocation": archive["url"], "sha256": digest,
-        })
-
-    directory = root / "docker/alpine-native"
+    The last owned identity projected here was gosu's, replaced by Alpine's
+    su-exec (bead zazmk.2), so the list is empty; resdet's identity comes from
+    sbom/native-dependencies.json. The return value stays the contract.
+    """
+    packages: list[dict[str, str]] = []
     # The owned librsvg build is removed (bead zazmk.3): nothing needs it.
     # FFmpeg and the codec/JPEG XL libraries only ECM's own FFmpeg needed are
     # Alpine packages since bead fvbx4. Their source identities travel with the
     # external APK source delivery, like every other packaged APK; the
     # historical SUSE recipe in docker/native is no Alpine build input.
-    # BusyBox is Alpine's signed package since bead zazmk.1; its source
-    # identity travels with the external APK source delivery as well.
-    row = _read_json(directory / "gosu.json")["gosu"]
-    add("gosu", row["version"], row)
+    # BusyBox is Alpine's signed package since bead zazmk.1, and su-exec
+    # replaces the owned gosu build since bead zazmk.2; their source
+    # identities travel with the external APK source delivery as well. resdet,
+    # the last owned build, is projected from sbom/native-dependencies.json.
     for relative in ("docker/alpine-native", "docker/trust"):
         base = root / relative
         if base.is_symlink():

@@ -267,7 +267,7 @@ class TestFailureDiagnostics:
 class TestLauncherIsAsserted:
     """Bead enhancedchannelmanager-wpzo6 (1). ``check_python`` probed the
     uvicorn *module* but never the launcher it is about to exec, so preflight
-    printed all-green and ``exec gosu appuser "$ECM_UVICORN"`` then died with a
+    printed all-green and ``exec su-exec appuser "$ECM_UVICORN"`` then died with a
     bare not-found and no diagnostics — the exact failure class the pin exists
     to eliminate."""
 
@@ -378,8 +378,8 @@ class TestInterpreterPinningIsStructural:
         # uvicorn exists ONLY in /opt/venv/bin, so fixing preflight alone
         # would just move the field failure one line down.
         script = ENTRYPOINT.read_text()
-        assert 'exec gosu appuser "$ECM_UVICORN" main:app' in script
-        assert "exec gosu appuser uvicorn" not in script
+        assert 'exec su-exec appuser "$ECM_UVICORN" main:app' in script
+        assert "exec su-exec appuser uvicorn" not in script
 
     def test_no_bare_interpreter_invocations_remain(self):
         # Matches an interpreter being *invoked* (`python3 -c`, `python --version`)
@@ -442,7 +442,7 @@ class TestRootProbesAreIsolated:
         offenders = [
             (n, line) for n, line in calls
             if '"$ECM_PYTHON" -I ' not in line
-            and 'gosu appuser "$ECM_PYTHON" -c "import main"' not in line
+            and 'su-exec appuser "$ECM_PYTHON" -c "import main"' not in line
         ]
         assert offenders == []
 
@@ -451,4 +451,29 @@ class TestRootProbesAreIsolated:
         body = script[script.index("check_application() {"):]
         body = body[: body.index("\n}\n")]
         imports = [l for l in body.splitlines() if "import main" in l and "ECM_PYTHON" in l]
-        assert imports and all('gosu appuser "$ECM_PYTHON"' in l for l in imports)
+        assert imports and all('su-exec appuser "$ECM_PYTHON"' in l for l in imports)
+
+
+class TestPrivilegeDropUsesAlpinesSuExec:
+    """Bead enhancedchannelmanager-zazmk.2 (PO decision 2026-12-10): every
+    privilege drop goes through Alpine's signed ``su-exec`` package. ECM's
+    owned gosu build is gone from the image, so any remaining ``gosu`` call
+    would fail at container start; none may remain, not even in a comment
+    that could be mistaken for current behavior."""
+
+    def test_no_gosu_reference_remains(self):
+        assert "gosu" not in ENTRYPOINT.read_text().lower()
+
+    def test_every_drop_is_su_exec_to_the_appuser_account(self):
+        lines = ENTRYPOINT.read_text().splitlines()
+        drops = [
+            line.strip() for line in lines
+            if "su-exec" in line and not line.lstrip().startswith("#")
+        ]
+        assert drops == [
+            'if su-exec appuser touch "${_config_real}/.write_test" 2>/dev/null; then',
+            '"${MCP_SECRETS_DIR:-}" appuser appuser su-exec appuser || return 1',
+            'if su-exec appuser "$ECM_PYTHON" -c "import main" 2>/dev/null; then',
+            'su-exec appuser "$ECM_PYTHON" -c "import main" 2>&1',
+            'exec su-exec appuser "$ECM_UVICORN" main:app \\',
+        ]

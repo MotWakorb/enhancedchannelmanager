@@ -86,9 +86,12 @@ def test_source_sbom_includes_all_owned_alpine_provider_identities(monkeypatch):
 
     sources = {}
     packages = _alpine_runtime_native_inputs(ROOT, sources)
-    # The owned librsvg (bead zazmk.3) and BusyBox (bead zazmk.1) builds are
-    # removed; BusyBox's source identity is the external APK source delivery.
-    assert {p["id"] for p in packages} == {"gosu"}
+    # The owned librsvg (bead zazmk.3), BusyBox (bead zazmk.1) and gosu (bead
+    # zazmk.2) builds are removed; BusyBox's and su-exec's source identities
+    # are the external APK source delivery. resdet's comes from
+    # sbom/native-dependencies.json, not from this owned-provider projection.
+    assert packages == []
+    assert not any("gosu" in path for path in sources)
     assert not any(path.startswith("docker/alpine-busybox/") for path in sources)
     assert "docker/alpine-native/Dockerfile.inputs" in sources
     assert "scripts/compose_alpine_dockerfile.py" in sources
@@ -277,3 +280,58 @@ def test_owned_busybox_builder_is_gone_and_alpines_package_is_installed(composit
     workflow = (ROOT / ".github/workflows/alpine-native.yml").read_text()
     for retired in ["alpine-busybox", "busybox-packages", "prepare_busybox_cache"]:
         assert retired not in workflow, retired
+
+
+RETIRED_GOSU_STAGES = {"gosu-builder", "gosu-evidence"}
+RETIRED_GOSU_FILES = [
+    "docker/alpine-native/Dockerfile.gosu",
+    "docker/alpine-native/gosu.json",
+    "scripts/build_alpine_gosu.py",
+    "backend/tests/unit/test_build_alpine_gosu.py",
+]
+SU_EXEC_REQUIREMENT = "'su-exec>=0.3-r0'"
+
+
+def test_owned_gosu_builder_is_gone_and_alpines_su_exec_is_installed(composition):
+    """Bead zazmk.2: privileges drop through Alpine's signed su-exec package.
+
+    ECM's owned gosu build is removed with its Go builder image, Go source
+    tarball, vendored Go modules, recipe and stages; nothing else in the graph
+    needs Go. The runtime installs su-exec from the signed stable feed at or
+    above 0.3-r0 and proves the numeric identity drop offline.
+    """
+    text = composition.render(ROOT)
+    aliases = {
+        line.split()[3] for line in text.splitlines() if line.startswith("FROM ")
+    }
+    assert not RETIRED_GOSU_STAGES & aliases
+    # The one remaining mention is the build-time proof that no gosu is left.
+    assert [line.strip() for line in text.splitlines() if "gosu" in line] == [
+        "&& ! command -v gosu"
+    ]
+    for retired in ["golang", "go.dev/dl", "GOFLAGS", "GOTOOLCHAIN"]:
+        assert retired not in text, retired
+    for relative in RETIRED_GOSU_FILES:
+        assert relative not in composition.COMPONENTS
+        assert not (ROOT / relative).exists(), relative
+    stage = _stage(text, "runtime-base")
+    assert stage.count(SU_EXEC_REQUIREMENT) == 1
+    install = next(line for line in stage.splitlines() if SU_EXEC_REQUIREMENT in line)
+    assert "apk add --no-cache" in install and "--allow-untrusted" not in install
+    assert stage.index("alpine_repository_policy.py") < stage.index(SU_EXEC_REQUIREMENT)
+    candidate = _stage(text, "application-candidate")
+    check = next(
+        block
+        for block in candidate.split("\nRUN ")
+        if "su-exec 1571:1572" in block
+    )
+    assert check.startswith("--network=none ")
+    for line in (
+        'test "$(su-exec 1571:1572 /usr/bin/id -u)" = 1571',
+        'test "$(su-exec 1571:1572 /usr/bin/id -g)" = 1572',
+        'test "$(su-exec appuser /usr/bin/id -u)" = 1000',
+        "! command -v gosu",
+    ):
+        assert line in check, line
+    workflow = (ROOT / ".github/workflows/alpine-native.yml").read_text()
+    assert "gosu" not in workflow.lower()

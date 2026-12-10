@@ -8,15 +8,18 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import platform
 import re
 import subprocess
 from pathlib import Path
 
-# The owned package binds only gosu and resdet. Its security component, last
-# carrying only librsvg, is removed (bead enhancedchannelmanager-zazmk.3):
-# after FFmpeg became Alpine's package nothing in the image needs librsvg.
-OWNED_COMPONENTS = ("gosu", "resdet")
+# The owned package binds only resdet. Its security component, last carrying
+# only librsvg, is removed (bead enhancedchannelmanager-zazmk.3): after FFmpeg
+# became Alpine's package nothing in the image needs librsvg. Its gosu
+# component is removed too (bead enhancedchannelmanager-zazmk.2): Alpine's
+# signed su-exec package drops privileges instead.
+OWNED_COMPONENTS = ("resdet",)
 # librsvg must not return by any route (an Alpine package, the owned package's
 # provides, or a library/tool file) unless the PO reviews it again; admitting
 # it means changing this check and ADR-017, not an allowlist entry.
@@ -91,6 +94,19 @@ OWNED_BUSYBOX_PATHS = (
     "usr/share/ecm/provenance/owned-signatures/busybox",
 )
 OWNED_BUSYBOX_DIRECTORIES = ("usr/local/bin", "usr/local/sbin", "etc/apk/keys")
+
+# su-exec is Alpine's signed package (PO decision 2026-12-10, bead
+# enhancedchannelmanager-zazmk.2). It replaces gosu: ECM's owned gosu build, its
+# Go toolchain, Go source and vendored Go modules leave the image, and so do
+# the Go standard-library findings they carried (beads antg0 and pqo4j).
+# 0.3-r0 is the v3.24 stable release. The installed record must carry the
+# aports commit Alpine's builder stamps. gosu must not return by any route: an
+# Alpine package, or any path named for it anywhere in the image.
+SU_EXEC_FLOOR = ((0, 3), 0)
+SU_EXEC_FILE = "/sbin/su-exec"
+GOSU_NAME = re.compile(r"gosu", re.IGNORECASE)
+# Kernel and device trees are not image content; the gate never mounts here.
+UNSCANNED_TOP_LEVEL = frozenset({"proc", "sys", "dev"})
 
 
 def sha256(path: Path) -> str:
@@ -287,6 +303,82 @@ def busybox_runtime_packages(command, root: Path = Path("/")) -> dict:
     }
 
 
+def vendor_su_exec_current(version: str) -> bool:
+    match = re.fullmatch(r"(\d+(?:\.\d+)+)-r(\d+)", str(version))
+    return (
+        match is not None
+        and (tuple(map(int, match[1].split("."))), int(match[2])) >= SU_EXEC_FLOOR
+    )
+
+
+def gosu_paths(root: Path) -> list[str]:
+    """Every path in the image whose name contains gosu (bead zazmk.2).
+
+    Walks the whole tree without following links, so a gosu binary, an owned
+    receipt, source tree or notice directory is found wherever it is placed.
+    """
+    found = []
+    for directory, subdirectories, files in os.walk(root):
+        base = Path(directory)
+        if base == root:
+            subdirectories[:] = [
+                name for name in subdirectories if name not in UNSCANNED_TOP_LEVEL
+            ]
+        for name in [*subdirectories, *files]:
+            if GOSU_NAME.search(name):
+                found.append(str((base / name).relative_to(root)))
+    return sorted(found)
+
+
+def su_exec_runtime_packages(command, root: Path = Path("/")) -> dict:
+    """Require Alpine's su-exec and no gosu anywhere (bead zazmk.2)."""
+    installed = json.loads(
+        command(
+            "/sbin/apk",
+            "query",
+            "--from",
+            "installed",
+            "--format",
+            "json",
+            "--all-matches",
+            "*",
+        )
+    )
+    by_name = {row.get("name"): row for row in installed if isinstance(row, dict)}
+    assert "su-exec" in by_name and by_name["su-exec"].get("origin") == "su-exec", (
+        "missing official Alpine su-exec package"
+    )
+    version = by_name["su-exec"].get("version")
+    assert vendor_su_exec_current(version), (
+        "Alpine su-exec " + str(version) + " is below the 0.3-r0 floor"
+    )
+    record = []
+    database = (root / "lib/apk/db/installed").read_text()
+    for block in database.strip("\n").split("\n\n"):
+        lines = block.split("\n")
+        if "P:su-exec" in lines:
+            record = lines
+    assert "V:" + str(version) in record and any(
+        re.fullmatch(r"c:[0-9a-f]{40}", line) for line in record
+    ), "su-exec is not an Alpine-built package (no aports commit)"
+    ownership = command("/sbin/apk", "info", "--who-owns", SU_EXEC_FILE).strip()
+    assert ownership == SU_EXEC_FILE + " is owned by su-exec-" + str(version), (
+        "su-exec is not the official Alpine package's file"
+    )
+    found = sorted(
+        {"apk:" + str(name) for name in by_name if GOSU_NAME.search(str(name))}
+        | set(gosu_paths(root))
+    )
+    assert not found, "gosu in the image (bead zazmk.2): " + ", ".join(found)
+    return {
+        "package": "su-exec",
+        "origin": "su-exec",
+        "version": version,
+        "file_owner": ownership,
+        "gosu_paths": found,
+    }
+
+
 def security_runtime_packages(command, root: Path = Path("/")) -> dict:
     release = (root / "etc/alpine-release").read_text().strip()
     assert release.startswith("3.24."), "unexpected Alpine runtime branch"
@@ -348,11 +440,13 @@ def security_runtime_packages(command, root: Path = Path("/")) -> dict:
     ), "libxml2.so.2 is not the official Alpine package's file"
     vendor_ffmpeg = ffmpeg_runtime_packages(command, root)
     vendor_busybox = busybox_runtime_packages(command, root)
+    vendor_su_exec = su_exec_runtime_packages(command, root)
     return {
         "distribution": "alpine",
         "release": release,
         "vendor_ffmpeg": vendor_ffmpeg,
         "vendor_busybox": vendor_busybox,
+        "vendor_su_exec": vendor_su_exec,
         "owned_components": list(OWNED_COMPONENTS),
         "librsvg": "absent",
         "official_runtime_packages": {
@@ -364,5 +458,5 @@ def security_runtime_packages(command, root: Path = Path("/")) -> dict:
                 "libxml2",
             ]
         },
-        "scope": "Owned component set, librsvg absence, official package origins (FFmpeg, BusyBox, libxml2) and file ownership only; owned live bytes, complete source and advisory gates remain separate.",
+        "scope": "Owned component set, librsvg absence, official package origins (FFmpeg, BusyBox, su-exec, libxml2), gosu absence and file ownership only; owned live bytes, complete source and advisory gates remain separate.",
     }
