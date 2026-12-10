@@ -394,6 +394,39 @@ def scrub_upstream_error_text(text):
     )
 
 
+# What ``upstream_http_exception`` tells the caller when Dispatcharr refuses
+# ECM itself rather than the operator's input (enhancedchannelmanager-s2ti6).
+# Fixed text: the upstream body of a 401/403 is about ECM's token or key and
+# has nothing the operator can act on, so none of it is relayed.
+UPSTREAM_RATE_LIMITED_DETAIL = "Dispatcharr is rate-limiting requests; try again shortly."
+UPSTREAM_AUTH_REJECTED_DETAIL = (
+    "Dispatcharr rejected ECM's login. Check the Dispatcharr connection settings."
+)
+UPSTREAM_FORBIDDEN_DETAIL = (
+    "Dispatcharr refused ECM's access (HTTP 403). Check the Dispatcharr connection "
+    "settings and that the Dispatcharr account ECM uses is allowed to do this."
+)
+# Ceiling on the ``Retry-After`` relayed with a 503. A longer upstream value is
+# clamped rather than dropped, so the caller still learns to back off.
+UPSTREAM_RETRY_AFTER_MAX_SECONDS = 300
+
+
+def _relayed_retry_after(exc: Exception) -> str | None:
+    """Dispatcharr's ``Retry-After`` as whole seconds for the caller, or None.
+
+    Accepts what :func:`_parse_retry_after` accepts (delay-seconds or an
+    HTTP-date), rounds up, and clamps to ``UPSTREAM_RETRY_AFTER_MAX_SECONDS``.
+    Anything unusable, and the hand-built error shape (no headers), gives None:
+    the header is then left out rather than invented.
+    """
+    if not isinstance(exc, httpx.HTTPStatusError) or exc.response is None:
+        return None
+    seconds = _parse_retry_after(exc.response.headers.get("Retry-After"))
+    if seconds is None:
+        return None
+    return str(min(math.ceil(seconds), UPSTREAM_RETRY_AFTER_MAX_SECONDS))
+
+
 def upstream_http_exception(exc: Exception):
     """Map a Dispatcharr-client error to a client-facing ``HTTPException``.
 
@@ -406,14 +439,24 @@ def upstream_http_exception(exc: Exception):
        ``"<thing> failed: <status> - <body>"`` — from helpers that build the
        error string by hand (e.g. ``create_channel``, ``create_channel_group``).
 
-    For an upstream **4xx** this returns an ``HTTPException`` that preserves the
-    actionable upstream status + detail (404 stays 404; every other 4xx maps to
-    400 so the caller sees *why* the request was rejected instead of an opaque
-    500). The detail is the safe mapping from ``_format_upstream_detail``,
-    never the raw body (enhancedchannelmanager-0tdde). For anything else (5xx, connection
-    errors, non-matching exceptions) it returns ``None`` so the caller falls
-    through to its generic ``500 Internal server error`` handler. This keeps
-    genuine server faults as 500 while exposing actionable client errors.
+    For an upstream **4xx** this returns an ``HTTPException``:
+
+    * **429** (Dispatcharr rate-limiting, after the client's own bounded
+      backoff gave up) becomes **503** with ``UPSTREAM_RATE_LIMITED_DETAIL`` and
+      Dispatcharr's ``Retry-After`` when it sent a usable one (see
+      :func:`_relayed_retry_after`). It is retryable, not the caller's error.
+    * **401/403** (Dispatcharr refusing ECM's own login, token or key, after
+      the client's token refresh) becomes **502** with a fixed detail pointing
+      at the Dispatcharr connection settings. The upstream body is not relayed.
+    * **404** stays 404; every other 4xx maps to **400**, so the caller sees
+      *why* the request was rejected instead of an opaque 500. The detail is
+      the safe mapping from ``_format_upstream_detail``, never the raw body
+      (enhancedchannelmanager-0tdde).
+
+    For anything else (5xx, connection errors, non-matching exceptions) it
+    returns ``None`` so the caller falls through to its generic
+    ``500 Internal server error`` handler. This keeps genuine server faults as
+    500 while exposing actionable client errors.
 
     Imported lazily inside callers' ``except`` blocks; FastAPI's
     ``HTTPException`` is imported here to avoid a module-level web-framework
@@ -424,6 +467,18 @@ def upstream_http_exception(exc: Exception):
     status_code, body = _upstream_status_and_body(exc)
     if status_code is None or not (400 <= status_code < 500):
         return None
+
+    if status_code == 429:
+        retry_after = _relayed_retry_after(exc)
+        return HTTPException(
+            status_code=503,
+            detail=UPSTREAM_RATE_LIMITED_DETAIL,
+            headers={"Retry-After": retry_after} if retry_after is not None else None,
+        )
+    if status_code == 401:
+        return HTTPException(status_code=502, detail=UPSTREAM_AUTH_REJECTED_DETAIL)
+    if status_code == 403:
+        return HTTPException(status_code=502, detail=UPSTREAM_FORBIDDEN_DETAIL)
 
     detail = _format_upstream_detail(status_code, body)
     if status_code == 404:

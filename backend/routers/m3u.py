@@ -12,7 +12,7 @@ from typing import Optional
 
 import httpx
 from fastapi import APIRouter, HTTPException, Request, UploadFile, File
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 
 from auth import RequireAdminIfEnabled
 from cache import get_cache
@@ -59,6 +59,46 @@ router = APIRouter(prefix="/api/m3u", tags=["M3U"])
 # row records the two fields its description names.
 _M3U_ACCOUNT_PATCH_JOURNAL_KEYS = ("name", "is_active")
 _SERVER_GROUP_JOURNAL_KEYS = ("name", "account_ids")
+
+
+class _DispatcharrPassThroughBody(BaseModel):
+    """A write body forwarded to Dispatcharr as sent (enhancedchannelmanager-2vqp5).
+
+    Typing the body makes FastAPI answer a malformed or non-object body, or a
+    known field of the wrong type, with 422 and the field's location before
+    Dispatcharr is called. Before, the route read ``request.json()`` inside its
+    catch-all and answered 500. Every field is optional and only the keys the
+    caller sent are forwarded (``exclude_unset``), so partial updates stay
+    partial and Dispatcharr still owns which fields are required. Fields ECM
+    does not model pass through untouched (``extra="allow"``).
+    """
+
+    model_config = ConfigDict(extra="allow")
+
+    def forwarded(self) -> dict:
+        return self.model_dump(exclude_unset=True)
+
+
+class M3UFilterBody(_DispatcharrPassThroughBody):
+    filter_type: str | None = None
+    regex_pattern: str | None = None
+    exclude: bool | None = None
+    order: int | None = None
+
+
+class M3UProfileBody(_DispatcharrPassThroughBody):
+    name: str | None = None
+    max_streams: int | None = None
+    is_active: bool | None = None
+    search_pattern: str | None = None
+    replace_pattern: str | None = None
+    custom_properties: dict | None = None
+
+
+class ServerGroupBody(_DispatcharrPassThroughBody):
+    name: str | None = None
+    account_ids: list[int] | None = None
+
 
 # Polling configuration for manual refresh endpoints. The completion rule and
 # its 900s bound are shared with the scheduled task (bead hjtln.12).
@@ -661,7 +701,14 @@ async def create_m3u_account(request: Request, _admin=RequireAdminIfEnabled):
         )
     except HTTPException:
         raise
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - router boundary; log the scrubbed chain
+        # A rejected field (bad URL, duplicate name) is an upstream 4xx: the
+        # caller sees the safe detail, not an opaque 500 (ooli5).
+        mapped = upstream_http_exception(e)
+        if mapped is not None:
+            logger.warning("[M3U] Create M3U account rejected by Dispatcharr: %s", redact_log_diagnostic(str(e)))
+            raise mapped
+        logger.error("[M3U] Failed to create M3U account: %s", redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -1023,8 +1070,29 @@ async def refresh_all_m3u_accounts(_admin=RequireAdminIfEnabled):
         elapsed_ms = (time.time() - start) * 1000
         logger.info("[M3U-REFRESH] Triggered refresh for all M3U accounts in %.1fms", elapsed_ms)
         return result
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - router boundary; log the scrubbed chain
+        mapped = upstream_http_exception(e)
+        if mapped is not None:
+            logger.warning("[M3U-REFRESH] Refresh all M3U accounts rejected by Dispatcharr: %s", redact_log_diagnostic(str(e)))
+            raise mapped
+        logger.error("[M3U-REFRESH] Failed to refresh all M3U accounts: %s", redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
+
+
+def _refresh_trigger_failed_message(account_name: str | None) -> str:
+    """The alert text for a refresh that could not be triggered.
+
+    Operator-facing text names the account, never its ID number
+    (enhancedchannelmanager-r8noe). When the account's name could not be read
+    (the lookup is what failed, or Dispatcharr returned no name) it says so in
+    words instead of falling back to the ID.
+    """
+    if account_name:
+        return f"Failed to trigger M3U refresh for '{account_name}'; check server logs for details."
+    return (
+        "Failed to trigger an M3U refresh; ECM could not read the account's name "
+        "from Dispatcharr. Check server logs for details."
+    )
 
 
 @router.post("/refresh/{account_id}")
@@ -1036,10 +1104,15 @@ async def refresh_m3u_account(account_id: int, _admin=RequireAdminIfEnabled):
     """
     logger.debug("[M3U-REFRESH] POST /api/m3u/refresh/%s", account_id)
     client = get_client()
+    # The name the failure alert uses; stays None if the lookup itself fails.
+    known_name = None
     try:
         # Get account info and capture initial state for polling
         start = time.time()
         account = await client.get_m3u_account(account_id)
+        raw_name = account.get("name")
+        if isinstance(raw_name, str) and raw_name.strip():
+            known_name = raw_name.strip()
         account_name = account.get("name", "Unknown")
         initial_updated = account.get("updated_at") or account.get("last_refresh")
 
@@ -1064,8 +1137,7 @@ async def refresh_m3u_account(account_id: int, _admin=RequireAdminIfEnabled):
         try:
             await send_alert(
                 title="M3U Refresh Failed",
-                message=(f"Failed to trigger M3U refresh for account (ID: {account_id}); "
-                         "check server logs for details."),
+                message=_refresh_trigger_failed_message(known_name),
                 notification_type="error",
                 source="M3U Refresh",
                 metadata={"account_id": account_id, "error": "refresh trigger failed"},
@@ -1095,7 +1167,12 @@ async def refresh_m3u_vod(account_id: int, _admin=RequireAdminIfEnabled):
         elapsed_ms = (time.time() - start) * 1000
         logger.info("[M3U-REFRESH] Triggered VOD refresh for account %s in %.1fms", account_id, elapsed_ms)
         return result
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - router boundary; log the scrubbed chain
+        mapped = upstream_http_exception(e)
+        if mapped is not None:
+            logger.warning("[M3U-REFRESH] VOD refresh for account %s rejected by Dispatcharr: %s", account_id, redact_log_diagnostic(str(e)))
+            raise mapped
+        logger.error("[M3U-REFRESH] Failed to refresh VOD for account %s: %s", account_id, redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -1114,41 +1191,60 @@ async def get_m3u_filters(account_id: int):
         elapsed_ms = (time.time() - start) * 1000
         logger.debug("[M3U] Fetched filters for account %s in %.1fms", account_id, elapsed_ms)
         return result
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - router boundary; log the scrubbed chain
+        mapped = upstream_http_exception(e)
+        if mapped is not None:
+            logger.warning("[M3U] Fetch filters for account %s rejected by Dispatcharr: %s", account_id, redact_log_diagnostic(str(e)))
+            raise mapped
+        logger.error("[M3U] Failed to fetch filters for account %s: %s", account_id, redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
 @router.post("/accounts/{account_id}/filters")
-async def create_m3u_filter(account_id: int, request: Request, _admin=RequireAdminIfEnabled):
+async def create_m3u_filter(account_id: int, body: M3UFilterBody, _admin=RequireAdminIfEnabled):
     """Create a new filter for an M3U account."""
     logger.debug("[M3U] POST /api/m3u/accounts/%s/filters", account_id)
     client = get_client()
     try:
-        data = await request.json()
+        data = body.forwarded()
         start = time.time()
         result = await client.create_m3u_filter(account_id, data)
         elapsed_ms = (time.time() - start) * 1000
         logger.debug("[M3U] Created filter for account %s in %.1fms", account_id, elapsed_ms)
         return result
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - router boundary; log the scrubbed chain
+        # An invalid pattern or field is an upstream 400 the operator must see.
+        mapped = upstream_http_exception(e)
+        if mapped is not None:
+            logger.warning("[M3U] Create filter for account %s rejected by Dispatcharr: %s", account_id, redact_log_diagnostic(str(e)))
+            raise mapped
+        logger.error("[M3U] Failed to create filter for account %s: %s", account_id, redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
 @router.put("/accounts/{account_id}/filters/{filter_id}")
 async def update_m3u_filter(
-    account_id: int, filter_id: int, request: Request, _admin=RequireAdminIfEnabled,
+    account_id: int, filter_id: int, body: M3UFilterBody, _admin=RequireAdminIfEnabled,
 ):
     """Update a filter for an M3U account."""
     logger.debug("[M3U] PUT /api/m3u/accounts/%s/filters/%s", account_id, filter_id)
     client = get_client()
     try:
-        data = await request.json()
+        data = body.forwarded()
         start = time.time()
         result = await client.update_m3u_filter(account_id, filter_id, data)
         elapsed_ms = (time.time() - start) * 1000
         logger.debug("[M3U] Updated filter %s for account %s in %.1fms", filter_id, account_id, elapsed_ms)
         return result
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - router boundary; log the scrubbed chain
+        mapped = upstream_http_exception(e)
+        if mapped is not None:
+            logger.warning(
+                "[M3U] Update filter %s for account %s rejected by Dispatcharr: %s",
+                filter_id, account_id, redact_log_diagnostic(str(e)),
+            )
+            raise mapped
+        logger.error("[M3U] Failed to update filter %s for account %s: %s", filter_id, account_id, redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -1163,7 +1259,15 @@ async def delete_m3u_filter(account_id: int, filter_id: int, _admin=RequireAdmin
         elapsed_ms = (time.time() - start) * 1000
         logger.debug("[M3U] Deleted filter %s for account %s in %.1fms", filter_id, account_id, elapsed_ms)
         return {"status": "deleted"}
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - router boundary; log the scrubbed chain
+        mapped = upstream_http_exception(e)
+        if mapped is not None:
+            logger.warning(
+                "[M3U] Delete filter %s for account %s rejected by Dispatcharr: %s",
+                filter_id, account_id, redact_log_diagnostic(str(e)),
+            )
+            raise mapped
+        logger.error("[M3U] Failed to delete filter %s for account %s: %s", filter_id, account_id, redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -1182,23 +1286,35 @@ async def get_m3u_profiles(account_id: int):
         elapsed_ms = (time.time() - start) * 1000
         logger.debug("[M3U] Fetched profiles for account %s in %.1fms", account_id, elapsed_ms)
         return result
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - router boundary; log the scrubbed chain
+        mapped = upstream_http_exception(e)
+        if mapped is not None:
+            logger.warning("[M3U] Fetch profiles for account %s rejected by Dispatcharr: %s", account_id, redact_log_diagnostic(str(e)))
+            raise mapped
+        logger.error("[M3U] Failed to fetch profiles for account %s: %s", account_id, redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
 @router.post("/accounts/{account_id}/profiles/")
-async def create_m3u_profile(account_id: int, request: Request, _admin=RequireAdminIfEnabled):
+async def create_m3u_profile(account_id: int, body: M3UProfileBody, _admin=RequireAdminIfEnabled):
     """Create a new profile for an M3U account."""
     logger.debug("[M3U] POST /api/m3u/accounts/%s/profiles", account_id)
     client = get_client()
     try:
-        data = await request.json()
+        data = body.forwarded()
         start = time.time()
         result = await client.create_m3u_profile(account_id, data)
         elapsed_ms = (time.time() - start) * 1000
         logger.debug("[M3U] Created profile for account %s in %.1fms", account_id, elapsed_ms)
         return result
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - router boundary; log the scrubbed chain
+        # A rejected field (search/replace pattern, max_streams) is an upstream
+        # 400 the operator must see, not an opaque 500 (ooli5).
+        mapped = upstream_http_exception(e)
+        if mapped is not None:
+            logger.warning("[M3U] Create profile for account %s rejected by Dispatcharr: %s", account_id, redact_log_diagnostic(str(e)))
+            raise mapped
+        logger.error("[M3U] Failed to create profile for account %s: %s", account_id, redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -1213,7 +1329,14 @@ async def get_m3u_profile(account_id: int, profile_id: int):
         elapsed_ms = (time.time() - start) * 1000
         logger.debug("[M3U] Fetched profile %s for account %s in %.1fms", profile_id, account_id, elapsed_ms)
         return result
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - router boundary; log the scrubbed chain
+        mapped = upstream_http_exception(e)
+        if mapped is not None:
+            logger.warning(
+                "[M3U] Fetch profile %s for account %s rejected by Dispatcharr: %s",
+                profile_id, account_id, redact_log_diagnostic(str(e)),
+            )
+            raise mapped
         logger.warning(
             "[M3U] Failed to fetch profile %s for account %s: %s",
             profile_id, account_id, redact_log_diagnostic(str(e)),
@@ -1223,19 +1346,26 @@ async def get_m3u_profile(account_id: int, profile_id: int):
 
 @router.patch("/accounts/{account_id}/profiles/{profile_id}/")
 async def update_m3u_profile(
-    account_id: int, profile_id: int, request: Request, _admin=RequireAdminIfEnabled,
+    account_id: int, profile_id: int, body: M3UProfileBody, _admin=RequireAdminIfEnabled,
 ):
     """Update a profile for an M3U account."""
     logger.debug("[M3U] PATCH /api/m3u/accounts/%s/profiles/%s", account_id, profile_id)
     client = get_client()
     try:
-        data = await request.json()
+        data = body.forwarded()
         start = time.time()
         result = await client.update_m3u_profile(account_id, profile_id, data)
         elapsed_ms = (time.time() - start) * 1000
         logger.debug("[M3U] Updated profile %s for account %s in %.1fms", profile_id, account_id, elapsed_ms)
         return result
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - router boundary; log the scrubbed chain
+        mapped = upstream_http_exception(e)
+        if mapped is not None:
+            logger.warning(
+                "[M3U] Update profile %s for account %s rejected by Dispatcharr: %s",
+                profile_id, account_id, redact_log_diagnostic(str(e)),
+            )
+            raise mapped
         logger.warning(
             "[M3U] Failed to update profile %s for account %s: %s",
             profile_id, account_id, redact_log_diagnostic(str(e)),
@@ -1254,7 +1384,14 @@ async def delete_m3u_profile(account_id: int, profile_id: int, _admin=RequireAdm
         elapsed_ms = (time.time() - start) * 1000
         logger.debug("[M3U] Deleted profile %s for account %s in %.1fms", profile_id, account_id, elapsed_ms)
         return {"status": "deleted"}
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - router boundary; log the scrubbed chain
+        mapped = upstream_http_exception(e)
+        if mapped is not None:
+            logger.warning(
+                "[M3U] Delete profile %s for account %s rejected by Dispatcharr: %s",
+                profile_id, account_id, redact_log_diagnostic(str(e)),
+            )
+            raise mapped
         logger.warning(
             "[M3U] Failed to delete profile %s for account %s: %s",
             profile_id, account_id, redact_log_diagnostic(str(e)),
@@ -1348,6 +1485,44 @@ async def _cascade_to_siblings(client, primary_account_id, desired, all_accounts
             failures.append(aid)
     err = f"{len(failures)} sibling account(s) not updated: {failures}" if failures else None
     return err, changed, failures
+
+
+class _PrimaryClearRejected(Exception):
+    """The primary's CLEAR write failed after sibling accounts were cleared.
+
+    Raised by :func:`_apply_enforced_global_save` so the route can report and
+    journal the siblings that already changed (enhancedchannelmanager-tkx0i)
+    instead of letting the primary's error escape as if nothing had happened.
+    The original error is ``__cause__``.
+    """
+
+    def __init__(self, cleared_ids: list, cleared_names: list[str]):
+        super().__init__("primary group-settings clear rejected after sibling clears")
+        self.cleared_ids = cleared_ids
+        self.cleared_names = cleared_names
+
+
+def _account_names_for(accounts, account_ids) -> list[str]:
+    """Quoted names for ``account_ids`` from an account list, in that order.
+
+    Operator-facing text names accounts, never ID numbers: an account with no
+    usable name is counted in words instead.
+    """
+    by_id = {a.get("id"): a for a in accounts if isinstance(a, dict)}
+    names = []
+    unnamed = 0
+    for aid in account_ids:
+        name = (by_id.get(aid) or {}).get("name")
+        if isinstance(name, str) and name.strip():
+            names.append(f"'{name.strip()}'")
+        else:
+            unnamed += 1
+    if unnamed:
+        names.append(
+            "1 account whose name could not be read" if unnamed == 1
+            else f"{unnamed} accounts whose names could not be read"
+        )
+    return names
 
 
 async def _apply_enforced_global_save(
@@ -1450,7 +1625,19 @@ async def _apply_enforced_global_save(
                 logger.warning("[M3U] enforced-global clear ABORTED before primary write: %s", detail)
                 return None, detail, False, changed
             # All siblings cleared — now clear the AUTHORITATIVE primary LAST.
-            result = await client.update_m3u_group_settings(primary_account_id, data)
+            # Clearing it first would reopen the resurrection hole above, and
+            # Dispatcharr has no dry run to validate against, so a rejection
+            # here is reported with the siblings it leaves cleared (tkx0i).
+            # The primary keeps its selection, so the next normalize sweep
+            # re-fills them unless the operator re-saves.
+            try:
+                result = await client.update_m3u_group_settings(primary_account_id, data)
+            except Exception as e:
+                if not changed:
+                    raise
+                raise _PrimaryClearRejected(
+                    changed, _account_names_for(all_accounts, changed),
+                ) from e
             return result, None, True, changed
 
         # SET (or non-clear) change: primary FIRST under the lock, then cascade.
@@ -1462,6 +1649,67 @@ async def _apply_enforced_global_save(
             )
             propagation_error = propagation_error or sibling_err
         return result, propagation_error, True, []
+
+
+def _primary_clear_rejected_response(
+    account_id: int, account_name: str, rejected: _PrimaryClearRejected,
+) -> HTTPException:
+    """Journal the siblings a failed CLEAR left cleared and build the error (tkx0i).
+
+    The status and reason are the primary's own error through the shared
+    upstream policy; any other fault (Dispatcharr 5xx, network, ECM-internal)
+    answers 503 with fixed text, as the sibling-failure partial clear does. The
+    detail then names, by name, the accounts already cleared. The Journal row
+    has the shape the sibling-failure partial clear already writes.
+    """
+    error = rejected.__cause__ or rejected
+    mapped = upstream_http_exception(error)
+    if mapped is not None:
+        logger.warning(
+            "[M3U] Group settings for account %s rejected by Dispatcharr after clearing "
+            "sibling account(s) %s: %s",
+            account_id, rejected.cleared_ids, redact_log_diagnostic(str(error)),
+        )
+        status_code, reason, headers = mapped.status_code, mapped.detail, mapped.headers
+    else:
+        logger.error(
+            "[M3U] Failed to clear group settings for account %s after clearing sibling "
+            "account(s) %s: %s",
+            account_id, rejected.cleared_ids, redact_exception(error),
+        )
+        # Not 500: the global handler blanks every 500 detail, which would hide
+        # the cleared accounts. 503 matches the sibling-failure partial clear.
+        status_code, headers = 503, None
+        reason = "Saving this account's group settings failed; see the ECM log for details."
+    cleared = ", ".join(rejected.cleared_names)
+    if not str(reason).rstrip().endswith((".", "!", "?")):
+        reason = f"{reason}."
+    journaled = journal_residue.note(
+        journal.log_entry(
+            category="m3u",
+            action_type="update",
+            entity_id=account_id,
+            entity_name=account_name,
+            description=(
+                f"Partial channel-profile CLEAR — cleared on {cleared} before the save "
+                f"of '{account_name}' failed; '{account_name}' NOT cleared (re-save to complete)"
+            ),
+            before_value={"aborted": True},
+            after_value={"cleared_siblings": rejected.cleared_ids},
+        ),
+        kind=journal_residue.MUTATION,
+        context=f"partial profile clear account {account_id}",
+        log_tag="M3U",
+    )
+    detail = (
+        f"{reason} Before this failed, the channel-profile selection had already been "
+        f"cleared on {cleared}. This account keeps its selection; fix the problem and "
+        f"re-save to complete the change."
+    )
+    if not journaled:
+        detail += (" The Journal row naming the accounts already cleared could not be "
+                   "written; see the ECM log.")
+    return HTTPException(status_code=status_code, detail=detail, headers=headers)
 
 
 @router.patch("/accounts/{account_id}/group-settings")
@@ -1838,7 +2086,19 @@ async def update_m3u_group_settings(
         # Deliberate validation rejections (e.g. 422 non-integer
         # channel_profile_ids) must reach the client, not be masked as 500.
         raise
-    except Exception as e:
+    except _PrimaryClearRejected as rejected:
+        raise _primary_clear_rejected_response(account_id, account_name, rejected) from rejected
+    except Exception as e:  # noqa: BLE001 - router boundary; log the scrubbed chain
+        # Dispatcharr's group-settings field errors (the bead's original case)
+        # reach the caller as a 400 with the safe detail (ooli5).
+        mapped = upstream_http_exception(e)
+        if mapped is not None:
+            logger.warning(
+                "[M3U] Group settings for account %s rejected by Dispatcharr: %s",
+                account_id, redact_log_diagnostic(str(e)),
+            )
+            raise mapped
+        logger.error("[M3U] Failed to update group settings for account %s: %s", account_id, redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -2030,25 +2290,30 @@ async def get_server_groups():
         elapsed_ms = (time.time() - start) * 1000
         logger.debug("[M3U] Fetched server groups in %.1fms", elapsed_ms)
         return result
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - router boundary; log the scrubbed chain
+        mapped = upstream_http_exception(e)
+        if mapped is not None:
+            logger.warning("[M3U] Fetch server groups rejected by Dispatcharr: %s", redact_log_diagnostic(str(e)))
+            raise mapped
+        logger.error("[M3U] Failed to fetch server groups: %s", redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
 @router.post("/server-groups")
-async def create_server_group(request: Request, _admin=RequireAdminIfEnabled):
+async def create_server_group(body: ServerGroupBody, _admin=RequireAdminIfEnabled):
     """Create a new server group."""
     logger.debug("[M3U] POST /api/m3u/server-groups")
     client = get_client()
     try:
-        data = await request.json()
+        data = body.forwarded()
         start = time.time()
         result = await client.create_server_group(data)
         elapsed_ms = (time.time() - start) * 1000
         logger.debug("[M3U] Created server group in %.1fms", elapsed_ms)
 
         # Log to journal
-        group_name = data.get("name", "Unknown")
-        account_ids = data.get("account_ids", [])
+        group_name = data.get("name") or "Unknown"
+        account_ids = data.get("account_ids") or []
         journaled = journal.log_entry(
             category="m3u",
             action_type="create",
@@ -2061,12 +2326,17 @@ async def create_server_group(request: Request, _admin=RequireAdminIfEnabled):
         return journal_residue.respond(
             result, [journaled], context=f"create server group {result.get('id')}", log_tag="M3U",
         )
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - router boundary; log the scrubbed chain
+        mapped = upstream_http_exception(e)
+        if mapped is not None:
+            logger.warning("[M3U] Create server group rejected by Dispatcharr: %s", redact_log_diagnostic(str(e)))
+            raise mapped
+        logger.error("[M3U] Failed to create server group: %s", redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
 @router.patch("/server-groups/{group_id}")
-async def update_server_group(group_id: int, request: Request, _admin=RequireAdminIfEnabled):
+async def update_server_group(group_id: int, body: ServerGroupBody, _admin=RequireAdminIfEnabled):
     """Update a server group."""
     logger.debug("[M3U] PATCH /api/m3u/server-groups/%s", group_id)
     client = get_client()
@@ -2077,14 +2347,14 @@ async def update_server_group(group_id: int, request: Request, _admin=RequireAdm
         before_group = next((g for g in groups if g.get("id") == group_id), {})
         before_name = before_group.get("name", "Unknown")
 
-        data = await request.json()
+        data = body.forwarded()
         result = await client.update_server_group(group_id, data)
         elapsed_ms = (time.time() - start) * 1000
         logger.debug("[M3U] Updated server group %s in %.1fms", group_id, elapsed_ms)
 
         # Log to journal
-        new_name = data.get("name", before_name)
-        account_ids = data.get("account_ids", [])
+        new_name = data.get("name") or before_name
+        account_ids = data.get("account_ids") or []
 
         changes = []
         if "name" in data and data["name"] != before_name:
@@ -2107,7 +2377,12 @@ async def update_server_group(group_id: int, request: Request, _admin=RequireAdm
         return journal_residue.respond(
             result, journaled, context=f"update server group {group_id}", log_tag="M3U",
         )
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - router boundary; log the scrubbed chain
+        mapped = upstream_http_exception(e)
+        if mapped is not None:
+            logger.warning("[M3U] Update server group %s rejected by Dispatcharr: %s", group_id, redact_log_diagnostic(str(e)))
+            raise mapped
+        logger.error("[M3U] Failed to update server group %s: %s", group_id, redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -2140,5 +2415,10 @@ async def delete_server_group(group_id: int, _admin=RequireAdminIfEnabled):
         return journal_residue.respond(
             {"status": "deleted"}, [journaled], context=f"delete server group {group_id}", log_tag="M3U",
         )
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - router boundary; log the scrubbed chain
+        mapped = upstream_http_exception(e)
+        if mapped is not None:
+            logger.warning("[M3U] Delete server group %s rejected by Dispatcharr: %s", group_id, redact_log_diagnostic(str(e)))
+            raise mapped
+        logger.error("[M3U] Failed to delete server group %s: %s", group_id, redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")

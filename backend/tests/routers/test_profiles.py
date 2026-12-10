@@ -448,3 +448,41 @@ class TestUpdateProfileChannel:
 
         assert response.status_code == 404
         assert "Not found" in response.json()["detail"]
+
+
+class TestUpstreamAuthAndRateLimit:
+    """Dispatcharr 401/403/429 on a non-M3U router (enhancedchannelmanager-s2ti6)."""
+
+    @staticmethod
+    def _status_error(status, body, headers=None):
+        request = httpx.Request("GET", "http://disp/api/channels/profiles/")
+        upstream = httpx.Response(status, request=request, text=body, headers=headers or {})
+        return httpx.HTTPStatusError(f"{status} Client Error", request=request, response=upstream)
+
+    @pytest.mark.asyncio
+    async def test_rate_limit_is_503_with_retry_after(self, async_client):
+        mock_client = AsyncMock()
+        mock_client.get_channel_profiles.side_effect = self._status_error(
+            429, '{"detail": "Request was throttled."}', {"Retry-After": "9"}
+        )
+
+        with patch("routers.profiles.get_client", return_value=mock_client):
+            response = await async_client.get("/api/channel-profiles")
+
+        assert response.status_code == 503
+        assert response.json()["detail"] == "Dispatcharr is rate-limiting requests; try again shortly."
+        assert response.headers.get("retry-after") == "9"
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("status", [401, 403])
+    async def test_credential_rejection_is_502(self, async_client, status):
+        mock_client = AsyncMock()
+        mock_client.create_channel_profile.side_effect = self._status_error(
+            status, '{"detail": "Authentication credentials were not provided."}'
+        )
+
+        with patch("routers.profiles.get_client", return_value=mock_client):
+            response = await async_client.post("/api/channel-profiles", json={"name": "Kids"})
+
+        assert response.status_code == 502
+        assert "Dispatcharr connection settings" in response.json()["detail"]
