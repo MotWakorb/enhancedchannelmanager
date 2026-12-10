@@ -4,10 +4,11 @@
 The file name is historical. It used to build ECM's own Codec2/TwoLAME/Shine
 for ECM's own FFmpeg. Policy: FFmpeg is Alpine's signed ``ffmpeg`` package
 (bead enhancedchannelmanager-fvbx4), so that build and its recipe are gone,
-and the owned security-library (librsvg) builder is gone too (bead
-enhancedchannelmanager-zazmk.3). The gosu, resdet and BusyBox builders still
-import the platform, location and patch helpers below, and still deliver this
-file with their sources, so it keeps its name.
+the owned security-library (librsvg) builder is gone (bead
+enhancedchannelmanager-zazmk.3) and so is the owned BusyBox builder (bead
+enhancedchannelmanager-zazmk.1). The gosu and resdet builders still import the
+platform, location and patch helpers below, and still deliver this file with
+their sources, so it keeps its name.
 
 Never invoke on a host or application runtime.
 """

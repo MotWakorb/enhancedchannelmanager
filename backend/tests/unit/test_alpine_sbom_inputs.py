@@ -16,7 +16,7 @@ def test_retained_producer_bytes_are_fingerprinted_and_cannot_be_links(tmp_path)
     )
     sbom = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(sbom)
-    for directory in ("docker/alpine-native", "docker/alpine-busybox"):
+    for directory in ("docker/alpine-native",):
         target = tmp_path / directory
         target.mkdir(parents=True)
         for source in (ROOT / directory).glob("*.json"):

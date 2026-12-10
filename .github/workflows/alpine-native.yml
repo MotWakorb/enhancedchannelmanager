@@ -67,23 +67,17 @@ jobs:
             --build-context resdet-evidence="$RUNNER_TEMP/alpine-evidence/resdet" \
             --file docker/alpine-native/Dockerfile.packages \
             --output type=local,dest="$RUNNER_TEMP/alpine-evidence/packages" .
-      - name: Prepare exact Python wheels and build the current signed BusyBox provider
+      - name: Prepare exact Python wheels and GNU sources
         run: |
           python3 scripts/prepare_musllinux_wheels.py --arch '${{ matrix.arch }}' --output-dir "$RUNNER_TEMP/application-wheels"
           python3 scripts/prepare_musllinux_gnu_sources.py --work-dir "$RUNNER_TEMP/gnu-source-inputs" \
             --output-dir "$RUNNER_TEMP/gnu-sources" --receipt-file "$RUNNER_TEMP/alpine-evidence/gnu-source-copy.json"
-          python3 scripts/prepare_busybox_cache.py --output-dir "$RUNNER_TEMP/busybox-inputs"
-          docker buildx build --platform linux/${{ matrix.arch }} --progress plain \
-            --build-context busybox-cache="$RUNNER_TEMP/busybox-inputs" \
-            --file docker/alpine-busybox/Dockerfile \
-            --output type=local,dest="$RUNNER_TEMP/alpine-evidence/busybox" .
       - name: Build the full application integration candidate without publication
         id: application-candidate
         run: |
           mkdir "$RUNNER_TEMP/alpine-evidence/application"
           docker buildx build --platform linux/${{ matrix.arch }} --progress plain \
             --build-context native-packages="$RUNNER_TEMP/alpine-evidence/packages" \
-            --build-context busybox-packages="$RUNNER_TEMP/alpine-evidence/busybox" \
             --build-context proof-wheels="$RUNNER_TEMP/application-wheels" \
             --build-context gnu-sources="$RUNNER_TEMP/gnu-sources" \
             --build-arg GIT_COMMIT="$(git rev-parse HEAD)" \

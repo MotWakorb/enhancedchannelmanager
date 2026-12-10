@@ -166,6 +166,53 @@ on a librsvg package name, provides entry or installed file, and the Rust
 source verifier fails if a glycin source group returns. Admitting librsvg again
 needs an amendment to this ADR and a change to those checks.
 
+### Amendment 2026-12-09: BusyBox is Alpine's package
+
+Bead `enhancedchannelmanager-zazmk.1`, epic `enhancedchannelmanager-zazmk`. The
+text above stays as the record of the earlier decisions. Where it conflicts
+with this amendment, this amendment wins.
+
+On 2026-11-09 the PO approved an owned BusyBox 1.37.0 build because Alpine's
+signed `busybox-1.37.0-r31` reproduced CVE-2025-60876 (wget accepts raw CR/LF
+and other control bytes in the request target, so a caller-supplied URL can
+inject request headers). That build applied Alpine's 44 patches plus two ECM
+patches: the wget fix and a numeric-timezone fix for `date -d`. Under the
+2026-12-09 decisions ("switch now, track the CVEs"; "move all now where they
+package"), ECM now installs Alpine v3.24's signed `busybox`, `busybox-binsh` and
+`ssl_client`, `1.37.0-r32` or later, from the stable main feed.
+
+- **CVE-2025-60876 is vendor-unfixed and tracked, not waived** (bead
+  `enhancedchannelmanager-yoq8i`). Alpine's 3.24 `1.37.0-r32` APKBUILD
+  carries no wget fix, its secdb lists none, and Alpine's tracker marks every 3.24 and edge release `fixed: false`. ECM does
+  not run BusyBox `wget` or `ssl_client`: no backend code, entrypoint,
+  healthcheck or scheduled task calls them (the healthcheck and the backend
+  use Python's `urllib`/HTTP clients), and neither GNU wget nor curl is
+  installed. An operator who runs `wget` inside the container with an
+  untrusted URL is exposed until Alpine ships a fix; then the floor is raised.
+- **The numeric-timezone `date` patch is dropped.** ECM installs GNU
+  `coreutils`, which takes over `/bin/date` from BusyBox (`apk info --who-owns
+  /bin/date` reports `coreutils`), and nothing in ECM runs `date`.
+- The `busybox-*` build stages, `docker/alpine-busybox/` (manifest, patches,
+  static-source graph, signed witnesses, source-replay plan), the
+  `alpine-busybox.yml` workflow and the owned BusyBox builder, installer,
+  probe, cache and source-replay scripts are removed. The real signed r31
+  index and APK witnesses that the generic APK/source verifier tests use are
+  kept as test fixtures only. BusyBox was never part of `ecm-owned-native`,
+  which still binds gosu and resdet; the owned-evidence copier and verifier now
+  cover that package alone, and BusyBox's source comes through the external APK
+  source delivery like every other packaged APK.
+
+The owned build must not return unreviewed. The runtime gate requires all
+three packages from origin `busybox` at one plain Alpine release at or above
+`1.37.0-r32` (the owned `1.37.0_p20261109-r0`, which apk orders above r32, does
+not match), each with the aports commit Alpine's builder stamps, requires
+`/bin/busybox`, `/bin/sh` and `/usr/bin/ssl_client` to belong to those
+packages, and fails on any owned BusyBox receipt, source tree, signing key or
+`/usr/local` copy. The scan gate requires the same package set and floor, and
+the source gates leave only `ecm-owned-native` as an owned subject. Admitting an
+owned BusyBox again needs an amendment to this ADR and a change to those
+checks.
+
 ## Why change
 
 The previous security remediation selected Tumbleweed to obtain a sufficiently

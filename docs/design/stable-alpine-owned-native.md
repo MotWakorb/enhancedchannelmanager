@@ -38,6 +38,18 @@ authorized by these implementation notes.
 > 1.96.0 are retired. Sections below that describe librsvg, the security
 > component and the glycin inputs are the historical record.
 
+> **Update 2026-12-09 (bead `enhancedchannelmanager-zazmk.1`).** BusyBox is
+> Alpine's signed package, as recorded in the [ADR-017 amendment](../adr/ADR-017-stable-alpine-runtime.md):
+> the image installs `busybox`, `busybox-binsh` and `ssl_client` `1.37.0-r32`
+> or later from the stable feed. The owned BusyBox provider, its
+> `docker/alpine-busybox/` recipe, patches, static-source graph and
+> source-replay plan, its signing key and its owned-evidence entries are
+> removed, so the owned-evidence namespace and the owned-source verifier cover
+> `ecm-owned-native` alone. CVE-2025-60876 is vendor-unfixed and tracked in
+> bead `enhancedchannelmanager-yoq8i`; the numeric-timezone `date` fix is moot
+> because GNU coreutils provides `date`. Sections below that describe the owned BusyBox provider are the historical
+> record.
+
 ## Unfixed-aware advisory input decoding (not yet a complete gate)
 
 `scripts/alpine_advisories.py` decodes complete recorded official stable-branch

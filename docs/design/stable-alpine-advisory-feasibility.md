@@ -150,12 +150,44 @@ silently removed or replaced with BusyBox behavior to make the finding disappear
 
 ## Four owned package subjects
 
+**Update 2026-12-09 (bead `enhancedchannelmanager-zazmk.1`):** `busybox`,
+`busybox-binsh` and `ssl_client` are no longer owned subjects. ECM installs
+Alpine's signed `1.37.0-r32` or later, and their advisories are scanned
+against the real Alpine version. The table below is the record of the owned
+build; the BusyBox disposition is in the next section.
+
 | Subject | Investigation result | Remaining work |
 |---|---|---|
 | `busybox` | Existing reviewed owned source corrects **CVE-2025-60876**. Paired native receipts bind the source recipe, signed package and existing runtime checks. | Advisory consumer must resolve the real upstream source and correction witnesses instead of comparing the synthetic package version to an official version string. Existing source/compiler/complete-advisory obligations remain. |
 | `busybox-binsh` | `/bin/sh` is the signed link into that same BusyBox build, not an independent unknown shell source. | Join its exact signed link/provider and shared source disposition; do not create a blanket name exemption. |
 | `ssl_client` | Companion output from the same original BusyBox recipe, separately signed and installed. | Bind the separate payload and its actual crypto dependency versions; a wget correction alone is not complete TLS/advisory clearance. |
 | `ecm-owned-native` | Both candidate artifacts bind six component groups and exact raw receipts: codecs, security libraries, JPEG XL, FFmpeg, gosu and resdet. Since bead `enhancedchannelmanager-fvbx4` it binds three: security libraries, gosu and resdet. | Evaluate actual component versions/patches and bundled/static dependencies. One aggregate package's synthetic version cannot stand in for all component advisory coverage. |
+
+### BusyBox after the switch to Alpine's package
+
+Bead `enhancedchannelmanager-zazmk.1`, PO decision 2026-12-09 ("switch now,
+track the CVEs"). The owned 1.37.0 build is removed; the image runs Alpine's
+`busybox`, `busybox-binsh` and `ssl_client` `1.37.0-r32`.
+
+| Record | Disposition |
+| --- | --- |
+| CVE-2026-140044 | Vendor-fixed in `1.37.0-r32` (APKBUILD and secdb `secfixes`); ECM requires `1.37.0-r32` or later. |
+| CVE-2025-60876 | **Vendor-unfixed.** The 3.24 `1.37.0-r32` APKBUILD has no wget patch, the 3.24 secdb lists no fix, and Alpine's tracker marks every 3.24 and edge release `fixed: false` (checked 2026-12-09). It stays tracked until Alpine ships a fix; it is not waived. |
+
+Exposure of CVE-2025-60876 in ECM: the flaw needs a caller to pass an
+untrusted URL to BusyBox `wget`. A search of the backend, `entrypoint.sh`, the
+Dockerfile healthcheck, the compose files and the scheduled tasks finds no call
+to `wget` or `ssl_client`; the healthcheck and the backend use Python HTTP
+clients. Neither GNU wget nor curl is installed, so `wget` on `PATH` is
+BusyBox's, reachable only by an operator running it by hand inside the
+container. Trivy's Alpine data lists fixed versions only, so the image scan
+will not report this record; this table is the
+record (tracking bead `enhancedchannelmanager-yoq8i`), and the floor is raised
+when Alpine ships a fix.
+
+The owned build's numeric-timezone `date` patch is not carried over. GNU
+`coreutils` is installed and owns `/bin/date` in the image, so `date` is GNU's,
+and nothing in ECM runs `date`.
 
 ### FFmpeg after the switch to Alpine's package
 
@@ -345,3 +377,7 @@ Follow-up tracking under the original assessment issue:
 - `enhancedchannelmanager-4yxbm`: establish complete GNU tar confinement remedies.
 - `enhancedchannelmanager-m8m42`: libxml2 moved to Alpine's packaged build
   (2026-12-09); CVE-2025-8732 remains vendor-unfixed.
+- `enhancedchannelmanager-zazmk.1`: BusyBox moved to Alpine's packaged build
+  (2026-12-09); CVE-2025-60876 remains vendor-unfixed.
+- `enhancedchannelmanager-yoq8i`: track BusyBox CVE-2025-60876 until Alpine
+  ships a fix, then raise the BusyBox floor to it.

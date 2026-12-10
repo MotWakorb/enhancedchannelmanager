@@ -38,12 +38,13 @@ def test_candidate_preserves_application_identity_healthcheck_and_entrypoint_con
     )
 
 
-def test_candidate_installs_signed_native_and_busybox_products_and_preserves_incomplete_source_status():
+def test_candidate_installs_signed_native_and_alpine_busybox_and_preserves_incomplete_source_status():
     text = (ROOT / "docker/alpine-native/Dockerfile.candidate").read_text()
-    assert "install_alpine_native.py" in text and "install_busybox_provider.py" in text
-    assert "probe_busybox_runtime.py" in text
+    assert "install_alpine_native.py" in text
     assert "--mount=type=bind,from=native-packages" in text
-    assert "--mount=type=bind,from=busybox-packages" in text
+    # BusyBox is Alpine's signed package (bead zazmk.1), not an owned product.
+    assert "'busybox>=1.37.0-r32' busybox-binsh ssl_client" in text
+    assert "busybox-packages" not in text and "busybox_provider" not in text
     assert "apk query --from installed --format json --all-matches" in text
     assert "source-and-advisory-closure=pending" in text
     assert (
@@ -53,7 +54,7 @@ def test_candidate_installs_signed_native_and_busybox_products_and_preserves_inc
     )
 
 
-def test_candidate_declares_public_evidence_transport_after_both_installers():
+def test_candidate_declares_public_evidence_transport_after_the_native_installer():
     """Dockerfile structure only; copier/native CI separately exercise behavior."""
     text = (ROOT / "docker/alpine-native/Dockerfile.candidate").read_text()
     runtime = text.split("FROM python:3.12-alpine3.24", 2)[2].split(
@@ -62,30 +63,14 @@ def test_candidate_declares_public_evidence_transport_after_both_installers():
     marker = "python /build-scripts/retain_alpine_owned_evidence.py"
     assert marker in runtime
     assert runtime.index("install_alpine_native.py") < runtime.index(marker)
-    assert runtime.index("install_busybox_provider.py") < runtime.index(marker)
     assert runtime.index(marker) < runtime.index("apk query --from installed")
     command = runtime[runtime.index(marker) :].split("&&", 1)[0]
     assert "--native-packages /native-packages" in command
-    assert "--busybox-packages /busybox-packages" in command
+    assert "--busybox-packages" not in command
     assert '--arch "$arch"' in command
     assert "--output-dir /usr/share/ecm/provenance/owned-signatures" in command
     assert "/etc/apk/keys" not in command and "/lib/apk/keys" not in command
     assert "source-and-advisory-closure=pending" in text
-
-
-def test_corresponding_busybox_plan_is_separate_proof_data_not_builder_patch_input():
-    text = (ROOT / "docker/alpine-native/Dockerfile.candidate").read_text()
-    runtime = text.split(" AS runtime-base\n", 1)[1].split(
-        "FROM runtime-base AS apk-source-builder", 1
-    )[0]
-    assert (
-        "COPY docker/alpine-busybox/source-replay/ /usr/share/ecm/provenance/busybox-source-replay/"
-        in runtime
-    )
-    assert (
-        "source-replay" not in (ROOT / "docker/alpine-busybox/Dockerfile").read_text()
-    )
-    assert "/usr/share/ecm/sources/busybox/source-replay" not in text
 
 
 def test_candidate_delivers_complete_reviewed_gnu_sources_separately_from_runtime_libraries():

@@ -12,8 +12,7 @@ Use a native ARM64 builder and `--platform linux/arm64` for ARM64 verification;
 cross-building is not evidence of native runtime compatibility. Building requires
 network access to the pinned source archives, official stable APK repositories,
 PyPI wheel URLs and npm. Native compilation itself retains the component
-recipes' network-disabled steps. BusyBox's original network-dependent upstream
-checks are preserved rather than skipped.
+recipes' network-disabled steps.
 
 Every pinned source fetcher (`build_native_runtime.fetch_input` and the
 `prepare_alpine_*` and `prepare_musllinux_*` scripts) uses one shared retry
@@ -108,10 +107,36 @@ protocol and format whitelists keep them unreachable.
 source and fails if any ffmpeg/ffprobe spawn lacks `-protocol_whitelist` or
 `-format_whitelist` before its input.
 
+## BusyBox is Alpine's package
+
+Since bead `enhancedchannelmanager-zazmk.1` (recorded as an
+[ADR-017 amendment](../../docs/adr/ADR-017-stable-alpine-runtime.md)), ECM no
+longer builds BusyBox. `runtime-base` installs Alpine's signed `busybox`,
+`busybox-binsh` and `ssl_client`, `1.37.0-r32` or later, from the stable main
+feed (`apk add --no-cache 'busybox>=1.37.0-r32' busybox-binsh ssl_client`). The
+`busybox-*` build stages, `docker/alpine-busybox/`, the `alpine-busybox.yml`
+workflow and the owned builder, installer, probe and cache scripts are gone.
+BusyBox's source, notices and advisories now come through the external APK
+source delivery, and the owned-evidence namespace carries `ecm-owned-native`
+alone.
+
+The owned build's two extra patches are not carried over. CVE-2025-60876
+(BusyBox `wget` header injection) is vendor-unfixed in every Alpine 3.24
+release and is tracked in bead `enhancedchannelmanager-yoq8i`, not waived;
+ECM never runs BusyBox `wget` or `ssl_client`. The numeric-timezone `date` fix is moot: GNU `coreutils` owns
+`/bin/date` in the image, so `date` is never BusyBox's applet.
+
+The runtime gate (`tests/native_image/alpine_runtime_metadata.py`) requires the
+three packages from origin `busybox` at one plain Alpine release at or above
+the floor, each with Alpine's aports commit, requires `/bin/busybox`, `/bin/sh`
+and `/usr/bin/ssl_client` to belong to them, and fails on any owned BusyBox
+receipt, source tree, signing key or `/usr/local` copy. The scan gate
+(`scripts/check_native_image_scan.py`) requires the same package set and floor.
+
 ## Verification and remaining security work
 
 Run `scripts/native_image_gate.py` with the full immutable image ID, not a tag.
-Its Alpine source check composes the external APK, four owned package,
+Its Alpine source check composes the external APK, owned native package,
 Python-base, installed wheel/GNU and retained Rust-input verifiers. These are
 bounded integrity checks, not a claim of complete source reconstruction or
 advisory clearance. The image deliberately retains its pending-closure label.

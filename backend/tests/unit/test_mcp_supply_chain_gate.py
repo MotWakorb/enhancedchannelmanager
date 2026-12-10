@@ -89,7 +89,7 @@ def test_policy_accepts_reviewed_self_contained_alpine_graph(tmp_path):
     ("FROM apk-source-builder AS rust-source-builder", "FROM runtime-base AS rust-source-builder"),
     ("--runtime-inventory /proof/runtime-inventory.json", "--runtime-inventory /tmp/stale-inventory.json"),
     ("install_alpine_native.py --arch", "echo install_alpine_native.py --arch"),
-    ("build_busybox_provider.py check", "echo build_busybox_provider.py check"),
+    ("'busybox>=1.37.0-r32' busybox-binsh", "busybox busybox-binsh"),
     ("/usr/share/ecm/sources/apk/", "/tmp/withheld-sources/"),
     # input-preparer's first recipe COPY (it copied docker/native/ before fvbx4).
     (

@@ -40,11 +40,9 @@ def test_all_component_contexts_are_internal_previous_stages(composition):
             assert source in completed, f"unresolved external context: {source}"
     assert {
         "resdet-cache",
-        "busybox-cache",
         "proof-wheels",
         "gnu-sources",
         "native-packages",
-        "busybox-packages",
         "application-candidate",
     } <= completed
 
@@ -53,7 +51,6 @@ def test_original_builder_recipes_and_checks_are_not_reimplemented(composition):
     text = composition.render(ROOT)
     for relative in composition.COMPONENTS:
         assert (ROOT / relative).read_text().strip() in text
-    assert "build_busybox_provider.py check" in text
     assert "verify_alpine_ffmpeg.py" in text
     assert "--allow-untrusted" not in text
     assert "zypper" not in text and "tumbleweed" not in text
@@ -63,7 +60,6 @@ def test_source_acquisition_is_separate_from_networkless_builds(composition):
     text = composition.render(ROOT)
     for script in (
         "prepare_alpine_native_cache.py",
-        "prepare_busybox_cache.py",
         "prepare_musllinux_wheels.py",
         "prepare_musllinux_gnu_sources.py",
     ):
@@ -90,11 +86,10 @@ def test_source_sbom_includes_all_owned_alpine_provider_identities(monkeypatch):
 
     sources = {}
     packages = _alpine_runtime_native_inputs(ROOT, sources)
-    # The owned librsvg build is removed (bead zazmk.3): nothing needs it.
-    assert {p["id"] for p in packages} == {
-        "gosu",
-        "busybox",
-    }
+    # The owned librsvg (bead zazmk.3) and BusyBox (bead zazmk.1) builds are
+    # removed; BusyBox's source identity is the external APK source delivery.
+    assert {p["id"] for p in packages} == {"gosu"}
+    assert not any(path.startswith("docker/alpine-busybox/") for path in sources)
     assert "docker/alpine-native/Dockerfile.inputs" in sources
     assert "scripts/compose_alpine_dockerfile.py" in sources
     # libxml2 is Alpine's packaged library (bead m8m42): its source identity is
@@ -221,4 +216,64 @@ def test_owned_librsvg_security_builder_is_gone(composition):
         "security-evidence",
         "alpine-evidence/security",
     ]:
+        assert retired not in workflow, retired
+
+
+RETIRED_BUSYBOX_STAGES = {
+    "busybox-input-preparer",
+    "busybox-cache",
+    "busybox-builder",
+    "busybox-evidence",
+    "busybox-packages",
+}
+RETIRED_BUSYBOX_FILES = [
+    "docker/alpine-busybox",
+    ".github/workflows/alpine-busybox.yml",
+    "scripts/alpine_owned_busybox.py",
+    "scripts/alpine_source_patch.py",
+    "scripts/build_busybox_provider.py",
+    "scripts/busybox_static_sources.py",
+    "scripts/install_busybox_provider.py",
+    "scripts/prepare_busybox_cache.py",
+    "scripts/probe_busybox_runtime.py",
+]
+BUSYBOX_REQUIREMENT = "'busybox>=1.37.0-r32' busybox-binsh ssl_client"
+
+
+def test_owned_busybox_builder_is_gone_and_alpines_package_is_installed(composition):
+    """Bead zazmk.1: BusyBox is Alpine's signed package, not an owned build.
+
+    The owned 1.37.0 build (44 Alpine patches plus ECM's CVE-2025-60876 and
+    numeric-timezone patches) is removed with its stages, sources and scripts.
+    The runtime installs busybox, busybox-binsh and ssl_client from the signed
+    stable feed at or above 1.37.0-r32. CVE-2025-60876 is vendor-unfixed and
+    tracked, not patched by ECM.
+    """
+    text = composition.render(ROOT)
+    aliases = {
+        line.split()[3] for line in text.splitlines() if line.startswith("FROM ")
+    }
+    assert not RETIRED_BUSYBOX_STAGES & aliases
+    for retired in [
+        "alpine-busybox",
+        "busybox_provider",
+        "busybox-cache",
+        "busybox-packages",
+        "busybox-signing-public-key",
+        "busybox-source-replay",
+        "/usr/share/ecm/sources/busybox",
+        "--busybox-packages",
+        "probe_busybox_runtime",
+    ]:
+        assert retired not in text, retired
+    for relative in RETIRED_BUSYBOX_FILES:
+        assert relative not in composition.COMPONENTS
+        assert not (ROOT / relative).exists(), relative
+    stage = _stage(text, "runtime-base")
+    assert stage.count(BUSYBOX_REQUIREMENT) == 1
+    install = next(line for line in stage.splitlines() if BUSYBOX_REQUIREMENT in line)
+    assert "apk add --no-cache" in install and "--allow-untrusted" not in install
+    assert stage.index("alpine_repository_policy.py") < stage.index(BUSYBOX_REQUIREMENT)
+    workflow = (ROOT / ".github/workflows/alpine-native.yml").read_text()
+    for retired in ["alpine-busybox", "busybox-packages", "prepare_busybox_cache"]:
         assert retired not in workflow, retired

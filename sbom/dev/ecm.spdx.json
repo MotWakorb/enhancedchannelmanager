@@ -2,8 +2,8 @@
   "spdxVersion": "SPDX-2.3",
   "dataLicense": "CC0-1.0",
   "SPDXID": "SPDXRef-DOCUMENT",
-  "name": "ecm-0.18.2-0198",
-  "documentNamespace": "https://github.com/motwakorb/enhancedchannelmanager/sbom/v0.18.2-0198/ecm-b231661e6099a36b7df3d685a72ca4ebb054f41030febd2036c954b1f2ff4011",
+  "name": "ecm-0.18.2-0199",
+  "documentNamespace": "https://github.com/motwakorb/enhancedchannelmanager/sbom/v0.18.2-0199/ecm-b3f6b71e187cb8c9e7b39e3d5f2f7c33f3d36d699cc5219be10516faf3583004",
   "creationInfo": {
     "created": "2026-11-18T20:52:32Z",
     "creators": [
@@ -18,7 +18,7 @@
     {
       "SPDXID": "SPDXRef-Package-ecm",
       "name": "enhanced-channel-manager",
-      "versionInfo": "0.18.2-0198",
+      "versionInfo": "0.18.2-0199",
       "downloadLocation": "NOASSERTION",
       "filesAnalyzed": false,
       "supplier": "NOASSERTION",
@@ -26,30 +26,6 @@
       "licenseDeclared": "NOASSERTION",
       "copyrightText": "NOASSERTION",
       "primaryPackagePurpose": "CONTAINER"
-    },
-    {
-      "SPDXID": "SPDXRef-Package-native-busybox-1.37.0",
-      "name": "busybox",
-      "versionInfo": "1.37.0",
-      "downloadLocation": "https://busybox.net/downloads/busybox-1.37.0.tar.bz2",
-      "filesAnalyzed": false,
-      "supplier": "NOASSERTION",
-      "licenseConcluded": "NOASSERTION",
-      "licenseDeclared": "NOASSERTION",
-      "copyrightText": "NOASSERTION",
-      "externalRefs": [
-        {
-          "referenceCategory": "PACKAGE-MANAGER",
-          "referenceType": "purl",
-          "referenceLocator": "pkg:generic/busybox@1.37.0"
-        }
-      ],
-      "checksums": [
-        {
-          "algorithm": "SHA256",
-          "checksumValue": "3311dff32e746499f4df0d5df04d7eb396382d7e108bb9250e7b519b837043a4"
-        }
-      ]
     },
     {
       "SPDXID": "SPDXRef-Package-native-gosu-1.19",
@@ -8497,11 +8473,6 @@
       "spdxElementId": "SPDXRef-Package-ecm",
       "relationshipType": "CONTAINS",
       "relatedSpdxElement": "SPDXRef-Package-native-gosu-1.19"
-    },
-    {
-      "spdxElementId": "SPDXRef-Package-ecm",
-      "relationshipType": "CONTAINS",
-      "relatedSpdxElement": "SPDXRef-Package-native-busybox-1.37.0"
     },
     {
       "spdxElementId": "SPDXRef-Package-native-resdet-2.4.3",

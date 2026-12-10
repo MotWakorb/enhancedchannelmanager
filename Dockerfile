@@ -6,7 +6,6 @@
 FROM python:3.12-alpine3.24@sha256:e064671ca452259bab50e8e2c7bd896e39e9a343bb06ca25234adf6fe18d0fc7 AS input-preparer
 COPY scripts/ /proof/source/scripts/
 COPY docker/alpine-native/ /proof/source/docker/alpine-native/
-COPY docker/alpine-busybox/ /proof/source/docker/alpine-busybox/
 COPY docker/python-third-party/ /proof/source/docker/python-third-party/
 COPY backend/requirements.txt /proof/source/backend/requirements.txt
 COPY sbom/native-dependencies.json /proof/source/sbom/native-dependencies.json
@@ -18,11 +17,6 @@ RUN python /proof/source/scripts/prepare_alpine_native_cache.py --output-dir /pr
 FROM scratch AS native-inputs
 COPY --from=native-input-preparer /proof/inputs/ /
 FROM native-inputs AS resdet-cache
-
-FROM input-preparer AS busybox-input-preparer
-RUN python /proof/source/scripts/prepare_busybox_cache.py --output-dir /proof/inputs
-FROM scratch AS busybox-cache
-COPY --from=busybox-input-preparer /proof/inputs/ /
 
 FROM input-preparer AS wheel-input-preparer
 RUN case "$(uname -m)" in x86_64) arch=amd64 ;; aarch64) arch=arm64 ;; *) exit 1 ;; esac \
@@ -109,33 +103,8 @@ COPY --from=packager /proof/output/ /
 COPY --from=installation-proof /proof/install-output.json /install-output.json
 COPY --from=installation-proof /proof/ffmpeg-behavior.json /ffmpeg-behavior.json
 
-# Additional PO-approved source-owned provider; never a published ECM image.
-FROM python:3.12-alpine3.24@sha256:e064671ca452259bab50e8e2c7bd896e39e9a343bb06ca25234adf6fe18d0fc7 AS busybox-builder
-COPY scripts/alpine_repository_policy.py /proof/scripts/alpine_repository_policy.py
-RUN python /proof/scripts/alpine_repository_policy.py \
-    && apk upgrade --no-cache \
-    && apk add --no-cache abuild build-base linux-headers openssl-dev utmps-dev utmps-static perl zip pkgconf
-COPY scripts/build_busybox_provider.py scripts/build_native_runtime.py scripts/build_alpine_codecs.py scripts/verify_musllinux_gnu.py scripts/alpine_apk_v2.py scripts/busybox_static_sources.py /proof/scripts/
-COPY docker/alpine-busybox/ /proof/assets/
-COPY --from=busybox-cache / /proof/cache/
-RUN --network=none case "$(uname -m)" in x86_64) arch=amd64 ;; aarch64) arch=arm64 ;; *) exit 1 ;; esac \
-    && python /proof/scripts/build_busybox_provider.py prepare-build --manifest /proof/assets/manifest.json \
-        --arch "$arch" --work-dir /proof/work --output-dir /proof/output --cache-dir /proof/cache
-# The unchanged upstream suite requires real HTTP access (original options=net).
-# Only this check stage has network access; source compilation above does not.
-RUN case "$(uname -m)" in x86_64) arch=amd64 ;; aarch64) arch=arm64 ;; *) exit 1 ;; esac \
-    && python /proof/scripts/build_busybox_provider.py check --manifest /proof/assets/manifest.json \
-        --arch "$arch" --work-dir /proof/work --output-dir /proof/output
-RUN --network=none case "$(uname -m)" in x86_64) arch=amd64 ;; aarch64) arch=arm64 ;; *) exit 1 ;; esac \
-    && python /proof/scripts/build_busybox_provider.py package --manifest /proof/assets/manifest.json \
-        --arch "$arch" --work-dir /proof/work --output-dir /proof/output
-
-FROM scratch AS busybox-evidence
-COPY --from=busybox-builder /proof/output/ /
-
-# Resolve the candidate's last two input contexts from this build graph.
+# Resolve the candidate's last input context from this build graph.
 FROM package-evidence AS native-packages
-FROM busybox-evidence AS busybox-packages
 
 # Full application integration candidate only. Never substitutes for completed
 # source/advisory gates, and does not switch either production Dockerfile.
@@ -168,29 +137,20 @@ RUN --mount=type=bind,source=scripts,target=/build-scripts \
     --mount=type=bind,from=native-packages,target=/native-packages \
     python /build-scripts/alpine_repository_policy.py \
     && apk upgrade --no-cache \
-    && apk add --no-cache 'ffmpeg>=8.1.4-r0' bash coreutils shadow findutils grep sed tar gzip tzdata ca-certificates \
+    && apk add --no-cache 'ffmpeg>=8.1.4-r0' 'busybox>=1.37.0-r32' busybox-binsh ssl_client bash coreutils shadow findutils grep sed tar gzip tzdata ca-certificates \
     && python -c 'import json,subprocess; from pathlib import Path; p=json.loads(Path("/native-packages/package-output.json").read_text()); subprocess.run(["/sbin/apk","add","--no-cache",*p["external_dependencies"]],check=True)'
 RUN --network=none --mount=type=bind,source=scripts,target=/build-scripts \
-    --mount=type=bind,source=docker/alpine-busybox/manifest.json,target=/build-policy/manifest.json \
     --mount=type=bind,from=native-packages,target=/native-packages \
-    --mount=type=bind,from=busybox-packages,target=/busybox-packages \
     case "$(uname -m)" in x86_64) arch=amd64 ;; aarch64) arch=arm64 ;; *) exit 1 ;; esac \
     && mkdir -p /usr/share/ecm/provenance /usr/share/ecm/sources \
     && python /build-scripts/install_alpine_native.py --arch "$arch" --packages-dir /native-packages \
         --evidence-file /usr/share/ecm/provenance/native-installed.json \
-    && python /build-scripts/install_busybox_provider.py --arch "$arch" --packages-dir /busybox-packages \
-        --manifest /build-policy/manifest.json --evidence-file /usr/share/ecm/provenance/busybox-installed.json \
-    && python /build-scripts/probe_busybox_runtime.py --output-file /usr/share/ecm/provenance/busybox-runtime.json \
     && cp /native-packages/package-output.json /usr/share/ecm/provenance/native-package.json \
-    && cp /busybox-packages/build-output.json /usr/share/ecm/provenance/busybox-package.json \
-    && cp -a /busybox-packages/sources /usr/share/ecm/sources/busybox \
-    && python -c 'import json,shutil; from pathlib import Path; out=Path("/usr/share/ecm/provenance"); [shutil.copy2(root/json.loads((root/receipt).read_text())["public_key"]["file"],out/name) for root,receipt,name in [(Path("/native-packages"),"package-output.json","native-signing-public-key.pub"),(Path("/busybox-packages"),"build-output.json","busybox-signing-public-key.pub")]]' \
+    && python -c 'import json,shutil; from pathlib import Path; root=Path("/native-packages"); shutil.copy2(root/json.loads((root/"package-output.json").read_text())["public_key"]["file"],Path("/usr/share/ecm/provenance/native-signing-public-key.pub"))' \
     && python /build-scripts/retain_alpine_owned_evidence.py --native-packages /native-packages \
-        --busybox-packages /busybox-packages --arch "$arch" \
-        --output-dir /usr/share/ecm/provenance/owned-signatures \
+        --arch "$arch" --output-dir /usr/share/ecm/provenance/owned-signatures \
     && apk query --from installed --format json --all-matches '*' > /usr/share/ecm/provenance/installed-apks.json \
     && cp /lib/apk/db/installed /usr/share/ecm/provenance/installed-apk-database.txt
-COPY docker/alpine-busybox/source-replay/ /usr/share/ecm/provenance/busybox-source-replay/
 
 FROM runtime-base AS apk-source-builder
 # Select the saved runtime subject before adding builder-only Git. Never query

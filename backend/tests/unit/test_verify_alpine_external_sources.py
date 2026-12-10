@@ -13,7 +13,10 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[3]
-ASSETS = ROOT / "docker/alpine-busybox"
+# Real signed stable-feed inputs (x86_64 APKINDEX, busybox-binsh/ssl_client
+# 1.37.0-r31, skalibs) recorded by the retired owned BusyBox recipe (bead
+# zazmk.1), kept as fixtures for the generic APK/source verifiers.
+ASSETS = ROOT / "backend/tests/fixtures/alpine/busybox-r31-feed"
 
 
 @pytest.fixture
@@ -293,3 +296,19 @@ def test_rehashed_manifest_cannot_replace_authenticated_source_bytes(
     (root / "index.json").write_text(json.dumps(manifest))
     with pytest.raises(consumer.InputError):
         consumer.verify(root, capture)
+
+
+def test_only_the_owned_native_package_may_stay_an_unresolved_source_subject(
+    consumer, monkeypatch
+):
+    """Bead zazmk.1: BusyBox is Alpine's package, delivered like every other APK.
+
+    Only ecm-owned-native (gosu and resdet) keeps its separate owned-source
+    proof; an owned busybox/busybox-binsh/ssl_client must not be skipped.
+    """
+    assert consumer.OWNED_PENDING == frozenset({"ecm-owned-native"})
+    import prepare_alpine_external_sources as producer
+
+    assert producer.OWNED_PENDING is consumer.OWNED_PENDING or (
+        producer.OWNED_PENDING == consumer.OWNED_PENDING
+    )

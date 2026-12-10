@@ -1098,7 +1098,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "8e85d136c619cdb15a35e4a359ad0cb44e313fc4c2230113bf2fe55e98672907",
+      "sha256": "cc9648f0dc85c3d5f96402ffda478f5d50f43df9b0260759d6152dc8f11aef52",
       "type": "file"
     },
     {
@@ -1254,7 +1254,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "4699d8b9ac221530d563b4193383fbdd6fccd35ab4373c122e8fcbc4038eaa41",
+      "sha256": "b71fa5933eafa34baa830522014fbc2f58152f48b8acc6b812e2056e696311dd",
       "type": "file"
     },
     {
@@ -1968,7 +1968,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "234360e684499a6459833ea237efa1e917044d898ae9019ca861dbc2df708382",
+      "sha256": "db25567edf11ef5619f2c6de8e9282bc074c33c14c74b89c025fabc8a399eeca",
       "type": "file"
     },
     {
@@ -10633,5 +10633,20 @@
     "previous_manifest_sha256": "a78a3cafe9814b5f70168fe25a54c646b32e27bca94d24985000f9efe45f3c94",
     "scope": "ECM's owned librsvg build and the whole owned security component are removed, since nothing in the image needs librsvg after FFmpeg became Alpine's package; the Alpine packages only librsvg pulled in leave the image, and the packager, runtime adapter, image scan and Rust source verifier refuse any return of it. That change is in scripts, docker, the Dockerfile, the workflow, backend/tests and the docs, none of which are in this inventory; the inventoried application source changes only in the version touchpoints. No files are added or removed. Changed files are listed explicitly; scripts, docker, backend/tests and the changelog are not inventoried.",
     "version": "0.18.2-0198"
+  },
+  "busybox_alpine_package_update": {
+    "added_files": [],
+    "base_commit": "90c23b39f201faa76643da0654b434f0bb739cc8",
+    "beads": [
+      "enhancedchannelmanager-zazmk.1"
+    ],
+    "changed_files": {
+      "backend/main.py": "8e85d136c619cdb15a35e4a359ad0cb44e313fc4c2230113bf2fe55e98672907",
+      "backend/routers/backup.py": "4699d8b9ac221530d563b4193383fbdd6fccd35ab4373c122e8fcbc4038eaa41",
+      "frontend/package.json": "234360e684499a6459833ea237efa1e917044d898ae9019ca861dbc2df708382"
+    },
+    "previous_manifest_sha256": "05991234a71acb2de12969589c113e0eee8aa3b54919e68f1ed58a36ca7e35c3",
+    "scope": "BusyBox moves to Alpine's signed busybox, busybox-binsh and ssl_client packages at 1.37.0-r32 or later, and ECM's owned BusyBox build, its recipe, patches, workflow and scripts are removed; the runtime and scan gates require the plain Alpine release at or above the floor and refuse an owned BusyBox. CVE-2025-60876 is vendor-unfixed and tracked. External source acquisition also authorizes the dbus 1.16.6 release URL, pinned to the aports 3.24-stable APKBUILD sha512, while the Alpine v3.24 distfiles mirror lacks it. That change is in scripts, docker, the workflow, backend/tests, tests/native_image and the docs, none of which are in this inventory; the inventoried application source changes only in the version touchpoints. No files are added or removed. Changed files are listed explicitly; scripts, docker, backend/tests and the changelog are not inventoried.",
+    "version": "0.18.2-0199"
   }
 }
