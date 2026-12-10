@@ -1098,7 +1098,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "cc9648f0dc85c3d5f96402ffda478f5d50f43df9b0260759d6152dc8f11aef52",
+      "sha256": "414370908717d6b0ccc6e27db442eafe6c0d5c50b6a6ce41dfe4a14f4b00fbb5",
       "type": "file"
     },
     {
@@ -1254,7 +1254,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "b71fa5933eafa34baa830522014fbc2f58152f48b8acc6b812e2056e696311dd",
+      "sha256": "7191a8adfaba7c85beabc2b2595b359775011b1d54bc73822f452f7b13562305",
       "type": "file"
     },
     {
@@ -1968,7 +1968,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "db25567edf11ef5619f2c6de8e9282bc074c33c14c74b89c025fabc8a399eeca",
+      "sha256": "18c2f6fa402e8114fd76dbe1796d3989cb1bbeca78c98c1538b35b71c6dd9142",
       "type": "file"
     },
     {
@@ -10648,5 +10648,20 @@
     "previous_manifest_sha256": "05991234a71acb2de12969589c113e0eee8aa3b54919e68f1ed58a36ca7e35c3",
     "scope": "BusyBox moves to Alpine's signed busybox, busybox-binsh and ssl_client packages at 1.37.0-r32 or later, and ECM's owned BusyBox build, its recipe, patches, workflow and scripts are removed; the runtime and scan gates require the plain Alpine release at or above the floor and refuse an owned BusyBox. CVE-2025-60876 is vendor-unfixed and tracked. External source acquisition also authorizes the dbus 1.16.6 release URL, pinned to the aports 3.24-stable APKBUILD sha512, while the Alpine v3.24 distfiles mirror lacks it. That change is in scripts, docker, the workflow, backend/tests, tests/native_image and the docs, none of which are in this inventory; the inventoried application source changes only in the version touchpoints. No files are added or removed. Changed files are listed explicitly; scripts, docker, backend/tests and the changelog are not inventoried.",
     "version": "0.18.2-0199"
+  },
+  "gosu_go_1_26_12_update": {
+    "added_files": [],
+    "base_commit": "f7e924c86bd809bfb329f1d8c9437ff6779c3911",
+    "beads": [
+      "enhancedchannelmanager-zazmk.5"
+    ],
+    "changed_files": {
+      "backend/main.py": "cc9648f0dc85c3d5f96402ffda478f5d50f43df9b0260759d6152dc8f11aef52",
+      "backend/routers/backup.py": "b71fa5933eafa34baa830522014fbc2f58152f48b8acc6b812e2056e696311dd",
+      "frontend/package.json": "db25567edf11ef5619f2c6de8e9282bc074c33c14c74b89c025fabc8a399eeca"
+    },
+    "previous_manifest_sha256": "b368c7cec5b39b853ecf1c4ac6a45571e571d18dc28d1ee67ea4c06f4861007f",
+    "scope": "ECM's owned gosu is built with Go 1.26.12 (builder image golang:1.26.12-alpine3.24 pinned by digest, Go source tarball pinned by go.dev's sha256), fixing the Go standard-library advisories CVE-2026-97044, CVE-2026-97047, CVE-2026-97048, CVE-2026-97049 and CVE-2026-97053 in /usr/local/bin/gosu; the gosu commit and modules are unchanged. That change is in scripts, docker, the Dockerfile, backend/tests and the docs, none of which are in this inventory; the inventoried application source changes only in the version touchpoints. No files are added or removed. Changed files are listed explicitly; scripts, docker, backend/tests and the changelog are not inventoried.",
+    "version": "0.18.2-0200"
   }
 }

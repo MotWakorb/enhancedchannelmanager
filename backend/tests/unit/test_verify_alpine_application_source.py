@@ -492,10 +492,50 @@ CLEAR_ALL_GROUPS_ADDED_FILES = frozenset(
 )
 
 
+GOSU_GO_1_26_12_CHANGED_FILES = frozenset(VERSION_TOUCHPOINTS)
+
+
+def _before_gosu_go_1_26_12(manifest):
+    key = "gosu_go_1_26_12_update"
+    update = manifest[key]
+    assert update["base_commit"] == "f7e924c86bd809bfb329f1d8c9437ff6779c3911"
+    assert update["beads"] == ["enhancedchannelmanager-zazmk.5"]
+    assert update["version"] == "0.18.2-0200"
+    assert update["previous_manifest_sha256"] == (
+        "b368c7cec5b39b853ecf1c4ac6a45571e571d18dc28d1ee67ea4c06f4861007f"
+    )
+    assert update["added_files"] == []
+    assert set(update["changed_files"]) == GOSU_GO_1_26_12_CHANGED_FILES
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1213
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_gosu_go_1_26_12_update_preserves_exact_prior_manifest(verifier):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_gosu_go_1_26_12(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert result["gosu_go_1_26_12_update"] == manifest["gosu_go_1_26_12_update"]
+
+
 BUSYBOX_ALPINE_PACKAGE_CHANGED_FILES = frozenset(VERSION_TOUCHPOINTS)
 
 
 def _before_busybox_alpine_package(manifest):
+    manifest = _before_gosu_go_1_26_12(manifest)
     key = "busybox_alpine_package_update"
     update = manifest[key]
     assert update["base_commit"] == "90c23b39f201faa76643da0654b434f0bb739cc8"
