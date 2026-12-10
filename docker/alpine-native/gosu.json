@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "builder_image": "golang:1.26.11-alpine3.24@sha256:ecb67f987aa1a57794c91d19ade7ae0209f2f0f5496aaef9e6ae85ddf92d02ab",
+  "builder_image": "golang:1.26.12-alpine3.24@sha256:f473c015711368d851c672cbbffac9492ca04923772cac4ca142e41a1c18f183",
   "gosu": {
     "version": "1.19",
     "commit": "6456aaa0f3c854d199d0f037f068eb97515b7513",
@@ -10,11 +10,11 @@
       "github.com/moby/sys/user": "v0.4.1",
       "golang.org/x/sys": "v0.44.0"
     },
-    "go_version": "1.26.11"
+    "go_version": "1.26.12"
   },
   "go_source": {
-    "url": "https://go.dev/dl/go1.26.11.src.tar.gz",
-    "sha256": "d44101b0ff27ed2a4c75ad46c17b9c74359209e2eb2ca7c9df6cb4fdb68e1969",
-    "size": 34192889
+    "url": "https://go.dev/dl/go1.26.12.src.tar.gz",
+    "sha256": "7ba849c2d7d0c485c79be44670a3693106e6c16adb373d8d50f92f5bd1003c01",
+    "size": 34253464
   }
 }

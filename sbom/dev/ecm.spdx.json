@@ -2,8 +2,8 @@
   "spdxVersion": "SPDX-2.3",
   "dataLicense": "CC0-1.0",
   "SPDXID": "SPDXRef-DOCUMENT",
-  "name": "ecm-0.18.2-0199",
-  "documentNamespace": "https://github.com/motwakorb/enhancedchannelmanager/sbom/v0.18.2-0199/ecm-b3f6b71e187cb8c9e7b39e3d5f2f7c33f3d36d699cc5219be10516faf3583004",
+  "name": "ecm-0.18.2-0200",
+  "documentNamespace": "https://github.com/motwakorb/enhancedchannelmanager/sbom/v0.18.2-0200/ecm-fffec366ce5d52d59d326834703cc1a282a4a745e8634168a642b984e0947a36",
   "creationInfo": {
     "created": "2026-11-18T20:52:32Z",
     "creators": [
@@ -18,7 +18,7 @@
     {
       "SPDXID": "SPDXRef-Package-ecm",
       "name": "enhanced-channel-manager",
-      "versionInfo": "0.18.2-0199",
+      "versionInfo": "0.18.2-0200",
       "downloadLocation": "NOASSERTION",
       "filesAnalyzed": false,
       "supplier": "NOASSERTION",
@@ -6776,9 +6776,9 @@
       "comment": "Build-time only; not present in the published image."
     },
     {
-      "SPDXID": "SPDXRef-Package-oci-golang.1.26.11-alpine3.24-ecb67f987aa1",
-      "name": "golang:1.26.11-alpine3.24",
-      "versionInfo": "sha256:ecb67f987aa1a57794c91d19ade7ae0209f2f0f5496aaef9e6ae85ddf92d02ab",
+      "SPDXID": "SPDXRef-Package-oci-golang.1.26.12-alpine3.24-f473c0157113",
+      "name": "golang:1.26.12-alpine3.24",
+      "versionInfo": "sha256:f473c015711368d851c672cbbffac9492ca04923772cac4ca142e41a1c18f183",
       "downloadLocation": "NOASSERTION",
       "filesAnalyzed": false,
       "supplier": "NOASSERTION",
@@ -6788,7 +6788,7 @@
       "checksums": [
         {
           "algorithm": "SHA256",
-          "checksumValue": "ecb67f987aa1a57794c91d19ade7ae0209f2f0f5496aaef9e6ae85ddf92d02ab"
+          "checksumValue": "f473c015711368d851c672cbbffac9492ca04923772cac4ca142e41a1c18f183"
         }
       ],
       "comment": "Intermediate build-stage base image; not published. Its own OS package set is NOT enumerated by this document, and the Dockerfile applies OS security upgrades on top of it at build time.",
@@ -6796,7 +6796,7 @@
         {
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
-          "referenceLocator": "pkg:oci/golang@sha256:ecb67f987aa1a57794c91d19ade7ae0209f2f0f5496aaef9e6ae85ddf92d02ab?repository_url=docker.io%2Flibrary%2Fgolang&tag=1.26.11-alpine3.24"
+          "referenceLocator": "pkg:oci/golang@sha256:f473c015711368d851c672cbbffac9492ca04923772cac4ca142e41a1c18f183?repository_url=docker.io%2Flibrary%2Fgolang&tag=1.26.12-alpine3.24"
         }
       ]
     },
@@ -8450,7 +8450,7 @@
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
     {
-      "spdxElementId": "SPDXRef-Package-oci-golang.1.26.11-alpine3.24-ecb67f987aa1",
+      "spdxElementId": "SPDXRef-Package-oci-golang.1.26.12-alpine3.24-f473c0157113",
       "relationshipType": "BUILD_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
