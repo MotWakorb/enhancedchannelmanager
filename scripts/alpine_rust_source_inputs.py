@@ -1,4 +1,9 @@
-"""Exact nested registry inputs for three frozen external Alpine Rust origins.
+"""Exact nested registry inputs for the frozen external Alpine Rust origin.
+
+Only rav1e (built with Rust 1.95.0) is reviewed. The glycin and libglycin
+origins and Rust 1.96.0 that built them are retired (bead
+enhancedchannelmanager-zazmk.3): glycin was in the image only because ECM's
+owned librsvg pulled in gdk-pixbuf, and nothing needs librsvg any more.
 
 The original archives/patches and signed source-commit joins live in the separate
 external APK consumer. These helpers verify the reviewed resulting Cargo locks
@@ -28,23 +33,10 @@ __all__ = [
     "verify_archives",
 ]
 LOCKS = {
-    "glycin": "1400935c4a3517d464aa99778eb49c39dae71e604743abec0212c3a3b6b30793",
-    "libglycin": "1400935c4a3517d464aa99778eb49c39dae71e604743abec0212c3a3b6b30793",
     "rav1e": "861482385bdef579e207bb371937dd49cb9ff47d9406c40660b760fa672d0589",
 }
 REGISTRY = "registry+https://github.com/rust-lang/crates.io-index"
-NIX_PATCH_SHA256 = "ecba28867036687dd7d409059dfd966eedf39c088dac6fda74cabfa0ad50c995"
-GLYCIN_ORIGINAL_LOCK_SHA256 = (
-    "f82df0f1eeb1ee421ba7c8e82e65c55514a2d6b867b12d64881c7d5d77e348f1"
-)
 COMPILERS = {
-    "1.96.0": {
-        "commit": "ac68faa20c58cbccd01ee7208bf3b6e93a7d7f96",
-        "sha256": "b99ce16cdf0ecfc761b585ac84d131b46733465a02f8ecd0ff2de9713c62ee09",
-        "aports_commit": "cc20b977f6a8ecdc3713089cd0957bae0b040026",
-        "recipe_tree": "8e429424ff340df26807aa3b9bbb1a6cfe395ed6",
-        "recipe_sha256": "1dbc961a380719a0e8af1906f650204eceb6bd9e526feeb46b380af17b6b9b55",
-    },
     "1.95.0": {
         "commit": "59807616e1fa2540724bfbac14d7976d7e4a3860",
         "sha256": "62b67230754da642a264ca0cb9fc08820c54e2ed7b3baba0289876d4cdb48c08",
@@ -56,78 +48,20 @@ COMPILERS = {
 
 
 def derive_lock(origin: str, original: bytes, patch: bytes | None) -> bytes:
-    """Replay only Cargo.lock's exact reviewed source hunks, with no fuzz/offset.
+    """Require the reviewed original source-archive Cargo.lock, unpatched.
 
-    This does not claim to apply the other Cargo.toml/sandbox source patches.
-    Their complete original bytes are retained by the external source consumer.
+    rav1e's distro recipe does not patch its lock. The patch-hunk replay that
+    only the retired glycin origin needed is gone with it (bead zazmk.3).
     """
     require(
         origin in LOCKS and isinstance(original, bytes),
         "reviewed Rust project source lock required",
     )
-    if origin == "rav1e":
-        require(
-            patch is None and hashlib.sha256(original).hexdigest() == LOCKS[origin],
-            "rav1e original unpatched Cargo lock differs",
-        )
-        return original
     require(
-        hashlib.sha256(original).hexdigest() == GLYCIN_ORIGINAL_LOCK_SHA256,
-        "original glycin source Cargo lock differs",
+        patch is None and hashlib.sha256(original).hexdigest() == LOCKS[origin],
+        "rav1e original unpatched Cargo lock differs",
     )
-    require(
-        isinstance(patch, bytes)
-        and hashlib.sha256(patch).hexdigest() == NIX_PATCH_SHA256,
-        "complete exact original bump-nix patch required",
-    )
-    prefix = b"diff --git a/Cargo.lock b/Cargo.lock\n"
-    require(patch.startswith(prefix), "reviewed Cargo lock patch prefix required")
-    section = patch[len(prefix) :].split(b"diff --git ", 1)[0]
-    lines = section.splitlines(keepends=True)
-    start = next((i for i, line in enumerate(lines) if line.startswith(b"@@ ")), -1)
-    require(start >= 0, "Cargo lock patch hunks required")
-    source = original.splitlines(keepends=True)
-    result = []
-    cursor = 0
-    index = start
-    while index < len(lines):
-        header = re.fullmatch(
-            rb"@@ -(\d+),(\d+) \+(\d+),(\d+) @@[^\n]*\n", lines[index]
-        )
-        require(header is not None, "literal Cargo lock patch hunk required")
-        old_start, old_count, new_start, new_count = map(int, header.groups())
-        require(
-            cursor <= old_start - 1 <= len(source),
-            "ordered exact Cargo lock hunk position required",
-        )
-        result.extend(source[cursor : old_start - 1])
-        require(len(result) == new_start - 1, "Cargo lock output hunk position differs")
-        old = []
-        new = []
-        index += 1
-        while index < len(lines) and not lines[index].startswith(b"@@ "):
-            line = lines[index]
-            require(line[:1] in {b" ", b"+", b"-"}, "unsupported Cargo lock patch body")
-            if line[:1] != b"+":
-                old.append(line[1:])
-            if line[:1] != b"-":
-                new.append(line[1:])
-            index += 1
-        require(
-            len(old) == old_count
-            and len(new) == new_count
-            and source[old_start - 1 : old_start - 1 + old_count] == old,
-            "exact Cargo lock patch context/count mismatch",
-        )
-        result.extend(new)
-        cursor = old_start - 1 + old_count
-    result.extend(source[cursor:])
-    data = b"".join(result)
-    require(
-        hashlib.sha256(data).hexdigest() == LOCKS[origin],
-        "replayed patched Cargo lock differs",
-    )
-    return data
+    return original
 
 
 def compiler_recipe(

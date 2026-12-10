@@ -28,8 +28,9 @@ def packager(monkeypatch):
 def test_complete_component_set_is_required_not_a_subset_with_the_same_claim(packager):
     # Bead enhancedchannelmanager-fvbx4: FFmpeg is Alpine's ffmpeg package, so
     # the owned codec (Codec2/TwoLAME/Shine), JPEG XL and FFmpeg components are
-    # gone. The remaining owned set is still required in full.
-    assert set(packager.COMPONENTS) == {"security", "gosu", "resdet"}
+    # gone. Bead zazmk.3 removed the security component (librsvg), which nothing
+    # needed after that. The remaining owned set is still required in full.
+    assert set(packager.COMPONENTS) == {"gosu", "resdet"}
     with pytest.raises(packager.BuildError, match="complete component set"):
         packager.validate_inputs({}, "amd64")
 
@@ -39,7 +40,7 @@ def test_original_gosu_notice_remains_in_its_real_namespace(packager):
 
 
 def test_package_version_changes_when_the_packaging_source_changes(packager):
-    components = {"security": {"recipe_sha256": "a" * 64, "receipt_sha256": "b" * 64}}
+    components = {"gosu": {"recipe_sha256": "a" * 64, "receipt_sha256": "b" * 64}}
     assert packager.package_version(components, "c" * 64) == packager.package_version(
         components, "c" * 64
     )
@@ -51,7 +52,7 @@ def test_package_version_changes_when_the_packaging_source_changes(packager):
 def test_default_package_version_is_apk_scanner_compatible_and_keeps_all_digest_bits(
     packager,
 ):
-    components = {"security": {"recipe_sha256": "a" * 64, "receipt_sha256": "b" * 64}}
+    components = {"gosu": {"recipe_sha256": "a" * 64, "receipt_sha256": "b" * 64}}
     digest = hashlib.sha256(
         json.dumps(
             {
@@ -80,7 +81,7 @@ def test_packaging_locations_cannot_modify_component_evidence(packager, tmp_path
         (tmp_path / "work", source / "new-output"),
     ]:
         with pytest.raises(packager.BuildError, match="component evidence"):
-            packager.validate_locations({"security": source}, work, output)
+            packager.validate_locations({"gosu": source}, work, output)
         assert not work.exists() and not output.exists()
 
 
@@ -211,7 +212,7 @@ def test_owned_package_rejects_reentry_of_retired_ffmpeg_providers(
 ):
     """FFmpeg and its retired owned providers come only from Alpine (fvbx4)."""
     directories, _records = _component_inputs(
-        packager, tmp_path, {"security": [relative]}
+        packager, tmp_path, {"resdet": [relative]}
     )
     with pytest.raises(packager.BuildError, match="Alpine's ffmpeg package"):
         packager.validate_inputs(directories, "amd64")
@@ -228,3 +229,39 @@ def test_existing_resdet_is_part_of_the_required_signed_component_set(packager):
         "530f7498262e5c38541513e01ca12b4f6964b61b80273f75ec8956ff5e17a82a",
         "BUILT_RESDET_ONLY",
     )
+
+
+def test_retired_owned_security_component_cannot_be_packaged(packager, tmp_path):
+    """Bead zazmk.3: the owned security (librsvg) component is refused outright."""
+    directories, _records = _component_inputs(packager, tmp_path)
+    retired = tmp_path / "security"
+    retired.mkdir()
+    directories["security"] = retired
+    with pytest.raises(packager.BuildError, match="complete component set"):
+        packager.validate_inputs(directories, "amd64")
+    parser_source = Path(packager.__file__).read_text()
+    assert "--security-dir" not in parser_source
+    assert "build_alpine_security_libraries" not in parser_source
+
+
+@pytest.mark.parametrize("component", ["gosu", "resdet"])
+@pytest.mark.parametrize(
+    "relative",
+    [
+        "usr/lib/librsvg-2.so.2.63.4",
+        "usr/lib/librsvg-2.so.2",
+        "usr/lib/librsvg-2.so",
+        "usr/local/lib/librsvg-2.so.2",
+        "usr/local/bin/rsvg-convert",
+        "usr/share/doc/ecm/alpine-native/librsvg/COPYING.LIB",
+    ],
+)
+def test_owned_package_rejects_reentry_of_librsvg(
+    packager, tmp_path, component, relative
+):
+    """No owned component may ship librsvg again without review (zazmk.3)."""
+    directories, _records = _component_inputs(
+        packager, tmp_path, {component: [relative]}
+    )
+    with pytest.raises(packager.BuildError, match="librsvg"):
+        packager.validate_inputs(directories, "amd64")

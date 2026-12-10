@@ -25,6 +25,19 @@ authorized by these implementation notes.
 > accepted losses. Sections below that describe the codec, JPEG XL and FFmpeg
 > builds are the historical record of the owned build.
 
+> **Update 2026-12-09 (bead `enhancedchannelmanager-zazmk.3`).** librsvg is
+> removed, as recorded in the [ADR-017 amendment](../adr/ADR-017-stable-alpine-runtime.md):
+> only ECM's own FFmpeg used it, and nothing in the image needs it now. The
+> `security` component, which last carried only librsvg, is removed with its
+> builder, recipe, smoke program, retained records and vendored crates, so
+> `ecm-owned-native` binds two components: `gosu` and `resdet`. The packager
+> also refuses any librsvg or `rsvg-convert` artifact. The packages only
+> librsvg pulled in (Cairo, Pango, gdk-pixbuf and the glycin loaders among
+> them) leave the image, so the nested Rust delivery described below now covers
+> only `rav1e` and Rust 1.95.0; the glycin locks, their patch replay and Rust
+> 1.96.0 are retired. Sections below that describe librsvg, the security
+> component and the glycin inputs are the historical record.
+
 ## Unfixed-aware advisory input decoding (not yet a complete gate)
 
 `scripts/alpine_advisories.py` decodes complete recorded official stable-branch

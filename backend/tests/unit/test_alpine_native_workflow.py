@@ -18,9 +18,17 @@ def test_native_evidence_uses_real_hosts_and_no_publication_or_required_check_al
     # build, codec matrix or FFmpeg evidence context remains.
     assert "run_alpine_codec_matrix.py" not in text
     assert "Dockerfile.packages" in text
-    for retired in ["ffmpeg-evidence", "codec-evidence", "jxl-evidence", "ffmpeg-cache"]:
+    for retired in [
+        "ffmpeg-evidence",
+        "codec-evidence",
+        "jxl-evidence",
+        "ffmpeg-cache",
+        # The owned librsvg security component is removed (bead zazmk.3).
+        "security-evidence",
+        "security-cache",
+        "Dockerfile.security-libraries",
+    ]:
         assert retired not in text, retired
-    assert "--build-context security-evidence=" in text
     assert "--build-context gosu-evidence=" in text
     assert "--build-context resdet-evidence=" in text
     assert "Dockerfile.resdet" in text
@@ -59,10 +67,7 @@ def test_native_evidence_uses_real_hosts_and_no_publication_or_required_check_al
             "Dockerfile.gosu",
         ]
         if name in text
-    } == {
-        "Dockerfile.security-libraries",
-        "Dockerfile.gosu",
-    }
+    } == {"Dockerfile.gosu"}
     assert not (ROOT / ".github/workflows/codec2-numeric-diagnostic.yml").exists()
 
 

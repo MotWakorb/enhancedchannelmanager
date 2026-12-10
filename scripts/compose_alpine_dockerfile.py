@@ -15,7 +15,6 @@ ROOT = Path(__file__).resolve().parents[1]
 OUTPUT = "Dockerfile"
 COMPONENTS = (
     "docker/alpine-native/Dockerfile.inputs",
-    "docker/alpine-native/Dockerfile.security-libraries",
     "docker/alpine-native/Dockerfile.gosu",
     "docker/alpine-native/Dockerfile.resdet",
     "docker/alpine-native/Dockerfile.packages",

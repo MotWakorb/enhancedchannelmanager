@@ -54,10 +54,13 @@ def objects(root, version):
     return commit, trees
 
 
-@pytest.mark.parametrize("version", ["1.95.0", "1.96.0"])
 def test_complete_original_recipe_tree_joins_original_commit_and_distro_patches(
-    inputs, recorded, version
+    inputs, recorded
 ):
+    # Rust 1.95.0 built rav1e, the only reviewed Rust origin since bead
+    # zazmk.3; 1.96.0 built only the retired glycin chain.
+    version = "1.95.0"
+    assert set(inputs.COMPILERS) == {version}
     commit, trees = objects(recorded, version)
     result = inputs.compiler_recipe(
         recorded / version / "recipe.tar", version, commit, trees
@@ -74,12 +77,20 @@ def test_complete_original_recipe_tree_joins_original_commit_and_distro_patches(
 
 @pytest.mark.parametrize(
     "mutation",
-    ["commit", "tree", "missing-tree", "archive", "other-version", "unknown-version"],
+    [
+        "commit",
+        "tree",
+        "missing-tree",
+        "archive",
+        "other-version",
+        "retired-version",
+        "unknown-version",
+    ],
 )
 def test_original_compiler_configuration_cannot_be_replaced_by_same_version_text(
     inputs, recorded, mutation
 ):
-    version = "1.96.0"
+    version = "1.95.0"
     archive = recorded / version / "recipe.tar"
     commit, trees = objects(recorded, version)
     if mutation == "commit":
@@ -92,7 +103,11 @@ def test_original_compiler_configuration_cannot_be_replaced_by_same_version_text
         data = archive.read_bytes()
         archive.write_bytes(data.replace(b"crt-static=false", b"crt-static=true ", 1))
     elif mutation == "other-version":
-        archive = recorded / "1.95.0" / "recipe.tar"
+        archive = recorded / "1.96.0" / "recipe.tar"
+    elif mutation == "retired-version":
+        version = "1.96.0"
+        archive = recorded / version / "recipe.tar"
+        commit, trees = objects(recorded, version)
     else:
         version = "1.96.1"
     with pytest.raises(inputs.InputError):

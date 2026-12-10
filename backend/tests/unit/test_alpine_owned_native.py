@@ -2,10 +2,11 @@
 
 The recorded fixtures are real six-component CI receipts from before bead
 enhancedchannelmanager-fvbx4 moved FFmpeg to Alpine's ffmpeg package and
-retired the owned codec, JPEG XL and FFmpeg components. Production now binds
-only security, gosu and resdet; the six-component receipts are proved to be
-rejected, and the join logic is exercised on the same real bytes with the
-retired components removed (``current``).
+retired the owned codec, JPEG XL and FFmpeg components, and before bead
+enhancedchannelmanager-zazmk.3 removed the owned security (librsvg) component.
+Production now binds only gosu and resdet; the six- and three-component
+receipts are proved to be rejected, and the join logic is exercised on the same
+real bytes with the retired components removed (``current``).
 """
 
 import copy
@@ -63,22 +64,21 @@ def original(request):
 HISTORICAL_GOSU_RECIPE_SHA256 = (
     "a7c8145518dc921cca773823709a016556d1663e884cd6eb52db7d04548acd37"
 )
-# Same for the security component: these receipts predate beads
-# enhancedchannelmanager-m8m42 and enhancedchannelmanager-fvbx4, which removed
-# the owned libxml2 build (Alpine's packaged libxml2 instead) and the owned
-# Speex build (only ECM's own FFmpeg needed it). Their security receipt binds
-# the previous three-library recipe; production COMPONENTS rejects it (proved
-# below).
+# The recorded security receipt binds the three-library recipe (libxml2,
+# Speex, librsvg) from before beads m8m42, fvbx4 and zazmk.3. The whole
+# security component is retired now (zazmk.3): nothing needs librsvg.
 HISTORICAL_SECURITY_RECIPE_SHA256 = (
     "4940090f0dd959262a986933a43856279f5f33bda1c37980371939cf183f7bfa"
 )
 
 
-RETIRED_COMPONENTS = ("codecs", "jxl", "ffmpeg")
-# Recorded security + gosu + resdet inventories (identical on both arches):
-# 405 delivered source files, 25 runtime artifacts, and 435 package entries
-# (those plus three raw receipts, the musl loader path and the packager).
-SOURCE_FILES, COMPONENT_ARTIFACTS, PACKAGE_ENTRIES = 405, 25, 435
+FFMPEG_CHAIN = ("codecs", "jxl", "ffmpeg")
+RETIRED_COMPONENTS = (*FFMPEG_CHAIN, "security")
+# Recorded gosu + resdet inventories (identical on both arches):
+# SOURCE_FILES delivered source files, COMPONENT_ARTIFACTS runtime artifacts,
+# and PACKAGE_ENTRIES package entries (those plus two raw receipts, the musl
+# loader path and the packager).
+SOURCE_FILES, COMPONENT_ARTIFACTS, PACKAGE_ENTRIES = 368, 13, 385
 
 
 @pytest.fixture
@@ -86,20 +86,15 @@ def historical(consumer, original, monkeypatch):
     monkeypatch.setitem(
         consumer.COMPONENTS, "gosu", (HISTORICAL_GOSU_RECIPE_SHA256, "BUILT_GOSU_ONLY")
     )
-    monkeypatch.setitem(
-        consumer.COMPONENTS,
-        "security",
-        (HISTORICAL_SECURITY_RECIPE_SHA256, "BUILT_SECURITY_API_ONLY"),
-    )
     return original
 
 
-def _without_retired(consumer, recorded):
-    """The real recorded receipt bytes minus the retired owned FFmpeg chain."""
+def _without_retired(consumer, recorded, retired_components=RETIRED_COMPONENTS):
+    """The real recorded receipt bytes minus the retired owned components."""
     receipt, raw, arch = recorded
     receipt = copy.deepcopy(receipt)
     retired = set()
-    for name in RETIRED_COMPONENTS:
+    for name in retired_components:
         record = json.loads(raw[name])
         retired.add(f"{consumer.PROVENANCE}/{name}.json")
         retired.update(row["path"] for row in record["owned_artifacts"])
@@ -113,7 +108,7 @@ def _without_retired(consumer, recorded):
     receipt["package"]["version"] = consumer.package_version(
         receipt["components"], receipt["helper_sha256"], legacy=True
     )
-    kept = {name: data for name, data in raw.items() if name not in RETIRED_COMPONENTS}
+    kept = {name: data for name, data in raw.items() if name not in retired_components}
     return receipt, kept, arch
 
 
@@ -122,19 +117,20 @@ def current(consumer, historical):
     return _without_retired(consumer, historical)
 
 
-def test_historical_owned_libxml2_and_speex_security_receipt_no_longer_binds(
-    consumer, original, monkeypatch
+def test_retired_owned_librsvg_security_component_receipts_no_longer_bind(
+    consumer, historical
 ):
-    receipt, components, arch = _without_retired(consumer, original)
+    """Bead zazmk.3: a receipt still carrying the security component is refused.
+
+    Even with the retired FFmpeg chain already stripped and its own recipe
+    as recorded, the owned librsvg component is not part of the complete set.
+    """
+    receipt, components, arch = _without_retired(consumer, historical, FFMPEG_CHAIN)
     security = json.loads(components["security"])
     assert security["recipe_sha256"] == HISTORICAL_SECURITY_RECIPE_SHA256
-    assert {"libxml2", "speex"} <= {item["name"] for item in security["libraries"]}
-    assert consumer.COMPONENTS["security"][0] != HISTORICAL_SECURITY_RECIPE_SHA256
-    # Isolate the security rejection from the separately pinned gosu history.
-    monkeypatch.setitem(
-        consumer.COMPONENTS, "gosu", (HISTORICAL_GOSU_RECIPE_SHA256, "BUILT_GOSU_ONLY")
-    )
-    with pytest.raises(consumer.InputError, match="receipt identity/recipe"):
+    assert "librsvg" in {item["name"] for item in security["libraries"]}
+    assert "security" not in consumer.COMPONENTS
+    with pytest.raises(consumer.InputError, match="complete reviewed owned component"):
         consumer.bind_components(receipt, components, arch)
 
 
@@ -164,7 +160,7 @@ def test_all_original_raw_receipts_join_version_and_every_signed_artifact(
 ):
     receipt, components, arch = current
     result = consumer.bind_components(receipt, components, arch)
-    assert set(result["components"]) == {"gosu", "resdet", "security"}
+    assert set(result["components"]) == {"gosu", "resdet"}
     assert result["source_files_verified"] == SOURCE_FILES
     assert result["component_artifacts_verified"] == COMPONENT_ARTIFACTS
     assert result["complete_package_entries_verified"] == PACKAGE_ENTRIES

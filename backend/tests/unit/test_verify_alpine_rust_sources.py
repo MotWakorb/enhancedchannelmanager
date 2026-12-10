@@ -36,6 +36,10 @@ def recorded(tmp_path):
     root = tmp_path / "bundle"
     root.mkdir()
     for name, data in fixture["files"].items():
+        # Rust 1.96.0 built only the glycin chain retired by bead zazmk.3;
+        # its recorded release signature is no longer delivered evidence.
+        if name.startswith("compilers/1.96.0/"):
+            continue
         path = root / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(base64.b64decode(data))
@@ -48,7 +52,7 @@ def test_original_rust_release_public_evidence_is_bound_without_importing_runtim
     used = set()
     result = consumer.release_evidence(recorded, used)
     assert result["fingerprint"] == "108F66205EAEB0AAA8DD5E1C85AB96E6FA1BE5FE"
-    assert len(used) == 3
+    assert len(used) == 2
     assert result["runtime_gpg_executed"] is False
     consumer.exact_layout(recorded, used)
 
@@ -152,3 +156,20 @@ def test_live_selected_elf_bytes_are_compared_to_the_original_payload_not_a_bann
     else:
         with pytest.raises(consumer.InputError):
             consumer.live_elf(root, name, data)
+
+
+def test_only_rav1e_is_a_reviewed_rust_origin_and_selected_elf(consumer):
+    """Bead zazmk.3: the glycin chain left the image with librsvg."""
+    assert set(consumer.LOCKS) == {"rav1e"}
+    assert set(consumer.SIGNATURES) == set(consumer.COMPILERS) == {"1.95.0"}
+    assert consumer.ELFS == {"rav1e-libs": "usr/lib/librav1e.so.0.8.1"}
+
+
+@pytest.mark.parametrize("origin", ["glycin", "libglycin"])
+def test_a_returning_glycin_source_group_fails_instead_of_being_ignored(
+    consumer, tmp_path, origin
+):
+    """glycin (via gdk-pixbuf) returns only with librsvg; it needs review."""
+    index = {"source_groups": [{"origin": origin}]}
+    with pytest.raises(consumer.InputError, match="retired Rust origin"):
+        consumer.project_locks(tmp_path, index)

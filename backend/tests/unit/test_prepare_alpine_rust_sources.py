@@ -37,6 +37,9 @@ def recorded(tmp_path):
     root = tmp_path / "bundle"
     root.mkdir()
     for name, encoded in fixture["files"].items():
+        # Rust 1.96.0 built only the glycin chain retired by bead zazmk.3.
+        if name.startswith("compilers/1.96.0/"):
+            continue
         path = root / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(base64.b64decode(encoded))
@@ -80,12 +83,12 @@ def install_gpg_fixture(producer, monkeypatch, mutation):
     return calls
 
 
-def test_both_original_archives_require_scoped_release_signature_verification(
+def test_the_original_archive_requires_scoped_release_signature_verification(
     producer, recorded, tmp_path, monkeypatch
 ):
     calls = install_gpg_fixture(producer, monkeypatch, None)
     result = producer.verify_releases(recorded, tmp_path / "gnupg")
-    assert set(result) == {"1.95.0", "1.96.0"} and len(calls) == 4
+    assert set(result) == {"1.95.0"} and len(calls) == 3
     assert all(
         "--no-auto-key-retrieve" in args and "--homedir" in args for args, _ in calls
     )

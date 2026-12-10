@@ -65,26 +65,6 @@ def test_missing_identity_is_a_real_failure_contract_not_a_version_banner(
         metadata.getent_metadata(command, user, group)
 
 
-def test_owned_files_cannot_substitute_same_version_with_changed_bytes(
-    metadata, tmp_path
-):
-    path = tmp_path / "usr/lib/libxml2.so.2.13.9"
-    path.parent.mkdir(parents=True)
-    path.write_bytes(b"original bytes")
-    path.chmod(0o755)
-    row = {
-        "path": "usr/lib/libxml2.so.2.13.9",
-        "type": "file",
-        "size": len(path.read_bytes()),
-        "mode": 0o755,
-        "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
-    }
-    metadata.verify_owned(tmp_path, [row])
-    path.write_bytes(b"changed bytes")
-    with pytest.raises(AssertionError, match="owned file"):
-        metadata.verify_owned(tmp_path, [row])
-
-
 def test_recorded_actual_getent_contract_drives_the_alpine_adapter(
     metadata, monkeypatch
 ):
@@ -152,10 +132,9 @@ def test_shared_runtime_loads_only_the_pinned_read_only_platform_adapter():
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     adapter = module.alpine_metadata_adapter()
-    assert (
-        adapter.SECURITY_RECIPE_SHA256
-        == "1080908e9cdeb3d84c85a41250fe252e7a8d8426b257a8f2fe4aaeb3a791274e"
-    )
+    # Bead zazmk.3: the owned security component (librsvg) is removed.
+    assert adapter.OWNED_COMPONENTS == ("gosu", "resdet")
+    assert not hasattr(adapter, "SECURITY_RECIPE_SHA256")
 
 
 @pytest.mark.parametrize("check", ["getent_checks", "security_runtime_packages"])
@@ -238,65 +217,38 @@ def test_vendor_libxml2_floor_requires_the_vendor_fixed_revision(
     assert metadata.vendor_libxml2_current(version) is current
 
 
-def _security_root(metadata, tmp_path, *, owned_libxml2=False):
-    """A minimal installed tree: owned librsvg plus vendor libxml2."""
+def _security_root(tmp_path, *, components=("gosu", "resdet"), provides=()):
+    """A minimal installed tree: owned gosu/resdet package, vendor libxml2.
+
+    Since bead enhancedchannelmanager-zazmk.3 the owned package has no
+    security component and nothing in the image provides librsvg.
+    """
     (tmp_path / "etc/apk").mkdir(parents=True)
     (tmp_path / "etc/alpine-release").write_text("3.24.4\n")
     (tmp_path / "etc/apk/repositories").write_text(
         "https://dl-cdn.alpinelinux.org/alpine/v3.24/main\n"
         "https://dl-cdn.alpinelinux.org/alpine/v3.24/community\n"
     )
-    rows = []
-    names = ["librsvg-2.so.2.63.4"]
-    if owned_libxml2:
-        names.append("libxml2.so.2.13.9")
-    for name in names:
-        path = tmp_path / "usr/lib" / name
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(name.encode())
-        path.chmod(0o755)
-        rows.append(
-            {
-                "path": "usr/lib/" + name,
-                "type": "file",
-                "size": len(name),
-                "mode": 0o755,
-                "sha256": hashlib.sha256(name.encode()).hexdigest(),
-            }
-        )
-    receipt = {
-        "status": "BUILT_SECURITY_API_ONLY",
-        "recipe_sha256": metadata.SECURITY_RECIPE_SHA256,
-        "architecture": {"x86_64": "amd64", "aarch64": "arm64"}[platform.machine()],
-        "libraries": [
-            {"name": "librsvg", "version": "2.63.4", "soname": "librsvg-2.so.2"},
-        ],
-        "owned_artifacts": rows,
-    }
     provenance = tmp_path / "usr/share/ecm/provenance"
     (provenance / "owned").mkdir(parents=True)
-    security = provenance / "owned/security.json"
-    security.write_text(json.dumps(receipt))
+    for name in components:
+        (provenance / "owned" / (name + ".json")).write_text("{}")
     (provenance / "native-package.json").write_text(
         json.dumps(
             {
                 "status": "SIGNED_OWNED_APK_ONLY",
                 "package": {"name": "ecm-owned-native", "version": "1.0.1-r0"},
                 "components": {
-                    "security": {
-                        "recipe_sha256": metadata.SECURITY_RECIPE_SHA256,
-                        "receipt_sha256": hashlib.sha256(
-                            security.read_bytes()
-                        ).hexdigest(),
-                    }
+                    name: {"recipe_sha256": "a" * 64, "receipt_sha256": "b" * 64}
+                    for name in components
                 },
+                "provides": list(provides),
             }
         )
     )
-    return rows
 
 
-def _installed(libxml2_version="2.13.9-r5", libxml2_origin="libxml2"):
+def _installed(libxml2_version="2.13.9-r5", libxml2_origin="libxml2", extra=()):
     rows = _ffmpeg_installed() + [
         {"name": "ca-certificates", "origin": "ca-certificates", "version": "1-r0"},
         {
@@ -305,6 +257,7 @@ def _installed(libxml2_version="2.13.9-r5", libxml2_origin="libxml2"):
             "version": "1-r0",
         },
         {"name": "brotli-libs", "origin": "brotli", "version": "1.2.1-r0"},
+        *extra,
     ]
     if libxml2_version is not None:
         rows.append(
@@ -317,7 +270,7 @@ def _installed(libxml2_version="2.13.9-r5", libxml2_origin="libxml2"):
     return rows
 
 
-def _command(rows, installed, libxml2_owner):
+def _command(installed, libxml2_owner):
     def command(*args):
         if args[:3] == ("/sbin/apk", "info", "--who-owns"):
             lines = []
@@ -339,11 +292,12 @@ def _command(rows, installed, libxml2_owner):
 
 
 def test_security_runtime_requires_the_vendor_libxml2_package(metadata, tmp_path):
-    rows = _security_root(metadata, tmp_path)
+    _security_root(tmp_path)
     result = metadata.security_runtime_packages(
-        _command(rows, _installed(), "libxml2-2.13.9-r5"), tmp_path
+        _command(_installed(), "libxml2-2.13.9-r5"), tmp_path
     )
-    assert "libxml2" not in result["owned_security_libraries"]
+    assert result["owned_components"] == ["gosu", "resdet"]
+    assert result["librsvg"] == "absent"
     assert result["official_runtime_packages"]["libxml2"]["version"] == "2.13.9-r5"
 
 
@@ -354,13 +308,12 @@ def test_security_runtime_requires_the_vendor_libxml2_package(metadata, tmp_path
         ("foreign-origin", "missing official runtime security provider: libxml2"),
         ("old-revision", "vendor-fixed 2.13.9-r5 floor"),
         ("file-owner", "not the official Alpine package"),
-        ("owned-copy", "security provider version/ABI set differs|owned libxml2"),
     ],
 )
 def test_security_runtime_rejects_missing_old_or_substituted_libxml2(
     metadata, tmp_path, defect, message
 ):
-    rows = _security_root(metadata, tmp_path, owned_libxml2=defect == "owned-copy")
+    _security_root(tmp_path)
     installed = {
         "absent": _installed(libxml2_version=None),
         "foreign-origin": _installed(libxml2_origin="ecm-owned-native"),
@@ -370,7 +323,56 @@ def test_security_runtime_rejects_missing_old_or_substituted_libxml2(
         "ecm-owned-native-1.0.1-r0" if defect == "file-owner" else "libxml2-2.13.9-r5"
     )
     with pytest.raises(AssertionError, match=message):
-        metadata.security_runtime_packages(_command(rows, installed, owner), tmp_path)
+        metadata.security_runtime_packages(_command(installed, owner), tmp_path)
+
+
+@pytest.mark.parametrize(
+    "route,message",
+    [
+        ("owned-security-component", "owned native component set differs"),
+        ("owned-security-receipt", "retired owned security receipt"),
+        ("owned-provides-librsvg", "librsvg present"),
+        ("owned-provides-soname", "librsvg present"),
+        ("usr-lib-library", "librsvg present"),
+        ("usr-local-lib-library", "librsvg present"),
+        ("rsvg-convert", "librsvg present"),
+        ("alpine-librsvg-package", "librsvg present"),
+        ("alpine-rsvg-convert-package", "librsvg present"),
+    ],
+)
+def test_librsvg_must_not_return_owned_or_alpine_without_review(
+    metadata, tmp_path, route, message
+):
+    """Bead zazmk.3: nothing needs librsvg; no route may bring it back."""
+    components = ("gosu", "resdet")
+    provides = ()
+    extra = ()
+    if route == "owned-security-component":
+        components = ("gosu", "resdet", "security")
+    elif route == "owned-provides-librsvg":
+        provides = ("librsvg=2.63.4-r0",)
+    elif route == "owned-provides-soname":
+        provides = ("so:librsvg-2.so.2=0",)
+    elif route == "alpine-librsvg-package":
+        extra = ({"name": "librsvg", "origin": "librsvg", "version": "2.62.3-r0"},)
+    elif route == "alpine-rsvg-convert-package":
+        extra = (
+            {"name": "rsvg-convert", "origin": "librsvg", "version": "2.62.3-r0"},
+        )
+    _security_root(tmp_path, components=components, provides=provides)
+    files = {
+        "owned-security-receipt": "usr/share/ecm/provenance/owned/security.json",
+        "usr-lib-library": "usr/lib/librsvg-2.so.2",
+        "usr-local-lib-library": "usr/local/lib/librsvg-2.so.2.63.4",
+        "rsvg-convert": "usr/bin/rsvg-convert",
+    }
+    if route in files:
+        path = tmp_path / files[route]
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"returned")
+    command = _command(_installed(extra=extra), "libxml2-2.13.9-r5")
+    with pytest.raises(AssertionError, match=message):
+        metadata.security_runtime_packages(command, tmp_path)
 
 
 # Bead enhancedchannelmanager-fvbx4: FFmpeg is Alpine's signed ffmpeg package.

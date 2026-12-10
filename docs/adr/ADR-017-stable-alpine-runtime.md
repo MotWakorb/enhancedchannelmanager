@@ -92,9 +92,9 @@ owned build carried. Two earlier requirements are superseded for FFmpeg:
   Shine and JPEG XL builds that existed only to feed it. They are removed.
   Speex is removed for the same reason: Alpine's ffmpeg does not link libspeex,
   no Alpine `speex` package is installed, and nothing else in the image needs
-  it. CVE-2026-116741 therefore no longer applies to the image. librsvg is tracked separately in `enhancedchannelmanager-zazmk.3`; after this
-  change only the owned security build still produces it, and nothing in the
-  image loads it. resdet and gosu stay owned.
+  it. CVE-2026-116741 therefore no longer applies to the image. librsvg was
+  tracked separately in `enhancedchannelmanager-zazmk.3` and is removed by the
+  amendment below. resdet and gosu stay owned.
 - **"100% compatibility: it must work identically"** is replaced, for FFmpeg,
   by the recorded corpus in `docker/alpine-native/ffmpeg-baseline.json`. Every
   capability the owned build registered is still required, except these
@@ -123,6 +123,48 @@ by choosing subpackages. ECM never admits them: every probe, preview and
 playback subprocess passes explicit protocol and format whitelists, and
 `backend/tests/unit/test_stream_probe_input_formats.py` fails if any of them
 appears in a whitelist.
+
+### Amendment 2026-12-09: librsvg is removed
+
+Bead `enhancedchannelmanager-zazmk.3`, epic `enhancedchannelmanager-zazmk`. The
+text above stays as the record of the earlier decisions. Where it conflicts
+with this amendment, this amendment wins.
+
+ECM built its own librsvg 2.63.4 (with 352 vendored Rust crates) only for its
+own FFmpeg's SVG input. Alpine's `ffmpeg` package does not link librsvg, and no
+other ECM component needs it: the Python dependencies have no SVG, Cairo or
+image-rendering package, and no backend code loads it. Inside the image, the
+only package that declared a dependency on `so:librsvg-2.so.2` was Alpine's
+`glycin-svg` loader. It was installed only because the owned librsvg itself
+pulled in `gdk-pixbuf`, which brings `libglycin` and its loaders. Under the
+2026-12-09 decision to move owned providers to Alpine where it packages them,
+an owned library that nothing needs is removed, not switched to Alpine's
+`librsvg` 2.62.3-r0. CVE-2026-96889, which affects that package, therefore does
+not apply to the image.
+
+- The owned **security** component is gone: it last carried only librsvg. Its
+  builder, recipe, smoke program, retained source-equivalence records and the
+  vendored crate archive are deleted, with the `security-cache`,
+  `security-builder` and `security-evidence` build stages. The signed
+  `ecm-owned-native` package now binds only gosu and resdet.
+- With librsvg go 15 Alpine packages that only it pulled in: `cairo`,
+  `cairo-gobject`, `pango`, `pixman`, `libxft`, `libxrender`, `gdk-pixbuf`,
+  `shared-mime-info`, `libglycin`, `glycin-svg`, `glycin-image-rs`,
+  `bubblewrap`, `libseccomp`, `libcap2` and `pkgconf`. Every package with a
+  scan-gate floor stays, including `libxml2` and `libdav1d`, and so does
+  `rav1e-libs`.
+- The nested Rust source delivery now covers only `rav1e`, built with Rust
+  1.95.0. The glycin origins, their Cargo.lock patch replay and Rust 1.96.0,
+  which built only glycin, are retired. The three glycin ELFs were the only
+  Rust ELFs without auditable dependency metadata, so the exception that
+  reported them as gaps is gone: every selected Rust ELF must now carry it.
+
+librsvg must not come back without review. The packager refuses any owned
+librsvg or `rsvg-convert` file, the runtime gate fails if any installed APK,
+owned provides entry, or library or tool file is librsvg, the scan gate fails
+on a librsvg package name, provides entry or installed file, and the Rust
+source verifier fails if a glycin source group returns. Admitting librsvg again
+needs an amendment to this ADR and a change to those checks.
 
 ## Why change
 
