@@ -492,6 +492,48 @@ CLEAR_ALL_GROUPS_ADDED_FILES = frozenset(
 )
 
 
+DEBUG_BUNDLE_EXPIRY_TEST_CHANGED_FILES = frozenset(VERSION_TOUCHPOINTS)
+
+
+def _before_debug_bundle_expiry_test(manifest):
+    key = "debug_bundle_expiry_test_update"
+    update = manifest[key]
+    assert update["base_commit"] == "50aa39789d8085f171b6b4e27bf64ff2c2d65730"
+    assert update["beads"] == ["enhancedchannelmanager-d8rhw"]
+    assert update["version"] == "0.18.2-0203"
+    assert update["previous_manifest_sha256"] == (
+        "aa6b9c0a0c0a445f9afbdec9f8e14216fb9bbf3a9285f6ea187b87ec62c10f14"
+    )
+    assert update["added_files"] == []
+    assert set(update["changed_files"]) == DEBUG_BUNDLE_EXPIRY_TEST_CHANGED_FILES
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1213
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_debug_bundle_expiry_test_update_preserves_exact_prior_manifest(verifier):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_debug_bundle_expiry_test(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert (
+        result["debug_bundle_expiry_test_update"]
+        == manifest["debug_bundle_expiry_test_update"]
+    )
+
+
 SU_EXEC_CHANGED_FILES = frozenset(
     {
         *VERSION_TOUCHPOINTS,
@@ -501,6 +543,7 @@ SU_EXEC_CHANGED_FILES = frozenset(
 
 
 def _before_su_exec(manifest):
+    manifest = _before_debug_bundle_expiry_test(manifest)
     key = "su_exec_update"
     update = manifest[key]
     assert update["base_commit"] == "f60c715529019bc9bb0d7a7147f88e3301eff39a"

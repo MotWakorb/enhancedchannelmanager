@@ -1098,7 +1098,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "88f07bd2cd49f0d739efd0db531b3815e41624de66b3aa4f690c7cc6d4095ee4",
+      "sha256": "cebe995d109be32f75e736835f538d53e680e60ae58d3ebb07918d56a5fed80a",
       "type": "file"
     },
     {
@@ -1254,7 +1254,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "1a48082b743b0143e67ffee51d942619ea561044672bea5471de02be714dbb6b",
+      "sha256": "582f564befae17d5d328c1c80983dc2167da60025bb6950e54b8dc4a1b39fc28",
       "type": "file"
     },
     {
@@ -1968,7 +1968,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "39a17f08014cd4710e87bd669ceaf2ab40721d6e5f5b876407e43285a9c1cffb",
+      "sha256": "b18817f290fcbf0d697fe085dc0fc88f8b607b43e2fc3ac48f64fc9354c53860",
       "type": "file"
     },
     {
@@ -10700,5 +10700,20 @@
     "previous_manifest_sha256": "d8eb0a0d899b1debdded5d3e119194e2fdd28bb8f84657cb9bba22f23d5f1c2c",
     "scope": "The container drops root with Alpine v3.24's signed su-exec 0.3-r0 (/sbin/su-exec) instead of ECM's owned gosu: backend/entrypoint.sh runs every privilege drop (the config and MCP write probes, the import probe and the final exec of uvicorn) through su-exec appuser. ECM's gosu build, its Go builder and Go source inputs are removed from the image; that change is in scripts, docker, the Dockerfile, the workflow, backend/tests and the docs, none of which are in this inventory. Inventoried source changes are backend/entrypoint.sh and the version touchpoints. No files are added or removed. Changed files are listed explicitly; scripts, docker, backend/tests, docs and the changelog are not inventoried.",
     "version": "0.18.2-0202"
+  },
+  "debug_bundle_expiry_test_update": {
+    "added_files": [],
+    "base_commit": "50aa39789d8085f171b6b4e27bf64ff2c2d65730",
+    "beads": [
+      "enhancedchannelmanager-d8rhw"
+    ],
+    "changed_files": {
+      "backend/main.py": "88f07bd2cd49f0d739efd0db531b3815e41624de66b3aa4f690c7cc6d4095ee4",
+      "backend/routers/backup.py": "1a48082b743b0143e67ffee51d942619ea561044672bea5471de02be714dbb6b",
+      "frontend/package.json": "39a17f08014cd4710e87bd669ceaf2ab40721d6e5f5b876407e43285a9c1cffb"
+    },
+    "previous_manifest_sha256": "aa6b9c0a0c0a445f9afbdec9f8e14216fb9bbf3a9285f6ea187b87ec62c10f14",
+    "scope": "Two backend debug-bundle expiry tests wait for the bundle job to finish and expire, within a bounded limit, instead of sleeping a fixed interval that raced the worker thread's write and expiry under load. Test-only: only the version touchpoints change in the inventoried application source. No files are added or removed. Changed files are listed explicitly; backend/tests and the changelog are not inventoried.",
+    "version": "0.18.2-0203"
   }
 }
