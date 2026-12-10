@@ -12,7 +12,7 @@ from typing import Optional
 
 import httpx
 from fastapi import APIRouter, HTTPException, Request, UploadFile, File
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 
 from auth import RequireAdminIfEnabled
 from cache import get_cache
@@ -59,6 +59,46 @@ router = APIRouter(prefix="/api/m3u", tags=["M3U"])
 # row records the two fields its description names.
 _M3U_ACCOUNT_PATCH_JOURNAL_KEYS = ("name", "is_active")
 _SERVER_GROUP_JOURNAL_KEYS = ("name", "account_ids")
+
+
+class _DispatcharrPassThroughBody(BaseModel):
+    """A write body forwarded to Dispatcharr as sent (enhancedchannelmanager-2vqp5).
+
+    Typing the body makes FastAPI answer a malformed or non-object body, or a
+    known field of the wrong type, with 422 and the field's location before
+    Dispatcharr is called. Before, the route read ``request.json()`` inside its
+    catch-all and answered 500. Every field is optional and only the keys the
+    caller sent are forwarded (``exclude_unset``), so partial updates stay
+    partial and Dispatcharr still owns which fields are required. Fields ECM
+    does not model pass through untouched (``extra="allow"``).
+    """
+
+    model_config = ConfigDict(extra="allow")
+
+    def forwarded(self) -> dict:
+        return self.model_dump(exclude_unset=True)
+
+
+class M3UFilterBody(_DispatcharrPassThroughBody):
+    filter_type: str | None = None
+    regex_pattern: str | None = None
+    exclude: bool | None = None
+    order: int | None = None
+
+
+class M3UProfileBody(_DispatcharrPassThroughBody):
+    name: str | None = None
+    max_streams: int | None = None
+    is_active: bool | None = None
+    search_pattern: str | None = None
+    replace_pattern: str | None = None
+    custom_properties: dict | None = None
+
+
+class ServerGroupBody(_DispatcharrPassThroughBody):
+    name: str | None = None
+    account_ids: list[int] | None = None
+
 
 # Polling configuration for manual refresh endpoints. The completion rule and
 # its 900s bound are shared with the scheduled task (bead hjtln.12).
@@ -1161,12 +1201,12 @@ async def get_m3u_filters(account_id: int):
 
 
 @router.post("/accounts/{account_id}/filters")
-async def create_m3u_filter(account_id: int, request: Request, _admin=RequireAdminIfEnabled):
+async def create_m3u_filter(account_id: int, body: M3UFilterBody, _admin=RequireAdminIfEnabled):
     """Create a new filter for an M3U account."""
     logger.debug("[M3U] POST /api/m3u/accounts/%s/filters", account_id)
     client = get_client()
     try:
-        data = await request.json()
+        data = body.forwarded()
         start = time.time()
         result = await client.create_m3u_filter(account_id, data)
         elapsed_ms = (time.time() - start) * 1000
@@ -1184,13 +1224,13 @@ async def create_m3u_filter(account_id: int, request: Request, _admin=RequireAdm
 
 @router.put("/accounts/{account_id}/filters/{filter_id}")
 async def update_m3u_filter(
-    account_id: int, filter_id: int, request: Request, _admin=RequireAdminIfEnabled,
+    account_id: int, filter_id: int, body: M3UFilterBody, _admin=RequireAdminIfEnabled,
 ):
     """Update a filter for an M3U account."""
     logger.debug("[M3U] PUT /api/m3u/accounts/%s/filters/%s", account_id, filter_id)
     client = get_client()
     try:
-        data = await request.json()
+        data = body.forwarded()
         start = time.time()
         result = await client.update_m3u_filter(account_id, filter_id, data)
         elapsed_ms = (time.time() - start) * 1000
@@ -1256,12 +1296,12 @@ async def get_m3u_profiles(account_id: int):
 
 
 @router.post("/accounts/{account_id}/profiles/")
-async def create_m3u_profile(account_id: int, request: Request, _admin=RequireAdminIfEnabled):
+async def create_m3u_profile(account_id: int, body: M3UProfileBody, _admin=RequireAdminIfEnabled):
     """Create a new profile for an M3U account."""
     logger.debug("[M3U] POST /api/m3u/accounts/%s/profiles", account_id)
     client = get_client()
     try:
-        data = await request.json()
+        data = body.forwarded()
         start = time.time()
         result = await client.create_m3u_profile(account_id, data)
         elapsed_ms = (time.time() - start) * 1000
@@ -1306,13 +1346,13 @@ async def get_m3u_profile(account_id: int, profile_id: int):
 
 @router.patch("/accounts/{account_id}/profiles/{profile_id}/")
 async def update_m3u_profile(
-    account_id: int, profile_id: int, request: Request, _admin=RequireAdminIfEnabled,
+    account_id: int, profile_id: int, body: M3UProfileBody, _admin=RequireAdminIfEnabled,
 ):
     """Update a profile for an M3U account."""
     logger.debug("[M3U] PATCH /api/m3u/accounts/%s/profiles/%s", account_id, profile_id)
     client = get_client()
     try:
-        data = await request.json()
+        data = body.forwarded()
         start = time.time()
         result = await client.update_m3u_profile(account_id, profile_id, data)
         elapsed_ms = (time.time() - start) * 1000
@@ -2147,20 +2187,20 @@ async def get_server_groups():
 
 
 @router.post("/server-groups")
-async def create_server_group(request: Request, _admin=RequireAdminIfEnabled):
+async def create_server_group(body: ServerGroupBody, _admin=RequireAdminIfEnabled):
     """Create a new server group."""
     logger.debug("[M3U] POST /api/m3u/server-groups")
     client = get_client()
     try:
-        data = await request.json()
+        data = body.forwarded()
         start = time.time()
         result = await client.create_server_group(data)
         elapsed_ms = (time.time() - start) * 1000
         logger.debug("[M3U] Created server group in %.1fms", elapsed_ms)
 
         # Log to journal
-        group_name = data.get("name", "Unknown")
-        account_ids = data.get("account_ids", [])
+        group_name = data.get("name") or "Unknown"
+        account_ids = data.get("account_ids") or []
         journaled = journal.log_entry(
             category="m3u",
             action_type="create",
@@ -2183,7 +2223,7 @@ async def create_server_group(request: Request, _admin=RequireAdminIfEnabled):
 
 
 @router.patch("/server-groups/{group_id}")
-async def update_server_group(group_id: int, request: Request, _admin=RequireAdminIfEnabled):
+async def update_server_group(group_id: int, body: ServerGroupBody, _admin=RequireAdminIfEnabled):
     """Update a server group."""
     logger.debug("[M3U] PATCH /api/m3u/server-groups/%s", group_id)
     client = get_client()
@@ -2194,14 +2234,14 @@ async def update_server_group(group_id: int, request: Request, _admin=RequireAdm
         before_group = next((g for g in groups if g.get("id") == group_id), {})
         before_name = before_group.get("name", "Unknown")
 
-        data = await request.json()
+        data = body.forwarded()
         result = await client.update_server_group(group_id, data)
         elapsed_ms = (time.time() - start) * 1000
         logger.debug("[M3U] Updated server group %s in %.1fms", group_id, elapsed_ms)
 
         # Log to journal
-        new_name = data.get("name", before_name)
-        account_ids = data.get("account_ids", [])
+        new_name = data.get("name") or before_name
+        account_ids = data.get("account_ids") or []
 
         changes = []
         if "name" in data and data["name"] != before_name:
