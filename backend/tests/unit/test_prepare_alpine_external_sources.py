@@ -78,6 +78,40 @@ def test_current_krb5_route_is_exact_official_original_source_not_a_version_subs
     }
 
 
+def test_current_dbus_route_is_the_recipe_declared_release_not_a_version_substitution(producer):
+    # Alpine distfiles v3.24 lacks 1.16.6, so the URL is the APKBUILD source=
+    # URL and the digest is the aports 3.24-stable main/dbus 1.16.6-r0
+    # sha512sums row. Exactly one dbus route: no allowlist entry outlives the
+    # package version it was granted for.
+    route = producer.UPSTREAM_ROUTES[("dbus", "dbus-1.16.6.tar.xz")]
+    assert route == {
+        "sha512": "9cba4fa22f58736e2c783b1a7b67f0515ebc2d63fab10ce11a324d5843553a9e6a19022de91e4714754377abb12be7d2c101e35a1564f964fa0e23f51e18e48c",
+        "url": "https://dbus.freedesktop.org/releases/dbus/dbus-1.16.6.tar.xz",
+    }
+    assert [key for key in producer.UPSTREAM_ROUTES if key[0] == "dbus"] == [
+        ("dbus", "dbus-1.16.6.tar.xz")
+    ]
+
+
+def test_dbus_route_is_not_taken_for_a_different_recipe_digest(
+    producer, tmp_path, monkeypatch
+):
+    # The route is bound to the recipe's sha512sums row: a 404 for the same
+    # file name under any other recorded digest fails with no second fetch.
+    calls = []
+
+    def download(url, path):
+        calls.append(url)
+        raise HTTPError(url, 404, "Not Found", {}, None)
+
+    monkeypatch.setattr(producer, "download_url", download)
+    with pytest.raises(producer.SourceFetchError, match="no authorized alternate route"):
+        producer.fetch_source(
+            "dbus", "dbus-1.16.6.tar.xz", "b" * 128, tmp_path / "source"
+        )
+    assert calls == [producer.DISTFILES + "dbus-1.16.6.tar.xz"]
+
+
 def test_current_libffi_route_is_the_recipe_declared_release_not_a_version_substitution(producer):
     # Alpine distfiles v3.24 and edge lack 3.8.3, so the URL is the APKBUILD
     # source= URL and the digest is the aports 3.24-stable 45a0d26f

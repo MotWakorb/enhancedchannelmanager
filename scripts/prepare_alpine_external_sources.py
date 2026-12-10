@@ -50,6 +50,12 @@ UPSTREAM_ROUTES = {
         "sha512": "2da8d8057f88363665732ec8091bb76fc4d6f032a1b9d8931e9c9cb18ea447da5ae9be88dfc2be1654639c897b3d5578d4eabdcf4e26baf72f3146798786b99b",
         "url": "https://distfiles.alpinelinux.org/distfiles/edge/apk-tools-v3.0.11.tar.gz",
     },
+    # The APKBUILD source= URL; distfiles v3.24 lacks 1.16.6 (aports
+    # 3.24-stable main/dbus 1.16.6-r0).
+    ("dbus", "dbus-1.16.6.tar.xz"): {
+        "sha512": "9cba4fa22f58736e2c783b1a7b67f0515ebc2d63fab10ce11a324d5843553a9e6a19022de91e4714754377abb12be7d2c101e35a1564f964fa0e23f51e18e48c",
+        "url": "https://dbus.freedesktop.org/releases/dbus/dbus-1.16.6.tar.xz",
+    },
     ("krb5", "krb5-1.22.3.tar.gz"): {
         "sha512": "0276d83dee90e76d50a506d22901e658212094c1191fc09b8510273b4bfc56195ab1dd1c80b5fd8288b4aa9323c62f0b60ab3f6227ea113b4712bc54cb144abb",
         "url": "https://web.mit.edu/kerberos/dist/krb5/1.22/krb5-1.22.3.tar.gz",
