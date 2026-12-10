@@ -4223,20 +4223,34 @@ class TestDebugBundle:
         async def fast_build():
             return ("ecm-debug-bundle.tar.gz", b"private-artifact")
 
+        # Same lifecycle as test_terminal_job_expires_without_a_later_post:
+        # the artifact appears only after a threaded fsync, and the TTL runs
+        # from completion. Poll each event against one generous deadline
+        # rather than relying on a fixed sleep margin (bead d8rhw).
         with patch("routers.channel_pipeline._build_debug_bundle", side_effect=fast_build):
             response = await async_client.post("/api/auto-creation/debug-bundle")
             job_id = response.json()["job_id"]
-            for _ in range(100):
+            loop = _asyncio.get_running_loop()
+            deadline = loop.time() + 10.0
+            while True:
                 job = router_module._DEBUG_BUNDLE_JOBS.get(job_id)
                 if job is not None and job.artifact_path is not None:
                     artifact_path = job.artifact_path
                     break
+                if job is None or job.status != "running":
+                    pytest.fail("completed artifact was not persisted")
+                if loop.time() >= deadline:
+                    pytest.fail("debug bundle job never persisted its artifact")
                 await _asyncio.sleep(0.005)
-            else:
-                pytest.fail("completed artifact was not persisted")
             assert artifact_path is not None
             assert _os.path.isfile(artifact_path)
-            await _asyncio.sleep(0.2)
+            while (
+                job_id in router_module._DEBUG_BUNDLE_JOBS
+                or _os.path.exists(artifact_path)
+            ):
+                if loop.time() >= deadline:
+                    pytest.fail("expired debug bundle job or artifact was not removed")
+                await _asyncio.sleep(0.005)
 
         assert job_id not in router_module._DEBUG_BUNDLE_JOBS
         assert artifact_path is not None
