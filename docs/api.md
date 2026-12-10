@@ -31,6 +31,20 @@ When the request declares a `Content-Length` above the limit, ECM refuses it wit
 
 The extra 1 MiB on an upload route allows for multipart framing. The file inside the body is still held to the handler's own cap (for example, 128 MiB for a YAML export), which answers with its own 413 detail. Handlers with smaller caps of their own, such as `POST /api/client-errors` (8 KiB) and `POST /api/session-start` (256 bytes), keep them.
 
+## Dispatcharr errors
+
+The channel, channel group, channel profile, EPG and M3U routes that forward a request to Dispatcharr map its rejection through one shared policy, `upstream_http_exception` in `backend/dispatcharr_client.py`:
+
+| Dispatcharr answered | ECM answers | `detail` |
+|-|-|-|
+| 400, 409, 422 or any other 4xx not listed below | **400** | Dispatcharr's own reason, made safe: field names with scrubbed messages, or a fixed message such as "Dispatcharr rejected the request (HTTP 400)." |
+| 404 | **404** | The same safe mapping, for example "Not found." |
+| 401 or 403 | **502** | Fixed: "Dispatcharr rejected ECM's login. Check the Dispatcharr connection settings." (401) or "Dispatcharr refused ECM's access (HTTP 403). Check the Dispatcharr connection settings and that the Dispatcharr account ECM uses is allowed to do this." (403). The request was fine; ECM's Dispatcharr credentials were not. |
+| 429 | **503**, plus `Retry-After` when Dispatcharr sent a usable one | Fixed: "Dispatcharr is rate-limiting requests; try again shortly." `Retry-After` is whole seconds, rounded up, at most 300. |
+| 5xx, or no answer at all | **500** | "Internal server error" |
+
+ECM's Dispatcharr client has already retried by the time these are returned: a 401 gets one token refresh and re-issue, and a 429 gets a bounded backoff honouring `Retry-After`. So a 502 or 503 here means that retry failed too. A channel-group delete that fails after moving or deleting some of the group's channels uses the same status but its own detail (naming what already happened), and does not carry `Retry-After`.
+
 ## Channels
 
 | Endpoint | Description |

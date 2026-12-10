@@ -20,10 +20,10 @@ import httpx
 import pytest
 
 
-def _upstream_error(status: int, body: str) -> httpx.HTTPStatusError:
+def _upstream_error(status: int, body: str, headers: dict | None = None) -> httpx.HTTPStatusError:
     """An ``httpx.HTTPStatusError`` shaped like ``response.raise_for_status()``."""
     request = httpx.Request("POST", "http://dispatcharr.test/api/m3u/accounts/")
-    response = httpx.Response(status, request=request, text=body)
+    response = httpx.Response(status, request=request, text=body, headers=headers or {})
     return httpx.HTTPStatusError(
         f"Client error '{status}' for url '{request.url}'", request=request, response=response,
     )
@@ -201,3 +201,37 @@ async def test_recorded_dispatcharr_responses(
 
     assert response.status_code == expected_status
     assert response.json()["detail"] == expected_detail
+
+
+# enhancedchannelmanager-s2ti6: a Dispatcharr rate limit or a rejection of ECM's
+# own Dispatcharr credentials is not the operator's input error, so neither
+# collapses to 400 any more.
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("route", ROUTES, ids=IDS)
+async def test_upstream_rate_limit_is_503_with_retry_after(async_client, route):
+    """A Dispatcharr 429 is a retryable 503 carrying Dispatcharr's Retry-After."""
+    error = _upstream_error(429, '{"detail": "Request was throttled."}', {"Retry-After": "20"})
+
+    response = await _call(async_client, route, error)
+
+    assert response.status_code == 503
+    assert response.json()["detail"] == "Dispatcharr is rate-limiting requests; try again shortly."
+    assert response.headers.get("retry-after") == "20"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("route", ROUTES, ids=IDS)
+@pytest.mark.parametrize("status", [401, 403])
+async def test_upstream_credential_rejection_is_502(async_client, route, status, caplog):
+    """Dispatcharr refusing ECM's login is a 502 about the connection, not a 400."""
+    caplog.set_level(logging.DEBUG)
+    error = _upstream_error(status, '{"detail": "Invalid token tok-s2ti6-8e1f", "code": "token_not_valid"}')
+
+    response = await _call(async_client, route, error)
+
+    assert response.status_code == 502
+    assert "Dispatcharr connection settings" in response.json()["detail"]
+    assert "tok-s2ti6-8e1f" not in response.text
+    assert "retry-after" not in response.headers

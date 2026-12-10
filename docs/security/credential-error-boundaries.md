@@ -72,10 +72,25 @@ entire application. No schema/dependency migration is required.
 
 ## Upstream Dispatcharr error details
 
-Fixes: `enhancedchannelmanager-0tdde`.
+Fixes: `enhancedchannelmanager-0tdde`, `enhancedchannelmanager-s2ti6`.
 
 `dispatcharr_client.upstream_http_exception` maps a Dispatcharr 4xx to an ECM
-400 or 404. Its `detail` is never the raw response body. A DRF-style body keeps
+status. The full table is in `docs/api.md` under "Dispatcharr errors". Two
+cases are about ECM rather than the request, and carry fixed text only:
+
+- A 401 or 403 means Dispatcharr refused ECM's own login, token or API key
+  (after the client's one token refresh). It answers **502** with a fixed detail
+  pointing at the Dispatcharr connection settings. Nothing from the upstream
+  body is relayed, so no token or key can reach the caller.
+- A 429 means Dispatcharr is rate-limiting ECM (after the client's bounded
+  backoff gave up). It answers **503** with "Dispatcharr is rate-limiting
+  requests; try again shortly." and, when Dispatcharr sent a usable
+  `Retry-After` (delay-seconds or an HTTP-date), a `Retry-After` of whole
+  seconds rounded up and clamped to 300. An unusable value is dropped, never
+  relayed.
+
+Every other 4xx answers 400, or 404 for a 404. Its `detail` is never the raw
+response body. A DRF-style body keeps
 its field names (nested fields as dotted paths, at most three levels) with each
 string message scrubbed. Each message is first passed through
 `redact_log_diagnostic` on the untouched text, so its key=value rule sees
