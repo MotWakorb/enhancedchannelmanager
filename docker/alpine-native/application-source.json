@@ -1020,7 +1020,7 @@
     {
       "executable": true,
       "path": "backend/entrypoint.sh",
-      "sha256": "cdfe31fa2f9bb90c524802088e78de40de96617c6e262bcd5ca1f6885ef462a0",
+      "sha256": "9f28c4b13c9ddc7643cc263e033198821d775837499a98aefeed9d78a9b5fe5c",
       "type": "file"
     },
     {
@@ -1098,7 +1098,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "39a1613a929ff684d36edfa140e81fd9bd3dc626f4638b10127003b073c07561",
+      "sha256": "88f07bd2cd49f0d739efd0db531b3815e41624de66b3aa4f690c7cc6d4095ee4",
       "type": "file"
     },
     {
@@ -1254,7 +1254,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "955e9895b2fe26abdd3f8ead90511140804a78cdb3a248da1b4c300b36dc87fc",
+      "sha256": "1a48082b743b0143e67ffee51d942619ea561044672bea5471de02be714dbb6b",
       "type": "file"
     },
     {
@@ -1968,7 +1968,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "89b53858be2d6f9abae4f6738e4b613d0065ce58c00ddd9c2cd43b57bd361742",
+      "sha256": "39a17f08014cd4710e87bd669ceaf2ab40721d6e5f5b876407e43285a9c1cffb",
       "type": "file"
     },
     {
@@ -10684,5 +10684,21 @@
     "previous_manifest_sha256": "e4466464e361656bf58e0598e973567b5eb33efb1c7a55e134b87b790f4ff1f3",
     "scope": "M3U routes report Dispatcharr's own rejection reason (an upstream 404 stays 404, other 4xx become a 400 with the safe field-level detail; credentials are never relayed) instead of a generic 500; the shared upstream-error policy in dispatcharr_client.py maps Dispatcharr 429 to 503 with a clamped Retry-After and 401/403 to 502 with fixed text, for every Dispatcharr-backed route; the M3U refresh-failure alert names the account; the M3U filter, profile and server-group write routes take typed pass-through bodies so malformed bodies get a 422 naming the field; a rejected group-settings clear reports and journals the sibling accounts already cleared. Inventoried source changes are backend/routers/m3u.py, backend/dispatcharr_client.py and the version touchpoints. No files are added or removed. Changed files are listed explicitly; backend/tests, docs and the changelog are not inventoried.",
     "version": "0.18.2-0201"
+  },
+  "su_exec_update": {
+    "added_files": [],
+    "base_commit": "f60c715529019bc9bb0d7a7147f88e3301eff39a",
+    "beads": [
+      "enhancedchannelmanager-zazmk.2"
+    ],
+    "changed_files": {
+      "backend/entrypoint.sh": "cdfe31fa2f9bb90c524802088e78de40de96617c6e262bcd5ca1f6885ef462a0",
+      "backend/main.py": "39a1613a929ff684d36edfa140e81fd9bd3dc626f4638b10127003b073c07561",
+      "backend/routers/backup.py": "955e9895b2fe26abdd3f8ead90511140804a78cdb3a248da1b4c300b36dc87fc",
+      "frontend/package.json": "89b53858be2d6f9abae4f6738e4b613d0065ce58c00ddd9c2cd43b57bd361742"
+    },
+    "previous_manifest_sha256": "d8eb0a0d899b1debdded5d3e119194e2fdd28bb8f84657cb9bba22f23d5f1c2c",
+    "scope": "The container drops root with Alpine v3.24's signed su-exec 0.3-r0 (/sbin/su-exec) instead of ECM's owned gosu: backend/entrypoint.sh runs every privilege drop (the config and MCP write probes, the import probe and the final exec of uvicorn) through su-exec appuser. ECM's gosu build, its Go builder and Go source inputs are removed from the image; that change is in scripts, docker, the Dockerfile, the workflow, backend/tests and the docs, none of which are in this inventory. Inventoried source changes are backend/entrypoint.sh and the version touchpoints. No files are added or removed. Changed files are listed explicitly; scripts, docker, backend/tests, docs and the changelog are not inventoried.",
+    "version": "0.18.2-0202"
   }
 }

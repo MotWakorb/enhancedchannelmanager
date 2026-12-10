@@ -492,6 +492,50 @@ CLEAR_ALL_GROUPS_ADDED_FILES = frozenset(
 )
 
 
+SU_EXEC_CHANGED_FILES = frozenset(
+    {
+        *VERSION_TOUCHPOINTS,
+        "backend/entrypoint.sh",
+    }
+)
+
+
+def _before_su_exec(manifest):
+    key = "su_exec_update"
+    update = manifest[key]
+    assert update["base_commit"] == "f60c715529019bc9bb0d7a7147f88e3301eff39a"
+    assert update["beads"] == ["enhancedchannelmanager-zazmk.2"]
+    assert update["version"] == "0.18.2-0202"
+    assert update["previous_manifest_sha256"] == (
+        "d8eb0a0d899b1debdded5d3e119194e2fdd28bb8f84657cb9bba22f23d5f1c2c"
+    )
+    assert update["added_files"] == []
+    assert set(update["changed_files"]) == SU_EXEC_CHANGED_FILES
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1213
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_su_exec_update_preserves_exact_prior_manifest(verifier):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_su_exec(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert result["su_exec_update"] == manifest["su_exec_update"]
+
+
 M3U_UPSTREAM_ERRORS_CHANGED_FILES = frozenset(
     {
         *VERSION_TOUCHPOINTS,
@@ -502,6 +546,7 @@ M3U_UPSTREAM_ERRORS_CHANGED_FILES = frozenset(
 
 
 def _before_m3u_upstream_errors(manifest):
+    manifest = _before_su_exec(manifest)
     key = "m3u_upstream_errors_update"
     update = manifest[key]
     assert update["base_commit"] == "9b591055ef7d6dc6dcfbd00392874cc005c9901e"
