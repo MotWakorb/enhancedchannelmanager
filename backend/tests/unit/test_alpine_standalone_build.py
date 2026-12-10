@@ -39,7 +39,6 @@ def test_all_component_contexts_are_internal_previous_stages(composition):
         for source in re.findall(r"(?:--from=|,from=)([a-z0-9-]+)", line):
             assert source in completed, f"unresolved external context: {source}"
     assert {
-        "security-cache",
         "resdet-cache",
         "busybox-cache",
         "proof-wheels",
@@ -91,8 +90,8 @@ def test_source_sbom_includes_all_owned_alpine_provider_identities(monkeypatch):
 
     sources = {}
     packages = _alpine_runtime_native_inputs(ROOT, sources)
+    # The owned librsvg build is removed (bead zazmk.3): nothing needs it.
     assert {p["id"] for p in packages} == {
-        "librsvg",
         "gosu",
         "busybox",
     }
@@ -173,3 +172,53 @@ def test_runtime_and_installation_proof_install_alpines_signed_ffmpeg_package(
     assert "--network=none" not in next(
         line for line in _stage(text, "runtime-base").splitlines() if requirement in line
     )
+
+
+RETIRED_SECURITY_STAGES = {"security-cache", "security-builder", "security-evidence"}
+RETIRED_SECURITY_FILES = [
+    "docker/alpine-native/Dockerfile.security-libraries",
+    "docker/alpine-native/security-libraries.json",
+    "docker/alpine-native/security-smoke.c",
+    "docker/alpine-native/retained/librsvg-upstream-equivalence.json",
+    "docker/alpine-native/retained/librsvg-vendor-origin.json",
+    # The 352-crate vendored librsvg dependency archive.
+    "docker/alpine-native/retained/d5fd9570af2fa9c586f2f34bd4163ee3a3869a5942be70897bfb4aa8270cfc50",
+    "scripts/build_alpine_security_libraries.py",
+]
+
+
+def test_owned_librsvg_security_builder_is_gone(composition):
+    """Bead zazmk.3: nothing in the image needs librsvg after the FFmpeg move.
+
+    The owned security component (last carrying only librsvg) is removed with
+    its builder, recipe, vendored crates and stages. Neither an owned build nor
+    Alpine's librsvg may come back without a reviewed decision.
+    """
+    text = composition.render(ROOT)
+    aliases = {
+        line.split()[3] for line in text.splitlines() if line.startswith("FROM ")
+    }
+    assert not RETIRED_SECURITY_STAGES & aliases
+    for retired in [
+        "build_alpine_security_libraries.py",
+        "security-libraries.json",
+        "--security-dir",
+        "/proof/components/security",
+        "rsvg",
+        "pango-dev",
+        "gdk-pixbuf-dev",
+        "cairo-dev",
+    ]:
+        assert retired not in text, retired
+    for relative in RETIRED_SECURITY_FILES:
+        assert relative not in composition.COMPONENTS
+        assert not (ROOT / relative).exists(), relative
+    assert not (ROOT / "docker/alpine-native/patches/security").exists()
+    workflow = (ROOT / ".github/workflows/alpine-native.yml").read_text()
+    for retired in [
+        "Dockerfile.security-libraries",
+        "security-cache",
+        "security-evidence",
+        "alpine-evidence/security",
+    ]:
+        assert retired not in workflow, retired

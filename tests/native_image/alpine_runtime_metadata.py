@@ -10,12 +10,24 @@ import hashlib
 import json
 import platform
 import re
-import stat
 import subprocess
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 
-SECURITY_RECIPE_SHA256 = (
-    "1080908e9cdeb3d84c85a41250fe252e7a8d8426b257a8f2fe4aaeb3a791274e"
+# The owned package binds only gosu and resdet. Its security component, last
+# carrying only librsvg, is removed (bead enhancedchannelmanager-zazmk.3):
+# after FFmpeg became Alpine's package nothing in the image needs librsvg.
+OWNED_COMPONENTS = ("gosu", "resdet")
+# librsvg must not return by any route (an Alpine package, the owned package's
+# provides, or a library/tool file) unless the PO reviews it again; admitting
+# it means changing this check and ADR-017, not an allowlist entry.
+LIBRSVG_NAME = re.compile(r"(?:so:)?(?:lib)?rsvg[-.a-z0-9_]*")
+LIBRSVG_DIRECTORIES = (
+    "lib",
+    "usr/lib",
+    "usr/local/lib",
+    "usr/local/lib64",
+    "usr/bin",
+    "usr/local/bin",
 )
 # libxml2 is Alpine's signed package, not an owned provider (PO decision
 # 2026-12-09, bead enhancedchannelmanager-m8m42). 2.13.9-r5 is the first stable
@@ -95,34 +107,31 @@ def getent_metadata(command, user: list[str], group: list[str]) -> dict:
     }
 
 
-def verify_owned(root: Path, rows: list[dict]) -> None:
-    assert rows and len({row["path"] for row in rows}) == len(rows), (
-        "incomplete owned security inventory"
+def librsvg_absent(root: Path, package: dict, installed: list[dict]) -> None:
+    """Fail if librsvg is in the image by any route (bead zazmk.3)."""
+    found = sorted(
+        {
+            str(row.get("name"))
+            for row in installed
+            if LIBRSVG_NAME.fullmatch(str(row.get("name")))
+        }
+        | {
+            str(token)
+            for token in package.get("provides", [])
+            if LIBRSVG_NAME.fullmatch(str(token).split("=", 1)[0])
+        }
+        | {
+            str(path.relative_to(root))
+            for directory in LIBRSVG_DIRECTORIES
+            if (root / directory).is_dir()
+            for path in (root / directory).iterdir()
+            if LIBRSVG_NAME.fullmatch(path.name)
+        }
     )
-    for row in rows:
-        relative = PurePosixPath(row["path"])
-        assert not relative.is_absolute() and ".." not in relative.parts, (
-            "unsafe owned inventory path"
-        )
-        path = root / relative
-        assert path.resolve().is_relative_to(root.resolve()), (
-            "owned artifact escapes root"
-        )
-        info = path.lstat()
-        if row["type"] == "file":
-            assert (
-                stat.S_ISREG(info.st_mode)
-                and info.st_size == row["size"]
-                and stat.S_IMODE(info.st_mode) == row["mode"]
-                and sha256(path) == row["sha256"]
-            ), "owned file bytes/mode differ: " + row["path"]
-        else:
-            assert (
-                row["type"] == "symlink"
-                and stat.S_ISLNK(info.st_mode)
-                and str(path.readlink()) == row["target"]
-                and sha256(path) == row["target_sha256"]
-            ), "owned library link differs: " + row["path"]
+    assert not found, (
+        "librsvg present in the image without review (bead zazmk.3): "
+        + ", ".join(found)
+    )
 
 
 def vendor_ffmpeg_current(version: str) -> bool:
@@ -201,38 +210,12 @@ def security_runtime_packages(command, root: Path = Path("/")) -> dict:
         package["status"] == "SIGNED_OWNED_APK_ONLY"
         and package["package"]["name"] == "ecm-owned-native"
     ), "unexpected native package identity"
-    security = package["components"]["security"]
-    assert security["recipe_sha256"] == SECURITY_RECIPE_SHA256, (
-        "owned security source recipe differs"
+    assert sorted(package["components"]) == list(OWNED_COMPONENTS), (
+        "owned native component set differs"
     )
-    path = root / "usr/share/ecm/provenance/owned/security.json"
-    assert (
-        path.is_file()
-        and not path.is_symlink()
-        and sha256(path) == security["receipt_sha256"]
-    ), "owned security receipt differs from exact package"
-    receipt = json.loads(path.read_text())
-    assert (
-        receipt["status"] == "BUILT_SECURITY_API_ONLY"
-        and receipt["recipe_sha256"] == SECURITY_RECIPE_SHA256
-    ), "owned security receipt subject differs"
-    assert (
-        receipt["architecture"]
-        == {"x86_64": "amd64", "aarch64": "arm64"}[platform.machine()]
-    ), "owned security architecture differs"
-    expected = {
-        "librsvg": ("2.63.4", "librsvg-2.so.2"),
-    }
-    assert {
-        row["name"]: (row["version"], row["soname"]) for row in receipt["libraries"]
-    } == expected, "security provider version/ABI set differs"
-    verify_owned(root, receipt["owned_artifacts"])
-    paths = ["/" + row["path"] for row in receipt["owned_artifacts"]]
-    ownership = command("/sbin/apk", "info", "--who-owns", *paths).splitlines()
-    assert len(ownership) == len(paths) and set(ownership) == {
-        p + " is owned by ecm-owned-native-" + package["package"]["version"]
-        for p in paths
-    }, "owned native APK file ownership differs"
+    assert not (root / "usr/share/ecm/provenance/owned/security.json").exists(), (
+        "retired owned security receipt is installed"
+    )
     installed = json.loads(
         command(
             "/sbin/apk",
@@ -247,6 +230,7 @@ def security_runtime_packages(command, root: Path = Path("/")) -> dict:
     )
     by_name = {row["name"]: row for row in installed}
     assert len(by_name) == len(installed), "duplicate installed APK identity"
+    librsvg_absent(root, package, installed)
     for name, origin in [
         ("ca-certificates", "ca-certificates"),
         ("ca-certificates-bundle", "ca-certificates"),
@@ -262,10 +246,6 @@ def security_runtime_packages(command, root: Path = Path("/")) -> dict:
     assert vendor_libxml2_current(by_name["libxml2"]["version"]), (
         "vendor libxml2 older than the vendor-fixed 2.13.9-r5 floor"
     )
-    assert not any(
-        PurePosixPath(row["path"]).name.startswith("libxml2.")
-        for row in receipt["owned_artifacts"]
-    ), "owned libxml2 provider must not be packaged"
     library = "/usr/lib/libxml2.so.2"
     assert command("/sbin/apk", "info", "--who-owns", library).strip() == (
         library + " is owned by libxml2-" + by_name["libxml2"]["version"]
@@ -275,11 +255,8 @@ def security_runtime_packages(command, root: Path = Path("/")) -> dict:
         "distribution": "alpine",
         "release": release,
         "vendor_ffmpeg": vendor_ffmpeg,
-        "owned_security_recipe_sha256": SECURITY_RECIPE_SHA256,
-        "owned_security_libraries": {
-            name: {"version": version, "soname": soname}
-            for name, (version, soname) in expected.items()
-        },
+        "owned_components": list(OWNED_COMPONENTS),
+        "librsvg": "absent",
         "official_runtime_packages": {
             name: by_name[name]
             for name in [
@@ -289,5 +266,5 @@ def security_runtime_packages(command, root: Path = Path("/")) -> dict:
                 "libxml2",
             ]
         },
-        "scope": "Actual installed owned-library bytes/links/APK ownership and official package origins only; complete source and advisory gates remain separate.",
+        "scope": "Owned component set, librsvg absence, official package origins and file ownership only; owned live bytes, complete source and advisory gates remain separate.",
     }

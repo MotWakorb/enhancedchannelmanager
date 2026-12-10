@@ -203,6 +203,15 @@ package is installed (only `speexdsp`, a separate library), so
 in Alpine's `speex`, the scan will report the CVE against that package and it
 must be tracked as vendor-unfixed.
 
+librsvg (bead `enhancedchannelmanager-zazmk.3`): only ECM's own FFmpeg used the
+owned librsvg 2.63.4, and nothing in the image needs librsvg now, so the owned
+build is removed rather than switched to Alpine's `librsvg` 2.62.3-r0.
+**CVE-2026-96889 does not apply** to the image. Cairo, Pango, gdk-pixbuf and the
+glycin packages that only librsvg pulled in leave the image too, so the `cairo`
+rows among the unfixed records above no longer match the current runtime set.
+Unlike Speex, librsvg is not left to the scan: the scan and runtime gates fail
+if any librsvg package, provides entry or file returns.
+
 How this is enforced and tracked:
 
 - `scripts/check_native_image_scan.py` refuses an image unless `ffmpeg` and all

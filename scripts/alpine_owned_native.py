@@ -21,7 +21,6 @@ from alpine_source_inputs import InputError, require
 from build_alpine_gosu import go_source_name
 from build_alpine_gosu import load_recipe as gosu_recipe
 from build_alpine_resdet import source_input as resdet_input
-from build_alpine_security_libraries import load_recipe as security_recipe
 from build_native_runtime import BuildError, owned_artifacts
 from package_alpine_native import COMPONENTS, package_version, validate_runtime_path
 from verify_alpine_external_sources import sha256, unique
@@ -93,9 +92,10 @@ def bind_components(
 ) -> dict:
     """Join every owned component's raw receipt to the complete signed artifact set.
 
-    The components are security, gosu and resdet. FFmpeg and the codec and JPEG
-    XL builds only it needed are Alpine packages since bead fvbx4, so recorded
-    six-component receipts no longer satisfy the complete component set.
+    The components are gosu and resdet. FFmpeg and the codec and JPEG XL
+    builds only it needed are Alpine packages since bead fvbx4, and the owned
+    security component (librsvg) is removed since bead zazmk.3, so recorded
+    six- and three-component receipts no longer satisfy the complete set.
 
     The caller MUST first authenticate receipt.installed_artifacts with the
     original signed APK. This function alone authenticates neither input.
@@ -328,7 +328,6 @@ def verify_sources(root: Path, records: dict) -> dict:
         "complete owned source namespace inventory differs",
     )
     try:
-        security = security_recipe(base / "security/recipe/security-libraries.json")
         gosu = gosu_recipe(base / "gosu/gosu.json")
         resdet = resdet_input(base / "resdet/native-dependencies.json")
     except BuildError as exc:
@@ -336,16 +335,10 @@ def verify_sources(root: Path, records: dict) -> dict:
             "owned sealed recipe/input validation failed: " + str(exc)
         ) from exc
     inputs = [
-        (base / "security" / item["archive"]["filename"], item["archive"])
-        for item in security["libraries"]
+        (base / "gosu/gosu.tar.gz", gosu["gosu"]),
+        (base / "gosu" / go_source_name(gosu), gosu["go_source"]),
+        (base / "resdet/resdet.tar.gz", resdet),
     ]
-    inputs.extend(
-        [
-            (base / "gosu/gosu.tar.gz", gosu["gosu"]),
-            (base / "gosu" / go_source_name(gosu), gosu["go_source"]),
-            (base / "resdet/resdet.tar.gz", resdet),
-        ]
-    )
     for path, item in inputs:
         check_input(path, item)
     return {
@@ -361,5 +354,5 @@ def verify_sources(root: Path, records: dict) -> dict:
         "full_runtime_source_acceptance": False,
         "source_patch_replay_established": False,
         "historical_compiler_linkage_established": False,
-        "scope": "Complete delivered source inventories of the owned security, gosu and resdet components, reviewed existing recipe/patch/configuration/vendor/CMS asset identities and their upstream/compiler archives. FFmpeg sources are delivered as Alpine package sources. Not fresh release GPG replay, source-to-patched-tree replay, language/static/compiler closure, historical build reproduction, complete license/advisory or runtime source acceptance.",
+        "scope": "Complete delivered source inventories of the owned gosu and resdet components, reviewed existing recipe/patch/configuration/vendor/CMS asset identities and their upstream/compiler archives. FFmpeg sources are delivered as Alpine package sources. Not fresh release GPG replay, source-to-patched-tree replay, language/static/compiler closure, historical build reproduction, complete license/advisory or runtime source acceptance.",
     }

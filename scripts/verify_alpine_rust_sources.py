@@ -50,14 +50,14 @@ RELEASE_KEY = "108F66205EAEB0AAA8DD5E1C85AB96E6FA1BE5FE"
 PUBLIC_KEY_SHA256 = "e54b09a439647e006b4831eec9785cbaaf3e07ab371c3a6ee6a68e1bdb9fbc6b"
 SIGNATURES = {
     "1.95.0": "eb4168fdababef9ad8150d8e3ea5ed94e39b1f2537c4b7db584df451f67eed96",
-    "1.96.0": "e5e87862304767e049d04785b3fdcf6879e06a60f2b61e8c80135350d29f9b9e",
 }
 ELFS = {
-    "glycin-image-rs": "usr/libexec/glycin-loaders/2+/glycin-image-rs",
-    "glycin-svg": "usr/libexec/glycin-loaders/2+/glycin-svg",
-    "libglycin": "usr/lib/libglycin-2.so.0",
     "rav1e-libs": "usr/lib/librav1e.so.0.8.1",
 }
+# glycin entered the image only through the owned librsvg's gdk-pixbuf, and
+# left with it (bead enhancedchannelmanager-zazmk.3). If it returns, its
+# sources need a reviewed delivery again: fail rather than skip it silently.
+RETIRED_ORIGINS = frozenset({"glycin", "libglycin"})
 
 
 def live_elf(root: Path, name: str, original: bytes) -> None:
@@ -123,6 +123,10 @@ def project_locks(
     records = []
     for group in index["source_groups"]:
         origin = group["origin"]
+        require(
+            origin not in RETIRED_ORIGINS,
+            "retired Rust origin needs a reviewed source delivery: " + str(origin),
+        )
         if origin not in LOCKS:
             continue
         require(
@@ -155,12 +159,8 @@ def project_locks(
             len(sources) == 1, "reviewed original Rust project source archive required"
         )
         source = next(iter(sources.values()))
-        prefix = "rav1e-0.8.1" if origin == "rav1e" else "glycin-2.1.5"
-        original = archive_member(source, prefix + "/Cargo.lock")
-        patch = (
-            None if origin == "rav1e" else tree["entries"]["bump-nix.patch"]["bytes"]
-        )
-        result[origin] = derive_lock(origin, original, patch)
+        original = archive_member(source, "rav1e-0.8.1/Cargo.lock")
+        result[origin] = derive_lock(origin, original, None)
         records.append(
             {
                 "origin": origin,
@@ -172,7 +172,7 @@ def project_locks(
             }
         )
     require(
-        set(result) == set(LOCKS), "all three exact Rust project source groups required"
+        set(result) == set(LOCKS), "the exact Rust project source group required"
     )
     return result, records
 
@@ -250,26 +250,15 @@ def verify(
         if installed_root is not None:
             live_elf(installed_root, ELFS[name], data)
             row["live_installed_bytes_verified"] = True
-        try:
-            decoded = decode_elf(data, digest, architecture)
-        except InputError as exc:
-            require(
-                name in {"glycin-image-rs", "glycin-svg", "libglycin"}
-                and str(exc)
-                == "unique ELF .dep-v0 required; missing metadata is not source clearance",
-                "invalid or unexpectedly missing Rust ELF metadata: " + str(exc),
-            )
-            row.update(
-                status="MISSING_AUDITABLE_METADATA_NOT_SOURCE_CLEARANCE", error=str(exc)
-            )
-        else:
-            joined = join_lock(decoded, registry["lock_subjects"], metadata["o"])
-            row.update(
-                status=joined["status"],
-                registry_packages=joined["registry_packages"],
-                local_packages=joined["local_packages"],
-                section_sha256=joined["section_sha256"],
-            )
+        # Only the glycin ELFs lacked auditable metadata; rav1e must carry it.
+        decoded = decode_elf(data, digest, architecture)
+        joined = join_lock(decoded, registry["lock_subjects"], metadata["o"])
+        row.update(
+            status=joined["status"],
+            registry_packages=joined["registry_packages"],
+            local_packages=joined["local_packages"],
+            section_sha256=joined["section_sha256"],
+        )
         selected.append(row)
     require(
         {row["package"] for row in selected} == set(ELFS)

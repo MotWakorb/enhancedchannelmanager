@@ -14,7 +14,6 @@ FROM input-preparer AS native-input-preparer
 RUN python /proof/source/scripts/prepare_alpine_native_cache.py --output-dir /proof/inputs
 FROM scratch AS native-inputs
 COPY --from=native-input-preparer /proof/inputs/ /
-FROM native-inputs AS security-cache
 FROM native-inputs AS resdet-cache
 
 FROM input-preparer AS busybox-input-preparer

@@ -130,6 +130,36 @@ ALPINE_FFMPEG_PACKAGES = (
 )
 
 
+# Nothing in the image needs librsvg since FFmpeg became Alpine's package, so
+# ECM's owned librsvg build was removed (bead enhancedchannelmanager-zazmk.3).
+# Policy: it must not return unreviewed by any route (an Alpine package, or an
+# owned package's provides or files). Admitting it again needs a reviewed
+# ADR-017 amendment and a change to this check, never a scan allowlist entry.
+LIBRSVG_NAME = re.compile(r"(?:so:)?(?:lib)?rsvg[-.a-z0-9_]*")
+
+
+def librsvg_present(names: set, capture: object) -> bool:
+    """True when the scan or the live installed database shows librsvg.
+
+    Checks package names, provides (``p:``) and installed file names
+    (``R:``). Depends (``D:``) lines are not presence: a package that needs
+    librsvg cannot install without one of the others matching.
+    """
+    if any(LIBRSVG_NAME.fullmatch(str(name)) for name in names):
+        return True
+    database = capture.get("installed_database") if isinstance(capture, dict) else None
+    if not isinstance(database, str):
+        return False
+    for line in database.split("\n"):
+        key, _, value = line.partition(":")
+        if key in {"P", "p", "R"} and any(
+            LIBRSVG_NAME.fullmatch(token.split("=", 1)[0])
+            for token in value.split()
+        ):
+            return True
+    return False
+
+
 def alpine_ffmpeg_current(installed: dict) -> bool:
     versions = {installed.get(name) for name in ALPINE_FFMPEG_PACKAGES}
     if len(versions) != 1:
@@ -360,6 +390,10 @@ def check_report(
             if not alpine_ffmpeg_current(installed):
                 failures.append(
                     "missing/outdated vendor Alpine ffmpeg 8.1.4-r0 package set"
+                )
+            if librsvg_present(names, capture):
+                failures.append(
+                    "librsvg present in the image without review (bead zazmk.3)"
                 )
             for name, floor in ALPINE_CONDITIONAL_PACKAGE_FLOORS.items():
                 if name not in installed:

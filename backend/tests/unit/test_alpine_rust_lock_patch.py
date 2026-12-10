@@ -41,42 +41,47 @@ def recorded():
     return files
 
 
-@pytest.mark.parametrize("origin", ["glycin", "libglycin", "rav1e"])
-def test_real_original_lock_and_exact_distro_patch_reproduce_reviewed_lock(
-    inputs, recorded, origin
+def test_real_original_rav1e_lock_is_the_reviewed_lock_without_a_patch(
+    inputs, recorded
 ):
-    original = recorded[
-        ("rav1e" if origin == "rav1e" else "glycin") + "-original-Cargo.lock"
-    ]
-    result = inputs.derive_lock(
-        origin, original, None if origin == "rav1e" else recorded["bump-nix.patch"]
-    )
-    assert hashlib.sha256(result).hexdigest() == inputs.LOCKS[origin]
-    if origin == "rav1e":
-        assert result == original
-    else:
-        assert result != original
-        assert b'name = "nix"\nversion = "0.31.2"' in result
+    original = recorded["rav1e-original-Cargo.lock"]
+    result = inputs.derive_lock("rav1e", original, None)
+    assert hashlib.sha256(result).hexdigest() == inputs.LOCKS["rav1e"]
+    assert result == original
+
+
+def test_retired_glycin_locks_are_no_longer_reviewed(inputs, recorded):
+    """Bead zazmk.3: glycin was in the image only because the owned librsvg
+    pulled gdk-pixbuf (and so libglycin and glycin-svg) in. With librsvg gone,
+    rav1e is the only reviewed Rust origin, built with Rust 1.95.0."""
+    assert set(inputs.LOCKS) == {"rav1e"}
+    assert set(inputs.COMPILERS) == {"1.95.0"}
+    assert not hasattr(inputs, "NIX_PATCH_SHA256")
+    assert not hasattr(inputs, "GLYCIN_ORIGINAL_LOCK_SHA256")
+    for origin in ["glycin", "libglycin"]:
+        with pytest.raises(inputs.InputError):
+            inputs.derive_lock(
+                origin,
+                recorded["glycin-original-Cargo.lock"],
+                recorded["bump-nix.patch"],
+            )
 
 
 @pytest.mark.parametrize(
-    "mutation", ["source", "patch", "missing-patch", "unneeded-patch", "other-origin"]
+    "mutation", ["source", "unneeded-patch", "retired-origin", "other-origin"]
 )
 def test_lock_replay_never_ignores_changed_source_or_an_unreviewed_patch(
     inputs, recorded, mutation
 ):
-    original = recorded["glycin-original-Cargo.lock"]
-    patch = recorded["bump-nix.patch"]
-    origin = "glycin"
+    original = recorded["rav1e-original-Cargo.lock"]
+    patch = None
+    origin = "rav1e"
     if mutation == "source":
         original += b"\n"
-    elif mutation == "patch":
-        patch += b"\n"
-    elif mutation == "missing-patch":
-        patch = None
     elif mutation == "unneeded-patch":
-        origin = "rav1e"
-        original = recorded["rav1e-original-Cargo.lock"]
+        patch = recorded["bump-nix.patch"]
+    elif mutation == "retired-origin":
+        origin = "glycin"
     else:
         origin = "other"
     with pytest.raises(inputs.InputError):

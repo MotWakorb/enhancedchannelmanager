@@ -150,13 +150,14 @@ def test_real_final_scans_refuse_the_original_scanner_invisible_owned_package(
         architecture,
         recorded["runtime_inventory"],
     )
-    # These images predate beads m8m42 and fvbx4: they carried the owned
-    # libxml2 and FFmpeg builds, so the vendor-package requirements for both
-    # now also refuse them.
+    # These images predate beads m8m42, fvbx4 and zazmk.3: they carried the
+    # owned libxml2, FFmpeg and librsvg builds, so the vendor-package
+    # requirements and the no-librsvg rule now also refuse them.
     assert failures == [
         "complete Alpine scan/query/database identity or source/checksum mismatch",
         "missing required Alpine ECM runtime providers",
         "missing/outdated vendor Alpine ffmpeg 8.1.4-r0 package set",
+        "librsvg present in the image without review (bead zazmk.3)",
         "missing/outdated expected Alpine package libxml2",
         "missing Go package detection inventory",
     ]
@@ -175,7 +176,7 @@ def test_real_final_scans_refuse_the_original_scanner_invisible_owned_package(
                 architecture,
                 recorded["runtime_inventory"],
             )
-            == failures[:4]
+            == failures[:5]
         )
 
 
@@ -310,3 +311,85 @@ def test_openjpeg_floor_applies_only_when_openjpeg_is_installed(scan, version, f
     )
     openjpeg = [f for f in failures if "openjpeg" in f]
     assert openjpeg == ([] if failure is None else [failure])
+
+
+LIBRSVG_FAILURE = "librsvg present in the image without review (bead zazmk.3)"
+
+
+def _without_owned_librsvg(capture):
+    """The recorded live database minus the retired owned librsvg (zazmk.3).
+
+    The recorded image predates bead enhancedchannelmanager-zazmk.3: its owned
+    package declared ``librsvg``/``so:librsvg-2.so.2`` provides and shipped
+    ``usr/lib/librsvg-2.so*``. Strip exactly those so a case below can add
+    back one route at a time.
+    """
+    kept = []
+    for line in capture["installed_database"].split("\n"):
+        if line.startswith("p:"):
+            tokens = [t for t in line[2:].split() if "rsvg" not in t]
+            line = "p:" + " ".join(tokens)
+        elif line.startswith("R:") and "rsvg" in line:
+            continue
+        kept.append(line)
+    capture["installed_database"] = "\n".join(kept)
+
+
+@pytest.mark.parametrize(
+    "route",
+    [
+        None,
+        "alpine-librsvg-package",
+        "alpine-rsvg-convert-package",
+        "owned-provides-librsvg",
+        "owned-provides-soname",
+        "owned-ships-library-file",
+    ],
+)
+def test_librsvg_must_not_return_owned_or_alpine_without_review(scan, route):
+    """Nothing in the image needs librsvg since FFmpeg is Alpine's (zazmk.3).
+
+    It must not come back by any route: an Alpine package, an owned provides
+    entry (invisible to Trivy's package names), or an owned library file.
+    """
+    path = ROOT / "backend/tests/fixtures/native_scan/alpine-ecm-20261110-amd64.json.gz"
+    recorded = json.loads(gzip.decompress(path.read_bytes()))
+    report = recorded["report"]
+    capture = recorded["runtime_inventory"]["capture"]
+    # The recorded image still had the owned librsvg: proved refused first.
+    assert LIBRSVG_FAILURE in scan.check_report(
+        copy.deepcopy(report),
+        recorded["identity"],
+        recorded["scanner"],
+        "amd64",
+        copy.deepcopy(recorded["runtime_inventory"]),
+    )
+    _without_owned_librsvg(capture)
+    assert not any(
+        line[:2] in {"P:", "p:", "R:"} and "rsvg" in line
+        for line in capture["installed_database"].split("\n")
+    )
+    packages = report["Results"][0]["Packages"]
+    if route == "alpine-librsvg-package":
+        packages.append({"Name": "librsvg", "Version": "2.62.3-r0"})
+    elif route == "alpine-rsvg-convert-package":
+        packages.append({"Name": "rsvg-convert", "Version": "2.62.3-r0"})
+    elif route is not None:
+        line = {
+            "owned-provides-librsvg": "p:librsvg=2.63.4-r0",
+            "owned-provides-soname": "p:so:librsvg-2.so.2=0",
+            "owned-ships-library-file": "R:librsvg-2.so.2.63.4",
+        }[route]
+        database = capture["installed_database"]
+        marker = "P:ecm-owned-native\n"
+        assert database.count(marker) == 1
+        capture["installed_database"] = database.replace(marker, marker + line + "\n")
+    failures = scan.check_report(
+        report,
+        recorded["identity"],
+        recorded["scanner"],
+        "amd64",
+        recorded["runtime_inventory"],
+    )
+    librsvg = [f for f in failures if "librsvg" in f]
+    assert librsvg == ([] if route is None else [LIBRSVG_FAILURE])

@@ -6,7 +6,9 @@ clearance. The matching source and component receipts travel inside the package.
 
 FFmpeg is not an owned component: since bead enhancedchannelmanager-fvbx4 ECM
 installs Alpine's signed ``ffmpeg`` package, and the owned Codec2/TwoLAME/Shine
-and JPEG XL builds that existed only for ECM's own FFmpeg are retired.
+and JPEG XL builds that existed only for ECM's own FFmpeg are retired. The owned
+security component (librsvg) is retired too (bead enhancedchannelmanager-zazmk.3):
+nothing in the image needs librsvg, so the package binds only gosu and resdet.
 """
 
 from __future__ import annotations
@@ -25,7 +27,6 @@ from alpine_repository_policy import validate_repositories
 from build_alpine_codecs import create_locations, validate_platform
 from build_alpine_gosu import RECIPE_SHA256 as GOSU_SHA
 from build_alpine_resdet import RECIPE_SHA256 as RESDET_SHA
-from build_alpine_security_libraries import RECIPE_SHA256 as SECURITY_SHA
 from build_native_runtime import (
     ARCHES,
     BuildError,
@@ -37,7 +38,6 @@ from build_native_runtime import (
 )
 
 COMPONENTS = {
-    "security": (SECURITY_SHA, "BUILT_SECURITY_API_ONLY"),
     "gosu": (GOSU_SHA, "BUILT_GOSU_ONLY"),
     "resdet": (RESDET_SHA, "BUILT_RESDET_ONLY"),
 }
@@ -51,6 +51,9 @@ RETIRED_PROVIDERS = re.compile(
     r"|lib(?:av(?:codec|device|filter|format|util)|sw(?:resample|scale)|postproc"
     r"|jxl[a-z_]*|codec2|twolame|shine)\.so(?:\..*)?)"
 )
+# Nothing in the image needs librsvg (bead zazmk.3). No owned component may
+# ship the library, its tool or its notices again without a reviewed decision.
+RETIRED_LIBRSVG = re.compile(r"(?:lib)?rsvg[-.a-z0-9_]*")
 
 
 def checked_path(value: str) -> Path:
@@ -161,6 +164,10 @@ def validate_inputs(directories: dict[str, Path], arch: str) -> dict[str, dict]:
                 RETIRED_PROVIDERS.fullmatch(path.name) is None
                 and "ffmpeg" not in path.parts,
                 "FFmpeg and its libraries must come from Alpine's ffmpeg package",
+            )
+            _require(
+                not any(RETIRED_LIBRSVG.fullmatch(part) for part in path.parts),
+                "librsvg is retired from the image (bead zazmk.3); not packaged",
             )
     return records
 
@@ -289,29 +296,12 @@ def package(directories: dict[str, Path], arch: str, work: Path, output: Path) -
             }
         )
     provides, depends = dependency_metadata(libraries)
-    # Versioned package-name provides conflict with stock providers; no replaces
-    # or force-overwrite is allowed. The exact local package is installed first.
-    provides += [
-        item["name"] + "=" + item["package_version"]
-        for item in records["security"]["libraries"]
-    ]
     version = package_version(components, sha256(Path(__file__)))
     archive = output / f"{PACKAGE_NAME}-{version}.apk"
     helper = stage / "usr/share/ecm/sources/owned/package_alpine_native.py"
     shutil.copy2(Path(__file__), helper)
     inventory = owned_artifacts(stage)
-    licenses = sorted(
-        {
-            "GPL-3.0-or-later",
-            "BSD-3-Clause",
-            "MIT",
-            "Apache-2.0",
-            *[
-                item["license"]
-                for item in records["security"]["libraries"]
-            ],
-        }
-    )
+    licenses = sorted({"GPL-3.0-or-later", "BSD-3-Clause", "MIT", "Apache-2.0"})
     with tempfile.TemporaryDirectory(prefix="build-only-key-", dir=work) as temporary:
         keydir = Path(temporary)
         private, public = keydir / "private.pem", output / "ecm-build.pub"

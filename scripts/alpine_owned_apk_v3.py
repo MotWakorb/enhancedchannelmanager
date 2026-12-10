@@ -164,9 +164,14 @@ def bind_metadata(
         "reviewed owned native architecture required",
     )
     machine = {"amd64": "x86_64", "arm64": "aarch64"}[architecture]
+    # apk omits the provides field from both records when a package declares
+    # none, as the gosu/resdet-only package does since bead zazmk.3 removed
+    # librsvg. Require it exactly when the signed receipt lists provides.
+    provided = bool(receipt.get("provides"))
     require(
         set(installed_fields)
-        == {"C", "P", "V", "A", "S", "I", "T", "U", "L", "o", "D", "p", "f"}
+        == {"C", "P", "V", "A", "S", "I", "T", "U", "L", "o", "D", "f"}
+        | ({"p"} if provided else set())
         and installed_fields["f"] == "S"
         and installed_fields["U"] == "",
         "reviewed native owned installed record/format flags required",
@@ -189,8 +194,8 @@ def bind_metadata(
             "license",
             "origin",
             "depends",
-            "provides",
-        },
+        }
+        | ({"provides"} if provided else set()),
         "unreviewed owned ADB info fields",
     )
     require(
@@ -227,7 +232,7 @@ def bind_metadata(
     )
     for key, field, expected in [
         ("depends", "D", receipt["external_dependencies"]),
-        ("provides", "p", receipt["provides"]),
+        *([("provides", "p", receipt["provides"])] if provided else []),
     ]:
         values = info[key]
         # apk serializes the provides set in its own sorted order; the original

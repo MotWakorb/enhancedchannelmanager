@@ -12,6 +12,9 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[3]
+# Registry crates in the reviewed rav1e lock, the only Rust origin left after
+# bead zazmk.3; the glycin locks brought the rest of the former 546 distinct.
+RAV1E_REGISTRY_PACKAGES = 271
 
 
 @pytest.fixture
@@ -47,44 +50,36 @@ def recorded(tmp_path):
 def test_complete_real_patched_locks_retain_all_registry_and_workspace_subjects(
     inputs, recorded
 ):
-    locks = {
-        name: recorded / (name + "-Cargo.lock")
-        for name in ["glycin", "libglycin", "rav1e"]
-    }
-    result = inputs.locked_crates(locks)
-    assert len(result["registry"]) == 546
+    # Only rav1e since bead zazmk.3 removed the glycin chain with librsvg.
+    result = inputs.locked_crates({"rav1e": recorded / "rav1e-Cargo.lock"})
+    assert len(result["registry"]) == RAV1E_REGISTRY_PACKAGES
     assert {name: len(rows) for name, rows in result["workspace"].items()} == {
-        "glycin": 17,
-        "libglycin": 17,
         "rav1e": 2,
     }
-    row = next(
-        r for r in result["registry"] if (r["name"], r["version"]) == ("nix", "0.31.2")
-    )
-    assert row["origins"] == ["glycin", "libglycin"]
+    assert all(r["origins"] == ["rav1e"] for r in result["registry"])
     assert result["full_runtime_source_acceptance"] is False
 
 
 @pytest.mark.parametrize(
-    "mutation", ["missing", "unknown-origin", "wrong-lock", "symlink"]
+    "mutation",
+    ["missing", "unknown-origin", "retired-glycin", "wrong-lock", "symlink"],
 )
 def test_unpatched_or_missing_locks_never_create_a_smaller_successful_source_set(
     inputs, recorded, mutation
 ):
-    locks = {
-        name: recorded / (name + "-Cargo.lock")
-        for name in ["glycin", "libglycin", "rav1e"]
-    }
+    locks = {"rav1e": recorded / "rav1e-Cargo.lock"}
     if mutation == "missing":
         locks.pop("rav1e")
     elif mutation == "unknown-origin":
-        locks["unreviewed"] = locks["glycin"]
+        locks["unreviewed"] = locks["rav1e"]
+    elif mutation == "retired-glycin":
+        locks["glycin"] = recorded / "glycin-Cargo.lock"
     elif mutation == "wrong-lock":
-        locks["glycin"].write_bytes(locks["glycin"].read_bytes() + b"\n")
+        locks["rav1e"].write_bytes(locks["rav1e"].read_bytes() + b"\n")
     else:
         path = recorded / "alias"
-        path.symlink_to(locks["glycin"])
-        locks["glycin"] = path
+        path.symlink_to(locks["rav1e"])
+        locks["rav1e"] = path
     with pytest.raises(inputs.InputError):
         inputs.locked_crates(locks)
 
@@ -122,10 +117,7 @@ def test_actual_legacy_license_expression_is_retained_without_invented_normaliza
 def test_a_small_recorded_subset_is_not_full_registry_source_acceptance(
     inputs, recorded
 ):
-    locks = {
-        name: recorded / (name + "-Cargo.lock")
-        for name in ["glycin", "libglycin", "rav1e"]
-    }
+    locks = {"rav1e": recorded / "rav1e-Cargo.lock"}
     with pytest.raises(inputs.InputError, match="complete exact"):
         inputs.verify_archives(locks, recorded / "crates")
 

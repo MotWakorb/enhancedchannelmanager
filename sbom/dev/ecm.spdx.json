@@ -2,8 +2,8 @@
   "spdxVersion": "SPDX-2.3",
   "dataLicense": "CC0-1.0",
   "SPDXID": "SPDXRef-DOCUMENT",
-  "name": "ecm-0.18.2-0197",
-  "documentNamespace": "https://github.com/motwakorb/enhancedchannelmanager/sbom/v0.18.2-0197/ecm-1ff707f95c62d7a4b8de789d9e52703ca7971d9b28b57d69de7a587ee93f345f",
+  "name": "ecm-0.18.2-0198",
+  "documentNamespace": "https://github.com/motwakorb/enhancedchannelmanager/sbom/v0.18.2-0198/ecm-b231661e6099a36b7df3d685a72ca4ebb054f41030febd2036c954b1f2ff4011",
   "creationInfo": {
     "created": "2026-11-18T20:52:32Z",
     "creators": [
@@ -18,7 +18,7 @@
     {
       "SPDXID": "SPDXRef-Package-ecm",
       "name": "enhanced-channel-manager",
-      "versionInfo": "0.18.2-0197",
+      "versionInfo": "0.18.2-0198",
       "downloadLocation": "NOASSERTION",
       "filesAnalyzed": false,
       "supplier": "NOASSERTION",
@@ -90,30 +90,6 @@
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
           "referenceLocator": "pkg:generic/kissfft@131.1.0"
-        }
-      ]
-    },
-    {
-      "SPDXID": "SPDXRef-Package-native-librsvg-2.63.4",
-      "name": "librsvg",
-      "versionInfo": "2.63.4",
-      "downloadLocation": "https://download.gnome.org/sources/librsvg/2.63/librsvg-2.63.4.tar.xz",
-      "filesAnalyzed": false,
-      "supplier": "NOASSERTION",
-      "licenseConcluded": "NOASSERTION",
-      "licenseDeclared": "LGPL-2.1-or-later AND MIT",
-      "copyrightText": "NOASSERTION",
-      "externalRefs": [
-        {
-          "referenceCategory": "PACKAGE-MANAGER",
-          "referenceType": "purl",
-          "referenceLocator": "pkg:generic/librsvg@2.63.4"
-        }
-      ],
-      "checksums": [
-        {
-          "algorithm": "SHA256",
-          "checksumValue": "31f07d9350dad3f8964fd613c31309ac160fdef13dfac59df6fd082de78d6e8f"
         }
       ]
     },
@@ -8516,11 +8492,6 @@
       "spdxElementId": "SPDXRef-Package-ecm",
       "relationshipType": "CONTAINS",
       "relatedSpdxElement": "SPDXRef-Package-native-resdet-2.4.3"
-    },
-    {
-      "spdxElementId": "SPDXRef-Package-ecm",
-      "relationshipType": "CONTAINS",
-      "relatedSpdxElement": "SPDXRef-Package-native-librsvg-2.63.4"
     },
     {
       "spdxElementId": "SPDXRef-Package-ecm",

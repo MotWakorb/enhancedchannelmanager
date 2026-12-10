@@ -17,7 +17,6 @@ FROM input-preparer AS native-input-preparer
 RUN python /proof/source/scripts/prepare_alpine_native_cache.py --output-dir /proof/inputs
 FROM scratch AS native-inputs
 COPY --from=native-input-preparer /proof/inputs/ /
-FROM native-inputs AS security-cache
 FROM native-inputs AS resdet-cache
 
 FROM input-preparer AS busybox-input-preparer
@@ -36,26 +35,6 @@ RUN python /proof/source/scripts/prepare_musllinux_gnu_sources.py --work-dir /pr
     --output-dir /proof/gnu-sources --receipt-file /proof/gnu-receipt.json
 FROM scratch AS gnu-sources
 COPY --from=gnu-input-preparer /proof/gnu-sources/ /
-
-# Incremental owned security-provider builder. Not a production runtime image.
-FROM python:3.12-alpine3.24@sha256:e064671ca452259bab50e8e2c7bd896e39e9a343bb06ca25234adf6fe18d0fc7 AS security-builder
-COPY scripts/alpine_repository_policy.py /proof/scripts/alpine_repository_policy.py
-RUN python /proof/scripts/alpine_repository_policy.py \
-    && apk upgrade --no-cache \
-    && apk add --no-cache build-base bash coreutils binutils patch pkgconf \
-        xz-dev zlib-dev bzip2-dev libxml2-dev cargo cargo-c rust meson \
-        cairo-dev dav1d-dev font-dejavu gdk-pixbuf-dev glib-dev pango-dev
-COPY scripts/build_native_runtime.py scripts/build_alpine_codecs.py scripts/build_alpine_security_libraries.py /proof/scripts/
-COPY docker/alpine-native/ /proof/recipe/
-COPY --from=security-cache / /proof/cache/
-RUN --network=none --mount=type=cache,target=/proof/cargo-target \
-    case "$(uname -m)" in x86_64) arch=amd64 ;; aarch64) arch=arm64 ;; *) exit 1 ;; esac \
-    && python /proof/scripts/build_alpine_security_libraries.py \
-        --manifest /proof/recipe/security-libraries.json --arch "$arch" \
-        --work-dir /proof/work --output-dir /proof/output --cache-dir /proof/cache
-
-FROM scratch AS security-evidence
-COPY --from=security-builder /proof/output/ /
 
 FROM golang:1.26.11-alpine3.24@sha256:ecb67f987aa1a57794c91d19ade7ae0209f2f0f5496aaef9e6ae85ddf92d02ab AS gosu-builder
 # Bootstrap only from the pinned official Go base's exact stable feed files.
@@ -97,12 +76,10 @@ COPY scripts/alpine_repository_policy.py /proof/scripts/alpine_repository_policy
 RUN python /proof/scripts/alpine_repository_policy.py \
     && apk upgrade --no-cache && apk add --no-cache openssl binutils
 COPY scripts/build_native_runtime.py scripts/build_alpine_*.py scripts/build_resdet.py scripts/generate_sbom.py scripts/package_alpine_native.py /proof/scripts/
-COPY --from=security-evidence / /proof/components/security/
 COPY --from=gosu-evidence / /proof/components/gosu/
 COPY --from=resdet-evidence / /proof/components/resdet/
 RUN --network=none case "$(uname -m)" in x86_64) arch=amd64 ;; aarch64) arch=arm64 ;; *) exit 1 ;; esac \
     && python /proof/scripts/package_alpine_native.py --arch "$arch" \
-        --security-dir /proof/components/security \
         --gosu-dir /proof/components/gosu --resdet-dir /proof/components/resdet --work-dir /proof/work --output-dir /proof/output
 
 FROM python:3.12-alpine3.24@sha256:e064671ca452259bab50e8e2c7bd896e39e9a343bb06ca25234adf6fe18d0fc7 AS installation-proof

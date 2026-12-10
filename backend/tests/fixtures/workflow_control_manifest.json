@@ -28,7 +28,7 @@
         "jobs",
         "native-components",
         "steps",
-        13,
+        12,
         "if"
       ],
       "value": "always() && steps.application-candidate.outcome == 'success'"
@@ -39,7 +39,7 @@
         "jobs",
         "native-components",
         "steps",
-        14,
+        13,
         "if"
       ],
       "value": "always()"
@@ -50,7 +50,7 @@
         "jobs",
         "native-components",
         "steps",
-        15,
+        14,
         "if"
       ],
       "value": "always()"

@@ -20,20 +20,18 @@ def prepare(monkeypatch):
     return module
 
 
-def test_cache_plan_covers_the_owned_security_libraries_and_original_resdet(
-    prepare,
-):
+def test_cache_plan_covers_only_the_original_resdet(prepare):
+    """The owned librsvg (bead zazmk.3) and libxml2 (m8m42) are not fetched."""
     plan = prepare.inputs()
-    security = prepare.security_recipe(
-        ROOT / "docker/alpine-native/security-libraries.json"
-    )
-    assert plan == [
-        *[item["archive"] for item in security["libraries"]],
-        prepare.resdet_input(ROOT / "sbom/native-dependencies.json"),
-    ]
+    assert plan == [prepare.resdet_input(ROOT / "sbom/native-dependencies.json")]
     assert all(p["url"].startswith("https://") for p in plan)
-    # libxml2 is Alpine's package since bead m8m42: never fetched as owned source.
-    assert not any("libxml2" in p["url"] for p in plan)
+    for word in ["libxml2", "librsvg", "rsvg"]:
+        assert not any(word in p["url"] for p in plan), word
+    # The librsvg 2.63.4 archive.
+    assert "31f07d9350dad3f8964fd613c31309ac160fdef13dfac59df6fd082de78d6e8f" not in {
+        p["sha256"] for p in plan
+    }
+    assert not hasattr(prepare, "security_recipe")
 
 
 def test_cache_plan_no_longer_fetches_the_retired_owned_ffmpeg_chain(prepare):

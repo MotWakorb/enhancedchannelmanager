@@ -820,7 +820,13 @@ def _validate_suse_stages(stages: list[dict[str, Any]], source: str) -> None:
 # apk add drops clang22 and compiler-rt, which only the retired Speex capacity
 # sanitizer proof used (intermediate pin 8eacb968...016a before that last step).
 # Every other stage and instruction is byte-identical.
-ALPINE_GRAPH_SHA256 = "d8665e225458a08bba7a4cffafa0a689ae94be5ec125b038fbcf3e2321137065"
+# Re-pinned for bead enhancedchannelmanager-zazmk.3 (4facd1e7...e1ef), relative
+# to d8665e22...7065: nothing in the image needs librsvg any more, so the owned
+# security component is removed. The security-cache, security-builder and
+# security-evidence stages are gone, and the packager drops its security
+# evidence copy and --security-dir argument. Every other stage and instruction
+# is byte-identical.
+ALPINE_GRAPH_SHA256 = "4facd1e7c8e74f1c37ad2f6972172c7d3c37f2978332fd162cc181c92938e1ef"
 ALPINE_RESDET_DOCUMENT_SHA256 = "43b58514faeddd9bc81580c464a9d2097a5079fa7fca644e632b40536c66817e"
 
 
@@ -1098,8 +1104,7 @@ def _alpine_runtime_native_inputs(root: Path, sources: dict[str, str]) -> list[d
         })
 
     directory = root / "docker/alpine-native"
-    for row in _read_json(directory / "security-libraries.json")["libraries"]:
-        add(row["name"], row["version"], row["archive"], row["license"])
+    # The owned librsvg build is removed (bead zazmk.3): nothing needs it.
     # FFmpeg and the codec/JPEG XL libraries only ECM's own FFmpeg needed are
     # Alpine packages since bead fvbx4. Their source identities travel with the
     # external APK source delivery, like every other packaged APK; the

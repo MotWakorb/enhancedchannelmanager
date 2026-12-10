@@ -492,10 +492,50 @@ CLEAR_ALL_GROUPS_ADDED_FILES = frozenset(
 )
 
 
+LIBRSVG_REMOVAL_CHANGED_FILES = frozenset(VERSION_TOUCHPOINTS)
+
+
+def _before_librsvg_removal(manifest):
+    key = "librsvg_removal_update"
+    update = manifest[key]
+    assert update["base_commit"] == "f29252f98bd368118f601f0438f3271476efdd64"
+    assert update["beads"] == ["enhancedchannelmanager-zazmk.3"]
+    assert update["version"] == "0.18.2-0198"
+    assert update["previous_manifest_sha256"] == (
+        "a78a3cafe9814b5f70168fe25a54c646b32e27bca94d24985000f9efe45f3c94"
+    )
+    assert update["added_files"] == []
+    assert set(update["changed_files"]) == LIBRSVG_REMOVAL_CHANGED_FILES
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1213
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_librsvg_removal_update_preserves_exact_prior_manifest(verifier):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_librsvg_removal(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert result["librsvg_removal_update"] == manifest["librsvg_removal_update"]
+
+
 FFMPEG_GATE_HARDENING_CHANGED_FILES = frozenset(VERSION_TOUCHPOINTS)
 
 
 def _before_ffmpeg_gate_hardening(manifest):
+    manifest = _before_librsvg_removal(manifest)
     key = "ffmpeg_gate_hardening_update"
     update = manifest[key]
     assert update["base_commit"] == "d1ba81d79860c4880a2dac7348e7d85f47854c1e"

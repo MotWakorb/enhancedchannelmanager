@@ -48,8 +48,25 @@ Since bead `enhancedchannelmanager-fvbx4` (PO decision 2026-12-09, recorded as
 an [ADR-017 amendment](../../docs/adr/ADR-017-stable-alpine-runtime.md)), the
 image installs Alpine v3.24's signed `ffmpeg` package, `8.1.4-r0` or later, from
 the stable community feed. ECM no longer builds FFmpeg, Codec2, TwoLAME, Shine
-or JPEG XL. Their recipes, patches, builders and CI steps are removed; the owned
-signed APK now holds the security, gosu and resdet components only.
+or JPEG XL. Their recipes, patches, builders and CI steps are removed.
+
+## librsvg is removed
+
+Since bead `enhancedchannelmanager-zazmk.3` (recorded as an
+[ADR-017 amendment](../../docs/adr/ADR-017-stable-alpine-runtime.md)), ECM no
+longer builds librsvg. Only ECM's own FFmpeg used it for SVG input; Alpine's
+`ffmpeg` does not link it and nothing else in the image needs it. The owned
+`security` component, which last carried only librsvg, is gone with
+`Dockerfile.security-libraries`, `security-libraries.json`, `security-smoke.c`,
+the retained librsvg records and the 352-crate vendored archive. The owned
+signed APK now holds the gosu and resdet components only. The Cairo, Pango,
+gdk-pixbuf and glycin packages that only librsvg pulled in leave the image too,
+so the nested Rust source delivery covers only `rav1e`.
+
+librsvg must not return without review, owned or Alpine's. The packager, the
+runtime gate (`tests/native_image/alpine_runtime_metadata.py`), the scan gate
+(`scripts/check_native_image_scan.py`) and the Rust source verifier each fail
+if it does.
 
 - `runtime-base` and the build-only `installation-proof` stage both run
   `apk add --no-cache 'ffmpeg>=8.1.4-r0'` after the stable repository policy.
@@ -148,7 +165,8 @@ Tracks `enhancedchannelmanager-g3vd3`. The PO approved maintaining pinned,
 reviewed Alpine-native sources/backports for seven library providers: Codec2,
 TwoLAME, Shine, libxml2, librsvg, Speex and libjxl. libxml2 was later returned to
 Alpine's signed package (2026-12-09, bead `enhancedchannelmanager-m8m42`; see
-`docs/design/stable-alpine-owned-native.md`), leaving six. Separate builders also build
+`docs/design/stable-alpine-owned-native.md`), leaving six; librsvg was later
+removed (bead `enhancedchannelmanager-zazmk.3`). Separate builders also build
 the existing signed FFmpeg and gosu contracts. Native hosted AMD64/ARM64 CI is
 in `.github/workflows/alpine-native.yml`. Production images remain unchanged;
 component builds do not complete final-image packaging/source/security work.

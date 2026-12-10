@@ -53,7 +53,7 @@ def plan(tmp_path, monkeypatch):
         )
     )
     paths = {}
-    for origin in ["glycin", "libglycin", "rav1e"]:
+    for origin in ["rav1e"]:
         path = tmp_path / (origin + "-Cargo.lock")
         path.write_bytes(base64.b64decode(recorded["files"][path.name]))
         paths[origin] = path
