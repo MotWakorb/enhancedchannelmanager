@@ -4182,10 +4182,30 @@ class TestDebugBundle:
         async def fast_build():
             return ("ecm-debug-bundle.tar.gz", b"fake")
 
+        # The TTL clock starts at completion, not at the POST: the worker
+        # persists the artifact with an fsync in a worker thread
+        # (_persist_debug_bundle via asyncio.to_thread) and only then sets
+        # completed_at and arms the call_later expiry. On a loaded runner that
+        # fsync alone took 60-70ms, so a fixed sleep(0.08) after the POST could
+        # end before the 0.02s timer was even due (bead d8rhw). Wait for each
+        # lifecycle event instead, with a deadline far above any real latency.
+        # Nothing here sends another request, so removal can only come from
+        # the autonomous expiry timer.
         with patch("routers.channel_pipeline._build_debug_bundle", side_effect=fast_build):
             response = await async_client.post("/api/auto-creation/debug-bundle")
             job_id = response.json()["job_id"]
-            await _asyncio.sleep(0.08)
+            job = router_module._DEBUG_BUNDLE_JOBS[job_id]
+            loop = _asyncio.get_running_loop()
+            deadline = loop.time() + 10.0
+            while job.status == "running":
+                if loop.time() >= deadline:
+                    pytest.fail("debug bundle job never reached a terminal status")
+                await _asyncio.sleep(0.005)
+            assert job.status == "completed", job.error
+            while job_id in router_module._DEBUG_BUNDLE_JOBS:
+                if loop.time() >= deadline:
+                    pytest.fail("terminal debug bundle job was never expired")
+                await _asyncio.sleep(0.005)
 
         assert job_id not in router_module._DEBUG_BUNDLE_JOBS
 
