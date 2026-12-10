@@ -661,7 +661,14 @@ async def create_m3u_account(request: Request, _admin=RequireAdminIfEnabled):
         )
     except HTTPException:
         raise
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - router boundary; log the scrubbed chain
+        # A rejected field (bad URL, duplicate name) is an upstream 4xx: the
+        # caller sees the safe detail, not an opaque 500 (ooli5).
+        mapped = upstream_http_exception(e)
+        if mapped is not None:
+            logger.warning("[M3U] Create M3U account rejected by Dispatcharr: %s", redact_log_diagnostic(str(e)))
+            raise mapped
+        logger.error("[M3U] Failed to create M3U account: %s", redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -1023,7 +1030,12 @@ async def refresh_all_m3u_accounts(_admin=RequireAdminIfEnabled):
         elapsed_ms = (time.time() - start) * 1000
         logger.info("[M3U-REFRESH] Triggered refresh for all M3U accounts in %.1fms", elapsed_ms)
         return result
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - router boundary; log the scrubbed chain
+        mapped = upstream_http_exception(e)
+        if mapped is not None:
+            logger.warning("[M3U-REFRESH] Refresh all M3U accounts rejected by Dispatcharr: %s", redact_log_diagnostic(str(e)))
+            raise mapped
+        logger.error("[M3U-REFRESH] Failed to refresh all M3U accounts: %s", redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -1095,7 +1107,12 @@ async def refresh_m3u_vod(account_id: int, _admin=RequireAdminIfEnabled):
         elapsed_ms = (time.time() - start) * 1000
         logger.info("[M3U-REFRESH] Triggered VOD refresh for account %s in %.1fms", account_id, elapsed_ms)
         return result
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - router boundary; log the scrubbed chain
+        mapped = upstream_http_exception(e)
+        if mapped is not None:
+            logger.warning("[M3U-REFRESH] VOD refresh for account %s rejected by Dispatcharr: %s", account_id, redact_log_diagnostic(str(e)))
+            raise mapped
+        logger.error("[M3U-REFRESH] Failed to refresh VOD for account %s: %s", account_id, redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -1114,7 +1131,12 @@ async def get_m3u_filters(account_id: int):
         elapsed_ms = (time.time() - start) * 1000
         logger.debug("[M3U] Fetched filters for account %s in %.1fms", account_id, elapsed_ms)
         return result
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - router boundary; log the scrubbed chain
+        mapped = upstream_http_exception(e)
+        if mapped is not None:
+            logger.warning("[M3U] Fetch filters for account %s rejected by Dispatcharr: %s", account_id, redact_log_diagnostic(str(e)))
+            raise mapped
+        logger.error("[M3U] Failed to fetch filters for account %s: %s", account_id, redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -1130,7 +1152,13 @@ async def create_m3u_filter(account_id: int, request: Request, _admin=RequireAdm
         elapsed_ms = (time.time() - start) * 1000
         logger.debug("[M3U] Created filter for account %s in %.1fms", account_id, elapsed_ms)
         return result
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - router boundary; log the scrubbed chain
+        # An invalid pattern or field is an upstream 400 the operator must see.
+        mapped = upstream_http_exception(e)
+        if mapped is not None:
+            logger.warning("[M3U] Create filter for account %s rejected by Dispatcharr: %s", account_id, redact_log_diagnostic(str(e)))
+            raise mapped
+        logger.error("[M3U] Failed to create filter for account %s: %s", account_id, redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -1148,7 +1176,15 @@ async def update_m3u_filter(
         elapsed_ms = (time.time() - start) * 1000
         logger.debug("[M3U] Updated filter %s for account %s in %.1fms", filter_id, account_id, elapsed_ms)
         return result
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - router boundary; log the scrubbed chain
+        mapped = upstream_http_exception(e)
+        if mapped is not None:
+            logger.warning(
+                "[M3U] Update filter %s for account %s rejected by Dispatcharr: %s",
+                filter_id, account_id, redact_log_diagnostic(str(e)),
+            )
+            raise mapped
+        logger.error("[M3U] Failed to update filter %s for account %s: %s", filter_id, account_id, redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -1163,7 +1199,15 @@ async def delete_m3u_filter(account_id: int, filter_id: int, _admin=RequireAdmin
         elapsed_ms = (time.time() - start) * 1000
         logger.debug("[M3U] Deleted filter %s for account %s in %.1fms", filter_id, account_id, elapsed_ms)
         return {"status": "deleted"}
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - router boundary; log the scrubbed chain
+        mapped = upstream_http_exception(e)
+        if mapped is not None:
+            logger.warning(
+                "[M3U] Delete filter %s for account %s rejected by Dispatcharr: %s",
+                filter_id, account_id, redact_log_diagnostic(str(e)),
+            )
+            raise mapped
+        logger.error("[M3U] Failed to delete filter %s for account %s: %s", filter_id, account_id, redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -1182,7 +1226,12 @@ async def get_m3u_profiles(account_id: int):
         elapsed_ms = (time.time() - start) * 1000
         logger.debug("[M3U] Fetched profiles for account %s in %.1fms", account_id, elapsed_ms)
         return result
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - router boundary; log the scrubbed chain
+        mapped = upstream_http_exception(e)
+        if mapped is not None:
+            logger.warning("[M3U] Fetch profiles for account %s rejected by Dispatcharr: %s", account_id, redact_log_diagnostic(str(e)))
+            raise mapped
+        logger.error("[M3U] Failed to fetch profiles for account %s: %s", account_id, redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -1198,7 +1247,14 @@ async def create_m3u_profile(account_id: int, request: Request, _admin=RequireAd
         elapsed_ms = (time.time() - start) * 1000
         logger.debug("[M3U] Created profile for account %s in %.1fms", account_id, elapsed_ms)
         return result
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - router boundary; log the scrubbed chain
+        # A rejected field (search/replace pattern, max_streams) is an upstream
+        # 400 the operator must see, not an opaque 500 (ooli5).
+        mapped = upstream_http_exception(e)
+        if mapped is not None:
+            logger.warning("[M3U] Create profile for account %s rejected by Dispatcharr: %s", account_id, redact_log_diagnostic(str(e)))
+            raise mapped
+        logger.error("[M3U] Failed to create profile for account %s: %s", account_id, redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -1213,7 +1269,14 @@ async def get_m3u_profile(account_id: int, profile_id: int):
         elapsed_ms = (time.time() - start) * 1000
         logger.debug("[M3U] Fetched profile %s for account %s in %.1fms", profile_id, account_id, elapsed_ms)
         return result
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - router boundary; log the scrubbed chain
+        mapped = upstream_http_exception(e)
+        if mapped is not None:
+            logger.warning(
+                "[M3U] Fetch profile %s for account %s rejected by Dispatcharr: %s",
+                profile_id, account_id, redact_log_diagnostic(str(e)),
+            )
+            raise mapped
         logger.warning(
             "[M3U] Failed to fetch profile %s for account %s: %s",
             profile_id, account_id, redact_log_diagnostic(str(e)),
@@ -1235,7 +1298,14 @@ async def update_m3u_profile(
         elapsed_ms = (time.time() - start) * 1000
         logger.debug("[M3U] Updated profile %s for account %s in %.1fms", profile_id, account_id, elapsed_ms)
         return result
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - router boundary; log the scrubbed chain
+        mapped = upstream_http_exception(e)
+        if mapped is not None:
+            logger.warning(
+                "[M3U] Update profile %s for account %s rejected by Dispatcharr: %s",
+                profile_id, account_id, redact_log_diagnostic(str(e)),
+            )
+            raise mapped
         logger.warning(
             "[M3U] Failed to update profile %s for account %s: %s",
             profile_id, account_id, redact_log_diagnostic(str(e)),
@@ -1254,7 +1324,14 @@ async def delete_m3u_profile(account_id: int, profile_id: int, _admin=RequireAdm
         elapsed_ms = (time.time() - start) * 1000
         logger.debug("[M3U] Deleted profile %s for account %s in %.1fms", profile_id, account_id, elapsed_ms)
         return {"status": "deleted"}
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - router boundary; log the scrubbed chain
+        mapped = upstream_http_exception(e)
+        if mapped is not None:
+            logger.warning(
+                "[M3U] Delete profile %s for account %s rejected by Dispatcharr: %s",
+                profile_id, account_id, redact_log_diagnostic(str(e)),
+            )
+            raise mapped
         logger.warning(
             "[M3U] Failed to delete profile %s for account %s: %s",
             profile_id, account_id, redact_log_diagnostic(str(e)),
@@ -1838,7 +1915,17 @@ async def update_m3u_group_settings(
         # Deliberate validation rejections (e.g. 422 non-integer
         # channel_profile_ids) must reach the client, not be masked as 500.
         raise
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - router boundary; log the scrubbed chain
+        # Dispatcharr's group-settings field errors (the bead's original case)
+        # reach the caller as a 400 with the safe detail (ooli5).
+        mapped = upstream_http_exception(e)
+        if mapped is not None:
+            logger.warning(
+                "[M3U] Group settings for account %s rejected by Dispatcharr: %s",
+                account_id, redact_log_diagnostic(str(e)),
+            )
+            raise mapped
+        logger.error("[M3U] Failed to update group settings for account %s: %s", account_id, redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -2030,7 +2117,12 @@ async def get_server_groups():
         elapsed_ms = (time.time() - start) * 1000
         logger.debug("[M3U] Fetched server groups in %.1fms", elapsed_ms)
         return result
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - router boundary; log the scrubbed chain
+        mapped = upstream_http_exception(e)
+        if mapped is not None:
+            logger.warning("[M3U] Fetch server groups rejected by Dispatcharr: %s", redact_log_diagnostic(str(e)))
+            raise mapped
+        logger.error("[M3U] Failed to fetch server groups: %s", redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -2061,7 +2153,12 @@ async def create_server_group(request: Request, _admin=RequireAdminIfEnabled):
         return journal_residue.respond(
             result, [journaled], context=f"create server group {result.get('id')}", log_tag="M3U",
         )
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - router boundary; log the scrubbed chain
+        mapped = upstream_http_exception(e)
+        if mapped is not None:
+            logger.warning("[M3U] Create server group rejected by Dispatcharr: %s", redact_log_diagnostic(str(e)))
+            raise mapped
+        logger.error("[M3U] Failed to create server group: %s", redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -2107,7 +2204,12 @@ async def update_server_group(group_id: int, request: Request, _admin=RequireAdm
         return journal_residue.respond(
             result, journaled, context=f"update server group {group_id}", log_tag="M3U",
         )
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - router boundary; log the scrubbed chain
+        mapped = upstream_http_exception(e)
+        if mapped is not None:
+            logger.warning("[M3U] Update server group %s rejected by Dispatcharr: %s", group_id, redact_log_diagnostic(str(e)))
+            raise mapped
+        logger.error("[M3U] Failed to update server group %s: %s", group_id, redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
@@ -2140,5 +2242,10 @@ async def delete_server_group(group_id: int, _admin=RequireAdminIfEnabled):
         return journal_residue.respond(
             {"status": "deleted"}, [journaled], context=f"delete server group {group_id}", log_tag="M3U",
         )
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - router boundary; log the scrubbed chain
+        mapped = upstream_http_exception(e)
+        if mapped is not None:
+            logger.warning("[M3U] Delete server group %s rejected by Dispatcharr: %s", group_id, redact_log_diagnostic(str(e)))
+            raise mapped
+        logger.error("[M3U] Failed to delete server group %s: %s", group_id, redact_exception(e))
         raise HTTPException(status_code=500, detail="Internal server error")
