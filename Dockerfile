@@ -30,7 +30,7 @@ RUN python /proof/source/scripts/prepare_musllinux_gnu_sources.py --work-dir /pr
 FROM scratch AS gnu-sources
 COPY --from=gnu-input-preparer /proof/gnu-sources/ /
 
-FROM golang:1.26.11-alpine3.24@sha256:ecb67f987aa1a57794c91d19ade7ae0209f2f0f5496aaef9e6ae85ddf92d02ab AS gosu-builder
+FROM golang:1.26.12-alpine3.24@sha256:f473c015711368d851c672cbbffac9492ca04923772cac4ca142e41a1c18f183 AS gosu-builder
 # Bootstrap only from the pinned official Go base's exact stable feed files.
 # The Python policy runs immediately after its verified stable APK bootstrap.
 RUN printf '%s\n' \

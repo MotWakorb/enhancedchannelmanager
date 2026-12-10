@@ -781,7 +781,7 @@ hash-verified input preparation.
 | Speex 1.2.1 | Original reproducibility/vendor security patches, plus separately owned checked-capacity follow-up described below |
 | librsvg 2.63.4 | Baseline version and retained Cargo graph: 352 registry crates and nine workspace packages, offline/locked builds, complete crate/file/lock checksum joins |
 | libjxl 0.12.0 | Authenticated baseline SKCMS and original vendor patch; threads/CMS, JPEG transcoding, boxes and original public exports |
-| gosu 1.19 | Existing commit/modules; Go 1.26.11 (patch release fixing CVE-2026-97054, bead `udo2d`; was 1.26.10), pinned official native Alpine Go builder, static binary and retained Go/module source |
+| gosu 1.19 | Existing commit/modules; Go 1.26.12 (patch release fixing CVE-2026-97044, -97047, -97048, -97049 and -97053, bead `zazmk.5`; 1.26.11 fixed CVE-2026-97054, bead `udo2d`), pinned official native Alpine Go builder, static binary and retained Go/module source |
 | FFmpeg 8.1.3 | Existing signed source, signer, RTSP patch and all 49 configure arguments; composed owned headers/libraries and explicit GNU iconv header/link selection |
 | resdet 2.4.3 / libresdet 3.2.0 | Original commit, source SHA, static KISS FFT, Y4M-only readers, pixel ceiling and checked Y4M multiplier; unchanged builder gains a rehashed offline-cache location |
 

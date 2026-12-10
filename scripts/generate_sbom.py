@@ -835,7 +835,11 @@ def _validate_suse_stages(stages: list[dict[str, Any]], source: str) -> None:
 # receipt, source and signing-key copies and the --busybox-packages argument of
 # the evidence copier, and no longer copies the BusyBox source-replay plan.
 # Every other stage and instruction is byte-identical.
-ALPINE_GRAPH_SHA256 = "c98e0685af14e18720a737e20f2f16406a33835e8a7d251b73bed454ded80414"
+# Re-pinned for bead enhancedchannelmanager-zazmk.5 (15b9b209...9942), relative
+# to c98e0685...0414: exactly one instruction changed, the gosu-builder base,
+# golang 1.26.11 -> 1.26.12-alpine3.24 (index f473c015...), the Go release
+# fixing CVE-2026-97044, -97047, -97048, -97049 and -97053.
+ALPINE_GRAPH_SHA256 = "15b9b209bdce40c4910a6481bbbd3f8d7861e8bf560255dad7bf3d3a5f359942"
 ALPINE_RESDET_DOCUMENT_SHA256 = "43b58514faeddd9bc81580c464a9d2097a5079fa7fca644e632b40536c66817e"
 
 

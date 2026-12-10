@@ -23,8 +23,9 @@ from build_native_runtime import (
     validate_go_version,
 )
 
-# Go 1.26.11 (CVE-2026-97054 / GO-2026-6859, enhancedchannelmanager-udo2d).
-RECIPE_SHA256 = "0aa567bc0f49cf39fdc80ad5fd2196cbedef4408418b4f0a46e004efea780b96"
+# Go 1.26.11 (CVE-2026-97054 / GO-2026-6859, enhancedchannelmanager-udo2d);
+# Go 1.26.12 (CVE-2026-97044/-97047/-97048/-97049/-97053, enhancedchannelmanager-zazmk.5).
+RECIPE_SHA256 = "bea55dcc7ace31af1bae57ac7928d1a8715f0438c54df521349756a03e731dd9"
 
 
 def load_recipe(path: Path) -> dict:

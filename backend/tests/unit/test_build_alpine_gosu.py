@@ -32,23 +32,28 @@ def test_alpine_descriptor_retains_the_existing_gosu_source_and_modules(builder)
 
 
 # enhancedchannelmanager-udo2d: CVE-2026-97054 / GO-2026-6859 (net/http
-# MaxBytesReader header race) is fixed in Go 1.26.11. go1.26.10 is affected,
-# so the static gosu binary's embedded stdlib must come from 1.26.11.
-# Source pin is go.dev/dl's published sha256/size for go1.26.11.src.tar.gz;
-# the builder is the official golang:1.26.11-alpine3.24 multi-arch index.
-FIXED_GO = "1.26.11"
+# MaxBytesReader header race) is fixed in Go 1.26.11, so gosu left 1.26.10.
+# enhancedchannelmanager-zazmk.5: Go 1.26.12 (2026-12-08) fixes the mime,
+# mime/multipart and net/http advisories CVE-2026-97044, -97047, -97048,
+# -97049 and -97053 that Trivy reports on go1.26.11, so the static gosu
+# binary's embedded stdlib must come from 1.26.12. CVE-2026-97050
+# (encoding/json) is fixed only on the 1.27 line (1.27.5) and stays open.
+# Source pin is go.dev/dl's published sha256/size for go1.26.12.src.tar.gz
+# (Alpine v3.24 go-1.26.12-r0 APKBUILD carries the matching sha512); the
+# builder is the official golang:1.26.12-alpine3.24 multi-arch index.
+FIXED_GO = "1.26.12"
 FIXED_GO_SOURCE = {
-    "url": "https://go.dev/dl/go1.26.11.src.tar.gz",
-    "sha256": "d44101b0ff27ed2a4c75ad46c17b9c74359209e2eb2ca7c9df6cb4fdb68e1969",
-    "size": 34192889,
+    "url": "https://go.dev/dl/go1.26.12.src.tar.gz",
+    "sha256": "7ba849c2d7d0c485c79be44670a3693106e6c16adb373d8d50f92f5bd1003c01",
+    "size": 34253464,
 }
 FIXED_BUILDER = (
-    "golang:1.26.11-alpine3.24@sha256:"
-    "ecb67f987aa1a57794c91d19ade7ae0209f2f0f5496aaef9e6ae85ddf92d02ab"
+    "golang:1.26.12-alpine3.24@sha256:"
+    "f473c015711368d851c672cbbffac9492ca04923772cac4ca142e41a1c18f183"
 )
 
 
-def test_alpine_gosu_is_built_with_the_go_release_that_fixes_cve_2026_97054(builder):
+def test_alpine_gosu_is_built_with_the_go_release_that_fixes_the_stdlib_cves(builder):
     recipe = builder.load_recipe(ROOT / "docker/alpine-native/gosu.json")
     assert recipe["gosu"]["go_version"] == FIXED_GO
     assert recipe["go_source"] == FIXED_GO_SOURCE
@@ -56,7 +61,7 @@ def test_alpine_gosu_is_built_with_the_go_release_that_fixes_cve_2026_97054(buil
     dockerfile = (ROOT / "docker/alpine-native/Dockerfile.gosu").read_text()
     assert dockerfile.splitlines()[0] == f"FROM {FIXED_BUILDER} AS gosu-builder"
     assert f"FROM {FIXED_BUILDER} AS gosu-builder" in (ROOT / "Dockerfile").read_text()
-    assert "1.26.10" not in dockerfile
+    assert "1.26.10" not in dockerfile and "1.26.11" not in dockerfile
 
 
 @pytest.mark.parametrize(
@@ -64,8 +69,9 @@ def test_alpine_gosu_is_built_with_the_go_release_that_fixes_cve_2026_97054(buil
     [
         "go version go1.26.10 linux/amd64",
         "go version go1.26.9 linux/amd64",
+        "go version go1.26.11 linux/amd64",
         "go version go1.27.2 linux/amd64",
-        "go version go1.26.11 linux/arm64",
+        "go version go1.26.12 linux/arm64",
     ],
 )
 def test_alpine_gosu_compiler_must_be_the_recipe_go_release(builder, version):
@@ -84,8 +90,8 @@ def test_alpine_gosu_compiler_must_be_the_recipe_go_release(builder, version):
 @pytest.mark.parametrize(
     "field,value",
     [
-        ("builder_image", "golang:1.26.10-alpine3.24@sha256:" + "0" * 64),
-        ("go_source", {**FIXED_GO_SOURCE, "url": "https://go.dev/dl/go1.26.10.src.tar.gz"}),
+        ("builder_image", "golang:1.26.11-alpine3.24@sha256:" + "0" * 64),
+        ("go_source", {**FIXED_GO_SOURCE, "url": "https://go.dev/dl/go1.26.11.src.tar.gz"}),
     ],
 )
 def test_incoherent_go_toolchain_and_source_are_refused(builder, field, value):
