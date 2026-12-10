@@ -373,3 +373,49 @@ def test_native_authentication_failure_cannot_be_overridden_by_good_metadata(
         )
     if mutation == "verify-exit":
         assert len(calls) == 1
+
+
+def _without_provides(recorded):
+    """The recorded package as apk records it when nothing is provided.
+
+    Since bead enhancedchannelmanager-zazmk.3 the owned package (gosu and
+    resdet only) declares no provides. apk then omits ``provides`` from the
+    ADB info and the ``p:`` line from the installed record (observed on the
+    real 0.18.2-0197 amd64 build).
+    """
+    recorded["metadata"]["info"].pop("provides")
+    recorded["installed_fields"].pop("p")
+    recorded["package_receipt"]["provides"] = []
+    return recorded
+
+
+def test_a_package_without_provides_binds_only_when_both_records_omit_them(
+    consumer, recorded
+):
+    result = bind(consumer, _without_provides(recorded))
+    assert (
+        result["installed_artifacts"]
+        == recorded["package_receipt"]["installed_artifacts"]
+    )
+
+
+@pytest.mark.parametrize(
+    "mutation", ["installed-p", "adb-provides", "receipt-provides", "empty-p"]
+)
+def test_absent_provides_cannot_hide_a_provide_in_either_record(
+    consumer, recorded, mutation
+):
+    original = recorded["installed_fields"]["p"]
+    provides = recorded["metadata"]["info"]["provides"]
+    _without_provides(recorded)
+    if mutation == "installed-p":
+        recorded["installed_fields"]["p"] = original
+    elif mutation == "adb-provides":
+        recorded["metadata"]["info"]["provides"] = provides
+    elif mutation == "receipt-provides":
+        recorded["package_receipt"]["provides"] = provides
+    else:
+        recorded["installed_fields"]["p"] = ""
+        recorded["metadata"]["info"]["provides"] = []
+    with pytest.raises(consumer.InputError):
+        bind(consumer, recorded)
