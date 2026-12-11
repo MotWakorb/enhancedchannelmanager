@@ -400,8 +400,11 @@ class TestEPGAlertSource:
         # f88y3.14: the alert is stored and sent on, so it carries the safe
         # mapping, not the upstream snippet at all; what remains is escaped.
         stored = "RuntimeError \\(see the server log for details\\)"
+        # The lookup itself failed, so the alert says so in words instead of
+        # naming the source's ID (enhancedchannelmanager-78qyx).
         assert embed["description"] == (
-            f"Failed to trigger EPG refresh for source \\(ID: 3\\): {stored}"
+            "Failed to trigger an EPG refresh; ECM could not read the source's "
+            f"name from Dispatcharr: {stored}"
         )
         error_field = {f["name"]: f["value"] for f in embed["fields"]}["Error"]
         assert error_field == stored
