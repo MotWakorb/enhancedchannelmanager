@@ -46,9 +46,10 @@ UPSTREAM_ROUTES = {
     # bytes (APKBUILD sha512sums row). Used only while v3.24 lacks the file.
     # Not the APKBUILD source= URL on gitlab.alpinelinux.org: that host
     # answers GitHub-hosted runners with HTTP 418 (bot challenge).
-    ("apk-tools", "apk-tools-v3.0.11.tar.gz"): {
-        "sha512": "2da8d8057f88363665732ec8091bb76fc4d6f032a1b9d8931e9c9cb18ea447da5ae9be88dfc2be1654639c897b3d5578d4eabdcf4e26baf72f3146798786b99b",
-        "url": "https://distfiles.alpinelinux.org/distfiles/edge/apk-tools-v3.0.11.tar.gz",
+    # aports 3.24-stable main/apk-tools 3.0.12-r0 (73569f2a).
+    ("apk-tools", "apk-tools-v3.0.12.tar.gz"): {
+        "sha512": "76b385d2cc5a87bfb9f8774e963b707936a8866bc056f9e4df4c933c388bee63fef0cf4bdf67eeeb57dfe0328dfd11e547054e2e9866ff8f4b3c8b176a50454c",
+        "url": "https://distfiles.alpinelinux.org/distfiles/edge/apk-tools-v3.0.12.tar.gz",
     },
     # The APKBUILD source= URL; distfiles v3.24 lacks 1.16.6 (aports
     # 3.24-stable main/dbus 1.16.6-r0).
