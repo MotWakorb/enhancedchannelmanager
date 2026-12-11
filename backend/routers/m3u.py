@@ -1533,7 +1533,11 @@ async def _cascade_to_siblings(client, primary_account_id, desired, all_accounts
         except Exception as e:  # noqa: BLE001 - best-effort per sibling
             logger.warning("[M3U] enforced-global propagation to account %s failed: %s", aid, redact_log_diagnostic(str(e)))
             failures.append(aid)
-    err = f"{len(failures)} sibling account(s) not updated: {failures}" if failures else None
+    # Operator-facing: names, not ID numbers (enhancedchannelmanager-78qyx).
+    err = (
+        f"{len(failures)} sibling account(s) not updated: "
+        f"{', '.join(_account_names_for(all_accounts, failures))}"
+    ) if failures else None
     return err, changed, failures
 
 
@@ -1602,11 +1606,14 @@ async def _apply_enforced_global_save(
     the next normalize sweep re-fills those cleared siblings from it, self-healing
     back to the prior selection until the operator re-saves.
 
-    Returns ``(primary_result, propagation_error, applied, changed_siblings)``.
-    ``applied`` is False when a clear was ABORTED before the primary write (the
-    primary keeps its selection). ``changed_siblings`` are the sibling accounts
-    whose row WAS mutated before the abort — the caller journals them and reports
-    the truthful partial (finding 4), never "no write" when a sibling changed."""
+    Returns ``(primary_result, propagation_error, applied, changed_siblings,
+    changed_sibling_names)``. ``applied`` is False when a clear was ABORTED
+    before the primary write (the primary keeps its selection).
+    ``changed_siblings`` are the sibling accounts whose row WAS mutated before
+    the abort — the caller journals them and reports the truthful partial
+    (finding 4), never "no write" when a sibling changed.
+    ``changed_sibling_names`` are the same accounts as quoted names for the
+    operator-facing text (enhancedchannelmanager-78qyx)."""
     from services.profile_reconcile import resolve_effective_master_group_id
 
     desired = _compute_changed_selections(edited_rows, before_groups)
@@ -1635,10 +1642,10 @@ async def _apply_enforced_global_save(
                 fresh = await client.get_m3u_accounts()
             except Exception as e:  # noqa: BLE001 - fail closed
                 logger.warning("[M3U] enforced-global clear: fresh account read FAILED: %s", redact_log_diagnostic(str(e)))
-                return None, "account list unavailable; clear NOT applied", False, []
+                return None, "account list unavailable; clear NOT applied", False, [], []
             if not isinstance(fresh, list):
                 logger.warning("[M3U] enforced-global clear: fresh account read malformed (%r)", type(fresh))
-                return None, "account list unavailable (malformed); clear NOT applied", False, []
+                return None, "account list unavailable (malformed); clear NOT applied", False, [], []
             # An EMPTY list — or any list that OMITS the account being edited — is a
             # detectably-INVALID enumeration (degraded/truncated upstream), NOT a
             # plausible-but-stale one: iterating it would clear the authoritative
@@ -1652,7 +1659,7 @@ async def _apply_enforced_global_save(
                     "(size=%d) — failing closed", primary_account_id, len(fresh),
                 )
                 return None, ("account list incomplete (primary account absent); "
-                              "clear NOT applied"), False, []
+                              "clear NOT applied"), False, [], []
             all_accounts = fresh
 
             # Siblings FIRST; abort BEFORE the primary if ANY sibling clear fails.
@@ -1666,14 +1673,23 @@ async def _apply_enforced_global_save(
                 # journals the siblings that actually changed. State is safe: the
                 # next normalize sweep re-fills the cleared siblings from the
                 # still-selected primary, converging back to the old selection.
+                # Operator-facing: names, not ID numbers (78qyx); the log
+                # line keeps the IDs.
+                changed_names = _account_names_for(all_accounts, changed)
+                failed_names = ", ".join(_account_names_for(all_accounts, failed))
+                primary_name = ", ".join(_account_names_for(all_accounts, [primary_account_id]))
                 if changed:
-                    detail = (f"partially applied: account(s) {changed} cleared, "
-                              f"{failed} failed — primary NOT cleared; re-save to complete")
+                    detail = (f"partially applied: cleared on {', '.join(changed_names)}, "
+                              f"failed on {failed_names} — {primary_name} NOT cleared; "
+                              f"re-save to complete")
                 else:
-                    detail = (f"NOT saved: account(s) {failed} failed to clear — "
-                              f"primary NOT cleared; retry")
-                logger.warning("[M3U] enforced-global clear ABORTED before primary write: %s", detail)
-                return None, detail, False, changed
+                    detail = (f"NOT saved: failed to clear on {failed_names} — "
+                              f"{primary_name} NOT cleared; retry")
+                logger.warning(
+                    "[M3U] enforced-global clear ABORTED before primary write "
+                    "(cleared %s, failed %s): %s", changed, failed, detail,
+                )
+                return None, detail, False, changed, changed_names
             # All siblings cleared — now clear the AUTHORITATIVE primary LAST.
             # Clearing it first would reopen the resurrection hole above, and
             # Dispatcharr has no dry run to validate against, so a rejection
@@ -1688,7 +1704,7 @@ async def _apply_enforced_global_save(
                 raise _PrimaryClearRejected(
                     changed, _account_names_for(all_accounts, changed),
                 ) from e
-            return result, None, True, changed
+            return result, None, True, changed, []
 
         # SET (or non-clear) change: primary FIRST under the lock, then cascade.
         result = await client.update_m3u_group_settings(primary_account_id, data)
@@ -1698,7 +1714,7 @@ async def _apply_enforced_global_save(
                 client, primary_account_id, desired, all_accounts
             )
             propagation_error = propagation_error or sibling_err
-        return result, propagation_error, True, []
+        return result, propagation_error, True, [], []
 
 
 def _primary_clear_rejected_response(
@@ -1881,7 +1897,7 @@ async def update_m3u_group_settings(
             # last-writer-wins. (The cascade is sequential remote PATCHes, not a
             # single atomic transaction; an incomplete propagation is surfaced
             # below. Cross-process saves are not serialized — bead nq3ed.)
-            result, propagation_error, applied, clear_changed_siblings = (
+            result, propagation_error, applied, clear_changed_siblings, cleared_names = (
                 await _apply_enforced_global_save(
                     client, account_id, data, data.get("group_settings") or [],
                     before_groups, settings_for_apply,
@@ -1908,10 +1924,11 @@ async def update_m3u_group_settings(
                         action_type="update",
                         entity_id=account_id,
                         entity_name=account_name,
+                        # Names, not ID numbers (78qyx); after_value keeps the IDs.
                         description=(
-                            "Partial channel-profile CLEAR — cleared on account(s) "
-                            f"{clear_changed_siblings} before aborting; primary "
-                            f"{account_id} NOT cleared (re-save to complete)"
+                            "Partial channel-profile CLEAR — cleared on "
+                            f"{', '.join(cleared_names)} before aborting; "
+                            f"'{account_name}' NOT cleared (re-save to complete)"
                         ),
                         before_value={"aborted": True},
                         after_value={"cleared_siblings": clear_changed_siblings},
@@ -2232,8 +2249,7 @@ async def toggle_group_auto_sync(
                 status_code=404,
                 detail=(
                     f"channel_group_id {channel_group_id} has no "
-                    f"group settings on M3U account {account_id} "
-                    f"('{account_name}')"
+                    f"group settings on M3U account '{account_name}'"
                 ),
             )
 

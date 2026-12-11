@@ -1383,7 +1383,12 @@ async def send_immediate_digest(m3u_account_id: int) -> TaskResult:
             )
             return TaskResult(
                 success=True,
-                message=f"Immediate digest skipped: account {m3u_account_id} not in selected digest accounts",
+                # Operator-facing: no ID number (the log line above keeps it;
+                # enhancedchannelmanager-78qyx).
+                message=(
+                    "Immediate digest skipped: this M3U account is not one of the "
+                    "accounts selected for digest notifications"
+                ),
                 started_at=datetime.utcnow(),
                 completed_at=datetime.utcnow(),
             )

@@ -561,6 +561,22 @@ async def _poll_epg_refresh_completion(source_id: int, source_name: str, initial
         )
 
 
+def _refresh_trigger_failed_message(source_name: str | None, stored: str) -> str:
+    """The alert text for an EPG refresh that could not be triggered.
+
+    Operator-facing text names the source, never its ID number
+    (enhancedchannelmanager-78qyx, the r8noe rule). When the name could not
+    be read (the lookup is what failed, or Dispatcharr returned no name) it
+    says so in words instead of falling back to the ID.
+    """
+    if source_name:
+        return f"Failed to trigger EPG refresh for '{source_name}': {stored}"
+    return (
+        "Failed to trigger an EPG refresh; ECM could not read the source's name "
+        f"from Dispatcharr: {stored}"
+    )
+
+
 @router.post("/sources/{source_id}/refresh")
 async def refresh_epg_source(source_id: int):
     """Trigger refresh for a single EPG source.
@@ -570,10 +586,15 @@ async def refresh_epg_source(source_id: int):
     """
     logger.debug("[EPG-REFRESH] POST /api/epg/sources/%s/refresh", source_id)
     client = get_client()
+    # The name the failure alert uses; stays None if the lookup itself fails.
+    known_name = None
     try:
         # Get source info and capture initial state for polling
         start = time.time()
         source = await client.get_epg_source(source_id)
+        raw_name = source.get("name")
+        if isinstance(raw_name, str) and raw_name.strip():
+            known_name = raw_name.strip()
         source_name = source.get("name", "Unknown")
         initial_updated = source.get("updated_at") or source.get("last_updated")
 
@@ -596,7 +617,7 @@ async def refresh_epg_source(source_id: int):
         try:
             await send_alert(
                 title="EPG Refresh Failed",
-                message=f"Failed to trigger EPG refresh for source (ID: {source_id}): {stored}",
+                message=_refresh_trigger_failed_message(known_name, stored),
                 notification_type="error",
                 source="EPG Refresh",
                 metadata={"source_id": source_id, "error": stored},
