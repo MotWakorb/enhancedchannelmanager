@@ -28,11 +28,13 @@ from sqlalchemy import distinct, func
 from sqlalchemy.exc import IntegrityError, OperationalError
 
 from database import get_session, maybe_periodic_wal_checkpoint
+from dispatcharr_client import LiveStatusBlocked, classify_live_status_failure
 import operator_time
 from log_utils import redact_exception, redact_exception_text
 from models import (
     BandwidthDaily,
     ChannelBandwidth,
+    Notification,
     SessionTelemetry,
     UniqueClientConnection,
 )
@@ -1648,6 +1650,64 @@ get_current_date = operator_time.operator_today
 # Default polling interval in seconds (used if not configured)
 DEFAULT_POLL_INTERVAL = 10
 
+# Polling backs off while Dispatcharr's live status page is blocked (a login
+# redirect, 401, 403 or 404 that only a settings change clears), doubling from
+# the poll interval up to this ceiling, and keeps trying so it recovers on its
+# own once the page is reachable (enhancedchannelmanager-nz3y8).
+LIVE_STATUS_BACKOFF_MAX_SECONDS = 300
+
+# Notification source for the one "live status blocked" notice. Its source_id
+# is the LiveStatusBlocked.kind, so a different cause replaces the notice.
+LIVE_STATUS_NOTICE_SOURCE = "dispatcharr_live_status"
+
+_LIVE_STATUS_NOTICE_LEAD = (
+    "ECM cannot read Dispatcharr's live status, so live stats, bandwidth, watch "
+    "history and stream probing are paused. "
+)
+
+
+def _live_status_notice_kinds() -> list[str]:
+    """The ``source_id`` of every live status notice currently stored."""
+    session = get_session()
+    try:
+        rows = session.query(Notification.source_id).filter(
+            Notification.source == LIVE_STATUS_NOTICE_SOURCE
+        ).all()
+        return [row[0] for row in rows]
+    finally:
+        session.close()
+
+
+async def _raise_live_status_notice(blocked: LiveStatusBlocked) -> None:
+    """Keep exactly one notice for ``blocked``, replacing one for another cause."""
+    from services.notification_service import (
+        create_notification_internal,
+        delete_notifications_by_source_internal,
+    )
+
+    existing = _live_status_notice_kinds()
+    if existing == [blocked.kind]:
+        return
+    if existing:
+        await delete_notifications_by_source_internal(LIVE_STATUS_NOTICE_SOURCE)
+    await create_notification_internal(
+        notification_type="error",
+        title="Dispatcharr live status blocked",
+        message=_LIVE_STATUS_NOTICE_LEAD + blocked.detail,
+        source=LIVE_STATUS_NOTICE_SOURCE,
+        source_id=blocked.kind,
+        metadata={"status_code": blocked.status_code, "kind": blocked.kind},
+        alert_category="other",
+    )
+
+
+async def _clear_live_status_notice() -> None:
+    """Remove the live status notice, if one is stored."""
+    from services.notification_service import delete_notifications_by_source_internal
+
+    if _live_status_notice_kinds():
+        await delete_notifications_by_source_internal(LIVE_STATUS_NOTICE_SOURCE)
+
 
 class BandwidthTracker:
     """
@@ -1843,6 +1903,73 @@ class BandwidthTracker:
         # to suppress / cross-validate (§D5).
         self._ws_subscriber = None
         self._ws_task: Optional[asyncio.Task] = None
+        # Live status read state (enhancedchannelmanager-nz3y8): None until the
+        # first read, then "ok", "transient" or "blocked". Logged and notified
+        # on change only, never per poll.
+        self._live_status_state: Optional[str] = None
+        self._live_status_blocked: Optional[LiveStatusBlocked] = None
+        self._live_status_blocked_polls = 0
+
+    def _next_poll_delay(self) -> float:
+        """Seconds until the next poll: the interval, or a bounded backoff while blocked."""
+        if self._live_status_state != "blocked" or not self._live_status_blocked_polls:
+            return self.poll_interval
+        return min(
+            self.poll_interval * 2 ** min(self._live_status_blocked_polls, 16),
+            LIVE_STATUS_BACKOFF_MAX_SECONDS,
+        )
+
+    async def _on_live_status_blocked(self, blocked: LiveStatusBlocked) -> None:
+        changed = (self._live_status_state != "blocked" or self._live_status_blocked is None
+                   or self._live_status_blocked.kind != blocked.kind)
+        if changed:
+            # Fixed text only: the exception would echo the redirect target.
+            logger.warning(
+                "[BANDWIDTH] Live stats paused: %s Retrying with a backoff of up to %ss.",
+                blocked.detail, LIVE_STATUS_BACKOFF_MAX_SECONDS,
+            )
+            self._live_status_blocked_polls = 0
+            try:
+                await _raise_live_status_notice(blocked)
+            except Exception as exc:  # noqa: BLE001 - a notice failure must not stop polling
+                logger.error("[BANDWIDTH] Could not raise the live status notice: %s",
+                             redact_exception_text(exc))
+        else:
+            logger.debug("[BANDWIDTH] Live status still blocked (HTTP %s)", blocked.status_code)
+        self._live_status_state = "blocked"
+        self._live_status_blocked = blocked
+        self._live_status_blocked_polls += 1
+
+    def _on_live_status_transient(self, exc: Exception) -> None:
+        # Already reported: a blocked page keeps its notice and backoff until a
+        # read succeeds, and a run of transient failures was logged once.
+        if self._live_status_state in ("transient", "blocked"):
+            logger.debug("[BANDWIDTH] Failed to fetch stats from Dispatcharr again: %s",
+                         type(exc).__name__)
+            return
+        logger.warning(
+            "[BANDWIDTH] Failed to fetch stats from Dispatcharr: %s "
+            "(repeats are logged at debug level until a read succeeds)",
+            redact_exception_text(exc),
+        )
+        self._live_status_state = "transient"
+
+    async def _on_live_status_ok(self) -> None:
+        previous = self._live_status_state
+        self._live_status_state = "ok"
+        self._live_status_blocked = None
+        self._live_status_blocked_polls = 0
+        if previous == "ok":
+            return
+        if previous in ("blocked", "transient"):
+            logger.info("[BANDWIDTH] Dispatcharr's live status is readable again; live stats resumed")
+        # Also on the first read after a restart: a notice left from before
+        # the restart is stale once the page answers.
+        try:
+            await _clear_live_status_notice()
+        except Exception as exc:  # noqa: BLE001 - a notice failure must not stop polling
+            logger.error("[BANDWIDTH] Could not clear the live status notice: %s",
+                         redact_exception_text(exc))
 
     async def start(self):
         """Start the background polling task."""
@@ -2148,9 +2275,9 @@ class BandwidthTracker:
             except Exception as e:
                 logger.error("[BANDWIDTH] BandwidthTracker error: %s", redact_exception(e))
 
-            # Wait for next poll interval
+            # Wait for next poll interval (longer while live status is blocked)
             try:
-                await asyncio.sleep(self.poll_interval)
+                await asyncio.sleep(self._next_poll_delay())
             except asyncio.CancelledError:
                 break
 
@@ -2260,10 +2387,13 @@ class BandwidthTracker:
         try:
             stats = await self.client.get_channel_stats()
         except Exception as e:
-            logger.warning(
-                "[BANDWIDTH] Failed to fetch stats from Dispatcharr: %s", redact_exception_text(e)
-            )
+            blocked = classify_live_status_failure(e)
+            if blocked is not None:
+                await self._on_live_status_blocked(blocked)
+            else:
+                self._on_live_status_transient(e)
             return
+        await self._on_live_status_ok()
 
         # Stamp the moment we observed this poll. Used by the Stats v2
         # session_telemetry write (skqln.3 step (a)). Held outside the
