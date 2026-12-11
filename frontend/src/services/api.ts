@@ -1413,6 +1413,11 @@ export interface TestConnectionResult {
   // API contract is recorded against" (ADR-014, bead ax0kf). Never a failure:
   // ``success`` stays true and the connection still saves.
   warning?: string;
+  // Non-blocking notice that Dispatcharr's live status page (/proxy/ts/status)
+  // is blocked, typically by an authentication proxy that redirects it to a
+  // login page. Live stats and stream probing cannot work until it is fixed;
+  // ``success`` stays true because the API itself answered (bead nz3y8).
+  live_status_warning?: string;
 }
 
 export async function getSettings(): Promise<SettingsResponse> {

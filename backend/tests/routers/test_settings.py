@@ -1629,7 +1629,12 @@ class TestTestConnectionVersionAdvisory:
             "the version probe re-authenticated — POST /api/accounts/token/ was "
             "issued twice for one connection test"
         )
-        assert mock_http_client.request.await_count == 1, (
+        # The live status check (bead nz3y8) is the other request on this mock.
+        version_calls = [
+            c for c in mock_http_client.request.await_args_list
+            if c.args[1].endswith("/api/core/version/")
+        ]
+        assert len(version_calls) == 1, (
             "the probe retried the version request after the 401"
         )
 
@@ -1694,6 +1699,111 @@ class TestTestConnectionVersionAdvisory:
         assert response.json()["success"] is False
         assert mock_http_client.get.await_count == 1
         assert mock_http_client.request.await_count == 0
+
+
+class TestTestConnectionLiveStatus:
+    """POST /api/settings/test also checks Dispatcharr's live status page.
+
+    Bead ``enhancedchannelmanager-nz3y8``. Behind an authentication proxy that
+    passes /api/* but redirects /proxy/ts/status to a login page, the test used
+    to report "Connection successful" while live stats and stream probing could
+    not work at all. The check is a non-blocking notice like the version
+    advisory (``live_status_warning``), with the same wording the probe run and
+    the live stats notice use.
+
+    A fake Dispatcharr over ``httpx.MockTransport`` answers every request,
+    including the router's own and the probe client's, so the 302 reaches the
+    check through the real client and ``raise_for_status``.
+    """
+
+    LOGIN = "https://dispatcharr.example.invalid/auth/resource/abc?redirect=%2Fproxy%2Fts%2Fstatus"
+
+    @staticmethod
+    def _fake(status_response, calls):
+        real_client = httpx.AsyncClient
+        from dispatcharr_client import TESTED_DISPATCHARR_SERIES
+
+        def serve(request):
+            calls.append((request.method, request.url.path, dict(request.headers)))
+            path = request.url.path
+            if path == "/api/accounts/users/me/":
+                return httpx.Response(200, json={"id": 1})
+            if path == "/api/accounts/token/":
+                return httpx.Response(200, json={"access": "jwt-abc", "refresh": "jwt-ref"})
+            if path == "/api/core/version/":
+                return httpx.Response(200, json={"version": f"{TESTED_DISPATCHARR_SERIES[0]}.0"})
+            if path == "/proxy/ts/status":
+                return status_response()
+            raise AssertionError(path)
+
+        def factory(*args, **kwargs):
+            kwargs.pop("transport", None)
+            return real_client(*args, transport=httpx.MockTransport(serve), **kwargs)
+
+        return patch("httpx.AsyncClient", side_effect=factory)
+
+    @pytest.mark.asyncio
+    async def test_login_redirect_on_live_status_is_reported(self, async_client):
+        calls = []
+        with self._fake(lambda: httpx.Response(302, headers={"Location": self.LOGIN}), calls):
+            response = await async_client.post("/api/settings/test", json={
+                "url": "http://dispatcharr:8000",
+                "auth_method": "api_key",
+                "api_key": "abc123",
+            })
+
+        body = response.json()
+        assert body["success"] is True
+        assert "redirected ECM to a login page" in body["live_status_warning"]
+        assert "allow /proxy/ts/status" in body["live_status_warning"]
+        assert "auth/resource" not in body["live_status_warning"]
+        assert "warning" not in body
+        status_calls = [c for c in calls if c[1] == "/proxy/ts/status"]
+        assert len(status_calls) == 1
+        assert status_calls[0][2]["x-api-key"] == "abc123"
+
+    @pytest.mark.asyncio
+    async def test_refused_live_status_is_reported(self, async_client):
+        calls = []
+        with self._fake(lambda: httpx.Response(403, json={"detail": "no"}), calls):
+            response = await async_client.post("/api/settings/test", json={
+                "url": "http://dispatcharr:8000",
+                "auth_method": "api_key",
+                "api_key": "abc123",
+            })
+
+        assert "refused ECM's access" in response.json()["live_status_warning"]
+
+    @pytest.mark.asyncio
+    async def test_readable_live_status_adds_no_notice(self, async_client):
+        calls = []
+        with self._fake(lambda: httpx.Response(200, json={"channels": [], "count": 0}), calls):
+            response = await async_client.post("/api/settings/test", json={
+                "url": "http://dispatcharr:8000",
+                "auth_method": "api_key",
+                "api_key": "abc123",
+            })
+
+        assert response.json() == {"success": True, "message": "Connection successful"}
+
+    @pytest.mark.asyncio
+    async def test_password_mode_checks_with_the_issued_token_and_never_logs_in_again(
+        self, async_client
+    ):
+        calls = []
+        with self._fake(lambda: httpx.Response(401, json={"detail": "no"}), calls):
+            response = await async_client.post("/api/settings/test", json={
+                "url": "http://dispatcharr:8000",
+                "auth_method": "password",
+                "username": "admin",
+                "password": "secret",
+            })
+
+        assert "rejected ECM's login" in response.json()["live_status_warning"]
+        assert [c[1] for c in calls].count("/api/accounts/token/") == 1
+        status_calls = [c for c in calls if c[1] == "/proxy/ts/status"]
+        assert len(status_calls) == 1
+        assert status_calls[0][2]["authorization"] == "Bearer jwt-abc"
 
 
 class TestTestConnectionOutboundPolicy:

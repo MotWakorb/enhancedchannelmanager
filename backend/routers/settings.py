@@ -50,6 +50,7 @@ from config import (
 from dispatcharr_client import (
     DispatcharrClient,
     clamp_dispatcharr_version,
+    classify_live_status_failure,
     dispatcharr_version_advisory,
     get_client,
     reset_client,
@@ -1713,10 +1714,71 @@ async def test_connection(
             )
         return advisory
 
-    def _success(advisory: Optional[str]) -> dict:
+    async def _live_status_warning(access_token: Optional[str] = None) -> Optional[str]:
+        """Operator text when Dispatcharr's live status page is blocked, else None.
+
+        Bead nz3y8: an authentication proxy can pass /api/* and still redirect
+        /proxy/ts/status to a login page, which stops live stats and stream
+        probing while every /api check passes. Same guarantees as
+        ``_version_advisory``: it runs only after the connection is verified,
+        with the candidate credentials, reuses the issued access token and
+        never logs in again (``retry_on_401=False``), and only a permanent
+        refusal (see ``classify_live_status_failure``) produces a notice. Any
+        other failure, construction included, leaves the verdict untouched.
+        """
+        if request.auth_method != "api_key" and not access_token:
+            return None
+
+        probe_client = None
+        try:
+            probe_client = DispatcharrClient(
+                DispatcharrSettings(
+                    url=base_url,
+                    auth_method=request.auth_method,
+                    username=request.username or "",
+                    password=request.password or "",
+                    dispatcharr_api_key=(
+                        request.dispatcharr_api_key or request.api_key or ""
+                    ),
+                )
+            )
+            if access_token:
+                probe_client.access_token = access_token
+            await probe_client.get_channel_stats(timeout=5.0, retry_on_401=False)
+        except Exception as e:  # noqa: BLE001 - a check that cannot conclude stays silent
+            blocked = classify_live_status_failure(e)
+            if blocked is None:
+                logger.debug(
+                    "[SETTINGS-TEST] Live status check inconclusive - %s - %s",
+                    parsed.hostname,
+                    type(e).__name__,
+                )
+                return None
+            logger.warning(
+                "[SETTINGS-TEST] Live status page blocked - %s - HTTP %s (%s)",
+                parsed.hostname,
+                blocked.status_code,
+                blocked.kind,
+            )
+            return blocked.detail
+        finally:
+            if probe_client is not None:
+                try:
+                    await probe_client.close()
+                except Exception:  # noqa: BLE001 - teardown must not fail the test
+                    pass
+        return None
+
+    async def _verified(access_token: Optional[str] = None) -> dict:
+        """The success verdict plus its non-blocking notices."""
+        # Live status first: the version probe's request stays the last one.
+        live_status = await _live_status_warning(access_token)
         result = {"success": True, "message": "Connection successful"}
+        advisory = await _version_advisory(access_token)
         if advisory:
             result["warning"] = advisory
+        if live_status:
+            result["live_status_warning"] = live_status
         return result
 
     try:
@@ -1735,7 +1797,7 @@ async def test_connection(
                 )
                 if 200 <= response.status_code < 300:
                     logger.info("[SETTINGS-TEST] API key connection test successful - %s", parsed.hostname)
-                    return _success(await _version_advisory())
+                    return await _verified()
                 if response.status_code == 401:
                     logger.warning("[SETTINGS-TEST] API key rejected - %s", parsed.hostname)
                     return {"success": False, "message": "Invalid API key"}
@@ -1763,7 +1825,7 @@ async def test_connection(
                     access_token = None
                 if not isinstance(access_token, str) or not access_token:
                     access_token = None
-                return _success(await _version_advisory(access_token))
+                return await _verified(access_token)
             if response.status_code == 429:
                 logger.warning("[SETTINGS-TEST] Login throttled by Dispatcharr - %s", parsed.hostname)
                 return {
