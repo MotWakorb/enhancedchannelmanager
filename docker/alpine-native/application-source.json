@@ -1098,7 +1098,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "cebe995d109be32f75e736835f538d53e680e60ae58d3ebb07918d56a5fed80a",
+      "sha256": "261fa77e7be6a50a993753e3bac2bbbc2fd7eea41d6c1b7af27ef13ee50a21ea",
       "type": "file"
     },
     {
@@ -1254,7 +1254,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "582f564befae17d5d328c1c80983dc2167da60025bb6950e54b8dc4a1b39fc28",
+      "sha256": "68151e314ab41ab15133fb09a31bbd79e9d24a44c86c223ce30e8dc812cf0da5",
       "type": "file"
     },
     {
@@ -1308,7 +1308,7 @@
     {
       "executable": false,
       "path": "backend/routers/epg.py",
-      "sha256": "20304084365adeb016204bc0ae96497d9902e7c2afa3d69f251cf4ccfda77461",
+      "sha256": "839e143a5407caa64dce4595954c2e0208109a6d4b6d6d2ec8a8625615cc8ba7",
       "type": "file"
     },
     {
@@ -1344,7 +1344,7 @@
     {
       "executable": false,
       "path": "backend/routers/m3u.py",
-      "sha256": "4abf596cedb1d32a35637b43c6dfda178f3a30c021664aec6c519d6997158e40",
+      "sha256": "439c9c12eac93ddfb8c8904ec48baf9b9f76a7f893b0469ca35db6736d27661e",
       "type": "file"
     },
     {
@@ -1776,19 +1776,19 @@
     {
       "executable": false,
       "path": "backend/tasks/m3u_change_monitor.py",
-      "sha256": "0411698017ee3c427464ca6f5f05b2296fff3cf21de4201039a41b3fa7a9d28a",
+      "sha256": "f67d9040073e088a7747a9eaf2bf9c42aabb70d3837d48032f8a1a7fa5b329bd",
       "type": "file"
     },
     {
       "executable": false,
       "path": "backend/tasks/m3u_digest.py",
-      "sha256": "115e6575933cfdadc52160ed72be4974c486df487b87a7b45c99d1e9fe0addd7",
+      "sha256": "b2fcd34189190dfe60839fe0d489607f004756a5804494fd8889ebba7830fac9",
       "type": "file"
     },
     {
       "executable": false,
       "path": "backend/tasks/m3u_refresh.py",
-      "sha256": "d08cb9c2d6ac74534c3a7cef123299c8f7ce89320c8c9bac09d999f1559694d5",
+      "sha256": "c01ac2097b9a834fdb404ee17065302c8bba0d75ccec8f704c10f48b0b1d1e78",
       "type": "file"
     },
     {
@@ -1968,7 +1968,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "b18817f290fcbf0d697fe085dc0fc88f8b607b43e2fc3ac48f64fc9354c53860",
+      "sha256": "207e6acc29dcbcccf66dd5cc71470dcc7598430cbf22dd954f7e5d307e5d517d",
       "type": "file"
     },
     {
@@ -6638,7 +6638,7 @@
     {
       "executable": false,
       "path": "mcp-server/_endpoint_contracts.py",
-      "sha256": "7c8c57e15a8053e35653b3f83464efb89192892359df023f241d3bf938f1588e",
+      "sha256": "837830519908474b53629341cc0e9f0fab9572bcb27699b3c0fcc22e02fc960f",
       "type": "file"
     },
     {
@@ -10715,5 +10715,27 @@
     "previous_manifest_sha256": "aa6b9c0a0c0a445f9afbdec9f8e14216fb9bbf3a9285f6ea187b87ec62c10f14",
     "scope": "Two backend debug-bundle expiry tests wait for the bundle job to finish and expire, within a bounded limit, instead of sleeping a fixed interval that raced the worker thread's write and expiry under load. Test-only: only the version touchpoints change in the inventoried application source. No files are added or removed. Changed files are listed explicitly; backend/tests and the changelog are not inventoried.",
     "version": "0.18.2-0203"
+  },
+  "m3u_request_validation_names_update": {
+    "added_files": [],
+    "base_commit": "9f2534b57e5ad0d6b4764d377e36df9690adf1ed",
+    "beads": [
+      "enhancedchannelmanager-78qyx",
+      "enhancedchannelmanager-j0be1"
+    ],
+    "changed_files": {
+      "backend/main.py": "cebe995d109be32f75e736835f538d53e680e60ae58d3ebb07918d56a5fed80a",
+      "backend/routers/backup.py": "582f564befae17d5d328c1c80983dc2167da60025bb6950e54b8dc4a1b39fc28",
+      "backend/routers/epg.py": "20304084365adeb016204bc0ae96497d9902e7c2afa3d69f251cf4ccfda77461",
+      "backend/routers/m3u.py": "4abf596cedb1d32a35637b43c6dfda178f3a30c021664aec6c519d6997158e40",
+      "backend/tasks/m3u_change_monitor.py": "0411698017ee3c427464ca6f5f05b2296fff3cf21de4201039a41b3fa7a9d28a",
+      "backend/tasks/m3u_digest.py": "115e6575933cfdadc52160ed72be4974c486df487b87a7b45c99d1e9fe0addd7",
+      "backend/tasks/m3u_refresh.py": "d08cb9c2d6ac74534c3a7cef123299c8f7ce89320c8c9bac09d999f1559694d5",
+      "frontend/package.json": "b18817f290fcbf0d697fe085dc0fc88f8b607b43e2fc3ac48f64fc9354c53860",
+      "mcp-server/_endpoint_contracts.py": "7c8c57e15a8053e35653b3f83464efb89192892359df023f241d3bf938f1588e"
+    },
+    "previous_manifest_sha256": "81458924a6b696cf765052a9ad5694449fbd4a50f62b3a9b57154e6073bbb07f",
+    "scope": "The M3U account create, update and patch routes and the group-settings route take typed pass-through bodies, so a malformed or non-object body or a known field of the wrong type gets a 422 naming the field instead of a 500; the callers' payloads are forwarded unchanged. Operator-facing text names accounts and sources instead of ID numbers: the EPG refresh-trigger alert, the immediate-digest skip result, the scheduled M3U refresh and change monitor for an account with no name (a null name no longer stops either task), the group-settings partial-clear error and Journal row, the propagation warning and the auto-sync toggle 404. The MCP endpoint contract comments name the new body model. Inventoried source changes are backend/routers/m3u.py, backend/routers/epg.py, backend/tasks/m3u_refresh.py, backend/tasks/m3u_change_monitor.py, backend/tasks/m3u_digest.py, mcp-server/_endpoint_contracts.py and the version touchpoints. No files are added or removed. Changed files are listed explicitly; backend/tests, docs and the changelog are not inventoried.",
+    "version": "0.18.2-0204"
   }
 }

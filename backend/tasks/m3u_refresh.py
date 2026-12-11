@@ -98,6 +98,22 @@ def _clock() -> float:
     return time.monotonic()
 
 
+UNNAMED_M3U_ACCOUNT = "an M3U account with no name"
+
+
+def account_display_name(account: dict) -> str:
+    """The account's name for operator-facing text (enhancedchannelmanager-78qyx).
+
+    Operator-facing text names the account, never its ID number. An account
+    Dispatcharr returns with no usable name is described in words; the ID
+    stays in the logs and machine fields.
+    """
+    name = account.get("name")
+    if isinstance(name, str) and name.strip():
+        return name
+    return UNNAMED_M3U_ACCOUNT
+
+
 def account_refresh_timestamp(account: dict):
     """The account's last-saved timestamp, ``updated_at`` or ``last_refresh``."""
     return account.get("updated_at") or account.get("last_refresh")
@@ -781,7 +797,9 @@ class M3URefreshTask(TaskScheduler):
             accounts_to_refresh = []
             for account in all_accounts:
                 # Skip the "Custom" account - it has no URL to refresh
-                if account.get("name", "").lower() == "custom":
+                # ``or ""``: Dispatcharr can return a null name, which must
+                # not crash the whole run.
+                if (account.get("name") or "").lower() == "custom":
                     continue
 
                 # Skip inactive accounts if configured
@@ -836,7 +854,7 @@ class M3URefreshTask(TaskScheduler):
                     break
 
                 account_id = account["id"]
-                account_name = account.get("name", f"Account {account_id}")
+                account_name = account_display_name(account)
                 self._set_progress(
                     current=i + 1,
                     current_item=f"Refreshing {account_name}...",

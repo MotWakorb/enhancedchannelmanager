@@ -492,10 +492,66 @@ CLEAR_ALL_GROUPS_ADDED_FILES = frozenset(
 )
 
 
+M3U_REQUEST_VALIDATION_NAMES_CHANGED_FILES = frozenset(
+    {
+        *VERSION_TOUCHPOINTS,
+        "backend/routers/m3u.py",
+        "backend/routers/epg.py",
+        "backend/tasks/m3u_refresh.py",
+        "backend/tasks/m3u_change_monitor.py",
+        "backend/tasks/m3u_digest.py",
+        "mcp-server/_endpoint_contracts.py",
+    }
+)
+
+
+def _before_m3u_request_validation_names(manifest):
+    key = "m3u_request_validation_names_update"
+    update = manifest[key]
+    assert update["base_commit"] == "9f2534b57e5ad0d6b4764d377e36df9690adf1ed"
+    assert update["beads"] == [
+        "enhancedchannelmanager-78qyx",
+        "enhancedchannelmanager-j0be1",
+    ]
+    assert update["version"] == "0.18.2-0204"
+    assert update["previous_manifest_sha256"] == (
+        "81458924a6b696cf765052a9ad5694449fbd4a50f62b3a9b57154e6073bbb07f"
+    )
+    assert update["added_files"] == []
+    assert set(update["changed_files"]) == M3U_REQUEST_VALIDATION_NAMES_CHANGED_FILES
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1213
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_m3u_request_validation_names_update_preserves_exact_prior_manifest(verifier):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_m3u_request_validation_names(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert (
+        result["m3u_request_validation_names_update"]
+        == manifest["m3u_request_validation_names_update"]
+    )
+
+
 DEBUG_BUNDLE_EXPIRY_TEST_CHANGED_FILES = frozenset(VERSION_TOUCHPOINTS)
 
 
 def _before_debug_bundle_expiry_test(manifest):
+    manifest = _before_m3u_request_validation_names(manifest)
     key = "debug_bundle_expiry_test_update"
     update = manifest[key]
     assert update["base_commit"] == "50aa39789d8085f171b6b4e27bf64ff2c2d65730"

@@ -99,6 +99,7 @@ class M3UChangeMonitorTask(TaskScheduler):
         """Execute the M3U change monitor check."""
         from tasks.m3u_refresh import (
             M3U_REFRESH_MAX_WAIT_SECONDS,
+            account_display_name,
             capture_m3u_changes,
             refresh_is_running,
             uncaptured_streak,
@@ -120,7 +121,8 @@ class M3UChangeMonitorTask(TaskScheduler):
             accounts_to_check = []
             for account in all_accounts:
                 # Skip the "Custom" account
-                if account.get("name", "").lower() == "custom":
+                # ``or ""``: a null name must not crash the poll.
+                if (account.get("name") or "").lower() == "custom":
                     continue
 
                 # Skip inactive accounts if configured
@@ -161,7 +163,7 @@ class M3UChangeMonitorTask(TaskScheduler):
                         break
 
                     account_id = account["id"]
-                    account_name = account.get("name", f"Account {account_id}")
+                    account_name = account_display_name(account)
                     current_updated_at = account.get("updated_at") or account.get("last_refresh")
 
                     self._set_progress(

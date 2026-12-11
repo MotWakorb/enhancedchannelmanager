@@ -11,7 +11,7 @@ import time
 from typing import Optional
 
 import httpx
-from fastapi import APIRouter, HTTPException, Request, UploadFile, File
+from fastapi import APIRouter, HTTPException, UploadFile, File
 from pydantic import BaseModel, ConfigDict
 
 from auth import RequireAdminIfEnabled
@@ -98,6 +98,56 @@ class M3UProfileBody(_DispatcharrPassThroughBody):
 class ServerGroupBody(_DispatcharrPassThroughBody):
     name: str | None = None
     account_ids: list[int] | None = None
+
+
+class M3UAccountBody(_DispatcharrPassThroughBody):
+    """Account create, PUT and PATCH body (enhancedchannelmanager-j0be1).
+
+    The fields are those the frontend (M3UAccountModal, the M3U Manager
+    toggle) and the MCP account tools send; ``url`` and ``server_type`` are
+    the MCP tools' legacy names (``url`` is promoted to ``server_url`` on
+    create).
+    """
+
+    name: str | None = None
+    url: str | None = None
+    server_type: str | None = None
+    server_url: str | None = None
+    account_type: str | None = None
+    file_path: str | None = None
+    server_group: int | None = None
+    max_streams: int | None = None
+    is_active: bool | None = None
+    refresh_interval: int | None = None
+    username: str | None = None
+    password: str | None = None
+    stale_stream_days: int | None = None
+    enable_vod: bool | None = None
+    auto_enable_new_groups_live: bool | None = None
+    auto_enable_new_groups_vod: bool | None = None
+    auto_enable_new_groups_series: bool | None = None
+
+
+class M3UGroupSettingsRow(_DispatcharrPassThroughBody):
+    """One group-settings row (enhancedchannelmanager-j0be1).
+
+    ``auto_sync_channel_start``/``_end`` take an int or a float and keep
+    whichever was sent: Dispatcharr stores them as floats (``101.0``) and the
+    callers echo that back. ``custom_properties.channel_profile_ids`` keeps
+    its own check in the route, which coerces legacy numeric strings.
+    """
+
+    id: int | None = None
+    channel_group: int | None = None
+    enabled: bool | None = None
+    auto_channel_sync: bool | None = None
+    auto_sync_channel_start: int | float | None = None
+    auto_sync_channel_end: int | float | None = None
+    custom_properties: dict | None = None
+
+
+class M3UGroupSettingsBody(_DispatcharrPassThroughBody):
+    group_settings: list[M3UGroupSettingsRow] | None = None
 
 
 # Polling configuration for manual refresh endpoints. The completion rule and
@@ -660,13 +710,13 @@ async def get_m3u_stream_metadata(account_id: int):
 
 
 @router.post("/accounts")
-async def create_m3u_account(request: Request, _admin=RequireAdminIfEnabled):
+async def create_m3u_account(body: M3UAccountBody, _admin=RequireAdminIfEnabled):
     """Create a new M3U account."""
     logger.debug("[M3U] POST /api/m3u/accounts")
     client = get_client()
     start = time.time()
     try:
-        data = await request.json()
+        data = body.forwarded()
         # Normalize: callers (including MCP) may send `url`; Dispatcharr
         # expects `server_url`.  Promote `url` → `server_url` when only
         # `url` is supplied so the round-trip works for standard accounts
@@ -777,14 +827,14 @@ async def upload_m3u_file(
 
 
 @router.put("/accounts/{account_id}")
-async def update_m3u_account(account_id: int, request: Request, _admin=RequireAdminIfEnabled):
+async def update_m3u_account(account_id: int, body: M3UAccountBody, _admin=RequireAdminIfEnabled):
     """Update an M3U account (full update)."""
     logger.debug("[M3U] PUT /api/m3u/accounts/%s", account_id)
     client = get_client()
     start = time.time()
     try:
         before_account = await client.get_m3u_account(account_id)
-        data = await request.json()
+        data = body.forwarded()
         if data.get("server_url"):
             validate_url_scheme(data["server_url"], "server URL")
         result = await client.update_m3u_account(account_id, data)
@@ -819,14 +869,14 @@ async def update_m3u_account(account_id: int, request: Request, _admin=RequireAd
 
 
 @router.patch("/accounts/{account_id}")
-async def patch_m3u_account(account_id: int, request: Request, _admin=RequireAdminIfEnabled):
+async def patch_m3u_account(account_id: int, body: M3UAccountBody, _admin=RequireAdminIfEnabled):
     """Partially update an M3U account (e.g., toggle is_active)."""
     logger.debug("[M3U] PATCH /api/m3u/accounts/%s", account_id)
     client = get_client()
     try:
         start = time.time()
         before_account = await client.get_m3u_account(account_id)
-        data = await request.json()
+        data = body.forwarded()
         if data.get("server_url"):
             validate_url_scheme(data["server_url"], "server URL")
         result = await client.patch_m3u_account(account_id, data)
@@ -1483,7 +1533,11 @@ async def _cascade_to_siblings(client, primary_account_id, desired, all_accounts
         except Exception as e:  # noqa: BLE001 - best-effort per sibling
             logger.warning("[M3U] enforced-global propagation to account %s failed: %s", aid, redact_log_diagnostic(str(e)))
             failures.append(aid)
-    err = f"{len(failures)} sibling account(s) not updated: {failures}" if failures else None
+    # Operator-facing: names, not ID numbers (enhancedchannelmanager-78qyx).
+    err = (
+        f"{len(failures)} sibling account(s) not updated: "
+        f"{', '.join(_account_names_for(all_accounts, failures))}"
+    ) if failures else None
     return err, changed, failures
 
 
@@ -1552,11 +1606,14 @@ async def _apply_enforced_global_save(
     the next normalize sweep re-fills those cleared siblings from it, self-healing
     back to the prior selection until the operator re-saves.
 
-    Returns ``(primary_result, propagation_error, applied, changed_siblings)``.
-    ``applied`` is False when a clear was ABORTED before the primary write (the
-    primary keeps its selection). ``changed_siblings`` are the sibling accounts
-    whose row WAS mutated before the abort — the caller journals them and reports
-    the truthful partial (finding 4), never "no write" when a sibling changed."""
+    Returns ``(primary_result, propagation_error, applied, changed_siblings,
+    changed_sibling_names)``. ``applied`` is False when a clear was ABORTED
+    before the primary write (the primary keeps its selection).
+    ``changed_siblings`` are the sibling accounts whose row WAS mutated before
+    the abort — the caller journals them and reports the truthful partial
+    (finding 4), never "no write" when a sibling changed.
+    ``changed_sibling_names`` are the same accounts as quoted names for the
+    operator-facing text (enhancedchannelmanager-78qyx)."""
     from services.profile_reconcile import resolve_effective_master_group_id
 
     desired = _compute_changed_selections(edited_rows, before_groups)
@@ -1585,10 +1642,10 @@ async def _apply_enforced_global_save(
                 fresh = await client.get_m3u_accounts()
             except Exception as e:  # noqa: BLE001 - fail closed
                 logger.warning("[M3U] enforced-global clear: fresh account read FAILED: %s", redact_log_diagnostic(str(e)))
-                return None, "account list unavailable; clear NOT applied", False, []
+                return None, "account list unavailable; clear NOT applied", False, [], []
             if not isinstance(fresh, list):
                 logger.warning("[M3U] enforced-global clear: fresh account read malformed (%r)", type(fresh))
-                return None, "account list unavailable (malformed); clear NOT applied", False, []
+                return None, "account list unavailable (malformed); clear NOT applied", False, [], []
             # An EMPTY list — or any list that OMITS the account being edited — is a
             # detectably-INVALID enumeration (degraded/truncated upstream), NOT a
             # plausible-but-stale one: iterating it would clear the authoritative
@@ -1602,7 +1659,7 @@ async def _apply_enforced_global_save(
                     "(size=%d) — failing closed", primary_account_id, len(fresh),
                 )
                 return None, ("account list incomplete (primary account absent); "
-                              "clear NOT applied"), False, []
+                              "clear NOT applied"), False, [], []
             all_accounts = fresh
 
             # Siblings FIRST; abort BEFORE the primary if ANY sibling clear fails.
@@ -1616,14 +1673,23 @@ async def _apply_enforced_global_save(
                 # journals the siblings that actually changed. State is safe: the
                 # next normalize sweep re-fills the cleared siblings from the
                 # still-selected primary, converging back to the old selection.
+                # Operator-facing: names, not ID numbers (78qyx); the log
+                # line keeps the IDs.
+                changed_names = _account_names_for(all_accounts, changed)
+                failed_names = ", ".join(_account_names_for(all_accounts, failed))
+                primary_name = ", ".join(_account_names_for(all_accounts, [primary_account_id]))
                 if changed:
-                    detail = (f"partially applied: account(s) {changed} cleared, "
-                              f"{failed} failed — primary NOT cleared; re-save to complete")
+                    detail = (f"partially applied: cleared on {', '.join(changed_names)}, "
+                              f"failed on {failed_names} — {primary_name} NOT cleared; "
+                              f"re-save to complete")
                 else:
-                    detail = (f"NOT saved: account(s) {failed} failed to clear — "
-                              f"primary NOT cleared; retry")
-                logger.warning("[M3U] enforced-global clear ABORTED before primary write: %s", detail)
-                return None, detail, False, changed
+                    detail = (f"NOT saved: failed to clear on {failed_names} — "
+                              f"{primary_name} NOT cleared; retry")
+                logger.warning(
+                    "[M3U] enforced-global clear ABORTED before primary write "
+                    "(cleared %s, failed %s): %s", changed, failed, detail,
+                )
+                return None, detail, False, changed, changed_names
             # All siblings cleared — now clear the AUTHORITATIVE primary LAST.
             # Clearing it first would reopen the resurrection hole above, and
             # Dispatcharr has no dry run to validate against, so a rejection
@@ -1638,7 +1704,7 @@ async def _apply_enforced_global_save(
                 raise _PrimaryClearRejected(
                     changed, _account_names_for(all_accounts, changed),
                 ) from e
-            return result, None, True, changed
+            return result, None, True, changed, []
 
         # SET (or non-clear) change: primary FIRST under the lock, then cascade.
         result = await client.update_m3u_group_settings(primary_account_id, data)
@@ -1648,7 +1714,7 @@ async def _apply_enforced_global_save(
                 client, primary_account_id, desired, all_accounts
             )
             propagation_error = propagation_error or sibling_err
-        return result, propagation_error, True, []
+        return result, propagation_error, True, [], []
 
 
 def _primary_clear_rejected_response(
@@ -1714,7 +1780,7 @@ def _primary_clear_rejected_response(
 
 @router.patch("/accounts/{account_id}/group-settings")
 async def update_m3u_group_settings(
-    account_id: int, request: Request, _admin=RequireAdminIfEnabled,
+    account_id: int, body: M3UGroupSettingsBody, _admin=RequireAdminIfEnabled,
 ):
     """Update group settings for an M3U account."""
     logger.debug("[M3U] PATCH /api/m3u/accounts/%s/group-settings", account_id)
@@ -1743,7 +1809,7 @@ async def update_m3u_group_settings(
         channel_groups = await client.get_channel_groups()
         group_name_map = {g["id"]: g["name"] for g in channel_groups}
 
-        data = await request.json()
+        data = body.forwarded()
         # Dispatcharr's group-settings upsert is full-row: complete every
         # (possibly partial) incoming row from the group's current stored
         # state before forwarding, so omitted fields are never reset
@@ -1831,7 +1897,7 @@ async def update_m3u_group_settings(
             # last-writer-wins. (The cascade is sequential remote PATCHes, not a
             # single atomic transaction; an incomplete propagation is surfaced
             # below. Cross-process saves are not serialized — bead nq3ed.)
-            result, propagation_error, applied, clear_changed_siblings = (
+            result, propagation_error, applied, clear_changed_siblings, cleared_names = (
                 await _apply_enforced_global_save(
                     client, account_id, data, data.get("group_settings") or [],
                     before_groups, settings_for_apply,
@@ -1858,10 +1924,11 @@ async def update_m3u_group_settings(
                         action_type="update",
                         entity_id=account_id,
                         entity_name=account_name,
+                        # Names, not ID numbers (78qyx); after_value keeps the IDs.
                         description=(
-                            "Partial channel-profile CLEAR — cleared on account(s) "
-                            f"{clear_changed_siblings} before aborting; primary "
-                            f"{account_id} NOT cleared (re-save to complete)"
+                            "Partial channel-profile CLEAR — cleared on "
+                            f"{', '.join(cleared_names)} before aborting; "
+                            f"'{account_name}' NOT cleared (re-save to complete)"
                         ),
                         before_value={"aborted": True},
                         after_value={"cleared_siblings": clear_changed_siblings},
@@ -2182,8 +2249,7 @@ async def toggle_group_auto_sync(
                 status_code=404,
                 detail=(
                     f"channel_group_id {channel_group_id} has no "
-                    f"group settings on M3U account {account_id} "
-                    f"('{account_name}')"
+                    f"group settings on M3U account '{account_name}'"
                 ),
             )
 

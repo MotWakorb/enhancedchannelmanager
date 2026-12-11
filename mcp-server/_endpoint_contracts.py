@@ -796,10 +796,10 @@ ENDPOINTS: dict[str, Endpoint] = {
         name="m3u_create_account",
         method="POST",
         path="/api/m3u/accounts",
-        # Backend body is ``request: Request`` (raw) — forwarded to Dispatcharr.
+        # Backend body is ``M3UAccountBody`` (routers/m3u.py, enhancedchannelmanager-j0be1):
+        # typed, all fields optional, unknown fields forwarded to Dispatcharr.
         # enhancedchannelmanager-yd6qh: expanded to the full field set Dispatcharr's
-        # M3UAccount accepts (frontend/src/types/index.ts M3UAccountCreateRequest is
-        # the authoritative source since the backend body has no Pydantic model).
+        # M3UAccount accepts (frontend/src/types/index.ts M3UAccountCreateRequest).
         # ``server_type``/``url`` are kept for backward compatibility with existing
         # callers (server_type is a legacy alias the tool maps onto account_type);
         # ``account_type`` ("STD"/"XC") is the real Dispatcharr field.
@@ -815,7 +815,7 @@ ENDPOINTS: dict[str, Endpoint] = {
         name="m3u_update_account",
         method="PATCH",
         path="/api/m3u/accounts/{account_id}",
-        # Backend body is ``request: Request`` (raw) — forwarded to Dispatcharr.
+        # Backend body is ``M3UAccountBody`` (see m3u_create_account).
         request_fields=frozenset({"name", "url", "server_url", "is_active"}),
     ),
     "m3u_delete_account": Endpoint(
