@@ -11,7 +11,7 @@ import time
 from typing import Optional
 
 import httpx
-from fastapi import APIRouter, HTTPException, Request, UploadFile, File
+from fastapi import APIRouter, HTTPException, UploadFile, File
 from pydantic import BaseModel, ConfigDict
 
 from auth import RequireAdminIfEnabled
@@ -98,6 +98,56 @@ class M3UProfileBody(_DispatcharrPassThroughBody):
 class ServerGroupBody(_DispatcharrPassThroughBody):
     name: str | None = None
     account_ids: list[int] | None = None
+
+
+class M3UAccountBody(_DispatcharrPassThroughBody):
+    """Account create, PUT and PATCH body (enhancedchannelmanager-j0be1).
+
+    The fields are those the frontend (M3UAccountModal, the M3U Manager
+    toggle) and the MCP account tools send; ``url`` and ``server_type`` are
+    the MCP tools' legacy names (``url`` is promoted to ``server_url`` on
+    create).
+    """
+
+    name: str | None = None
+    url: str | None = None
+    server_type: str | None = None
+    server_url: str | None = None
+    account_type: str | None = None
+    file_path: str | None = None
+    server_group: int | None = None
+    max_streams: int | None = None
+    is_active: bool | None = None
+    refresh_interval: int | None = None
+    username: str | None = None
+    password: str | None = None
+    stale_stream_days: int | None = None
+    enable_vod: bool | None = None
+    auto_enable_new_groups_live: bool | None = None
+    auto_enable_new_groups_vod: bool | None = None
+    auto_enable_new_groups_series: bool | None = None
+
+
+class M3UGroupSettingsRow(_DispatcharrPassThroughBody):
+    """One group-settings row (enhancedchannelmanager-j0be1).
+
+    ``auto_sync_channel_start``/``_end`` take an int or a float and keep
+    whichever was sent: Dispatcharr stores them as floats (``101.0``) and the
+    callers echo that back. ``custom_properties.channel_profile_ids`` keeps
+    its own check in the route, which coerces legacy numeric strings.
+    """
+
+    id: int | None = None
+    channel_group: int | None = None
+    enabled: bool | None = None
+    auto_channel_sync: bool | None = None
+    auto_sync_channel_start: int | float | None = None
+    auto_sync_channel_end: int | float | None = None
+    custom_properties: dict | None = None
+
+
+class M3UGroupSettingsBody(_DispatcharrPassThroughBody):
+    group_settings: list[M3UGroupSettingsRow] | None = None
 
 
 # Polling configuration for manual refresh endpoints. The completion rule and
@@ -660,13 +710,13 @@ async def get_m3u_stream_metadata(account_id: int):
 
 
 @router.post("/accounts")
-async def create_m3u_account(request: Request, _admin=RequireAdminIfEnabled):
+async def create_m3u_account(body: M3UAccountBody, _admin=RequireAdminIfEnabled):
     """Create a new M3U account."""
     logger.debug("[M3U] POST /api/m3u/accounts")
     client = get_client()
     start = time.time()
     try:
-        data = await request.json()
+        data = body.forwarded()
         # Normalize: callers (including MCP) may send `url`; Dispatcharr
         # expects `server_url`.  Promote `url` → `server_url` when only
         # `url` is supplied so the round-trip works for standard accounts
@@ -777,14 +827,14 @@ async def upload_m3u_file(
 
 
 @router.put("/accounts/{account_id}")
-async def update_m3u_account(account_id: int, request: Request, _admin=RequireAdminIfEnabled):
+async def update_m3u_account(account_id: int, body: M3UAccountBody, _admin=RequireAdminIfEnabled):
     """Update an M3U account (full update)."""
     logger.debug("[M3U] PUT /api/m3u/accounts/%s", account_id)
     client = get_client()
     start = time.time()
     try:
         before_account = await client.get_m3u_account(account_id)
-        data = await request.json()
+        data = body.forwarded()
         if data.get("server_url"):
             validate_url_scheme(data["server_url"], "server URL")
         result = await client.update_m3u_account(account_id, data)
@@ -819,14 +869,14 @@ async def update_m3u_account(account_id: int, request: Request, _admin=RequireAd
 
 
 @router.patch("/accounts/{account_id}")
-async def patch_m3u_account(account_id: int, request: Request, _admin=RequireAdminIfEnabled):
+async def patch_m3u_account(account_id: int, body: M3UAccountBody, _admin=RequireAdminIfEnabled):
     """Partially update an M3U account (e.g., toggle is_active)."""
     logger.debug("[M3U] PATCH /api/m3u/accounts/%s", account_id)
     client = get_client()
     try:
         start = time.time()
         before_account = await client.get_m3u_account(account_id)
-        data = await request.json()
+        data = body.forwarded()
         if data.get("server_url"):
             validate_url_scheme(data["server_url"], "server URL")
         result = await client.patch_m3u_account(account_id, data)
@@ -1714,7 +1764,7 @@ def _primary_clear_rejected_response(
 
 @router.patch("/accounts/{account_id}/group-settings")
 async def update_m3u_group_settings(
-    account_id: int, request: Request, _admin=RequireAdminIfEnabled,
+    account_id: int, body: M3UGroupSettingsBody, _admin=RequireAdminIfEnabled,
 ):
     """Update group settings for an M3U account."""
     logger.debug("[M3U] PATCH /api/m3u/accounts/%s/group-settings", account_id)
@@ -1743,7 +1793,7 @@ async def update_m3u_group_settings(
         channel_groups = await client.get_channel_groups()
         group_name_map = {g["id"]: g["name"] for g in channel_groups}
 
-        data = await request.json()
+        data = body.forwarded()
         # Dispatcharr's group-settings upsert is full-row: complete every
         # (possibly partial) incoming row from the group's current stored
         # state before forwarding, so omitted fields are never reset
