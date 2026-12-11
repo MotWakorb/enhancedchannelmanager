@@ -11,7 +11,7 @@ import stat
 from pathlib import Path, PurePosixPath
 
 ROOT = Path(__file__).resolve().parents[1]
-MANIFEST_SHA256 = "aa6b9c0a0c0a445f9afbdec9f8e14216fb9bbf3a9285f6ea187b87ec62c10f14"
+MANIFEST_SHA256 = "81458924a6b696cf765052a9ad5694449fbd4a50f62b3a9b57154e6073bbb07f"
 IGNORED_DIRECTORIES = frozenset(
     {
         "node_modules",
@@ -243,6 +243,9 @@ def verify(root: Path, manifest: dict) -> dict:
         "gosu_go_1_26_12_update": manifest.get("gosu_go_1_26_12_update"),
         "m3u_upstream_errors_update": manifest.get("m3u_upstream_errors_update"),
         "su_exec_update": manifest.get("su_exec_update"),
+        "debug_bundle_expiry_test_update": manifest.get(
+            "debug_bundle_expiry_test_update"
+        ),
         "test_guards_buildkit_pin_update": manifest.get(
             "test_guards_buildkit_pin_update"
         ),
