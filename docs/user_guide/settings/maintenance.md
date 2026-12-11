@@ -73,6 +73,17 @@ for at most **30 seconds**; after that it waits or defers. A skipped result does
 not change previous stream health or add a failure strike. Click the skipped
 count in probe history to inspect the specific reason.
 
+If Dispatcharr's live status page (`/proxy/ts/status`) turns ECM away in a way
+waiting cannot fix (it redirects to a login page, or answers 401, 403 or 404),
+the probe run stops at the first refusal instead of waiting out each stream. It
+is reported as **failed**, every stream it did not probe is skipped with one
+reason naming the cause, and the counts cover every stream in the run. The
+usual cause is an authentication proxy in front of Dispatcharr: allow
+`/proxy/ts/status` for ECM, or point ECM at Dispatcharr's internal address.
+The same cause also pauses live stats, raises one notification until the page
+is readable again, and shows up in **Test Connection** on the Dispatcharr
+connection settings.
+
 These checks are **best effort**, not a viewer reservation: a viewer starting
 after the check can compete with a probe for the last connection. See the
 [capacity contract](../../probe-capacity.md) for profile rules and limitations.

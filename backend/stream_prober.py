@@ -21,6 +21,7 @@ import re
 
 import journal
 import journal_residue
+from dispatcharr_client import classify_live_status_failure
 from log_utils import redact_exception, redact_exception_text, stored_exception_text
 import safe_regex
 
@@ -198,20 +199,62 @@ class ProbeScopeError(ValueError):
     """
 
 
+class ProbeRunStopped(RuntimeError):
+    """A probe run stopped early on a cause that affects every stream.
+
+    The message is fixed text (``PROBE_LIVE_STATUS_STOPPED_PREFIX`` plus a
+    ``dispatcharr_client.LIVE_STATUS_DETAILS`` entry), so a failed run stores it.
+    """
+
+
 def _stored_probe_failure(error: BaseException) -> str:
     """The text a failed probe run stores in its history and result."""
     if isinstance(error, ProbeScopeError):
         return str(error)  # stored-exception-text: ProbeScopeError is fixed text plus the operator's own group name
+    if isinstance(error, ProbeRunStopped):
+        return str(error)  # stored-exception-text: ProbeRunStopped is fixed text
     return stored_exception_text(error)
+
+
+# Leads the one reason a run gives every stream it did not probe after
+# Dispatcharr's live status page turned ECM away (enhancedchannelmanager-f2pw9).
+PROBE_LIVE_STATUS_STOPPED_PREFIX = "Stream probing stopped: "
+
+
+def probe_run_summary(total: int, ok: int, failed: int, skipped: int) -> str:
+    """Counts for a probe run that always add up to ``total``.
+
+    Streams the run never reached (it was cancelled or stopped before starting
+    them) are named as "not started" instead of silently dropping out.
+
+    Args:
+        total: Streams the run was asked to probe.
+        ok: Streams probed successfully.
+        failed: Streams probed and failed.
+        skipped: Streams skipped without a measurement.
+
+    Returns:
+        ``"<total> stream(s): <ok> ok, <failed> failed, <skipped> skipped"``,
+        plus ``", <n> not started"`` when the counts fall short of ``total``.
+    """
+    summary = f"{total} stream(s): {ok} ok, {failed} failed, {skipped} skipped"
+    not_started = total - ok - failed - skipped
+    if not_started > 0:
+        summary += f", {not_started} not started"
+    return summary
 
 
 class ProbeCapacityError(RuntimeError):
     """Admission refused; messages are fixed text, not upstream diagnostics."""
 
     def __init__(self, message: str, *, retryable: bool = False, provider_scoped: bool = False,
-                 wait_expired: bool = False, pacing: bool = False):
+                 wait_expired: bool = False, pacing: bool = False,
+                 live_status_blocked: bool = False):
         super().__init__(message)
         self.retryable = retryable
+        # Dispatcharr's live status page turned ECM away in a way retrying
+        # cannot fix (redirect to a login page, 401, 403, 404). Never retryable.
+        self.live_status_blocked = live_status_blocked
         # The provider account itself is busy (connections held by others,
         # rate-limit backoff, ramp), not an ECM-local limit or a failed read.
         self.provider_scoped = provider_scoped
@@ -1023,6 +1066,11 @@ class StreamProber:
         self._probe_failed_streams = []   # List of {id, name, url, error} for failed probes
         self._probe_skipped_streams = []  # List of {id, name, url, reason} for skipped probes (e.g., M3U at max connections)
         self._probe_progress_skipped_count = 0
+        # Set when a run stops early because the live status page is blocked:
+        # the one reason every remaining stream is skipped with.
+        self._probe_live_status_stop: str | None = None
+        # The stored error of the last failed run, for its notification.
+        self._probe_run_error: str | None = None
         self._probe_black_screen_streams = []  # List of {id, name, url} for black screen probes
         self._probe_progress_black_screen_count = 0
         self._probe_low_fps_streams = []  # List of {id, name, url} for low FPS probes
@@ -1399,6 +1447,48 @@ class StreamProber:
                                            "total": self._probe_progress_total, "skipped": self._probe_progress_skipped_count}},
                 )
                 residue_reported = True
+                return
+
+            if self._probe_progress_status == "failed":
+                # A run that did not finish says why, with counts that add up,
+                # instead of reading "complete" (enhancedchannelmanager-f2pw9).
+                summary = probe_run_summary(
+                    self._probe_progress_total, self._probe_progress_success_count,
+                    self._probe_progress_failed_count, self._probe_progress_skipped_count,
+                )
+                failed_type, failed_message = journal_residue.amend_alert_by(
+                    journal_unwritten, "error",
+                    f"{self._probe_run_error or 'Stream probe failed.'} ({summary})",
+                )
+                await self._notification_update_callback(
+                    notification_id=self._probe_notification_id,
+                    notification_type=failed_type,
+                    message=failed_message,
+                    metadata={"progress": {"status": "failed", "current": self._probe_progress_current,
+                                           "total": self._probe_progress_total,
+                                           "success": self._probe_progress_success_count,
+                                           "failed": self._probe_progress_failed_count,
+                                           "skipped": self._probe_progress_skipped_count}},
+                )
+                if not send_alerts:
+                    residue_reported = True
+                    return
+                try:
+                    from alert_methods import send_alert
+                    await send_alert(
+                        title="Stream Probe", message=failed_message, notification_type=failed_type,
+                        source="stream_probe", alert_category="probe_failures",
+                        metadata={"streams_scheduled": self._probe_progress_total,
+                                  "streams_ok": self._probe_progress_success_count,
+                                  "streams_failed": self._probe_progress_failed_count,
+                                  "streams_skipped": self._probe_progress_skipped_count,
+                                  "failed_count": self._probe_progress_failed_count},
+                    )
+                    residue_reported = True
+                except Exception as alert_err:
+                    logger.error("[STREAM-PROBE] Failed to dispatch probe alert: %s",
+                                 redact_exception_text(alert_err))
+                    await raise_residue_once()
                 return
 
             # Determine notification type based on results
@@ -2046,10 +2136,13 @@ class StreamProber:
                     logger.warning("[STREAM-PROBE] Stream %s: %s (%s)", stream_id, reason, type(exc).__name__)
                     # Capacity is not a measurement of stream health. Preserve
                     # previous successful stats and let batch callers count skips.
-                    return {"stream_id": stream_id, "stream_name": name,
-                            "probe_status": "skipped", "error_message": reason,
-                            "deferred_reason": reason,
-                            "capacity_wait_expired": getattr(exc, "wait_expired", False)}
+                    skipped = {"stream_id": stream_id, "stream_name": name,
+                               "probe_status": "skipped", "error_message": reason,
+                               "deferred_reason": reason,
+                               "capacity_wait_expired": getattr(exc, "wait_expired", False)}
+                    if getattr(exc, "live_status_blocked", False):
+                        skipped["live_status_blocked"] = True
+                    return skipped
             # A control-plane callback can request cancellation without another
             # await before this point. Do not schedule media with a pending
             # cancellation: creating its child first could race that cancellation.
@@ -2245,8 +2338,13 @@ class StreamProber:
         with the same profile attribution. Failed reads never refresh the age.
         """
         unavailable = "Probe skipped: live status unavailable or stale; capacity cannot be verified"
+        blocked = None
         try:
-            status = await asyncio.wait_for(self.client.get_channel_stats(), timeout=10)
+            try:
+                status = await asyncio.wait_for(self.client.get_channel_stats(), timeout=10)
+            except Exception as exc:
+                blocked = classify_live_status_failure(exc)
+                raise
             if not isinstance(status, dict) or not isinstance(status.get("channels"), list):
                 raise ProbeCapacityError(unavailable)
             channels = status["channels"]
@@ -2259,6 +2357,13 @@ class StreamProber:
                     raise ProbeCapacityError(unavailable)
                 counts[pid] = counts.get(pid, 0) + 1
         except Exception:
+            if blocked is not None:
+                # Waiting cannot clear a login redirect or a refusal, and a
+                # snapshot cannot stand in for a page ECM may no longer read.
+                logger.error("[STREAM-PROBE] Live status page blocked (HTTP %s, %s); capacity cannot be verified",
+                             blocked.status_code, blocked.kind)
+                raise ProbeCapacityError(PROBE_LIVE_STATUS_STOPPED_PREFIX + blocked.detail,
+                                         live_status_blocked=True) from None
             snapshot = self._probe_status_snapshot
             if (snapshot is None or self._capacity_now() - snapshot[0] > 30
                     or snapshot[2] != profile_map):
@@ -5046,6 +5151,8 @@ class StreamProber:
         self._probe_low_bitrate_streams = []
         self._probe_progress_low_bitrate_count = 0
         self._probe_journal_unwritten = 0
+        self._probe_live_status_stop = None
+        self._probe_run_error = None
         self._account_ramp_state = {}  # Fresh ramp state for each probe run
 
         active_tasks = {}  # Retained until provider cleanup has been awaited.
@@ -5216,6 +5323,7 @@ class StreamProber:
                         saturated_accounts.add(m3u_account_id)
                     probe_status = result.get("probe_status", "failed")
                     error_message = result.get("error_message", "")
+                    self._note_live_status_stop(result)
                     stream_info = {"id": stream_id, "name": stream_name, "url": stream_url}
                     if probe_status == "skipped":
                         stream_info["reason"] = error_message
@@ -5262,6 +5370,13 @@ class StreamProber:
                     if self._probe_progress_status == "paused":
                         self._probe_progress_status = "probing"
 
+                    # Live status is blocked: no stream left can be admitted,
+                    # so none waits. Each is skipped with the one reason.
+                    if self._probe_live_status_stop is not None and pending_streams:
+                        probed_count += self._skip_unstarted_streams(pending_streams)
+                        self._probe_progress_current = probed_count
+                        pending_streams.clear()
+
                     # Start probes up to the per-account and overall bounds
                     # (GH #1074): every started stream sits in admission,
                     # polling Dispatcharr until it is admitted, so the bound
@@ -5281,7 +5396,8 @@ class StreamProber:
                         len(pending_by_account.keys() | active_per_account.keys()),
                     )
                     streams_started_this_round = []
-                    while len(active_tasks) < PROBE_MAX_IN_FLIGHT and not self._probe_cancelled:
+                    while (len(active_tasks) < PROBE_MAX_IN_FLIGHT and not self._probe_cancelled
+                           and self._probe_live_status_stop is None):
                         # Least-busy account first, then channel order, like
                         # the FIFO gate: accounts progress side by side.
                         candidates = [
@@ -5404,6 +5520,9 @@ class StreamProber:
                 await self._finalize_probe_notification(send_alerts=completion_send_alerts)
                 return {"status": "cancelled", "probed": probed_count, "reordered_channels": 0}
 
+            if self._probe_live_status_stop is not None:
+                raise ProbeRunStopped(self._probe_live_status_stop)
+
             logger.info("[STREAM-PROBE] Completed probing %s streams", probed_count)
             logger.info("[STREAM-PROBE] Final counts: success=%s, "
                        "failed=%s, skipped=%s",
@@ -5459,6 +5578,7 @@ class StreamProber:
             # Save failed run to history: the safe mapping, not ``str(e)``
             # (f88y3.14); the scrubbed chain is in the log line above.
             stored = _stored_probe_failure(e)
+            self._probe_run_error = stored
             self._save_probe_history(start_time, probed_count, error=stored)
 
             # Finalize notification with error status
@@ -5540,6 +5660,8 @@ class StreamProber:
         self._probe_low_bitrate_streams = []
         self._probe_progress_low_bitrate_count = 0
         self._probe_journal_unwritten = 0
+        self._probe_live_status_stop = None
+        self._probe_run_error = None
         self._account_ramp_state = {}
 
         probed_count = 0
@@ -5575,6 +5697,8 @@ class StreamProber:
             # in this run: the rest of their streams defer at the first provider
             # refusal, so they cannot hold overall slots window after window.
             saturated_accounts: set = set()
+            # Streams _probe_one finished, so a stopped run can skip the rest.
+            finished: set[int] = set()
 
             async def _probe_one(stream: dict):
                 nonlocal probed_count
@@ -5592,7 +5716,9 @@ class StreamProber:
                         saturated_accounts.add(account_id)
                     probe_status = result.get("probe_status", "failed")
                     error_message = result.get("error_message", "")
+                    self._note_live_status_stop(result)
                     stream_info = {"id": stream_id, "name": stream_name, "url": stream_url}
+                    finished.add(id(stream))
                     async with results_lock:
                         if probe_status == "success":
                             self._probe_progress_success_count += 1
@@ -5630,11 +5756,19 @@ class StreamProber:
                         streams_to_probe, _probe_one,
                         account_of=lambda stream: stream.get("m3u_account"),
                         per_account=workers, total=PROBE_MAX_IN_FLIGHT, widen_last=True,
-                        stop=lambda: self._probe_cancelled, track=True,
+                        stop=lambda: self._probe_cancelled or self._probe_live_status_stop is not None,
+                        track=True,
                     )
                 except asyncio.CancelledError:
                     if not self._probe_cancelled or asyncio.current_task().cancelling():
                         raise
+
+            if self._probe_live_status_stop is not None and not self._probe_cancelled:
+                probed_count += self._skip_unstarted_streams(
+                    [s for s in streams_to_probe if id(s) not in finished]
+                )
+                self._probe_progress_current = probed_count
+                raise ProbeRunStopped(self._probe_live_status_stop)
 
             self._probe_progress_status = self._probe_terminal_status()
             self._probe_progress_current_stream = ""
@@ -5687,6 +5821,7 @@ class StreamProber:
             self._probe_progress_status = self._probe_terminal_status(failed=True)
             self._probe_progress_current_stream = ""
             stored = _stored_probe_failure(e)
+            self._probe_run_error = stored
             self._save_probe_history(start_time, probed_count, error=stored)
             await self._finalize_probe_notification()
             return {"status": self._probe_progress_status, "error": stored, "probed": probed_count}
@@ -5741,6 +5876,28 @@ class StreamProber:
             "hosts": held_accounts,
             "max_backoff_remaining": round(max_hold, 1) if max_hold > 0 else 0,
         }
+
+    def _note_live_status_stop(self, result: dict) -> None:
+        """Stop the current run at the first stream refused by a blocked live status page."""
+        if result.get("live_status_blocked") and self._probe_live_status_stop is None:
+            self._probe_live_status_stop = result.get("error_message") or PROBE_LIVE_STATUS_STOPPED_PREFIX
+            logger.error("[STREAM-PROBE] Stopping the probe run: %s", self._probe_live_status_stop)
+
+    def _skip_unstarted_streams(self, streams: list) -> int:
+        """Record streams a stopped run never started as skipped, with the stop reason.
+
+        Returns:
+            How many streams were recorded.
+        """
+        reason = self._probe_live_status_stop or ""
+        for stream in streams:
+            stream_id = stream["id"]
+            self._probe_skipped_streams.append({
+                "id": stream_id, "name": stream.get("name", f"Stream {stream_id}"),
+                "url": stream.get("url", ""), "reason": reason,
+            })
+        self._probe_progress_skipped_count += len(streams)
+        return len(streams)
 
     def _failure_breakdown(self) -> list:
         """Group the last run's failures by cause, most common first.

@@ -285,25 +285,38 @@ class StreamProbeTask(TaskScheduler):
             # Wait for the task to complete (in case of cancellation, this ensures cleanup)
             probe_result = await probe_task
 
-            if probe_result and probe_result.get("status") == "failed":
-                error = probe_result.get("error", "Unknown probe failure")
-                self._set_progress(status="failed", current_item="")
-                return TaskResult(
-                    success=False,
-                    message=f"Stream probe failed: {error}",
-                    error=error,
-                    started_at=started_at,
-                    completed_at=datetime.utcnow(),
-                    details=self._refresh_note(),
-                )
+            from stream_prober import probe_run_summary
 
             # Get final results from prober
             success_count = self._prober._probe_progress_success_count
             failed_count = self._prober._probe_progress_failed_count
             skipped_count = self._prober._probe_progress_skipped_count
             total = self._prober._probe_progress_total
+            # Accounts for every scheduled stream, including any never started.
+            summary = probe_run_summary(total, success_count, failed_count, skipped_count)
+            run_status = probe_result.get("status") if isinstance(probe_result, dict) else None
 
-            if probe_result and probe_result.get("status") == "deferred" and not self._cancel_requested:
+            if run_status == "failed":
+                error = probe_result.get("error", "Unknown probe failure")
+                self._set_progress(status="failed", current_item="")
+                return TaskResult(
+                    success=False,
+                    message=f"Stream probe failed: {error} ({summary})",
+                    error=error,
+                    started_at=started_at,
+                    completed_at=datetime.utcnow(),
+                    total_items=total,
+                    success_count=success_count,
+                    failed_count=failed_count,
+                    skipped_count=skipped_count,
+                    details=self._refresh_note(),
+                )
+
+            # A cancel from the probe page stops the prober without going
+            # through this task, so the run's own status decides too.
+            cancelled = self._cancel_requested or run_status == "cancelled"
+
+            if run_status == "deferred" and not cancelled:
                 from stream_prober import PROBE_DEFERRED_REASON
 
                 self._set_progress(status="deferred", current_item="", skipped_count=skipped_count)
@@ -319,7 +332,7 @@ class StreamProbeTask(TaskScheduler):
                 success_count=success_count,
                 failed_count=failed_count,
                 skipped_count=skipped_count,
-                status="completed" if not self._cancel_requested else "cancelled",
+                status="completed" if not cancelled else "cancelled",
                 current_item="",
             )
 
@@ -362,10 +375,10 @@ class StreamProbeTask(TaskScheduler):
                 else ""
             )
 
-            if self._cancel_requested:
+            if cancelled:
                 return TaskResult(
                     success=False,
-                    message="Stream probe cancelled",
+                    message=f"Stream probe cancelled: {summary}",
                     error="CANCELLED",
                     started_at=started_at,
                     completed_at=datetime.utcnow(),
@@ -397,7 +410,7 @@ class StreamProbeTask(TaskScheduler):
             return TaskResult(
                 success=True,
                 message=(
-                    f"Probed {total} stream(s): {success_count} ok, {failed_count} failed, {skipped_count} skipped"
+                    f"Probed {summary}"
                     + (
                         f" ({black_screen} black screen, {low_fps} low FPS)"
                         if (black_screen or low_fps)

@@ -6,8 +6,10 @@ import math
 import re
 import secrets
 import time
+from dataclasses import dataclass
 from datetime import timezone
 from email.utils import parsedate_to_datetime
+from urllib.parse import urlsplit
 import anyio
 import httpx
 import logging
@@ -487,6 +489,108 @@ def upstream_http_exception(exc: Exception):
     # detail. The point of the bead is "stop masking the actionable 4xx detail
     # as 500", not to perfectly mirror every upstream status code.
     return HTTPException(status_code=400, detail=detail)
+
+
+# Dispatcharr's live status page: active channels and their provider profiles.
+# Probe admission, live stats, bandwidth and watch history all read it.
+LIVE_STATUS_PATH = "/proxy/ts/status"
+
+# Path segments that mark a redirect target as a sign-in page. Compared against
+# whole segments of the Location path, never the host or query, so the target
+# is only inspected, not repeated.
+_LOGIN_PATH_SEGMENTS = frozenset({
+    "auth", "authenticate", "authorize", "login", "signin", "sign-in", "sign_in",
+    "sso", "oauth", "oauth2", "oidc", "saml", "outpost.goauthentik.io",
+})
+
+_LIVE_STATUS_FIX = (
+    f"If an authentication proxy sits in front of Dispatcharr, allow {LIVE_STATUS_PATH} "
+    "for ECM or point ECM at Dispatcharr's internal address."
+)
+LIVE_STATUS_DETAILS = {
+    "login_redirect": (
+        f"Dispatcharr's live status page ({LIVE_STATUS_PATH}) redirected ECM to a login "
+        f"page. {_LIVE_STATUS_FIX}"
+    ),
+    "redirect": (
+        f"Dispatcharr's live status page ({LIVE_STATUS_PATH}) redirected ECM to a "
+        "different address. Check that ECM's Dispatcharr URL points at Dispatcharr "
+        f"itself. {_LIVE_STATUS_FIX}"
+    ),
+    "unauthorized": (
+        f"Dispatcharr's live status page ({LIVE_STATUS_PATH}) rejected ECM's login "
+        "(HTTP 401). Check the Dispatcharr connection settings. "
+        f"{_LIVE_STATUS_FIX}"
+    ),
+    "forbidden": (
+        f"Dispatcharr's live status page ({LIVE_STATUS_PATH}) refused ECM's access "
+        "(HTTP 403). Check that the Dispatcharr account ECM uses may view live "
+        f"status. {_LIVE_STATUS_FIX}"
+    ),
+    "not_found": (
+        f"Dispatcharr has no live status page at {LIVE_STATUS_PATH} (HTTP 404). Check "
+        "that ECM's Dispatcharr URL points at Dispatcharr itself, with no extra path."
+    ),
+}
+
+
+@dataclass(frozen=True)
+class LiveStatusBlocked:
+    """A live status read failure that will repeat until someone changes a setting.
+
+    Attributes:
+        kind: One of the ``LIVE_STATUS_DETAILS`` keys.
+        status_code: The HTTP status Dispatcharr (or a proxy in front of it) sent.
+        detail: Operator-readable cause and fix. Fixed text: it never carries the
+            redirect target, a token or any part of the upstream body.
+    """
+
+    kind: str
+    status_code: int
+    detail: str
+
+
+def classify_live_status_failure(exc: Exception) -> Optional[LiveStatusBlocked]:
+    """Sort a failed live status read into permanent or transient.
+
+    Permanent (a :class:`LiveStatusBlocked`): a redirect (3xx), 401, 403 or 404.
+    The client does not follow redirects, and Dispatcharr's own API never
+    redirects this page, so a 3xx is a proxy or gateway in front of it, most
+    often a login page. Retrying cannot clear any of these.
+
+    Transient (``None``): timeouts, connection errors, 5xx, 429 and anything
+    that carries no HTTP status. Callers keep their bounded retry for these.
+
+    Uses the same status extraction as :func:`upstream_http_exception`.
+
+    Args:
+        exc: What ``get_channel_stats`` raised.
+
+    Returns:
+        The permanent cause, or ``None`` for a transient failure.
+    """
+    status_code, _ = _upstream_status_and_body(exc)
+    if status_code is None:
+        return None
+    if 300 <= status_code < 400:
+        kind = "redirect"
+        response = getattr(exc, "response", None)
+        location = response.headers.get("location", "") if response is not None else ""
+        try:
+            segments = {s.lower() for s in urlsplit(location).path.split("/") if s}
+        except ValueError:
+            segments = set()
+        if segments & _LOGIN_PATH_SEGMENTS:
+            kind = "login_redirect"
+    elif status_code == 401:
+        kind = "unauthorized"
+    elif status_code == 403:
+        kind = "forbidden"
+    elif status_code == 404:
+        kind = "not_found"
+    else:
+        return None
+    return LiveStatusBlocked(kind=kind, status_code=status_code, detail=LIVE_STATUS_DETAILS[kind])
 
 # Process-local random key used by ``_settings_hash`` (see below). Generated
 # once per Python process; same Python process always produces the same hash
@@ -3008,12 +3112,23 @@ class DispatcharrClient:
             if not (isinstance(spec, dict) and spec.get("readOnly") is True)
         }
 
-    async def get_channel_stats(self) -> dict:
+    async def get_channel_stats(
+        self, *, timeout: Optional[float] = None, retry_on_401: bool = True,
+    ) -> dict:
         """Get status of all active channels.
 
         Returns summary including active channels, client counts, bitrates, etc.
+        A failure is sorted by :func:`classify_live_status_failure`.
+
+        Args:
+            timeout: Transport timeout in seconds; None inherits the client's.
+            retry_on_401: Passed to :meth:`_request`. The connection test turns
+                it off so a refused page cannot spend a login.
         """
-        response = await self._request("GET", "/proxy/ts/status")
+        kwargs = {} if timeout is None else {"timeout": timeout}
+        response = await self._request(
+            "GET", LIVE_STATUS_PATH, retry_on_401=retry_on_401, **kwargs,
+        )
         response.raise_for_status()
         return response.json()
 
