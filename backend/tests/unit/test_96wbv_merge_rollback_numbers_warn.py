@@ -431,21 +431,72 @@ class TestCollisionLookupIsLinear:
         assert checked is True
         assert collisions == _naive_collisions(channels, restored, deleted)
 
-    @pytest.mark.asyncio
-    async def test_ten_thousand_channels_and_a_thousand_restores_is_fast(self):
-        import time
+    @staticmethod
+    async def _traced_collisions(channel_count, restore_count):
+        """Run the check and count the Python work it did.
 
-        channels = [{"id": i, "name": f"c{i}", "channel_number": i} for i in range(10_000)]
-        restored = {i: (f"c{i}", 10_000 - i) for i in range(1, 1_001)}
+        The count is every function call and executed line in the two modules
+        that hold the check (the engine and ``channel_number_apply``), so it
+        is the same on a fast laptop and a loaded CI runner. A wall-clock
+        bound here failed on a shared runner (0.899s against 0.5s) while the
+        code was unchanged; the work done does not vary with the machine.
+        """
+        import sys
+
+        import channel_number_apply
+        import channel_pipeline_engine
+
+        counted = {channel_pipeline_engine.__file__, channel_number_apply.__file__}
+        events = 0
+
+        def local(frame, event, arg):
+            nonlocal events
+            events += 1
+            return local
+
+        def glob(frame, event, arg):
+            nonlocal events
+            if frame.f_code.co_filename in counted:
+                events += 1
+                return local
+            return None
+
+        channels = [
+            {"id": i, "name": f"c{i}", "channel_number": i} for i in range(channel_count)
+        ]
+        restored = {
+            i: (f"c{i}", channel_count - i) for i in range(1, restore_count + 1)
+        }
         engine = ChannelPipelineEngine(_Listing(channels))
 
-        started = time.perf_counter()
-        checked, collisions = await engine._number_collisions(restored, set())
-        elapsed = time.perf_counter() - started
+        previous = sys.gettrace()
+        sys.settrace(glob)
+        try:
+            checked, collisions = await engine._number_collisions(restored, set())
+        finally:
+            sys.settrace(previous)
+        return events, checked, collisions
 
+    @pytest.mark.asyncio
+    async def test_ten_thousand_channels_and_a_thousand_restores_is_linear(self):
+        """The work for 10x the channels and 10x the restores is about 10x,
+        not 100x. A pairwise scan of restores against channels does the
+        latter, so this fails on it; a stopwatch bound could not tell a
+        slow runner from a slow algorithm."""
+        small_events, small_checked, small_collisions = await self._traced_collisions(1_000, 100)
+        big_events, checked, collisions = await self._traced_collisions(10_000, 1_000)
+
+        assert small_checked is True
+        assert len(small_collisions) == 100
         assert checked is True
         assert len(collisions) == 1_000
-        assert elapsed < 0.5, elapsed
+        # Both inputs grew 10x. Linear work grows about 10x (a little less,
+        # since per-call overhead is fixed); a quadratic scan grows about 100x.
+        growth = big_events / small_events
+        assert growth < 15, (small_events, big_events, growth)
+        # And the work is a small constant per channel or restore, not a
+        # scan of one against the other (a pairwise scan is 10 million steps).
+        assert big_events < 100 * (10_000 + 1_000), big_events
 
 
 class TestCollisionEdgeCases:
