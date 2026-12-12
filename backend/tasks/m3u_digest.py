@@ -15,6 +15,7 @@ from sqlalchemy.orm import Session
 
 import safe_regex
 from database import get_session
+from dispatcharr_client import get_client
 from discord_markdown import no_mentions
 from log_utils import redact_exception, stored_exception_text
 from models import M3UChangeLog, M3UDigestSettings
@@ -557,8 +558,10 @@ class M3UDigestTask(TaskScheduler):
             # The builder owns its own DB session (do NOT share a SQLAlchemy
             # Session across threads) and returns rendered, ready-to-deliver
             # content — or an early_result to short-circuit.
+            account_names = await self._fetch_account_names()
             payload: _DigestPayload = await run_in_threadpool(
-                self._build_digest_payload, force, m3u_account_id, started_at
+                self._build_digest_payload, force, m3u_account_id, started_at,
+                account_names=account_names,
             )
 
             if payload.early_result is not None:
@@ -672,11 +675,34 @@ class M3UDigestTask(TaskScheduler):
                 completed_at=datetime.utcnow(),
             )
 
+    async def _fetch_account_names(self) -> Optional[Dict[int, Optional[str]]]:
+        """M3U account id -> name, for the digest's section headings.
+
+        The digest names each account rather than showing its ID number
+        (enhancedchannelmanager-ly1ns). Best effort: when Dispatcharr can't
+        be read the digest still goes out, its headings saying the name could
+        not be read, so this returns ``None`` and logs the failure.
+        """
+        try:
+            accounts = await get_client().get_m3u_accounts()
+        except Exception as e:
+            logger.warning(
+                "[%s] Could not read M3U account names for the digest: %s",
+                self.task_id, redact_exception(e),
+            )
+            return None
+        return {
+            account["id"]: account.get("name")
+            for account in (accounts or [])
+            if isinstance(account, dict) and "id" in account
+        }
+
     def _build_digest_payload(
         self,
         force: bool,
         m3u_account_id: Optional[int],
         started_at: datetime,
+        account_names: Optional[Dict[int, Optional[str]]] = None,
     ) -> _DigestPayload:
         """
         Synchronous, loop-blocking digest build — run via ``run_in_threadpool``.
@@ -838,7 +864,7 @@ This is a test email from Enhanced Channel Manager.
                 discord_content = None
             else:
                 # Build digest content (CPU-bound string building — off-loop).
-                template = M3UDigestTemplate()
+                template = M3UDigestTemplate(account_names=account_names)
                 show_detailed = getattr(settings, 'show_detailed_list', True)
                 html_content = template.render_html(changes, since, show_detailed_list=show_detailed)
                 plain_content = template.render_plain(changes, since, show_detailed_list=show_detailed)
