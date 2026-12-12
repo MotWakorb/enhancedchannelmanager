@@ -2,7 +2,7 @@
   "name": "enhanced-channel-manager",
   "private": true,
 
-  "version": "0.18.2-0209",
+  "version": "0.18.2-0210",
   "type": "module",
   "scripts": {
     "dev": "vite",
