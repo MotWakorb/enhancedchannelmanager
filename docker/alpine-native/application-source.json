@@ -651,7 +651,7 @@
     {
       "executable": false,
       "path": "backend/channel_group_delete.py",
-      "sha256": "e44153c8a380d8c9e98e6f84a3f5594d48ccfd7a1d7d81cb51574ba59a397492",
+      "sha256": "1bb2b7c999479f888f1abe58330467f9ec6498f6b0182573052c66189290382d",
       "type": "file"
     },
     {
@@ -687,7 +687,7 @@
     {
       "executable": false,
       "path": "backend/channel_pipeline_engine.py",
-      "sha256": "1ba2dc9397493eaeca398a5fd2a1ed451e3d782b4b0c3e2b454954871001f638",
+      "sha256": "c1ebb76994d67b238e78530003fcce3efde57992c1c4cbe036106c635f52cb92",
       "type": "file"
     },
     {
@@ -699,7 +699,7 @@
     {
       "executable": false,
       "path": "backend/channel_pipeline_executor.py",
-      "sha256": "952244d8ddc2485b632d8db6746c0490e874aaea5570c27db9d6023b9ff20e4e",
+      "sha256": "64c74d7b3ff08247d1449b7a56968d9c5ebd1a9ec57e715341615f1832b5a80a",
       "type": "file"
     },
     {
@@ -1092,13 +1092,13 @@
     {
       "executable": false,
       "path": "backend/m3u_digest_template.py",
-      "sha256": "d88134bfa9c2ce0faefb55e95e9b9eef582caca2d98462651e3bd8da36356ba0",
+      "sha256": "5f408acfe006853e9a8ec5e7010c2c8e0c6044b8c9494e408cef45129f0f405b",
       "type": "file"
     },
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "a111b911d53700a2cb52bd6e37bddc6c07e8e3f61b80c9e25ba964a68d17edde",
+      "sha256": "8fd4d65ad8e0f77fe4132d17564410f3c6bf1eae2cd0c2b6d59883f662e0c06e",
       "type": "file"
     },
     {
@@ -1159,6 +1159,12 @@
       "executable": false,
       "path": "backend/observability.py",
       "sha256": "27d155e085ef67e733e4b4a4e0c95e13d889171cc20fc47c4f94da2bf27ca8a4",
+      "type": "file"
+    },
+    {
+      "executable": false,
+      "path": "backend/operator_names.py",
+      "sha256": "bd2b57182e70ff7dde85b5a3125a715fb1274d302a934e3080194ebbdbae047a",
       "type": "file"
     },
     {
@@ -1254,13 +1260,13 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "8b3f8b694fb53a2f495427d9aac9890106bbec9861e7d38cd0aec457a6934456",
+      "sha256": "0ac9790f7296b371c88efab4de3ef69f51e708f5d5f24d21fcec80ae3c030dc2",
       "type": "file"
     },
     {
       "executable": false,
       "path": "backend/routers/channel_groups.py",
-      "sha256": "b952b994700462a1154100745e2097255f044d93d6f57518eab06933b8f531a6",
+      "sha256": "f9b80c8689b5add8e3a5c6bca1b78f6e6b929e3681cc50c9d5dc05e881f9644e",
       "type": "file"
     },
     {
@@ -1272,13 +1278,13 @@
     {
       "executable": false,
       "path": "backend/routers/channel_pipeline.py",
-      "sha256": "d92d5acca37a947c35a3f7287fee4cf19da1c05f564322f640be34037a132aa1",
+      "sha256": "4cb37ab1a24e3fb5697c6c7856dcf7851f65ac48fc43d2db9d4152466867689a",
       "type": "file"
     },
     {
       "executable": false,
       "path": "backend/routers/channels.py",
-      "sha256": "f66a638a4b595348268a4f4e83d5c6b6a41a02ac84dc4af0ac5731d97c53c11b",
+      "sha256": "2764a2ab1b71f617e1a7fd0b4aaf184230caf9fb3b631d25830efacb37390ec3",
       "type": "file"
     },
     {
@@ -1308,7 +1314,7 @@
     {
       "executable": false,
       "path": "backend/routers/epg.py",
-      "sha256": "839e143a5407caa64dce4595954c2e0208109a6d4b6d6d2ec8a8625615cc8ba7",
+      "sha256": "c2d657d2c1609287e71095ca03f9c64ca955ad01d7e84924b8e98ddbce9d6b3a",
       "type": "file"
     },
     {
@@ -1344,7 +1350,7 @@
     {
       "executable": false,
       "path": "backend/routers/m3u.py",
-      "sha256": "439c9c12eac93ddfb8c8904ec48baf9b9f76a7f893b0469ca35db6736d27661e",
+      "sha256": "cdb68828873c87fe4cf850ef7e07141009df74fea05c9ada1b05b219b520c1de",
       "type": "file"
     },
     {
@@ -1536,7 +1542,7 @@
     {
       "executable": false,
       "path": "backend/services/event_sync_preflight.py",
-      "sha256": "f3aebfb2a5a403af15bffa89cfd669b287fcfadca0d3713f1614db57ade1d366",
+      "sha256": "c7f2f565d74a398d1f5b054c1063cb5fd9ef3abcf56c577db93c9a13cf1273df",
       "type": "file"
     },
     {
@@ -1632,7 +1638,7 @@
     {
       "executable": false,
       "path": "backend/services/profile_conflict_review.py",
-      "sha256": "64297b90d2250780d155a606718395834369e9a476bb01c6a745baa23906d6e3",
+      "sha256": "3e587e42e189e103dc19f08047848827b83ffc0af96e461563df4e256b6ca0e7",
       "type": "file"
     },
     {
@@ -1662,7 +1668,7 @@
     {
       "executable": false,
       "path": "backend/stream_prober.py",
-      "sha256": "56d75e683132cf2269c68fc34f34b2349541f2b82407ee4660253bfb5d5ef183",
+      "sha256": "1e9c7957b0bb2bd22095c62acfcc5fc7365f86c713f6fc63160f2f6fb8aa673e",
       "type": "file"
     },
     {
@@ -1746,7 +1752,7 @@
     {
       "executable": false,
       "path": "backend/tasks/dummy_epg_refresh.py",
-      "sha256": "ad33e771545a7f02130488371b65aa5aa503a06f0d7631b79cf291facdc6d45f",
+      "sha256": "de1b9d3560fed7520c6a427244360d14acef4efc90ac030844210a107c0c1466",
       "type": "file"
     },
     {
@@ -1758,7 +1764,7 @@
     {
       "executable": false,
       "path": "backend/tasks/epg_refresh.py",
-      "sha256": "c49c959614989335d544919ba3f0eef59f6a154f779ce900ef7c96d7e32af5ca",
+      "sha256": "fe195c2dd056cf0a2ac22cb9dbfbaf64a69fc5794fab2d333b56b44508751d08",
       "type": "file"
     },
     {
@@ -1782,13 +1788,13 @@
     {
       "executable": false,
       "path": "backend/tasks/m3u_digest.py",
-      "sha256": "b2fcd34189190dfe60839fe0d489607f004756a5804494fd8889ebba7830fac9",
+      "sha256": "12bfa45104248bd82619b978866f738cff3dec4449f767b5d93e9f1fa4b2ad66",
       "type": "file"
     },
     {
       "executable": false,
       "path": "backend/tasks/m3u_refresh.py",
-      "sha256": "c01ac2097b9a834fdb404ee17065302c8bba0d75ccec8f704c10f48b0b1d1e78",
+      "sha256": "e576bd995c7c5f0c17c597931f1b31e5057e889daf7c304c207b92dd28d6dea8",
       "type": "file"
     },
     {
@@ -1968,7 +1974,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "91883e6b93ff801a8e2c28721231fb21184654129548c581913a2a292b853223",
+      "sha256": "0b7b6e2eda154253464daa9c7c743139a49f052d4bb935dd0a11e2438ef4f1a7",
       "type": "file"
     },
     {
@@ -10784,5 +10790,38 @@
     "previous_manifest_sha256": "cdbd3d32527a110aaa78e979b80de1123a7bfd0dbe122aea78c1df7981abee11",
     "scope": "The merge-rollback collision speed test counts the work the collision check does at two input sizes and asserts it grows in proportion to the input, instead of asserting a wall-clock bound that failed on a loaded CI runner. Test-only: only the version touchpoints change in the inventoried application source. No files are added or removed. Changed files are listed explicitly; backend/tests and the changelog are not inventoried.",
     "version": "0.18.2-0206"
+  },
+  "operator_names_update": {
+    "added_files": [
+      "backend/operator_names.py"
+    ],
+    "base_commit": "7cf10a6ac36873002804e68aef5b0be95545f516",
+    "beads": [
+      "enhancedchannelmanager-ly1ns"
+    ],
+    "changed_files": {
+      "backend/channel_group_delete.py": "e44153c8a380d8c9e98e6f84a3f5594d48ccfd7a1d7d81cb51574ba59a397492",
+      "backend/channel_pipeline_engine.py": "1ba2dc9397493eaeca398a5fd2a1ed451e3d782b4b0c3e2b454954871001f638",
+      "backend/channel_pipeline_executor.py": "952244d8ddc2485b632d8db6746c0490e874aaea5570c27db9d6023b9ff20e4e",
+      "backend/m3u_digest_template.py": "d88134bfa9c2ce0faefb55e95e9b9eef582caca2d98462651e3bd8da36356ba0",
+      "backend/main.py": "a111b911d53700a2cb52bd6e37bddc6c07e8e3f61b80c9e25ba964a68d17edde",
+      "backend/routers/backup.py": "8b3f8b694fb53a2f495427d9aac9890106bbec9861e7d38cd0aec457a6934456",
+      "backend/routers/channel_groups.py": "b952b994700462a1154100745e2097255f044d93d6f57518eab06933b8f531a6",
+      "backend/routers/channel_pipeline.py": "d92d5acca37a947c35a3f7287fee4cf19da1c05f564322f640be34037a132aa1",
+      "backend/routers/channels.py": "f66a638a4b595348268a4f4e83d5c6b6a41a02ac84dc4af0ac5731d97c53c11b",
+      "backend/routers/epg.py": "839e143a5407caa64dce4595954c2e0208109a6d4b6d6d2ec8a8625615cc8ba7",
+      "backend/routers/m3u.py": "439c9c12eac93ddfb8c8904ec48baf9b9f76a7f893b0469ca35db6736d27661e",
+      "backend/services/event_sync_preflight.py": "f3aebfb2a5a403af15bffa89cfd669b287fcfadca0d3713f1614db57ade1d366",
+      "backend/services/profile_conflict_review.py": "64297b90d2250780d155a606718395834369e9a476bb01c6a745baa23906d6e3",
+      "backend/stream_prober.py": "56d75e683132cf2269c68fc34f34b2349541f2b82407ee4660253bfb5d5ef183",
+      "backend/tasks/dummy_epg_refresh.py": "ad33e771545a7f02130488371b65aa5aa503a06f0d7631b79cf291facdc6d45f",
+      "backend/tasks/epg_refresh.py": "c49c959614989335d544919ba3f0eef59f6a154f779ce900ef7c96d7e32af5ca",
+      "backend/tasks/m3u_digest.py": "b2fcd34189190dfe60839fe0d489607f004756a5804494fd8889ebba7830fac9",
+      "backend/tasks/m3u_refresh.py": "c01ac2097b9a834fdb404ee17065302c8bba0d75ccec8f704c10f48b0b1d1e78",
+      "frontend/package.json": "91883e6b93ff801a8e2c28721231fb21184654129548c581913a2a292b853223"
+    },
+    "previous_manifest_sha256": "2c51e68c006a0de1a9ade2d2d2ff325e59bf1c8aaa73541c8d9be9b47806f72e",
+    "scope": "Operator-facing text names things instead of showing ID numbers. A new module, backend/operator_names.py, holds the shared helpers that turn an entity into a name or, when Dispatcharr returns it without one, into a description in words. The M3U digest headings (email, plain text and Discord) name the M3U account; Channel Pipeline results name EPG sources, stream profiles, channels and groups; the channel group and channel profile Journal rows name the group or profile; XMLTV migration errors name the source; the scheduled M3U refresh, EPG refresh and dummy EPG refresh, the event sync preflight, the stream prober and the group-delete policy use the same wording. The profile conflict review fingerprint includes the wording, so a review involving an entity with no name may show once more as new. Inventoried source changes are backend/channel_group_delete.py, backend/channel_pipeline_engine.py, backend/channel_pipeline_executor.py, backend/m3u_digest_template.py, backend/routers/channel_groups.py, backend/routers/channel_pipeline.py, backend/routers/channels.py, backend/routers/epg.py, backend/routers/m3u.py, backend/services/event_sync_preflight.py, backend/services/profile_conflict_review.py, backend/stream_prober.py, backend/tasks/dummy_epg_refresh.py, backend/tasks/epg_refresh.py, backend/tasks/m3u_digest.py, backend/tasks/m3u_refresh.py and the version touchpoints; one file is added, backend/operator_names.py. No files are removed. Changed files are listed explicitly; backend/tests, docs and the changelog are not inventoried.",
+    "version": "0.18.2-0207"
   }
 }

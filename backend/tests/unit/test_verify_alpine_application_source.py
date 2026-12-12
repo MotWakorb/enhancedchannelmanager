@@ -108,7 +108,7 @@ def test_real_recorded_application_map_retains_date_and_container_adaptations(
     manifest = verifier.load_manifest(
         ROOT / "docker/alpine-native/application-source.json"
     )
-    assert len(manifest["files"]) == 1214
+    assert len(manifest["files"]) == 1215
     assert (
         manifest["baseline_application_commit"]
         == "06cc4bf5a1b9eb1f6ef29f617513d237cda2f531"
@@ -505,10 +505,74 @@ M3U_REQUEST_VALIDATION_NAMES_CHANGED_FILES = frozenset(
 )
 
 
+OPERATOR_NAMES_CHANGED_FILES = frozenset(
+    {
+        *VERSION_TOUCHPOINTS,
+        "backend/channel_group_delete.py",
+        "backend/channel_pipeline_engine.py",
+        "backend/channel_pipeline_executor.py",
+        "backend/m3u_digest_template.py",
+        "backend/routers/channel_groups.py",
+        "backend/routers/channel_pipeline.py",
+        "backend/routers/channels.py",
+        "backend/routers/epg.py",
+        "backend/routers/m3u.py",
+        "backend/services/event_sync_preflight.py",
+        "backend/services/profile_conflict_review.py",
+        "backend/stream_prober.py",
+        "backend/tasks/dummy_epg_refresh.py",
+        "backend/tasks/epg_refresh.py",
+        "backend/tasks/m3u_digest.py",
+        "backend/tasks/m3u_refresh.py",
+    }
+)
+
+OPERATOR_NAMES_ADDED_FILES = frozenset({"backend/operator_names.py"})
+
+
+def _before_operator_names(manifest):
+    key = "operator_names_update"
+    update = manifest[key]
+    assert update["base_commit"] == "7cf10a6ac36873002804e68aef5b0be95545f516"
+    assert update["beads"] == ["enhancedchannelmanager-ly1ns"]
+    assert update["version"] == "0.18.2-0207"
+    assert update["previous_manifest_sha256"] == (
+        "2c51e68c006a0de1a9ade2d2d2ff325e59bf1c8aaa73541c8d9be9b47806f72e"
+    )
+    assert set(update["added_files"]) == OPERATOR_NAMES_ADDED_FILES
+    assert set(update["changed_files"]) == OPERATOR_NAMES_CHANGED_FILES
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        if row["path"] in update["added_files"]:
+            continue
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1214
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_operator_names_update_preserves_exact_prior_manifest(verifier):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_operator_names(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert result["operator_names_update"] == manifest["operator_names_update"]
+
+
 COLLISION_SPEED_TEST_CHANGED_FILES = frozenset(VERSION_TOUCHPOINTS)
 
 
 def _before_collision_speed_test(manifest):
+    manifest = _before_operator_names(manifest)
     key = "collision_speed_test_update"
     update = manifest[key]
     assert update["base_commit"] == "0bed4e1d2d5883d20099f9729fc4bf9fef5bf074"
