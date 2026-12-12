@@ -2462,7 +2462,7 @@ export function ChannelsPane({
       const stream = channelStreams.find((s) => s.id === streamId);
       onStageClearStreamStats(
         [streamId],
-        `Clear probe stats for "${stream?.name || `stream ${streamId}`}"`,
+        `Clear probe stats for "${stream?.name || 'a stream whose name ECM could not read'}"`,
       );
       // Nothing local to update: `streamStatsMap` already subtracts the staged
       // clears, so the row reads as cleared now AND comes back on Discard or

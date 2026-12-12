@@ -108,3 +108,16 @@ describe('MergeChannelsModal — 422 detail surface (bd-7j6v1)', () => {
     });
   });
 });
+
+describe('MergeChannelsModal — merged streams preview names streams', () => {
+  it('describes a stream ECM has no record of in words, never a stream id number', () => {
+    const channels = [
+      { ...makeChannel(100, 'Live A'), streams: [501] },
+      { ...makeChannel(200, 'Live B'), streams: [] },
+    ];
+    render(<MergeChannelsModal {...BASE_PROPS} channels={channels} streams={[]} />);
+
+    expect(screen.getByText('a stream whose name ECM could not read')).toBeInTheDocument();
+    expect(screen.queryByText(/Stream #/)).not.toBeInTheDocument();
+  });
+});

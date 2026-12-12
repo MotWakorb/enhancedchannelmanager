@@ -445,12 +445,20 @@ function tempChannelIdOf(operation: StagedOperation): number | undefined {
   return typeof id === 'number' && id < 0 ? id : undefined;
 }
 
+const capitalize = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);
+
 /** The best human label for a channel id this ledger mentions. */
-function channelLabel(operation: StagedOperation, id: number): string {
-  const snapshot =
-    operation.beforeSnapshot.find((entry) => entry.id === id) ??
-    operation.afterSnapshot.find((entry) => entry.id === id);
-  return snapshot?.name ? `"${snapshot.name}" (id ${id})` : `id ${id}`;
+function channelLabel(
+  operation: StagedOperation,
+  id: number,
+  channelById: Map<number, { name?: string | null }>,
+): string {
+  const name =
+    operation.beforeSnapshot.find((entry) => entry.id === id)?.name ??
+    operation.afterSnapshot.find((entry) => entry.id === id)?.name ??
+    channelById.get(id)?.name;
+  // Operator-facing text names things; the id number stays out of it.
+  return name ? `channel "${name}"` : 'a channel whose name ECM could not read';
 }
 
 /**
@@ -542,21 +550,21 @@ export function planLedgerRestore(
       if (reference.kind === 'channel' && !channelById.has(reference.id)) {
         failure = {
           reason: 'channel-missing',
-          detail: `Channel ${channelLabel(operation, reference.id)} no longer exists.`,
+          detail: `${capitalize(channelLabel(operation, reference.id, channelById))} no longer exists.`,
         };
         break;
       }
       if (reference.kind === 'group' && !groupIds.has(reference.id)) {
         failure = {
           reason: 'group-missing',
-          detail: `Channel group ${reference.id} no longer exists.`,
+          detail: 'The channel group no longer exists.',
         };
         break;
       }
       if (reference.kind === 'profile' && profileIds !== null && !profileIds.has(reference.id)) {
         failure = {
           reason: 'profile-missing',
-          detail: `Channel profile ${reference.id} no longer exists.`,
+          detail: 'The channel profile no longer exists.',
         };
         break;
       }
@@ -567,7 +575,7 @@ export function planLedgerRestore(
       if (!streamsOf(apiCall.channelId).includes(apiCall.streamId)) {
         failure = {
           reason: 'stream-detached',
-          detail: `Stream ${apiCall.streamId} is no longer assigned to channel ${channelLabel(operation, apiCall.channelId)}.`,
+          detail: `That stream is no longer assigned to ${channelLabel(operation, apiCall.channelId, channelById)}.`,
         };
       }
     }
@@ -578,7 +586,7 @@ export function planLedgerRestore(
       if (!sameSet) {
         failure = {
           reason: 'stream-detached',
-          detail: `The streams on channel ${channelLabel(operation, apiCall.channelId)} changed, so this reordering would drop or invent one.`,
+          detail: `The streams on ${channelLabel(operation, apiCall.channelId, channelById)} changed, so this reordering would drop or invent one.`,
         };
       }
     }

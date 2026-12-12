@@ -157,3 +157,24 @@ describe('focus handoff and completion announcement', () => {
     outside.remove();
   });
 });
+
+it('names missing profiles in words instead of showing profile id numbers', () => {
+  render(<CreatedChannelProfilesNotice
+    pending={[{ channelId: 50000, profileIds: [99], missingProfiles: [99] }]}
+    busy={false} unknown={false} storageUnavailable={false} profiles={[]}
+    onRetry={vi.fn()} onDismiss={vi.fn()} />);
+  const item = screen.getByText(/^Channel #50000:/);
+  expect(item).toHaveTextContent('a profile whose name ECM could not read — missing a profile whose name ECM could not read');
+  expect(item).not.toHaveTextContent('Profile #');
+});
+
+it('counts several unreadable profiles once instead of repeating the phrase', () => {
+  render(<CreatedChannelProfilesNotice
+    pending={[{ channelId: 50000, profileIds: [6, 98, 99], missingProfiles: [98, 99] }]}
+    busy={false} unknown={false} storageUnavailable={false}
+    profiles={[{ id: 6, name: 'Kids', channels: [] }]}
+    onRetry={vi.fn()} onDismiss={vi.fn()} />);
+  expect(screen.getByText(/^Channel #50000:/)).toHaveTextContent(
+    'Channel #50000: Kids, 2 profiles whose names ECM could not read — missing 2 profiles whose names ECM could not read',
+  );
+});

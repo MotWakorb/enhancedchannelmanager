@@ -317,6 +317,15 @@ describe('planLedgerRestore rejects operations whose referenced ids have moved',
     expect(plan.dropped[0].description).toBe('Renumber "Gone HD"');
   });
 
+  it('describes a missing channel with no recorded name in words, never an id number', () => {
+    const plan = planLedgerRestore(
+      [op({ type: 'updateChannel', channelId: 404, data: { channel_number: 9 } }, 'Renumber')],
+      context(),
+    );
+    expect(plan.dropped[0].detail).toBe('A channel whose name ECM could not read no longer exists.');
+    expect(plan.dropped[0].detail).not.toMatch(/\d/);
+  });
+
   it('drops an operation whose channel group was deleted while the session was dead', () => {
     const plan = planLedgerRestore(
       [op({ type: 'renameChannelGroup', groupId: 909, newName: 'Whatever' }, 'Rename group')],
@@ -324,7 +333,7 @@ describe('planLedgerRestore rejects operations whose referenced ids have moved',
     );
     expect(plan.restorable).toEqual([]);
     expect(plan.dropped[0].reason).toBe('group-missing');
-    expect(plan.dropped[0].detail).toContain('909');
+    expect(plan.dropped[0].detail).toBe('The channel group no longer exists.');
   });
 
   it('drops a move into a channel group that no longer exists', () => {
@@ -343,6 +352,8 @@ describe('planLedgerRestore rejects operations whose referenced ids have moved',
     );
     expect(plan.restorable).toEqual([]);
     expect(plan.dropped[0].reason).toBe('stream-detached');
+    expect(plan.dropped[0].detail).toBe('That stream is no longer assigned to channel "Channel 5".');
+    expect(plan.dropped[0].detail).not.toMatch(/\b99\b/);
   });
 
   it('keeps a stream removal for a stream an EARLIER staged operation adds', () => {
@@ -384,6 +395,7 @@ describe('planLedgerRestore rejects operations whose referenced ids have moved',
     );
     expect(plan.restorable).toEqual([]);
     expect(plan.dropped[0].reason).toBe('profile-missing');
+    expect(plan.dropped[0].detail).toBe('The channel profile no longer exists.');
   });
 });
 

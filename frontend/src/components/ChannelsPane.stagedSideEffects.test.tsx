@@ -20,7 +20,7 @@
  * on a routine diagnostic.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { ChannelsPane } from './ChannelsPane';
 import { NotificationProvider } from '../contexts/NotificationContext';
@@ -159,6 +159,29 @@ afterEach(() => {
 });
 
 describe('clearing probe stats from the stream row', () => {
+  it('describes the staged clear by stream name, or in words for a nameless stream, never a stream id', async () => {
+    const user = userEvent.setup();
+    const descriptions: string[] = [];
+    const onStage = (_ids: number[], description?: string) => { descriptions.push(description ?? ''); };
+
+    renderPane({ onStageClearStreamStats: onStage });
+    await expandGroup(user);
+    await user.click(await screen.findByRole('button', { name: 'Reset probe status' }));
+    cleanup();
+
+    renderPane({
+      onStageClearStreamStats: onStage,
+      streams: [{ ...STREAM, name: '' }],
+    });
+    await expandGroup(user);
+    await user.click(await screen.findByRole('button', { name: 'Reset probe status' }));
+
+    expect(descriptions).toEqual([
+      'Clear probe stats for "Stream A"',
+      'Clear probe stats for "a stream whose name ECM could not read"',
+    ]);
+  });
+
   it('stages the clear instead of writing it, from the affordance itself', async () => {
     const user = userEvent.setup();
     const { rec } = renderPane();

@@ -678,7 +678,7 @@ describe('App bulk-create staging', () => {
     fireEvent.click(retry);
     expect(await screen.findByText(/Profile assignments unresolved.*1 created channel/)).toBeInTheDocument();
     expect(screen.getByText(/Restore the original profile IDs or set visibility manually/)).toBeInTheDocument();
-    expect(screen.getByText('Channel #50000: Profile #99 — missing Profile #99')).toBeInTheDocument();
+    expect(screen.getByText('Channel #50000: a profile whose name ECM could not read — missing a profile whose name ECM could not read')).toBeInTheDocument();
     expect(api.bulkUpdateProfileChannels).toHaveBeenCalledExactlyOnceWith(6, [50001], true, recoveryBinding);
     expect(testState.bulkCommit).not.toHaveBeenCalled();
   });

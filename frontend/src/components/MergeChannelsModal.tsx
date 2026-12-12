@@ -334,7 +334,7 @@ export function MergeChannelsModal({
                   <div key={sid} className="merge-stream-item">
                     <span className="material-icons merge-stream-icon">play_circle</span>
                     <span className="merge-stream-name">
-                      {stream?.name || `Stream #${sid}`}
+                      {stream?.name || 'a stream whose name ECM could not read'}
                     </span>
                   </div>
                 );
