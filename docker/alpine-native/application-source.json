@@ -687,7 +687,7 @@
     {
       "executable": false,
       "path": "backend/channel_pipeline_engine.py",
-      "sha256": "5daa71a96aeea63be38cb3bd12a796abc05b057dd78f20b8963cb40364ddba56",
+      "sha256": "cc1412a2b31438a2eca65441b43ab58bf415504d3305bceb03ca165fb6624320",
       "type": "file"
     },
     {
@@ -724,6 +724,12 @@
       "executable": false,
       "path": "backend/channel_stats_subscriber.py",
       "sha256": "28c0e6d9476cb0a5c67e2f9cbe1f98ddb6957e208593e9c7683e25e3bd7e0a3f",
+      "type": "file"
+    },
+    {
+      "executable": false,
+      "path": "backend/clean_shutdown.py",
+      "sha256": "b875caa7b6d2975125bc463b04a24e7bd8f90d182e84d47e2c08eff64ad28c98",
       "type": "file"
     },
     {
@@ -1020,7 +1026,7 @@
     {
       "executable": true,
       "path": "backend/entrypoint.sh",
-      "sha256": "9f28c4b13c9ddc7643cc263e033198821d775837499a98aefeed9d78a9b5fe5c",
+      "sha256": "a0e53045702df08464f9e1d2556b15ad27e240d1e403f77bc9b2e91a37c15be1",
       "type": "file"
     },
     {
@@ -1098,7 +1104,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "d55106b7f59ff5396299272412b6785746ec5850327a90f8f5a799ddca1e7f5e",
+      "sha256": "b89b52c2c9808dbbce506a7771b33ec81b41d4feec8c44e2b4d33d08e710efc3",
       "type": "file"
     },
     {
@@ -1122,7 +1128,7 @@
     {
       "executable": false,
       "path": "backend/models.py",
-      "sha256": "f5cef0b2804988c9a5b938392887beedc9c3c40db9588f62270b914039752dfb",
+      "sha256": "6d68007d2e497e213d1f96e5d6de24d5846bbe89811cb612a81450f0b18ca161",
       "type": "file"
     },
     {
@@ -1260,7 +1266,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "aad134ef97319f825d4777101fe7e1e44d277bd9eaa1793265b515bf29d3d6bb",
+      "sha256": "9cbadb0e5947b6f540f29c480cede748333bcf527abf76e340ff83929258954d",
       "type": "file"
     },
     {
@@ -1278,7 +1284,7 @@
     {
       "executable": false,
       "path": "backend/routers/channel_pipeline.py",
-      "sha256": "4cb37ab1a24e3fb5697c6c7856dcf7851f65ac48fc43d2db9d4152466867689a",
+      "sha256": "a459d05e4f974141d0564e9061122c65fb1f1c344f23a3136484c14dc9df3a9d",
       "type": "file"
     },
     {
@@ -1435,6 +1441,12 @@
       "executable": false,
       "path": "backend/routers/tasks.py",
       "sha256": "3075759e5196a736414394274bca79c060409d5ebd9e4b3be9bed0a5e1a6f1aa",
+      "type": "file"
+    },
+    {
+      "executable": false,
+      "path": "backend/run_on_refresh_breaker.py",
+      "sha256": "9561b25c7d8854be5c27d8d6fa2d78fded7d62b7e21a1221fb2239db7c3a03b3",
       "type": "file"
     },
     {
@@ -1680,7 +1692,7 @@
     {
       "executable": false,
       "path": "backend/task_engine.py",
-      "sha256": "49db0c7304e1004d3fdb5d1ae8d05de6bf93c9ca57afb817c6372b20c88f0d4d",
+      "sha256": "1eede5ec5b9aa164b6fbc62a758b0de33299be10aeffcdcd2286ed2b82cdeb57",
       "type": "file"
     },
     {
@@ -1710,7 +1722,7 @@
     {
       "executable": false,
       "path": "backend/tasks/channel_pipeline.py",
-      "sha256": "2de4f9bdfcf5ab9cac0f006395a35c4041b0f7cd361503aa6760c67c000bc4a5",
+      "sha256": "41847e967760b07c92006678a1f267a7765aae659b90c3112689dd8926e3919f",
       "type": "file"
     },
     {
@@ -1896,7 +1908,7 @@
     {
       "executable": false,
       "path": "backend/tls/https_server.py",
-      "sha256": "e025d6bb057a97245c700b133f71f193af1e51beccb66cd99ae72c8fcdba3786",
+      "sha256": "cdb395f2e5d126c5826d7a8058f538dff55217b2aa7e1a506c625b7ec325e58f",
       "type": "file"
     },
     {
@@ -1974,7 +1986,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "f227e02be2037e25c02f59aa43a2011500d0871214e786f63fe8d843b09aa9b1",
+      "sha256": "2a4fa7724f45094521eece7514f27ce61afa19581b19244ac546f91edffe66ae",
       "type": "file"
     },
     {
@@ -3966,13 +3978,13 @@
     {
       "executable": false,
       "path": "frontend/src/components/channelPipeline/ChannelPipelineTab.test.tsx",
-      "sha256": "bc904bb23e81b5941fd7d053fe980274ce01cf4c17b4223bef938f9d8afbf80a",
+      "sha256": "ed372765b7fd353465811353721d467c3e92f12d6ee403250132e5a772f7a342",
       "type": "file"
     },
     {
       "executable": false,
       "path": "frontend/src/components/channelPipeline/ChannelPipelineTab.tsx",
-      "sha256": "d526f6381be5c80f6e94548969d1f70a9e5c56500728fed9489b3ecf691304f4",
+      "sha256": "a6e280ead4f0816997ac843326ba14a8fad4bdbe3ecd50c33b6116631faf86b9",
       "type": "file"
     },
     {
@@ -5580,13 +5592,13 @@
     {
       "executable": false,
       "path": "frontend/src/hooks/useChannelPipelineExecution.test.ts",
-      "sha256": "83b64b9d57240ec7767f32755d4d851e9b793727cb23e134ed3f412399d930fe",
+      "sha256": "04b353835938f6e443c8712b5106eec7a8fba3938b1e20f3df23c649dde48d6e",
       "type": "file"
     },
     {
       "executable": false,
       "path": "frontend/src/hooks/useChannelPipelineExecution.ts",
-      "sha256": "d9af34abce04165043de85fda97be5017389f434a159ddf40f6f1a74ae9a1fb3",
+      "sha256": "009fe573742180366ec464e291a660254af2708b0dc302fb90a2b3be9b0d4517",
       "type": "file"
     },
     {
@@ -6048,7 +6060,7 @@
     {
       "executable": false,
       "path": "frontend/src/test/mocks/handlers.ts",
-      "sha256": "4772db4da3a4771fa355437a7aa0a27f0016f48e1a3a759ee0aead024ad352a3",
+      "sha256": "3eedd703ea9a62dfd9198254eccc46d98e2680c0e87d8fa8f6f62872bbd7fdf7",
       "type": "file"
     },
     {
@@ -6090,7 +6102,7 @@
     {
       "executable": false,
       "path": "frontend/src/types/channelPipeline.ts",
-      "sha256": "87974a2ba1136890de2d99324fbd8686b6e097a03459fa2daf9f97e2163b4f24",
+      "sha256": "e9dc93a4a3e0c7d717637ce45470e3305fffb8a43d181d966488147e856130ce",
       "type": "file"
     },
     {
@@ -6950,7 +6962,7 @@
     {
       "executable": false,
       "path": "mcp-server/tests/test_hjtln20_rollback_in_progress.py",
-      "sha256": "281a8dd4b5f92e4f860b454a53e38377e5751694b002e8da3f970084a3f13bfa",
+      "sha256": "5ee6ed4d29840b89f9b55739713836f06aabc940c92d2b166ffd49561c37aca7",
       "type": "file"
     },
     {
@@ -7232,7 +7244,7 @@
     {
       "executable": false,
       "path": "mcp-server/tests/test_y3m6o1_pipeline_terminal_status.py",
-      "sha256": "80a18a8da628a1a4e4544b63f1e3b48ff9a3ef4ae533bbc4e4f866821756355f",
+      "sha256": "f00a547d81fd9d68db7ca2f2fc5b62778561df93c1ca4150db649562a82467a7",
       "type": "file"
     },
     {
@@ -7274,7 +7286,7 @@
     {
       "executable": false,
       "path": "mcp-server/tools/channel_pipeline.py",
-      "sha256": "6204fec615b78a6c0059c5ee6c0db32b5d0347d0f745da875ad62855d85d590d",
+      "sha256": "7bec488b03d357cc3516b43cb5b9b868ea70186b352e40e0df0824ecd0503d0d",
       "type": "file"
     },
     {
@@ -10920,5 +10932,39 @@
     "previous_manifest_sha256": "8ed65c392fe1f26e50e25d636abfe2294ec9ac2e577faa8ceb26c0a812972be6",
     "scope": "scripts/prepare_alpine_external_sources.py fetches an APKBUILD source from Alpine's edge distfiles directory under the same filename when distfiles/v3.24 answers HTTP 404 and no checksum-matching hand-pinned route exists, accepting it only if its SHA512 matches the signed recipe's sha512sums row, and records the serving route (primary, pinned or edge-fallback) in the external-source receipt. The three hand-pinned distfiles/edge routes are removed as identical to the fallback. Build-script-only: only the version touchpoints change in the inventoried application source. No files are added or removed. Changed files are listed explicitly; scripts, docs, backend/tests and the changelog are not inventoried.",
     "version": "0.18.2-0212"
+  },
+  "clean_stop_breaker_update": {
+    "added_files": [
+      "backend/clean_shutdown.py",
+      "backend/run_on_refresh_breaker.py"
+    ],
+    "base_commit": "ff58df955593e7efafa82e90b76da9774da470ae",
+    "beads": [
+      "enhancedchannelmanager-hzhg3"
+    ],
+    "changed_files": {
+      "backend/channel_pipeline_engine.py": "5daa71a96aeea63be38cb3bd12a796abc05b057dd78f20b8963cb40364ddba56",
+      "backend/entrypoint.sh": "9f28c4b13c9ddc7643cc263e033198821d775837499a98aefeed9d78a9b5fe5c",
+      "backend/main.py": "d55106b7f59ff5396299272412b6785746ec5850327a90f8f5a799ddca1e7f5e",
+      "backend/models.py": "f5cef0b2804988c9a5b938392887beedc9c3c40db9588f62270b914039752dfb",
+      "backend/routers/backup.py": "aad134ef97319f825d4777101fe7e1e44d277bd9eaa1793265b515bf29d3d6bb",
+      "backend/routers/channel_pipeline.py": "4cb37ab1a24e3fb5697c6c7856dcf7851f65ac48fc43d2db9d4152466867689a",
+      "backend/task_engine.py": "49db0c7304e1004d3fdb5d1ae8d05de6bf93c9ca57afb817c6372b20c88f0d4d",
+      "backend/tasks/channel_pipeline.py": "2de4f9bdfcf5ab9cac0f006395a35c4041b0f7cd361503aa6760c67c000bc4a5",
+      "backend/tls/https_server.py": "e025d6bb057a97245c700b133f71f193af1e51beccb66cd99ae72c8fcdba3786",
+      "frontend/package.json": "f227e02be2037e25c02f59aa43a2011500d0871214e786f63fe8d843b09aa9b1",
+      "frontend/src/components/channelPipeline/ChannelPipelineTab.test.tsx": "bc904bb23e81b5941fd7d053fe980274ce01cf4c17b4223bef938f9d8afbf80a",
+      "frontend/src/components/channelPipeline/ChannelPipelineTab.tsx": "d526f6381be5c80f6e94548969d1f70a9e5c56500728fed9489b3ecf691304f4",
+      "frontend/src/hooks/useChannelPipelineExecution.test.ts": "83b64b9d57240ec7767f32755d4d851e9b793727cb23e134ed3f412399d930fe",
+      "frontend/src/hooks/useChannelPipelineExecution.ts": "d9af34abce04165043de85fda97be5017389f434a159ddf40f6f1a74ae9a1fb3",
+      "frontend/src/test/mocks/handlers.ts": "4772db4da3a4771fa355437a7aa0a27f0016f48e1a3a759ee0aead024ad352a3",
+      "frontend/src/types/channelPipeline.ts": "87974a2ba1136890de2d99324fbd8686b6e097a03459fa2daf9f97e2163b4f24",
+      "mcp-server/tests/test_hjtln20_rollback_in_progress.py": "281a8dd4b5f92e4f860b454a53e38377e5751694b002e8da3f970084a3f13bfa",
+      "mcp-server/tests/test_y3m6o1_pipeline_terminal_status.py": "80a18a8da628a1a4e4544b63f1e3b48ff9a3ef4ae533bbc4e4f866821756355f",
+      "mcp-server/tools/channel_pipeline.py": "6204fec615b78a6c0059c5ee6c0db32b5d0347d0f745da875ad62855d85d590d"
+    },
+    "previous_manifest_sha256": "1adda20624241a53a789c7768ae2aa6910c48166d1de9f73d521aa01a985f072",
+    "scope": "A clean container stop (docker stop, a Watchtower update) during a Channel Pipeline run no longer trips the run-on-refresh circuit breaker. The shutdown hook records unfinished runs as the new terminal execution status interrupted and then writes a clean-shutdown marker in CONFIG_DIR; the startup crash sentinel reads and deletes it, records covered leftovers as interrupted without tripping, and still abandons runs and trips the breaker when there is no marker or the run started after it. A fresh trip raises one warning notification, alerted to configured alert methods, naming the reason, the run, the paused rules and the reset action; the Skipped notification while tripped is in-app only, raised once per due refresh, and names the breaker and the reset action. Shutdown fits the 10 s docker stop window: every uvicorn launch passes --timeout-graceful-shutdown (entrypoint.sh ECM_TIMEOUT_GRACEFUL_SHUTDOWN, default 3, digit-validated), the HTTPS child drains in 1 s and is waited on for 2 s then 1 s after SIGKILL, and the task engine waits 2 s for active tasks; the HTTPS child's own shutdown records nothing. The frontend and MCP server treat interrupted as a terminal, snapshot-recoverable status. Inventoried source changes are backend/channel_pipeline_engine.py, backend/entrypoint.sh, backend/models.py, backend/routers/channel_pipeline.py, backend/task_engine.py, backend/tasks/channel_pipeline.py, backend/tls/https_server.py, frontend/src/components/channelPipeline/ChannelPipelineTab.test.tsx, frontend/src/components/channelPipeline/ChannelPipelineTab.tsx, frontend/src/hooks/useChannelPipelineExecution.test.ts, frontend/src/hooks/useChannelPipelineExecution.ts, frontend/src/test/mocks/handlers.ts, frontend/src/types/channelPipeline.ts, mcp-server/tests/test_hjtln20_rollback_in_progress.py, mcp-server/tests/test_y3m6o1_pipeline_terminal_status.py, mcp-server/tools/channel_pipeline.py and the version touchpoints; two files are added, backend/clean_shutdown.py and backend/run_on_refresh_breaker.py. No files are removed. Changed files are listed explicitly; backend/tests, docs, Dockerfile.dev and the changelog are not inventoried.",
+    "version": "0.18.2-0213"
   }
 }

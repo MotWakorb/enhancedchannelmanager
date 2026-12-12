@@ -2985,8 +2985,10 @@ async def run_auto_creation_rule(rule_id: int, dry_run: bool = False, _admin=Req
 async def get_run_on_refresh_circuit_breaker():
     """Return the run-on-refresh circuit-breaker state (bd-exo4j / GH #473).
 
-    ``disabled`` True means a previous auto-creation run was abandoned (likely
-    an OOM crash) and the startup crash-sentinel tripped the breaker, so
+    ``disabled`` True means a previous auto-creation run was abandoned (ECM
+    stopped without a clean shutdown while it ran, likely an OOM crash; a
+    graceful stop records the run as interrupted instead, GH #1206) and the
+    startup crash-sentinel tripped the breaker, so
     auto-creation will NOT auto-fire after M3U refresh until an operator clears
     it via ``POST /reset-circuit-breaker``. Manual "Run Now" is never gated.
     Lets the frontend distinguish auto-disabled from user-disabled.

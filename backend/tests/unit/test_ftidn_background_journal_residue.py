@@ -332,7 +332,10 @@ class TestBackupAndSyncRows:
         task = ChannelPipelineTask()
         with patch("tasks.channel_pipeline.journal", _failing_journal()), \
              patch("services.notification_service.create_notification_internal", new=AsyncMock()):
-            result = await task._handle_suppressed("circuit_breaker", datetime.utcnow())
+            result = await task._handle_suppressed(
+                "circuit_breaker", datetime.utcnow(),
+                refresh_at="2026-01-02T00:00:00+00:00", rule_names=["R1"],
+            )
         assert result.success is True
         assert (run.mutation, run.lifecycle) == (0, 1)
 

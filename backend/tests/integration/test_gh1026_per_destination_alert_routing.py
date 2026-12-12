@@ -783,6 +783,7 @@ class TestShutdownDeliversBatchedAlerts:
              patch("tls.https_server.stop_https_server"), \
              patch("services.version_check.stop_version_check_loop"), \
              patch("tls.renewal.renewal_manager"), \
+             patch("task_engine.begin_engine_shutdown"), \
              patch("task_engine.stop_engine"):
             await main.shutdown_event()
 

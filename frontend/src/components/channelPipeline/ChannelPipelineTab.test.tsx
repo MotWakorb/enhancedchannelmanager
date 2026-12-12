@@ -2347,6 +2347,33 @@ describe('ChannelPipelineTab', () => {
       expect(screen.queryByRole('button', { name: /rollback/i })).toBeNull();
     });
 
+    // GH #1206: a graceful shutdown records the cut-off run as interrupted.
+    // It recovers like an abandoned run, under its own label and tooltip.
+    it('offers "Recover from snapshot" on a snapshot-backed interrupted run', async () => {
+      mockDataStore.channelPipelineExecutions.push(
+        createMockChannelPipelineExecution({ status: 'interrupted', mode: 'execute', has_snapshot: true })
+      );
+
+      renderWithProviders(<ChannelPipelineTab />);
+
+      const recover = await screen.findByRole('button', { name: /recover from snapshot/i });
+      expect(recover.title).toMatch(/interrupted by an ECM shutdown/i);
+      expect(screen.queryByRole('button', { name: /rollback/i })).toBeNull();
+      expect(screen.getByText('Interrupted')).toBeInTheDocument();
+    });
+
+    it('offers no revert on an interrupted run with no snapshot', async () => {
+      mockDataStore.channelPipelineExecutions.push(
+        createMockChannelPipelineExecution({ status: 'interrupted', mode: 'execute', has_snapshot: false })
+      );
+
+      renderWithProviders(<ChannelPipelineTab />);
+
+      await screen.findByRole('button', { name: /view details/i });
+      expect(screen.queryByRole('button', { name: /rollback/i })).toBeNull();
+      expect(screen.queryByRole('button', { name: /recover from snapshot|undo this run/i })).toBeNull();
+    });
+
     // hjtln.25 DI25-4: an abandoned run never recorded created/modified
     // entities (they are written only with a terminal status), so the legacy
     // per-run Rollback would always be refused. Without a snapshot there is

@@ -23,6 +23,7 @@ All values are environment variables, overridable at container runtime.
 | `ECM_REQUEST_TIMEOUT_SECONDS` | `30` | Per-request budget. Requests exceeding this return 504 Gateway Timeout. Applies to `/api/*` except streaming/tasks/backup, Channel Pipeline execution rollback/restore-snapshot, and the Channel Pipeline planned-run commit (`POST /run/commit`). |
 | `ECM_LIMIT_CONCURRENCY` | `100` | Max simultaneous in-flight requests per uvicorn worker. When exceeded, uvicorn returns 503. |
 | `ECM_TIMEOUT_KEEP_ALIVE` | `30` | Seconds to hold an idle keep-alive connection open. |
+| `ECM_TIMEOUT_GRACEFUL_SHUTDOWN` | `3` | Seconds uvicorn waits for open requests on SIGTERM before running ECM's shutdown hook. Sized to `docker stop`'s default 10 s window (budget in `backend/clean_shutdown.py`, GH #1206). Raise it only together with the container's stop timeout, or a stop during a Channel Pipeline run can be read as a crash and trip the run-on-refresh circuit breaker. |
 | `ECM_UVICORN_LOOP` | `asyncio` | Event loop implementation passed to uvicorn's `--loop` (whitelist: `auto`, `asyncio`, `uvloop`; anything else falls back to `asyncio` with a warning). Default is stdlib `asyncio` because uvloop 0.22.1 has open upstream issues: MagicStack/uvloop#645 (responses leaking to the wrong request under load) and #706 (segfault in FastAPI-in-container), with no fixed release (bead wadu3). Set to `uvloop` to opt back in without a rebuild. |
 | `ECM_CPU_POOL_WORKERS` | `min(32, 2 * cpu_count)` | Size of the thread pool used by `run_cpu_bound`. |
 
