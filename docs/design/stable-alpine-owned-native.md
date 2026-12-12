@@ -357,6 +357,20 @@ The initial stable distfiles request for the original libopenmpt source returned
 URL in the exact original APKBUILD matched the same SHA512. There is no fallback
 on authentication or byte mismatch.
 
+Source route policy (`fetch_source`, enhancedchannelmanager-rxnn5, superseding
+the pin-only policy of enhancedchannelmanager-9cmkx): every source is first
+requested from `distfiles/v3.24`. Only an HTTP 404 there selects an alternate,
+and at most one: a hand-pinned upstream-project route in `UPSTREAM_ROUTES` when
+its recorded SHA512 equals the APKBUILD `sha512sums` row, otherwise the same
+filename under Alpine's `distfiles/edge`. Every route's bytes must match that
+APKBUILD row; a mismatch is a hard failure, never another version or filename.
+Any other status (410 included), transport error or failed alternate fails with
+the origin, filename and every URL tried with its status. The receipt records
+the serving route (`primary`, `pinned` or `edge-fallback`) per source and per
+attempt. Pins are kept only for upstream hosts no Alpine distfiles branch
+carries; former `distfiles/edge` pins (apk-tools, sqlite) were removed as
+identical to the fallback.
+
 `prepare_alpine_external_sources.py` now automates exact acquisition and requires
 the standalone offline consumer to pass before reporting success. Actual AMD64
 and ARM64 captured subjects passed acquisition and independent nonroot/read-only

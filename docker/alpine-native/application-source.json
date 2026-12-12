@@ -1098,7 +1098,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "4ebb7c7bbcee7ca9123f3ea711ec2df3c3ef4ec89fedc5bedc8ad4c4a2b3cd6f",
+      "sha256": "d55106b7f59ff5396299272412b6785746ec5850327a90f8f5a799ddca1e7f5e",
       "type": "file"
     },
     {
@@ -1260,7 +1260,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "6cb2474e00a122833e5256d335505f564118f609748c231be096df29e3bd2cc2",
+      "sha256": "aad134ef97319f825d4777101fe7e1e44d277bd9eaa1793265b515bf29d3d6bb",
       "type": "file"
     },
     {
@@ -1974,7 +1974,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "45e097094ec088f7e4954b7642603791b31ba45caf04bde7ea0309cc8e4504d2",
+      "sha256": "f227e02be2037e25c02f59aa43a2011500d0871214e786f63fe8d843b09aa9b1",
       "type": "file"
     },
     {
@@ -10905,5 +10905,20 @@
     "previous_manifest_sha256": "76444da460fb324a97005cad79a033d9e97112d57d9a2cd719164c158dd472fb",
     "scope": "Three backend tests no longer leave process-wide state behind for later tests: the run-on-refresh circuit breaker in the shared test settings, logger levels set by the startup log-level call, and a replaced Channel Pipeline engine accessor. tests/conftest.py resets the breaker and logger levels after every test and fails a test that leaves the engine accessor replaced. Test-only: only the version touchpoints change in the inventoried application source. No files are added or removed. Changed files are listed explicitly; backend/tests and the changelog are not inventoried.",
     "version": "0.18.2-0211"
+  },
+  "edge_distfiles_fallback_update": {
+    "added_files": [],
+    "base_commit": "5e64001586d5ba0feaf3d02ead6cda87903ca4c8",
+    "beads": [
+      "enhancedchannelmanager-rxnn5"
+    ],
+    "changed_files": {
+      "backend/main.py": "4ebb7c7bbcee7ca9123f3ea711ec2df3c3ef4ec89fedc5bedc8ad4c4a2b3cd6f",
+      "backend/routers/backup.py": "6cb2474e00a122833e5256d335505f564118f609748c231be096df29e3bd2cc2",
+      "frontend/package.json": "45e097094ec088f7e4954b7642603791b31ba45caf04bde7ea0309cc8e4504d2"
+    },
+    "previous_manifest_sha256": "8ed65c392fe1f26e50e25d636abfe2294ec9ac2e577faa8ceb26c0a812972be6",
+    "scope": "scripts/prepare_alpine_external_sources.py fetches an APKBUILD source from Alpine's edge distfiles directory under the same filename when distfiles/v3.24 answers HTTP 404 and no checksum-matching hand-pinned route exists, accepting it only if its SHA512 matches the signed recipe's sha512sums row, and records the serving route (primary, pinned or edge-fallback) in the external-source receipt. The three hand-pinned distfiles/edge routes are removed as identical to the fallback. Build-script-only: only the version touchpoints change in the inventoried application source. No files are added or removed. Changed files are listed explicitly; scripts, docs, backend/tests and the changelog are not inventoried.",
+    "version": "0.18.2-0212"
   }
 }

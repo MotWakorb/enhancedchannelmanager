@@ -505,10 +505,53 @@ M3U_REQUEST_VALIDATION_NAMES_CHANGED_FILES = frozenset(
 )
 
 
+EDGE_DISTFILES_FALLBACK_CHANGED_FILES = frozenset(VERSION_TOUCHPOINTS)
+
+
+def _before_edge_distfiles_fallback(manifest):
+    key = "edge_distfiles_fallback_update"
+    update = manifest[key]
+    assert update["base_commit"] == "5e64001586d5ba0feaf3d02ead6cda87903ca4c8"
+    assert update["beads"] == ["enhancedchannelmanager-rxnn5"]
+    assert update["version"] == "0.18.2-0212"
+    assert update["previous_manifest_sha256"] == (
+        "8ed65c392fe1f26e50e25d636abfe2294ec9ac2e577faa8ceb26c0a812972be6"
+    )
+    assert update["added_files"] == []
+    assert set(update["changed_files"]) == EDGE_DISTFILES_FALLBACK_CHANGED_FILES
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1215
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_edge_distfiles_fallback_update_preserves_exact_prior_manifest(verifier):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_edge_distfiles_fallback(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert (
+        result["edge_distfiles_fallback_update"]
+        == manifest["edge_distfiles_fallback_update"]
+    )
+
+
 TEST_ORDER_ISOLATION_CHANGED_FILES = frozenset(VERSION_TOUCHPOINTS)
 
 
 def _before_test_order_isolation(manifest):
+    manifest = _before_edge_distfiles_fallback(manifest)
     key = "test_order_isolation_update"
     update = manifest[key]
     assert update["base_commit"] == "14a7593d4bb9b6a80a2887910c31de86d7dcaea2"
