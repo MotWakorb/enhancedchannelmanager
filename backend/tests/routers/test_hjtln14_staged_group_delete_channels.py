@@ -56,6 +56,8 @@ async def test_associated_group_refuses_the_request_before_any_write(
     assert "USA | MLB Teams" in message
     assert "Recorded provider" in message
     assert "not deleted" in message
+    # Names, never the group's ID number (enhancedchannelmanager-dlcay).
+    assert "207" not in message
     # Nothing was written: not the channel delete, not the unrelated rename,
     # not the hide.
     assert _writes(provider) == []
@@ -183,6 +185,9 @@ async def test_failed_association_reread_at_execution_spares_the_channels(
     assert len(failures) == 1
     assert "could not check" in failures[0]["error"]
     assert "This channel was not deleted" in failures[0]["error"]
+    # The group is named, never by its ID number (enhancedchannelmanager-dlcay).
+    assert "channel group 'Manual'" in failures[0]["error"]
+    assert "700" not in failures[0]["error"]
 
 
 @pytest.mark.asyncio
@@ -199,6 +204,10 @@ async def test_failed_association_read_refuses_rather_than_deleting(
     assert result["operationsApplied"] == 0
     assert [i["type"] for i in result["validationIssues"]] == ["group_delete_would_hide"]
     assert "could not" in result["validationIssues"][0]["message"].lower()
+    # The groups read still works while the accounts read fails, so the group
+    # is named; never its ID number (enhancedchannelmanager-dlcay).
+    assert "channel group 'Manual'" in result["validationIssues"][0]["message"]
+    assert "700" not in result["validationIssues"][0]["message"]
     assert _writes(provider) == []
     assert 12 in provider["channels"]
 
@@ -216,3 +225,24 @@ async def test_untagged_channel_delete_is_unaffected(async_client, provider):
     )
     assert (result["operationsApplied"], result["operationsFailed"]) == (2, 0)
     assert 11 not in provider["channels"]
+
+
+def test_would_hide_message_describes_groups_without_a_name_in_words():
+    """No group ID number, whatever ECM knows of the name (dlcay)."""
+    from channel_group_delete import GroupAssociation
+    from operator_names import UNNAMED_GROUP
+    from routers.channels import group_delete_would_hide_message
+
+    unread = group_delete_would_hide_message(None, None)
+    assert unread.startswith(
+        "ECM could not check whether an M3U account is associated with "
+        "channel group whose name ECM could not read.")
+    nameless = group_delete_would_hide_message(
+        None, GroupAssociation(name=UNNAMED_GROUP, m3u_account_name="P"),
+        one_channel=True)
+    assert nameless.startswith(
+        "A group with no name is now associated with M3U account 'P'")
+    assert "This channel was not deleted" in nameless
+    named = group_delete_would_hide_message(
+        None, GroupAssociation(name="Sports", m3u_account_name="P"))
+    assert named.startswith("Channel group 'Sports' is now associated with")

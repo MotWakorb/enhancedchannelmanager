@@ -618,9 +618,34 @@ describe('useEditMode — a channel created into a group pending in the same bat
     expect(result.success).toBe(false);
     expect(result.operationsFailed).toBe(1);
     expect(onError).toHaveBeenCalledWith(expect.stringContaining('Nothing was applied'));
+    // Operator-facing text never shows the staging id (bead dlcay).
+    expect(result.errors[0].error).toBe(
+      'The target channel group is no longer staged in this session',
+    );
+    expect(result.errors[0].error).not.toMatch(/\d/);
     // The operator's work survives — edit mode is still holding it.
     expect(view.result.current.isEditMode).toBe(true);
     expect(view.result.current.summary.newChannels).toBe(1);
+  });
+
+  it('validation names the change, not the staging id, for an unresolved group', async () => {
+    const { view } = renderEditMode([]);
+
+    act(() => {
+      view.result.current.stageCreateChannel('Orphan', 1, -4242);
+    });
+
+    let validation!: Awaited<ReturnType<typeof view.result.current.validate>>;
+    await act(async () => {
+      validation = await view.result.current.validate();
+    });
+
+    expect(validation.passed).toBe(false);
+    expect(validation.issues).toHaveLength(1);
+    expect(validation.issues[0].message).toMatch(
+      /targets a channel group that is not staged in this session\.$/,
+    );
+    expect(validation.issues[0].message).not.toContain('4242');
   });
 
   it('reports a partially-applied commit instead of returning a clean result', async () => {

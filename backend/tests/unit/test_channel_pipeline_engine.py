@@ -5658,7 +5658,8 @@ class TestPass5ReviewFollowups:
         profile.get_channel_group_ids.return_value = list(groups)
         return profile
 
-    def _run(self, deferred, epg_sources, profiles, *, retry_result=None):
+    def _run(self, deferred, epg_sources, profiles, *, retry_result=None,
+             dry_run=False):
         from channel_pipeline_executor import ActionResult
 
         client = MagicMock()
@@ -5687,7 +5688,8 @@ class TestPass5ReviewFollowups:
                 patch("tasks.dummy_epg_refresh.DummyEPGRefreshTask", return_value=fake_task), \
                 patch("tasks.dummy_epg_refresh.wait_for_epg_source_refresh", new=AsyncMock()):
             asyncio.get_event_loop().run_until_complete(
-                engine._refresh_dummy_epg_and_retry(executor, results, epg_sources, dry_run=False)
+                engine._refresh_dummy_epg_and_retry(
+                    executor, results, epg_sources, dry_run=dry_run)
             )
         return results, executor
 

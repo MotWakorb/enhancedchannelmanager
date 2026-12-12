@@ -7129,13 +7129,16 @@ class ChannelPipelineEngine:
                         f"Add {group_names} to dummy EPG profile "
                         f"'{profile.name}'"
                     )
+                    # One dry-run wording for both logs: "Would add ...",
+                    # never "Would Add ..." (enhancedchannelmanager-dlcay).
+                    step1_dry_desc = f"Would add{step1_desc[len('Add'):]}"
                     if dry_run:
                         results["dry_run_results"].append({
                             "stream_id": None,
                             "stream_name": "[Pass 5] Update Profile Groups",
                             "rule_id": None,
                             "rule_name": None,
-                            "action": f"Would add{step1_desc[len('Add'):]}",
+                            "action": step1_dry_desc,
                             "would_create": False,
                             "would_modify": True
                         })
@@ -7152,7 +7155,7 @@ class ChannelPipelineEngine:
                         "rules_evaluated": [],
                         "actions_executed": [{
                             "type": "update_epg_profile",
-                            "description": ("Would " if dry_run else "") + step1_desc,
+                            "description": step1_dry_desc if dry_run else step1_desc,
                             "success": True,
                             "entity_id": profile.id,
                             "error": None

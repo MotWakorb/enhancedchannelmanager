@@ -297,6 +297,30 @@ describe('M3UChangesTab', () => {
       expect(screen.getAllByText('Test M3U 2').length).toBeGreaterThan(0);
     });
 
+    it('describes an account with no name, or one it cannot find, in words, never by ID', async () => {
+      vi.mocked(api.getM3UAccounts).mockResolvedValue([
+        { id: 1, name: 'Test M3U 1', server_url: 'http://test1.m3u', is_active: true } as unknown as M3UAccount,
+        { id: 2, name: '  ', server_url: 'http://test2.m3u', is_active: true } as unknown as M3UAccount,
+      ]);
+      vi.mocked(api.getM3UChanges).mockResolvedValue({
+        ...mockChangesResponse,
+        results: [
+          { ...mockChanges[0], id: 11, m3u_account_id: 2, group_name: 'Nameless Group' },
+          { ...mockChanges[2], id: 12, m3u_account_id: 77, group_name: 'Missing Group' },
+        ],
+        total: 2,
+      });
+      renderWithProviders(<M3UChangesTab />);
+
+      await waitFor(() => {
+        expect(screen.queryByText('Loading changes...')).not.toBeInTheDocument();
+      });
+
+      expect(screen.getAllByText('an M3U account with no name').length).toBeGreaterThan(0);
+      expect(screen.getAllByText('an M3U account whose name ECM could not read').length).toBeGreaterThan(0);
+      expect(screen.queryByText(/Account #/)).not.toBeInTheDocument();
+    });
+
     // Policy decision of 2026-08-19 (bead 6qvts): the internal "custom" account is
     // filtered from every list/select surface.
     it('omits the internal "custom" account from the Filter by Account options', async () => {

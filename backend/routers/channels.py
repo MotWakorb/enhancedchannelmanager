@@ -68,7 +68,14 @@ from dispatcharr_client import (
     upstream_http_exception,
 )
 from log_utils import redact_exception, redact_exception_text, redact_log_diagnostic
-from operator_names import UNNAMED_CHANNEL, UNNAMED_STREAM, UNREAD_GROUP, display_name, name_phrase
+from operator_names import (
+    UNNAMED_CHANNEL,
+    UNNAMED_GROUP,
+    UNNAMED_STREAM,
+    UNREAD_GROUP,
+    display_name,
+    name_phrase,
+)
 from match_fold import fold_match_key
 from normalization_engine import get_normalization_engine
 from profile_recovery import recovery_binding, recovery_destination_matches, recovery_operator
@@ -786,26 +793,37 @@ class BulkDeleteChannelOp(BaseModel):
 
 
 def group_delete_would_hide_message(
-    group_id: int, association, *, one_channel: bool = False,
+    group_name: str | None, association, *, one_channel: bool = False,
 ) -> str:
     """Why a channel staged with its group's delete is not deleted (hjtln.14).
 
     ``association`` is the :class:`channel_group_delete.GroupAssociation` that
     makes the group delete a hide, or ``None`` when it could not be read.
+    ``group_name`` is the group's name from :func:`read_group_name` (``None``
+    when that read failed too); it is used only when ``association`` is
+    ``None``, since an association carries the name. The text names the group,
+    never its ID number (enhancedchannelmanager-dlcay).
     ``one_channel`` is the executor's per-operation form: an Apply split over
     several requests may already have deleted other channels of the group in
     an earlier request, so it speaks only for the channel it refuses.
     """
     spared = "This channel was not deleted" if one_channel else "Its channels were not deleted"
     if association is None:
+        group_text = name_phrase(
+            {"name": group_name} if group_name else None, "channel group")
         return (
-            f"Channel group {group_id}: ECM could not check whether an M3U account "
-            f"is associated with it. {spared}. A group with "
+            f"ECM could not check whether an M3U account is associated with "
+            f"{group_text}. {spared}. A group with "
             "an association is only hidden, never deleted. Try again once "
             "Dispatcharr is reachable."
         )
+    if association.name in (UNNAMED_GROUP, UNREAD_GROUP):
+        # Already a phrase ("a group with no name"), not a name to quote.
+        group_text = association.name[0].upper() + association.name[1:]
+    else:
+        group_text = f"Channel group '{association.name}'"
     return (
-        f"Channel group '{association.name}' ({group_id}) is now associated with "
+        f"{group_text} is now associated with "
         f"{association.account_label}, so ECM would only hide it, not delete it. "
         f"{spared}: ECM deletes a group's channels only when "
         "it deletes the group itself. Undo the group delete (or discard it), "
@@ -3992,11 +4010,12 @@ async def _run_bulk_commit(
                     "[CHANNELS-BULK] Could not read the M3U association of group %s: %s",
                     tagged_group_id, redact_exception_text(lookup_err),
                 )
-                message = group_delete_would_hide_message(tagged_group_id, None)
+                message = group_delete_would_hide_message(
+                    await read_group_name(client, tagged_group_id), None)
             else:
                 if association is None:
                     continue
-                message = group_delete_would_hide_message(tagged_group_id, association)
+                message = group_delete_would_hide_message(None, association)
             result["validationIssues"].append({
                 "type": "group_delete_would_hide",
                 "severity": "error",
@@ -4814,9 +4833,13 @@ async def _run_bulk_commit(
                                 group_delete_rechecked[op.withGroupId] = (None, True)
                         association, lookup_failed = group_delete_rechecked[op.withGroupId]
                         if association is not None or lookup_failed:
+                            group_name = (
+                                await read_group_name(client, op.withGroupId)
+                                if association is None else None
+                            )
                             raise OperatorBulkError(
                                 group_delete_would_hide_message(
-                                    op.withGroupId, association, one_channel=True,
+                                    group_name, association, one_channel=True,
                                 )
                             )
                     logger.debug("[CHANNELS-BULK] [%s/%s] deleteChannel: channel_id=%s", idx+1, len(request.operations), channel_id)

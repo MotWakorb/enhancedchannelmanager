@@ -687,19 +687,19 @@
     {
       "executable": false,
       "path": "backend/channel_pipeline_engine.py",
-      "sha256": "c1ebb76994d67b238e78530003fcce3efde57992c1c4cbe036106c635f52cb92",
+      "sha256": "5daa71a96aeea63be38cb3bd12a796abc05b057dd78f20b8963cb40364ddba56",
       "type": "file"
     },
     {
       "executable": false,
       "path": "backend/channel_pipeline_evaluator.py",
-      "sha256": "bf5b4f6afe1f03a3a1d2cdce7927eb9e063e15d7db052a69b0f45dcf91709327",
+      "sha256": "0310d0a19ab3b578e6887aec259b28f662157c7ee5cb61eaf1abd4895ad27ba7",
       "type": "file"
     },
     {
       "executable": false,
       "path": "backend/channel_pipeline_executor.py",
-      "sha256": "64c74d7b3ff08247d1449b7a56968d9c5ebd1a9ec57e715341615f1832b5a80a",
+      "sha256": "0743630653eb8738fa0e8e05675fc4725663610eeeb6d140afb45c5e6cf1a6e6",
       "type": "file"
     },
     {
@@ -1098,7 +1098,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "8fd4d65ad8e0f77fe4132d17564410f3c6bf1eae2cd0c2b6d59883f662e0c06e",
+      "sha256": "fab8f6a610226da045693252c2ef33c1dcd1e12df161133e335b90058c6b0b38",
       "type": "file"
     },
     {
@@ -1260,7 +1260,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "0ac9790f7296b371c88efab4de3ef69f51e708f5d5f24d21fcec80ae3c030dc2",
+      "sha256": "cedfe5d0e053e2d4b8ecc6a120356d4e3b68d8d4be4baca98accadb10b342e77",
       "type": "file"
     },
     {
@@ -1284,7 +1284,7 @@
     {
       "executable": false,
       "path": "backend/routers/channels.py",
-      "sha256": "2764a2ab1b71f617e1a7fd0b4aaf184230caf9fb3b631d25830efacb37390ec3",
+      "sha256": "403a41942eb59caa9ea6abb8165b78dec6568520a767410780c60e299f743922",
       "type": "file"
     },
     {
@@ -1974,7 +1974,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "0b7b6e2eda154253464daa9c7c743139a49f052d4bb935dd0a11e2438ef4f1a7",
+      "sha256": "47cef01efa6ef3ccc190065759a0ed0e6b49bd72af02fcd06d7a025be5583ff6",
       "type": "file"
     },
     {
@@ -5028,13 +5028,13 @@
     {
       "executable": false,
       "path": "frontend/src/components/tabs/M3UChangesTab.test.tsx",
-      "sha256": "106199633ba0bd9686896b9d9ddc1ad623e8f1454f2cc4a261b67d136f4ba0b6",
+      "sha256": "161a5982329e856b90af1b4fc001e2680f90959b9a07951e8857bf82e4a34d29",
       "type": "file"
     },
     {
       "executable": false,
       "path": "frontend/src/components/tabs/M3UChangesTab.tsx",
-      "sha256": "b44df961d3b399c7bd94347670fefb5eae3b1ff9322e39db459c9d134dcfb088",
+      "sha256": "07ff6ab317080a366f71a8ca968127d3abdd52ba5ea2bc4c9757a653e3d8a94f",
       "type": "file"
     },
     {
@@ -5670,7 +5670,7 @@
     {
       "executable": false,
       "path": "frontend/src/hooks/useEditMode.groupDeletePreflight.test.ts",
-      "sha256": "983545e971dde5c74f3e60e8634be33dee9b689614c9b3324a7d8477bd02b826",
+      "sha256": "921d35d782d65affe2088b4a5e486bfe2c09ae5a1d4167bcfee6c9f33ec339c3",
       "type": "file"
     },
     {
@@ -5694,7 +5694,7 @@
     {
       "executable": false,
       "path": "frontend/src/hooks/useEditMode.stagedGroups.test.ts",
-      "sha256": "ce10cbd2b7e8a0bb07e2b89b8111b42c55b4308564a81514c059faeadce5656a",
+      "sha256": "4ab25f1547bda2fae00c94136457dfe393cc6f62e1f0c0325438c407b6f8309d",
       "type": "file"
     },
     {
@@ -5718,7 +5718,7 @@
     {
       "executable": false,
       "path": "frontend/src/hooks/useEditMode.ts",
-      "sha256": "224c13c40f956bd080f30bd6cae56396940543acf91aa6873b4dbd1e5a3eadce",
+      "sha256": "f9a766c2e1d6f78b20c804ebb0754e2b7c7c32627d06e6872d47d295db93a943",
       "type": "file"
     },
     {
@@ -10823,5 +10823,30 @@
     "previous_manifest_sha256": "2c51e68c006a0de1a9ade2d2d2ff325e59bf1c8aaa73541c8d9be9b47806f72e",
     "scope": "Operator-facing text names things instead of showing ID numbers. A new module, backend/operator_names.py, holds the shared helpers that turn an entity into a name or, when Dispatcharr returns it without one, into a description in words. The M3U digest headings (email, plain text and Discord) name the M3U account; Channel Pipeline results name EPG sources, stream profiles, channels and groups; the channel group and channel profile Journal rows name the group or profile; XMLTV migration errors name the source; the scheduled M3U refresh, EPG refresh and dummy EPG refresh, the event sync preflight, the stream prober and the group-delete policy use the same wording. The profile conflict review fingerprint includes the wording, so a review involving an entity with no name may show once more as new. Inventoried source changes are backend/channel_group_delete.py, backend/channel_pipeline_engine.py, backend/channel_pipeline_executor.py, backend/m3u_digest_template.py, backend/routers/channel_groups.py, backend/routers/channel_pipeline.py, backend/routers/channels.py, backend/routers/epg.py, backend/routers/m3u.py, backend/services/event_sync_preflight.py, backend/services/profile_conflict_review.py, backend/stream_prober.py, backend/tasks/dummy_epg_refresh.py, backend/tasks/epg_refresh.py, backend/tasks/m3u_digest.py, backend/tasks/m3u_refresh.py and the version touchpoints; one file is added, backend/operator_names.py. No files are removed. Changed files are listed explicitly; backend/tests, docs and the changelog are not inventoried.",
     "version": "0.18.2-0207"
+  },
+  "null_name_and_id_text_update": {
+    "added_files": [],
+    "base_commit": "70f001e92a77d35c8de37dbae44931ee00d0cb88",
+    "beads": [
+      "enhancedchannelmanager-nojvr",
+      "enhancedchannelmanager-dlcay"
+    ],
+    "changed_files": {
+      "backend/channel_pipeline_engine.py": "c1ebb76994d67b238e78530003fcce3efde57992c1c4cbe036106c635f52cb92",
+      "backend/channel_pipeline_evaluator.py": "bf5b4f6afe1f03a3a1d2cdce7927eb9e063e15d7db052a69b0f45dcf91709327",
+      "backend/channel_pipeline_executor.py": "64c74d7b3ff08247d1449b7a56968d9c5ebd1a9ec57e715341615f1832b5a80a",
+      "backend/main.py": "8fd4d65ad8e0f77fe4132d17564410f3c6bf1eae2cd0c2b6d59883f662e0c06e",
+      "backend/routers/backup.py": "0ac9790f7296b371c88efab4de3ef69f51e708f5d5f24d21fcec80ae3c030dc2",
+      "backend/routers/channels.py": "2764a2ab1b71f617e1a7fd0b4aaf184230caf9fb3b631d25830efacb37390ec3",
+      "frontend/package.json": "0b7b6e2eda154253464daa9c7c743139a49f052d4bb935dd0a11e2438ef4f1a7",
+      "frontend/src/components/tabs/M3UChangesTab.test.tsx": "106199633ba0bd9686896b9d9ddc1ad623e8f1454f2cc4a261b67d136f4ba0b6",
+      "frontend/src/components/tabs/M3UChangesTab.tsx": "b44df961d3b399c7bd94347670fefb5eae3b1ff9322e39db459c9d134dcfb088",
+      "frontend/src/hooks/useEditMode.groupDeletePreflight.test.ts": "983545e971dde5c74f3e60e8634be33dee9b689614c9b3324a7d8477bd02b826",
+      "frontend/src/hooks/useEditMode.stagedGroups.test.ts": "ce10cbd2b7e8a0bb07e2b89b8111b42c55b4308564a81514c059faeadce5656a",
+      "frontend/src/hooks/useEditMode.ts": "224c13c40f956bd080f30bd6cae56396940543acf91aa6873b4dbd1e5a3eadce"
+    },
+    "previous_manifest_sha256": "b25f5cdfc0eb5b4a6c1d61a54dc3ef82ae272a53ffeeb2ca02f2210abbe3e2fd",
+    "scope": "A Channel Pipeline run no longer fails when Dispatcharr returns a channel or channel group with a null or blank name: the executor and evaluator leave such entities out of their name indices, regex and EPG name matching skip them, and operator-facing text describes a nameless channel in words. The remaining operator-facing ID-number fallbacks name things instead: the M3U Changes account fallback, the Edit Mode unresolved staged group messages and the bulk commit message for channels staged with an associated group's delete; the Pass 5 dry-run profile update reads \"Would add\". Inventoried source changes are backend/channel_pipeline_engine.py, backend/channel_pipeline_evaluator.py, backend/channel_pipeline_executor.py, backend/routers/channels.py, frontend/src/components/tabs/M3UChangesTab.test.tsx, frontend/src/components/tabs/M3UChangesTab.tsx, frontend/src/hooks/useEditMode.groupDeletePreflight.test.ts, frontend/src/hooks/useEditMode.stagedGroups.test.ts, frontend/src/hooks/useEditMode.ts and the version touchpoints. No files are added or removed. Changed files are listed explicitly; backend/tests, docs and the changelog are not inventoried.",
+    "version": "0.18.2-0208"
   }
 }
