@@ -784,12 +784,17 @@ class ChannelPipelineTask(TaskScheduler):
             self.task_id, reason,
         )
         if reason == "circuit_breaker":
-            msg = (
-                "Auto-creation after M3U refresh is DISABLED because a previous run "
-                "was abandoned (likely an out-of-memory crash). Review your rules, "
-                "then re-enable via POST /api/auto-creation/reset-circuit-breaker."
+            # GH #1206: name the breaker, why it tripped, the paused rules and
+            # how to reset it; the old text named none of them.
+            from run_on_refresh_breaker import (
+                SKIPPED_TITLE,
+                paused_rule_names,
+                skipped_message,
             )
+            title = SKIPPED_TITLE
+            msg = skipped_message(paused_rule_names())
         else:
+            title = "Auto-Creation: Skipped (run-on-refresh disabled)"
             msg = (
                 "Auto-creation after M3U refresh is suppressed by the "
                 "ECM_DISABLE_RUN_ON_REFRESH environment break-glass switch."
@@ -797,7 +802,7 @@ class ChannelPipelineTask(TaskScheduler):
         try:
             await create_notification_internal(
                 notification_type="warning",
-                title="Auto-Creation: Skipped (run-on-refresh disabled)",
+                title=title,
                 message=msg,
                 source="auto_creation",
                 alert_category="channel_pipeline",

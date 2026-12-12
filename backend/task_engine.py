@@ -13,6 +13,7 @@ import copy
 import contextlib
 import json
 import logging
+from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Optional
 
@@ -270,39 +271,179 @@ DEFAULT_CHECK_INTERVAL = 60  # Check for due tasks every 60 seconds
 MAX_CONCURRENT_TASKS = 3  # Maximum tasks running simultaneously
 
 
-def _abandon_orphaned_auto_creation_executions(session=None) -> int:
-    """bd-exo4j crash-sentinel: reconcile ChannelPipelineExecution rows orphaned
-    by a hard restart, and trip the circuit breaker if any were found.
+#: Per-rule outcome statuses that are already final; anything else is still
+#: open when a run is abandoned or interrupted.
+_TERMINAL_RULE_OUTCOMES = frozenset({
+    "completed", "completed_with_errors", "skipped", "capped",
+    "failed", "interrupted", "not_run", "abandoned",
+})
 
-    A kernel OOM-kill is a SIGKILL — no Python ``finally`` runs — so an
+_SHUTDOWN_INTERRUPTED_MESSAGE = (
+    "Interrupted: ECM was shut down (a graceful stop, for example a container "
+    "update) while this run was in progress. It may have applied some changes "
+    "before it stopped. The run-on-refresh circuit breaker was not tripped."
+)
+_SHUTDOWN_NOT_STARTED_MESSAGE = (
+    "Interrupted: ECM was shut down before this run started. The run-on-refresh "
+    "circuit breaker was not tripped."
+)
+
+
+@dataclass
+class OrphanReconciliation:
+    """What the startup crash sentinel did with unfinished pipeline runs."""
+
+    abandoned: int = 0
+    interrupted: int = 0
+    tripped: bool = False
+    #: ``run_on_refresh_breaker.describe_run`` text for each run that tripped
+    #: the breaker, for the trip notification.
+    crashed_runs: list = field(default_factory=list)
+
+    @property
+    def total(self) -> int:
+        return self.abandoned + self.interrupted
+
+
+def _close_open_rule_outcomes(execution, final_status: str) -> None:
+    """Give every still-open per-rule outcome of a selected run a final status.
+
+    ``final_status`` is used for a rule that was running; a rule that had not
+    started yet becomes ``not_run`` when the run was interrupted, matching
+    ``ChannelPipelineEngine.fail_selected_execution``.
+    """
+    selected_state = execution.get_selected_rule_outcome_state()
+    if selected_state["integrity"] != "valid":
+        return
+    outcomes = []
+    for outcome in selected_state["outcomes"]:
+        if outcome["status"] in _TERMINAL_RULE_OUTCOMES:
+            outcomes.append(outcome)
+        elif final_status == "interrupted" and outcome["status"] != "running":
+            outcomes.append({**outcome, "status": "not_run"})
+        else:
+            outcomes.append({**outcome, "status": final_status})
+    execution.set_selected_rule_outcomes(outcomes)
+
+
+def _interrupt_unfinished_pipeline_runs(session=None) -> Optional[int]:
+    """Graceful-shutdown half of GH #1206: record unfinished runs as interrupted.
+
+    Every ``ChannelPipelineExecution`` still ``pending`` or ``running`` moves
+    to the terminal ``interrupted`` status with a message saying ECM was shut
+    down. A run that is still executing and later finalizes overwrites this
+    with its real outcome; one that is cut off keeps it. Rollback and restore
+    accept any status other than ``pending`` / ``running``, so an interrupted
+    run can be recovered from its snapshot like an abandoned one.
+
+    Args:
+        session: optional SQLAlchemy session (tests inject one).
+
+    Returns:
+        The number of rows recorded, or None when recording failed. The caller
+        writes the clean-shutdown marker only on a non-None result, so a failed
+        recording leaves the next startup to treat the runs as a crash.
+    """
+    from models import ChannelPipelineExecution
+
+    owns_session = session is None
+    try:
+        if owns_session:
+            session = get_session()
+        unfinished = session.query(ChannelPipelineExecution).filter(
+            ChannelPipelineExecution.status.in_(("pending", "running"))
+        ).all()
+        now = datetime.utcnow()
+        for execution in unfinished:
+            was_running = execution.status == "running"
+            execution.status = "interrupted"
+            execution.completed_at = now
+            if execution.started_at:
+                execution.duration_seconds = (now - execution.started_at).total_seconds()
+            execution.error_message = (
+                _SHUTDOWN_INTERRUPTED_MESSAGE if was_running
+                else _SHUTDOWN_NOT_STARTED_MESSAGE
+            )
+            _close_open_rule_outcomes(execution, "interrupted")
+        session.commit()
+        if unfinished:
+            logger.warning(
+                "[TASK-ENGINE] Recorded %s unfinished Channel Pipeline run(s) as "
+                "interrupted by a graceful shutdown (GH #1206)",
+                len(unfinished),
+            )
+        return len(unfinished)
+    except Exception as e:
+        logger.error(
+            "[TASK-ENGINE] Failed to record unfinished Channel Pipeline runs at "
+            "shutdown; no clean-shutdown marker will be written: %s",
+            redact_exception(e),
+        )
+        return None
+    finally:
+        if owns_session and session is not None:
+            session.close()
+
+
+def _record_clean_shutdown() -> bool:
+    """Record unfinished pipeline runs, then write the clean-shutdown marker.
+
+    The order matters: a marker written before the runs are recorded could be
+    followed by a kill that leaves them ``running`` under a marker that
+    vouches for them. Returns True when the marker was written.
+    """
+    import clean_shutdown
+
+    recorded_at = datetime.utcnow()
+    if _interrupt_unfinished_pipeline_runs() is None:
+        return False
+    return clean_shutdown.write_marker(recorded_at)
+
+
+def _reconcile_orphaned_auto_creation_executions(
+    session=None, clean_shutdown_at: Optional[datetime] = None,
+) -> OrphanReconciliation:
+    """bd-exo4j crash-sentinel: reconcile ChannelPipelineExecution rows orphaned
+    by a restart, and trip the circuit breaker if a crash left one running.
+
+    A kernel OOM-kill is a SIGKILL (no Python ``finally`` runs), so an
     in-flight auto-creation run leaves its ``ChannelPipelineExecution`` row at
     ``status='running'`` forever. ``task_engine`` already reconciles stale
     ``TaskExecution`` rows (``_cleanup_stale_executions``) but NOT
     ``ChannelPipelineExecution``; this closes that gap.
 
-    Idempotent: only ``status='running'`` rows are touched (``WHERE`` filter),
-    so ``completed`` / ``failed`` / ``capped`` rows are left alone and a second
-    boot finds nothing to do. The abandoned status is the DISTINCT value
-    ``'abandoned'`` (NOT ``'failed'`` — an OOM crash is operationally different
-    from a rule that errored and we want the UI/alerts to say so).
+    GH #1206: a graceful stop records its runs as ``interrupted`` and leaves a
+    clean-shutdown marker (``clean_shutdown``). ``clean_shutdown_at`` is that
+    marker's time. A row that started at or before it belonged to the cleanly
+    stopped process: it becomes ``interrupted`` and does not trip the breaker.
+    A row that started after it (the marker is stale), or any row when there
+    is no marker, is a crash: ``abandoned``, and a ``running`` one trips the
+    breaker exactly as before.
 
-    When at least one row is abandoned we set the PERSISTED circuit-breaker
-    flag (``auto_creation_run_on_refresh_disabled=True``) so the post-refresh
-    auto-fire chain stays disabled across the restart until the operator
-    deliberately clears it. NEVER auto-resets.
+    Idempotent: only ``pending`` / ``running`` rows are touched, so a second
+    boot finds nothing to do. ``abandoned`` is distinct from ``failed``: an
+    OOM crash is operationally different from a rule that errored.
 
-    MUST run before the task scheduler arms — it is called from
-    ``TaskEngine.start()`` ahead of the scheduler loop creation.
+    The breaker is the PERSISTED flag ``auto_creation_run_on_refresh_disabled``
+    so the post-refresh auto-fire chain stays disabled across the restart until
+    the operator deliberately clears it. NEVER auto-resets.
+
+    MUST run before the task scheduler arms; ``TaskEngine.start()`` calls it
+    ahead of the scheduler loop creation.
 
     Args:
         session: optional SQLAlchemy session (tests inject the in-memory one).
             When None, a fresh session is opened and closed here.
+        clean_shutdown_at: ``shutdown_at`` from the clean-shutdown marker, or
+            None when the previous stop left no marker.
 
     Returns:
-        Count of rows transitioned 'pending' or 'running' -> 'abandoned'.
+        What was reconciled and whether the breaker newly tripped.
     """
     from models import ChannelPipelineExecution
+    from run_on_refresh_breaker import describe_run
 
+    result = OrphanReconciliation()
     owns_session = session is None
     if owns_session:
         session = get_session()
@@ -313,69 +454,99 @@ def _abandon_orphaned_auto_creation_executions(session=None) -> int:
         orphaned = session.query(ChannelPipelineExecution).filter(
             ChannelPipelineExecution.status.in_(("pending", "running"))
         ).all()
-        abandoned_count = len(orphaned)
-        # Only a row that was 'running' is evidence of a run killed mid-way,
-        # which is what the circuit breaker is for. A 'pending' row never
-        # started, so on its own it does not trip the breaker.
-        interrupted_count = sum(1 for e in orphaned if e.status == "running")
+        crashed_running = 0
+        now = datetime.utcnow()
         for execution in orphaned:
             was_running = execution.status == "running"
+            covered = clean_shutdown_at is not None and (
+                execution.started_at is None
+                or execution.started_at <= clean_shutdown_at
+            )
+            execution.completed_at = now
+            if covered:
+                execution.status = "interrupted"
+                execution.error_message = (
+                    _SHUTDOWN_INTERRUPTED_MESSAGE if was_running
+                    else _SHUTDOWN_NOT_STARTED_MESSAGE
+                )
+                _close_open_rule_outcomes(execution, "interrupted")
+                result.interrupted += 1
+                continue
             execution.status = "abandoned"
-            execution.completed_at = datetime.utcnow()
             execution.error_message = (
                 "Abandoned: run was interrupted by a system restart "
                 "(likely an out-of-memory kill). See GH #473."
                 if was_running else
                 "Abandoned: run never started before a system restart."
             )
-            selected_state = execution.get_selected_rule_outcome_state()
-            if selected_state["integrity"] == "valid":
-                terminal = {
-                    "completed", "completed_with_errors", "skipped", "capped",
-                    "failed", "interrupted", "not_run", "abandoned",
-                }
-                execution.set_selected_rule_outcomes([
-                    outcome if outcome["status"] in terminal else {
-                        **outcome, "status": "abandoned",
-                    }
-                    for outcome in selected_state["outcomes"]
-                ])
+            _close_open_rule_outcomes(execution, "abandoned")
+            result.abandoned += 1
+            # Only a row that was 'running' is evidence of a run killed
+            # mid-way, which is what the circuit breaker is for. A 'pending'
+            # row never started, so on its own it does not trip the breaker.
+            if was_running:
+                crashed_running += 1
+                result.crashed_runs.append(
+                    describe_run(execution.triggered_by, execution.started_at)
+                )
         session.commit()
 
-        if interrupted_count > 0:
+        if result.interrupted:
+            logger.info(
+                "[TASK-ENGINE] Recorded %s Channel Pipeline run(s) as interrupted "
+                "by the previous clean shutdown; circuit breaker not tripped "
+                "(GH #1206)",
+                result.interrupted,
+            )
+        if crashed_running > 0:
             logger.warning(
                 "[TASK-ENGINE] Abandoned %s orphaned auto-creation execution(s) "
-                "left 'running' by a hard restart — tripping the run-on-refresh "
-                "circuit breaker (bd-exo4j / GH #473)",
-                interrupted_count,
+                "left 'running' by a hard restart (no clean shutdown) — tripping "
+                "the run-on-refresh circuit breaker (bd-exo4j / GH #473)",
+                crashed_running,
             )
-            _trip_run_on_refresh_circuit_breaker()
-        if abandoned_count > interrupted_count:
+            result.tripped = _trip_run_on_refresh_circuit_breaker()
+        if result.abandoned > crashed_running:
             logger.warning(
                 "[TASK-ENGINE] Abandoned %s auto-creation execution(s) left "
                 "'pending' (never started) at restart; circuit breaker not "
                 "tripped for these (bead hjtln.22)",
-                abandoned_count - interrupted_count,
+                result.abandoned - crashed_running,
             )
-
-        return abandoned_count
+        return result
     except Exception as e:
         logger.error(
             "[TASK-ENGINE] Failed to reconcile orphaned auto-creation executions: %s",
             redact_exception(e),
         )
-        return 0
+        return OrphanReconciliation()
     finally:
         if owns_session:
             session.close()
 
 
-def _trip_run_on_refresh_circuit_breaker() -> None:
+def _abandon_orphaned_auto_creation_executions(
+    session=None, clean_shutdown_at: Optional[datetime] = None,
+) -> int:
+    """Run the crash sentinel and return how many rows it reconciled.
+
+    Thin wrapper over :func:`_reconcile_orphaned_auto_creation_executions`
+    kept for callers that only need the count.
+    """
+    return _reconcile_orphaned_auto_creation_executions(
+        session=session, clean_shutdown_at=clean_shutdown_at,
+    ).total
+
+
+def _trip_run_on_refresh_circuit_breaker() -> bool:
     """Persist the run-on-refresh breaker flag (bd-exo4j).
 
     Persisted in settings.json so it survives the restart that motivated the
     breaker. Idempotent — re-tripping an already-tripped breaker is a no-op
     write. Best-effort: a settings failure is logged but never aborts startup.
+
+    Returns True only when this call moved the breaker from clear to tripped,
+    so the caller raises the trip notification once, not on every restart.
     """
     try:
         from config import (
@@ -388,22 +559,24 @@ def _trip_run_on_refresh_circuit_breaker() -> None:
                 "[TASK-ENGINE] Run-on-refresh circuit breaker was not persisted "
                 "because settings.json is valid JSON but not an object"
             )
-            return
+            return False
         settings = get_settings()
         if getattr(settings, "auto_creation_run_on_refresh_disabled", False):
-            return
+            return False
         settings.auto_creation_run_on_refresh_disabled = True
         save_settings(settings)
         logger.warning(
             "[TASK-ENGINE] Run-on-refresh circuit breaker TRIPPED — auto-creation "
             "will NOT auto-fire after M3U refresh until an operator clears it via "
-            "POST /api/auto-creation/reset-circuit-breaker."
+            "POST /api/channel-pipeline/reset-circuit-breaker."
         )
+        return True
     except Exception as e:  # pragma: no cover — best-effort, must not block boot
         logger.warning(
             "[TASK-ENGINE] Failed to trip run-on-refresh circuit breaker: %s",
             redact_exception_text(e),
         )
+        return False
 
 
 def _task_execution_metadata_extra(task_id: str, result: TaskResult) -> dict:
@@ -615,6 +788,7 @@ class TaskEngine:
         self._running = False
         self._task: Optional[asyncio.Task] = None
         self._active_tasks: set[str] = set()  # Currently running task IDs
+        self._shutdown_begun = False
         self._lock = asyncio.Lock()
         # Notification callbacks for task progress
         self._create_notification_callback = None
@@ -641,6 +815,7 @@ class TaskEngine:
 
         logger.info("[TASK-ENGINE] Starting task execution engine")
         self._running = True
+        self._shutdown_begun = False
 
         # Cleanup any stale "running" executions from previous runs. Runs
         # BEFORE the scheduler loop arms (below) so a doomed auto-creation run
@@ -648,8 +823,9 @@ class TaskEngine:
         self._cleanup_stale_executions()
         # bd-exo4j (GH #473): reconcile orphaned ChannelPipelineExecution rows the
         # OOM SIGKILL left 'running', and trip the run-on-refresh breaker if
-        # any were found. MUST be before the scheduler loop starts.
-        _abandon_orphaned_auto_creation_executions()
+        # any were found. A clean stop's runs are interrupted, not a crash
+        # (GH #1206). MUST be before the scheduler loop starts.
+        await self._reconcile_pipeline_runs_at_startup()
 
         # Initialize registry from database
         registry = get_registry()
@@ -658,6 +834,46 @@ class TaskEngine:
         # Start the scheduler loop
         self._task = asyncio.create_task(self._scheduler_loop())
         logger.info("[TASK-ENGINE] Task engine started (check_interval=%ss, max_concurrent=%s)", self.check_interval, self.max_concurrent)
+
+    async def _reconcile_pipeline_runs_at_startup(self) -> OrphanReconciliation:
+        """Consume the clean-shutdown marker, run the crash sentinel, and raise
+        the one trip notification if the breaker newly tripped (GH #1206).
+
+        The marker is consumed (read and deleted) before anything else, so a
+        marker from this boot's predecessor can vouch for at most this boot.
+        """
+        import clean_shutdown
+        from run_on_refresh_breaker import notify_tripped
+
+        clean_shutdown_at = clean_shutdown.consume_marker()
+        outcome = _reconcile_orphaned_auto_creation_executions(
+            clean_shutdown_at=clean_shutdown_at,
+        )
+        if outcome.tripped:
+            await notify_tripped(outcome.crashed_runs)
+        return outcome
+
+    async def begin_shutdown(self) -> None:
+        """First, time-critical step of a graceful stop (GH #1206).
+
+        Stops the scheduler loop so no new run can start, records every
+        unfinished Channel Pipeline run as interrupted, then writes the
+        clean-shutdown marker. Docker's stop timeout (10 s by default) can kill
+        ECM at any point after SIGTERM, so this runs before anything slow
+        (stopping the HTTPS child, waiting for active tasks). Idempotent.
+        """
+        if self._shutdown_begun:
+            return
+        self._shutdown_begun = True
+        if self._task:
+            self._task.cancel()
+            try:
+                await self._task
+            except asyncio.CancelledError:
+                logger.debug("[TASK-ENGINE] Task loop cancelled during shutdown")
+            self._task = None
+        if _record_clean_shutdown():
+            logger.info("[TASK-ENGINE] Clean-shutdown marker written")
 
     def _cleanup_stale_executions(self) -> None:
         """Mark any 'running' task executions as 'terminated'.
@@ -693,13 +909,9 @@ class TaskEngine:
         logger.info("[TASK-ENGINE] Stopping task execution engine")
         self._running = False
 
-        if self._task:
-            self._task.cancel()
-            try:
-                await self._task
-            except asyncio.CancelledError:
-                logger.debug("[TASK-ENGINE] Task loop cancelled during shutdown")
-            self._task = None
+        # Records unfinished pipeline runs and the clean-shutdown marker BEFORE
+        # the wait below: the stop timeout may kill ECM during that wait.
+        await self.begin_shutdown()
 
         # Wait for active tasks to complete (with timeout)
         if self._active_tasks:
@@ -1899,6 +2111,15 @@ def get_engine() -> TaskEngine:
 async def start_engine() -> None:
     """Start the global task engine."""
     await get_engine().start()
+
+
+async def begin_engine_shutdown() -> None:
+    """Record unfinished pipeline runs and the clean-shutdown marker (GH #1206).
+
+    Called first in the application shutdown hook; ``stop_engine`` then waits
+    for active tasks.
+    """
+    await get_engine().begin_shutdown()
 
 
 async def stop_engine() -> None:

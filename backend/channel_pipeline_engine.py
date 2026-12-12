@@ -684,9 +684,10 @@ def _revert_in_progress_result(execution_id: int) -> dict:
 #: (models.py lists them as transient; every other status is terminal). A
 #: revert of such a run would overlap it: read its entities while the run is
 #: still working and write Dispatcharr alongside it (bead hjtln.22). A run
-#: that died without finalizing does not stay here: task_engine's startup
-#: reconciliation (_abandon_orphaned_auto_creation_executions) moves every
-#: row left 'pending' or 'running' to the terminal 'abandoned'.
+#: that died without finalizing does not stay here: a graceful shutdown moves
+#: it to the terminal 'interrupted' (GH #1206), and task_engine's startup
+#: reconciliation (_reconcile_orphaned_auto_creation_executions) moves any row
+#: still left 'pending' or 'running' to 'interrupted' or 'abandoned'.
 _UNFINISHED_RUN_STATUSES = frozenset({"pending", "running"})
 
 
@@ -697,9 +698,9 @@ def _run_still_running_result(execution_id: int) -> dict:
         "run_in_progress": True,
         "error": (
             f"Execution {execution_id} is still running. Nothing was changed; "
-            f"wait for the run to finish, then retry. A run interrupted by a "
-            f"restart is marked abandoned when ECM starts, and can then be "
-            f"rolled back."
+            f"wait for the run to finish, then retry. A run cut off by a "
+            f"shutdown or restart is marked interrupted or abandoned, and can "
+            f"then be rolled back."
         ),
     }
 

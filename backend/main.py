@@ -2022,6 +2022,18 @@ async def shutdown_event():
     """Clean up on shutdown."""
     logger.info("[MAIN] Enhanced Channel Manager shutting down")
 
+    # First, before anything that can block: record in-flight Channel Pipeline
+    # runs as interrupted and write the clean-shutdown marker, so a stop
+    # timeout that kills ECM later in this hook is not mistaken for a crash at
+    # the next startup (GH #1206). stop_engine() below waits for active tasks.
+    try:
+        from task_engine import begin_engine_shutdown
+        await begin_engine_shutdown()
+    except Exception as e:
+        logger.error(
+            "[MAIN] Error recording clean shutdown: %s", redact_exception_text(e)
+        )
+
     # Stop HTTPS server
     try:
         from tls.https_server import stop_https_server

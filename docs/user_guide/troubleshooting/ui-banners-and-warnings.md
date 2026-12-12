@@ -29,10 +29,23 @@ This article covers the banners. A message that vanished by itself was a toast.
 
 > **Channel pipeline suspended** — the previous run was abandoned (likely an OOM crash). Run-on-refresh is disabled until an operator resets the circuit breaker. Manual "Run Now" is unaffected.
 
-ECM's circuit breaker tripped. A previous pipeline run ended without completing,
-which is what an out-of-memory kill looks like from the outside, so automatic
-runs after an M3U refresh have been switched off to stop the same run being
-retried into the same wall.
+ECM's circuit breaker tripped. A pipeline run was still in progress when ECM
+stopped without a clean shutdown, which is what an out-of-memory kill, a crash
+or a power loss looks like from the outside, so automatic runs after an M3U
+refresh have been switched off to stop the same run being retried into the
+same wall.
+
+A normal stop does not trip it. When ECM is stopped cleanly (`docker stop`, or
+an image update by a tool such as Watchtower) while a run is in progress, the
+run is recorded as **Interrupted** in the execution history and the breaker
+stays clear.
+
+When the breaker trips, ECM raises one warning notification, titled
+**Auto-Creation: Circuit breaker tripped (run-on-refresh paused)**, and sends it
+to your configured alert methods. It names the abandoned run's start time, the
+rules that are now paused, and how to reset. While the breaker stays tripped,
+each skipped automatic run adds an **Auto-Creation: Skipped (circuit breaker
+tripped)** notification that repeats the reason and the reset action.
 
 Manual runs still work. (The banner says "Run Now"; the control on the page is
 labelled **Run**.)
@@ -46,6 +59,9 @@ Take that literally. Investigate first: if the run really was killed for memory,
 resetting without changing anything just queues the same failure. The
 [Runaway Safety Cap](../channel-pipeline/runaway-safety-cap.md) is the setting
 that usually needs to come down.
+
+Without the UI, an administrator can reset it with
+`POST /api/channel-pipeline/reset-circuit-breaker`.
 
 ### Run-on-refresh is disabled
 
