@@ -505,6 +505,45 @@ M3U_REQUEST_VALIDATION_NAMES_CHANGED_FILES = frozenset(
 )
 
 
+CI_TRANSIENT_RERUN_CHANGED_FILES = frozenset(VERSION_TOUCHPOINTS)
+
+
+def _before_ci_transient_rerun(manifest):
+    key = "ci_transient_rerun_update"
+    update = manifest[key]
+    assert update["base_commit"] == "bae8c48d2a1c4b4aa69b05bd47b5e39f1605f594"
+    assert update["beads"] == ["enhancedchannelmanager-yhxx7"]
+    assert update["version"] == "0.18.2-0214"
+    assert update["previous_manifest_sha256"] == (
+        "e968e36b24fa4fc22f19f4b2335139e053c2114ddd82977c9821988fd4de7811"
+    )
+    assert update["added_files"] == []
+    assert set(update["changed_files"]) == CI_TRANSIENT_RERUN_CHANGED_FILES
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1217
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_ci_transient_rerun_update_preserves_exact_prior_manifest(verifier):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_ci_transient_rerun(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert result["ci_transient_rerun_update"] == manifest["ci_transient_rerun_update"]
+
+
 CLEAN_STOP_BREAKER_CHANGED_FILES = frozenset(
     {
         *VERSION_TOUCHPOINTS,
@@ -533,6 +572,7 @@ CLEAN_STOP_BREAKER_ADDED_FILES = frozenset(
 
 
 def _before_clean_stop_breaker(manifest):
+    manifest = _before_ci_transient_rerun(manifest)
     key = "clean_stop_breaker_update"
     update = manifest[key]
     assert update["base_commit"] == "ff58df955593e7efafa82e90b76da9774da470ae"
