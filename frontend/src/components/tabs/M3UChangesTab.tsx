@@ -242,10 +242,13 @@ export function M3UChangesTab({ initialHours = 168 }: { initialHours?: number })
     setPage(1);
   }, [accountFilter, changeTypeFilter, enabledFilter]);
 
-  // Get account name by ID
+  // The account's name for display. Operator-facing text never shows the
+  // account's ID number: an account with no name, or one ECM has no record
+  // of, is described in words (same phrases as backend/operator_names.py).
   const getAccountName = (accountId: number): string => {
     const account = accounts.find(a => a.id === accountId);
-    return account?.name || `Account #${accountId}`;
+    if (!account) return 'an M3U account whose name ECM could not read';
+    return account.name?.trim() ? account.name : 'an M3U account with no name';
   };
 
   // Toggle row expansion

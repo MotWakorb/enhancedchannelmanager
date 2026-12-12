@@ -339,3 +339,23 @@ def test_pass5_log_names_groups_sources_and_profile():
     assert "dummy EPG profile 'P1'" in joined
     assert "EPG source 'Dummy 1'" in joined
     assert "(id=" not in joined and "1644" not in joined
+
+
+def test_pass5_dry_run_log_says_would_add_in_lower_case():
+    """The dry-run profile update reads "Would add ...", not "Would Add" (dlcay)."""
+    from channel_pipeline_evaluator import StreamContext as _Ctx
+    from tests.unit.test_channel_pipeline_engine import TestPass5ReviewFollowups as _Pass5
+
+    harness = _Pass5()
+    ctx = ExecutionContext()
+    ctx.current_channel_id = 5000
+    deferred = [(5000, harness._action(5), _Ctx(stream_id=1, stream_name="A", m3u_account_id=1), ctx)]
+    sources = [{"id": 5, "name": "Dummy 1", "url": "http://ecm/api/dummy-epg/xmltv/1"}]
+    results, _ = harness._run(
+        deferred, sources, [harness._profile(1, "P1", [])], dry_run=True)
+
+    texts = [a["description"] for entry in results["execution_log"] for a in entry["actions_executed"]]
+    texts += [r["action"] for r in results["dry_run_results"]]
+    expected = "Would add group 'G1' to dummy EPG profile 'P1'"
+    assert texts.count(expected) == 2, texts
+    assert not any("Would Add" in t for t in texts)

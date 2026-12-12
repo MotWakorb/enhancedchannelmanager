@@ -2003,7 +2003,7 @@ export function useEditMode({
         issues: unresolvedGroupRefs.map((ref) => ({
           type: 'invalid_operation' as const,
           severity: 'error' as const,
-          message: `"${ref.description}" targets a channel group (${ref.groupId}) that is not staged in this session.`,
+          message: `"${ref.description}" targets a channel group that is not staged in this session.`,
         })),
       };
     }
@@ -2439,7 +2439,7 @@ export function useEditMode({
         result.errors.push(...unresolvedGroupRefs.map((ref) => ({
           operationId: `unresolved-group-${ref.groupId}`,
           operationType: 'createChannel',
-          error: `Target channel group ${ref.groupId} is no longer staged in this session`,
+          error: 'The target channel group is no longer staged in this session',
           channelName: ref.description,
         })));
         onError?.(
@@ -2822,7 +2822,10 @@ export function useEditMode({
               unresolvedGroupOps.push({
                 operationId: `unresolved-group-${stagedGroupId}`,
                 operationType: 'updateChannel',
-                error: `Channel group "${groupName ?? stagedGroupId}" was not created, so this channel was not moved`,
+                // Operator-facing: the group's name, never its staging id.
+                error: groupName !== undefined
+                  ? `Channel group "${groupName}" was not created, so this channel was not moved`
+                  : 'The target channel group was not created, so this channel was not moved',
                 channelId: resolved.channelId as number | undefined,
               });
               continue;

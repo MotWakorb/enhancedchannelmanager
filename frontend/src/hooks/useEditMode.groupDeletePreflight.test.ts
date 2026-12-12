@@ -45,7 +45,7 @@ const CHANNELS = [
 ];
 
 const HIDE_MESSAGE =
-  "Channel group 'Sports' (10) is now associated with M3U account 'Provider', " +
+  "Channel group 'Sports' is now associated with M3U account 'Provider', " +
   'so ECM would only hide it, not delete it. Its channels were not deleted.';
 
 type BulkRequest = Parameters<typeof api.bulkCommit>[0];
