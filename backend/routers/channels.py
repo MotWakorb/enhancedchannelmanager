@@ -33,6 +33,7 @@ from channel_group_delete import (
     find_group_association,
     group_delete_failure_detail,
     hide_associated_group,
+    read_group_name,
 )
 from channel_number import (
     CHANNEL_NUMBER_RULE_MESSAGE,
@@ -67,7 +68,7 @@ from dispatcharr_client import (
     upstream_http_exception,
 )
 from log_utils import redact_exception, redact_exception_text, redact_log_diagnostic
-from operator_names import UNNAMED_CHANNEL, UNNAMED_STREAM, display_name
+from operator_names import UNNAMED_CHANNEL, UNNAMED_STREAM, UNREAD_GROUP, display_name, name_phrase
 from match_fold import fold_match_key
 from normalization_engine import get_normalization_engine
 from profile_recovery import recovery_binding, recovery_destination_matches, recovery_operator
@@ -3583,6 +3584,7 @@ async def _run_bulk_commit(
         existing_channels = {}  # id -> channel dict
         existing_streams = {}   # id -> stream dict
         existing_profile_ids: set[int] = set()
+        profile_by_id: dict[int, dict] = {}
         hidden_group_ids: set[int] = set()
         # Only validate against a lookup that actually SUCCEEDED. An upstream
         # failure here must not turn every referenced entity into a reported
@@ -3648,6 +3650,8 @@ async def _run_bulk_commit(
                 logger.debug("[CHANNELS-BULK] Fetching channel profiles for validation...")
                 profiles = await client.get_channel_profiles()
                 existing_profile_ids = {p["id"] for p in profiles if "id" in p}
+                # Names for Journal rows; never the ID number (ly1ns).
+                profile_by_id = {p["id"]: p for p in profiles if "id" in p}
                 profiles_resolved = True
                 logger.debug("[CHANNELS-BULK] Loaded %s channel profiles", len(existing_profile_ids))
             except Exception as e:
@@ -4335,6 +4339,9 @@ async def _run_bulk_commit(
         # it was sent in, and every operation keeps the INDEX it was sent under
         # (bead enhancedchannelmanager-ic884.3).
         execution_plan = _numbering_execution_order(request.operations, existing_channels)
+        # Group id -> name read before a deleteChannelGroup, for its failure
+        # detail (ly1ns: names, never ID numbers, in operator text).
+        bulk_group_names: dict[int, str | None] = {}
         for position, (idx, op) in enumerate(execution_plan):
             op_id = f"op-{idx}-{op.type}"
             # Whether THIS operation's channel-number write has already landed.
@@ -4876,6 +4883,13 @@ async def _run_bulk_commit(
 
                 elif op.type == "deleteChannelGroup":
                     logger.debug("[CHANNELS-BULK] [%s/%s] deleteChannelGroup: groupId=%s", idx+1, len(request.operations), op.groupId)
+                    # Journal rows and errors name the group, never its ID
+                    # number (ly1ns); read before the delete, while it exists.
+                    group_name = await read_group_name(client, op.groupId)
+                    bulk_group_names[op.groupId] = group_name
+                    group_text = name_phrase(
+                        {"name": group_name} if group_name else None, "channel group"
+                    )
                     # Apply the immediate route's association policy BEFORE any
                     # reparent write. A disabled sync flag is still an association.
                     hidden = await hide_associated_group(client, op.groupId)
@@ -4907,6 +4921,7 @@ async def _run_bulk_commit(
                     def journal_moved_channel(
                         channel_id: int, channel_name: str, target_group: dict,
                         _group_id: int = deleted_group_id,
+                        _group_text: str = group_text,
                     ) -> None:
                         nonlocal group_channels_moved
                         group_channels_moved += 1
@@ -4917,7 +4932,7 @@ async def _run_bulk_commit(
                             entity_name=channel_name,
                             description=(
                                 f"Moved channel '{channel_name}' to '{target_name}' "
-                                f"before channel group {_group_id} was deleted"
+                                f"before {_group_text} was deleted"
                             ),
                             before_value={"channel_group_id": _group_id},
                             after_value={"channel_group_id": target_group.get("id")},
@@ -4931,9 +4946,9 @@ async def _run_bulk_commit(
                     ledger.record_persisted(journal_row=journal_row(
                         action_type="group_delete",
                         entity_id=op.groupId,
-                        entity_name=f"Group {op.groupId}",
+                        entity_name=group_name or UNREAD_GROUP,
                         description=(
-                            f"Deleted channel group {op.groupId}"
+                            f"Deleted {group_text}"
                             + (f" (moved {moved} channel(s) to '{UNGROUPED_TARGET_GROUP_NAME}')" if moved else "")
                         ),
                         before_value={"group_id": op.groupId, "channels_moved": moved},
@@ -4956,7 +4971,8 @@ async def _run_bulk_commit(
                         entity_id=channel_id,
                         entity_name=membership_name,
                         description=(
-                            f"{verb} channel '{membership_name}' in channel profile {op.profileId}"
+                            f"{verb} channel '{membership_name}' in "
+                            f"{name_phrase(profile_by_id.get(op.profileId), 'channel profile')}"
                         ),
                         after_value={"profile_id": op.profileId, "enabled": op.enabled},
                     ))
@@ -5011,12 +5027,18 @@ async def _run_bulk_commit(
 
                 elif op.type == "renameChannelGroup":
                     logger.debug("[CHANNELS-BULK] [%s/%s] renameChannelGroup: groupId=%s, newName='%s'", idx+1, len(request.operations), op.groupId, op.newName)
+                    # Name the group as it was, never its ID number (ly1ns).
+                    old_group_name = await read_group_name(client, op.groupId)
                     await client.update_channel_group(op.groupId, {"name": op.newName})
                     ledger.record_persisted(journal_row=journal_row(
                         action_type="group_rename",
                         entity_id=op.groupId,
                         entity_name=op.newName,
-                        description=f"Renamed channel group {op.groupId} to '{op.newName}'",
+                        description=(
+                            f"Renamed "
+                            f"{name_phrase({'name': old_group_name} if old_group_name else None, 'channel group')}"
+                            f" to '{op.newName}'"
+                        ),
                         after_value={"name": op.newName},
                     ))
                     logger.debug("[CHANNELS-BULK] Renamed group %s to '%s'", op.groupId, op.newName)
@@ -5054,6 +5076,7 @@ async def _run_bulk_commit(
                     error_details["groupId"] = op.groupId
                     error_details["error"] = group_delete_failure_detail(
                         e, op.groupId, channels_moved=group_channels_moved,
+                        group_name=bulk_group_names.get(op.groupId),
                     )
 
                 # Add context based on operation type

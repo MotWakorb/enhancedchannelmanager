@@ -244,7 +244,8 @@ async def test_mixed_batch_keeps_successes_and_reports_landed_moves_without_retr
     assert "associated channels" in error["error"]
     assert "stay moved" in error["error"]
     assert "2 channel(s)" in error["error"]
-    assert "702" in error["error"]
+    # Names the group, not its ID number (ly1ns).
+    assert error["error"].startswith("Group 'Rejected': ")
     assert provider["calls"].count(("DELETE", "/api/channels/groups/702/")) == 1
     rows = (
         test_session.query(JournalEntry)
@@ -288,7 +289,7 @@ async def test_group_error_boundary_exposes_validation_not_raw_body_or_urls(
     )
     error = result["errors"][0]
     message = error["error"]
-    assert "702" in message
+    assert message.startswith("Group 'Rejected': ")  # name, not ID (ly1ns)
     assert "Dispatcharr" in message and "400" in message
     assert "never-echo-metadata" not in json.dumps(error)
     assert "secret" not in message and "provider.invalid" not in message
@@ -311,7 +312,7 @@ async def test_unavailable_association_lookup_fails_closed_before_reparent(
         result["operationsPartiallyApplied"],
     ) == (0, 1, 0)
     assert not [c for c in provider["calls"] if c[0] in ("PATCH", "DELETE")]
-    assert "207" in result["errors"][0]["error"]
+    assert result["errors"][0]["error"].startswith("Group 'USA | MLB Teams': ")  # ly1ns
 
 
 @pytest.mark.asyncio
