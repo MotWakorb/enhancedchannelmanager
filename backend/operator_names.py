@@ -12,6 +12,9 @@ its noun, such as ``"an EPG source with no name"``.
 from collections.abc import Mapping
 from typing import Any
 
+#: An M3U account Dispatcharr returns with no usable name.
+UNNAMED_M3U_ACCOUNT = "an M3U account with no name"
+
 
 def usable_name(value: Any) -> str | None:
     """``value`` when it is a non-blank string, else ``None``."""
@@ -28,3 +31,18 @@ def display_name(entity: Any, unnamed: str) -> str:
     """
     name = entity.get("name") if isinstance(entity, Mapping) else None
     return usable_name(name) or unnamed
+
+
+def name_phrase(entity: Any, noun: str) -> str:
+    """``noun`` and the entity's quoted name, for a sentence an operator reads.
+
+    ``channel 'ESPN'``; with no usable name, ``channel with no name``; and when
+    the lookup found nothing (``entity`` is ``None``), ``channel whose name ECM
+    could not read``. Never the entity's ID number.
+    """
+    if entity is None:
+        return f"{noun} whose name ECM could not read"
+    name = usable_name(entity.get("name")) if isinstance(entity, Mapping) else None
+    if name is None:
+        return f"{noun} with no name"
+    return f"{noun} '{name}'"
