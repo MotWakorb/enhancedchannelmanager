@@ -505,10 +505,53 @@ M3U_REQUEST_VALIDATION_NAMES_CHANGED_FILES = frozenset(
 )
 
 
+TEST_ORDER_ISOLATION_CHANGED_FILES = frozenset(VERSION_TOUCHPOINTS)
+
+
+def _before_test_order_isolation(manifest):
+    key = "test_order_isolation_update"
+    update = manifest[key]
+    assert update["base_commit"] == "14a7593d4bb9b6a80a2887910c31de86d7dcaea2"
+    assert update["beads"] == ["enhancedchannelmanager-q0xgi"]
+    assert update["version"] == "0.18.2-0211"
+    assert update["previous_manifest_sha256"] == (
+        "76444da460fb324a97005cad79a033d9e97112d57d9a2cd719164c158dd472fb"
+    )
+    assert update["added_files"] == []
+    assert set(update["changed_files"]) == TEST_ORDER_ISOLATION_CHANGED_FILES
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1215
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_test_order_isolation_update_preserves_exact_prior_manifest(verifier):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_test_order_isolation(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert (
+        result["test_order_isolation_update"]
+        == manifest["test_order_isolation_update"]
+    )
+
+
 TEST_EVENT_LOOP_ISOLATION_CHANGED_FILES = frozenset(VERSION_TOUCHPOINTS)
 
 
 def _before_test_event_loop_isolation(manifest):
+    manifest = _before_test_order_isolation(manifest)
     key = "test_event_loop_isolation_update"
     update = manifest[key]
     assert update["base_commit"] == "1b6911f4ef71f9a2a80f1736aba180921dc0d253"

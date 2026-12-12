@@ -618,7 +618,12 @@ def test_hard_crash_abandons_only_nonterminal_selected_children(test_session):
     test_session.add(execution)
     test_session.commit()
 
-    assert _abandon_orphaned_auto_creation_executions(test_session) == 1
+    # Abandoning a run trips the persisted run-on-refresh circuit breaker;
+    # patched so the test does not leave the shared test settings tripped
+    # for every later test (bead enhancedchannelmanager-q0xgi).
+    with patch("task_engine._trip_run_on_refresh_circuit_breaker") as trip:
+        assert _abandon_orphaned_auto_creation_executions(test_session) == 1
+    trip.assert_called_once_with()
 
     test_session.expire_all()
     stored = test_session.get(ChannelPipelineExecution, execution.id)
