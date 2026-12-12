@@ -75,6 +75,36 @@ describe('useDedupOnDrop merge', () => {
     expect(addSpy).not.toHaveBeenCalled();
   });
 
+  it('describes the staged assignment by channel name, never a channel id number', async () => {
+    const stageAddStream = vi.fn();
+    const { view } = await openModal(stageAddStream);
+
+    await act(async () => {
+      await view.result.current.handleMerge('42');
+    });
+
+    expect(stageAddStream.mock.calls[0][2]).toBe('Add stream to channel "Alpha"');
+  });
+
+  it('describes the staged assignment in words when the channel has no name', async () => {
+    vi.spyOn(api, 'getChannelMergeCandidates').mockResolvedValue({
+      candidates: [{ ...CANDIDATE, channel_name: '' }],
+    } as unknown as Awaited<ReturnType<typeof api.getChannelMergeCandidates>>);
+    const stageAddStream = vi.fn();
+    const view = renderHook(() => useDedupOnDrop({ reloadChannels: vi.fn(), stageAddStream }));
+    await act(async () => {
+      await view.result.current.handleSingleStreamDrop(
+        { streamId: 7, streamName: 'Stream 7', targetGroupId: null },
+        vi.fn(),
+      );
+    });
+    await act(async () => {
+      await view.result.current.handleMerge('42');
+    });
+
+    expect(stageAddStream.mock.calls[0][2]).toBe('Add stream to a channel with no name');
+  });
+
   it('does not refetch channels while staged work is in the working copy', async () => {
     vi.spyOn(api, 'addStreamToChannel');
     const stageAddStream = vi.fn();
@@ -130,6 +160,33 @@ describe('useAddStreamDedup merge', () => {
 
     expect(stageAddStream).toHaveBeenCalledWith(42, 7, expect.any(String));
     expect(addSpy).not.toHaveBeenCalled();
+  });
+
+  it('describes the staged assignment by channel name, never a channel id number', async () => {
+    const stageAddStream = vi.fn();
+    const view = await openModal(stageAddStream);
+
+    await act(async () => {
+      await view.result.current.handleMerge('42');
+    });
+
+    expect(stageAddStream.mock.calls[0][2]).toBe('Add stream "Stream 7" to channel "Alpha"');
+  });
+
+  it('describes the staged assignment in words when the channel has no name', async () => {
+    vi.spyOn(api, 'getChannelMergeCandidates').mockResolvedValue({
+      candidates: [{ ...CANDIDATE, channel_name: '' }],
+    } as unknown as Awaited<ReturnType<typeof api.getChannelMergeCandidates>>);
+    const stageAddStream = vi.fn();
+    const view = renderHook(() => useAddStreamDedup({ stageAddStream }));
+    await act(async () => {
+      await view.result.current.requestAddStream({ id: 7, name: 'Stream 7' }, null, vi.fn());
+    });
+    await act(async () => {
+      await view.result.current.handleMerge('42');
+    });
+
+    expect(stageAddStream.mock.calls[0][2]).toBe('Add stream "Stream 7" to a channel with no name');
   });
 
   it('still writes immediately with no stager', async () => {

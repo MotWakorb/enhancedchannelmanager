@@ -15,6 +15,16 @@ interface CreatedChannelProfilesNoticeProps {
   retryUnavailable?: boolean;
 }
 
+// Operator-facing text names things; a profile ECM cannot name is described in
+// words, never by its id number (bead enhancedchannelmanager-qths6).
+const unreadableProfiles = (count: number) =>
+  count === 1 ? 'a profile whose name ECM could not read' : `${count} profiles whose names ECM could not read`;
+/** Known profile names first, then one count phrase for the ones ECM cannot name. */
+const profileList = (ids: number[], profiles: { id: number; name: string }[]) => {
+  const names = ids.flatMap(id => profiles.find(profile => profile.id === id)?.name || []);
+  const unreadable = ids.length - names.length;
+  return (unreadable > 0 ? [...names, unreadableProfiles(unreadable)] : names).join(', ');
+};
 const channels = (count: number) => `${count} created channel${count === 1 ? '' : 's'}`;
 
 /** What the notice last saw, so a transition can be announced (bead 0m06f.3.4.4). */
@@ -126,8 +136,8 @@ export function CreatedChannelProfilesNotice({
           <summary>Review requested profile assignments</summary>
           <ul>{pending.map(intent => <li key={`${intent.binding ?? ''}:${intent.channelId}`}>
             Channel #{intent.channelId}: {intent.profileIds.length === 0 ? 'No profiles' :
-              intent.profileIds.map(id => profiles.find(profile => profile.id === id)?.name ?? `Profile #${id}`).join(', ')}
-            {!!intent.missingProfiles?.length && ` — missing ${intent.missingProfiles.map(id => `Profile #${id}`).join(', ')}`}
+              profileList(intent.profileIds, profiles)}
+            {!!intent.missingProfiles?.length && ` — missing ${unreadableProfiles(intent.missingProfiles.length)}`}
           </li>)}</ul>
         </details>
       </div>

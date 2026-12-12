@@ -223,7 +223,7 @@ export function useDedupOnDrop({
         stageAddStream(
           numericId,
           current.streamId,
-          `Add stream to channel ${numericId}`,
+          `Add stream to ${current.candidate.channel_name ? `channel "${current.candidate.channel_name}"` : 'a channel with no name'}`,
         );
         setModalState(null);
         return;

@@ -1098,7 +1098,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "fab8f6a610226da045693252c2ef33c1dcd1e12df161133e335b90058c6b0b38",
+      "sha256": "3a5c3bee8f5e1840a014e8d8a9996dd38fc46ec8175309d23c98b46e99ab4e23",
       "type": "file"
     },
     {
@@ -1260,7 +1260,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "cedfe5d0e053e2d4b8ecc6a120356d4e3b68d8d4be4baca98accadb10b342e77",
+      "sha256": "0e806efc0719f6dd16175024bc8d521d6191be7965e12008108de591e880bf0d",
       "type": "file"
     },
     {
@@ -1974,7 +1974,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "47cef01efa6ef3ccc190065759a0ed0e6b49bd72af02fcd06d7a025be5583ff6",
+      "sha256": "8c2d40993167b343d70cab9fbae4d256fb5ae8593bd8366addf16efa86cac076",
       "type": "file"
     },
     {
@@ -2016,7 +2016,7 @@
     {
       "executable": false,
       "path": "frontend/src/App.bulkCreateStaging.test.tsx",
-      "sha256": "c66d98e4235df9a025f36b7f5be288ef175a619e4a3f888577dd01655b199a5d",
+      "sha256": "e35f801d79ab5016d2e577e20317a3d6c502cce5f0515bd40b3d4e81a68a52c9",
       "type": "file"
     },
     {
@@ -2418,13 +2418,13 @@
     {
       "executable": false,
       "path": "frontend/src/components/ChannelsPane.stagedSideEffects.test.tsx",
-      "sha256": "e95b568e5054d3f0adef6512deb43868314728db7786203336c94d2f06cf92cc",
+      "sha256": "c50a05315bd661190af43fec90d8a1442aca39fe9bf276a19cbaae045acad212",
       "type": "file"
     },
     {
       "executable": false,
       "path": "frontend/src/components/ChannelsPane.tsx",
-      "sha256": "4b604b4ca50663c104f69641162f843157726c6d78faf48cf176a542fd519c4a",
+      "sha256": "c2953cd16b82586291f50e41b859061cc37bbcd03f504f8a7eacef3a44c2b81f",
       "type": "file"
     },
     {
@@ -2436,13 +2436,13 @@
     {
       "executable": false,
       "path": "frontend/src/components/CreatedChannelProfilesNotice.test.tsx",
-      "sha256": "de27409a388063fb793586e20701c11375b83800a44019f827609092d04ac8e4",
+      "sha256": "b726cdfc370d8cf03f694e2ad442c55cbaa64d5b4bd8f960decc7b58050de3a0",
       "type": "file"
     },
     {
       "executable": false,
       "path": "frontend/src/components/CreatedChannelProfilesNotice.tsx",
-      "sha256": "2d9de65889f2ea76861dd8f0297ce2db0efe87bd25ffa7fadb744ef0a5f9db42",
+      "sha256": "37450d79f84549a81e1fc0a03ce511d7b1e42219cb3cc0a3a93fbe4b60f88b2c",
       "type": "file"
     },
     {
@@ -3060,13 +3060,13 @@
     {
       "executable": false,
       "path": "frontend/src/components/MergeChannelsModal.test.tsx",
-      "sha256": "6784899de1ae3c65407350ad271e643f37c062c3c5058c7a6221cd65ad8242f5",
+      "sha256": "285dfa516bb855311d1c56b6578f80eab903d49c266e522e8fa066ef689cdd1d",
       "type": "file"
     },
     {
       "executable": false,
       "path": "frontend/src/components/MergeChannelsModal.tsx",
-      "sha256": "15cd4b142dfc53a3b43d3db5feec07e446676e3aef3f74298f18bbf1ac52b62b",
+      "sha256": "0917aebcccf8348f81a8fe9a4988f4dbd5c35bbef7e52a73c2fc0363c851ce2a",
       "type": "file"
     },
     {
@@ -5532,7 +5532,7 @@
     {
       "executable": false,
       "path": "frontend/src/hooks/dedupMergeStaging.test.ts",
-      "sha256": "1d0c9b58bcb3730857e2234e923970a17d25f1e361aea9372ec369673b75ffb3",
+      "sha256": "14fc9ca9625dd02e999588ec830ad59e33cca3d5894880c10d2410649a94f224",
       "type": "file"
     },
     {
@@ -5550,7 +5550,7 @@
     {
       "executable": false,
       "path": "frontend/src/hooks/useAddStreamDedup.ts",
-      "sha256": "cc4464b04f41e73d01842f24ccb483d808164a55eefe953c726c5afb569c4312",
+      "sha256": "8b8179529007b52f73f0cb371493cd8c5aadaa501945519d52e2c68ed514ba70",
       "type": "file"
     },
     {
@@ -5634,7 +5634,7 @@
     {
       "executable": false,
       "path": "frontend/src/hooks/useDedupOnDrop.ts",
-      "sha256": "c8a8c673c0554a6151c50740fbec61ff695056e32a8250197732a27fe99b785c",
+      "sha256": "118fb05c1a56f746b7f2b1be7476446627f48d7de4130ecbc0dcd2cb5fd10866",
       "type": "file"
     },
     {
@@ -6498,13 +6498,13 @@
     {
       "executable": false,
       "path": "frontend/src/utils/stagedLedgerStorage.test.ts",
-      "sha256": "2c0a29c1557df2a476e5e49f9b793d3a0171a0a178d8683364c5f0c2c49c7df0",
+      "sha256": "3841f354c7d9fa7b50efe3fc9ee3a0c6a075c06428d2ad30268e8d60f69b1693",
       "type": "file"
     },
     {
       "executable": false,
       "path": "frontend/src/utils/stagedLedgerStorage.ts",
-      "sha256": "d722cce7f55fc10bbbff7e29c9805a17748a451e6bb2a6d2e53dfa8dcf07bb11",
+      "sha256": "431aa4410f9d6775357d9eb3ef5cece4f9dc97833a90b63084c2ab03cd196438",
       "type": "file"
     },
     {
@@ -10848,5 +10848,32 @@
     "previous_manifest_sha256": "b25f5cdfc0eb5b4a6c1d61a54dc3ef82ae272a53ffeeb2ca02f2210abbe3e2fd",
     "scope": "A Channel Pipeline run no longer fails when Dispatcharr returns a channel or channel group with a null or blank name: the executor and evaluator leave such entities out of their name indices, regex and EPG name matching skip them, and operator-facing text describes a nameless channel in words. The remaining operator-facing ID-number fallbacks name things instead: the M3U Changes account fallback, the Edit Mode unresolved staged group messages and the bulk commit message for channels staged with an associated group's delete; the Pass 5 dry-run profile update reads \"Would add\". Inventoried source changes are backend/channel_pipeline_engine.py, backend/channel_pipeline_evaluator.py, backend/channel_pipeline_executor.py, backend/routers/channels.py, frontend/src/components/tabs/M3UChangesTab.test.tsx, frontend/src/components/tabs/M3UChangesTab.tsx, frontend/src/hooks/useEditMode.groupDeletePreflight.test.ts, frontend/src/hooks/useEditMode.stagedGroups.test.ts, frontend/src/hooks/useEditMode.ts and the version touchpoints. No files are added or removed. Changed files are listed explicitly; backend/tests, docs and the changelog are not inventoried.",
     "version": "0.18.2-0208"
+  },
+  "frontend_id_text_update": {
+    "added_files": [],
+    "base_commit": "1615d4147b87566c159b35674ed621907c4672d5",
+    "beads": [
+      "enhancedchannelmanager-qths6"
+    ],
+    "changed_files": {
+      "backend/main.py": "fab8f6a610226da045693252c2ef33c1dcd1e12df161133e335b90058c6b0b38",
+      "backend/routers/backup.py": "cedfe5d0e053e2d4b8ecc6a120356d4e3b68d8d4be4baca98accadb10b342e77",
+      "frontend/package.json": "47cef01efa6ef3ccc190065759a0ed0e6b49bd72af02fcd06d7a025be5583ff6",
+      "frontend/src/App.bulkCreateStaging.test.tsx": "c66d98e4235df9a025f36b7f5be288ef175a619e4a3f888577dd01655b199a5d",
+      "frontend/src/components/ChannelsPane.stagedSideEffects.test.tsx": "e95b568e5054d3f0adef6512deb43868314728db7786203336c94d2f06cf92cc",
+      "frontend/src/components/ChannelsPane.tsx": "4b604b4ca50663c104f69641162f843157726c6d78faf48cf176a542fd519c4a",
+      "frontend/src/components/CreatedChannelProfilesNotice.test.tsx": "de27409a388063fb793586e20701c11375b83800a44019f827609092d04ac8e4",
+      "frontend/src/components/CreatedChannelProfilesNotice.tsx": "2d9de65889f2ea76861dd8f0297ce2db0efe87bd25ffa7fadb744ef0a5f9db42",
+      "frontend/src/components/MergeChannelsModal.test.tsx": "6784899de1ae3c65407350ad271e643f37c062c3c5058c7a6221cd65ad8242f5",
+      "frontend/src/components/MergeChannelsModal.tsx": "15cd4b142dfc53a3b43d3db5feec07e446676e3aef3f74298f18bbf1ac52b62b",
+      "frontend/src/hooks/dedupMergeStaging.test.ts": "1d0c9b58bcb3730857e2234e923970a17d25f1e361aea9372ec369673b75ffb3",
+      "frontend/src/hooks/useAddStreamDedup.ts": "cc4464b04f41e73d01842f24ccb483d808164a55eefe953c726c5afb569c4312",
+      "frontend/src/hooks/useDedupOnDrop.ts": "c8a8c673c0554a6151c50740fbec61ff695056e32a8250197732a27fe99b785c",
+      "frontend/src/utils/stagedLedgerStorage.test.ts": "2c0a29c1557df2a476e5e49f9b793d3a0171a0a178d8683364c5f0c2c49c7df0",
+      "frontend/src/utils/stagedLedgerStorage.ts": "d722cce7f55fc10bbbff7e29c9805a17748a451e6bb2a6d2e53dfa8dcf07bb11"
+    },
+    "previous_manifest_sha256": "8d479525dcba11557844a63bfa662eb5c72fceee72999949e854f737cbe70db3",
+    "scope": "Operator-facing text in the frontend names things instead of showing ID numbers. Edit Mode's staged description for adding a stream to a matching channel names the channel (or says \"a channel with no name\"), clearing probe stats on a nameless stream says \"a stream whose name ECM could not read\", the created-channel profile notice and the Merge Channels preview describe an unnamed profile or stream in words, and the Edit Mode restore explanations for a missing channel, channel group or channel profile no longer print ID numbers. Inventoried source changes are backend/main.py, backend/routers/backup.py, frontend/package.json, frontend/src/App.bulkCreateStaging.test.tsx, frontend/src/components/ChannelsPane.stagedSideEffects.test.tsx, frontend/src/components/ChannelsPane.tsx, frontend/src/components/CreatedChannelProfilesNotice.test.tsx, frontend/src/components/CreatedChannelProfilesNotice.tsx, frontend/src/components/MergeChannelsModal.test.tsx, frontend/src/components/MergeChannelsModal.tsx, frontend/src/hooks/dedupMergeStaging.test.ts, frontend/src/hooks/useAddStreamDedup.ts, frontend/src/hooks/useDedupOnDrop.ts, frontend/src/utils/stagedLedgerStorage.test.ts, frontend/src/utils/stagedLedgerStorage.ts. No files are added or removed. Changed files are listed explicitly; backend/tests, docs and the changelog are not inventoried.",
+    "version": "0.18.2-0209"
   }
 }

@@ -194,11 +194,14 @@ export function useAddStreamDedup(
       // base-10 explicitly; a string like "0x" would otherwise produce NaN
       // and surface as a 422 from the backend, which is at least visible.
       const numericId = parseInt(channelId, 10);
+      // Name the channel in the staged description; the id stays in the call.
+      const channelName = modalState.candidate?.channel_name;
+      const channelPhrase = channelName ? `channel "${channelName}"` : 'a channel with no name';
       if (stageAddStream) {
         stageAddStream(
           numericId,
           pendingStream.id,
-          `Add stream "${pendingStream.name}" to channel ${numericId}`,
+          `Add stream "${pendingStream.name}" to ${channelPhrase}`,
         );
         close();
         return;
@@ -213,7 +216,7 @@ export function useAddStreamDedup(
         close();
       }
     },
-    [pendingStream, close, stageAddStream],
+    [pendingStream, modalState.candidate, close, stageAddStream],
   );
 
   const handleCreateNew = useCallback(async (): Promise<void> => {

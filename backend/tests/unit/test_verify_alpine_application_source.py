@@ -505,6 +505,61 @@ M3U_REQUEST_VALIDATION_NAMES_CHANGED_FILES = frozenset(
 )
 
 
+FRONTEND_ID_TEXT_CHANGED_FILES = frozenset(
+    {
+        *VERSION_TOUCHPOINTS,
+        "frontend/src/App.bulkCreateStaging.test.tsx",
+        "frontend/src/components/ChannelsPane.stagedSideEffects.test.tsx",
+        "frontend/src/components/ChannelsPane.tsx",
+        "frontend/src/components/CreatedChannelProfilesNotice.test.tsx",
+        "frontend/src/components/CreatedChannelProfilesNotice.tsx",
+        "frontend/src/components/MergeChannelsModal.test.tsx",
+        "frontend/src/components/MergeChannelsModal.tsx",
+        "frontend/src/hooks/dedupMergeStaging.test.ts",
+        "frontend/src/hooks/useAddStreamDedup.ts",
+        "frontend/src/hooks/useDedupOnDrop.ts",
+        "frontend/src/utils/stagedLedgerStorage.test.ts",
+        "frontend/src/utils/stagedLedgerStorage.ts",
+    }
+)
+
+
+def _before_frontend_id_text(manifest):
+    key = "frontend_id_text_update"
+    update = manifest[key]
+    assert update["base_commit"] == "1615d4147b87566c159b35674ed621907c4672d5"
+    assert update["beads"] == ["enhancedchannelmanager-qths6"]
+    assert update["version"] == "0.18.2-0209"
+    assert update["previous_manifest_sha256"] == (
+        "8d479525dcba11557844a63bfa662eb5c72fceee72999949e854f737cbe70db3"
+    )
+    assert update["added_files"] == []
+    assert set(update["changed_files"]) == FRONTEND_ID_TEXT_CHANGED_FILES
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1215
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_frontend_id_text_update_preserves_exact_prior_manifest(verifier):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_frontend_id_text(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert result["frontend_id_text_update"] == manifest["frontend_id_text_update"]
+
+
 NULL_NAME_AND_ID_TEXT_CHANGED_FILES = frozenset(
     {
         *VERSION_TOUCHPOINTS,
@@ -522,6 +577,7 @@ NULL_NAME_AND_ID_TEXT_CHANGED_FILES = frozenset(
 
 
 def _before_null_name_and_id_text(manifest):
+    manifest = _before_frontend_id_text(manifest)
     key = "null_name_and_id_text_update"
     update = manifest[key]
     assert update["base_commit"] == "70f001e92a77d35c8de37dbae44931ee00d0cb88"
