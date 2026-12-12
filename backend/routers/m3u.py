@@ -23,7 +23,7 @@ from config import (
     save_settings,
     validate_url_scheme,
 )
-from channel_group_delete import group_delete_failure_detail
+from channel_group_delete import group_delete_failure_detail, read_group_name
 from dispatcharr_client import get_client, upstream_http_exception
 from log_utils import journal_url_origin, redact_exception, redact_log_diagnostic
 from alert_methods import send_alert
@@ -994,7 +994,10 @@ async def delete_m3u_account(
                     # Group might have channels or other issues - log but don't fail
                     failed_groups.append({
                         "id": group_id,
-                        "error": group_delete_failure_detail(group_err, group_id),
+                        "error": group_delete_failure_detail(
+                            group_err, group_id,
+                            group_name=await read_group_name(client, group_id),
+                        ),
                     })
                     logger.warning(
                         "[M3U] Failed to delete channel group %s: %s",

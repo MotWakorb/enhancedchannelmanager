@@ -14,6 +14,20 @@ from typing import Any
 
 #: An M3U account Dispatcharr returns with no usable name.
 UNNAMED_M3U_ACCOUNT = "an M3U account with no name"
+UNREAD_M3U_ACCOUNT = "an M3U account whose name ECM could not read"
+#: Channels and streams with no usable name, and streams ECM has no record of.
+UNNAMED_CHANNEL = "a channel with no name"
+UNNAMED_STREAM = "a stream with no name"
+UNREAD_STREAM = "a stream whose name ECM could not read"
+#: An EPG source Dispatcharr returns with no usable name.
+UNNAMED_EPG_SOURCE = "an EPG source with no name"
+#: A channel group Dispatcharr returns with no usable name, and one ECM could
+#: not look up at all.
+UNNAMED_GROUP = "a group with no name"
+UNREAD_GROUP = "a group whose name ECM could not read"
+#: The same pair for a channel profile.
+UNNAMED_CHANNEL_PROFILE = "a channel profile with no name"
+UNREAD_CHANNEL_PROFILE = "a channel profile whose name ECM could not read"
 
 
 def usable_name(value: Any) -> str | None:

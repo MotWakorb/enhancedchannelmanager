@@ -238,7 +238,7 @@ class TestLoginGuard:
         pytest.param(
             [{"id": 11, "name": "Main", "max_streams": 1, "is_default": True, "is_active": True}],
             [{"channel_id": "uuid-other", "m3u_profile_id": 11}],
-            "Probe skipped: profile capacity is full (profile 11: 1/1 connections)",
+            "Probe skipped: profile capacity is full (profile 'Main': 1/1 connections)",
             id="profile-map",
         ),
         pytest.param(

@@ -506,7 +506,7 @@ async def test_scheduled_numeric_ids_ignore_stale_id_without_widening_duplicate_
     assert result["status"] == "completed"
     assert prober._last_probe_channel_stream_ids == {10}
     reorder.assert_awaited_once_with(
-        stream_to_channels={10: ["Channel 1"]},
+        stream_to_channels={10: ["a channel with no name"]},
         channel_group_ids_override=frozenset({7}),
     )
     assert client.get_channel_groups.await_count == 1

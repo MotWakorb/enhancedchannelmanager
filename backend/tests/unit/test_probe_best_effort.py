@@ -77,7 +77,7 @@ async def test_capacity_timeout_has_specific_reason_and_no_health_write(finite_p
     result = await prober.probe_stream(7, URL)
     assert result["probe_status"] == "skipped"
     assert "full" in result["deferred_reason"].lower()
-    assert "profile 12: 2/2 connections" in result["deferred_reason"]
+    assert "profile 'HD Homerun Default': 2/2 connections" in result["deferred_reason"]
     assert "coordination" not in result["deferred_reason"]
     prober._save_probe_result.assert_not_called()
     prober._run_ffprobe.assert_not_awaited()

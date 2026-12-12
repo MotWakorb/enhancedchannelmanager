@@ -5968,6 +5968,12 @@ class ChannelPipelineEngine:
                         other_master_rules=build_event_sync_master_rule_lookup(
                             all_enabled_rules, exclude_rule_id=rule.id
                         ),
+                        # Names for the operator-facing messages (ly1ns).
+                        group_names={
+                            g.get("id"): g.get("name")
+                            for g in (self._existing_groups or [])
+                            if isinstance(g, dict)
+                        },
                     )
                 except Exception as e:
                     preflight = {

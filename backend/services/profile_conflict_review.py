@@ -10,6 +10,10 @@ import time
 import journal
 from database import get_session
 from log_utils import redact_exception, stored_exception_text
+from operator_names import (
+    UNNAMED_CHANNEL_PROFILE, UNNAMED_GROUP, UNNAMED_M3U_ACCOUNT, UNREAD_CHANNEL_PROFILE,
+    UNREAD_GROUP, display_name, name_phrase,
+)
 from models import Notification, ProfileConflictReview
 from services.m3u_group_state import (
     acquire_effective_group_locks,
@@ -74,10 +78,12 @@ def canonical_conflict_evidence(
             aid = source.get("m3u_account_id")
             sources.append({
                 "source_group_id": gid,
-                "source_group_name": group_names.get(gid, f"Group {gid}"),
+                # Operator-facing names, never ID numbers (ly1ns); the IDs
+                # are the *_id fields.
+                "source_group_name": group_names.get(gid, UNREAD_GROUP),
                 "m3u_account_id": int(aid) if aid is not None else None,
                 "m3u_account_name": source.get("m3u_account_name") or (
-                    f"M3U account {aid}" if aid is not None else "Unknown M3U account"
+                    UNNAMED_M3U_ACCOUNT if aid is not None else "Unknown M3U account"
                 ),
             })
         sources.sort(key=lambda item: (
@@ -87,7 +93,7 @@ def canonical_conflict_evidence(
         choices.append({
             "choice_key": choice_key(profile_ids),
             "profile_ids": profile_ids,
-            "profile_names": [profile_names.get(pid, f"Profile {pid}") for pid in profile_ids],
+            "profile_names": [profile_names.get(pid, UNREAD_CHANNEL_PROFILE) for pid in profile_ids],
             "sources": sources,
         })
     choices.sort(key=lambda item: (item["profile_ids"], item["choice_key"]))
@@ -95,7 +101,7 @@ def canonical_conflict_evidence(
         "fingerprint_version": FINGERPRINT_VERSION,
         "target": {
             "effective_group_id": effective_gid,
-            "name": group_names.get(effective_gid, f"Group {effective_gid}"),
+            "name": group_names.get(effective_gid, UNREAD_GROUP),
         },
         "choices": choices,
     }
@@ -163,11 +169,11 @@ async def _build_evidence(client, shape: dict) -> dict:
     groups = await client.get_channel_groups()
     profiles = await client.get_channel_profiles()
     group_names = {
-        int(row["id"]): str(row.get("name") or f"Group {row['id']}")
+        int(row["id"]): display_name(row, UNNAMED_GROUP)
         for row in (groups or []) if isinstance(row, dict) and row.get("id") is not None
     }
     profile_names = {
-        int(row["id"]): str(row.get("name") or f"Profile {row['id']}")
+        int(row["id"]): display_name(row, UNNAMED_CHANNEL_PROFILE)
         for row in (profiles or []) if isinstance(row, dict) and row.get("id") is not None
     }
     return canonical_conflict_evidence(shape, group_names, profile_names)
@@ -513,9 +519,23 @@ async def harmonize_review_sources(
         by_account.setdefault(aid, []).append(merge_group_settings_row(
             current, {"channel_group": gid, "custom_properties": cp}
         ))
+    # Operator-facing (retry_error is shown in the UI): account names, never
+    # ID numbers (ly1ns).
+    account_names = {
+        source.get("m3u_account_id"): source.get("m3u_account_name")
+        for choice in evidence.get("choices", [])
+        for source in choice.get("sources", [])
+    }
+
+    def account_text(aid) -> str:
+        name = account_names.get(aid)
+        if name == UNNAMED_M3U_ACCOUNT:  # the evidence's own fallback
+            return UNNAMED_M3U_ACCOUNT
+        return name_phrase({"name": name} if aid in account_names else None, "M3U account")
+
     updated = []
     failed = sorted(unavailable_accounts)
-    errors = [f"account {aid}: participating source row unavailable" for aid in failed]
+    errors = [f"{account_text(aid)}: participating source row unavailable" for aid in failed]
     for aid, rows in sorted(by_account.items()):
         try:
             await client.update_m3u_group_settings(aid, {"group_settings": rows})
@@ -529,7 +549,7 @@ async def harmonize_review_sources(
                 "[PROFILE-CONFLICT] Retry failed for account %s: %s",
                 aid, redact_exception(exc),
             )
-            errors.append(f"account {aid}: {stored_exception_text(exc)}")
+            errors.append(f"{account_text(aid)}: {stored_exception_text(exc)}")
     return {
         "updated_account_ids": updated,
         "failed_account_ids": sorted(failed),

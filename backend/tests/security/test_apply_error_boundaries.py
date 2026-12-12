@@ -288,10 +288,10 @@ def _group_has_channels_error():
     "make,error",
     [
         (lambda: upstream_error("runtime"),
-         "Group 1304: Could not complete group deletion. Check Dispatcharr and the "
+         "Group whose name ECM could not read: Could not complete group deletion. Check Dispatcharr and the "
          "group associations."),
         (_group_has_channels_error,
-         "Group 1304: Dispatcharr returned HTTP 400: Cannot delete group with "
+         "Group whose name ECM could not read: Dispatcharr returned HTTP 400: Cannot delete group with "
          "associated channels. Refresh the group and check its channels and M3U "
          "account associations before making further changes."),
     ],

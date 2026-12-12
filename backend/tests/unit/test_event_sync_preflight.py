@@ -326,14 +326,17 @@ class TestProviderScopedPreflight:
             by_provider={(7, 10): _group(auto_sync=True)},  # no (3,10) row
         )
         result = await check_event_sync_group_settings(
-            client, self._shared_group_config()
+            client, self._shared_group_config(),
+            account_names={3: "Provider Three"},
         )
         failure = next(f for f in result["failures"]
                        if f["check"] == CHECK_GROUP_SETTINGS_FOUND)
         assert failure["role"] == "master"
         assert failure["group_id"] == 10
         msg = failure["message"]
-        assert "provider 3" in msg
+        # Names the account, never its ID number (ly1ns).
+        assert "M3U account 'Provider Three'" in msg
+        assert "provider 3" not in msg
         assert "no M3U account" not in msg
         assert "hand-curated" not in msg
         assert "another M3U account" in msg
@@ -351,11 +354,15 @@ class TestProviderScopedPreflight:
             "master": {"group_id": 10, "m3u_account_id": 3},
             "secondary": [{"group_id": 20, "m3u_account_id": 7}],
         }
-        result = await check_event_sync_group_settings(client, config)
+        result = await check_event_sync_group_settings(
+            client, config, account_names={3: "Provider Three"}
+        )
         failure = next(f for f in result["failures"]
                        if f["check"] == CHECK_GROUP_SETTINGS_FOUND)
         msg = failure["message"]
-        assert "provider 3" in msg
+        # Names the account, never its ID number (ly1ns).
+        assert "M3U account 'Provider Three'" in msg
+        assert "provider 3" not in msg
         assert "no other M3U account" in msg
         assert "not supported as a master" in msg
 

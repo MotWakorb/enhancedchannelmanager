@@ -67,6 +67,7 @@ from dispatcharr_client import (
     upstream_http_exception,
 )
 from log_utils import redact_exception, redact_exception_text, redact_log_diagnostic
+from operator_names import UNNAMED_CHANNEL, UNNAMED_STREAM, display_name
 from match_fold import fold_match_key
 from normalization_engine import get_normalization_engine
 from profile_recovery import recovery_binding, recovery_destination_matches, recovery_operator
@@ -2172,7 +2173,8 @@ async def assign_channel_numbers(request: AssignNumbersRequest, _admin=RequireAd
             new_number = (
                 None if chose_numbers_upstream else request.starting_number + idx
             )
-            channel_name = before_data.get("name", f"Channel {channel_id}")
+            # Operator-facing (Journal): no ID number (ly1ns).
+            channel_name = display_name(before_data, UNNAMED_CHANNEL)
 
             row = {
                 "category": "channel",
@@ -2818,8 +2820,7 @@ def _numbering_execution_order(
         writes = [
             NumberingWrite(
                 channel_id=op.channelId,
-                name=(existing_channels.get(op.channelId) or {}).get("name")
-                or f"Channel {op.channelId}",
+                name=display_name(existing_channels.get(op.channelId), UNNAMED_CHANNEL),
                 before=(existing_channels.get(op.channelId) or {}).get("channel_number"),
                 after=op.data.get("channel_number"),
             )
@@ -4238,11 +4239,11 @@ async def _run_bulk_commit(
 
             ``existing_channels`` is the Phase 0 catalog fetch, and
             ``createChannel`` adds to it below, so a channel created earlier in
-            the same batch is nameable too. The ``Channel {id}`` fallback keeps
-            a row writable rather than dropping it, matching how the error
-            builder names channels it cannot resolve.
+            the same batch is nameable too. The numberless fallback keeps a
+            row writable rather than dropping it; operator text never shows
+            the ID (ly1ns), which the row's entity_id carries.
             """
-            return existing_channels.get(cid, {}).get("name") or f"Channel {cid}"
+            return display_name(existing_channels.get(cid), UNNAMED_CHANNEL)
 
         # The lineup as it stood when THIS run started, frozen before Phase 2
         # begins to move `existing_channels` around (bead
@@ -5062,17 +5063,18 @@ async def _run_bulk_commit(
                     if op.channelId in temp_channel_names:
                         error_details["channelName"] = temp_channel_names[op.channelId]
                     elif op.channelId in existing_channels:
-                        error_details["channelName"] = existing_channels[op.channelId].get("name", f"Channel {op.channelId}")
+                        error_details["channelName"] = display_name(existing_channels[op.channelId], UNNAMED_CHANNEL)
                     else:
-                        error_details["channelName"] = f"Channel {op.channelId}"
+                        # No ID number in operator text (ly1ns); channelId has it.
+                        error_details["channelName"] = "a channel ECM could not find"
 
                 if hasattr(op, 'streamId'):
                     error_details["streamId"] = op.streamId
                     # Try to get stream name from our lookup
                     if op.streamId in existing_streams:
-                        error_details["streamName"] = existing_streams[op.streamId].get("name", f"Stream {op.streamId}")
+                        error_details["streamName"] = display_name(existing_streams[op.streamId], UNNAMED_STREAM)
                     else:
-                        error_details["streamName"] = f"Stream {op.streamId}"
+                        error_details["streamName"] = "a stream ECM could not find"
 
                 if hasattr(op, 'name'):
                     error_details["entityName"] = op.name
@@ -6466,7 +6468,7 @@ async def bulk_merge_channels(request: BulkMergeRequest, _admin=RequireAdminIfEn
                             ),
                         )
                     raise
-                target_name = target.get("name", f"Channel {item.target_channel_id}")
+                target_name = display_name(target, UNNAMED_CHANNEL)
 
                 # Collect all streams from target + sources (deduplicated, target first).
                 # Pre-validate source IDs before mutating anything: if any source no longer
@@ -6487,7 +6489,7 @@ async def bulk_merge_channels(request: BulkMergeRequest, _admin=RequireAdminIfEn
                 for src_id in item.source_channel_ids:
                     try:
                         src = await client.get_channel(src_id)
-                        source_names.append(src.get("name", f"Channel {src_id}"))
+                        source_names.append(display_name(src, UNNAMED_CHANNEL))
                         for sid in src.get("streams", []):
                             if sid not in seen:
                                 all_streams.append(sid)
@@ -6501,7 +6503,7 @@ async def bulk_merge_channels(request: BulkMergeRequest, _admin=RequireAdminIfEn
                             # written, but prevents a silently misaligned audit
                             # record if this ever becomes a partial-success batch
                             # (bd-4xxax).
-                            source_names.append(f"Channel {src_id}")
+                            source_names.append("a channel ECM could not find")
                         else:
                             raise
 

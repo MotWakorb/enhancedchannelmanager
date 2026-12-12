@@ -493,7 +493,7 @@ async def test_bulk_priority_journal_reports_missing_stats_as_not_probed():
     journal_entry = journal_log.call_args.kwargs
     assert journal_entry["after_value"] == {
         "deprioritized": [
-            {"id": 1, "name": "Stream 1", "reason": "not_probed"},
+            {"id": 1, "name": "a stream whose name ECM could not read", "reason": "not_probed"},
         ]
     }
     assert "1 not probed deprioritized" in journal_entry["description"]
