@@ -97,7 +97,8 @@ def test_dbus_route_is_not_taken_for_a_different_recipe_digest(
     producer, tmp_path, monkeypatch
 ):
     # The route is bound to the recipe's sha512sums row: a 404 for the same
-    # file name under any other recorded digest fails with no second fetch.
+    # file name under any other recorded digest never contacts the pinned
+    # URL. Only the checksum-bound edge distfiles fallback is tried.
     calls = []
 
     def download(url, path):
@@ -105,11 +106,14 @@ def test_dbus_route_is_not_taken_for_a_different_recipe_digest(
         raise HTTPError(url, 404, "Not Found", {}, None)
 
     monkeypatch.setattr(producer, "download_url", download)
-    with pytest.raises(producer.SourceFetchError, match="no authorized alternate route"):
+    with pytest.raises(producer.SourceFetchError):
         producer.fetch_source(
             "dbus", "dbus-1.16.6.tar.xz", "b" * 128, tmp_path / "source"
         )
-    assert calls == [producer.DISTFILES + "dbus-1.16.6.tar.xz"]
+    assert calls == [
+        producer.DISTFILES + "dbus-1.16.6.tar.xz",
+        producer.EDGE_DISTFILES + "dbus-1.16.6.tar.xz",
+    ]
 
 
 def test_current_libffi_route_is_the_recipe_declared_release_not_a_version_substitution(producer):
@@ -124,22 +128,6 @@ def test_current_libffi_route_is_the_recipe_declared_release_not_a_version_subst
     }
     assert [key for key in producer.UPSTREAM_ROUTES if key[0] == "libffi"] == [
         ("libffi", "libffi-3.8.3.tar.gz")
-    ]
-
-
-def test_current_apk_tools_route_is_alpine_edge_distfiles_not_a_version_substitution(producer):
-    # The URL is Alpine's own edge distfiles copy (the gitlab source= URL
-    # answers GitHub runners with HTTP 418) and the digest is the aports
-    # 3.24-stable 73569f2a (main/apk-tools 3.0.12-r0) sha512sums row. The
-    # superseded 3.0.11 route is gone: no allowlist entry outlives the
-    # package version it was granted for.
-    route = producer.UPSTREAM_ROUTES[("apk-tools", "apk-tools-v3.0.12.tar.gz")]
-    assert route == {
-        "sha512": "76b385d2cc5a87bfb9f8774e963b707936a8866bc056f9e4df4c933c388bee63fef0cf4bdf67eeeb57dfe0328dfd11e547054e2e9866ff8f4b3c8b176a50454c",
-        "url": "https://distfiles.alpinelinux.org/distfiles/edge/apk-tools-v3.0.12.tar.gz",
-    }
-    assert [key for key in producer.UPSTREAM_ROUTES if key[0] == "apk-tools"] == [
-        ("apk-tools", "apk-tools-v3.0.12.tar.gz")
     ]
 
 
@@ -176,18 +164,19 @@ def test_current_libseccomp_route_is_the_recipe_declared_release_not_a_version_s
     }
 
 
-def test_current_sqlite_routes_are_alpine_edge_distfiles_not_a_version_substitution(producer):
-    # Alpine distfiles v3.24 lacks 3.54.1 and edge carries it, so each URL is
-    # Alpine's own edge distfiles copy and each digest is the aports
-    # 3.24-stable ba70cf54 sha512sums row.
-    assert producer.UPSTREAM_ROUTES[("sqlite", "sqlite-autoconf-3540100.tar.gz")] == {
-        "sha512": "3df4348f54f5cd0554eec6d91e1d08a70535b7b78f497b2c6f24910b5087f6ef70483c9e35fa388bd8f38483cb8d1cb84e98ccdd58b9f525a10e0cf48c8c6742",
-        "url": "https://distfiles.alpinelinux.org/distfiles/edge/sqlite-autoconf-3540100.tar.gz",
-    }
-    assert producer.UPSTREAM_ROUTES[("sqlite", "sqlite-src-3540100.zip")] == {
-        "sha512": "1c728b93da228d2c135096a5896728934d7d3eda4bdaa2dd05bb02812691ed56c8a4a9181b3b00215f5849d5cd8a191a7cbbc132f11b1fa2ebb6f8abaa92c677",
-        "url": "https://distfiles.alpinelinux.org/distfiles/edge/sqlite-src-3540100.zip",
-    }
+def test_no_pinned_route_duplicates_the_edge_distfiles_fallback(producer):
+    # enhancedchannelmanager-rxnn5: the apk-tools 3.0.12 and sqlite 3.54.1
+    # pins pointed at distfiles/edge/<same filename> with the APKBUILD
+    # digest, which is exactly what the general fallback fetches and checks.
+    # Pins are now only for upstream-project hosts.
+    assert not [
+        key
+        for key, route in producer.UPSTREAM_ROUTES.items()
+        if route["url"].startswith("https://distfiles.alpinelinux.org/")
+    ]
+    assert ("apk-tools", "apk-tools-v3.0.12.tar.gz") not in producer.UPSTREAM_ROUTES
+    assert ("sqlite", "sqlite-autoconf-3540100.tar.gz") not in producer.UPSTREAM_ROUTES
+    assert ("sqlite", "sqlite-src-3540100.zip") not in producer.UPSTREAM_ROUTES
 
 
 def test_wrong_source_bytes_never_try_an_alternate_url(producer, tmp_path, monkeypatch):
@@ -215,7 +204,8 @@ def test_fetch_failure_names_the_source_and_url_in_the_build_log(
     producer, tmp_path, monkeypatch
 ):
     # The build log shows only the traceback, so the message itself must say
-    # which source broke (0190/0191 logged only "HTTP Error 404").
+    # which source broke (0190/0191 logged only "HTTP Error 404"), and every
+    # URL tried with its status.
     def download(url, path):
         raise HTTPError(url, 404, "Not Found", {}, None)
 
@@ -225,16 +215,17 @@ def test_fetch_failure_names_the_source_and_url_in_the_build_log(
             "unknown", "source-1.0.tar.gz", "a" * 128, tmp_path / "source"
         )
     message = str(failure.value)
-    assert message.startswith("source retrieval failed; no authorized alternate route")
+    assert message.startswith("edge-fallback source retrieval failed")
     assert "origin unknown" in message and "source source-1.0.tar.gz" in message
-    assert producer.DISTFILES + "source-1.0.tar.gz" in message
-    assert "status 404" in message
+    assert producer.DISTFILES + "source-1.0.tar.gz (status 404)" in message
+    assert producer.EDGE_DISTFILES + "source-1.0.tar.gz (status 404)" in message
 
 
-@pytest.mark.parametrize("status", [401, 403, 404, 500])
-def test_http_failure_without_exact_authorized_route_has_no_fallback(
-    producer, tmp_path, monkeypatch, status
-):
+@pytest.mark.parametrize("status", [401, 403, 410, 418, 429, 500, 503])
+def test_non404_http_failure_has_no_fallback(producer, tmp_path, monkeypatch, status):
+    # Only a recorded 404 ("not mirrored yet") selects an alternate. 410 is
+    # deliberately excluded: the distfiles host has never been seen to send
+    # it, and every other status may be an outage, a block or an auth change.
     calls = []
 
     def download(url, path):
@@ -242,11 +233,160 @@ def test_http_failure_without_exact_authorized_route_has_no_fallback(
         raise HTTPError(url, status, "recorded failure", {}, None)
 
     monkeypatch.setattr(producer, "download_url", download)
-    with pytest.raises(producer.SourceFetchError):
+    with pytest.raises(
+        producer.SourceFetchError, match="no alternate route on HTTP status"
+    ) as failure:
         producer.fetch_source(
             "unknown", "source.tar.gz", "a" * 128, tmp_path / "source"
         )
-    assert len(calls) == 1
+    assert calls == [producer.DISTFILES + "source.tar.gz"]
+    assert f"(status {status})" in str(failure.value)
+
+
+def test_primary_transport_failure_has_no_fallback(producer, tmp_path, monkeypatch):
+    from urllib.error import URLError
+
+    calls = []
+
+    def download(url, path):
+        calls.append(url)
+        raise URLError(OSError(113, "No route to host"))
+
+    monkeypatch.setattr(producer, "download_url", download)
+    with pytest.raises(producer.SourceFetchError, match="no alternate on transport"):
+        producer.fetch_source(
+            "unknown", "source.tar.gz", "a" * 128, tmp_path / "source"
+        )
+    assert calls == [producer.DISTFILES + "source.tar.gz"]
+
+
+def _serving(calls, responses):
+    """download_url stand-in: per-URL HTTP status or the bytes to serve."""
+
+    def download(url, path):
+        calls.append(url)
+        response = responses[url]
+        if isinstance(response, int):
+            raise HTTPError(url, response, "recorded", {}, None)
+        path.write_bytes(response)
+        return {
+            "url": url,
+            "status": 200,
+            "sha256": hashlib.sha256(response).hexdigest(),
+            "size": len(response),
+        }
+
+    return download
+
+
+def test_primary_404_takes_same_filename_from_edge_distfiles_when_sha512_matches(
+    producer, tmp_path, monkeypatch
+):
+    # enhancedchannelmanager-rxnn5: Alpine updates a v3.24 package before its
+    # tarball reaches distfiles/v3.24. Edge distfiles carries the same file.
+    data = b"edge distfiles copy of the exact APKBUILD source"
+    expected = hashlib.sha512(data).hexdigest()
+    name = "libopenmpt-0.8.10+release.autotools.tar.gz"
+    primary = producer.DISTFILES + "libopenmpt-0.8.10%2Brelease.autotools.tar.gz"
+    edge = producer.EDGE_DISTFILES + "libopenmpt-0.8.10%2Brelease.autotools.tar.gz"
+    monkeypatch.setattr(producer, "UPSTREAM_ROUTES", {})
+    calls = []
+    monkeypatch.setattr(
+        producer, "download_url", _serving(calls, {primary: 404, edge: data})
+    )
+    result = producer.fetch_source("libopenmpt", name, expected, tmp_path / "s")
+    assert calls == [primary, edge]
+    assert result["route"] == "edge-fallback" and result["sha512"] == expected
+    assert [(a["url"], a["route"]) for a in result["attempts"]] == [
+        (primary, "primary"),
+        (edge, "edge-fallback"),
+    ]
+    assert result["attempts"][0]["status"] == 404
+    assert (tmp_path / "s").read_bytes() == data
+
+
+def test_primary_success_records_the_primary_route(producer, tmp_path, monkeypatch):
+    data = b"v3.24 distfiles bytes"
+    primary = producer.DISTFILES + "source.tar.gz"
+    calls = []
+    monkeypatch.setattr(producer, "download_url", _serving(calls, {primary: data}))
+    result = producer.fetch_source(
+        "component", "source.tar.gz", hashlib.sha512(data).hexdigest(), tmp_path / "s"
+    )
+    assert calls == [primary]
+    assert result["route"] == "primary"
+    assert [a["route"] for a in result["attempts"]] == ["primary"]
+
+
+def test_edge_fallback_sha512_mismatch_is_a_hard_failure_naming_both_urls(
+    producer, tmp_path, monkeypatch
+):
+    primary = producer.DISTFILES + "source-2.0.tar.gz"
+    edge = producer.EDGE_DISTFILES + "source-2.0.tar.gz"
+    monkeypatch.setattr(producer, "UPSTREAM_ROUTES", {})
+    calls = []
+    monkeypatch.setattr(
+        producer,
+        "download_url",
+        _serving(calls, {primary: 404, edge: b"re-rolled or tampered bytes"}),
+    )
+    with pytest.raises(producer.SourceFetchError) as failure:
+        producer.fetch_source(
+            "component", "source-2.0.tar.gz", "c" * 128, tmp_path / "source"
+        )
+    message = str(failure.value)
+    assert "edge-fallback" in message and "SHA512 mismatch" in message
+    assert "origin component" in message and "source source-2.0.tar.gz" in message
+    assert primary + " (status 404)" in message and edge + " (status 200)" in message
+    assert calls == [primary, edge]
+    assert [a["route"] for a in failure.value.attempts] == ["primary", "edge-fallback"]
+
+
+def test_matching_pinned_route_is_preferred_over_edge_distfiles(
+    producer, tmp_path, monkeypatch
+):
+    data = b"upstream release bytes"
+    expected = hashlib.sha512(data).hexdigest()
+    primary = producer.DISTFILES + "source.tar.gz"
+    pinned = "https://official.example/source.tar.gz"
+    monkeypatch.setattr(
+        producer,
+        "UPSTREAM_ROUTES",
+        {("component", "source.tar.gz"): {"sha512": expected, "url": pinned}},
+    )
+    calls = []
+    monkeypatch.setattr(
+        producer, "download_url", _serving(calls, {primary: 404, pinned: data})
+    )
+    result = producer.fetch_source(
+        "component", "source.tar.gz", expected, tmp_path / "s"
+    )
+    assert calls == [primary, pinned]
+    assert result["route"] == "pinned"
+    assert [a["route"] for a in result["attempts"]] == ["primary", "pinned"]
+
+
+def test_failed_pinned_route_does_not_then_try_edge_distfiles(
+    producer, tmp_path, monkeypatch
+):
+    # A matching pin is the one authorized alternate for that source; its
+    # failure is reported, not papered over with a second alternate.
+    primary = producer.DISTFILES + "source.tar.gz"
+    pinned = "https://official.example/source.tar.gz"
+    monkeypatch.setattr(
+        producer,
+        "UPSTREAM_ROUTES",
+        {("component", "source.tar.gz"): {"sha512": "a" * 128, "url": pinned}},
+    )
+    calls = []
+    monkeypatch.setattr(
+        producer, "download_url", _serving(calls, {primary: 404, pinned: 404})
+    )
+    with pytest.raises(producer.SourceFetchError, match="pinned source retrieval failed"):
+        producer.fetch_source(
+            "component", "source.tar.gz", "a" * 128, tmp_path / "source"
+        )
+    assert calls == [primary, pinned]
 
 
 def test_only_recorded404_can_select_an_exact_checksum_bound_upstream_route(
