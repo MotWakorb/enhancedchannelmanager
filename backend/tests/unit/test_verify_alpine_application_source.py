@@ -505,6 +505,64 @@ M3U_REQUEST_VALIDATION_NAMES_CHANGED_FILES = frozenset(
 )
 
 
+NULL_NAME_AND_ID_TEXT_CHANGED_FILES = frozenset(
+    {
+        *VERSION_TOUCHPOINTS,
+        "backend/channel_pipeline_engine.py",
+        "backend/channel_pipeline_evaluator.py",
+        "backend/channel_pipeline_executor.py",
+        "backend/routers/channels.py",
+        "frontend/src/components/tabs/M3UChangesTab.test.tsx",
+        "frontend/src/components/tabs/M3UChangesTab.tsx",
+        "frontend/src/hooks/useEditMode.groupDeletePreflight.test.ts",
+        "frontend/src/hooks/useEditMode.stagedGroups.test.ts",
+        "frontend/src/hooks/useEditMode.ts",
+    }
+)
+
+
+def _before_null_name_and_id_text(manifest):
+    key = "null_name_and_id_text_update"
+    update = manifest[key]
+    assert update["base_commit"] == "70f001e92a77d35c8de37dbae44931ee00d0cb88"
+    assert update["beads"] == [
+        "enhancedchannelmanager-nojvr",
+        "enhancedchannelmanager-dlcay",
+    ]
+    assert update["version"] == "0.18.2-0208"
+    assert update["previous_manifest_sha256"] == (
+        "b25f5cdfc0eb5b4a6c1d61a54dc3ef82ae272a53ffeeb2ca02f2210abbe3e2fd"
+    )
+    assert update["added_files"] == []
+    assert set(update["changed_files"]) == NULL_NAME_AND_ID_TEXT_CHANGED_FILES
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1215
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_null_name_and_id_text_update_preserves_exact_prior_manifest(verifier):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_null_name_and_id_text(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert (
+        result["null_name_and_id_text_update"]
+        == manifest["null_name_and_id_text_update"]
+    )
+
+
 OPERATOR_NAMES_CHANGED_FILES = frozenset(
     {
         *VERSION_TOUCHPOINTS,
@@ -531,6 +589,7 @@ OPERATOR_NAMES_ADDED_FILES = frozenset({"backend/operator_names.py"})
 
 
 def _before_operator_names(manifest):
+    manifest = _before_null_name_and_id_text(manifest)
     key = "operator_names_update"
     update = manifest[key]
     assert update["base_commit"] == "7cf10a6ac36873002804e68aef5b0be95545f516"
