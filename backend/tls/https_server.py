@@ -13,6 +13,12 @@ import sys
 from pathlib import Path
 from typing import Optional
 
+from clean_shutdown import (
+    HTTPS_CHILD_GRACEFUL_SHUTDOWN_SECONDS,
+    HTTPS_KILL_WAIT_SECONDS,
+    HTTPS_STOP_WAIT_SECONDS,
+)
+
 from .settings import get_tls_settings, TLS_DIR
 from .storage import CertificateStorage
 
@@ -110,6 +116,9 @@ class HTTPSServerManager:
             # would pick uvloop 0.22.1, which has open upstream data-
             # exposure (#645) and segfault (#706) issues on this stack.
             "--loop", resolve_loop_choice(),
+            # GH #1206: drain inside the parent's stop wait, so the parent's
+            # shutdown hook is not held past Docker's stop window.
+            "--timeout-graceful-shutdown", str(HTTPS_CHILD_GRACEFUL_SHUTDOWN_SECONDS),
             "--ssl-keyfile", str(key_resolved),
             "--ssl-certfile", str(cert_resolved),
         ]
@@ -210,14 +219,16 @@ class HTTPSServerManager:
                 # Send SIGTERM for graceful shutdown
                 os.killpg(os.getpgid(self._process.pid), signal.SIGTERM)
 
-                # Wait for it to terminate
+                # Wait for it to terminate. Bounded by the shutdown budget
+                # (GH #1206): this wait blocks the event loop and runs in the
+                # app's shutdown hook inside Docker's 10 s stop window.
                 try:
-                    self._process.wait(timeout=10)
+                    self._process.wait(timeout=HTTPS_STOP_WAIT_SECONDS)
                 except subprocess.TimeoutExpired:
                     # Force kill if it doesn't respond
                     logger.warning("[TLS-SERVER] HTTPS server didn't stop gracefully, forcing kill")
                     os.killpg(os.getpgid(self._process.pid), signal.SIGKILL)
-                    self._process.wait(timeout=5)
+                    self._process.wait(timeout=HTTPS_KILL_WAIT_SECONDS)
 
                 logger.info("[TLS-SERVER] HTTPS server stopped")
                 self._process = None

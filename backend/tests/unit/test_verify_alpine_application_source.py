@@ -108,7 +108,7 @@ def test_real_recorded_application_map_retains_date_and_container_adaptations(
     manifest = verifier.load_manifest(
         ROOT / "docker/alpine-native/application-source.json"
     )
-    assert len(manifest["files"]) == 1215
+    assert len(manifest["files"]) == 1217
     assert (
         manifest["baseline_application_commit"]
         == "06cc4bf5a1b9eb1f6ef29f617513d237cda2f531"
@@ -505,10 +505,76 @@ M3U_REQUEST_VALIDATION_NAMES_CHANGED_FILES = frozenset(
 )
 
 
+CLEAN_STOP_BREAKER_CHANGED_FILES = frozenset(
+    {
+        *VERSION_TOUCHPOINTS,
+        "backend/channel_pipeline_engine.py",
+        "backend/entrypoint.sh",
+        "backend/models.py",
+        "backend/routers/channel_pipeline.py",
+        "backend/task_engine.py",
+        "backend/tasks/channel_pipeline.py",
+        "backend/tls/https_server.py",
+        "frontend/src/components/channelPipeline/ChannelPipelineTab.test.tsx",
+        "frontend/src/components/channelPipeline/ChannelPipelineTab.tsx",
+        "frontend/src/hooks/useChannelPipelineExecution.test.ts",
+        "frontend/src/hooks/useChannelPipelineExecution.ts",
+        "frontend/src/test/mocks/handlers.ts",
+        "frontend/src/types/channelPipeline.ts",
+        "mcp-server/tests/test_hjtln20_rollback_in_progress.py",
+        "mcp-server/tests/test_y3m6o1_pipeline_terminal_status.py",
+        "mcp-server/tools/channel_pipeline.py",
+    }
+)
+
+CLEAN_STOP_BREAKER_ADDED_FILES = frozenset(
+    {"backend/clean_shutdown.py", "backend/run_on_refresh_breaker.py"}
+)
+
+
+def _before_clean_stop_breaker(manifest):
+    key = "clean_stop_breaker_update"
+    update = manifest[key]
+    assert update["base_commit"] == "ff58df955593e7efafa82e90b76da9774da470ae"
+    assert update["beads"] == ["enhancedchannelmanager-hzhg3"]
+    assert update["version"] == "0.18.2-0213"
+    assert update["previous_manifest_sha256"] == (
+        "1adda20624241a53a789c7768ae2aa6910c48166d1de9f73d521aa01a985f072"
+    )
+    assert set(update["added_files"]) == CLEAN_STOP_BREAKER_ADDED_FILES
+    assert set(update["changed_files"]) == CLEAN_STOP_BREAKER_CHANGED_FILES
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        if row["path"] in update["added_files"]:
+            continue
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1215
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_clean_stop_breaker_update_preserves_exact_prior_manifest(verifier):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_clean_stop_breaker(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert result["clean_stop_breaker_update"] == manifest["clean_stop_breaker_update"]
+
+
 EDGE_DISTFILES_FALLBACK_CHANGED_FILES = frozenset(VERSION_TOUCHPOINTS)
 
 
 def _before_edge_distfiles_fallback(manifest):
+    manifest = _before_clean_stop_breaker(manifest)
     key = "edge_distfiles_fallback_update"
     update = manifest[key]
     assert update["base_commit"] == "5e64001586d5ba0feaf3d02ead6cda87903ca4c8"

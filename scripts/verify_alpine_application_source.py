@@ -11,7 +11,7 @@ import stat
 from pathlib import Path, PurePosixPath
 
 ROOT = Path(__file__).resolve().parents[1]
-MANIFEST_SHA256 = "1adda20624241a53a789c7768ae2aa6910c48166d1de9f73d521aa01a985f072"
+MANIFEST_SHA256 = "e968e36b24fa4fc22f19f4b2335139e053c2114ddd82977c9821988fd4de7811"
 IGNORED_DIRECTORIES = frozenset(
     {
         "node_modules",
@@ -260,6 +260,7 @@ def verify(root: Path, manifest: dict) -> dict:
         "edge_distfiles_fallback_update": manifest.get(
             "edge_distfiles_fallback_update"
         ),
+        "clean_stop_breaker_update": manifest.get("clean_stop_breaker_update"),
         "test_order_isolation_update": manifest.get(
             "test_order_isolation_update"
         ),

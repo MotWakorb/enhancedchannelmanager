@@ -1136,7 +1136,8 @@ The completion notification also carries the unattended attach count
 ### Circuit breaker interaction
 
 The channel pipeline's run-on-refresh circuit breaker (tripped by the
-startup crash-sentinel after an abandoned run, e.g. an OOM kill) now gates
+startup crash-sentinel after an abandoned run, e.g. an OOM kill; a graceful
+stop records its run as interrupted and does not trip it, GH #1206) now gates
 the event_sync auto-run chain too (bead ixujz): while tripped, opted-in
 event_sync rules do **not** run unattended. Manual runs stay available:
 manual is the recovery surface. Clear the breaker deliberately via

@@ -51,9 +51,9 @@ def _run_still_running_text(execution_id: int) -> str:
     return (
         f"Execution {execution_id} is still running, so this call changed "
         f"nothing. Wait for the run to finish (check its status with "
-        f"list_channel_pipeline_executions), then retry. A run interrupted by "
-        f"a restart is marked abandoned when ECM starts, and a rollback is "
-        f"then allowed."
+        f"list_channel_pipeline_executions), then retry. A run cut off by a "
+        f"shutdown or restart is marked interrupted or abandoned, and a "
+        f"rollback is then allowed."
     )
 
 
@@ -573,9 +573,13 @@ _POLL_MAX_ATTEMPTS: int = 120          # cap at 120 × 5 s = 10 minutes
 # _POLL_MAX_ATTEMPTS times, then falsely report "still running" — the same
 # false-polling defect we fixed for completed_with_errors/capped (y3m6o.1
 # review).
+#
+# ``interrupted`` (GH #1206) is the graceful-shutdown counterpart of
+# ``abandoned``: the run was cut off by a clean stop, and the breaker is NOT
+# tripped. Same false-polling hazard, so it is terminal here too.
 _TERMINAL_STATUSES = frozenset({
     "completed", "failed", "rolled_back", "capped", "completed_with_errors",
-    "abandoned",
+    "abandoned", "interrupted",
 })
 
 
@@ -987,12 +991,20 @@ def register(mcp: FastMCP):
                     f"(execution_id={execution_id}) — the run was interrupted "
                     f"before it finished:"
                 )
+            elif status == "interrupted":
+                header = (
+                    f"Auto-creation {mode} was INTERRUPTED "
+                    f"(execution_id={execution_id}) — ECM was shut down "
+                    f"before the run finished:"
+                )
             else:
                 header = f"Auto-creation {mode} complete (execution_id={execution_id}):"
 
             lines = [header]
             summary = result.get("error_message")
-            if status in ("completed_with_errors", "capped", "abandoned") and summary:
+            if status in (
+                "completed_with_errors", "capped", "abandoned", "interrupted",
+            ) and summary:
                 lines.append(f"  Warning: {summary}")
             # An abandoned run trips the run-on-refresh circuit breaker, which
             # stays disabled across the restart until an operator clears it
@@ -1002,6 +1014,13 @@ def register(mcp: FastMCP):
                 lines.append(
                     "  Note: this trips the run-on-refresh circuit breaker; it "
                     "stays disabled until an operator resets it."
+                )
+            # GH #1206: a clean stop is not a crash; say so, so the caller
+            # does not go looking for a tripped breaker.
+            elif status == "interrupted":
+                lines.append(
+                    "  Note: ECM shut down cleanly, so the run-on-refresh "
+                    "circuit breaker was not tripped."
                 )
             # A run that changed channel-profile membership non-reversibly cannot
             # be fully undone by rollback — disclose it on the terminal summary.
@@ -2419,11 +2438,14 @@ def register(mcp: FastMCP):
     async def get_channel_pipeline_circuit_breaker() -> str:
         """Get the run-on-refresh circuit-breaker state (bd-rv5w1 / bd-exo4j).
 
-        ``disabled=true`` means a previous auto-fire run was abandoned
-        (likely an OOM crash) and the startup crash-sentinel tripped the
-        breaker: run-on-refresh auto-fire is paused until an operator clears
-        it via reset_channel_pipeline_circuit_breaker. Manual runs
-        (run_channel_pipeline) are NEVER gated by this breaker.
+        ``disabled=true`` means a previous run was abandoned (ECM stopped
+        without a clean shutdown while it ran, likely an OOM crash) and the
+        startup crash-sentinel tripped the breaker: run-on-refresh auto-fire
+        is paused until an operator clears it via
+        reset_channel_pipeline_circuit_breaker. A graceful stop (docker stop,
+        an image update) records its run as interrupted and does not trip it
+        (GH #1206). Manual runs (run_channel_pipeline) are NEVER gated by this
+        breaker.
         """
         try:
             client = get_ecm_client()

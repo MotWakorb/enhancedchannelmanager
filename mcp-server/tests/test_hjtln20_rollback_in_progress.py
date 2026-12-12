@@ -97,8 +97,8 @@ class TestRollbackInProgress:
 
 RUNNING_DETAIL = (
     "Execution 5 is still running. Nothing was changed; wait for the run to "
-    "finish, then retry. A run interrupted by a restart is marked abandoned "
-    "when ECM starts, and can then be rolled back."
+    "finish, then retry. A run cut off by a shutdown or restart is marked "
+    "interrupted or abandoned, and can then be rolled back."
 )
 
 

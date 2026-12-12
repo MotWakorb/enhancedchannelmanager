@@ -607,7 +607,7 @@ describe('useChannelPipelineExecution', () => {
     // hjtln.25 (DI22-1): "restart, then roll back the abandoned run" is the
     // escape for a run stuck running, and a capped run recorded the channels
     // it created, so both are revertible.
-    it.each(['abandoned', 'capped'] as const)(
+    it.each(['abandoned', 'interrupted', 'capped'] as const)(
       'returns true for %s execute mode execution with a snapshot',
       async (status) => {
         const execution = createMockChannelPipelineExecution({
@@ -627,9 +627,9 @@ describe('useChannelPipelineExecution', () => {
 
     // DI25-4: an abandoned run recorded no entities, so without a snapshot
     // nothing can be rolled back. A capped run did record them.
-    it('returns false for an abandoned execution with no snapshot', async () => {
+    it.each(['abandoned', 'interrupted'] as const)('returns false for an %s execution with no snapshot', async (status) => {
       const execution = createMockChannelPipelineExecution({
-        status: 'abandoned', mode: 'execute', has_snapshot: false,
+        status, mode: 'execute', has_snapshot: false,
       });
       mockDataStore.channelPipelineExecutions.push(execution);
 
@@ -725,7 +725,7 @@ describe('useChannelPipelineExecution', () => {
   // bd-fqur1: capped and abandoned must be treated as terminal statuses so the
   // poll in pollExecutionUntilTerminal never hangs on these new backend values.
   describe('terminal status set (bd-fqur1)', () => {
-    async function verifyStatusIsTerminal(status: 'capped' | 'abandoned') {
+    async function verifyStatusIsTerminal(status: 'capped' | 'abandoned' | 'interrupted') {
       server.use(
         http.post('/api/channel-pipeline/run', () => {
           const exec = createMockChannelPipelineExecution({ status, channels_created: 0 });
@@ -751,6 +751,11 @@ describe('useChannelPipelineExecution', () => {
 
     it('treats "abandoned" as terminal so the poll resolves', async () => {
       await verifyStatusIsTerminal('abandoned');
+    });
+
+    // GH #1206: a graceful shutdown records a cut-off run as interrupted.
+    it('treats "interrupted" as terminal so the poll resolves', async () => {
+      await verifyStatusIsTerminal('interrupted');
     });
   });
 

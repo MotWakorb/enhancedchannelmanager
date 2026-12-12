@@ -420,7 +420,7 @@ export type AnalyzeRuleBodyRequest = Partial<CreateRuleData>;
  * Status of a pipeline execution.
  *
  * Terminal statuses: completed, completed_with_errors, failed, rolled_back,
- * capped, abandoned.
+ * capped, abandoned, interrupted.
  * - capped: the pipeline hit the per-run created-channel cap and stopped early.
  * - completed_with_errors: the run finished but at least one executed action
  *   failed (e.g. exclusive channel-profile membership could not be enforced —
@@ -428,8 +428,11 @@ export type AnalyzeRuleBodyRequest = Partial<CreateRuleData>;
  *   still have succeeded. Safe to retry by rerunning the pipeline.
  * - abandoned: the pipeline was abandoned (e.g. OOM crash); trips the
  *   run-on-refresh circuit breaker until an operator resets it.
+ * - interrupted: ECM was shut down gracefully (e.g. a container update)
+ *   before the run finished (GH #1206). Like abandoned it may have applied
+ *   some changes, but it does NOT trip the circuit breaker.
  */
-export type ExecutionStatus = 'running' | 'completed' | 'completed_with_errors' | 'failed' | 'rolled_back' | 'capped' | 'abandoned';
+export type ExecutionStatus = 'running' | 'completed' | 'completed_with_errors' | 'failed' | 'rolled_back' | 'capped' | 'abandoned' | 'interrupted';
 
 /**
  * How a pipeline was triggered.
@@ -491,7 +494,7 @@ export interface ChannelPipelineExecution {
    * True while the last rollback or snapshot restore of this run left a
    * change a retry can still revert, so the run was not marked rolled back
    * (bead hjtln.19). The status stays what it was (`completed`,
-   * `completed_with_errors`, `capped`, `failed` or `abandoned`).
+   * `completed_with_errors`, `capped`, `failed`, `abandoned` or `interrupted`).
    */
   rollback_incomplete?: boolean;
   /** What that rollback left; null when `rollback_incomplete` is false. */

@@ -164,7 +164,7 @@ handle authentication automatically when accessed through the web UI.
 Login endpoints are rate-limited to 5 requests per minute per IP address.
     """,
 
-    version="0.18.2-0212",
+    version="0.18.2-0213",
     openapi_tags=tags_metadata,
     docs_url="/api/docs",
     redoc_url="/api/redoc",
@@ -2022,6 +2022,18 @@ async def shutdown_event():
     """Clean up on shutdown."""
     logger.info("[MAIN] Enhanced Channel Manager shutting down")
 
+    # First, before anything that can block: record in-flight Channel Pipeline
+    # runs as interrupted and write the clean-shutdown marker, so a stop
+    # timeout that kills ECM later in this hook is not mistaken for a crash at
+    # the next startup (GH #1206). stop_engine() below waits for active tasks.
+    try:
+        from task_engine import begin_engine_shutdown
+        await begin_engine_shutdown()
+    except Exception as e:
+        logger.error(
+            "[MAIN] Error recording clean shutdown: %s", redact_exception_text(e)
+        )
+
     # Stop HTTPS server
     try:
         from tls.https_server import stop_https_server
@@ -2178,6 +2190,7 @@ if os.path.exists(static_dir):
 
 if __name__ == "__main__":
     import uvicorn
+    from clean_shutdown import UVICORN_GRACEFUL_SHUTDOWN_SECONDS
     from tls.https_server import resolve_loop_choice
     # Support ECM_PORT for direct invocation consistency with entrypoint.sh
     # This is an app-level runtime configuration and is not persisted to settings.json.
@@ -2191,4 +2204,6 @@ if __name__ == "__main__":
         port=port,
         reload=True,
         loop=resolve_loop_choice(),
+        # GH #1206: bound the connection drain like every other launch point.
+        timeout_graceful_shutdown=UVICORN_GRACEFUL_SHUTDOWN_SECONDS,
     )

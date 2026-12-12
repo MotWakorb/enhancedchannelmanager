@@ -133,7 +133,10 @@ class TestShutdownCleanup:
     @pytest.mark.asyncio
     async def test_shutdown_runs_without_error(self):
         """shutdown_event should complete without raising."""
+        # begin_engine_shutdown writes the clean-shutdown marker into
+        # CONFIG_DIR and flags the global engine; keep both out of other tests.
         with patch("tls.https_server.stop_https_server", new_callable=AsyncMock), \
+             patch("task_engine.begin_engine_shutdown", new_callable=AsyncMock), \
              patch("tls.renewal.renewal_manager") as mock_renewal:
             mock_renewal.stop = MagicMock()
 

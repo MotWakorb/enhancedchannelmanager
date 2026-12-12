@@ -29,11 +29,13 @@ import * as api from '../services/channelPipelineApi';
  *   offer it. Its created/modified entities are written only with a terminal
  *   status, so it never has any: only its snapshot can restore it, and the
  *   legacy per-run Rollback is not offered (LEGACY_ROLLBACK_STATUSES, DI25-4).
+ * - interrupted (GH #1206): the same cut-off run, recorded by a graceful
+ *   shutdown instead of the crash reaper. Same recovery rules as abandoned.
  *
  * 'failed' is revertible only through its snapshot (see ChannelPipelineTab).
  */
 export const REVERTIBLE_EXECUTION_STATUSES: readonly ExecutionStatus[] = [
-  'completed', 'completed_with_errors', 'capped', 'abandoned',
+  'completed', 'completed_with_errors', 'capped', 'abandoned', 'interrupted',
 ];
 
 /** Statuses whose run recorded the entities the legacy (no-snapshot) Rollback reverts. */
@@ -160,7 +162,7 @@ export function useChannelPipelineExecution(
     // Tunables — small and steady; backend status writes are cheap GETs.
     const POLL_INTERVAL_MS = 1000;
     const MAX_POLL_DURATION_MS = 30 * 60 * 1000; // 30 minutes safety cap
-    const TERMINAL: ExecutionStatus[] = ['completed', 'completed_with_errors', 'failed', 'rolled_back', 'capped', 'abandoned'];
+    const TERMINAL: ExecutionStatus[] = ['completed', 'completed_with_errors', 'failed', 'rolled_back', 'capped', 'abandoned', 'interrupted'];
     const startedAt = Date.now();
 
     while (true) {

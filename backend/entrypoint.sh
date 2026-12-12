@@ -828,6 +828,13 @@ check_tls_config
 cd /app
 ECM_LIMIT_CONCURRENCY=${ECM_LIMIT_CONCURRENCY:-100}
 ECM_TIMEOUT_KEEP_ALIVE=${ECM_TIMEOUT_KEEP_ALIVE:-30}
+# GH #1206: uvicorn runs the app's shutdown hook only after open connections
+# finish. Unbounded, one long request held it past docker stop's 10 s SIGKILL,
+# so an in-flight Channel Pipeline run was never recorded and the next start
+# tripped the run-on-refresh circuit breaker. 3 s matches
+# UVICORN_GRACEFUL_SHUTDOWN_SECONDS in clean_shutdown.py, which documents the
+# whole budget. Raise it only together with the container's stop timeout.
+ECM_TIMEOUT_GRACEFUL_SHUTDOWN=${ECM_TIMEOUT_GRACEFUL_SHUTDOWN:-3}
 # Numeric guard (bead enhancedchannelmanager-1xoiq; docs/style_guide.md
 # "Shell Scripting"): these values land on the exec argv below, so
 # arbitrary env content must never pass through — digits only. Like the
@@ -851,6 +858,12 @@ case "${ECM_TIMEOUT_KEEP_ALIVE}" in
     *[!0-9]*|'')
         print_warning "Invalid ECM_TIMEOUT_KEEP_ALIVE='${ECM_TIMEOUT_KEEP_ALIVE}' (must be numeric) — falling back to 30"
         ECM_TIMEOUT_KEEP_ALIVE=30
+        ;;
+esac
+case "${ECM_TIMEOUT_GRACEFUL_SHUTDOWN}" in
+    *[!0-9]*|'')
+        print_warning "Invalid ECM_TIMEOUT_GRACEFUL_SHUTDOWN='${ECM_TIMEOUT_GRACEFUL_SHUTDOWN}' (must be numeric) — falling back to 3"
+        ECM_TIMEOUT_GRACEFUL_SHUTDOWN=3
         ;;
 esac
 # Whitelist mirror of tls/https_server.py resolve_loop_choice(): the value
@@ -886,4 +899,5 @@ exec su-exec appuser "$ECM_UVICORN" main:app \
     --port "${ECM_PORT}" \
     --loop "${ECM_UVICORN_LOOP}" \
     --limit-concurrency "${ECM_LIMIT_CONCURRENCY}" \
-    --timeout-keep-alive "${ECM_TIMEOUT_KEEP_ALIVE}"
+    --timeout-keep-alive "${ECM_TIMEOUT_KEEP_ALIVE}" \
+    --timeout-graceful-shutdown "${ECM_TIMEOUT_GRACEFUL_SHUTDOWN}"

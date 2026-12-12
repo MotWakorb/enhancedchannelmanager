@@ -2913,11 +2913,15 @@ class ChannelPipelineExecution(Base):
     # Allowed lifecycle values:
     #   Transient: pending, running
     #   Terminal:  completed, failed, rolled_back, capped,
-    #              completed_with_errors, abandoned
+    #              completed_with_errors, abandoned, interrupted
     # 'abandoned' is set by task_engine's startup crash-reconciliation
-    # (_abandon_orphaned_auto_creation_executions, GH #473 / bd-exo4j) on rows
+    # (_reconcile_orphaned_auto_creation_executions, GH #473 / bd-exo4j) on rows
     # left at 'running' by a hard restart/OOM kill; it also carries an
     # error_message and trips the run-on-refresh circuit breaker.
+    # 'interrupted' (GH #1206) is set when ECM shuts down gracefully with the
+    # run unfinished (task_engine._interrupt_unfinished_pipeline_runs, or the
+    # startup reconciliation when a clean-shutdown marker vouches for the row).
+    # It carries an error_message and does NOT trip the breaker.
     # 'completed_with_errors' (build 0.17.6-0152, y3m6o.1 / GH #720) marks a run
     # in which at least one executed action failed.
     # Widened to String(32) in Alembic 0039 (y3m6o.1 / GH #720):

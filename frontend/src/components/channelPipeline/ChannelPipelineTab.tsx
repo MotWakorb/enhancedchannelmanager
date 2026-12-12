@@ -264,9 +264,13 @@ const describeRollbackLeftovers = (response: RollbackResponse): string | null =>
  *   run added; the snapshot restore would overwrite changes made since
  *   (review F2). Offered as Retry rollback in the run details.
  * - `restore`: any other snapshot run; the list's Undo this run, or Recover
- *   from snapshot on a failed or abandoned run (review F6).
+ *   from snapshot on a failed, abandoned or interrupted run (review F6).
  */
 type RollbackRetry = { route: 'rollback' | 'surgical' | 'restore'; label: string };
+
+/** A run that stopped before it finished: offered "Recover from snapshot". */
+const isCutOffRun = (status: string) =>
+  status === 'failed' || status === 'abandoned' || status === 'interrupted';
 
 const rollbackRetry = (execution: ChannelPipelineExecution): RollbackRetry => {
   if (!execution.has_snapshot) return { route: 'rollback', label: 'Rollback' };
@@ -279,7 +283,7 @@ const rollbackRetry = (execution: ChannelPipelineExecution): RollbackRetry => {
   return {
     route: 'restore',
     label:
-      execution.status === 'failed' || execution.status === 'abandoned'
+      isCutOffRun(execution.status)
         ? 'Recover from snapshot'
         : 'Undo this run',
   };
@@ -341,6 +345,8 @@ const getStatusBadgeClass = (status: string) => {
     inactive: 'badge-warning',
     running: 'badge-info', rolled_back: 'badge-warning',
     capped: 'badge-warning', abandoned: 'badge-error',
+    // GH #1206: a clean stop cut the run off; amber, not the crash red.
+    interrupted: 'badge-warning',
     // y3m6o.1 (0152): a run in which an action failed is amber/warning — some
     // channels may have succeeded, so it is not a full error, but it is
     // clearly distinct from green ``completed``.
@@ -363,6 +369,7 @@ const EXECUTION_STATUS_LABEL: Partial<Record<string, string>> = {
   rolled_back: 'Rolled Back',
   capped: 'Capped',
   abandoned: 'Abandoned',
+  interrupted: 'Interrupted',
   completed_with_errors: 'Completed with Errors',
 };
 
@@ -2026,13 +2033,15 @@ export function ChannelPipelineTab({ userTimezone = '' }: ChannelPipelineTabProp
                       <button
                         className="action-btn action-btn-revert"
                         onClick={() => handleRevertClick(execution)}
-                        aria-label={execution.status === 'failed' || execution.status === 'abandoned' ? 'Recover from snapshot' : 'Undo this run'}
+                        aria-label={isCutOffRun(execution.status) ? 'Recover from snapshot' : 'Undo this run'}
                         title={
                           (execution.status === 'failed'
                             ? 'Recover from snapshot — this failed run may have applied some changes before it stopped. '
                             : execution.status === 'abandoned'
                               ? 'Recover from snapshot — this run was interrupted (abandoned at restart) and may have applied some changes before it stopped. '
-                              : 'Undo this run — ') +
+                              : execution.status === 'interrupted'
+                                ? 'Recover from snapshot — this run was interrupted by an ECM shutdown and may have applied some changes before it stopped. '
+                                : 'Undo this run — ') +
                           'Restores affected channels to their exact stream state ' +
                           'from the pre-run snapshot, overwriting any changes made since ' +
                           '(including edits made after this run). Unlike Rollback, this is a ' +
