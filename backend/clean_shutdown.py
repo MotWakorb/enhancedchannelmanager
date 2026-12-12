@@ -38,6 +38,41 @@ logger = logging.getLogger(__name__)
 
 MARKER_FILENAME = ".clean_shutdown.json"
 
+# --- Shutdown time budget --------------------------------------------------
+# ``docker stop`` and Watchtower send SIGTERM and SIGKILL 10 s later by
+# default. Everything below is sized so the shutdown hook not only starts but
+# finishes inside that window, worst case. The marker itself is written in the
+# hook's first step, right after the connection drain, so it lands at about
+# 3 s even when every later step runs to its limit.
+DOCKER_DEFAULT_STOP_TIMEOUT_SECONDS = 10
+
+#: uvicorn ``--timeout-graceful-shutdown`` for every ECM launch point
+#: (``entrypoint.sh`` default, ``Dockerfile.dev``, ``main.py`` dev run).
+#: uvicorn runs the lifespan shutdown hook only after open connections and
+#: their tasks finish; without a bound, one long-lived request (a stream
+#: proxy, a slow export) holds it past the stop window. 3 s lets ordinary
+#: requests finish and leaves 7 s for the hook.
+UVICORN_GRACEFUL_SHUTDOWN_SECONDS = 3
+
+#: The HTTPS child (``tls/https_server.py``) gets SIGTERM from the main
+#: process's shutdown hook and must drain inside ``HTTPS_STOP_WAIT_SECONDS``.
+HTTPS_CHILD_GRACEFUL_SHUTDOWN_SECONDS = 1
+
+#: How long the shutdown hook waits for the HTTPS child after SIGTERM, then
+#: after SIGKILL. The wait blocks the event loop, so it must stay short; it
+#: was 10 s + 5 s, alone longer than the whole stop window.
+HTTPS_STOP_WAIT_SECONDS = 2
+HTTPS_KILL_WAIT_SECONDS = 1
+
+#: How long ``TaskEngine.stop`` waits for active tasks before the hook moves
+#: on to stopping the prober and flushing pending alerts. It was 30 s, which
+#: guaranteed the kill landed first. In-flight pipeline runs are already
+#: recorded as interrupted before this wait starts.
+ACTIVE_TASK_GRACE_SECONDS = 2
+
+# Worst case: 3 (drain) + 2 + 1 (HTTPS) + 2 (tasks) = 8 s, leaving about 2 s
+# for recording runs, stopping the prober and flushing alerts.
+
 
 def marker_path() -> Path:
     """Return the marker location, read from ``config.CONFIG_DIR`` at call time.

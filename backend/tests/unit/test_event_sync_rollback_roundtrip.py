@@ -754,7 +754,14 @@ class TestCircuitBreakerCoversEventSync:
             last_auto_creation_consumed_refresh_at="2026-01-01T00:00:00+00:00",
         )
         os.environ.pop("ECM_DISABLE_RUN_ON_REFRESH", None)
+        # The breaker is acted on only when a rule would otherwise run
+        # (GH #1206), so present the event_sync rule as opted into auto-run.
+        auto_run_rule = MagicMock(id=1)
+        auto_run_rule.name = "Event rule"
         with patch("tasks.channel_pipeline.get_settings", return_value=tripped), \
+             patch("database.get_session", return_value=MagicMock()), \
+             patch("tasks.channel_pipeline._query_refresh_rules",
+                   return_value=([], [auto_run_rule], [auto_run_rule])), \
              patch("services.notification_service.create_notification_internal",
                    new=AsyncMock()), \
              patch("journal.log_entry"):

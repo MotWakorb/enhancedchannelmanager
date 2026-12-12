@@ -190,6 +190,10 @@ class ChannelPipelineTask(TaskScheduler):
         self.run_on_refresh: bool = False
         self._invocation_schedule_id: Optional[int] = None
         self._invocation_run_all_rules = False
+        # (reason, refresh watermark) the last "Skipped" notification covered,
+        # so a suppressed refresh is announced once, not on every tick. The
+        # registry keeps one instance per process (GH #1206).
+        self._skip_notified_refresh_at: Optional[tuple] = None
 
     def get_config(self) -> dict:
         """Get auto-creation configuration."""
@@ -293,7 +297,9 @@ class ChannelPipelineTask(TaskScheduler):
               re-checked here so a direct execute() call is also safe);
           (b) ``_run_on_refresh_suppressed()`` is False — the exo4j breaker is
               clear AND ``ECM_DISABLE_RUN_ON_REFRESH`` is unset (read FRESH every
-              tick: the breaker scenario is a restart, so a cached value is wrong);
+              tick: the breaker scenario is a restart, so a cached value is wrong).
+              Acted on only once (c) and (d) hold, so the "Skipped"
+              notification means a run was really stopped (GH #1206);
           (c) at least one ``enabled AND run_on_refresh=True`` rule exists (Q2 —
               only that rule set ever runs on this path);
           (d) the refresh watermark is newer than the consumed watermark
@@ -332,10 +338,11 @@ class ChannelPipelineTask(TaskScheduler):
                 started_at=started_at, completed_at=datetime.utcnow(), total_items=0,
             )
 
-        # (b) Breaker / break-glass — read FRESH (never cached).
+        # (b) Breaker / break-glass — read FRESH (never cached). Acted on only
+        # after (d) and (c) below: the "Skipped" notification is raised only
+        # when a refresh is due and a rule would otherwise have run, not on
+        # every tick (GH #1206).
         suppressed, reason = _run_on_refresh_suppressed()
-        if suppressed:
-            return await self._handle_suppressed(reason, started_at)
 
         # Read the watermarks FRESH alongside the breaker (same settings read).
         settings = get_settings()
@@ -451,6 +458,14 @@ class ChannelPipelineTask(TaskScheduler):
                     "No auto-creation rules with run_on_refresh enabled"
                 ),
                 started_at=started_at, completed_at=datetime.utcnow(), total_items=0,
+            )
+
+        # (b) acted on here, with the run it stops known. The watermark is NOT
+        # consumed, so the pending refresh still fires on the first tick after
+        # the breaker is reset.
+        if suppressed:
+            return await self._handle_suppressed(
+                reason, started_at, refresh_at=refresh_at, rule_names=rule_names,
             )
 
         # Bead hjtln.26: no run starts while a rollback is in flight. Claimed
@@ -773,10 +788,40 @@ class ChannelPipelineTask(TaskScheduler):
             },
         )
 
-    async def _handle_suppressed(self, reason: str, started_at: datetime) -> TaskResult:
+    async def _handle_suppressed(
+        self,
+        reason: str,
+        started_at: datetime,
+        *,
+        refresh_at: str,
+        rule_names: list,
+    ) -> TaskResult:
         """Breaker / break-glass suppression path (migrated from the old
-        run_auto_creation_after_refresh). Notifies + journals, then no-ops."""
+        run_auto_creation_after_refresh). Notifies + journals, then no-ops.
+
+        Reached only when ``refresh_at`` is due and ``rule_names`` would have
+        run. Notifies and journals once per refresh watermark: the watermark
+        stays unconsumed while suppressed, so every later tick sees the same
+        refresh and is skipped quietly (GH #1206). The breaker's notification
+        is in-app only; the one trip notification is its only alert send.
+        """
         from services.notification_service import create_notification_internal
+
+        result = TaskResult(
+            success=True,
+            message="Auto-creation run-on-refresh suppressed",
+            started_at=started_at,
+            completed_at=datetime.utcnow(),
+            total_items=0,
+            details={"skipped": True, "reason": reason},
+        )
+        if self._skip_notified_refresh_at == (reason, refresh_at):
+            logger.debug(
+                "[%s] run_on_refresh still suppressed (%s) for refresh %s; "
+                "already notified", self.task_id, reason, refresh_at,
+            )
+            return result
+        self._skip_notified_refresh_at = (reason, refresh_at)
 
         logger.warning(
             "[%s] run_on_refresh SUPPRESSED (%s) — skipping auto-fire. "
@@ -786,19 +831,17 @@ class ChannelPipelineTask(TaskScheduler):
         if reason == "circuit_breaker":
             # GH #1206: name the breaker, why it tripped, the paused rules and
             # how to reset it; the old text named none of them.
-            from run_on_refresh_breaker import (
-                SKIPPED_TITLE,
-                paused_rule_names,
-                skipped_message,
-            )
+            from run_on_refresh_breaker import SKIPPED_TITLE, skipped_message
             title = SKIPPED_TITLE
-            msg = skipped_message(paused_rule_names())
+            msg = skipped_message(rule_names)
+            send_alerts = False
         else:
             title = "Auto-Creation: Skipped (run-on-refresh disabled)"
             msg = (
                 "Auto-creation after M3U refresh is suppressed by the "
                 "ECM_DISABLE_RUN_ON_REFRESH environment break-glass switch."
             )
+            send_alerts = True
         try:
             await create_notification_internal(
                 notification_type="warning",
@@ -807,7 +850,7 @@ class ChannelPipelineTask(TaskScheduler):
                 source="auto_creation",
                 alert_category="channel_pipeline",
                 source_id="circuit_breaker",
-                send_alerts=True,
+                send_alerts=send_alerts,
             )
         except Exception as e:  # pragma: no cover — notification best-effort
             logger.warning("[%s] Failed to emit suppression notification: %s", self.task_id, e)
@@ -827,14 +870,7 @@ class ChannelPipelineTask(TaskScheduler):
             )
         except Exception as e:  # pragma: no cover — journal best-effort
             logger.warning("[%s] Failed to journal suppression: %s", self.task_id, e)
-        return TaskResult(
-            success=True,
-            message="Auto-creation run-on-refresh suppressed",
-            started_at=started_at,
-            completed_at=datetime.utcnow(),
-            total_items=0,
-            details={"skipped": True, "reason": reason},
-        )
+        return result
 
     async def _run_post_refresh_pipeline(
         self, rule_ids: list, rule_names: list, started_at: datetime

@@ -187,6 +187,53 @@ class TestGracefulShutdown:
 
         assert order == ["begin", "https", "stop"]
 
+    @pytest.mark.asyncio
+    async def test_https_subprocess_shutdown_records_nothing(self, session_factory, marker):
+        """The HTTPS child runs main:app with ECM_HTTPS_SUBPROCESS=1 and is
+        stopped on its own (TLS restart, renewal). Its shutdown must not mark
+        the main process's live runs interrupted or vouch for them."""
+        from task_engine import begin_engine_shutdown
+
+        session = session_factory()
+        running_id = _add_run(session)
+        session.close()
+
+        with patch.dict(os.environ, {"ECM_HTTPS_SUBPROCESS": "1"}), \
+             patch("task_engine.get_engine", return_value=TaskEngine()), \
+             patch("task_engine.get_session", side_effect=session_factory):
+            await begin_engine_shutdown()
+
+        assert _status(session_factory, running_id)[0] == "running"
+        assert not marker.exists()
+
+    @pytest.mark.asyncio
+    async def test_active_task_wait_is_bounded(self, session_factory, marker):
+        """A task that never finishes must not hold the shutdown hook past
+        the active-task grace (the rest of the hook still has to run inside
+        Docker's stop window)."""
+        from clean_shutdown import ACTIVE_TASK_GRACE_SECONDS
+
+        engine = TaskEngine()
+        engine._running = True
+        engine._active_tasks.add("m3u_refresh")
+        clock = {"now": datetime(2026, 12, 10, 4, 0, 0)}
+
+        async def fake_sleep(seconds):
+            clock["now"] += timedelta(seconds=seconds)
+
+        class FakeDatetime(datetime):
+            @classmethod
+            def utcnow(cls):
+                return clock["now"]
+
+        with patch("task_engine.get_session", side_effect=session_factory), \
+             patch("task_engine.asyncio.sleep", side_effect=fake_sleep), \
+             patch("task_engine.datetime", FakeDatetime):
+            start = clock["now"]
+            await engine.stop()
+        waited = (clock["now"] - start).total_seconds()
+        assert waited <= ACTIVE_TASK_GRACE_SECONDS + 1
+
     def test_interrupt_returns_none_on_failure(self):
         session = MagicMock()
         session.query.side_effect = RuntimeError("boom")
@@ -196,6 +243,36 @@ class TestGracefulShutdown:
 # ---------------------------------------------------------------------------
 # Startup sentinel
 # ---------------------------------------------------------------------------
+class TestHTTPSStopIsBounded:
+    @pytest.mark.asyncio
+    async def test_unresponsive_https_child_is_killed_within_budget(self):
+        import signal
+        import subprocess
+
+        from clean_shutdown import HTTPS_KILL_WAIT_SECONDS, HTTPS_STOP_WAIT_SECONDS
+        from tls.https_server import HTTPSServerManager
+
+        manager = HTTPSServerManager()
+        process = MagicMock(pid=4242)
+        process.poll.return_value = None
+        waits = []
+
+        def wait(timeout):
+            waits.append(timeout)
+            if len(waits) == 1:
+                raise subprocess.TimeoutExpired("uvicorn", timeout)
+            return 0
+
+        process.wait.side_effect = wait
+        manager._process = process
+        with patch("tls.https_server.os.getpgid", return_value=4242), \
+             patch("tls.https_server.os.killpg") as killpg:
+            assert await manager.stop() is True
+
+        assert waits == [HTTPS_STOP_WAIT_SECONDS, HTTPS_KILL_WAIT_SECONDS]
+        assert [c.args[1] for c in killpg.call_args_list] == [signal.SIGTERM, signal.SIGKILL]
+
+
 class TestStartupSentinel:
     @pytest.mark.asyncio
     async def test_restart_after_clean_stop_does_not_trip(self, session_factory, marker):
@@ -381,29 +458,58 @@ class TestTripNotification:
 # Skipped notification wording
 # ---------------------------------------------------------------------------
 class TestSkippedNotification:
-    @pytest.mark.asyncio
-    async def test_skipped_notification_names_breaker_reason_and_reset(self):
-        from tasks.channel_pipeline import ChannelPipelineTask
+    """The breaker's "Skipped" notification: in-app only, and only when a
+    refresh was due and the run would otherwise have fired, once per refresh."""
 
-        settings = MagicMock(
-            auto_creation_run_on_refresh_disabled=True,
-            last_m3u_refresh_completed_at="2026-01-02T00:00:00+00:00",
-            last_auto_creation_consumed_refresh_at="2026-01-01T00:00:00+00:00",
+    REFRESH = "2026-01-02T00:00:00+00:00"
+    CONSUMED = "2026-01-01T00:00:00+00:00"
+
+    def _settings(self, *, refresh=REFRESH, consumed=CONSUMED, disabled=True):
+        return MagicMock(
+            auto_creation_run_on_refresh_disabled=disabled,
+            last_m3u_refresh_completed_at=refresh,
+            last_auto_creation_consumed_refresh_at=consumed,
         )
+
+    @staticmethod
+    def _rules(*names):
+        rules = []
+        for index, name in enumerate(names, start=1):
+            rule = MagicMock(id=index)
+            rule.name = name
+            rules.append(rule)
+        return rules
+
+    async def _tick(self, task, settings, rules):
         with patch.dict(os.environ, {}, clear=False), \
              patch("tasks.channel_pipeline.get_settings", return_value=settings), \
-             patch("tasks.channel_pipeline.select_refresh_eligible_rules",
-                   return_value=([1, 2], ["Live Sports", "News"])), \
+             patch("tasks.channel_pipeline.save_settings") as save, \
+             patch("tasks.channel_pipeline._query_refresh_rules",
+                   return_value=(rules, [], [])), \
              patch("database.get_session", return_value=MagicMock()), \
              patch("services.notification_service.create_notification_internal",
                    new=AsyncMock()) as notify, \
              patch("journal.log_entry"):
             os.environ.pop("ECM_DISABLE_RUN_ON_REFRESH", None)
-            task = ChannelPipelineTask()
-            task._enabled = True
             result = await task.execute()
+        return result, notify, save
+
+    @staticmethod
+    def _task():
+        from tasks.channel_pipeline import ChannelPipelineTask
+
+        task = ChannelPipelineTask()
+        task._enabled = True
+        return task
+
+    @pytest.mark.asyncio
+    async def test_skipped_notification_names_breaker_reason_and_reset(self):
+        result, notify, save = await self._tick(
+            self._task(), self._settings(), self._rules("Live Sports", "News"),
+        )
 
         assert result.details.get("skipped") is True
+        notify.assert_awaited_once()
         kwargs = notify.await_args.kwargs
         assert "circuit breaker" in kwargs["title"].lower()
         message = kwargs["message"]
@@ -413,3 +519,49 @@ class TestSkippedNotification:
         assert RESET_PATH in message
         assert "Live Sports, News" in message
         assert "out-of-memory" in message
+
+    @pytest.mark.asyncio
+    async def test_skipped_notification_is_in_app_only(self):
+        """The one trip notification is the only alert-method send."""
+        _result, notify, _save = await self._tick(
+            self._task(), self._settings(), self._rules("Live Sports"),
+        )
+        assert notify.await_args.kwargs["send_alerts"] is False
+
+    @pytest.mark.asyncio
+    async def test_no_skipped_notification_when_no_refresh_is_due(self):
+        _result, notify, _save = await self._tick(
+            self._task(),
+            self._settings(refresh=self.CONSUMED, consumed=self.CONSUMED),
+            self._rules("Live Sports"),
+        )
+        notify.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_no_skipped_notification_when_no_rule_would_run(self):
+        _result, notify, _save = await self._tick(
+            self._task(), self._settings(), [],
+        )
+        notify.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_one_skipped_notification_per_refresh(self):
+        task = self._task()
+        rules = self._rules("Live Sports")
+        _r, first, _s = await self._tick(task, self._settings(), rules)
+        _r, second, _s = await self._tick(task, self._settings(), rules)
+        _r, third, _s = await self._tick(
+            task, self._settings(refresh="2026-01-03T00:00:00+00:00"), rules,
+        )
+        first.assert_awaited_once()
+        second.assert_not_awaited()
+        third.assert_awaited_once()
+
+    @pytest.mark.asyncio
+    async def test_suppressed_refresh_stays_pending_for_after_reset(self):
+        """The watermark is not consumed while the breaker skips the run, so
+        the refresh still fires on the first tick after a reset."""
+        _result, _notify, save = await self._tick(
+            self._task(), self._settings(), self._rules("Live Sports"),
+        )
+        save.assert_not_called()

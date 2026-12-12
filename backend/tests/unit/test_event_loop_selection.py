@@ -195,6 +195,9 @@ _NUMERIC_ARGS = [
     ("ECM_PORT", "--port", "6100"),
     ("ECM_LIMIT_CONCURRENCY", "--limit-concurrency", "100"),
     ("ECM_TIMEOUT_KEEP_ALIVE", "--timeout-keep-alive", "30"),
+    # GH #1206: bounds uvicorn's connection drain so the shutdown hook runs
+    # inside Docker's 10 s stop window (clean_shutdown budget).
+    ("ECM_TIMEOUT_GRACEFUL_SHUTDOWN", "--timeout-graceful-shutdown", "3"),
 ]
 
 
@@ -210,6 +213,7 @@ class TestEntrypointNumericArgs:
         assert _arg_value(argv, "--port") == "6100"
         assert _arg_value(argv, "--limit-concurrency") == "100"
         assert _arg_value(argv, "--timeout-keep-alive") == "30"
+        assert _arg_value(argv, "--timeout-graceful-shutdown") == "3"
         assert warnings == []
 
     @pytest.mark.parametrize("var,flag,_default", _NUMERIC_ARGS)
@@ -274,6 +278,56 @@ class TestEntrypointNumericArgs:
         assert f'{flag} "${{{var}}}"' in script, (
             f"entrypoint.sh {flag} expansion must be double-quoted"
         )
+
+
+class TestGracefulShutdownTimeout:
+    """GH #1206: every ECM uvicorn launch bounds its connection drain, so the
+    lifespan shutdown hook (which records in-flight Channel Pipeline runs and
+    writes the clean-shutdown marker) starts well inside Docker's default
+    10 s stop timeout. All launch points share one value."""
+
+    def test_entrypoint_default_matches_budget(self):
+        from clean_shutdown import UVICORN_GRACEFUL_SHUTDOWN_SECONDS
+
+        argv, _ = _run_entrypoint_launch_logic(None)
+        assert _arg_value(argv, "--timeout-graceful-shutdown") == str(
+            UVICORN_GRACEFUL_SHUTDOWN_SECONDS
+        )
+
+    def test_dev_dockerfile_bounds_drain(self):
+        from clean_shutdown import UVICORN_GRACEFUL_SHUTDOWN_SECONDS
+
+        dockerfile = (BACKEND_DIR.parent / "Dockerfile.dev").read_text()
+        cmd = next(line for line in dockerfile.splitlines() if line.startswith("CMD"))
+        assert f'"--timeout-graceful-shutdown", "{UVICORN_GRACEFUL_SHUTDOWN_SECONDS}"' in cmd
+
+    def test_dev_main_bounds_drain(self):
+        source = (BACKEND_DIR / "main.py").read_text()
+        main_block = source.split('if __name__ == "__main__":', 1)[1]
+        assert "timeout_graceful_shutdown=UVICORN_GRACEFUL_SHUTDOWN_SECONDS" in main_block
+
+    def test_https_child_drains_inside_its_stop_wait(self):
+        from clean_shutdown import (
+            HTTPS_CHILD_GRACEFUL_SHUTDOWN_SECONDS,
+            HTTPS_STOP_WAIT_SECONDS,
+        )
+
+        cmd = HTTPSServerManager()._get_uvicorn_command(
+            6143, TLS_DIR / "cert.pem", TLS_DIR / "key.pem",
+        )
+        value = int(cmd[cmd.index("--timeout-graceful-shutdown") + 1])
+        assert value == HTTPS_CHILD_GRACEFUL_SHUTDOWN_SECONDS
+        assert value < HTTPS_STOP_WAIT_SECONDS
+
+    def test_worst_case_budget_fits_docker_stop_window(self):
+        import clean_shutdown as cs
+
+        worst = (
+            cs.UVICORN_GRACEFUL_SHUTDOWN_SECONDS
+            + cs.HTTPS_STOP_WAIT_SECONDS + cs.HTTPS_KILL_WAIT_SECONDS
+            + cs.ACTIVE_TASK_GRACE_SECONDS
+        )
+        assert worst < cs.DOCKER_DEFAULT_STOP_TIMEOUT_SECONDS
 
 
 class TestDevMainInvocation:

@@ -44,8 +44,11 @@ When the breaker trips, ECM raises one warning notification, titled
 **Auto-Creation: Circuit breaker tripped (run-on-refresh paused)**, and sends it
 to your configured alert methods. It names the abandoned run's start time, the
 rules that are now paused, and how to reset. While the breaker stays tripped,
-each skipped automatic run adds an **Auto-Creation: Skipped (circuit breaker
-tripped)** notification that repeats the reason and the reset action.
+each M3U refresh that would have run your rules adds one **Auto-Creation:
+Skipped (circuit breaker tripped)** notification that repeats the reason and
+the reset action. That one appears in ECM only and is not sent to your alert
+methods. After you reset the breaker, the latest skipped refresh runs on the
+next check, within about a minute.
 
 Manual runs still work. (The banner says "Run Now"; the control on the page is
 labelled **Run**.)

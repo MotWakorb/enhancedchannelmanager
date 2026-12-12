@@ -916,7 +916,10 @@ class TaskEngine:
         # Wait for active tasks to complete (with timeout)
         if self._active_tasks:
             logger.info("[TASK-ENGINE] Waiting for %s active tasks to complete...", len(self._active_tasks))
-            timeout = 30  # 30 second timeout
+            # Bounded by the shutdown budget (GH #1206): the hook still has to
+            # stop the prober and flush alerts inside Docker's stop window.
+            from clean_shutdown import ACTIVE_TASK_GRACE_SECONDS
+            timeout = ACTIVE_TASK_GRACE_SECONDS
             start = datetime.utcnow()
             while self._active_tasks and (datetime.utcnow() - start).total_seconds() < timeout:
                 await asyncio.sleep(1)
@@ -2118,7 +2121,16 @@ async def begin_engine_shutdown() -> None:
 
     Called first in the application shutdown hook; ``stop_engine`` then waits
     for active tasks.
+
+    A no-op in the HTTPS child (``ECM_HTTPS_SUBPROCESS=1``): it runs the same
+    app and its own shutdown hook whenever TLS restarts it, but it runs no
+    pipeline work. Recording there would mark the main process's live runs
+    interrupted and leave a marker vouching for them.
     """
+    from tls.https_server import is_https_subprocess
+
+    if is_https_subprocess():
+        return
     await get_engine().begin_shutdown()
 
 

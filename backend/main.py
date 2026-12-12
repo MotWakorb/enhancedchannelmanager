@@ -2190,6 +2190,7 @@ if os.path.exists(static_dir):
 
 if __name__ == "__main__":
     import uvicorn
+    from clean_shutdown import UVICORN_GRACEFUL_SHUTDOWN_SECONDS
     from tls.https_server import resolve_loop_choice
     # Support ECM_PORT for direct invocation consistency with entrypoint.sh
     # This is an app-level runtime configuration and is not persisted to settings.json.
@@ -2203,4 +2204,6 @@ if __name__ == "__main__":
         port=port,
         reload=True,
         loop=resolve_loop_choice(),
+        # GH #1206: bound the connection drain like every other launch point.
+        timeout_graceful_shutdown=UVICORN_GRACEFUL_SHUTDOWN_SECONDS,
     )
