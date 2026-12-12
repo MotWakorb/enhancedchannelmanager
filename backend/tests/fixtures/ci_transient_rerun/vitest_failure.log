@@ -1,0 +1,12 @@
+2026-10-27T00:46:20.4133624Z 
+2026-10-27T00:46:20.4134048Z [31m[2m⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/2]⎯[22m[39m
+2026-10-27T00:46:20.4134429Z 
+2026-10-27T00:46:20.4134479Z 
+2026-10-27T00:46:20.4135312Z [2m Test Files [22m [1m[31m1 failed[39m[22m[2m | [22m[1m[32m264 passed[39m[22m[90m (265)[39m
+2026-10-27T00:46:20.4136677Z [2m      Tests [22m [1m[31m2 failed[39m[22m[2m | [22m[1m[32m3810 passed[39m[22m[90m (3812)[39m
+2026-10-27T00:46:20.4137537Z [2m   Start at [22m 00:41:20
+2026-10-27T00:46:20.4138735Z [2m   Duration [22m 299.72s[2m (transform 11.60s, setup 65.63s, import 34.42s, tests 428.93s, environment 268.46s)[22m
+2026-10-27T00:46:20.4140052Z 
+2026-10-27T00:46:21.2175889Z JUNIT report written to /home/runner/work/enhancedchannelmanager/enhancedchannelmanager/frontend/junit.xml
+2026-10-27T00:46:21.3459438Z ##[error]Process completed with exit code 1.
+2026-10-27T00:46:21.3528802Z ##[group]Run # Three separately-failing gates, so three separate outcomes. Lint

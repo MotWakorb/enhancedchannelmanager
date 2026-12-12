@@ -1006,3 +1006,55 @@ jobs:
           path: candidate-attestation.json
           retention-days: 1
           if-no-files-found: error
+
+  # ─── One automatic rerun of known transient failures (yhxx7) ──────────
+  # Hands this run to .github/workflows/ci-transient-rerun.yml, which reruns
+  # the failed jobs once if every failure matches a known transient
+  # signature (scripts/ci_transient_rerun.py). It runs on success too, on
+  # every attempt: a green Build is what lets a Tests run that failed while
+  # waiting on it be evaluated. `needs` lists every other job so no failure
+  # goes unseen; backend/tests/unit/test_ci_transient_rerun.py enforces it.
+  request-transient-rerun:
+    name: Request Transient Rerun Evaluation
+    needs:
+      - detect
+      - detect-dependency-change
+      - security-scan-frontend
+      - security-scan-backend
+      - security-scan-mcp
+      - codeql-analysis
+      - build-amd64
+      - build-arm64
+      - build-mcp-amd64
+      - build-mcp-arm64
+      - native-runtime-amd64
+      - native-runtime-arm64
+      - trivy-scan
+      - trivy-scan-arm64
+      - trivy-scan-mcp-amd64
+      - trivy-scan-mcp-arm64
+      - attest-image-candidates
+    if: >-
+      ${{ !cancelled()
+      && (github.event_name == 'push'
+      || (github.event_name == 'pull_request'
+      && github.event.pull_request.head.repo.full_name == github.repository)) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # Advisory: this job never decides the run's color. A dispatch error is
+    # a warning annotation, and continue-on-error covers anything else.
+    continue-on-error: true
+    permissions:
+      actions: write
+    steps:
+      - name: Ask CI Transient Rerun to evaluate this run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          if ! gh workflow run ci-transient-rerun.yml --repo "$REPO" --ref dev \
+              -f run_id="$RUN_ID" -f head_sha="$HEAD_SHA"; then
+            echo "::warning::Could not request a transient-failure rerun evaluation for run $RUN_ID; nothing in it will be retried automatically."
+          fi

@@ -291,6 +291,15 @@
       "value": "always() && github.event_name == 'push' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main') && needs.build-amd64.result == 'success' && needs.build-arm64.result == 'success' && needs.build-mcp-amd64.result == 'success' && needs.build-mcp-arm64.result == 'success' && needs.trivy-scan.result == 'success' && needs.trivy-scan-arm64.result == 'success' && needs.trivy-scan-mcp-amd64.result == 'success' && needs.trivy-scan-mcp-arm64.result == 'success' && needs.native-runtime-amd64.result == 'success' && needs.native-runtime-arm64.result == 'success' && needs.security-scan-mcp.result == 'success'"
     },
     {
+      "file": "build.yml",
+      "path": [
+        "jobs",
+        "request-transient-rerun",
+        "if"
+      ],
+      "value": "${{ !cancelled() && (github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) }}"
+    },
+    {
       "file": "docs-pages.yml",
       "path": [
         "jobs",
@@ -957,6 +966,15 @@
         "if"
       ],
       "value": "always() && github.event_name == 'push' && github.ref == 'refs/heads/dev' && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') && !contains(needs.*.result, 'skipped')"
+    },
+    {
+      "file": "test.yml",
+      "path": [
+        "jobs",
+        "request-transient-rerun",
+        "if"
+      ],
+      "value": "${{ !cancelled() && (github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && contains(needs.*.result, 'failure') && github.run_attempt == 1 }}"
     }
   ],
   "continue-on-error": [
@@ -967,6 +985,15 @@
         "codeql-analysis",
         "steps",
         6,
+        "continue-on-error"
+      ],
+      "value": true
+    },
+    {
+      "file": "build.yml",
+      "path": [
+        "jobs",
+        "request-transient-rerun",
         "continue-on-error"
       ],
       "value": true
@@ -1011,6 +1038,15 @@
         "docs-link-check",
         "steps",
         5,
+        "continue-on-error"
+      ],
+      "value": true
+    },
+    {
+      "file": "test.yml",
+      "path": [
+        "jobs",
+        "request-transient-rerun",
         "continue-on-error"
       ],
       "value": true

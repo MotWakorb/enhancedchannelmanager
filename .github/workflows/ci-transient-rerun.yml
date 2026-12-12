@@ -1,0 +1,133 @@
+name: CI Transient Rerun
+
+# One automatic rerun of the failed jobs in a Build or Tests run, and only
+# when every failure is a known transient one (network drops, cache
+# evictions, a GHCR upload EOF, ...). The policy, its allow-list of real
+# signatures and its vetoes (test, coverage and hash-mismatch failures) live
+# in scripts/ci_transient_rerun.py; this file only fetches evidence and acts.
+#
+# Why workflow_dispatch and not workflow_run: a workflow_run trigger runs the
+# DEFAULT branch's copy of this file, so it would do nothing until the next
+# release cut reached main. Instead, the last job of build.yml and test.yml
+# ("Request Transient Rerun Evaluation") dispatches this workflow at the dev
+# ref with the run's id. A dispatch from GITHUB_TOKEN is one of the two events
+# that may start a new workflow run. Always running dev's copy also means a
+# pull request cannot change the rerun policy that judges its own run.
+#
+# Ordering with publication: Tests is rerun only after the same commit's
+# Build succeeded, because the dev publish authorization inside Tests refuses
+# at once while Build is red. A Tests failure seen before Build finishes is
+# left alone; Build's own request, made on every attempt, re-evaluates it
+# once Build is green. Nothing is rerun for a commit that is no longer its
+# branch's head: on dev that would cancel the current head's publication.
+#
+# One attempt only: the policy refuses any run past attempt 1, and the
+# attempt is re-read just before the rerun. Evaluations for one commit queue
+# behind each other instead of racing.
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: Build or Tests run id that just completed
+        required: true
+        type: string
+      head_sha:
+        description: The run's head commit (serializes evaluations per commit)
+        required: true
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: ci-transient-rerun-${{ inputs.head_sha }}
+  cancel-in-progress: false
+
+jobs:
+  rerun:
+    name: Rerun Known Transient Failures Once
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - name: Checkout the rerun policy
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/ci_transient_rerun.py
+          sparse-checkout-cone-mode: false
+
+      - name: Classify the failure and rerun once if transient
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ inputs.run_id }}
+        run: |
+          set -euo pipefail
+          if ! [[ "$RUN_ID" =~ ^[0-9]+$ ]]; then
+            echo "::error::run_id must be a number, got '$RUN_ID'"
+            exit 1
+          fi
+          work="$RUNNER_TEMP/transient-rerun"
+          mkdir -p "$work"
+          summary() { printf '%s\n' "$*" | tee -a "$GITHUB_STEP_SUMMARY"; }
+
+          # The requesting job is the run's last, so the run completes within
+          # moments of asking; wait for that before reading its result.
+          for _ in $(seq 1 60); do
+            gh api "repos/$REPO/actions/runs/$RUN_ID" > "$work/trigger.json"
+            test "$(jq -r .status "$work/trigger.json")" = completed && break
+            sleep 10
+          done
+          if test "$(jq -r .status "$work/trigger.json")" != completed; then
+            summary "Run $RUN_ID did not complete within 10 minutes; nothing rerun."
+            exit 0
+          fi
+
+          sha=$(jq -r .head_sha "$work/trigger.json")
+          gh api --paginate "repos/$REPO/actions/runs?head_sha=$sha&per_page=100" \
+            --jq '.workflow_runs[]' | jq -s . > "$work/sha-runs.json"
+          targets=$(python3 scripts/ci_transient_rerun.py targets \
+            --run "$work/trigger.json" --sha-runs "$work/sha-runs.json")
+          if test -z "$targets"; then
+            summary "Run $RUN_ID: no failed first attempt to evaluate."
+            exit 0
+          fi
+
+          for target in $targets; do
+            dir="$work/$target"
+            mkdir -p "$dir/logs"
+            gh api "repos/$REPO/actions/runs/$target" > "$dir/run.json"
+            branch=$(jq -r .head_branch "$dir/run.json")
+            head=$(gh api "repos/$REPO/git/ref/heads/$branch" --jq .object.sha 2>/dev/null || echo none)
+            gh api --paginate "repos/$REPO/actions/runs/$target/attempts/1/jobs?per_page=100" \
+              --jq '.jobs[]' | jq -s . > "$dir/jobs.json"
+            for job in $(jq -r '.[] | select(.conclusion == "failure") | .id' "$dir/jobs.json"); do
+              # A log that cannot be fetched stays absent, and the policy
+              # then refuses: no evidence is never a transient failure.
+              if ! gh api "repos/$REPO/actions/jobs/$job/logs" > "$dir/logs/$job.log"; then
+                rm -f "$dir/logs/$job.log"
+              fi
+            done
+            verdict=$(python3 scripts/ci_transient_rerun.py decide \
+              --run "$dir/run.json" --sha-runs "$work/sha-runs.json" \
+              --jobs "$dir/jobs.json" --logs-dir "$dir/logs" \
+              --branch-head "$head" --repository "$REPO")
+            name=$(jq -r .name "$dir/run.json")
+            reason=$(jq -r .reason <<<"$verdict")
+            if test "$(jq -r .rerun <<<"$verdict")" != true; then
+              summary "$name run $target: not rerun ($reason)"
+              continue
+            fi
+            # Re-read the attempt right before acting: another evaluation, or
+            # a person, may have rerun it since the evidence was gathered.
+            attempt=$(gh api "repos/$REPO/actions/runs/$target" --jq .run_attempt)
+            if test "$attempt" != 1; then
+              summary "$name run $target: already on attempt $attempt; not rerun"
+              continue
+            fi
+            gh run rerun "$target" --failed --repo "$REPO"
+            summary "$name run $target: reran failed jobs once ($reason)"
+          done
