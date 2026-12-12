@@ -1098,7 +1098,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "1813889220e5c1594d647531d708a3d19a3e5f4993db64d062ec67405e286892",
+      "sha256": "4ebb7c7bbcee7ca9123f3ea711ec2df3c3ef4ec89fedc5bedc8ad4c4a2b3cd6f",
       "type": "file"
     },
     {
@@ -1260,7 +1260,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "9a89840da2abd429662212490c487df0690dac5ea1c27db786e7569448e5168b",
+      "sha256": "6cb2474e00a122833e5256d335505f564118f609748c231be096df29e3bd2cc2",
       "type": "file"
     },
     {
@@ -1974,7 +1974,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "a166e0928e50ef2b45d32a9f45cf2dc14584b960d232f18f7ac4f59ce6b82ed8",
+      "sha256": "45e097094ec088f7e4954b7642603791b31ba45caf04bde7ea0309cc8e4504d2",
       "type": "file"
     },
     {
@@ -10890,5 +10890,20 @@
     "previous_manifest_sha256": "ac56e547252bc57ed4d16bd44f393ac39bc377acc19f4d8206f4d79ac0b85726",
     "scope": "Every backend test gets its own current event loop from tests/conftest.py, shut down after the test, with a session-level loop put back between tests, so a test that calls asyncio.run() or closes the loop no longer breaks later tests that drive coroutines with asyncio.get_event_loop(). Test-only: only the version touchpoints change in the inventoried application source. No files are added or removed. Changed files are listed explicitly; backend/tests and the changelog are not inventoried.",
     "version": "0.18.2-0210"
+  },
+  "test_order_isolation_update": {
+    "added_files": [],
+    "base_commit": "14a7593d4bb9b6a80a2887910c31de86d7dcaea2",
+    "beads": [
+      "enhancedchannelmanager-q0xgi"
+    ],
+    "changed_files": {
+      "backend/main.py": "1813889220e5c1594d647531d708a3d19a3e5f4993db64d062ec67405e286892",
+      "backend/routers/backup.py": "9a89840da2abd429662212490c487df0690dac5ea1c27db786e7569448e5168b",
+      "frontend/package.json": "a166e0928e50ef2b45d32a9f45cf2dc14584b960d232f18f7ac4f59ce6b82ed8"
+    },
+    "previous_manifest_sha256": "76444da460fb324a97005cad79a033d9e97112d57d9a2cd719164c158dd472fb",
+    "scope": "Three backend tests no longer leave process-wide state behind for later tests: the run-on-refresh circuit breaker in the shared test settings, logger levels set by the startup log-level call, and a replaced Channel Pipeline engine accessor. tests/conftest.py resets the breaker and logger levels after every test and fails a test that leaves the engine accessor replaced. Test-only: only the version touchpoints change in the inventoried application source. No files are added or removed. Changed files are listed explicitly; backend/tests and the changelog are not inventoried.",
+    "version": "0.18.2-0211"
   }
 }
