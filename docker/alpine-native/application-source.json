@@ -1098,7 +1098,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "dd5301b7a43dc1e03a779a46e701149e789640f2eb6962ebcc2cf13d90c91e20",
+      "sha256": "a111b911d53700a2cb52bd6e37bddc6c07e8e3f61b80c9e25ba964a68d17edde",
       "type": "file"
     },
     {
@@ -1254,7 +1254,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "c0f7ac0e5fdc13502ac3addba985c09afd217a2737cba7f7332f226bdb8116f8",
+      "sha256": "8b3f8b694fb53a2f495427d9aac9890106bbec9861e7d38cd0aec457a6934456",
       "type": "file"
     },
     {
@@ -1968,7 +1968,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "cad85941d125cb3e30d3543c8ad8f90f4db550d0e31fae8b217dac2d46d81e8d",
+      "sha256": "91883e6b93ff801a8e2c28721231fb21184654129548c581913a2a292b853223",
       "type": "file"
     },
     {
@@ -10769,5 +10769,20 @@
     "previous_manifest_sha256": "ea440fc72fd1e2e21205eb45cba8a25403c43359801b748c16eba2ca2c500996",
     "scope": "A Dispatcharr live status read refused by a redirect, 401, 403 or 404 is classified once as permanent (dispatcharr_client.classify_live_status_failure); probe admission refuses at that first read with no wait and no snapshot fallback, still admitting nothing without verified capacity, and probe-all, bulk and failed-stream re-probe runs stop, skip every unstarted stream with one operator reason and end failed. The stream_probe and failed_stream_reprobe tasks report a run cancelled from the probe page as cancelled and name never-started streams in their counts. The bandwidth tracker logs a blocked page once per cause, raises and clears one notification and backs polling off to at most 300 seconds. The Dispatcharr connection test also reads the live status page and returns a non-blocking live_status_warning, shown by the settings dialog. Inventoried source changes are backend/bandwidth_tracker.py, backend/dispatcharr_client.py, backend/routers/settings.py, backend/stream_prober.py, backend/tasks/failed_stream_reprobe.py, backend/tasks/stream_probe.py, frontend/src/components/SettingsModal.tsx, frontend/src/services/api.ts and the version touchpoints; one file is added, frontend/src/components/SettingsModal.liveStatus.test.tsx. No files are removed. Changed files are listed explicitly; backend/tests, docs and the changelog are not inventoried.",
     "version": "0.18.2-0205"
+  },
+  "collision_speed_test_update": {
+    "added_files": [],
+    "base_commit": "0bed4e1d2d5883d20099f9729fc4bf9fef5bf074",
+    "beads": [
+      "enhancedchannelmanager-dxxob"
+    ],
+    "changed_files": {
+      "backend/main.py": "dd5301b7a43dc1e03a779a46e701149e789640f2eb6962ebcc2cf13d90c91e20",
+      "backend/routers/backup.py": "c0f7ac0e5fdc13502ac3addba985c09afd217a2737cba7f7332f226bdb8116f8",
+      "frontend/package.json": "cad85941d125cb3e30d3543c8ad8f90f4db550d0e31fae8b217dac2d46d81e8d"
+    },
+    "previous_manifest_sha256": "cdbd3d32527a110aaa78e979b80de1123a7bfd0dbe122aea78c1df7981abee11",
+    "scope": "The merge-rollback collision speed test counts the work the collision check does at two input sizes and asserts it grows in proportion to the input, instead of asserting a wall-clock bound that failed on a loaded CI runner. Test-only: only the version touchpoints change in the inventoried application source. No files are added or removed. Changed files are listed explicitly; backend/tests and the changelog are not inventoried.",
+    "version": "0.18.2-0206"
   }
 }

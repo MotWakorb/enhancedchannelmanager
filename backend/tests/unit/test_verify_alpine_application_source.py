@@ -505,6 +505,48 @@ M3U_REQUEST_VALIDATION_NAMES_CHANGED_FILES = frozenset(
 )
 
 
+COLLISION_SPEED_TEST_CHANGED_FILES = frozenset(VERSION_TOUCHPOINTS)
+
+
+def _before_collision_speed_test(manifest):
+    key = "collision_speed_test_update"
+    update = manifest[key]
+    assert update["base_commit"] == "0bed4e1d2d5883d20099f9729fc4bf9fef5bf074"
+    assert update["beads"] == ["enhancedchannelmanager-dxxob"]
+    assert update["version"] == "0.18.2-0206"
+    assert update["previous_manifest_sha256"] == (
+        "cdbd3d32527a110aaa78e979b80de1123a7bfd0dbe122aea78c1df7981abee11"
+    )
+    assert update["added_files"] == []
+    assert set(update["changed_files"]) == COLLISION_SPEED_TEST_CHANGED_FILES
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1214
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_collision_speed_test_update_preserves_exact_prior_manifest(verifier):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_collision_speed_test(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert (
+        result["collision_speed_test_update"]
+        == manifest["collision_speed_test_update"]
+    )
+
+
 LIVE_STATUS_BLOCKED_CHANGED_FILES = frozenset(
     {
         *VERSION_TOUCHPOINTS,
@@ -525,6 +567,7 @@ LIVE_STATUS_BLOCKED_ADDED_FILES = frozenset(
 
 
 def _before_live_status_blocked(manifest):
+    manifest = _before_collision_speed_test(manifest)
     key = "live_status_blocked_update"
     update = manifest[key]
     assert update["base_commit"] == "d6e8822b80e01def81d1b19b9a1cc73d92947028"
