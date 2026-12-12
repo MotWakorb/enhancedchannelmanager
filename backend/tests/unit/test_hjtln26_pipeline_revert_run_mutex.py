@@ -663,17 +663,21 @@ class TestRunsDoNotExcludeEachOther:
 
     @pytest.mark.asyncio
     async def test_a_scheduled_run_starts_while_an_http_run_is_in_flight(
-        self, async_client, monkeypatch,
+        self, async_client,
     ):
         engine = ChannelPipelineEngine(_numbered_client())
         held = HeldRun()
         engine.run_pipeline = held
-        with patch("channel_pipeline_engine.get_channel_pipeline_engine", return_value=engine):
+        with patch(
+            "channel_pipeline_engine.get_channel_pipeline_engine", return_value=engine,
+        ) as get_engine:
             assert (await async_client.post("/api/channel-pipeline/run", json={})).status_code == 202
             await asyncio.wait_for(held.started.wait(), WAIT)
             pipeline = _pipeline_mock(_suspending_run)
-            monkeypatch.setattr("channel_pipeline_engine.get_channel_pipeline_engine",
-                                lambda: pipeline)
+            # Retarget the patch already in place. A monkeypatch of the same
+            # attribute here would undo AFTER this ``with`` exits and put the
+            # mock back for every later test (bead enhancedchannelmanager-q0xgi).
+            get_engine.return_value = pipeline
             result = await asyncio.wait_for(_broad_task().execute(), WAIT)
             assert result.success is True
             pipeline.run_pipeline.assert_awaited_once()

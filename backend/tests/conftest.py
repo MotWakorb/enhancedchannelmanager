@@ -2,6 +2,8 @@
 Pytest configuration and shared fixtures for backend tests.
 """
 import inspect
+import json
+import logging
 import os
 import sys
 from pathlib import Path
@@ -77,6 +79,120 @@ def _isolate_pipeline_revert_run_mutex():
     if engine is not None:
         engine._RUNS_IN_FLIGHT.clear()
         engine._REVERTS_IN_PROGRESS.clear()
+
+
+@pytest.fixture(autouse=True)
+def _no_replaced_pipeline_engine_accessor(request):
+    """Fail any test that leaves ``get_channel_pipeline_engine`` replaced.
+
+    Every Channel Pipeline caller reaches the engine through
+    ``channel_pipeline_engine.get_channel_pipeline_engine``. A test that
+    ``patch``-es it and then ``monkeypatch``-es it again inside the ``with``
+    gets the mock back when monkeypatch undoes after the ``with`` exits, so
+    every later pipeline run talks to that test's stand-in engine (an
+    M3U-refresh run then evaluates 0 streams; bead
+    enhancedchannelmanager-q0xgi). Put the real accessor back, then fail the
+    test that leaked it. Only touches the module when it is already loaded.
+    """
+    engine = sys.modules.get("channel_pipeline_engine")
+    before = getattr(engine, "get_channel_pipeline_engine", None)
+    yield
+    if before is None:
+        return
+    current = engine.get_channel_pipeline_engine
+    if current is not before:
+        engine.get_channel_pipeline_engine = before
+        pytest.fail(
+            f"{request.node.nodeid} left channel_pipeline_engine."
+            f"get_channel_pipeline_engine replaced by {current!r}. Patch it "
+            "once per test, or retarget the existing patch's return_value.",
+            pytrace=False,
+        )
+
+
+def _persisted_run_on_refresh_breaker() -> bool:
+    """Whether the shared test settings.json has the breaker tripped."""
+    import config
+
+    try:
+        raw = json.loads(config.CONFIG_FILE.read_bytes())
+    except (OSError, ValueError):
+        return False
+    return isinstance(raw, dict) and raw.get("auto_creation_run_on_refresh_disabled") is True
+
+
+def _cached_run_on_refresh_breaker() -> bool:
+    import config
+
+    cached = config._cached_settings
+    return bool(getattr(cached, "auto_creation_run_on_refresh_disabled", False))
+
+
+@pytest.fixture(autouse=True)
+def _reset_run_on_refresh_circuit_breaker():
+    """Untrip the run-on-refresh circuit breaker a test leaves tripped.
+
+    The breaker is ``auto_creation_run_on_refresh_disabled`` in settings,
+    persisted to the process-wide test settings.json and held in the
+    ``config`` settings cache. The startup crash sentinel
+    (``task_engine._abandon_orphaned_auto_creation_executions``) trips it
+    for real, so a test that runs the sentinel without patching the trip
+    leaves every later test with a tripped breaker: a refresh preview then
+    answers 409 ``refresh_suppressed`` and an M3U-refresh run skips its
+    rules (bead enhancedchannelmanager-q0xgi). Restore the untripped state
+    in both places, only when this test tripped it.
+    """
+    persisted_before = _persisted_run_on_refresh_breaker()
+    cached_before = _cached_run_on_refresh_breaker()
+    yield
+    import config
+
+    if not persisted_before and _persisted_run_on_refresh_breaker():
+        settings = config.get_settings()
+        settings.auto_creation_run_on_refresh_disabled = False
+        config.save_settings(settings)
+    if not cached_before and _cached_run_on_refresh_breaker():
+        config._cached_settings.auto_creation_run_on_refresh_disabled = False
+
+
+def _logger_levels() -> dict:
+    """Level, propagate and disabled for root and every existing logger."""
+    state = {None: (logging.root.level, logging.root.propagate, logging.root.disabled)}
+    for name, item in list(logging.root.manager.loggerDict.items()):
+        if isinstance(item, logging.Logger):
+            state[name] = (item.level, item.propagate, item.disabled)
+    return state
+
+
+@pytest.fixture(autouse=True)
+def _restore_logger_levels():
+    """Put back the level, propagate and disabled flag of every logger.
+
+    ``config.set_log_level`` (called by ``main.startup_event`` and by a
+    settings save that changes the backend log level) sets the level of
+    EVERY existing logger. A test that runs it leaves, for example,
+    ``routers.backup`` at INFO, so a later test that asks ``caplog`` for
+    DEBUG records sees none (bead enhancedchannelmanager-q0xgi).
+
+    A logger created during the test is reset only when it carries
+    ``set_log_level``'s mark: the test changed the root level and the new
+    logger has exactly that level. Otherwise it is left alone, because a
+    module imported for the first time may level its own loggers on purpose
+    (``main`` pins ``sqlalchemy``, ``httpcore`` and ``httpx`` at WARNING).
+    """
+    before = _logger_levels()
+    yield
+    root_level = logging.root.level
+    if root_level != before[None][0]:
+        for name, item in list(logging.root.manager.loggerDict.items()):
+            if name not in before and isinstance(item, logging.Logger) and item.level == root_level:
+                item.setLevel(logging.NOTSET)
+    for name, (level, propagate, disabled) in before.items():
+        target = logging.root if name is None else logging.getLogger(name)
+        if (target.level, target.propagate, target.disabled) != (level, propagate, disabled):
+            target.setLevel(level)
+            target.propagate = propagate
+            target.disabled = disabled
 
 
 # The one real ``database.get_session``, captured before any test can patch it.
