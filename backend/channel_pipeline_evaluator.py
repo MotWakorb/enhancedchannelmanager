@@ -13,6 +13,7 @@ from dataclasses import dataclass
 import safe_regex
 from channel_pipeline_schema import Condition, ConditionType
 from date_placeholders import expand_date_placeholders
+from operator_names import usable_name
 
 
 logger = logging.getLogger(__name__)
@@ -153,9 +154,13 @@ class ConditionEvaluator:
         self.existing_groups = existing_groups or []
         self._normalization_engine = normalization_engine
 
-        # Build lookup indices for performance
+        # Build lookup indices for performance. A channel Dispatcharr returns
+        # with a null or blank name matches no name condition, so the name
+        # indices leave it out (enhancedchannelmanager-nojvr).
         self._channel_by_id = {c["id"]: c for c in self.existing_channels}
-        self._channel_names = {c["name"].lower(): c for c in self.existing_channels}
+        self._channel_names = {
+            c["name"].lower(): c for c in self.existing_channels
+            if usable_name(c.get("name"))}
         self._channels_by_group = {}
         for channel in self.existing_channels:
             group_id = channel.get("channel_group_id") or channel.get("channel_group", {}).get("id")
@@ -172,7 +177,9 @@ class ConditionEvaluator:
         for gid, channels in self._channels_by_group.items():
             names: set[str] = set()
             for c in channels:
-                raw = c["name"]
+                raw = usable_name(c.get("name"))
+                if raw is None:
+                    continue
                 names.add(raw.lower())
                 # Strip "123 | " channel number prefixes
                 stripped = channel_number_prefix.sub('', raw)
@@ -625,7 +632,7 @@ class ConditionEvaluator:
             compiled = safe_regex.compile(pattern, flags=flags)
 
             for channel in self.existing_channels:
-                if safe_regex.search(compiled, channel.get("name", "")) is not None:
+                if safe_regex.search(compiled, channel.get("name") or "") is not None:
                     return EvaluationResult(
                         True, cond_type,
                         f"Channel '{channel['name']}' matches /{pattern}/"
