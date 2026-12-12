@@ -127,6 +127,11 @@ export const SettingsModal = memo(function SettingsModal({ isOpen, onClose, onSa
       if (result.success && result.warning) {
         notifications.warning(result.warning, 'Dispatcharr Version');
       }
+      // A blocked live status page (bead nz3y8) is also non-blocking: the API
+      // answered, but live stats and stream probing need this page too.
+      if (result.success && result.live_status_warning) {
+        notifications.warning(result.live_status_warning, 'Dispatcharr Live Status');
+      }
     } catch (err) {
       logger.error('SettingsModal: connection test failed', err);
       setConnectionVerified(false);

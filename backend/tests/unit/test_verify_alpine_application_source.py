@@ -108,7 +108,7 @@ def test_real_recorded_application_map_retains_date_and_container_adaptations(
     manifest = verifier.load_manifest(
         ROOT / "docker/alpine-native/application-source.json"
     )
-    assert len(manifest["files"]) == 1213
+    assert len(manifest["files"]) == 1214
     assert (
         manifest["baseline_application_commit"]
         == "06cc4bf5a1b9eb1f6ef29f617513d237cda2f531"
@@ -505,7 +505,68 @@ M3U_REQUEST_VALIDATION_NAMES_CHANGED_FILES = frozenset(
 )
 
 
+LIVE_STATUS_BLOCKED_CHANGED_FILES = frozenset(
+    {
+        *VERSION_TOUCHPOINTS,
+        "backend/bandwidth_tracker.py",
+        "backend/dispatcharr_client.py",
+        "backend/routers/settings.py",
+        "backend/stream_prober.py",
+        "backend/tasks/failed_stream_reprobe.py",
+        "backend/tasks/stream_probe.py",
+        "frontend/src/components/SettingsModal.tsx",
+        "frontend/src/services/api.ts",
+    }
+)
+
+LIVE_STATUS_BLOCKED_ADDED_FILES = frozenset(
+    {"frontend/src/components/SettingsModal.liveStatus.test.tsx"}
+)
+
+
+def _before_live_status_blocked(manifest):
+    key = "live_status_blocked_update"
+    update = manifest[key]
+    assert update["base_commit"] == "d6e8822b80e01def81d1b19b9a1cc73d92947028"
+    assert update["beads"] == [
+        "enhancedchannelmanager-f2pw9",
+        "enhancedchannelmanager-nz3y8",
+    ]
+    assert update["version"] == "0.18.2-0205"
+    assert update["previous_manifest_sha256"] == (
+        "ea440fc72fd1e2e21205eb45cba8a25403c43359801b748c16eba2ca2c500996"
+    )
+    assert set(update["added_files"]) == LIVE_STATUS_BLOCKED_ADDED_FILES
+    assert set(update["changed_files"]) == LIVE_STATUS_BLOCKED_CHANGED_FILES
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        if row["path"] in update["added_files"]:
+            continue
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1213
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_live_status_blocked_update_preserves_exact_prior_manifest(verifier):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_live_status_blocked(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert result["live_status_blocked_update"] == manifest["live_status_blocked_update"]
+
+
 def _before_m3u_request_validation_names(manifest):
+    manifest = _before_live_status_blocked(manifest)
     key = "m3u_request_validation_names_update"
     update = manifest[key]
     assert update["base_commit"] == "9f2534b57e5ad0d6b4764d377e36df9690adf1ed"

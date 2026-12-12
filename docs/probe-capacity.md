@@ -96,6 +96,16 @@ that cached counts are current. Metadata/route validation has no stale fallback.
 Malformed or mismatched routes and unsupported shared-capacity metadata defer
 immediately: waiting for viewers to leave cannot prove an invalid route.
 
+A live status read refused in a way retrying cannot clear (a redirect, which
+is a proxy in front of Dispatcharr since ECM does not follow redirects, or a
+401, 403 or 404) is classified once by
+`dispatcharr_client.classify_live_status_failure`. Admission refuses at that
+first read with no snapshot fallback and no wait. A probe-all, re-probe or bulk
+run then stops: it starts no further stream, records every unstarted stream as
+skipped with the same `Stream probing stopped: ...` reason, and ends `failed`.
+Timeouts, connection errors, 5xx and 429 stay transient and keep the bounded
+wait above.
+
 ## Results and lifecycle
 
 Per-stream deferral returns `probe_status: "skipped"`; `error_message` and

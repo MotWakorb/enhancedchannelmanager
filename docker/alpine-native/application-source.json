@@ -633,7 +633,7 @@
     {
       "executable": false,
       "path": "backend/bandwidth_tracker.py",
-      "sha256": "bf3ecc65b4a7927f3dc78775d58ff1688e1271e22928a92f5a7db14bd672b981",
+      "sha256": "480fb3c28890ded8cd9e403fd9308ef80c4d387d8e1daa2953f6cede08f310f5",
       "type": "file"
     },
     {
@@ -996,7 +996,7 @@
     {
       "executable": false,
       "path": "backend/dispatcharr_client.py",
-      "sha256": "38fba24e0dd81dc2c5ba71dbf2f434eea62da8cb6c727c9cc9c3d4b3627487be",
+      "sha256": "c371570290de67bbcecee9dd04f648226de1080e04e1ae9931af645c071008ce",
       "type": "file"
     },
     {
@@ -1098,7 +1098,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "261fa77e7be6a50a993753e3bac2bbbc2fd7eea41d6c1b7af27ef13ee50a21ea",
+      "sha256": "dd5301b7a43dc1e03a779a46e701149e789640f2eb6962ebcc2cf13d90c91e20",
       "type": "file"
     },
     {
@@ -1254,7 +1254,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "68151e314ab41ab15133fb09a31bbd79e9d24a44c86c223ce30e8dc812cf0da5",
+      "sha256": "c0f7ac0e5fdc13502ac3addba985c09afd217a2737cba7f7332f226bdb8116f8",
       "type": "file"
     },
     {
@@ -1386,7 +1386,7 @@
     {
       "executable": false,
       "path": "backend/routers/settings.py",
-      "sha256": "4bcb5626802198296568051d3dbe83774080655811f985cfd31705497d101d38",
+      "sha256": "da7e10ae14219c292bf600365d4b338c7ca9ead3efdbd607d92c272ad5bbb54b",
       "type": "file"
     },
     {
@@ -1662,7 +1662,7 @@
     {
       "executable": false,
       "path": "backend/stream_prober.py",
-      "sha256": "7a896d2346f0646a5949d5c5a12141aa22e6ceabe880babe7907f0c48eab5b87",
+      "sha256": "56d75e683132cf2269c68fc34f34b2349541f2b82407ee4660253bfb5d5ef183",
       "type": "file"
     },
     {
@@ -1764,7 +1764,7 @@
     {
       "executable": false,
       "path": "backend/tasks/failed_stream_reprobe.py",
-      "sha256": "23547400b9c0248e35f22baf94ff2a23449802f1a60048b6656d911c1b6c6075",
+      "sha256": "b2f5eb73580ea137558dc5b1668a3998d79142816f42c5e7b882cc9653eaf397",
       "type": "file"
     },
     {
@@ -1818,7 +1818,7 @@
     {
       "executable": false,
       "path": "backend/tasks/stream_probe.py",
-      "sha256": "21b22c7ff7aa5ff649a446c28557bfff795b133a5fef9fb0e7c38f1117760e17",
+      "sha256": "97d617b8e8307671dfc11a6074bf12dc808d3b8a1143c76d08dbaa42c0ef340d",
       "type": "file"
     },
     {
@@ -1968,7 +1968,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "207e6acc29dcbcccf66dd5cc71470dcc7598430cbf22dd954f7e5d307e5d517d",
+      "sha256": "cad85941d125cb3e30d3543c8ad8f90f4db550d0e31fae8b217dac2d46d81e8d",
       "type": "file"
     },
     {
@@ -3407,8 +3407,14 @@
     },
     {
       "executable": false,
+      "path": "frontend/src/components/SettingsModal.liveStatus.test.tsx",
+      "sha256": "ace0bfcdc69a53e24a5d2305c5ee542ca0860acdc30385e8feb4b9c2b2826e5c",
+      "type": "file"
+    },
+    {
+      "executable": false,
       "path": "frontend/src/components/SettingsModal.tsx",
-      "sha256": "dc86dd6655702a560d966aebc9f09836cfe047e847d618b7ed558184a9a23a7a",
+      "sha256": "8132bf9692527c73bc10a85288ecc0036f284fff9b566a14757c471e466533e7",
       "type": "file"
     },
     {
@@ -5880,7 +5886,7 @@
     {
       "executable": false,
       "path": "frontend/src/services/api.ts",
-      "sha256": "23debf02fac483a95f8cc75c40cfe6371f3ac5fd617c61f1a0364755eacb35e2",
+      "sha256": "461dfa77643f5f11d1183580990e91802f01c27ac6904557da92cb94845fc8fc",
       "type": "file"
     },
     {
@@ -10737,5 +10743,31 @@
     "previous_manifest_sha256": "81458924a6b696cf765052a9ad5694449fbd4a50f62b3a9b57154e6073bbb07f",
     "scope": "The M3U account create, update and patch routes and the group-settings route take typed pass-through bodies, so a malformed or non-object body or a known field of the wrong type gets a 422 naming the field instead of a 500; the callers' payloads are forwarded unchanged. Operator-facing text names accounts and sources instead of ID numbers: the EPG refresh-trigger alert, the immediate-digest skip result, the scheduled M3U refresh and change monitor for an account with no name (a null name no longer stops either task), the group-settings partial-clear error and Journal row, the propagation warning and the auto-sync toggle 404. The MCP endpoint contract comments name the new body model. Inventoried source changes are backend/routers/m3u.py, backend/routers/epg.py, backend/tasks/m3u_refresh.py, backend/tasks/m3u_change_monitor.py, backend/tasks/m3u_digest.py, mcp-server/_endpoint_contracts.py and the version touchpoints. No files are added or removed. Changed files are listed explicitly; backend/tests, docs and the changelog are not inventoried.",
     "version": "0.18.2-0204"
+  },
+  "live_status_blocked_update": {
+    "added_files": [
+      "frontend/src/components/SettingsModal.liveStatus.test.tsx"
+    ],
+    "base_commit": "d6e8822b80e01def81d1b19b9a1cc73d92947028",
+    "beads": [
+      "enhancedchannelmanager-f2pw9",
+      "enhancedchannelmanager-nz3y8"
+    ],
+    "changed_files": {
+      "backend/bandwidth_tracker.py": "bf3ecc65b4a7927f3dc78775d58ff1688e1271e22928a92f5a7db14bd672b981",
+      "backend/dispatcharr_client.py": "38fba24e0dd81dc2c5ba71dbf2f434eea62da8cb6c727c9cc9c3d4b3627487be",
+      "backend/main.py": "261fa77e7be6a50a993753e3bac2bbbc2fd7eea41d6c1b7af27ef13ee50a21ea",
+      "backend/routers/backup.py": "68151e314ab41ab15133fb09a31bbd79e9d24a44c86c223ce30e8dc812cf0da5",
+      "backend/routers/settings.py": "4bcb5626802198296568051d3dbe83774080655811f985cfd31705497d101d38",
+      "backend/stream_prober.py": "7a896d2346f0646a5949d5c5a12141aa22e6ceabe880babe7907f0c48eab5b87",
+      "backend/tasks/failed_stream_reprobe.py": "23547400b9c0248e35f22baf94ff2a23449802f1a60048b6656d911c1b6c6075",
+      "backend/tasks/stream_probe.py": "21b22c7ff7aa5ff649a446c28557bfff795b133a5fef9fb0e7c38f1117760e17",
+      "frontend/package.json": "207e6acc29dcbcccf66dd5cc71470dcc7598430cbf22dd954f7e5d307e5d517d",
+      "frontend/src/components/SettingsModal.tsx": "dc86dd6655702a560d966aebc9f09836cfe047e847d618b7ed558184a9a23a7a",
+      "frontend/src/services/api.ts": "23debf02fac483a95f8cc75c40cfe6371f3ac5fd617c61f1a0364755eacb35e2"
+    },
+    "previous_manifest_sha256": "ea440fc72fd1e2e21205eb45cba8a25403c43359801b748c16eba2ca2c500996",
+    "scope": "A Dispatcharr live status read refused by a redirect, 401, 403 or 404 is classified once as permanent (dispatcharr_client.classify_live_status_failure); probe admission refuses at that first read with no wait and no snapshot fallback, still admitting nothing without verified capacity, and probe-all, bulk and failed-stream re-probe runs stop, skip every unstarted stream with one operator reason and end failed. The stream_probe and failed_stream_reprobe tasks report a run cancelled from the probe page as cancelled and name never-started streams in their counts. The bandwidth tracker logs a blocked page once per cause, raises and clears one notification and backs polling off to at most 300 seconds. The Dispatcharr connection test also reads the live status page and returns a non-blocking live_status_warning, shown by the settings dialog. Inventoried source changes are backend/bandwidth_tracker.py, backend/dispatcharr_client.py, backend/routers/settings.py, backend/stream_prober.py, backend/tasks/failed_stream_reprobe.py, backend/tasks/stream_probe.py, frontend/src/components/SettingsModal.tsx, frontend/src/services/api.ts and the version touchpoints; one file is added, frontend/src/components/SettingsModal.liveStatus.test.tsx. No files are removed. Changed files are listed explicitly; backend/tests, docs and the changelog are not inventoried.",
+    "version": "0.18.2-0205"
   }
 }
