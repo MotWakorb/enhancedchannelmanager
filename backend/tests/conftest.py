@@ -585,3 +585,72 @@ def event_loop_policy():
     """Use the default event loop policy."""
     import asyncio
     return asyncio.DefaultEventLoopPolicy()
+
+
+def _shut_down_loop(loop):
+    """Close ``loop`` the way ``asyncio.Runner`` does: cancel what is left
+    pending, finish async generators and the default executor, then close.
+    A loop that is already closed, or still running in another thread, is
+    left alone."""
+    import asyncio
+
+    if loop.is_closed() or loop.is_running():
+        return
+    try:
+        pending = asyncio.all_tasks(loop)
+        for task in pending:
+            task.cancel()
+        if pending:
+            loop.run_until_complete(asyncio.gather(*pending, return_exceptions=True))
+        loop.run_until_complete(loop.shutdown_asyncgens())
+        loop.run_until_complete(loop.shutdown_default_executor())
+    finally:
+        loop.close()
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _ambient_event_loop():
+    """The main thread's current loop outside any one test (bead
+    enhancedchannelmanager-9lwaq).
+
+    Class, module and session fixtures run before the per-test loop below
+    exists, and some of them drive coroutines with
+    ``asyncio.get_event_loop()``. Holding one loop here means they always
+    find one, whatever the previous test did to the loop slot. A list, so the
+    per-test fixture can replace a loop that something closed.
+    """
+    import asyncio
+
+    holder = [asyncio.new_event_loop()]
+    asyncio.set_event_loop(holder[0])
+    yield holder
+    asyncio.set_event_loop(None)
+    _shut_down_loop(holder[0])
+
+
+@pytest.fixture(autouse=True)
+def _fresh_event_loop(_ambient_event_loop):
+    """Give every test its own current event loop, and close it afterwards
+    (bead enhancedchannelmanager-9lwaq).
+
+    Many sync tests call ``asyncio.get_event_loop().run_until_complete(...)``.
+    ``asyncio.run()`` ends with ``set_event_loop(None)``, after which
+    ``get_event_loop()`` raises "There is no current event loop", so one test
+    using it used to break every later test of that kind, and which tests
+    failed depended on file order. A loop shared across the session also let
+    a task one test left pending run inside a later test.
+
+    Async tests are unaffected: pytest-asyncio swaps in its own policy and
+    runs them on its own loop.
+    """
+    import asyncio
+
+    loop = asyncio.new_event_loop()
+    asyncio.set_event_loop(loop)
+    try:
+        yield loop
+    finally:
+        _shut_down_loop(loop)
+        if _ambient_event_loop[0].is_closed():
+            _ambient_event_loop[0] = asyncio.new_event_loop()
+        asyncio.set_event_loop(_ambient_event_loop[0])

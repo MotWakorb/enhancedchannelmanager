@@ -505,6 +505,48 @@ M3U_REQUEST_VALIDATION_NAMES_CHANGED_FILES = frozenset(
 )
 
 
+TEST_EVENT_LOOP_ISOLATION_CHANGED_FILES = frozenset(VERSION_TOUCHPOINTS)
+
+
+def _before_test_event_loop_isolation(manifest):
+    key = "test_event_loop_isolation_update"
+    update = manifest[key]
+    assert update["base_commit"] == "1b6911f4ef71f9a2a80f1736aba180921dc0d253"
+    assert update["beads"] == ["enhancedchannelmanager-9lwaq"]
+    assert update["version"] == "0.18.2-0210"
+    assert update["previous_manifest_sha256"] == (
+        "ac56e547252bc57ed4d16bd44f393ac39bc377acc19f4d8206f4d79ac0b85726"
+    )
+    assert update["added_files"] == []
+    assert set(update["changed_files"]) == TEST_EVENT_LOOP_ISOLATION_CHANGED_FILES
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1215
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_test_event_loop_isolation_update_preserves_exact_prior_manifest(verifier):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_test_event_loop_isolation(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert (
+        result["test_event_loop_isolation_update"]
+        == manifest["test_event_loop_isolation_update"]
+    )
+
+
 FRONTEND_ID_TEXT_CHANGED_FILES = frozenset(
     {
         *VERSION_TOUCHPOINTS,
@@ -525,6 +567,7 @@ FRONTEND_ID_TEXT_CHANGED_FILES = frozenset(
 
 
 def _before_frontend_id_text(manifest):
+    manifest = _before_test_event_loop_isolation(manifest)
     key = "frontend_id_text_update"
     update = manifest[key]
     assert update["base_commit"] == "1615d4147b87566c159b35674ed621907c4672d5"

@@ -1098,7 +1098,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "3a5c3bee8f5e1840a014e8d8a9996dd38fc46ec8175309d23c98b46e99ab4e23",
+      "sha256": "1813889220e5c1594d647531d708a3d19a3e5f4993db64d062ec67405e286892",
       "type": "file"
     },
     {
@@ -1260,7 +1260,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "0e806efc0719f6dd16175024bc8d521d6191be7965e12008108de591e880bf0d",
+      "sha256": "9a89840da2abd429662212490c487df0690dac5ea1c27db786e7569448e5168b",
       "type": "file"
     },
     {
@@ -1974,7 +1974,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "8c2d40993167b343d70cab9fbae4d256fb5ae8593bd8366addf16efa86cac076",
+      "sha256": "a166e0928e50ef2b45d32a9f45cf2dc14584b960d232f18f7ac4f59ce6b82ed8",
       "type": "file"
     },
     {
@@ -10875,5 +10875,20 @@
     "previous_manifest_sha256": "8d479525dcba11557844a63bfa662eb5c72fceee72999949e854f737cbe70db3",
     "scope": "Operator-facing text in the frontend names things instead of showing ID numbers. Edit Mode's staged description for adding a stream to a matching channel names the channel (or says \"a channel with no name\"), clearing probe stats on a nameless stream says \"a stream whose name ECM could not read\", the created-channel profile notice and the Merge Channels preview describe an unnamed profile or stream in words, and the Edit Mode restore explanations for a missing channel, channel group or channel profile no longer print ID numbers. Inventoried source changes are backend/main.py, backend/routers/backup.py, frontend/package.json, frontend/src/App.bulkCreateStaging.test.tsx, frontend/src/components/ChannelsPane.stagedSideEffects.test.tsx, frontend/src/components/ChannelsPane.tsx, frontend/src/components/CreatedChannelProfilesNotice.test.tsx, frontend/src/components/CreatedChannelProfilesNotice.tsx, frontend/src/components/MergeChannelsModal.test.tsx, frontend/src/components/MergeChannelsModal.tsx, frontend/src/hooks/dedupMergeStaging.test.ts, frontend/src/hooks/useAddStreamDedup.ts, frontend/src/hooks/useDedupOnDrop.ts, frontend/src/utils/stagedLedgerStorage.test.ts, frontend/src/utils/stagedLedgerStorage.ts. No files are added or removed. Changed files are listed explicitly; backend/tests, docs and the changelog are not inventoried.",
     "version": "0.18.2-0209"
+  },
+  "test_event_loop_isolation_update": {
+    "added_files": [],
+    "base_commit": "1b6911f4ef71f9a2a80f1736aba180921dc0d253",
+    "beads": [
+      "enhancedchannelmanager-9lwaq"
+    ],
+    "changed_files": {
+      "backend/main.py": "3a5c3bee8f5e1840a014e8d8a9996dd38fc46ec8175309d23c98b46e99ab4e23",
+      "backend/routers/backup.py": "0e806efc0719f6dd16175024bc8d521d6191be7965e12008108de591e880bf0d",
+      "frontend/package.json": "8c2d40993167b343d70cab9fbae4d256fb5ae8593bd8366addf16efa86cac076"
+    },
+    "previous_manifest_sha256": "ac56e547252bc57ed4d16bd44f393ac39bc377acc19f4d8206f4d79ac0b85726",
+    "scope": "Every backend test gets its own current event loop from tests/conftest.py, shut down after the test, with a session-level loop put back between tests, so a test that calls asyncio.run() or closes the loop no longer breaks later tests that drive coroutines with asyncio.get_event_loop(). Test-only: only the version touchpoints change in the inventoried application source. No files are added or removed. Changed files are listed explicitly; backend/tests and the changelog are not inventoried.",
+    "version": "0.18.2-0210"
   }
 }
