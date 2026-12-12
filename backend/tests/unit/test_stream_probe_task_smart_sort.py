@@ -192,7 +192,7 @@ async def test_scheduled_priority_journal_classifies_pending_and_missing_as_fail
     journal_entry = journal_log.call_args.kwargs
     assert journal_entry["after_value"]["deprioritized"] == [
         {"id": 1, "name": "Pending unhealthy", "reason": "pending"},
-        {"id": 3, "name": "Stream 3", "reason": "not_probed"},
+        {"id": 3, "name": "a stream whose name ECM could not read", "reason": "not_probed"},
     ]
     assert "black screen" not in journal_entry["description"]
     assert "low FPS" not in journal_entry["description"]

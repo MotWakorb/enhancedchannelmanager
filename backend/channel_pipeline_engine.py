@@ -56,6 +56,7 @@ from channel_pipeline_executor import (
 from channel_pipeline_sort import sort_channels_by_name
 from channel_number_apply import _slot_key, numbers_match_baseline
 from log_utils import redact_exception, redact_log_diagnostic, stored_exception_text
+from operator_names import UNNAMED_M3U_ACCOUNT, display_name, name_phrase
 from operator_time import operator_today
 from smart_sort_evaluator import (
     StreamFacts,
@@ -70,6 +71,10 @@ from smart_sort_evaluator import (
 
 
 logger = logging.getLogger(__name__)
+
+#: A rule's required M3U account that Dispatcharr no longer lists. The rule
+#: keeps its ID (``missing_provider_ids``); the operator text has no number.
+MISSING_M3U_ACCOUNT = "an M3U account that is not in Dispatcharr"
 
 
 class _PipelineWorkBudget:
@@ -2835,7 +2840,8 @@ class ChannelPipelineEngine:
         m3u_accounts = await self.client.get_m3u_accounts() or []
         account_map = {a["id"]: a for a in m3u_accounts}
         self._required_provider_names = {
-            account_id: account.get("name") or f"Provider #{account_id}"
+            # Operator-facing: names, never ID numbers (ly1ns).
+            account_id: display_name(account, UNNAMED_M3U_ACCOUNT)
             for account_id, account in account_map.items()
         }
         self._required_provider_unavailable_ids = set()
@@ -2868,7 +2874,7 @@ class ChannelPipelineEngine:
                 for rule_id, account_ids in scoped_accounts.items():
                     if account_id in account_ids:
                         self._stream_fetch_facts["rule_fetch_failures"][rule_id].append(
-                            f"M3U account {account_id}: account not found"
+                            "A required M3U account is not in Dispatcharr"
                         )
                 continue
 
@@ -2910,7 +2916,7 @@ class ChannelPipelineEngine:
             except Exception as e:
                 self._required_provider_unavailable_ids.add(account_id)
                 fetch_error = _engine_error(
-                    e, f"Failed to fetch streams from M3U account {account_id}"
+                    e, f"Failed to fetch streams from {name_phrase(account, 'M3U account')}"
                 )
                 for rule_id, account_ids in scoped_accounts.items():
                     if account_id in account_ids:
@@ -3060,7 +3066,7 @@ class ChannelPipelineEngine:
             )
             missing = sorted(required - present - set(unavailable))
             provider_name = lambda provider_id: self._required_provider_names.get(
-                provider_id, f"Provider #{provider_id}"
+                provider_id, MISSING_M3U_ACCOUNT
             )
             block = {
                 "rule_id": rule.id,
@@ -3101,7 +3107,7 @@ class ChannelPipelineEngine:
                 continue
 
             provider_name = lambda provider_id: self._required_provider_names.get(
-                provider_id, f"Provider #{provider_id}"
+                provider_id, MISSING_M3U_ACCOUNT
             )
             block = {
                 "rule_id": rule.id,
@@ -3515,7 +3521,7 @@ class ChannelPipelineEngine:
                 if len(current_streams) < 2:
                     continue
 
-                channel_name = channel.get("name", f"Channel #{channel_id}")
+                channel_name = display_name(channel, "(no name)")
                 field = (getattr(rule, "stream_sort_field", None) or "").strip()
 
                 # bead g73sm: pin the auto-sync master stream first. When it
@@ -3830,7 +3836,7 @@ class ChannelPipelineEngine:
             if len(channels) < 2:
                 continue
 
-            group_name = executor._group_by_id.get(group_id, {}).get("name", f"Group #{group_id}")
+            group_name = display_name(executor._group_by_id.get(group_id), "(no name)")
             order = params.get("order", "asc")
             strip_numbers = params.get("strip_numbers", True)
             ignore_country = params.get("ignore_country", False)
@@ -5962,6 +5968,12 @@ class ChannelPipelineEngine:
                         other_master_rules=build_event_sync_master_rule_lookup(
                             all_enabled_rules, exclude_rule_id=rule.id
                         ),
+                        # Names for the operator-facing messages (ly1ns).
+                        group_names={
+                            g.get("id"): g.get("name")
+                            for g in (self._existing_groups or [])
+                            if isinstance(g, dict)
+                        },
                     )
                 except Exception as e:
                     preflight = {
@@ -6649,8 +6661,8 @@ class ChannelPipelineEngine:
                 "rule_id": rule.id,
                 "rule_name": rule.name,
                 "message": (
-                    f"event_sync rule '{rule.name}': dummy EPG profile "
-                    f"{profile_id} no longer exists — dummy EPG assignment "
+                    f"event_sync rule '{rule.name}': its dummy EPG profile "
+                    f"no longer exists — dummy EPG assignment "
                     f"skipped this run. Remove dummy_epg_profile_id from "
                     f"the rule or recreate the profile."
                 ),
@@ -6663,7 +6675,7 @@ class ChannelPipelineEngine:
                 "rule_name": rule.name,
                 "message": (
                     f"event_sync rule '{rule.name}': dummy EPG profile "
-                    f"'{profile.name}' (id={profile_id}) is disabled — "
+                    f"'{profile.name}' is disabled — "
                     f"dummy EPG assignment skipped this run (attaches are "
                     f"unaffected). Enable the profile to resume guide-data "
                     f"assignment."
@@ -6698,7 +6710,7 @@ class ChannelPipelineEngine:
                 "message": (
                     f"event_sync rule '{rule.name}': no Dispatcharr EPG "
                     f"source serves dummy EPG profile '{profile.name}' "
-                    f"(id={profile_id}) — add an XMLTV source pointing at "
+                    f"— add an XMLTV source pointing at "
                     f"ECM's /api/dummy-epg/xmltv/{profile_id} endpoint, "
                     f"then run again. No guide data was assigned."
                 ),
@@ -6879,7 +6891,7 @@ class ChannelPipelineEngine:
             results["execution_log"].append({
                 "stream_id": None,
                 "stream_name": (
-                    f"[EVENT-SYNC PROFILE] channel {result.entity_id}"
+                    f"[EVENT-SYNC PROFILE] {name_phrase(executor._channel_by_id.get(result.entity_id), "channel")}"
                 ),
                 "m3u_account_id": None,
                 "rules_evaluated": [],
@@ -6895,7 +6907,7 @@ class ChannelPipelineEngine:
                 results["dry_run_results"].append({
                     "stream_id": None,
                     "stream_name": (
-                        f"[EVENT-SYNC PROFILE] channel {result.entity_id}"
+                        f"[EVENT-SYNC PROFILE] {name_phrase(executor._channel_by_id.get(result.entity_id), "channel")}"
                     ),
                     "rule_id": rule.id,
                     "rule_name": rule.name,
@@ -7109,13 +7121,13 @@ class ChannelPipelineEngine:
 
                 # Step 1: Auto-add target groups to profiles
                 if missing and wanted_groups:
-                    group_names = [
-                        executor._group_by_id.get(gid, {}).get("name", f"ID:{gid}")
-                        for gid in missing
-                    ]
+                    # Operator-facing: names, never ID numbers (ly1ns).
+                    group_names = ", ".join(
+                        name_phrase(executor._group_by_id.get(gid), "group") for gid in sorted(missing)
+                    )
                     step1_desc = (
-                        f"Add groups {group_names} to dummy EPG profile "
-                        f"'{profile.name}' (id={profile.id})"
+                        f"Add {group_names} to dummy EPG profile "
+                        f"'{profile.name}'"
                     )
                     if dry_run:
                         results["dry_run_results"].append({
@@ -7123,7 +7135,7 @@ class ChannelPipelineEngine:
                             "stream_name": "[Pass 5] Update Profile Groups",
                             "rule_id": None,
                             "rule_name": None,
-                            "action": f"Would {step1_desc.lower()}",
+                            "action": f"Would add{step1_desc[len('Add'):]}",
                             "would_create": False,
                             "would_modify": True
                         })
@@ -7232,7 +7244,9 @@ class ChannelPipelineEngine:
         # Step 3: Refresh each Dispatcharr EPG source
         for src_id in dummy_source_ids:
             src = source_by_id.get(src_id)
-            source_name = src.get("name", f"Source {src_id}") if src else f"Source {src_id}"
+            # Operator-facing: names, never ID numbers (ly1ns).
+            source_phrase = name_phrase(src, "EPG source")
+            source_name = display_name(src, "(no name)")
 
             if dry_run:
                 results["dry_run_results"].append({
@@ -7240,7 +7254,7 @@ class ChannelPipelineEngine:
                     "stream_name": f"[Pass 5] Refresh EPG Source",
                     "rule_id": None,
                     "rule_name": None,
-                    "action": f"Would refresh Dispatcharr EPG source '{source_name}' (id={src_id})",
+                    "action": f"Would refresh Dispatcharr {source_phrase}",
                     "would_create": False,
                     "would_modify": True
                 })
@@ -7254,7 +7268,7 @@ class ChannelPipelineEngine:
                     )
                 except Exception as e:
                     refresh_error = _engine_error(
-                        e, f"Failed to refresh EPG source '{source_name}' (id={src_id})"
+                        e, f"Failed to refresh {source_phrase}"
                     )
                     # y3m6o.1 review (WARN #3): a failed source refresh means the
                     # dummy guide data may not be current when the deferred
@@ -7279,7 +7293,7 @@ class ChannelPipelineEngine:
                 "rules_evaluated": [],
                 "actions_executed": [{
                     "type": "refresh_epg_source",
-                    "description": f"{verb} EPG source '{source_name}' (id={src_id})",
+                    "description": f"{verb} {source_phrase}",
                     "success": succeeded,
                     "entity_id": src_id,
                     "error": refresh_error,
@@ -7350,9 +7364,9 @@ class ChannelPipelineEngine:
         for channel_id, action, stream_ctx, exec_ctx in deferred_snapshot:
             epg_source_id = action.params.get("epg_id")
             src = source_by_id.get(epg_source_id)
-            source_name = src.get("name", f"Source {epg_source_id}") if src else f"Source {epg_source_id}"
-            channel = executor._channel_by_id.get(channel_id, {})
-            channel_name = channel.get("name", f"Channel {channel_id}")
+            # Operator-facing: names, never ID numbers (ly1ns).
+            source_phrase = name_phrase(src, "EPG source")
+            channel_phrase = name_phrase(executor._channel_by_id.get(channel_id), "channel")
 
             if dry_run:
                 results["dry_run_results"].append({
@@ -7360,8 +7374,8 @@ class ChannelPipelineEngine:
                     "stream_name": f"[Pass 5 Retry] {stream_ctx.stream_name}",
                     "rule_id": None,
                     "rule_name": None,
-                    "action": f"Would retry assign_epg from '{source_name}' "
-                              f"(id={epg_source_id}) to channel '{channel_name}'",
+                    "action": f"Would retry assign_epg from {source_phrase} "
+                              f"to {channel_phrase}",
                     "would_create": False,
                     "would_modify": True
                 })
@@ -7372,8 +7386,8 @@ class ChannelPipelineEngine:
                     "rules_evaluated": [],
                     "actions_executed": [{
                         "type": "assign_epg",
-                        "description": f"Would retry assign_epg from '{source_name}' "
-                                       f"(id={epg_source_id}) to channel '{channel_name}'",
+                        "description": f"Would retry assign_epg from {source_phrase} "
+                                       f"to {channel_phrase}",
                         "success": True,
                         "entity_id": channel_id,
                         "error": None
@@ -7672,14 +7686,16 @@ class ChannelPipelineEngine:
 
                 for channel_id in orphan_ids:
                     channel = executor._channel_by_id.get(channel_id, {})
-                    channel_name = channel.get("name", f"ID:{channel_id}")
+                    # Operator-facing: names, never ID numbers (ly1ns).
+                    channel_name = display_name(channel, "(no name)")
+                    channel_phrase = name_phrase(executor._channel_by_id.get(channel_id), "channel")
 
                     if dry_run:
                         action_desc = {
-                            "delete": f"Would delete orphaned channel '{channel_name}'",
-                            "move_uncategorized": f"Would move orphaned channel '{channel_name}' to Uncategorized",
-                            "delete_and_cleanup_groups": f"Would delete orphaned channel '{channel_name}' + cleanup empty groups",
-                        }.get(orphan_action, f"Would delete orphaned channel '{channel_name}'")
+                            "delete": f"Would delete orphaned {channel_phrase}",
+                            "move_uncategorized": f"Would move orphaned {channel_phrase} to Uncategorized",
+                            "delete_and_cleanup_groups": f"Would delete orphaned {channel_phrase} + cleanup empty groups",
+                        }.get(orphan_action, f"Would delete orphaned {channel_phrase}")
 
                         results["dry_run_results"].append({
                             "stream_id": None,

@@ -23,6 +23,10 @@ import journal
 import journal_residue
 from dispatcharr_client import classify_live_status_failure
 from log_utils import redact_exception, redact_exception_text, stored_exception_text
+from operator_names import (
+    UNNAMED_CHANNEL, UNNAMED_M3U_ACCOUNT, UNNAMED_STREAM, UNREAD_M3U_ACCOUNT, UNREAD_STREAM,
+    display_name, name_phrase,
+)
 import safe_regex
 
 import httpx
@@ -889,7 +893,7 @@ def _priority_deprioritized_streams(
             continue
         deprioritized.append({
             "id": stream_id,
-            "name": stat.stream_name if stat else f"Stream {stream_id}",
+            "name": stat.stream_name if stat else UNREAD_STREAM,
             "reason": reason,
         })
     return deprioritized
@@ -1095,6 +1099,9 @@ class StreamProber:
 
         # Per-account ramp-up state (reset each probe run)
         self._account_ramp_state = {}  # account_id -> ramp state dict
+        # account_id -> name, for operator-facing text (ly1ns); refreshed by
+        # _load_m3u_account_profiles.
+        self._m3u_account_names: dict = {}
 
         # Shared by single, bulk, pipeline and probe-all on the singleton prober.
         # Unlike ramp/scheduler state these reservations are NOT reset per run.
@@ -2518,7 +2525,7 @@ class StreamProber:
                         used = others + (local_account if len(routes) > 1 else
                                          self._probe_profile_connections.get(p["id"], 0))
                         if limits[p["id"]] > 0 and used >= limits[p["id"]]:
-                            full_profiles[p["id"]] = f"profile {p['id']}: {used}/{limits[p['id']]} connections"
+                            full_profiles[p["id"]] = f"{name_phrase(p, 'profile')}: {used}/{limits[p['id']]} connections"
                             # Full only on ECM's own reservations is a local limit.
                             if others > 0:
                                 provider_full = True
@@ -4231,7 +4238,7 @@ class StreamProber:
             channels = result.get("results", [])
             for channel in channels:
                 total_channels_seen += 1
-                channel_name = channel.get("name", f"Channel {channel.get('id', 'Unknown')}")
+                channel_name = display_name(channel, UNNAMED_CHANNEL)
                 channel_group_id = channel.get("channel_group_id")
 
                 if filter_by_group and channel_group_id not in selected_group_ids:
@@ -4332,7 +4339,7 @@ class StreamProber:
             m3u_accounts = await self.client.get_m3u_accounts()
             for account in m3u_accounts:
                 account_id = account["id"]
-                m3u_accounts_map[account_id] = account.get("name", f"M3U {account_id}")
+                m3u_accounts_map[account_id] = display_name(account, UNNAMED_M3U_ACCOUNT)
                 # Build profile-to-account map and profile lists
                 account_profiles = []
                 for profile in account.get("profiles", []):
@@ -4345,6 +4352,7 @@ class StreamProber:
                 self._account_profiles[account_id] = account_profiles
                 # Use the account-level max_streams as the cap
                 m3u_max_streams[account_id] = account.get("max_streams", 0)
+            self._m3u_account_names = dict(m3u_accounts_map)
             logger.info("[STREAM-PROBE] Found %s M3U accounts, %s profiles mapped, "
                        "%s active profiles",
                        len(m3u_accounts_map), len(self._profile_to_account_map),
@@ -4637,7 +4645,7 @@ class StreamProber:
             for channel in channels_to_reorder:
                 try:
                     channel_id = channel["id"]
-                    channel_name = channel.get("name", f"Channel {channel_id}")
+                    channel_name = display_name(channel, UNNAMED_CHANNEL)
 
                     # Fetch full channel details to get streams list
                     full_channel = await self.client.get_channel(channel_id)
@@ -4742,7 +4750,7 @@ class StreamProber:
                                 stat = stats_map.get(stream_id)
                                 streams_before.append({
                                     "id": stream_id,
-                                    "name": stat.stream_name if stat else f"Stream {stream_id}",
+                                    "name": stat.stream_name if stat else UNREAD_STREAM,
                                     "position": idx + 1,
                                     "status": stat.probe_status if stat else "unknown",
                                     "resolution": stat.resolution if stat else None,
@@ -4753,7 +4761,7 @@ class StreamProber:
                                 stat = stats_map.get(stream_id)
                                 streams_after.append({
                                     "id": stream_id,
-                                    "name": stat.stream_name if stat else f"Stream {stream_id}",
+                                    "name": stat.stream_name if stat else UNREAD_STREAM,
                                     "position": idx + 1,
                                     "status": stat.probe_status if stat else "unknown",
                                     "resolution": stat.resolution if stat else None,
@@ -4951,7 +4959,7 @@ class StreamProber:
 
         for ch in affected:
             channel_id = ch["id"]
-            channel_name = ch.get("name", f"Channel {channel_id}")
+            channel_name = display_name(ch, UNNAMED_CHANNEL)
             stream_ids = ch.get("streams", [])
             if len(stream_ids) < 2:
                 continue
@@ -5309,7 +5317,7 @@ class StreamProber:
                 async def probe_single_stream(stream: dict, display_string: str) -> tuple[str, dict]:
                     """Probe a single stream and return (status, stream_info)."""
                     stream_id = stream["id"]
-                    stream_name = stream.get("name", f"Stream {stream_id}")
+                    stream_name = display_name(stream, UNNAMED_STREAM)
                     stream_url = stream.get("url", "")
                     m3u_account_id = self._extract_m3u_account_id(stream.get("m3u_account"))
                     if m3u_account_id:
@@ -5410,7 +5418,7 @@ class StreamProber:
                         stream = pending_by_account[m3u_account_id].popleft()
                         active_per_account[m3u_account_id] = active_per_account.get(m3u_account_id, 0) + 1
                         stream_id = stream["id"]
-                        stream_name = stream.get("name", f"Stream {stream_id}")
+                        stream_name = display_name(stream, UNNAMED_STREAM)
                         stream_url = stream.get("url", "")
 
                         # Build display string
@@ -5681,7 +5689,7 @@ class StreamProber:
                     logger.warning("[STREAM-PROBE] Bulk probe: stream %s not found in Dispatcharr", sid)
                     self._probe_progress_failed_count += 1
                     self._probe_failed_streams.append(
-                        {"id": sid, "name": f"Stream {sid}", "url": "", "error": "Stream not found"}
+                        {"id": sid, "name": UNREAD_STREAM, "url": "", "error": "Stream not found"}
                     )
                     probed_count += 1
 
@@ -5703,7 +5711,7 @@ class StreamProber:
             async def _probe_one(stream: dict):
                 nonlocal probed_count
                 stream_id = stream["id"]
-                stream_name = stream.get("name", f"Stream {stream_id}")
+                stream_name = display_name(stream, UNNAMED_STREAM)
                 stream_url = stream.get("url", "")
                 if not self._probe_cancelled:
                     self._probe_progress_current_stream = stream_name
@@ -5866,7 +5874,8 @@ class StreamProber:
             remaining = state["hold_until"] - current_time
             if remaining > 0:
                 held_accounts.append({
-                    "host": f"Account {account_id}",
+                    # Operator-facing: the account's name, never its ID (ly1ns).
+                    "host": self._m3u_account_names.get(account_id, UNREAD_M3U_ACCOUNT),
                     "backoff_remaining": round(remaining, 1),
                     "consecutive_429s": state["total_failures"],
                 })
@@ -5893,7 +5902,7 @@ class StreamProber:
         for stream in streams:
             stream_id = stream["id"]
             self._probe_skipped_streams.append({
-                "id": stream_id, "name": stream.get("name", f"Stream {stream_id}"),
+                "id": stream_id, "name": display_name(stream, UNNAMED_STREAM),
                 "url": stream.get("url", ""), "reason": reason,
             })
         self._probe_progress_skipped_count += len(streams)

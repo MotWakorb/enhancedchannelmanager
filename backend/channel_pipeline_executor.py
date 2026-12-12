@@ -15,6 +15,7 @@ import re
 import safe_regex
 import journal
 from log_utils import redact_exception, redact_exception_text, redact_stored_credentials
+from operator_names import UNNAMED_M3U_ACCOUNT, display_name, name_phrase
 from channel_number import (
     CHANNEL_NUMBER_TICKS_PER_UNIT,
     InvalidChannelNumberError,
@@ -606,6 +607,15 @@ class ActionExecutor:
             if src_id is not None:
                 self._epg_data_by_source.setdefault(src_id, []).append(entry)
 
+        # Operator-facing text names EPG sources and stream profiles, never
+        # their ID numbers (enhancedchannelmanager-ly1ns). Stream profiles are
+        # read on first use: see _stream_profile_phrase.
+        self._epg_source_by_id: dict[int, dict] = {
+            src["id"]: src for src in (epg_sources or [])
+            if isinstance(src, dict) and "id" in src
+        }
+        self._stream_profile_by_id: dict[int, dict] | None = None
+
         # Identify dummy EPG sources (URL contains /api/dummy-epg/xmltv).
         # ti939.3.3 additionally needs the REVERSE of Pass 5's source→profile
         # URL mapping: profile id → per-profile source id (URL path
@@ -898,9 +908,9 @@ class ActionExecutor:
             "entity_id": channel.get("id"),
             "entity_name": channel.get("name"),
             "description": (
-                "Auto-creation adopted MANUAL channel '%s' (id=%s) as merge "
+                "Auto-creation adopted MANUAL channel '%s' as merge "
                 "target for stream '%s' (allow_manual_channel_merge=True)"
-                % (channel.get("name"), channel.get("id"), stream_ctx.stream_name)
+                % (channel.get("name"), stream_ctx.stream_name)
             ),
             "before_value": {
                 "auto_created": False,
@@ -944,12 +954,12 @@ class ActionExecutor:
             "entity_id": channel_id,
             "entity_name": channel.get("name"),
             "description": (
-                "Auto-creation matched MANUAL channel '%s' (id=%s) as merge "
+                "Auto-creation matched MANUAL channel '%s' as merge "
                 "target for stream '%s' but allow_manual_channel_merge is off "
                 "— treated as not found (the rule may create a new auto "
                 "channel instead; enable allow_manual_channel_merge on the "
                 "rule to merge into hand-built channels)"
-                % (channel.get("name"), channel_id, stream_ctx.stream_name)
+                % (channel.get("name"), stream_ctx.stream_name)
             ),
             "before_value": {
                 "auto_created": False,
@@ -1527,7 +1537,7 @@ class ActionExecutor:
             self._journal_manual_channel_block(blocked, stream_ctx, action.type)
             action_details.append(
                 f"Matched manual channel '{blocked.get('name')}' "
-                f"(id={blocked.get('id')}) but allow_manual_channel_merge is "
+                f"but allow_manual_channel_merge is "
                 f"off — treated as not found, so a new auto channel is created "
                 f"instead of merging into the hand-built channel (enable "
                 f"allow_manual_channel_merge on the rule to merge)"
@@ -2095,12 +2105,14 @@ class ActionExecutor:
             # Fold provenance into the after_value JSON. Keep stream_ids the
             # leading key so existing batch-recovery readers are unaffected.
             after_value["match"] = provenance
+        # Operator-facing: names, never ID numbers (ly1ns); the IDs are in
+        # entity_id and after_value.
         if stream_name:
-            description = "Merged stream '%s' (id %s) into channel '%s'" % (
-                stream_name, stream_id, channel_name)
+            description = "Merged stream '%s' into channel '%s'" % (
+                stream_name, channel_name)
         else:
-            description = "Merged stream %s into channel '%s'" % (
-                stream_id, channel_name)
+            description = "Merged a stream with no name into channel '%s'" % (
+                channel_name,)
         self._journal_buffer.append({
             "category": category,
             "action_type": "merge_stream",
@@ -2574,7 +2586,7 @@ class ActionExecutor:
                         success=True, action_type=action.type,
                         description=(
                             f"Skipped: target channel '{channel['name']}' is in "
-                            f"excluded group {resolved_group_id} "
+                            f"excluded {self._group_phrase(resolved_group_id)} "
                             f"(target_channel_not_in_group)"
                         ),
                         entity_type="channel", entity_id=channel["id"],
@@ -2592,9 +2604,11 @@ class ActionExecutor:
                     return ActionResult(
                         success=True, action_type=action.type,
                         description=(
-                            f"Skipped: target channel '{channel['name']}' group "
-                            f"{resolved_group_id} is not in allowed groups "
-                            f"{target_channel_in_group} (target_channel_in_group)"
+                            f"Skipped: target channel '{channel['name']}' "
+                            f"{self._group_phrase(resolved_group_id)} is not in "
+                            f"the allowed groups "
+                            f"({', '.join(self._group_phrase(g) for g in target_channel_in_group)}) "
+                            f"(target_channel_in_group)"
                         ),
                         entity_type="channel", entity_id=channel["id"],
                         entity_name=channel["name"], skipped=True
@@ -2610,7 +2624,8 @@ class ActionExecutor:
                 # Enforce per-provider stream limit if configured
                 if max_streams > 0 and stream_ctx.m3u_account_id is not None:
                     await self._ensure_channel_m3u_counts(channel["id"])
-                    provider_name = stream_ctx.m3u_account_name or f"provider #{stream_ctx.m3u_account_id}"
+                    # Operator-facing: the account's name, never its ID (ly1ns).
+                    provider_name = stream_ctx.m3u_account_name or UNNAMED_M3U_ACCOUNT
                     key = (channel["id"], stream_ctx.m3u_account_id)
                     current_count = self._channel_m3u_counts.get(key, 0)
                     logger.debug(
@@ -2650,8 +2665,7 @@ class ActionExecutor:
                         action_type=action.type,
                         description=(
                             f"Merge blocked: matched manual channel "
-                            f"'{blocked_manual.get('name')}' "
-                            f"(id={blocked_manual.get('id')}) but "
+                            f"'{blocked_manual.get('name')}' but "
                             f"allow_manual_channel_merge is off — treated as "
                             f"not found (enable it on the rule to merge into "
                             f"hand-built channels)"
@@ -2681,8 +2695,7 @@ class ActionExecutor:
                 action_type=action.type,
                 description=(
                     f"Skipped: matched manual channel "
-                    f"'{blocked_manual.get('name')}' "
-                    f"(id={blocked_manual.get('id')}) but "
+                    f"'{blocked_manual.get('name')}' but "
                     f"allow_manual_channel_merge is off — treated as not "
                     f"found; stream not merged (merge_streams only adds to "
                     f"existing channels; enable allow_manual_channel_merge on "
@@ -2734,8 +2747,8 @@ class ActionExecutor:
                 return ActionResult(
                     success=False,
                     action_type=action.type,
-                    description=f"No EPG data entries found for source {epg_source_id}",
-                    error=f"EPG source {epg_source_id} has no data entries"
+                    description=f"No EPG data entries found for {self._epg_source_phrase(epg_source_id)}",
+                    error=f"{self._epg_source_phrase(epg_source_id)} has no data entries"
                 )
             channel = self._channel_by_id.get(exec_ctx.current_channel_id, {})
             epg_data_entry = self._match_epg_data(channel, source_entries)
@@ -2744,7 +2757,7 @@ class ActionExecutor:
                 return ActionResult(
                     success=True,
                     action_type=action.type,
-                    description=f"No matching EPG data for '{channel_name}' in source {epg_source_id}",
+                    description=f"No matching EPG data for '{channel_name}' in {self._epg_source_phrase(epg_source_id)}",
                     skipped=True
                 )
             logo_url = epg_data_entry.get("icon_url") or epg_data_entry.get("icon")
@@ -2967,9 +2980,9 @@ class ActionExecutor:
                 return ActionResult(
                     success=False,
                     action_type=action.type,
-                    description=f"Dummy EPG source {epg_source_id} still has no entries after refresh",
+                    description=f"{self._epg_source_phrase(epg_source_id, 'Dummy EPG source')} still has no entries after refresh",
                     error=(
-                        f"Dummy EPG source {epg_source_id} still has no data entries after "
+                        f"{self._epg_source_phrase(epg_source_id, 'Dummy EPG source')} still has no data entries after "
                         f"the dummy EPG was regenerated and the source refreshed — check the "
                         f"profile's channel groups and the source URL in Dispatcharr"
                     ),
@@ -2990,7 +3003,7 @@ class ActionExecutor:
                 return ActionResult(
                     success=True,
                     action_type=action.type,
-                    description=f"Deferred: will assign EPG from dummy source {epg_source_id} after refresh",
+                    description=f"Deferred: will assign EPG from {self._epg_source_phrase(epg_source_id, 'dummy EPG source')} after refresh",
                     entity_type="channel",
                     entity_id=exec_ctx.current_channel_id,
                     deferred=True
@@ -3002,8 +3015,8 @@ class ActionExecutor:
             return ActionResult(
                 success=False,
                 action_type=action.type,
-                description=f"No EPG data entries found for source {epg_source_id}",
-                error=f"EPG source {epg_source_id} has no data entries"
+                description=f"No EPG data entries found for {self._epg_source_phrase(epg_source_id)}",
+                error=f"{self._epg_source_phrase(epg_source_id)} has no data entries"
             )
 
         channel = self._channel_by_id.get(exec_ctx.current_channel_id, {})
@@ -3049,7 +3062,7 @@ class ActionExecutor:
                 return ActionResult(
                     success=True,
                     action_type=action.type,
-                    description=f"Deferred: will assign EPG from dummy source {epg_source_id} after refresh",
+                    description=f"Deferred: will assign EPG from {self._epg_source_phrase(epg_source_id, 'dummy EPG source')} after refresh",
                     entity_type="channel",
                     entity_id=exec_ctx.current_channel_id,
                     deferred=True
@@ -3060,7 +3073,7 @@ class ActionExecutor:
                 # source's XMLTV does not describe this channel — instead of a
                 # generic no-match that reads like a matcher problem.
                 no_entry = (
-                    f"Dummy EPG source {epg_source_id} has no entry for "
+                    f"{self._epg_source_phrase(epg_source_id, 'Dummy EPG source')} has no entry for "
                     f"'{channel_name}'"
                 )
                 if not allow_defer:
@@ -3093,7 +3106,7 @@ class ActionExecutor:
             return ActionResult(
                 success=False,
                 action_type=action.type,
-                description=f"No matching EPG data for '{channel_name}' in source {epg_source_id}",
+                description=f"No matching EPG data for '{channel_name}' in {self._epg_source_phrase(epg_source_id)}",
                 error="No EPG data match found"
             )
 
@@ -3102,7 +3115,10 @@ class ActionExecutor:
         epg_tvg_id = epg_data_entry.get("tvg_id")
 
         if exec_ctx.dry_run:
-            desc = f"Would assign EPG data {epg_data_id} (source {epg_source_id}) to channel"
+            desc = (
+                f"Would assign {name_phrase(epg_data_entry, 'EPG entry')} from "
+                f"{self._epg_source_phrase(epg_source_id)} to channel"
+            )
             if set_tvg_id and epg_tvg_id:
                 channel["tvg_id"] = epg_tvg_id
                 desc += f" and set tvg_id to '{epg_tvg_id}'"
@@ -3142,7 +3158,10 @@ class ActionExecutor:
             return ActionResult(
                 success=True,
                 action_type=action.type,
-                description=f"Assigned EPG data {epg_data_id} (source {epg_source_id}) to channel",
+                description=(
+                    f"Assigned {name_phrase(epg_data_entry, 'EPG entry')} from "
+                    f"{self._epg_source_phrase(epg_source_id)} to channel"
+                ),
                 entity_type="channel",
                 entity_id=exec_ctx.current_channel_id,
                 modified=True,
@@ -3204,6 +3223,39 @@ class ActionExecutor:
 
         self._pending_epg_verifications.clear()
         return (verified_ok, re_patched, failed)
+
+    def _epg_source_phrase(self, source_id, noun: str = "EPG source") -> str:
+        """``EPG source 'Name'`` for operator text; never the source's ID."""
+        return name_phrase(self._epg_source_by_id.get(source_id), noun)
+
+    def _channel_phrase(self, channel_id, noun: str = "channel") -> str:
+        """``channel 'Name'`` for operator text; never the channel's ID."""
+        return name_phrase(self._channel_by_id.get(channel_id), noun)
+
+    def _group_phrase(self, group_id, noun: str = "group") -> str:
+        """``group 'Name'`` for operator text; never the group's ID."""
+        return name_phrase(self._group_by_id.get(group_id), noun)
+
+    async def _stream_profile_phrase(self, profile_id) -> str:
+        """``stream profile 'Name'`` for operator text; never the profile's ID.
+
+        The profiles are read from Dispatcharr once per run, on first use. A
+        failed read is logged and the text says the name could not be read.
+        """
+        if self._stream_profile_by_id is None:
+            self._stream_profile_by_id = {}
+            try:
+                profiles = await self.client.get_stream_profiles()
+            except Exception as e:
+                logger.warning(
+                    "[AUTO-CREATE-EXEC] Could not read stream profile names: %s",
+                    redact_exception_text(e),
+                )
+                profiles = []
+            for profile in profiles if isinstance(profiles, list) else []:
+                if isinstance(profile, dict) and "id" in profile:
+                    self._stream_profile_by_id[profile["id"]] = profile
+        return name_phrase(self._stream_profile_by_id.get(profile_id), "stream profile")
 
     def reload_epg_data(self, epg_data: list):
         """Rebuild EPG data lookup from fresh data (called by engine in Pass 5)."""
@@ -3450,7 +3502,7 @@ class ActionExecutor:
             return ActionResult(
                 success=True,
                 action_type=action.type,
-                description=f"Would assign stream profile {profile_id}",
+                description=f"Would assign {await self._stream_profile_phrase(profile_id)}",
                 entity_type="channel",
                 entity_id=exec_ctx.current_channel_id,
                 modified=True
@@ -3466,7 +3518,7 @@ class ActionExecutor:
             return ActionResult(
                 success=True,
                 action_type=action.type,
-                description=f"Assigned stream profile {profile_id} to channel",
+                description=f"Assigned {await self._stream_profile_phrase(profile_id)} to channel",
                 entity_type="channel",
                 entity_id=exec_ctx.current_channel_id,
                 modified=True,
@@ -3529,8 +3581,9 @@ class ActionExecutor:
                     success=True,
                     action_type=action.type,
                     description=(
-                        f"Channel uses stream profile {current_profile_id}, not selected "
-                        f"profile {profile_id} (no change)"
+                        f"Channel uses {await self._stream_profile_phrase(current_profile_id)}, "
+                        f"not the selected {await self._stream_profile_phrase(profile_id)} "
+                        f"(no change)"
                     ),
                     entity_type="channel",
                     entity_id=channel_id,
@@ -3539,7 +3592,7 @@ class ActionExecutor:
             return ActionResult(
                 success=True,
                 action_type=action.type,
-                description=f"Would remove stream profile {current_profile_id} from channel",
+                description=f"Would remove {await self._stream_profile_phrase(current_profile_id)} from channel",
                 entity_type="channel",
                 entity_id=channel_id,
                 modified=True,
@@ -3600,8 +3653,9 @@ class ActionExecutor:
                     success=True,
                     action_type=action.type,
                     description=(
-                        f"Channel uses stream profile {current_profile_id}, not selected "
-                        f"profile {profile_id} (no change)"
+                        f"Channel uses {await self._stream_profile_phrase(current_profile_id)}, "
+                        f"not the selected {await self._stream_profile_phrase(profile_id)} "
+                        f"(no change)"
                     ),
                     entity_type="channel",
                     entity_id=channel_id,
@@ -3619,7 +3673,7 @@ class ActionExecutor:
             return ActionResult(
                 success=True,
                 action_type=action.type,
-                description=f"Removed stream profile {current_profile_id} from channel",
+                description=f"Removed {await self._stream_profile_phrase(current_profile_id)} from channel",
                 entity_type="channel",
                 entity_id=channel_id,
                 modified=True,
@@ -4393,7 +4447,7 @@ class ActionExecutor:
         return ActionResult(
             success=True,
             action_type=action.type,
-            description=f"Queued group {group_id} for alphabetical sort ({params.get('order', 'asc')})",
+            description=f"Queued {self._group_phrase(group_id)} for alphabetical sort ({params.get('order', 'asc')})",
             entity_type="group",
             entity_id=group_id,
         )
@@ -4499,11 +4553,11 @@ class ActionExecutor:
                 return ActionResult(
                     success=False,
                     action_type=action.type,
-                    description=f"Failed to fetch channel {channel_id}",
-                    error=_action_error(e, f"Failed to fetch channel {channel_id}"),
+                    description="Failed to fetch the stream's channel",
+                    error=_action_error(e, "Failed to fetch the stream's channel"),
                 )
 
-        channel_name = channel.get("name", f"ID:{channel_id}")
+        channel_name = display_name(channel, "(no name)")
 
         # Get current stream list
         current_streams = [s["id"] if isinstance(s, dict) else s for s in channel.get("streams", [])]
@@ -4573,11 +4627,11 @@ class ActionExecutor:
                 return ActionResult(
                     success=False,
                     action_type=action.type,
-                    description=f"Failed to fetch channel {channel_id}",
-                    error=_action_error(e, f"Failed to fetch channel {channel_id}"),
+                    description="Failed to fetch the stream's channel",
+                    error=_action_error(e, "Failed to fetch the stream's channel"),
                 )
 
-        channel_name = channel.get("name", f"ID:{channel_id}")
+        channel_name = display_name(channel, "(no name)")
 
         current_streams = [s["id"] if isinstance(s, dict) else s for s in channel.get("streams", [])]
         if stream_ctx.stream_id not in current_streams:
@@ -4661,7 +4715,7 @@ class ActionExecutor:
                     )
                     continue
 
-            channel_name = channel.get("name", f"ID:{channel_id}")
+            channel_name = display_name(channel, "(no name)")
             current_streams = [s["id"] if isinstance(s, dict) else s for s in channel.get("streams", [])]
 
             # Preserve current order, prune out non-desired.
@@ -4731,7 +4785,7 @@ class ActionExecutor:
         try:
             # Look up channel name for logging
             channel = self._channel_by_id.get(channel_id, {})
-            channel_name = channel.get("name", f"ID:{channel_id}")
+            channel_name = display_name(channel, "(no name)")
 
             await self.client.delete_channel(channel_id)
             logger.info("[AUTO-CREATE-EXEC] Deleted orphaned channel %s (%s)", channel_id, channel_name)
@@ -4739,7 +4793,7 @@ class ActionExecutor:
             return ActionResult(
                 success=True,
                 action_type="remove_channel",
-                description=f"Deleted orphaned channel '{channel_name}'",
+                description=f"Deleted orphaned {self._channel_phrase(channel_id)}",
                 entity_type="channel",
                 entity_id=channel_id,
                 entity_name=channel_name,
@@ -4752,22 +4806,22 @@ class ActionExecutor:
                 return ActionResult(
                     success=True,
                     action_type="remove_channel",
-                    description=f"Channel {channel_id} already deleted",
+                    description=f"{self._channel_phrase(channel_id, 'Channel')} already deleted",
                     entity_type="channel",
                     entity_id=channel_id,
                 )
             return ActionResult(
                 success=False,
                 action_type="remove_channel",
-                description=f"Failed to delete channel {channel_id}",
-                error=_action_error(e, f"Failed to delete channel {channel_id}", level=logging.ERROR),
+                description=f"Failed to delete {self._channel_phrase(channel_id)}",
+                error=_action_error(e, f"Failed to delete {self._channel_phrase(channel_id)}", level=logging.ERROR),
             )
 
     async def move_channel_to_uncategorized(self, channel_id: int) -> ActionResult:
         """Move an orphaned channel to the Uncategorized group (group_id=None)."""
         try:
             channel = self._channel_by_id.get(channel_id, {})
-            channel_name = channel.get("name", f"ID:{channel_id}")
+            channel_name = display_name(channel, "(no name)")
 
             await self.client.update_channel(channel_id, {"channel_group_id": None})
             channel["channel_group_id"] = None
@@ -4776,7 +4830,7 @@ class ActionExecutor:
             return ActionResult(
                 success=True,
                 action_type="move_channel",
-                description=f"Moved orphaned channel '{channel_name}' to Uncategorized",
+                description=f"Moved orphaned {self._channel_phrase(channel_id)} to Uncategorized",
                 entity_type="channel",
                 entity_id=channel_id,
                 entity_name=channel_name,
@@ -4789,22 +4843,22 @@ class ActionExecutor:
                 return ActionResult(
                     success=True,
                     action_type="move_channel",
-                    description=f"Channel {channel_id} already deleted",
+                    description=f"{self._channel_phrase(channel_id, 'Channel')} already deleted",
                     entity_type="channel",
                     entity_id=channel_id,
                 )
             return ActionResult(
                 success=False,
                 action_type="move_channel",
-                description=f"Failed to move channel {channel_id}",
-                error=_action_error(e, f"Failed to move channel {channel_id}", level=logging.ERROR),
+                description=f"Failed to move {self._channel_phrase(channel_id)}",
+                error=_action_error(e, f"Failed to move {self._channel_phrase(channel_id)}", level=logging.ERROR),
             )
 
     async def delete_group_if_empty(self, group_id: int) -> ActionResult:
         """Delete a channel group if it has no channels."""
         try:
             group = self._group_by_id.get(group_id, {})
-            group_name = group.get("name", f"ID:{group_id}")
+            group_name = display_name(group, "(no name)")
 
             # Fetch current channels in the group
             all_channels = []
@@ -4823,7 +4877,7 @@ class ActionExecutor:
                 return ActionResult(
                     success=True,
                     action_type="delete_empty_group",
-                    description=f"Group '{group_name}' still has {len(channels_in_group)} channels, kept",
+                    description=f"{self._group_phrase(group_id, 'Group')} still has {len(channels_in_group)} channels, kept",
                     entity_type="group",
                     entity_id=group_id,
                     entity_name=group_name,
@@ -4836,7 +4890,7 @@ class ActionExecutor:
             return ActionResult(
                 success=True,
                 action_type="delete_empty_group",
-                description=f"Deleted empty group '{group_name}'",
+                description=f"Deleted empty {self._group_phrase(group_id)}",
                 entity_type="group",
                 entity_id=group_id,
                 entity_name=group_name,
@@ -4847,15 +4901,15 @@ class ActionExecutor:
                 return ActionResult(
                     success=True,
                     action_type="delete_empty_group",
-                    description=f"Group {group_id} already deleted",
+                    description=f"{self._group_phrase(group_id, 'Group')} already deleted",
                     entity_type="group",
                     entity_id=group_id,
                 )
             return ActionResult(
                 success=False,
                 action_type="delete_empty_group",
-                description=f"Failed to delete group {group_id}",
-                error=_action_error(e, f"Failed to delete group {group_id}", level=logging.ERROR),
+                description=f"Failed to delete {self._group_phrase(group_id)}",
+                error=_action_error(e, f"Failed to delete {self._group_phrase(group_id)}", level=logging.ERROR),
             )
 
     # =========================================================================
@@ -6144,7 +6198,7 @@ class ActionExecutor:
             if channel.get("channel_group_id") not in epg_group_ids:
                 continue
             channel_id = channel.get("id")
-            channel_name = channel.get("name", f"Channel {channel_id}")
+            channel_name = display_name(channel, "(no name)")
             epg_data_id = channel.get("epg_data_id")
 
             if epg_data_id is not None and epg_data_id in source_entry_ids:
@@ -6699,8 +6753,8 @@ class ActionExecutor:
         if result.candidate is not None:
             description = (
                 f"Stream '{stream_ctx.stream_name}' enqueued as pending "
-                f"merge candidate for existing channel id="
-                f"{result.candidate.candidate_channel_id} "
+                f"merge candidate for existing "
+                f"{self._channel_phrase(result.candidate.candidate_channel_id)} "
                 f"(confidence={result.candidate.confidence:.2f}); "
                 f"channel creation deferred to operator review"
             )
@@ -6760,8 +6814,8 @@ class ActionExecutor:
             description = (
                 f"PREDICTED (dry run, nothing queued): stream "
                 f"'{stream_ctx.stream_name}' would be deferred behind existing "
-                f"pending merge row id={prediction.merge_id} for channel "
-                f"id={candidate_id} (confidence="
+                f"pending merge row id={prediction.merge_id} for "
+                f"{self._channel_phrase(candidate_id)} (confidence="
                 f"{prediction.candidate.confidence:.2f}); no channel would be "
                 f"created"
             )
@@ -6772,7 +6826,7 @@ class ActionExecutor:
             description = (
                 f"PREDICTED (dry run, nothing queued): stream "
                 f"'{stream_ctx.stream_name}' would be queued as a new pending "
-                f"merge candidate for existing channel id={candidate_id} "
+                f"merge candidate for existing {self._channel_phrase(candidate_id)} "
                 f"(confidence={prediction.candidate.confidence:.2f}); no "
                 f"channel would be created"
             )

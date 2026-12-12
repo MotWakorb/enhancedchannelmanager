@@ -26,6 +26,7 @@ from auth import get_jwt_secret_key
 from cache import get_cache
 from config import validate_url_scheme
 from dispatcharr_client import get_client, upstream_error_detail, upstream_http_exception
+from operator_names import name_phrase
 from log_utils import (
     redact_exception,
     redact_exception_text,
@@ -1279,9 +1280,13 @@ def _reject_unsafe_xml(content: bytes) -> None:
 
 
 def _parse_bounded_xmltv_header(
-    content: bytes, source_id: int
+    content: bytes, source_text: str
 ):
-    """Validate, complete, and index a bounded XMLTV header off-loop."""
+    """Validate, complete, and index a bounded XMLTV header off-loop.
+
+    ``source_text`` names the source for the 422 detail, such as
+    ``XMLTV source 'TV Guide'``; never its ID number (ly1ns).
+    """
     _reject_unsafe_xml(content)
     marker = content.find(b"<programme")
     header = bytearray(content[:marker] if marker >= 0 else content)
@@ -1294,12 +1299,12 @@ def _parse_bounded_xmltv_header(
     except ET.ParseError as exc:
         raise HTTPException(
             status_code=422,
-            detail=f"XMLTV source {source_id} channel header is invalid.",
+            detail=f"{source_text} channel header is invalid.",
         ) from exc
     if not index.channel_to_lcn:
         raise HTTPException(
             status_code=422,
-            detail=f"XMLTV source {source_id} contains no LCN/Gracenote mappings.",
+            detail=f"{source_text} contains no LCN/Gracenote mappings.",
         )
     return index
 
@@ -1383,11 +1388,13 @@ def _migration_issuer(secret: str) -> str:
 
 async def _load_xmltv_migration_index(source: dict):
     """Download only the XMLTV channel header and return its LCN index."""
+    # Operator-facing details name the source, never its ID number (ly1ns).
+    source_text = name_phrase(source, "XMLTV source")
     url = source.get("url")
     if not url:
         raise HTTPException(
             status_code=400,
-            detail=f"XMLTV source {source.get('id')} has no downloadable URL.",
+            detail=f"{source_text} has no downloadable URL.",
         )
     compressed = url.lower().endswith(".gz")
     downloaded = 0
@@ -1473,11 +1480,11 @@ async def _load_xmltv_migration_index(source: dict):
         )
         raise HTTPException(
             status_code=502,
-            detail=f"Could not read XMLTV source {source.get('id')}.",
+            detail=f"Could not read {source_text}.",
         ) from exc
 
     return await run_cpu_bound(
-        _parse_bounded_xmltv_header, bytes(output), int(source.get("id"))
+        _parse_bounded_xmltv_header, bytes(output), source_text
     )
 
 

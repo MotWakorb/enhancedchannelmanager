@@ -61,8 +61,12 @@ def _change(change_type, group_name, stream_names=None, count=3, account_id=7):
     return change
 
 
+# Digest headers name the account, never its ID number (ly1ns).
+ACCOUNT_NAMES = {i: f"Provider {chr(64 + i)}" for i in range(1, 8)}
+
+
 def _render(changes):
-    chunks = M3UDigestTemplate().render_discord(changes, SINCE, show_detailed_list=True)
+    chunks = M3UDigestTemplate(account_names=ACCOUNT_NAMES).render_discord(changes, SINCE, show_detailed_list=True)
     return "".join(chunks)
 
 
@@ -137,7 +141,7 @@ class TestTemplateMarkdownUnchanged:
             _change("streams_added", "Sports", stream_names=["A", "B"], count=2),
         ])
         assert text.startswith("**M3U Playlist Changes**\nSince: 2026-01-02 03:04 UTC\n\n")
-        assert "\n**M3U Account #7**\n" in text
+        assert "\n**M3U Account: Provider G**\n" in text
         assert "\n🟢 __Groups Added__\n• **News** (4 streams)\n" in text
         assert "\n🟢 __Streams Added__\n• **Sports**: A, B\n" in text
 
@@ -156,7 +160,7 @@ CONTINUED = "**M3U Changes (continued)**\n"
 
 
 def _chunks(changes):
-    return M3UDigestTemplate().render_discord(changes, SINCE, show_detailed_list=True)
+    return M3UDigestTemplate(account_names=ACCOUNT_NAMES).render_discord(changes, SINCE, show_detailed_list=True)
 
 
 def _assert_chunks_fit(chunks):
@@ -220,14 +224,14 @@ class TestChunkLengthBound:
         assert len(chunks) > 1
         assert _bullets(chunks) == 4 * 4 * 15
         for account_id in range(1, 5):
-            assert any(f"**M3U Account #{account_id}**" in c for c in chunks)
+            assert any(f"**M3U Account: {ACCOUNT_NAMES[account_id]}**" in c for c in chunks)
 
     def test_split_section_repeats_type_header_in_each_chunk(self):
         changes = [_change("group_added", "-" * 70) for _ in range(15)]
         chunks = _chunks(changes)
         assert len(chunks) >= 2
         for chunk in chunks[1:]:
-            assert "\n**M3U Account #7**\n\n🟢 __Groups Added__\n• " in chunk
+            assert "\n**M3U Account: Provider G**\n\n🟢 __Groups Added__\n• " in chunk
 
 
 def _mock_session(statuses):

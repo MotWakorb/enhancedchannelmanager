@@ -11,6 +11,7 @@ from typing import Optional
 
 from dispatcharr_client import get_client
 from log_utils import redact_exception, stored_exception_text
+from operator_names import UNNAMED_EPG_SOURCE, display_name
 from task_scheduler import TaskScheduler, TaskResult, ScheduleConfig, ScheduleType
 from task_registry import register_task
 
@@ -252,7 +253,8 @@ class DummyEPGRefreshTask(TaskScheduler):
                 break
 
             source_id = source["id"]
-            source_name = source.get("name", f"Source {source_id}")
+            # Operator-facing (progress, results): no ID number (ly1ns).
+            source_name = display_name(source, UNNAMED_EPG_SOURCE)
             self._set_progress(
                 current=i + 1,
                 current_item=f"Refreshing {source_name}...",

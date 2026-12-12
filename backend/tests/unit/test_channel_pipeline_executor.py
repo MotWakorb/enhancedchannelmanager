@@ -3231,7 +3231,9 @@ class TestDeferredEPGAssignment:
         assert executor._deferred_epg_assignments == []
         assert "no entry" in result.error.lower()
         assert "Snooker: Round 1" in result.error
-        assert "source 9" in result.error
+        # Names the source, not its ID number (ly1ns).
+        assert "EPG source 'ECM Dummy'" in result.error
+        assert "source 9" not in result.error
 
     # ---- PR #1012 review items 1, 2, 4, 5, 6 -------------------------------
 
@@ -4957,7 +4959,8 @@ class TestManualChannelBlockVisibility:
         # description must name the blocked manual channel and the flag.
         assert result.success is False
         assert "ESPN" in result.description
-        assert "id=99" in result.description
+        # Names the channel, not its ID number (ly1ns).
+        assert "'ESPN'" in result.description and "99" not in result.description
         assert "allow_manual_channel_merge" in result.description
         assert result.entity_id == 99
 
@@ -4972,7 +4975,8 @@ class TestManualChannelBlockVisibility:
         # manual block, not the generic "no existing channel found".
         assert result.skipped is True
         assert "ESPN" in result.description
-        assert "id=99" in result.description
+        # Names the channel, not its ID number (ly1ns).
+        assert "'ESPN'" in result.description and "99" not in result.description
         assert "allow_manual_channel_merge" in result.description
 
     def test_merge_streams_tvg_id_blocked_journals_and_describes(self):
@@ -5017,7 +5021,7 @@ class TestManualChannelBlockVisibility:
         # ...but the block and its consequence are now user-visible details.
         joined = " ".join(result.details)
         assert "allow_manual_channel_merge" in joined
-        assert "id=99" in joined
+        assert "'ESPN'" in joined and "id=99" not in joined
         blocked = [e for e in executor._journal_buffer
                    if e.get("action_type") == "manual_channel_merge_blocked"]
         assert len(blocked) == 1

@@ -13,7 +13,8 @@ from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from auth.dependencies import require_admin_if_enabled
-from channel_group_delete import hide_associated_group
+from channel_group_delete import hide_associated_group, read_group_name
+from operator_names import UNREAD_GROUP, name_phrase
 from channel_group_reparent import (
     UNGROUPED_TARGET_GROUP_NAME,
     UngroupedTargetUnavailable,
@@ -1103,6 +1104,12 @@ async def delete_channel_group(
             # three rows an operator has to correlate by timestamp.
             batch_id = str(uuid.uuid4())[:8]
             pending_rows: list[dict] = []
+            # Journal rows name the group, never its ID number (ly1ns); read
+            # before the delete, while the group still exists.
+            group_name = await read_group_name(client, group_id)
+            group_text = name_phrase(
+                {"name": group_name} if group_name else None, "channel group"
+            )
 
             def journal_moved_channel(
                 channel_id: int, channel_name: str, target_group: dict,
@@ -1122,7 +1129,7 @@ async def delete_channel_group(
                     "entity_name": channel_name,
                     "description": (
                         f"Moved channel '{channel_name}' to '{target_name}' "
-                        f"before channel group {group_id} was deleted"
+                        f"before {group_text} was deleted"
                     ),
                     "before_value": {"channel_group_id": group_id},
                     "after_value": {"channel_group_id": target_group.get("id")},
@@ -1162,7 +1169,7 @@ async def delete_channel_group(
                     "entity_id": channel_id,
                     "entity_name": channel_name,
                     "description": (
-                        f"Deleted channel '{channel_name}' with channel group {group_id}"
+                        f"Deleted channel '{channel_name}' with {group_text}"
                     ),
                     "before_value": {
                         "name": channel_name,
@@ -1247,9 +1254,9 @@ async def delete_channel_group(
                     "category": "channel",
                     "action_type": "group_delete",
                     "entity_id": group_id,
-                    "entity_name": f"Group {group_id}",
+                    "entity_name": group_name or UNREAD_GROUP,
                     "description": (
-                        f"Deleted channel group {group_id}"
+                        f"Deleted {group_text}"
                         + (f" (deleted {deleted} channel(s))" if deleted else "")
                         + (
                             f" (moved {moved} channel(s) to "

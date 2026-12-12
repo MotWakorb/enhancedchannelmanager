@@ -14,6 +14,7 @@ from cache import get_cache
 from config import get_settings, save_settings
 from dispatcharr_client import get_client
 from log_utils import redact_exception, redact_exception_text, stored_exception_text
+from operator_names import UNNAMED_M3U_ACCOUNT, display_name
 from task_scheduler import TaskScheduler, TaskResult, ScheduleConfig, ScheduleType
 from task_registry import register_task
 from tasks.m3u_digest import send_immediate_digest
@@ -98,9 +99,6 @@ def _clock() -> float:
     return time.monotonic()
 
 
-UNNAMED_M3U_ACCOUNT = "an M3U account with no name"
-
-
 def account_display_name(account: dict) -> str:
     """The account's name for operator-facing text (enhancedchannelmanager-78qyx).
 
@@ -108,10 +106,7 @@ def account_display_name(account: dict) -> str:
     Dispatcharr returns with no usable name is described in words; the ID
     stays in the logs and machine fields.
     """
-    name = account.get("name")
-    if isinstance(name, str) and name.strip():
-        return name
-    return UNNAMED_M3U_ACCOUNT
+    return display_name(account, UNNAMED_M3U_ACCOUNT)
 
 
 def account_refresh_timestamp(account: dict):

@@ -311,7 +311,8 @@ async def test_non_upstream_failure_gets_a_fixed_message_and_a_redacted_log(capl
 
     assert result.success is False
     _assert_clean(result.error)
-    assert result.error == "Failed to delete channel 5; see the server log for details."
+    # Names the channel, not its ID number (ly1ns).
+    assert result.error == "Failed to delete channel 'Doomed'; see the server log for details."
     logged = " ".join(r.getMessage() for r in caplog.records)
     assert "transport to" in logged  # the operator still gets the diagnostic
     assert XC_PASS not in logged

@@ -121,6 +121,27 @@ async def _scrub_execution_payloads(payloads: list) -> list:
 router = APIRouter(tags=["Channel Pipeline"])
 
 
+async def _group_names_for_messages(client) -> dict:
+    """Channel group id -> name, for pre-flight messages (ly1ns).
+
+    Operator text names groups, never their ID numbers. Best effort: a failed
+    read is logged and the messages say the name could not be read.
+    """
+    try:
+        groups = await client.get_channel_groups()
+    except Exception as e:  # noqa: BLE001 - names never fail the pre-flight
+        logger.warning(
+            "[EVENT-SYNC] Could not read channel group names: %s",
+            redact_log_diagnostic(str(e)),
+        )
+        return {}
+    return {
+        g.get("id"): g.get("name")
+        for g in (groups if isinstance(groups, list) else [])
+        if isinstance(g, dict)
+    }
+
+
 # =============================================================================
 # Pydantic models
 # =============================================================================
@@ -4978,6 +4999,7 @@ async def preview_event_sync(
         preflight = await check_event_sync_group_settings(
             client, config, all_settings=all_settings,
             other_master_rules=other_master_rules,
+            group_names=await _group_names_for_messages(client),
         )
     except Exception as e:
         logger.warning("[EVENT-SYNC] preview pre-flight failed: %s", redact_log_diagnostic(str(e)))
@@ -6211,6 +6233,7 @@ async def _build_event_sync_matching_section(client) -> dict:
                     other_master_rules=build_event_sync_master_rule_lookup(
                         event_sync_rules, exclude_rule_id=rule.id
                     ),
+                    group_names=await _group_names_for_messages(client),
                 )
             except Exception as e:  # noqa: BLE001 — never sink the bundle
                 logger.warning(

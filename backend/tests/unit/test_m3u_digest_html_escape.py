@@ -66,7 +66,8 @@ def _change(change_type, group_name, stream_names=None, count=3, account_id=7):
 
 
 def _render(changes):
-    return M3UDigestTemplate().render_html(changes, SINCE, show_detailed_list=True)
+    # Digest headers name the account, never its ID number (ly1ns).
+    return M3UDigestTemplate(account_names={7: "Provider G"}).render_html(changes, SINCE, show_detailed_list=True)
 
 
 def _assert_no_foreign_markup(html):
@@ -177,7 +178,7 @@ class TestTemplateMarkupUnchanged:
             _change("group_added", "News", count=4),
             _change("streams_added", "Sports", stream_names=["A", "B"], count=2),
         ])
-        assert '<div class="account-header">M3U Account #7</div>' in html
+        assert '<div class="account-header">M3U Account: Provider G</div>' in html
         assert '<span class="change-type group_added">Groups Added</span>' in html
         assert (
             '<li><strong>News</strong> <span class="stream-count">(4 streams)</span></li>'

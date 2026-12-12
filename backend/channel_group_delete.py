@@ -1,5 +1,6 @@
 """Association-based hide policy shared by immediate and Edit Mode deletes."""
 
+import logging
 import re
 from dataclasses import dataclass
 
@@ -11,9 +12,14 @@ from channel_group_reparent import (
     UngroupedTargetUnavailable,
 )
 from database import get_session
-from log_utils import get_registered_sensitive_value_forms
+from log_utils import get_registered_sensitive_value_forms, redact_exception_text
+from operator_names import (
+    UNNAMED_GROUP, UNNAMED_M3U_ACCOUNT, UNREAD_GROUP, display_name, name_phrase,
+)
 from models import HiddenChannelGroup
 from tls.redaction import redact_secret_values
+
+logger = logging.getLogger(__name__)
 
 _URL_RE = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*://[^\s\"'<>]+")
 _VALIDATION_FIELDS = ("error", "detail", "non_field_errors", "channel_group_id")
@@ -42,10 +48,11 @@ class HiddenGroupResult:
     @property
     def reason(self) -> str:
         """Operator-facing sentence naming the association that blocks deletion."""
+        # Operator-facing: the account's name, never its ID (ly1ns).
         account = (
             f"M3U account '{self.m3u_account_name}'"
             if self.m3u_account_name
-            else f"M3U account {self.m3u_account_id}"
+            else UNNAMED_M3U_ACCOUNT
             if self.m3u_account_id is not None
             else "an M3U account"
         )
@@ -84,7 +91,8 @@ class GroupAssociation:
         if self.m3u_account_name:
             return f"M3U account '{self.m3u_account_name}'"
         if self.m3u_account_id is not None:
-            return f"M3U account {self.m3u_account_id}"
+            # Operator-facing: no ID number (ly1ns).
+            return UNNAMED_M3U_ACCOUNT
         return "an M3U account"
 
 
@@ -107,9 +115,9 @@ async def find_group_association(client, group_id: int) -> GroupAssociation | No
     setting = settings[group_id]
     association = _association_fields(setting if isinstance(setting, dict) else {})
     groups = await client.get_channel_groups()
-    name = next(
-        (g.get("name") for g in groups if g.get("id") == group_id), f"Group {group_id}"
-    )
+    # Operator-facing: no ID number (ly1ns).
+    group = next((g for g in groups if g.get("id") == group_id), None)
+    name = display_name(group, UNNAMED_GROUP if group is not None else UNREAD_GROUP)
     return GroupAssociation(name=name, **association)
 
 
@@ -155,6 +163,27 @@ async def hide_associated_group(client, group_id: int) -> HiddenGroupResult | No
     return HiddenGroupResult(name=name, created=True, **association)
 
 
+async def read_group_name(client, group_id: int) -> str | None:
+    """The group's name from Dispatcharr for operator text, or ``None``.
+
+    Best effort: a failed read, a missing group or a blank name all give
+    ``None``, and the caller's text says the name could not be read
+    (enhancedchannelmanager-ly1ns).
+    """
+    try:
+        groups = await client.get_channel_groups()
+    except Exception as e:  # noqa: BLE001 - a name lookup never fails the caller
+        logger.warning(
+            "[GROUP-DELETE] Could not read the name of group %s: %s",
+            group_id, redact_exception_text(e),
+        )
+        return None
+    for group in groups if isinstance(groups, list) else []:
+        if isinstance(group, dict) and group.get("id") == group_id:
+            return display_name(group, "") or None
+    return None
+
+
 def _redact_detail(text: str) -> str:
     # Discard entire URLs, including unknown credential-bearing path/query forms.
     # Identity/pattern redaction is the existing TLS/persistent-log policy.
@@ -163,13 +192,17 @@ def _redact_detail(text: str) -> str:
 
 
 def group_delete_failure_detail(
-    error: Exception, group_id: int, channels_moved: int = 0
+    error: Exception, group_id: int, channels_moved: int = 0,
+    group_name: str | None = None,
 ) -> str:
     """Build bounded, scrubbed group guidance without exposing raw exceptions.
 
     Args:
         error: Failure from the protection, reparent or delete step.
-        group_id: Group identity, included even when its name was unavailable.
+        group_id: Group identity; the caller's structured field carries it.
+        group_name: The group's name for the detail's prefix. Operator text
+            never shows the ID number (ly1ns); without a usable name the
+            prefix says ECM could not read it.
         channels_moved: Writes already confirmed by the reparent callback.
 
     Returns:
@@ -205,7 +238,7 @@ def group_delete_failure_detail(
             if causes:
                 detail = f"Dispatcharr returned HTTP {status}: {'; '.join(causes)}."
                 detail += " Refresh the group and check its channels and M3U account associations before making further changes."
-    detail = f"Group {group_id}: {detail}"
+    detail = f"{name_phrase({'name': group_name} if group_name is not None else None, 'Group')}: {detail}"
     if channels_moved:
         detail += (
             f" The group still exists; {channels_moved} channel(s) already moved to "

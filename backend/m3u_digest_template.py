@@ -4,13 +4,21 @@ M3U Digest Email Template.
 HTML and plain text templates for M3U change digest emails.
 """
 from datetime import datetime
-from typing import List, Dict
+from typing import List, Dict, Mapping, Optional
 from collections import defaultdict
 from html import escape as _escape_html
 
 from discord_markdown import escape_markdown as _escape_discord
 from log_utils import redact_stored_credentials
 from models import M3UChangeLog
+from operator_names import usable_name
+
+# Section headings for an account with no usable name, and for one whose name
+# the digest could not read (the lookup failed, or the account is gone from
+# Dispatcharr). Operator-facing text never shows the account's ID number
+# (enhancedchannelmanager-ly1ns).
+UNNAMED_ACCOUNT_HEADING = "An M3U account with no name"
+UNREAD_ACCOUNT_HEADING = "An M3U account whose name ECM could not read"
 
 # Longest provider name (group or stream) shown in a Discord digest row, before
 # escaping. Escaping at most doubles it, so five names plus a group stay well
@@ -35,6 +43,23 @@ class M3UDigestTemplate:
     Template renderer for M3U change digest emails.
     Supports both HTML and plain text formats.
     """
+
+    def __init__(self, account_names: Optional[Mapping[int, Optional[str]]] = None):
+        """``account_names`` maps M3U account id to its Dispatcharr name.
+
+        ``None`` means the names could not be read. The ids stay in the
+        change rows; the rendered text shows only names.
+        """
+        self._account_names = account_names or {}
+
+    def _account_heading(self, account_id) -> str:
+        """Plain-text section heading for one account: its name, never its id."""
+        if account_id not in self._account_names:
+            return UNREAD_ACCOUNT_HEADING
+        name = usable_name(self._account_names[account_id])
+        if name is None:
+            return UNNAMED_ACCOUNT_HEADING
+        return f"M3U Account: {_provider_text(name)}"
 
     # Colors for different change types
     COLORS = {
@@ -264,7 +289,7 @@ class M3UDigestTemplate:
             for account_id, type_changes in by_account.items():
                 html += f"""
             <div class="account-section">
-                <div class="account-header">M3U Account #{_escape_html(str(account_id))}</div>
+                <div class="account-header">{_escape_html(self._account_heading(account_id))}</div>
 """
                 for change_type, change_list in type_changes.items():
                     # Group and stream names come from M3U providers; every
@@ -349,7 +374,7 @@ class M3UDigestTemplate:
         if show_detailed_list:
             for account_id, type_changes in by_account.items():
                 lines.append("=" * 50)
-                lines.append(f"M3U ACCOUNT #{account_id}")
+                lines.append(self._account_heading(account_id))
                 lines.append("=" * 50)
 
                 for change_type, change_list in type_changes.items():
@@ -433,7 +458,8 @@ class M3UDigestTemplate:
         current_chunk = header
 
         for account_id, type_changes in by_account.items():
-            account_section = f"\n**M3U Account #{account_id}**\n"
+            account_heading = _escape_discord(self._account_heading(account_id), max_len=_DISCORD_NAME_MAX_LEN)
+            account_section = f"\n**{account_heading}**\n"
 
             for change_type, change_list in type_changes.items():
                 label = _escape_discord(self.LABELS.get(change_type, change_type))

@@ -311,7 +311,8 @@ async def test_accept_partial_account_failure_is_durable_and_retryable(async_cli
     persisted = test_session.get(ProfileConflictReview, row.id)
     assert persisted.status == "accepted"
     assert persisted.applied_at is None
-    assert "account 2" in persisted.retry_error
+    # Names the account, not its ID number (ly1ns).
+    assert "M3U account 'Strong'" in persisted.retry_error
     queued = await async_client.get("/api/profile-conflict-reviews")
     assert queued.status_code == 200
     assert queued.json()["reviews"][0]["id"] == row.id

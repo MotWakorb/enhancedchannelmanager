@@ -41,6 +41,8 @@ from __future__ import annotations
 
 import logging
 
+from operator_names import name_phrase
+
 logger = logging.getLogger(__name__)
 
 # Machine-readable check identifiers (preview/run results contract).
@@ -335,6 +337,8 @@ def build_staleness_rail_warning(
 async def check_event_sync_group_settings(
     client, config: dict, all_settings: dict | None = None,
     other_master_rules: dict[int, str] | None = None,
+    group_names: dict[int, str | None] | None = None,
+    account_names: dict[int, str | None] | None = None,
 ) -> dict:
     """Pre-flight an event_sync config against live Dispatcharr group settings.
 
@@ -358,6 +362,12 @@ async def check_event_sync_group_settings(
             ``check`` id is unchanged; the failure gains a
             ``conflicting_rule`` field. ``None`` (the default) keeps every
             message byte-identical to prior behavior.
+        group_names: Optional channel group id -> name map. Messages name
+            groups and M3U accounts, never their ID numbers
+            (enhancedchannelmanager-ly1ns); a group missing from the map is
+            described as one whose name ECM could not read.
+        account_names: Optional M3U account id -> name map. Account names
+            the group settings rows carry are used as well.
 
     Returns:
         ``{"ok": bool, "failures": [ ... ], "warnings": []}`` where each
@@ -414,10 +424,28 @@ async def check_event_sync_group_settings(
             setting = target_to_source.get(gid)
         return setting
 
+    # Operator-facing names (ly1ns). Account names come from the caller and
+    # from the group settings rows themselves (``m3u_account_name``).
+    known_accounts: dict = {}
+    for row in list(all_settings.values()) + list(by_provider.values()):
+        if isinstance(row, dict) and row.get("m3u_account_id") is not None:
+            known_accounts.setdefault(row["m3u_account_id"], row.get("m3u_account_name"))
+    known_accounts.update(account_names or {})
+
+    def _group_text(gid) -> str:
+        names = group_names or {}
+        return name_phrase({"name": names[gid]} if gid in names else None, "group")
+
+    def _account_text(pid) -> str:
+        return name_phrase(
+            {"name": known_accounts[pid]} if pid in known_accounts else None,
+            "M3U account",
+        )
+
     def _scope_label(scope: dict) -> str:
         pid = scope.get("m3u_account_id")
-        base = f"group {scope.get('group_id')}"
-        return f"{base} (provider {pid})" if pid is not None else base
+        base = _group_text(scope.get("group_id"))
+        return f"{base} (from {_account_text(pid)})" if pid is not None else base
 
     def _whole_group_backed(scope: dict) -> bool:
         """True if ANY account's settings carry this group (directly or as
@@ -457,16 +485,16 @@ async def check_event_sync_group_settings(
             )
         if carried_by_some_account:
             return (
-                f"Master {label}: M3U account {pid} has no group settings "
-                f"for group {scope.get('group_id')}, but another M3U "
+                f"Master {label}: {_account_text(pid)} has no group settings "
+                f"for {_group_text(scope.get('group_id'))}, but another M3U "
                 f"account does carry it. Check the master's selected "
                 f"provider — the rule may point at the wrong account, or "
-                f"provider {pid} may have dropped or renamed the group. "
+                f"{_account_text(pid)} may have dropped or renamed the group. "
                 f"The group itself is M3U-backed."
             )
         return (
-            f"Master {label}: M3U account {pid} has no group settings for "
-            f"group {scope.get('group_id')}, and no other M3U account "
+            f"Master {label}: {_account_text(pid)} has no group settings for "
+            f"{_group_text(scope.get('group_id'))}, and no other M3U account "
             f"carries it either. {ownership} If this group used to be "
             f"M3U-backed, it may have been removed or renamed on the "
             f"provider."
@@ -561,8 +589,8 @@ async def check_event_sync_group_settings(
         logger.warning(
             "[EVENT-SYNC] Pre-flight failed %s check(s) for master=%s "
             "secondaries=%s: %s",
-            len(failures), _scope_label(master_scope),
-            [_scope_label(s) for s in secondary_scopes],
+            len(failures), master_scope,
+            secondary_scopes,
             [(f["group_id"], f["check"]) for f in failures],
         )
     return {"ok": not failures, "failures": failures, "warnings": []}
