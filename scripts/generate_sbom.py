@@ -847,7 +847,12 @@ def _validate_suse_stages(stages: list[dict[str, Any]], source: str) -> None:
 # stable-feed apk add; and the application-candidate permissions RUN appends
 # the su-exec 1571:1572 and appuser identity checks and `! command -v gosu`.
 # Every other stage and instruction is byte-identical.
-ALPINE_GRAPH_SHA256 = "977dec96cf2c7fc13c0b488684cb3d98072e9eef3f63c407d1d7bead00ff4cbf"
+# Re-pinned for bead enhancedchannelmanager-wf6dq.24 (f8998f2d...a663), relative
+# to 977dec96...4cbf: runtime-base declares ARG ECM_ALPINE_UPGRADE_NONCE and its
+# upgrade RUN first echoes it, so CI's per-run value makes the `apk upgrade`
+# layer, and every layer built on it, run fresh on each build. Every other stage
+# and instruction is byte-identical.
+ALPINE_GRAPH_SHA256 = "f8998f2db572ebd9b3a3a1c06e687b567d379d1221bcce23400bbc1e58f1a663"
 ALPINE_RESDET_DOCUMENT_SHA256 = "43b58514faeddd9bc81580c464a9d2097a5079fa7fca644e632b40536c66817e"
 
 

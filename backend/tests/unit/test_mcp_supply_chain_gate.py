@@ -624,6 +624,219 @@ def test_policy_rejects_a_missing_mcp_image_build_job(tmp_path):
     ), failures
 
 
+ECM_BUILD_JOBS = ("build-amd64", "build-arm64")
+ECM_NONCE_LINE = (
+    "            ECM_ALPINE_UPGRADE_NONCE=${{ github.run_id }}-${{ github.run_attempt }}\n"
+)
+ECM_NONCE_ARG = "ARG ECM_ALPINE_UPGRADE_NONCE\n"
+ECM_NONCE_ECHO = '    echo "Alpine upgrade nonce: ${ECM_ALPINE_UPGRADE_NONCE:-unset}" \\\n    && '
+
+
+def test_ecm_image_builds_pass_a_per_run_upgrade_nonce():
+    """Bead wf6dq.24: the ECM runtime-base `apk upgrade` layer runs fresh.
+
+    BuildKit keys that layer on the base digest, the RUN text and its mounts,
+    never on the Alpine package index. A run-unique build-arg the RUN reads
+    changes its cache key on every CI build, and with it every later layer.
+    """
+    workflow = yaml.safe_load(
+        (REPO_ROOT / ".github/workflows/build.yml").read_text(encoding="utf-8")
+    )
+    for job in ECM_BUILD_JOBS:
+        steps = [
+            step
+            for step in workflow["jobs"][job]["steps"]
+            if str(step.get("uses", "")).startswith("docker/build-push-action@")
+        ]
+        assert len(steps) == 1, job
+        build_args = steps[0]["with"]["build-args"].splitlines()
+        assert (
+            "ECM_ALPINE_UPGRADE_NONCE=${{ github.run_id }}-${{ github.run_attempt }}"
+            in build_args
+        ), job
+
+
+def _ecm_freshness_failures(gate, root: Path, job: str) -> list[str]:
+    return [
+        failure
+        for failure in gate.check_repository(root)
+        if f"ECM image job {job} must run the runtime-base apk upgrade fresh" in failure
+    ]
+
+
+def _mutate_ecm_build(contents: str, job: str, mutation: str) -> str:
+    start, end = _job_section(contents, job)
+    section = contents[start:end]
+    assert section.count(ECM_NONCE_LINE) == 1, job
+    if mutation == "dropped":
+        section = section.replace(ECM_NONCE_LINE, "", 1)
+    elif mutation == "constant":
+        section = section.replace(
+            ECM_NONCE_LINE, "            ECM_ALPINE_UPGRADE_NONCE=fixed\n", 1
+        )
+    elif mutation == "per-commit":
+        # Same value on a rerun of the same commit, so a rerun reuses the layer.
+        section = section.replace(
+            ECM_NONCE_LINE, "            ECM_ALPINE_UPGRADE_NONCE=${{ github.sha }}\n", 1
+        )
+    elif mutation == "run-id-only":
+        section = section.replace(
+            ECM_NONCE_LINE, "            ECM_ALPINE_UPGRADE_NONCE=${{ github.run_id }}\n", 1
+        )
+    elif mutation == "commented":
+        section = section.replace(
+            ECM_NONCE_LINE, "            # " + ECM_NONCE_LINE.lstrip(), 1
+        )
+    elif mutation == "overridden":
+        # build-args is a multi-line list; a later duplicate wins.
+        section = section.replace(
+            ECM_NONCE_LINE, ECM_NONCE_LINE + "            ECM_ALPINE_UPGRADE_NONCE=\n", 1
+        )
+    elif mutation == "outside-build-args":
+        section = section.replace(ECM_NONCE_LINE, "", 1).replace(
+            "          platforms: linux/",
+            "          ECM_ALPINE_UPGRADE_NONCE: ${{ github.run_id }}-${{ github.run_attempt }}\n"
+            "          platforms: linux/",
+            1,
+        )
+    elif mutation == "run-step-build":
+        section = section.replace(
+            "      - name: Capture non-empty OCI manifest digest\n",
+            "      - name: Rebuild\n"
+            "        run: docker buildx build --output type=oci,dest=/tmp/x.tar .\n"
+            "      - name: Capture non-empty OCI manifest digest\n",
+            1,
+        )
+    elif mutation == "second-build":
+        step_start = section.index("      - name: Build immutable ECM")
+        step_end = section.index("      - name: Capture non-empty OCI manifest digest")
+        second = section[step_start:step_end].replace(ECM_NONCE_LINE, "", 1)
+        section = section[:step_end] + second + section[step_end:]
+    else:
+        raise AssertionError(mutation)
+    mutated = contents[:start] + section + contents[end:]
+    assert mutated != contents
+    return mutated
+
+
+@pytest.mark.parametrize("job", ECM_BUILD_JOBS)
+@pytest.mark.parametrize(
+    "mutation",
+    [
+        "dropped",
+        "constant",
+        "per-commit",
+        "run-id-only",
+        "commented",
+        "overridden",
+        "outside-build-args",
+        "run-step-build",
+        "second-build",
+    ],
+)
+def test_policy_rejects_an_ecm_build_that_can_reuse_a_stale_upgrade(tmp_path, job, mutation):
+    gate = _load_gate()
+    _copy_policy_files(gate, tmp_path)
+    workflow = tmp_path / ".github/workflows/build.yml"
+    contents = workflow.read_text(encoding="utf-8")
+    assert _ecm_freshness_failures(gate, tmp_path, job) == []
+    workflow.write_text(_mutate_ecm_build(contents, job, mutation), encoding="utf-8")
+
+    assert _ecm_freshness_failures(gate, tmp_path, job), gate.check_repository(tmp_path)
+
+
+def test_policy_rejects_a_missing_ecm_image_build_job(tmp_path):
+    gate = _load_gate()
+    _copy_policy_files(gate, tmp_path)
+    workflow = tmp_path / ".github/workflows/build.yml"
+    contents = workflow.read_text(encoding="utf-8")
+    workflow.write_text(
+        contents.replace("\n  build-arm64:\n", "\n  build-arm64-renamed:\n", 1),
+        encoding="utf-8",
+    )
+
+    assert _ecm_freshness_failures(gate, tmp_path, "build-arm64")
+
+
+def _runtime_base_freshness_failures(gate, root: Path) -> list[str]:
+    return [
+        failure
+        for failure in gate.check_repository(root)
+        if "runtime-base must declare ARG ECM_ALPINE_UPGRADE_NONCE" in failure
+    ]
+
+
+@pytest.mark.parametrize(
+    "mutation",
+    [
+        "arg-dropped",
+        "arg-after-upgrade",
+        "arg-in-other-stage",
+        "read-in-other-stage-only",
+        "not-referenced",
+        "arg-defaulted",
+    ],
+)
+def test_policy_rejects_a_runtime_base_upgrade_without_the_nonce(tmp_path, mutation):
+    gate = _load_gate()
+    _copy_policy_files(gate, tmp_path)
+    dockerfile = tmp_path / "Dockerfile"
+    contents = dockerfile.read_text(encoding="utf-8")
+    assert _runtime_base_freshness_failures(gate, tmp_path) == []
+    assert contents.count(ECM_NONCE_ARG) == 1
+    assert contents.count(ECM_NONCE_ECHO) == 1
+    if mutation == "arg-dropped":
+        mutated = contents.replace(ECM_NONCE_ARG, "", 1)
+    elif mutation == "arg-after-upgrade":
+        mutated = contents.replace(ECM_NONCE_ARG, "", 1).replace(
+            "RUN --network=none --mount=type=bind,source=scripts,target=/build-scripts \\\n"
+            "    --mount=type=bind,from=native-packages,target=/native-packages \\\n"
+            '    case "$(uname -m)" in',
+            ECM_NONCE_ARG
+            + "RUN --network=none --mount=type=bind,source=scripts,target=/build-scripts \\\n"
+            "    --mount=type=bind,from=native-packages,target=/native-packages \\\n"
+            '    case "$(uname -m)" in',
+            1,
+        )
+    elif mutation == "arg-in-other-stage":
+        mutated = contents.replace(ECM_NONCE_ARG, "", 1).replace(
+            "AS python-builder\n", "AS python-builder\n" + ECM_NONCE_ARG, 1
+        )
+    elif mutation == "read-in-other-stage-only":
+        # Another stage's upgrade reads the nonce; runtime-base's does not.
+        builder_upgrade = (
+            "AS python-builder\n"
+            "COPY scripts/alpine_repository_policy.py /proof/source/scripts/alpine_repository_policy.py\n"
+            "RUN python /proof/source/scripts/alpine_repository_policy.py \\\n"
+        )
+        assert contents.count(builder_upgrade) == 1
+        mutated = (
+            contents.replace(ECM_NONCE_ARG, "", 1)
+            .replace(ECM_NONCE_ECHO, "    ", 1)
+            .replace(
+                builder_upgrade,
+                "AS python-builder\n"
+                + ECM_NONCE_ARG
+                + "COPY scripts/alpine_repository_policy.py /proof/source/scripts/alpine_repository_policy.py\n"
+                "RUN echo ${ECM_ALPINE_UPGRADE_NONCE} && python /proof/source/scripts/alpine_repository_policy.py \\\n",
+                1,
+            )
+        )
+    elif mutation == "not-referenced":
+        mutated = contents.replace(ECM_NONCE_ECHO, "    ", 1)
+    elif mutation == "arg-defaulted":
+        # The reviewed form has no default; any other form is a recipe change.
+        mutated = contents.replace(
+            ECM_NONCE_ARG, "ARG ECM_ALPINE_UPGRADE_NONCE=static\n", 1
+        )
+    else:
+        raise AssertionError(mutation)
+    assert mutated != contents
+    dockerfile.write_text(mutated, encoding="utf-8")
+
+    assert _runtime_base_freshness_failures(gate, tmp_path), gate.check_repository(tmp_path)
+
+
 def test_policy_rejects_a_different_digest_pinned_mcp_base(tmp_path):
     gate = _load_gate()
     _copy_policy_files(gate, tmp_path)

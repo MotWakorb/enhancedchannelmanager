@@ -469,6 +469,16 @@ jobs:
   # The cache is acceleration only: it never changes the archive, its digest,
   # or what is scanned and attested. backend/tests/unit/test_build_cache_policy.py
   # pins this policy.
+  # The runtime-base `apk upgrade` layer is never reused (bead
+  # enhancedchannelmanager-wf6dq.24). BuildKit keys it on the base digest, the
+  # RUN text and its mounts, never on the Alpine package index, so a cached
+  # layer would silently skip Alpine security fixes. ECM_ALPINE_UPGRADE_NONCE
+  # is unique to each run attempt, so the upgrade and every layer built on it
+  # (the source builders and the final stage) run fresh on every build. With
+  # mode=min the builder stages were never cached, so in practice each build
+  # now runs in full, as every release build already did: each release
+  # changes scripts/, which is mounted into the upgrade step.
+  # scripts/check_mcp_supply_chain.py enforces this.
 
   # Each architecture is built once into an OCI archive. Verification jobs
   # consume that exact archive; publication later promotes it without rebuilding.
@@ -503,6 +513,7 @@ jobs:
             GIT_COMMIT=${{ github.sha }}
             ECM_VERSION=${{ steps.version.outputs.version }}
             RELEASE_CHANNEL=${{ steps.version.outputs.channel }}
+            ECM_ALPINE_UPGRADE_NONCE=${{ github.run_id }}-${{ github.run_attempt }}
           cache-from: type=gha,scope=amd64
           cache-to: ${{ github.event_name == 'push' && github.ref == 'refs/heads/dev' && 'type=gha,mode=min,scope=amd64,ignore-error=true' || '' }}
       - name: Capture non-empty OCI manifest digest
@@ -546,6 +557,7 @@ jobs:
             GIT_COMMIT=${{ github.sha }}
             ECM_VERSION=${{ steps.version.outputs.version }}
             RELEASE_CHANNEL=${{ steps.version.outputs.channel }}
+            ECM_ALPINE_UPGRADE_NONCE=${{ github.run_id }}-${{ github.run_attempt }}
           cache-from: type=gha,scope=arm64
           cache-to: ${{ github.event_name == 'push' && github.ref == 'refs/heads/dev' && 'type=gha,mode=min,scope=arm64,ignore-error=true' || '' }}
       - name: Capture non-empty OCI manifest digest
