@@ -76,7 +76,7 @@ from datetime import datetime, timedelta
 from typing import Callable, Dict, NamedTuple
 
 import pytest
-from fastapi.routing import APIRoute
+from route_resolution import iter_api_routes
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from config import DispatcharrSettings
@@ -347,8 +347,8 @@ def test_every_tls_route_has_a_recorded_verdict():
 
     live = {
         (method, route.path)
-        for route in app.routes
-        if isinstance(route, APIRoute) and route.path.startswith("/api/tls")
+        for route in iter_api_routes(app.routes)
+        if route.path.startswith("/api/tls")
         for method in route.methods - {"HEAD", "OPTIONS"}
     }
     assert live == {(r.method, r.path) for r in TLS_ROUTES}
