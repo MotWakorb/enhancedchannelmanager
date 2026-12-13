@@ -62,6 +62,17 @@ If no local backup exists, check your configured cloud destinations (S3 bucket, 
 
 ### Step 2: Verify the artifact integrity
 
+Only backups made by the DBAS backup task (`dbas_backup`, the scheduled or manual
+task run) have a checksum file. It is `<artifact>.sha256` next to the ZIP. A backup
+saved with `POST /api/backup/save` writes the ZIP alone, so it has no `.sha256`.
+List what is there first:
+
+```bash
+docker exec ecm-ecm-1 sh -c 'ls -l /config/backups/ecm-backup-*'
+```
+
+**If the ZIP has a `.sha256` file**, check it:
+
 ```bash
 docker exec -w /config/backups ecm-ecm-1 \
   sha256sum -c ecm-backup-YYYY-MM-DD_HHMMSS.zip.sha256
@@ -69,7 +80,24 @@ docker exec -w /config/backups ecm-ecm-1 \
 
 Expected output: `ecm-backup-YYYY-MM-DD_HHMMSS.zip: OK`
 
-If the sidecar is absent or the hash does not match, the artifact is corrupted. Use an earlier backup.
+If the hash does not match, the artifact is corrupted. Use an earlier backup.
+
+**If the ZIP has no `.sha256` file**, that is not corruption: it is a backup that was
+never given one. Do not discard it for that reason. There is no stored hash to compare
+against, so you cannot prove it is unchanged since it was written. Instead:
+
+- Record its hash now, so a later copy can be compared against it:
+  `docker exec -w /config/backups ecm-ecm-1 sha256sum ecm-backup-YYYY-MM-DD_HHMMSS.zip`
+- Test the archive:
+  `docker exec -w /config/backups ecm-ecm-1 python3 -m zipfile -t ecm-backup-YYYY-MM-DD_HHMMSS.zip`
+  The command exits 0 whether or not it found a problem, so read the output, not the
+  exit code. A sound archive prints only `Done testing`. An archive with a damaged member
+  prints a line starting `The following enclosed file is corrupted:` and then still prints
+  `Done testing`. A truncated or non-ZIP file instead stops with a `BadZipFile` error.
+- Use the DBAS restore's own checks in Phase 2 and Phase 3. The restore task validates the
+  artifact's manifest, schema version and member integrity before it decodes or writes
+  anything, and Preview (the default) is a dry run that writes nothing. This is a check at
+  restore time, not a substitute for a stored hash.
 
 ### Step 3: Check ECM is running and can reach Dispatcharr
 
@@ -175,8 +203,13 @@ curl -s -X POST http://localhost:6100/api/backup/save \
     ```bash
     docker logs --since 30m ecm-ecm-1 2>&1 | grep BACKUP
     docker exec ecm-ecm-1 sh -c 'ls -l /config/journal.db && df -h /config'
-    docker exec ecm-ecm-1 python -c "import sqlite3; sqlite3.connect('/config/journal.db').execute('PRAGMA integrity_check').fetchall()"
+    docker exec ecm-ecm-1 python -c "import sqlite3; print(sqlite3.connect('/config/journal.db').execute('PRAGMA integrity_check').fetchall())"
     ```
+
+    The last command prints the check result. `[('ok',)]` means the database is sound. Any
+    other output (a list of problems, or a `DatabaseError` such as `file is not a database`)
+    means it is damaged. The image has no `sqlite3` command-line tool, which is why this runs
+    through Python.
 
     If the database is damaged, skip the pre-restore snapshot and proceed. You are about to
     replace that state anyway, and a failed snapshot must not stall the recovery. Record that you
@@ -355,17 +388,20 @@ printf 'header = "Authorization: Bearer %s"\n' "$DISPATCHARR_TOKEN" | \
 
 !!! warning "Check the status code and the re-GET, not the content type"
     Dispatcharr serves its web UI from the same origin, so a **mistyped API path
-    returns `200` with an HTML page** instead of `404`. `/api/channel-groups/` is
-    one such path: it looks like it worked and deletes nothing. The channel-group
-    route is `/api/channels/groups/`, which is what ECM itself calls.
+    does not answer with a clean `404`**, and it deletes nothing. What it answers
+    depends on the method: a `GET` on an unknown `/api` path returns `200` with an
+    HTML page, and a `DELETE` on `/api/channel-groups/` was seen to return `403`
+    with an HTML body (a 2026-12 throwaway-stack exercise). Either way the HTML is
+    not Dispatcharr's JSON API talking. The channel-group route is
+    `/api/channels/groups/`, which is what ECM itself calls.
 
     A content-type check does not separate success from failure here. Dispatcharr
     is a Django REST Framework app: a wrong ID (404) and an expired or wrong token
     (401/403) both answer `application/json` while deleting nothing, and a
     *successful* `DELETE` answers **204 with no body and no content type at all**.
     So read `%{http_code}`: `204` (or `200`) is the delete, `401`/`403` is your
-    token, `404` is the wrong ID or the wrong path, and anything `text/html`-ish
-    with `200` is the SPA fallback.
+    token (a `403` with an HTML body is the mistyped path, not a permissions answer), `404` is the wrong ID or the wrong path, and anything `text/html`-ish
+    is the web UI answering, not the API.
 
     The re-`GET` is the part that actually proves absence. `404` on the re-`GET`
     is the only evidence the entity is gone.
