@@ -1,0 +1,75 @@
+{
+  "schema_version": 1,
+  "distroversion": "v3.24",
+  "records": [
+    {
+      "source": "sqlite",
+      "repository": "main",
+      "advisories": [
+        "CVE-2026-119371",
+        "CVE-2026-119372",
+        "CVE-2026-119373",
+        "CVE-2026-119374",
+        "CVE-2026-119375",
+        "CVE-2026-119376",
+        "CVE-2026-119377",
+        "CVE-2026-119378",
+        "CVE-2026-119379",
+        "CVE-2026-119591"
+      ],
+      "tracking": "enhancedchannelmanager-4izbc.1",
+      "acknowledged_fixed_version": "3.54.1-r0",
+      "note": "Alpine shipped the fix on 2026-12-08; 4izbc.1 proves it in both images on both architectures."
+    },
+    {
+      "source": "sqlite",
+      "repository": "main",
+      "advisories": ["CVE-2026-119586"],
+      "tracking": "enhancedchannelmanager-4izbc",
+      "note": "The sqlite CLI, which neither image ships."
+    },
+    {
+      "source": "coreutils",
+      "repository": "main",
+      "advisories": ["CVE-2026-56391", "CVE-2026-56392"],
+      "tracking": "enhancedchannelmanager-4izbc.2"
+    },
+    {
+      "source": "coreutils",
+      "repository": "main",
+      "advisories": ["CVE-2016-2781"],
+      "tracking": "enhancedchannelmanager-4izbc",
+      "note": "chroot --userspec with a shared terminal; operational mitigation."
+    },
+    {
+      "source": "glib",
+      "repository": "main",
+      "advisories": ["CVE-2026-58016"],
+      "tracking": "enhancedchannelmanager-4izbc.3"
+    },
+    {
+      "source": "tar",
+      "repository": "main",
+      "advisories": ["CVE-2025-45582", "CVE-2026-18477", "CVE-2026-18508"],
+      "tracking": "enhancedchannelmanager-4yxbm"
+    },
+    {
+      "source": "cairo",
+      "repository": "main",
+      "advisories": ["CVE-2025-50422"],
+      "tracking": "enhancedchannelmanager-eeh2i"
+    },
+    {
+      "source": "busybox",
+      "repository": "main",
+      "advisories": ["CVE-2025-60876"],
+      "tracking": "enhancedchannelmanager-yoq8i"
+    },
+    {
+      "source": "libxml2",
+      "repository": "main",
+      "advisories": ["CVE-2025-8732"],
+      "tracking": "docs/design/stable-alpine-advisory-feasibility.md (from closed bead enhancedchannelmanager-m8m42)"
+    }
+  ]
+}
