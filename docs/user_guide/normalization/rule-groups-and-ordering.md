@@ -24,6 +24,8 @@ Groups you create can be renamed, reordered, deleted and have rules added,
 edited and removed. Groups marked **Built-in** can be enabled, disabled and
 reordered, and you can add your own rules to them, but their own rules and
 the group itself cannot be edited or deleted.
+The groups ECM seeds on a fresh install are not **Built-in**: they are
+editable and deletable, and they start switched off.
 
 ## How ordering is set
 
@@ -45,7 +47,8 @@ a **Built-in** group cannot be dragged at all.
 The output of one rule is the input to the next. This is the single most
 important thing to understand about the rule set, and it is easy to verify:
 paste `US: ESPN HD` into **Test Rules** and press **Run Test**. With the
-default groups enabled you get `ESPN`, and the trace lines under the result
+Strip Country Prefixes and Strip Quality Suffixes groups enabled (a fresh
+install starts with every group off) you get `ESPN`, and the trace lines under the result
 show two rules firing in sequence, the second one operating on the output
 of the first.
 
