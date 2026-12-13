@@ -296,7 +296,7 @@ CASES = (
             "credentials": {
                 "access_key_id": S3_KEY_PLACEHOLDER,
                 "secret_access_key": S3_SECRET_PLACEHOLDER,
-                "bucket": "gate-probe",
+                "bucket_name": "gate-probe",
             },
         }},
     ),

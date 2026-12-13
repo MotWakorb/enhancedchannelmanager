@@ -259,7 +259,11 @@ def _crud_calls():
     return [
         ("cloud create", "routers.cloud_targets.get_session", lambda: cloud_targets.create_cloud_target(
             cloud_targets.CloudTargetCreateRequest(
-                name="f21", provider_type="s3", credentials={"bucket": "b"}),
+                name="f21", provider_type="s3",
+                # A complete S3 set (bead …-ybr3u refuses an incomplete one
+                # before the session is reached).
+                credentials={"bucket_name": "b", "access_key_id": "<synthetic-key>",
+                             "secret_access_key": "<synthetic-secret>"}),
             _admin=None),
          "Failed to create cloud target"),
         ("cloud update", "routers.cloud_targets.get_session", lambda: cloud_targets.update_cloud_target(

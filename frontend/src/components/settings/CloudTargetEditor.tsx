@@ -44,7 +44,9 @@ const PROVIDER_FIELDS: Record<string, CredentialField[]> = {
   ],
   gdrive: [
     { key: 'service_account_json', label: 'Service Account JSON', type: 'textarea', required: true },
-    { key: 'folder_id', label: 'Folder ID', type: 'text', placeholder: 'Google Drive folder ID' },
+    // Required: `GDriveAdapter` reads `credentials["folder_id"]` and fails
+    // without it, and the backend now refuses a set that lacks it.
+    { key: 'folder_id', label: 'Folder ID', type: 'text', placeholder: 'Google Drive folder ID', required: true },
   ],
   webdav: [
     { key: 'base_url', label: 'WebDAV URL', type: 'text', placeholder: 'https://nas.example.com/remote.php/dav/files/admin', required: true },
@@ -80,12 +82,17 @@ export function CloudTargetEditor({ target, onClose, onSaved }: CloudTargetEdito
   // surfaced for WebDAV (the self-signed-NAS case); the API rejects
   // credentials.insecure so this flag is the single policy source.
   const [insecure, setInsecure] = useState(target?.insecure ?? false);
+  // The operator's explicit "yes, clear those stored optional values" for a
+  // replacement set that leaves them out (bead …-ybr3u).
+  const [confirmClear, setConfirmClear] = useState(false);
 
   const isEditing = !!target;
   const fields = PROVIDER_FIELDS[providerType] || [];
 
   const updateCred = (key: string, value: string) => {
     setCredentials(prev => ({ ...prev, [key]: value }));
+    // A confirmation covers the set it was given for, not a later one.
+    setConfirmClear(false);
   };
 
   /**
@@ -145,6 +152,45 @@ export function CloudTargetEditor({ target, onClose, onSaved }: CloudTargetEdito
     return fields.filter(f => f.required && !creds[f.key]);
   };
 
+  /**
+   * Stored OPTIONAL values a replacement set would clear (bead …-ybr3u).
+   *
+   * The required check above does not look at optional keys, and the route
+   * replaces the whole set, so typing a new WebDAV URL alone used to clear
+   * the stored username and password, and retyping the S3 keys cleared a
+   * stored region and endpoint, with nothing but the static hint to say so.
+   * Clearing is legitimate (moving WebDAV to anonymous), so it is not
+   * forbidden; it has to be confirmed. An optional box with no stored value
+   * is not listed: nothing becomes mandatory.
+   */
+  const storedOptionalsCleared = (creds: Record<string, string>): CredentialField[] => {
+    if (!isEditing || Object.keys(creds).length === 0) return [];
+    return fields.filter(f => !f.required && !creds[f.key] && hasStoredCred(f.key));
+  };
+
+  const refuseUnconfirmedClear = (cleared: CredentialField[]) => {
+    notifications.error(
+      `${cleared.map(f => f.label).join(', ')} currently hold stored values that ` +
+        'this new credential set would clear. Retype them to keep them, or tick ' +
+        '"Clear the stored values I left blank" to clear them.',
+    );
+  };
+
+  /** Refuses, with the reason, an edited set that may not be tested or saved; true when refused. */
+  const refuseEditedSet = (creds: Record<string, string>): boolean => {
+    const missing = missingRequiredCreds(creds);
+    if (missing.length > 0) {
+      refusePartialCredentials(missing);
+      return true;
+    }
+    const cleared = storedOptionalsCleared(creds);
+    if (cleared.length > 0 && !confirmClear) {
+      refuseUnconfirmedClear(cleared);
+      return true;
+    }
+    return false;
+  };
+
   const refusePartialCredentials = (missing: CredentialField[]) => {
     notifications.error(
       `Enter every required credential in full: ${missing.map(f => f.label).join(', ')}. ` +
@@ -168,12 +214,10 @@ export function CloudTargetEditor({ target, onClose, onSaved }: CloudTargetEdito
     // pass while telling the operator nothing about what they just typed.
     // The CREATE path keeps its field-by-field "test as you go" affordance —
     // there is no stored set there to misrepresent.
-    if (isEditing) {
-      const missing = missingRequiredCreds(creds);
-      if (missing.length > 0) {
-        refusePartialCredentials(missing);
-        return;
-      }
+    // The same holds for a set that would clear stored optional values
+    // without the operator's confirmation: it is not what would be saved.
+    if (isEditing && refuseEditedSet(creds)) {
+      return;
     }
 
     setTesting(true);
@@ -213,12 +257,8 @@ export function CloudTargetEditor({ target, onClose, onSaved }: CloudTargetEdito
         notifications.error(`Required: ${missingRequired.map(f => f.label).join(', ')}`);
         return;
       }
-    } else {
-      const missing = missingRequiredCreds(creds);
-      if (missing.length > 0) {
-        refusePartialCredentials(missing);
-        return;
-      }
+    } else if (refuseEditedSet(creds)) {
+      return;
     }
 
     setSaving(true);
@@ -252,6 +292,7 @@ export function CloudTargetEditor({ target, onClose, onSaved }: CloudTargetEdito
   };
 
   const busy = saving || testing;
+  const pendingClear = storedOptionalsCleared(buildCredentials());
   const closeEditor = () => { if (!busy) onClose(); };
 
   return (
@@ -294,7 +335,8 @@ export function CloudTargetEditor({ target, onClose, onSaved }: CloudTargetEdito
                   Stored credentials cannot be read back. Leave every box blank to
                   keep them unchanged — entering any value <strong>replaces the
                   whole set</strong>, so retype every field this target needs.
-                  Anything left blank is cleared.
+                  A box left blank is cleared, and clearing a stored value has to
+                  be confirmed.
                 </p>
               )}
               {fields.map(field => (
@@ -321,6 +363,17 @@ export function CloudTargetEditor({ target, onClose, onSaved }: CloudTargetEdito
                   )}
                 </div>
               ))}
+              {pendingClear.length > 0 && (
+                <label className="modal-checkbox-label">
+                  <input
+                    type="checkbox"
+                    data-testid="cloud-target-confirm-clear"
+                    checked={confirmClear}
+                    onChange={e => setConfirmClear(e.target.checked)}
+                  />
+                  Clear the stored values I left blank: {pendingClear.map(f => f.label).join(', ')}
+                </label>
+              )}
             </div>
 
             {providerType === 'webdav' && (
