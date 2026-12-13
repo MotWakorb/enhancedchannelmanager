@@ -183,6 +183,7 @@ nav:
   - Troubleshooting:
       - user_guide/troubleshooting/index.md
       - Common Issues: user_guide/troubleshooting/common-issues.md
+      - The Container Won't Start: user_guide/troubleshooting/container-wont-start.md
       - Read the Logs: user_guide/troubleshooting/read-the-logs.md
       - UI Banners and Warnings: user_guide/troubleshooting/ui-banners-and-warnings.md
       - Gather Support Information: user_guide/troubleshooting/gather-support-information.md

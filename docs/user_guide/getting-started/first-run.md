@@ -90,8 +90,7 @@ lines.
 **Result:** the container logs "All preflight checks passed!" and starts
 listening. If a check fails instead (not just the config-persistence
 warning, but an actual `✗` line), the container exits and does not start; see
-[Troubleshooting](../troubleshooting/index.md) once the dedicated
-container-won't-start article is published.
+[The Container Won't Start](../troubleshooting/container-wont-start.md).
 
 ### Create the admin account
 
