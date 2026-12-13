@@ -1104,7 +1104,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "600784a0a28e647bb245ec19c3dd75053e005511a34417fe744c1b557255881e",
+      "sha256": "401dd4fb64458d60a5a9ab854ecc06ad74a94b0db478ece054d6f8ade8606ba8",
       "type": "file"
     },
     {
@@ -1266,7 +1266,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "969588cf6572bc88990a511d791c45643a40762dbb51fcd8b03baea27166f8c6",
+      "sha256": "fd3048d0c2e471fc1209ceb8bab394535790090fd7852d167b10100a6d8c6c29",
       "type": "file"
     },
     {
@@ -1986,7 +1986,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "7e395d8ea906b876b155a33fda9bf07335f2e9c1a27472d49baf9d460625321d",
+      "sha256": "f596544dcc3e868226c925c2178ae91f67a3ad36ddf0ccbacdf3185da66fdac7",
       "type": "file"
     },
     {
@@ -3131,8 +3131,14 @@
     },
     {
       "executable": false,
+      "path": "frontend/src/components/NumberingConflictDialog.test.tsx",
+      "sha256": "d2f39141f152eaaf0f4464156ee58398dee10cde6393c938df6b761be4448e46",
+      "type": "file"
+    },
+    {
+      "executable": false,
       "path": "frontend/src/components/NumberingConflictDialog.tsx",
-      "sha256": "fbed38f392e6c00b20fc0331d5dc0e1d88f3e13b9789a57932bad2cc3126ab1d",
+      "sha256": "949b06d2e9593c0c7fb916b59aecbd412091dcf127f4b14aac874ba66ffcc245",
       "type": "file"
     },
     {
@@ -10981,5 +10987,23 @@
     "previous_manifest_sha256": "e968e36b24fa4fc22f19f4b2335139e053c2114ddd82977c9821988fd4de7811",
     "scope": "A Build or Tests run that fails on its first attempt is rerun once, automatically, when every failed job's log matches an allow-list of real transient signatures and carries no test, coverage or hash-mismatch marker (scripts/ci_transient_rerun.py, .github/workflows/ci-transient-rerun.yml, and a new advisory last job in build.yml and test.yml). CI-only: only the version touchpoints change in the inventoried application source. No files are added or removed. Changed files are listed explicitly; scripts, .github, docs, backend/tests and the changelog are not inventoried.",
     "version": "0.18.2-0214"
+  },
+  "numbering_answer_kept_update": {
+    "added_files": [
+      "frontend/src/components/NumberingConflictDialog.test.tsx"
+    ],
+    "base_commit": "1acf45bea67833a489eb5240b4249519dd3f15bb",
+    "beads": [
+      "enhancedchannelmanager-h2b95"
+    ],
+    "changed_files": {
+      "backend/main.py": "600784a0a28e647bb245ec19c3dd75053e005511a34417fe744c1b557255881e",
+      "backend/routers/backup.py": "969588cf6572bc88990a511d791c45643a40762dbb51fcd8b03baea27166f8c6",
+      "frontend/package.json": "7e395d8ea906b876b155a33fda9bf07335f2e9c1a27472d49baf9d460625321d",
+      "frontend/src/components/NumberingConflictDialog.tsx": "fbed38f392e6c00b20fc0331d5dc0e1d88f3e13b9789a57932bad2cc3126ab1d"
+    },
+    "previous_manifest_sha256": "2ce849fd4e7e43e6df359d476545ddf5b53f1e48853790df52dd84d1f07eef8f",
+    "scope": "The Channel Numbers Changed While You Were Editing dialog (frontend/src/components/NumberingConflictDialog.tsx) no longer clears an answer given as it opens. Its answers used to be reset by a useEffect keyed on the conflict signature, which runs after the dialog is on screen, so an answer given before that effect ran was wiped. Answers are now stored with the signature they were given against and count only while it matches, with no reset effect. Inventoried source changes are frontend/src/components/NumberingConflictDialog.tsx and the version touchpoints; one file is added, frontend/src/components/NumberingConflictDialog.test.tsx. No files are removed. Changed files are listed explicitly; backend/tests, docs, scripts and the changelog are not inventoried.",
+    "version": "0.18.2-0215"
   }
 }

@@ -108,7 +108,7 @@ def test_real_recorded_application_map_retains_date_and_container_adaptations(
     manifest = verifier.load_manifest(
         ROOT / "docker/alpine-native/application-source.json"
     )
-    assert len(manifest["files"]) == 1217
+    assert len(manifest["files"]) == 1218
     assert (
         manifest["baseline_application_commit"]
         == "06cc4bf5a1b9eb1f6ef29f617513d237cda2f531"
@@ -505,10 +505,64 @@ M3U_REQUEST_VALIDATION_NAMES_CHANGED_FILES = frozenset(
 )
 
 
+NUMBERING_ANSWER_KEPT_CHANGED_FILES = frozenset(
+    {
+        *VERSION_TOUCHPOINTS,
+        "frontend/src/components/NumberingConflictDialog.tsx",
+    }
+)
+
+NUMBERING_ANSWER_KEPT_ADDED_FILES = frozenset(
+    {"frontend/src/components/NumberingConflictDialog.test.tsx"}
+)
+
+
+def _before_numbering_answer_kept(manifest):
+    key = "numbering_answer_kept_update"
+    update = manifest[key]
+    assert update["base_commit"] == "1acf45bea67833a489eb5240b4249519dd3f15bb"
+    assert update["beads"] == ["enhancedchannelmanager-h2b95"]
+    assert update["version"] == "0.18.2-0215"
+    assert update["previous_manifest_sha256"] == (
+        "2ce849fd4e7e43e6df359d476545ddf5b53f1e48853790df52dd84d1f07eef8f"
+    )
+    assert set(update["added_files"]) == NUMBERING_ANSWER_KEPT_ADDED_FILES
+    assert set(update["changed_files"]) == NUMBERING_ANSWER_KEPT_CHANGED_FILES
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        if row["path"] in update["added_files"]:
+            continue
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1217
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_numbering_answer_kept_update_preserves_exact_prior_manifest(verifier):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_numbering_answer_kept(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert (
+        result["numbering_answer_kept_update"]
+        == manifest["numbering_answer_kept_update"]
+    )
+
+
 CI_TRANSIENT_RERUN_CHANGED_FILES = frozenset(VERSION_TOUCHPOINTS)
 
 
 def _before_ci_transient_rerun(manifest):
+    manifest = _before_numbering_answer_kept(manifest)
     key = "ci_transient_rerun_update"
     update = manifest[key]
     assert update["base_commit"] == "bae8c48d2a1c4b4aa69b05bd47b5e39f1605f594"
