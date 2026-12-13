@@ -1,7 +1,5 @@
 # Settings
 
-> **Status:** Navigation rewritten 2026-07. Settings is now drill-in navigation with six grouped destinations, replacing a flat list of 18 (now 17; Lookup Tables was retired the same week; see [Where did Lookup Tables go?](#where-did-lookup-tables-go) below). This section documents the shipped navigation and the destinations in scoped batches; see the [Articles](#articles) table for what has shipped.
-
 Settings is where an operator configures everything that isn't a day-to-day
 channel-management task: the Dispatcharr connection, how channels get
 created and cleaned up, where notifications go, recurring maintenance, and
@@ -117,6 +115,6 @@ rather than duplicating it.
 
 ## Going deeper
 
-- [`docs/design/settings-information-architecture.md`](https://github.com/MotWakorb/enhancedchannelmanager/blob/dev/docs/design/settings-information-architecture.md) (on the `dev` branch; not yet on `main`): the UX proposal and PO decisions (D1–D5) behind the current grouping. Preserved as historical analysis, not updated for shipped state.
+- [`docs/design/settings-information-architecture.md`](https://github.com/MotWakorb/enhancedchannelmanager/blob/main/docs/design/settings-information-architecture.md): the UX proposal and PO decisions (D1–D5) behind the current grouping. Preserved as historical analysis, not updated for shipped state.
 - [`docs/architecture.md`](https://github.com/MotWakorb/enhancedchannelmanager/blob/main/docs/architecture.md): system overview, for how Settings values flow into the rest of ECM.
 - [`docs/api.md`](https://github.com/MotWakorb/enhancedchannelmanager/blob/main/docs/api.md): HTTP API reference, if you want to read or write settings programmatically instead of through the UI.

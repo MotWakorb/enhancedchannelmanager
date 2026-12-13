@@ -363,4 +363,4 @@ Priority health bucket to reverse the result.
 - [Stream deduplication](../channels-streams/stream-dedup.md): the merge workflow these thresholds feed into.
 - [Channel Pipeline](../channel-pipeline/index.md): rule-based automation that runs ahead of these defaults.
 - [`docs/api.md` Smart Sort settings](https://github.com/MotWakorb/enhancedchannelmanager/blob/main/docs/api.md#smart-sort-settings): API reference for reading or writing these settings programmatically.
-- [v0.18.2 Smart Sort release evidence](https://github.com/MotWakorb/enhancedchannelmanager/blob/main/docs/validation/smart-sort-v0.18.2-readiness.md): automated consumer and release-gate evidence for the tested candidate.
+- [v0.18.2 Smart Sort release evidence](https://github.com/MotWakorb/enhancedchannelmanager/blob/dev/docs/validation/smart-sort-v0.18.2-readiness.md): automated consumer and release-gate evidence for the tested candidate.
