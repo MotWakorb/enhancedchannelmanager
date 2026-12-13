@@ -51,9 +51,9 @@ credential on its own.
 
 | ID | Kind | Severity | Blobs |
 |-|-|-|-|
-| F1 | Dispatcharr connection card or modal showing the real Dispatcharr server URL (an RFC 1918 address and port) and the real Dispatcharr login username, which is also a personal handle. Password masked. | Low | 3 tip, 4 history |
-| F2 | M3U Manager table showing real provider playlist URLs: a LAN HDHomeRun address, the domain of a real Xtream Codes provider, and a real provider's M3U URL whose path begins with a numeric per-subscriber segment (first 7 digits visible, rest truncated by the UI). | Low | 1 tip, 1 history |
-| F3 | EPG Manager table showing two RFC 1918 address:port pairs for self-hosted services (Teamarr and an ECM instance). | Low | 1 tip, 1 history |
+| F1 | Dispatcharr connection card or modal showing the real Dispatcharr server URL (an RFC 1918 address and port) and the real Dispatcharr login username, which is also a personal handle. Password masked. | Low | 3 at the tip until redacted, 4 history |
+| F2 | M3U Manager table showing real provider playlist URLs: a LAN HDHomeRun address, the domain of a real Xtream Codes provider, and a real provider's M3U URL whose path begins with a numeric per-subscriber segment (first 7 digits visible, rest truncated by the UI). | Low | 1 at the tip until redacted, 1 history |
+| F3 | EPG Manager table showing two RFC 1918 address:port pairs for self-hosted services (Teamarr and an ECM instance). | Low | 1 at the tip until redacted, 1 history |
 
 Severity reasoning: RFC 1918 addresses are not reachable from the internet, a
 username without its password does not authenticate, and the visible prefix of
@@ -61,6 +61,14 @@ the subscriber path segment is not the full identifier. Together they give a
 targeted attacker reconnaissance detail (internal topology, a login name to
 pair with a guessed password, the provider used), not access. History is not
 rewritten (the h9av3 ruling stands), so the history-only copies remain public.
+
+The five tip blobs carrying F1 to F3 (six paths, all Playwright baselines under
+`e2e/snapshots/`) were redacted in place: the URL and username values were
+painted over with the surrounding background colour, and nothing else in the
+image changed. The originals are now history-only rows, and each redacted
+replacement is a `clean` tip row that names the blob it replaced. These
+baselines are not run in CI and were already stale against the current UI, so
+the redaction does not change which visual comparisons pass.
 
 Informational notes, recorded as clean:
 
@@ -211,11 +219,11 @@ only from history.
 | `5603b24ee75c2f20c9b71838fbbea6f9f072b0b8` | tip | `docs/images/user_guide/troubleshooting/4-journal-before-after.png` | clean |  |
 | `c932497c37596bfa94704a1eabca21da695a5a6d` | tip | `e2e/snapshots/css-smoke.spec.ts-snapshots/smoke-channels-dark.png`<br>`e2e/snapshots/css-smoke.spec.ts-snapshots/smoke-channels.png` | clean |  |
 | `d5b537e1aacab6304fec37f4068e0ff6f2702a5c` | tip | `e2e/snapshots/css-smoke.spec.ts-snapshots/smoke-channels-dark.png`<br>`e2e/snapshots/css-smoke.spec.ts-snapshots/smoke-channels.png`<br>`e2e/snapshots/visual-regression.spec.ts-snapshots/channels-tab-dark.png` | clean |  |
-| `1aa1c925d3e18b73d8f3d16f39fd3ebe61c40e3d` | tip | `e2e/snapshots/css-smoke.spec.ts-snapshots/smoke-epg-manager.png` | finding | F3 |
+| `805eec24165c5e7d1b797f69b494eafafe0c6b88` | tip | `e2e/snapshots/css-smoke.spec.ts-snapshots/smoke-epg-manager.png` | clean | redacted replacement for 1aa1c925d3 (F3) |
 | `63c71954eebf8a80aeda6811d52e84659ed01452` | tip | `e2e/snapshots/css-smoke.spec.ts-snapshots/smoke-epg-manager.png`<br>`e2e/snapshots/visual-regression.spec.ts-snapshots/epg-manager-tab.png` | clean |  |
-| `a0e3ece8e000b07b1013e7e032cfe1ebac1ca0df` | tip | `e2e/snapshots/css-smoke.spec.ts-snapshots/smoke-m3u-manager.png` | finding | F2 |
+| `e65706abc345f474ad6a6252241334eab357fdfb` | tip | `e2e/snapshots/css-smoke.spec.ts-snapshots/smoke-m3u-manager.png` | clean | redacted replacement for a0e3ece8e0 (F2) |
 | `a1252548325aa03c2e5289c1d4a1e689e2eac401` | tip | `e2e/snapshots/css-smoke.spec.ts-snapshots/smoke-settings.png` | clean |  |
-| `4ba5b73e4dc6ae2d361f111e45850e6794d15eea` | tip | `e2e/snapshots/css-smoke.spec.ts-snapshots/smoke-settings.png`<br>`e2e/snapshots/visual-regression.spec.ts-snapshots/settings-tab-dark.png` | finding | F1 |
+| `e39b1fc887d401b988ae56ad9fc1f48450f10dda` | tip | `e2e/snapshots/css-smoke.spec.ts-snapshots/smoke-settings.png`<br>`e2e/snapshots/visual-regression.spec.ts-snapshots/settings-tab-dark.png` | clean | redacted replacement for 4ba5b73e4d (F1) |
 | `19c3a8ca96a067e4edc910590b24532c692ef3bc` | tip | `e2e/snapshots/css-smoke.spec.ts-snapshots/smoke-streams-pane.png` | clean |  |
 | `76e44612b79cd168bf3d6229b9d40e810c4d6287` | tip | `e2e/snapshots/modals.spec.ts-snapshots/channelprofileslistmodal.png` | clean |  |
 | `4dd17104aaedd5ef360064b9191e6cf423d8b240` | tip | `e2e/snapshots/modals.spec.ts-snapshots/logomodal-add.png` | clean |  |
@@ -223,7 +231,7 @@ only from history.
 | `c85bbde52adf0c301f7560704a6a2a76939650ff` | tip | `e2e/snapshots/modals.spec.ts-snapshots/m3ufiltersmodal.png` | clean |  |
 | `63274a4bacd6e0ab75e8bf1b34381b1c0eddbfd3` | tip | `e2e/snapshots/modals.spec.ts-snapshots/m3ulinkedaccountsmodal.png` | clean |  |
 | `8457e0238c7b57b7d6cec493f9e8be95b290652a` | tip | `e2e/snapshots/modals.spec.ts-snapshots/printguidemodal.png` | clean |  |
-| `0205998f24b63dfe8cba7224c510ddedb0af52c5` | tip | `e2e/snapshots/modals.spec.ts-snapshots/settingsmodal.png` | finding | F1 |
+| `3121b251975d35348830c8e888f6820f5599a946` | tip | `e2e/snapshots/modals.spec.ts-snapshots/settingsmodal.png` | clean | redacted replacement for 0205998f24 (F1) |
 | `3f2f426181c7446ed629e8f0f35238a6ea05ce41` | tip | `e2e/snapshots/visual-regression.spec.ts-snapshots/button-primary-hover.png` | clean |  |
 | `12bc341cc9ed94f42545b226cb403cf0edac5b17` | tip | `e2e/snapshots/visual-regression.spec.ts-snapshots/channels-pane-header.png` | clean |  |
 | `5712bf9bf8ba00175493615b8cd1bbe253e6a1be` | tip | `e2e/snapshots/visual-regression.spec.ts-snapshots/channels-tab-default.png` | clean |  |
@@ -234,7 +242,7 @@ only from history.
 | `a8c4042fc63946dddcaa7fddffe411ca047739e8` | tip | `e2e/snapshots/visual-regression.spec.ts-snapshots/journal-tab.png` | clean |  |
 | `7771427e46a531f4b8c14ad86fda57c298b8f9a0` | tip | `e2e/snapshots/visual-regression.spec.ts-snapshots/logo-manager-tab.png` | clean |  |
 | `0934512fa091363147cfa2f679082f737031f22a` | tip | `e2e/snapshots/visual-regression.spec.ts-snapshots/m3u-manager-tab.png` | clean |  |
-| `890f87caac9c8367d7ec193185d7bca6ca864ec2` | tip | `e2e/snapshots/visual-regression.spec.ts-snapshots/settings-content.png` | finding | F1 |
+| `737d158dd1386fc25d6634e41743250e932a53cf` | tip | `e2e/snapshots/visual-regression.spec.ts-snapshots/settings-content.png` | clean | redacted replacement for 890f87caac (F1) |
 | `5e84d5f602bf612b94d56e70140e4f34a92745a6` | tip | `e2e/snapshots/visual-regression.spec.ts-snapshots/settings-tab.png` | clean |  |
 | `0fb0dcf45e0e6d3a65ec035bdefbd6f30f4586b3` | tip | `e2e/snapshots/visual-regression.spec.ts-snapshots/stats-tab-loaded.png` | clean |  |
 | `823f9827074e0bdf9ce925120aaafacdd6d0b07d` | tip | `e2e/snapshots/visual-regression.spec.ts-snapshots/stats-tab.png` | clean |  |
@@ -284,24 +292,29 @@ only from history.
 | `d57c40690c2545359390cfb3569e243e0902ab5c` | history | `e2e/snapshots/css-smoke.spec.ts-snapshots/smoke-channels-dark.png`<br>`e2e/snapshots/css-smoke.spec.ts-snapshots/smoke-channels.png` | clean |  |
 | `0cba0f00ff00bfa1e2936357c864b47988f3d0a5` | history | `e2e/snapshots/css-smoke.spec.ts-snapshots/smoke-channels-dark.png`<br>`e2e/snapshots/css-smoke.spec.ts-snapshots/smoke-channels.png`<br>`e2e/snapshots/visual-regression.spec.ts-snapshots/channels-tab-dark.png`<br>`e2e/snapshots/visual-regression.spec.ts-snapshots/channels-tab-default.png` | clean |  |
 | `47229989b25b46cbedc62c87c7a49a8a0556b837` | history | `e2e/snapshots/css-smoke.spec.ts-snapshots/smoke-channels.png` | clean |  |
+| `1aa1c925d3e18b73d8f3d16f39fd3ebe61c40e3d` | history | `e2e/snapshots/css-smoke.spec.ts-snapshots/smoke-epg-manager.png` | finding | F3 |
 | `f101ae85f7215b887014c810556af352ab858a8a` | history | `e2e/snapshots/css-smoke.spec.ts-snapshots/smoke-epg-manager.png` | finding | F3 |
 | `3a2adb1485c7d91a1fee79868d7d77e8c2944f89` | history | `e2e/snapshots/css-smoke.spec.ts-snapshots/smoke-epg-manager.png`<br>`e2e/snapshots/visual-regression.spec.ts-snapshots/epg-manager-tab.png` | clean |  |
+| `a0e3ece8e000b07b1013e7e032cfe1ebac1ca0df` | history | `e2e/snapshots/css-smoke.spec.ts-snapshots/smoke-m3u-manager.png` | finding | F2 |
 | `b2f08186ae41f65b14cccdb05b94b546099b3a57` | history | `e2e/snapshots/css-smoke.spec.ts-snapshots/smoke-m3u-manager.png` | finding | F2 |
 | `b56d767c1b2d1d8c90e4dd30ac1733c7f34e60c6` | history | `e2e/snapshots/css-smoke.spec.ts-snapshots/smoke-m3u-manager.png`<br>`e2e/snapshots/visual-regression.spec.ts-snapshots/guide-tab.png`<br>`e2e/snapshots/visual-regression.spec.ts-snapshots/journal-tab.png`<br>`e2e/snapshots/visual-regression.spec.ts-snapshots/stats-tab.png` | clean |  |
 | `6e1414e1e628c2406efeef14b0fb388adec9b8d2` | history | `e2e/snapshots/css-smoke.spec.ts-snapshots/smoke-m3u-manager.png`<br>`e2e/snapshots/visual-regression.spec.ts-snapshots/m3u-manager-tab.png` | clean |  |
 | `2047cca7b252f372287102aa45f039888ff7a0a9` | history | `e2e/snapshots/css-smoke.spec.ts-snapshots/smoke-settings.png` | finding | F1 |
 | `f41b5b650da468993a031f3448477521e9c4d81a` | history | `e2e/snapshots/css-smoke.spec.ts-snapshots/smoke-settings.png` | finding | F1 |
+| `4ba5b73e4dc6ae2d361f111e45850e6794d15eea` | history | `e2e/snapshots/css-smoke.spec.ts-snapshots/smoke-settings.png`<br>`e2e/snapshots/visual-regression.spec.ts-snapshots/settings-tab-dark.png` | finding | F1 |
 | `628b20230f8f8a8c3154bee331b83580130d751a` | history | `e2e/snapshots/css-smoke.spec.ts-snapshots/smoke-settings.png`<br>`e2e/snapshots/visual-regression.spec.ts-snapshots/settings-tab-dark.png`<br>`e2e/snapshots/visual-regression.spec.ts-snapshots/settings-tab.png` | finding | F1 |
 | `1d28ac00729658747d88ce3ee2055ba07a70c534` | history | `e2e/snapshots/css-smoke.spec.ts-snapshots/smoke-streams-pane.png` | clean |  |
 | `796bb23da2efd4a0fddbc57ab34d5bffbec19fb4` | history | `e2e/snapshots/css-smoke.spec.ts-snapshots/smoke-streams-pane.png` | clean |  |
 | `8e8c2d2c6aa31f03c95d6222d56d0342e9e3d9db` | history | `e2e/snapshots/css-smoke.spec.ts-snapshots/smoke-streams-pane.png` | clean |  |
 | `968a067593f2614bdb4f466231a35167e608d40b` | history | `e2e/snapshots/css-smoke.spec.ts-snapshots/smoke-streams-pane.png` | clean |  |
 | `d80c4370627ce542ed91afc4245dee7aea3a7ffc` | history | `e2e/snapshots/css-smoke.spec.ts-snapshots/smoke-streams-pane.png` | clean |  |
+| `0205998f24b63dfe8cba7224c510ddedb0af52c5` | history | `e2e/snapshots/modals.spec.ts-snapshots/settingsmodal.png` | finding | F1 |
 | `38c8e98b3858c867fb2ffe9ace8bed34aec1ddcb` | history | `e2e/snapshots/visual-regression.spec.ts-snapshots/button-primary-hover.png` | clean |  |
 | `aa042bc2e2b05a207790dc27d4508c4f997273dd` | history | `e2e/snapshots/visual-regression.spec.ts-snapshots/button-primary-hover.png` | clean |  |
 | `ba5370ed05c61853b4a34ace051859afed2b71f0` | history | `e2e/snapshots/visual-regression.spec.ts-snapshots/button-primary-hover.png` | clean |  |
 | `fe5163fc02434f79d70d87efe10866a946bf657f` | history | `e2e/snapshots/visual-regression.spec.ts-snapshots/logo-manager-tab.png` | clean |  |
 | `641e97d8ca6ab1e160b36b723adf9199ff515ea4` | history | `e2e/snapshots/visual-regression.spec.ts-snapshots/settings-content.png` | finding | F1 |
+| `890f87caac9c8367d7ec193185d7bca6ca864ec2` | history | `e2e/snapshots/visual-regression.spec.ts-snapshots/settings-content.png` | finding | F1 |
 | `742293ffe3b09c2e317fd2c3dae97ef0795d820e` | history | `e2e/snapshots/visual-regression.spec.ts-snapshots/stats-tab-loaded.png` | clean |  |
 | `3557620737581a4ff014e00931dc6b4da1f97645` | history | `e2e/snapshots/visual-regression.spec.ts-snapshots/tab-navigation.png` | clean |  |
 | `477913af90e0ab75e6f0b20d7043b2937e3a8c5e` | history | `e2e/snapshots/visual-regression.spec.ts-snapshots/tab-navigation.png` | clean |  |
