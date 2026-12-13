@@ -1,7 +1,7 @@
 """The CI source-input cache can only ever serve bytes the pinned manifests name.
 
 Bead enhancedchannelmanager-bt3p3. Build AMD64 and Build ARM64 each fetched the
-pinned pre-build inputs (resdet, the 74 musllinux wheels and the GNU source
+pinned pre-build inputs (resdet, the 75 musllinux wheels and the GNU source
 closure) from upstream on every run. scripts/source_cache.py keeps a verified
 copy between runs. These tests pin the guarantees that make that safe:
 
@@ -123,7 +123,7 @@ def test_real_plan_covers_exactly_the_pinned_pre_build_inputs(cache_module):
         plan = cache_module.plan(arch)
         assert plan["arch"] == arch
         assert len(plan["native"]) == 1
-        assert len(plan["wheels"]) == 74
+        assert len(plan["wheels"]) == 75
         assert len(plan["gnu"]) == 21
     # The wheel selection differs per architecture, so the keys must too.
     assert cache_module.key("amd64") != cache_module.key("arm64")

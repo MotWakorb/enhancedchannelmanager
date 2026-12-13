@@ -864,7 +864,7 @@
     {
       "executable": false,
       "path": "backend/dbas/archive_keys.py",
-      "sha256": "aa58d5f4fc1441aa9951ce01f02d160b7765f1415785bae5b4f28ca99efccdff",
+      "sha256": "6702de4619c72935df204a9a02e11cbf0936b2df0c8d9180113c8bf52bef160b",
       "type": "file"
     },
     {
@@ -876,7 +876,7 @@
     {
       "executable": false,
       "path": "backend/dbas/channel_reattach.py",
-      "sha256": "55a9a8f29193170af09c2e521c16b6c484c3257c2eb042b86d6f9ec48255c65c",
+      "sha256": "88466fc89727e9d1eaa00c879724e6bf5001f97c1c09ad90c53cb970062dae23",
       "type": "file"
     },
     {
@@ -906,7 +906,7 @@
     {
       "executable": false,
       "path": "backend/dbas/importers/channels.py",
-      "sha256": "835bdc8c6b5ee780d82184b62e431023df12844da8b0fd2ab9f7f1d578960e97",
+      "sha256": "78026bee475c5ec9cd1d39b1e483e5672128cb1def8a74d286b52e09bc739bc4",
       "type": "file"
     },
     {
@@ -918,7 +918,7 @@
     {
       "executable": false,
       "path": "backend/dbas/importers/epg_sources.py",
-      "sha256": "d17ce02723b4e9acc1e7d98a889ae7f676ad4cd5ad661f83c07ff26b881b43f8",
+      "sha256": "89cf1d655737bbeb1489ffcadea165fda4af17de63d9b3715de6e2957afa081e",
       "type": "file"
     },
     {
@@ -972,7 +972,7 @@
     {
       "executable": false,
       "path": "backend/dbas/restore_contracts.py",
-      "sha256": "dd1fda6699d1534bc9e0e1fc98b713564b7cad36085b1cc90f0cd780ccf46354",
+      "sha256": "581b31106062450519a1ab5dbd7d0d927cc734683343226e3bd8947a92342684",
       "type": "file"
     },
     {
@@ -1104,7 +1104,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "4a22e807906d31674f7b43a40af7d4dc881c216cc2a164ad3fb07d733fe35c01",
+      "sha256": "40ceeb52c8d2fa58caf2cf2e8cbb05f65b527be2e81a1ecd8207cb4d439ce554",
       "type": "file"
     },
     {
@@ -1272,7 +1272,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "862b455d29d19e6b76a93ae32d5844307861843ca92e8b22a1503772643d3058",
+      "sha256": "d4fcfd8997a3d019445a05cf5df6481ffe25f89ad803c4588aa9def42f8836d4",
       "type": "file"
     },
     {
@@ -1746,7 +1746,7 @@
     {
       "executable": false,
       "path": "backend/tasks/dbas_restore.py",
-      "sha256": "3a22879636168afe98751e4ef2b3bcdd6b93bc63b057d9249cae5ab8e39c4b03",
+      "sha256": "b1f238f26e1e48a0754a12e10fb26317eb55c268cc6db5f29c38baa6d36f0d3b",
       "type": "file"
     },
     {
@@ -1764,7 +1764,7 @@
     {
       "executable": false,
       "path": "backend/tasks/dbas_sync_engine.py",
-      "sha256": "3ea20b57c9b3563fafd594f09fa3a71c26431bdce6dc9c9f3468b13e28f4c22c",
+      "sha256": "df4fececcf8cd47ba673e0dc5012a1191988d4ea442b76bcf542e847a6efb1d5",
       "type": "file"
     },
     {
@@ -1992,7 +1992,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "6eb35f60a8fb981350fe34c7709951442b1a7db96218ede558d1e0ead0a8c957",
+      "sha256": "5683103258e01caab19e0fe075627e5ce38a9f56e18cc5bc79e6da1243d1784d",
       "type": "file"
     },
     {
@@ -5916,7 +5916,7 @@
     {
       "executable": false,
       "path": "frontend/src/services/api.ts",
-      "sha256": "461dfa77643f5f11d1183580990e91802f01c27ac6904557da92cb94845fc8fc",
+      "sha256": "3d91f365e47f45518b48344d1f4f186abafaf72160ec617d195443661d7b8a5f",
       "type": "file"
     },
     {
@@ -11069,5 +11069,31 @@
     "previous_manifest_sha256": "7009c92610d000d853c1af868e1d4344168bcc0f34352c47e4d7b6e288161640",
     "scope": "FastAPI 0.168.0, Starlette 1.10.0 and Uvicorn 0.56.0 replace 0.136.1, 1.6.0 and 0.52.4 in the backend and the MCP server; fastapi adds one required pure-Python dependency, opentelemetry-api 1.46.1, which ECM does not import. FastAPI 0.137 stopped listing included routers' endpoints in app.routes, so a new module, backend/route_resolution.py, walks FastAPI's iter_route_contexts() to find a request's route template, and the MCP capability gate, the metrics path label and the route-inspecting tests use it. The other changes in this release are CI workflows and scripts, the SBOM generator, an image credential review record and redacted e2e screenshots, which are not inventoried. Inventoried source changes are backend/main.py, backend/requirements.in, backend/requirements.txt, backend/routers/backup.py, frontend/package.json, mcp-server/requirements.in, mcp-server/requirements.txt (the dependency pins and the version touchpoints); one file is added, backend/route_resolution.py. No files are removed. Changed files are listed explicitly; backend/tests, docs and the changelog are not inventoried.",
     "version": "0.18.2-0217"
+  },
+  "epg_relink_schedules_direct_update": {
+    "added_files": [],
+    "base_commit": "0712c2db54c79daaed52c64e8303d0b726daba68",
+    "beads": [
+      "enhancedchannelmanager-bt3p3",
+      "enhancedchannelmanager-b2ass",
+      "enhancedchannelmanager-f5a5j.1",
+      "enhancedchannelmanager-04c0u.12"
+    ],
+    "changed_files": {
+      "backend/dbas/archive_keys.py": "aa58d5f4fc1441aa9951ce01f02d160b7765f1415785bae5b4f28ca99efccdff",
+      "backend/dbas/channel_reattach.py": "55a9a8f29193170af09c2e521c16b6c484c3257c2eb042b86d6f9ec48255c65c",
+      "backend/dbas/importers/channels.py": "835bdc8c6b5ee780d82184b62e431023df12844da8b0fd2ab9f7f1d578960e97",
+      "backend/dbas/importers/epg_sources.py": "d17ce02723b4e9acc1e7d98a889ae7f676ad4cd5ad661f83c07ff26b881b43f8",
+      "backend/dbas/restore_contracts.py": "dd1fda6699d1534bc9e0e1fc98b713564b7cad36085b1cc90f0cd780ccf46354",
+      "backend/main.py": "4a22e807906d31674f7b43a40af7d4dc881c216cc2a164ad3fb07d733fe35c01",
+      "backend/routers/backup.py": "862b455d29d19e6b76a93ae32d5844307861843ca92e8b22a1503772643d3058",
+      "backend/tasks/dbas_restore.py": "3a22879636168afe98751e4ef2b3bcdd6b93bc63b057d9249cae5ab8e39c4b03",
+      "backend/tasks/dbas_sync_engine.py": "3ea20b57c9b3563fafd594f09fa3a71c26431bdce6dc9c9f3468b13e28f4c22c",
+      "frontend/package.json": "6eb35f60a8fb981350fe34c7709951442b1a7db96218ede558d1e0ead0a8c957",
+      "frontend/src/services/api.ts": "461dfa77643f5f11d1183580990e91802f01c27ac6904557da92cb94845fc8fc"
+    },
+    "previous_manifest_sha256": "95c4fd41119618e7c6c43d6f5331fbb2fd71627355d275a5963a61c8e650ae84",
+    "scope": "Cross-instance sync and restore link each channel's guide to the EPG source it uses on the original instance, matched by that source's name and type, instead of to whichever destination source carries the same guide ID: backups and live sync record each linked guide row's EPG source (backend/routers/backup.py, backend/dbas/archive_keys.py, backend/dbas/restore_contracts.py, backend/dbas/importers/channels.py, frontend/src/services/api.ts), the relink looks the ID up only in that source and moves a channel an earlier sync linked to another source (backend/dbas/channel_reattach.py, backend/tasks/dbas_restore.py), and backend/dbas/importers/epg_sources.py exposes the source identity the relink matches on. Cross-instance sync also sends the Schedules Direct password supplied on the sync target to a Schedules Direct EPG source the replica already has, on every apply (backend/dbas/importers/epg_sources.py, backend/tasks/dbas_sync_engine.py, which also asks the source instance for each linked row's source). The other changes in this release are CI workflows and scripts (a verified source-input cache and the MCP container isolation gate moved into the image build), the Dockerfile and runbook documentation, which are not inventoried. Inventoried source changes are backend/dbas/archive_keys.py, backend/dbas/channel_reattach.py, backend/dbas/importers/channels.py, backend/dbas/importers/epg_sources.py, backend/dbas/restore_contracts.py, backend/tasks/dbas_restore.py, backend/tasks/dbas_sync_engine.py, frontend/src/services/api.ts and the version touchpoints (backend/main.py, backend/routers/backup.py, frontend/package.json). No files are added or removed. Changed files are listed explicitly; backend/tests, docs and the changelog are not inventoried.",
+    "version": "0.18.2-0218"
   }
 }

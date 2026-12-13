@@ -505,6 +505,65 @@ M3U_REQUEST_VALIDATION_NAMES_CHANGED_FILES = frozenset(
 )
 
 
+EPG_RELINK_SCHEDULES_DIRECT_CHANGED_FILES = frozenset(
+    {
+        *VERSION_TOUCHPOINTS,
+        "backend/dbas/archive_keys.py",
+        "backend/dbas/channel_reattach.py",
+        "backend/dbas/importers/channels.py",
+        "backend/dbas/importers/epg_sources.py",
+        "backend/dbas/restore_contracts.py",
+        "backend/tasks/dbas_restore.py",
+        "backend/tasks/dbas_sync_engine.py",
+        "frontend/src/services/api.ts",
+    }
+)
+
+
+def _before_epg_relink_schedules_direct(manifest):
+    key = "epg_relink_schedules_direct_update"
+    update = manifest[key]
+    assert update["base_commit"] == "0712c2db54c79daaed52c64e8303d0b726daba68"
+    assert update["beads"] == [
+        "enhancedchannelmanager-bt3p3",
+        "enhancedchannelmanager-b2ass",
+        "enhancedchannelmanager-f5a5j.1",
+        "enhancedchannelmanager-04c0u.12",
+    ]
+    assert update["version"] == "0.18.2-0218"
+    assert update["previous_manifest_sha256"] == (
+        "95c4fd41119618e7c6c43d6f5331fbb2fd71627355d275a5963a61c8e650ae84"
+    )
+    assert update["added_files"] == []
+    assert set(update["changed_files"]) == EPG_RELINK_SCHEDULES_DIRECT_CHANGED_FILES
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1219
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_epg_relink_schedules_direct_update_preserves_exact_prior_manifest(verifier):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_epg_relink_schedules_direct(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert (
+        result["epg_relink_schedules_direct_update"]
+        == manifest["epg_relink_schedules_direct_update"]
+    )
+
+
 FASTAPI_ROUTE_RESOLUTION_CHANGED_FILES = frozenset(
     {
         *VERSION_TOUCHPOINTS,
@@ -518,6 +577,7 @@ FASTAPI_ROUTE_RESOLUTION_ADDED_FILES = frozenset({"backend/route_resolution.py"}
 
 
 def _before_fastapi_route_resolution(manifest):
+    manifest = _before_epg_relink_schedules_direct(manifest)
     key = "fastapi_route_resolution_update"
     update = manifest[key]
     assert update["base_commit"] == "cf3dbffe94335ee4ec942f1706d29da06aaf6a84"

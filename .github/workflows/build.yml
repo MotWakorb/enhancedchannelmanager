@@ -481,8 +481,8 @@ jobs:
   # scripts/check_mcp_supply_chain.py enforces this.
 
   # Source-input cache policy (bead enhancedchannelmanager-bt3p3). Each ECM
-  # build fetched its pinned pre-build inputs (resdet, the architecture's 74
-  # musllinux wheels and the GNU source closure, 83 downloads) from upstream on
+  # build fetched its pinned pre-build inputs (resdet, the architecture's 75
+  # musllinux wheels and the GNU source closure, 84 downloads) from upstream on
   # every run. scripts/source_cache.py keeps a verified copy between runs:
   #   - The key is the hash of the plan read from the pinned manifests, so any
   #     pin change is a new key. There are no restore-keys: a cache for other
