@@ -116,19 +116,40 @@ def test_both_native_ci_builds_use_self_contained_alpine_without_suse_recovery()
         assert {"amd64": "x86_64", "arm64": "aarch64"}[arch] in preparation["run"]
         assert "recover_native_base.py" not in preparation["run"]
         build = next(s for s in steps if s.get("uses", "").startswith("docker/build-push-action@"))
-        assert "build-contexts" not in build["with"]
+        # The one named context is the verified source-input cache (bead
+        # bt3p3), which overrides an empty in-graph stage. No recovered base
+        # or other caller-supplied context may ride along with it.
+        assert build["with"]["build-contexts"] == (
+            "source-cache=${{ runner.temp }}/ecm-source-cache"
+        )
         assert "docker/setup-buildx-action@" in str(steps)
 
 
-def test_mcp_ci_builds_alpine_without_skipping_either_isolation_identity():
-    steps = yaml.safe_load((ROOT / ".github/workflows/test.yml").read_text())["jobs"]["mcp-server"]["steps"]
-    build = next(s for s in steps if s.get("id") == "isolation_build")
-    assert "ECM_RECOVER_NATIVE_BASE" not in build.get("env", {})
-    assert build["run"] == "bash scripts/test_mcp_container_hardening.sh --build-only"
-    isolation = next(s for s in steps if s.get("id") == "isolation")
+def test_mcp_isolation_runs_both_identities_on_the_exact_build_candidates():
+    """Bead bt3p3: no rebuild; the gate runs the digest-verified candidates."""
+    workflows = ROOT / ".github/workflows"
+    test_steps = yaml.safe_load((workflows / "test.yml").read_text())["jobs"]["mcp-server"]["steps"]
+    assert not any("test_mcp_container_hardening" in s.get("run", "") for s in test_steps)
+    job = yaml.safe_load((workflows / "build.yml").read_text())["jobs"]["mcp-isolation-amd64"]
+    assert job["needs"] == ["build-amd64", "build-mcp-amd64"]
+    steps = job["steps"]
+    load = next(s for s in steps if "load_candidate" in s.get("run", ""))
+    for needle in (
+        "candidate_image.py verify-archive",
+        "candidate_image.py verify-loaded",
+        "needs.build-amd64.outputs.digest",
+        "needs.build-mcp-amd64.outputs.digest",
+        "MCP_GATE_EXPECT_ECM_IMAGE",
+        "MCP_GATE_EXPECT_MCP_IMAGE",
+    ):
+        assert needle in load["run"], needle
+    assert "ECM_RECOVER_NATIVE_BASE" not in str(job)
+    assert "--build-only" not in str(job)
+    isolation = next(s for s in steps if s.get("name") == "Assert MCP container runtime isolation")
     assert isolation["env"]["COMPOSE_BUILD"] == "false"
     assert "PUID=1571 PGID=1572" in isolation["run"]
     script = (ROOT / "scripts/test_mcp_container_hardening.sh").read_text()
+    assert "MCP_GATE_EXPECT_ECM_IMAGE" in script and "MCP_GATE_EXPECT_MCP_IMAGE" in script
     assert 'scripts/compose_alpine_dockerfile.py" --check' in script
     assert "recover_native_base.py" not in script
 

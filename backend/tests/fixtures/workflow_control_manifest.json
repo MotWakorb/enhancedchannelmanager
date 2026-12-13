@@ -192,10 +192,32 @@
       "file": "build.yml",
       "path": [
         "jobs",
+        "build-amd64",
+        "steps",
+        6,
+        "if"
+      ],
+      "value": "steps.source-cache.outputs.cache-hit != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/dev'"
+    },
+    {
+      "file": "build.yml",
+      "path": [
+        "jobs",
         "build-arm64",
         "if"
       ],
       "value": "needs.detect.outputs.code_paths_changed != 'false'"
+    },
+    {
+      "file": "build.yml",
+      "path": [
+        "jobs",
+        "build-arm64",
+        "steps",
+        6,
+        "if"
+      ],
+      "value": "steps.source-cache.outputs.cache-hit != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/dev'"
     },
     {
       "file": "build.yml",
@@ -288,7 +310,7 @@
         "attest-image-candidates",
         "if"
       ],
-      "value": "always() && github.event_name == 'push' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main') && needs.build-amd64.result == 'success' && needs.build-arm64.result == 'success' && needs.build-mcp-amd64.result == 'success' && needs.build-mcp-arm64.result == 'success' && needs.trivy-scan.result == 'success' && needs.trivy-scan-arm64.result == 'success' && needs.trivy-scan-mcp-amd64.result == 'success' && needs.trivy-scan-mcp-arm64.result == 'success' && needs.native-runtime-amd64.result == 'success' && needs.native-runtime-arm64.result == 'success' && needs.security-scan-mcp.result == 'success'"
+      "value": "always() && github.event_name == 'push' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main') && needs.build-amd64.result == 'success' && needs.build-arm64.result == 'success' && needs.build-mcp-amd64.result == 'success' && needs.build-mcp-arm64.result == 'success' && needs.trivy-scan.result == 'success' && needs.trivy-scan-arm64.result == 'success' && needs.trivy-scan-mcp-amd64.result == 'success' && needs.trivy-scan-mcp-arm64.result == 'success' && needs.native-runtime-amd64.result == 'success' && needs.native-runtime-arm64.result == 'success' && needs.mcp-isolation-amd64.result == 'success' && needs.security-scan-mcp.result == 'success'"
     },
     {
       "file": "build.yml",
@@ -718,7 +740,7 @@
         5,
         "if"
       ],
-      "value": "needs.detect.outputs.code_paths_changed != 'false'"
+      "value": "always() && needs.detect.outputs.code_paths_changed != 'false'"
     },
     {
       "file": "test.yml",
@@ -729,7 +751,7 @@
         6,
         "if"
       ],
-      "value": "needs.detect.outputs.code_paths_changed != 'false'"
+      "value": "always() && needs.detect.outputs.code_paths_changed != 'false'"
     },
     {
       "file": "test.yml",
@@ -738,28 +760,6 @@
         "mcp-server",
         "steps",
         7,
-        "if"
-      ],
-      "value": "always() && needs.detect.outputs.code_paths_changed != 'false'"
-    },
-    {
-      "file": "test.yml",
-      "path": [
-        "jobs",
-        "mcp-server",
-        "steps",
-        8,
-        "if"
-      ],
-      "value": "always() && needs.detect.outputs.code_paths_changed != 'false'"
-    },
-    {
-      "file": "test.yml",
-      "path": [
-        "jobs",
-        "mcp-server",
-        "steps",
-        9,
         "if"
       ],
       "value": "always() && needs.detect.outputs.code_paths_changed != 'false'"
@@ -1015,7 +1015,7 @@
         "jobs",
         "mcp-server",
         "steps",
-        7,
+        5,
         "continue-on-error"
       ],
       "value": true

@@ -10,6 +10,7 @@ from pathlib import Path
 
 from build_native_runtime import BuildError, fetch_input
 from collect_musllinux_gnu_sources import collect
+from source_cache import SourceCacheError, host_arch, resolve
 from verify_musllinux_gnu import (
     AttributionError,
     cached_input,
@@ -227,8 +228,20 @@ def main() -> None:
     parser.add_argument("--output-dir", type=Path, required=True)
     parser.add_argument("--receipt-file", type=Path, required=True)
     parser.add_argument("--cache-dir", type=Path)
+    parser.add_argument(
+        "--source-cache",
+        type=Path,
+        help="verified CI source cache root (scripts/source_cache.py); empty means fetch",
+    )
     args = parser.parse_args()
     try:
+        if args.source_cache is not None:
+            require(
+                args.cache_dir is None, "--cache-dir and --source-cache are exclusive"
+            )
+            # The GNU closure is architecture-independent; the marker binds the
+            # host's whole per-arch plan.
+            args.cache_dir = resolve(args.source_cache, "gnu", host_arch())
         receipt = args.receipt_file
         canonical_directory(receipt.parent)
         require(
@@ -250,6 +263,7 @@ def main() -> None:
     except (
         AttributionError,
         BuildError,
+        SourceCacheError,
         OSError,
         ValueError,
         KeyError,

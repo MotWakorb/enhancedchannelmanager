@@ -25,4 +25,5 @@ def test_all_exact_skopeo_guards_use_supported_fixed_runner_family(filename):
         assert set(runners) <= {"ubuntu-24.04", "ubuntu-24.04-arm"}, job_id
     # alpine-native.yml lost its two skopeo-guarded original-image loads when
     # the expired original-baseline comparison was retired (1bg2c).
-    assert guarded_jobs == (6 if filename == "build.yml" else 0)
+    # build.yml gained the MCP isolation gate's candidate loads (bead bt3p3).
+    assert guarded_jobs == (7 if filename == "build.yml" else 0)

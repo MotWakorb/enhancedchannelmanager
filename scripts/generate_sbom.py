@@ -932,7 +932,14 @@ def _validate_suse_stages(stages: list[dict[str, Any]], source: str) -> None:
 # upgrade RUN first echoes it, so CI's per-run value makes the `apk upgrade`
 # layer, and every layer built on it, run fresh on each build. Every other stage
 # and instruction is byte-identical.
-ALPINE_GRAPH_SHA256 = "f8998f2db572ebd9b3a3a1c06e687b567d379d1221bcce23400bbc1e58f1a663"
+# Re-pinned for bead enhancedchannelmanager-bt3p3 (5ad0282e...bba7), relative to
+# f8998f2d...a663: a new empty `FROM scratch AS source-cache` stage precedes
+# input-preparer, and the native, wheel and GNU input-preparer RUNs each
+# bind-mount it read-only at /proof/source-cache and pass --source-cache to
+# their preparer. CI overrides the stage with a verified source-input cache;
+# without it the stage is empty and the preparers fetch as before. Every other
+# stage and instruction is byte-identical.
+ALPINE_GRAPH_SHA256 = "5ad0282e8cf1afeab2831b0462ee4cc54117e16bd43585924d89a763f45ebba7"
 ALPINE_RESDET_DOCUMENT_SHA256 = "43b58514faeddd9bc81580c464a9d2097a5079fa7fca644e632b40536c66817e"
 
 
