@@ -264,7 +264,8 @@ def test_installed_bytes_and_symlinks_are_checked_not_a_version_banner(
 
 
 @pytest.mark.parametrize(
-    "mutation", ["missing", "changed", "mode", "link", "parent-symlink"]
+    "mutation",
+    ["missing", "changed", "mode", "link", "link-text", "parent-symlink"],
 )
 def test_actual_base_file_mutations_cannot_hide_behind_correct_oci_evidence(
     verifier, installed, tmp_path, mutation
@@ -282,12 +283,32 @@ def test_actual_base_file_mutations_cannot_hide_behind_correct_oci_evidence(
     elif mutation == "link":
         file.with_name("python").unlink()
         file.with_name("python").symlink_to("/operator/python")
+    elif mutation == "link-text":
+        # Same referent, different link text. Path.readlink() collapses
+        # "./python3.12" to "python3.12", so a normalizing comparison would
+        # wave this drift through (bead om12r).
+        file.with_name("python").unlink()
+        file.with_name("python").symlink_to("./python3.12")
     else:
         target = tmp_path / "unrelated"
         file.parent.rename(target)
         file.parent.symlink_to(target)
     with pytest.raises(verifier.InputError):
         verifier.installed_files(root, rows)
+
+
+def test_recorded_link_text_is_compared_raw_not_normalized(verifier, installed):
+    """The tar linkname is recorded verbatim, so the live text must match verbatim.
+
+    A non-normalized original ("./python3.12") installed as itself must verify;
+    comparing a normalized readlink against it would reject the exact original.
+    """
+    root, rows = installed
+    link = root / "usr/local/bin/python"
+    link.unlink()
+    link.symlink_to("./python3.12")
+    rows[1]["linkname"] = "./python3.12"
+    assert verifier.installed_files(root, rows)["verified_base_files"] == 2
 
 
 def test_nonbase_runtime_additions_are_reported_for_the_aggregate_gate_not_accepted(

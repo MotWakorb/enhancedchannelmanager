@@ -90,3 +90,44 @@ def test_save_gates_and_real_evaluator_preserve_literal_unknown_directives(monke
     evaluator = ConditionEvaluator()
     assert evaluator.evaluate(condition, StreamContext(1, "prefix-%Q")).matched
     assert not evaluator.evaluate(condition, StreamContext(2, "prefix-")).matched
+
+
+# glibc outputs recorded on a glibc host (Python 3.12). glibc applies the '#'
+# flag to %b/%h BEFORE rejecting the E modifier, so the invalid directive's
+# literal comes out uppercased; for every other code the E check runs first.
+_HASH_E_LITERALS = {
+    "%#Eb": "%#EB",
+    "%#Eh": "%#EH",
+    "x%#Eby": "x%#EBy",
+    "%#10Eb": "    %#10EB",
+    "%#010Eh": "000%#010EH",
+    "%-#Eb": "%-#EB",
+    "%#^Eb": "%#^EB",
+    # Neighbours that must NOT change case.
+    "%#EB": "%#EB",
+    "%#Ea": "%#Ea",
+    "%#EA": "%#EA",
+    "%Eb": "%Eb",
+    "%^Eb": "%^EB",
+    "%#Ob": "MAR",
+    "%#Oh": "MAR",
+}
+
+
+@pytest.mark.parametrize("fmt,expected", sorted(_HASH_E_LITERALS.items()))
+def test_hash_flag_on_era_month_literal_matches_glibc_case(
+    monkeypatch, fmt, expected
+):
+    """The invalid-directive literal keeps glibc's case on musl (bead 2ixgf.4)."""
+    monkeypatch.setattr(date_placeholders, "_GNU_STRFTIME", False)
+    assert date_placeholders._format_date(datetime(2026, 3, 4, 13), fmt) == expected
+
+
+@pytest.mark.skipif(
+    not date_placeholders._GNU_STRFTIME, reason="needs a glibc host to compare"
+)
+@pytest.mark.parametrize("fmt", sorted(_HASH_E_LITERALS))
+def test_recorded_hash_era_literals_are_what_glibc_produces(fmt):
+    """Keeps the hard-coded table above honest wherever glibc is available."""
+    value = datetime(2026, 3, 4, 13)
+    assert value.strftime(fmt) == _HASH_E_LITERALS[fmt]

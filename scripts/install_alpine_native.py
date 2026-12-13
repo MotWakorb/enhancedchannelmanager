@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import platform
 import shutil
 import stat
@@ -117,7 +118,9 @@ def verify_installed(root: Path, expected: list[dict]) -> None:
             _require(
                 row["type"] == "symlink"
                 and path.is_symlink()
-                and str(path.readlink()) == row["target"]
+                # Raw link text, as owned_artifacts records it: Path.readlink()
+                # collapses "./x" to "x" and would hide link-text drift.
+                and os.readlink(path) == row["target"]
                 and sha256(path) == row["target_sha256"],
                 "installed artifact link mismatch",
             )
