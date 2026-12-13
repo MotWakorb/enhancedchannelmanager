@@ -40,6 +40,16 @@ layout. None of the four owned subjects is silently removed from the pending set
 > resdet. The FFmpeg section below is kept as the record of the owned 8.1.3
 > build.
 
+> **Watching for vendor fixes (bead `enhancedchannelmanager-da8kc`).** The
+> advisories still waiting on an Alpine fix are listed, with their tracking
+> beads, in `scripts/alpine_tracked_advisories.json`. The daily **Alpine
+> Advisory Watch** workflow runs `scripts/report_alpine_advisory_fixes.py`,
+> which compares that list with Alpine v3.24's secdb and current package
+> versions and raises a warning when Alpine marks one fixed (or lists it as not
+> affected, which is not a fix). It only reports; it never fails and gates
+> nothing. When Alpine fixes a tracked record, adopt and verify the fix under
+> its bead, then remove the record or set its `acknowledged_fixed_version`.
+
 ## Evidence and limitations
 
 - Native CI run [42753734801](https://github.com/MotWakorb/enhancedchannelmanager/actions/runs/42753734801)

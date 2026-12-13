@@ -25,9 +25,17 @@ RUN --network=none python -m venv /opt/venv \
         --installed-python /opt/venv/bin/python > /proof/installed-wheel-bindings.json
 
 FROM python:3.12-alpine3.24@sha256:e064671ca452259bab50e8e2c7bd896e39e9a343bb06ca25234adf6fe18d0fc7 AS runtime-base
+# Bead enhancedchannelmanager-wf6dq.24: BuildKit keys this `apk upgrade` layer
+# on the base digest, the RUN text and its mounts, never on the Alpine package
+# index, so a cached layer silently skips Alpine security fixes. CI passes a
+# value unique to each run attempt, so every CI build runs the upgrade fresh,
+# and every later layer built on it is rebuilt with it.
+# scripts/check_mcp_supply_chain.py enforces both this and the build-arg.
+ARG ECM_ALPINE_UPGRADE_NONCE
 RUN --mount=type=bind,source=scripts,target=/build-scripts \
     --mount=type=bind,from=native-packages,target=/native-packages \
-    python /build-scripts/alpine_repository_policy.py \
+    echo "Alpine upgrade nonce: ${ECM_ALPINE_UPGRADE_NONCE:-unset}" \
+    && python /build-scripts/alpine_repository_policy.py \
     && apk upgrade --no-cache \
     && apk add --no-cache 'ffmpeg>=8.1.4-r0' 'busybox>=1.37.0-r32' busybox-binsh ssl_client 'su-exec>=0.3-r0' bash coreutils shadow findutils grep sed tar gzip tzdata ca-certificates \
     && python -c 'import json,subprocess; from pathlib import Path; p=json.loads(Path("/native-packages/package-output.json").read_text()); subprocess.run(["/sbin/apk","add","--no-cache",*p["external_dependencies"]],check=True)'

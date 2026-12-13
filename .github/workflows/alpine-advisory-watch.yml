@@ -1,0 +1,39 @@
+name: Alpine Advisory Watch
+
+# Report only (bead enhancedchannelmanager-da8kc). ECM waits for Alpine's own
+# stable fixes instead of building patched packages, so a set of
+# vendor-unfixed advisories is tracked in scripts/alpine_tracked_advisories.json.
+# Once a day this compares that list with Alpine v3.24's security database
+# and current package versions, and raises a warning annotation and a
+# step-summary table when Alpine marks a tracked advisory fixed. That is the
+# signal for the tracking bead to bump, rebuild and verify.
+#
+# It never fails: network trouble or a malformed feed is a warning, and the
+# script always exits 0. It is not a required check and gates nothing.
+
+on:
+  schedule:
+    - cron: "23 6 * * *"
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+jobs:
+  report:
+    name: Report Alpine fixes for tracked advisories
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - name: Setup Python
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.12'
+
+      - name: Compare tracked advisories with Alpine v3.24
+        run: python scripts/report_alpine_advisory_fixes.py
