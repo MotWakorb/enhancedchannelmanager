@@ -353,15 +353,15 @@ class TestDeletingChannelsNeedsAdmin:
     def test_the_conditional_gate_is_the_plain_admin_gate_on_the_route(self):
         """Pin the gate itself, so swapping or dropping it fails here and not
         only in a behavioural test that a changed mock could satisfy."""
-        from fastapi.routing import APIRoute
+        from route_resolution import iter_api_routes
 
         from main import app
         from routers.channel_groups import _admin_when_deleting_channels
         from tests.test_admin_gate_inventory import _gate_kind
 
         route = next(
-            r for r in app.routes
-            if isinstance(r, APIRoute) and r.path == "/api/channel-groups/{group_id}"
+            r for r in iter_api_routes(app.routes)
+            if r.path == "/api/channel-groups/{group_id}"
             and "DELETE" in r.methods
         )
         calls = {dep.call for dep in route.dependant.dependencies}

@@ -746,7 +746,7 @@ ENFORCED_WHEN_AUTH_DISABLED_ROUTES = {
 
 def _routes_enforced_when_auth_disabled() -> set:
     """Walk the live FastAPI dependency tree, as the inventory module does."""
-    from fastapi.routing import APIRoute
+    from route_resolution import iter_api_routes
 
     from main import app
 
@@ -756,8 +756,8 @@ def _routes_enforced_when_auth_disabled() -> set:
         return any(walk(sub) for sub in dependant.dependencies)
 
     found = set()
-    for route in app.routes:
-        if isinstance(route, APIRoute) and walk(route.dependant):
+    for route in iter_api_routes(app.routes):
+        if walk(route.dependant):
             for method in route.methods - {"HEAD", "OPTIONS"}:
                 found.add((method, route.path))
     return found

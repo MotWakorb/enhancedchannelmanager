@@ -228,7 +228,7 @@ is no longer papering over a read-parity hole. The gate itself is unchanged and
 is still the coarse ``RequireAdminIfEnabled``, for the reasons above.
 """
 import pytest
-from fastapi.routing import APIRoute
+from route_resolution import iter_api_routes
 
 from auth import (
     RequireAdminIfEnabled,
@@ -931,9 +931,7 @@ def _inventory():
         "admitted": set(), "denied": set(),
         "conditional_admitted": set(), "conditional_denied": set(),
     }
-    for route in app.routes:
-        if not isinstance(route, APIRoute):
-            continue
+    for route in iter_api_routes(app.routes):
         for kind in _walk(route.dependant):
             for method in route.methods - {"HEAD", "OPTIONS"}:
                 found[kind].add((method, route.path))

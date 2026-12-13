@@ -107,7 +107,7 @@ from typing import Callable, Dict, NamedTuple
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-from fastapi.routing import APIRoute
+from route_resolution import iter_api_routes
 
 import database
 from config import DispatcharrSettings
@@ -454,8 +454,8 @@ def test_every_route_in_the_three_routers_has_a_recorded_verdict(prefix):
 
     live = {
         (method, route.path)
-        for route in app.routes
-        if isinstance(route, APIRoute) and route.path.startswith(prefix)
+        for route in iter_api_routes(app.routes)
+        if route.path.startswith(prefix)
         for method in route.methods - {"HEAD", "OPTIONS"}
     }
     covered = {

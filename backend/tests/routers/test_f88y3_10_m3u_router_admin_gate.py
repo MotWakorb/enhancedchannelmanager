@@ -50,7 +50,7 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
-from fastapi.routing import APIRoute
+from route_resolution import iter_api_routes
 
 from auth.mcp_capabilities import is_mcp_route_allowed
 from auth.mcp_service import MCP_CLAIM_HEADER, MCPServiceCredentials, issue_test_claim
@@ -322,9 +322,8 @@ def _m3u_router_routes():
 
     return {
         (method, route.path): route
-        for route in app.routes
-        if isinstance(route, APIRoute)
-        and (route.path == M3U_PREFIX or route.path.startswith(M3U_PREFIX + "/"))
+        for route in iter_api_routes(app.routes)
+        if (route.path == M3U_PREFIX or route.path.startswith(M3U_PREFIX + "/"))
         for method in route.methods - {"HEAD", "OPTIONS"}
     }
 
