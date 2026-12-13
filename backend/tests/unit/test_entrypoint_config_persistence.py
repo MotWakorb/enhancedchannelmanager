@@ -59,6 +59,19 @@ EXPECTED_COPY_OUT_ADVICE = (
     "  backup is not enough on its own: it does not restore ECM accounts, rules or schedules.",
 )
 
+# The step-by-step recovery article ("No mounted config: rescue your data" in
+# docs/user_guide/troubleshooting/container-wont-start.md), on the published
+# user guide. Runbooks are excluded from the public site, so the operator link
+# is the user-guide article, not docs/runbooks/container-preflight-failure.md.
+RECOVERY_ARTICLE_PATH = (
+    "user_guide/troubleshooting/container-wont-start/"
+    "#no-mounted-config-rescue-your-data"
+)
+EXPECTED_RECOVERY_LINK = (
+    "  Step-by-step recovery: https://motwakorb.github.io/enhancedchannelmanager/"
+    + RECOVERY_ARTICLE_PATH
+)
+
 _ANSI = re.compile(r"(\x1b|\\033)\[[0-9;]*m")
 
 
@@ -163,6 +176,27 @@ class TestUnmountedConfigWarnsLoudly:
         assert "Back up first" not in out
         for line in EXPECTED_COPY_OUT_ADVICE:
             assert line in out
+
+    @pytest.mark.parametrize(
+        "fixture", ["container_no_mount", "container_tmpfs_config"],
+    )
+    def test_warning_links_the_recovery_article(self, fixture):
+        # Bead mevqr: the warning's last line points at the full rescue
+        # sequence (copy out, verify, mount, recreate, verify recovery).
+        _rc, out = _run_check("/config", _fixture(fixture))
+        lines = _plain_lines(out)
+        assert lines[-1] == EXPECTED_RECOVERY_LINK
+
+    def test_recovery_link_is_on_the_published_user_guide(self):
+        # The link must use mkdocs.yml's site_url, and must not point into a
+        # directory exclude_docs keeps off the public site.
+        mkdocs = (BACKEND_DIR.parent / "mkdocs.yml").read_text()
+        site_url = re.search(r"^site_url:\s*(\S+)\s*$", mkdocs, re.M).group(1)
+        assert EXPECTED_RECOVERY_LINK.strip() == (
+            "Step-by-step recovery: " + site_url + RECOVERY_ARTICLE_PATH
+        )
+        assert "\n  /user_guide/\n" not in mkdocs
+        assert "\n  /runbooks/\n" in mkdocs
 
     def test_copy_out_advice_is_advisory_not_fatal(self):
         rc, _ = _run_check("/config", _fixture("container_no_mount"))

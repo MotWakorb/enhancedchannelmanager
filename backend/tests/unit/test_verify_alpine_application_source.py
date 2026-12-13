@@ -505,6 +505,70 @@ M3U_REQUEST_VALIDATION_NAMES_CHANGED_FILES = frozenset(
 )
 
 
+DOCS_CREDS_SMALL_FIXES_CHANGED_FILES = frozenset(
+    {
+        *VERSION_TOUCHPOINTS,
+        "backend/date_placeholders.py",
+        "backend/dbas/importers/epg_sources.py",
+        "backend/entrypoint.sh",
+        "backend/routers/cloud_targets.py",
+        "backend/tasks/dbas_sync_engine.py",
+        "frontend/src/components/settings/CloudTargetEditor.credentialEdit.test.tsx",
+        "frontend/src/components/settings/CloudTargetEditor.tsx",
+        "mcp-server/tools/cloud_targets.py",
+    }
+)
+
+
+def _before_docs_creds_small_fixes(manifest):
+    key = "docs_creds_small_fixes_update"
+    update = manifest[key]
+    assert update["base_commit"] == "854f5629d391ac24801f5a4a4b2502c85500fdf8"
+    assert update["beads"] == [
+        "enhancedchannelmanager-ybr3u",
+        "enhancedchannelmanager-v7d37",
+        "enhancedchannelmanager-qq0na",
+        "enhancedchannelmanager-7iblv",
+        "enhancedchannelmanager-mevqr",
+        "enhancedchannelmanager-63lik",
+        "enhancedchannelmanager-w8vei",
+        "enhancedchannelmanager-om12r",
+        "enhancedchannelmanager-2ixgf.4",
+    ]
+    assert update["version"] == "0.18.2-0216"
+    assert update["previous_manifest_sha256"] == (
+        "436182fe97df3e39539e67c085589f4880bf08d73ae77dac850882174e1fa283"
+    )
+    assert update["added_files"] == []
+    assert set(update["changed_files"]) == DOCS_CREDS_SMALL_FIXES_CHANGED_FILES
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1218
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_docs_creds_small_fixes_update_preserves_exact_prior_manifest(verifier):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_docs_creds_small_fixes(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert (
+        result["docs_creds_small_fixes_update"]
+        == manifest["docs_creds_small_fixes_update"]
+    )
+
+
 NUMBERING_ANSWER_KEPT_CHANGED_FILES = frozenset(
     {
         *VERSION_TOUCHPOINTS,
@@ -518,6 +582,7 @@ NUMBERING_ANSWER_KEPT_ADDED_FILES = frozenset(
 
 
 def _before_numbering_answer_kept(manifest):
+    manifest = _before_docs_creds_small_fixes(manifest)
     key = "numbering_answer_kept_update"
     update = manifest[key]
     assert update["base_commit"] == "1acf45bea67833a489eb5240b4249519dd3f15bb"

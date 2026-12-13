@@ -391,6 +391,12 @@ If you still see it, the cause is one of:
   off A. Enter it on the sync target (Settings → Backup & Restore → Cross-Instance
   Sync → edit the target) and it is sent on the next cycle.
 - **A source that is broken on A too.** B mirrors A; check A first.
+- **B's source was created by a sync from before v0.18.2.** Those syncs left an Xtream
+  Codes guide source on B with no address, and later syncs matched it by name and left
+  it alone. The next apply now fills the blank address in from A and says so in the run
+  notes; then give B a refresh. A source on B that already has an address is not
+  changed. If the run instead says the source needs its URL re-entered, B refused the
+  write: enter the address on B by hand.
 - **B has not run its own EPG download yet.** The address arriving is not the same as
   the guide being fetched. Give B a refresh.
 

@@ -128,6 +128,30 @@ def test_installed_bytes_links_and_ownership_are_all_required(installer, tmp_pat
         installer.verify_installed(tmp_path, inventory)
 
 
+def test_installed_link_text_is_compared_raw_not_normalized(installer, tmp_path):
+    """Bead om12r: owned_artifacts records os.readlink text verbatim.
+
+    Path.readlink() collapses "./file" to "file", so a normalizing comparison
+    both rejects an exact "./file" original and accepts "./file" drift from a
+    recorded "file" whose referent bytes still match.
+    """
+    (tmp_path / "file").write_bytes(b"owned product")
+    (tmp_path / "link").symlink_to("./file")
+    inventory = installer.owned_artifacts(tmp_path)
+    assert [row["target"] for row in inventory if row["type"] == "symlink"] == [
+        "./file"
+    ]
+    installer.verify_installed(tmp_path, inventory)
+
+    (tmp_path / "link").unlink()
+    (tmp_path / "link").symlink_to("file")
+    recorded = installer.owned_artifacts(tmp_path)
+    (tmp_path / "link").unlink()
+    (tmp_path / "link").symlink_to("./file")
+    with pytest.raises(installer.BuildError, match="installed artifact link"):
+        installer.verify_installed(tmp_path, recorded)
+
+
 def test_actual_apk3_contents_format_cannot_hide_an_extra_or_missing_file(installer):
     recorded = json.loads(
         (ROOT / "backend/tests/fixtures/alpine/apk-v3-signing-probe.json").read_text()

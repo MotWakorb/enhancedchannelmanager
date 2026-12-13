@@ -138,6 +138,9 @@ def register(mcp: FastMCP):
 
         Credentials, if provided, are re-encrypted wholesale (the new dict
         REPLACES the stored one; it is not merged field-by-field).
+        The new dict must hold every key the provider requires, and a
+        provider_type change must come with credentials for the new provider;
+        otherwise the update is refused (422) and nothing changes.
 
         Args:
             target_id: The cloud target ID to update.

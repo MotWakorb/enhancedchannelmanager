@@ -43,7 +43,11 @@ class TestCloudTargetIntegration:
         resp = await async_client.post("/api/cloud-targets", json={
             "name": "Test S3",
             "provider_type": "s3",
-            "credentials": {"bucket_name": "test", "access_key_id": "AKIA12345678"},
+            "credentials": {
+                "bucket_name": "test",
+                "access_key_id": "AKIA12345678",
+                "secret_access_key": "<synthetic-secret-key>",
+            },
             "upload_path": "/exports",
         })
         assert resp.status_code == 201
@@ -516,10 +520,17 @@ class TestCredentialsReplaceNotMerge:
                 assert resp.status_code == 201, resp.text
                 target_id = resp.json()["id"]
 
-                # The partial edit the old UI submitted: one field only.
+                # A complete new set that leaves out the optional region. (A
+                # set missing a REQUIRED key is refused outright; see
+                # TestCredentialSetIsValidated.)
+                replacement = {
+                    "bucket_name": "offsite-archives",
+                    "access_key_id": "AKIA00002222",
+                    "secret_access_key": "rotated-secret-value",
+                }
                 resp = await async_client.patch(
                     f"/api/cloud-targets/{target_id}",
-                    json={"credentials": {"secret_access_key": "rotated-secret-value"}},
+                    json={"credentials": dict(replacement)},
                 )
                 assert resp.status_code == 200, resp.text
 
@@ -528,10 +539,9 @@ class TestCredentialsReplaceNotMerge:
                 ).first()
                 stored = decrypt_credentials(row.credentials)
 
-                # REPLACED, not merged — the siblings are gone. This is the
-                # behaviour the editor's hint now states, not a merge.
-                assert stored == {"secret_access_key": "rotated-secret-value"}
-                assert "bucket_name" not in stored
+                # REPLACED, not merged: the stored region is gone. This is the
+                # behaviour the editor's hint states, not a merge.
+                assert stored == replacement
                 assert "region" not in stored
         finally:
             reset_key_cache()
@@ -581,5 +591,228 @@ class TestCredentialsReplaceNotMerge:
                 assert row.name == "Offsite S3 (renamed)"
                 assert row.enabled is False
                 assert decrypt_credentials(row.credentials) == original
+        finally:
+            reset_key_cache()
+
+
+class TestCredentialSetIsValidated:
+    """A credential write carries a complete set or is refused (bead …-ybr3u).
+
+    Layer: API integration with REAL Fernet crypto, as
+    ``TestCredentialsReplaceNotMerge`` above.
+
+    The contract is all-or-nothing: omitting ``credentials`` keeps the stored
+    set; sending it replaces the whole set, and the replacement must hold
+    every key the provider's adapter cannot work without. Before this, the
+    route stored whatever dict it was given, so a one-field PATCH (the
+    ``update_cloud_target`` MCP tool, or any API caller) turned a working S3
+    target into ``{"secret_access_key": ...}``, and every later upload failed
+    on a ``KeyError``. Optional keys (S3 ``region`` and ``endpoint_url``,
+    WebDAV ``username`` and ``password``) stay optional: leaving them out is
+    how a caller clears them on purpose.
+    """
+
+    _S3_FULL = {
+        "bucket_name": "offsite-archives",
+        "access_key_id": "AKIA" + "0000" + "1111",
+        "secret_access_key": "<synthetic-original-secret>",
+        "region": "us-east-1",
+        "endpoint_url": "https://s3.example.com",
+    }
+    _GDRIVE_FULL = {
+        "service_account_json": '{"type": "service_account"}',
+        "folder_id": "folder-0001",
+    }
+    _WEBDAV_FULL = {
+        "base_url": "https://dav.example.com/files",
+        "username": "<synthetic-dav-user>",
+        "password": "<synthetic-dav-password>",
+    }
+
+    @staticmethod
+    def _crypto(tmp_path):
+        from contextlib import ExitStack
+        stack = ExitStack()
+        stack.enter_context(patch("cloud_storage.crypto.KEY_FILE", tmp_path / ".test_key"))
+        stack.enter_context(patch("cloud_storage.crypto.CONFIG_DIR", tmp_path))
+        return stack
+
+    async def _create(self, async_client, name, provider, creds):
+        resp = await async_client.post("/api/cloud-targets", json={
+            "name": name, "provider_type": provider, "credentials": dict(creds),
+        })
+        assert resp.status_code == 201, resp.text
+        return resp.json()["id"]
+
+    @staticmethod
+    def _stored(test_session, target_id):
+        from cloud_storage.crypto import decrypt_credentials
+        from export_models import CloudStorageTarget
+        test_session.expire_all()
+        row = test_session.query(CloudStorageTarget).filter(
+            CloudStorageTarget.id == target_id
+        ).first()
+        return row, decrypt_credentials(row.credentials)
+
+    @pytest.mark.asyncio
+    @patch("routers.cloud_targets.journal")
+    async def test_one_field_patch_is_refused_and_leaves_the_set_intact(
+        self, mock_journal, async_client, test_session, tmp_path
+    ):
+        from cloud_storage.crypto import reset_key_cache
+        reset_key_cache()
+        try:
+            with self._crypto(tmp_path):
+                tid = await self._create(async_client, "Offsite S3", "s3", self._S3_FULL)
+                rotated = "<synthetic-rotated-secret>"
+                resp = await async_client.patch(
+                    f"/api/cloud-targets/{tid}",
+                    json={"credentials": {"secret_access_key": rotated}},
+                )
+                assert resp.status_code == 422, resp.text
+                # The refusal names the missing KEYS and never echoes a value.
+                assert "bucket_name" in resp.text
+                assert "access_key_id" in resp.text
+                assert rotated not in resp.text
+                _, stored = self._stored(test_session, tid)
+                assert stored == self._S3_FULL
+        finally:
+            reset_key_cache()
+
+    @pytest.mark.asyncio
+    @patch("routers.cloud_targets.journal")
+    async def test_blank_required_value_counts_as_missing(
+        self, mock_journal, async_client, test_session, tmp_path
+    ):
+        from cloud_storage.crypto import reset_key_cache
+        reset_key_cache()
+        try:
+            with self._crypto(tmp_path):
+                tid = await self._create(async_client, "Offsite S3", "s3", self._S3_FULL)
+                resp = await async_client.patch(
+                    f"/api/cloud-targets/{tid}",
+                    json={"credentials": {**self._S3_FULL, "bucket_name": "  "}},
+                )
+                assert resp.status_code == 422, resp.text
+                assert "bucket_name" in resp.text
+                _, stored = self._stored(test_session, tid)
+                assert stored == self._S3_FULL
+        finally:
+            reset_key_cache()
+
+    @pytest.mark.asyncio
+    @patch("routers.cloud_targets.journal")
+    async def test_gdrive_replacement_without_folder_id_is_refused(
+        self, mock_journal, async_client, test_session, tmp_path
+    ):
+        """``GDriveAdapter`` reads ``credentials["folder_id"]``: it is required."""
+        from cloud_storage.crypto import reset_key_cache
+        reset_key_cache()
+        try:
+            with self._crypto(tmp_path):
+                tid = await self._create(async_client, "Drive", "gdrive", self._GDRIVE_FULL)
+                resp = await async_client.patch(
+                    f"/api/cloud-targets/{tid}",
+                    json={"credentials": {"service_account_json": '{"type": "service_account", "v": 2}'}},
+                )
+                assert resp.status_code == 422, resp.text
+                assert "folder_id" in resp.text
+                _, stored = self._stored(test_session, tid)
+                assert stored == self._GDRIVE_FULL
+        finally:
+            reset_key_cache()
+
+    @pytest.mark.asyncio
+    @patch("routers.cloud_targets.journal")
+    async def test_create_with_an_incomplete_set_is_refused(
+        self, mock_journal, async_client, test_session, tmp_path
+    ):
+        from export_models import CloudStorageTarget
+        resp = await async_client.post("/api/cloud-targets", json={
+            "name": "Half S3", "provider_type": "s3",
+            "credentials": {"bucket_name": "b", "access_key_id": "a"},
+        })
+        assert resp.status_code == 422, resp.text
+        assert "secret_access_key" in resp.text
+        assert test_session.query(CloudStorageTarget).count() == 0
+
+    @pytest.mark.asyncio
+    @patch("routers.cloud_targets.journal")
+    async def test_provider_change_without_credentials_is_refused(
+        self, mock_journal, async_client, test_session, tmp_path
+    ):
+        """A new provider with the old provider's stored set is a mixed set."""
+        from cloud_storage.crypto import reset_key_cache
+        reset_key_cache()
+        try:
+            with self._crypto(tmp_path):
+                tid = await self._create(async_client, "Offsite S3", "s3", self._S3_FULL)
+                resp = await async_client.patch(
+                    f"/api/cloud-targets/{tid}", json={"provider_type": "webdav"},
+                )
+                assert resp.status_code == 422, resp.text
+                row, stored = self._stored(test_session, tid)
+                assert row.provider_type == "s3"
+                assert stored == self._S3_FULL
+
+                # With a complete set for the new provider it goes through.
+                resp = await async_client.patch(
+                    f"/api/cloud-targets/{tid}",
+                    json={"provider_type": "webdav",
+                          "credentials": {"base_url": "https://dav.example.com/files"}},
+                )
+                assert resp.status_code == 200, resp.text
+                row, stored = self._stored(test_session, tid)
+                assert row.provider_type == "webdav"
+                assert stored == {"base_url": "https://dav.example.com/files"}
+        finally:
+            reset_key_cache()
+
+    @pytest.mark.asyncio
+    @patch("routers.cloud_targets.journal")
+    async def test_webdav_base_url_only_replaces_and_clears_the_login(
+        self, mock_journal, async_client, test_session, tmp_path
+    ):
+        """Explicit API replacement may clear optional keys: anonymous WebDAV.
+
+        The route is the replacement primitive; the editor is what asks the
+        operator to confirm clearing a stored optional value.
+        """
+        from cloud_storage.crypto import reset_key_cache
+        reset_key_cache()
+        try:
+            with self._crypto(tmp_path):
+                tid = await self._create(async_client, "NAS", "webdav", self._WEBDAV_FULL)
+                resp = await async_client.patch(
+                    f"/api/cloud-targets/{tid}",
+                    json={"credentials": {"base_url": "https://dav.example.com/files"}},
+                )
+                assert resp.status_code == 200, resp.text
+                _, stored = self._stored(test_session, tid)
+                assert stored == {"base_url": "https://dav.example.com/files"}
+        finally:
+            reset_key_cache()
+
+    @pytest.mark.asyncio
+    @patch("routers.cloud_targets.journal")
+    async def test_s3_required_only_replacement_does_not_demand_optional_keys(
+        self, mock_journal, async_client, test_session, tmp_path
+    ):
+        from cloud_storage.crypto import reset_key_cache
+        reset_key_cache()
+        try:
+            with self._crypto(tmp_path):
+                tid = await self._create(async_client, "Offsite S3", "s3", self._S3_FULL)
+                required_only = {
+                    "bucket_name": "offsite-archives",
+                    "access_key_id": "AKIA" + "0000" + "2222",
+                    "secret_access_key": "<synthetic-rotated-secret>",
+                }
+                resp = await async_client.patch(
+                    f"/api/cloud-targets/{tid}", json={"credentials": dict(required_only)},
+                )
+                assert resp.status_code == 200, resp.text
+                _, stored = self._stored(test_session, tid)
+                assert stored == required_only
         finally:
             reset_key_cache()

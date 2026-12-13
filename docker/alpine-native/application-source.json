@@ -846,7 +846,7 @@
       "executable": false,
       "path": "backend/date_placeholders.py",
       "scope": "Existing GNU strftime compatibility adaptation; unchanged native GNU path and recorded baseline vectors in test_date_strftime_compat.py.",
-      "sha256": "6f1ac05fcf5a554ba3bfc2e86cdfc1c09a49497fa4d2c0b53457fa433603b31a",
+      "sha256": "420f2901803d08d12eae74f1077b91cf940126c7884dfcd08bf10329dd66db3b",
       "type": "file"
     },
     {
@@ -918,7 +918,7 @@
     {
       "executable": false,
       "path": "backend/dbas/importers/epg_sources.py",
-      "sha256": "a5cca0f8c5dfae2398b30862138dc7fcba55b1969dd43135c5cad4c444252b21",
+      "sha256": "d17ce02723b4e9acc1e7d98a889ae7f676ad4cd5ad661f83c07ff26b881b43f8",
       "type": "file"
     },
     {
@@ -1026,7 +1026,7 @@
     {
       "executable": true,
       "path": "backend/entrypoint.sh",
-      "sha256": "a0e53045702df08464f9e1d2556b15ad27e240d1e403f77bc9b2e91a37c15be1",
+      "sha256": "87ad178beef246ff9ebe31bc200e01a3ac30974282161bfd70199ad4a95c87ba",
       "type": "file"
     },
     {
@@ -1104,7 +1104,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "401dd4fb64458d60a5a9ab854ecc06ad74a94b0db478ece054d6f8ade8606ba8",
+      "sha256": "a6f1f4e23ae79651ce077ae0bf411d2955475d4a9446cdbf81f5d64d7b6bfa63",
       "type": "file"
     },
     {
@@ -1266,7 +1266,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "fd3048d0c2e471fc1209ceb8bab394535790090fd7852d167b10100a6d8c6c29",
+      "sha256": "db33b663e993e2137f3b12bdf432e039c20b16160b1a3be272f5fc842c494f3f",
       "type": "file"
     },
     {
@@ -1302,7 +1302,7 @@
     {
       "executable": false,
       "path": "backend/routers/cloud_targets.py",
-      "sha256": "906d63e1f45148e5f683ec5185387279d2b24adeb3f3be6fc92628d761fae3af",
+      "sha256": "eb4d347d38a4edb27cf2d3813e0f09f4199687314f7988e14a44bb4b2fe67618",
       "type": "file"
     },
     {
@@ -1758,7 +1758,7 @@
     {
       "executable": false,
       "path": "backend/tasks/dbas_sync_engine.py",
-      "sha256": "95626dedf6512079191e3a6ced2e62175f8304b0ac944468a90ec69ca9827ad5",
+      "sha256": "3ea20b57c9b3563fafd594f09fa3a71c26431bdce6dc9c9f3468b13e28f4c22c",
       "type": "file"
     },
     {
@@ -1986,7 +1986,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "f596544dcc3e868226c925c2178ae91f67a3ad36ddf0ccbacdf3185da66fdac7",
+      "sha256": "fc7424caeb8c1b1b95694f272fea1ab2ae8e9c7d0552d33f3c16ab32772602ec",
       "type": "file"
     },
     {
@@ -4554,7 +4554,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/settings/CloudTargetEditor.credentialEdit.test.tsx",
-      "sha256": "be4b5a4220c6352b441c6840aaadc844bfe1f7baa803f4ac9d16c152bc14eb8d",
+      "sha256": "315aecf6b48503d47a4205dc12fb9b3194204bd13a50aa8ff5cc417c40c6981f",
       "type": "file"
     },
     {
@@ -4566,7 +4566,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/settings/CloudTargetEditor.tsx",
-      "sha256": "fd2da7ee7cb715ef358ef2bfad7d3df8e11826b789d1c4244bed80723d550256",
+      "sha256": "0e564b554f0624f5775df6ae8ffb3bfa4978251b12993b1c4e7b525e8be6890d",
       "type": "file"
     },
     {
@@ -7310,7 +7310,7 @@
     {
       "executable": false,
       "path": "mcp-server/tools/cloud_targets.py",
-      "sha256": "8ecd5cd3e0cd13b5369ffe6c7ab85b054bd3b368ba5c7cd4fedabdda983f82d4",
+      "sha256": "7749f2c5d86906c63c6c35b6a933949d90c9d725328d7da4655691acd6d796fc",
       "type": "file"
     },
     {
@@ -11005,5 +11005,36 @@
     "previous_manifest_sha256": "2ce849fd4e7e43e6df359d476545ddf5b53f1e48853790df52dd84d1f07eef8f",
     "scope": "The Channel Numbers Changed While You Were Editing dialog (frontend/src/components/NumberingConflictDialog.tsx) no longer clears an answer given as it opens. Its answers used to be reset by a useEffect keyed on the conflict signature, which runs after the dialog is on screen, so an answer given before that effect ran was wiped. Answers are now stored with the signature they were given against and count only while it matches, with no reset effect. Inventoried source changes are frontend/src/components/NumberingConflictDialog.tsx and the version touchpoints; one file is added, frontend/src/components/NumberingConflictDialog.test.tsx. No files are removed. Changed files are listed explicitly; backend/tests, docs, scripts and the changelog are not inventoried.",
     "version": "0.18.2-0215"
+  },
+  "docs_creds_small_fixes_update": {
+    "added_files": [],
+    "base_commit": "854f5629d391ac24801f5a4a4b2502c85500fdf8",
+    "beads": [
+      "enhancedchannelmanager-ybr3u",
+      "enhancedchannelmanager-v7d37",
+      "enhancedchannelmanager-qq0na",
+      "enhancedchannelmanager-7iblv",
+      "enhancedchannelmanager-mevqr",
+      "enhancedchannelmanager-63lik",
+      "enhancedchannelmanager-w8vei",
+      "enhancedchannelmanager-om12r",
+      "enhancedchannelmanager-2ixgf.4"
+    ],
+    "changed_files": {
+      "backend/date_placeholders.py": "6f1ac05fcf5a554ba3bfc2e86cdfc1c09a49497fa4d2c0b53457fa433603b31a",
+      "backend/dbas/importers/epg_sources.py": "a5cca0f8c5dfae2398b30862138dc7fcba55b1969dd43135c5cad4c444252b21",
+      "backend/entrypoint.sh": "a0e53045702df08464f9e1d2556b15ad27e240d1e403f77bc9b2e91a37c15be1",
+      "backend/main.py": "401dd4fb64458d60a5a9ab854ecc06ad74a94b0db478ece054d6f8ade8606ba8",
+      "backend/routers/backup.py": "fd3048d0c2e471fc1209ceb8bab394535790090fd7852d167b10100a6d8c6c29",
+      "backend/routers/cloud_targets.py": "906d63e1f45148e5f683ec5185387279d2b24adeb3f3be6fc92628d761fae3af",
+      "backend/tasks/dbas_sync_engine.py": "95626dedf6512079191e3a6ced2e62175f8304b0ac944468a90ec69ca9827ad5",
+      "frontend/package.json": "f596544dcc3e868226c925c2178ae91f67a3ad36ddf0ccbacdf3185da66fdac7",
+      "frontend/src/components/settings/CloudTargetEditor.credentialEdit.test.tsx": "be4b5a4220c6352b441c6840aaadc844bfe1f7baa803f4ac9d16c152bc14eb8d",
+      "frontend/src/components/settings/CloudTargetEditor.tsx": "fd2da7ee7cb715ef358ef2bfad7d3df8e11826b789d1c4244bed80723d550256",
+      "mcp-server/tools/cloud_targets.py": "8ecd5cd3e0cd13b5369ffe6c7ab85b054bd3b368ba5c7cd4fedabdda983f82d4"
+    },
+    "previous_manifest_sha256": "436182fe97df3e39539e67c085589f4880bf08d73ae77dac850882174e1fa283",
+    "scope": "Documentation, cloud backup credential sets, the sync of a blank EPG guide address, and small fixes. Editing a cloud backup destination (frontend/src/components/settings/CloudTargetEditor.tsx, backend/routers/cloud_targets.py, mcp-server/tools/cloud_targets.py) no longer clears or breaks its stored credentials without saying so. Cross-instance sync (backend/dbas/importers/epg_sources.py, backend/tasks/dbas_sync_engine.py) fills in the blank guide address of an EPG source that already exists on the replica. A Channel Pipeline date placeholder with the unsupported %#Eb or %#Eh format code gives the same text on the Alpine image as on Debian (backend/date_placeholders.py), and the container's startup warning for a config directory that is not on a mounted volume links to the step-by-step recovery (backend/entrypoint.sh). The remaining changes are documentation, tests and CI scripts, which are not inventoried. Inventoried source changes are backend/date_placeholders.py, backend/dbas/importers/epg_sources.py, backend/entrypoint.sh, backend/routers/cloud_targets.py, backend/tasks/dbas_sync_engine.py, frontend/src/components/settings/CloudTargetEditor.credentialEdit.test.tsx, frontend/src/components/settings/CloudTargetEditor.tsx, mcp-server/tools/cloud_targets.py and the version touchpoints. No files are added or removed. Changed files are listed explicitly; backend/tests, docs and the changelog are not inventoried.",
+    "version": "0.18.2-0216"
   }
 }
