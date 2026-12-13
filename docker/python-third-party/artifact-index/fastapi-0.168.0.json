@@ -1,0 +1,30 @@
+{
+  "name": "fastapi",
+  "version": "0.168.0",
+  "bead": "enhancedchannelmanager-gflo5.1",
+  "scope": "Public PyPI whole-wheel, RECORD/member and bundled notice verification. Pure-Python dependency currency update only; no native execution, source correspondence, advisory or whole-image acceptance claim.",
+  "pypi_metadata": {
+    "url": "https://pypi.org/pypi/fastapi/0.168.0/json",
+    "file": "fastapi-0.168.0.pypi.json",
+    "sha256": "5516aaee7955669f72823bb7479cb38f34182779d6cef0800ae5cfd01230e5ae"
+  },
+  "wheel": {
+    "filename": "fastapi-0.168.0-py3-none-any.whl",
+    "url": "https://files.pythonhosted.org/packages/cb/0a/9fed16b3e438813648fab616ec85298f2b2293c6dc2fd489a3d31c7186b4/fastapi-0.168.0-py3-none-any.whl",
+    "sha256": "9f16e57ab409c564c4e344bc40630150a37777f68166e83cac170ec23617bc98",
+    "bytes": 162023,
+    "root_is_purelib": true,
+    "tag": "py3-none-any",
+    "native_files": [],
+    "metadata_sha256": "66363c614684826f0d7a75ce7aa1194af30ae645064e9193512e1adf1a78466d"
+  },
+  "license": {
+    "expression": "MIT",
+    "wheel_path": "fastapi-0.168.0.dist-info/licenses/LICENSE",
+    "sha256": "4ec89ffc81485b97fec584b2d4a961032eeffe834453894fd9c1274906cc744e",
+    "delivered_path": "artifact-index/musllinux/payloads/4ec89ffc81485b97fec584b2d4a961032eeffe834453894fd9c1274906cc744e",
+    "retained_notice_path": "notices/wheels/fastapi-0.168.0.dist-info/licenses/LICENSE",
+    "equal_to_retained_0_136_1_notice_text": true
+  },
+  "historical_snapshot": "Supersedes only the fastapi 0.136.1 pure-Python row. All other musllinux distribution records and all native/GNU correspondence evidence are unchanged. The historical x86 component snapshot and GNU wheel selection still name 0.136.1 as provenance, not as the current lock."
+}

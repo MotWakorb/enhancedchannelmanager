@@ -1,7 +1,10 @@
 {
   "architecture": "amd64",
   "dependency_security_update": {
-    "bead": "enhancedchannelmanager-h1186",
+    "added_wheels": {
+      "opentelemetry_api-1.46.1-py3-none-any.whl": "d1250d198381c8e55dc42239e073a9c413cd4149281419971ab766f9e8e2e4b5"
+    },
+    "bead": "enhancedchannelmanager-gflo5.1",
     "earlier_updates": [
       {
         "bead": "enhancedchannelmanager-w8h34",
@@ -9,14 +12,31 @@
         "previous_requirements_sha256": "c4ff84ae271e902235e2d4024066b0d3e679fce8ccc403ce3b6e9e544518bf0e",
         "previous_wheel_sha256": "9a4aedb833c3c1b49214d04d44d3032ab7a9135f7c1d29a549b4ff78fd82fda9",
         "scope": "Pure-Python dnspython 2.9.0 to 2.9.2 only, CVE-2026-128089. All other 73 distribution rows and all native payloads unchanged. selection_manifest_sha256 retains historical GNU/native selection provenance; this overlay supersedes only its dnspython wheel. Not native execution, corresponding-source or image acceptance."
+      },
+      {
+        "bead": "enhancedchannelmanager-h1186",
+        "previous_inventory_sha256": "47ff322325b2502feb87fb2182732493fe50ca7063d59292cce3b885551d9c0f",
+        "previous_requirements_sha256": "c4d19336909ae669f3577fc8da5afd15c265b50b73227c08d7b34eb177151804",
+        "previous_wheel_sha256": "a359d9a94a541213958742b2698d0a7757bb83551767bc468a74b9905aba9617",
+        "scope": "Pure-Python mako 1.4.1 to 1.4.2 only, CVE-2026-102991. All other 73 distribution rows and all native payloads unchanged. selection_manifest_sha256 retains historical GNU/native selection provenance; this overlay and the earlier dnspython overlay supersede only their own pure-Python wheels. Not native execution, corresponding-source or image acceptance."
       }
     ],
-    "previous_inventory_sha256": "47ff322325b2502feb87fb2182732493fe50ca7063d59292cce3b885551d9c0f",
-    "previous_requirements_sha256": "c4d19336909ae669f3577fc8da5afd15c265b50b73227c08d7b34eb177151804",
-    "previous_wheel_sha256": "a359d9a94a541213958742b2698d0a7757bb83551767bc468a74b9905aba9617",
-    "scope": "Pure-Python mako 1.4.1 to 1.4.2 only, CVE-2026-102991. All other 73 distribution rows and all native payloads unchanged. selection_manifest_sha256 retains historical GNU/native selection provenance; this overlay and the earlier dnspython overlay supersede only their own pure-Python wheels. Not native execution, corresponding-source or image acceptance."
+    "previous_inventory_sha256": "60d0ad85aa4a73a839e2b8f1343f339f542a2e8465c07efcf1c085cd455c1432",
+    "previous_requirements_sha256": "629b817e0dcf38d06462df958eb2aeb6e5b3af5e5d0144014631c23c2af24bd8",
+    "previous_wheel_sha256s": {
+      "fastapi-0.136.1-py3-none-any.whl": "a6e9d7eeada96c93a4d69cb03836b44fa34e2854accb7244a1ece36cd4781c3f",
+      "starlette-1.6.0-py3-none-any.whl": "a86dd39d14bb45f85a3d18525215a9ef0cfd1f192ac793220e72598c90335f0c",
+      "uvicorn-0.52.4-py3-none-any.whl": "f86e41a149d7d05a9969337e3946a9c171c06a5d42680896daaba624aeac8da1"
+    },
+    "pure_python_evidence": [
+      "artifact-index/fastapi-0.168.0.json",
+      "artifact-index/starlette-1.10.0.json",
+      "artifact-index/uvicorn-0.56.0.json",
+      "artifact-index/opentelemetry-api-1.46.1.json"
+    ],
+    "scope": "Pure-Python dependency currency update, not a security fix: fastapi 0.136.1 to 0.168.0, starlette 1.6.0 to 1.10.0, uvicorn 0.52.4 to 0.56.0, plus the new pure-Python opentelemetry-api 1.46.1 that fastapi 0.168.0 requires (74 to 75 distributions). All other 71 distribution rows and all native payloads unchanged. selection_manifest_sha256 retains historical GNU/native selection provenance; this overlay and the earlier overlays supersede or add only their own pure-Python wheels. Not native execution, corresponding-source or image acceptance."
   },
-  "distribution_count": 74,
+  "distribution_count": 75,
   "distributions": [
     {
       "filename": "aiofiles-25.1.0-py3-none-any.whl",
@@ -16215,57 +16235,82 @@
       "version": "2.3.0"
     },
     {
-      "filename": "fastapi-0.136.1-py3-none-any.whl",
+      "filename": "fastapi-0.168.0-py3-none-any.whl",
       "members": [
         {
-          "bytes": 28315,
-          "path": "fastapi-0.136.1.dist-info/METADATA",
-          "sha256": "e2e9a1d58f484d775a3b0333e65dfc593ca39b7e1e1fd9573d2d5b18ea07beac"
+          "bytes": 27578,
+          "path": "fastapi-0.168.0.dist-info/METADATA",
+          "sha256": "66363c614684826f0d7a75ce7aa1194af30ae645064e9193512e1adf1a78466d"
         },
         {
-          "bytes": 4786,
-          "path": "fastapi-0.136.1.dist-info/RECORD",
-          "sha256": "cdf6f349a7aa8d175e0624d41b98508ed09e25ac028e175e2eff59573c40f1ee"
+          "bytes": 5853,
+          "path": "fastapi-0.168.0.dist-info/RECORD",
+          "sha256": "dab7a56e11480432537b99af3de22ab70a7c2cfeda0ce1d2f236303b10c38578"
         },
         {
           "bytes": 90,
-          "path": "fastapi-0.136.1.dist-info/WHEEL",
-          "sha256": "677e9e4d7ea51b73c84d195e49de610191c2733e76ca0ddcd09415c4a05b2d6d"
+          "path": "fastapi-0.168.0.dist-info/WHEEL",
+          "sha256": "22e224df06da127147d5cc7be623364750a6962448ddd14b5d36d16a482f8054"
         },
         {
           "bytes": 61,
-          "path": "fastapi-0.136.1.dist-info/entry_points.txt",
+          "path": "fastapi-0.168.0.dist-info/entry_points.txt",
           "sha256": "1827fe59b219c72193e0c526acf1a3d5c387619a06b0d3c702f3644fa86719e0"
         },
         {
           "bytes": 1086,
-          "path": "fastapi-0.136.1.dist-info/licenses/LICENSE",
+          "path": "fastapi-0.168.0.dist-info/licenses/LICENSE",
           "sha256": "4ec89ffc81485b97fec584b2d4a961032eeffe834453894fd9c1274906cc744e"
         },
         {
-          "bytes": 10388,
+          "bytes": 13854,
           "path": "fastapi/.agents/skills/fastapi/SKILL.md",
-          "sha256": "3c8b2bced3222051cad6032d06cae4ac40e8a1376255e308d2c6f405cf2ea355"
+          "sha256": "8c0e9816028795ace8d830a32c151f8eec2d15112c7afd2d7156abc2e62ce734"
         },
         {
-          "bytes": 3263,
+          "bytes": 5270,
           "path": "fastapi/.agents/skills/fastapi/references/dependencies.md",
-          "sha256": "2a23535c0554e80022af1ea4234885e967f6eb986352f0c632222544fbe37157"
+          "sha256": "1c756ae61f6853c300af2eb444a17ea01e4a59e4f2e910df65fc23b32878cc23"
         },
         {
-          "bytes": 1526,
+          "bytes": 986,
+          "path": "fastapi/.agents/skills/fastapi/references/fastapi-cloud.md",
+          "sha256": "3f579d755c71129d40fb6dc296e13884281677ec48c16cdd597d267315970f6d"
+        },
+        {
+          "bytes": 1566,
           "path": "fastapi/.agents/skills/fastapi/references/other-tools.md",
-          "sha256": "11ba6f843afd4d4b919901ea683eef7e54489267d58476f2813a700b6991123e"
+          "sha256": "2daf0c09ec6f77d90d9c0dcfec448b4133b05302dc3a574dafce0216bf4d6339"
         },
         {
-          "bytes": 2581,
+          "bytes": 2985,
+          "path": "fastapi/.agents/skills/fastapi/references/parameter-models.md",
+          "sha256": "195eadd8a57ac6a00d7b886c23c210f97fa6da0626b11a6b4103b0f4a42bd17e"
+        },
+        {
+          "bytes": 1697,
+          "path": "fastapi/.agents/skills/fastapi/references/path-operations.md",
+          "sha256": "592e8d615b08181104a3d9a3e3d7b9492d79286e65426bb1c721bdeb7642e5e9"
+        },
+        {
+          "bytes": 1844,
+          "path": "fastapi/.agents/skills/fastapi/references/pydantic.md",
+          "sha256": "840ab962739861aed2ea77805dc46979c9a96abd8fc0043f197b3bd5d638e84b"
+        },
+        {
+          "bytes": 1856,
+          "path": "fastapi/.agents/skills/fastapi/references/responses.md",
+          "sha256": "7c921508bbd093697301ca9612038976cfb5b65bdc2dc42a0c02e2809d3652a7"
+        },
+        {
+          "bytes": 2582,
           "path": "fastapi/.agents/skills/fastapi/references/streaming.md",
-          "sha256": "6c76882a7c1b4e477b4d45509bfbb16a9527025106e2b76f00b57d9280f9ca92"
+          "sha256": "3ff148c6d153affa960f421d13d27eb8225b70e579ed833c61c6b1a9ff17fa87"
         },
         {
           "bytes": 1081,
           "path": "fastapi/__init__.py",
-          "sha256": "8f66c443cd9fd6bbfd989a85417d1854a5426f4bf4972bb8e89ec25d8082c61f"
+          "sha256": "2c849f860f8a4cd148e73ac89f002cb77ba5ef6cbee04be18139b9031ffba028"
         },
         {
           "bytes": 37,
@@ -16273,44 +16318,54 @@
           "sha256": "6ca78f5cb74ee12b1548ceabf525682e2724243711d9cd1c4cec5944aab6e984"
         },
         {
+          "bytes": 3657,
+          "path": "fastapi/_body_limit.py",
+          "sha256": "040f0a9b7ad65b189cda0258dbcf79e9dc623828a60258d206dbdfb6d247be9c"
+        },
+        {
           "bytes": 2095,
           "path": "fastapi/_compat/__init__.py",
           "sha256": "3d8391fbcbc9e6f6b842397cd7415c42625baa6a72c9e40ca19f51f3a09e1365"
         },
         {
-          "bytes": 7045,
+          "bytes": 7270,
           "path": "fastapi/_compat/shared.py",
-          "sha256": "f49822d7a2248b0857767220030df6e6a39269291813fbb7a37dee1147962cf1"
+          "sha256": "bcefa48452e44c05d7f12d3df84f4bea4a61370662b0d795376b4fb96dea895b"
         },
         {
-          "bytes": 17532,
+          "bytes": 20068,
           "path": "fastapi/_compat/v2.py",
-          "sha256": "78ff1d13e758b409e7169f05a45a1ae3a95b7e13385c6bbc3ad5d99ff4361bf9"
+          "sha256": "2d2fed3c9e43d37147308cd623869566ce8a6060c0ee0984a66e6f11cd8979a5"
         },
         {
-          "bytes": 181470,
+          "bytes": 887,
+          "path": "fastapi/_form_limits.py",
+          "sha256": "7790189c83f1e5f7fd27d9906e4876503737da4b00d6b03f6ce0f2a91f5bdab1"
+        },
+        {
+          "bytes": 199134,
           "path": "fastapi/applications.py",
-          "sha256": "d57244e4ba9620b98a17820dd029da34d02adaf47bc988401b5241ba46c6703b"
+          "sha256": "db35fe5a9cdf3125209387a4e536cc506b3288fad5c8e97a3dc8f4edd2e1859c"
         },
         {
-          "bytes": 1820,
+          "bytes": 2039,
           "path": "fastapi/background.py",
-          "sha256": "4c00f301eb613806aaa55bdc918b934f77383bd3751da150cac1423edd0cb205"
+          "sha256": "bbe04cc9ed1fe7c8b378241eeffbc6b63a318eeea2c4bec7b36b0c85e12696a9"
         },
         {
-          "bytes": 455,
+          "bytes": 454,
           "path": "fastapi/cli.py",
-          "sha256": "76188170f012e254745101d5e5e01ef12de9eb4289183f9b0990b87e996205f7"
+          "sha256": "72c378b14c969a4771d67acb15e28fdbf22f752db192e0e2c3c076b9babd6f0d"
         },
         {
-          "bytes": 1489,
+          "bytes": 3725,
           "path": "fastapi/concurrency.py",
-          "sha256": "c4718310e40003a72f1440d7e3aa2adebdadd59778b15beb79a4607481388ee3"
+          "sha256": "cbc3774b98024e554ef5516a904071803faf9fccbfc7017d763babe36a76568e"
         },
         {
-          "bytes": 5321,
+          "bytes": 5471,
           "path": "fastapi/datastructures.py",
-          "sha256": "5cfba09e88c7738374ede1795e9d534e774fda032fd5f1b893ed0be1576beca7"
+          "sha256": "1bb9a80302f895e82ddee5459996aa5167c3dfacb5caaa6c74b46a026c1eb714"
         },
         {
           "bytes": 0,
@@ -16318,19 +16373,19 @@
           "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
         },
         {
-          "bytes": 7250,
+          "bytes": 8643,
           "path": "fastapi/dependencies/models.py",
-          "sha256": "5cf22411aba41da4da173f4ba1e23d7ff4fede8b4e015928382d75dd3a456d62"
+          "sha256": "d8fb1bcc8577bcd7847dd7c289ac2a7cebcb8d298d131dd440053a8f4756edad"
         },
         {
-          "bytes": 39574,
+          "bytes": 59749,
           "path": "fastapi/dependencies/utils.py",
-          "sha256": "0216c48d328d85598306a5bf8165623acaef5c33ba8e179b0c78be2e737feec9"
+          "sha256": "f02c86fb639284addad7bb32e65d742b25f2f6b1a8217743467e7ccfa9a7a103"
         },
         {
-          "bytes": 11683,
+          "bytes": 11713,
           "path": "fastapi/encoders.py",
-          "sha256": "e6dd3e31d3243540a8191b318e767d1355d11d51813d7d1fe036510be152b187"
+          "sha256": "4cc09230eca6435892f6bc25a2185e214dbedfe994d5103feb63ad269137caad"
         },
         {
           "bytes": 1275,
@@ -16398,24 +16453,24 @@
           "sha256": "3dc8c7d129feca9f7b3b47b15e29dc1bc7a9b18ec04f2242e7aeb66cad4345aa"
         },
         {
-          "bytes": 14591,
+          "bytes": 14596,
           "path": "fastapi/openapi/models.py",
-          "sha256": "d1108080cefc023b87c11d08ab77d3d077049587f6b3b94ebac08550fe92ea24"
+          "sha256": "829f800218377407408564a32b3fad7e2eb80d9dd2fc85dc82b520ac80f4dfcc"
         },
         {
-          "bytes": 26262,
+          "bytes": 28864,
           "path": "fastapi/openapi/utils.py",
-          "sha256": "d68247063ef73917bb869366c39c67c624b806a7d020719bfd47b8572297149d"
+          "sha256": "bfa59a5025b5318c65561006d5f0e305bdbd6f156f9c1a219d663f527a154b1d"
         },
         {
-          "bytes": 69596,
+          "bytes": 76710,
           "path": "fastapi/param_functions.py",
-          "sha256": "e1f4c2565bc40db010afb82f59890e5fc864b5d97623093e92fe05693cfb3fcc"
+          "sha256": "646bce904ec303bfc190d2492baebf532ddd689bd7b6cd956f4d05ca6f47e684"
         },
         {
-          "bytes": 26275,
+          "bytes": 30121,
           "path": "fastapi/params.py",
-          "sha256": "38dcb14ef9c5355ac9fe60807aafd6458a2a2298f7edacfcc601b07233b53bd1"
+          "sha256": "f69619cbbc7119b52cb566c8236b2604a043f560a60d2a7c631b5a3db63e2779"
         },
         {
           "bytes": 0,
@@ -16428,14 +16483,14 @@
           "sha256": "cdac9ea4a15c89e9c1965bf7b27996236d06934a073552d4e030e1a9705be0b5"
         },
         {
-          "bytes": 4194,
+          "bytes": 4144,
           "path": "fastapi/responses.py",
-          "sha256": "ffd5d2b8280ee09b9fa366e6d16b535eb625cc7f41723aff4967ed2120b1bdc7"
+          "sha256": "04cec9b6267f1b88f667b42f1d4cd5d4ab593e78cea027d7df946a6179590e1d"
         },
         {
-          "bytes": 197632,
+          "bytes": 280343,
           "path": "fastapi/routing.py",
-          "sha256": "7acf416b51358c7521f44d24d7cb6b9a3fb26b52247cba53afdeaa6a010fd901"
+          "sha256": "cbd4d353958f19886e7e777cd2e63b58f149a21f06301409410d9c9703ac7e2c"
         },
         {
           "bytes": 881,
@@ -16443,9 +16498,9 @@
           "sha256": "6cef29366c6a5515d48df97698e2a25592e7d05a4143ad555185639a9a676c9c"
         },
         {
-          "bytes": 9793,
+          "bytes": 9821,
           "path": "fastapi/security/api_key.py",
-          "sha256": "e0234b355012b4eb0c872b47f42e4439410e66bb4b83f2293104bf1dc4433f83"
+          "sha256": "abed50b95997f3a6bdc3be9a6d3d7a15736c361faf16ca23f80acadb610c0466"
         },
         {
           "bytes": 141,
@@ -16453,19 +16508,19 @@
           "sha256": "765e29bdb0be4718df6d680fb4259df0c554fbb081d92676dab2435d50973ba7"
         },
         {
-          "bytes": 13410,
+          "bytes": 13532,
           "path": "fastapi/security/http.py",
-          "sha256": "674c402c3ab080965101a0ece3449aebcac09e317310bf7d50498ee4f2734ca0"
+          "sha256": "17ed936caafa3cb9d6d46976128e7bd0cc48fd3c728088801cc120479a6a568e"
         },
         {
-          "bytes": 24178,
+          "bytes": 24206,
           "path": "fastapi/security/oauth2.py",
-          "sha256": "b12a96e2d6efa07696365778e9361ab6d6b9ae015f8e87782e1c6679d5f3908f"
+          "sha256": "4398f05b909baa6519c67cf03c17d7db3930f314432ba96ffd76634dd20a0171"
         },
         {
-          "bytes": 3136,
+          "bytes": 3150,
           "path": "fastapi/security/open_id_connect_url.py",
-          "sha256": "57c58b3c4b04abf5899488cfc093b6bc2a095862eef954edd7e3761fb695f83e"
+          "sha256": "e5d532a46c7a0cd2e2dfd5d62d98f26e5cfc11d9997673c6395e713bb6898355"
         },
         {
           "bytes": 261,
@@ -16473,14 +16528,34 @@
           "sha256": "13d608a1ecfe1f6935a012c4771a89122f2c575ba6ba72582a3407bd91b71516"
         },
         {
-          "bytes": 6394,
+          "bytes": 7083,
           "path": "fastapi/sse.py",
-          "sha256": "557254d11b6f5b6e890ca69e430cf7c14036af08f9d15a2cea5d55274e008a13"
+          "sha256": "dbb674abc00eec4c4a416290384a5383de22b04fcd55cb87037dfe60bf7e3ebd"
         },
         {
           "bytes": 69,
           "path": "fastapi/staticfiles.py",
           "sha256": "8a2ac622ddec758d90657777ea28ecdc28fe4f416e18575addc77dd2433d224c"
+        },
+        {
+          "bytes": 161,
+          "path": "fastapi/telemetry/__init__.py",
+          "sha256": "9b8341505f53e8b3c443bf8fede90204d7741f3abc63877768c1bf6da249f0e1"
+        },
+        {
+          "bytes": 10340,
+          "path": "fastapi/telemetry/_api.py",
+          "sha256": "874a51fa314a46a85ad28f917fdebecf4e1b4449ac0de73678fd24ec61872b25"
+        },
+        {
+          "bytes": 17669,
+          "path": "fastapi/telemetry/_asgi.py",
+          "sha256": "7d13bca92dac77ceab8a39514a4d836c6e421cd833facd0ebbe90e071cccfa17"
+        },
+        {
+          "bytes": 10622,
+          "path": "fastapi/telemetry/_runtime.py",
+          "sha256": "b0760317f351f30834d11f1c3210f131121858bcf029f8b632f58a4788459cb1"
         },
         {
           "bytes": 76,
@@ -16508,34 +16583,34 @@
           "sha256": "e35f6e9dc60e6c42991b461cad7b1c7d04182d25a8135d23ab154c7ad19d47df"
         }
       ],
-      "metadata_sha256": "e2e9a1d58f484d775a3b0333e65dfc593ca39b7e1e1fd9573d2d5b18ea07beac",
+      "metadata_sha256": "66363c614684826f0d7a75ce7aa1194af30ae645064e9193512e1adf1a78466d",
       "name": "fastapi",
       "native_files": [],
       "notices": [
         {
           "bytes": 1086,
-          "path": "fastapi-0.136.1.dist-info/licenses/LICENSE",
+          "path": "fastapi-0.168.0.dist-info/licenses/LICENSE",
           "retained_identical_notices": [
-            "wheels/fastapi-0.136.1.dist-info/licenses/LICENSE"
+            "wheels/fastapi-0.168.0.dist-info/licenses/LICENSE"
           ],
           "sha256": "4ec89ffc81485b97fec584b2d4a961032eeffe834453894fd9c1274906cc744e"
         }
       ],
       "purelib": true,
       "pypi_artifact": {
-        "metadata_file": "fastapi-0.136.1.json",
-        "metadata_sha256": "f5ee97ebf396746efe59d36d6d20feaa413ec71adea22cc4599dcea46f27cc95",
-        "sha256": "a6e9d7eeada96c93a4d69cb03836b44fa34e2854accb7244a1ece36cd4781c3f",
-        "url": "https://files.pythonhosted.org/packages/5a/ff/2e4eca3ade2c22fe1dea7043b8ee9dabe47753349eb1b56a202de8af6349/fastapi-0.136.1-py3-none-any.whl",
+        "metadata_file": "fastapi-0.168.0.pypi.json",
+        "metadata_sha256": "5516aaee7955669f72823bb7479cb38f34182779d6cef0800ae5cfd01230e5ae",
+        "sha256": "9f16e57ab409c564c4e344bc40630150a37777f68166e83cac170ec23617bc98",
+        "url": "https://files.pythonhosted.org/packages/cb/0a/9fed16b3e438813648fab616ec85298f2b2293c6dc2fd489a3d31c7186b4/fastapi-0.168.0-py3-none-any.whl",
         "yanked": false
       },
       "sboms": [],
-      "sha256": "a6e9d7eeada96c93a4d69cb03836b44fa34e2854accb7244a1ece36cd4781c3f",
+      "sha256": "9f16e57ab409c564c4e344bc40630150a37777f68166e83cac170ec23617bc98",
       "source_status": "NOT_ESTABLISHED_BY_WHEEL_METADATA",
       "tags": [
         "py3-none-any"
       ],
-      "version": "0.136.1"
+      "version": "0.168.0"
     },
     {
       "filename": "frozenlist-1.8.0-cp312-cp312-musllinux_1_2_x86_64.whl",
@@ -20126,6 +20201,296 @@
         "cp312-cp312-musllinux_1_2_x86_64"
       ],
       "version": "6.9.1"
+    },
+    {
+      "filename": "opentelemetry_api-1.46.1-py3-none-any.whl",
+      "members": [
+        {
+          "bytes": 1000,
+          "path": "opentelemetry/_logs/__init__.py",
+          "sha256": "efe5b2d33557078249c5bc2b6974b0deb4f6f027f9a071e53f439eb3e304437c"
+        },
+        {
+          "bytes": 0,
+          "path": "opentelemetry/_logs/py.typed",
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "bytes": 153,
+          "path": "opentelemetry/_logs/severity/__init__.py",
+          "sha256": "47b8ca62d9d35aa32a67df598f5f160f5fac2f1bc5dc3ecd2b4db44bbb5f2f5a"
+        },
+        {
+          "bytes": 9698,
+          "path": "opentelemetry/attributes/__init__.py",
+          "sha256": "9280055101f7fe984c714ee3fc2bd312c21fc11ab88ef0c8bb502bec4a961741"
+        },
+        {
+          "bytes": 0,
+          "path": "opentelemetry/attributes/py.typed",
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "bytes": 3590,
+          "path": "opentelemetry/baggage/__init__.py",
+          "sha256": "b6afffaa4a2745281fb496b3437b78082f99de926522cc3c6ec9a638fed1a60c"
+        },
+        {
+          "bytes": 5707,
+          "path": "opentelemetry/baggage/propagation/__init__.py",
+          "sha256": "983dd4f954d4762e9548e8be30a6ee22e02064a01114ab36b13e7f47ff3f195e"
+        },
+        {
+          "bytes": 0,
+          "path": "opentelemetry/baggage/py.typed",
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "bytes": 4710,
+          "path": "opentelemetry/context/__init__.py",
+          "sha256": "a979c3f42ea14c0e8309f29e9cf9b2f94af7ff63e963e8d3211e7ad1cc8b0ec6"
+        },
+        {
+          "bytes": 1722,
+          "path": "opentelemetry/context/context.py",
+          "sha256": "f946dab972b3e22fffeb48faeeb047a9331b2b0c69df4b75acbd49b7eddb93bb"
+        },
+        {
+          "bytes": 1299,
+          "path": "opentelemetry/context/contextvars_context.py",
+          "sha256": "58e4df8b71ce6ff35c8312eb1788e244cd5366419ad80eae4aa230a070bf769b"
+        },
+        {
+          "bytes": 0,
+          "path": "opentelemetry/context/py.typed",
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "bytes": 1918,
+          "path": "opentelemetry/environment_variables/__init__.py",
+          "sha256": "1d050215f645b06937ef5392042c1369613d3cc01e1257ff2112ca7e23220237"
+        },
+        {
+          "bytes": 0,
+          "path": "opentelemetry/environment_variables/py.typed",
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "bytes": 1550,
+          "path": "opentelemetry/logs/__init__.py",
+          "sha256": "dd163c3a6f20b28df174a5d1e16fa098dafdb1c04ec5cce98472965bd56d706d"
+        },
+        {
+          "bytes": 15826,
+          "path": "opentelemetry/logs/_internal/__init__.py",
+          "sha256": "6483392efc936c1aea9ab5892c96cf92ede65bbfa3c938e28227143236ec116c"
+        },
+        {
+          "bytes": 0,
+          "path": "opentelemetry/logs/py.typed",
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "bytes": 3068,
+          "path": "opentelemetry/metrics/__init__.py",
+          "sha256": "8aa01f0db8c21cf7b25f084c81f0f592861f4f87fb311d94464b0127e0023317"
+        },
+        {
+          "bytes": 35365,
+          "path": "opentelemetry/metrics/_internal/__init__.py",
+          "sha256": "5746fb0df1aad325d11508fb078fa4e42d4673a6daa5d67821763d344e0a566c"
+        },
+        {
+          "bytes": 19307,
+          "path": "opentelemetry/metrics/_internal/instrument.py",
+          "sha256": "566e990cb7252ed13f3083713d347c92f854343421e516503aef0798c5a3a96c"
+        },
+        {
+          "bytes": 1378,
+          "path": "opentelemetry/metrics/_internal/observation.py",
+          "sha256": "f3c25f875fae07faef0ed96c9d97f163485a96f1709dcc6c5b79f085c97b6f56"
+        },
+        {
+          "bytes": 0,
+          "path": "opentelemetry/metrics/py.typed",
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "bytes": 6303,
+          "path": "opentelemetry/propagate/__init__.py",
+          "sha256": "0deefc2095253a3513bd00702a746d3b74bc1efc89c973b1f5efec75e8a0c3eb"
+        },
+        {
+          "bytes": 0,
+          "path": "opentelemetry/propagate/py.typed",
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "bytes": 3117,
+          "path": "opentelemetry/propagators/_envcarrier.py",
+          "sha256": "49632cef601c16bff022b4722ffb595fbb8bb774c56a265bbf8ca7e935976ca6"
+        },
+        {
+          "bytes": 2724,
+          "path": "opentelemetry/propagators/composite.py",
+          "sha256": "6b460146d4aea10f4411e28f8cb307b07875c179acc04554ea51954effa58bcd"
+        },
+        {
+          "bytes": 0,
+          "path": "opentelemetry/propagators/py.typed",
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "bytes": 6017,
+          "path": "opentelemetry/propagators/textmap.py",
+          "sha256": "d9cd853b30d309fdb7d80d88d9ac729e3927bfa011b384713be5bb627cdc6e33"
+        },
+        {
+          "bytes": 0,
+          "path": "opentelemetry/py.typed",
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "bytes": 24556,
+          "path": "opentelemetry/trace/__init__.py",
+          "sha256": "ed05626601ab67363cc1d751a6144780263b73cffda281c12eb11cc4c8f4eb7a"
+        },
+        {
+          "bytes": 1136,
+          "path": "opentelemetry/trace/propagation/__init__.py",
+          "sha256": "7f064ececa407f1a421113a4a7f82b73bec72a95ca6f1a7013940db0bbb2495d"
+        },
+        {
+          "bytes": 4489,
+          "path": "opentelemetry/trace/propagation/tracecontext.py",
+          "sha256": "0fa439b99ae5ec2e0dca6761dae159f64e0135641b07bf2bc9806a6d2fb43e29"
+        },
+        {
+          "bytes": 0,
+          "path": "opentelemetry/trace/py.typed",
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "bytes": 20543,
+          "path": "opentelemetry/trace/span.py",
+          "sha256": "67886d3802f7d87adcc6bc26d790ecef0b1fb89b1aed3e28f7c6d73b0b739e38"
+        },
+        {
+          "bytes": 1959,
+          "path": "opentelemetry/trace/status.py",
+          "sha256": "a7e825e751ecb11fb09e7004d325bfc02d3cc327eb3edb04599108699a00e014"
+        },
+        {
+          "bytes": 6227,
+          "path": "opentelemetry/util/_compat.py",
+          "sha256": "c9053a5aa526a156944915a549f28f8b4bbe0e4ff8414d62c0504b53f4fedee7"
+        },
+        {
+          "bytes": 2703,
+          "path": "opentelemetry/util/_decorator.py",
+          "sha256": "f73fa955b34c6d967cf69b5af1887784a40a31f8547085949c0a8350808cd33d"
+        },
+        {
+          "bytes": 1833,
+          "path": "opentelemetry/util/_importlib_metadata.py",
+          "sha256": "ee33ffb4ff606bfd50f69fc0546450b6c9f12545569f75c92f34e260e478bfc2"
+        },
+        {
+          "bytes": 473,
+          "path": "opentelemetry/util/_kwargs.py",
+          "sha256": "5e5dfce2f0799dc742cbcf8335366d4b83f633ba99422018f58d9a63deb2ec36"
+        },
+        {
+          "bytes": 941,
+          "path": "opentelemetry/util/_once.py",
+          "sha256": "11211cea9c3c780219d84315d99284a5bc9fcc5e385261a1916e36aa78ae6ba8"
+        },
+        {
+          "bytes": 1317,
+          "path": "opentelemetry/util/_providers.py",
+          "sha256": "96102aede9bf1699efd22e2663d22c82633e15c93feaf586aee6637aaececab8"
+        },
+        {
+          "bytes": 0,
+          "path": "opentelemetry/util/py.typed",
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "bytes": 3956,
+          "path": "opentelemetry/util/re.py",
+          "sha256": "291ffd45af67098c47e7fa1793e17503f170fd55c59f20f8c5abd3b0d02aabd9"
+        },
+        {
+          "bytes": 926,
+          "path": "opentelemetry/util/types.py",
+          "sha256": "ab652ee21c742044ce0d8f62e0ebc0f23d1be0ccfbb119ef94324c688a0aa2e6"
+        },
+        {
+          "bytes": 100,
+          "path": "opentelemetry/version/__init__.py",
+          "sha256": "4b0f30223139f831f9e385893f8396792923ed04bc0fc421d9cb984fae17314c"
+        },
+        {
+          "bytes": 0,
+          "path": "opentelemetry/version/py.typed",
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "bytes": 1462,
+          "path": "opentelemetry_api-1.46.1.dist-info/METADATA",
+          "sha256": "265253ff457e475c90a949d147bf56ae10d17f96352562c7cfac9bb6a2784bf9"
+        },
+        {
+          "bytes": 4611,
+          "path": "opentelemetry_api-1.46.1.dist-info/RECORD",
+          "sha256": "9b6fcb6f7dcba90cb73eb7b416c604bb6d30aab95e1fbaeecf68249b24548874"
+        },
+        {
+          "bytes": 87,
+          "path": "opentelemetry_api-1.46.1.dist-info/WHEEL",
+          "sha256": "da266b2640c891e0e1d24f528a428ca85b913feb9aea66f822bd40b04478044c"
+        },
+        {
+          "bytes": 670,
+          "path": "opentelemetry_api-1.46.1.dist-info/entry_points.txt",
+          "sha256": "c1713489fe968e84206024b7c71be1e585009cea099f785eacfb0cddea3ed5b9"
+        },
+        {
+          "bytes": 11357,
+          "path": "opentelemetry_api-1.46.1.dist-info/licenses/LICENSE",
+          "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4"
+        }
+      ],
+      "metadata_sha256": "265253ff457e475c90a949d147bf56ae10d17f96352562c7cfac9bb6a2784bf9",
+      "name": "opentelemetry-api",
+      "native_files": [],
+      "notices": [
+        {
+          "bytes": 11357,
+          "path": "opentelemetry_api-1.46.1.dist-info/licenses/LICENSE",
+          "retained_identical_notices": [
+            "rust-crates/self_cell-1.3.0/LICENSE-APACHE",
+            "wheels/opentelemetry_api-1.46.1.dist-info/licenses/LICENSE",
+            "wheels/prometheus_client-0.26.0.dist-info/licenses/LICENSE"
+          ],
+          "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4"
+        }
+      ],
+      "purelib": true,
+      "pypi_artifact": {
+        "metadata_file": "opentelemetry-api-1.46.1.pypi.json",
+        "metadata_sha256": "0fcc205cbd6536a6fa297b27988f3fddf4bef527a42567bf8cf7b51e80f28845",
+        "sha256": "d1250d198381c8e55dc42239e073a9c413cd4149281419971ab766f9e8e2e4b5",
+        "url": "https://files.pythonhosted.org/packages/f1/f0/20152aa78eaed1f3546b5ab5694084370244c562f930f74c4ad8a31170dd/opentelemetry_api-1.46.1-py3-none-any.whl",
+        "yanked": false
+      },
+      "sboms": [],
+      "sha256": "d1250d198381c8e55dc42239e073a9c413cd4149281419971ab766f9e8e2e4b5",
+      "source_status": "NOT_ESTABLISHED_BY_WHEEL_METADATA",
+      "tags": [
+        "py3-none-any"
+      ],
+      "version": "1.46.1"
     },
     {
       "filename": "packaging-26.3-py3-none-any.whl",
@@ -33404,52 +33769,52 @@
       "version": "2.0.52"
     },
     {
-      "filename": "starlette-1.6.0-py3-none-any.whl",
+      "filename": "starlette-1.10.0-py3-none-any.whl",
       "members": [
         {
-          "bytes": 6370,
-          "path": "starlette-1.6.0.dist-info/METADATA",
-          "sha256": "43f6240f976044f4cf9a573506d96d895391094717c55682700c931d5cd3c5a2"
+          "bytes": 6560,
+          "path": "starlette-1.10.0.dist-info/METADATA",
+          "sha256": "82f72dde2c5c3c55d45d9461adce5e30973481f7f3e10b59e497bbc5b8abf598"
         },
         {
-          "bytes": 3290,
-          "path": "starlette-1.6.0.dist-info/RECORD",
-          "sha256": "2e639d3955e5ee7e3725a093ad5af5f270c895edfa7b1058463e12380829f2d1"
+          "bytes": 3389,
+          "path": "starlette-1.10.0.dist-info/RECORD",
+          "sha256": "4206a9d28ad206dda2ba2a1b143d8caf5acc554548404650691b7a5ffaf48056"
         },
         {
           "bytes": 87,
-          "path": "starlette-1.6.0.dist-info/WHEEL",
-          "sha256": "942926c567d0b1273d09f20295879abd37507845f6b683eab9f87d808df91100"
+          "path": "starlette-1.10.0.dist-info/WHEEL",
+          "sha256": "5b77e4a649bbfb07fdbc123967eeecd1e5a478cfaca6eefc23c35e6fdf037848"
         },
         {
           "bytes": 1518,
-          "path": "starlette-1.6.0.dist-info/licenses/LICENSE.md",
+          "path": "starlette-1.10.0.dist-info/licenses/LICENSE.md",
           "sha256": "dcb95677a02240243187e964f941847d19b17821cf99e5afae684fab328c19bf"
         },
         {
-          "bytes": 22,
+          "bytes": 23,
           "path": "starlette/__init__.py",
-          "sha256": "f048c80bc12be019fc3e112b8b34d7ad95584e06fab47823d342ebac154d6170"
+          "sha256": "90b35d8dbf2ad4f17e9b6557068f989ab2b478c1547d8372b3493f4d5bcd987c"
         },
         {
-          "bytes": 2257,
+          "bytes": 2374,
           "path": "starlette/_exception_handler.py",
-          "sha256": "f159bdd797d661ef712e8ff36b9890e56cab02f141bb690410973b5eb793c8e9"
+          "sha256": "098778c3e19778a1dc9d270b2742022b06e4af7e34aab5bbbf990c2957061d48"
         },
         {
-          "bytes": 2970,
+          "bytes": 4109,
           "path": "starlette/_utils.py",
-          "sha256": "7cb67fa5195ca7ec0fe33122c9e5ce225edfa3297fcc82f9026e84f9c56583cb"
+          "sha256": "413355d540af9e719cefaa92c1ed70af338e263c375cb336644309b1d242a6f4"
         },
         {
-          "bytes": 5764,
+          "bytes": 5763,
           "path": "starlette/applications.py",
-          "sha256": "1119714f44c8f5a39cbb5c9d0209e6fc13e7d5c18015dff3234adb5c52fa84a1"
+          "sha256": "81887e0baf7dda5811ba4b7a67e49cbbab7ae97b321ba72e475c797f989690e9"
         },
         {
-          "bytes": 5202,
+          "bytes": 5341,
           "path": "starlette/authentication.py",
-          "sha256": "6f27545f83ca9d31493d2523f01e64f07c58aab2787b2c8e99af00b60ab0943d"
+          "sha256": "ac9c74c2f935c6c5627cbb3288757a3ff6f7a0085eac14575ba4245cac3700f3"
         },
         {
           "bytes": 1122,
@@ -33462,34 +33827,34 @@
           "sha256": "3e9e245d060ef39716c58ed754db7995c62f8581d4aaec8b82e09e73b84a2a83"
         },
         {
-          "bytes": 4426,
+          "bytes": 4545,
           "path": "starlette/config.py",
-          "sha256": "195c24a34a464aeb31b901cedf9b4bfcdb7f0292f47e65582f72221c76292d6e"
+          "sha256": "42d5f430d22e13578d2781aeadcb9b0c422ec0c9afd8fbd19155e244fa25dcb9"
         },
         {
           "bytes": 2304,
           "path": "starlette/convertors.py",
-          "sha256": "175aec7b701a70df6bb1f2674deb839e36cde75affa2e1dcdd62f26248e45ffa"
+          "sha256": "791b6d17f8e01c7ea93021a9eb844074d594ad39834b94e3a07aab907c12ad73"
         },
         {
-          "bytes": 23213,
+          "bytes": 23886,
           "path": "starlette/datastructures.py",
-          "sha256": "f9e310036299d6a427443ca96ba118e58486e5927cd4c3bac0ffb815626e52cd"
+          "sha256": "7df0564ee8944c485ca18453f57a59b678181ce4c603ce2b537bce1cc6fd2898"
         },
         {
-          "bytes": 5271,
+          "bytes": 5332,
           "path": "starlette/endpoints.py",
-          "sha256": "b398cf747513ed5cd453263e3b9a9f5c32988a6fb36e1594084f94e53b1a14a4"
+          "sha256": "34aea6a53dc929483e2ea70f73b15a122711cd2ef3a11261adb0b0b9c5e5b751"
         },
         {
-          "bytes": 1478,
+          "bytes": 1492,
           "path": "starlette/exceptions.py",
-          "sha256": "e3972e3b2a9d3a3249559d9f46ea5f71262f3c32aa8641997a38d7c3570f1971"
+          "sha256": "fb4b0d98d34b6b8ea0f55eb1a6ca8eaaa3f00d124ca1ee2f12a0c06c25502535"
         },
         {
-          "bytes": 12077,
+          "bytes": 11732,
           "path": "starlette/formparsers.py",
-          "sha256": "d3ab813a330a336c45374274483eeb9db30f5617c2fb490830d2864d9d410232"
+          "sha256": "6fe3b95bd253788f4001a9a462607a841d591f4001639b58994ba69468c9d0e2"
         },
         {
           "bytes": 1349,
@@ -33502,9 +33867,9 @@
           "sha256": "f914b0c09d29224accd2ffb6229f075d5076e31b52a7b39bcd1dce7d30bcc120"
         },
         {
-          "bytes": 10326,
+          "bytes": 10734,
           "path": "starlette/middleware/base.py",
-          "sha256": "abdd13dec1d08e1af9912209c8ce07357262f405acb6548d9a8cea4f6fca51cd"
+          "sha256": "d054b70ac0cff44bb83b08a39c48542f25be8305c2e547a91635498c4ffc44d0"
         },
         {
           "bytes": 4609,
@@ -33512,14 +33877,14 @@
           "sha256": "2f5d84bc50bef6bc8efc0ff69e0743a6de96695930840b6a8ae24f87286ac80f"
         },
         {
-          "bytes": 7509,
+          "bytes": 7688,
           "path": "starlette/middleware/cors.py",
-          "sha256": "8813a95a62b8dc4367c91ef5b78bc7d96c1f096cda24d25d13bb61df1e4283cd"
+          "sha256": "fce9d679b52dd9670f38216daacdcab159c6995cdb5256ee5162dc58d25a5c4f"
         },
         {
-          "bytes": 8101,
+          "bytes": 8126,
           "path": "starlette/middleware/errors.py",
-          "sha256": "519b6dcc05147a326d359a4fb6cd0f5e762057d0b887ca37b160c746437d1028"
+          "sha256": "135e006618f26dc7d11fbd81ca2690ecc76dd00c27619aa2bfacc6b42d05d313"
         },
         {
           "bytes": 2784,
@@ -33527,29 +33892,34 @@
           "sha256": "ece812522060c074b854c9a9696970db5b8328d0e638cccb559ad60cb0d4a96a"
         },
         {
-          "bytes": 8805,
+          "bytes": 9319,
           "path": "starlette/middleware/gzip.py",
-          "sha256": "ee28df06ccd3e21eacc9b96471df3da657b8dd6a980601fe842c9cb0ab96b66b"
+          "sha256": "d8396f87b8dbb514bddc885f30f40fc094c31ec7648c7ed14fe0814180fb1159"
         },
         {
-          "bytes": 848,
+          "bytes": 1023,
           "path": "starlette/middleware/httpsredirect.py",
-          "sha256": "48d4e579a6002c6a084d5ef1c1b89ce2007a55874cf1895e6bfca4722533df58"
+          "sha256": "7e88112b2a4cc7780ace81e026928f2084c674ac4575408402ab244479dd6414"
         },
         {
-          "bytes": 4778,
+          "bytes": 5719,
+          "path": "starlette/middleware/opentelemetry.py",
+          "sha256": "9403f7058bce8ee9ef9cf04af4671069947b305eb056660b6e973be7ee788702"
+        },
+        {
+          "bytes": 5241,
           "path": "starlette/middleware/sessions.py",
-          "sha256": "91b4b366130df11da87ddaef31010ccf87b1e311215beb1349fb13290f524866"
+          "sha256": "1eb1ccea4379d8f469fba034316a5ae923bf30cdc9e1a6229eff48062bc909a3"
         },
         {
-          "bytes": 2219,
+          "bytes": 2491,
           "path": "starlette/middleware/trustedhost.py",
-          "sha256": "6f22825323e07b9e19e0cce7cae9c3ff60ec31f25cd94b1f5786f60eef966137"
+          "sha256": "c10f831a36a50dfa7119e50cc36022cd9d39b3cf825ba61e63903562ebad5475"
         },
         {
-          "bytes": 5501,
+          "bytes": 5582,
           "path": "starlette/middleware/wsgi.py",
-          "sha256": "06a5c9a458f2de16ccb8c6b4fe48cb00ab2434f3b4b3b93e4cf4913fecdc80b5"
+          "sha256": "570be287b4fcef49172240bd7b82a2614eb91c38f5cdf87537c1597b6d35904d"
         },
         {
           "bytes": 0,
@@ -33557,29 +33927,29 @@
           "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
         },
         {
-          "bytes": 12708,
+          "bytes": 13313,
           "path": "starlette/requests.py",
-          "sha256": "8691b01ae49ecfa085fe6419343678f73b77c92fc63a411106a77d8e9bf0ac44"
+          "sha256": "86da15ffa9b425831728bde97a8d56f5f80156dfa701ff1aff891e0882820454"
         },
         {
-          "bytes": 21943,
+          "bytes": 23780,
           "path": "starlette/responses.py",
-          "sha256": "10a5f318bb014296e57d9a3f6ffa51d478e21b07d5bf978597dba2ec9dc21e4a"
+          "sha256": "bdc555b820c2f4c433c06895c00fbf915ddc3fdd20f3388e99996b0c1d08e228"
         },
         {
-          "bytes": 30183,
+          "bytes": 30777,
           "path": "starlette/routing.py",
-          "sha256": "a5f6d288a218b8a03299244d0dcb8aa783e1cf045dc9c9d3e9e306b490971a42"
+          "sha256": "d188bff888d4e96c9197b00daba35d50c9b0422d06a734fff436a5ae91d69753"
         },
         {
-          "bytes": 5168,
+          "bytes": 5494,
           "path": "starlette/schemas.py",
-          "sha256": "7c10e5235603285feb91021a96a0554343d0f7ede034687b4ffdfd3b213bad5d"
+          "sha256": "7bd2a708737528157d17c325e78c02e7922d1c4e4b112e565972d5118520a2dd"
         },
         {
-          "bytes": 8786,
+          "bytes": 9103,
           "path": "starlette/staticfiles.py",
-          "sha256": "f063f70ca34df16dd51992113d914f4012038aa37e61a29c34dd84bda30c418c"
+          "sha256": "50f5551817d2f21097859e3918d88829ebf93b62a59647b3be76157fd3141624"
         },
         {
           "bytes": 6430,
@@ -33592,9 +33962,9 @@
           "sha256": "cbe013950acd0e82cc66ce61ac7cd00536a9102043afdc0097e6ecf01964e63c"
         },
         {
-          "bytes": 28475,
+          "bytes": 24035,
           "path": "starlette/testclient.py",
-          "sha256": "4cf49139b46669742733f24c2e6baab0a358f4f1772f775f5f1d03b59aa42d6d"
+          "sha256": "869a53e6511c25707432d7c91ca8cc22ea32775ac20c0fc8959ac609ad8a4d56"
         },
         {
           "bytes": 1041,
@@ -33602,39 +33972,39 @@
           "sha256": "f3bc13bb0175d37e90c51b1ede62f9a8eb92f62e1af7168864ca938d8fa5befa"
         },
         {
-          "bytes": 8352,
+          "bytes": 8518,
           "path": "starlette/websockets.py",
-          "sha256": "9bae16d45e0974bc3eed3446547a92aa0ade6a69476d525239e210d7b11d1f28"
+          "sha256": "99f948f4b53095ff77feeba323cc3eb58fa7a12fb375111bcda52678e5433fd7"
         }
       ],
-      "metadata_sha256": "43f6240f976044f4cf9a573506d96d895391094717c55682700c931d5cd3c5a2",
+      "metadata_sha256": "82f72dde2c5c3c55d45d9461adce5e30973481f7f3e10b59e497bbc5b8abf598",
       "name": "starlette",
       "native_files": [],
       "notices": [
         {
           "bytes": 1518,
-          "path": "starlette-1.6.0.dist-info/licenses/LICENSE.md",
+          "path": "starlette-1.10.0.dist-info/licenses/LICENSE.md",
           "retained_identical_notices": [
-            "wheels/starlette-1.6.0.dist-info/licenses/LICENSE.md"
+            "wheels/starlette-1.10.0.dist-info/licenses/LICENSE.md"
           ],
           "sha256": "dcb95677a02240243187e964f941847d19b17821cf99e5afae684fab328c19bf"
         }
       ],
       "purelib": true,
       "pypi_artifact": {
-        "metadata_file": "starlette-1.6.0.json",
-        "metadata_sha256": "f203a72cee50be4cc71d4fe8496b40c26d9a2f6fbde42b41d5a524d4b2c28940",
-        "sha256": "a86dd39d14bb45f85a3d18525215a9ef0cfd1f192ac793220e72598c90335f0c",
-        "url": "https://files.pythonhosted.org/packages/c8/cb/6a6a47d5b464bd08695d254f3da6e7986cc70c9fa5d778eda57538edfe56/starlette-1.6.0-py3-none-any.whl",
+        "metadata_file": "starlette-1.10.0.pypi.json",
+        "metadata_sha256": "97b97206e2e6e29b5283cd401a9c8d0a75738705f3fbc7f5db1fc487dfafdc9a",
+        "sha256": "478c0ab3b4ced6e82719849c118fa406f0278a3499c1a898cd15cd31bdc38ce4",
+        "url": "https://files.pythonhosted.org/packages/88/2e/947cfe02def9371c07cd5bf5b6b61c829e9aecb9904db02a66cfafbc1eec/starlette-1.10.0-py3-none-any.whl",
         "yanked": false
       },
       "sboms": [],
-      "sha256": "a86dd39d14bb45f85a3d18525215a9ef0cfd1f192ac793220e72598c90335f0c",
+      "sha256": "478c0ab3b4ced6e82719849c118fa406f0278a3499c1a898cd15cd31bdc38ce4",
       "source_status": "NOT_ESTABLISHED_BY_WHEEL_METADATA",
       "tags": [
         "py3-none-any"
       ],
-      "version": "1.6.0"
+      "version": "1.10.0"
     },
     {
       "filename": "typing_extensions-4.16.0-py3-none-any.whl",
@@ -34017,37 +34387,37 @@
       "version": "2.8.0"
     },
     {
-      "filename": "uvicorn-0.52.4-py3-none-any.whl",
+      "filename": "uvicorn-0.56.0-py3-none-any.whl",
       "members": [
         {
-          "bytes": 6589,
-          "path": "uvicorn-0.52.4.dist-info/METADATA",
-          "sha256": "6cea83c70e4f2746374ca19af72a52406aa706ad8735b11d72fbd5fd82f7cbff"
+          "bytes": 6767,
+          "path": "uvicorn-0.56.0.dist-info/METADATA",
+          "sha256": "ae3c80a0eb7578b5687ccc8557230bb30c8977ec4c23499e2af952a06cb106dd"
         },
         {
-          "bytes": 4043,
-          "path": "uvicorn-0.52.4.dist-info/RECORD",
-          "sha256": "a916d6c99f4d1f69d2d76567281a053a5750ff7cd2aaf3ddafd7bf7b3fb27277"
+          "bytes": 4390,
+          "path": "uvicorn-0.56.0.dist-info/RECORD",
+          "sha256": "ad94c87a0b9a98c9ccafa309441636506fa1fdba805b1f5975f8d2bf9084b2ba"
         },
         {
           "bytes": 87,
-          "path": "uvicorn-0.52.4.dist-info/WHEEL",
-          "sha256": "ccec20e2307acd7da453dd7437e70c6b08e2bc3ead3bc3445af135da37b56d59"
+          "path": "uvicorn-0.56.0.dist-info/WHEEL",
+          "sha256": "da266b2640c891e0e1d24f528a428ca85b913feb9aea66f822bd40b04478044c"
         },
         {
           "bytes": 46,
-          "path": "uvicorn-0.52.4.dist-info/entry_points.txt",
+          "path": "uvicorn-0.56.0.dist-info/entry_points.txt",
           "sha256": "156d70fa191cf50830686a28bccbe6d1963bdf0fcd7327167460147c3b0d1b1c"
         },
         {
           "bytes": 1526,
-          "path": "uvicorn-0.52.4.dist-info/licenses/LICENSE.md",
+          "path": "uvicorn-0.56.0.dist-info/licenses/LICENSE.md",
           "sha256": "efe1acf3e62fb99c288b0ec73e5a773b7268ef4320fe757ea994214e4b63c371"
         },
         {
-          "bytes": 147,
+          "bytes": 180,
           "path": "uvicorn/__init__.py",
-          "sha256": "d47fc9857b620dc0302aa3d4fdb29639cdf52e7de836ad3143386fded24574cc"
+          "sha256": "d88e60947fc38cb4aede9e1c6955d98ca7ae1d03bb347aa26ac911a4d15d858b"
         },
         {
           "bytes": 62,
@@ -34060,9 +34430,9 @@
           "sha256": "b3c44fa663d33ba4064601186ec34679ab125aa8849c2b13ae8c80f19e7d434d"
         },
         {
-          "bytes": 2916,
+          "bytes": 814,
           "path": "uvicorn/_compat.py",
-          "sha256": "e97e3d73da2fce63078abd92decca29ce40ccd23c1729f0c36e23d650adb6225"
+          "sha256": "08270c8c8f39354d98776e731192d9316f7fc635fc866e3b32656d305953b911"
         },
         {
           "bytes": 2776,
@@ -34070,14 +34440,19 @@
           "sha256": "7d0e094da8ee5dacba99573c2903467d7bba247a1a6f8e9a4ba93220c58930f9"
         },
         {
-          "bytes": 7677,
+          "bytes": 7669,
           "path": "uvicorn/_types.py",
-          "sha256": "24333a13e86a67aa3f71266f8c350b8c0bfbecf147da92defd582ab217bca87e"
+          "sha256": "9b7ea55983205f25432341ad7e789e8747d055836eb1c2b4cd2636f7bb68a2b8"
         },
         {
-          "bytes": 24564,
+          "bytes": 172,
+          "path": "uvicorn/_version.py",
+          "sha256": "4d1dc4d9cb404e1055565908f2a6e456ac32dfde3edbede4d22441ce27bbbd5d"
+        },
+        {
+          "bytes": 25686,
           "path": "uvicorn/config.py",
-          "sha256": "296d63cd46a6c7f547eaf1aa7ef2f2f988accd0c82060e7ea132d4cf6b403811"
+          "sha256": "e3bbbd70b3d2ed5b85ee5c7c7a539e5d8c4dc181a0385abb49d09762d77e8515"
         },
         {
           "bytes": 1128,
@@ -34125,9 +34500,14 @@
           "sha256": "09af932fe5bcb5b7445b9baf2ff1ab32287b1bc7bfb7fbe135ebe2d8d2988c45"
         },
         {
-          "bytes": 18812,
+          "bytes": 239,
+          "path": "uvicorn/loops/zuvloop.py",
+          "sha256": "e9e8bf423468218a8c5ca07852765290eea4e9af0fa9c8d65799afcd8911d7ad"
+        },
+        {
+          "bytes": 19961,
           "path": "uvicorn/main.py",
-          "sha256": "622b518c16ebf440985d4633579ff2d2d56e77ef117e4197ae4f5d9c926a9dd8"
+          "sha256": "f88b555b159d207ae51b04bc219ac6b06852722611caccc41f482c24a672f6e0"
         },
         {
           "bytes": 0,
@@ -34170,29 +34550,39 @@
           "sha256": "61f5c6cb359369a136a7f8e44cf5ab2425ecc446909c2dcd2b4f86ed68269e5b"
         },
         {
+          "bytes": 3272,
+          "path": "uvicorn/protocols/http/auto_zttp_impl.py",
+          "sha256": "72fa8e52f577f2d739803e2da4d8622fb21e20ac88a02c820867bd46d9d0b4a9"
+        },
+        {
           "bytes": 1701,
           "path": "uvicorn/protocols/http/flow_control.py",
           "sha256": "d39d16560df512f3ce907c329c2a0c3f5cd7165fef3b753876eae5739bf2a785"
         },
         {
-          "bytes": 21202,
+          "bytes": 21221,
           "path": "uvicorn/protocols/http/h11_impl.py",
-          "sha256": "0c10c4fc79e742da96e746c06f8396ddd28a0e01004d448ebcda9f0c20c11764"
+          "sha256": "0243c9dcedcd68878c47392fe6df2c42c901a5311f9b1494d3c3d47b07418bf7"
         },
         {
-          "bytes": 22355,
+          "bytes": 22868,
           "path": "uvicorn/protocols/http/httptools_impl.py",
-          "sha256": "02ad8c94dacbf7d8ab96ebd1ebbdc07dc55ba3aaa5a2097c7e247d20e0ccc710"
+          "sha256": "c17d1f63181cdfc3244b7d0d7e27db9e6a09aacfb7aca94bd5ed7ecd15c5a814"
         },
         {
-          "bytes": 21868,
+          "bytes": 22940,
+          "path": "uvicorn/protocols/http/zttp_h2_impl.py",
+          "sha256": "a9ae2c4b377221d8abcdb7259bdc367a3275668174d34a8436ef688276c2b83e"
+        },
+        {
+          "bytes": 22447,
           "path": "uvicorn/protocols/http/zttp_impl.py",
-          "sha256": "9b1f74039ea82c96eab469b60bf87a896355d7079d0e1c6bf81f77ac0d5a3632"
+          "sha256": "4a19110ed6fcc3ead20a3ec8e3344e961088e7dfd6aaf17824dcb51ea8648ae8"
         },
         {
-          "bytes": 2058,
+          "bytes": 2059,
           "path": "uvicorn/protocols/utils.py",
-          "sha256": "d6129d0c29a8fc6b46acad7365f6bbd232fb1ebde60c4f119cbebd3b8ac74118"
+          "sha256": "fd903d41845f5c057ef69108731fd9f114ff35221b9475f30852ec015c9a9922"
         },
         {
           "bytes": 0,
@@ -34210,14 +34600,14 @@
           "sha256": "6694705fa9d290cae88c268082a0198de028331640a095bd6df52fbf238bb141"
         },
         {
-          "bytes": 23861,
+          "bytes": 24457,
           "path": "uvicorn/protocols/websockets/websockets_sansio_impl.py",
-          "sha256": "8b32a97a1608788bba525c8b1e0d3eb0a93cd09d0f4f41b9b83cebd527336c49"
+          "sha256": "eea1812ddf16e62ea10c612b7a9a5cf7fbbc0360562690ae180a40a549dca7b1"
         },
         {
-          "bytes": 21138,
+          "bytes": 21198,
           "path": "uvicorn/protocols/websockets/wsproto_impl.py",
-          "sha256": "bb30b15e7bcdbf46a408858d635ab60e7b8e35c766ad86039a0391b3179373c3"
+          "sha256": "c92c01fe8f6c2da81f62f232e0644f3f1eca816d92fc876a1af43ed3db4ff0fc"
         },
         {
           "bytes": 1,
@@ -34225,9 +34615,9 @@
           "sha256": "01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b"
         },
         {
-          "bytes": 13475,
+          "bytes": 13582,
           "path": "uvicorn/server.py",
-          "sha256": "7c1dbd656835c9cdd6f92078ffc80bcc6007824ab322aff15435bd89c068e0be"
+          "sha256": "33563b0bbcb2dda97d3e5410c1d241f81fdeb528f33ff9429f34b3beef7494c7"
         },
         {
           "bytes": 507,
@@ -34260,34 +34650,34 @@
           "sha256": "94c0ae6e7d568bee21da3c6b5cd32684e259cbb64ff10c5b65b3f7ff63b58871"
         }
       ],
-      "metadata_sha256": "6cea83c70e4f2746374ca19af72a52406aa706ad8735b11d72fbd5fd82f7cbff",
+      "metadata_sha256": "ae3c80a0eb7578b5687ccc8557230bb30c8977ec4c23499e2af952a06cb106dd",
       "name": "uvicorn",
       "native_files": [],
       "notices": [
         {
           "bytes": 1526,
-          "path": "uvicorn-0.52.4.dist-info/licenses/LICENSE.md",
+          "path": "uvicorn-0.56.0.dist-info/licenses/LICENSE.md",
           "retained_identical_notices": [
-            "wheels/uvicorn-0.52.4.dist-info/licenses/LICENSE.md"
+            "wheels/uvicorn-0.56.0.dist-info/licenses/LICENSE.md"
           ],
           "sha256": "efe1acf3e62fb99c288b0ec73e5a773b7268ef4320fe757ea994214e4b63c371"
         }
       ],
       "purelib": true,
       "pypi_artifact": {
-        "metadata_file": "uvicorn-0.52.4.json",
-        "metadata_sha256": "388277206a6109a16d420abb58b287fc9f67d0e48022920474f89592ba826f20",
-        "sha256": "f86e41a149d7d05a9969337e3946a9c171c06a5d42680896daaba624aeac8da1",
-        "url": "https://files.pythonhosted.org/packages/f1/79/4a20b54ab0491485ccd8c077db2d39187c7f12b3e15485d38a7be37c81b4/uvicorn-0.52.4-py3-none-any.whl",
+        "metadata_file": "uvicorn-0.56.0.pypi.json",
+        "metadata_sha256": "bfc9c1beb3449976a35022b6f2bf2c3b5720bcc00625c5129e66ecb24655cfb0",
+        "sha256": "978b4f27e7959078085df9213cc290aa1e3eb03de47dbee9dc3522dbd861827d",
+        "url": "https://files.pythonhosted.org/packages/89/03/e02c59c64b5e225d7a277e10586ac3e60ddb3c9ee839ce201313520d914a/uvicorn-0.56.0-py3-none-any.whl",
         "yanked": false
       },
       "sboms": [],
-      "sha256": "f86e41a149d7d05a9969337e3946a9c171c06a5d42680896daaba624aeac8da1",
+      "sha256": "978b4f27e7959078085df9213cc290aa1e3eb03de47dbee9dc3522dbd861827d",
       "source_status": "NOT_ESTABLISHED_BY_WHEEL_METADATA",
       "tags": [
         "py3-none-any"
       ],
-      "version": "0.52.4"
+      "version": "0.56.0"
     },
     {
       "filename": "uvloop-0.22.1-cp312-cp312-musllinux_1_2_x86_64.whl",
@@ -36327,7 +36717,7 @@
     }
   ],
   "native_ELF_count": 48,
-  "requirements_sha256": "629b817e0dcf38d06462df958eb2aeb6e5b3af5e5d0144014631c23c2af24bd8",
+  "requirements_sha256": "da00a9b96257bd649677cfe6981a019f0e20b4552a83a07fe771aff158819ec3",
   "schema_version": 1,
   "scope": "Whole-wheel/RECORD/native-byte/notice/raw-SBOM attribution. Not corresponding-source, advisory, installed-image or native-execution approval.",
   "selection_manifest_sha256": "609dac61e58e81d074d7996bcc13dff6620cfa2592f35cd97c6e659fbebdf615"

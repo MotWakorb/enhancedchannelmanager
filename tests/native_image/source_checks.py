@@ -19,15 +19,16 @@ from urllib.parse import urlsplit
 RECIPE_SHA256 = "947de1caccc41af19eff4ed898e7df9df992bb7c0907b8ac30e6f735a34f425d"
 PYTHON_SUMS = {
     "sources": "e21e0520773c78b5f16ee56ddb94073a4def902d8656b435fec9dc26eee8e2ab",
-    # Complete sorted 557-entry manifest, including the dnspython 2.9.0 notice.
-    "notices": "2ad3c942d6188db55e5fba2dd57804b9c5a40cb52feb603cffc553ae7061ffbe",
+    # Complete sorted 558-entry manifest, including the dnspython 2.9.0 notice
+    # and the opentelemetry-api 1.46.1 notice added with fastapi 0.168.0.
+    "notices": "0fedae6e181ff2baba7b4497d91130b2fe023b2bfc9b96c5faf235c8e7e4e7a6",
 }
 RESDET_SCRIPTS = {
     "build_resdet.py": "1c73568784cd1821d513cbb155437d9699dbedb9c4a78d02e62dfa76a0628355",
 }
 PYTHON_INDEXES = {
-    "x86_64": "fd7d04c8d8f9a9f8b7044c7cd4e3cb5d45f47c8263b775ce56a9eb9bdf4e643d",
-    "aarch64": "0d7a7be1f6a6ea269154b98e2b917709444c54d507e86737e63c4f9cdcb89051",
+    "x86_64": "0fa807e4e1b2e3587eee7b860a41e8942315b36740c343dce77165a2bfe275b1",
+    "aarch64": "cef37f9860fdbb693089ed80911809f2cbb59b5d7df64c3e0da4ff31c181e233",
 }
 FIELDS = ("name", "version", "release", "arch", "vendor", "sourcerpm", "license")
 QUERY = "\\t".join("%{" + field.upper() + "}" for field in FIELDS) + "\\n"
@@ -514,7 +515,7 @@ def _python_artifacts(root, architecture):
         package = _distribution_name(package)
         assert package not in locked, "duplicate locked distribution"
         locked[package] = version
-    assert len(locked) == 74, "incomplete application lock"
+    assert len(locked) == 75, "incomplete application lock"
     site = _path(root, "opt/venv/lib/python3.12/site-packages")
     installed = {}
     for dist in importlib.metadata.distributions(path=[str(site)]):

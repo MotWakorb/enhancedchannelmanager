@@ -46,10 +46,27 @@ def test_recorded_native_maps_join_all9_gnu_copies_to6_objects_and2_source_famil
         in {"AUTHENTICATED_PROVIDER_SOURCE", "REPRODUCED_CORRESPONDING_SOURCE"}
         for row in result
     )
-    assert len(inventory["distributions"]) == 74
+    assert len(inventory["distributions"]) == 75
 
 
-@pytest.mark.parametrize("package", ["dnspython", "mako"])
+def test_reviewed_pure_python_overlays_are_exactly_the_lock_changes(consumer, maps):
+    arch, inventory, manifest = maps
+    selected = {row["filename"] for row in inventory["distributions"]}
+    overlay = set(consumer.PURE_PYTHON_REPLACEMENTS) | set(consumer.PURE_PYTHON_ADDITIONS)
+    assert overlay == selected - set(manifest["wheel_selection"])
+    assert {row[0] for row in consumer.PURE_PYTHON_REPLACEMENTS.values()} == {
+        "dnspython", "mako", "fastapi", "starlette", "uvicorn"
+    }
+    assert consumer.PURE_PYTHON_ADDITIONS == {
+        "opentelemetry_api-1.46.1-py3-none-any.whl": (
+            "opentelemetry-api",
+            "1.46.1",
+            "d1250d198381c8e55dc42239e073a9c413cd4149281419971ab766f9e8e2e4b5",
+        )
+    }
+
+
+@pytest.mark.parametrize("package", ["dnspython", "mako", "fastapi", "starlette", "uvicorn"])
 @pytest.mark.parametrize(
     "mutation",
     ["changed-hash", "native", "not-pure", "changed-version", "replaced-selection", "unreviewed-pure-wheel"],
@@ -66,11 +83,52 @@ def test_pure_security_overlay_cannot_rebind_other_or_native_artifacts(consumer,
     elif mutation == "changed-version":
         updated["version"] = "0"
     elif mutation == "replaced-selection":
-        replaced = consumer.PURE_SECURITY_UPDATES[updated["filename"]][3]
+        replaced = consumer.PURE_PYTHON_REPLACEMENTS[updated["filename"]][3]
         manifest["wheel_selection"][replaced] = "0" * 64
     else:
         other = next(row for row in inventory["distributions"] if row["name"] == "email-validator")
         other["sha256"] = "0" * 64
+    with pytest.raises(consumer.AttributionError):
+        consumer.gnu_members(inventory, manifest, arch)
+
+
+@pytest.mark.parametrize(
+    "mutation",
+    [
+        "changed-hash",
+        "native",
+        "not-pure",
+        "changed-version",
+        "changed-tag",
+        "renamed-wheel",
+        "gnu-selection-names-package",
+    ],
+)
+def test_pure_addition_overlay_is_exact_and_never_shadows_the_gnu_selection(
+    consumer, maps, mutation
+):
+    arch, inventory, manifest = maps
+    added = next(
+        row for row in inventory["distributions"] if row["name"] == "opentelemetry-api"
+    )
+    # The unmutated maps are accepted; each mutation alone must be refused.
+    consumer.gnu_members(copy.deepcopy(inventory), copy.deepcopy(manifest), arch)
+    if mutation == "changed-hash":
+        added["sha256"] = "0" * 64
+    elif mutation == "native":
+        added["native_files"] = [{"path": "opentelemetry/hidden.so", "sha256": "0" * 64}]
+    elif mutation == "not-pure":
+        added["purelib"] = False
+    elif mutation == "changed-version":
+        added["version"] = "0"
+    elif mutation == "changed-tag":
+        added["tags"] = ["cp312-cp312-musllinux_1_2_x86_64"]
+    elif mutation == "renamed-wheel":
+        added["filename"] = "unreviewed_pkg-1.0-py3-none-any.whl"
+    else:
+        # A package the GNU selection already names is a replacement, never an
+        # addition: it must not slip past the replaced-wheel binding.
+        manifest["wheel_selection"]["opentelemetry_api-1.0.0-py3-none-any.whl"] = "0" * 64
     with pytest.raises(consumer.AttributionError):
         consumer.gnu_members(inventory, manifest, arch)
 

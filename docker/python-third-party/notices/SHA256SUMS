@@ -486,7 +486,7 @@ aac73b3148f6d1d7111dbca32099f68d26c644c6813ae1e4f05f6579aa2663fe  wheels/cryptog
 1e83edd15be419b5d5bde372e325e527ff4f9915f548e7c75314b41f6699e83c  wheels/deprecated-1.3.1.dist-info/licenses/LICENSE.rst
 c3ea3ff5654b329c19d3bc5f7481af623c3dded4a6145585499f843ad3d741cd  wheels/dnspython-2.8.0.dist-info/licenses/LICENSE
 672179752e109134a3fb2bdd0780b29fdb7a03974f0f586a13aead5129562d4c  wheels/email_validator-2.3.0.dist-info/licenses/LICENSE
-4ec89ffc81485b97fec584b2d4a961032eeffe834453894fd9c1274906cc744e  wheels/fastapi-0.136.1.dist-info/licenses/LICENSE
+4ec89ffc81485b97fec584b2d4a961032eeffe834453894fd9c1274906cc744e  wheels/fastapi-0.168.0.dist-info/licenses/LICENSE
 6fd5243e92dd7f98ec69c7ac377728e74905709ff527a5bf98d6d0263c04f5b6  wheels/frozenlist-1.8.0.dist-info/licenses/LICENSE
 769831d6e5dfaf2c20802faccff1fafb4c2025dd8f6253dfa47fcad59d4d0979  wheels/greenlet-3.5.5.dist-info/licenses/LICENSE
 e5ff3c23c110e494cd7d736c10fd96d462457bafeca310840db6527298c7d46b  wheels/greenlet-3.5.5.dist-info/licenses/LICENSE.PSF
@@ -506,6 +506,7 @@ ac89037bac63550644dce8cf32c6765e5fab9dc1a1ce94b89f8a805f341a6750  wheels/hypothe
 8c1d171bc5d341ad9cd33d5e2c39b96a82c7bd49b3ae89a470c37e5822232054  wheels/mako-1.4.2.dist-info/licenses/LICENSE
 489a8e1108509ed98a37bb983e11e0f7e1d31f0bd8f99a79c8448e7ff37d07ea  wheels/markupsafe-3.0.3.dist-info/licenses/LICENSE.txt
 2e4be5fc6c4c72a466fcb665d726e049a6891981fe536c4f04b6366749461d23  wheels/multidict-6.9.1.dist-info/licenses/LICENSE
+c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4  wheels/opentelemetry_api-1.46.1.dist-info/licenses/LICENSE
 cad1ef5bd340d73e074ba614d26f7deaca5c7940c3d8c34852e65c4909686c48  wheels/packaging-26.3.dist-info/licenses/LICENSE
 0d542e0c8804e39aa7f37eb00da5a762149dc682d7829451287e11b938e94594  wheels/packaging-26.3.dist-info/licenses/LICENSE.APACHE
 b70e7e9b742f1cc6f948b34c16aa39ffece94196364bc88ff0d2180f0028fac5  wheels/packaging-26.3.dist-info/licenses/LICENSE.BSD
@@ -542,11 +543,11 @@ d8354e0fa7fb762da7bc054a8a6774a0b310dfbbc78006393ee573a0e57612b5  wheels/s3trans
 29eefa286ff3007c39c0040a15abfd1dca6211abceb38f48f5d138057467b34e  wheels/slowapi-0.1.10.dist-info/LICENSE
 1db7cae7fce6452e2e608e401a0f953e0133e4c2d75db69fb8ae851d2086f5b6  wheels/sortedcontainers-2.4.0.dist-info/LICENSE
 e862bb5b904fb5513c3e14288d7a25a12eb0ecc7847a0a965d310e9a955e7cb9  wheels/sqlalchemy-2.0.52.dist-info/licenses/LICENSE
-dcb95677a02240243187e964f941847d19b17821cf99e5afae684fab328c19bf  wheels/starlette-1.6.0.dist-info/licenses/LICENSE.md
+dcb95677a02240243187e964f941847d19b17821cf99e5afae684fab328c19bf  wheels/starlette-1.10.0.dist-info/licenses/LICENSE.md
 3b2f81fe21d181c499c59a256c8e1968455d6689d269aa85373bfb6af41da3bf  wheels/typing_extensions-4.16.0.dist-info/licenses/LICENSE
 804b59b25f2c31bd278f9202a19ae49a3945aa2664387e2d0a128c7cacc61ec3  wheels/typing_inspection-0.4.4.dist-info/licenses/LICENSE
 130e3a64d5fdd5d096a752694634a7d9df284469de86e5732100268041e3d686  wheels/urllib3-2.8.0.dist-info/licenses/LICENSE.txt
-efe1acf3e62fb99c288b0ec73e5a773b7268ef4320fe757ea994214e4b63c371  wheels/uvicorn-0.52.4.dist-info/licenses/LICENSE.md
+efe1acf3e62fb99c288b0ec73e5a773b7268ef4320fe757ea994214e4b63c371  wheels/uvicorn-0.56.0.dist-info/licenses/LICENSE.md
 377025287798f9dcd819e1f826fa5fc5e2f382528691ab0528c5cf8c8c282c27  wheels/uvloop-0.22.1.dist-info/licenses/LICENSE-APACHE
 6dd4c399f26de043d77a2ad7e31db4cb5bf08ea8368b0a42d6e158635cc8ab62  wheels/uvloop-0.22.1.dist-info/licenses/LICENSE-MIT
 4fd78355b67ce2677ede9fb6f63a250f377bb7e22088136a5f4699adb4bc069f  wheels/watchfiles-1.2.0.dist-info/licenses/LICENSE

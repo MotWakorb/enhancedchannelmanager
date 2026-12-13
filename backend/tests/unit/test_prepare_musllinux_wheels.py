@@ -22,10 +22,10 @@ def preparer(monkeypatch):
     return module
 
 
-def test_recorded_actual_selection_has_exactly_74_current_pins_per_arch(preparer):
+def test_recorded_actual_selection_has_exactly_75_current_pins_per_arch(preparer):
     for arch in ["amd64", "arm64"]:
         rows = preparer.selection(arch)
-        assert len(rows) == 74 and len({row["name"] for row in rows}) == 74
+        assert len(rows) == 75 and len({row["name"] for row in rows}) == 75
         assert all(
             row["pypi_artifact"]["url"].startswith("https://files.pythonhosted.org/")
             for row in rows
@@ -33,16 +33,20 @@ def test_recorded_actual_selection_has_exactly_74_current_pins_per_arch(preparer
         assert sum(bool(row["native_files"]) for row in rows) == 22
 
 
-# The 72 rows other than the two pure-Python security replacements, hashed
-# before the Mako replacement was applied.
+# The 69 rows other than the five pure-Python replacements and the one
+# pure-Python addition, hashed from the inventory before the fastapi/starlette/
+# uvicorn update was applied.
+PURE_PYTHON_OVERLAY = {"dnspython", "mako", "fastapi", "starlette", "uvicorn", "opentelemetry-api"}
+
+
 @pytest.mark.parametrize("arch,unchanged_rows_sha256", [
-    ("amd64", "49f631eb243a45d386153ce93fc7530b98ea754ad1243ad3d32ef8092df36349"),
-    ("arm64", "f05ff11e776330c36f6b47a1615528c5c700a859326b4e4a5d810e5ef21e014d"),
+    ("amd64", "ccc4a9d21cc8d71d3f19ded3c2db02c62455770331ceaa71588bcba3d202894c"),
+    ("arm64", "c3c203d5aa8dd3d64c773371eada51ae41cf9290ad4b23edea0716b136355052"),
 ])
 def test_pure_security_wheel_refreshes_retain_all_other_artifact_bytes(preparer, arch, unchanged_rows_sha256):
     rows = preparer.selection(arch)
-    unchanged = [row for row in rows if row["name"] not in {"dnspython", "mako"}]
-    assert len(unchanged) == 72
+    unchanged = [row for row in rows if row["name"] not in PURE_PYTHON_OVERLAY]
+    assert len(unchanged) == 69
     assert hashlib.sha256(json.dumps(unchanged, sort_keys=True, separators=(",", ":")).encode()).hexdigest() == unchanged_rows_sha256
 
 
@@ -50,12 +54,16 @@ def test_pure_security_wheel_refreshes_retain_all_other_artifact_bytes(preparer,
 @pytest.mark.parametrize("name,version,wheel_sha256", [
     ("dnspython", "2.9.2", "af15f7d385a6ae2fb35a796fde2138004c8c42c7389090e2addc83e3b3340fd8"),
     ("mako", "1.4.2", "e70a2a4308952b33a21208bfd6725da79fae5a8c224578f8cfdeb60e5ace03df"),
+    ("fastapi", "0.168.0", "9f16e57ab409c564c4e344bc40630150a37777f68166e83cac170ec23617bc98"),
+    ("starlette", "1.10.0", "478c0ab3b4ced6e82719849c118fa406f0278a3499c1a898cd15cd31bdc38ce4"),
+    ("uvicorn", "0.56.0", "978b4f27e7959078085df9213cc290aa1e3eb03de47dbee9dc3522dbd861827d"),
+    ("opentelemetry-api", "1.46.1", "d1250d198381c8e55dc42239e073a9c413cd4149281419971ab766f9e8e2e4b5"),
 ])
 def test_pure_security_wheel_is_bound_to_its_recorded_pypi_artifact(preparer, arch, name, version, wheel_sha256):
     rows = preparer.selection(arch)
     row = next(row for row in rows if row["name"] == name)
     assert row["version"] == version and row["sha256"] == wheel_sha256
-    assert row["filename"] == f"{name}-{version}-py3-none-any.whl"
+    assert row["filename"] == f"{name.replace('-', '_')}-{version}-py3-none-any.whl"
     assert row["purelib"] and row["tags"] == ["py3-none-any"]
     assert row["native_files"] == []
     metadata = ROOT / "docker/python-third-party/artifact-index" / row["pypi_artifact"]["metadata_file"]

@@ -1,0 +1,30 @@
+{
+  "name": "starlette",
+  "version": "1.10.0",
+  "bead": "enhancedchannelmanager-gflo5.1",
+  "scope": "Public PyPI whole-wheel, RECORD/member and bundled notice verification. Pure-Python dependency currency update only; no native execution, source correspondence, advisory or whole-image acceptance claim.",
+  "pypi_metadata": {
+    "url": "https://pypi.org/pypi/starlette/1.10.0/json",
+    "file": "starlette-1.10.0.pypi.json",
+    "sha256": "97b97206e2e6e29b5283cd401a9c8d0a75738705f3fbc7f5db1fc487dfafdc9a"
+  },
+  "wheel": {
+    "filename": "starlette-1.10.0-py3-none-any.whl",
+    "url": "https://files.pythonhosted.org/packages/88/2e/947cfe02def9371c07cd5bf5b6b61c829e9aecb9904db02a66cfafbc1eec/starlette-1.10.0-py3-none-any.whl",
+    "sha256": "478c0ab3b4ced6e82719849c118fa406f0278a3499c1a898cd15cd31bdc38ce4",
+    "bytes": 80571,
+    "root_is_purelib": true,
+    "tag": "py3-none-any",
+    "native_files": [],
+    "metadata_sha256": "82f72dde2c5c3c55d45d9461adce5e30973481f7f3e10b59e497bbc5b8abf598"
+  },
+  "license": {
+    "expression": "BSD-3-Clause",
+    "wheel_path": "starlette-1.10.0.dist-info/licenses/LICENSE.md",
+    "sha256": "dcb95677a02240243187e964f941847d19b17821cf99e5afae684fab328c19bf",
+    "delivered_path": "artifact-index/musllinux/payloads/dcb95677a02240243187e964f941847d19b17821cf99e5afae684fab328c19bf",
+    "retained_notice_path": "notices/wheels/starlette-1.10.0.dist-info/licenses/LICENSE.md",
+    "equal_to_retained_1_6_0_notice_text": true
+  },
+  "historical_snapshot": "Supersedes only the starlette 1.6.0 pure-Python row. All other musllinux distribution records and all native/GNU correspondence evidence are unchanged. The historical x86 component snapshot and GNU wheel selection still name 1.6.0 as provenance, not as the current lock."
+}
