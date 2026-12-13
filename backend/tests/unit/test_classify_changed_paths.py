@@ -628,11 +628,10 @@ def _expected_verdict_manifest():
         # on both verdicts, so the shape is shifted by one
         # (enhancedchannelmanager-4tckk): 1 no-op, 2..7 gated, 8..10 always().
         "backend": (1, 2, 7, 10),
-        # 1..6 gated on the classifier, 7..9 additionally on always().
-        # Step 5 is the image build for the MCP isolation gate, split out from
-        # the assertion step so a transient registry failure does not report
-        # under a security-sounding name (…-04c0u.8).
-        "mcp-server": (0, 1, 6, 9),
+        # 1..4 gated on the classifier, 5..7 additionally on always(). The
+        # MCP isolation gate and its image build moved to build.yml's
+        # mcp-isolation-amd64 job, on the exact Build candidates (bead bt3p3).
+        "mcp-server": (0, 1, 4, 7),
         "frontend": (0, 1, 6, 9),
     }
     for job, (noop, first_true, last_true, last_always) in step_contracts.items():
