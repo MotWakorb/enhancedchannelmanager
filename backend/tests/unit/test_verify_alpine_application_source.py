@@ -505,6 +505,48 @@ M3U_REQUEST_VALIDATION_NAMES_CHANGED_FILES = frozenset(
 )
 
 
+VERIFY_SAVED_BACKUP_DOCS_CHANGED_FILES = frozenset({*VERSION_TOUCHPOINTS})
+
+
+def _before_verify_saved_backup_docs(manifest):
+    key = "verify_saved_backup_docs_update"
+    update = manifest[key]
+    assert update["base_commit"] == "a9a72ac6ce2f4c705a22e708ad04ea9ef19356dc"
+    assert update["beads"] == ["enhancedchannelmanager-wd2av"]
+    assert update["version"] == "0.18.2-0219"
+    assert update["previous_manifest_sha256"] == (
+        "bc2520068d9a1b0b1cd2f5b2cdc016ac550472302dbe0c82f8468d690f9b65a3"
+    )
+    assert update["added_files"] == []
+    assert set(update["changed_files"]) == VERIFY_SAVED_BACKUP_DOCS_CHANGED_FILES
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1219
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_verify_saved_backup_docs_update_preserves_exact_prior_manifest(verifier):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_verify_saved_backup_docs(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert (
+        result["verify_saved_backup_docs_update"]
+        == manifest["verify_saved_backup_docs_update"]
+    )
+
+
 EPG_RELINK_SCHEDULES_DIRECT_CHANGED_FILES = frozenset(
     {
         *VERSION_TOUCHPOINTS,
@@ -521,6 +563,7 @@ EPG_RELINK_SCHEDULES_DIRECT_CHANGED_FILES = frozenset(
 
 
 def _before_epg_relink_schedules_direct(manifest):
+    manifest = _before_verify_saved_backup_docs(manifest)
     key = "epg_relink_schedules_direct_update"
     update = manifest[key]
     assert update["base_commit"] == "0712c2db54c79daaed52c64e8303d0b726daba68"
