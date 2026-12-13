@@ -130,7 +130,13 @@ def _format_date(value: datetime, fmt: str) -> str:
         if match.group(0) == "%f":
             return value.strftime("%f")
         if not known:
-            literal = match.group(0).upper() if "^" in flags else match.group(0)
+            # glibc applies '#' to %b/%h before it rejects the E modifier, so
+            # that literal is uppercased too (%#Eb -> %#EB); every other code
+            # checks the modifier first and keeps the literal's case.
+            upper = "^" in flags or (
+                "#" in flags and modifier == "E" and code in ("b", "h")
+            )
+            literal = match.group(0).upper() if upper else match.group(0)
             return literal.rjust(width, "0" if padding_flag == "0" else " ")
         if code in numbers or code == "s":
             if code == "s":
