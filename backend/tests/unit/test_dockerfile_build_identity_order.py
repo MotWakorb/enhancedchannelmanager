@@ -108,7 +108,6 @@ def test_final_stage_still_sets_the_build_identity_environment(recipe):
         ("COPY --from=python-builder /opt/venv /tmp/venv", "COPY after"),
         ("COPY --link --from=python-builder /opt/venv /tmp/venv", "COPY after"),
         ("COPY --chown=appuser --from=python-builder /opt/venv /tmp/venv", "COPY after"),
-        ("ADD backend/ /tmp/backend/", "ADD after"),
         ("COPY backend/${GIT_COMMIT} /tmp/", "COPY uses"),
     ],
 )
@@ -116,6 +115,15 @@ def test_a_layer_after_the_declarations_is_rejected(instruction, message):
     recipe = (ROOT / RECIPES[1]).read_text().rstrip("\n") + "\n" + instruction + "\n"
     problems = _violations(recipe, "mutant")
     assert any(message in problem for problem in problems), problems
+
+
+def test_an_add_layer_is_refused_by_the_parser_itself():
+    # ADD was once caught here as a layer after the declarations; the SBOM
+    # parser's fail-closed policy (enhancedchannelmanager-uzt5e) now refuses
+    # ADD anywhere in a recipe, which is stricter.
+    recipe = (ROOT / RECIPES[1]).read_text().rstrip("\n") + "\nADD backend/ /tmp/backend/\n"
+    with pytest.raises(Exception, match="unsupported instruction ADD"):
+        _violations(recipe, "mutant")
 
 
 def test_a_reference_before_the_declarations_is_rejected():

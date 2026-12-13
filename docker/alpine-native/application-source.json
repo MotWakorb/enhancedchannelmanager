@@ -1104,7 +1104,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "a6f1f4e23ae79651ce077ae0bf411d2955475d4a9446cdbf81f5d64d7b6bfa63",
+      "sha256": "4a22e807906d31674f7b43a40af7d4dc881c216cc2a164ad3fb07d733fe35c01",
       "type": "file"
     },
     {
@@ -1224,13 +1224,13 @@
     {
       "executable": false,
       "path": "backend/requirements.in",
-      "sha256": "91abb659b0e61c43bcc3c20c503ef99ec37ec735ebce5f1426319ed81e66dc87",
+      "sha256": "70f5ea30f6d9536401247802dd81afbe6de65be327f22bc8cf04858b2984da70",
       "type": "file"
     },
     {
       "executable": false,
       "path": "backend/requirements.txt",
-      "sha256": "629b817e0dcf38d06462df958eb2aeb6e5b3af5e5d0144014631c23c2af24bd8",
+      "sha256": "da00a9b96257bd649677cfe6981a019f0e20b4552a83a07fe771aff158819ec3",
       "type": "file"
     },
     {
@@ -1253,6 +1253,12 @@
     },
     {
       "executable": false,
+      "path": "backend/route_resolution.py",
+      "sha256": "1c52bebd70d4af031c3a6ea380260d2d43425a8f3b433d718199db3af7ba75db",
+      "type": "file"
+    },
+    {
+      "executable": false,
       "path": "backend/routers/__init__.py",
       "sha256": "cecfadda09f099dcc8361ac0d05a3188981cff19ddeb2537de280d99c601d00b",
       "type": "file"
@@ -1266,7 +1272,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "db33b663e993e2137f3b12bdf432e039c20b16160b1a3be272f5fc842c494f3f",
+      "sha256": "862b455d29d19e6b76a93ae32d5844307861843ca92e8b22a1503772643d3058",
       "type": "file"
     },
     {
@@ -1986,7 +1992,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "fc7424caeb8c1b1b95694f272fea1ab2ae8e9c7d0552d33f3c16ab32772602ec",
+      "sha256": "6eb35f60a8fb981350fe34c7709951442b1a7db96218ede558d1e0ead0a8c957",
       "type": "file"
     },
     {
@@ -6698,13 +6704,13 @@
     {
       "executable": false,
       "path": "mcp-server/requirements.in",
-      "sha256": "15c5fd16fafd1ff6bbd4f234623ca717ed5c176e7186c06e57b600eadb6f69c6",
+      "sha256": "542aade3cb7ef2e8c3c1ddbff9da806f69aa79c660f23f27bc0bbd97f65b14c9",
       "type": "file"
     },
     {
       "executable": false,
       "path": "mcp-server/requirements.txt",
-      "sha256": "de79f8bc7af6839295f4dfcb225e063fec46e841035468d17eaf84f48324833f",
+      "sha256": "1f48599a132ac846f239a2a981d978ebc0194e29b15ba5cee95a062166b8fe91",
       "type": "file"
     },
     {
@@ -11036,5 +11042,32 @@
     "previous_manifest_sha256": "436182fe97df3e39539e67c085589f4880bf08d73ae77dac850882174e1fa283",
     "scope": "Documentation, cloud backup credential sets, the sync of a blank EPG guide address, and small fixes. Editing a cloud backup destination (frontend/src/components/settings/CloudTargetEditor.tsx, backend/routers/cloud_targets.py, mcp-server/tools/cloud_targets.py) no longer clears or breaks its stored credentials without saying so. Cross-instance sync (backend/dbas/importers/epg_sources.py, backend/tasks/dbas_sync_engine.py) fills in the blank guide address of an EPG source that already exists on the replica. A Channel Pipeline date placeholder with the unsupported %#Eb or %#Eh format code gives the same text on the Alpine image as on Debian (backend/date_placeholders.py), and the container's startup warning for a config directory that is not on a mounted volume links to the step-by-step recovery (backend/entrypoint.sh). The remaining changes are documentation, tests and CI scripts, which are not inventoried. Inventoried source changes are backend/date_placeholders.py, backend/dbas/importers/epg_sources.py, backend/entrypoint.sh, backend/routers/cloud_targets.py, backend/tasks/dbas_sync_engine.py, frontend/src/components/settings/CloudTargetEditor.credentialEdit.test.tsx, frontend/src/components/settings/CloudTargetEditor.tsx, mcp-server/tools/cloud_targets.py and the version touchpoints. No files are added or removed. Changed files are listed explicitly; backend/tests, docs and the changelog are not inventoried.",
     "version": "0.18.2-0216"
+  },
+  "fastapi_route_resolution_update": {
+    "added_files": [
+      "backend/route_resolution.py"
+    ],
+    "base_commit": "cf3dbffe94335ee4ec942f1706d29da06aaf6a84",
+    "beads": [
+      "enhancedchannelmanager-g4pnh",
+      "enhancedchannelmanager-gflo5.1",
+      "enhancedchannelmanager-wf6dq.24",
+      "enhancedchannelmanager-da8kc",
+      "enhancedchannelmanager-r7dww",
+      "enhancedchannelmanager-uzt5e",
+      "enhancedchannelmanager-wfz8z"
+    ],
+    "changed_files": {
+      "backend/main.py": "a6f1f4e23ae79651ce077ae0bf411d2955475d4a9446cdbf81f5d64d7b6bfa63",
+      "backend/requirements.in": "91abb659b0e61c43bcc3c20c503ef99ec37ec735ebce5f1426319ed81e66dc87",
+      "backend/requirements.txt": "629b817e0dcf38d06462df958eb2aeb6e5b3af5e5d0144014631c23c2af24bd8",
+      "backend/routers/backup.py": "db33b663e993e2137f3b12bdf432e039c20b16160b1a3be272f5fc842c494f3f",
+      "frontend/package.json": "fc7424caeb8c1b1b95694f272fea1ab2ae8e9c7d0552d33f3c16ab32772602ec",
+      "mcp-server/requirements.in": "15c5fd16fafd1ff6bbd4f234623ca717ed5c176e7186c06e57b600eadb6f69c6",
+      "mcp-server/requirements.txt": "de79f8bc7af6839295f4dfcb225e063fec46e841035468d17eaf84f48324833f"
+    },
+    "previous_manifest_sha256": "7009c92610d000d853c1af868e1d4344168bcc0f34352c47e4d7b6e288161640",
+    "scope": "FastAPI 0.168.0, Starlette 1.10.0 and Uvicorn 0.56.0 replace 0.136.1, 1.6.0 and 0.52.4 in the backend and the MCP server; fastapi adds one required pure-Python dependency, opentelemetry-api 1.46.1, which ECM does not import. FastAPI 0.137 stopped listing included routers' endpoints in app.routes, so a new module, backend/route_resolution.py, walks FastAPI's iter_route_contexts() to find a request's route template, and the MCP capability gate, the metrics path label and the route-inspecting tests use it. The other changes in this release are CI workflows and scripts, the SBOM generator, an image credential review record and redacted e2e screenshots, which are not inventoried. Inventoried source changes are backend/main.py, backend/requirements.in, backend/requirements.txt, backend/routers/backup.py, frontend/package.json, mcp-server/requirements.in, mcp-server/requirements.txt (the dependency pins and the version touchpoints); one file is added, backend/route_resolution.py. No files are removed. Changed files are listed explicitly; backend/tests, docs and the changelog are not inventoried.",
+    "version": "0.18.2-0217"
   }
 }

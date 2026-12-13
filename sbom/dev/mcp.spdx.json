@@ -2,8 +2,8 @@
   "spdxVersion": "SPDX-2.3",
   "dataLicense": "CC0-1.0",
   "SPDXID": "SPDXRef-DOCUMENT",
-  "name": "mcp-0.18.2-0216",
-  "documentNamespace": "https://github.com/motwakorb/enhancedchannelmanager/sbom/v0.18.2-0216/mcp-4e8646580931046c7a1dcd5ca2423b0d137167c8d90f908c60062ac1674d4031",
+  "name": "mcp-0.18.2-0217",
+  "documentNamespace": "https://github.com/motwakorb/enhancedchannelmanager/sbom/v0.18.2-0217/mcp-d7220ab956485d468894c2f232898c47e39309d38de6ea6a81d3a1800c6fc121",
   "creationInfo": {
     "created": "2026-11-18T20:52:32Z",
     "creators": [
@@ -18,7 +18,7 @@
     {
       "SPDXID": "SPDXRef-Package-mcp",
       "name": "enhanced-channel-manager-mcp",
-      "versionInfo": "0.18.2-0216",
+      "versionInfo": "0.18.2-0217",
       "downloadLocation": "NOASSERTION",
       "filesAnalyzed": false,
       "supplier": "NOASSERTION",
@@ -647,9 +647,9 @@
       ]
     },
     {
-      "SPDXID": "SPDXRef-Package-pypi-starlette-1.6.0",
+      "SPDXID": "SPDXRef-Package-pypi-starlette-1.10.0",
       "name": "starlette",
-      "versionInfo": "1.6.0",
+      "versionInfo": "1.10.0",
       "downloadLocation": "NOASSERTION",
       "filesAnalyzed": false,
       "supplier": "NOASSERTION",
@@ -660,7 +660,7 @@
         {
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
-          "referenceLocator": "pkg:pypi/starlette@1.6.0"
+          "referenceLocator": "pkg:pypi/starlette@1.10.0"
         }
       ]
     },
@@ -719,9 +719,9 @@
       ]
     },
     {
-      "SPDXID": "SPDXRef-Package-pypi-uvicorn-0.52.4",
+      "SPDXID": "SPDXRef-Package-pypi-uvicorn-0.56.0",
       "name": "uvicorn",
-      "versionInfo": "0.52.4",
+      "versionInfo": "0.56.0",
       "downloadLocation": "NOASSERTION",
       "filesAnalyzed": false,
       "supplier": "NOASSERTION",
@@ -732,7 +732,7 @@
         {
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
-          "referenceLocator": "pkg:pypi/uvicorn@0.52.4"
+          "referenceLocator": "pkg:pypi/uvicorn@0.56.0"
         }
       ]
     },
@@ -968,7 +968,7 @@
       "relatedSpdxElement": "SPDXRef-Package-mcp"
     },
     {
-      "spdxElementId": "SPDXRef-Package-pypi-starlette-1.6.0",
+      "spdxElementId": "SPDXRef-Package-pypi-starlette-1.10.0",
       "relationshipType": "RUNTIME_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-mcp"
     },
@@ -988,7 +988,7 @@
       "relatedSpdxElement": "SPDXRef-Package-mcp"
     },
     {
-      "spdxElementId": "SPDXRef-Package-pypi-uvicorn-0.52.4",
+      "spdxElementId": "SPDXRef-Package-pypi-uvicorn-0.56.0",
       "relationshipType": "RUNTIME_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-mcp"
     },

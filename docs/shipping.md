@@ -230,6 +230,53 @@ All four required checks gate their real work on `scripts/classify_changed_paths
 
 Read that summary before treating a green rollup as proof the suite passed. `gh run view <run-id>` links it, or open the run in the browser.
 
+#### Watching a run without exhausting the API quota
+
+Every monitor on this machine draws on one authenticated REST quota of 5000
+requests an hour. `gh run watch` polls every 3 seconds by default, about 1200
+requests an hour each, so a few monitors left running can spend the whole
+quota. On 2026-11-08 they were running when it ran out: the monitors exited
+with HTTP 403, which read like a failed workflow while every job had passed
+(bead `enhancedchannelmanager-r7dww`). The rules:
+
+- **One monitor per run.** Whoever owns the merge owns its monitor; nobody
+  else starts a second one for the same run.
+- **Poll at 60 seconds or longer, never under 15, with a request budget and a
+  deadline.** A 60-second poll costs 60 requests an hour, about 1% of the
+  quota. A dev Build has taken up to 76 minutes and the publication wait has
+  a 120-minute ceiling, so 150 minutes covers a full dev cycle.
+- **Back off from the polled endpoint's own headers.** Honour `Retry-After`
+  first, then wait for `x-ratelimit-reset` when `x-ratelimit-remaining` is 0.
+  Do not consult `/rate_limit` to decide: during the incident it reported
+  4185 remaining while the run endpoint returned 0. Never retry a refusal at
+  once, and never switch to another credential to get around it.
+- **A monitor error is not a job failure.** A 403, a 404, a timeout or an
+  exhausted budget means the monitor could not read the run. It says nothing
+  about the run's result. Read the run again before acting, and never rerun a
+  workflow or waive a gate because a monitor died.
+- **Exact-head verification still applies.** A finished monitor does not
+  replace the merge gate above or the publish check below.
+
+`scripts/gh_watch_budget.py` follows all of these rules. It costs one request
+per poll:
+
+```bash
+.venv/bin/python scripts/gh_watch_budget.py --repo MotWakorb/enhancedchannelmanager \
+  <run-id> --expect-sha <merge-sha>
+```
+
+| Exit | Meaning |
+| --- | --- |
+| `0` | The run completed with conclusion `success`. |
+| `1` | The run completed with any other conclusion, a real failure. Open it. |
+| `2` | Bad arguments, for example `--interval` under 15. |
+| `3` | Monitor error, not a run failure: budget or deadline spent, still rate limited when the deadline arrives, HTTP 4xx, repeated read failures, or a run for another commit. |
+
+The defaults are `--interval 60`, `--max-requests 150`,
+`--deadline-minutes 150` and `--reserve 100`. When remaining quota falls to
+the reserve or below, the helper waits for the reset rather than spend the
+last of a quota other tools share.
+
 #### Check publish evidence and current tag markers
 
 A merged PR is not a published image. Merging to `dev` triggers independent

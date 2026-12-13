@@ -204,7 +204,7 @@ def test_recorded_actual_musllinux_inventories_cover_all_pins_and_raw_sboms(inve
         path = root / f"linux-{arch}.json"
         assert inventory.sha256(path) == inventory.INVENTORY_SHA256[arch]
         data = json.loads(path.read_text())
-        assert data["distribution_count"] == len(data["distributions"]) == 74
+        assert data["distribution_count"] == len(data["distributions"]) == 75
         assert data["native_ELF_count"] == count
         native_total += sum(len(row["native_files"]) for row in data["distributions"])
         for row in data["distributions"]:

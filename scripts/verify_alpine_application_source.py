@@ -11,7 +11,7 @@ import stat
 from pathlib import Path, PurePosixPath
 
 ROOT = Path(__file__).resolve().parents[1]
-MANIFEST_SHA256 = "7009c92610d000d853c1af868e1d4344168bcc0f34352c47e4d7b6e288161640"
+MANIFEST_SHA256 = "95c4fd41119618e7c6c43d6f5331fbb2fd71627355d275a5963a61c8e650ae84"
 IGNORED_DIRECTORIES = frozenset(
     {
         "node_modules",
@@ -265,6 +265,9 @@ def verify(root: Path, manifest: dict) -> dict:
         "numbering_answer_kept_update": manifest.get("numbering_answer_kept_update"),
         "docs_creds_small_fixes_update": manifest.get(
             "docs_creds_small_fixes_update"
+        ),
+        "fastapi_route_resolution_update": manifest.get(
+            "fastapi_route_resolution_update"
         ),
         "test_order_isolation_update": manifest.get(
             "test_order_isolation_update"

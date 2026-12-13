@@ -34,6 +34,7 @@ from config import (
     stream_sort_point_rules_for_evaluator,
 )
 from database import init_db, get_session
+from route_resolution import resolve_route_template
 from bandwidth_tracker import BandwidthTracker, set_tracker, get_tracker
 from stream_prober import StreamProber, set_prober, get_prober
 from services.notification_service import (
@@ -164,7 +165,7 @@ handle authentication automatically when accessed through the web UI.
 Login endpoints are rate-limited to 5 requests per minute per IP address.
     """,
 
-    version="0.18.2-0216",
+    version="0.18.2-0217",
     openapi_tags=tags_metadata,
     docs_url="/api/docs",
     redoc_url="/api/redoc",
@@ -405,7 +406,18 @@ def _metric_path_label(request: Request) -> str:
     route = request.scope.get("route")
     pattern = getattr(route, "path", None)
     if pattern:
-        return pattern
+        # From fastapi 0.137 scope["route"] is the route as declared on its
+        # router, so for include_router(prefix=...) its path lacks the prefix.
+        # A route whose own regex does not match the request path is such a
+        # route; resolve its full template instead, keeping the bare pattern
+        # only if that finds nothing.
+        path_regex = getattr(route, "path_regex", None)
+        path = request.scope["path"]
+        if path_regex is None or path_regex.fullmatch(path):
+            return pattern
+        return resolve_route_template(
+            request.app.routes, request.method, path
+        ) or pattern
     # Strip query string just in case — request.url.path already excludes it
     # but this is defensive for any caller that reconstructs a URL.
     raw = request.url.path or "/"
@@ -723,18 +735,12 @@ async def auth_middleware(request: Request, call_next):
                     # does not confer blanket /api authority. Match the
                     # concrete URL to FastAPI's registered route template so
                     # path parameters cannot evade the explicit matrix. A new
-                    # or unregistered route fails closed.
-                    route_template = None
-                    for route in app.routes:
-                        path_regex = getattr(route, "path_regex", None)
-                        methods = getattr(route, "methods", set()) or set()
-                        if (
-                            request.method in methods
-                            and path_regex is not None
-                            and path_regex.fullmatch(path)
-                        ):
-                            route_template = route.path
-                            break
+                    # or unregistered route fails closed. Routing has not run
+                    # yet (this is middleware), so the template is resolved by
+                    # walking the route tree, included routers expanded.
+                    route_template = resolve_route_template(
+                        app.routes, request.method, path
+                    )
                     if not is_mcp_route_allowed(request.method, route_template):
                         logger.warning(
                             "[AUTH] MCP service principal denied: %s %s",

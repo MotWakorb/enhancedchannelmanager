@@ -15,6 +15,7 @@ from pathlib import Path, PurePosixPath
 
 from inventory_musllinux_wheels import (
     INVENTORY_SHA256,
+    normalized,
     verify_installed,
     verify_payloads,
 )
@@ -33,7 +34,9 @@ SOURCES = "usr/share/ecm/sources/wheel-gnu"
 SITE = "opt/venv/lib/python3.12/site-packages"
 # Replacement wheel -> (name, version, replacement sha256, replaced GNU-selection
 # wheel, replaced sha256). Each entry must be an ELF-free py3-none-any wheel.
-PURE_SECURITY_UPDATES = {
+# dnspython and mako are security fixes; fastapi, starlette and uvicorn are
+# a reviewed dependency-currency update.
+PURE_PYTHON_REPLACEMENTS = {
     "dnspython-2.9.2-py3-none-any.whl": (
         "dnspython",
         "2.9.2",
@@ -48,7 +51,46 @@ PURE_SECURITY_UPDATES = {
         "mako-1.4.1-py3-none-any.whl",
         "a359d9a94a541213958742b2698d0a7757bb83551767bc468a74b9905aba9617",
     ),
+    "fastapi-0.168.0-py3-none-any.whl": (
+        "fastapi",
+        "0.168.0",
+        "9f16e57ab409c564c4e344bc40630150a37777f68166e83cac170ec23617bc98",
+        "fastapi-0.136.1-py3-none-any.whl",
+        "a6e9d7eeada96c93a4d69cb03836b44fa34e2854accb7244a1ece36cd4781c3f",
+    ),
+    "starlette-1.10.0-py3-none-any.whl": (
+        "starlette",
+        "1.10.0",
+        "478c0ab3b4ced6e82719849c118fa406f0278a3499c1a898cd15cd31bdc38ce4",
+        "starlette-1.6.0-py3-none-any.whl",
+        "a86dd39d14bb45f85a3d18525215a9ef0cfd1f192ac793220e72598c90335f0c",
+    ),
+    "uvicorn-0.56.0-py3-none-any.whl": (
+        "uvicorn",
+        "0.56.0",
+        "978b4f27e7959078085df9213cc290aa1e3eb03de47dbee9dc3522dbd861827d",
+        "uvicorn-0.52.4-py3-none-any.whl",
+        "f86e41a149d7d05a9969337e3946a9c171c06a5d42680896daaba624aeac8da1",
+    ),
 }
+# Added wheel -> (name, version, sha256): a reviewed ELF-free py3-none-any
+# package that the lock gained and the GNU selection never named under any
+# version (fastapi 0.168.0 requires opentelemetry-api).
+PURE_PYTHON_ADDITIONS = {
+    "opentelemetry_api-1.46.1-py3-none-any.whl": (
+        "opentelemetry-api",
+        "1.46.1",
+        "d1250d198381c8e55dc42239e073a9c413cd4149281419971ab766f9e8e2e4b5",
+    ),
+}
+
+
+def _pure_wheel(row: dict) -> bool:
+    return (
+        row["purelib"] is True
+        and row["native_files"] == []
+        and row["tags"] == ["py3-none-any"]
+    )
 
 
 def gnu_members(inventory: dict, manifest: dict, architecture: str) -> list[dict]:
@@ -61,26 +103,35 @@ def gnu_members(inventory: dict, manifest: dict, architecture: str) -> list[dict
     )
     rows = inventory["distributions"]
     require(
-        len(rows) == inventory["distribution_count"] == 74
-        and len({row["name"] for row in rows}) == 74
-        and len({row["filename"] for row in rows}) == 74,
+        len(rows) == inventory["distribution_count"] == 75
+        and len({row["name"] for row in rows}) == 75
+        and len({row["filename"] for row in rows}) == 75,
         "complete native wheel selection required",
     )
     selected = {row["filename"]: row["sha256"] for row in rows}
     # The GNU proof remains historical for unchanged native wheels. These exact
-    # reviewed purelib security updates contain no ELF and do not inherit GNU
-    # source clearance. Never exempt arbitrary pure wheels or native payloads.
-    # Whole archives/RECORDs are independently pinned by INVENTORY_SHA256 and
-    # rehashed by the installed-wheel consumer below.
+    # reviewed purelib replacements and additions contain no ELF and do not
+    # inherit GNU source clearance. Never exempt arbitrary pure wheels or native
+    # payloads. Whole archives/RECORDs are independently pinned by
+    # INVENTORY_SHA256 and rehashed by the installed-wheel consumer below.
+    gnu_names = {
+        normalized(name.split("-", 1)[0]) for name in manifest["wheel_selection"]
+    }
     pure_updates = {
         row["filename"] for row in rows
-        if row["filename"] in PURE_SECURITY_UPDATES
+        if row["filename"] in PURE_PYTHON_REPLACEMENTS
         and (row["name"], row["version"], row["sha256"])
-        == PURE_SECURITY_UPDATES[row["filename"]][:3]
-        and row["purelib"] is True and row["native_files"] == []
-        and row["tags"] == ["py3-none-any"]
-        and manifest["wheel_selection"].get(PURE_SECURITY_UPDATES[row["filename"]][3])
-        == PURE_SECURITY_UPDATES[row["filename"]][4]
+        == PURE_PYTHON_REPLACEMENTS[row["filename"]][:3]
+        and _pure_wheel(row)
+        and manifest["wheel_selection"].get(PURE_PYTHON_REPLACEMENTS[row["filename"]][3])
+        == PURE_PYTHON_REPLACEMENTS[row["filename"]][4]
+    } | {
+        row["filename"] for row in rows
+        if row["filename"] in PURE_PYTHON_ADDITIONS
+        and (row["name"], row["version"], row["sha256"])
+        == PURE_PYTHON_ADDITIONS[row["filename"]]
+        and _pure_wheel(row)
+        and row["name"] not in gnu_names
     }
     require(
         all(
@@ -236,7 +287,7 @@ def verify(root: Path, architecture: str) -> dict:
         },
         "full_runtime_source_acceptance": False,
         "new_source_reproduction_performed": False,
-        "scope": "Final live files of all 74 reviewed wheel payloads, pip's approved RECORD/shebang/headers relocation semantics, complete native/GNU ELF sets and original notices/raw SBOM payloads. All 27 reviewed GNU source/recipe/notice/proof files rehashed in the actual image. GNU correspondence uses the unchanged sealed prior complete-ELF repair/reproduction map; no repair tool, target binary or source is executed here. No claims of new source reproduction, original removed compiler checkout identity, other bundled wheel component/source closure, independent advisories, frontend/MCP or aggregate acceptance.",
+        "scope": "Final live files of all 75 reviewed wheel payloads, pip's approved RECORD/shebang/headers relocation semantics, complete native/GNU ELF sets and original notices/raw SBOM payloads. All 27 reviewed GNU source/recipe/notice/proof files rehashed in the actual image. GNU correspondence uses the unchanged sealed prior complete-ELF repair/reproduction map; no repair tool, target binary or source is executed here. No claims of new source reproduction, original removed compiler checkout identity, other bundled wheel component/source closure, independent advisories, frontend/MCP or aggregate acceptance.",
     }
 
 

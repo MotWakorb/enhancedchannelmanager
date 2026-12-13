@@ -24,8 +24,8 @@ __all__ = ["AttributionError", "build", "scan_wheel", "sha256"]
 
 ROOT = Path(__file__).resolve().parents[1]
 INVENTORY_SHA256 = {
-    "amd64": "60d0ad85aa4a73a839e2b8f1343f339f542a2e8465c07efcf1c085cd455c1432",
-    "arm64": "874ff5c7362789797e7b38df6f8605917179df82f57925356c9c47a8e5c35c4b",
+    "amd64": "fddb91c0a924e1b905a1bbe0b5a10274459dfd7437759e3598de51cb18511210",
+    "arm64": "7fe01b6951c74042a226e4825d7629c872fd1117786e408d44a5fbf5c35cf8ec",
 }
 
 
@@ -271,8 +271,8 @@ def verify(
     )
     rows = inventory["distributions"]
     require(
-        len(rows) == inventory["distribution_count"] == 74
-        and len({row["name"] for row in rows}) == 74,
+        len(rows) == inventory["distribution_count"] == 75
+        and len({row["name"] for row in rows}) == 75,
         "complete unique wheel lock required",
     )
     for row in rows:

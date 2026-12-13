@@ -2,8 +2,8 @@
   "spdxVersion": "SPDX-2.3",
   "dataLicense": "CC0-1.0",
   "SPDXID": "SPDXRef-DOCUMENT",
-  "name": "ecm-0.18.2-0216",
-  "documentNamespace": "https://github.com/motwakorb/enhancedchannelmanager/sbom/v0.18.2-0216/ecm-5ee7d69539767780fc87575ad7a51d3a36413bdf62e95303a7a1004c001d5e12",
+  "name": "ecm-0.18.2-0217",
+  "documentNamespace": "https://github.com/motwakorb/enhancedchannelmanager/sbom/v0.18.2-0217/ecm-4a1285548e0812967f5f255f9188e515af98941a50f8093f8035bc014217fd55",
   "creationInfo": {
     "created": "2026-11-18T20:52:32Z",
     "creators": [
@@ -18,7 +18,7 @@
     {
       "SPDXID": "SPDXRef-Package-ecm",
       "name": "enhanced-channel-manager",
-      "versionInfo": "0.18.2-0216",
+      "versionInfo": "0.18.2-0217",
       "downloadLocation": "NOASSERTION",
       "filesAnalyzed": false,
       "supplier": "NOASSERTION",
@@ -7180,9 +7180,9 @@
       ]
     },
     {
-      "SPDXID": "SPDXRef-Package-pypi-fastapi-0.136.1",
+      "SPDXID": "SPDXRef-Package-pypi-fastapi-0.168.0",
       "name": "fastapi",
-      "versionInfo": "0.136.1",
+      "versionInfo": "0.168.0",
       "downloadLocation": "NOASSERTION",
       "filesAnalyzed": false,
       "supplier": "NOASSERTION",
@@ -7193,7 +7193,7 @@
         {
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
-          "referenceLocator": "pkg:pypi/fastapi@0.136.1"
+          "referenceLocator": "pkg:pypi/fastapi@0.168.0"
         }
       ]
     },
@@ -7464,6 +7464,24 @@
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
           "referenceLocator": "pkg:pypi/multidict@6.9.1"
+        }
+      ]
+    },
+    {
+      "SPDXID": "SPDXRef-Package-pypi-opentelemetry-api-1.46.1",
+      "name": "opentelemetry-api",
+      "versionInfo": "1.46.1",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "supplier": "NOASSERTION",
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:pypi/opentelemetry-api@1.46.1"
         }
       ]
     },
@@ -7954,9 +7972,9 @@
       ]
     },
     {
-      "SPDXID": "SPDXRef-Package-pypi-starlette-1.6.0",
+      "SPDXID": "SPDXRef-Package-pypi-starlette-1.10.0",
       "name": "starlette",
-      "versionInfo": "1.6.0",
+      "versionInfo": "1.10.0",
       "downloadLocation": "NOASSERTION",
       "filesAnalyzed": false,
       "supplier": "NOASSERTION",
@@ -7967,7 +7985,7 @@
         {
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
-          "referenceLocator": "pkg:pypi/starlette@1.6.0"
+          "referenceLocator": "pkg:pypi/starlette@1.10.0"
         }
       ]
     },
@@ -8026,9 +8044,9 @@
       ]
     },
     {
-      "SPDXID": "SPDXRef-Package-pypi-uvicorn-0.52.4",
+      "SPDXID": "SPDXRef-Package-pypi-uvicorn-0.56.0",
       "name": "uvicorn",
-      "versionInfo": "0.52.4",
+      "versionInfo": "0.56.0",
       "downloadLocation": "NOASSERTION",
       "filesAnalyzed": false,
       "supplier": "NOASSERTION",
@@ -8039,7 +8057,7 @@
         {
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
-          "referenceLocator": "pkg:pypi/uvicorn@0.52.4"
+          "referenceLocator": "pkg:pypi/uvicorn@0.56.0"
         }
       ]
     },
@@ -10026,7 +10044,7 @@
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
     {
-      "spdxElementId": "SPDXRef-Package-pypi-fastapi-0.136.1",
+      "spdxElementId": "SPDXRef-Package-pypi-fastapi-0.168.0",
       "relationshipType": "RUNTIME_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
@@ -10102,6 +10120,11 @@
     },
     {
       "spdxElementId": "SPDXRef-Package-pypi-multidict-6.9.1",
+      "relationshipType": "RUNTIME_DEPENDENCY_OF",
+      "relatedSpdxElement": "SPDXRef-Package-ecm"
+    },
+    {
+      "spdxElementId": "SPDXRef-Package-pypi-opentelemetry-api-1.46.1",
       "relationshipType": "RUNTIME_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
@@ -10241,7 +10264,7 @@
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
     {
-      "spdxElementId": "SPDXRef-Package-pypi-starlette-1.6.0",
+      "spdxElementId": "SPDXRef-Package-pypi-starlette-1.10.0",
       "relationshipType": "RUNTIME_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
@@ -10261,7 +10284,7 @@
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },
     {
-      "spdxElementId": "SPDXRef-Package-pypi-uvicorn-0.52.4",
+      "spdxElementId": "SPDXRef-Package-pypi-uvicorn-0.56.0",
       "relationshipType": "RUNTIME_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-ecm"
     },

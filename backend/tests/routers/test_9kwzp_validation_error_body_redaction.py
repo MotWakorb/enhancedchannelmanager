@@ -39,6 +39,8 @@ from typing import Any
 
 import pytest
 from fastapi.routing import APIRoute
+
+from route_resolution import iter_api_routes
 from pydantic import BaseModel, ValidationError
 from fastapi.exceptions import RequestValidationError
 from starlette.requests import Request
@@ -134,9 +136,7 @@ def credential_bearing_routes() -> list[tuple[str, str, type[BaseModel], list[st
     Returns ``(method, path, model, credential_field_names)`` tuples.
     """
     found = []
-    for route in main.app.routes:
-        if not isinstance(route, APIRoute):
-            continue
+    for route in iter_api_routes(main.app.routes):
         write_methods = sorted(route.methods & {"POST", "PUT", "PATCH"})
         if not write_methods:
             continue

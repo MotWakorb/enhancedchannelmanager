@@ -256,7 +256,7 @@ async def test_auth_disabled_posture_is_unchanged(
 # The gate is the SAME dependency as the POST, not the human-admin family
 # ---------------------------------------------------------------------------
 def _gate_qualnames(method: str, path: str) -> set:
-    from fastapi.routing import APIRoute
+    from route_resolution import iter_api_routes
     from main import app
 
     def walk(dep, out):
@@ -266,8 +266,8 @@ def _gate_qualnames(method: str, path: str) -> set:
             walk(child, out)
         return out
 
-    for route in app.routes:
-        if isinstance(route, APIRoute) and route.path == path and method in route.methods:
+    for route in iter_api_routes(app.routes):
+        if route.path == path and method in route.methods:
             return {q for q in walk(route.dependant, set()) if "admin" in q.lower()}
     raise AssertionError(f"route not registered: {method} {path}")
 

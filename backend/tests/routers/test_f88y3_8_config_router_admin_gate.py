@@ -49,7 +49,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-from fastapi.routing import APIRoute
+from route_resolution import iter_api_routes
 
 from auth.mcp_capabilities import is_mcp_route_allowed
 from auth.mcp_service import MCP_CLAIM_HEADER, MCPServiceCredentials, issue_test_claim
@@ -357,8 +357,7 @@ def _live_routes():
 
     return {
         (method, route.path): route
-        for route in app.routes
-        if isinstance(route, APIRoute)
+        for route in iter_api_routes(app.routes)
         for method in route.methods - {"HEAD", "OPTIONS"}
     }
 
