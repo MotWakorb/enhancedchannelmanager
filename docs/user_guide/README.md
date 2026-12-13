@@ -294,6 +294,13 @@ This index covers the workflow end-to-end. As the surface grows, the following d
 | `telegram-bot-setup.md` | Step-by-step BotFather walk-through, locating chat IDs in groups vs. channels vs. supergroups, bot privacy mode caveats. |
 | `alert-routing-patterns.md` | Worked examples: "errors only to one Discord channel, everything to Telegram," "stop EPG refresh noise on one destination," "info alerts for one task only," etc. |
 
+### Stats
+
+| Article | Purpose |
+|-|-|
+| `interpretation-guide.md` | "What does it mean when X is Y?" (common patterns and what they indicate). Not yet written. |
+| `stats-vs-slos.md` | How the operator-facing Stats relate to the SRE-facing SLOs in `docs/sre/slos.md`. Not yet written; the Stats index "Going deeper" section links the SLO document directly in the meantime. |
+
 ### Troubleshooting
 
 | Article | Purpose |

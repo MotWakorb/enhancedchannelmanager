@@ -26,6 +26,9 @@ the exit to see which check failed:
 docker logs --tail 40 ecm-ecm-1
 ```
 
+For a step-by-step walk through each failure, see
+[The Container Won't Start](container-wont-start.md).
+
 The checks cover user/group identity, the Python environment, the config
 directory (exists and is writable), the frontend build, port availability, and
 whether the application module imports.
