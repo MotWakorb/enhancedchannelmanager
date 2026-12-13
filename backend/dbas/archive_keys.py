@@ -39,6 +39,19 @@ from datetime import datetime, timezone
 # allowlist and no ``validate()``), so the create still returns 200.
 ARCHIVE_EPG_TVG_ID_KEY = "epg_data_tvg_id"
 
+# Archived-channel keys naming the EPG SOURCE that guide row belongs to on the
+# source instance: its ``name`` and ``source_type``, the same identity the EPG
+# source importer matches sources by across instances.
+#
+# A ``tvg_id`` alone does not identify a guide row. Two sources routinely carry
+# the same id (a provider's guide and an aggregator's guide both list a
+# channel), and relinking by the id across every source attached channels to
+# whichever source held it. With these keys the restore looks the id up ONLY in
+# that source. ADDITIVE and OPTIONAL like the key above: an artifact without
+# them relinks by ``tvg_id`` alone, and only when exactly one row matches.
+ARCHIVE_EPG_SOURCE_NAME_KEY = "epg_data_source_name"
+ARCHIVE_EPG_SOURCE_TYPE_KEY = "epg_data_source_type"
+
 # Upper bound on EPG rows pulled to build a ``tvg_id`` index in EITHER direction:
 # the producer's ``epg_data_id -> tvg_id`` map and the restore's
 # ``tvg_id -> epg_data_id`` map. A real guide is tens of thousands of rows (the

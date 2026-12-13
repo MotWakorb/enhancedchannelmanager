@@ -46,6 +46,19 @@ HOW EACH REFERENCE IS RE-DERIVED
   Dispatcharr's own channel↔EPG matching keys on it). Unresolvable => counted in
   ``epg_links_unrestored`` and named.
 
+  WHICH SOURCE. A ``tvg_id`` is not unique across EPG sources: a provider's
+  guide and an aggregator's guide routinely list the same id. Matching across
+  every source attached channels to whichever source held the id (measured on
+  a two-instance stack: the provider guide on the replica had not downloaded
+  yet, so channels were linked to the other source and the run reported
+  success). The producer therefore also stamps the row's EPG SOURCE by name and
+  type, and this pass looks the id up only in the destination source with that
+  identity (:func:`_resolve_guide_row`). It never falls back to another source;
+  a missing, empty or ambiguous source is a named miss with a reason. A
+  pre-existing channel linked to another source's row is moved and counted in
+  ``epg_links_corrected``. An artifact that does not name the source keeps the
+  earlier rule: link only when exactly one destination row carries the id.
+
   WHICH ``tvg_id`` (drill run 2026-08-04-run2, bead ``…-dfkbn``). A channel row
   carries its OWN ``tvg_id`` field, and that field is NOT the link: ECM's own
   channel PATCH sets ``epg_data_id`` and leaves ``tvg_id`` null, which the drill
@@ -160,12 +173,16 @@ only operator-facing names in logs and report fields — never a URL or a secret
 from __future__ import annotations
 
 import logging
+from dataclasses import dataclass, field
 
 from dbas.archive_keys import (
+    ARCHIVE_EPG_SOURCE_NAME_KEY,
+    ARCHIVE_EPG_SOURCE_TYPE_KEY,
     ARCHIVE_EPG_TVG_ID_KEY,
     EPG_INDEX_MAX_ROWS,
     as_int as _as_int,
 )
+from dbas.importers.epg_sources import epg_source_identity
 from dbas.restore_contracts import (
     ChannelReattachMode,
     EntityType,
@@ -705,16 +722,49 @@ async def reattach_channel_logos(
 # ---------------------------------------------------------------------------
 
 
-async def _tvg_id_index(client: DispatcharrClient) -> dict[str, int]:
-    """Build a ``tvg_id -> destination EPG-data id`` index.
+@dataclass
+class _GuideIndex:
+    """The destination's guide rows and EPG sources, read once per pass.
 
-    Case-insensitive, whitespace-trimmed keys. Duplicate ``tvg_id`` values are
-    omitted: choosing either destination row would make an ambiguous portable
-    identity silently instance-dependent.
-
-    Never raises: a failed fetch yields an empty index, which turns the whole
-    pass into "every link is an honest, counted miss" rather than a crash.
+    ``by_tvg_id`` maps a normalized ``tvg_id`` to ``{row id: source id}`` for
+    EVERY row carrying it, duplicates included: whether a duplicate matters
+    depends on which source the channel used, so it is decided per channel.
     """
+
+    rows_readable: bool = False
+    by_tvg_id: dict[str, dict[int, int | None]] = field(default_factory=dict)
+    rows_per_source: dict[int, int] = field(default_factory=dict)
+    row_source: dict[int, int | None] = field(default_factory=dict)
+    sources_readable: bool = False
+    sources_by_identity: dict[tuple, list[int]] = field(default_factory=dict)
+    source_names: dict[int, str] = field(default_factory=dict)
+
+    def source_label(self, source_id: int | None) -> str:
+        """A source's operator-facing name, for reports."""
+        if source_id is None:
+            return "no EPG source"
+        return self.source_names.get(source_id) or "an unnamed EPG source"
+
+
+@dataclass
+class _GuideMatch:
+    """Where one channel's link resolved, or why it did not."""
+
+    row_id: int | None = None
+    source_id: int | None = None
+    reason: str = ""
+
+
+async def _guide_index(client: DispatcharrClient) -> _GuideIndex:
+    """Read the destination guide rows and EPG sources for the relink.
+
+    Never raises. An unreadable guide leaves ``rows_readable`` false, which
+    turns every link into an honest, counted miss rather than a crash. An
+    unreadable source list leaves ``sources_readable`` false, which refuses
+    every link that names its source: guessing a source is the defect this
+    index exists to prevent.
+    """
+    index = _GuideIndex()
     try:
         rows = await client.get_epg_data(max_results=EPG_INDEX_MAX_ROWS)
     except Exception as exc:  # noqa: BLE001 - best-effort post-create pass
@@ -723,31 +773,147 @@ async def _tvg_id_index(client: DispatcharrClient) -> dict[str, int]:
             "[DBAS-REATTACH] Could not list destination EPG data: %s",
             type(exc).__name__,
         )
-        return {}
-    if len(rows or []) >= EPG_INDEX_MAX_ROWS:
+        rows = None
+    if rows is not None and len(rows or []) >= EPG_INDEX_MAX_ROWS:
         logger.warning(
             "[DBAS-REATTACH] Destination EPG data hit the %d-row read ceiling; "
             "link identity is incomplete, so no channel EPG links were applied.",
             EPG_INDEX_MAX_ROWS,
         )
-        return {}
-    candidates: dict[str, set[int]] = {}
-    for row in rows or []:
-        if not isinstance(row, dict):
-            continue
-        tvg_id = row.get("tvg_id")
-        row_id = _as_int(row.get("id"))
-        if not isinstance(tvg_id, str) or row_id is None:
-            continue
-        key = tvg_id.strip().lower()
-        if not key:
-            continue
-        candidates.setdefault(key, set()).add(row_id)
-    return {
-        key: next(iter(row_ids))
-        for key, row_ids in candidates.items()
-        if len(row_ids) == 1
-    }
+        rows = None
+    if rows is not None:
+        index.rows_readable = True
+        for row in rows or []:
+            if not isinstance(row, dict):
+                continue
+            row_id = _as_int(row.get("id"))
+            if row_id is None:
+                continue
+            source_id = _as_int(row.get("epg_source"))
+            index.row_source[row_id] = source_id
+            if source_id is not None:
+                index.rows_per_source[source_id] = (
+                    index.rows_per_source.get(source_id, 0) + 1
+                )
+            tvg_id = row.get("tvg_id")
+            if not isinstance(tvg_id, str):
+                continue
+            key = tvg_id.strip().lower()
+            if key:
+                index.by_tvg_id.setdefault(key, {})[row_id] = source_id
+
+    try:
+        sources = await client.get_epg_sources()
+    except Exception as exc:  # noqa: BLE001 - best-effort post-create pass
+        logger.warning(
+            "[DBAS-REATTACH] Could not list destination EPG sources: %s",
+            type(exc).__name__,
+        )
+        sources = None
+    if isinstance(sources, list):
+        index.sources_readable = True
+        for source in sources:
+            if not isinstance(source, dict):
+                continue
+            source_id = _as_int(source.get("id"))
+            if source_id is None:
+                continue
+            name = source.get("name")
+            if isinstance(name, str) and name.strip():
+                index.source_names[source_id] = name.strip()
+            identity = epg_source_identity(source)
+            if identity[1] is not None:
+                index.sources_by_identity.setdefault(identity, []).append(source_id)
+    return index
+
+
+def _archived_source_name(archive_channel: dict) -> str:
+    """The name of the EPG source the channel used on the source, or ""."""
+    raw = archive_channel.get(ARCHIVE_EPG_SOURCE_NAME_KEY)
+    return raw.strip() if isinstance(raw, str) else ""
+
+
+def _resolve_guide_row(
+    index: _GuideIndex, archive_channel: dict, tvg_id: str
+) -> _GuideMatch:
+    """Find the destination guide row one archived channel links to.
+
+    When the archive names the channel's EPG source, the ``tvg_id`` is looked
+    up in THAT source on the destination and nowhere else. A source that is
+    missing, has not loaded its guide yet, lacks the id, or holds it more than
+    once is reported, never substituted: another source carrying the same id
+    is a different guide, and linking to it is the silent wrong answer.
+
+    An archive that does not name the source (a backup from before the source
+    was recorded) keeps the earlier rule: link only when exactly one row on
+    the whole destination carries the id, and otherwise say which sources hold
+    it.
+    """
+    source_name = _archived_source_name(archive_channel)
+    if not tvg_id:
+        return _GuideMatch(
+            reason="the source instance did not record which guide entry this "
+            "channel uses"
+        )
+    if not index.rows_readable:
+        return _GuideMatch(reason="this instance's guide data could not be read")
+    candidates = index.by_tvg_id.get(tvg_id.lower(), {})
+
+    if source_name:
+        if not index.sources_readable:
+            return _GuideMatch(
+                reason="this instance's EPG source list could not be read"
+            )
+        identity = epg_source_identity(
+            {
+                "source_type": archive_channel.get(ARCHIVE_EPG_SOURCE_TYPE_KEY),
+                "name": source_name,
+            }
+        )
+        source_ids = index.sources_by_identity.get(identity, [])
+        if not source_ids:
+            return _GuideMatch(
+                reason="EPG source '%s' is not on this instance" % source_name
+            )
+        if len(source_ids) > 1:
+            return _GuideMatch(
+                reason="more than one EPG source on this instance is named '%s'"
+                % source_name
+            )
+        source_id = source_ids[0]
+        in_source = [row for row, owner in candidates.items() if owner == source_id]
+        if len(in_source) == 1:
+            return _GuideMatch(row_id=in_source[0], source_id=source_id)
+        if in_source:
+            return _GuideMatch(
+                reason="EPG source '%s' has more than one entry for guide ID '%s'"
+                % (source_name, tvg_id)
+            )
+        if not index.rows_per_source.get(source_id):
+            return _GuideMatch(
+                reason="EPG source '%s' has no guide data on this instance yet; "
+                "the channel is linked once it has loaded" % source_name
+            )
+        return _GuideMatch(
+            reason="EPG source '%s' has no entry for guide ID '%s'"
+            % (source_name, tvg_id)
+        )
+
+    if len(candidates) == 1:
+        row_id, source_id = next(iter(candidates.items()))
+        return _GuideMatch(row_id=row_id, source_id=source_id)
+    if not candidates:
+        return _GuideMatch(
+            reason="no EPG source on this instance has guide ID '%s'" % tvg_id
+        )
+    holders = ", ".join(
+        sorted({index.source_label(owner) for owner in candidates.values()})
+    )
+    return _GuideMatch(
+        reason="guide ID '%s' has more than one entry on this instance (%s), "
+        "and the source instance did not record which EPG source the channel "
+        "used" % (tvg_id, holders)
+    )
 
 
 def _link_tvg_id(
@@ -811,6 +977,39 @@ def _relink_payload(archive_channel: dict, dest_epg_id: int) -> dict:
     if "tvg_id" in archive_channel:
         payload["tvg_id"] = archive_channel["tvg_id"]
     return payload
+
+
+def _record_wrong_source_correction(
+    report: RestoreReport,
+    *,
+    index: _GuideIndex,
+    baseline,
+    match: _GuideMatch,
+    source_name: str,
+    label: str,
+    dest_channel_id: int,
+) -> None:
+    """Count a rewrite that moved a channel off another source's guide row.
+
+    Only where the archive names the channel's source: without it there is no
+    "right" source to have been wrong about. A previous link to a row this run
+    cannot place (deleted, or in no source) is an ordinary relink, not a
+    correction.
+    """
+    if not source_name or not isinstance(baseline, dict):
+        return
+    previous_row = _as_int(baseline.get("epg_data_id"))
+    if previous_row is None:
+        return
+    previous_source = index.row_source.get(previous_row)
+    if previous_source is None or previous_source == match.source_id:
+        return
+    report.record_epg_link_corrected(
+        name=label,
+        channel_id=dest_channel_id,
+        from_epg_source=index.source_label(previous_source),
+        to_epg_source=index.source_label(match.source_id),
+    )
 
 
 async def reattach_epg_links(
@@ -969,7 +1168,7 @@ async def reattach_epg_links(
         )
         return would_relink
 
-    index = await _tvg_id_index(client)
+    index = await _guide_index(client)
     relinked = 0
 
     for archive_channel, source_channel_id in actionable:
@@ -983,16 +1182,25 @@ async def reattach_epg_links(
             archive_channel,
             allow_channel_fallback=allow_channel_tvg_id_fallback,
         )
-        dest_epg_id = index.get(tvg_id.lower()) if tvg_id else None
+        source_name = _archived_source_name(archive_channel)
         was_created = (
             created_source_ids is not None and source_channel_id in created_source_ids
         )
 
-        if dest_channel_id is None or dest_epg_id is None:
+        if dest_channel_id is None:
             report.record_epg_link_unrestored(
-                name=label, channel_id=dest_channel_id, tvg_id=tvg_id
+                name=label, channel_id=None, tvg_id=tvg_id, epg_source=source_name,
+                reason="the channel was not restored to this instance",
             )
             continue
+        match = _resolve_guide_row(index, archive_channel, tvg_id)
+        if match.row_id is None:
+            report.record_epg_link_unrestored(
+                name=label, channel_id=dest_channel_id, tvg_id=tvg_id,
+                epg_source=source_name, reason=match.reason,
+            )
+            continue
+        dest_epg_id = match.row_id
 
         payload = _relink_payload(archive_channel, dest_epg_id)
         # Baseline check for a channel this run did not create (…-zyp63).
@@ -1014,7 +1222,10 @@ async def reattach_epg_links(
                 continue
             if verdict == _UNVERIFIABLE:
                 report.record_epg_link_unrestored(
-                    name=label, channel_id=dest_channel_id, tvg_id=tvg_id
+                    name=label, channel_id=dest_channel_id, tvg_id=tvg_id,
+                    epg_source=source_name,
+                    reason="the channel's current link could not be checked "
+                    "before replacing it",
                 )
                 continue
 
@@ -1029,7 +1240,9 @@ async def reattach_epg_links(
                 label, dest_channel_id, type(exc).__name__,
             )
             report.record_epg_link_unrestored(
-                name=label, channel_id=dest_channel_id, tvg_id=tvg_id
+                name=label, channel_id=dest_channel_id, tvg_id=tvg_id,
+                epg_source=source_name,
+                reason="the channel could not be updated",
             )
             continue
         relinked += 1
@@ -1039,11 +1252,26 @@ async def reattach_epg_links(
             population.name_existing(label)
             if checked:
                 _count_channel_rewrite(report, source_channel_id, is_dry_run=False)
+                _record_wrong_source_correction(
+                    report,
+                    index=index,
+                    baseline=matched_existing_channels.get(source_channel_id),
+                    match=match,
+                    source_name=source_name,
+                    label=label,
+                    dest_channel_id=dest_channel_id,
+                )
 
     if report.epg_links_unrestored:
         logger.warning(
             "[DBAS-REATTACH] %d channel(s) restored WITHOUT their EPG link.",
             report.epg_links_unrestored,
+        )
+    if report.epg_links_corrected:
+        logger.info(
+            "[DBAS-REATTACH] Moved %d channel(s) off a guide entry in the wrong "
+            "EPG source.",
+            report.epg_links_corrected,
         )
     if population.preserved_channels:
         logger.info(
