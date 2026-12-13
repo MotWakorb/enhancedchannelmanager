@@ -1104,7 +1104,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "40ceeb52c8d2fa58caf2cf2e8cbb05f65b527be2e81a1ecd8207cb4d439ce554",
+      "sha256": "c10af2651cda1ff263fa63e35a117065cd930576c40572ebd48768cfe63233b6",
       "type": "file"
     },
     {
@@ -1272,7 +1272,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "d4fcfd8997a3d019445a05cf5df6481ffe25f89ad803c4588aa9def42f8836d4",
+      "sha256": "112f5ec53c41324068a50c6d62f9505068dafa1c2ae92b9a45b2ec54f39fbc9e",
       "type": "file"
     },
     {
@@ -1992,7 +1992,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "5683103258e01caab19e0fe075627e5ce38a9f56e18cc5bc79e6da1243d1784d",
+      "sha256": "09446c882b8e6b4af90a4f2f8dc8c99272c67188c57f2a3e32c7db8a366f6067",
       "type": "file"
     },
     {
@@ -11095,5 +11095,20 @@
     "previous_manifest_sha256": "95c4fd41119618e7c6c43d6f5331fbb2fd71627355d275a5963a61c8e650ae84",
     "scope": "Cross-instance sync and restore link each channel's guide to the EPG source it uses on the original instance, matched by that source's name and type, instead of to whichever destination source carries the same guide ID: backups and live sync record each linked guide row's EPG source (backend/routers/backup.py, backend/dbas/archive_keys.py, backend/dbas/restore_contracts.py, backend/dbas/importers/channels.py, frontend/src/services/api.ts), the relink looks the ID up only in that source and moves a channel an earlier sync linked to another source (backend/dbas/channel_reattach.py, backend/tasks/dbas_restore.py), and backend/dbas/importers/epg_sources.py exposes the source identity the relink matches on. Cross-instance sync also sends the Schedules Direct password supplied on the sync target to a Schedules Direct EPG source the replica already has, on every apply (backend/dbas/importers/epg_sources.py, backend/tasks/dbas_sync_engine.py, which also asks the source instance for each linked row's source). The other changes in this release are CI workflows and scripts (a verified source-input cache and the MCP container isolation gate moved into the image build), the Dockerfile and runbook documentation, which are not inventoried. Inventoried source changes are backend/dbas/archive_keys.py, backend/dbas/channel_reattach.py, backend/dbas/importers/channels.py, backend/dbas/importers/epg_sources.py, backend/dbas/restore_contracts.py, backend/tasks/dbas_restore.py, backend/tasks/dbas_sync_engine.py, frontend/src/services/api.ts and the version touchpoints (backend/main.py, backend/routers/backup.py, frontend/package.json). No files are added or removed. Changed files are listed explicitly; backend/tests, docs and the changelog are not inventoried.",
     "version": "0.18.2-0218"
+  },
+  "verify_saved_backup_docs_update": {
+    "added_files": [],
+    "base_commit": "a9a72ac6ce2f4c705a22e708ad04ea9ef19356dc",
+    "beads": [
+      "enhancedchannelmanager-wd2av"
+    ],
+    "changed_files": {
+      "backend/main.py": "40ceeb52c8d2fa58caf2cf2e8cbb05f65b527be2e81a1ecd8207cb4d439ce554",
+      "backend/routers/backup.py": "d4fcfd8997a3d019445a05cf5df6481ffe25f89ad803c4588aa9def42f8836d4",
+      "frontend/package.json": "5683103258e01caab19e0fe075627e5ce38a9f56e18cc5bc79e6da1243d1784d"
+    },
+    "previous_manifest_sha256": "bc2520068d9a1b0b1cd2f5b2cdc016ac550472302dbe0c82f8468d690f9b65a3",
+    "scope": "Documentation only: the Verify a Backup guide and the disaster-recovery runbook now describe checking a saved backup with its own Restore action, and the changelog records it. Documentation and the changelog are not inventoried, so the only inventoried source changes are the version touchpoints (backend/main.py, backend/routers/backup.py, frontend/package.json). No files are added or removed. Changed files are listed explicitly; backend/tests, docs and the changelog are not inventoried.",
+    "version": "0.18.2-0219"
   }
 }

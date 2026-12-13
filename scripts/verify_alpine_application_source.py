@@ -11,7 +11,7 @@ import stat
 from pathlib import Path, PurePosixPath
 
 ROOT = Path(__file__).resolve().parents[1]
-MANIFEST_SHA256 = "bc2520068d9a1b0b1cd2f5b2cdc016ac550472302dbe0c82f8468d690f9b65a3"
+MANIFEST_SHA256 = "6a47a10b16708464acf752679036ee19276a187a5fb4b65d5b6e7e05d9092580"
 IGNORED_DIRECTORIES = frozenset(
     {
         "node_modules",
@@ -271,6 +271,9 @@ def verify(root: Path, manifest: dict) -> dict:
         ),
         "epg_relink_schedules_direct_update": manifest.get(
             "epg_relink_schedules_direct_update"
+        ),
+        "verify_saved_backup_docs_update": manifest.get(
+            "verify_saved_backup_docs_update"
         ),
         "test_order_isolation_update": manifest.get(
             "test_order_isolation_update"
