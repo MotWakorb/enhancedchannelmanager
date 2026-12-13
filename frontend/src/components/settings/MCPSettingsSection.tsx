@@ -12,6 +12,7 @@ import { useNotifications } from '../../contexts/NotificationContext';
 import { copyToClipboard } from '../../utils/clipboard';
 import { MCP_TOOL_CATEGORIES } from './mcpToolCategories';
 import { TypeToConfirmDialog } from '../TypeToConfirmDialog';
+import { REVOKE_MCP_KEY_CONFIRMATION } from '../../constants/typedConfirmations';
 import {
   SettingsSectionHeader,
   SettingsSectionPlaceholders,
@@ -150,7 +151,7 @@ export function MCPSettingsSection({ isAdmin }: Props) {
   const handleRevoke = async () => {
     setRevoking(true);
     try {
-      await api.revokeMCPApiKey();
+      await api.revokeMCPApiKey(REVOKE_MCP_KEY_CONFIRMATION);
       setApiKey('');
       setKeyConfigured(false);
       setShowKey(false);
@@ -459,7 +460,7 @@ export function MCPSettingsSection({ isAdmin }: Props) {
               key here and update each one.
             </>
           }
-          confirmText="REVOKE MCP KEY"
+          confirmText={REVOKE_MCP_KEY_CONFIRMATION}
           confirmLabel="Revoke MCP API Key"
           busy={revoking}
           onCancel={() => setKeyAction(null)}

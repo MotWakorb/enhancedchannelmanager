@@ -23,6 +23,7 @@ from auth import (
 )
 from auth.dependencies import get_current_user, is_mcp_service_principal
 from auth.mcp_service import rotate_mcp_service_credentials
+from auth.confirmations import REVOKE_MCP_KEY_CONFIRMATION, require_typed_confirmation
 from auth.settings import get_auth_settings
 from config import (
     BACKEND_LOG_FILE_MAX_BACKUPS,
@@ -2771,8 +2772,22 @@ async def generate_mcp_api_key(_admin=RequireHumanAdminForServiceCredential):
     return {"mcp_api_key": key}
 
 
+class MCPApiKeyRevokeRequest(BaseModel):
+    """Body of ``DELETE /api/settings/mcp-api-key`` (bead 04c0u.12.1).
+
+    ``confirm`` must equal ``REVOKE MCP KEY``. The body itself is optional at
+    the schema level so a missing one reaches the handler and gets the same
+    operator-facing 400 as a wrong phrase, rather than a bare 422.
+    """
+
+    confirm: Optional[str] = None
+
+
 @router.delete("/mcp-api-key")
-async def revoke_mcp_api_key(_admin=RequireHumanAdminForServiceCredential):
+async def revoke_mcp_api_key(
+    request: Optional[MCPApiKeyRevokeRequest] = None,
+    _admin=RequireHumanAdminForServiceCredential,
+):
     """Revoke the current MCP API key.
 
     bead 9kwzp.8, the mirror image of the generate half above: this carried no
@@ -2786,7 +2801,18 @@ async def revoke_mcp_api_key(_admin=RequireHumanAdminForServiceCredential):
     has an operator identity may not end every sidecar integration on it. See
     the generate half above for the identity carve-out that keeps a headless
     deployment reachable.
+
+    bead 04c0u.12.1: the request body must carry ``confirm`` equal to
+    ``REVOKE MCP KEY``, the phrase the Settings dialog asks the operator to
+    type. It is checked after the admin gate and before anything is touched,
+    the private projection included. Policy: rotation (POST above) needs no
+    confirmation.
     """
+    require_typed_confirmation(
+        request.confirm if request is not None else None,
+        REVOKE_MCP_KEY_CONFIRMATION,
+        "revoke the MCP API key",
+    )
     _rotate_private_projection_or_503()
     try:
         revoke_public_mcp_api_key()

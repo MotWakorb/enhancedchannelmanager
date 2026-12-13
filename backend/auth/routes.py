@@ -51,6 +51,7 @@ from .tokens import (
     TokenRevokedError,
 )
 from .settings import get_auth_settings, save_auth_settings
+from .confirmations import DISABLE_AUTH_CONFIRMATION, require_typed_confirmation
 from .dependencies import (
     AuthenticationError,
     get_current_user,
@@ -2297,6 +2298,10 @@ class AuthSettingsUpdateRequest(BaseModel):
     # Dispatcharr settings
     dispatcharr_enabled: Optional[bool] = None
     dispatcharr_auto_create_users: Optional[bool] = None
+    # Typed confirmation (bead 04c0u.12.1). Required, equal to
+    # ``DISABLE_AUTH_CONFIRMATION``, only when this request turns
+    # ``require_auth`` from true to false. Ignored otherwise; never persisted.
+    confirm: Optional[str] = None
 
 
 @router.get("/admin/settings", response_model=AuthSettingsPublicResponse)
@@ -2333,8 +2338,28 @@ async def update_admin_auth_settings(
     Update authentication settings (admin only).
 
     Only provided fields are updated. Secrets are stored securely.
+
+    Turning ``require_auth`` off is the one change here that opens the whole
+    instance to anyone who can reach it, so it needs ``confirm`` equal to
+    ``DISABLE AUTHENTICATION`` (bead 04c0u.12.1). The check keys on the
+    transition from the persisted value, matching the UI dialog: a save while
+    auth is already off, and every other field, need no confirmation. It runs
+    before any field is assigned, because ``get_auth_settings`` returns the
+    shared cached object and a refused request must not leave siblings
+    half-applied in memory.
+
+    This is the only API path that can set ``require_auth`` to false: the
+    initial-setup and status routes only touch ``setup_complete``, and backup
+    restore never carries ``auth_settings.json``.
     """
     settings = get_auth_settings()
+
+    if settings.require_auth and update_request.require_auth is False:
+        require_typed_confirmation(
+            update_request.confirm,
+            DISABLE_AUTH_CONFIRMATION,
+            "disable authentication",
+        )
 
     # Update top-level settings
     if update_request.require_auth is not None:

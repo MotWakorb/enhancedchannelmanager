@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Security
+
+- **The server now requires the typed confirmation to turn authentication off or revoke the MCP API key (bead `enhancedchannelmanager-04c0u.12.1`).** The Settings dialogs already made you type `DISABLE AUTHENTICATION` and `REVOKE MCP KEY`, but the API accepted both calls without either phrase, so a script, a stale browser tab or a replayed request could do what the dialog was meant to stop. `PUT /api/auth/admin/settings` that turns `require_auth` from on to off now needs `"confirm": "DISABLE AUTHENTICATION"` in the same body, and `DELETE /api/settings/mcp-api-key` needs the body `{"confirm": "REVOKE MCP KEY"}`. The phrase must match exactly. A missing or different value returns `400` with `detail.code: "confirmation_required"`, the phrase the server expects, and a message saying what to send; nothing in the request is saved and the key is not touched. The supplied value is never logged. Every other auth-settings change, turning authentication back on, a save while it is already off, and regenerating the MCP key need no confirmation. The Settings page sends the phrase you type, so using the UI is unchanged. API scripts that disable authentication or revoke the key must add the field. `PUT /api/auth/admin/settings` is the only route that can switch `require_auth` off (setup only marks setup complete, and no backup or restore carries the authentication settings file), and no MCP tool calls either route.
+
 ### Added
 
 - **New runbook for container preflight failures (build 0.18.2-0216).** `docs/runbooks/container-preflight-failure.md` walks a responder from the first `✗` line in the container log to the cause (a stale environment copied by an update tool, a shadowed virtualenv, or a wrong `ECM_PYTHON` / `ECM_UVICORN` override) and the fix, and points to the data-rescue steps for a container with no mounted `/config`. It is listed in the runbook index.

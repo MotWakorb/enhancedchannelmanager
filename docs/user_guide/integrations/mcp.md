@@ -428,6 +428,12 @@ Rotation is a **human administrator** action in the ECM UI. `POST`/`DELETE` on
 gets `403`, so a compromised key cannot rotate or revoke itself, and neither can
 an agent acting through MCP.
 
+Revoking also needs a typed confirmation. **Revoke Key** asks you to type
+`REVOKE MCP KEY`, and the server requires the same phrase: a direct
+`DELETE /api/settings/mcp-api-key` must send the JSON body
+`{"confirm": "REVOKE MCP KEY"}`, or it is refused with `400` and the key stays
+active. Regenerating needs no phrase in the request.
+
 Rotating `mcp_api_key` replaces only the client-facing credential. The sidecar's
 private backend and confirmation keys are separate, are never exposed to a
 client, and are not affected. There is nothing for you to update for them.

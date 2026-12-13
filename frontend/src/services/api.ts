@@ -1656,8 +1656,16 @@ export async function generateMCPApiKey(): Promise<{ mcp_api_key: string }> {
   return fetchJson(`${API_BASE}/settings/mcp-api-key`, { method: 'POST' });
 }
 
-export async function revokeMCPApiKey(): Promise<{ status: string }> {
-  return fetchJson(`${API_BASE}/settings/mcp-api-key`, { method: 'DELETE' });
+/**
+ * Revoke the MCP API key. `confirm` must be the exact phrase
+ * `REVOKE_MCP_KEY_CONFIRMATION`; the server refuses the call with 400
+ * otherwise (bead enhancedchannelmanager-04c0u.12.1).
+ */
+export async function revokeMCPApiKey(confirm: string): Promise<{ status: string }> {
+  return fetchJson(`${API_BASE}/settings/mcp-api-key`, {
+    method: 'DELETE',
+    body: JSON.stringify({ confirm }),
+  });
 }
 
 export async function getMCPStatus(): Promise<{
@@ -4035,7 +4043,9 @@ export async function getAuthSettings(): Promise<AuthSettingsPublic> {
 
 /**
  * Update auth settings (admin only).
- * Only provided fields are updated.
+ * Only provided fields are updated. Turning `require_auth` off needs
+ * `confirm: DISABLE_AUTH_CONFIRMATION` in the same request; the server
+ * refuses it with 400 otherwise (bead enhancedchannelmanager-04c0u.12.1).
  */
 export async function updateAuthSettings(settings: AuthSettingsUpdate): Promise<{ message: string }> {
   return fetchJson(`${API_BASE}/auth/admin/settings`, {

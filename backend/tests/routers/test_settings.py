@@ -2334,7 +2334,10 @@ class TestMCPApiKeyRevoke:
         """Revokes the MCP API key."""
         with patch("routers.settings._rotate_private_projection_or_503"), \
              patch("routers.settings.revoke_public_mcp_api_key") as revoke_mock:
-            response = await async_client.delete("/api/settings/mcp-api-key")
+            response = await async_client.request(
+                "DELETE", "/api/settings/mcp-api-key",
+                json={"confirm": "REVOKE MCP KEY"},  # bead 04c0u.12.1
+            )
 
         assert response.status_code == 200
         data = response.json()
@@ -2346,7 +2349,10 @@ class TestMCPApiKeyRevoke:
         """Revoking when no key exists still succeeds."""
         with patch("routers.settings._rotate_private_projection_or_503"), \
              patch("routers.settings.revoke_public_mcp_api_key") as revoke_mock:
-            response = await async_client.delete("/api/settings/mcp-api-key")
+            response = await async_client.request(
+                "DELETE", "/api/settings/mcp-api-key",
+                json={"confirm": "REVOKE MCP KEY"},  # bead 04c0u.12.1
+            )
 
         assert response.status_code == 200
         revoke_mock.assert_called_once_with()
@@ -2359,7 +2365,10 @@ class TestMCPApiKeyRevoke:
             "routers.settings.revoke_public_mcp_api_key",
             side_effect=config.MCPApiKeyDurabilityIndeterminate(""),
         ):
-            response = await async_client.delete("/api/settings/mcp-api-key")
+            response = await async_client.request(
+                "DELETE", "/api/settings/mcp-api-key",
+                json={"confirm": "REVOKE MCP KEY"},  # bead 04c0u.12.1
+            )
 
         assert response.status_code == 503
         assert response.json()["detail"] == {
@@ -2383,7 +2392,10 @@ class TestMCPApiKeyRevoke:
             "routers.settings.revoke_public_mcp_api_key",
             side_effect=config.MCPApiKeyStorageError("authority is untrusted"),
         ):
-            response = await async_client.delete("/api/settings/mcp-api-key")
+            response = await async_client.request(
+                "DELETE", "/api/settings/mcp-api-key",
+                json={"confirm": "REVOKE MCP KEY"},  # bead 04c0u.12.1
+            )
 
         assert response.status_code == 503
         detail = response.json()["detail"]
