@@ -49,6 +49,8 @@ export interface NumberingConflictDialogProps {
   isCommitting?: boolean;
 }
 
+const NO_CHOICES: Record<number, ReconcileChoice> = {};
+
 /**
  * A channel number as an operator writes it, or the words for having none.
  *
@@ -68,7 +70,6 @@ export function NumberingConflictDialog({
   onKeepEditing,
   isCommitting = false,
 }: NumberingConflictDialogProps) {
-  const [choices, setChoices] = useState<Record<number, ReconcileChoice>>({});
   const titleId = `${useId()}-numbering-conflict-title`;
   const dialogRef = useRef<HTMLDivElement>(null);
   const applyButtonRef = useRef<HTMLButtonElement>(null);
@@ -82,9 +83,20 @@ export function NumberingConflictDialog({
       .join('|'),
     [conflicts],
   );
-  useEffect(() => {
-    setChoices({});
-  }, [signature]);
+  // Answers are stored WITH the signature they were given against, and only
+  // count while it still matches. This is not a reset effect on purpose: an
+  // effect runs after the dialog is already on screen, so an answer given in
+  // that gap (a busy page) was recorded and then wiped by the late reset, which
+  // left the radio blank and Apply disabled (bead enhancedchannelmanager-h2b95).
+  const [answers, setAnswers] = useState<{
+    signature: string;
+    choices: Record<number, ReconcileChoice>;
+  }>({ signature, choices: {} });
+  const choices = answers.signature === signature ? answers.choices : NO_CHOICES;
+  const choose = (channelId: number, choice: ReconcileChoice) => setAnswers((prev) => ({
+    signature,
+    choices: { ...(prev.signature === signature ? prev.choices : NO_CHOICES), [channelId]: choice },
+  }));
 
   useEffect(() => {
     if (!isOpen || isCommitting) return;
@@ -179,10 +191,7 @@ export function NumberingConflictDialog({
                         value="keep-mine"
                         checked={choice === 'keep-mine'}
                         disabled={isCommitting}
-                        onChange={() => setChoices((prev) => ({
-                          ...prev,
-                          [conflict.channelId]: 'keep-mine',
-                        }))}
+                        onChange={() => choose(conflict.channelId, 'keep-mine')}
                       />
                       Use my number ({describeNumber(conflict.proposedNumber)})
                     </label>
@@ -193,10 +202,7 @@ export function NumberingConflictDialog({
                         value="take-theirs"
                         checked={choice === 'take-theirs'}
                         disabled={isCommitting}
-                        onChange={() => setChoices((prev) => ({
-                          ...prev,
-                          [conflict.channelId]: 'take-theirs',
-                        }))}
+                        onChange={() => choose(conflict.channelId, 'take-theirs')}
                       />
                       Keep the server’s ({describeNumber(conflict.serverNumber)})
                     </label>
