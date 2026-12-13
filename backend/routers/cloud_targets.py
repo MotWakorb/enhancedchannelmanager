@@ -248,6 +248,60 @@ class CloudTargetTestRequest(BaseModel):
         return _validate_request_credentials(info.data.get("provider_type"), v)
 
 
+# The keys each adapter cannot work without, read from its constructor in
+# ``cloud_storage/*_adapter.py`` (a missing one is a ``KeyError`` there, or a
+# ``ValueError`` for WebDAV). Everything else a provider takes is optional.
+# WebDAV also accepts the legacy ``url`` spelling of ``base_url``.
+_REQUIRED_CREDENTIAL_KEYS: dict[str, tuple[tuple[str, ...], ...]] = {
+    "s3": (("bucket_name",), ("access_key_id",), ("secret_access_key",)),
+    "gdrive": (("service_account_json",), ("folder_id",)),
+    "webdav": (("base_url", "url"),),
+    "onedrive": (("client_id",), ("client_secret",), ("tenant_id",)),
+    "dropbox": (("access_token",),),
+}
+
+
+def _present(value) -> bool:
+    if isinstance(value, str):
+        return value.strip() != ""
+    return value is not None
+
+
+def _missing_required_credentials(provider_type: str, creds: dict) -> list[str]:
+    """The required credential keys ``creds`` lacks for ``provider_type``.
+
+    A key holding a blank string counts as missing. Returns key NAMES only,
+    so the result is safe to put in a response or a log line.
+    """
+    missing = []
+    for alternatives in _REQUIRED_CREDENTIAL_KEYS.get(provider_type, ()):
+        if not any(_present(creds.get(key)) for key in alternatives):
+            missing.append(alternatives[0])
+    return missing
+
+
+def _require_complete_credentials(provider_type: str, creds: dict) -> None:
+    """Refuse (422) a credential set that lacks a required key (bead …-ybr3u).
+
+    The write REPLACES the stored set, never merges into it, so a partial
+    dict would be stored as the whole set and every later upload would fail.
+    All-or-nothing: omit ``credentials`` to keep the stored set, or send a
+    complete one. Optional keys may be left out, which is how a caller clears
+    them on purpose (anonymous WebDAV, the default S3 region).
+    """
+    missing = _missing_required_credentials(provider_type, creds)
+    if missing:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                "Incomplete credentials for provider '%s': missing %s. "
+                "Credentials replace the whole stored set, so send every "
+                "required key, or omit credentials to keep the stored set."
+                % (provider_type, ", ".join(missing))
+            ),
+        )
+
+
 def _mask_credentials(creds: dict) -> dict:
     """Mask sensitive credential values, showing only last 4 chars."""
     masked = {}
@@ -333,6 +387,7 @@ async def create_cloud_target(
     outbound-policy write (``PATCH /api/settings/security``) and both ``/test``
     verbs still refuse this principal.
     """
+    _require_complete_credentials(req.provider_type, req.credentials)
     db = get_session()
     try:
         existing = db.query(CloudStorageTarget).filter(CloudStorageTarget.name == req.name).first()
@@ -399,6 +454,23 @@ async def update_cloud_target(
         target = db.query(CloudStorageTarget).filter(CloudStorageTarget.id == target_id).first()
         if not target:
             raise HTTPException(status_code=404, detail="Cloud target not found")
+
+        # All-or-nothing (bead …-ybr3u): a credential write must be a complete
+        # set for the provider the target will have after this request, and a
+        # provider change must bring its own set rather than keep the old
+        # provider's keys under the new type.
+        effective_provider = req.provider_type or target.provider_type
+        if req.credentials is not None:
+            _require_complete_credentials(effective_provider, req.credentials)
+        elif effective_provider != target.provider_type:
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    "Changing the provider requires a complete credential set "
+                    "for '%s'; the stored credentials belong to '%s'."
+                    % (effective_provider, target.provider_type)
+                ),
+            )
 
         if req.name is not None and req.name != target.name:
             existing = db.query(CloudStorageTarget).filter(

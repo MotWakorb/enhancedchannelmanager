@@ -1962,6 +1962,38 @@ def _sync_core_settings_step() -> ImporterCallable:
     return _settings
 
 
+def _sync_epg_step() -> ImporterCallable:
+    """Build the EPG_SOURCE importer step for the sync path (bead ``…-v7d37``).
+
+    Identical to the orchestrator's shared ``_epg`` builder except that it
+    turns ``repair_blank_addresses`` on. A source that already exists on the
+    replica is matched by ``(source_type, name)`` and skipped, so a replica
+    whose XC guide source was left with a blank ``url`` by a sync from before
+    ADR-013 amendment (b) kept it blank forever: the carried address only ever
+    reached the CREATE path, and nothing was reported because the artifact had
+    redacted nothing. The repair fills only fields the replica holds blank;
+    it is not source-wins convergence for EPG sources. The archive-restore
+    registries keep writing nothing to existing rows, and report instead.
+    """
+    from dbas.importers.epg_sources import import_epg_sources
+
+    async def _epg(ctx: ApplyContext) -> list[dict] | None:
+        cat = ctx.plan.category(EntityType.EPG_SOURCE)
+        await import_epg_sources(
+            archive_sources=list(cat.entities) if cat else [],
+            client=ctx.client,
+            selected=bool(cat.selected) if cat else False,
+            report=ctx.report,
+            ledger=ctx.ledger,
+            remap=ctx.remap,
+            is_dry_run=ctx.is_dry_run,
+            repair_blank_addresses=True,
+        )
+        return None
+
+    return _epg
+
+
 def _sync_m3u_step() -> ImporterCallable:
     """Build the M3U_ACCOUNT importer step for the sync path (bead ``…-zszjd``).
 
@@ -2320,7 +2352,9 @@ def sync_config_importer_steps(
         # first-sync values. See _sync_m3u_step for the invariant and for why
         # the archive-restore registries keep the old behaviour.
         ImporterStep(EntityType.M3U_ACCOUNT, _sync_m3u_step(), defers=True),
-        ImporterStep(EntityType.EPG_SOURCE, s["epg"]),
+        # …-v7d37: the sync path's OWN EPG step, so a replica source left with
+        # a blank address by an older cycle is filled in. See _sync_epg_step.
+        ImporterStep(EntityType.EPG_SOURCE, _sync_epg_step()),
         ImporterStep(EntityType.CHANNEL_GROUP, s["channel_groups"]),
         ImporterStep(EntityType.CHANNEL_PROFILE, s["channel_profiles"]),
         ImporterStep(EntityType.STREAM_PROFILE, s["stream_profiles"]),

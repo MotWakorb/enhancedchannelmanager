@@ -116,6 +116,14 @@ _DROPPED_CREATE_KEYS = _SOURCE_ID_KEYS | _NON_CREATE_KEYS
 # The FK reference an EPG source may carry into an M3U account.
 _M3U_ACCOUNT_FK = "m3u_account"
 
+# The address fields an existing destination source may hold BLANK while the
+# archive carries them (bead ``…-v7d37``): every XC guide source a sync made
+# before ADR-013 amendment (b) was left with ``url=""``, because the
+# credential-bearing address was stripped whole. Only fields the destination
+# RETURNS are listed, so "blank on B" is a reading, not a guess; ``password``
+# is write-only on Dispatcharr (never returned) and is deliberately absent.
+_READABLE_ADDRESS_FIELDS = ("url", "username")
+
 # Credential markers scrubbed from any operator-facing failure message. An
 # upstream error body can echo a url / username / password; we never let it
 # through. ``http`` is included because any url leak starts with the scheme.
@@ -194,6 +202,83 @@ def _build_create_payload(
     return strip_redaction_sentinels(payload)
 
 
+def _blank_on_destination(payload: dict, existing_src: dict) -> list[str]:
+    """Address fields the archive carries that the destination holds blank.
+
+    A field the destination did not return at all is UNREADABLE, not blank,
+    and is never listed (the same rule as the M3U convergence). Names only.
+    """
+    return [
+        field
+        for field in _READABLE_ADDRESS_FIELDS
+        if field in existing_src
+        and not credential_is_present(existing_src.get(field))
+        and credential_is_present(payload.get(field))
+    ]
+
+
+async def _repair_blank_address(
+    *,
+    client: DispatcharrClient,
+    report,
+    cat,
+    payload: dict,
+    blank: list[str],
+    existing_src: dict,
+    label: str,
+    source_id,
+    is_dry_run: bool,
+) -> None:
+    """Fill a matched destination source's blank address fields (…-v7d37).
+
+    Sync only (``repair_blank_addresses``). Writes ONLY the fields the
+    destination holds blank, so a present value on B is never overwritten:
+    this recovers the addressless rows an older sync left, it is not
+    source-wins convergence for EPG sources.
+
+    A refused write is not ``cat.failed``: nothing downstream resolves through
+    it, and failing the category would roll a whole cycle back over one field.
+    It is reported as the action item the operator can perform instead, the
+    same "need their URL re-entered" line a redacted artifact produces.
+    """
+    if is_dry_run:
+        cat.would_update += 1
+        return
+    existing_id = existing_src.get("id")
+    if not isinstance(existing_id, int):
+        report.record_credential_reentry(
+            EntityType.EPG_SOURCE, label, blank, source_export_id=source_id,
+        )
+        return
+    try:
+        await client.update_epg_source(existing_id, {f: payload[f] for f in blank})
+    except Exception as exc:  # noqa: BLE001 - reported, never fatal (see docstring)
+        # Only the exception TYPE: an upstream error body can echo the url.
+        logger.warning(
+            "[DBAS-EPG] Could not fill in %s on existing source '%s' (id=%s): %s",
+            ", ".join(blank), label, existing_id, type(exc).__name__,
+        )
+        report.record_credential_reentry(
+            EntityType.EPG_SOURCE,
+            label,
+            blank,
+            source_export_id=source_id,
+            destination_id=existing_id,
+        )
+        return
+    cat.updated += 1
+    logger.info(
+        "[DBAS-EPG] Filled in %s on existing source '%s' (id=%s), which the "
+        "destination held blank.",
+        ", ".join(blank), label, existing_id,
+    )
+    report.notes.append(
+        "EPG source '%s' on the destination had no %s; it was filled in from "
+        "this instance. Its guide data and channel links follow once the "
+        "destination next refreshes that source." % (label, " or ".join(blank))
+    )
+
+
 def _report_credentials_still_missing(
     *,
     report,
@@ -202,6 +287,7 @@ def _report_credentials_still_missing(
     existing_src: dict,
     label: str,
     source_id,
+    also_missing: list[str] | None = None,
 ) -> None:
     """Report the credentials the DESTINATION source is still missing (…-ukjx5).
 
@@ -228,6 +314,12 @@ def _report_credentials_still_missing(
         for field in redacted_fields
         if not credential_is_present(value_at_path(existing_src, field))
     ]
+    # Fields the archive DID carry but the destination holds blank and this
+    # run did not fill in (…-v7d37). Without them a carried address that never
+    # reached an existing row was reported as nothing at all.
+    for field in also_missing or ():
+        if field not in still_missing:
+            still_missing.append(field)
     if not still_missing:
         return
     logger.warning(
@@ -304,6 +396,7 @@ async def import_epg_sources(
     ledger: RollbackLedger,
     remap: IdRemapTable,
     is_dry_run: bool = False,
+    repair_blank_addresses: bool = False,
 ) -> None:
     """Restore the EPG_SOURCE category: create sources; remap the m3u_account FK.
 
@@ -323,6 +416,12 @@ async def import_epg_sources(
             resolve FK references.
         is_dry_run: When ``True``, nothing is created — the importer only reports
             ``would_create`` / ``would_skip``.
+        repair_blank_addresses: When ``True`` (the sync path, bead
+            ``…-v7d37``), a matched destination source that holds an address
+            field blank while the archive carries it has that field written
+            (see :func:`_repair_blank_address`). ``False`` (archive restore)
+            writes nothing to an existing source and reports the blank field
+            as an action item instead.
     """
     cat = report.category(EntityType.EPG_SOURCE)
 
@@ -400,6 +499,21 @@ async def import_epg_sources(
             # point at. That is what left 53 of 59 replica channels with no EPG
             # link (bead …-v7d37), and on cycle two it was reported as nothing at
             # all.
+            payload, _ = _build_create_payload(archive_source, m3u_dest_id)
+            blank = _blank_on_destination(payload, existing_src)
+            if blank and repair_blank_addresses:
+                await _repair_blank_address(
+                    client=client,
+                    report=report,
+                    cat=cat,
+                    payload=payload,
+                    blank=blank,
+                    existing_src=existing_src,
+                    label=label,
+                    source_id=source_id,
+                    is_dry_run=is_dry_run,
+                )
+                blank = []
             _report_credentials_still_missing(
                 report=report,
                 archive_source=archive_source,
@@ -407,6 +521,7 @@ async def import_epg_sources(
                 existing_src=existing_src,
                 label=label,
                 source_id=source_id,
+                also_missing=blank,
             )
             logger.info(
                 "[DBAS-EPG] Source '%s' (type=%s) already exists (dest id=%s); skipped.",
