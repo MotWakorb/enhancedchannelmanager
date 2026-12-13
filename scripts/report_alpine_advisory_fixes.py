@@ -2,7 +2,8 @@
 """Report, never block, when Alpine ships a fix for a tracked advisory.
 
 Bead enhancedchannelmanager-da8kc. ECM waits for Alpine's own stable fixes
-rather than building patched providers (PO decision, 2026-11-26), so a set of
+rather than building patched providers (project policy: no new owned native
+providers; this script only reports), so a set of
 vendor-unfixed advisories stays tracked in ``alpine_tracked_advisories.json``.
 This script compares that list with Alpine v3.24's fixed-only security
 database (secdb) and the current package versions in the signed repository
