@@ -515,9 +515,14 @@ def test_policy_matches_attestation_needs_exactly(tmp_path, needed):
     _copy_policy_files(gate, tmp_path)
     workflow = tmp_path / ".github/workflows/build.yml"
     contents = workflow.read_text(encoding="utf-8")
+    # Scope to the attestation job: other jobs (the transient-rerun request)
+    # may list the same names in their own `needs`.
+    start, end = _job_section(contents, "attest-image-candidates")
+    section = contents[start:end]
     entry = f"      - {needed}\n"
-    assert contents.count(entry) == 1
-    workflow.write_text(contents.replace(entry, f"      - {needed}-fast\n", 1), encoding="utf-8")
+    assert section.count(entry) == 1
+    section = section.replace(entry, f"      - {needed}-fast\n", 1)
+    workflow.write_text(contents[:start] + section + contents[end:], encoding="utf-8")
 
     failures = gate.check_repository(tmp_path)
 

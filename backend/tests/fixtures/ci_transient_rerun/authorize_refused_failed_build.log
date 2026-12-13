@@ -1,0 +1,48 @@
+2026-12-08T21:03:48.7273013Z [36;1m    echo "::error::Refusing publication of $SHA: latest $unsuccessful"[0m
+2026-12-08T21:03:48.7273330Z [36;1m    exit 1[0m
+2026-12-08T21:03:48.7273666Z [36;1m  fi[0m
+2026-12-08T21:03:48.7273884Z [36;1m  if test -z "$build_run_id"; then[0m
+2026-12-08T21:03:48.7274163Z [36;1m    missing_build=$((missing_build + 1))[0m
+2026-12-08T21:03:48.7274495Z [36;1m    if test "$missing_build" -ge "$missing_build_limit"; then[0m
+2026-12-08T21:03:48.7274924Z [36;1m      echo "::error::Refusing publication of $SHA: no Build run exists for it"[0m
+2026-12-08T21:03:48.7275269Z [36;1m      exit 1[0m
+2026-12-08T21:03:48.7275475Z [36;1m    fi[0m
+2026-12-08T21:03:48.7275860Z [36;1m    echo "No Build run for $SHA yet (check $missing_build/$missing_build_limit)"[0m
+2026-12-08T21:03:48.7276227Z [36;1m  elif test -n "$pending"; then[0m
+2026-12-08T21:03:48.7276526Z [36;1m    echo "Waiting for terminal runs: $pending"[0m
+2026-12-08T21:03:48.7276800Z [36;1m  else[0m
+2026-12-08T21:03:48.7277090Z [36;1m    # Every required run completed successfully: decide now. The run[0m
+2026-12-08T21:03:48.7277484Z [36;1m    # evidence is checked before the artifact is downloaded, so an[0m
+2026-12-08T21:03:48.7277842Z [36;1m    # ineligible run's artifact never reaches disk.[0m
+2026-12-08T21:03:48.7278190Z [36;1m    if decision=$(python scripts/image_publish_policy.py \[0m
+2026-12-08T21:03:48.7278682Z [36;1m      --trigger "$trigger" --branch-sha "$branch_sha" --runs "$runs" \[0m
+2026-12-08T21:03:48.7279018Z [36;1m      --repository "$REPO") \[0m
+2026-12-08T21:03:48.7279314Z [36;1m      && gh run download "$build_run_id" --repo "$REPO" \[0m
+2026-12-08T21:03:48.7279814Z [36;1m      --name verified-image-candidates --dir "$RUNNER_TEMP/candidate-attestation-$attempt" 2>/dev/null; then[0m
+2026-12-08T21:03:48.7280406Z [36;1m      attestation=$(cat "$RUNNER_TEMP/candidate-attestation-$attempt/candidate-attestation.json")[0m
+2026-12-08T21:03:48.7280862Z [36;1m      if decision=$(python scripts/image_publish_policy.py \[0m
+2026-12-08T21:03:48.7281241Z [36;1m        --trigger "$trigger" --branch-sha "$branch_sha" --runs "$runs" \[0m
+2026-12-08T21:03:48.7281683Z [36;1m        --repository "$REPO" \[0m
+2026-12-08T21:03:48.7282022Z [36;1m        --build-run-id "$build_run_id" --attestation "$attestation"); then[0m
+2026-12-08T21:03:48.7282362Z [36;1m        break[0m
+2026-12-08T21:03:48.7282574Z [36;1m      fi[0m
+2026-12-08T21:03:48.7282775Z [36;1m    fi[0m
+2026-12-08T21:03:48.7282985Z [36;1m    denials=$((denials + 1))[0m
+2026-12-08T21:03:48.7283242Z [36;1m    if test "$denials" -ge 3; then[0m
+2026-12-08T21:03:48.7283652Z [36;1m      echo "::error::Refusing publication of $SHA: the completed runs' evidence was denied $denials times"[0m
+2026-12-08T21:03:48.7284053Z [36;1m      exit 1[0m
+2026-12-08T21:03:48.7284260Z [36;1m    fi[0m
+2026-12-08T21:03:48.7284454Z [36;1m  fi[0m
+2026-12-08T21:03:48.7284686Z [36;1m  if test "$(date +%s)" -ge "$deadline"; then[0m
+2026-12-08T21:03:48.7285198Z [36;1m    echo "::error::Exact-SHA publication authorization did not become green within $ceiling_minutes minutes: ${pending:-no Build run}"[0m
+2026-12-08T21:03:48.7285770Z [36;1m    exit 1[0m
+2026-12-08T21:03:48.7286009Z [36;1m  fi[0m
+2026-12-08T21:03:48.7286205Z [36;1m  sleep 30[0m
+2026-12-08T21:26:53.9108800Z Waiting for terminal runs: Build and Push Docker Image run 48154951400 is in_progress
+2026-12-08T21:27:24.6675575Z Waiting for terminal runs: Build and Push Docker Image run 48154951400 is in_progress
+2026-12-08T21:27:55.3643255Z Waiting for terminal runs: Build and Push Docker Image run 48154951400 is in_progress
+2026-12-08T21:28:26.0971013Z Waiting for terminal runs: Build and Push Docker Image run 48154951400 is in_progress
+2026-12-08T21:28:56.7557551Z Waiting for terminal runs: Build and Push Docker Image run 48154951400 is in_progress
+2026-12-08T21:29:27.4942891Z Waiting for terminal runs: Build and Push Docker Image run 48154951400 is in_progress
+2026-12-08T21:29:58.2530101Z ##[error]Refusing publication of 46b2925c0e28024fc1c718640f629ac66e3340c2: latest Build and Push Docker Image run 48154951400 concluded failure
+2026-12-08T21:29:58.2538507Z ##[error]Process completed with exit code 1.

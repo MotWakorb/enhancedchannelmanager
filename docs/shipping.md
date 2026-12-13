@@ -270,6 +270,23 @@ The `dev` path is a reusable call, so it runs `dev`'s copy of the file and
 this applies as soon as it merges. The `main` path is a `workflow_run`, which
 runs the default branch's copy, so it applies there only after a release cut.
 
+**Known transient failures are rerun once automatically.** The last job of
+Build and of Tests, **Request Transient Rerun Evaluation**, dispatches
+`.github/workflows/ci-transient-rerun.yml` (dev's copy) with the run's id.
+That workflow reruns the failed jobs with `gh run rerun --failed` once, and
+only when `scripts/ci_transient_rerun.py` finds every failed job's log
+transient: a dropped TLS connection, `[Errno 101] Network unreachable`, an
+evicted buildx or Actions cache entry, a missing Trivy release, a busybox.net
+timeout on the last retry, a GHCR `writing blob: ... EOF`, or a publication
+refused because Build had failed. A test, coverage or hash-mismatch failure
+anywhere in the log vetoes it. The manual recovery above is what it automates,
+under the same rules: Tests is rerun only after the commit's Build has
+succeeded, never for a commit that is no longer the branch head, never for a
+fork, and never past attempt 1. Each evaluation's verdict and reason are on
+the **CI Transient Rerun** run's Summary page. A failure it declines, or a
+rerun that fails again, still needs a person. The request job is advisory: it
+cannot turn a green run red.
+
 The published `:dev` tag has silently lagged `dev` four times, from four unrelated causes:
 
 1. A Buildx flake that skipped the multi-arch manifest.

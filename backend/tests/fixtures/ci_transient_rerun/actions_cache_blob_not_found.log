@@ -1,0 +1,21 @@
+2026-11-29T11:39:55.6666521Z #145 sha256:bbb4d9d58fd2388b4e7cde2af7c9cf4ff94e5c4fe88e3be5b6cfd48131663224 0B / 116.74MB
+2026-11-29T11:39:55.6667070Z ------
+2026-11-29T11:39:55.6667441Z  > exporting to GitHub Actions Cache:
+2026-11-29T11:39:55.6667752Z ------
+2026-11-29T11:39:55.6683992Z ERROR: failed to build: failed to solve: failed to copy: GET https://productionresultssa32.blob.core.windows.net/actions-cache/652-11268029503
+2026-11-29T11:39:55.6685068Z --------------------------------------------------------------------------------
+2026-11-29T11:39:55.6685581Z RESPONSE 404: 404 The specified blob does not exist.
+2026-11-29T11:39:55.6685957Z ERROR CODE: BlobNotFound
+2026-11-29T11:39:55.6686325Z --------------------------------------------------------------------------------
+2026-11-29T11:39:55.6687550Z ﻿<?xml version="1.0" encoding="utf-8"?><Error><Code>BlobNotFound</Code><Message>The specified blob does not exist.
+2026-11-29T11:39:55.6688142Z RequestId:1e6ae76d-601e-0015-47f6-7f0978000000
+2026-11-29T11:39:55.6688512Z Time:2026-11-29T11:39:55.5460310Z</Message></Error>
+2026-11-29T11:39:55.6688972Z --------------------------------------------------------------------------------
+2026-11-29T11:39:55.6689316Z 
+2026-11-29T11:40:05.7437850Z ##[group]Reference
+2026-11-29T11:40:05.8434545Z builder-81be4bfa-ad9a-45c6-acd0-22841892ebce/builder-81be4bfa-ad9a-45c6-acd0-22841892ebce0/0cd8yehnghjoybx1r1dmeaufn
+2026-11-29T11:40:05.8435730Z ##[endgroup]
+2026-11-29T11:40:05.8436558Z ##[group]Check build summary support
+2026-11-29T11:40:05.8439572Z Build summary supported!
+2026-11-29T11:40:05.8441698Z ##[endgroup]
+2026-11-29T11:40:05.8481269Z ##[error]buildx failed with: --------------------------------------------------------------------------------

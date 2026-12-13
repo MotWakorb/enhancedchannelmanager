@@ -1,0 +1,18 @@
+2026-11-27T18:15:21.4088829Z [command]/usr/bin/git log -1 --format=%H
+2026-11-27T18:15:21.4114545Z 75c4dc0f45c5d7ffd05ae26df1e0c666787bdf2a
+2026-11-27T18:15:21.4205205Z ##[end-action id=__aquasecurity_trivy-action.__aquasecurity_setup-trivy.__actions_checkout;outcome=success;conclusion=success;duration_ms=1045]
+2026-11-27T18:15:21.4208388Z ##[start-action display=Install Trivy;id=__aquasecurity_trivy-action.__aquasecurity_setup-trivy.__run_2]
+2026-11-27T18:15:21.4233162Z ##[group]Run echo "installing Trivy binary"
+2026-11-27T18:15:21.4233499Z [36;1mecho "installing Trivy binary"[0m
+2026-11-27T18:15:21.4233939Z [36;1mbash ./trivy/contrib/install.sh -b /home/runner/.local/bin/trivy-bin -c setup-trivy v0.70.0[0m
+2026-11-27T18:15:21.4234484Z [36;1mcp -r ./trivy/contrib /home/runner/.local/bin/trivy-bin/contrib[0m
+2026-11-27T18:15:21.4234826Z [36;1mrm -rf ./trivy[0m
+2026-11-27T18:15:21.4255556Z shell: /usr/bin/bash --noprofile --norc -e -o pipefail {0}
+2026-11-27T18:15:21.4255857Z env:
+2026-11-27T18:15:21.4256024Z   REGISTRY: ghcr.io
+2026-11-27T18:15:21.4256209Z ##[endgroup]
+2026-11-27T18:15:21.4296682Z installing Trivy binary
+2026-11-27T18:15:21.4448408Z aquasecurity/trivy info checking GitHub for tag 'v0.70.0'
+2026-11-27T18:15:32.6232406Z aquasecurity/trivy crit unable to find 'v0.70.0' - use 'latest' or see https://github.com/aquasecurity/trivy/releases for details
+2026-11-27T18:15:32.6247846Z ##[error]Process completed with exit code 1.
+2026-11-27T18:15:32.6256523Z ##[end-action id=__aquasecurity_trivy-action.__aquasecurity_setup-trivy.__run_2;outcome=failure;conclusion=failure;duration_ms=11204]

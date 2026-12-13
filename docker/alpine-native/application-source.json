@@ -1104,7 +1104,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "b89b52c2c9808dbbce506a7771b33ec81b41d4feec8c44e2b4d33d08e710efc3",
+      "sha256": "600784a0a28e647bb245ec19c3dd75053e005511a34417fe744c1b557255881e",
       "type": "file"
     },
     {
@@ -1266,7 +1266,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "9cbadb0e5947b6f540f29c480cede748333bcf527abf76e340ff83929258954d",
+      "sha256": "969588cf6572bc88990a511d791c45643a40762dbb51fcd8b03baea27166f8c6",
       "type": "file"
     },
     {
@@ -1986,7 +1986,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "2a4fa7724f45094521eece7514f27ce61afa19581b19244ac546f91edffe66ae",
+      "sha256": "7e395d8ea906b876b155a33fda9bf07335f2e9c1a27472d49baf9d460625321d",
       "type": "file"
     },
     {
@@ -10966,5 +10966,20 @@
     "previous_manifest_sha256": "1adda20624241a53a789c7768ae2aa6910c48166d1de9f73d521aa01a985f072",
     "scope": "A clean container stop (docker stop, a Watchtower update) during a Channel Pipeline run no longer trips the run-on-refresh circuit breaker. The shutdown hook records unfinished runs as the new terminal execution status interrupted and then writes a clean-shutdown marker in CONFIG_DIR; the startup crash sentinel reads and deletes it, records covered leftovers as interrupted without tripping, and still abandons runs and trips the breaker when there is no marker or the run started after it. A fresh trip raises one warning notification, alerted to configured alert methods, naming the reason, the run, the paused rules and the reset action; the Skipped notification while tripped is in-app only, raised once per due refresh, and names the breaker and the reset action. Shutdown fits the 10 s docker stop window: every uvicorn launch passes --timeout-graceful-shutdown (entrypoint.sh ECM_TIMEOUT_GRACEFUL_SHUTDOWN, default 3, digit-validated), the HTTPS child drains in 1 s and is waited on for 2 s then 1 s after SIGKILL, and the task engine waits 2 s for active tasks; the HTTPS child's own shutdown records nothing. The frontend and MCP server treat interrupted as a terminal, snapshot-recoverable status. Inventoried source changes are backend/channel_pipeline_engine.py, backend/entrypoint.sh, backend/models.py, backend/routers/channel_pipeline.py, backend/task_engine.py, backend/tasks/channel_pipeline.py, backend/tls/https_server.py, frontend/src/components/channelPipeline/ChannelPipelineTab.test.tsx, frontend/src/components/channelPipeline/ChannelPipelineTab.tsx, frontend/src/hooks/useChannelPipelineExecution.test.ts, frontend/src/hooks/useChannelPipelineExecution.ts, frontend/src/test/mocks/handlers.ts, frontend/src/types/channelPipeline.ts, mcp-server/tests/test_hjtln20_rollback_in_progress.py, mcp-server/tests/test_y3m6o1_pipeline_terminal_status.py, mcp-server/tools/channel_pipeline.py and the version touchpoints; two files are added, backend/clean_shutdown.py and backend/run_on_refresh_breaker.py. No files are removed. Changed files are listed explicitly; backend/tests, docs, Dockerfile.dev and the changelog are not inventoried.",
     "version": "0.18.2-0213"
+  },
+  "ci_transient_rerun_update": {
+    "added_files": [],
+    "base_commit": "bae8c48d2a1c4b4aa69b05bd47b5e39f1605f594",
+    "beads": [
+      "enhancedchannelmanager-yhxx7"
+    ],
+    "changed_files": {
+      "backend/main.py": "b89b52c2c9808dbbce506a7771b33ec81b41d4feec8c44e2b4d33d08e710efc3",
+      "backend/routers/backup.py": "9cbadb0e5947b6f540f29c480cede748333bcf527abf76e340ff83929258954d",
+      "frontend/package.json": "2a4fa7724f45094521eece7514f27ce61afa19581b19244ac546f91edffe66ae"
+    },
+    "previous_manifest_sha256": "e968e36b24fa4fc22f19f4b2335139e053c2114ddd82977c9821988fd4de7811",
+    "scope": "A Build or Tests run that fails on its first attempt is rerun once, automatically, when every failed job's log matches an allow-list of real transient signatures and carries no test, coverage or hash-mismatch marker (scripts/ci_transient_rerun.py, .github/workflows/ci-transient-rerun.yml, and a new advisory last job in build.yml and test.yml). CI-only: only the version touchpoints change in the inventoried application source. No files are added or removed. Changed files are listed explicitly; scripts, .github, docs, backend/tests and the changelog are not inventoried.",
+    "version": "0.18.2-0214"
   }
 }
