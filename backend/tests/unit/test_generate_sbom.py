@@ -967,6 +967,95 @@ def test_image_parser_rejects_ambiguous_aliases_and_parser_overrides(sbom, text)
         sbom.parse_dockerfile_images(text, "Dockerfile")
 
 
+# Fail-closed policy for BuildKit forms the generic parser does not model
+# (bead enhancedchannelmanager-uzt5e, PO decision 2026-11-29): instructions
+# and flags are allowlisted, and each form below is refused with an error that
+# names it, instead of being accepted without a complete pull inventory.
+_STAGE = f"FROM node@sha256:{NODE_DIGEST} AS build\n"
+_FLOATING = "busybox:latest"
+_PINNED = f"busybox@sha256:{UV_DIGEST}"
+
+
+@pytest.mark.parametrize(("text", "named"), [
+    # A heredoc body is file content, but a line-oriented parser reads its
+    # lines as instructions: here it fabricates stage "fake", so the later
+    # COPY looks stage-local while BuildKit pulls image "fake" from a registry.
+    # The trailing backslash joins the terminator onto a body line, so no bare
+    # "EOF" line is left to fail as malformed.
+    pytest.param(
+        _STAGE + f"RUN <<EOF\nFROM {_PINNED} AS fake\necho \\\nEOF\nFROM build\nCOPY --from=fake /x /x\n",
+        "heredoc", id="heredoc-fabricates-stage-alias",
+    ),
+    pytest.param(_STAGE + "COPY <<EOF /etc/motd\nhello \\\nEOF\n", "heredoc",
+                 id="copy-heredoc"),
+    pytest.param(_STAGE + "RUN cat <<-'EOF'\nhi \\\nEOF\n", "heredoc", id="quoted-dash-heredoc"),
+    # RUN --mount from= pulls an image unless it names an earlier stage.
+    pytest.param(_STAGE + f"RUN --mount=type=bind,from={_FLOATING},target=/m true\n",
+                 "RUN --mount from=", id="mount-from-floating-image"),
+    pytest.param(_STAGE + f"RUN --mount=type=bind,from={_PINNED},target=/m true\n",
+                 "RUN --mount from=", id="mount-from-pinned-image"),
+    pytest.param(_STAGE + f"RUN --mount=type=cache,target=/c,from={_FLOATING} true\n",
+                 "RUN --mount from=", id="cache-mount-from-image"),
+    pytest.param(_STAGE + "RUN --mount=type=bind,from=build,target=/m true\n",
+                 "RUN --mount from=", id="mount-from-own-stage"),
+    pytest.param(_STAGE + f"RUN --mount=from=later,target=/m true\nFROM {_PINNED} AS later\n",
+                 "RUN --mount from=", id="mount-from-later-stage"),
+    # ONBUILD runs its instruction in a downstream build the SBOM never sees.
+    pytest.param(_STAGE + f"ONBUILD COPY --from={_FLOATING} /x /x\n", "ONBUILD",
+                 id="onbuild-copy-from-floating"),
+    pytest.param(_STAGE + "ONBUILD RUN true\n", "ONBUILD", id="onbuild-run"),
+    # ADD fetches URLs and git repositories; nothing pins them.
+    pytest.param(_STAGE + "ADD https://example.test/a.tar.gz /a\n", "ADD", id="add-url"),
+    pytest.param(_STAGE + "ADD local.txt /local.txt\n", "ADD", id="add-local"),
+    pytest.param(_STAGE + "MAINTAINER someone\n", "MAINTAINER", id="unknown-instruction"),
+    # Quoted, escaped, split and variable COPY flags: BuildKit unquotes,
+    # unescapes, joins and expands them; this parser does not.
+    pytest.param(_STAGE + f'COPY --from="{_FLOATING}" /x /x\n', "quote", id="copy-quoted-from-value"),
+    pytest.param(_STAGE + f'COPY "--from={_FLOATING}" /x /x\n', "quote", id="copy-quoted-flag"),
+    pytest.param(_STAGE + f"COPY '--from={_PINNED}' /x /x\n", "quote", id="copy-single-quoted-flag"),
+    pytest.param(_STAGE + f"COPY \\--from={_FLOATING} /x /x\n", "escape", id="copy-escaped-flag"),
+    pytest.param(_STAGE + f"COPY --fr\\\nom={_FLOATING} /x /x\n", "--fr", id="copy-flag-split-by-continuation"),
+    pytest.param(_STAGE + f"COPY -\\\n-from={_FLOATING} /x /x\n", "'-'", id="copy-dash-split-by-continuation"),
+    pytest.param(_STAGE + f"ARG IMG={_PINNED}\nCOPY --from=$IMG /x /x\n", "variable", id="copy-variable-from"),
+    pytest.param(_STAGE + f"ARG IMG={_PINNED}\nCOPY --from=${{IMG}} /x /x\n", "variable", id="copy-braced-variable-from"),
+    pytest.param(_STAGE + "COPY --parents a /x/\n", "--parents", id="copy-unknown-flag"),
+    pytest.param(_STAGE + f"COPY --exclude=*.md --from={_FLOATING} /x /x\n", "--exclude", id="copy-flag-before-from"),
+    pytest.param(_STAGE + "RUN --security=insecure true\n", "--security", id="run-unknown-flag"),
+    pytest.param(_STAGE + f"RUN --mount=type=bind,from={_FLOATING}\\\n,target=/m true\n", "RUN --mount from=",
+                 id="mount-from-split-by-continuation"),
+    pytest.param(_STAGE + "WORKDIR --x /app\n", "WORKDIR flag", id="flag-on-flagless-instruction"),
+    pytest.param(f"FROM ${{BASE}}\n", "variable", id="from-variable"),
+    pytest.param(f'FROM "{_PINNED}"\n', "quote", id="from-quoted"),
+])
+def test_unsupported_buildkit_forms_fail_closed_with_a_named_error(sbom, text, named):
+    with pytest.raises(sbom.SbomError, match="unsupported") as raised:
+        sbom.parse_dockerfile_images(text, "Dockerfile")
+    assert named in str(raised.value)
+
+
+def test_reviewed_flags_and_stage_mounts_still_parse(sbom):
+    images = sbom.parse_dockerfile_images(
+        _STAGE
+        + "RUN --network=none --mount=type=bind,source=scripts,target=/s "
+          "--mount=type=cache,target=/root/.cache true\n"
+        + f"FROM {_PINNED} AS runtime\n"
+        + "RUN --mount=type=bind,from=build,target=/b true\n"
+        + "COPY --from=build --chown=1000:1000 --chmod=0644 --link /app /app\n"
+        + "HEALTHCHECK --interval=30s --timeout=5s --start-period=5s --retries=3 "
+          "CMD wget -q -O - http://localhost/ || exit 1\n"
+        + 'ENTRYPOINT ["/bin/sh", "-c", "echo $HOME"]\n',
+        "Dockerfile",
+    )
+    assert [(item["image"], item["role"]) for item in images] == [
+        ("busybox", "runtime"), ("node", "base"),
+    ]
+
+
+@pytest.mark.parametrize("path", ["Dockerfile", "mcp-server/Dockerfile"])
+def test_the_shipped_dockerfiles_pass_the_fail_closed_policy(sbom, path):
+    assert sbom.parse_dockerfile_images((ROOT / path).read_text(), path)
+
+
 def test_a_manifest_only_resdet_pin_divergence_cannot_regenerate_to_green(sbom, tree):
     manifest = tree / "sbom" / "native-dependencies.json"
     native = json.loads(manifest.read_text(encoding="utf-8"))
