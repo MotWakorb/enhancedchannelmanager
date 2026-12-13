@@ -1961,7 +1961,10 @@ def test_coerce_parses_its_own_enum():
     """
     from dbas.restore_contracts import ChannelReattachMode
 
-    for member in ChannelReattachMode:
+    # ``__members__.values()`` rather than the bare class: CodeQL's
+    # py/non-iterable-in-for-loop misreads a (str, Enum) class as a
+    # non-iterable str and raises a false-positive ERROR on the bare form.
+    for member in ChannelReattachMode.__members__.values():
         assert ChannelReattachMode.coerce(member) is member
 
 

@@ -247,7 +247,11 @@ class TestRefuseIsTheDefaultEverywhere:
 
     def test_only_explicit_media_members_waive_the_guard(self):
         """Provider preview was explicitly authorized in GH995; defaults still refuse."""
-        for member in SchemeDowngrade:
+        # Iterates every member, so a future member is covered automatically.
+        # ``__members__.values()`` rather than the bare class: CodeQL's
+        # py/non-iterable-in-for-loop misreads a (str, Enum) class as a
+        # non-iterable str and raises a false-positive ERROR on the bare form.
+        for member in SchemeDowngrade.__members__.values():
             if member in (SchemeDowngrade.ALLOW_STREAM_PROBE, SchemeDowngrade.ALLOW_STREAM_PREVIEW):
                 continue
             with _patch_dns(EDGE_IP):
