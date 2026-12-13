@@ -72,9 +72,13 @@ def check_contract(workflow):
         "&& needs.trivy-scan-mcp-arm64.result == 'success'",
         "&& needs.native-runtime-amd64.result == 'success'",
         "&& needs.native-runtime-arm64.result == 'success'",
+        # Bead bt3p3: MCP isolation runs on the exact candidates and gates
+        # publication through this attestation.
+        "&& needs.mcp-isolation-amd64.result == 'success'",
         "&& needs.security-scan-mcp.result == 'success'",
     ]
     assert " ".join(attest["if"].split()) == " ".join(expected_conditions)
+    assert "mcp-isolation-amd64" in attest["needs"]
     for arch, runner, scan_runner, scan_id in (
         ("amd64", "ubuntu-24.04", "ubuntu-24.04", "trivy-scan"),
         ("arm64", "ubuntu-24.04-arm", "ubuntu-24.04-arm", "trivy-scan-arm64"),

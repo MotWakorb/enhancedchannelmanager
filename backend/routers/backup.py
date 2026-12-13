@@ -69,6 +69,8 @@ from credential_sentinel import (
 )
 from dbas import artifact_crypto
 from dbas.archive_keys import (
+    ARCHIVE_EPG_SOURCE_NAME_KEY,
+    ARCHIVE_EPG_SOURCE_TYPE_KEY,
     ARCHIVE_EPG_TVG_ID_KEY,
     EPG_INDEX_MAX_ROWS,
     as_instant,
@@ -154,7 +156,7 @@ LEGACY_RESTORE_DIRS = ["uploads/logos", "tls", "m3u_uploads"]
 # scripts/check_version_consistency.py that used to fail the PR on divergence
 # were removed. Do NOT rename it, change its shape, or repurpose it. It is an INFORMATIONAL human-readable string ("which
 # ECM build produced this artifact") — it is NOT a compatibility gate.
-APP_VERSION = "0.18.2-0217"
+APP_VERSION = "0.18.2-0218"
 
 # DBAS backup-artifact schema version (ADR-008 D1 / ADR-012 D1). This is a
 # DEDICATED, MONOTONIC INTEGER that is DISTINCT from the human-readable
@@ -6291,8 +6293,43 @@ def _epg_link_id(channel: dict) -> int | None:
     return as_int(channel.get("epg_data_id"))
 
 
+async def _epg_source_identities(client) -> dict[int, tuple[str, str | None]]:
+    """``source id -> (name, source_type)`` for the source instance's EPG sources.
+
+    Fails soft to ``{}``: a source this read cannot name is handled by the
+    caller, and a backup must never fail over it. Names and types only; the
+    source rows' URLs and credentials are never kept.
+    """
+    try:
+        sources = await client.get_epg_sources()
+    except Exception as e:  # noqa: BLE001 - one fetch must never fail a backup
+        logger.warning(
+            "[BACKUP] Could not list EPG sources to name channel guide sources: %s",
+            type(e).__name__,
+        )
+        return {}
+    identities: dict[int, tuple[str, str | None]] = {}
+    for source in sources if isinstance(sources, list) else []:
+        if not isinstance(source, dict):
+            continue
+        source_id = as_int(source.get("id"))
+        name = source.get("name")
+        if source_id is None or not isinstance(name, str) or not name.strip():
+            continue
+        source_type = source.get("source_type")
+        identities[source_id] = (
+            name.strip(),
+            source_type if isinstance(source_type, str) else None,
+        )
+    return identities
+
+
 async def _resolve_epg_link_natural_keys(
-    client, channels: list[dict], *, allow_truncated: bool = True
+    client,
+    channels: list[dict],
+    *,
+    allow_truncated: bool = True,
+    require_epg_source: bool = False,
 ) -> int:
     """Stamp each EPG-linked channel with the tvg_id of the row it points at.
 
@@ -6312,6 +6349,12 @@ async def _resolve_epg_link_natural_keys(
     adding :data:`ARCHIVE_EPG_TVG_ID_KEY` ONLY where the lookup resolved. The
     channel's own ``tvg_id`` is its own field and is never overwritten.
 
+    The row's EPG SOURCE is stamped too, by name and type
+    (:data:`ARCHIVE_EPG_SOURCE_NAME_KEY`, :data:`ARCHIVE_EPG_SOURCE_TYPE_KEY`),
+    from one more fetch of the source list. Two sources routinely carry the
+    same ``tvg_id``, so the restore needs the source to know which row the
+    channel was linked to.
+
     Fails soft in every direction: an unreachable EPG endpoint, an unindexed row,
     or a blank tvg_id leaves the channel exactly as it was, which degrades to the
     pre-fix behaviour (an unrestored link that the restore report COUNTS and
@@ -6323,6 +6366,10 @@ async def _resolve_epg_link_natural_keys(
         allow_truncated: Preserve legacy backup behavior when the bounded guide
             inventory hits its ceiling. Live sync passes ``False`` because an
             incomplete source inventory cannot prove link provenance safely.
+        require_epg_source: Leave a link unstamped when its guide row belongs
+            to an EPG source this read cannot name. Live sync passes ``True``:
+            a ``tvg_id`` without its source lets the replica attach the channel
+            to another source carrying the same id.
 
     Returns:
         The number of channels whose link natural key was resolved.
@@ -6360,7 +6407,7 @@ async def _resolve_epg_link_natural_keys(
         if not allow_truncated:
             return 0
 
-    index: dict[int, str] = {}
+    index: dict[int, tuple[str, int | None]] = {}
     for row in rows or []:
         if not isinstance(row, dict):
             continue
@@ -6370,15 +6417,39 @@ async def _resolve_epg_link_natural_keys(
             continue
         if not isinstance(tvg_id, str) or not tvg_id.strip():
             continue
-        index[row_id] = tvg_id.strip()
+        index[row_id] = (tvg_id.strip(), as_int(row.get("epg_source")))
+
+    sources = await _epg_source_identities(client) if index else {}
 
     resolved = 0
+    unnamed_sources = 0
     for channel in linked:
-        tvg_id = index.get(_epg_link_id(channel))
-        if tvg_id is None:
+        entry = index.get(_epg_link_id(channel))
+        if entry is None:
             continue
+        tvg_id, source_id = entry
+        identity = sources.get(source_id) if source_id is not None else None
+        if source_id is not None and identity is None:
+            # The row belongs to a source this read cannot name. Live sync
+            # refuses the link rather than let the replica pick a source by
+            # tvg_id alone; a backup keeps the tvg_id, as it always has, and
+            # its restore links only an unambiguous match.
+            unnamed_sources += 1
+            if require_epg_source:
+                continue
         channel[ARCHIVE_EPG_TVG_ID_KEY] = tvg_id
+        if identity is not None:
+            channel[ARCHIVE_EPG_SOURCE_NAME_KEY] = identity[0]
+            channel[ARCHIVE_EPG_SOURCE_TYPE_KEY] = identity[1]
         resolved += 1
+
+    if unnamed_sources:
+        logger.warning(
+            "[BACKUP] %d EPG-linked channel(s) point at a guide row whose EPG "
+            "source could not be named; their link is %s.",
+            unnamed_sources,
+            "not carried" if require_epg_source else "archived by guide ID only",
+        )
 
     if resolved < len(linked):
         logger.warning(

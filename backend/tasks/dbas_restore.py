@@ -842,6 +842,14 @@ class DbasRestoreTask(TaskScheduler):
             "%d channel(s) restored without an EPG link",
             "%d channel(s) would be restored without an EPG link",
         ),
+        # INFORMATIONAL, not a loss: the channel was linked to a guide entry in
+        # a different EPG source than the one it uses on the source instance,
+        # and now matches. The detail rows name each channel and both sources.
+        (
+            "epg_links_corrected",
+            "%d channel(s) moved to the EPG source they use on the source",
+            "%d channel(s) would be moved to the EPG source they use on the source",
+        ),
         # Bead …-msqf7. An Xtream Codes stream URL carries the provider's
         # username and password in its PATH, so the address cannot be carried
         # without them: the credential segments are replaced and the stream

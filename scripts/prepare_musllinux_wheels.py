@@ -13,6 +13,7 @@ from urllib.request import urlopen
 
 from build_native_runtime import retry_transport
 from inventory_musllinux_wheels import INVENTORY_SHA256, ROOT, normalized
+from source_cache import resolve
 from verify_musllinux_gnu import AttributionError, require, sha256
 
 __all__ = ["AttributionError", "acquire", "selection"]
@@ -141,8 +142,17 @@ def main() -> None:
     parser.add_argument("--arch", choices=["amd64", "arm64"], required=True)
     parser.add_argument("--output-dir", type=Path, required=True)
     parser.add_argument("--cache-dir", type=Path)
+    parser.add_argument(
+        "--source-cache",
+        type=Path,
+        help="verified CI source cache root (scripts/source_cache.py); empty means fetch",
+    )
     args = parser.parse_args()
-    prepare(args.arch, args.output_dir, args.cache_dir)
+    cache = args.cache_dir
+    if args.source_cache is not None:
+        require(cache is None, "--cache-dir and --source-cache are exclusive")
+        cache = resolve(args.source_cache, "wheels", args.arch)
+    prepare(args.arch, args.output_dir, cache)
 
 
 if __name__ == "__main__":

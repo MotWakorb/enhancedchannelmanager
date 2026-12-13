@@ -15,6 +15,7 @@ from pathlib import Path
 
 from build_alpine_resdet import source_input as resdet_input
 from build_native_runtime import BuildError, _require, fetch_input
+from source_cache import SourceCacheError, host_arch, resolve
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -23,24 +24,44 @@ def inputs() -> list[dict]:
     return [resdet_input(ROOT / "sbom/native-dependencies.json")]
 
 
-def prepare(output: Path) -> None:
+def prepare(output: Path, cache: Path | None = None) -> None:
     _require(
         not output.exists() and not output.is_symlink(), "source cache must be fresh"
     )
     plan = inputs()
+    if cache is not None:
+        # An explicit cache is complete or refused: a missing entry never
+        # falls back to the network (bead bt3p3). fetch_input rehashes the
+        # entries that are present.
+        for item in plan:
+            cached = cache / item["sha256"]
+            _require(
+                cached.is_file() and not cached.is_symlink(),
+                f"cached input missing: {item['url']}",
+            )
     output.mkdir(parents=True)
     for item in plan:
-        fetch_input(item, output / item["sha256"], None)
+        fetch_input(item, output / item["sha256"], cache)
     (output / "input-plan.json").write_text(json.dumps(plan, indent=2) + "\n")
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output-dir", type=Path, required=True)
+    parser.add_argument(
+        "--source-cache",
+        type=Path,
+        help="verified CI source cache root (scripts/source_cache.py); empty means fetch",
+    )
     args = parser.parse_args()
     try:
-        prepare(args.output_dir)
-    except (BuildError, OSError, ValueError) as exc:
+        cache = None
+        if args.source_cache is not None:
+            # resdet's inputs are architecture-independent, but the marker
+            # binds the whole per-arch plan, so resolve against this host's.
+            cache = resolve(args.source_cache, "native", host_arch())
+        prepare(args.output_dir, cache)
+    except (BuildError, SourceCacheError, OSError, ValueError) as exc:
         raise SystemExit(f"Alpine input preparation failed: {exc}") from exc
 
 

@@ -596,11 +596,13 @@ async def _gather_live_channels() -> list[dict]:
             channel["streams"] = []
 
     # Convert the source-instance EPG row id into the portable row identity
-    # before the channel importer deliberately discards that unsafe FK. A
-    # ceiling hit is unresolved for live sync: partial provenance is not proof.
+    # (its tvg_id plus the name and type of its EPG source) before the channel
+    # importer deliberately discards that unsafe FK. A ceiling hit, or a row
+    # whose source cannot be named, is unresolved for live sync: partial
+    # provenance is not proof.
     try:
         await backup_mod._resolve_epg_link_natural_keys(
-            client, channels, allow_truncated=False
+            client, channels, allow_truncated=False, require_epg_source=True
         )
     except Exception as exc:  # noqa: BLE001 - optional identity enrichment
         logger.warning(
@@ -1974,6 +1976,12 @@ def _sync_epg_step() -> ImporterCallable:
     redacted nothing. The repair fills only fields the replica holds blank;
     it is not source-wins convergence for EPG sources. The archive-restore
     registries keep writing nothing to existing rows, and report instead.
+
+    It also turns ``write_supplied_password`` on, so the Schedules Direct
+    password :func:`_inject_schedules_direct_password` puts on the plan reaches
+    a source the replica already has, on every apply, and not only the cycle
+    that creates it. Without it the existing-source skip dropped the one
+    credential the operator types, and a corrected password never arrived.
     """
     from dbas.importers.epg_sources import import_epg_sources
 
@@ -1988,6 +1996,7 @@ def _sync_epg_step() -> ImporterCallable:
             remap=ctx.remap,
             is_dry_run=ctx.is_dry_run,
             repair_blank_addresses=True,
+            write_supplied_password=True,
         )
         return None
 

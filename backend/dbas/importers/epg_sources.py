@@ -121,8 +121,19 @@ _M3U_ACCOUNT_FK = "m3u_account"
 # before ADR-013 amendment (b) was left with ``url=""``, because the
 # credential-bearing address was stripped whole. Only fields the destination
 # RETURNS are listed, so "blank on B" is a reading, not a guess; ``password``
-# is write-only on Dispatcharr (never returned) and is deliberately absent.
+# is write-only on Dispatcharr (never returned) and is deliberately absent; the
+# Schedules Direct password reaches an existing source by its own rule below.
 _READABLE_ADDRESS_FIELDS = ("url", "username")
+
+# The one EPG credential sync writes to an EXISTING destination source without
+# reading it first. Dispatcharr never returns a Schedules Direct password, from
+# A or from B, so the sync engine puts the operator-supplied value on the plan
+# (``dbas_sync_engine._inject_schedules_direct_password``) and this importer
+# sends it on every apply, with no comparison possible in either direction.
+# Scoped to that source type: an XMLTV row that happens to carry a password is
+# not written blind.
+_SCHEDULES_DIRECT_SOURCE_TYPE = "schedules_direct"
+_WRITE_ONLY_PASSWORD_FIELD = "password"
 
 # Credential markers scrubbed from any operator-facing failure message. An
 # upstream error body can echo a url / username / password; we never let it
@@ -144,15 +155,27 @@ def _norm_name(value) -> str | None:
     return trimmed or None
 
 
-def _identity_key(source: dict) -> tuple[str | None, str | None]:
+def epg_source_identity(source: dict) -> tuple[str | None, str | None]:
     """The stable identity for an EPG source: (source_type, normalized name).
 
     ``source_type`` is compared verbatim (a small enum: xmltv /
     schedules_direct / dummy); the name is normalized case-insensitively and
     trimmed. Neither field is a credential, so this key is safe to build, compare,
-    and (for the name) log.
+    and (for the name) log. The channel EPG relink
+    (``dbas/channel_reattach.py``) finds a channel's guide source on the
+    destination with this same key, so the two always agree on which source is
+    which.
+
+    Args:
+        source: An EPG source row, archived or live.
+
+    Returns:
+        ``(source_type, normalized name)``; the name is ``None`` when blank.
     """
     return (source.get("source_type"), _norm_name(source.get("name")))
+
+
+_identity_key = epg_source_identity
 
 
 def _existing_by_identity(existing_sources: list[dict]) -> dict[tuple, dict]:
@@ -217,66 +240,122 @@ def _blank_on_destination(payload: dict, existing_src: dict) -> list[str]:
     ]
 
 
-async def _repair_blank_address(
+def _carries_supplied_password(archive_source: dict, payload: dict) -> bool:
+    """True when the plan carries a Schedules Direct password for this source.
+
+    Only the sync engine puts one there, and only when the operator supplied
+    it on the sync target; an empty value never counts, so nothing is ever
+    cleared on the destination.
+    """
+    return archive_source.get(
+        "source_type"
+    ) == _SCHEDULES_DIRECT_SOURCE_TYPE and credential_is_present(
+        payload.get(_WRITE_ONLY_PASSWORD_FIELD)
+    )
+
+
+async def _write_existing_source_fields(
     *,
     client: DispatcharrClient,
     report,
     cat,
     payload: dict,
     blank: list[str],
+    send_password: bool,
     existing_src: dict,
     label: str,
     source_id,
     is_dry_run: bool,
 ) -> None:
-    """Fill a matched destination source's blank address fields (…-v7d37).
+    """Write sync's fields onto a matched destination source, in one PATCH.
 
-    Sync only (``repair_blank_addresses``). Writes ONLY the fields the
-    destination holds blank, so a present value on B is never overwritten:
-    this recovers the addressless rows an older sync left, it is not
-    source-wins convergence for EPG sources.
+    Sync only. Two kinds of field, each with its own rule:
+
+    * ``blank`` (``repair_blank_addresses``): ONLY the address fields the
+      destination holds blank, so a present value on B is never overwritten.
+      This recovers the addressless rows an older sync left; it is not
+      source-wins convergence for EPG sources.
+    * ``send_password`` (``write_supplied_password``): the Schedules Direct
+      password the operator supplied on the sync target, sent on every apply.
+      It is never read back or compared, because neither instance returns it,
+      so a successful write proves B accepted the value, not that it works.
 
     A refused write is not ``cat.failed``: nothing downstream resolves through
     it, and failing the category would roll a whole cycle back over one field.
-    It is reported as the action item the operator can perform instead, the
-    same "need their URL re-entered" line a redacted artifact produces.
+    It is reported as the action item the operator can perform instead: the
+    "need their URL re-entered" line for an address, the credentials line for
+    the password.
     """
     if is_dry_run:
-        cat.would_update += 1
+        # The password write is blind, not a detected difference, so only an
+        # address repair is predicted as an update.
+        if blank:
+            cat.would_update += 1
         return
+    fields = list(blank)
+    if send_password:
+        fields.append(_WRITE_ONLY_PASSWORD_FIELD)
     existing_id = existing_src.get("id")
     if not isinstance(existing_id, int):
         report.record_credential_reentry(
-            EntityType.EPG_SOURCE, label, blank, source_export_id=source_id,
+            EntityType.EPG_SOURCE, label, fields, source_export_id=source_id,
         )
         return
     try:
-        await client.update_epg_source(existing_id, {f: payload[f] for f in blank})
+        await client.update_epg_source(existing_id, {f: payload[f] for f in fields})
     except Exception as exc:  # noqa: BLE001 - reported, never fatal (see docstring)
         # Only the exception TYPE: an upstream error body can echo the url.
+        # What was refused is described from the two flags, never from
+        # ``fields``: it carries the write-only field's name, and the log line
+        # stays free of anything derived from it.
+        if blank and send_password:
+            what = "the address and the Schedules Direct credential"
+        elif send_password:
+            what = "the Schedules Direct credential"
+        else:
+            what = "the address"
         logger.warning(
-            "[DBAS-EPG] Could not fill in %s on existing source '%s' (id=%s): %s",
-            ", ".join(blank), label, existing_id, type(exc).__name__,
+            "[DBAS-EPG] Could not write %s on existing source '%s' (id=%s): %s",
+            what, label, existing_id, type(exc).__name__,
         )
         report.record_credential_reentry(
             EntityType.EPG_SOURCE,
             label,
-            blank,
+            fields,
             source_export_id=source_id,
             destination_id=existing_id,
         )
+        if send_password:
+            report.notes.append(
+                "The destination refused the Schedules Direct password for EPG "
+                "source '%s'. Check the sync target's password, or enter it on "
+                "the destination's source by hand." % label
+            )
         return
-    cat.updated += 1
-    logger.info(
-        "[DBAS-EPG] Filled in %s on existing source '%s' (id=%s), which the "
-        "destination held blank.",
-        ", ".join(blank), label, existing_id,
-    )
-    report.notes.append(
-        "EPG source '%s' on the destination had no %s; it was filled in from "
-        "this instance. Its guide data and channel links follow once the "
-        "destination next refreshes that source." % (label, " or ".join(blank))
-    )
+    if blank:
+        cat.updated += 1
+        logger.info(
+            "[DBAS-EPG] Filled in %s on existing source '%s' (id=%s), which the "
+            "destination held blank.",
+            ", ".join(blank), label, existing_id,
+        )
+        report.notes.append(
+            "EPG source '%s' on the destination had no %s; it was filled in from "
+            "this instance. Its guide data and channel links follow once the "
+            "destination next refreshes that source." % (label, " or ".join(blank))
+        )
+    if send_password:
+        logger.info(
+            "[DBAS-EPG] Sent the sync target's Schedules Direct password to "
+            "existing source '%s' (id=%s).",
+            label, existing_id,
+        )
+        report.notes.append(
+            "The Schedules Direct password from the sync target was written to "
+            "EPG source '%s' on the destination. The destination never returns "
+            "it, so whether it works shows in that source's next fetch there."
+            % label
+        )
 
 
 def _report_credentials_still_missing(
@@ -397,6 +476,7 @@ async def import_epg_sources(
     remap: IdRemapTable,
     is_dry_run: bool = False,
     repair_blank_addresses: bool = False,
+    write_supplied_password: bool = False,
 ) -> None:
     """Restore the EPG_SOURCE category: create sources; remap the m3u_account FK.
 
@@ -419,9 +499,14 @@ async def import_epg_sources(
         repair_blank_addresses: When ``True`` (the sync path, bead
             ``…-v7d37``), a matched destination source that holds an address
             field blank while the archive carries it has that field written
-            (see :func:`_repair_blank_address`). ``False`` (archive restore)
-            writes nothing to an existing source and reports the blank field
-            as an action item instead.
+            (see :func:`_write_existing_source_fields`). ``False`` (archive
+            restore) writes nothing to an existing source and reports the blank
+            field as an action item instead.
+        write_supplied_password: When ``True`` (the sync path), a matched
+            Schedules Direct source is sent the password the plan carries, on
+            every apply. Only the sync engine puts one on the plan, from the
+            sync target. ``False`` (archive restore) never writes it to an
+            existing source.
     """
     cat = report.category(EntityType.EPG_SOURCE)
 
@@ -501,19 +586,24 @@ async def import_epg_sources(
             # all.
             payload, _ = _build_create_payload(archive_source, m3u_dest_id)
             blank = _blank_on_destination(payload, existing_src)
-            if blank and repair_blank_addresses:
-                await _repair_blank_address(
+            repair = blank if repair_blank_addresses else []
+            send_password = write_supplied_password and _carries_supplied_password(
+                archive_source, payload
+            )
+            if repair or send_password:
+                await _write_existing_source_fields(
                     client=client,
                     report=report,
                     cat=cat,
                     payload=payload,
-                    blank=blank,
+                    blank=repair,
+                    send_password=send_password,
                     existing_src=existing_src,
                     label=label,
                     source_id=source_id,
                     is_dry_run=is_dry_run,
                 )
-                blank = []
+                blank = [field for field in blank if field not in repair]
             _report_credentials_still_missing(
                 report=report,
                 archive_source=archive_source,

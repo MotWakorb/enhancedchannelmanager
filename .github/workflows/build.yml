@@ -480,6 +480,26 @@ jobs:
   # changes scripts/, which is mounted into the upgrade step.
   # scripts/check_mcp_supply_chain.py enforces this.
 
+  # Source-input cache policy (bead enhancedchannelmanager-bt3p3). Each ECM
+  # build fetched its pinned pre-build inputs (resdet, the architecture's 75
+  # musllinux wheels and the GNU source closure, 84 downloads) from upstream on
+  # every run. scripts/source_cache.py keeps a verified copy between runs:
+  #   - The key is the hash of the plan read from the pinned manifests, so any
+  #     pin change is a new key. There are no restore-keys: a cache for other
+  #     pins is never restored.
+  #   - `prime` rehashes every restored entry, discards anything that does not
+  #     match the plan, fetches what is missing with the preparers' own
+  #     verified fetchers, and only then writes the plan marker.
+  #   - The build receives it as the `source-cache` named context. Inside the
+  #     build the preparers refuse a marker for any other plan and rehash every
+  #     entry again; a missing or wrong entry fails the build, never fetches.
+  #     Without the named context the stage is empty and they fetch as before.
+  #   - Only pushes to dev save, and only on a key miss, as with the BuildKit
+  #     cache above. Pull requests read dev's entries and never write.
+  # The delivered bytes are the same either way; only build-time receipts that
+  # never reach the image record a rehashed cache copy instead of a download.
+  # backend/tests/unit/test_source_cache.py pins this.
+
   # Each architecture is built once into an OCI archive. Verification jobs
   # consume that exact archive; publication later promotes it without rebuilding.
   build-amd64:
@@ -503,12 +523,32 @@ jobs:
           echo "version=$(jq -r '.version' frontend/package.json)" >> "$GITHUB_OUTPUT"
           if test "${{ github.ref }}" = refs/heads/dev || test "${{ github.base_ref }}" = dev; then channel=dev; else channel=latest; fi
           echo "channel=$channel" >> "$GITHUB_OUTPUT"
+      # Verified source-input cache (bead enhancedchannelmanager-bt3p3). See
+      # the source-input cache policy comment above build-amd64.
+      - name: Compute the pinned source-input cache key
+        id: source-cache-key
+        run: echo "key=$(python3 scripts/source_cache.py key --arch amd64)" >> "$GITHUB_OUTPUT"
+      - name: Restore the verified source-input cache
+        id: source-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/ecm-source-cache
+          key: ${{ steps.source-cache-key.outputs.key }}
+      - name: Verify and complete the source-input cache
+        run: python3 scripts/source_cache.py prime --arch amd64 --cache-dir "$RUNNER_TEMP/ecm-source-cache"
+      - name: Save the verified source-input cache
+        if: steps.source-cache.outputs.cache-hit != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/dev'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/ecm-source-cache
+          key: ${{ steps.source-cache-key.outputs.key }}
       - name: Build immutable ECM AMD64 candidate
         uses: docker/build-push-action@53b7df96c91f9c12dcc8a07bcb9ccacbed38856a # v7
         with:
           context: .
           platforms: linux/amd64
           outputs: type=oci,dest=/tmp/ecm-amd64.oci.tar
+          build-contexts: source-cache=${{ runner.temp }}/ecm-source-cache
           build-args: |
             GIT_COMMIT=${{ github.sha }}
             ECM_VERSION=${{ steps.version.outputs.version }}
@@ -547,12 +587,32 @@ jobs:
           echo "version=$(jq -r '.version' frontend/package.json)" >> "$GITHUB_OUTPUT"
           if test "${{ github.ref }}" = refs/heads/dev || test "${{ github.base_ref }}" = dev; then channel=dev; else channel=latest; fi
           echo "channel=$channel" >> "$GITHUB_OUTPUT"
+      # Verified source-input cache (bead enhancedchannelmanager-bt3p3). See
+      # the source-input cache policy comment above build-amd64.
+      - name: Compute the pinned source-input cache key
+        id: source-cache-key
+        run: echo "key=$(python3 scripts/source_cache.py key --arch arm64)" >> "$GITHUB_OUTPUT"
+      - name: Restore the verified source-input cache
+        id: source-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/ecm-source-cache
+          key: ${{ steps.source-cache-key.outputs.key }}
+      - name: Verify and complete the source-input cache
+        run: python3 scripts/source_cache.py prime --arch arm64 --cache-dir "$RUNNER_TEMP/ecm-source-cache"
+      - name: Save the verified source-input cache
+        if: steps.source-cache.outputs.cache-hit != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/dev'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/ecm-source-cache
+          key: ${{ steps.source-cache-key.outputs.key }}
       - name: Build immutable ECM ARM64 candidate
         uses: docker/build-push-action@53b7df96c91f9c12dcc8a07bcb9ccacbed38856a # v7
         with:
           context: .
           platforms: linux/arm64
           outputs: type=oci,dest=/tmp/ecm-arm64.oci.tar
+          build-contexts: source-cache=${{ runner.temp }}/ecm-source-cache
           build-args: |
             GIT_COMMIT=${{ github.sha }}
             ECM_VERSION=${{ steps.version.outputs.version }}
@@ -679,6 +739,64 @@ jobs:
           path: native-evidence/
           retention-days: 14
           if-no-files-found: error
+
+  # MCP container isolation on the exact candidates (bead
+  # enhancedchannelmanager-bt3p3). This gate used to run in test.yml's MCP
+  # Server Tests on images that job rebuilt from source with no cache: a third
+  # full upstream source fetch on every push, and images that were not the
+  # bytes later published. It now runs on the ECM and MCP AMD64 candidate
+  # archives, each loaded only after its digest is verified, and the gate
+  # checks the containers run exactly those image IDs. attest-image-candidates
+  # requires it, and publication waits for this Build run and its attestation
+  # (bead xw7xh), so no image is published without it.
+  mcp-isolation-amd64:
+    name: MCP Container Isolation (AMD64)
+    # The skopeo 1.13.3 transport contract, as in native-runtime-amd64.
+    runs-on: ubuntu-24.04
+    needs: [build-amd64, build-mcp-amd64]
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
+        with:
+          name: ecm-amd64-candidate
+          path: /tmp
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
+        with:
+          name: mcp-amd64-candidate
+          path: /tmp
+      - name: Load the exact ECM and MCP candidates as the gate's images
+        run: |
+          set -euo pipefail
+          mkdir -p mcp-isolation
+          test "$(skopeo --version)" = "skopeo version 1.13.3"
+          # name, archive, expected digest, compose image name, env variable
+          load_candidate() {
+            python scripts/candidate_image.py verify-archive "$2" --expected "$3"
+            python scripts/candidate_image.py runtime-config "$2" --expected "$3" --architecture amd64 > "mcp-isolation/$1-identity.json"
+            skopeo copy "oci-archive:$2" "docker-archive:/tmp/$1-isolation.docker.tar"
+            docker load --input "/tmp/$1-isolation.docker.tar"
+            image_id=$(jq -er '.ConfigDigest' "mcp-isolation/$1-identity.json")
+            docker image inspect "$image_id" > "mcp-isolation/$1-loaded-image.json"
+            python scripts/candidate_image.py verify-loaded "mcp-isolation/$1-identity.json" --inspect "mcp-isolation/$1-loaded-image.json"
+            # The compose project's image name for the service, which the gate
+            # starts with --no-build.
+            docker tag "$image_id" "$4"
+            echo "$5=$(docker image inspect -f '{{.Id}}' "$image_id")" >> "$GITHUB_ENV"
+          }
+          load_candidate ecm /tmp/ecm-amd64.oci.tar '${{ needs.build-amd64.outputs.digest }}' ecmmcpgate-ecm:latest MCP_GATE_EXPECT_ECM_IMAGE
+          load_candidate mcp /tmp/mcp-amd64.oci.tar '${{ needs.build-mcp-amd64.outputs.digest }}' ecmmcpgate-ecm-mcp:latest MCP_GATE_EXPECT_MCP_IMAGE
+      - name: Assert MCP container runtime isolation
+        env:
+          COMPOSE_BUILD: "false"
+          MCP_GATE_PROJECT: ecmmcpgate
+        run: |
+          # Twice, because the invariant is "any PUID/PGID pair the compose
+          # file accepts", not "1000:1000". Only the second run exercises the
+          # entrypoint's chown against a uid the images were not built with.
+          bash scripts/test_mcp_container_hardening.sh
+          PUID=1571 PGID=1572 bash scripts/test_mcp_container_hardening.sh
 
   native-runtime-arm64:
     name: Native Runtime (ARM64)
@@ -969,6 +1087,7 @@ jobs:
       - trivy-scan-mcp-arm64
       - native-runtime-amd64
       - native-runtime-arm64
+      - mcp-isolation-amd64
     if: >-
       always() && github.event_name == 'push'
       && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main')
@@ -982,6 +1101,7 @@ jobs:
       && needs.trivy-scan-mcp-arm64.result == 'success'
       && needs.native-runtime-amd64.result == 'success'
       && needs.native-runtime-arm64.result == 'success'
+      && needs.mcp-isolation-amd64.result == 'success'
       && needs.security-scan-mcp.result == 'success'
     steps:
       - name: Bind digests and per-SHA SCA evidence
@@ -1041,6 +1161,7 @@ jobs:
       - build-mcp-arm64
       - native-runtime-amd64
       - native-runtime-arm64
+      - mcp-isolation-amd64
       - trivy-scan
       - trivy-scan-arm64
       - trivy-scan-mcp-amd64

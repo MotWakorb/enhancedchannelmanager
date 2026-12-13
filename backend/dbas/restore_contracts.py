@@ -630,6 +630,36 @@ class EpgLinkMissDetail(BaseModel):
         default="",
         description="The archived tvg_id that resolved to no destination EPG row.",
     )
+    epg_source: str = Field(
+        default="",
+        description=(
+            "Name of the EPG source the channel used on the source instance. "
+            "Empty when the archive does not record it."
+        ),
+    )
+    reason: str = Field(
+        default="",
+        description="Why the link could not be made, in operator terms.",
+    )
+
+
+class EpgLinkCorrectionDetail(BaseModel):
+    """One channel moved off a guide row in the wrong EPG source.
+
+    A channel can sit on the destination linked to a guide row in a different
+    source than the one it uses on the source instance, because two sources
+    carried the same ``tvg_id`` and an earlier relink picked the wrong one. The
+    relink moves it back to its own source and records the move here, by name.
+    """
+
+    channel_id: int | None = Field(default=None)
+    name: str = Field(description="Operator-facing channel name, never a secret.")
+    from_epg_source: str = Field(
+        description="EPG source the channel was linked to before this run."
+    )
+    to_epg_source: str = Field(
+        description="EPG source the channel uses on the source instance."
+    )
 
 
 class StreamUrlRedactionDetail(BaseModel):
@@ -1357,6 +1387,19 @@ class RestoreReport(BaseModel):
         default_factory=list,
         description="Which channels restored with no EPG link, and the tvg_id that missed.",
     )
+    # Work done, not a loss: a corrected channel ends the run MATCHING the
+    # source, so this is deliberately not in DELIVERY_SHORTFALL_FIELDS.
+    epg_links_corrected: int = Field(
+        default=0,
+        description=(
+            "Channels moved from a guide row in the wrong EPG source to their "
+            "own source's row."
+        ),
+    )
+    epg_link_correction_details: list[EpgLinkCorrectionDetail] = Field(
+        default_factory=list,
+        description="Which channels were moved, and between which EPG sources.",
+    )
 
     # How each reattach pass split across "channels this restore created" and
     # "channels that already existed" (…-dfkbn, PR review W1). Populated on the
@@ -2055,12 +2098,39 @@ class RestoreReport(BaseModel):
         name: str,
         channel_id: int | None = None,
         tvg_id: str = "",
+        epg_source: str = "",
+        reason: str = "",
     ) -> None:
         """Record ONE channel restored without its guide link (…-dfkbn item 2)."""
         self.epg_link_miss_details.append(
-            EpgLinkMissDetail(channel_id=channel_id, name=name, tvg_id=tvg_id)
+            EpgLinkMissDetail(
+                channel_id=channel_id,
+                name=name,
+                tvg_id=tvg_id,
+                epg_source=epg_source,
+                reason=reason,
+            )
         )
         self.epg_links_unrestored = len(self.epg_link_miss_details)
+
+    def record_epg_link_corrected(
+        self,
+        *,
+        name: str,
+        from_epg_source: str,
+        to_epg_source: str,
+        channel_id: int | None = None,
+    ) -> None:
+        """Record ONE channel moved from a wrong-source guide row to its own."""
+        self.epg_link_correction_details.append(
+            EpgLinkCorrectionDetail(
+                channel_id=channel_id,
+                name=name,
+                from_epg_source=from_epg_source,
+                to_epg_source=to_epg_source,
+            )
+        )
+        self.epg_links_corrected = len(self.epg_link_correction_details)
 
     def record_profile_membership_drift(
         self,

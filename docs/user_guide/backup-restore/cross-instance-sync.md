@@ -222,7 +222,7 @@ requires the password supplied on the sync target.
 | **XMLTV EPG** (`xmltv.php?username=…&password=…`) | The whole `url`. |
 | **Stream addresses** | Whole, including the Xtream Codes `…/live/<username>/<password>/<id>.ts` form. This is what lets B's channels play on the same cycle they are created. |
 | **Provider logo addresses** | Whole, when the logo pass is due, so B loads the same artwork A does. |
-| **Schedules Direct EPG** | `username` automatically. The **password** is the one value you supply, because Dispatcharr marks it write-only and never returns it — there is nothing on A to read, which is *unreadable*, not *unset*. Enter it once in the sync-target form (the field appears only if you actually have a Schedules Direct source) and it is stored encrypted and re-sent every cycle. Because the replica does not return it either, ECM can confirm it **wrote** the value but never that the replica holds a **working** one: a mistyped password shows up as B's EPG source failing to fetch, and the fix is to correct it on the target. Skip it and B still **serves video** — streams come from M3U accounts — it just has no guide data from that source. |
+| **Schedules Direct EPG** | `username` automatically. The **password** is the one value you supply, because Dispatcharr marks it write-only and never returns it — there is nothing on A to read, which is *unreadable*, not *unset*. Enter it once in the sync-target form (the field appears only if you actually have a Schedules Direct source) and it is stored encrypted and re-sent every cycle. Because the replica does not return it either, ECM can confirm it **wrote** the value but never that the replica holds a **working** one: a mistyped password shows up as B's EPG source failing to fetch, and the fix is to correct it on the target. Each apply writes it to B's Schedules Direct source whether the cycle created that source or found it already there, and the run notes name the source (never the password). If B refuses the write, the run lists the source as needing credentials re-entered. Skip it and B still **serves video** — streams come from M3U accounts — it just has no guide data from that source. |
 | **Anything else** | Does not cross. ECM's own settings secrets, alert-method secrets (SMTP passwords, bot tokens, webhooks), cloud-storage and sync-target credentials, and Dispatcharr users are redacted or excluded exactly as they always have been. |
 
 ### Rotation needs no mechanism
@@ -389,7 +389,9 @@ If you still see it, the cause is one of:
 
 - **A Schedules Direct source.** Its password is the one value that cannot be copied
   off A. Enter it on the sync target (Settings → Backup & Restore → Cross-Instance
-  Sync → edit the target) and it is sent on the next cycle.
+  Sync → edit the target) and it is sent on the next apply, including to a source B
+  already has. The run notes then name the source. If the run instead says the source
+  needs credentials re-entered, B refused the write: enter the password on B by hand.
 - **A source that is broken on A too.** B mirrors A; check A first.
 - **B's source was created by a sync from before v0.18.2.** Those syncs left an Xtream
   Codes guide source on B with no address, and later syncs matched it by name and left
@@ -399,6 +401,31 @@ If you still see it, the cause is one of:
   write: enter the address on B by hand.
 - **B has not run its own EPG download yet.** The address arriving is not the same as
   the guide being fetched. Give B a refresh.
+
+### A channel on B shows another source's guide, or is "restored without an EPG link"
+
+Two EPG sources often carry the same guide ID: a provider's guide and an aggregator's
+guide both list the same channel. Sync links each channel on B to the guide entry in
+the **same EPG source** it uses on A, matched by the source's name and type, and never
+to another source that happens to carry the same ID.
+
+So a channel is left without a link, and counted in "N channel(s) restored without an
+EPG link", when its source on B:
+
+- **has not loaded its guide yet.** The channel is linked on a later sync once B has
+  downloaded that source. Give B a refresh, or wait for its scheduled download.
+- **is missing**, because it was renamed on one side or not synced. Give it the same
+  name and type on both instances.
+- **does not list the channel's guide ID, or lists it more than once.** Check the
+  source's guide on A and on B.
+
+Each such channel's entry in the run report's EPG link details names the channel, the
+source and the reason.
+
+A channel that an earlier sync linked to the wrong source is moved back to its own
+source on the next sync. The run summary counts these as "N channel(s) moved to the
+EPG source they use on the source", and the report details name each channel and both
+sources.
 
 ### B's streams show `***REDACTED***` in their URL and will not play
 
