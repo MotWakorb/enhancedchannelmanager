@@ -156,14 +156,12 @@ def test_auth_exempt_paths_matches_the_reviewed_snapshot():
 
 def test_method_specific_exemptions_cover_only_registered_xmltv_reads():
     """Pin the additional public route inventory without matching source text."""
-    from fastapi.routing import APIRoute
+    from route_resolution import iter_api_routes
 
     from main import _is_auth_exempt_request, app
 
     exposed = set()
-    for route in app.routes:
-        if not isinstance(route, APIRoute):
-            continue
+    for route in iter_api_routes(app.routes):
         path = route.path_format.format(**{name: "1" for name in route.param_convertors})
         if path in AUTH_EXEMPT_PATHS:
             continue
@@ -243,7 +241,7 @@ def test_exempt_paths_that_carry_their_own_dependency():
     public. If this ever fails, the auth-settings surface — the route that
     turns ``require_auth`` on and off — just became anonymous.
     """
-    from fastapi.routing import APIRoute
+    from route_resolution import iter_api_routes
 
     from auth.dependencies import get_current_user
     from main import app
@@ -255,8 +253,7 @@ def test_exempt_paths_that_carry_their_own_dependency():
 
     guarded = {
         (method, route.path)
-        for route in app.routes
-        if isinstance(route, APIRoute)
+        for route in iter_api_routes(app.routes)
         for method in route.methods - {"HEAD", "OPTIONS"}
         if route.path in AUTH_EXEMPT_PATHS and _chains_get_current_user(route.dependant)
     }

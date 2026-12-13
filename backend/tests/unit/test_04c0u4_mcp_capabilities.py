@@ -6,13 +6,13 @@ from pathlib import Path
 
 import pytest
 from fastapi import HTTPException
-from fastapi.routing import APIRoute
 
 from auth.mcp_capabilities import (
     MCP_ALLOWED_ROUTES,
     MCP_HUMAN_ONLY_ROUTES,
     is_mcp_route_allowed,
 )
+from route_resolution import iter_api_routes
 
 
 def _endpoint_contracts():
@@ -38,8 +38,7 @@ def test_every_allowed_capability_matches_an_actual_registered_fastapi_route():
 
     registered = {
         (method, route.path)
-        for route in app.routes
-        if isinstance(route, APIRoute)
+        for route in iter_api_routes(app.routes)
         for method in route.methods
     }
     assert MCP_ALLOWED_ROUTES <= registered, sorted(MCP_ALLOWED_ROUTES - registered)

@@ -510,10 +510,11 @@ def test_runbook_does_not_tell_the_operator_to_exec_curl_in_the_ecm_container() 
 def test_every_ecm_endpoint_the_runbook_tells_you_to_call_exists(method, path) -> None:
     """Pin the runbook's URLs to the app's real route table, not to prose."""
     from main import app
+    from route_resolution import iter_routes
 
     registered = {
         (verb, route.path)
-        for route in app.routes
+        for route in iter_routes(app.routes)
         for verb in getattr(route, "methods", set()) or set()
     }
     assert (method, path) in registered

@@ -1,5 +1,5 @@
 {
-  "scope": "52 purelib wheels: unchanged architecture-agnostic notice bytes only; no claim of freshly downloaded or executed ARM pure-Python wheels.",
+  "scope": "53 purelib wheels: unchanged architecture-agnostic notice bytes only; no claim of freshly downloaded or executed ARM pure-Python wheels.",
   "distributions": [
     {
       "name": "aiofiles",
@@ -240,17 +240,18 @@
     },
     {
       "name": "fastapi",
-      "version": "0.136.1",
+      "version": "0.168.0",
       "coverage": "byte-agnostic shared license/notice text, not an ARM-specific binary artifact assertion",
       "original_wheel_purelib": true,
-      "current_x86_metadata_sha256": "e2e9a1d58f484d775a3b0333e65dfc593ca39b7e1e1fd9573d2d5b18ea07beac",
+      "current_x86_metadata_sha256": "66363c614684826f0d7a75ce7aa1194af30ae645064e9193512e1adf1a78466d",
       "shared_notices": [
         {
-          "shared_candidate_path": "notices/wheels/fastapi-0.136.1.dist-info/licenses/LICENSE",
+          "shared_candidate_path": "notices/wheels/fastapi-0.168.0.dist-info/licenses/LICENSE",
           "sha256": "4ec89ffc81485b97fec584b2d4a961032eeffe834453894fd9c1274906cc744e"
         }
       ],
-      "new_pure_python_wheel_downloaded": false
+      "new_pure_python_wheel_downloaded": true,
+      "targeted_update_evidence": "artifact-index/fastapi-0.168.0.json"
     },
     {
       "name": "h11",
@@ -378,6 +379,21 @@
       ],
       "new_pure_python_wheel_downloaded": true,
       "targeted_update_evidence": "artifact-index/mako-1.4.2.json"
+    },
+    {
+      "name": "opentelemetry-api",
+      "version": "1.46.1",
+      "coverage": "byte-agnostic shared license/notice text, not an ARM-specific binary artifact assertion",
+      "original_wheel_purelib": true,
+      "current_x86_metadata_sha256": "265253ff457e475c90a949d147bf56ae10d17f96352562c7cfac9bb6a2784bf9",
+      "shared_notices": [
+        {
+          "shared_candidate_path": "notices/wheels/opentelemetry_api-1.46.1.dist-info/licenses/LICENSE",
+          "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4"
+        }
+      ],
+      "new_pure_python_wheel_downloaded": true,
+      "targeted_update_evidence": "artifact-index/opentelemetry-api-1.46.1.json"
     },
     {
       "name": "packaging",
@@ -703,17 +719,18 @@
     },
     {
       "name": "starlette",
-      "version": "1.6.0",
+      "version": "1.10.0",
       "coverage": "byte-agnostic shared license/notice text, not an ARM-specific binary artifact assertion",
       "original_wheel_purelib": true,
-      "current_x86_metadata_sha256": "43f6240f976044f4cf9a573506d96d895391094717c55682700c931d5cd3c5a2",
+      "current_x86_metadata_sha256": "82f72dde2c5c3c55d45d9461adce5e30973481f7f3e10b59e497bbc5b8abf598",
       "shared_notices": [
         {
-          "shared_candidate_path": "notices/wheels/starlette-1.6.0.dist-info/licenses/LICENSE.md",
+          "shared_candidate_path": "notices/wheels/starlette-1.10.0.dist-info/licenses/LICENSE.md",
           "sha256": "dcb95677a02240243187e964f941847d19b17821cf99e5afae684fab328c19bf"
         }
       ],
-      "new_pure_python_wheel_downloaded": false
+      "new_pure_python_wheel_downloaded": true,
+      "targeted_update_evidence": "artifact-index/starlette-1.10.0.json"
     },
     {
       "name": "typing-extensions",
@@ -759,17 +776,18 @@
     },
     {
       "name": "uvicorn",
-      "version": "0.52.4",
+      "version": "0.56.0",
       "coverage": "byte-agnostic shared license/notice text, not an ARM-specific binary artifact assertion",
       "original_wheel_purelib": true,
-      "current_x86_metadata_sha256": "6cea83c70e4f2746374ca19af72a52406aa706ad8735b11d72fbd5fd82f7cbff",
+      "current_x86_metadata_sha256": "ae3c80a0eb7578b5687ccc8557230bb30c8977ec4c23499e2af952a06cb106dd",
       "shared_notices": [
         {
-          "shared_candidate_path": "notices/wheels/uvicorn-0.52.4.dist-info/licenses/LICENSE.md",
+          "shared_candidate_path": "notices/wheels/uvicorn-0.56.0.dist-info/licenses/LICENSE.md",
           "sha256": "efe1acf3e62fb99c288b0ec73e5a773b7268ef4320fe757ea994214e4b63c371"
         }
       ],
-      "new_pure_python_wheel_downloaded": false
+      "new_pure_python_wheel_downloaded": true,
+      "targeted_update_evidence": "artifact-index/uvicorn-0.56.0.json"
     }
   ]
 }

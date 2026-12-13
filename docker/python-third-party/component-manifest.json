@@ -1,7 +1,7 @@
 {
   "generated_utc": "2026-10-24T10:21:14.203598+00:00",
   "status": "Shared x86+expected ARM notice/component coverage complete at file layer; final native ARM CI and whole-image proof remain unperformed.",
-  "lock_sha256": "629b817e0dcf38d06462df958eb2aeb6e5b3af5e5d0144014631c23c2af24bd8",
+  "lock_sha256": "da00a9b96257bd649677cfe6981a019f0e20b4552a83a07fe771aff158819ec3",
   "targeted_updates": {
     "dnspython": {
       "version": "2.9.2",
@@ -12,6 +12,26 @@
       "version": "1.4.2",
       "evidence": "artifact-index/mako-1.4.2.json",
       "scope": "Verified pure-Python security-update wheel, RECORD and bundled MIT license only; historical native architecture/image evidence unchanged."
+    },
+    "fastapi": {
+      "version": "0.168.0",
+      "evidence": "artifact-index/fastapi-0.168.0.json",
+      "scope": "Verified pure-Python dependency-currency wheel, RECORD and bundled MIT license only; historical native architecture/image evidence unchanged."
+    },
+    "starlette": {
+      "version": "1.10.0",
+      "evidence": "artifact-index/starlette-1.10.0.json",
+      "scope": "Verified pure-Python dependency-currency wheel, RECORD and bundled BSD-3-Clause license only; historical native architecture/image evidence unchanged."
+    },
+    "uvicorn": {
+      "version": "0.56.0",
+      "evidence": "artifact-index/uvicorn-0.56.0.json",
+      "scope": "Verified pure-Python dependency-currency wheel, RECORD and bundled BSD-3-Clause license only; historical native architecture/image evidence unchanged."
+    },
+    "opentelemetry-api": {
+      "version": "1.46.1",
+      "evidence": "artifact-index/opentelemetry-api-1.46.1.json",
+      "scope": "Verified pure-Python added transitive dependency wheel, RECORD and bundled Apache-2.0 license only; historical native architecture/image evidence unchanged."
     }
   },
   "locked_distributions": [
@@ -101,7 +121,7 @@
     },
     {
       "name": "fastapi",
-      "version": "0.136.1"
+      "version": "0.168.0"
     },
     {
       "name": "frozenlist",
@@ -162,6 +182,10 @@
     {
       "name": "multidict",
       "version": "6.9.1"
+    },
+    {
+      "name": "opentelemetry-api",
+      "version": "1.46.1"
     },
     {
       "name": "packaging",
@@ -273,7 +297,7 @@
     },
     {
       "name": "starlette",
-      "version": "1.6.0"
+      "version": "1.10.0"
     },
     {
       "name": "typing-extensions",
@@ -289,7 +313,7 @@
     },
     {
       "name": "uvicorn",
-      "version": "0.52.4"
+      "version": "0.56.0"
     },
     {
       "name": "uvloop",
@@ -329,8 +353,8 @@
     }
   },
   "pure_python": {
-    "distributions": 52,
-    "notice_files_hash_verified": 62,
+    "distributions": 53,
+    "notice_files_hash_verified": 63,
     "index": "artifact-index/pure-python-shared.json",
     "coverage": "byte-agnostic shared notice files; not ARM runtime/payload parity"
   },

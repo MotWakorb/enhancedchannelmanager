@@ -16,6 +16,7 @@ annotated-types==0.8.0
     # via pydantic
 anyio==4.14.2
     # via
+    #   fastapi
     #   httpx
     #   starlette
     #   watchfiles
@@ -54,7 +55,7 @@ dnspython==2.9.2
     #   email-validator
 email-validator==2.3.0
     # via -r backend/requirements.in
-fastapi==0.136.1
+fastapi==0.168.0
     # via -r backend/requirements.in
 frozenlist==1.8.0
     # via
@@ -101,6 +102,8 @@ multidict==6.9.1
     #   -r backend/requirements.in
     #   aiohttp
     #   yarl
+opentelemetry-api==1.46.1
+    # via fastapi
 packaging==26.3
     # via
     #   limits
@@ -171,7 +174,7 @@ sqlalchemy==2.0.52
     # via
     #   -r backend/requirements.in
     #   alembic
-starlette==1.6.0
+starlette==1.10.0
     # via
     #   -r backend/requirements.in
     #   fastapi
@@ -183,6 +186,7 @@ typing-extensions==4.16.0
     #   anyio
     #   fastapi
     #   limits
+    #   opentelemetry-api
     #   pydantic
     #   pydantic-core
     #   pytest-asyncio
@@ -197,7 +201,7 @@ urllib3==2.8.0
     # via
     #   -r backend/requirements.in
     #   botocore
-uvicorn==0.52.4
+uvicorn==0.56.0
     # via -r backend/requirements.in
 uvloop==0.22.1
     # via uvicorn

@@ -2,7 +2,7 @@
 
 **This is the new shared target for the parent release copy.** Earlier candidates remain historical; do not use the old x86-only manifest as the complete new architecture map.
 
-`component-manifest.json` accounts for all 74 current backend locks (cryptography 50.0.2). `artifact-index/linux-amd64.json` preserves the already-proved repaired x86 identities. `artifact-index/linux-arm64.json` independently identifies the 22 eligible public CPython 3.12/AArch64 manylinux wheels for glibc 2.44, their **36** machine-183 ELF files, public archive/native hashes, DT_NEEDED, compiler, metadata, SBOM and notice evidence. x86 has 39 ELF files; no native parity is claimed. All 52 purelib package notices are explicitly byte-agnostic shared files, not newly asserted ARM whole-package parity.
+`component-manifest.json` accounts for all 75 current backend locks (cryptography 50.0.2). `artifact-index/linux-amd64.json` preserves the already-proved repaired x86 identities. `artifact-index/linux-arm64.json` independently identifies the 22 eligible public CPython 3.12/AArch64 manylinux wheels for glibc 2.44, their **36** machine-183 ELF files, public archive/native hashes, DT_NEEDED, compiler, metadata, SBOM and notice evidence. x86 has 39 ELF files; no native parity is claimed. All 53 purelib package notices are explicitly byte-agnostic shared files, not newly asserted ARM whole-package parity.
 
 Actual ARM notice text bytes match the shared x86 notice files. Exact ARM SBOM/source-path component versions and 406 retained crate/Rust-library notice hashes were checked before reuse. Distinct ARM SBOMs are kept in `notices/architecture/linux-arm64/`. No new upstream license or Rust standard-library notice payload was needed. All four genuine Rust notice versions remain, including Rust 1.97.1 for hypothesis and 1.98.1 for current cryptography. Conservative foreign-target components and missing named-license-file WASI exceptions are labeled in the component index, not hand-waved into a generic license grant.
 
@@ -30,7 +30,7 @@ or other unreviewed pure wheels still fail. The manylinux attribution indexes
 also bind the updated lock with explicit history, retaining all 22 native
 distribution rows per architecture unchanged. No native runtime acceptance is inferred.
 
-**Current security update (h1186):** Mako 1.4.2 fixes CVE-2026-102991.
+**Earlier security update (h1186):** Mako 1.4.2 fixes CVE-2026-102991.
 `artifact-index/mako-1.4.2.json` records the actual PyPI wheel download, its
 whole-wheel hash and its bundled MIT notice, which is byte-identical to the
 1.4.1 notice; the retained notice now lives at
@@ -46,6 +46,31 @@ distribution rows per architecture unchanged. `musllinux-gnu.json` and the
 historical x86 component snapshot still name Mako 1.4.1 as historical selection
 provenance, not as the current lock. No native runtime acceptance is inferred.
 
+**Current dependency update (gflo5.1):** a currency update, not a security fix.
+fastapi 0.136.1 to 0.168.0, starlette 1.6.0 to 1.10.0 and uvicorn 0.52.4 to
+0.56.0, plus opentelemetry-api 1.46.1, a new pure-Python requirement of fastapi
+0.168.0 that takes the lock from 74 to 75 distributions. Each package has an
+`artifact-index/<name>-<version>.json` record of the actual PyPI wheel download,
+its whole-wheel hash and its bundled notice, beside the recorded PyPI response
+`<name>-<version>.pypi.json`. The fastapi MIT, starlette BSD-3-Clause and
+uvicorn BSD-3-Clause notices are byte-identical to the previous releases' and
+were moved to the new `notices/wheels/` dist-info paths. The opentelemetry-api
+Apache-2.0 LICENSE is byte-identical to notices already delivered (prometheus
+client, self_cell), so no new payload file was needed; its retained copy is
+`notices/wheels/opentelemetry_api-1.46.1.dist-info/licenses/LICENSE`. Both
+musllinux inventories bind the four new wheels' whole hashes and every RECORD
+member, add the opentelemetry-api row and retain all other 71 distribution rows
+byte-for-byte; their `dependency_security_update` (the field name is kept for
+consumers) records the preceding inventory/lock/wheel identities and moves the
+Mako record under `earlier_updates`. The installed GNU consumer recognizes only
+these exact hash-bound, ELF-free replacements and the one exact addition. The
+manylinux attribution indexes bind the new lock and retain all 22 native
+distribution rows per architecture unchanged. `musllinux-gnu.json`,
+`musllinux/summary.json` and the historical x86 component snapshot still name
+the previous fastapi, starlette and uvicorn and omit opentelemetry-api, as
+historical selection provenance, not as the current lock. No native runtime
+acceptance is inferred.
+
 The proposed accompanying-image source path is `/usr/share/ecm/sources/python/`; integration and recipient access remain **not implemented or verified here**. Keep the source/notice files for components actually shipped and preserve ECM's separate CC0 root license.
 
 Details: `../../arm64-current/REPORT.md`; new tree integrity: `SHA256SUMS`.
@@ -53,7 +78,7 @@ Details: `../../arm64-current/REPORT.md`; new tree integrity: `SHA256SUMS`.
 ## Stable-Alpine GNU correspondence (bounded source proof)
 
 The separate `artifact-index/musllinux/` inventories bind the current
-74-package selection on each architecture: 96 distinct whole wheels, 48 AMD64
+75-package selection on each architecture: 97 distinct whole wheels, 48 AMD64
 and 45 ARM64 ELF members, every wheel RECORD member, notices and 16 raw embedded
 SBOM payloads. The 101 unique retained notice/SBOM files are content-addressed
 under `payloads/`. Raw producer PURLs are preserved, not normalized.
@@ -62,7 +87,9 @@ rehashes actual wheel archives, every RECORD entry, delivered payloads and
 reused shared notices. With `--site-packages` and `--installed-python`, it also
 checks installed bytes, the exact native ELF set and the two PEP427 header/script
 relocations. This installed consumer passed against the actual AMD64 Alpine
-74-package environment; ARM verification here is archive-only, not execution.
+75-package environment, installed with `--require-hashes` in the pinned
+`python:3.12-alpine3.24` builder base; ARM verification here is archive-only,
+not execution.
 Unit tests include payload/RECORD/notice/script-tampering denials.
 
 These indexes do **not** establish corresponding sources or advisory clearance
