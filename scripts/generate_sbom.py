@@ -231,6 +231,32 @@ DOCKER_IMAGE_REF = re.compile(
 )
 DOCKER_INSTRUCTION_WHITESPACE = " \t\v\f\r"
 DOCKER_INSTRUCTION_WHITESPACE_PATTERN = r"[\t\v\f\r ]+"
+
+# Policy: the generic Dockerfile parser fails closed on BuildKit forms it
+# does not model (bead enhancedchannelmanager-uzt5e). Instructions and
+# builder flags are allowlisted; everything else is refused by name rather
+# than modelled. None of the allowed instructions or flags can pull an image
+# except FROM, COPY --from and RUN --mount from=, which the parser inventories
+# or restricts to earlier stages. Refused on purpose:
+#   ADD      fetches URLs and git repositories that nothing pins
+#   ONBUILD  runs its instruction in a downstream build the SBOM never sees
+#   heredocs a line-oriented parser reads the body as instructions, so a body
+#            line can fabricate a stage alias that hides an external COPY
+#   quotes, escapes and variables in FROM, COPY or flags: BuildKit unquotes,
+#            unescapes and expands them, and this parser does not
+# Widening either allowlist needs a review of what the addition can pull.
+DOCKER_INSTRUCTIONS = frozenset({
+    "FROM", "RUN", "COPY", "WORKDIR", "LABEL", "ENV", "EXPOSE", "HEALTHCHECK",
+    "ENTRYPOINT", "CMD", "ARG", "USER", "VOLUME", "STOPSIGNAL",
+})
+DOCKER_INSTRUCTION_FLAGS: dict[str, frozenset[str]] = {
+    "COPY": frozenset({"from", "chown", "chmod", "link"}),
+    "RUN": frozenset({"mount", "network"}),
+    "HEALTHCHECK": frozenset({"interval", "timeout", "start-period", "start-interval", "retries"}),
+}
+DOCKER_HEREDOC_INSTRUCTIONS = frozenset({"RUN", "COPY"})
+DOCKER_LITERAL_INSTRUCTIONS = frozenset({"FROM", "COPY"})
+DOCKER_QUOTE_OR_ESCAPE = re.compile(r"[\"'\\]")
 SPDX_ID_UNSAFE = re.compile(r"[^A-Za-z0-9.-]")
 
 # docs/versioning.md §Format: `BUILD` is a zero-padded CI build counter used on
@@ -421,6 +447,15 @@ def parse_dockerfile_images(text: str, source: str) -> list[dict[str, str]]:
         runtime_key = key
         # Only completed previous stages may be COPY sources (never self/future).
         for instruction, arguments, number in stage["instructions"]:
+            if instruction == "RUN":
+                # A mount pulls its image like COPY --from does, but this
+                # parser does not inventory mounts: earlier stages only.
+                for mounted in _run_mount_sources(arguments):
+                    if mounted not in stage_base:
+                        raise SbomError(
+                            f"{source} line {number} has an unsupported RUN --mount from={mounted}; "
+                            "only an earlier stage may be mounted, an image mount is not inventoried"
+                        )
             if instruction != "COPY" or "--from" not in arguments:
                 continue
             match = re.fullmatch(r"--from=(\S+) (?!.*--from)\S+ .+", arguments)
@@ -672,6 +707,7 @@ def _docker_stages(dockerfile: str, source: str) -> list[dict[str, Any]]:
         if match is None:
             raise SbomError(f"{source} line {number} has a malformed instruction")
         kind, arguments = match["kind"].upper(), match["args"]
+        _reject_unsupported_docker_form(kind, arguments, f"{source} line {number}")
         if kind == "FROM":
             tokens = arguments.split()
             if len(tokens) != 1 and not (len(tokens) == 3 and tokens[1].upper() == "AS"):
@@ -689,6 +725,50 @@ def _docker_stages(dockerfile: str, source: str) -> list[dict[str, Any]]:
         else:
             stages[-1]["instructions"].append((kind, arguments, number))
     return stages
+
+
+def _reject_unsupported_docker_form(kind: str, arguments: str, where: str) -> None:
+    """Refuse, by name, a form the generic parser cannot inventory faithfully."""
+    if kind not in DOCKER_INSTRUCTIONS:
+        raise SbomError(
+            f"{where} uses unsupported instruction {kind}; the SBOM parser accepts only "
+            "reviewed instructions"
+        )
+    if kind in DOCKER_HEREDOC_INSTRUCTIONS and "<<" in arguments:
+        raise SbomError(
+            f"{where} has an unsupported {kind} heredoc; its body would be parsed as instructions"
+        )
+    if kind in DOCKER_LITERAL_INSTRUCTIONS:
+        if DOCKER_QUOTE_OR_ESCAPE.search(arguments):
+            raise SbomError(f"{where} has an unsupported quote or escape character in {kind} arguments")
+        if kind == "FROM" and "$" in arguments:
+            raise SbomError(f"{where} has an unsupported variable in FROM")
+    allowed = DOCKER_INSTRUCTION_FLAGS.get(kind, frozenset())
+    for token in arguments.split():
+        if not token.startswith("-"):
+            break
+        flag = re.fullmatch(r"--([a-z][a-z-]*)(?:=(.*))?", token)
+        if flag is None or flag[1] not in allowed:
+            raise SbomError(f"{where} has an unsupported {kind} flag {token.split('=', 1)[0]!r}")
+        value = flag[2] or ""
+        if DOCKER_QUOTE_OR_ESCAPE.search(value):
+            raise SbomError(f"{where} has an unsupported quote or escape character in {kind} --{flag[1]}")
+        if "$" in value:
+            raise SbomError(f"{where} has an unsupported variable in {kind} --{flag[1]}")
+
+
+def _run_mount_sources(arguments: str) -> list[str]:
+    """Return every ``from=`` value of a RUN instruction's ``--mount`` flags."""
+    sources = []
+    for token in arguments.split():
+        if not token.startswith("-"):
+            break
+        if token.startswith("--mount="):
+            for option in token.removeprefix("--mount=").split(","):
+                key, _, value = option.partition("=")
+                if key == "from":
+                    sources.append(value)
+    return sources
 
 
 def _validate_suse_stages(stages: list[dict[str, Any]], source: str) -> None:
