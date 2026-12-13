@@ -305,9 +305,18 @@ async def _write_existing_source_fields(
         await client.update_epg_source(existing_id, {f: payload[f] for f in fields})
     except Exception as exc:  # noqa: BLE001 - reported, never fatal (see docstring)
         # Only the exception TYPE: an upstream error body can echo the url.
+        # What was refused is described from the two flags, never from
+        # ``fields``: it carries the write-only field's name, and the log line
+        # stays free of anything derived from it.
+        if blank and send_password:
+            what = "the address and the Schedules Direct credential"
+        elif send_password:
+            what = "the Schedules Direct credential"
+        else:
+            what = "the address"
         logger.warning(
             "[DBAS-EPG] Could not write %s on existing source '%s' (id=%s): %s",
-            ", ".join(fields), label, existing_id, type(exc).__name__,
+            what, label, existing_id, type(exc).__name__,
         )
         report.record_credential_reentry(
             EntityType.EPG_SOURCE,

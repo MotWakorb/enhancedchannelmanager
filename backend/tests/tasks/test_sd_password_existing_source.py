@@ -209,6 +209,11 @@ async def test_a_refused_write_is_reported_not_failed(tmp_path, caplog):
     assert detail.destination_id == dest_id
     message = DbasSyncTask._summary_message(report, False, report.outcome.value)
     assert "credentials re-entered" in message
+    # The warning names what was refused from the flags, not the field list.
+    assert (
+        "Could not write the Schedules Direct credential on existing source "
+        "'%s'" % _SD_NAME
+    ) in caplog.text
     for text in [message, caplog.text, *report.notes]:
         _assert_no_secret(text)
 
