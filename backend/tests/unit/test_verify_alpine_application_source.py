@@ -108,7 +108,7 @@ def test_real_recorded_application_map_retains_date_and_container_adaptations(
     manifest = verifier.load_manifest(
         ROOT / "docker/alpine-native/application-source.json"
     )
-    assert len(manifest["files"]) == 1218
+    assert len(manifest["files"]) == 1219
     assert (
         manifest["baseline_application_commit"]
         == "06cc4bf5a1b9eb1f6ef29f617513d237cda2f531"
@@ -505,6 +505,67 @@ M3U_REQUEST_VALIDATION_NAMES_CHANGED_FILES = frozenset(
 )
 
 
+FASTAPI_ROUTE_RESOLUTION_CHANGED_FILES = frozenset(
+    {
+        *VERSION_TOUCHPOINTS,
+        "backend/requirements.in",
+        "backend/requirements.txt",
+        "mcp-server/requirements.in",
+        "mcp-server/requirements.txt",
+    }
+)
+FASTAPI_ROUTE_RESOLUTION_ADDED_FILES = frozenset({"backend/route_resolution.py"})
+
+
+def _before_fastapi_route_resolution(manifest):
+    key = "fastapi_route_resolution_update"
+    update = manifest[key]
+    assert update["base_commit"] == "cf3dbffe94335ee4ec942f1706d29da06aaf6a84"
+    assert update["beads"] == [
+        "enhancedchannelmanager-g4pnh",
+        "enhancedchannelmanager-gflo5.1",
+        "enhancedchannelmanager-wf6dq.24",
+        "enhancedchannelmanager-da8kc",
+        "enhancedchannelmanager-r7dww",
+        "enhancedchannelmanager-uzt5e",
+        "enhancedchannelmanager-wfz8z",
+    ]
+    assert update["version"] == "0.18.2-0217"
+    assert update["previous_manifest_sha256"] == (
+        "7009c92610d000d853c1af868e1d4344168bcc0f34352c47e4d7b6e288161640"
+    )
+    assert set(update["added_files"]) == FASTAPI_ROUTE_RESOLUTION_ADDED_FILES
+    assert set(update["changed_files"]) == FASTAPI_ROUTE_RESOLUTION_CHANGED_FILES
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        if row["path"] in update["added_files"]:
+            continue
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1218
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_fastapi_route_resolution_update_preserves_exact_prior_manifest(verifier):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_fastapi_route_resolution(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert (
+        result["fastapi_route_resolution_update"]
+        == manifest["fastapi_route_resolution_update"]
+    )
+
+
 DOCS_CREDS_SMALL_FIXES_CHANGED_FILES = frozenset(
     {
         *VERSION_TOUCHPOINTS,
@@ -521,6 +582,7 @@ DOCS_CREDS_SMALL_FIXES_CHANGED_FILES = frozenset(
 
 
 def _before_docs_creds_small_fixes(manifest):
+    manifest = _before_fastapi_route_resolution(manifest)
     key = "docs_creds_small_fixes_update"
     update = manifest[key]
     assert update["base_commit"] == "854f5629d391ac24801f5a4a4b2502c85500fdf8"
