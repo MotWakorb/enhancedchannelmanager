@@ -1974,6 +1974,12 @@ def _sync_epg_step() -> ImporterCallable:
     redacted nothing. The repair fills only fields the replica holds blank;
     it is not source-wins convergence for EPG sources. The archive-restore
     registries keep writing nothing to existing rows, and report instead.
+
+    It also turns ``write_supplied_password`` on, so the Schedules Direct
+    password :func:`_inject_schedules_direct_password` puts on the plan reaches
+    a source the replica already has, on every apply, and not only the cycle
+    that creates it. Without it the existing-source skip dropped the one
+    credential the operator types, and a corrected password never arrived.
     """
     from dbas.importers.epg_sources import import_epg_sources
 
@@ -1988,6 +1994,7 @@ def _sync_epg_step() -> ImporterCallable:
             remap=ctx.remap,
             is_dry_run=ctx.is_dry_run,
             repair_blank_addresses=True,
+            write_supplied_password=True,
         )
         return None
 

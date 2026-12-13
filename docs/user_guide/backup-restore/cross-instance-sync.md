@@ -222,7 +222,7 @@ requires the password supplied on the sync target.
 | **XMLTV EPG** (`xmltv.php?username=…&password=…`) | The whole `url`. |
 | **Stream addresses** | Whole, including the Xtream Codes `…/live/<username>/<password>/<id>.ts` form. This is what lets B's channels play on the same cycle they are created. |
 | **Provider logo addresses** | Whole, when the logo pass is due, so B loads the same artwork A does. |
-| **Schedules Direct EPG** | `username` automatically. The **password** is the one value you supply, because Dispatcharr marks it write-only and never returns it — there is nothing on A to read, which is *unreadable*, not *unset*. Enter it once in the sync-target form (the field appears only if you actually have a Schedules Direct source) and it is stored encrypted and re-sent every cycle. Because the replica does not return it either, ECM can confirm it **wrote** the value but never that the replica holds a **working** one: a mistyped password shows up as B's EPG source failing to fetch, and the fix is to correct it on the target. Skip it and B still **serves video** — streams come from M3U accounts — it just has no guide data from that source. |
+| **Schedules Direct EPG** | `username` automatically. The **password** is the one value you supply, because Dispatcharr marks it write-only and never returns it — there is nothing on A to read, which is *unreadable*, not *unset*. Enter it once in the sync-target form (the field appears only if you actually have a Schedules Direct source) and it is stored encrypted and re-sent every cycle. Because the replica does not return it either, ECM can confirm it **wrote** the value but never that the replica holds a **working** one: a mistyped password shows up as B's EPG source failing to fetch, and the fix is to correct it on the target. Each apply writes it to B's Schedules Direct source whether the cycle created that source or found it already there, and the run notes name the source (never the password). If B refuses the write, the run lists the source as needing credentials re-entered. Skip it and B still **serves video** — streams come from M3U accounts — it just has no guide data from that source. |
 | **Anything else** | Does not cross. ECM's own settings secrets, alert-method secrets (SMTP passwords, bot tokens, webhooks), cloud-storage and sync-target credentials, and Dispatcharr users are redacted or excluded exactly as they always have been. |
 
 ### Rotation needs no mechanism
@@ -389,7 +389,9 @@ If you still see it, the cause is one of:
 
 - **A Schedules Direct source.** Its password is the one value that cannot be copied
   off A. Enter it on the sync target (Settings → Backup & Restore → Cross-Instance
-  Sync → edit the target) and it is sent on the next cycle.
+  Sync → edit the target) and it is sent on the next apply, including to a source B
+  already has. The run notes then name the source. If the run instead says the source
+  needs credentials re-entered, B refused the write: enter the password on B by hand.
 - **A source that is broken on A too.** B mirrors A; check A first.
 - **B's source was created by a sync from before v0.18.2.** Those syncs left an Xtream
   Codes guide source on B with no address, and later syncs matched it by name and left
