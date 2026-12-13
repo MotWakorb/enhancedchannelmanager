@@ -15,6 +15,7 @@ import gzip
 import hashlib
 import io
 import json
+import os
 import posixpath
 import re
 import stat
@@ -361,7 +362,9 @@ def installed_files(root: Path, rows: list[dict], pip_removed: bool = False) -> 
         elif row["type"] == "symlink":
             require(
                 stat.S_ISLNK(info.st_mode)
-                and path.readlink().as_posix() == row["linkname"],
+                # Raw text, as the tar linkname is recorded: Path.readlink()
+                # collapses "./x" to "x" and would hide link-text drift.
+                and os.readlink(path) == row["linkname"],
                 "Python installed symlink mismatch: " + row["path"],
             )
             count += 1
