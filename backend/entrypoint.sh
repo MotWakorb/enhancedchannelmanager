@@ -402,6 +402,7 @@ check_config_persistence() {
     print_detail "'docker cp <container>:${CONFIG_DIR} ./ecm-config-copy'. Do NOT stop the container first: a container"
     print_detail "started with --rm is deleted when it stops, and its data goes with it. A Settings -> Backup & Restore"
     print_detail "backup is not enough on its own: it does not restore ECM accounts, rules or schedules."
+    print_detail "Step-by-step recovery: https://motwakorb.github.io/enhancedchannelmanager/user_guide/troubleshooting/container-wont-start/#no-mounted-config-rescue-your-data"
     return 0
 }
 
