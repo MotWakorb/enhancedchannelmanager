@@ -48,7 +48,7 @@ A spike in `dropped_total{reason="rate_limited"}` while `client_errors_total` is
 **1. Pull the live `kind` × `release` breakdown.**
 
 ```bash
-docker exec ecm-ecm-1 python3 -c "import urllib.request; print(urllib.request.urlopen('http://localhost:8000/metrics', timeout=5).read().decode())" \
+docker exec ecm-ecm-1 python3 -c "import os, urllib.request; print(urllib.request.urlopen(f'http://localhost:{os.environ.get(\"ECM_PORT\", \"6100\")}/metrics', timeout=5).read().decode())" \
   | grep '^ecm_client_errors_total'
 ```
 
@@ -80,7 +80,7 @@ Each line carries `kind`, `release`, `route`, and a scrubbed `msg`. Group by `ro
 **4. Check the dropped counter.**
 
 ```bash
-docker exec ecm-ecm-1 python3 -c "import urllib.request; print(urllib.request.urlopen('http://localhost:8000/metrics', timeout=5).read().decode())" \
+docker exec ecm-ecm-1 python3 -c "import os, urllib.request; print(urllib.request.urlopen(f'http://localhost:{os.environ.get(\"ECM_PORT\", \"6100\")}/metrics', timeout=5).read().decode())" \
   | grep '^ecm_client_errors_dropped_total'
 ```
 
@@ -163,13 +163,13 @@ bug is still there for users.
 
 ```bash
 # Read current settings.
-curl -s -H "Authorization: Bearer $TOKEN" http://localhost:8000/api/settings \
+curl -s -H "Authorization: Bearer $TOKEN" http://localhost:${ECM_PORT:-6100}/api/settings \
   | jq '.telemetry_client_errors_enabled'
 
 # Flip off.
 curl -s -X POST -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
-  http://localhost:8000/api/settings \
+  http://localhost:${ECM_PORT:-6100}/api/settings \
   -d '{"telemetry_client_errors_enabled": false}'
 ```
 

@@ -125,9 +125,10 @@ No alert fired. No journal entry surfaced the disease. The signal was "absence o
 3. **Confirm the Prometheus value matches the database truth:**
    ```bash
    docker exec ecm-ecm-1 python3 -c "
-   import urllib.error, urllib.request
+   import os, urllib.error, urllib.request
+   port = os.environ.get('ECM_PORT', '6100')
    try:
-       response = urllib.request.urlopen('http://localhost:8000/metrics', timeout=5)
+       response = urllib.request.urlopen(f'http://localhost:{port}/metrics', timeout=5)
    except urllib.error.HTTPError as error:
        response = error   # non-2xx still carries a body; urlopen would raise instead
    print(response.read().decode())
@@ -161,9 +162,10 @@ bd-qxi02 closes the detection gap with `ecm_task_schedule_next_run_null_count` +
 ```bash
 # 1. Confirm the gauge is now 0.
 docker exec ecm-ecm-1 python3 -c "
-import urllib.error, urllib.request
+import os, urllib.error, urllib.request
+port = os.environ.get('ECM_PORT', '6100')
 try:
-    response = urllib.request.urlopen('http://localhost:8000/metrics', timeout=5)
+    response = urllib.request.urlopen(f'http://localhost:{port}/metrics', timeout=5)
 except urllib.error.HTTPError as error:
     response = error   # non-2xx still carries a body; urlopen would raise instead
 print(response.read().decode())
