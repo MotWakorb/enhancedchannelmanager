@@ -1,0 +1,23 @@
+HTTP/2.0 200 OK
+Content-Type: application/json; charset=utf-8
+Date: Sun, 13 Dec 2026 05:16:55 GMT
+X-Github-Request-Id: DC60:129E55:3918142:9F62FB9:6B1E2A47
+X-Ratelimit-Limit: 5000
+X-Ratelimit-Remaining: 4919
+X-Ratelimit-Reset: 1797139440
+X-Ratelimit-Resource: core
+X-Ratelimit-Used: 81
+
+{
+  "id": 49066702114,
+  "name": "Docs — Build & Deploy to Pages",
+  "head_branch": "dev",
+  "head_sha": "854f5629d391ac24801f5a4a4b2502c85500fdf8",
+  "event": "push",
+  "status": "completed",
+  "conclusion": "success",
+  "run_attempt": 1,
+  "html_url": "https://github.com/MotWakorb/enhancedchannelmanager/actions/runs/49066702114",
+  "created_at": "2026-12-13T04:27:43Z",
+  "updated_at": "2026-12-13T04:28:40Z"
+}
