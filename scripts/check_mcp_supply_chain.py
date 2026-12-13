@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Fail closed when MCP publication supply-chain controls drift."""
+"""Fail closed when MCP publication supply-chain controls drift.
+
+Also guards the ECM image's freshness control (bead wf6dq.24): its
+runtime-base `apk upgrade` layer must run fresh on every CI build.
+"""
 
 from __future__ import annotations
 
@@ -10,6 +14,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from generate_sbom import (
     SbomError,
+    _docker_stages,
     parse_dockerfile_images,
     validate_native_runtime_docker_contract,
 )
@@ -56,6 +61,14 @@ ATTESTATION_MCP_NEEDS = (
     "build-mcp-amd64",
     "build-mcp-arm64",
 )
+
+# Bead wf6dq.24: a value unique to each run attempt. github.sha alone would
+# repeat on a rerun of the same commit and reuse that commit's layer.
+ECM_UPGRADE_NONCE = "ECM_ALPINE_UPGRADE_NONCE"
+ECM_UPGRADE_NONCE_BUILD_ARG = (
+    ECM_UPGRADE_NONCE + "=${{ github.run_id }}-${{ github.run_attempt }}"
+)
+ECM_UPGRADE_STAGE = "runtime-base"
 
 _FULL_SHA = re.compile(r"^[0-9a-f]{40}$")
 _JOB_HEADER = re.compile(r"^  [A-Za-z0-9_-]+:[ \t]*$")
@@ -181,6 +194,125 @@ def _unreviewed_image_build_jobs(jobs: dict[str, list[str]]) -> list[str]:
     return unreviewed
 
 
+def _job_lines(workflow: str, job: str) -> list[str] | None:
+    """The job's non-comment lines, or None when the job is absent."""
+    lines = workflow.split("\n")
+    try:
+        start = lines.index(f"  {job}:") + 1
+    except ValueError:
+        return None
+    end = next(
+        (i for i in range(start, len(lines)) if _JOB_HEADER.match(lines[i])),
+        len(lines),
+    )
+    return [line for line in lines[start:end] if not line.lstrip().startswith("#")]
+
+
+def _sole_build_push_settings(job_lines: list[str]) -> list[str] | None:
+    """The `with:` lines of the job's only build-push step, else None."""
+    build_steps = [
+        i
+        for i, line in enumerate(job_lines)
+        if re.match(r"^      (- |  )uses: docker/build-push-action@", line)
+    ]
+    if len(build_steps) != 1:
+        return None
+    step_start = build_steps[0]
+    while not _STEP_START.match(job_lines[step_start]):
+        step_start -= 1
+        if step_start < 0:
+            return None
+    step_end = next(
+        (
+            i
+            for i in range(step_start + 1, len(job_lines))
+            if _STEP_START.match(job_lines[i])
+        ),
+        len(job_lines),
+    )
+    step = job_lines[step_start:step_end]
+    if "        with:" not in step:
+        return None
+    settings = step[step.index("        with:") + 1 :]
+    return settings[
+        : next(
+            (i for i, line in enumerate(settings) if not line.startswith("          ")),
+            len(settings),
+        )
+    ]
+
+
+def _ecm_build_refreshes_upgrade(workflow: str, job: str) -> bool:
+    """Bead wf6dq.24: every ECM build runs the runtime-base upgrade fresh.
+
+    Require exactly one build-push step whose `build-args: |` block carries
+    the literal per-run-attempt nonce line, the nonce name nowhere else in
+    the job (a later duplicate build-arg wins), and no other image build
+    command in any step. Comment lines are ignored; any other shape fails
+    closed.
+    """
+    job_lines = _job_lines(workflow, job)
+    if job_lines is None:
+        return False
+    if any(_IMAGE_BUILD_COMMAND.search(line) for line in job_lines):
+        return False
+    if sum(ECM_UPGRADE_NONCE in line for line in job_lines) != 1:
+        return False
+    settings = _sole_build_push_settings(job_lines)
+    if settings is None or "          build-args: |" not in settings:
+        return False
+    block = settings[settings.index("          build-args: |") + 1 :]
+    block = block[
+        : next(
+            (i for i, line in enumerate(block) if not line.startswith("            ")),
+            len(block),
+        )
+    ]
+    return "            " + ECM_UPGRADE_NONCE_BUILD_ARG in block
+
+
+def _runtime_base_reads_upgrade_nonce(dockerfile: str) -> bool:
+    """Bead wf6dq.24: the upgrade RUN's cache key includes the nonce.
+
+    The runtime-base stage must declare exactly `ARG ECM_ALPINE_UPGRADE_NONCE`
+    (no default) before every RUN that runs `apk upgrade`, and each such RUN
+    must read the value.
+    """
+    try:
+        stages = _docker_stages(dockerfile, "Dockerfile")
+    except SbomError:
+        return False
+    declaring = [
+        stage
+        for stage in stages
+        if any(
+            kind == "ARG" and args.split("=", 1)[0] == ECM_UPGRADE_NONCE
+            for kind, args, _line in stage["instructions"]
+        )
+    ]
+    if [stage["alias"] for stage in declaring] != [ECM_UPGRADE_STAGE]:
+        return False
+    instructions = [(kind, args) for kind, args, _line in declaring[0]["instructions"]]
+    declarations = [
+        index
+        for index, (kind, args) in enumerate(instructions)
+        if kind == "ARG" and args.split("=", 1)[0] == ECM_UPGRADE_NONCE
+    ]
+    if len(declarations) != 1 or instructions[declarations[0]][1] != ECM_UPGRADE_NONCE:
+        return False
+    declared_at = declarations[0]
+    upgrades = [
+        index
+        for index, (kind, args) in enumerate(instructions)
+        if kind == "RUN" and "apk upgrade" in args
+    ]
+    return bool(upgrades) and all(
+        index > declared_at
+        and re.search(r"\$\{?" + ECM_UPGRADE_NONCE + r"\b", instructions[index][1])
+        for index in upgrades
+    )
+
+
 def _mcp_build_is_uncached(workflow: str, job: str) -> bool:
     """Bead wf6dq.23: the MCP image build must not reuse BuildKit layer cache.
 
@@ -193,53 +325,17 @@ def _mcp_build_is_uncached(workflow: str, job: str) -> bool:
     build command (buildx, bake, docker build, buildctl and the like) in any
     of its steps. Comment lines are ignored; any other shape fails closed.
     """
-    lines = workflow.split("\n")
-    try:
-        start = lines.index(f"  {job}:") + 1
-    except ValueError:
+    job_lines = _job_lines(workflow, job)
+    if job_lines is None:
         return False
-    end = next(
-        (i for i in range(start, len(lines)) if _JOB_HEADER.match(lines[i])),
-        len(lines),
-    )
-    job_lines = [line for line in lines[start:end] if not line.lstrip().startswith("#")]
     if any("cache-from" in line or "cache-to" in line for line in job_lines):
         return False
     if any(_IMAGE_BUILD_COMMAND.search(line) for line in job_lines):
         return False
     if sum(line.strip().startswith("no-cache:") for line in job_lines) != 1:
         return False
-    build_steps = [
-        i
-        for i, line in enumerate(job_lines)
-        if re.match(r"^      (- |  )uses: docker/build-push-action@", line)
-    ]
-    if len(build_steps) != 1:
-        return False
-    step_start = build_steps[0]
-    while not _STEP_START.match(job_lines[step_start]):
-        step_start -= 1
-        if step_start < 0:
-            return False
-    step_end = next(
-        (
-            i
-            for i in range(step_start + 1, len(job_lines))
-            if _STEP_START.match(job_lines[i])
-        ),
-        len(job_lines),
-    )
-    step = job_lines[step_start:step_end]
-    if "        with:" not in step:
-        return False
-    settings = step[step.index("        with:") + 1 :]
-    settings = settings[
-        : next(
-            (i for i, line in enumerate(settings) if not line.startswith("          ")),
-            len(settings),
-        )
-    ]
-    return "          no-cache: true" in settings
+    settings = _sole_build_push_settings(job_lines)
+    return settings is not None and "          no-cache: true" in settings
 
 
 def check_repository(root: Path) -> list[str]:
@@ -322,6 +418,20 @@ def check_repository(root: Path) -> list[str]:
                 "'apk upgrade' layer skips Alpine security fixes; require "
                 "'no-cache: true' on its one build-push step and no cache-from/cache-to"
             )
+    for job in ECM_BUILD_JOBS:
+        if not _ecm_build_refreshes_upgrade(build, job):
+            failures.append(
+                f"ECM image job {job} must run the runtime-base apk upgrade fresh: "
+                "a cached 'apk upgrade' layer skips Alpine security fixes; require "
+                f"'{ECM_UPGRADE_NONCE_BUILD_ARG}' once in the build-args of its one "
+                "build-push step and no other image build command"
+            )
+    if not _runtime_base_reads_upgrade_nonce(dockerfile):
+        failures.append(
+            f"Dockerfile {ECM_UPGRADE_STAGE} must declare ARG {ECM_UPGRADE_NONCE} "
+            "(no default) before its apk upgrade RUN and read it there, so each "
+            "CI build's per-run nonce runs the upgrade fresh"
+        )
     for job in ("trivy-scan-mcp-amd64:", "trivy-scan-mcp-arm64:"):
         if job not in build:
             failures.append(f"MCP image scan job missing: {job[:-1]}")
