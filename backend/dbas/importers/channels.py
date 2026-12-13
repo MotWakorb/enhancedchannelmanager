@@ -108,7 +108,12 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass, field
 
-from dbas.archive_keys import ARCHIVE_EPG_TVG_ID_KEY, as_int
+from dbas.archive_keys import (
+    ARCHIVE_EPG_SOURCE_NAME_KEY,
+    ARCHIVE_EPG_SOURCE_TYPE_KEY,
+    ARCHIVE_EPG_TVG_ID_KEY,
+    as_int,
+)
 from dbas.custom_stream_fallback import _FallbackState, synthesize_custom_streams
 from dbas.restore_contracts import (
     EntityType,
@@ -179,9 +184,11 @@ _DERIVED_ECHO_PREFIX = "effective_"
 # ``profile_memberships`` is stripped defensively in case a GET ever echoes it;
 # no producer supplies it and it is not consumed. Memberships use profile rows.
 # ARCHIVE_EPG_TVG_ID_KEY is the EPG link's natural key that the backup producer
-# resolves off the source's guide row (bead …-dfkbn); it is ARCHIVE metadata
-# consumed by the post-create reattach pass (dbas/channel_reattach.py), not a
-# Dispatcharr channel field, so it is stripped here rather than sent upstream.
+# resolves off the source's guide row (bead …-dfkbn), and the two
+# ARCHIVE_EPG_SOURCE_* keys name that row's EPG source. They are ARCHIVE
+# metadata consumed by the post-create reattach pass (dbas/channel_reattach.py),
+# not Dispatcharr channel fields, so they are stripped here rather than sent
+# upstream.
 # Other read-only/derived fields a GET echoes back are dropped defensively.
 _NON_CREATE_KEYS = frozenset(
     {
@@ -191,6 +198,8 @@ _NON_CREATE_KEYS = frozenset(
         "stream_count",
         "stats",
         ARCHIVE_EPG_TVG_ID_KEY,
+        ARCHIVE_EPG_SOURCE_NAME_KEY,
+        ARCHIVE_EPG_SOURCE_TYPE_KEY,
     }
 )
 

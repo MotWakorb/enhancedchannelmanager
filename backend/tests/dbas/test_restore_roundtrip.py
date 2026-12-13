@@ -920,6 +920,7 @@ async def _build_artifact_with_source_logos(
     source_epg_data=None,
     epg_data_error=None,
     client_out=None,
+    source_epg_sources=None,
 ):
     """Build a real artifact whose SOURCE Dispatcharr logos are ``source_logos``.
 
@@ -932,6 +933,8 @@ async def _build_artifact_with_source_logos(
     ``epg_data_error`` makes that fetch raise, exercising the fail-soft path.
     ``client_out`` is an out-list the SOURCE client mock is appended to, so a
     caller can assert on the upstream calls the producer actually made.
+    ``source_epg_sources`` is the SOURCE instance's EPG source list, which the
+    producer reads to name the source each linked guide row belongs to.
     """
     config_dir = tmp_path
     journal = config_dir / "journal.db"
@@ -945,7 +948,7 @@ async def _build_artifact_with_source_logos(
 
     client = MagicMock()
     client.get_m3u_accounts = AsyncMock(return_value=[])
-    client.get_epg_sources = AsyncMock(return_value=[])
+    client.get_epg_sources = AsyncMock(return_value=list(source_epg_sources or []))
     client.get_channel_groups = AsyncMock(return_value=[])
     client.get_channel_profiles = AsyncMock(return_value=[])
     client.get_stream_profiles = AsyncMock(return_value=[])

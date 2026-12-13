@@ -155,15 +155,27 @@ def _norm_name(value) -> str | None:
     return trimmed or None
 
 
-def _identity_key(source: dict) -> tuple[str | None, str | None]:
+def epg_source_identity(source: dict) -> tuple[str | None, str | None]:
     """The stable identity for an EPG source: (source_type, normalized name).
 
     ``source_type`` is compared verbatim (a small enum: xmltv /
     schedules_direct / dummy); the name is normalized case-insensitively and
     trimmed. Neither field is a credential, so this key is safe to build, compare,
-    and (for the name) log.
+    and (for the name) log. The channel EPG relink
+    (``dbas/channel_reattach.py``) finds a channel's guide source on the
+    destination with this same key, so the two always agree on which source is
+    which.
+
+    Args:
+        source: An EPG source row, archived or live.
+
+    Returns:
+        ``(source_type, normalized name)``; the name is ``None`` when blank.
     """
     return (source.get("source_type"), _norm_name(source.get("name")))
+
+
+_identity_key = epg_source_identity
 
 
 def _existing_by_identity(existing_sources: list[dict]) -> dict[tuple, dict]:

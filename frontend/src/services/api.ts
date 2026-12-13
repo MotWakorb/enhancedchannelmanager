@@ -4845,6 +4845,10 @@ export interface RestoreReport {
   entities_blocked_by_dependency?: number;
   /** Which channels restored with no EPG link, and the tvg_id that missed. */
   epg_link_miss_details?: EpgLinkMissDetail[];
+  /** Channels moved from a guide entry in the wrong EPG source to their own. */
+  epg_links_corrected?: number;
+  /** Which channels were moved, and between which EPG sources. */
+  epg_link_correction_details?: EpgLinkCorrectionDetail[];
   /**
    * Channel/profile memberships corrected back to the ARCHIVED selection (bead
    * dfkbn). Dispatcharr enables every new channel in every profile, so a profile
@@ -5032,6 +5036,18 @@ export interface EpgLinkMissDetail {
   channel_id?: number | null;
   name: string;
   tvg_id?: string;
+  /** EPG source the channel used on the source instance; empty when unrecorded. */
+  epg_source?: string;
+  /** Why the link could not be made, in operator terms. */
+  reason?: string;
+}
+
+/** One channel moved off a guide entry in the wrong EPG source, named by source. */
+export interface EpgLinkCorrectionDetail {
+  channel_id?: number | null;
+  name: string;
+  from_epg_source: string;
+  to_epg_source: string;
 }
 
 /**

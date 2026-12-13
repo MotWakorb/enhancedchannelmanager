@@ -71,6 +71,7 @@ _MIRRORS: dict[str, str] = {
     "StreamReattachDetail": "StreamReattachDetail",
     "StreamUrlRedactionDetail": "StreamUrlRedactionDetail",
     "EpgLinkMissDetail": "EpgLinkMissDetail",
+    "EpgLinkCorrectionDetail": "EpgLinkCorrectionDetail",
     "ProfileMembershipDriftDetail": "ProfileMembershipDriftDetail",
     "ChannelGroupDriftDetail": "ChannelGroupDriftDetail",
     "ProviderGroupSelectionDetail": "ProviderGroupSelectionDetail",

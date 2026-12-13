@@ -596,11 +596,13 @@ async def _gather_live_channels() -> list[dict]:
             channel["streams"] = []
 
     # Convert the source-instance EPG row id into the portable row identity
-    # before the channel importer deliberately discards that unsafe FK. A
-    # ceiling hit is unresolved for live sync: partial provenance is not proof.
+    # (its tvg_id plus the name and type of its EPG source) before the channel
+    # importer deliberately discards that unsafe FK. A ceiling hit, or a row
+    # whose source cannot be named, is unresolved for live sync: partial
+    # provenance is not proof.
     try:
         await backup_mod._resolve_epg_link_natural_keys(
-            client, channels, allow_truncated=False
+            client, channels, allow_truncated=False, require_epg_source=True
         )
     except Exception as exc:  # noqa: BLE001 - optional identity enrichment
         logger.warning(
