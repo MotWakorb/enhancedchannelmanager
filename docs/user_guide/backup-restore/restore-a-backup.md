@@ -20,7 +20,7 @@
 
 1. Go to **Settings → Backup & Restore**.
 2. Find the **Restore DBAS Backup** card.
-3. Click **Upload artifact** and select your `.zip` backup file.
+3. Click **Restore from artifact...**. In the **Restore DBAS Backup** dialog, drag your `.zip` backup file onto the drop zone, or click it to browse. From the keyboard, focus starts on the drop zone: press Enter or Space to open the file picker. Tab stays inside the dialog, and Escape closes it and returns you to the button that opened it.
 
 If the artifact is encrypted, ECM detects this automatically (by reading the file's 8-byte magic header) and shows a passphrase prompt. Enter the passphrase before proceeding.
 

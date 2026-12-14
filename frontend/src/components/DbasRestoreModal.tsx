@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useId, useRef } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { ModalOverlay } from './ModalOverlay';
 import { RestoreProgress } from './RestoreProgress';
 import { RestoreCompleteSummary } from './RestoreCompleteSummary';
@@ -7,6 +7,7 @@ import { TypeToConfirmDialog } from './TypeToConfirmDialog';
 import { ChannelReattachModeField } from './ChannelReattachModeField';
 import { useRestoreProgress } from '../hooks/useRestoreProgress';
 import { useNavigateAwayGuard } from '../hooks/useNavigateAwayGuard';
+import { useOwnedDialog } from '../hooks/useOwnedDialog';
 import * as api from '../services/api';
 import { isTerminalExecutionStatus } from '../utils/taskExecutionStatus';
 import { canApplyRestorePreview } from '../utils/restorePreview';
@@ -54,7 +55,10 @@ async function detectEncrypted(file: File): Promise<boolean> {
 }
 
 export function DbasRestoreModal({ onClose }: { onClose: () => void }) {
-  const titleId = useId();
+  // Focus lands on the drop zone, the only thing to do on the upload step;
+  // Tab stays inside the dialog and focus returns to the opener on close.
+  const dropZoneRef = useRef<HTMLDivElement>(null);
+  const { titleId, containerRef } = useOwnedDialog(true, dropZoneRef);
   const [step, setStep] = useState<Step>('upload');
   const [file, setFile] = useState<File | null>(null);
   const [isEncrypted, setIsEncrypted] = useState(false);
@@ -130,6 +134,14 @@ export function DbasRestoreModal({ onClose }: { onClose: () => void }) {
     };
     input.click();
   }, [handleFile]);
+
+  // The drop zone is a div so it can take drag events; Enter and Space give it
+  // the same activation as a native button so keyboard users can choose a file.
+  const handleDropZoneKeyDown = useCallback((e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (e.key !== 'Enter' && e.key !== ' ') return;
+    e.preventDefault();
+    handlePickFile();
+  }, [handlePickFile]);
 
   const start = useCallback(async (apply: boolean) => {
     if (!file) return;
@@ -258,7 +270,7 @@ export function DbasRestoreModal({ onClose }: { onClose: () => void }) {
       aria-modal="true"
       aria-labelledby={titleId}
     >
-      <div className="modal-container modal-md backup-restore-modal-container">
+      <div ref={containerRef} className="modal-container modal-md backup-restore-modal-container">
         <div className="modal-header">
           <h3 id={titleId} className="modal-title">Restore DBAS Backup</h3>
           {canClose && (
@@ -270,32 +282,40 @@ export function DbasRestoreModal({ onClose }: { onClose: () => void }) {
 
         <div className="modal-body">
           {error && (
-            <div className="modal-error-banner">
-              <span className="material-icons">error</span>
+            <div className="modal-error-banner" role="alert">
+              <span className="material-icons" aria-hidden="true">error</span>
               {error}
             </div>
           )}
 
           {step === 'upload' && (
             <div
+              ref={dropZoneRef}
               className={`brm-dropzone ${isDragging ? 'is-dragging' : ''}`}
+              role="button"
+              tabIndex={0}
+              aria-label="Choose a backup artifact (.zip, encrypted or plain)"
+              aria-describedby={`${titleId}-dropzone-hint`}
               onDrop={handleDrop}
               onDragOver={(e) => { e.preventDefault(); setIsDragging(true); }}
               onDragLeave={() => setIsDragging(false)}
               onClick={handlePickFile}
+              onKeyDown={handleDropZoneKeyDown}
             >
-              <span className="material-icons brm-dropzone-icon">upload_file</span>
+              <span className="material-icons brm-dropzone-icon" aria-hidden="true">upload_file</span>
               <p className="brm-dropzone-text">
                 Drag &amp; drop a backup artifact here, or click to browse
               </p>
-              <p className="brm-dropzone-hint">.zip artifact (encrypted or plain)</p>
+              <p id={`${titleId}-dropzone-hint`} className="brm-dropzone-hint">
+                .zip artifact (encrypted or plain). Press Enter or Space to browse.
+              </p>
             </div>
           )}
 
           {step === 'configure' && file && (
             <>
               <div className="brm-file-info">
-                <span className="material-icons">{isEncrypted ? 'lock' : 'folder_zip'}</span>
+                <span className="material-icons" aria-hidden="true">{isEncrypted ? 'lock' : 'folder_zip'}</span>
                 <div>
                   <div className="brm-file-name">{file.name}</div>
                   <div className="brm-file-meta">
@@ -318,16 +338,16 @@ export function DbasRestoreModal({ onClose }: { onClose: () => void }) {
                 </div>
               )}
 
-              <div className="dbr-mode">
+              <div className="dbr-mode" role="radiogroup" aria-label="Restore mode">
                 <label className={`dbr-mode-option ${!applyMode ? 'is-active' : ''}`}>
-                  <input type="radio" checked={!applyMode} onChange={() => setApplyMode(false)} />
+                  <input type="radio" name="dbr-mode" checked={!applyMode} onChange={() => setApplyMode(false)} />
                   <span>
                     <strong>Preview (dry run)</strong>
                     <span className="dbr-mode-hint">See what would change. Makes no changes.</span>
                   </span>
                 </label>
                 <label className={`dbr-mode-option ${applyMode ? 'is-active' : ''}`}>
-                  <input type="radio" checked={applyMode} onChange={() => setApplyMode(true)} />
+                  <input type="radio" name="dbr-mode" checked={applyMode} onChange={() => setApplyMode(true)} />
                   <span>
                     <strong>Apply</strong>
                     <span className="dbr-mode-hint">Write the restore to Dispatcharr &amp; ECM.</span>
@@ -344,7 +364,7 @@ export function DbasRestoreModal({ onClose }: { onClose: () => void }) {
 
               {applyMode && (
                 <div className="restore-warning">
-                  <span className="material-icons">warning</span>
+                  <span className="material-icons" aria-hidden="true">warning</span>
                   <span>Applying a restore changes live configuration. Run a preview first if unsure.</span>
                 </div>
               )}
