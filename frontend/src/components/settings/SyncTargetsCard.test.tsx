@@ -831,4 +831,21 @@ describe('SyncTargetsCard', () => {
       /leave .*blank to keep the stored credentials/i,
     );
   });
+
+  it('keeps icon names out of the target action buttons', async () => {
+    (api.runTask as Mock).mockResolvedValue({ success: true, message: 'preview ok' });
+    await renderCard([TARGET]);
+    await waitFor(() => expect(screen.getByText('Living Room B')).toBeInTheDocument());
+
+    expect(screen.getByRole('button', { name: 'Enabled' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Add sync target' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Sync now (preview)' }));
+    await waitFor(() => expect(api.runTask).toHaveBeenCalledTimes(1));
+
+    expect(await screen.findByRole('button', { name: 'Apply' })).toBe(
+      screen.getByTestId('sync-target-apply-7'),
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Add sync target' }));
+    expect(screen.getByRole('button', { name: 'Create target' })).toBeInTheDocument();
+  });
 });

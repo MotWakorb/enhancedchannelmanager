@@ -356,7 +356,7 @@ export function BackupRestoreSection({ isAdmin }: Props) {
             onClick={handleExportYaml}
             disabled={selectedExportSections.size === 0}
           >
-            <span className="material-icons">download</span>
+            <span className="material-icons" aria-hidden="true">download</span>
             Export YAML
             {!allExportSelected && selectedExportSections.size > 0 && (
               <span className="export-count-badge">
@@ -378,7 +378,7 @@ export function BackupRestoreSection({ isAdmin }: Props) {
           Each section is restored independently — you can pick just what you need.
         </p>
         <button className="btn-primary" onClick={() => setShowRestoreModal(true)}>
-          <span className="material-icons">upload_file</span>
+          <span className="material-icons" aria-hidden="true">upload_file</span>
           Restore from YAML...
         </button>
       </div>
@@ -432,7 +432,7 @@ export function BackupRestoreSection({ isAdmin }: Props) {
                       <button
                         className="btn-secondary saved-backup-btn"
                         onClick={() => setRestoringLegacySaved(backup.filename)}
-                        aria-label="Restore as legacy full backup"
+                        aria-label={`Restore as legacy full backup ${backup.filename}`}
                         title="Restore as legacy full backup (pre-v0.18.0 format)"
                       >
                         <span className="material-icons" aria-hidden="true">settings_backup_restore</span>
@@ -440,7 +440,7 @@ export function BackupRestoreSection({ isAdmin }: Props) {
                       <button
                         className="btn-secondary saved-backup-btn"
                         onClick={() => setDbasSavedTarget(backup.filename)}
-                        aria-label="Restore as DBAS backup"
+                        aria-label={`Restore as DBAS backup ${backup.filename}`}
                         title="Restore as DBAS backup (v0.18.0+ format, dry-run first)"
                       >
                         <span className="material-icons" aria-hidden="true">restore</span>
@@ -460,7 +460,7 @@ export function BackupRestoreSection({ isAdmin }: Props) {
                     className="btn-secondary saved-backup-btn saved-backup-delete"
                     onClick={() => setDeleteTarget(backup.filename)}
                     disabled={deletingFile === backup.filename}
-                    aria-label={deletingFile === backup.filename ? 'Deleting backup…' : 'Delete backup'}
+                    aria-label={`${deletingFile === backup.filename ? 'Deleting backup…' : 'Delete backup'} ${backup.filename}`}
                     title={deletingFile === backup.filename ? 'Deleting backup…' : 'Delete backup'}
                   >
                     <span className="material-icons" aria-hidden="true">
@@ -534,7 +534,7 @@ export function BackupRestoreSection({ isAdmin }: Props) {
           </div>
         ) : (
           <button className="btn-primary backup-download-btn" onClick={handleDownloadBackup}>
-            <span className="material-icons">download</span>
+            <span className="material-icons" aria-hidden="true">download</span>
             Download Full Backup
           </button>
         )}

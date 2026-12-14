@@ -1055,7 +1055,7 @@ for (const theme of ['dark', 'light', 'high-contrast']) {
           '/api/tasks/dbas_restore': task, '/api/tasks/dbas_restore/history': { history: [{ id: 1, status: 'completed', details: { restore_report: report } }] },
         });
         if (consumer === 'saved') {
-          await page.getByRole('button', { name: 'Restore as DBAS backup', exact: true }).click();
+          await page.getByRole('button', { name: 'Restore as DBAS backup synthetic.zip', exact: true }).click();
         } else {
           await page.getByRole('button', { name: /Restore from artifact/ }).click();
           const chooser = page.waitForEvent('filechooser');

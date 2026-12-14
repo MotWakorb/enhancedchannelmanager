@@ -72,7 +72,7 @@ for (const flow of ['uploaded', 'saved']) {
       await page.locator('[data-tab="settings"]').click()
       await page.locator('.settings-nav-item').filter({ hasText: 'Backup & Restore' }).click()
       async function open() {
-        if (flow === 'saved') await page.getByRole('button', { name: 'Restore as DBAS backup', exact: true }).click()
+        if (flow === 'saved') await page.getByRole('button', { name: `Restore as DBAS backup ${filename}`, exact: true }).click()
         else {
           await page.getByRole('button', { name: 'Restore from artifact...', exact: false }).click()
           const chooser = page.waitForEvent('filechooser')

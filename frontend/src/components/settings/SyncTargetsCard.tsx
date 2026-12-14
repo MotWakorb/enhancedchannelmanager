@@ -620,7 +620,7 @@ export function SyncTargetsCard() {
                     data-testid={`sync-target-toggle-${target.id}`}
                     onClick={() => handleToggleEnabled(target)}
                   >
-                    <span className="material-icons">
+                    <span className="material-icons" aria-hidden="true">
                       {target.enabled ? 'toggle_on' : 'toggle_off'}
                     </span>
                     {target.enabled ? 'Enabled' : 'Disabled'}
@@ -653,7 +653,7 @@ export function SyncTargetsCard() {
                     data-testid={`sync-target-preview-${target.id}`}
                     onClick={() => handlePreview(target)}
                   >
-                    <span className="material-icons">{busy ? 'hourglass_empty' : 'visibility'}</span>
+                    <span className="material-icons" aria-hidden="true">{busy ? 'hourglass_empty' : 'visibility'}</span>
                     Sync now (preview)
                   </button>
 
@@ -666,7 +666,7 @@ export function SyncTargetsCard() {
                       data-testid={`sync-target-apply-${target.id}`}
                       onClick={() => setApplyingTarget(target)}
                     >
-                      <span className="material-icons">publish</span>
+                      <span className="material-icons" aria-hidden="true">publish</span>
                       Apply
                     </button>
                   )}
@@ -838,7 +838,7 @@ export function SyncTargetsCard() {
               }
               onClick={handleSave}
             >
-              <span className="material-icons">
+              <span className="material-icons" aria-hidden="true">
                 {saving ? 'hourglass_empty' : editing ? 'save' : 'add'}
               </span>
               {editing ? 'Save changes' : 'Create target'}
@@ -858,7 +858,7 @@ export function SyncTargetsCard() {
             setFormOpen(true);
           }}
         >
-          <span className="material-icons">add</span>
+          <span className="material-icons" aria-hidden="true">add</span>
           Add sync target
         </button>
       )}
