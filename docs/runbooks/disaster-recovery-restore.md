@@ -96,7 +96,7 @@ against, so you cannot prove it is unchanged since it was written. Instead:
   `Done testing`. A truncated or non-ZIP file instead stops with a `BadZipFile` error.
 - Use the DBAS restore's own checks in Phase 2 and Phase 3. The restore task validates the
   artifact's manifest, schema version and member integrity before it decodes or writes
-  anything, and Preview (the default) is a dry run that writes nothing. This is a check at
+  anything, and **Run preview** (the default) is a dry run that writes nothing. This is a check at
   restore time, not a substitute for a stored hash.
 
 ### Step 3: Check ECM is running and can reach Dispatcharr
@@ -158,7 +158,7 @@ docker exec ecm-ecm-1 python -c "import os,urllib.request,json; \
 print(json.load(urllib.request.urlopen('http://localhost:%s/api/health' % os.environ.get('ECM_PORT','6100'))))"
 ```
 
-Compare that version against the `app_version` the artifact's manifest reports. **Restore only with the build that produced the artifact or a newer one.**
+Compare that version against the `app_version` in the artifact's `manifest.json`. The restore screens do not display it, so for a plain artifact read it from the ZIP, or from your records of which build took the backup. **Restore only with the build that produced the artifact or a newer one.**
 
 `schema_version` did not move when full redaction shipped, so the version gate will **not** stop you from restoring a new artifact with an older ECM. That combination has three known problems, all of which arrive behind an apparently successful restore:
 
@@ -179,16 +179,21 @@ None is retroactively fixable. If you are rolling ECM back, roll back to an arti
 If the Dispatcharr instance still has any configuration (even partial), snapshot it first:
 
 Use the UI: **Settings → Backup & Restore → Configuration Backup → Create
-Configuration Backup**. Or, from the Docker host, against ECM's published port
-(`ECM_PORT`, default `6100`):
+Configuration Backup**. This runs the DBAS backup task, and the new `.zip`
+appears in **Saved Backups** when it finishes. Or, from the Docker host, run the
+same task through ECM's published port (`ECM_PORT`, default `6100`):
 
 ```bash
 # NOT EXECUTED during the last exercise: this writes a new artifact.
-# Trigger a manual backup via the API. YOUR_TOKEN is an ECM administrator's
-# session token — a signed-in human. The MCP API key is refused here (403).
-curl -s -X POST http://localhost:6100/api/backup/save \
+# Runs the DBAS backup task (dbas_backup), the same task the button runs.
+# YOUR_TOKEN is an ECM administrator's session token — a signed-in human.
+# The MCP API key is refused here (403).
+curl -s -X POST http://localhost:6100/api/tasks/dbas_backup/run \
   -H "Authorization: Bearer YOUR_TOKEN"
 ```
+
+Do not use `POST /api/backup/save` for this. It writes the older full-backup ZIP,
+not a DBAS artifact, and the DBAS restore below is the wrong tool for it.
 
 !!! danger "If this backup fails with a scrub error, that is the control working"
     ECM removes its accounts, credentials, telemetry and history from the artifact's copy of
@@ -215,29 +220,46 @@ curl -s -X POST http://localhost:6100/api/backup/save \
     replace that state anyway, and a failed snapshot must not stall the recovery. Record that you
     have no pre-restore backup before you continue.
 
-**1.2 Open the Restore DBAS Backup modal.**
+**1.2 Choose how to open the restore.**
 
-Go to **Settings → Backup & Restore → Restore DBAS Backup** in the ECM UI.
+Go to **Settings → Backup & Restore**. There are two entry points, and both run the same restore task with the same checks:
 
-### Phase 2: Upload and validate (2 minutes)
+- **The artifact is in Saved Backups** (the usual case when ECM's own `/config/backups/` survived). Find the `.zip` in the **Saved Backups** list and click its **Restore as DBAS backup** action (the restore icon; the tooltip reads "Restore as DBAS backup (v0.18.0+ format, dry-run first)"). The **Restore Saved DBAS Backup** dialog opens against that file, with no download or upload. Do not click the neighbouring **Restore as legacy full backup** action: that is for backups made before v0.18.0.
+- **The artifact is a file you hold elsewhere** (an off-host copy or a cloud download). In the **Restore DBAS Backup** card, click **Restore from artifact...**. The **Restore DBAS Backup** dialog opens.
 
-**2.1** Upload the backup `.zip` artifact. If it is encrypted, enter the passphrase when prompted.
+### Phase 2: Select and validate (2 minutes)
 
-ECM validates:
+**2.1** Provide the artifact.
+
+- From **Restore from artifact...**: drag and drop the `.zip` onto the dialog, or click it to browse. If the file is encrypted, ECM detects that on its own, marks it "Encrypted artifact — passphrase required", and shows a **Passphrase** field. Enter the passphrase used when the backup was created.
+- From **Restore as DBAS backup**: the file is already chosen. If it is encrypted, tick **This backup is encrypted** and enter the **Passphrase**.
+
+The restore task validates the artifact when you run the preview in Phase 3, before anything is decoded or written:
+
 - Decompression-bomb check (header scan only, nothing decompressed).
 - `manifest.json` presence and integrity.
 - `schema_version` compatibility (artifact must not be newer than this ECM build).
 - Per-member SHA-256 verification.
 
-If validation fails, stop and use an older backup.
+If validation fails, stop and use an older backup. A failure is shown as an error in the dialog, or as a "Preview not run: pre-flight refused this backup" banner that lists the reasons. Nothing is changed in either case. ECM does not display the artifact's `schema_version` or `app_version`; see Diagnosis Step 5 for the version check.
 
-**2.2** Note the reported `schema_version` and `app_version` from the manifest display.
+**2.2** Answer **Channels that already exist here**. This question appears in both dialogs, and it only matters for channels in the backup that already exist on this instance. It does not affect channels the restore creates. Choose one:
+
+- **Keep their current guide data, logos, and grouping** (the default, and recommended).
+- **Replace their guide data, logos, and grouping with the backup's.** Any guide link or logo set on those channels by hand is lost, channels move into the groups the backup puts them in, and undo cannot bring it back.
+
+On a rebuild onto an empty instance every channel is created, so the two options do the same thing. Leave the default. The preview in Phase 3 reports what the restore would do to channels that already exist before you commit.
 
 ### Phase 3: Dry-run preview (3 minutes)
 
-**3.1** Click **Preview** (default mode, no changes are written).
+**3.1** Run the preview. It is a dry run and writes nothing.
 
-**3.2** Review the per-category counts:
+- In **Restore Saved DBAS Backup**, click **Run preview**. This dialog only offers a preview first.
+- In **Restore DBAS Backup**, leave **Preview (dry run)** selected (the default; the other choice is **Apply**) and click **Run preview**.
+
+The dialog shows "Stage N of 13" with the current stage name while it runs. The thirteen stages are: Pre-flight validation, M3U accounts, EPG sources, Channel groups, Channel profiles, Stream profiles, User agents, Users, Channels, Streams, Logos, Applying deferred settings, Finalizing.
+
+**3.2** Review the per-category counts. Each category shows **Will create**, **Will update**, **Will skip** and **Failed**. The restore carries every category the artifact contains: the dialog has no way to select or deselect categories. The report can list up to 16 categories: M3U accounts, EPG sources, Channel groups, Channel profiles, Stream profiles, Channels, Streams, User agents, Server groups, DVR rules, Upcoming recordings, Dispatcharr settings, ECM settings, Alert methods, Users, Logos. Only categories present in the artifact appear.
 
 | Category | Expected count | What to check |
 |-|-|-|
@@ -245,46 +267,54 @@ If validation fails, stop and use an older backup.
 | Channel groups | Matches source instance | |
 | Channels | Matches source instance | |
 | Logos | Any non-zero count | As of `0.18.1-0024`, logos uploaded through ECM's own Logo Manager have their image bytes archived in the backup and restore intact, and a logo failure is a non-fatal restore category: it is counted and named in the report instead of aborting the whole restore. Logos referenced by a remote http(s) URL are unaffected either way and always round-tripped from their URL. **On builds before `0.18.1-0024`,** a logo uploaded through ECM's own Logo Manager was never archived, and the resulting miss aborted and rolled back the entire restore. On builds before `0.18.1-0032`, the preview also can't be trusted for this category specifically: it may report logo failures that don't occur on apply, or miss the one that will (`enhancedchannelmanager-dgnms`). |
-| Users | 0 (not selected by default) | Enable explicitly if needed |
+| Users | Matches the Dispatcharr accounts in the source instance, if the artifact carries any | Restored accounts are made unusable on purpose; see 6.4a. |
 
-**3.3** If counts look wrong: verify you uploaded the correct artifact. Do not apply if the category counts are significantly lower than expected.
+**3.3** If counts look wrong: verify you opened the correct artifact. Do not apply if the category counts are significantly lower than expected.
 
-**3.4** Check for pre-flight problems in the report notes. Common ones:
-- `unresolved_fk_reference`: the backup's channels reference groups/profiles not in the archive. Ensure channel groups are in the restore selection.
-- `duplicate_unique_name`: duplicate names in one category. Contact support. This should not occur in an ECM-produced artifact.
+**3.4** Read the preview for these signals before you apply.
+
+- **Credential re-entry alert.** If the backup was taken without credentials (the default), an alert reads "N accounts will need credentials re-entered after this restore" and lists each account with the fields to re-enter. Expect this on any standard artifact. It is your to-do list for Phase 6.
+- **Skip reasons.** Expand a category's **Will skip reasons** to see why items are skipped. The labels include "Already exists (identical)", "Already exists (matched by name)", "Excluded by operator", "Current admin preserved", "Unsupported in this version", "Dependency unresolved" and "Scheduled time has passed". A skip is not a failure; "Dependency unresolved" is the one to read, because something the item needs is missing.
+- **Failed reasons.** Expand **Failed reasons** on any category with a non-zero Failed count. The labels include "Validation error", "Dependency unresolved", "Upstream API error", "Upstream timeout" and "Conflict". Resolve these before you apply.
+- **Channels that cannot play.** On a standard artifact the preview names the channels that will have no playable stream until a provider refresh (see 6.3).
+- **Pre-flight refusal or unreadable destination.** "Preview not run: pre-flight refused this backup" or "Preview incomplete: the destination could not be read safely" means nothing was checked and **Apply these changes** is withheld. Fix the cause (usually Dispatcharr connectivity, Diagnosis Step 3), then use **Back to options** and run the preview again.
 
 ### Phase 4: Apply (15–30 minutes depending on logo count)
 
-**4.1** Click **Apply these changes**.
+**4.1** Click **Apply these changes** on the preview result. (In **Restore DBAS Backup** you can instead pick **Apply** before running and click **Apply restore…**, but run the preview first.) To change the Keep/Replace choice, click **Back to options** first and run the preview again.
 
-**4.2** Confirm the dialog.
+**4.2** An **Apply DBAS Restore** confirmation opens: "This overwrites current ECM/Dispatcharr configuration with the contents of" the file name, and "This cannot be undone." Type the backup's exact file name, then click **Apply restore**.
 
-**4.3** Monitor live progress. The restore runs in the fixed order:
+**4.3** Monitor live progress. The dialog shows "Stage N of 13" with a per-stage item count and a percentage. Do not navigate away while it runs. The stages run in this fixed order:
 
-1. M3U accounts (with deferred auto-sync)
-2. EPG sources
-3. Channel groups
-4. Channel profiles
-5. Stream profiles
-6. User agents
-7. Users (if selected)
-8. Channels (with 4-tier stream matching)
-9. Logos
-10. Deferred auto-sync settings (applied last)
+1. Pre-flight validation
+2. M3U accounts
+3. EPG sources
+4. Channel groups
+5. Channel profiles
+6. Stream profiles
+7. User agents
+8. Users
+9. Channels
+10. Streams
+11. Logos
+12. Applying deferred settings
+13. Finalizing
 
-**4.4** Wait for the restore-complete report.
+**4.4** Wait for the "Restore complete" banner and the per-category report.
 
 ### Phase 5: Interpret the result
 
-| Outcome | Action |
+| Outcome (banner) | Action |
 |-|-|
-| **Success** | Go to Phase 6: verification. |
-| **Restore failed: state rolled back** | The rollback ran cleanly. Instance is at pre-restore state. Diagnose the failure reason in the report notes and retry. See Phase 5a. |
-| **Restore failed: rollback incomplete** | **Critical: stop.** See Phase 5b. |
+| **Restore complete** | Go to Phase 6: verification. |
+| **Restore complete — some items could not be restored** | Everything else was restored and nothing was rolled back. Expand each category's **Failed reasons**, decide whether the missing items matter, then go to Phase 6. |
+| **Restore failed — your configuration was rolled back** | The rollback ran cleanly. Instance is at pre-restore state. Diagnose the failure in the category's **Failed reasons** and retry. See Phase 5a. |
+| **Restore failed — state could NOT be fully rolled back** | **Critical: stop.** See Phase 5b. |
 
 **Phase 5a: Rolled-back failure:**
 
-Read the notes section. Common causes:
+Expand **Failed reasons** on the failed categories and read the label and item name. Common causes:
 - Dispatcharr returned an API error for a specific entity. Check Dispatcharr logs: `docker logs dispatcharr 2>&1 | tail -100`.
 - Network timeout. Confirm ECM-to-Dispatcharr connectivity by re-running the
   Step 3 readiness command and reading its `"dispatcharr"` check. Expect a
@@ -297,13 +327,13 @@ Read the notes section. Common causes:
   writes to.
 - Name conflict on the destination. If the destination has existing entities with conflicting names, the restore skips or fails them. Consider wiping the destination first if this is a fresh install.
 
-After resolving the cause, re-attempt from Phase 3.
+After resolving the cause, re-attempt from Phase 3. If the failure is "Dependency unresolved" on Dispatcharr settings, the backup carries a settings key this Dispatcharr version does not have, and retrying against the same destination fails the same way. Restore against a Dispatcharr version that has that key, or use an older backup.
 
 **Phase 5b: Rollback incomplete (instance in partial state):**
 
-The restore created some entities and could not roll them back. The report lists the entity IDs.
+The restore created some entities and could not roll them back. The report's **Manual cleanup required** panel lists them.
 
-Get the residue list from the restore report (displayed in the UI), then delete
+Get the residue list from that panel, then delete
 each listed entity via the Dispatcharr UI or API.
 
 **First, mint a Dispatcharr token.** `DISPATCHARR_TOKEN` is not something ECM
@@ -438,8 +468,9 @@ recovery required re-running the whole restore after the refresh.
 
 **6.4** Run an EPG refresh if guide data is absent.
 
-**6.4a Restored Dispatcharr accounts are deliberately unusable.** If you
-selected the Dispatcharr users category, every account it created:
+**6.4a Restored Dispatcharr accounts are deliberately unusable.** Every
+Dispatcharr account the restore created (the Users category is always carried
+when the artifact has one):
 
 - has a **fresh random password that ECM generates and discards**. No password
   or hash ever crosses from the archive: Dispatcharr's API never exposes one.
@@ -453,7 +484,7 @@ selected the Dispatcharr users category, every account it created:
   deleted, disabled, or demoted. It is identified by the credential you
   authenticated with, not by a name in the archive.
 
-Read the restore report's skip reasons before assuming an account was restored.
+Expand the Users category's skip reasons ("Already exists (identical)", "Current admin preserved") before assuming an account was restored.
 This policy is enforced in `backend/dbas/importers/users.py` and pinned by
 `backend/tests/dbas/test_users_importer.py`.
 
@@ -490,7 +521,7 @@ If the restore repeatedly fails or if the rollback-incomplete state cannot be re
 
 1. Preserve the restore-complete report (screenshot or copy the text).
 2. Note the restore ID from the ledger filename: `ls /config/dbas/restore_ledger_*.json`.
-3. File an incident bead with: artifact name, schema_version, failure notes, and the entity residue list.
+3. File an incident bead with: artifact name, schema_version, the failed reasons, and the entity residue list.
 
 ---
 
