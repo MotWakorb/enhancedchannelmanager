@@ -165,8 +165,13 @@ The restore-complete screen reports one of three outcomes:
 If you want to restore a backup that is already stored locally (not re-uploading from your workstation):
 
 1. Go to **Settings → Backup & Restore → Saved Backups**.
-2. Find the backup file you want.
-3. Click **Restore this backup** (or use the `restore_dbas_backup_saved` MCP tool with the filename).
+2. Find the `.zip` backup you want.
+3. Click the **Restore as DBAS backup** action on its row (the restore icon; its tooltip reads "v0.18.0+ format, dry-run first"). The **Restore Saved DBAS Backup** dialog opens against the saved file. The row's other restore icon, **Restore as legacy full backup**, is the pre-v0.18.0 full restore, not this flow.
+4. If the backup is encrypted, tick **This backup is encrypted** and enter its passphrase.
+5. Click **Run preview**. This is a dry run: nothing is written yet. Review the report.
+6. Click **Apply these changes**. The **Apply DBAS Restore** confirmation asks you to type the backup's file name; type it and click **Apply restore**.
+
+You can also use the `restore_dbas_backup_saved` MCP tool with the filename.
 
 This is the same restore flow as uploading. It runs through the same validation, dry-run, and apply pipeline. The saved file is not deleted by a restore.
 
