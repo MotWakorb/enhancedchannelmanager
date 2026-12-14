@@ -108,7 +108,7 @@ def test_real_recorded_application_map_retains_date_and_container_adaptations(
     manifest = verifier.load_manifest(
         ROOT / "docker/alpine-native/application-source.json"
     )
-    assert len(manifest["files"]) == 1219
+    assert len(manifest["files"]) == 1224
     assert (
         manifest["baseline_application_commit"]
         == "06cc4bf5a1b9eb1f6ef29f617513d237cda2f531"
@@ -505,10 +505,107 @@ M3U_REQUEST_VALIDATION_NAMES_CHANGED_FILES = frozenset(
 )
 
 
+SECURITY_CONFIRMATIONS_AND_SIDECAR_SCOPE_CHANGED_FILES = frozenset(
+    {
+        *VERSION_TOUCHPOINTS,
+        "backend/auth/dependencies.py",
+        "backend/auth/mcp_capabilities.py",
+        "backend/auth/routes.py",
+        "backend/routers/settings.py",
+        "frontend/src/a11y/modalOverlayManifest.ts",
+        "frontend/src/a11y/modalOverlaySemantics.a11y.test.ts",
+        "frontend/src/components/DbasRestoreModal.tsx",
+        "frontend/src/components/DbasRestoreSavedModal.tsx",
+        "frontend/src/components/settings/AuthSettingsSection.test.tsx",
+        "frontend/src/components/settings/AuthSettingsSection.tsx",
+        "frontend/src/components/settings/BackupRestoreSection.test.tsx",
+        "frontend/src/components/settings/BackupRestoreSection.tsx",
+        "frontend/src/components/settings/CloudTargetsCard.backupPrompt.test.tsx",
+        "frontend/src/components/settings/CloudTargetsCard.tsx",
+        "frontend/src/components/settings/ConfigurationBackupCard.tsx",
+        "frontend/src/components/settings/MCPSettingsSection.test.tsx",
+        "frontend/src/components/settings/MCPSettingsSection.tsx",
+        "frontend/src/components/settings/SyncTargetsCard.css",
+        "frontend/src/components/settings/SyncTargetsCard.test.tsx",
+        "frontend/src/components/settings/SyncTargetsCard.tsx",
+        "frontend/src/components/settings/TLSSettingsSection.tsx",
+        "frontend/src/components/settings/UserManagementSection.tsx",
+        "frontend/src/cssAudits/modalResponsiveBreakpoints.audit.test.ts",
+        "frontend/src/devHarness/dialogCatalog.ts",
+        "frontend/src/devHarness/dialogRenderers.tsx",
+        "frontend/src/services/api.test.ts",
+        "frontend/src/services/api.ts",
+        "frontend/src/types/index.ts",
+    }
+)
+SECURITY_CONFIRMATIONS_AND_SIDECAR_SCOPE_ADDED_FILES = frozenset(
+    {
+        "backend/auth/confirmations.py",
+        "frontend/src/components/DbasRestoreModal.keyboard.test.tsx",
+        "frontend/src/components/settings/TLSSettingsSection.deleteCertificate.test.tsx",
+        "frontend/src/components/settings/UserManagementSection.test.tsx",
+        "frontend/src/constants/typedConfirmations.ts",
+    }
+)
+
+
+def _before_security_confirmations_and_sidecar_scope(manifest):
+    key = "security_confirmations_and_sidecar_scope"
+    update = manifest[key]
+    assert update["base_commit"] == "65c1fb8bc68f87cacb6c1f67f9f005cf8130af77"
+    assert update["beads"] == [
+        "enhancedchannelmanager-04c0u.12.1",
+        "enhancedchannelmanager-04c0u.15",
+        "enhancedchannelmanager-04c0u.12.2",
+        "enhancedchannelmanager-04c0u.12.3",
+        "enhancedchannelmanager-04c0u.12.4",
+        "enhancedchannelmanager-04c0u.12",
+    ]
+    assert update["version"] == "0.18.2-0220"
+    assert update["previous_manifest_sha256"] == (
+        "6a47a10b16708464acf752679036ee19276a187a5fb4b65d5b6e7e05d9092580"
+    )
+    assert set(update["added_files"]) == SECURITY_CONFIRMATIONS_AND_SIDECAR_SCOPE_ADDED_FILES
+    assert set(update["changed_files"]) == (
+        SECURITY_CONFIRMATIONS_AND_SIDECAR_SCOPE_CHANGED_FILES
+    )
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        if row["path"] in update["added_files"]:
+            continue
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1219
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_security_confirmations_and_sidecar_scope_preserves_exact_prior_manifest(
+    verifier,
+):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_security_confirmations_and_sidecar_scope(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert (
+        result["security_confirmations_and_sidecar_scope"]
+        == manifest["security_confirmations_and_sidecar_scope"]
+    )
+
+
 VERIFY_SAVED_BACKUP_DOCS_CHANGED_FILES = frozenset({*VERSION_TOUCHPOINTS})
 
 
 def _before_verify_saved_backup_docs(manifest):
+    manifest = _before_security_confirmations_and_sidecar_scope(manifest)
     key = "verify_saved_backup_docs_update"
     update = manifest[key]
     assert update["base_commit"] == "a9a72ac6ce2f4c705a22e708ad04ea9ef19356dc"
