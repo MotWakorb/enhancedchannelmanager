@@ -451,8 +451,10 @@ export function BackupRestoreSection({ isAdmin }: Props) {
                     href={api.getSavedBackupDownloadUrl(backup.filename)}
                     className="btn-secondary saved-backup-btn"
                     download
+                    aria-label={`Download ${backup.filename}`}
+                    title="Download"
                   >
-                    <span className="material-icons">download</span>
+                    <span className="material-icons" aria-hidden="true">download</span>
                   </a>
                   <button
                     className="btn-secondary saved-backup-btn saved-backup-delete"
@@ -558,7 +560,7 @@ export function BackupRestoreSection({ isAdmin }: Props) {
           run), then apply. Encrypted artifacts prompt for the passphrase.
         </p>
         <button className="btn-primary" onClick={() => setShowDbasRestoreModal(true)}>
-          <span className="material-icons">upload_file</span>
+          <span className="material-icons" aria-hidden="true">upload_file</span>
           Restore from artifact...
         </button>
       </div>

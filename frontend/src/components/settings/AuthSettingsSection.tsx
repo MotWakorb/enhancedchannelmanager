@@ -10,6 +10,7 @@ import * as api from '../../services/api';
 import type { AuthSettingsPublic, AuthSettingsUpdate } from '../../types';
 import { useNotifications } from '../../contexts/NotificationContext';
 import { TypeToConfirmDialog } from '../TypeToConfirmDialog';
+import { DISABLE_AUTH_CONFIRMATION } from '../../constants/typedConfirmations';
 import {
   SettingsSectionHeader,
   SettingsSectionPlaceholders,
@@ -86,7 +87,11 @@ export function AuthSettingsSection({ isAdmin }: Props) {
     loadSettings();
   }, [isAdmin, notifications]);
 
-  const saveSettings = useCallback(async () => {
+  // `confirm` is passed only by the disable-auth dialog: the server refuses to
+  // turn require_auth off without it (bead enhancedchannelmanager-04c0u.12.1).
+  // It travels with the request and is deliberately kept out of `update`,
+  // which is merged into the persisted snapshot below.
+  const saveSettings = useCallback(async (confirm?: string) => {
     setSaving(true);
 
     const update: AuthSettingsUpdate = {
@@ -98,7 +103,7 @@ export function AuthSettingsSection({ isAdmin }: Props) {
     };
 
     try {
-      await api.updateAuthSettings(update);
+      await api.updateAuthSettings(confirm === undefined ? update : { ...update, confirm });
       // Move the persisted snapshot the confirmation gate reads. Without this
       // the very next save re-prompts for a disable that already happened.
       setSettings((previous) => (previous ? { ...previous, ...update } : previous));
@@ -274,12 +279,12 @@ export function AuthSettingsSection({ isAdmin }: Props) {
               anonymous callers and to the MCP key itself in this mode.
             </>
           }
-          confirmText="DISABLE AUTHENTICATION"
+          confirmText={DISABLE_AUTH_CONFIRMATION}
           confirmLabel="Disable Authentication"
           busy={saving}
           onCancel={() => setConfirmDisableAuth(false)}
           onConfirm={async () => {
-            await saveSettings();
+            await saveSettings(DISABLE_AUTH_CONFIRMATION);
             setConfirmDisableAuth(false);
           }}
         />

@@ -79,6 +79,7 @@ import { DigestGroupPickerModal } from '../components/settings/DigestGroupPicker
 import { AlertMethodModal } from '../components/settings/AlertMethodModal'
 import { CloudTargetEditor } from '../components/settings/CloudTargetEditor'
 import { CloudTargetsCard } from '../components/settings/CloudTargetsCard'
+import { SyncTargetsCard } from '../components/settings/SyncTargetsCard'
 import { LinkedAccountsSection } from '../components/settings/LinkedAccountsSection'
 import { NormalizationEngineSection } from '../components/settings/NormalizationEngineSection'
 import { TagEngineSection } from '../components/settings/TagEngineSection'
@@ -726,6 +727,11 @@ const RENDERERS = {
   'cloud-targets-card-delete': {
     render: () => <CloudTargetsCard />,
     open: [click('', { selector: 'button[aria-label="Delete cloud target"]' })],
+  },
+
+  'sync-targets-card-delete': {
+    render: () => <SyncTargetsCard />,
+    open: [click('', { selector: 'button[aria-label="Delete sync target"]' })],
   },
 
   'dummy-epg-delete-confirm': {

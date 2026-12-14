@@ -112,7 +112,7 @@ export function ConfigurationBackupCard() {
         </div>
       ) : (
         <button className="btn-primary backup-download-btn" onClick={handleCreate}>
-          <span className="material-icons">backup</span>
+          <span className="material-icons" aria-hidden="true">backup</span>
           Create Configuration Backup
         </button>
       )}

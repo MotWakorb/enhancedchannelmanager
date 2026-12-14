@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useId, useRef } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { ModalOverlay } from './ModalOverlay';
 import { RestoreProgress } from './RestoreProgress';
 import { RestoreCompleteSummary } from './RestoreCompleteSummary';
@@ -7,6 +7,7 @@ import { TypeToConfirmDialog } from './TypeToConfirmDialog';
 import { ChannelReattachModeField } from './ChannelReattachModeField';
 import { useRestoreProgress } from '../hooks/useRestoreProgress';
 import { useNavigateAwayGuard } from '../hooks/useNavigateAwayGuard';
+import { useOwnedDialog } from '../hooks/useOwnedDialog';
 import * as api from '../services/api';
 import { isTerminalExecutionStatus } from '../utils/taskExecutionStatus';
 import { canApplyRestorePreview } from '../utils/restorePreview';
@@ -40,7 +41,9 @@ export function DbasRestoreSavedModal({
   filename: string;
   onClose: () => void;
 }) {
-  const titleId = useId();
+  // Focus moves into the dialog on open, Tab stays inside it, and focus
+  // returns to the row action that opened it on close.
+  const { titleId, containerRef } = useOwnedDialog();
   const [step, setStep] = useState<Step>('configure');
   const [isEncrypted, setIsEncrypted] = useState(false);
   const [passphrase, setPassphrase] = useState('');
@@ -200,7 +203,7 @@ export function DbasRestoreSavedModal({
       aria-modal="true"
       aria-labelledby={titleId}
     >
-      <div className="modal-container modal-md backup-restore-modal-container">
+      <div ref={containerRef} className="modal-container modal-md backup-restore-modal-container">
         <div className="modal-header">
           <h3 id={titleId} className="modal-title">Restore Saved DBAS Backup</h3>
           {canClose && (
@@ -212,8 +215,8 @@ export function DbasRestoreSavedModal({
 
         <div className="modal-body">
           {error && (
-            <div className="modal-error-banner">
-              <span className="material-icons">error</span>
+            <div className="modal-error-banner" role="alert">
+              <span className="material-icons" aria-hidden="true">error</span>
               {error}
             </div>
           )}
@@ -221,7 +224,7 @@ export function DbasRestoreSavedModal({
           {step === 'configure' && (
             <>
               <div className="brm-file-info">
-                <span className="material-icons">folder_zip</span>
+                <span className="material-icons" aria-hidden="true">folder_zip</span>
                 <div>
                   <div className="brm-file-name">{filename}</div>
                   <div className="brm-file-meta">Saved backup artifact</div>

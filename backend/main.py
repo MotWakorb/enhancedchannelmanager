@@ -165,7 +165,7 @@ handle authentication automatically when accessed through the web UI.
 Login endpoints are rate-limited to 5 requests per minute per IP address.
     """,
 
-    version="0.18.2-0219",
+    version="0.18.2-0220",
     openapi_tags=tags_metadata,
     docs_url="/api/docs",
     redoc_url="/api/redoc",
@@ -601,7 +601,14 @@ AUTH_EXEMPT_PATHS = {
     "/api/auth/reset-password",
     "/api/auth/providers",
     "/api/auth/dispatcharr/login",
-    "/api/auth/admin/settings",
+    # NOTE: /api/auth/admin/settings was listed here from the middleware's
+    # introduction until bead enhancedchannelmanager-04c0u.15. Its route
+    # dependency (auth.routes.require_admin) always demanded a token, so the
+    # exemption granted no human caller anything, but it did skip the MCP
+    # capability check below, which let the sidecar credential read the auth
+    # settings and turn require_auth off. ``get_current_user`` now refuses the
+    # sidecar on human-only routes as well, for requests this middleware does
+    # not classify.
     # NOTE: /api/backup/restore-initial was listed here until bead
     # enhancedchannelmanager-lf29s. It rewrites journal.db wholesale — the
     # users table, admin password hashes included — and carried no auth
@@ -641,11 +648,12 @@ def _is_auth_exempt_request(method: str, path: str) -> bool:
 
 from auth.settings import get_auth_settings
 from auth.dependencies import (
+    AUTH_MIDDLEWARE_EXEMPT_SCOPE_KEY,
     get_token_from_request,
     decode_token_safe,
     token_matches_user_auth_epoch,
 )
-from auth.mcp_capabilities import is_mcp_route_allowed
+from auth.mcp_capabilities import MCP_HUMAN_ONLY_DENIAL_DETAIL, is_mcp_route_allowed
 from auth.mcp_service import load_mcp_service_credentials, verify_mcp_service_claim
 from models import User
 
@@ -708,7 +716,11 @@ async def auth_middleware(request: Request, call_next):
         # Skip auth when it's not required or setup isn't complete
         if auth_settings.require_auth and auth_settings.setup_complete:
             # Classify the same decoded path the router receives.
-            if not _is_auth_exempt_request(request.method, path):
+            if _is_auth_exempt_request(request.method, path):
+                # The MCP capability check below is skipped for an exempt
+                # path; get_current_user applies the human-only list instead.
+                request.scope[AUTH_MIDDLEWARE_EXEMPT_SCOPE_KEY] = True
+            else:
                 token = presented_token
                 # Allow MCP API key as alternative to JWT. Constant-time compare
                 # to avoid a timing oracle on the static key (bd-1wq7z.24 (a));
@@ -749,12 +761,7 @@ async def auth_middleware(request: Request, call_next):
                         )
                         return JSONResponse(
                             status_code=403,
-                            content={
-                                "detail": (
-                                    "The MCP service principal is not authorized "
-                                    "for this operation; a human operator admin is required"
-                                )
-                            },
+                            content={"detail": MCP_HUMAN_ONLY_DENIAL_DETAIL},
                         )
                     try:
                         await verify_mcp_service_claim(request, credentials)

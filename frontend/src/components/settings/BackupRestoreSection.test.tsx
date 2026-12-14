@@ -710,6 +710,16 @@ describe('BackupRestoreSection', () => {
       expect(screen.queryByLabelText(/type/i)).not.toBeInTheDocument();
     });
 
+    it('keeps icon ligature text out of the restore opener and names the download by file', async () => {
+      vi.mocked(api.listSavedBackups).mockResolvedValue([savedZip]);
+
+      render(<BackupRestoreSection isAdmin={true} />);
+      await waitFor(() => screen.getByLabelText('Restore as DBAS backup'));
+
+      expect(screen.getByRole('button', { name: 'Restore from artifact...' })).toBeInTheDocument();
+      expect(screen.getByRole('link', { name: `Download ${savedZip.filename}` })).toBeInTheDocument();
+    });
+
     it('opens the DBAS-saved restore modal with the clicked filename', async () => {
       vi.mocked(api.listSavedBackups).mockResolvedValue([savedZip]);
 

@@ -1623,6 +1623,9 @@ export interface AuthSettingsUpdate {
   // Dispatcharr
   dispatcharr_enabled?: boolean;
   dispatcharr_auto_create_users?: boolean;
+  // Typed confirmation, required by the server only when this update turns
+  // require_auth from true to false (bead enhancedchannelmanager-04c0u.12.1).
+  confirm?: string;
 }
 
 // =============================================================================

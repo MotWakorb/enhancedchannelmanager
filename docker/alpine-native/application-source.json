@@ -578,14 +578,20 @@
     },
     {
       "executable": false,
+      "path": "backend/auth/confirmations.py",
+      "sha256": "f70ba1d2fc9d51e3f6d69f0a04c9eb866e64ba95667a75ffe7ee58dd7fa1c9dd",
+      "type": "file"
+    },
+    {
+      "executable": false,
       "path": "backend/auth/dependencies.py",
-      "sha256": "ffdd16aa507fdfa2960313213880d6eaca2071d3071aa96f70c7bfa4f029d5d0",
+      "sha256": "9a676682c402a62b4c7c8076925e64f7ac8e406881a4074515c9f44532e5a761",
       "type": "file"
     },
     {
       "executable": false,
       "path": "backend/auth/mcp_capabilities.py",
-      "sha256": "11d299f870fc67e94728bc6f7394eab8cb770bdfeadba351eeaf3033b24154bd",
+      "sha256": "09ee0ed7b0649bb2d1d302cfec4440e57825d8e96853356b61a079bda8428023",
       "type": "file"
     },
     {
@@ -615,7 +621,7 @@
     {
       "executable": false,
       "path": "backend/auth/routes.py",
-      "sha256": "8cea8ca8fe554817afbabaa77fcca583c8c422a3ef0ae036ce44e2f16633250b",
+      "sha256": "bc0711af3b0c3a49fa6393e745904957dd8bde3ef38eac3d1e968729eb1efc62",
       "type": "file"
     },
     {
@@ -1104,7 +1110,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "c10af2651cda1ff263fa63e35a117065cd930576c40572ebd48768cfe63233b6",
+      "sha256": "8f0ffbf122f30a50138acb089bc165557802c61a873f0382ec9163b2e0031ddd",
       "type": "file"
     },
     {
@@ -1272,7 +1278,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "112f5ec53c41324068a50c6d62f9505068dafa1c2ae92b9a45b2ec54f39fbc9e",
+      "sha256": "ed00e2f12ad751b6a5a8449ec6e6fce0832779dc4c42eab58d84f4ffe22c6bb5",
       "type": "file"
     },
     {
@@ -1404,7 +1410,7 @@
     {
       "executable": false,
       "path": "backend/routers/settings.py",
-      "sha256": "da7e10ae14219c292bf600365d4b338c7ca9ead3efdbd607d92c272ad5bbb54b",
+      "sha256": "69e74f05cb0888a0f548814541b6e87a4df81e5ceccb6ce50aa759a1f245ddde",
       "type": "file"
     },
     {
@@ -1992,7 +1998,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "09446c882b8e6b4af90a4f2f8dc8c99272c67188c57f2a3e32c7db8a366f6067",
+      "sha256": "feb30dd0d5982f3e83dc86b4aca6446716664664c0a388c4417797842ece8ef6",
       "type": "file"
     },
     {
@@ -2124,13 +2130,13 @@
     {
       "executable": false,
       "path": "frontend/src/a11y/modalOverlayManifest.ts",
-      "sha256": "142968520a26516f8edd6a0353572c6b1a04fcfea1be9653ac6644973e6f5126",
+      "sha256": "be5b59fef1b4c21b64f7a2182a7480e554ddfc0a4d7727c2cecfd375ee173f1b",
       "type": "file"
     },
     {
       "executable": false,
       "path": "frontend/src/a11y/modalOverlaySemantics.a11y.test.ts",
-      "sha256": "8ca023179d232b02606d458f607cd779f128630dc1b77b796e17ba66b60bdcf3",
+      "sha256": "1b402a66ae7f2cebbeee68e2714049785fd37d09e879ef407856f8d704965544",
       "type": "file"
     },
     {
@@ -2507,6 +2513,12 @@
     },
     {
       "executable": false,
+      "path": "frontend/src/components/DbasRestoreModal.keyboard.test.tsx",
+      "sha256": "6ff978c9249fe631b433460073c7ce5f3c32bc5d4ae4d1ecd3654fd945895702",
+      "type": "file"
+    },
+    {
+      "executable": false,
       "path": "frontend/src/components/DbasRestoreModal.test.tsx",
       "sha256": "9316840940ecc0ae04baac664096925d91db321e11aa0c6b0a1b9f905fd42a4e",
       "type": "file"
@@ -2514,7 +2526,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/DbasRestoreModal.tsx",
-      "sha256": "8c69026230aa4dbf736f6ca740d2e2c6aa37f401dbe5d3b602b646185fb1bc19",
+      "sha256": "72a930a36db01f5b421b550437ccd571927c86921149dd16f882eb1552ff5662",
       "type": "file"
     },
     {
@@ -2532,7 +2544,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/DbasRestoreSavedModal.tsx",
-      "sha256": "97c329336cd69ac374b2e1b057959878fa1a41a874b4db19579440d3ffc38c8a",
+      "sha256": "1714ad3d954c05ec8ffe1cc18ffd35ab87631998277b3dda060be50edae85768",
       "type": "file"
     },
     {
@@ -4494,13 +4506,13 @@
     {
       "executable": false,
       "path": "frontend/src/components/settings/AuthSettingsSection.test.tsx",
-      "sha256": "7a24bb398af983c7bf0c9386c35ec063fb8cafe488f223d8926d3d261bca3999",
+      "sha256": "57b62cb87437b9c144c8e8e666d09f6c6e52325bc141fa75a31376ef37731d71",
       "type": "file"
     },
     {
       "executable": false,
       "path": "frontend/src/components/settings/AuthSettingsSection.tsx",
-      "sha256": "2e550f16ae6ea09ac24374650bac509192e8226670dd9ff9926618608f4b5211",
+      "sha256": "c1f1945217d20431c7fa84b98e9120e67ace9930fbc3bd1673508b1d7e983fd7",
       "type": "file"
     },
     {
@@ -4518,13 +4530,13 @@
     {
       "executable": false,
       "path": "frontend/src/components/settings/BackupRestoreSection.test.tsx",
-      "sha256": "878e793a5bda67ad57748d730670f8a3d93697435345743cb67b1cb606610e84",
+      "sha256": "b35d5056ea9e22610b8c2459f857ab2ea7a4d0cf4aeffe250067370240651533",
       "type": "file"
     },
     {
       "executable": false,
       "path": "frontend/src/components/settings/BackupRestoreSection.tsx",
-      "sha256": "7288f5f92042834fa1554257a4267f2d4bc4e8c44c77454ea358ecb3278093d4",
+      "sha256": "b4c5d4dbed30c7a93588ebff6097e8bbd6f15a5b6977dd5d860219e7271b25a8",
       "type": "file"
     },
     {
@@ -4578,7 +4590,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/settings/CloudTargetsCard.backupPrompt.test.tsx",
-      "sha256": "17593fa2abb98ff37fe78156a7aed7d3a2cd92369105b67e0a618727c0e88f6b",
+      "sha256": "092b24a5e348bda9c4ab33f17bf9ed2a7ac606f249f18a7c60b2db6c41faa55e",
       "type": "file"
     },
     {
@@ -4590,7 +4602,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/settings/CloudTargetsCard.tsx",
-      "sha256": "13b3a96ceed95de30b39808a9fa50c5ecc6a980698618f9d4aeaacee52ea3c99",
+      "sha256": "28b2fbe17517e5ff55ac4fd006531534637e5c4aa79201b84ef729eef9425953",
       "type": "file"
     },
     {
@@ -4602,7 +4614,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/settings/ConfigurationBackupCard.tsx",
-      "sha256": "32cb1dcde4d609a4c532d684fd03dc22a8e70169f726c6ff89ae8f75e17fb1ea",
+      "sha256": "fdc798558bee731cb12917be7550841f44138afc38c4acd62e868ea2f9a7e702",
       "type": "file"
     },
     {
@@ -4704,13 +4716,13 @@
     {
       "executable": false,
       "path": "frontend/src/components/settings/MCPSettingsSection.test.tsx",
-      "sha256": "27150615c7f9bb8836f4308c26d62b1c16d646fc2ccd5ffbb18f8745cb37c2c5",
+      "sha256": "888ffd48c0fbc97924711939d11a06a319710dff1ee3b6fb8f4acddab4898bc6",
       "type": "file"
     },
     {
       "executable": false,
       "path": "frontend/src/components/settings/MCPSettingsSection.tsx",
-      "sha256": "828794da2ac701afefa3bd71a18856830073745f2d599fc52d100a823e3ea24a",
+      "sha256": "95450992dc1355f3b7717e4ae00eb06e471a23e5214fcba4a02cada6115160cf",
       "type": "file"
     },
     {
@@ -4812,25 +4824,31 @@
     {
       "executable": false,
       "path": "frontend/src/components/settings/SyncTargetsCard.css",
-      "sha256": "99981bd42156e497617b52857a45ad8cd6d0522f1c7b63db17e3ec40def042fc",
+      "sha256": "eeebfb38f164f1254898602b259af055081cb8db91bde8f09f593d9a37671346",
       "type": "file"
     },
     {
       "executable": false,
       "path": "frontend/src/components/settings/SyncTargetsCard.test.tsx",
-      "sha256": "83bc057b6c19df5ff081603d41f44fb51c98f196c1ebab0a992a212cf6da7d06",
+      "sha256": "1c375c2b8d424f53521244bb7cbbbfc86761fd37c3ce82ba8db54fcd6930867a",
       "type": "file"
     },
     {
       "executable": false,
       "path": "frontend/src/components/settings/SyncTargetsCard.tsx",
-      "sha256": "440a428b830eede86b8b3e64e56d761e127353244cc0e7ef03059c52f23233e0",
+      "sha256": "ef35ef81fcdf36e7a36cd2b9126af96a8b2eb5df4e0944c3fd49c874d8cc4a6e",
       "type": "file"
     },
     {
       "executable": false,
       "path": "frontend/src/components/settings/TLSSettingsSection.css",
       "sha256": "2e919c512572482738616d1275c3615c936645780009677c6d6090dc98c7fd22",
+      "type": "file"
+    },
+    {
+      "executable": false,
+      "path": "frontend/src/components/settings/TLSSettingsSection.deleteCertificate.test.tsx",
+      "sha256": "a4da767b00a2caeaa4c8ae872897536abf6bb4cdb9355289bb1d1c7afa4f8029",
       "type": "file"
     },
     {
@@ -4842,7 +4860,7 @@
     {
       "executable": false,
       "path": "frontend/src/components/settings/TLSSettingsSection.tsx",
-      "sha256": "13833d204c450a146634a1fa832d5560283b834f57f94ea9a40ede7d65b533e0",
+      "sha256": "e41f8df4c925b23a1f285fa6a1a9eae6b62554a09ae9bec5babb353ef70f5f9d",
       "type": "file"
     },
     {
@@ -4871,8 +4889,14 @@
     },
     {
       "executable": false,
+      "path": "frontend/src/components/settings/UserManagementSection.test.tsx",
+      "sha256": "d9f3a78a79936eb794d809703413fa3c0e576004ee5d1fdc2b86d50ff0c9b909",
+      "type": "file"
+    },
+    {
+      "executable": false,
       "path": "frontend/src/components/settings/UserManagementSection.tsx",
-      "sha256": "cae725d3942303d9eb793906d51a2b649e3a6069e7adbd13b4c3308c74bf852c",
+      "sha256": "830cd46030fabed269f101023d9de949245b2d88b4cbcae2d80ded62204c0730",
       "type": "file"
     },
     {
@@ -5399,6 +5423,12 @@
     },
     {
       "executable": false,
+      "path": "frontend/src/constants/typedConfirmations.ts",
+      "sha256": "0f5d738826454174b118fce01210eb5dba0839bb6492f1490ae8e92a6092d1dc",
+      "type": "file"
+    },
+    {
+      "executable": false,
       "path": "frontend/src/constants/userTimezones.ts",
       "sha256": "9efce4d43e28eee9dd2d2618aa261814a8d7404b5cf2f9dc330421b138b443ad",
       "type": "file"
@@ -5472,7 +5502,7 @@
     {
       "executable": false,
       "path": "frontend/src/cssAudits/modalResponsiveBreakpoints.audit.test.ts",
-      "sha256": "37c586299b9de9a713c2851465731fac8c4651400a5b8511752cbb6d908b0ead",
+      "sha256": "3bb63d6c9f2a78e2ae4505590ef79a859889429e12231b776ab865d01fa31943",
       "type": "file"
     },
     {
@@ -5508,13 +5538,13 @@
     {
       "executable": false,
       "path": "frontend/src/devHarness/dialogCatalog.ts",
-      "sha256": "d66275cf0cdbc64ffdf42868b9a4c01bf0be524a1f65c70d4ed255f705811e35",
+      "sha256": "6e20e8f580fff07e79804bda97ddb8872ad2d96da8e720e112e7fb6b21958859",
       "type": "file"
     },
     {
       "executable": false,
       "path": "frontend/src/devHarness/dialogRenderers.tsx",
-      "sha256": "51d63f7040f24942d37e39177a016a4b048893d153a355ae35a0c1372ceb4ffe",
+      "sha256": "90ba69fedf1622cae7f7b71df541b901f56b79481119e1b8ec233b5eaf4036b2",
       "type": "file"
     },
     {
@@ -5910,13 +5940,13 @@
     {
       "executable": false,
       "path": "frontend/src/services/api.test.ts",
-      "sha256": "a75ace53523dede1cb80f2cfeccad573c8905b73c92d958f9888d89f584b3243",
+      "sha256": "3d33623a7178bb65796b000e7389d71d01e7f36602c5e1b35ea54d0ca5f01e22",
       "type": "file"
     },
     {
       "executable": false,
       "path": "frontend/src/services/api.ts",
-      "sha256": "3d91f365e47f45518b48344d1f4f186abafaf72160ec617d195443661d7b8a5f",
+      "sha256": "b02b8596f4ee0ed2d8be0f09009879f9b376205cc2241c09bd18bea7e9a63eb4",
       "type": "file"
     },
     {
@@ -6144,7 +6174,7 @@
     {
       "executable": false,
       "path": "frontend/src/types/index.ts",
-      "sha256": "407b562b81d3489e6cbf6d1782e331a6cb124b088d03a7eebda35d5e8a54e8ad",
+      "sha256": "d4b8064c9eb2e2f16c6d7b86d6d500462a29e91c50b45b4d1124402d382c1814",
       "type": "file"
     },
     {
@@ -11110,5 +11140,59 @@
     "previous_manifest_sha256": "bc2520068d9a1b0b1cd2f5b2cdc016ac550472302dbe0c82f8468d690f9b65a3",
     "scope": "Documentation only: the Verify a Backup guide and the disaster-recovery runbook now describe checking a saved backup with its own Restore action, and the changelog records it. Documentation and the changelog are not inventoried, so the only inventoried source changes are the version touchpoints (backend/main.py, backend/routers/backup.py, frontend/package.json). No files are added or removed. Changed files are listed explicitly; backend/tests, docs and the changelog are not inventoried.",
     "version": "0.18.2-0219"
+  },
+  "security_confirmations_and_sidecar_scope": {
+    "added_files": [
+      "backend/auth/confirmations.py",
+      "frontend/src/components/DbasRestoreModal.keyboard.test.tsx",
+      "frontend/src/components/settings/TLSSettingsSection.deleteCertificate.test.tsx",
+      "frontend/src/components/settings/UserManagementSection.test.tsx",
+      "frontend/src/constants/typedConfirmations.ts"
+    ],
+    "base_commit": "65c1fb8bc68f87cacb6c1f67f9f005cf8130af77",
+    "beads": [
+      "enhancedchannelmanager-04c0u.12.1",
+      "enhancedchannelmanager-04c0u.15",
+      "enhancedchannelmanager-04c0u.12.2",
+      "enhancedchannelmanager-04c0u.12.3",
+      "enhancedchannelmanager-04c0u.12.4",
+      "enhancedchannelmanager-04c0u.12"
+    ],
+    "changed_files": {
+      "backend/auth/dependencies.py": "ffdd16aa507fdfa2960313213880d6eaca2071d3071aa96f70c7bfa4f029d5d0",
+      "backend/auth/mcp_capabilities.py": "11d299f870fc67e94728bc6f7394eab8cb770bdfeadba351eeaf3033b24154bd",
+      "backend/auth/routes.py": "8cea8ca8fe554817afbabaa77fcca583c8c422a3ef0ae036ce44e2f16633250b",
+      "backend/main.py": "c10af2651cda1ff263fa63e35a117065cd930576c40572ebd48768cfe63233b6",
+      "backend/routers/backup.py": "112f5ec53c41324068a50c6d62f9505068dafa1c2ae92b9a45b2ec54f39fbc9e",
+      "backend/routers/settings.py": "da7e10ae14219c292bf600365d4b338c7ca9ead3efdbd607d92c272ad5bbb54b",
+      "frontend/package.json": "09446c882b8e6b4af90a4f2f8dc8c99272c67188c57f2a3e32c7db8a366f6067",
+      "frontend/src/a11y/modalOverlayManifest.ts": "142968520a26516f8edd6a0353572c6b1a04fcfea1be9653ac6644973e6f5126",
+      "frontend/src/a11y/modalOverlaySemantics.a11y.test.ts": "8ca023179d232b02606d458f607cd779f128630dc1b77b796e17ba66b60bdcf3",
+      "frontend/src/components/DbasRestoreModal.tsx": "8c69026230aa4dbf736f6ca740d2e2c6aa37f401dbe5d3b602b646185fb1bc19",
+      "frontend/src/components/DbasRestoreSavedModal.tsx": "97c329336cd69ac374b2e1b057959878fa1a41a874b4db19579440d3ffc38c8a",
+      "frontend/src/components/settings/AuthSettingsSection.test.tsx": "7a24bb398af983c7bf0c9386c35ec063fb8cafe488f223d8926d3d261bca3999",
+      "frontend/src/components/settings/AuthSettingsSection.tsx": "2e550f16ae6ea09ac24374650bac509192e8226670dd9ff9926618608f4b5211",
+      "frontend/src/components/settings/BackupRestoreSection.test.tsx": "878e793a5bda67ad57748d730670f8a3d93697435345743cb67b1cb606610e84",
+      "frontend/src/components/settings/BackupRestoreSection.tsx": "7288f5f92042834fa1554257a4267f2d4bc4e8c44c77454ea358ecb3278093d4",
+      "frontend/src/components/settings/CloudTargetsCard.backupPrompt.test.tsx": "17593fa2abb98ff37fe78156a7aed7d3a2cd92369105b67e0a618727c0e88f6b",
+      "frontend/src/components/settings/CloudTargetsCard.tsx": "13b3a96ceed95de30b39808a9fa50c5ecc6a980698618f9d4aeaacee52ea3c99",
+      "frontend/src/components/settings/ConfigurationBackupCard.tsx": "32cb1dcde4d609a4c532d684fd03dc22a8e70169f726c6ff89ae8f75e17fb1ea",
+      "frontend/src/components/settings/MCPSettingsSection.test.tsx": "27150615c7f9bb8836f4308c26d62b1c16d646fc2ccd5ffbb18f8745cb37c2c5",
+      "frontend/src/components/settings/MCPSettingsSection.tsx": "828794da2ac701afefa3bd71a18856830073745f2d599fc52d100a823e3ea24a",
+      "frontend/src/components/settings/SyncTargetsCard.css": "99981bd42156e497617b52857a45ad8cd6d0522f1c7b63db17e3ec40def042fc",
+      "frontend/src/components/settings/SyncTargetsCard.test.tsx": "83bc057b6c19df5ff081603d41f44fb51c98f196c1ebab0a992a212cf6da7d06",
+      "frontend/src/components/settings/SyncTargetsCard.tsx": "440a428b830eede86b8b3e64e56d761e127353244cc0e7ef03059c52f23233e0",
+      "frontend/src/components/settings/TLSSettingsSection.tsx": "13833d204c450a146634a1fa832d5560283b834f57f94ea9a40ede7d65b533e0",
+      "frontend/src/components/settings/UserManagementSection.tsx": "cae725d3942303d9eb793906d51a2b649e3a6069e7adbd13b4c3308c74bf852c",
+      "frontend/src/cssAudits/modalResponsiveBreakpoints.audit.test.ts": "37c586299b9de9a713c2851465731fac8c4651400a5b8511752cbb6d908b0ead",
+      "frontend/src/devHarness/dialogCatalog.ts": "d66275cf0cdbc64ffdf42868b9a4c01bf0be524a1f65c70d4ed255f705811e35",
+      "frontend/src/devHarness/dialogRenderers.tsx": "51d63f7040f24942d37e39177a016a4b048893d153a355ae35a0c1372ceb4ffe",
+      "frontend/src/services/api.test.ts": "a75ace53523dede1cb80f2cfeccad573c8905b73c92d958f9888d89f584b3243",
+      "frontend/src/services/api.ts": "3d91f365e47f45518b48344d1f4f186abafaf72160ec617d195443661d7b8a5f",
+      "frontend/src/types/index.ts": "407b562b81d3489e6cbf6d1782e331a6cb124b088d03a7eebda35d5e8a54e8ad"
+    },
+    "previous_manifest_sha256": "6a47a10b16708464acf752679036ee19276a187a5fb4b65d5b6e7e05d9092580",
+    "scope": "The server enforces the typed confirmation for turning authentication off and revoking the MCP API key: PUT /api/auth/admin/settings refuses require_auth going from true to false and DELETE /api/settings/mcp-api-key refuses the revoke unless the body carries the exact phrase (new module backend/auth/confirmations.py; backend/auth/routes.py, backend/routers/settings.py). The MCP server's backend principal is refused on human-only routes whenever the middleware's check did not run (authentication off, first-run setup, or a path the middleware exempts): backend/auth/dependencies.py, backend/auth/mcp_capabilities.py and backend/main.py, which also drops /api/auth/admin/settings from the exempt paths and adds the legacy /api/admin/users routes to the human-only list. The frontend sends the typed phrases, replaces the browser confirm prompt with typed or named confirmations for TLS certificate delete, user delete, sync-target delete and apply, and cloud-target delete (new frontend/src/constants/typedConfirmations.ts), and gives the DBAS restore dialogs keyboard and focus access, with their tests and dev-harness entries. The other changes in this release are documentation (user guide, runbooks, API and auth middleware docs) and the changelog, which are not inventoried. Inventoried source changes are backend/auth/dependencies.py, backend/auth/mcp_capabilities.py, backend/auth/routes.py, backend/main.py, backend/routers/backup.py, backend/routers/settings.py, frontend/package.json, frontend/src/a11y/modalOverlayManifest.ts, frontend/src/a11y/modalOverlaySemantics.a11y.test.ts, frontend/src/components/DbasRestoreModal.tsx, frontend/src/components/DbasRestoreSavedModal.tsx, frontend/src/components/settings/AuthSettingsSection.test.tsx, frontend/src/components/settings/AuthSettingsSection.tsx, frontend/src/components/settings/BackupRestoreSection.test.tsx, frontend/src/components/settings/BackupRestoreSection.tsx, frontend/src/components/settings/CloudTargetsCard.backupPrompt.test.tsx, frontend/src/components/settings/CloudTargetsCard.tsx, frontend/src/components/settings/ConfigurationBackupCard.tsx, frontend/src/components/settings/MCPSettingsSection.test.tsx, frontend/src/components/settings/MCPSettingsSection.tsx, frontend/src/components/settings/SyncTargetsCard.css, frontend/src/components/settings/SyncTargetsCard.test.tsx, frontend/src/components/settings/SyncTargetsCard.tsx, frontend/src/components/settings/TLSSettingsSection.tsx, frontend/src/components/settings/UserManagementSection.tsx, frontend/src/cssAudits/modalResponsiveBreakpoints.audit.test.ts, frontend/src/devHarness/dialogCatalog.ts, frontend/src/devHarness/dialogRenderers.tsx, frontend/src/services/api.test.ts, frontend/src/services/api.ts, frontend/src/types/index.ts (the version touchpoints are backend/main.py, backend/routers/backup.py and frontend/package.json); 5 files are added: backend/auth/confirmations.py, frontend/src/components/DbasRestoreModal.keyboard.test.tsx, frontend/src/components/settings/TLSSettingsSection.deleteCertificate.test.tsx, frontend/src/components/settings/UserManagementSection.test.tsx, frontend/src/constants/typedConfirmations.ts. No files are removed. Changed files are listed explicitly; backend/tests, docs and the changelog are not inventoried.",
+    "version": "0.18.2-0220"
   }
 }

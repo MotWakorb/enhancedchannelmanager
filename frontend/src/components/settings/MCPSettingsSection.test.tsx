@@ -196,7 +196,8 @@ describe('MCPSettingsSection — key lifecycle confirmations (04c0u.12)', () => 
     });
     fireEvent.click(screen.getByRole('button', { name: /^revoke MCP API key$/i }));
 
-    await waitFor(() => expect(api.revokeMCPApiKey).toHaveBeenCalled());
+    // The server refuses an unconfirmed revoke (bead 04c0u.12.1).
+    await waitFor(() => expect(api.revokeMCPApiKey).toHaveBeenCalledWith('REVOKE MCP KEY'));
   });
 
   it('generates the first key without a confirmation — nothing exists to break', async () => {

@@ -1941,3 +1941,37 @@ describe('API Service', () => {
     });
   });
 });
+
+// Server-enforced typed confirmations (bead enhancedchannelmanager-04c0u.12.1).
+// The backend refuses these two calls with 400 unless the body carries
+// `confirm` equal to the phrase the dialog asked the operator to type, so the
+// client has to put it on the wire.
+describe('typed confirmations on the wire (bead 04c0u.12.1)', () => {
+  it('revokeMCPApiKey sends the confirmation in the DELETE body', async () => {
+    let body: unknown;
+    server.use(
+      http.delete('/api/settings/mcp-api-key', async ({ request }) => {
+        body = await request.json();
+        return HttpResponse.json({ status: 'revoked' });
+      }),
+    );
+
+    await api.revokeMCPApiKey('REVOKE MCP KEY');
+
+    expect(body).toEqual({ confirm: 'REVOKE MCP KEY' });
+  });
+
+  it('updateAuthSettings forwards the disable-auth confirmation', async () => {
+    let body: unknown;
+    server.use(
+      http.put('/api/auth/admin/settings', async ({ request }) => {
+        body = await request.json();
+        return HttpResponse.json({ message: 'Settings updated' });
+      }),
+    );
+
+    await api.updateAuthSettings({ require_auth: false, confirm: 'DISABLE AUTHENTICATION' });
+
+    expect(body).toEqual({ require_auth: false, confirm: 'DISABLE AUTHENTICATION' });
+  });
+});

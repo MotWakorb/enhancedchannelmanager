@@ -20,7 +20,7 @@
 
 1. Go to **Settings → Backup & Restore**.
 2. Find the **Restore DBAS Backup** card.
-3. Click **Upload artifact** and select your `.zip` backup file.
+3. Click **Restore from artifact...**. In the **Restore DBAS Backup** dialog, drag your `.zip` backup file onto the drop zone, or click it to browse. From the keyboard, focus starts on the drop zone: press Enter or Space to open the file picker. Tab stays inside the dialog, and Escape closes it and returns you to the button that opened it.
 
 If the artifact is encrypted, ECM detects this automatically (by reading the file's 8-byte magic header) and shows a passphrase prompt. Enter the passphrase before proceeding.
 
@@ -35,12 +35,14 @@ If validation fails, ECM shows the error and makes no changes.
 
 ### Step 2: Run a dry-run preview (default)
 
-The restore modal runs a **dry-run by default**. It does not apply anything unless you explicitly confirm. After uploading:
+The **Restore DBAS Backup** dialog selects **Preview (dry run)** by default. It does not apply anything unless you explicitly confirm. After uploading:
 
-1. Click **Preview** (or the run button, which is in dry-run mode by default).
+1. Leave **Preview (dry run)** selected and click **Run preview**.
 2. ECM runs the full importer pipeline in read-only mode against the artifact.
 3. The report shows, for each category: **would create / would update / would skip** counts, with reasons for skips.
 4. Logo misses are reported as an aggregate count. If logos cannot be matched, the report flags them here.
+
+Before you run the preview, the dialog asks **Channels that already exist here**. **Keep their current guide data, logos, and grouping** is the default and recommended. **Replace their guide data, logos, and grouping with the backup's** discards any guide link or logo you set by hand on those channels, and undo cannot bring it back. To change the choice after a preview, click **Back to options** and run the preview again.
 
 Review the report before applying. A large unexpected "would create" count on an existing instance is a signal to investigate before proceeding.
 
@@ -57,8 +59,8 @@ and hook/modal regression tests.
 
 If the preview looks correct:
 
-1. Click **Apply these changes**.
-2. Confirm the dialog.
+1. Click **Apply these changes**. (In **Restore DBAS Backup** you can instead choose **Apply** before running and click **Apply restore…**, but run the preview first.)
+2. The **Apply DBAS Restore** dialog opens. It says this overwrites the current ECM/Dispatcharr configuration with the contents of your backup file, and that this cannot be undone. Type the backup's exact file name, then click **Apply restore**.
 3. ECM runs the restore pipeline with live mutations. Live progress is shown for each of the 13 restore stages.
 
 ---
@@ -163,8 +165,13 @@ The restore-complete screen reports one of three outcomes:
 If you want to restore a backup that is already stored locally (not re-uploading from your workstation):
 
 1. Go to **Settings → Backup & Restore → Saved Backups**.
-2. Find the backup file you want.
-3. Click **Restore this backup** (or use the `restore_dbas_backup_saved` MCP tool with the filename).
+2. Find the `.zip` backup you want.
+3. Click the **Restore as DBAS backup** action on its row (the restore icon; its tooltip reads "v0.18.0+ format, dry-run first"). The **Restore Saved DBAS Backup** dialog opens against the saved file. The row's other restore icon, **Restore as legacy full backup**, is the pre-v0.18.0 full restore, not this flow.
+4. If the backup is encrypted, tick **This backup is encrypted** and enter its passphrase.
+5. Click **Run preview**. This is a dry run: nothing is written yet. Review the report.
+6. Click **Apply these changes**. The **Apply DBAS Restore** confirmation asks you to type the backup's file name; type it and click **Apply restore**.
+
+You can also use the `restore_dbas_backup_saved` MCP tool with the filename.
 
 This is the same restore flow as uploading. It runs through the same validation, dry-run, and apply pipeline. The saved file is not deleted by a restore.
 

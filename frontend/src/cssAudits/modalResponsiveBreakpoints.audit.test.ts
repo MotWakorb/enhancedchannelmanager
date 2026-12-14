@@ -92,7 +92,7 @@ const EXPECTED_MODAL_STYLE_FILES = [
   'channelPipeline/PipelineYamlEditor.css',
   'channelPipeline/RuleBuilder.css', 'settings/AlertMethodModal.css', 'settings/CloudTargetsCard.css',
   'settings/LinkedAccountsSection.css', 'settings/NormalizationEngineSection.css',
-  'settings/TagEngineSection.css', 'tabs/EPGManagerTab.css', 'tabs/LogoManagerTab.css',
+  'settings/SyncTargetsCard.css', 'settings/TagEngineSection.css', 'tabs/EPGManagerTab.css', 'tabs/LogoManagerTab.css',
   'tabs/PendingMergesPage.css', 'tabs/SettingsTab.css',
 ]
 

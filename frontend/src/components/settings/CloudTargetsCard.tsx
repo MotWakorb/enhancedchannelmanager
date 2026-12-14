@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useId } from 'react';
 import type { CloudTarget } from '../../types/cloudTargets';
 import * as cloudApi from '../../services/cloudTargetsApi';
 import { useNotifications } from '../../contexts/NotificationContext';
@@ -44,6 +44,7 @@ export function CloudTargetsCard() {
   const [deletingTarget, setDeletingTarget] = useState<CloudTarget | null>(null);
   const [deleting, setDeleting] = useState(false);
   const { titleId: deleteTitleId, containerRef: deleteContainerRef } = useOwnedDialog(Boolean(deletingTarget));
+  const deleteMessageId = useId();
   const [testingId, setTestingId] = useState<number | null>(null);
 
   const loadTargets = useCallback(async () => {
@@ -208,15 +209,26 @@ export function CloudTargetsCard() {
       )}
 
       {deletingTarget && (
-        <ModalOverlay onClose={closeDelete} role="dialog" aria-modal="true" aria-labelledby={deleteTitleId}>
+        <ModalOverlay
+          onClose={closeDelete}
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby={deleteTitleId}
+          aria-describedby={deleteMessageId}
+        >
           <div className="modal-container modal-sm cloud-target-delete-confirm" ref={deleteContainerRef}>
-            <div className="modal-header"><h3 id={deleteTitleId}>Delete Target</h3></div>
+            <div className="modal-header"><h3 id={deleteTitleId}>Delete Cloud Target</h3></div>
             <div className="modal-body">
-              <p>Delete cloud target <strong>{deletingTarget.name}</strong>? Scheduled backups using this target will stop uploading off-site.</p>
+              <p id={deleteMessageId}>
+                Delete cloud target <strong>{deletingTarget.name}</strong>? Backups stop uploading
+                to it, and a backup schedule configured to upload there reports a failure until
+                you change that schedule. Backups already uploaded to{' '}
+                {deletingTarget.name} stay there: ECM does not delete them.
+              </p>
             </div>
             <div className="modal-footer">
               <button className="modal-btn modal-btn-secondary" onClick={closeDelete} disabled={deleting}>Cancel</button>
-              <button className="modal-btn modal-btn-danger" onClick={handleDelete} disabled={deleting}>{deleting ? 'Deleting...' : 'Delete'}</button>
+              <button className="modal-btn modal-btn-danger" onClick={handleDelete} disabled={deleting}>{deleting ? 'Deleting...' : 'Delete cloud target'}</button>
             </div>
           </div>
         </ModalOverlay>

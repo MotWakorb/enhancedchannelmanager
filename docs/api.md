@@ -1248,6 +1248,8 @@ result.
 | `POST /api/settings/jellyfin/test-connection` | Test a Jellyfin server with operator-supplied credentials. Same gate as `/test`. |
 | `POST /api/settings/restart-services` | Restart background services. Admin-only when auth is enabled; the MCP service key is still admitted, because this rebuilds the tracker/prober from already-saved settings and reaches no caller-named host (bead 9kwzp.6). |
 | `POST /api/settings/reset-stats` | Reset all statistics. Admin-only when auth is enabled; the MCP service key is refused, because the wipe is irreversible and has no rollback (bead 9kwzp.12). |
+| `POST /api/settings/mcp-api-key` | Generate (rotate) the MCP API key and return it once as `mcp_api_key`. Human admin only: the MCP service key is refused. No confirmation field. |
+| `DELETE /api/settings/mcp-api-key` | Revoke the MCP API key. Human admin only: the MCP service key is refused. The JSON body must be `{"confirm": "REVOKE MCP KEY"}`, matched exactly; a missing body or any other value returns `400` with `detail.code: "confirmation_required"` and the key is left untouched (bead 04c0u.12.1). |
 
 Media connection tests retain HTTP 200 with `{"ok": true}` on success or
 `{"ok": false, "error": "..."}` on connection failure. Error messages use stable
@@ -2347,7 +2349,7 @@ See the [user guide](user_guide/backup-restore/configure-cloud-destinations.md) 
 | `POST /api/auth/identities/link` | Link a new auth identity to current user |
 | `DELETE /api/auth/identities/{id}` | Unlink an auth identity |
 | `GET /api/auth/admin/settings` | Get auth settings (admin) |
-| `PUT /api/auth/admin/settings` | Update auth settings (admin) |
+| `PUT /api/auth/admin/settings` | Update auth settings (admin). Only provided fields change. Turning `require_auth` from `true` to `false` also needs `"confirm": "DISABLE AUTHENTICATION"` in the same body, matched exactly (case-sensitive, no surrounding spaces); without it the request returns `400` with `detail.code: "confirmation_required"` and `detail.required_confirmation`, and nothing in the request is saved. Other fields, re-enabling auth, and saves while auth is already off need no confirmation (bead 04c0u.12.1). |
 | `GET /api/auth/admin/users` | List users (admin) |
 | `GET /api/auth/admin/users/{id}` | Get user details (admin) |
 | `PUT /api/auth/admin/users/{id}` | Update user (admin) |

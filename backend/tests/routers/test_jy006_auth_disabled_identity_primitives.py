@@ -116,6 +116,11 @@ from .test_9kwzp11_tls_router_admin_gate import (
 MCP_KEY = "mcp-service-principal-jy006"
 
 MCP_API_KEY_PATH = "/api/settings/mcp-api-key"
+
+# bead 04c0u.12.1: DELETE now also needs the typed confirmation in its body.
+# Sent on every lifecycle call (POST ignores it) so these tests keep proving
+# the admin gate alone — a refused caller is refused even when confirmed.
+REVOKE_CONFIRMATION_BODY = {"confirm": "REVOKE MCP KEY"}
 LIFECYCLE_METHODS = ["POST", "DELETE"]
 
 
@@ -235,7 +240,7 @@ class TestMcpApiKeyUnderDisabledAuth:
         get_mock, rotate_mock, revoke_mock = _settings_router_mocks()
         with patch("auth.dependencies.get_auth_settings", return_value=AUTH_OFF_OWNED), \
              get_mock, rotate_mock as rotate_key, revoke_mock as revoke_key:
-            response = await async_client.request(method, MCP_API_KEY_PATH)
+            response = await async_client.request(method, MCP_API_KEY_PATH, json=REVOKE_CONFIRMATION_BODY)
 
         assert response.status_code == 401, response.json()
         rotate_key.assert_not_called()
@@ -256,7 +261,7 @@ class TestMcpApiKeyUnderDisabledAuth:
         get_mock, rotate_mock, revoke_mock = _settings_router_mocks()
         with patch("auth.dependencies.get_auth_settings", return_value=AUTH_OFF_UNOWNED), \
              get_mock, rotate_mock as rotate_key, revoke_mock as revoke_key:
-            response = await async_client.request(method, MCP_API_KEY_PATH)
+            response = await async_client.request(method, MCP_API_KEY_PATH, json=REVOKE_CONFIRMATION_BODY)
 
         assert response.status_code == 401, response.json()
         rotate_key.assert_not_called()
@@ -275,7 +280,7 @@ class TestMcpApiKeyUnderDisabledAuth:
              patch("auth.dependencies.get_current_user",
                    new=AsyncMock(return_value=_non_admin())), \
              get_mock, rotate_mock as rotate_key, revoke_mock as revoke_key:
-            response = await async_client.request(method, MCP_API_KEY_PATH)
+            response = await async_client.request(method, MCP_API_KEY_PATH, json=REVOKE_CONFIRMATION_BODY)
 
         assert response.status_code == 403, response.json()
         assert response.json()["detail"] == "Admin access required"
@@ -300,7 +305,7 @@ class TestMcpApiKeyUnderDisabledAuth:
              patch("auth.dependencies.get_auth_settings", return_value=AUTH_OFF_OWNED), \
              get_mock, rotate_mock as rotate_key, revoke_mock as revoke_key:
             response = await async_client.request(
-                method, MCP_API_KEY_PATH,
+                method, MCP_API_KEY_PATH, json=REVOKE_CONFIRMATION_BODY,
                 headers={"Authorization": f"Bearer {MCP_KEY}"},
             )
 
@@ -329,7 +334,7 @@ class TestMcpApiKeyUnderDisabledAuth:
              patch("auth.dependencies.get_current_user",
                    new=AsyncMock(return_value=_admin())), \
              get_mock, rotate_mock as rotate_key, revoke_mock as revoke_key:
-            response = await async_client.request(method, MCP_API_KEY_PATH)
+            response = await async_client.request(method, MCP_API_KEY_PATH, json=REVOKE_CONFIRMATION_BODY)
 
         assert response.status_code == 200, response.json()
         if method == "POST":
@@ -349,7 +354,7 @@ class TestMcpApiKeyUnderDisabledAuth:
         get_mock, rotate_mock, revoke_mock = _settings_router_mocks()
         with patch("auth.dependencies.get_auth_settings", return_value=AUTH_OFF_UNOWNED), \
              get_mock, rotate_mock as rotate_key, revoke_mock as revoke_key:
-            response = await async_client.request(method, MCP_API_KEY_PATH)
+            response = await async_client.request(method, MCP_API_KEY_PATH, json=REVOKE_CONFIRMATION_BODY)
 
         assert response.status_code == 200, response.json()
         if method == "POST":
@@ -370,7 +375,7 @@ class TestMcpApiKeyUnderDisabledAuth:
              patch("auth.dependencies.get_current_user",
                    new=AsyncMock(return_value=_admin())), \
              get_mock, rotate_mock as rotate_key, revoke_mock as revoke_key:
-            response = await async_client.request(method, MCP_API_KEY_PATH)
+            response = await async_client.request(method, MCP_API_KEY_PATH, json=REVOKE_CONFIRMATION_BODY)
 
         assert response.status_code == 200, response.json()
         if method == "POST":

@@ -125,9 +125,11 @@ describe('AuthSettingsSection', () => {
       });
       fireEvent.click(screen.getByRole('button', { name: /^disable authentication$/i }));
 
+      // The server refuses the disable without this field (bead 04c0u.12.1),
+      // so the phrase the operator typed has to travel with the save.
       await waitFor(() =>
         expect(api.updateAuthSettings).toHaveBeenCalledWith(
-          expect.objectContaining({ require_auth: false }),
+          expect.objectContaining({ require_auth: false, confirm: 'DISABLE AUTHENTICATION' }),
         ),
       );
     });
@@ -191,6 +193,7 @@ describe('AuthSettingsSection', () => {
           expect.objectContaining({ require_auth: false, local_min_password_length: 12 }),
         ),
       );
+      expect(vi.mocked(api.updateAuthSettings).mock.calls[0][0]).not.toHaveProperty('confirm');
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     });
 
@@ -223,6 +226,7 @@ describe('AuthSettingsSection', () => {
           expect.objectContaining({ require_auth: true }),
         ),
       );
+      expect(vi.mocked(api.updateAuthSettings).mock.calls[0][0]).not.toHaveProperty('confirm');
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     });
   });

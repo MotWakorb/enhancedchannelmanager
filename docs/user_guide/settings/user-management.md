@@ -42,6 +42,17 @@ permissions change on their next request.
 in, but their account (and any history tied to it) is preserved. Use
 **Delete** instead only if you actually want the account gone.
 
+### Delete a user account
+
+1. Go to **Settings → User Management**.
+2. Click **Delete** on the user's row.
+3. In the **Delete User** dialog, type the user's username exactly as shown,
+   then click **Delete user**. The button stays disabled until the text
+   matches. **Cancel** or Escape closes the dialog without deleting anything.
+
+**Result:** The account is removed from the list and can no longer sign in.
+Deletion cannot be undone.
+
 You can't deactivate or delete the account you're currently signed in with.
 ECM disables both actions on your own row so you can't accidentally lock
 yourself out.
