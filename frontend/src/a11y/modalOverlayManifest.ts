@@ -97,6 +97,7 @@ export const MODAL_OVERLAY_MANIFEST: readonly ModalOverlayManifestEntry[] = [
   { identity: 'components/settings/NormalizationEngineSection.tsx#3', owner: 'overlay', role: 'dialog', modal: 'true', name: 'named', relation: 'root', family: 'settings-normalization', focus: 'managed-helper' },
   { identity: 'components/settings/NormalizationEngineSection.tsx#4', owner: 'descendant', role: 'alertdialog', modal: 'true', name: 'named', relation: 'root', family: 'settings-normalization', focus: 'debt' },
   { identity: 'components/settings/NormalizationEngineSection.tsx#5', owner: 'overlay', role: 'dialog', modal: 'true', name: 'named', relation: 'root', family: 'settings-normalization', focus: 'managed-helper' },
+  { identity: 'components/settings/SyncTargetsCard.tsx#1', owner: 'overlay', role: 'dialog', modal: 'true', name: 'named', relation: 'root', family: 'settings-sync', focus: 'managed-helper' },
   { identity: 'components/settings/TagEngineSection.tsx#1', owner: 'overlay', role: 'dialog', modal: 'true', name: 'named', relation: 'root', family: 'settings-tag', focus: 'managed-helper' },
   { identity: 'components/settings/TagEngineSection.tsx#2', owner: 'overlay', role: 'dialog', modal: 'true', name: 'named', relation: 'root', family: 'settings-tag', focus: 'managed-helper' },
   { identity: 'components/tabs/EPGManagerTab.tsx#1', owner: 'overlay', role: 'dialog', modal: 'true', name: 'named', relation: 'root', family: 'tab-epg', focus: 'managed-helper' },

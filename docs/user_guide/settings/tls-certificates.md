@@ -59,10 +59,15 @@ configured HTTPS port.
 1. Go to **Settings → TLS Certificates**.
 2. Click **Renew Certificate** to request a fresh one ahead of schedule, or
    **Delete Certificate** to remove it.
+3. Deleting asks you to confirm in a **Delete TLS Certificate** dialog. Type
+   the certificate's domain exactly as shown (or `DELETE CERTIFICATE` if no
+   domain is stored), then click **Delete certificate**. **Cancel** or Escape
+   closes the dialog without deleting anything.
 
 **Result:** A renewed certificate replaces the current one without
-changing your configuration. Deleting a certificate is destructive. You'll
-need to request or upload a new one before HTTPS works again.
+changing your configuration. Deleting a certificate is destructive: it
+removes the certificate and private key, stops the HTTPS listener and turns
+TLS off. You'll need to request or upload a new one before HTTPS works again.
 
 ## Going deeper
 

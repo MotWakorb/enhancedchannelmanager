@@ -1,7 +1,11 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useId } from 'react';
 import * as api from '../../services/api';
 import { useNotifications } from '../../contexts/NotificationContext';
 import { getDateLocale } from '../../utils/formatting';
+import { ModalOverlay } from '../ModalOverlay';
+import { TypeToConfirmDialog } from '../TypeToConfirmDialog';
+import { useOwnedDialog } from '../../hooks/useOwnedDialog';
+import '../ModalBase.css';
 import './SyncTargetsCard.css';
 
 /**
@@ -31,8 +35,9 @@ import './SyncTargetsCard.css';
  *
  * Safety model for "Sync now": the default action is a counts-only DRY-RUN
  * preview (confirm_apply:false). Only after a successful preview does an
- * explicit, confirm-gated "Apply" (confirm_apply:true) become available — apply
- * is a source-wins overwrite of B, so we make the operator confirm it.
+ * explicit, confirm-gated "Apply" (confirm_apply:true) become available. Apply
+ * is a source-wins overwrite of B that also sends provider credentials, so the
+ * operator confirms it by typing the target's name.
  *
  * `result.success` is the ONLY thing that unlocks Apply, which makes the
  * backend's TaskResult the whole safety mechanism. It has to be trustworthy: a
@@ -149,6 +154,12 @@ export function SyncTargetsCard() {
   }, []);
   // Targets that have a successful preview pending, so Apply is offered.
   const [previewedIds, setPreviewedIds] = useState<Set<number>>(new Set());
+  // The target awaiting a delete confirmation, and the one awaiting a typed
+  // apply confirmation (the operator types the target's name).
+  const [deletingTarget, setDeletingTarget] = useState<api.SyncTarget | null>(null);
+  const [applyingTarget, setApplyingTarget] = useState<api.SyncTarget | null>(null);
+  const { titleId: deleteTitleId, containerRef: deleteContainerRef } = useOwnedDialog(Boolean(deletingTarget));
+  const deleteMessageId = useId();
   // What this instance cannot harvest and therefore has to be typed. Normally
   // nothing at all: the create form asks for a Schedules Direct password ONLY
   // when a `schedules_direct` EPG source exists here for it to be written onto.
@@ -398,11 +409,7 @@ export function SyncTargetsCard() {
 
   const handleDelete = useCallback(
     async (target: api.SyncTarget) => {
-      const ok = window.confirm(
-        `Delete sync target '${target.name}'? This stops future syncs to it. ` +
-          `It does NOT undo any config already pushed to B.`,
-      );
-      if (!ok) return;
+      setDeletingTarget(null);
       markBusy(target.id);
       try {
         await api.deleteSyncTarget(target.id);
@@ -474,13 +481,7 @@ export function SyncTargetsCard() {
 
   const handleApply = useCallback(
     async (target: api.SyncTarget) => {
-      const ok = window.confirm(
-        `Apply sync to '${target.name}'? This OVERWRITES B's config with A's ` +
-          `(source-wins). Any edits made directly on B will be lost. ` +
-          `Your provider credentials ARE pushed, so B can serve — ` +
-          `this is the confirmation that a secret is about to leave this instance.`,
-      );
-      if (!ok) return;
+      setApplyingTarget(null);
       markBusy(target.id);
       try {
         const result = await api.runTask(`dbas_sync_${target.id}`, undefined, {
@@ -663,7 +664,7 @@ export function SyncTargetsCard() {
                       disabled={busy || !target.enabled}
                       title="Apply — overwrites B with A (source-wins)"
                       data-testid={`sync-target-apply-${target.id}`}
-                      onClick={() => handleApply(target)}
+                      onClick={() => setApplyingTarget(target)}
                     >
                       <span className="material-icons">publish</span>
                       Apply
@@ -688,7 +689,7 @@ export function SyncTargetsCard() {
                     disabled={busy}
                     title="Delete sync target"
                     data-testid={`sync-target-delete-${target.id}`}
-                    onClick={() => handleDelete(target)}
+                    onClick={() => setDeletingTarget(target)}
                     aria-label="Delete sync target"
                   >
                     <span className="material-icons" aria-hidden="true">delete</span>
@@ -860,6 +861,53 @@ export function SyncTargetsCard() {
           <span className="material-icons">add</span>
           Add sync target
         </button>
+      )}
+
+      {deletingTarget && (
+        <ModalOverlay
+          onClose={() => setDeletingTarget(null)}
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby={deleteTitleId}
+          aria-describedby={deleteMessageId}
+        >
+          <div className="modal-container modal-sm sync-target-delete-confirm" ref={deleteContainerRef}>
+            <div className="modal-header"><h3 id={deleteTitleId}>Delete Sync Target</h3></div>
+            <div className="modal-body">
+              <p id={deleteMessageId}>
+                Delete sync target <strong>{deletingTarget.name}</strong>? ECM stops syncing to it
+                and removes its saved address and credentials. This does not undo configuration
+                already pushed to {deletingTarget.name}: that stays on the remote instance.
+              </p>
+            </div>
+            <div className="modal-footer">
+              <button className="modal-btn modal-btn-secondary" onClick={() => setDeletingTarget(null)}>
+                Cancel
+              </button>
+              <button className="modal-btn modal-btn-danger" onClick={() => handleDelete(deletingTarget)}>
+                Delete sync target
+              </button>
+            </div>
+          </div>
+        </ModalOverlay>
+      )}
+
+      {applyingTarget && (
+        <TypeToConfirmDialog
+          title="Apply Sync"
+          message={
+            <>
+              This overwrites the configuration on <strong>{applyingTarget.name}</strong> with this
+              instance&apos;s (source wins). Edits made directly on {applyingTarget.name} are lost.
+              Your provider credentials are sent to it so it can serve streams: they leave this
+              instance when you confirm.
+            </>
+          }
+          confirmText={applyingTarget.name}
+          confirmLabel="Apply sync"
+          onCancel={() => setApplyingTarget(null)}
+          onConfirm={() => handleApply(applyingTarget)}
+        />
       )}
     </div>
   );

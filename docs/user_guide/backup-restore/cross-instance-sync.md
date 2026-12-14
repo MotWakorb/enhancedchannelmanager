@@ -142,7 +142,7 @@ Before configuring a schedule, run a manual dry-run to confirm A can reach B and
 2. ECM runs a dry-run (no changes are written to B). The results show what would be created, updated, or skipped.
 3. Review the preview. If you see unexpected conflicts, see [Troubleshooting](#troubleshooting).
 4. After a successful preview, **Apply** appears. **Destructive warning: Apply makes A the source of truth and overwrites replicated, writable fields on matching items on B.** Review the [field-level limits](#m3u-account-field-limits), then click it only when B is ready to be converged to A.
-5. Accept the browser's native confirmation only after you have read the source-wins warning. This confirmation is browser chrome and is therefore intentionally not pictured. A failed preview does not make **Apply** available.
+5. The **Apply Sync** dialog restates the source-wins overwrite and that your provider credentials are sent to B. Type the target's name exactly as shown, then click **Apply sync**. The button stays disabled until the name matches; **Cancel** or Escape sends nothing. A failed preview does not make **Apply** available.
 
 After a successful apply, the target row shows the last sync timestamp and the outcome.
 
@@ -184,7 +184,7 @@ as the final proof:
 1. **Stand up Dispatcharr-B.** Create its operator account and confirm you can log in. B may otherwise be empty.
 2. **Create the target on ECM-A.** Use B's base URL and API credentials, then leave the new target **Enabled**.
 3. **Preview.** Click **Sync now (preview)** and review the create, update, skip, conflict, and failure results. Stop if the plan is unexpected.
-4. **Apply.** Click the newly available **Apply**, read the native confirmation, and confirm the source-wins write.
+4. **Apply.** Click the newly available **Apply**, read the **Apply Sync** dialog, and type the target's name to confirm the source-wins write.
 5. **Verify on B, not only in A's notification.** Log in to B and check the expected channel groups, channels, stream assignments, profiles, logos, M3U accounts, and EPG sources. Refresh B's EPG source, then confirm representative mapped channels show usable programme data; source existence alone is not enough. Open representative channels and verify that a stream actually plays; an HTTP response alone is not proof of video.
 6. **Repeat preview and apply without changing A.** The repeat preview should plan no new destination objects. Repeat-run update counters can still be non-zero, so do not require `updated 0`.
 7. **Check repeat stability on B.** Recheck the same representative groups, channels, stream assignments, profiles, logos, and programme data. Confirm the repeat did not create duplicates, remove links, or change those items unexpectedly. This proves only the B state you inspected stayed stable; proving full A/B equivalence requires a separate category-by-category A-vs-B comparison.
@@ -262,7 +262,10 @@ If you want a replica to stop holding your provider credential, the order that
 actually works is:
 
 1. **Delete the sync target on A**, or turn its **Enable** kill switch off, so no
-   further cycle re-sends it.
+   further cycle re-sends it. The delete button opens a **Delete Sync Target**
+   dialog naming the target; click **Delete sync target** to confirm. Deleting
+   removes the target's saved address and credentials from A and stops syncing
+   to it. It does not undo anything already pushed to B.
 2. **Clear the credentials on B yourself**, on B's own provider accounts.
 3. **Rotate the credential at your provider.** This is the only step that ends the
    exposure. Everything B produced while it held the credential — its stream rows

@@ -147,6 +147,20 @@ Do not configure a Dropbox cloud destination in v0.18.0. If you have one configu
 
 ---
 
+## Remove a cloud destination
+
+1. Go to **Settings → Backup & Restore → Cloud Storage Targets**.
+2. Click the delete icon on the destination's row.
+3. The **Delete Cloud Target** dialog names the destination and states what
+   happens. Click **Delete cloud target** to confirm, or **Cancel** (or
+   Escape) to keep it.
+
+**Result:** Backups stop uploading to that destination. A backup schedule
+configured to upload there reports a failure until you change that schedule.
+Backups already uploaded stay at the destination: ECM does not delete them.
+
+---
+
 ## Retention at cloud destinations
 
 When retention is turned on (**Settings → Scheduled Tasks → DBAS Backup → Backup Retention**, off by default; see [Retention model](backup-overview.md#retention-model)), ECM applies the same policy to each cloud destination after a verified-successful upload to it:

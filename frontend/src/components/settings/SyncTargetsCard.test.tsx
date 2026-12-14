@@ -11,7 +11,9 @@
  *     flipped `sync_logos` value, reflects the target's stored value, and is
  *     never set implicitly by the create form — which is what lets the BACKEND
  *     own the default (ON since bead 2yq19).
- *   - Delete confirms first, then calls deleteSyncTarget.
+ *   - Delete asks in a dialog that names the target and states the
+ *     consequence, then calls deleteSyncTarget; Cancel and Escape send nothing.
+ *   - Apply is a typed confirmation: the operator types the target's name.
  *   - "Sync now" runs a DRY-RUN preview — runTask(`dbas_sync_${id}`, undefined,
  *     { sync_target_id, confirm_apply: false }) — and only an explicit Apply
  *     runs with confirm_apply: true. The task id is PER TARGET (7ipq2.3 /
@@ -189,7 +191,7 @@ describe('SyncTargetsCard', () => {
     expect(api.updateSyncTarget).toHaveBeenCalledWith(7, { enabled: false });
   });
 
-  it('delete confirms then calls deleteSyncTarget', async () => {
+  it('delete asks in a named dialog that states the consequence, then calls deleteSyncTarget', async () => {
     // Bead hjtln.7: the delete answers 200 with journalRowsUnwritten.
     (api.deleteSyncTarget as Mock).mockResolvedValue({ journalRowsUnwritten: 0 });
     await renderCard([TARGET]);
@@ -197,18 +199,31 @@ describe('SyncTargetsCard', () => {
 
     fireEvent.click(screen.getByTestId('sync-target-delete-7'));
 
-    expect(window.confirm).toHaveBeenCalled();
+    expect(window.confirm).not.toHaveBeenCalled();
+    const dialog = screen.getByRole('dialog', { name: 'Delete Sync Target' });
+    expect(dialog).toHaveAccessibleDescription(/Living Room B/);
+    expect(dialog).toHaveAccessibleDescription(/stops syncing/i);
+    expect(dialog).toHaveAccessibleDescription(/does not undo/i);
+    expect(api.deleteSyncTarget).not.toHaveBeenCalled();
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Delete sync target' }));
     await waitFor(() => expect(api.deleteSyncTarget).toHaveBeenCalledWith(7));
+    expect(api.deleteSyncTarget).toHaveBeenCalledTimes(1);
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog', { name: 'Delete Sync Target' })).not.toBeInTheDocument(),
+    );
   });
 
-  it('does NOT delete when the confirm is declined', async () => {
-    (window.confirm as Mock).mockReturnValue(false);
+  it.each(['Cancel', 'Escape'])('does NOT delete when the dialog is dismissed with %s', async (how) => {
     await renderCard([TARGET]);
     await waitFor(() => expect(screen.getByText('Living Room B')).toBeInTheDocument());
 
     fireEvent.click(screen.getByTestId('sync-target-delete-7'));
+    const dialog = screen.getByRole('dialog', { name: 'Delete Sync Target' });
+    if (how === 'Cancel') fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    else fireEvent.keyDown(document, { key: 'Escape' });
 
-    expect(window.confirm).toHaveBeenCalled();
+    expect(screen.queryByRole('dialog', { name: 'Delete Sync Target' })).not.toBeInTheDocument();
     expect(api.deleteSyncTarget).not.toHaveBeenCalled();
   });
 
@@ -311,12 +326,40 @@ describe('SyncTargetsCard', () => {
     const applyBtn = await screen.findByTestId('sync-target-apply-7');
     fireEvent.click(applyBtn);
 
-    // Apply confirm dialog (source-wins overwrite) — confirm spy returns true.
+    // Apply is a typed confirmation scoped to the target: type its name.
+    expect(window.confirm).not.toHaveBeenCalled();
+    const dialog = screen.getByRole('dialog', { name: 'Apply Sync' });
+    expect(dialog).toHaveAccessibleDescription(/Living Room B/);
+    expect(dialog).toHaveAccessibleDescription(/credentials/i);
+    const confirmButton = within(dialog).getByRole('button', { name: 'Apply sync' });
+    const input = within(dialog).getByLabelText(/Type .* to confirm/);
+    fireEvent.change(input, { target: { value: 'Living Room' } });
+    expect(confirmButton).toBeDisabled();
+    fireEvent.click(confirmButton);
+    expect(api.runTask).toHaveBeenCalledTimes(1);
+
+    fireEvent.change(input, { target: { value: 'Living Room B' } });
+    fireEvent.click(confirmButton);
     await waitFor(() => expect(api.runTask).toHaveBeenCalledTimes(2));
     expect(api.runTask).toHaveBeenLastCalledWith('dbas_sync_7', undefined, {
       sync_target_id: 7,
       confirm_apply: true,
     });
+  });
+
+  it('Apply sends nothing when its typed confirmation is cancelled', async () => {
+    (api.runTask as Mock).mockResolvedValue({ success: true, message: 'preview ok' });
+    await renderCard([TARGET]);
+    await waitFor(() => expect(screen.getByText('Living Room B')).toBeInTheDocument());
+    fireEvent.click(screen.getByTestId('sync-target-preview-7'));
+    fireEvent.click(await screen.findByTestId('sync-target-apply-7'));
+
+    const dialog = screen.getByRole('dialog', { name: 'Apply Sync' });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+
+    expect(screen.queryByRole('dialog', { name: 'Apply Sync' })).not.toBeInTheDocument();
+    expect(api.runTask).toHaveBeenCalledTimes(1);
+    expect(api.runTask).not.toHaveBeenCalledWith('dbas_sync_7', undefined, expect.objectContaining({ confirm_apply: true }));
   });
 
   it.each(['name', 'base URL', 'credentials', 'authentication', 'TLS', 'Schedules Direct password'])(

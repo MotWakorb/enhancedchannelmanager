@@ -337,3 +337,10 @@
   font-weight: 600;
   color: var(--text-primary, #fff);
 }
+
+/* Delete-confirm body copy takes the body role, like the cloud-target delete
+   confirm, rather than the user-agent's bare 16px. */
+.sync-target-delete-confirm > .modal-body > p {
+  font-size: var(--type-body-size);
+  line-height: var(--type-body-line-height);
+}
