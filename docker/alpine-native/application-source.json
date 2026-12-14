@@ -591,7 +591,7 @@
     {
       "executable": false,
       "path": "backend/auth/mcp_capabilities.py",
-      "sha256": "09ee0ed7b0649bb2d1d302cfec4440e57825d8e96853356b61a079bda8428023",
+      "sha256": "1dec6ba9b6bc82f65543013babbb0180dd35372e4f4776e361f2d55711c38ef4",
       "type": "file"
     },
     {
@@ -1110,7 +1110,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "8f0ffbf122f30a50138acb089bc165557802c61a873f0382ec9163b2e0031ddd",
+      "sha256": "d37a7751c9bfa1b2aad6fe0bf3e5e20c5a5369c84201d90e3fed23270e065526",
       "type": "file"
     },
     {
@@ -1278,7 +1278,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "ed00e2f12ad751b6a5a8449ec6e6fce0832779dc4c42eab58d84f4ffe22c6bb5",
+      "sha256": "2aab5d69c1373e72f67ac91223fec64eeaf5a02ba59a65c97a9fa78ea31badcd",
       "type": "file"
     },
     {
@@ -1998,7 +1998,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "feb30dd0d5982f3e83dc86b4aca6446716664664c0a388c4417797842ece8ef6",
+      "sha256": "099280444fa11b033bcdf3b26e3143c14dd1a535c5c06559174689e00941f0a1",
       "type": "file"
     },
     {
@@ -4530,13 +4530,13 @@
     {
       "executable": false,
       "path": "frontend/src/components/settings/BackupRestoreSection.test.tsx",
-      "sha256": "b35d5056ea9e22610b8c2459f857ab2ea7a4d0cf4aeffe250067370240651533",
+      "sha256": "9b236c6936c485c2de5d14e06f6a2403ce094823dd04f03f182cf03f5e4c9eaa",
       "type": "file"
     },
     {
       "executable": false,
       "path": "frontend/src/components/settings/BackupRestoreSection.tsx",
-      "sha256": "b4c5d4dbed30c7a93588ebff6097e8bbd6f15a5b6977dd5d860219e7271b25a8",
+      "sha256": "2d5abd6bccdfa9db6c617d521a39216ea0f733e1278175bc6114b7721dc87990",
       "type": "file"
     },
     {
@@ -4830,13 +4830,13 @@
     {
       "executable": false,
       "path": "frontend/src/components/settings/SyncTargetsCard.test.tsx",
-      "sha256": "1c375c2b8d424f53521244bb7cbbbfc86761fd37c3ce82ba8db54fcd6930867a",
+      "sha256": "9db32d8406c5cf6914c5a0fafe0ae61b6713898b0890f7c147e01fb5499fcc56",
       "type": "file"
     },
     {
       "executable": false,
       "path": "frontend/src/components/settings/SyncTargetsCard.tsx",
-      "sha256": "ef35ef81fcdf36e7a36cd2b9126af96a8b2eb5df4e0944c3fd49c874d8cc4a6e",
+      "sha256": "62cfddf344ce7c3147218ecd342ff5f720e1b5f2da85addffd7987882c7715a0",
       "type": "file"
     },
     {
@@ -11194,5 +11194,26 @@
     "previous_manifest_sha256": "6a47a10b16708464acf752679036ee19276a187a5fb4b65d5b6e7e05d9092580",
     "scope": "The server enforces the typed confirmation for turning authentication off and revoking the MCP API key: PUT /api/auth/admin/settings refuses require_auth going from true to false and DELETE /api/settings/mcp-api-key refuses the revoke unless the body carries the exact phrase (new module backend/auth/confirmations.py; backend/auth/routes.py, backend/routers/settings.py). The MCP server's backend principal is refused on human-only routes whenever the middleware's check did not run (authentication off, first-run setup, or a path the middleware exempts): backend/auth/dependencies.py, backend/auth/mcp_capabilities.py and backend/main.py, which also drops /api/auth/admin/settings from the exempt paths and adds the legacy /api/admin/users routes to the human-only list. The frontend sends the typed phrases, replaces the browser confirm prompt with typed or named confirmations for TLS certificate delete, user delete, sync-target delete and apply, and cloud-target delete (new frontend/src/constants/typedConfirmations.ts), and gives the DBAS restore dialogs keyboard and focus access, with their tests and dev-harness entries. The other changes in this release are documentation (user guide, runbooks, API and auth middleware docs) and the changelog, which are not inventoried. Inventoried source changes are backend/auth/dependencies.py, backend/auth/mcp_capabilities.py, backend/auth/routes.py, backend/main.py, backend/routers/backup.py, backend/routers/settings.py, frontend/package.json, frontend/src/a11y/modalOverlayManifest.ts, frontend/src/a11y/modalOverlaySemantics.a11y.test.ts, frontend/src/components/DbasRestoreModal.tsx, frontend/src/components/DbasRestoreSavedModal.tsx, frontend/src/components/settings/AuthSettingsSection.test.tsx, frontend/src/components/settings/AuthSettingsSection.tsx, frontend/src/components/settings/BackupRestoreSection.test.tsx, frontend/src/components/settings/BackupRestoreSection.tsx, frontend/src/components/settings/CloudTargetsCard.backupPrompt.test.tsx, frontend/src/components/settings/CloudTargetsCard.tsx, frontend/src/components/settings/ConfigurationBackupCard.tsx, frontend/src/components/settings/MCPSettingsSection.test.tsx, frontend/src/components/settings/MCPSettingsSection.tsx, frontend/src/components/settings/SyncTargetsCard.css, frontend/src/components/settings/SyncTargetsCard.test.tsx, frontend/src/components/settings/SyncTargetsCard.tsx, frontend/src/components/settings/TLSSettingsSection.tsx, frontend/src/components/settings/UserManagementSection.tsx, frontend/src/cssAudits/modalResponsiveBreakpoints.audit.test.ts, frontend/src/devHarness/dialogCatalog.ts, frontend/src/devHarness/dialogRenderers.tsx, frontend/src/services/api.test.ts, frontend/src/services/api.ts, frontend/src/types/index.ts (the version touchpoints are backend/main.py, backend/routers/backup.py and frontend/package.json); 5 files are added: backend/auth/confirmations.py, frontend/src/components/DbasRestoreModal.keyboard.test.tsx, frontend/src/components/settings/TLSSettingsSection.deleteCertificate.test.tsx, frontend/src/components/settings/UserManagementSection.test.tsx, frontend/src/constants/typedConfirmations.ts. No files are removed. Changed files are listed explicitly; backend/tests, docs and the changelog are not inventoried.",
     "version": "0.18.2-0220"
+  },
+  "sidecar_identity_scope_and_backup_row_labels": {
+    "added_files": [],
+    "base_commit": "0cbb8323a1196a3a2992970d2b25bb83d4272fe1",
+    "beads": [
+      "enhancedchannelmanager-04c0u.16",
+      "enhancedchannelmanager-04c0u.12.5"
+    ],
+    "changed_files": {
+      "backend/auth/mcp_capabilities.py": "09ee0ed7b0649bb2d1d302cfec4440e57825d8e96853356b61a079bda8428023",
+      "backend/main.py": "8f0ffbf122f30a50138acb089bc165557802c61a873f0382ec9163b2e0031ddd",
+      "backend/routers/backup.py": "ed00e2f12ad751b6a5a8449ec6e6fce0832779dc4c42eab58d84f4ffe22c6bb5",
+      "frontend/package.json": "feb30dd0d5982f3e83dc86b4aca6446716664664c0a388c4417797842ece8ef6",
+      "frontend/src/components/settings/BackupRestoreSection.test.tsx": "b35d5056ea9e22610b8c2459f857ab2ea7a4d0cf4aeffe250067370240651533",
+      "frontend/src/components/settings/BackupRestoreSection.tsx": "b4c5d4dbed30c7a93588ebff6097e8bbd6f15a5b6977dd5d860219e7271b25a8",
+      "frontend/src/components/settings/SyncTargetsCard.test.tsx": "1c375c2b8d424f53521244bb7cbbbfc86761fd37c3ce82ba8db54fcd6930867a",
+      "frontend/src/components/settings/SyncTargetsCard.tsx": "ef35ef81fcdf36e7a36cd2b9126af96a8b2eb5df4e0944c3fd49c874d8cc4a6e"
+    },
+    "previous_manifest_sha256": "20736fa62e01360eb4cdb8fa761af71c6ff7c5da6d749fe0cf46ff7c74250d40",
+    "scope": "The MCP server's backend principal is refused on GET /api/auth/me in every mode: backend/auth/mcp_capabilities.py adds the route to the human-only list, so the dependency-level check refuses it with authentication off and during first-run setup as well as the middleware does while authentication is required. Each saved-backup row action in the Backup & Restore settings (restore as legacy full backup, restore as DBAS backup, delete) gets an accessible name that includes the row's filename, and icon ligature text is hidden from the accessible names of the section's export, restore and download buttons and the sync target action buttons, with their tests (frontend/src/components/settings/BackupRestoreSection.tsx, frontend/src/components/settings/SyncTargetsCard.tsx). The other changes in this release are documentation (MCP integration guide, auth middleware doc), end-to-end specs and the changelog, which are not inventoried. Inventoried source changes are backend/auth/mcp_capabilities.py, backend/main.py, backend/routers/backup.py, frontend/package.json, frontend/src/components/settings/BackupRestoreSection.test.tsx, frontend/src/components/settings/BackupRestoreSection.tsx, frontend/src/components/settings/SyncTargetsCard.test.tsx, frontend/src/components/settings/SyncTargetsCard.tsx (the version touchpoints are backend/main.py, backend/routers/backup.py and frontend/package.json); no files are added or removed. Changed files are listed explicitly; backend/tests, docs, e2e and the changelog are not inventoried.",
+    "version": "0.18.2-0221"
   }
 }
