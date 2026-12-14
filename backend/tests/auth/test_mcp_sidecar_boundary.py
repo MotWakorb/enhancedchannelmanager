@@ -264,11 +264,31 @@ class TestBrokenProjectionAtTheRouteDependencySeam:
     async def test_a_healthy_projection_still_authenticates_the_principal(
         self, tmp_path: Path
     ):
-        """The degraded path must not cost the healthy one its principal."""
+        """The degraded path must not cost the healthy one its principal.
+
+        ``/guarded`` stands in for an allow-listed route: the sidecar
+        principal is refused on every route off ``MCP_ALLOWED_ROUTES``, and
+        that refusal (403) is proven in
+        ``tests/routers/test_mcp_sidecar_default_deny.py``.
+        """
         projection = tmp_path / "mcp-service.json"
         credentials = ensure_mcp_service_credentials(projection)
 
-        assert await self._get(projection, credentials.backend_key) == 200
+        with patch(
+            "auth.dependencies.is_mcp_route_allowed",
+            side_effect=lambda method, template: (method, template) == ("GET", "/guarded"),
+        ):
+            assert await self._get(projection, credentials.backend_key) == 200
+
+    @pytest.mark.asyncio
+    async def test_a_healthy_projection_is_refused_off_the_allow_list(
+        self, tmp_path: Path
+    ):
+        """The dependency seam refuses on its own, without the middleware."""
+        projection = tmp_path / "mcp-service.json"
+        credentials = ensure_mcp_service_credentials(projection)
+
+        assert await self._get(projection, credentials.backend_key) == 403
 
 
 class TestDegradedModeDoesNotLogPerRequest:

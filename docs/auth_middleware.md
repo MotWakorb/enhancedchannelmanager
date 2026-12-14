@@ -25,8 +25,8 @@ one-line, silent, total-exposure change that shipped with green CI, and because
 hashes included) really was in that set until bead
 `enhancedchannelmanager-lf29s`.
 
-Exemption also skips the MCP service-principal check described below, so a
-route that can authenticate must not be exempt. `GET` and `PUT
+Exemption never skips the MCP sidecar check described below: it runs ahead of
+the exemption. A route that can authenticate must still not be exempt. `GET` and `PUT
 /api/auth/admin/settings` were exempt until bead
 `enhancedchannelmanager-04c0u.15` even though their `auth.routes.require_admin`
 dependency always demanded a token, and the exemption let the MCP sidecar's
@@ -34,53 +34,52 @@ backend credential read the authentication settings and turn `require_auth`
 off. `test_no_exempt_route_consults_a_token` in the same file now fails if an
 exempt route depends on `get_current_user`.
 
-## The MCP service principal and human-only routes
+## The MCP service principal: default-deny allow-list
 
 The MCP sidecar authenticates to the backend with a private backend key (not
 the operator-facing MCP API key, which the middleware refuses outright). That
 key resolves to a transient, admin-equivalent service principal, restricted by
-the method and route-template matrix in `auth/mcp_capabilities.py`:
-`MCP_ALLOWED_ROUTES` is what the sidecar may call, and `MCP_HUMAN_ONLY_ROUTES`
-is reserved to a human admin.
+the method and route-template allow-list in `auth/mcp_capabilities.py`:
+`MCP_ALLOWED_ROUTES` is every route the sidecar may call, and every other route
+refuses it. A route added to the backend is refused to the sidecar until it is
+allow-listed. `MCP_REFUSED_TOOL_ROUTES` records the routes an MCP tool calls
+that are deliberately refused anyway (backups, outbound destinations and
+source credentials, one-shot pipeline runs), so the tool can explain the
+refusal.
 
-The matrix is enforced at two layers:
+The allow-list is enforced at two layers, and either alone refuses every route
+off it:
 
-- `auth_middleware` refuses the key on any route outside `MCP_ALLOWED_ROUTES`,
-  unknown routes included. It does so only for requests it classifies, so not
-  for an exempt path, and not while `require_auth` or `setup_complete` is
-  false.
+- `auth_middleware` checks every `/api/` request that presents the sidecar key,
+  before the `require_auth` branch and before the exemption check. It applies
+  in every mode: authentication required, authentication off, first run, and
+  on exempt paths. While authentication is required it also verifies the
+  sidecar's signed request claim for an allow-listed route.
 - `auth.dependencies.get_current_user`, the only place the service principal
-  is created, refuses it on any route in `MCP_HUMAN_ONLY_ROUTES` whenever the
-  middleware's check did not run: while `require_auth` or `setup_complete` is
-  false, and on an exempt path, which the middleware marks on the request
-  scope (`AUTH_MIDDLEWARE_EXEMPT_SCOPE_KEY`). It resolves the route template
-  with the middleware's own resolver, so both layers classify a request
-  identically.
+  is created, checks the allow-list again with the middleware's own route
+  resolver, so both layers classify a request identically.
 
-Together the two layers refuse the sidecar on every human-only route in every
-mode, with `403` and the body
-`{"detail": "The MCP service principal is not authorized for this operation; a human operator admin is required"}`.
-A gate that already refuses the MCP principal with a message naming its own
-surface (`reject_mcp_service_principal=True` on `require_admin_if_enabled`, and
-`require_authenticated_human_admin`) catches the dependency-layer refusal and
-returns its own message instead.
+A refusal is `403` with the body
+`{"detail": "The MCP service principal is not authorized for this operation; a human operator admin is required"}`,
+unless the route's gate already refuses the MCP principal with a message naming
+its own surface (`reject_mcp_service_principal=True` on
+`require_admin_if_enabled`, and `require_authenticated_human_admin`). Then the
+refusal carries that message in every mode, so the operator learns which
+surface refused.
 
-The dependency layer covers the routes where the sidecar would otherwise get
-further than an anonymous caller: in the auth-disabled and first-run modes,
-user and identity administration (`/api/auth/admin/users*`,
-`/api/auth/identities*`, the older `/api/admin/users*` duplicate) and
-`/api/auth/admin/settings` still demand a token, and before bead
-`enhancedchannelmanager-04c0u.15` they accepted the sidecar's. `GET
-/api/auth/me` is the same shape: an anonymous caller gets `401` in every mode,
-and before bead `enhancedchannelmanager-04c0u.16` the sidecar credential got
-its synthetic service identity back. The key is not a user account, so it has
-no profile to read. Routes whose
-gate stands aside in those modes (`RequireAdminIfEnabled` and the like) are
-open to anonymous callers as well, so refusing the sidecar there would protect
-nothing. `backend/tests/routers/test_04c0u15_sidecar_human_only_routes.py`
-sweeps every registered human-only route in every mode with the handler
-stubbed out, and fails if the sidecar credential gets further than an
-anonymous caller.
+With authentication off this refuses the sidecar on routes an anonymous caller
+may still use. That is deliberate: the key is an automation credential for the
+MCP tools, and default-deny means it reaches those tools' routes and nothing
+else, whatever the human-auth mode allows anyone else.
+
+Two tests keep the list honest. `backend/tests/unit/test_mcp_sidecar_allow_list.py`
+derives the routes the MCP server calls from its source and fails when a tool
+calls a route on neither list, when an entry on either list is no longer
+called, or when an entry matches no registered route.
+`backend/tests/routers/test_mcp_sidecar_default_deny.py` sweeps every registered
+`/api/` route in every mode with the handler stubbed out, and fails if the
+sidecar credential is admitted off the allow-list, or if a human admin or an
+anonymous caller meets the sidecar refusal.
 
 ## Generated XMLTV feeds
 

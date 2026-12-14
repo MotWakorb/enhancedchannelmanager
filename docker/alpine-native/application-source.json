@@ -585,13 +585,13 @@
     {
       "executable": false,
       "path": "backend/auth/dependencies.py",
-      "sha256": "9a676682c402a62b4c7c8076925e64f7ac8e406881a4074515c9f44532e5a761",
+      "sha256": "6d53fe3de929e6b1fcd1f79a6981bd6e3678f7a80a82ec69ca63f99f9683ab57",
       "type": "file"
     },
     {
       "executable": false,
       "path": "backend/auth/mcp_capabilities.py",
-      "sha256": "1dec6ba9b6bc82f65543013babbb0180dd35372e4f4776e361f2d55711c38ef4",
+      "sha256": "5f8300006d710261d98d3cc5ee1bf75a283b78bdf8cb5017574fe7cb51a1b35a",
       "type": "file"
     },
     {
@@ -1110,7 +1110,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "d37a7751c9bfa1b2aad6fe0bf3e5e20c5a5369c84201d90e3fed23270e065526",
+      "sha256": "9711f1a3696b928990a36cdff1b4d4ca59c049ddd1a1b0b8d7d984219478236a",
       "type": "file"
     },
     {
@@ -1260,7 +1260,7 @@
     {
       "executable": false,
       "path": "backend/route_resolution.py",
-      "sha256": "1c52bebd70d4af031c3a6ea380260d2d43425a8f3b433d718199db3af7ba75db",
+      "sha256": "7b8fa191dca2ffc9e78e311d931d775e0ba77c6db02be1fceac65765cbaaefad",
       "type": "file"
     },
     {
@@ -1278,7 +1278,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "2aab5d69c1373e72f67ac91223fec64eeaf5a02ba59a65c97a9fa78ea31badcd",
+      "sha256": "c5e0109a40354e15f3a8fa0bbb5258dc9deb98036690009da30f8165a1672fc2",
       "type": "file"
     },
     {
@@ -1998,7 +1998,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "099280444fa11b033bcdf3b26e3143c14dd1a535c5c06559174689e00941f0a1",
+      "sha256": "fb5908d4101ec446d251cfd7de6281efdfc06bbc6ba8b00ef7c7bf01573a0418",
       "type": "file"
     },
     {
@@ -11215,5 +11215,23 @@
     "previous_manifest_sha256": "20736fa62e01360eb4cdb8fa761af71c6ff7c5da6d749fe0cf46ff7c74250d40",
     "scope": "The MCP server's backend principal is refused on GET /api/auth/me in every mode: backend/auth/mcp_capabilities.py adds the route to the human-only list, so the dependency-level check refuses it with authentication off and during first-run setup as well as the middleware does while authentication is required. Each saved-backup row action in the Backup & Restore settings (restore as legacy full backup, restore as DBAS backup, delete) gets an accessible name that includes the row's filename, and icon ligature text is hidden from the accessible names of the section's export, restore and download buttons and the sync target action buttons, with their tests (frontend/src/components/settings/BackupRestoreSection.tsx, frontend/src/components/settings/SyncTargetsCard.tsx). The other changes in this release are documentation (MCP integration guide, auth middleware doc), end-to-end specs and the changelog, which are not inventoried. Inventoried source changes are backend/auth/mcp_capabilities.py, backend/main.py, backend/routers/backup.py, frontend/package.json, frontend/src/components/settings/BackupRestoreSection.test.tsx, frontend/src/components/settings/BackupRestoreSection.tsx, frontend/src/components/settings/SyncTargetsCard.test.tsx, frontend/src/components/settings/SyncTargetsCard.tsx (the version touchpoints are backend/main.py, backend/routers/backup.py and frontend/package.json); no files are added or removed. Changed files are listed explicitly; backend/tests, docs, e2e and the changelog are not inventoried.",
     "version": "0.18.2-0221"
+  },
+  "sidecar_allow_list_scope": {
+    "added_files": [],
+    "base_commit": "1d52ab4bdf1e01ef728f0c24617dfc8dd800c794",
+    "beads": [
+      "enhancedchannelmanager-04c0u.17"
+    ],
+    "changed_files": {
+      "backend/auth/dependencies.py": "9a676682c402a62b4c7c8076925e64f7ac8e406881a4074515c9f44532e5a761",
+      "backend/auth/mcp_capabilities.py": "1dec6ba9b6bc82f65543013babbb0180dd35372e4f4776e361f2d55711c38ef4",
+      "backend/main.py": "d37a7751c9bfa1b2aad6fe0bf3e5e20c5a5369c84201d90e3fed23270e065526",
+      "backend/route_resolution.py": "1c52bebd70d4af031c3a6ea380260d2d43425a8f3b433d718199db3af7ba75db",
+      "backend/routers/backup.py": "2aab5d69c1373e72f67ac91223fec64eeaf5a02ba59a65c97a9fa78ea31badcd",
+      "frontend/package.json": "099280444fa11b033bcdf3b26e3143c14dd1a535c5c06559174689e00941f0a1"
+    },
+    "previous_manifest_sha256": "c60b5a3c326dcc8c3c66236b866e67a026d6e8399740a3eae7a772928dc9f04c",
+    "scope": "The MCP server's backend principal is default-deny: backend/auth/mcp_capabilities.py replaces the human-only list with an explicit allow-list of the routes the MCP server calls, plus a record of the routes an MCP tool calls that stay refused; backend/main.py refuses the principal on every other /api/ route in every mode (authentication on or off, first-run setup, and paths the middleware exempts), ahead of the exemption check; backend/auth/dependencies.py checks the allow-list again before building the principal and gives a refusal the route gate's own MCP message where it has one; backend/route_resolution.py returns the matched route for that lookup. The other changes in this release are documentation (MCP integration guide, auth middleware doc, architecture), backend tests and the changelog, which are not inventoried. Inventoried source changes are backend/auth/dependencies.py, backend/auth/mcp_capabilities.py, backend/main.py, backend/route_resolution.py, backend/routers/backup.py, frontend/package.json (the version touchpoints are backend/main.py, backend/routers/backup.py and frontend/package.json); no files are added or removed. Changed files are listed explicitly; backend/tests, docs and the changelog are not inventoried.",
+    "version": "0.18.2-0222"
   }
 }

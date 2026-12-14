@@ -34,7 +34,7 @@ from config import (
     stream_sort_point_rules_for_evaluator,
 )
 from database import init_db, get_session
-from route_resolution import resolve_route_template
+from route_resolution import resolve_route, resolve_route_template
 from bandwidth_tracker import BandwidthTracker, set_tracker, get_tracker
 from stream_prober import StreamProber, set_prober, get_prober
 from services.notification_service import (
@@ -165,7 +165,7 @@ handle authentication automatically when accessed through the web UI.
 Login endpoints are rate-limited to 5 requests per minute per IP address.
     """,
 
-    version="0.18.2-0221",
+    version="0.18.2-0222",
     openapi_tags=tags_metadata,
     docs_url="/api/docs",
     redoc_url="/api/redoc",
@@ -606,9 +606,8 @@ AUTH_EXEMPT_PATHS = {
     # dependency (auth.routes.require_admin) always demanded a token, so the
     # exemption granted no human caller anything, but it did skip the MCP
     # capability check below, which let the sidecar credential read the auth
-    # settings and turn require_auth off. ``get_current_user`` now refuses the
-    # sidecar on human-only routes as well, for requests this middleware does
-    # not classify.
+    # settings and turn require_auth off. The sidecar check below now runs
+    # ahead of the exemption, in every posture.
     # NOTE: /api/backup/restore-initial was listed here until bead
     # enhancedchannelmanager-lf29s. It rewrites journal.db wholesale — the
     # users table, admin password hashes included — and carried no auth
@@ -648,12 +647,12 @@ def _is_auth_exempt_request(method: str, path: str) -> bool:
 
 from auth.settings import get_auth_settings
 from auth.dependencies import (
-    AUTH_MIDDLEWARE_EXEMPT_SCOPE_KEY,
     get_token_from_request,
     decode_token_safe,
+    mcp_refusal_detail_for_route,
     token_matches_user_auth_epoch,
 )
-from auth.mcp_capabilities import MCP_HUMAN_ONLY_DENIAL_DETAIL, is_mcp_route_allowed
+from auth.mcp_capabilities import is_mcp_route_allowed
 from auth.mcp_service import load_mcp_service_credentials, verify_mcp_service_claim
 from models import User
 
@@ -713,56 +712,50 @@ async def auth_middleware(request: Request, call_next):
                 },
             )
 
+        # The sidecar's private backend credential is default-deny in every
+        # posture: refused on every route off MCP_ALLOWED_ROUTES whether or not
+        # require_auth and setup_complete hold, and on exempt paths too. A new
+        # or unregistered route fails closed. Never raises: this runs on every
+        # /api request, so a projection directory ECM cannot write must degrade
+        # the MCP principal, not 500 every request (…-04c0u.8). ``None`` means
+        # no sidecar principal exists, so the token is treated as any other.
+        credentials = load_mcp_service_credentials(MCP_SERVICE_FILE)
+        # Constant-time compare to avoid a timing oracle on the static key
+        # (bd-1wq7z.24 (a)); the truthiness guards keep compare_digest from
+        # ever seeing None (it raises on None) and reject an empty key.
+        is_sidecar = bool(
+            credentials is not None
+            and credentials.backend_key
+            and presented_token
+            and hmac.compare_digest(presented_token, credentials.backend_key)
+        )
+        if is_sidecar:
+            # Match the concrete URL to FastAPI's registered route so path
+            # parameters cannot evade the list. Routing has not run yet (this
+            # is middleware), so the route is resolved by walking the route
+            # tree, included routers expanded.
+            route = resolve_route(app.routes, request.method, path)
+            route_template = None if route is None else route.path
+            if not is_mcp_route_allowed(request.method, route_template):
+                logger.warning(
+                    "[AUTH] MCP service principal denied: %s %s",
+                    request.method,
+                    path,
+                )
+                return JSONResponse(
+                    status_code=403,
+                    content={"detail": mcp_refusal_detail_for_route(route)},
+                )
+
         # Skip auth when it's not required or setup isn't complete
         if auth_settings.require_auth and auth_settings.setup_complete:
             # Classify the same decoded path the router receives.
-            if _is_auth_exempt_request(request.method, path):
-                # The MCP capability check below is skipped for an exempt
-                # path; get_current_user applies the human-only list instead.
-                request.scope[AUTH_MIDDLEWARE_EXEMPT_SCOPE_KEY] = True
-            else:
+            if not _is_auth_exempt_request(request.method, path):
                 token = presented_token
-                # Allow MCP API key as alternative to JWT. Constant-time compare
-                # to avoid a timing oracle on the static key (bd-1wq7z.24 (a));
-                # the truthiness guards on both operands keep compare_digest from
-                # ever seeing None (it raises on None) and reject an empty key.
-                # Never raises: this runs on every non-exempt request, so a
-                # projection directory ECM cannot write must degrade the MCP
-                # principal, not 500 every authenticated request
-                # (…-04c0u.8). ``None`` means no sidecar principal exists, so
-                # the branch below is skipped and the request falls through to
-                # ordinary JWT handling — fail-closed.
-                credentials = load_mcp_service_credentials(MCP_SERVICE_FILE)
-                # The operator-disclosed key authenticates only the MCP
-                # listener. Return an explicit refusal (rather than treating it
-                # as a malformed JWT) so upgrades fail closed and are easy to
-                # diagnose without granting any backend principal.
-                if (
-                    credentials is not None
-                    and credentials.backend_key
-                    and token
-                    and hmac.compare_digest(token, credentials.backend_key)
-                ):
-                    # The static key authenticates a service principal; it
-                    # does not confer blanket /api authority. Match the
-                    # concrete URL to FastAPI's registered route template so
-                    # path parameters cannot evade the explicit matrix. A new
-                    # or unregistered route fails closed. Routing has not run
-                    # yet (this is middleware), so the template is resolved by
-                    # walking the route tree, included routers expanded.
-                    route_template = resolve_route_template(
-                        app.routes, request.method, path
-                    )
-                    if not is_mcp_route_allowed(request.method, route_template):
-                        logger.warning(
-                            "[AUTH] MCP service principal denied: %s %s",
-                            request.method,
-                            path,
-                        )
-                        return JSONResponse(
-                            status_code=403,
-                            content={"detail": MCP_HUMAN_ONLY_DENIAL_DETAIL},
-                        )
+                if is_sidecar:
+                    # The static key authenticates a service principal; the
+                    # allow-list above already admitted this route. Its signed
+                    # claim binds the request to the sidecar.
                     try:
                         await verify_mcp_service_claim(request, credentials)
                     except HTTPException as exc:

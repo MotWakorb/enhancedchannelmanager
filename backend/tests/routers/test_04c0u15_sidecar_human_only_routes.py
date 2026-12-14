@@ -3,8 +3,8 @@
 THE GAP
 -------
 
-``auth.mcp_capabilities.MCP_HUMAN_ONLY_ROUTES`` names the routes the MCP
-sidecar's private backend credential must never drive. Until this bead that
+``auth.mcp_capabilities`` then kept a human-only list naming the routes the
+MCP sidecar's private backend credential must never drive. Until this bead that
 list was enforced in exactly one place: ``main.auth_middleware``, and only for
 a request the middleware actually classifies. Two things skip that branch:
 
@@ -24,7 +24,9 @@ a request the middleware actually classifies. Two things skip that branch:
 THE FIX
 -------
 
-``auth.dependencies.get_current_user``, the one place the sidecar principal is
+The sidecar is now refused on every route off ``MCP_ALLOWED_ROUTES`` in every
+posture, by ``main.auth_middleware`` and again by ``get_current_user``. At the
+time, ``auth.dependencies.get_current_user``, the one place the sidecar principal is
 materialized, refuses it on a human-only route whenever the middleware's check
 did not run: in the auth-disabled and first-run postures, and on a path the
 middleware marks as exempt. The refusal has the middleware's status and body,
@@ -40,24 +42,17 @@ Through the real ASGI app with real JWTs for real ``User`` rows and a real
 projected sidecar credential with a signed claim. Only the auth posture and the
 auth-settings persistence are pinned.
 
-``TestNoPostureAdmitsTheSidecarToAHumanOnlyRoute`` is the structural guard. It
-walks every registered human-only route in every posture with the handler
-stubbed out, so only middleware and dependencies decide, and fails if the
-sidecar credential gets further than an anonymous caller. Exempting a
-human-only path, or adding a posture that skips the middleware, without a
-refusal at the dependency layer fails it.
+The structural guard that used to live here walked a hand-kept list of
+human-only routes. The list is gone: the sidecar is now refused on every route
+off ``MCP_ALLOWED_ROUTES``, and ``tests/routers/test_mcp_sidecar_default_deny.py``
+sweeps every registered route in every posture.
 """
 from types import SimpleNamespace
 from unittest.mock import patch
 import uuid
 
 import pytest
-from fastapi import Response
-
-from auth.mcp_capabilities import (
-    MCP_HUMAN_ONLY_DENIAL_DETAIL,
-    MCP_HUMAN_ONLY_ROUTES,
-)
+from auth.mcp_capabilities import MCP_HUMAN_ONLY_DENIAL_DETAIL, is_mcp_route_allowed
 from auth.mcp_service import (
     MCP_CLAIM_HEADER,
     ensure_mcp_service_credentials,
@@ -327,66 +322,6 @@ class TestIdentityAdministrationRefusesTheSidecar:
 
 
 # ---------------------------------------------------------------------------
-# The structural guard
-# ---------------------------------------------------------------------------
-def _human_only_registered_routes():
-    from route_resolution import iter_api_routes
-
-    from main import app
-
-    return sorted(
-        (method, route.path, route.path_format.format(**{n: "1" for n in route.param_convertors}))
-        for route in iter_api_routes(app.routes)
-        for method in route.methods
-        if (method, route.path) in MCP_HUMAN_ONLY_ROUTES
-    )
-
-
-class TestNoPostureAdmitsTheSidecarToAHumanOnlyRoute:
-
-    def test_the_sweep_covers_every_human_only_route(self):
-        """A human-only entry with no registered route would be swept by nothing."""
-        swept = {(method, template) for method, template, _ in _human_only_registered_routes()}
-
-        assert swept == set(MCP_HUMAN_ONLY_ROUTES)
-
-    @pytest.mark.asyncio
-    @pytest.mark.parametrize("posture", sorted(POSTURES))
-    async def test_sidecar_never_gets_further_than_an_anonymous_caller(
-        self, posture, async_client, test_session, sidecar
-    ):
-        """Only middleware and dependencies decide; the handler is stubbed.
-
-        A refusal written inside a handler body does not count, because the
-        stub never runs it: the gate has to hold before any handler code does.
-        """
-        _token_for(test_session, is_admin=True)
-        sidecar.set_posture(posture)
-
-        async def _handler_not_reached(**_kwargs):
-            return Response(status_code=299)
-
-        admitted = []
-        with patch("fastapi.routing.run_endpoint_function", _handler_not_reached):
-            for method, template, path in _human_only_registered_routes():
-                body = None if method in {"GET", "DELETE"} else {}
-                anonymous = await async_client.request(method, path, json=body)
-                as_sidecar = await async_client.request(
-                    method,
-                    path,
-                    json=body,
-                    headers=_sidecar_headers(sidecar.credentials, method, path, body),
-                )
-                if anonymous.status_code in {401, 403} and as_sidecar.status_code != 403:
-                    admitted.append((method, template, as_sidecar.status_code))
-
-        assert admitted == [], (
-            "The MCP sidecar credential got further than an anonymous caller on "
-            f"human-only routes in the {posture} posture: {admitted}"
-        )
-
-
-# ---------------------------------------------------------------------------
 # GET /api/auth/me
 # ---------------------------------------------------------------------------
 ME_PATH = "/api/auth/me"
@@ -400,8 +335,8 @@ class TestAuthMeRefusesTheSidecar:
     get further than that: its synthetic admin identity.
     """
 
-    def test_the_route_is_human_only(self):
-        assert ("GET", ME_PATH) in MCP_HUMAN_ONLY_ROUTES
+    def test_the_route_is_off_the_allow_list(self):
+        assert not is_mcp_route_allowed("GET", ME_PATH)
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize("posture", sorted(POSTURES))

@@ -26,8 +26,19 @@ DENIED_DETAIL = (
 )
 
 
-# The schema endpoint is auth-exempt, so it never reaches the gate.
+# The schema endpoint is auth-exempt; the sidecar check runs ahead of the
+# exemption, but this matrix also asserts the path is not exempt.
 HTTP_MATRIX = [row for row in GATE_MATRIX if row[1] != "/api/openapi.json"]
+
+
+def _denied_detail(method: str, path: str) -> str:
+    """The generic refusal, or the message the route's own MCP gate names."""
+    from auth.dependencies import mcp_refusal_detail_for_route
+    from main import app
+    from route_resolution import resolve_route
+
+    route = resolve_route(app.routes, method, path)
+    return DENIED_DETAIL if route is None else mcp_refusal_detail_for_route(route)
 
 
 @pytest.mark.parametrize("method,path,template,allowed", HTTP_MATRIX)
@@ -60,7 +71,7 @@ async def test_gate_verdict_through_the_middleware(
     else:
         assert response.status_code == 403, response.text
         if method != "HEAD":  # a HEAD response carries no body
-            assert response.json()["detail"] == DENIED_DETAIL
+            assert response.json()["detail"] == _denied_detail(method, path)
         claim_check.assert_not_awaited()
 
 

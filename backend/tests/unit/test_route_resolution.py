@@ -177,10 +177,11 @@ GATE_MATRIX = [
     ("GET", "/api/channel-groups/orphaned", "/api/channel-groups/orphaned", True),
     ("DELETE", "/api/channel-groups/7", "/api/channel-groups/{group_id}", True),
     ("DELETE", "/api/tags/groups/3/tags/9", "/api/tags/groups/{group_id}/tags/{tag_id}", True),
-    # include_router(prefix=...) routes, and the same router's deprecated alias.
+    # include_router(prefix=...) routes, and the same router's deprecated alias,
+    # which resolves to its own template and is refused: no MCP tool calls it.
     ("GET", "/api/channel-pipeline/rules/7", "/api/channel-pipeline/rules/{rule_id}", True),
     ("POST", "/api/channel-pipeline/run/commit", "/api/channel-pipeline/run/commit", True),
-    ("POST", "/api/auto-creation/run/commit", "/api/auto-creation/run/commit", True),
+    ("POST", "/api/auto-creation/run/commit", "/api/auto-creation/run/commit", False),
     ("GET", "/api/auto-creation/rules/7", "/api/auto-creation/rules/{rule_id}", False),
     # Declared by the MCP contract but human-only.
     ("GET", "/api/backup/saved/ecm-backup-2026-08-18_010203.zip", "/api/backup/saved/{filename}", False),

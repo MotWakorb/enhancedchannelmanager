@@ -230,13 +230,13 @@ def test_no_exempt_route_consults_a_token():
     """No middleware-exempt route depends on ``get_current_user``.
 
     A route that consults a token can authenticate, so it does not need the
-    exemption, and the exemption skips the middleware's MCP service-principal
-    capability check. ``/api/auth/admin/settings`` was the one such route: its
-    ``auth.routes.require_admin`` dependency kept anonymous callers out in
-    every mode while the exemption let the sidecar credential in. The sidecar
-    is now also refused on human-only routes inside ``get_current_user``
-    (``tests/routers/test_04c0u15_sidecar_human_only_routes.py``); this test
-    keeps the middleware layer from being bypassed again.
+    exemption, and the exemption used to skip the middleware's MCP
+    service-principal check. ``/api/auth/admin/settings`` was the one such
+    route: its ``auth.routes.require_admin`` dependency kept anonymous callers
+    out in every mode while the exemption let the sidecar credential in. The
+    sidecar check now runs ahead of the exemption and again inside
+    ``get_current_user`` (``tests/routers/test_mcp_sidecar_default_deny.py``);
+    this test keeps an exempt route from authenticating anyone.
     """
     from route_resolution import iter_api_routes
 
