@@ -503,7 +503,6 @@ def test_runbook_does_not_tell_the_operator_to_exec_curl_in_the_ecm_container() 
     "method,path",
     [
         ("GET", "/api/health/ready"),
-        ("POST", "/api/backup/save"),
         ("POST", "/api/tasks/{task_id}/run"),
     ],
 )
@@ -522,7 +521,8 @@ def test_every_ecm_endpoint_the_runbook_tells_you_to_call_exists(method, path) -
 
 def test_runbook_uses_the_default_ecm_port_for_those_endpoints() -> None:
     commands = _commands(RUNBOOK)
-    assert "http://localhost:6100/api/backup/save" in commands
+    assert "http://localhost:6100/api/tasks/dbas_backup/run" in commands
+    assert "/api/backup/save" not in commands
     assert "http://localhost:6100/api/tasks/m3u_refresh/run" in commands
 
 
