@@ -70,7 +70,11 @@ further than an anonymous caller: in the auth-disabled and first-run modes,
 user and identity administration (`/api/auth/admin/users*`,
 `/api/auth/identities*`, the older `/api/admin/users*` duplicate) and
 `/api/auth/admin/settings` still demand a token, and before bead
-`enhancedchannelmanager-04c0u.15` they accepted the sidecar's. Routes whose
+`enhancedchannelmanager-04c0u.15` they accepted the sidecar's. `GET
+/api/auth/me` is the same shape: an anonymous caller gets `401` in every mode,
+and before bead `enhancedchannelmanager-04c0u.16` the sidecar credential got
+its synthetic service identity back. The key is not a user account, so it has
+no profile to read. Routes whose
 gate stands aside in those modes (`RequireAdminIfEnabled` and the like) are
 open to anonymous callers as well, so refusing the sidecar there would protect
 nothing. `backend/tests/routers/test_04c0u15_sidecar_human_only_routes.py`

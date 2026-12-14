@@ -31,7 +31,8 @@ it outright.
 
     - taking, listing, downloading, deleting or restoring backups;
     - TLS certificate and private-key lifecycle, and the security settings blob;
-    - user, identity and authorization administration, including password change;
+    - user, identity and authorization administration, including reading or
+      editing your own profile (`/api/auth/me`) and password change;
     - generating or revoking the MCP API key itself;
     - creating, changing, deleting or **testing** outbound destinations
       (cloud-storage targets, sync targets, alert methods), and changing M3U or

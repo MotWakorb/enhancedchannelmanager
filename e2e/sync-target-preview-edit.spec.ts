@@ -50,8 +50,10 @@ test('editing a previewed sync target requires a fresh preview before Apply', as
 
   await preview.click()
   await expect(apply).toBeEnabled()
-  page.once('dialog', dialog => dialog.accept())
   await apply.click()
+  const confirmApply = page.getByRole('dialog', { name: 'Apply Sync' })
+  await confirmApply.getByLabel(/Type .* to confirm/).fill(target.name)
+  await confirmApply.getByRole('button', { name: 'Apply sync', exact: true }).click()
   await expect(apply).toHaveCount(0)
   expect(runs).toEqual([
     { sync_target_id: 7, confirm_apply: false },

@@ -137,7 +137,8 @@ _DOCUMENTED_HUMAN_ONLY: dict[str, tuple[tuple[str, str], ...]] = {
         ("POST", "/api/tls/https/restart"),
         ("PATCH", "/api/settings/security"),
     ),
-    "user, identity and authorization administration, including password change": (
+    "user, identity and authorization administration, including reading or "
+    "editing your own profile (/api/auth/me) and password change": (
         ("GET", "/api/auth/admin/settings"),
         ("PUT", "/api/auth/admin/settings"),
         ("GET", "/api/auth/admin/users"),
@@ -147,6 +148,7 @@ _DOCUMENTED_HUMAN_ONLY: dict[str, tuple[tuple[str, str], ...]] = {
         ("GET", "/api/auth/identities"),
         ("POST", "/api/auth/identities/link"),
         ("DELETE", "/api/auth/identities/{identity_id}"),
+        ("GET", "/api/auth/me"),
         ("PUT", "/api/auth/me"),
         ("POST", "/api/auth/change-password"),
         ("GET", "/api/admin/users"),

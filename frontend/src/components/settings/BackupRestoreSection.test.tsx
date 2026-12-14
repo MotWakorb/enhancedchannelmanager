@@ -664,8 +664,8 @@ describe('BackupRestoreSection', () => {
         expect(screen.getByText(savedZip.filename)).toBeInTheDocument();
       });
 
-      expect(screen.getByLabelText('Restore as legacy full backup')).toBeInTheDocument();
-      expect(screen.getByLabelText('Restore as DBAS backup')).toBeInTheDocument();
+      expect(screen.getByLabelText(`Restore as legacy full backup ${savedZip.filename}`)).toBeInTheDocument();
+      expect(screen.getByLabelText(`Restore as DBAS backup ${savedZip.filename}`)).toBeInTheDocument();
     });
 
     it('opens a type-to-confirm dialog for legacy restore and requires exact filename', async () => {
@@ -680,9 +680,9 @@ describe('BackupRestoreSection', () => {
       vi.mocked(api.restoreSavedBackup).mockResolvedValue(mockResult);
 
       render(<BackupRestoreSection isAdmin={true} />);
-      await waitFor(() => screen.getByLabelText('Restore as legacy full backup'));
+      await waitFor(() => screen.getByLabelText(`Restore as legacy full backup ${savedZip.filename}`));
 
-      fireEvent.click(screen.getByLabelText('Restore as legacy full backup'));
+      fireEvent.click(screen.getByLabelText(`Restore as legacy full backup ${savedZip.filename}`));
 
       const confirmBtn = screen.getByRole('button', { name: 'Restore this backup' });
       expect(confirmBtn).toBeDisabled();
@@ -701,9 +701,9 @@ describe('BackupRestoreSection', () => {
       vi.mocked(api.listSavedBackups).mockResolvedValue([savedZip]);
 
       render(<BackupRestoreSection isAdmin={true} />);
-      await waitFor(() => screen.getByLabelText('Restore as legacy full backup'));
+      await waitFor(() => screen.getByLabelText(`Restore as legacy full backup ${savedZip.filename}`));
 
-      fireEvent.click(screen.getByLabelText('Restore as legacy full backup'));
+      fireEvent.click(screen.getByLabelText(`Restore as legacy full backup ${savedZip.filename}`));
       fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
 
       expect(api.restoreSavedBackup).not.toHaveBeenCalled();
@@ -714,7 +714,7 @@ describe('BackupRestoreSection', () => {
       vi.mocked(api.listSavedBackups).mockResolvedValue([savedZip]);
 
       render(<BackupRestoreSection isAdmin={true} />);
-      await waitFor(() => screen.getByLabelText('Restore as DBAS backup'));
+      await waitFor(() => screen.getByLabelText(`Restore as DBAS backup ${savedZip.filename}`));
 
       expect(screen.getByRole('button', { name: 'Restore from artifact...' })).toBeInTheDocument();
       expect(screen.getByRole('link', { name: `Download ${savedZip.filename}` })).toBeInTheDocument();
@@ -724,9 +724,9 @@ describe('BackupRestoreSection', () => {
       vi.mocked(api.listSavedBackups).mockResolvedValue([savedZip]);
 
       render(<BackupRestoreSection isAdmin={true} />);
-      await waitFor(() => screen.getByLabelText('Restore as DBAS backup'));
+      await waitFor(() => screen.getByLabelText(`Restore as DBAS backup ${savedZip.filename}`));
 
-      fireEvent.click(screen.getByLabelText('Restore as DBAS backup'));
+      fireEvent.click(screen.getByLabelText(`Restore as DBAS backup ${savedZip.filename}`));
 
       expect(screen.getByTestId('dbas-restore-saved-modal')).toHaveTextContent(savedZip.filename);
 
@@ -770,7 +770,7 @@ describe('BackupRestoreSection — scoped destructive confirmations (04c0u.12)',
 
   it('names the artifact before deleting it, and deletes nothing until confirmed', async () => {
     render(<BackupRestoreSection isAdmin={true} />);
-    fireEvent.click(await screen.findByLabelText('Delete backup'));
+    fireEvent.click(await screen.findByLabelText(`Delete backup ${savedZip.filename}`));
 
     const dialog = await screen.findByRole('dialog', { name: /delete saved backup/i });
     expect(dialog).toHaveTextContent(savedZip.filename);
@@ -779,7 +779,7 @@ describe('BackupRestoreSection — scoped destructive confirmations (04c0u.12)',
 
   it('deletes the named artifact once its exact filename is typed', async () => {
     render(<BackupRestoreSection isAdmin={true} />);
-    fireEvent.click(await screen.findByLabelText('Delete backup'));
+    fireEvent.click(await screen.findByLabelText(`Delete backup ${savedZip.filename}`));
     await screen.findByRole('dialog', { name: /delete saved backup/i });
 
     fireEvent.change(screen.getByLabelText(new RegExp(`type ${savedZip.filename} to confirm`, 'i')), {
@@ -792,7 +792,7 @@ describe('BackupRestoreSection — scoped destructive confirmations (04c0u.12)',
 
   it('keeps the artifact when the delete confirmation is cancelled', async () => {
     render(<BackupRestoreSection isAdmin={true} />);
-    fireEvent.click(await screen.findByLabelText('Delete backup'));
+    fireEvent.click(await screen.findByLabelText(`Delete backup ${savedZip.filename}`));
     await screen.findByRole('dialog', { name: /delete saved backup/i });
 
     fireEvent.click(screen.getByRole('button', { name: /^cancel$/i }));
@@ -815,5 +815,68 @@ describe('BackupRestoreSection — scoped destructive confirmations (04c0u.12)',
     expect(dialog).toHaveTextContent('operator-full-backup.zip');
     expect(dialog).toHaveTextContent(/replace all current settings/i);
     expect(api.restoreBackup).not.toHaveBeenCalled();
+  });
+});
+
+describe('BackupRestoreSection — saved-backup row actions name their file', () => {
+  const first = {
+    filename: 'ecm-backup-2026-01-01_000000.zip',
+    size_bytes: 1024,
+    created_at: '2026-01-01T00:00:00Z',
+    type: 'zip' as const,
+  };
+  const second = {
+    filename: 'ecm-backup-2026-01-02_000000.zip',
+    size_bytes: 2048,
+    created_at: '2026-01-02T00:00:00Z',
+    type: 'zip' as const,
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(api.listSavedBackups).mockResolvedValue([first, second]);
+  });
+
+  it('gives every row action an accessible name that includes its filename', async () => {
+    render(<BackupRestoreSection isAdmin={true} />);
+    await screen.findByText(first.filename);
+
+    for (const backup of [first, second]) {
+      const f = backup.filename;
+      expect(screen.getByRole('button', { name: `Restore as legacy full backup ${f}` })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: `Restore as DBAS backup ${f}` })).toBeInTheDocument();
+      expect(screen.getByRole('link', { name: `Download ${f}` })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: `Delete backup ${f}` })).toBeInTheDocument();
+    }
+  });
+
+  it('leaves the visible tooltips unchanged', async () => {
+    render(<BackupRestoreSection isAdmin={true} />);
+    await screen.findByText(first.filename);
+
+    const button = screen.getByRole('button', { name: `Restore as DBAS backup ${second.filename}` });
+    expect(button).toHaveAttribute('title', 'Restore as DBAS backup (v0.18.0+ format, dry-run first)');
+    expect(screen.getByRole('button', { name: `Delete backup ${second.filename}` })).toHaveAttribute(
+      'title',
+      'Delete backup',
+    );
+  });
+
+  it('acts on the row whose action was clicked', async () => {
+    render(<BackupRestoreSection isAdmin={true} />);
+    await screen.findByText(first.filename);
+
+    fireEvent.click(screen.getByRole('button', { name: `Restore as DBAS backup ${second.filename}` }));
+
+    expect(screen.getByTestId('dbas-restore-saved-modal')).toHaveTextContent(second.filename);
+  });
+
+  it('keeps icon names out of the section buttons', async () => {
+    render(<BackupRestoreSection isAdmin={true} />);
+    await screen.findByText(first.filename);
+
+    expect(screen.getByRole('button', { name: /^Export YAML/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Restore from YAML...' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Download Full Backup' })).toBeInTheDocument();
   });
 });

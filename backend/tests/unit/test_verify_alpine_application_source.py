@@ -505,6 +505,64 @@ M3U_REQUEST_VALIDATION_NAMES_CHANGED_FILES = frozenset(
 )
 
 
+SIDECAR_IDENTITY_SCOPE_AND_BACKUP_ROW_LABELS_CHANGED_FILES = frozenset(
+    {
+        *VERSION_TOUCHPOINTS,
+        "backend/auth/mcp_capabilities.py",
+        "frontend/src/components/settings/BackupRestoreSection.test.tsx",
+        "frontend/src/components/settings/BackupRestoreSection.tsx",
+        "frontend/src/components/settings/SyncTargetsCard.test.tsx",
+        "frontend/src/components/settings/SyncTargetsCard.tsx",
+    }
+)
+
+
+def _before_sidecar_identity_scope_and_backup_row_labels(manifest):
+    key = "sidecar_identity_scope_and_backup_row_labels"
+    update = manifest[key]
+    assert update["base_commit"] == "0cbb8323a1196a3a2992970d2b25bb83d4272fe1"
+    assert update["beads"] == [
+        "enhancedchannelmanager-04c0u.16",
+        "enhancedchannelmanager-04c0u.12.5",
+    ]
+    assert update["version"] == "0.18.2-0221"
+    assert update["previous_manifest_sha256"] == (
+        "20736fa62e01360eb4cdb8fa761af71c6ff7c5da6d749fe0cf46ff7c74250d40"
+    )
+    assert update["added_files"] == []
+    assert set(update["changed_files"]) == (
+        SIDECAR_IDENTITY_SCOPE_AND_BACKUP_ROW_LABELS_CHANGED_FILES
+    )
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1224
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_sidecar_identity_scope_and_backup_row_labels_preserves_exact_prior_manifest(
+    verifier,
+):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_sidecar_identity_scope_and_backup_row_labels(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert (
+        result["sidecar_identity_scope_and_backup_row_labels"]
+        == manifest["sidecar_identity_scope_and_backup_row_labels"]
+    )
+
+
 SECURITY_CONFIRMATIONS_AND_SIDECAR_SCOPE_CHANGED_FILES = frozenset(
     {
         *VERSION_TOUCHPOINTS,
@@ -550,6 +608,7 @@ SECURITY_CONFIRMATIONS_AND_SIDECAR_SCOPE_ADDED_FILES = frozenset(
 
 
 def _before_security_confirmations_and_sidecar_scope(manifest):
+    manifest = _before_sidecar_identity_scope_and_backup_row_labels(manifest)
     key = "security_confirmations_and_sidecar_scope"
     update = manifest[key]
     assert update["base_commit"] == "65c1fb8bc68f87cacb6c1f67f9f005cf8130af77"

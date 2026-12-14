@@ -277,6 +277,10 @@ MCP_HUMAN_ONLY_ROUTES: frozenset[tuple[str, str]] = frozenset({
     ("GET", "/api/auth/identities"),
     ("POST", "/api/auth/identities/link"),
     ("DELETE", "/api/auth/identities/{identity_id}"),
+    # The service key is not a user account, so it has no identity of its own
+    # to read or edit. Refused even with authentication off, where an
+    # anonymous caller gets 401 here.
+    ("GET", "/api/auth/me"),
     ("PUT", "/api/auth/me"),
     ("POST", "/api/auth/change-password"),
     # Legacy duplicate of the user administration above (auth.admin_routes).

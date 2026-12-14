@@ -1046,16 +1046,20 @@ for (const theme of ['dark', 'light', 'high-contrast']) {
           credentials_needing_reentry: 0, credential_reentry_details: [], channels_needing_stream_reattach: 0,
           channels_with_no_playable_stream: 0, stream_urls_redacted: 0, stream_reattach_details: [],
           channel_group_drift: 0, channel_group_drift_details: [] };
-        const task = { task_id: 'dbas_restore', status: 'completed', progress: { status: 'completed', current: 6,
+        // Each trigger returns a run_id, and the modal only accepts progress and
+        // history carrying that same run_id; the apply gets a new one.
+        const started = { task_id: 'dbas_restore', run_id: 'synthetic-preview' };
+        const task = { task_id: 'dbas_restore', status: 'completed', progress: { run_id: started.run_id, status: 'completed', current: 6,
           total: 6, percentage: 100, current_item: '', success_count: 6, failed_count: 0, skipped_count: 0, started_at: 'preview' } };
+        const details = { run_id: started.run_id, restore_report: report };
         await openSynthetic(page, 'settings/backup-restore', theme, {
           '/api/backup/saved': [{ filename: 'synthetic.zip', type: 'zip', size_bytes: 100, created_at: '2026-09-07T00:00:00Z' }],
-          '/api/backup/restore-dbas-saved': { task_id: 'dbas_restore' },
-          '/api/backup/restore-dbas': { task_id: 'dbas_restore' },
-          '/api/tasks/dbas_restore': task, '/api/tasks/dbas_restore/history': { history: [{ id: 1, status: 'completed', details: { restore_report: report } }] },
+          '/api/backup/restore-dbas-saved': started,
+          '/api/backup/restore-dbas': started,
+          '/api/tasks/dbas_restore': task, '/api/tasks/dbas_restore/history': { history: [{ id: 1, status: 'completed', details }] },
         });
         if (consumer === 'saved') {
-          await page.getByRole('button', { name: 'Restore as DBAS backup', exact: true }).click();
+          await page.getByRole('button', { name: 'Restore as DBAS backup synthetic.zip', exact: true }).click();
         } else {
           await page.getByRole('button', { name: /Restore from artifact/ }).click();
           const chooser = page.waitForEvent('filechooser');
@@ -1066,6 +1070,7 @@ for (const theme of ['dark', 'light', 'high-contrast']) {
         await page.getByRole('button', { name: 'Apply these changes', exact: true }).click();
         await page.getByRole('dialog').last().getByRole('textbox').fill('synthetic.zip');
         report.is_dry_run = false; report.outcome = outcome; task.progress.started_at = 'apply';
+        started.run_id = task.progress.run_id = details.run_id = 'synthetic-apply';
         await page.getByRole('button', { name: 'Apply restore', exact: true }).click();
         const banner = page.getByTestId('rcs-outcome-banner');
         await expect(banner).toHaveAttribute('data-outcome', outcome);
