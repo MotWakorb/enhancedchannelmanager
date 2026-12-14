@@ -53,10 +53,8 @@ def iter_api_routes(routes: Iterable[Any]) -> Iterator[Any]:
             yield route
 
 
-def resolve_route_template(
-    routes: Iterable[Any], method: str, path: str
-) -> Optional[str]:
-    """Return the template of the first route matching ``method`` and ``path``.
+def resolve_route(routes: Iterable[Any], method: str, path: str) -> Optional[Any]:
+    """Return the first route matching ``method`` and ``path``.
 
     ``path`` must match the route's whole regex, and ``method`` must be one of
     the route's methods; mounts and other method-less routes never match.
@@ -67,5 +65,13 @@ def resolve_route_template(
         path_regex = getattr(route, "path_regex", None)
         methods = getattr(route, "methods", None) or set()
         if method in methods and path_regex is not None and path_regex.fullmatch(path):
-            return route.path
+            return route
     return None
+
+
+def resolve_route_template(
+    routes: Iterable[Any], method: str, path: str
+) -> Optional[str]:
+    """Return the template of :func:`resolve_route`'s match, or ``None``."""
+    route = resolve_route(routes, method, path)
+    return None if route is None else route.path

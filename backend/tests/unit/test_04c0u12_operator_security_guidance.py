@@ -36,7 +36,7 @@ from auth.dependencies import (
     RequireHumanAdminForTLSMaterial,
     RequireHumanAdminIfEnabled,
 )
-from auth.mcp_capabilities import MCP_HUMAN_ONLY_ROUTES, is_mcp_route_allowed
+from auth.mcp_capabilities import MCP_REFUSED_TOOL_ROUTES, is_mcp_route_allowed
 from auth.mcp_service import MCPServiceCredentials
 from dbas.importers.users import _CONSERVATIVE_PRIVILEGE_DEFAULTS
 
@@ -103,14 +103,14 @@ def test_the_fence_scanner_reads_an_indented_block() -> None:
 # The MCP static key is a limited service credential, not an administrator.
 # --------------------------------------------------------------------------
 
-# Every route the policy reserves, attributed to the bullet in the operator
-# guide that promises it. This is a two-way contract, and the second direction
-# is the one that was missing: the previous version enumerated 37 of the 56
-# reserved routes and only closed the "a route was added" direction, so
-# *removing* ("DELETE", "/api/alert-methods/{method_id}") from the policy left
-# this suite, the .4 suite and test_admin_gate_inventory.py all green while the
-# guide kept promising a stolen MCP key could not delete the operator's alert
-# method — the channel that would have told them about the compromise.
+# Every route the guide promises is reserved, attributed to the bullet that
+# promises it. The sidecar is default-deny, so the policy refuses far more than
+# the guide names; the contract is two-way where it matters to an operator:
+# every route named here is really refused (allow-listing
+# ("DELETE", "/api/alert-methods/{method_id}") must fail this suite, or the
+# guide would keep promising a stolen MCP key cannot delete the operator's alert
+# method — the channel that would have told them about the compromise), and
+# every route an MCP tool calls but the backend refuses is explained here.
 _DOCUMENTED_HUMAN_ONLY: dict[str, tuple[tuple[str, str], ...]] = {
     "taking, listing, downloading, deleting or restoring backups": (
         ("GET", "/api/backup/create"),
@@ -206,30 +206,40 @@ _DOCUMENTED_ROUTES = [
 )
 def test_capability_the_mcp_guide_calls_human_only_really_is(bullet, method, route) -> None:
     """Each capability the guide names is refused to the MCP principal."""
-    assert (method, route) in MCP_HUMAN_ONLY_ROUTES, (
+    assert is_mcp_route_allowed(method, route) is False, (
         f"{MCP_GUIDE} promises this is human-only under the bullet {bullet!r}, "
-        "but the policy no longer reserves it"
+        "but the policy allows the MCP principal to reach it"
     )
-    assert is_mcp_route_allowed(method, route) is False
 
 
-def test_the_guide_and_the_policy_reserve_exactly_the_same_routes() -> None:
-    """Both directions, because only one of them was closed before.
+def test_every_documented_route_is_a_registered_route() -> None:
+    """Default-deny refuses a route that does not exist, too.
 
-    An *added* human-only family with no bullet leaves the guide quietly
-    incomplete. A *removed* one leaves the guide actively wrong — it keeps
-    promising a stolen key cannot do something it now can — and a prefix-based
-    check cannot see that at all.
+    Without this, a renamed route would leave the guide naming a path that no
+    longer exists while the check above still passed.
+    """
+    from main import app
+    from route_resolution import iter_api_routes
+
+    registered = {
+        (method, route.path) for route in iter_api_routes(app.routes) for method in route.methods
+    }
+    documented = {(method, route) for _, method, route in _DOCUMENTED_ROUTES}
+    assert sorted(documented - registered) == []
+
+
+def test_every_route_an_mcp_tool_is_refused_on_has_a_bullet() -> None:
+    """An operator whose agent meets a 403 finds the reason in the guide.
+
+    ``MCP_REFUSED_TOOL_ROUTES`` lists the routes an MCP tool calls that the
+    backend refuses to the sidecar. A family added there with no bullet leaves
+    the guide quietly incomplete.
     """
     documented = frozenset((method, route) for _, method, route in _DOCUMENTED_ROUTES)
-    undocumented = sorted(f"{m} {r}" for m, r in MCP_HUMAN_ONLY_ROUTES - documented)
-    unreserved = sorted(f"{m} {r}" for m, r in documented - MCP_HUMAN_ONLY_ROUTES)
+    undocumented = sorted(f"{m} {r}" for m, r in MCP_REFUSED_TOOL_ROUTES - documented)
     assert undocumented == [], (
-        f"reserved to humans but no bullet in {MCP_GUIDE} covers them: {undocumented}"
-    )
-    assert unreserved == [], (
-        f"{MCP_GUIDE} promises these are human-only but the policy allows the "
-        f"MCP principal to reach them: {unreserved}"
+        f"MCP tools are refused on these but no bullet in {MCP_GUIDE} covers them: "
+        f"{undocumented}"
     )
 
 
@@ -334,10 +344,10 @@ def _enforces_when_auth_disabled(dependency) -> bool:
 def test_the_guide_qualifies_the_capability_list_by_auth_mode() -> None:
     """Most of the reserved list is only reserved while auth is required.
 
-    ``require_auth: false`` is a supported mode. The capability matrix runs
-    inside the middleware's ``require_auth and setup_complete`` branch, and the
-    gates behind the backup and outbound-destination bullets return ``None``
-    when authentication is off — so an unqualified "a stolen key cannot
+    ``require_auth: false`` is a supported mode. The sidecar is refused on the
+    reserved routes in every mode, but the gates behind the backup and
+    outbound-destination bullets return ``None`` when authentication is off,
+    so an anonymous caller reaches them — an unqualified "nobody can
     exfiltrate a backup" is false in that mode, and contradicts
     ``docs/auth_middleware.md``, which enumerates those same routes as open.
     """
@@ -417,16 +427,13 @@ def test_administrator_administration_is_claimed_only_for_who_it_holds_against()
     the operator-facing ``mcp_api_key`` is refused before any route runs.
 
     ``require_admin`` checks ``user.is_admin`` alone, and the sidecar's private
-    backend key resolves to an ``is_admin=True`` principal. The middleware's
-    capability matrix runs only inside its ``require_auth and setup_complete``
-    branch, so the guide may promise that the sidecar is kept out in every mode
-    only because ``get_current_user`` itself refuses it on every human-only
-    route (bead enhancedchannelmanager-04c0u.15). This test pins that chain; the
-    behaviour is proven in
-    ``tests/routers/test_04c0u15_sidecar_human_only_routes.py``.
+    backend key resolves to an ``is_admin=True`` principal. The guide may
+    promise that the sidecar is kept out in every mode because the middleware
+    refuses it off the allow-list in every mode and ``get_current_user`` refuses
+    it again before building the principal. This test pins the second link; the
+    behaviour is proven in ``tests/routers/test_mcp_sidecar_default_deny.py``.
     """
     from auth import dependencies as deps
-    from auth.mcp_capabilities import MCP_HUMAN_ONLY_ROUTES
     from auth.routes import require_admin
 
     source = inspect.getsource(require_admin)
@@ -441,7 +448,7 @@ def test_administrator_administration_is_claimed_only_for_who_it_holds_against()
     # The every-mode sidecar refusal is in get_current_user, ahead of the
     # principal being built, and covers the account-administration routes.
     current_user_source = inspect.getsource(deps.get_current_user)
-    refusal = current_user_source.index("_refuse_mcp_service_principal_on_human_only_route(request)")
+    refusal = current_user_source.index("_refuse_mcp_service_principal_off_allow_list(request)")
     build = current_user_source.index("_build_mcp_service_principal()")
     assert refusal < build
     for route in (
@@ -449,7 +456,7 @@ def test_administrator_administration_is_claimed_only_for_who_it_holds_against()
         ("PUT", "/api/auth/admin/users/{user_id}"),
         ("POST", "/api/admin/users"),
     ):
-        assert route in MCP_HUMAN_ONLY_ROUTES, route
+        assert not is_mcp_route_allowed(*route), route
 
     guide = _prose(MCP_GUIDE)
     assert "Administrator administration stays human-admin-only" in guide

@@ -25,9 +25,12 @@ it outright.
 
 !!! info "The MCP key is a limited service credential, not an administrator"
     Authenticating with the MCP key does not grant administrator authority.
-    Backend capabilities are deny-by-default: routes the sidecar has no explicit
-    verdict for are refused, and a defined set is reserved to a signed-in human
-    administrator and answers the MCP key with `403`:
+    The sidecar's backend credential is default-deny: it reaches only the
+    backend routes the MCP tools call, and every other route refuses it with
+    `403`, in every authentication mode. A route added to ECM later is refused
+    until it is deliberately allowed. Among the refused routes, these are
+    reserved to a signed-in human administrator, including some that an MCP
+    tool calls so it can explain the refusal:
 
     - taking, listing, downloading, deleting or restoring backups;
     - TLS certificate and private-key lifecycle, and the security settings blob;
@@ -44,16 +47,17 @@ it outright.
       MCP reaches pipeline execution only through the mutation-free
       prepare/commit pair described below.
 
-    The list above is enforced by `MCP_HUMAN_ONLY_ROUTES` in
-    `backend/auth/mcp_capabilities.py`.
+    The list above names what matters most; it is not the whole refusal.
+    `MCP_ALLOWED_ROUTES` in `backend/auth/mcp_capabilities.py` is the complete
+    set of routes the sidecar may call, and anything not on it is refused.
 
 !!! warning "This list holds while ECM requires authentication"
-    The capability matrix is applied inside the backend's
-    `require_auth and setup_complete` branch, and the gates behind most of the
-    list (`RequireAdminIfEnabled`, `RequireHumanAdminIfEnabled`) allow the call
-    through when authentication is off. **With Settings → Authentication →
-    Require Authentication disabled (a supported mode), most of the list above
-    is reachable by anyone who can open a socket to ECM**, with or without a key.
+    The sidecar is refused on every route above in every mode, but the gates
+    behind most of the list (`RequireAdminIfEnabled`,
+    `RequireHumanAdminIfEnabled`) let an anonymous call through when
+    authentication is off. **With Settings → Authentication → Require
+    Authentication disabled (a supported mode), most of the list above is
+    reachable by anyone who can open a socket to ECM**, with no key at all.
     `docs/auth_middleware.md` → "What `require_auth: false` permits" is the
     authority on that mode and enumerates it; read it before turning
     authentication off.
@@ -82,20 +86,20 @@ it outright.
       `/api/admin/users*`) chains `get_current_user`, which rejects a request
       carrying no token in every mode, so a caller off the network cannot create
       an administrator or turn authentication off. The sidecar's *private*
-      backend key is refused on every route in `MCP_HUMAN_ONLY_ROUTES` in every
-      mode: by the capability matrix while authentication is required, and by
-      `get_current_user` when it is not. So neither the operator-facing
+      backend key is refused on every route the MCP tools do not use, in every
+      mode, by the backend's middleware and again by `get_current_user`. So
+      neither the operator-facing
       `mcp_api_key` (refused outright, first bullet) nor the sidecar can
       administer accounts.
 
     A stolen MCP key is serious in every mode: it can read and modify your
     channel, stream, EPG and pipeline configuration, and it can read your
-    household's viewing history (below). While authentication is required it
-    additionally cannot exfiltrate a backup, and it cannot create or change an
-    outbound destination. With authentication disabled, those two limits stop
-    applying to anyone on your network. The credential-oracle limit does not
-    follow them: running a connection test against a stored credential stays
-    administrator-only in both modes.
+    household's viewing history (below). In every mode it cannot exfiltrate a
+    backup, and it cannot create or change an outbound destination, because the
+    sidecar is refused there. With authentication disabled, though, anyone on
+    your network can do both directly, key or not. The credential-oracle limit
+    does not follow them: running a connection test against a stored credential
+    stays administrator-only in both modes.
 
 !!! danger "What a leaked MCP key exposes, and what to do about it"
     **The viewing history is the most sensitive thing the key reaches.** The MCP

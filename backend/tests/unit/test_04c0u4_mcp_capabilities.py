@@ -1,35 +1,14 @@
 """04c0u.4: the static MCP key is a limited service principal."""
 
-import importlib.util
-import sys
-from pathlib import Path
-
 import pytest
 from fastapi import HTTPException
 
-from auth.mcp_capabilities import (
-    MCP_ALLOWED_ROUTES,
-    MCP_HUMAN_ONLY_ROUTES,
-    is_mcp_route_allowed,
-)
+from auth.mcp_capabilities import MCP_ALLOWED_ROUTES, is_mcp_route_allowed
 from route_resolution import iter_api_routes
 
 
-def _endpoint_contracts():
-    path = Path(__file__).parents[3] / "mcp-server" / "_endpoint_contracts.py"
-    spec = importlib.util.spec_from_file_location("mcp_endpoint_contracts", path)
-    module = importlib.util.module_from_spec(spec)
-    assert spec.loader is not None
-    sys.modules[spec.name] = module
-    spec.loader.exec_module(module)
-    return module.ENDPOINTS
-
-
-def test_every_declared_mcp_endpoint_has_an_explicit_backend_verdict():
-    declared = {(endpoint.method, endpoint.path) for endpoint in _endpoint_contracts().values()}
-    classified = MCP_ALLOWED_ROUTES | MCP_HUMAN_ONLY_ROUTES
-    assert declared <= classified, sorted(declared - classified)
-    assert not (MCP_ALLOWED_ROUTES & MCP_HUMAN_ONLY_ROUTES)
+# Which routes the MCP server calls, and that each has a verdict, is checked
+# against the MCP server's source in tests/unit/test_mcp_sidecar_allow_list.py.
 
 
 def test_every_allowed_capability_matches_an_actual_registered_fastapi_route():
@@ -66,7 +45,7 @@ def test_every_allowed_capability_matches_an_actual_registered_fastapi_route():
     ],
 )
 def test_credential_identity_and_outbound_mutations_are_human_only(method, path):
-    assert (method, path) in MCP_HUMAN_ONLY_ROUTES
+    assert not is_mcp_route_allowed(method, path)
 
 
 def test_unknown_backend_route_is_denied_by_default():

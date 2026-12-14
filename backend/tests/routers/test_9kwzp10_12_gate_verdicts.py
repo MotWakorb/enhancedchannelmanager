@@ -114,6 +114,18 @@ from config import DispatcharrSettings
 from models import User
 
 
+def _past_the_allow_list():
+    """Lift the sidecar allow-list so the route's own gate decides.
+
+    The allow-list in front of every route (``auth.mcp_capabilities``, checked
+    by ``main.auth_middleware`` and again in ``get_current_user``) refuses the
+    MCP principal on routes no MCP tool calls, and on the ones it calls but
+    must not drive. It is pinned in ``tests/routers/test_mcp_sidecar_default_deny.py``.
+    The cases using this pin the verdict of the route's own gate beneath it.
+    """
+    return patch("auth.dependencies.is_mcp_route_allowed", return_value=True)
+
+
 # The static MCP key the auth layer will recognize. Hyphenated words rather
 # than a credential-shaped literal: nothing here depends on its shape, only on
 # the runtime settings and the Authorization header agreeing.
@@ -538,6 +550,11 @@ async def test_mcp_principal_is_refused(async_client, case):
 async def test_mcp_principal_still_reaches_the_admitted_routes(async_client, case):
     """Every route a shipped MCP tool calls must still REACH ITS HANDLER.
 
+    That is this route's own gate. End to end the sidecar allow-list decides
+    first, and it refuses several of these (the target writes among them; see
+    ``auth.mcp_capabilities.MCP_REFUSED_TOOL_ROUTES``), so this pins the gate
+    beneath it.
+
     This is the case that would have caught the regression this file was
     rewritten for: eleven of these routes back a shipped bead-jcj0f tool, and
     gating them with a human-admin dependency returned 403 to the tool while
@@ -565,7 +582,7 @@ async def test_mcp_principal_still_reaches_the_admitted_routes(async_client, cas
     Pinning them here means demoting any of them is a deliberate edit rather
     than a copied dependency.
     """
-    with _Gate(async_client, case) as gate, \
+    with _Gate(async_client, case) as gate, _past_the_allow_list(), \
             patch("auth.dependencies.get_settings",
                   return_value=_mcp_runtime_settings()), \
             patch("auth.dependencies.get_auth_settings") as auth_mock:
@@ -694,7 +711,7 @@ class TestDbasSavedApplyCarveOut:
 
     @pytest.mark.asyncio
     async def test_mcp_principal_is_refused_on_apply(self, async_client):
-        with _Gate(async_client, _APPLY_CASE) as gate, \
+        with _Gate(async_client, _APPLY_CASE) as gate, _past_the_allow_list(), \
                 patch("auth.dependencies.get_settings",
                       return_value=_mcp_runtime_settings()), \
                 patch("auth.dependencies.get_auth_settings") as auth_mock:
@@ -716,7 +733,7 @@ class TestDbasSavedApplyCarveOut:
 
     @pytest.mark.asyncio
     async def test_mcp_principal_reaches_the_preview(self, async_client):
-        with _Gate(async_client, _PREVIEW_CASE) as gate, \
+        with _Gate(async_client, _PREVIEW_CASE) as gate, _past_the_allow_list(), \
                 patch("auth.dependencies.get_settings",
                       return_value=_mcp_runtime_settings()), \
                 patch("auth.dependencies.get_auth_settings") as auth_mock:
