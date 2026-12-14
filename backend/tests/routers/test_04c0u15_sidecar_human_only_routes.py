@@ -384,3 +384,64 @@ class TestNoPostureAdmitsTheSidecarToAHumanOnlyRoute:
             "The MCP sidecar credential got further than an anonymous caller on "
             f"human-only routes in the {posture} posture: {admitted}"
         )
+
+
+# ---------------------------------------------------------------------------
+# GET /api/auth/me
+# ---------------------------------------------------------------------------
+ME_PATH = "/api/auth/me"
+
+
+class TestAuthMeRefusesTheSidecar:
+    """The sidecar credential is a service key, not a user, so it has no "me".
+
+    With authentication off an anonymous caller still gets 401 here, because
+    the route depends on ``get_current_user``. The sidecar credential used to
+    get further than that: its synthetic admin identity.
+    """
+
+    def test_the_route_is_human_only(self):
+        assert ("GET", ME_PATH) in MCP_HUMAN_ONLY_ROUTES
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("posture", sorted(POSTURES))
+    async def test_sidecar_is_refused(self, posture, async_client, test_session, sidecar):
+        _token_for(test_session, is_admin=True)
+        sidecar.set_posture(posture)
+
+        response = await async_client.get(
+            ME_PATH,
+            headers=_sidecar_headers(sidecar.credentials, "GET", ME_PATH, None),
+        )
+
+        assert response.status_code == 403
+        assert response.json() == {"detail": MCP_HUMAN_ONLY_DENIAL_DETAIL}
+        assert "user" not in response.json()
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("posture", sorted(POSTURES))
+    @pytest.mark.parametrize("is_admin", [True, False], ids=["admin", "normal-user"])
+    async def test_humans_still_get_their_identity(
+        self, posture, is_admin, async_client, test_session, sidecar
+    ):
+        token = _token_for(test_session, is_admin=is_admin)
+        sidecar.set_posture(posture)
+
+        response = await async_client.get(ME_PATH, headers=_bearer(token))
+
+        assert response.status_code == 200
+        user = response.json()["user"]
+        assert user["is_admin"] is is_admin
+        assert user["auth_provider"] == "local"
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("posture", sorted(POSTURES))
+    async def test_anonymous_is_still_unauthenticated(
+        self, posture, async_client, test_session, sidecar
+    ):
+        _token_for(test_session, is_admin=True)
+        sidecar.set_posture(posture)
+
+        response = await async_client.get(ME_PATH)
+
+        assert response.status_code == 401
