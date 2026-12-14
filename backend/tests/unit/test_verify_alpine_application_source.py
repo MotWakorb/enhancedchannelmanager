@@ -505,6 +505,52 @@ M3U_REQUEST_VALIDATION_NAMES_CHANGED_FILES = frozenset(
 )
 
 
+SIDECAR_ALLOW_LIST_SCOPE_CHANGED_FILES = frozenset(
+    {
+        *VERSION_TOUCHPOINTS,
+        "backend/auth/dependencies.py",
+        "backend/auth/mcp_capabilities.py",
+        "backend/route_resolution.py",
+    }
+)
+
+
+def _before_sidecar_allow_list_scope(manifest):
+    key = "sidecar_allow_list_scope"
+    update = manifest[key]
+    assert update["base_commit"] == "1d52ab4bdf1e01ef728f0c24617dfc8dd800c794"
+    assert update["beads"] == ["enhancedchannelmanager-04c0u.17"]
+    assert update["version"] == "0.18.2-0222"
+    assert update["previous_manifest_sha256"] == (
+        "c60b5a3c326dcc8c3c66236b866e67a026d6e8399740a3eae7a772928dc9f04c"
+    )
+    assert update["added_files"] == []
+    assert set(update["changed_files"]) == SIDECAR_ALLOW_LIST_SCOPE_CHANGED_FILES
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1224
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_sidecar_allow_list_scope_preserves_exact_prior_manifest(verifier):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_sidecar_allow_list_scope(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert result["sidecar_allow_list_scope"] == manifest["sidecar_allow_list_scope"]
+
+
 SIDECAR_IDENTITY_SCOPE_AND_BACKUP_ROW_LABELS_CHANGED_FILES = frozenset(
     {
         *VERSION_TOUCHPOINTS,
@@ -518,6 +564,7 @@ SIDECAR_IDENTITY_SCOPE_AND_BACKUP_ROW_LABELS_CHANGED_FILES = frozenset(
 
 
 def _before_sidecar_identity_scope_and_backup_row_labels(manifest):
+    manifest = _before_sidecar_allow_list_scope(manifest)
     key = "sidecar_identity_scope_and_backup_row_labels"
     update = manifest[key]
     assert update["base_commit"] == "0cbb8323a1196a3a2992970d2b25bb83d4272fe1"
