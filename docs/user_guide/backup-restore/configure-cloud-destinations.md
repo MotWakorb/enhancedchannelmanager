@@ -51,12 +51,12 @@ The S3 adapter supports AWS S3, MinIO, and Backblaze B2. Any service that implem
 
 ### Setup walkthrough
 
-1. Go to **Settings → Backup & Restore → Cloud Destinations**.
-2. Click **Add destination**.
-3. Select **S3 / S3-compatible**.
+1. Go to **Settings → Backup & Restore → Cloud Storage Targets**.
+2. Click **Add Cloud Target**.
+3. In **Provider**, select **Amazon S3 / S3-Compatible**.
 4. Fill in the required fields.
-5. Click **Test connection** to confirm ECM can reach the bucket.
-6. Click **Save**.
+5. Click **Test Connection** to confirm ECM can reach the bucket.
+6. Click **Create Target**.
 
 On the next scheduled backup, ECM uploads the artifact to this bucket and verifies the upload before applying the retention policy.
 
@@ -89,12 +89,12 @@ The WebDAV adapter works with any RFC 4918 WebDAV server: Nextcloud, ownCloud, A
 
 ### Setup walkthrough
 
-1. Go to **Settings → Backup & Restore → Cloud Destinations**.
-2. Click **Add destination**.
-3. Select **WebDAV**.
+1. Go to **Settings → Backup & Restore → Cloud Storage Targets**.
+2. Click **Add Cloud Target**.
+3. In **Provider**, select **WebDAV (Nextcloud, ownCloud, NAS)**.
 4. Enter the base URL and optional credentials.
-5. Click **Test connection**.
-6. Click **Save**.
+5. Click **Test Connection**.
+6. Click **Create Target**.
 
 ---
 
@@ -118,12 +118,12 @@ The Google Drive adapter uses service account (app-only) authentication.
 
 ### Setup walkthrough
 
-1. Go to **Settings → Backup & Restore → Cloud Destinations**.
-2. Click **Add destination**.
-3. Select **Google Drive**.
+1. Go to **Settings → Backup & Restore → Cloud Storage Targets**.
+2. Click **Add Cloud Target**.
+3. In **Provider**, select **Google Drive**.
 4. Paste the service account JSON and fill in the folder ID.
-5. Click **Test connection**.
-6. Click **Save**.
+5. Click **Test Connection**.
+6. Click **Create Target**.
 
 ---
 
@@ -174,7 +174,7 @@ Retention is applied independently per cloud destination. A failed upload to one
 
 ## Testing and troubleshooting
 
-- **Test connection button**: use this before saving a new destination. It confirms ECM can reach the endpoint and authenticate.
+- **Test Connection button**: use this before saving a new destination. It confirms ECM can reach the endpoint and authenticate.
 - **Task history**: after a backup run, check the DBAS Backup task card's own **History** expander under **Settings → Scheduled Tasks** for per-destination upload results. There is no separate "Task History" destination in Settings; run history lives per-task.
 - **Notifications**: a failure notification is emitted when an upload fails. The notification includes the destination name (never the URL or credentials).
 

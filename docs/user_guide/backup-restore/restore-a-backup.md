@@ -35,12 +35,14 @@ If validation fails, ECM shows the error and makes no changes.
 
 ### Step 2: Run a dry-run preview (default)
 
-The restore modal runs a **dry-run by default**. It does not apply anything unless you explicitly confirm. After uploading:
+The **Restore DBAS Backup** dialog selects **Preview (dry run)** by default. It does not apply anything unless you explicitly confirm. After uploading:
 
-1. Click **Preview** (or the run button, which is in dry-run mode by default).
+1. Leave **Preview (dry run)** selected and click **Run preview**.
 2. ECM runs the full importer pipeline in read-only mode against the artifact.
 3. The report shows, for each category: **would create / would update / would skip** counts, with reasons for skips.
 4. Logo misses are reported as an aggregate count. If logos cannot be matched, the report flags them here.
+
+Before you run the preview, the dialog asks **Channels that already exist here**. **Keep their current guide data, logos, and grouping** is the default and recommended. **Replace their guide data, logos, and grouping with the backup's** discards any guide link or logo you set by hand on those channels, and undo cannot bring it back. To change the choice after a preview, click **Back to options** and run the preview again.
 
 Review the report before applying. A large unexpected "would create" count on an existing instance is a signal to investigate before proceeding.
 
@@ -57,8 +59,8 @@ and hook/modal regression tests.
 
 If the preview looks correct:
 
-1. Click **Apply these changes**.
-2. Confirm the dialog.
+1. Click **Apply these changes**. (In **Restore DBAS Backup** you can instead choose **Apply** before running and click **Apply restore…**, but run the preview first.)
+2. The **Apply DBAS Restore** dialog opens. It says this overwrites the current ECM/Dispatcharr configuration with the contents of your backup file, and that this cannot be undone. Type the backup's exact file name, then click **Apply restore**.
 3. ECM runs the restore pipeline with live mutations. Live progress is shown for each of the 13 restore stages.
 
 ---
