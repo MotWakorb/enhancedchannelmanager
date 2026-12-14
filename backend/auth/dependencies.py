@@ -12,9 +12,11 @@ from fastapi import Depends, HTTPException, Request, status
 from sqlalchemy.orm import Session
 
 from config import MCP_SERVICE_FILE, get_settings  # get_settings retained for test/back-compat patch seams
+from auth.mcp_capabilities import MCP_HUMAN_ONLY_DENIAL_DETAIL, is_mcp_human_only_route
 from auth.mcp_service import load_mcp_service_credentials
 from database import get_session
 from models import User
+from route_resolution import resolve_route_template
 from .tokens import decode_token, TokenExpiredError, InvalidTokenError, TokenRevokedError
 from .settings import get_auth_settings
 
@@ -89,6 +91,67 @@ def _build_mcp_service_principal() -> User:
         is_active=True,
         auth_provider="mcp",
     )
+
+
+# Set on the request scope by ``main.auth_middleware`` when it lets a request
+# through because the path is exempt, which also skips its MCP capability check.
+AUTH_MIDDLEWARE_EXEMPT_SCOPE_KEY = "ecm.auth_middleware_exempt"
+
+
+class MCPHumanOnlyRouteRefusal(HTTPException):
+    """The sidecar principal was refused on a route reserved to a human admin.
+
+    A gate that already refuses the MCP principal with a message naming its own
+    surface catches this and raises that message instead, so the operator still
+    learns which surface refused.
+    """
+
+    def __init__(self) -> None:
+        super().__init__(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=MCP_HUMAN_ONLY_DENIAL_DETAIL,
+        )
+
+
+def _middleware_applied_mcp_matrix(request: Request) -> bool:
+    """Whether ``main.auth_middleware`` ran its MCP check on this request.
+
+    It does so only while ``require_auth`` and ``setup_complete`` are both true,
+    and not for a path it lets through as exempt.
+    """
+    settings = get_auth_settings()
+    if not settings.require_auth or not settings.setup_complete:
+        return False
+    return not request.scope.get(AUTH_MIDDLEWARE_EXEMPT_SCOPE_KEY, False)
+
+
+def _refuse_mcp_service_principal_on_human_only_route(request: Request) -> None:
+    """Refuse the sidecar principal on a human-only route the middleware skipped.
+
+    ``main.auth_middleware`` refuses the sidecar credential on every route
+    outside ``MCP_ALLOWED_ROUTES``, but only for a request it classifies, which
+    excludes exempt paths and every request while ``require_auth`` or
+    ``setup_complete`` is false. In those cases a route whose dependency demands
+    a token from an anonymous caller would otherwise accept the sidecar's as an
+    admin. This closes that gap at the one place the principal is created.
+
+    The template is resolved with the middleware's own resolver, so both layers
+    classify a request identically. Without an application in scope (a direct
+    call outside routing) there is no route to classify.
+    """
+    scope = getattr(request, "scope", None)
+    if not scope or scope.get("app") is None:
+        return
+    if _middleware_applied_mcp_matrix(request):
+        return
+    template = resolve_route_template(scope["app"].routes, request.method, scope["path"])
+    if is_mcp_human_only_route(request.method, template):
+        logger.warning(
+            "[AUTH] MCP service principal denied: %s %s",
+            request.method,
+            scope["path"],
+        )
+        raise MCPHumanOnlyRouteRefusal()
 
 
 def is_mcp_service_principal(user: User) -> bool:
@@ -242,8 +305,11 @@ async def get_current_user(
     # is not a 3-part JWT, so decode_token() would reject it as "Malformed
     # token". The global auth_middleware first restricts this key through the
     # deny-by-default method+route capability matrix; honoring it here lets an
-    # explicitly admitted request satisfy ordinary route dependencies.
+    # explicitly admitted request satisfy ordinary route dependencies. Requests
+    # the middleware does not classify (exempt paths, auth-disabled and
+    # first-run postures) still meet the human-only list here.
     if _is_mcp_service_token(token):
+        _refuse_mcp_service_principal_on_human_only_route(request)
         logger.debug("[AUTH] Authenticated request via static MCP service key")
         return _build_mcp_service_principal()
 
@@ -307,13 +373,15 @@ async def require_authenticated_human_admin(
     intentionally admin-equivalent for automation, but it is not a stable
     operator identity and cannot own or download a debug artifact.
     """
-    user = await get_current_user(request, session)
+    debug_artifact_detail = "Debug artifacts must be created and downloaded by a human admin"
+    try:
+        user = await get_current_user(request, session)
+    except MCPHumanOnlyRouteRefusal:
+        raise PermissionError(debug_artifact_detail) from None
     if not user.is_admin:
         raise PermissionError("Admin access required")
     if is_mcp_service_principal(user):
-        raise PermissionError(
-            "Debug artifacts must be created and downloaded by a human admin"
-        )
+        raise PermissionError(debug_artifact_detail)
     if not isinstance(user.id, int) or user.id <= 0:
         raise PermissionError("Debug artifacts require a stable human identity")
     return user
@@ -515,6 +583,14 @@ def require_admin_if_enabled(
         # Auth is required - get the user and check admin
         try:
             user = await get_current_user(request, session)
+        except MCPHumanOnlyRouteRefusal:
+            if reject_mcp_service_principal:
+                # This gate names its own surface in its MCP refusal.
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail=mcp_denial_detail,
+                ) from None
+            raise
         except HTTPException:
             if enforcing_over_disabled_auth:
                 # The refusal an operator most wants to see in the log: an

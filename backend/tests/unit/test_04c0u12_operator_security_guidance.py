@@ -149,6 +149,11 @@ _DOCUMENTED_HUMAN_ONLY: dict[str, tuple[tuple[str, str], ...]] = {
         ("DELETE", "/api/auth/identities/{identity_id}"),
         ("PUT", "/api/auth/me"),
         ("POST", "/api/auth/change-password"),
+        ("GET", "/api/admin/users"),
+        ("POST", "/api/admin/users"),
+        ("GET", "/api/admin/users/{user_id}"),
+        ("PATCH", "/api/admin/users/{user_id}"),
+        ("DELETE", "/api/admin/users/{user_id}"),
     ),
     "generating or revoking the MCP API key itself": (
         ("POST", "/api/settings/mcp-api-key"),
@@ -407,23 +412,19 @@ def test_administrator_administration_is_claimed_only_for_who_it_holds_against()
 
     ``/api/auth/admin/*`` chains ``get_current_user`` with no auth-disabled
     short-circuit, so a caller presenting NO token is refused in every mode, and
-    the operator-facing ``mcp_api_key`` is refused before any route runs. Those
-    two are what the guide may promise.
+    the operator-facing ``mcp_api_key`` is refused before any route runs.
 
-    What it may NOT promise is "human-admin-only, full stop". ``require_admin``
-    checks ``user.is_admin`` and nothing else, and ``get_current_user`` answers
-    the sidecar's private backend key with ``_build_mcp_service_principal()``,
-    which sets ``is_admin=True``. The only thing keeping that principal out is
-    the capability matrix, and ``backend/main.py`` applies it strictly inside
-    ``if auth_settings.require_auth and auth_settings.setup_complete:``. So with
-    authentication off, the service principal is an unrestricted administrator
-    on these routes. The earlier unqualified sentence read as a guarantee
-    against every credential ECM issues.
-
-    This test therefore pins the SHAPE of the claim, not a reproduction: if
-    ``require_admin`` ever grows a real principal check, the guide can be
-    widened again — and this test is where that gets noticed.
+    ``require_admin`` checks ``user.is_admin`` alone, and the sidecar's private
+    backend key resolves to an ``is_admin=True`` principal. The middleware's
+    capability matrix runs only inside its ``require_auth and setup_complete``
+    branch, so the guide may promise that the sidecar is kept out in every mode
+    only because ``get_current_user`` itself refuses it on every human-only
+    route (bead enhancedchannelmanager-04c0u.15). This test pins that chain; the
+    behaviour is proven in
+    ``tests/routers/test_04c0u15_sidecar_human_only_routes.py``.
     """
+    from auth import dependencies as deps
+    from auth.mcp_capabilities import MCP_HUMAN_ONLY_ROUTES
     from auth.routes import require_admin
 
     source = inspect.getsource(require_admin)
@@ -435,13 +436,22 @@ def test_administrator_administration_is_claimed_only_for_who_it_holds_against()
     dependency = inspect.signature(require_admin).parameters["user"].default
     assert dependency.dependency.__name__ == "get_current_user"
 
-    # The narrowing is required as long as this stays true: no principal check.
-    assert "is_mcp_service_principal" not in source
-    assert "is_admin" in source
+    # The every-mode sidecar refusal is in get_current_user, ahead of the
+    # principal being built, and covers the account-administration routes.
+    current_user_source = inspect.getsource(deps.get_current_user)
+    refusal = current_user_source.index("_refuse_mcp_service_principal_on_human_only_route(request)")
+    build = current_user_source.index("_build_mcp_service_principal()")
+    assert refusal < build
+    for route in (
+        ("PUT", "/api/auth/admin/settings"),
+        ("PUT", "/api/auth/admin/users/{user_id}"),
+        ("POST", "/api/admin/users"),
+    ):
+        assert route in MCP_HUMAN_ONLY_ROUTES, route
 
     guide = _prose(MCP_GUIDE)
-    assert "Anonymous administrator administration stays blocked" in guide
-    assert "not a guarantee against every credential ECM issues" in guide
+    assert "Administrator administration stays human-admin-only" in guide
+    assert "nor the sidecar can administer accounts" in guide
     # And the reason the mcp_api_key half holds unconditionally: the refusal is
     # ahead of the require_auth branch, not inside it.
     main_source = _read("backend/main.py")

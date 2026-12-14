@@ -37,12 +37,12 @@ WHAT THIS FILE DOES NOT CLAIM
   both true — ``docs/auth_middleware.md`` documents what ``require_auth:
   false`` permits and the three identity primitives that stay gated even then
   (bead jy006).
-* Exemption from the MIDDLEWARE is not the same as being anonymous. Two
-  members of this set carry their own always-enforcing route dependency:
-  ``/api/auth/admin/settings`` (both verbs) uses ``auth.routes.require_admin``,
-  which chains ``get_current_user`` and therefore validates a token regardless
-  of ``require_auth``. ``test_exempt_paths_that_carry_their_own_dependency``
-  pins that, because reading the set alone would overstate the exposure.
+* Exemption from the MIDDLEWARE also skips the MCP service-principal
+  capability check that lives in it. ``/api/auth/admin/settings`` was exempt
+  while its route dependency demanded a token, so humans gained nothing from
+  the exemption and the sidecar credential gained the auth settings (bead
+  enhancedchannelmanager-04c0u.15). No exempt route consults a token now;
+  ``test_no_exempt_route_consults_a_token`` pins that.
 """
 import pytest
 
@@ -71,9 +71,7 @@ _TELEMETRY_INGEST = {
 }
 
 # The auth flow itself, which cannot require prior authentication without
-# being unusable. Note ``/api/auth/admin/settings`` is NOT anonymous despite
-# being here — see the module docstring and
-# ``test_exempt_paths_that_carry_their_own_dependency``.
+# being unusable.
 _AUTH_FLOW = {
     "/api/auth/login",
     "/api/auth/refresh",
@@ -85,7 +83,6 @@ _AUTH_FLOW = {
     "/api/auth/reset-password",
     "/api/auth/providers",
     "/api/auth/dispatcharr/login",
-    "/api/auth/admin/settings",
 }
 
 # OpenAPI documentation surfaces.
@@ -128,10 +125,11 @@ DO NOT just paste the new set in to make this pass. For each ADDED path:
      load balancer), not for paths that are merely inconvenient to.
   4. Is it rate-limited or bounded? An exempt POST is an unauthenticated write
      path.
-  5. Does the route carry its own auth dependency that still enforces?
-     If it does, say so in a comment beside it in main.py, the way
-     /api/auth/admin/settings is covered here — otherwise the next reader
-     will read the bare set and mis-assess the exposure.
+  5. Does the route carry its own auth dependency? Then it can authenticate
+     and does not need the exemption. Exempting it also skips the MCP
+     service-principal capability check in the middleware, which is how
+     /api/auth/admin/settings let the sidecar credential turn require_auth
+     off until bead enhancedchannelmanager-04c0u.15.
 
 For each REMOVED path: confirm the callers that relied on it now send
 credentials — a removal breaks anonymous clients (load balancers, the setup
@@ -228,18 +226,17 @@ def test_snapshot_entries_are_named_one_at_a_time(path):
 # The set is not the whole story — pin the part that reading it would miss
 # ---------------------------------------------------------------------------
 
-def test_exempt_paths_that_carry_their_own_dependency():
-    """``/api/auth/admin/settings`` is middleware-exempt but NOT anonymous.
+def test_no_exempt_route_consults_a_token():
+    """No middleware-exempt route depends on ``get_current_user``.
 
-    Both verbs depend on ``auth.routes.require_admin``, which chains
-    ``get_current_user`` — a dependency with no ``require_auth`` short-circuit
-    of any kind, so it validates a token in every mode including auth-disabled.
-
-    Pinned because the exempt set read on its own overstates the exposure here,
-    and because the protection is one ``Depends`` away from being deleted by
-    someone who reads the exemption and concludes the route is meant to be
-    public. If this ever fails, the auth-settings surface — the route that
-    turns ``require_auth`` on and off — just became anonymous.
+    A route that consults a token can authenticate, so it does not need the
+    exemption, and the exemption skips the middleware's MCP service-principal
+    capability check. ``/api/auth/admin/settings`` was the one such route: its
+    ``auth.routes.require_admin`` dependency kept anonymous callers out in
+    every mode while the exemption let the sidecar credential in. The sidecar
+    is now also refused on human-only routes inside ``get_current_user``
+    (``tests/routers/test_04c0u15_sidecar_human_only_routes.py``); this test
+    keeps the middleware layer from being bypassed again.
     """
     from route_resolution import iter_api_routes
 
@@ -258,7 +255,7 @@ def test_exempt_paths_that_carry_their_own_dependency():
         if route.path in AUTH_EXEMPT_PATHS and _chains_get_current_user(route.dependant)
     }
 
-    assert guarded == {
-        ("GET", "/api/auth/admin/settings"),
-        ("PUT", "/api/auth/admin/settings"),
-    }, sorted(guarded)
+    assert guarded == set(), (
+        "These middleware-exempt routes consult a token, so they can "
+        f"authenticate and should not be exempt: {sorted(guarded)}"
+    )

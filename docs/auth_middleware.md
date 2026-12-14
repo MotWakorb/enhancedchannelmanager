@@ -25,10 +25,58 @@ one-line, silent, total-exposure change that shipped with green CI, and because
 hashes included) really was in that set until bead
 `enhancedchannelmanager-lf29s`.
 
-Note that middleware exemption is not the same as anonymity: `GET` and `PUT
-/api/auth/admin/settings` are exempt from the middleware but carry
-`auth.routes.require_admin`, which chains `get_current_user` and validates a
-token in every mode. That is pinned too.
+Exemption also skips the MCP service-principal check described below, so a
+route that can authenticate must not be exempt. `GET` and `PUT
+/api/auth/admin/settings` were exempt until bead
+`enhancedchannelmanager-04c0u.15` even though their `auth.routes.require_admin`
+dependency always demanded a token, and the exemption let the MCP sidecar's
+backend credential read the authentication settings and turn `require_auth`
+off. `test_no_exempt_route_consults_a_token` in the same file now fails if an
+exempt route depends on `get_current_user`.
+
+## The MCP service principal and human-only routes
+
+The MCP sidecar authenticates to the backend with a private backend key (not
+the operator-facing MCP API key, which the middleware refuses outright). That
+key resolves to a transient, admin-equivalent service principal, restricted by
+the method and route-template matrix in `auth/mcp_capabilities.py`:
+`MCP_ALLOWED_ROUTES` is what the sidecar may call, and `MCP_HUMAN_ONLY_ROUTES`
+is reserved to a human admin.
+
+The matrix is enforced at two layers:
+
+- `auth_middleware` refuses the key on any route outside `MCP_ALLOWED_ROUTES`,
+  unknown routes included. It does so only for requests it classifies, so not
+  for an exempt path, and not while `require_auth` or `setup_complete` is
+  false.
+- `auth.dependencies.get_current_user`, the only place the service principal
+  is created, refuses it on any route in `MCP_HUMAN_ONLY_ROUTES` whenever the
+  middleware's check did not run: while `require_auth` or `setup_complete` is
+  false, and on an exempt path, which the middleware marks on the request
+  scope (`AUTH_MIDDLEWARE_EXEMPT_SCOPE_KEY`). It resolves the route template
+  with the middleware's own resolver, so both layers classify a request
+  identically.
+
+Together the two layers refuse the sidecar on every human-only route in every
+mode, with `403` and the body
+`{"detail": "The MCP service principal is not authorized for this operation; a human operator admin is required"}`.
+A gate that already refuses the MCP principal with a message naming its own
+surface (`reject_mcp_service_principal=True` on `require_admin_if_enabled`, and
+`require_authenticated_human_admin`) catches the dependency-layer refusal and
+returns its own message instead.
+
+The dependency layer covers the routes where the sidecar would otherwise get
+further than an anonymous caller: in the auth-disabled and first-run modes,
+user and identity administration (`/api/auth/admin/users*`,
+`/api/auth/identities*`, the older `/api/admin/users*` duplicate) and
+`/api/auth/admin/settings` still demand a token, and before bead
+`enhancedchannelmanager-04c0u.15` they accepted the sidecar's. Routes whose
+gate stands aside in those modes (`RequireAdminIfEnabled` and the like) are
+open to anonymous callers as well, so refusing the sidecar there would protect
+nothing. `backend/tests/routers/test_04c0u15_sidecar_human_only_routes.py`
+sweeps every registered human-only route in every mode with the handler
+stubbed out, and fails if the sidecar credential gets further than an
+anonymous caller.
 
 ## Generated XMLTV feeds
 

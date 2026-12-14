@@ -75,16 +75,17 @@ it outright.
       credential against a host the caller names and report the upstream
       verdict back. Note that *creating, changing and deleting* those same
       destinations is **not** in this group; see below.
-    - **Anonymous administrator administration stays blocked.**
-      `/api/auth/admin/*` chains `get_current_user`, which rejects a request
+    - **Administrator administration stays human-admin-only.**
+      User, identity and authentication-settings administration
+      (`/api/auth/admin/*`, `/api/auth/identities*` and the older
+      `/api/admin/users*`) chains `get_current_user`, which rejects a request
       carrying no token in every mode, so a caller off the network cannot create
-      an administrator. This is narrower than it may read: `require_admin`
-      checks `is_admin` alone, and with authentication disabled the capability
-      matrix that normally keeps the sidecar's *private* backend key out of
-      these routes is not applied. The guarantee is against the
-      operator-facing `mcp_api_key` (refused outright, first bullet) and against
-      anonymous callers. It is not a guarantee against every credential ECM
-      issues.
+      an administrator or turn authentication off. The sidecar's *private*
+      backend key is refused on every route in `MCP_HUMAN_ONLY_ROUTES` in every
+      mode: by the capability matrix while authentication is required, and by
+      `get_current_user` when it is not. So neither the operator-facing
+      `mcp_api_key` (refused outright, first bullet) nor the sidecar can
+      administer accounts.
 
     A stolen MCP key is serious in every mode: it can read and modify your
     channel, stream, EPG and pipeline configuration, and it can read your

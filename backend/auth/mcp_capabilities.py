@@ -221,6 +221,13 @@ _MCP_DECLARED_ROUTES: frozenset[tuple[str, str]] = frozenset({
 # Capabilities reserved to a human administrator. This is intentionally
 # broader than the current sidecar contract: identity, service-key and TLS
 # routes remain classified if a future tool tries to call them.
+#
+# Enforced in two places. ``main.auth_middleware`` refuses every route outside
+# MCP_ALLOWED_ROUTES, but only for a request it classifies: not for a path in
+# ``main.AUTH_EXEMPT_PATHS``, and not while ``require_auth`` or
+# ``setup_complete`` is false. ``auth.dependencies.get_current_user`` refuses
+# this list for exactly those requests, so between them the two layers refuse
+# it in every posture.
 MCP_HUMAN_ONLY_ROUTES: frozenset[tuple[str, str]] = frozenset({
     # MCP pipeline execution is exposed only through the content-bound
     # prepare/commit pair. Humans retain the legacy one-shot route.
@@ -272,6 +279,12 @@ MCP_HUMAN_ONLY_ROUTES: frozenset[tuple[str, str]] = frozenset({
     ("DELETE", "/api/auth/identities/{identity_id}"),
     ("PUT", "/api/auth/me"),
     ("POST", "/api/auth/change-password"),
+    # Legacy duplicate of the user administration above (auth.admin_routes).
+    ("GET", "/api/admin/users"),
+    ("POST", "/api/admin/users"),
+    ("GET", "/api/admin/users/{user_id}"),
+    ("PATCH", "/api/admin/users/{user_id}"),
+    ("DELETE", "/api/admin/users/{user_id}"),
     # Static service-key and TLS/private-key lifecycle.
     ("POST", "/api/settings/mcp-api-key"),
     ("DELETE", "/api/settings/mcp-api-key"),
@@ -290,6 +303,21 @@ MCP_HUMAN_ONLY_ROUTES: frozenset[tuple[str, str]] = frozenset({
     ("GET", "/api/profile-conflict-reviews"),
     ("POST", "/api/profile-conflict-reviews/{review_id}/accept"),
 })
+
+# The 403 body for every refusal of the service principal on a route outside
+# MCP_ALLOWED_ROUTES, whichever layer refuses it.
+MCP_HUMAN_ONLY_DENIAL_DETAIL = (
+    "The MCP service principal is not authorized for this operation; "
+    "a human operator admin is required"
+)
+
+
+def is_mcp_human_only_route(method: str, route_template: str | None) -> bool:
+    """Return True iff the route is explicitly reserved to a human admin."""
+    if route_template is None:
+        return False
+    return (method.upper(), route_template) in MCP_HUMAN_ONLY_ROUTES
+
 
 MCP_ALLOWED_ROUTES: frozenset[tuple[str, str]] = (
     _MCP_DECLARED_ROUTES - MCP_HUMAN_ONLY_ROUTES
