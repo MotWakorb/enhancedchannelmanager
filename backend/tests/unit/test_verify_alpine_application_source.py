@@ -108,7 +108,7 @@ def test_real_recorded_application_map_retains_date_and_container_adaptations(
     manifest = verifier.load_manifest(
         ROOT / "docker/alpine-native/application-source.json"
     )
-    assert len(manifest["files"]) == 1225
+    assert len(manifest["files"]) == 1226
     assert (
         manifest["baseline_application_commit"]
         == "06cc4bf5a1b9eb1f6ef29f617513d237cda2f531"
@@ -505,6 +505,71 @@ M3U_REQUEST_VALIDATION_NAMES_CHANGED_FILES = frozenset(
 )
 
 
+SCHEMA_CASE_AND_BACKUP_WORDING_CHANGED_FILES = frozenset(
+    {
+        *VERSION_TOUCHPOINTS,
+        "backend/database.py",
+        "frontend/src/components/settings/BackupRestoreSection.test.tsx",
+        "frontend/src/components/settings/BackupRestoreSection.tsx",
+        "frontend/src/components/settings/mcpToolCategories.test.ts",
+        "frontend/src/components/settings/mcpToolCategories.ts",
+        "frontend/src/services/api.ts",
+        "mcp-server/tools/system.py",
+    }
+)
+SCHEMA_CASE_AND_BACKUP_WORDING_ADDED_FILES = frozenset(
+    {"mcp-server/tests/test_lqfds5_saved_backup_tool_docs.py"}
+)
+
+
+def _before_schema_case_and_backup_wording(manifest):
+    key = "schema_case_and_backup_wording"
+    update = manifest[key]
+    assert update["base_commit"] == "889cb6380a04c145112a1be35daf53c33f77ed9b"
+    assert update["beads"] == [
+        "enhancedchannelmanager-lqfds.2",
+        "enhancedchannelmanager-lqfds.3",
+        "enhancedchannelmanager-lqfds.4",
+        "enhancedchannelmanager-lqfds.5",
+        "enhancedchannelmanager-lqfds.6",
+        "enhancedchannelmanager-lqfds.8",
+    ]
+    assert update["version"] == "0.18.2-0225"
+    assert update["previous_manifest_sha256"] == (
+        "0474d7b72698be5ffa2dd8ff23432a98f4b71a222a050eb8392261a0065a5253"
+    )
+    assert set(update["added_files"]) == SCHEMA_CASE_AND_BACKUP_WORDING_ADDED_FILES
+    assert set(update["changed_files"]) == SCHEMA_CASE_AND_BACKUP_WORDING_CHANGED_FILES
+    previous = {name: value for name, value in manifest.items() if name != key}
+    previous["files"] = []
+    for row in manifest["files"]:
+        if row["path"] in update["added_files"]:
+            continue
+        prior_sha256 = update["changed_files"].get(row["path"])
+        if prior_sha256 is not None:
+            assert prior_sha256 != row["sha256"]
+            row = {**row, "sha256": prior_sha256}
+        previous["files"].append(row)
+    assert len(previous["files"]) == 1225
+    assert (
+        hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest()
+        == update["previous_manifest_sha256"]
+    )
+    return previous
+
+
+def test_schema_case_and_backup_wording_preserves_exact_prior_manifest(verifier):
+    manifest = verifier.load_manifest(
+        ROOT / "docker/alpine-native/application-source.json"
+    )
+    _before_schema_case_and_backup_wording(manifest)
+    result = verifier.verify(ROOT, manifest)
+    assert (
+        result["schema_case_and_backup_wording"]
+        == manifest["schema_case_and_backup_wording"]
+    )
+
+
 LEGACY_FULL_RESTORE_ROUND_TRIP_CHANGED_FILES = frozenset(
     {
         *VERSION_TOUCHPOINTS,
@@ -520,6 +585,7 @@ LEGACY_FULL_RESTORE_ROUND_TRIP_ADDED_FILES = frozenset(
 
 
 def _before_legacy_full_restore_round_trip(manifest):
+    manifest = _before_schema_case_and_backup_wording(manifest)
     key = "legacy_full_restore_round_trip"
     update = manifest[key]
     assert update["base_commit"] == "cff0d30697fa05382c3ba11dd35f48055b2cdb26"

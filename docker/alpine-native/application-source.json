@@ -843,7 +843,7 @@
     {
       "executable": false,
       "path": "backend/database.py",
-      "sha256": "15cd513bae2b85418061bddbd0cb937558f36cc62ed71a58db4806e827995ff8",
+      "sha256": "c113d587c00c4b78ea40d7b60222b470dd0e920f0f532d20953c5f9fd7dcbbf0",
       "type": "file"
     },
     {
@@ -1110,7 +1110,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "cc61944f797d398972ee458e6d4554842d0cfca1d21dd8fa6b2a7ab30b2683f7",
+      "sha256": "e5b10a37b746a42c069597f1b62482e90c37432d927b5dcdf9502ff5644c3f5e",
       "type": "file"
     },
     {
@@ -1278,7 +1278,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "4b934e26a1fa369f3e336b9878429149fb01104dccfb696e98e87739109ab04b",
+      "sha256": "e5054c12a019ff78926763ca9cbe0ef599c72a4a013f17fa7de0564f48a7a041",
       "type": "file"
     },
     {
@@ -1998,7 +1998,7 @@
     {
       "executable": false,
       "path": "frontend/package.json",
-      "sha256": "c0adde5892b573dd3ca4e1a0a3069e6bfae6499e2ecb9fde6cecc6f9509dc3de",
+      "sha256": "6d5a83cc5b3e777768fca7f2db07d369a2423bcddad093a3e465fa2bc2e8f15f",
       "type": "file"
     },
     {
@@ -4530,13 +4530,13 @@
     {
       "executable": false,
       "path": "frontend/src/components/settings/BackupRestoreSection.test.tsx",
-      "sha256": "0bdf42f1dffa779bb1153882f1272decc31744d439ca7621f62a1982ba2fee53",
+      "sha256": "8fca4491a16ca58a0f14271775564c4126b73e1d82da80a5f91afe5908353c96",
       "type": "file"
     },
     {
       "executable": false,
       "path": "frontend/src/components/settings/BackupRestoreSection.tsx",
-      "sha256": "6291836743fc9be7c2e979f324945ab27881461a67677fd8203b02046cbace51",
+      "sha256": "4295adcb511a6c25196fff74dc347cd7e6e053ebdb8c20aff19c644fb07b28d4",
       "type": "file"
     },
     {
@@ -4902,13 +4902,13 @@
     {
       "executable": false,
       "path": "frontend/src/components/settings/mcpToolCategories.test.ts",
-      "sha256": "b7da8540c6f6ff03fdf570c759f7028a89961d1ed32a6af7aa1d6806286193cd",
+      "sha256": "b85117dddfa054ba22a6de20ffeefadfdd326965944abaac11128f1a743e3598",
       "type": "file"
     },
     {
       "executable": false,
       "path": "frontend/src/components/settings/mcpToolCategories.ts",
-      "sha256": "015a964d55baf11b91ad05e64f93c04542cb1f58a77f4b92f838c15c0702e682",
+      "sha256": "d0512738fbfd9a6c2777eb3c43a98fdf7a20007bf4641d884ccac8bbf5674d9d",
       "type": "file"
     },
     {
@@ -5952,7 +5952,7 @@
     {
       "executable": false,
       "path": "frontend/src/services/api.ts",
-      "sha256": "a3680921289a6f2dd3463c56c1ff7f405cbc3e3441f84e9394cb771566d2599c",
+      "sha256": "e4f709eeec05ead67b9762b28dd9faa0bee42e151651561544437d4ff497a3cb",
       "type": "file"
     },
     {
@@ -7123,6 +7123,12 @@
     },
     {
       "executable": false,
+      "path": "mcp-server/tests/test_lqfds5_saved_backup_tool_docs.py",
+      "sha256": "bae625cbd6468334b277d04c0b23ebb1348c08a3ef2e48629e7eda290faee8de",
+      "type": "file"
+    },
+    {
+      "executable": false,
       "path": "mcp-server/tests/test_m3u_change_exclusions.py",
       "sha256": "d0a2e911b1783a6838d1545d2808d79162af2fc8cc67aa0b683322dca7277a78",
       "type": "file"
@@ -7436,7 +7442,7 @@
     {
       "executable": false,
       "path": "mcp-server/tools/system.py",
-      "sha256": "3cdceb43411774cdc1a4ff15b08ec1373a525f6346ca4653536ee2405a0e0805",
+      "sha256": "9cf71ef5796227da9d0b11b8ab78c95fe90755bc8b72afd948194cde0db28fef",
       "type": "file"
     },
     {
@@ -11280,5 +11286,34 @@
     "previous_manifest_sha256": "24e49f887773e617c666f3616e3c6e6d5f407288e59663f479fb94a158a0d067",
     "scope": "A same-build legacy full backup restores, and a failed legacy restore reaches the operator: backend/database.py makes the bootstrap self-heal canary skip a canary whose table is absent (the standard artifact drops journal_entries while keeping alembic_version at head, which reset the version to the baseline and replayed every migration), and both that check and _assert_schema_matches_models compare table names case-insensitively; backend/routers/backup.py routes the three legacy restore endpoints through _apply_legacy_restore, which logs the scrubbed cause and raises LegacyRestoreFailed with one of two fixed operator details while letting HTTPException, SettingsWriteTimeout and MCPApiKeyStorageError through to their own handlers, and raises LegacyRestoreRecoveryError from the unverifiable-rollback and reinit-failed paths; backend/main.py answers LegacyRestoreFailed with HTTP 500 and its detail only when it is one of the two constants, otherwise Internal server error; frontend/src/components/settings/BackupRestoreSection.tsx keeps a role=alert failure message on the Restore Full Backup and Saved Backups cards; frontend/src/services/api.ts names the HTTP status when a legacy restore error body is not JSON. The other changes in this release are backend tests, documentation (user guide, API reference) and the changelog, which are not inventoried. Inventoried source changes are backend/database.py, backend/main.py, backend/routers/backup.py, frontend/package.json, frontend/src/components/settings/BackupRestoreSection.test.tsx, frontend/src/components/settings/BackupRestoreSection.tsx, frontend/src/services/api.ts (the version touchpoints are backend/main.py, backend/routers/backup.py and frontend/package.json); frontend/src/services/api.legacyRestoreError.test.ts is added. Changed files are listed explicitly; backend/tests, docs and the changelog are not inventoried.",
     "version": "0.18.2-0224"
+  },
+  "schema_case_and_backup_wording": {
+    "added_files": [
+      "mcp-server/tests/test_lqfds5_saved_backup_tool_docs.py"
+    ],
+    "base_commit": "889cb6380a04c145112a1be35daf53c33f77ed9b",
+    "beads": [
+      "enhancedchannelmanager-lqfds.2",
+      "enhancedchannelmanager-lqfds.3",
+      "enhancedchannelmanager-lqfds.4",
+      "enhancedchannelmanager-lqfds.5",
+      "enhancedchannelmanager-lqfds.6",
+      "enhancedchannelmanager-lqfds.8"
+    ],
+    "changed_files": {
+      "backend/database.py": "15cd513bae2b85418061bddbd0cb937558f36cc62ed71a58db4806e827995ff8",
+      "backend/main.py": "cc61944f797d398972ee458e6d4554842d0cfca1d21dd8fa6b2a7ab30b2683f7",
+      "backend/routers/backup.py": "4b934e26a1fa369f3e336b9878429149fb01104dccfb696e98e87739109ab04b",
+      "frontend/package.json": "c0adde5892b573dd3ca4e1a0a3069e6bfae6499e2ecb9fde6cecc6f9509dc3de",
+      "frontend/src/components/settings/BackupRestoreSection.test.tsx": "0bdf42f1dffa779bb1153882f1272decc31744d439ca7621f62a1982ba2fee53",
+      "frontend/src/components/settings/BackupRestoreSection.tsx": "6291836743fc9be7c2e979f324945ab27881461a67677fd8203b02046cbace51",
+      "frontend/src/components/settings/mcpToolCategories.test.ts": "b7da8540c6f6ff03fdf570c759f7028a89961d1ed32a6af7aa1d6806286193cd",
+      "frontend/src/components/settings/mcpToolCategories.ts": "015a964d55baf11b91ad05e64f93c04542cb1f58a77f4b92f838c15c0702e682",
+      "frontend/src/services/api.ts": "a3680921289a6f2dd3463c56c1ff7f405cbc3e3441f84e9394cb771566d2599c",
+      "mcp-server/tools/system.py": "3cdceb43411774cdc1a4ff15b08ec1373a525f6346ca4653536ee2405a0e0805"
+    },
+    "previous_manifest_sha256": "0474d7b72698be5ffa2dd8ff23432a98f4b71a222a050eb8392261a0065a5253",
+    "scope": "Startup schema checks fold name case the way SQLite does, a database from before v0.16.0 is refused by name, and the backup wording matches what each format is: backend/database.py compares table, column and index names folded for ASCII A-Z only (_sqlite_fold_name and COLLATE NOCASE) in the bootstrap canaries, the stamped-past-drop heal, the selected-outcomes shape check, _assert_schema_matches_models, _schema_matches_head and the remaining _run_migrations steps, removes the legacy column-add steps that _assert_schema_matches_models made unreachable, and raises UnsupportedUpgradePath before stamping an unstamped database that lacks a column the baseline revision creates, naming v0.16.0 as the release to upgrade through, while the drift message adds that cause when a missing column is a baseline column; backend/routers/backup.py answers UnsupportedUpgradePath from a legacy restore with a third fixed detail, LEGACY_RESTORE_UNSUPPORTED_VERSION_DETAIL, accepted by LegacyRestoreFailed, and describes the saved-backup list by what writes each file; backend/main.py adds that constant to the LegacyRestoreFailed handler's allow-list; frontend/src/components/settings/BackupRestoreSection.tsx describes the Full Backup as a current format and its test resets mocks between tests; frontend/src/components/settings/mcpToolCategories.ts, frontend/src/services/api.ts and mcp-server/tools/system.py describe the saved-backup list and its tools by what writes each file. The other changes in this release are backend tests, documentation (user guide, troubleshooting, runbook, API reference, migrations guide) and the changelog, which are not inventoried. Inventoried source changes are backend/database.py, backend/main.py, backend/routers/backup.py, frontend/package.json, frontend/src/components/settings/BackupRestoreSection.test.tsx, frontend/src/components/settings/BackupRestoreSection.tsx, frontend/src/components/settings/mcpToolCategories.test.ts, frontend/src/components/settings/mcpToolCategories.ts, frontend/src/services/api.ts, mcp-server/tools/system.py (the version touchpoints are backend/main.py, backend/routers/backup.py and frontend/package.json); mcp-server/tests/test_lqfds5_saved_backup_tool_docs.py is added. Changed files are listed explicitly; backend/tests, docs and the changelog are not inventoried.",
+    "version": "0.18.2-0225"
   }
 }
