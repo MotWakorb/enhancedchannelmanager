@@ -843,7 +843,7 @@
     {
       "executable": false,
       "path": "backend/database.py",
-      "sha256": "44331fe9fc7ec31bd2423c211234b1ec618b1f15d3f3cf86c96aca9173c530e7",
+      "sha256": "15cd513bae2b85418061bddbd0cb937558f36cc62ed71a58db4806e827995ff8",
       "type": "file"
     },
     {
@@ -1110,7 +1110,7 @@
     {
       "executable": false,
       "path": "backend/main.py",
-      "sha256": "a6cffa568f276eab00e0b1716ab5116af22fa332c0fbdc92c311a812a4fec239",
+      "sha256": "cc61944f797d398972ee458e6d4554842d0cfca1d21dd8fa6b2a7ab30b2683f7",
       "type": "file"
     },
     {
@@ -1278,7 +1278,7 @@
     {
       "executable": false,
       "path": "backend/routers/backup.py",
-      "sha256": "7a22531ae727e6549f766fdf8d344b6ba5e5fb41b03ab069d6deeceee895ee5b",
+      "sha256": "4b934e26a1fa369f3e336b9878429149fb01104dccfb696e98e87739109ab04b",
       "type": "file"
     },
     {
@@ -11278,7 +11278,7 @@
       "frontend/src/services/api.ts": "b02b8596f4ee0ed2d8be0f09009879f9b376205cc2241c09bd18bea7e9a63eb4"
     },
     "previous_manifest_sha256": "24e49f887773e617c666f3616e3c6e6d5f407288e59663f479fb94a158a0d067",
-    "scope": "A same-build legacy full backup restores, and a failed legacy restore reaches the operator: backend/database.py makes the bootstrap self-heal canary skip a canary whose table is absent (the standard artifact drops journal_entries while keeping alembic_version at head, which reset the version to the baseline and replayed every migration); backend/routers/backup.py routes the three legacy restore endpoints through _apply_legacy_restore, which logs the scrubbed cause and raises LegacyRestoreFailed with one of two fixed operator details, and raises LegacyRestoreRecoveryError from the unverifiable-rollback and reinit-failed paths; backend/main.py answers LegacyRestoreFailed with HTTP 500 and its fixed JSON detail; frontend/src/components/settings/BackupRestoreSection.tsx keeps a role=alert failure message on the Restore Full Backup and Saved Backups cards; frontend/src/services/api.ts names the HTTP status when a legacy restore error body is not JSON. The other changes in this release are backend tests, documentation (user guide, API reference) and the changelog, which are not inventoried. Inventoried source changes are backend/database.py, backend/main.py, backend/routers/backup.py, frontend/package.json, frontend/src/components/settings/BackupRestoreSection.test.tsx, frontend/src/components/settings/BackupRestoreSection.tsx, frontend/src/services/api.ts (the version touchpoints are backend/main.py, backend/routers/backup.py and frontend/package.json); frontend/src/services/api.legacyRestoreError.test.ts is added. Changed files are listed explicitly; backend/tests, docs and the changelog are not inventoried.",
+    "scope": "A same-build legacy full backup restores, and a failed legacy restore reaches the operator: backend/database.py makes the bootstrap self-heal canary skip a canary whose table is absent (the standard artifact drops journal_entries while keeping alembic_version at head, which reset the version to the baseline and replayed every migration), and both that check and _assert_schema_matches_models compare table names case-insensitively; backend/routers/backup.py routes the three legacy restore endpoints through _apply_legacy_restore, which logs the scrubbed cause and raises LegacyRestoreFailed with one of two fixed operator details while letting HTTPException, SettingsWriteTimeout and MCPApiKeyStorageError through to their own handlers, and raises LegacyRestoreRecoveryError from the unverifiable-rollback and reinit-failed paths; backend/main.py answers LegacyRestoreFailed with HTTP 500 and its detail only when it is one of the two constants, otherwise Internal server error; frontend/src/components/settings/BackupRestoreSection.tsx keeps a role=alert failure message on the Restore Full Backup and Saved Backups cards; frontend/src/services/api.ts names the HTTP status when a legacy restore error body is not JSON. The other changes in this release are backend tests, documentation (user guide, API reference) and the changelog, which are not inventoried. Inventoried source changes are backend/database.py, backend/main.py, backend/routers/backup.py, frontend/package.json, frontend/src/components/settings/BackupRestoreSection.test.tsx, frontend/src/components/settings/BackupRestoreSection.tsx, frontend/src/services/api.ts (the version touchpoints are backend/main.py, backend/routers/backup.py and frontend/package.json); frontend/src/services/api.legacyRestoreError.test.ts is added. Changed files are listed explicitly; backend/tests, docs and the changelog are not inventoried.",
     "version": "0.18.2-0224"
   }
 }

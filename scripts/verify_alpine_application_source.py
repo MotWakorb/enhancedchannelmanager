@@ -11,7 +11,7 @@ import stat
 from pathlib import Path, PurePosixPath
 
 ROOT = Path(__file__).resolve().parents[1]
-MANIFEST_SHA256 = "6cb83d3e38fa79bdbb5a616a1efc4cb27bedccca3f224e6da05aa8e3c1a09b60"
+MANIFEST_SHA256 = "0474d7b72698be5ffa2dd8ff23432a98f4b71a222a050eb8392261a0065a5253"
 IGNORED_DIRECTORIES = frozenset(
     {
         "node_modules",
