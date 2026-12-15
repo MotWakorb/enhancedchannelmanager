@@ -878,3 +878,209 @@ class TestSchemaChecksFoldNameCaseLikeSqlite:
             assert _alembic_version(engine) == "0041"
         finally:
             engine.dispose()
+
+
+class TestRunMigrationsFoldNameCaseLikeSqlite:
+    """The ``_run_migrations`` helpers resolve names the way SQLite does.
+
+    Bead enhancedchannelmanager-lqfds.6. ``_run_migrations`` runs on every
+    ``init_db``: every boot, every legacy restore and first-run restore. Its
+    helpers probed ``sqlite_master`` with ``name='x'`` (BINARY collation) and
+    compared ``PRAGMA table_info`` names exactly, so a table or column whose
+    name differs only in ASCII case read as absent. Depending on the helper
+    that crashed the boot (an ``ADD COLUMN`` of a column that exists), or
+    silently skipped a one-shot data pass (a journal credential scrub, the
+    auto-creation disable), or dropped the purge exemption for runs whose
+    rollback is incomplete.
+    """
+
+    def _head_db(self, tmp_path, name: str):
+        from alembic import command
+
+        db_file = tmp_path / name
+        command.upgrade(_alembic_config(db_file), "head")
+        return _make_engine(db_file)
+
+    def test_upper_case_model_column_does_not_crash_the_migrations(self, tmp_path):
+        engine = self._head_db(tmp_path, "upper_stream_stats.db")
+        try:
+            with engine.begin() as conn:
+                _rename_column(conn, "stream_stats", "video_bitrate", "VIDEO_BITRATE")
+            database._run_migrations(engine)
+            assert "VIDEO_BITRATE" in _table_columns(engine, "stream_stats")
+            assert "video_bitrate" not in _table_columns(engine, "stream_stats")
+        finally:
+            engine.dispose()
+
+    def test_upper_case_alert_methods_table_does_not_crash_the_migrations(self, tmp_path):
+        engine = self._head_db(tmp_path, "upper_alert_methods.db")
+        try:
+            with engine.begin() as conn:
+                _rename_table(conn, "alert_methods", "ALERT_METHODS")
+            database._run_migrations(engine)
+        finally:
+            engine.dispose()
+
+    def test_every_table_and_column_upper_case_still_migrates(self, tmp_path):
+        """Sweep: no helper may treat an ASCII-case variant as absent."""
+        engine = self._head_db(tmp_path, "all_upper.db")
+        try:
+            with engine.begin() as conn:
+                # Views pin column names and are not what this sweep is about.
+                for (view,) in conn.execute(text(
+                    "SELECT name FROM sqlite_master WHERE type='view'"
+                )).fetchall():
+                    conn.execute(text(f'DROP VIEW "{view}"'))
+                tables = [
+                    row[0] for row in conn.execute(text(
+                        "SELECT name FROM sqlite_master WHERE type='table' "
+                        "AND name NOT LIKE 'sqlite_%'"
+                    ))
+                ]
+                for table in tables:
+                    for column in [r[1] for r in conn.execute(text(f'PRAGMA table_info("{table}")'))]:
+                        _rename_column(conn, table, column, column.upper())
+                    _rename_table(conn, table, table.upper())
+            database._run_migrations(engine)
+        finally:
+            engine.dispose()
+
+    def test_journal_credential_scrub_runs_on_an_upper_case_table(self, tmp_path):
+        secret = "lqfds6-fixture-not-a-real-password"
+        engine = self._head_db(tmp_path, "upper_journal_scrub.db")
+        try:
+            with engine.begin() as conn:
+                import models
+
+                conn.execute(models.JournalEntry.__table__.insert().values(
+                    category="m3u", action_type="update", entity_name="Provider A",
+                    description="Updated account",
+                    after_value='{"password": "%s"}' % secret,
+                ))
+                _rename_table(conn, "journal_entries", "JOURNAL_ENTRIES")
+            with engine.connect() as conn:
+                database._migrate_scrub_journal_credential_values(conn)
+                stored = conn.execute(text("SELECT after_value FROM journal_entries")).scalar()
+                marked = conn.execute(text(
+                    "SELECT 1 FROM ecm_oneshot_migrations WHERE name=:n"
+                ), {"n": database._SCRUB_JOURNAL_CREDENTIALS_MARKER}).fetchone()
+            assert secret not in stored
+            assert marked is not None
+        finally:
+            engine.dispose()
+
+    def test_auto_creation_disable_runs_on_an_upper_case_table(self, tmp_path):
+        engine = self._head_db(tmp_path, "upper_scheduled_tasks.db")
+        try:
+            with engine.begin() as conn:
+                import models
+
+                conn.execute(models.ScheduledTask.__table__.insert().values(
+                    task_id="auto_creation", task_name="Auto-Creation", enabled=True,
+                ))
+                _rename_table(conn, "scheduled_tasks", "SCHEDULED_TASKS")
+            with engine.connect() as conn:
+                database._migrate_disable_auto_creation_schedule(conn)
+                enabled = conn.execute(text(
+                    "SELECT enabled FROM scheduled_tasks WHERE task_id='auto_creation'"
+                )).scalar()
+            assert enabled == 0
+        finally:
+            engine.dispose()
+
+    def test_rollback_incomplete_flag_is_read_from_an_upper_case_column(self, tmp_path):
+        engine = self._head_db(tmp_path, "upper_rollback_flag.db")
+        try:
+            with engine.begin() as conn:
+                _rename_column(
+                    conn, "auto_creation_executions",
+                    "rollback_incomplete", "ROLLBACK_INCOMPLETE",
+                )
+            with engine.connect() as conn:
+                # The column is read, so the query runs (and finds no rows);
+                # an exact-match miss returns [] without querying at all.
+                with patch.object(conn, "execute", wraps=conn.execute) as spy:
+                    assert database._rollback_incomplete_execution_ids(conn) == []
+                assert any(
+                    "rollback_incomplete" in str(call.args[0]).lower()
+                    and "select" in str(call.args[0]).lower()
+                    for call in spy.call_args_list
+                )
+        finally:
+            engine.dispose()
+
+    # --- Over-match guard: ASCII only, never Python's str.lower ------------
+
+    def test_table_probe_does_not_take_a_kelvin_sign_table(self, tmp_path):
+        """``scheduled_tas<U+212A>s`` is not scheduled_tasks to SQLite.
+
+        The probe must report the table absent and defer (no marker). A
+        ``str.lower`` fold would call it present and run an UPDATE against a
+        table SQLite cannot find.
+        """
+        engine = self._head_db(tmp_path, "kelvin_probe.db")
+        try:
+            with engine.begin() as conn:
+                _rename_table(conn, "scheduled_tasks", f"scheduled_tas{KELVIN_SIGN}s")
+            with engine.connect() as conn:
+                database._migrate_disable_auto_creation_schedule(conn)
+                marked = conn.execute(text(
+                    "SELECT 1 FROM ecm_oneshot_migrations "
+                    "WHERE name='disable_auto_creation_schedule_i2xad'"
+                )).fetchone()
+            assert marked is None
+        finally:
+            engine.dispose()
+
+    def test_column_names_do_not_fold_a_kelvin_sign_column(self, tmp_path):
+        engine = _make_engine(tmp_path / "kelvin_column.db")
+        try:
+            with engine.begin() as conn:
+                conn.execute(text(
+                    f'CREATE TABLE t (id INTEGER, "PAR{KELVIN_SIGN}" INTEGER, MARK INTEGER)'
+                ))
+            with engine.connect() as conn:
+                names = database._sqlite_column_names(conn, "t")
+            assert "mark" in names
+            assert "park" not in names
+        finally:
+            engine.dispose()
+
+    def test_no_exact_case_sqlite_master_probe_is_left(self):
+        """Every ``sqlite_master`` name probe in database.py folds ASCII case."""
+        import re
+
+        source = Path(database.__file__).read_text()
+        exact = [
+            line.strip()
+            for line in source.splitlines()
+            if re.search(r"\bname\s*=\s*(?:'[a-z_]+'|:t)", line)
+            and "COLLATE NOCASE" not in line
+        ]
+        assert exact == []
+
+    def test_run_migrations_runs_only_after_create_all_and_the_parity_check(self):
+        """Why the model-column ADD helpers could be removed (bead lqfds.6).
+
+        ``init_db`` must stay the only caller, and must create missing model
+        tables and assert every model column BEFORE ``_run_migrations``.
+        Reordering these would bring back the need for those helpers.
+        """
+        import inspect as pyinspect
+        import re
+
+        backend = Path(database.__file__).parent
+        callers = [
+            str(path.relative_to(backend))
+            for path in backend.rglob("*.py")
+            if "tests" not in path.relative_to(backend).parts
+            and re.search(r"(?<!def )\b_run_migrations\(", path.read_text())
+        ]
+        assert callers == ["database.py"]
+
+        init_source = pyinspect.getsource(database.init_db)
+        create_all = init_source.index("Base.metadata.create_all(")
+        parity = init_source.index("_assert_schema_matches_models(_engine)")
+        migrations = init_source.index("_run_migrations(_engine)")
+        assert create_all < parity < migrations
+        assert len(re.findall(r"(?<!def )\b_run_migrations\(", Path(database.__file__).read_text())) == 1
