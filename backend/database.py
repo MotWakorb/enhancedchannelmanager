@@ -186,6 +186,23 @@ _BOOTSTRAP_CANARIES = (
 )
 
 
+_ASCII_UPPER_TO_LOWER = str.maketrans(
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz",
+)
+
+
+def _sqlite_fold_name(name: str) -> str:
+    """Fold a table, column or index name the way SQLite compares it.
+
+    SQLite matches these names case-insensitively, but folds only the ASCII
+    letters A-Z (bead enhancedchannelmanager-lqfds.3). ``str.lower`` folds more
+    than that: it turns the Kelvin sign (U+212A) into a plain ``k``, so a table
+    SQLite treats as distinct would match a model table. Every schema check
+    compares names through this helper so it agrees with SQLite both ways.
+    """
+    return name.translate(_ASCII_UPPER_TO_LOWER)
+
+
 def _missing_canaries(engine) -> list[dict]:
     """Return canaries from ``_BOOTSTRAP_CANARIES`` not present in ``engine``.
 
@@ -205,31 +222,32 @@ def _missing_canaries(engine) -> list[dict]:
     """
     missing: list[dict] = []
     with engine.connect() as conn:
-        # Lower-cased: SQLite table names are case-insensitive, so a table named
-        # JOURNAL_ENTRIES is journal_entries and must still be checked.
+        # Folded: SQLite table names are case-insensitive, so a table named
+        # JOURNAL_ENTRIES is journal_entries and must still be checked. Column
+        # and index names below fold the same way.
         present_tables = {
-            row[0].lower()
+            _sqlite_fold_name(row[0])
             for row in conn.execute(text(
                 "SELECT name FROM sqlite_master WHERE type='table'"
             )).fetchall()
         }
         for canary in _BOOTSTRAP_CANARIES:
-            if canary["table"].lower() not in present_tables:
+            if _sqlite_fold_name(canary["table"]) not in present_tables:
                 continue
             if canary["kind"] == "column":
                 rows = conn.execute(text(
                     f"PRAGMA table_info({canary['table']})"
                 )).fetchall()
-                names = {row[1] for row in rows}
-                if canary["name"] not in names:
+                names = {_sqlite_fold_name(row[1]) for row in rows}
+                if _sqlite_fold_name(canary["name"]) not in names:
                     missing.append(canary)
             elif canary["kind"] == "index":
                 rows = conn.execute(text(
                     f"PRAGMA index_list({canary['table']})"
                 )).fetchall()
                 # PRAGMA index_list returns (seq, name, unique, origin, partial).
-                names = {row[1] for row in rows}
-                if canary["name"] not in names:
+                names = {_sqlite_fold_name(row[1]) for row in rows}
+                if _sqlite_fold_name(canary["name"]) not in names:
                     missing.append(canary)
     return missing
 
@@ -820,7 +838,10 @@ def _heal_stamped_past_drops(
     from sqlalchemy import inspect as sa_inspect
 
     try:
-        live_tables = set(sa_inspect(engine).get_table_names())
+        # Folded like SQLite: a stamped-past LOOKUP_TABLES is lookup_tables.
+        live_tables = {
+            _sqlite_fold_name(name) for name in sa_inspect(engine).get_table_names()
+        }
     except Exception as exc:  # pragma: no cover - defensive
         logger.warning(
             "[DATABASE] Could not inspect tables for drop heal: %s", redact_exception_text(exc)
@@ -896,7 +917,9 @@ def _heal_stamped_past_drops(
     # ``current_rev`` were legitimately applied and must not be re-run.
     command.stamp(alembic_cfg, current_rev)
 
-    remaining = set(sa_inspect(engine).get_table_names()).intersection(
+    remaining = {
+        _sqlite_fold_name(name) for name in sa_inspect(engine).get_table_names()
+    }.intersection(
         {table for revision in to_heal for table in _STAMPED_PAST_DROP_HEAL[revision]}
     )
     if remaining:
@@ -948,11 +971,16 @@ def _bootstrap_alembic(engine) -> None:
 
     with engine.connect() as conn:
         has_alembic_version = conn.execute(text(
-            "SELECT name FROM sqlite_master WHERE type='table' AND name='alembic_version'"
+            # COLLATE NOCASE folds ASCII only, as SQLite's name lookup does:
+            # a table named ALEMBIC_VERSION is alembic_version, and reading it
+            # as absent restamps a head database at the baseline.
+            "SELECT name FROM sqlite_master WHERE type='table' "
+            "AND name = 'alembic_version' COLLATE NOCASE"
         )).fetchone() is not None
         has_any_user_table = conn.execute(text(
             "SELECT name FROM sqlite_master WHERE type='table' "
-            "AND name NOT LIKE 'sqlite_%' AND name != 'alembic_version' LIMIT 1"
+            "AND name NOT LIKE 'sqlite_%' "
+            "AND name != 'alembic_version' COLLATE NOCASE LIMIT 1"
         )).fetchone() is not None
 
     if not has_alembic_version and has_any_user_table:
@@ -1090,11 +1118,15 @@ def _selected_outcomes_shape_error(engine) -> str | None:
     from sqlalchemy import inspect
 
     inspector = inspect(engine)
-    if "auto_creation_executions" not in inspector.get_table_names():
+    live_tables = {
+        _sqlite_fold_name(name): name for name in inspector.get_table_names()
+    }
+    live_name = live_tables.get("auto_creation_executions")
+    if live_name is None:
         return None
     columns = {
-        column["name"]: column
-        for column in inspector.get_columns("auto_creation_executions")
+        _sqlite_fold_name(column["name"]): column
+        for column in inspector.get_columns(live_name)
     }
     column = columns.get("selected_rule_outcomes")
     if column is None:
@@ -1152,11 +1184,13 @@ def _assert_schema_matches_models(engine) -> None:
     from sqlalchemy import inspect
 
     inspector = inspect(engine)
-    # Keyed by lower-cased name: SQLite table names are case-insensitive, and
+    # Keyed by folded name: SQLite table names are case-insensitive, and
     # ``create_all`` treats a table named JOURNAL_ENTRIES as journal_entries
     # already present. An exact-match lookup read it as missing and skipped its
-    # columns, so nothing checked them.
-    live_tables = {name.lower(): name for name in inspector.get_table_names()}
+    # columns, so nothing checked them. Column names fold the same way.
+    live_tables = {
+        _sqlite_fold_name(name): name for name in inspector.get_table_names()
+    }
 
     shape_error = _selected_outcomes_shape_error(engine)
     if shape_error:
@@ -1164,13 +1198,15 @@ def _assert_schema_matches_models(engine) -> None:
 
     drift: list[str] = []
     for table_name, table in Base.metadata.tables.items():
-        live_name = live_tables.get(table_name.lower())
+        live_name = live_tables.get(_sqlite_fold_name(table_name))
         if live_name is None:
             # Missing tables are ``create_all``'s job, not this check's.
             continue
-        live_columns = {c["name"] for c in inspector.get_columns(live_name)}
+        live_columns = {
+            _sqlite_fold_name(c["name"]) for c in inspector.get_columns(live_name)
+        }
         for column in table.columns:
-            if column.name not in live_columns:
+            if _sqlite_fold_name(column.name) not in live_columns:
                 drift.append(f"{table_name}.{column.name}")
 
     if drift:
@@ -1240,17 +1276,28 @@ def _schema_matches_head(engine) -> bool:
     from sqlalchemy import inspect
 
     inspector = inspect(engine)
-    live_tables = set(inspector.get_table_names())
+    # Folded with ``_sqlite_fold_name`` (bead enhancedchannelmanager-lqfds.3).
+    # A ``True`` here stamps the database forward, so the fold must never be
+    # looser than SQLite's own: it folds ASCII A-Z only, which makes a folded
+    # match exactly the table and columns SQLite resolves the model's queries
+    # to. SQLite refuses two tables, or two columns of one table, whose names
+    # differ only in ASCII case, so a folded name maps to one live name.
+    live_tables = {
+        _sqlite_fold_name(name): name for name in inspector.get_table_names()
+    }
 
     if _selected_outcomes_shape_error(engine):
         return False
 
     for table_name, table in Base.metadata.tables.items():
-        if table_name not in live_tables:
+        live_name = live_tables.get(_sqlite_fold_name(table_name))
+        if live_name is None:
             return False
-        live_columns = {c["name"] for c in inspector.get_columns(table_name)}
+        live_columns = {
+            _sqlite_fold_name(c["name"]) for c in inspector.get_columns(live_name)
+        }
         for column in table.columns:
-            if column.name not in live_columns:
+            if _sqlite_fold_name(column.name) not in live_columns:
                 return False
     return True
 

@@ -671,3 +671,210 @@ class TestSchemaChecksFoldTableNameCase:
                 database._assert_schema_matches_models(engine)
         finally:
             engine.dispose()
+
+
+KELVIN_SIGN = "K"
+
+
+def _rename_table(conn, old: str, new: str) -> None:
+    """Rename through a temporary name: SQLite refuses a case-only rename."""
+    conn.execute(text(f'ALTER TABLE "{old}" RENAME TO "{old}_case_tmp"'))
+    conn.execute(text(f'ALTER TABLE "{old}_case_tmp" RENAME TO "{new}"'))
+
+
+def _rename_column(conn, table: str, old: str, new: str) -> None:
+    conn.execute(text(f'ALTER TABLE "{table}" RENAME COLUMN "{old}" TO "{old}_case_tmp"'))
+    conn.execute(text(f'ALTER TABLE "{table}" RENAME COLUMN "{old}_case_tmp" TO "{new}"'))
+
+
+class TestSchemaChecksFoldNameCaseLikeSqlite:
+    """Every schema check folds names the way SQLite does: ASCII letters only.
+
+    Bead enhancedchannelmanager-lqfds.3. SQLite resolves table, column and
+    index names case-insensitively, so ``BATCH_ID`` is ``batch_id``. It folds
+    only A-Z, though: a name spelled with the Kelvin sign (U+212A) is a
+    different table to SQLite, while Python's ``str.lower`` turns it into a
+    plain ``k``. The checks must agree with SQLite in both directions.
+    """
+
+    def _head_db(self, tmp_path, name: str):
+        from alembic import command
+
+        db_file = tmp_path / name
+        command.upgrade(_alembic_config(db_file), "head")
+        return _make_engine(db_file)
+
+    # --- _assert_schema_matches_models: column names ----------------------
+
+    def test_parity_check_accepts_an_upper_case_column(self, tmp_path):
+        engine = self._head_db(tmp_path, "upper_column_parity.db")
+        try:
+            with engine.begin() as conn:
+                _rename_column(conn, "journal_entries", "batch_id", "BATCH_ID")
+            database._assert_schema_matches_models(engine)
+        finally:
+            engine.dispose()
+
+    def test_parity_check_does_not_take_a_kelvin_sign_table_for_the_model_table(
+        self, tmp_path,
+    ):
+        """A ``tasK_schedules`` (Kelvin sign) table must not stand in for task_schedules.
+
+        The real task_schedules is missing its timezone column. If the check folded with
+        ``str.lower`` it would read the Kelvin-sign table's columns instead
+        and miss the drift.
+        """
+        engine = self._head_db(tmp_path, "kelvin_parity.db")
+        try:
+            with engine.begin() as conn:
+                conn.execute(text(
+                    f'CREATE TABLE "tas{KELVIN_SIGN}_schedules" AS '
+                    "SELECT * FROM task_schedules WHERE 0"
+                ))
+                conn.execute(text("ALTER TABLE task_schedules DROP COLUMN timezone"))
+            with pytest.raises(RuntimeError, match=r"task_schedules\.timezone"):
+                database._assert_schema_matches_models(engine)
+        finally:
+            engine.dispose()
+
+    # --- _schema_matches_head: table and column names ---------------------
+
+    def test_schema_matches_head_at_head(self, tmp_path):
+        engine = self._head_db(tmp_path, "plain_head.db")
+        try:
+            assert database._schema_matches_head(engine) is True
+        finally:
+            engine.dispose()
+
+    def test_schema_matches_head_accepts_an_upper_case_table(self, tmp_path):
+        engine = self._head_db(tmp_path, "upper_table_head.db")
+        try:
+            with engine.begin() as conn:
+                _rename_table(conn, "journal_entries", "JOURNAL_ENTRIES")
+            assert database._schema_matches_head(engine) is True
+        finally:
+            engine.dispose()
+
+    def test_schema_matches_head_accepts_an_upper_case_column(self, tmp_path):
+        engine = self._head_db(tmp_path, "upper_column_head.db")
+        try:
+            with engine.begin() as conn:
+                _rename_column(conn, "journal_entries", "batch_id", "BATCH_ID")
+            assert database._schema_matches_head(engine) is True
+        finally:
+            engine.dispose()
+
+    def test_schema_matches_head_still_sees_a_missing_column_on_an_upper_case_table(
+        self, tmp_path,
+    ):
+        """Folding must not turn a real gap into a match (no wrong stamp-forward)."""
+        engine = self._head_db(tmp_path, "upper_table_gap.db")
+        try:
+            with engine.begin() as conn:
+                conn.execute(text("DROP INDEX IF EXISTS idx_journal_batch_id"))
+                conn.execute(text("ALTER TABLE journal_entries DROP COLUMN batch_id"))
+                _rename_table(conn, "journal_entries", "JOURNAL_ENTRIES")
+            assert database._schema_matches_head(engine) is False
+        finally:
+            engine.dispose()
+
+    def test_schema_matches_head_rejects_a_kelvin_sign_stand_in_table(self, tmp_path):
+        """SQLite reads ``tasK_schedules`` (Kelvin sign) as a different table.
+
+        With task_schedules itself gone, the live schema does not cover the
+        model, so the stamp-forward shortcut must not fire.
+        """
+        engine = self._head_db(tmp_path, "kelvin_head.db")
+        try:
+            with engine.begin() as conn:
+                _rename_table(conn, "task_schedules", f"tas{KELVIN_SIGN}_schedules")
+            assert database._schema_matches_head(engine) is False
+        finally:
+            engine.dispose()
+
+    # --- _missing_canaries: column and index names ------------------------
+
+    def test_upper_case_canary_column_is_not_missing(self, tmp_path):
+        engine = self._head_db(tmp_path, "upper_canary_column.db")
+        try:
+            with engine.begin() as conn:
+                _rename_column(
+                    conn, "auto_creation_rules",
+                    "match_scope_target_group", "MATCH_SCOPE_TARGET_GROUP",
+                )
+            assert database._missing_canaries(engine) == []
+        finally:
+            engine.dispose()
+
+    def test_upper_case_canary_index_is_not_missing(self, tmp_path):
+        engine = self._head_db(tmp_path, "upper_canary_index.db")
+        try:
+            with engine.begin() as conn:
+                conn.execute(text("DROP INDEX idx_journal_batch_id"))
+                conn.execute(text(
+                    "CREATE INDEX IDX_JOURNAL_BATCH_ID ON journal_entries (batch_id)"
+                ))
+            assert database._missing_canaries(engine) == []
+        finally:
+            engine.dispose()
+
+    # --- _selected_outcomes_shape_error -----------------------------------
+
+    def test_shape_check_reads_an_upper_case_table_and_column(self, tmp_path):
+        engine = _make_engine(tmp_path / "upper_shape.db")
+        try:
+            with engine.begin() as conn:
+                conn.execute(text(
+                    "CREATE TABLE AUTO_CREATION_EXECUTIONS "
+                    "(id INTEGER PRIMARY KEY, SELECTED_RULE_OUTCOMES INTEGER NOT NULL)"
+                ))
+            error = database._selected_outcomes_shape_error(engine)
+        finally:
+            engine.dispose()
+        assert error is not None
+        assert "expected nullable TEXT" in error
+
+    # --- _bootstrap_alembic: the alembic_version probe --------------------
+
+    def test_bootstrap_sees_an_upper_case_alembic_version_table(self, tmp_path, caplog):
+        """ALEMBIC_VERSION is alembic_version: not a pre-Alembic install."""
+        engine = self._head_db(tmp_path, "upper_alembic_version.db")
+        head = database.get_alembic_head_revision()
+        try:
+            with engine.begin() as conn:
+                _rename_table(conn, "alembic_version", "ALEMBIC_VERSION")
+            with caplog.at_level("INFO", logger="database"):
+                database._bootstrap_alembic(engine)
+            assert "Pre-Alembic install detected" not in caplog.text
+            assert _alembic_version(engine) == head
+        finally:
+            engine.dispose()
+
+    # --- _heal_stamped_past_drops -----------------------------------------
+
+    def test_heal_finds_an_upper_case_leftover_table(self, tmp_path):
+        """A stamped-past LOOKUP_TABLES is lookup_tables and must be healed."""
+        from alembic import command
+        from alembic.script import ScriptDirectory
+
+        db_file = tmp_path / "upper_heal.db"
+        cfg = _alembic_config(db_file)
+        command.upgrade(cfg, "0040")
+        engine = _make_engine(db_file)
+        try:
+            with engine.begin() as conn:
+                _rename_table(conn, "lookup_tables", "LOOKUP_TABLES")
+            command.stamp(cfg, "0041")
+            database._heal_stamped_past_drops(
+                cfg, command, ScriptDirectory.from_config(cfg), engine, "0041",
+            )
+            with engine.connect() as conn:
+                names = {
+                    row[0].lower() for row in conn.execute(text(
+                        "SELECT name FROM sqlite_master WHERE type='table'"
+                    ))
+                }
+            assert "lookup_tables" not in names
+            assert _alembic_version(engine) == "0041"
+        finally:
+            engine.dispose()
