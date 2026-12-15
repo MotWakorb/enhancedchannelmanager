@@ -289,7 +289,12 @@ export function BackupRestoreSection({ isAdmin }: Props) {
       {/* "Which mechanism do I need" guidance (bead 09x38.15 item 7). This
           page offers three overlapping-sounding restore paths; a first-time
           operator has no way to tell them apart before reading every card
-          below. Text + light markup only — no new tool, just orientation. */}
+          below. Text + light markup only — no new tool, just orientation.
+          Bead lqfds.2: the Full Backup item used to call that format
+          pre-v0.18.0 and only for older files. Download Full Backup still
+          writes it, a same-build one restores, and it is the only in-app
+          backup carrying ECM's rules and task schedules (a DBAS restore never
+          applies journal.db), so each item now says what it is for. */}
       <div className="backup-card backup-chooser-card">
         <div className="backup-card-header">
           <span className="material-icons">help_outline</span>
@@ -297,18 +302,24 @@ export function BackupRestoreSection({ isAdmin }: Props) {
         </div>
         <ul className="backup-chooser-list">
           <li>
-            <strong>YAML Export</strong> — a human-readable config file. Use it to version-control
+            <strong>YAML Export</strong>: a human-readable config file. Use it to version-control
             settings, diff changes, or selectively restore just one section (e.g. only
             Normalization Rules). Does not include logos or uploads.
           </li>
           <li>
-            <strong>DBAS Backup (.zip artifact)</strong> — the current (v0.18.0+) full-snapshot
-            format. Use it for disaster recovery: it's what scheduled backups produce, previews
-            changes before applying (dry run), and supports encryption and cloud upload.
+            <strong>DBAS Backup (.zip artifact)</strong>: use it for disaster recovery of your
+            Dispatcharr setup. It carries M3U accounts, EPG sources, channels and profiles, plus
+            ECM's settings, alert methods and logos. It's what scheduled backups produce, previews
+            changes before applying (dry run), and supports encryption and cloud upload. It does
+            not restore ECM's own rules or task schedules.
           </li>
           <li>
-            <strong>Full Backup (legacy .zip)</strong> — the pre-v0.18.0 whole-app format. Only
-            needed to restore an older backup file created before the DBAS format existed.
+            <strong>Full Backup (legacy .zip)</strong>: a copy of ECM's own settings and database,
+            including its rules and task schedules, plus uploaded logos. Download Full Backup makes
+            one today, and a Full Backup from this build restores on this build or a later one.
+            A restore replaces
+            ECM's settings and database in one step, with no preview, and does not change
+            Dispatcharr. Take one alongside a DBAS backup to keep your ECM rules and schedules.
           </li>
         </ul>
       </div>
@@ -430,7 +441,7 @@ export function BackupRestoreSection({ isAdmin }: Props) {
         <p className="backup-card-description">
           Backups saved on the server, in /config/backups/ — YAML exports and .zip artifacts
           alike, however they were produced. A .zip here is either a DBAS artifact or a full
-          backup, and a full backup taken before v0.18.0 also carries TLS certificates and
+          backup, and a full backup taken before v0.18.1 also carries TLS certificates and
           uploaded files.
         </p>
         {restoreFailure?.source === 'saved' && (
@@ -466,7 +477,7 @@ export function BackupRestoreSection({ isAdmin }: Props) {
                         className="btn-secondary saved-backup-btn"
                         onClick={() => setRestoringLegacySaved(backup.filename)}
                         aria-label={`Restore as legacy full backup ${backup.filename}`}
-                        title="Restore as legacy full backup (pre-v0.18.0 format)"
+                        title="Restore as full backup (the Download Full Backup format, no preview)"
                       >
                         <span className="material-icons" aria-hidden="true">settings_backup_restore</span>
                       </button>
@@ -519,9 +530,9 @@ export function BackupRestoreSection({ isAdmin }: Props) {
       {/* THE ORDER OF THESE THREE CARDS IS LOAD-BEARING (bead
           enhancedchannelmanager-pui76, review round 2). "Create Full Backup"
           used to render ABOVE both DBAS producers, so the first backup control
-          an operator met was the deprecated pre-v0.18.0 one — while this
-          page's own "Which one do I need?" helper recommends DBAS for disaster
-          recovery and reserves the full format for restoring older files. The
+          an operator met was the legacy full one, while this page's own
+          "Which one do I need?" helper recommends DBAS for disaster recovery
+          and the full format only for ECM's rules and schedules. The
           legacy artifact is also the riskier one to hold: unlike the DBAS
           artifact it carries TLS private keys and uploaded playlists, so the
           neighbouring DBAS card's redaction language must not be easy to read

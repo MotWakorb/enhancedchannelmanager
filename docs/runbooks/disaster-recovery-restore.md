@@ -192,7 +192,7 @@ curl -s -X POST http://localhost:6100/api/tasks/dbas_backup/run \
   -H "Authorization: Bearer YOUR_TOKEN"
 ```
 
-Do not use `POST /api/backup/save` for this. It writes the older full-backup ZIP,
+Do not use `POST /api/backup/save` for this. It writes the full-backup ZIP,
 not a DBAS artifact, and the DBAS restore below is the wrong tool for it.
 
 !!! danger "If this backup fails with a scrub error, that is the control working"
@@ -224,7 +224,7 @@ not a DBAS artifact, and the DBAS restore below is the wrong tool for it.
 
 Go to **Settings → Backup & Restore**. There are two entry points, and both run the same restore task with the same checks:
 
-- **The artifact is in Saved Backups** (the usual case when ECM's own `/config/backups/` survived). Find the `.zip` in the **Saved Backups** list and click its **Restore as DBAS backup** action (the restore icon; the tooltip reads "Restore as DBAS backup (v0.18.0+ format, dry-run first)"). The **Restore Saved DBAS Backup** dialog opens against that file, with no download or upload. Do not click the neighbouring **Restore as legacy full backup** action: that is for backups made before v0.18.0.
+- **The artifact is in Saved Backups** (the usual case when ECM's own `/config/backups/` survived). Find the `.zip` in the **Saved Backups** list and click its **Restore as DBAS backup** action (the restore icon; the tooltip reads "Restore as DBAS backup (v0.18.0+ format, dry-run first)"). The **Restore Saved DBAS Backup** dialog opens against that file, with no download or upload. Do not click the neighbouring **Restore as legacy full backup** action: that restores a Full Backup `.zip` (the format **Download Full Backup** writes), not a DBAS artifact.
 - **The artifact is a file you hold elsewhere** (an off-host copy or a cloud download). In the **Restore DBAS Backup** card, click **Restore from artifact...**. The **Restore DBAS Backup** dialog opens.
 
 ### Phase 2: Select and validate (2 minutes)

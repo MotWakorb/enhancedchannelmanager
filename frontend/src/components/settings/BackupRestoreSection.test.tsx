@@ -161,6 +161,35 @@ describe('BackupRestoreSection', () => {
       });
     });
 
+    // Bead enhancedchannelmanager-lqfds.2. The chooser called the Full Backup
+    // the pre-v0.18.0 format, "only needed to restore an older backup file".
+    // Download Full Backup still writes it, a Full Backup from this build
+    // restores (lqfds.1), and it is the only in-app backup that carries ECM's
+    // rules and task schedules, which a DBAS restore does not apply.
+    it('describes the Full Backup as a current format with its own job (bead lqfds.2)', async () => {
+      render(<BackupRestoreSection isAdmin={true} />);
+
+      const chooserCard = screen.getByText('Which one do I need?').closest('.backup-chooser-card') as HTMLElement;
+      expect(chooserCard).not.toHaveTextContent(/pre-v0\.18/i);
+      expect(chooserCard).not.toHaveTextContent(/older backup file/i);
+      const fullItem = within(chooserCard).getByText(/Full Backup \(legacy \.zip\)/).closest('li') as HTMLElement;
+      expect(fullItem).toHaveTextContent(/Download Full Backup makes one today/i);
+      expect(fullItem).toHaveTextContent(/rules and task schedules/i);
+      const dbasItem = within(chooserCard).getByText(/DBAS Backup \(\.zip artifact\)/).closest('li') as HTMLElement;
+      expect(dbasItem).toHaveTextContent(/does not restore ECM's own rules or task schedules/i);
+
+      const savedCard = screen
+        .getByRole('heading', { name: 'Saved Backups' })
+        .closest('.backup-card') as HTMLElement;
+      expect(within(savedCard).getByText(/Backups saved on the server/i)).toHaveTextContent(
+        /taken before v0\.18\.1 also carries TLS certificates/i,
+      );
+
+      await waitFor(() => {
+        expect(screen.getByText('Settings')).toBeInTheDocument();
+      });
+    });
+
     // Bead enhancedchannelmanager-pui76. Seven action buttons on this page and
     // exactly one produced a DBAS artifact — the encrypted one, behind a
     // 12-character passphrase and an unrecoverable-loss acknowledgement. The
@@ -183,13 +212,13 @@ describe('BackupRestoreSection', () => {
 
     // Bead enhancedchannelmanager-pui76, review round 2. The page's own "Which
     // one do I need?" helper recommends the DBAS format for disaster recovery
-    // and reserves the full backup for restoring pre-v0.18.0 files — while the
+    // and the full backup only for ECM's rules and schedules, while the
     // deprecated producer rendered first, so it was the first backup control
     // an operator met. It is also the riskier artifact to hold — plaintext, and
     // not a redacted artifact — which makes it the last thing that should sit
     // next to the DBAS cards' redaction language. (The "TLS private keys,
     // uploaded playlists" reason this comment used to give stopped being true in
-    // 0.18.1: BACKUP_DIRS is ["uploads/logos"], bead 04c0u.13. A pre-v0.18.0
+    // 0.18.1: BACKUP_DIRS is ["uploads/logos"], bead 04c0u.13. A pre-v0.18.1
     // .zip on disk still carries them, which is what the caption test below is
     // about.)
     it('renders the deprecated full-backup producer last, below both DBAS cards (bead pui76)', async () => {
@@ -211,7 +240,7 @@ describe('BackupRestoreSection', () => {
     });
 
     // Bead enhancedchannelmanager-pui76, review round 2. `list_saved_backups`
-    // globs ecm-backup-*.zip as well as *.yaml, so a pre-v0.18.0 full backup —
+    // globs ecm-backup-*.zip as well as *.yaml, so a pre-v0.18.1 full backup —
     // TLS private keys, raw uploads — is listed in this card too. Calling every
     // .zip here a DBAS artifact tells the operator the riskiest file on the
     // list is the redacted one.
@@ -930,6 +959,17 @@ describe('BackupRestoreSection — saved-backup row actions name their file', ()
       'title',
       'Delete backup',
     );
+  });
+
+  // Bead lqfds.2: the legacy row action restores the format Download Full
+  // Backup writes today, so its tooltip no longer calls it pre-v0.18.0.
+  it('names the legacy row action by the format Download Full Backup writes (bead lqfds.2)', async () => {
+    render(<BackupRestoreSection isAdmin={true} />);
+    await screen.findByText(first.filename);
+
+    expect(
+      screen.getByRole('button', { name: `Restore as legacy full backup ${second.filename}` }),
+    ).toHaveAttribute('title', 'Restore as full backup (the Download Full Backup format, no preview)');
   });
 
   it('acts on the row whose action was clicked', async () => {

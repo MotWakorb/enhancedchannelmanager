@@ -177,7 +177,7 @@ If you want to restore a backup that is already stored locally (not re-uploading
 
 1. Go to **Settings → Backup & Restore → Saved Backups**.
 2. Find the `.zip` backup you want.
-3. Click the **Restore as DBAS backup** action on its row (the restore icon; its tooltip reads "v0.18.0+ format, dry-run first"). The **Restore Saved DBAS Backup** dialog opens against the saved file. The row's other restore icon, **Restore as legacy full backup**, is the pre-v0.18.0 full restore, not this flow.
+3. Click the **Restore as DBAS backup** action on its row (the restore icon; its tooltip reads "v0.18.0+ format, dry-run first"). The **Restore Saved DBAS Backup** dialog opens against the saved file. The row's other restore icon, **Restore as legacy full backup**, is the Full Backup restore, not this flow. It restores the `.zip` that **Download Full Backup** and `POST /api/backup/save` write today: ECM's own settings and database, including its rules and task schedules, replaced in one step with no preview. A Full Backup taken on this build restores on this build or a later one. See [If a Full Backup restore fails](#if-a-full-backup-restore-fails).
 4. If the backup is encrypted, tick **This backup is encrypted** and enter its passphrase.
 5. Click **Run preview**. This is a dry run: nothing is written yet. Review the report.
 6. Click **Apply these changes**. The **Apply DBAS Restore** confirmation asks you to type the backup's file name; type it and click **Apply restore**.
