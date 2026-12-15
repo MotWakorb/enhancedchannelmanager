@@ -258,3 +258,124 @@ def test_legacy_restore_failure_refuses_free_text_detail():
     """The 500 bypasses the app-wide detail scrub, so it must take fixed text only."""
     with pytest.raises(ValueError):
         backup_mod.LegacyRestoreFailed(_SECRET_LOOKING_TEXT)
+
+
+# ---------------------------------------------------------------------------
+# Errors that already have their own response keep it (security review, LOW).
+#
+# ``save_settings`` runs inside the restore after the journal swap. Two of its
+# errors have app-wide handlers that answer 503 with a specific payload: a
+# contended settings lock (retry shortly) and untrusted MCP credential storage
+# (repair MCP_SECRETS_DIR). The restore must roll back and then let them reach
+# those handlers, not fold them into the generic restore-failed 500.
+# ---------------------------------------------------------------------------
+
+
+def _settings_write_timeout():
+    from config import SettingsWriteTimeout
+
+    return SettingsWriteTimeout("injected settings lock timeout")
+
+
+def _mcp_key_storage_error():
+    from config import MCPApiKeyStorageError
+
+    return MCPApiKeyStorageError("injected storage failure")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("endpoint", _LEGACY_RESTORE_ENDPOINTS)
+@pytest.mark.parametrize(
+    "make_error, expected_detail, retry_after",
+    [
+        (
+            _settings_write_timeout,
+            "Settings are being saved by another writer. Please retry.",
+            "5",
+        ),
+        (_mcp_key_storage_error, "mcp_api_key_storage_unavailable", None),
+    ],
+    ids=["settings-write-timeout", "mcp-key-storage"],
+)
+async def test_settings_save_errors_keep_their_own_503_after_rollback(
+    async_client, tmp_path, endpoint, make_error, expected_detail, retry_after
+):
+    from config import mcp_api_key_storage_error_detail
+
+    live = tmp_path / "live"
+    live.mkdir()
+    journal = live / "journal.db"
+    prior_journal = b"SQLite format 3\x00 prior bytes, not the archived ones"
+    journal.write_bytes(prior_journal)
+
+    with (
+        patch.object(backup_mod, "CONFIG_DIR", live),
+        patch.object(backup_mod, "CONFIG_FILE", live / "settings.json"),
+        patch.object(backup_mod, "JOURNAL_DB_FILE", journal),
+        patch.object(backup_mod, "close_db"),
+        patch.object(backup_mod, "init_db") as init_db,
+        patch.object(backup_mod, "clear_settings_cache"),
+        patch.object(backup_mod, "reset_client"),
+        patch.object(backup_mod, "save_settings", side_effect=make_error()),
+    ):
+        response = await _post_legacy_restore(async_client, endpoint, tmp_path)
+
+    assert response.status_code == 503, response.text
+    if retry_after is not None:
+        assert response.headers.get("retry-after") == retry_after
+        assert response.json()["detail"] == expected_detail
+    else:
+        assert response.json()["detail"] == mcp_api_key_storage_error_detail(
+            "settings save"
+        )
+    # Rolled back first: the prior journal inode is back and was reinitialized.
+    assert journal.read_bytes() == prior_journal
+    assert init_db.call_count == 2
+
+
+# ---------------------------------------------------------------------------
+# The handler, not only the constructor, enforces the fixed detail (INFO).
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_handler_refuses_a_detail_reassigned_after_construction():
+    from main import legacy_restore_failed_handler
+
+    exc = backup_mod.LegacyRestoreFailed(backup_mod.LEGACY_RESTORE_FAILED_DETAIL)
+    exc.detail = _SECRET_LOOKING_TEXT
+    response = await legacy_restore_failed_handler(None, exc)
+
+    assert response.status_code == 500
+    assert json.loads(response.body) == {"detail": "Internal server error"}
+
+
+@pytest.mark.asyncio
+async def test_handler_refuses_a_subclass_that_skips_the_constructor_check():
+    from main import legacy_restore_failed_handler
+
+    class Bypass(backup_mod.LegacyRestoreFailed):
+        def __init__(self, detail):  # noqa: D401 — deliberately skips the check
+            Exception.__init__(self, detail)
+            self.detail = detail
+
+    response = await legacy_restore_failed_handler(None, Bypass(_SECRET_LOOKING_TEXT))
+
+    assert response.status_code == 500
+    assert json.loads(response.body) == {"detail": "Internal server error"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "detail",
+    ["LEGACY_RESTORE_FAILED_DETAIL", "LEGACY_RESTORE_RECOVERY_FAILED_DETAIL"],
+)
+async def test_handler_sends_each_fixed_detail(detail):
+    from main import legacy_restore_failed_handler
+
+    text_ = getattr(backup_mod, detail)
+    response = await legacy_restore_failed_handler(
+        None, backup_mod.LegacyRestoreFailed(text_)
+    )
+
+    assert json.loads(response.body) == {"detail": text_}

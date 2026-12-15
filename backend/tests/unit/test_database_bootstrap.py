@@ -624,3 +624,50 @@ class TestModelSchemaParityCheck:
             assert "session_telemetry.stream_id" in str(exc_info.value), str(exc_info.value)
         finally:
             engine.dispose()
+
+
+class TestSchemaChecksFoldTableNameCase:
+    """SQLite table names are case-insensitive, so the schema checks must be too.
+
+    A journal.db can name a table ``JOURNAL_ENTRIES``; SQLite resolves
+    ``journal_entries`` to it, and ``create_all`` sees it as present. A check
+    that compares names exactly reads the same table as absent and skips it
+    (security review on bead enhancedchannelmanager-lqfds.1).
+    """
+
+    def _upper_case_journal_without_batch_index(self, engine):
+        with engine.begin() as conn:
+            conn.execute(text("DROP INDEX IF EXISTS idx_journal_batch_id"))
+            conn.execute(text("ALTER TABLE journal_entries RENAME TO JOURNAL_ENTRIES_TMP"))
+            conn.execute(text("ALTER TABLE JOURNAL_ENTRIES_TMP RENAME TO JOURNAL_ENTRIES"))
+
+    def test_canary_on_an_upper_case_table_is_still_checked(self, tmp_path):
+        from alembic import command
+
+        db_file = tmp_path / "upper_journal.db"
+        command.upgrade(_alembic_config(db_file), "head")
+        engine = _make_engine(db_file)
+        try:
+            self._upper_case_journal_without_batch_index(engine)
+            missing = database._missing_canaries(engine)
+        finally:
+            engine.dispose()
+
+        assert [c["name"] for c in missing] == ["idx_journal_batch_id"]
+
+    def test_parity_check_reads_columns_of_an_upper_case_table(self, tmp_path):
+        from alembic import command
+
+        db_file = tmp_path / "upper_parity.db"
+        command.upgrade(_alembic_config(db_file), "head")
+        engine = _make_engine(db_file)
+        try:
+            with engine.begin() as conn:
+                conn.execute(text("DROP INDEX IF EXISTS idx_journal_batch_id"))
+                conn.execute(text("ALTER TABLE journal_entries DROP COLUMN batch_id"))
+                conn.execute(text("ALTER TABLE journal_entries RENAME TO JOURNAL_ENTRIES_TMP"))
+                conn.execute(text("ALTER TABLE JOURNAL_ENTRIES_TMP RENAME TO JOURNAL_ENTRIES"))
+            with pytest.raises(RuntimeError, match=r"journal_entries\.batch_id"):
+                database._assert_schema_matches_models(engine)
+        finally:
+            engine.dispose()

@@ -205,14 +205,16 @@ def _missing_canaries(engine) -> list[dict]:
     """
     missing: list[dict] = []
     with engine.connect() as conn:
+        # Lower-cased: SQLite table names are case-insensitive, so a table named
+        # JOURNAL_ENTRIES is journal_entries and must still be checked.
         present_tables = {
-            row[0]
+            row[0].lower()
             for row in conn.execute(text(
                 "SELECT name FROM sqlite_master WHERE type='table'"
             )).fetchall()
         }
         for canary in _BOOTSTRAP_CANARIES:
-            if canary["table"] not in present_tables:
+            if canary["table"].lower() not in present_tables:
                 continue
             if canary["kind"] == "column":
                 rows = conn.execute(text(
@@ -1150,7 +1152,11 @@ def _assert_schema_matches_models(engine) -> None:
     from sqlalchemy import inspect
 
     inspector = inspect(engine)
-    live_tables = set(inspector.get_table_names())
+    # Keyed by lower-cased name: SQLite table names are case-insensitive, and
+    # ``create_all`` treats a table named JOURNAL_ENTRIES as journal_entries
+    # already present. An exact-match lookup read it as missing and skipped its
+    # columns, so nothing checked them.
+    live_tables = {name.lower(): name for name in inspector.get_table_names()}
 
     shape_error = _selected_outcomes_shape_error(engine)
     if shape_error:
@@ -1158,10 +1164,11 @@ def _assert_schema_matches_models(engine) -> None:
 
     drift: list[str] = []
     for table_name, table in Base.metadata.tables.items():
-        if table_name not in live_tables:
+        live_name = live_tables.get(table_name.lower())
+        if live_name is None:
             # Missing tables are ``create_all``'s job, not this check's.
             continue
-        live_columns = {c["name"] for c in inspector.get_columns(table_name)}
+        live_columns = {c["name"] for c in inspector.get_columns(live_name)}
         for column in table.columns:
             if column.name not in live_columns:
                 drift.append(f"{table_name}.{column.name}")

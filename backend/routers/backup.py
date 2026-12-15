@@ -49,6 +49,7 @@ from config import (
     CONFIG_FILE,
     DispatcharrSettings,
     MCPApiKeyStorageError,
+    SettingsWriteTimeout,
     get_settings,
     prepare_settings_data,
     save_settings,
@@ -5105,10 +5106,18 @@ def _apply_legacy_restore(zf: zipfile.ZipFile, manifest) -> list[str]:
     reason out of (bead enhancedchannelmanager-lqfds.1). ``HTTPException``
     passes through unchanged: those are deliberate refusals with their own
     detail. ``BaseException`` (an interrupt) is not caught.
+
+    Two settings-save errors also pass through unchanged, because ``main.py``
+    already answers each with its own 503: ``SettingsWriteTimeout`` (retry
+    shortly, with ``Retry-After``) and ``MCPApiKeyStorageError`` (repair
+    MCP_SECRETS_DIR). ``save_settings`` raises them after the journal swap, and
+    :func:`_restore_from_zip` has already rolled back before they reach here;
+    if that rollback could not be confirmed it raises
+    :class:`LegacyRestoreRecoveryError` instead, which is handled below.
     """
     try:
         return _restore_from_zip(zf, manifest)
-    except HTTPException:
+    except (HTTPException, SettingsWriteTimeout, MCPApiKeyStorageError):
         raise
     except LegacyRestoreRecoveryError as exc:
         logger.error(
