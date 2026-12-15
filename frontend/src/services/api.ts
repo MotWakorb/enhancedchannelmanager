@@ -5286,9 +5286,10 @@ export async function startDbasRestore(
 }
 
 /**
- * Restore ECM configuration from an on-disk SAVED backup ZIP (legacy full-
- * archive format written by POST /backup/save or the scheduled YAML backup
- * task). Synchronous — the same shape as `restoreBackup` (upload path), just
+ * Restore ECM configuration from an on-disk SAVED backup ZIP in the legacy
+ * full-archive format, which only POST /backup/save writes to the saved
+ * directory (the YAML Backup task writes .yaml files; the DBAS Backup task
+ * writes the other .zip format). Synchronous — the same shape as `restoreBackup` (upload path), just
  * addressed by filename instead of a File. Human-admin only server-side
  * (enhancedchannelmanager-rzhid).
  *

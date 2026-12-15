@@ -140,12 +140,13 @@ If you restore onto an instance that already has ECM accounts, those accounts ar
 
 ### If a Full Backup restore fails
 
-A Full Backup restore that cannot finish puts back what it replaced. The **Restore Full Backup** card, or the **Saved Backups** card if you restored from that list, then shows a red **Restore of *file name* failed** message. It stays there until you try again. Two messages are possible:
+A Full Backup restore that cannot finish puts back what it replaced. The **Restore Full Backup** card, or the **Saved Backups** card if you restored from that list, then shows a red **Restore of *file name* failed** message. It stays there until you try again. Three messages are possible:
 
 - **"Nothing was changed: ECM is still running on your previous configuration."** The restore was undone. Your instance is as it was before you started.
 - **"ECM could not confirm that your previous configuration was put back."** The undo itself could not be verified. Restart the ECM container before doing anything else.
+- **"Its database was last used by an ECM release older than v0.16.0, and restoring a backup that old is not supported."** The restore was undone and your instance is as it was. A backup from before v0.16.0 cannot be restored on this release directly. Restore it on ECM v0.16.0 first, then upgrade that installation to this release.
 
-In both cases the reason is in the ECM log, on the lines that start with `[BACKUP]` or `[DATABASE]`.
+In every case the reason is in the ECM log, on the lines that start with `[BACKUP]` or `[DATABASE]`.
 
 A Full Backup taken with **Download Full Backup**, or saved with `POST /api/backup/save`, on v0.18.1 or later could not be restored until v0.18.2-0224. ECM misread the missing Journal history (a Full Backup leaves it out on purpose) as a damaged database, undid the restore, and reported HTTP 500. Those backups are not damaged, and they restore on v0.18.2-0224 or later.
 
@@ -177,7 +178,7 @@ If you want to restore a backup that is already stored locally (not re-uploading
 
 1. Go to **Settings → Backup & Restore → Saved Backups**.
 2. Find the `.zip` backup you want.
-3. Click the **Restore as DBAS backup** action on its row (the restore icon; its tooltip reads "v0.18.0+ format, dry-run first"). The **Restore Saved DBAS Backup** dialog opens against the saved file. The row's other restore icon, **Restore as legacy full backup**, is the pre-v0.18.0 full restore, not this flow.
+3. Click the **Restore as DBAS backup** action on its row (the restore icon; its tooltip reads "v0.18.0+ format, dry-run first"). The **Restore Saved DBAS Backup** dialog opens against the saved file. The row's other restore icon, **Restore as legacy full backup**, is the Full Backup restore, not this flow. It restores the `.zip` that **Download Full Backup** and `POST /api/backup/save` write today: ECM's own settings and database, including its rules and task schedules, replaced in one step with no preview. A Full Backup taken on this build restores on this build or a later one. See [If a Full Backup restore fails](#if-a-full-backup-restore-fails).
 4. If the backup is encrypted, tick **This backup is encrypted** and enter its passphrase.
 5. Click **Run preview**. This is a dry run: nothing is written yet. Review the report.
 6. Click **Apply these changes**. The **Apply DBAS Restore** confirmation asks you to type the backup's file name; type it and click **Apply restore**.

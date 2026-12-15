@@ -87,7 +87,15 @@ from dbas.importers.logos import (
 )
 from dbas.restore_contracts import ChannelReattachMode
 from dbas.importers.settings_agents import is_safe_setting_key
-from database import close_db, get_engine, get_session, init_db, JOURNAL_DB_FILE
+from database import (
+    close_db,
+    get_engine,
+    get_session,
+    init_db,
+    JOURNAL_DB_FILE,
+    PRE_BASELINE_UPGRADE_THROUGH_RELEASE,
+    UnsupportedUpgradePath,
+)
 from dispatcharr_client import get_client, reset_client, upstream_error_detail
 from log_utils import redact_exception, redact_exception_text
 from operator_time import restored_timezone_note
@@ -157,7 +165,7 @@ LEGACY_RESTORE_DIRS = ["uploads/logos", "tls", "m3u_uploads"]
 # scripts/check_version_consistency.py that used to fail the PR on divergence
 # were removed. Do NOT rename it, change its shape, or repurpose it. It is an INFORMATIONAL human-readable string ("which
 # ECM build produced this artifact") — it is NOT a compatibility gate.
-APP_VERSION = "0.18.2-0224"
+APP_VERSION = "0.18.2-0225"
 
 # DBAS backup-artifact schema version (ADR-008 D1 / ADR-012 D1). This is a
 # DEDICATED, MONOTONIC INTEGER that is DISTINCT from the human-readable
@@ -5075,6 +5083,22 @@ LEGACY_RESTORE_RECOVERY_FAILED_DETAIL = (
     "the ECM log lines that start with [BACKUP] or [DATABASE] before you try "
     "again."
 )
+# The backup's database is from a release too old to upgrade from directly
+# (bead enhancedchannelmanager-lqfds.8). ``init_db`` refused it before changing
+# it, and the rollback put the prior database back.
+LEGACY_RESTORE_UNSUPPORTED_VERSION_DETAIL = (
+    "The backup could not be restored: its database was last used by an ECM "
+    f"release older than {PRE_BASELINE_UPGRADE_THROUGH_RELEASE}, and restoring "
+    "a backup that old is not supported. Nothing was changed: ECM is still "
+    "running on your previous configuration. To use this backup, restore it on "
+    f"ECM {PRE_BASELINE_UPGRADE_THROUGH_RELEASE} first, then upgrade that "
+    "installation to this release."
+)
+LEGACY_RESTORE_FAILURE_DETAILS = (
+    LEGACY_RESTORE_FAILED_DETAIL,
+    LEGACY_RESTORE_RECOVERY_FAILED_DETAIL,
+    LEGACY_RESTORE_UNSUPPORTED_VERSION_DETAIL,
+)
 
 
 class LegacyRestoreFailed(Exception):
@@ -5084,15 +5108,12 @@ class LegacyRestoreFailed(Exception):
     an ``HTTPException`` because the app-wide handler replaces every 500
     ``HTTPException`` detail with "Internal server error", to keep internal
     text out of responses. That is the right default and is kept: ``detail``
-    here can only be one of the two fixed constants above, never exception
-    text.
+    here can only be one of the fixed constants in
+    ``LEGACY_RESTORE_FAILURE_DETAILS``, never exception text.
     """
 
     def __init__(self, detail: str) -> None:
-        if detail not in (
-            LEGACY_RESTORE_FAILED_DETAIL,
-            LEGACY_RESTORE_RECOVERY_FAILED_DETAIL,
-        ):
+        if detail not in LEGACY_RESTORE_FAILURE_DETAILS:
             raise ValueError("LegacyRestoreFailed takes only a fixed detail constant")
         super().__init__(detail)
         self.detail = detail
@@ -5125,6 +5146,15 @@ def _apply_legacy_restore(zf: zipfile.ZipFile, manifest) -> list[str]:
             redact_exception(exc),
         )
         raise LegacyRestoreFailed(LEGACY_RESTORE_RECOVERY_FAILED_DETAIL) from exc
+    except UnsupportedUpgradePath as exc:
+        # init_db refused the backup's database before changing it, and the
+        # rollback put the prior one back (bead enhancedchannelmanager-lqfds.8).
+        logger.error(
+            "[BACKUP] Restore refused; the backup predates %s and the prior "
+            "configuration is in place: %s",
+            PRE_BASELINE_UPGRADE_THROUGH_RELEASE, redact_exception(exc),
+        )
+        raise LegacyRestoreFailed(LEGACY_RESTORE_UNSUPPORTED_VERSION_DETAIL) from exc
     except Exception as exc:
         logger.error(
             "[BACKUP] Restore failed; the prior configuration is in place: %s",
@@ -8199,8 +8229,10 @@ _DISPATCHARR_RESTORERS = {
 # ---------------------------------------------------------------------------
 
 BACKUPS_DIR = CONFIG_DIR / "backups"
-# Strict allowlist for the on-disk filename shape. ``.yaml`` = scheduled YAML
-# export; ``.zip`` = on-demand full backup persisted by POST /save (bd-0hjrk.5).
+# Strict allowlist for the on-disk filename shape. ``.yaml`` = YAML Backup task
+# export; ``.zip`` = either a DBAS artifact from the dbas_backup task or a full
+# backup persisted by POST /save (bd-0hjrk.5). Both zips are named by
+# _get_backup_filename, so nothing here can tell them apart (lqfds.5).
 # Both download_saved_backup and delete_saved_backup accept either extension;
 # restore-saved further restricts to ``.zip`` (the full-archive restore path).
 # ZIPs: canonical timestamp, timestamp + 8 lowercase hex collision suffix, or
@@ -8231,9 +8263,13 @@ _BACKUP_ZIP_FILENAME_RE = re.compile(
 
 @router.get("/saved")
 async def list_saved_backups(_admin=RequireAdminIfEnabled):
-    """List saved backup files on disk (YAML exports + on-demand ZIP archives),
-    newest first. Each entry carries a ``type`` field: "yaml" (scheduled YAML
-    export) or "zip" (full on-demand backup persisted by POST /save)."""
+    """List saved backup files on disk, newest first.
+
+    Each entry carries a ``type`` field: "yaml" (a YAML Backup task export) or
+    "zip". A "zip" is either a DBAS artifact written by the dbas_backup task or
+    a full backup persisted by POST /save. Both use the same filename pattern,
+    so the type cannot say which; the caller picks the matching restore.
+    """
     if not BACKUPS_DIR.exists():
         return []
     files = sorted(

@@ -2182,7 +2182,7 @@ everything the engine needs.
 
 ## Backup & Restore
 
-The Backup & Restore subsystem (v0.18.0, ADR-012) exposes two tiers of endpoints: the **DBAS artifact** path (new-format v0.18.0, full 12-category round-trip) and the **legacy ZIP/YAML** path (pre-v0.18.0, ECM-config-only). All endpoints require admin authentication unless noted.
+The Backup & Restore subsystem (v0.18.0, ADR-012) exposes two tiers of endpoints: the **DBAS artifact** path (new-format v0.18.0, full 12-category round-trip) and the **legacy ZIP/YAML** path (no full Dispatcharr round-trip; still produced and restorable on current builds). All endpoints require admin authentication unless noted.
 
 ### DBAS artifact endpoints (v0.18.0+)
 
@@ -2254,9 +2254,9 @@ The artifact's `journal.db` member additionally carries only an allowlist of con
 | 400 | `"Not a valid ECM backup artifact"` | The artifact is missing `manifest.json`. |
 | 400 | `"Could not decrypt artifact: wrong passphrase or corrupted artifact"` | Passphrase is wrong, or the encrypted artifact is corrupted. The same message is returned for both cases (no oracle). |
 
-### Legacy ZIP/YAML endpoints (pre-v0.18.0 compatibility)
+### Legacy ZIP/YAML endpoints
 
-These endpoints operate on the pre-v0.18.0 format (ECM settings + `journal.db` only, no full Dispatcharr configuration round-trip). They remain available for compatibility and are used by the legacy restore-on-first-run wizard.
+The full-backup ZIP holds ECM's own `settings.json`, `journal.db` and uploaded logos. The YAML export holds the sections you select, which can include M3U accounts, EPG sources, channel groups and profiles but never channels, Dispatcharr users or logos. Neither is a full Dispatcharr configuration round-trip. "Legacy" names the format, not its age. Current builds still write both: `GET /api/backup/create` and `POST /api/backup/save` produce the full-backup ZIP, and `GET /api/backup/export` the YAML. A full-backup ZIP restores on the build that wrote it from v0.18.2-0224 on, and on any later build. YAML restore applies no build-version check. The DBAS restore never applies `journal.db`, so it does not bring back ECM's rules and task schedules: restore those from a full-backup ZIP, which replaces them all, or from the matching YAML sections. The first-run restore wizard also uses these endpoints.
 
 | Endpoint | Description |
 |-|-|

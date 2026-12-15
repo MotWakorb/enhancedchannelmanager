@@ -308,7 +308,7 @@ disposable: `delete_channel_group(delete_channels=True)`) → verify →
 
 **Steps**
 1. *"Create a backup now."*: `create_backup`. **Seam:** returns a real success + size (not a decode error).
-2. *"List saved backups."*: `list_saved_backups`. (Scheduled YAML backups; may be empty even after #1 since the config backup is a download: note the distinction.)
+2. *"List saved backups."*: `list_saved_backups`. **Seam:** the backup from #1 is listed as `[zip]`, because `create_backup` saves it through `POST /api/backup/save`. The list also holds DBAS artifacts (also `[zip]`) and YAML Backup task exports (`[yaml]`).
 3. Set up a disposable: *"Create a group 'MCPTEST_Doomed' with a channel in it."*
 4. *"Delete the 'MCPTEST_Doomed' group and its channels."*: `delete_channel_group(delete_channels=True)`. **Seam:** reports the channel count it deleted.
 5. *"Confirm 'MCPTEST_Doomed' is gone."*: `list_channel_groups` / `list_channels(search="MCPTEST")`.

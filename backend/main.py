@@ -165,7 +165,7 @@ handle authentication automatically when accessed through the web UI.
 Login endpoints are rate-limited to 5 requests per minute per IP address.
     """,
 
-    version="0.18.2-0224",
+    version="0.18.2-0225",
     openapi_tags=tags_metadata,
     docs_url="/api/docs",
     redoc_url="/api/redoc",
@@ -933,6 +933,7 @@ from routers import all_routers
 from routers.backup import (
     LEGACY_RESTORE_FAILED_DETAIL,
     LEGACY_RESTORE_RECOVERY_FAILED_DETAIL,
+    LEGACY_RESTORE_UNSUPPORTED_VERSION_DETAIL,
     LegacyRestoreFailed,
 )
 for _router in all_routers:
@@ -1286,13 +1287,18 @@ async def legacy_restore_failed_handler(request: Request, exc: LegacyRestoreFail
     """Answer a failed legacy restore with its fixed operator text (bead lqfds.1).
 
     This handler bypasses the app-wide 500 detail scrub, so it checks the detail
-    itself: only the two constants in ``routers.backup`` are sent. The
+    itself: only the three constants in ``routers.backup`` are sent (the third,
+    for a backup too old to restore, is bead lqfds.8). The
     constructor refuses anything else too, but a subclass or a later
     assignment to ``.detail`` would get past it. The restore path has already
     logged the scrubbed cause.
     """
     detail = getattr(exc, "detail", None)
-    if detail not in (LEGACY_RESTORE_FAILED_DETAIL, LEGACY_RESTORE_RECOVERY_FAILED_DETAIL):
+    if detail not in (
+        LEGACY_RESTORE_FAILED_DETAIL,
+        LEGACY_RESTORE_RECOVERY_FAILED_DETAIL,
+        LEGACY_RESTORE_UNSUPPORTED_VERSION_DETAIL,
+    ):
         detail = "Internal server error"
     return JSONResponse(status_code=500, content={"detail": detail})
 

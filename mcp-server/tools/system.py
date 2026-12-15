@@ -159,9 +159,12 @@ def register(mcp: FastMCP):
     async def list_saved_backups() -> str:
         """List saved backup files on the server, newest first.
 
-        Includes both full on-demand ZIP archives (type=zip, created by
-        create_backup) and scheduled YAML exports (type=yaml). The filename is
-        the stable id — pass a type=zip filename to restore_backup, or any to
+        type=yaml rows are YAML Backup task exports. A type=zip row is either a
+        full backup (created by create_backup) or a DBAS artifact (created by
+        create_dbas_backup or the DBAS Backup task); both share the
+        ecm-backup-<ts>.zip name, so the list cannot tell them apart. The
+        filename is the stable id: pass a full-backup zip to restore_backup, a
+        DBAS zip to restore_dbas_backup_saved, or any file to
         delete_saved_backup.
         """
         try:
@@ -183,10 +186,12 @@ def register(mcp: FastMCP):
 
     @mcp.tool()
     async def delete_saved_backup(filename: str) -> str:
-        """Delete a saved YAML backup file from the server.
+        """Delete a saved backup file (.zip or .yaml) from the server.
 
         Args:
-            filename: The backup filename (e.g., ecm-backup-2026-04-07_120000.yaml)
+            filename: The backup filename from list_saved_backups (e.g.,
+                ecm-backup-2026-04-07_120000.zip or
+                ecm-backup-2026-04-07_120000.yaml)
         """
         try:
             client = get_ecm_client()
@@ -215,9 +220,10 @@ def register(mcp: FastMCP):
         This is destructive and cannot be undone except by restoring another
         backup. Confirm with the operator before calling.
 
-        Only full ZIP archives (type=zip from list_saved_backups, created by
-        create_backup) can be restored here; scheduled YAML exports use a
-        different selective-restore path and are rejected.
+        Only full backup ZIPs (created by create_backup) can be restored here.
+        A DBAS artifact is also listed as type=zip; restore it with
+        restore_dbas_backup_saved instead. YAML exports use a different
+        selective-restore path and are rejected.
 
         Args:
             filename: The saved ZIP backup filename, e.g.
